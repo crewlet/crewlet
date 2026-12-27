@@ -72,6 +72,7 @@ func TestEveryArtifactRefusalIsOneClassOnBothSurfaces(t *testing.T) {
 		"ErrBrandIncomplete":   {why: brandAdoption},
 		"BrandContrast":        {why: brandAdoption},
 		"BrandIncomplete":      {why: brandAdoption},
+		"ErrModuleNotKept":     {why: "a settings change asking which package to fetch, never a publish's"},
 
 		"ErrBadCursor": {why: "a read's refusal, answered by the listing routes, never a write's"},
 		"ErrNotInTrash": {why: "the trash reaper's own purge, made as the engine, never a " +

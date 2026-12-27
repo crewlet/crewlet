@@ -273,26 +273,8 @@ func firstPasswordLink(blinder *Blinder, personID string,
 func (w *Writer) firstLinkAs(ctx context.Context, result statelog.Result,
 	personID string, link Credential) (CreatedSealed, error) {
 
-	var (
-		found bool
-		row   ResetRow
-	)
-	err := w.db.Read(ctx, func(tx *sql.Tx) error {
-		person, err := heldPerson(ctx, tx, personID)
-		switch {
-		case errors.Is(err, ErrNotFound):
-			return nil
-		case err != nil:
-			return err
-		}
-		found = true
-		counters, err := countersOf(ctx, tx, personID)
-		if err != nil {
-			return err
-		}
-		row = ResetOf(person, link.ID, counters)
-		return nil
-	})
+	person, counters, found, err := w.personNow(ctx, personID)
+	row := ResetOf(person, link.ID, counters)
 	switch {
 	case err != nil:
 		return CreatedSealed{Result: result}, err
@@ -302,6 +284,58 @@ func (w *Writer) firstLinkAs(ctx context.Context, result statelog.Result,
 		return CreatedSealed{Result: result, LinkExpiresAt: row.ExpiresAt}, nil
 	}
 	return CreatedSealed{Result: result, LinkClosed: true}, nil
+}
+
+// personNow reads a person and their counters outside a decide, false for no row.
+func (w *Writer) personNow(ctx context.Context, personID string) (Person, Counters, bool, error) {
+	var (
+		person   Person
+		counters Counters
+		found    bool
+	)
+	err := w.db.Read(ctx, func(tx *sql.Tx) error {
+		found = false
+		var err error
+		switch person, err = heldPerson(ctx, tx, personID); {
+		case errors.Is(err, ErrNotFound):
+			return nil
+		case err != nil:
+			return err
+		}
+		found = true
+		counters, err = countersOf(ctx, tx, personID)
+		return err
+	})
+	return person, counters, found, err
+}
+
+// landedAs reads back the credential a write added, after the ledger answered a repeat
+// of it ([statelog.Result.Collapsed]), by its id and its verifier, since only who holds
+// the value has both. One that stands is the write's whole answer. One that doesn't any
+// more, or is gone, is [ErrEndedSince]; what this node can't say of it, [ErrCollapsed].
+func (w *Writer) landedAs(ctx context.Context, result statelog.Result, personID string,
+	made Credential) (Credential, error) {
+
+	person, counters, _, err := w.personNow(ctx, personID)
+	if err != nil {
+		return Credential{}, fmt.Errorf("%w: %w", ErrCollapsed, err)
+	}
+	for _, c := range person.Credentials {
+		if c.ID != made.ID {
+			continue
+		}
+		if c.Method != made.Method || c.Verifier != made.Verifier {
+			return Credential{}, ErrCollapsed
+		}
+		if _, over := lapsedAt(c, w.Fleet, counters); over {
+			return Credential{}, ErrEndedSince
+		}
+		return c, nil
+	}
+	if result.Outcome != statelog.OutcomeApplied {
+		return Credential{}, ErrCollapsed // the record may not be in these rows yet
+	}
+	return Credential{}, ErrEndedSince
 }
 
 // Creation is what an administrator's create needs.
@@ -1991,10 +2025,12 @@ func (w *Writer) MintToken(ctx context.Context, in TokenMint) (TokenMinted, erro
 	result, err := w.publish(ctx,
 		w.request(ctx, &rec, in.OpID, statelog.PatternArbitrated, decide))
 	if err == nil && result.Collapsed {
-		// A collapsed answer is a copy this call cannot prove its own, so these
-		// grants may describe nothing published; the copy that landed is a token
-		// nobody was shown, and it expires. See [ErrCollapsed].
-		return TokenMinted{Result: result}, ErrCollapsed
+		// THE FIRST ANSWER WAS LOST, and the decide that formed these grants
+		// may describe nothing published: what landed is read back.
+		c, unshown := w.landedAs(ctx, result, in.PersonID,
+			Credential{ID: in.ID, Method: MethodToken, Verifier: in.Verifier})
+		return TokenMinted{Result: result, Grants: c.Grants, ExpiresAt: c.ExpiresAt,
+			Epoch: c.Epoch, Generation: c.Generation}, unshown
 	}
 	minted.Result = result
 	return minted, err

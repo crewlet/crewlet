@@ -110,8 +110,13 @@ func TestASettingIsHeldToTheNearestRule(t *testing.T) {
 // that it does.
 func TestTheGuideNamesWhatTheFleetHasAlike(t *testing.T) {
 	t.Parallel()
-	_, says, found := strings.Cut(string(readRepoFile(t, "docs", "guides", "node-settings.md")),
-		"**The whole fleet should have some settings alike**")
+	guideNames(t, "**The whole fleet should have some settings alike**", fleetWide)
+}
+
+// guideNames holds the settings that the guide names, in its paragraph that starts with says, to those of the file in want.
+func guideNames(t *testing.T, says string, want map[string]bool) {
+	t.Helper()
+	_, says, found := strings.Cut(string(readRepoFile(t, "docs", "guides", "node-settings.md")), says)
 	says, _, _ = strings.Cut(says, "\n\n")
 	var named []string
 	for i, said := range strings.Split(says, "`") {
@@ -120,10 +125,10 @@ func TestTheGuideNamesWhatTheFleetHasAlike(t *testing.T) {
 		}
 	}
 	if !found || len(named) == 0 {
-		t.Fatal("control: the guide names no setting that the whole fleet should have alike")
+		t.Fatal("control: the guide has no such paragraph, or it names no setting")
 	}
 	places := placesOf(reflect.TypeFor[Bootstrap](), "")
-	for path := range fleetWide {
+	for path := range want {
 		if _, there := places[path]; !there || !slices.Contains(named, path) {
 			t.Errorf("%s: a setting or a block of Tier A (%t), named in the guide (%t)", path, there,
 				slices.Contains(named, path))
@@ -133,8 +138,23 @@ func TestTheGuideNamesWhatTheFleetHasAlike(t *testing.T) {
 		}
 	}
 	for _, path := range named {
-		if !fleetWide[path] {
-			t.Errorf("the guide says that the whole fleet should have %s alike, and nobody who changes it is told so", path)
+		if !want[path] {
+			t.Errorf("the guide names %s there, and Crewlet doesn't take it for one of them", path)
+		}
+	}
+}
+
+// WHICH CHANGES MAY SHUT EVERYBODY OUT OF A NODE IS IN THE GUIDE, name by name: who gets in, and where, however deep in one
+// of those blocks. What isn't is what a node serves to others than its people, who take nothing back.
+//
+// Mutations: take the sign-in out, or only the block's own name for it; count the address that others are given.
+func TestTheGuideNamesWhatMayShutEverybodyOut(t *testing.T) {
+	t.Parallel()
+	guideNames(t, "**A change of who gets in, or where, may need your word as well.**", entrances)
+	for path, want := range map[string]bool{"api.auth": true, "api.auth.oidc.issuer": true, "api.port": true, "api": false,
+		"api.public.port": false, "api.artifacts.external_url": false, "operate": false, "node.id": false} {
+		if got := Entrance(path); got != want {
+			t.Errorf("a change of %s may shut everybody out: %t, want %t", path, got, want)
 		}
 	}
 }

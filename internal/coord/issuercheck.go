@@ -56,6 +56,10 @@ type IssuerCheck struct {
 	// was asked.
 	Answered fleettime.Proved `json:"answered"`
 
+	// LastsSeconds is how long the issuer says the token lives unused, zero where it
+	// says nothing.
+	LastsSeconds int64 `json:"lasts_seconds,omitempty"`
+
 	// Version is the store's version of the record as it was read. Not on the wire.
 	Version uint64 `json:"-"`
 }
@@ -126,7 +130,8 @@ type IssuerChecks interface {
 	// IssuerCheck reads one check from the bucket's leader, never a replica, which
 	// could answer a token already spent.
 	IssuerCheck(ctx context.Context, id uuid.UUID) (IssuerCheck, bool, error)
-	// ListIssuerChecks returns every check, ordered by id.
+	// ListIssuerChecks returns every check, ordered by id, but for one that doesn't
+	// decode, which [IssuerChecks.IssuerCheck] answers as an error.
 	ListIssuerChecks(ctx context.Context) ([]IssuerCheck, error)
 	// CreateIssuerCheck writes a new sign-in's check, false where its id has one.
 	CreateIssuerCheck(ctx context.Context, c IssuerCheck) (IssuerCheck, bool, error)

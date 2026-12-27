@@ -61,14 +61,20 @@ func stampsBaseRecords(c Candidate) []error {
 	return out
 }
 
-// carrying is [Candidate.Carrying], and for the gates a generation record decides
-// ([statelog.GatesField]) that record itself, as the domain's own encoder writes it.
+// carrying is [Candidate.Carrying], and for what every domain's generation record says alike
+// ([statelog.GatesField], [statelog.RowsField]) that record itself, as the domain's own encoder
+// writes it.
 func (c Candidate) carrying(field statelog.VersionedField) ([]byte, error) {
 	probe, gated := c.Domain.(statelog.EvictionProbe)
-	if !gated || !decidesGates(field) {
+	if !gated || !ofGeneration(field) {
 		return c.Carrying(field)
 	}
-	record, _, err := probe.Generations().GenerationRecord(suiteGeneration(statelog.DecidedGates{Through: []uint32{1}}))
+	facts := suiteGeneration(statelog.DecidedGates{Through: []uint32{1}})
+	if field.Name == statelog.RowsField("").Name {
+		facts = suiteGeneration(statelog.DecidedGates{})
+		facts.Rows = []statelog.ReanchoredRows{{Opened: 2, From: 1}}
+	}
+	record, _, err := probe.Generations().GenerationRecord(facts)
 	return record.Payload, err
 }
 
@@ -83,11 +89,11 @@ func suiteGeneration(gates statelog.DecidedGates) statelog.GenerationFacts {
 // carries is whether the candidate has a record carrying each of fields.
 func (c Candidate) carries(fields statelog.RecordFields) bool {
 	return c.Carrying != nil || !slices.ContainsFunc(fields,
-		func(f statelog.VersionedField) bool { return !f.Retired && !decidesGates(f) })
+		func(f statelog.VersionedField) bool { return !f.Retired && !ofGeneration(f) })
 }
 
-func decidesGates(field statelog.VersionedField) bool {
-	return field.Name == statelog.GatesField("").Name
+func ofGeneration(field statelog.VersionedField) bool {
+	return field.Name == statelog.GatesField("").Name || field.Name == statelog.RowsField("").Name
 }
 
 // stampsCarriedFields: a record carrying a versioned field names it, and names

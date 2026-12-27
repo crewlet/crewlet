@@ -150,12 +150,14 @@ returning to the issuer.
   own in the coordination store, not among the company's secrets, because a row
   a sign-in, rewritten hourly, would slow every read of those. The issuer's word
   that the sign-in is over ends its sessions. An issuer that cannot be reached,
-  or refuses for another reason, starts the company's grace,
+  or refuses for another reason, leaves them the company's grace,
   `sign_in.issuer_grace_seconds` (4 hours by default, at most
   `api.auth.limits.max_issuer_grace`, itself at most 24 hours), after which
-  issuer sessions fail closed. Where no node asks any more, nothing ends them
-  either, so each node reads when the last pass over the sign-ins finished and
-  answers an issuer's session `503` once that is as long ago. Machine tokens are not issuer sessions and keep
+  issuer sessions fail closed. The grace counts from the issuer's last yes, a
+  stop of the company's own nodes included. Where no node asks any more, nothing
+  ends them either, so each node reads when the last pass over the sign-ins
+  finished and answers an issuer's session `503` once that is as long ago.
+  Machine tokens are not issuer sessions and keep
   working, so a pipeline survives an issuer outage.
 
 **Signing out of a company ends that company's session, and signing out at

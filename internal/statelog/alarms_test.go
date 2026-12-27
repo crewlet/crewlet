@@ -237,16 +237,29 @@ func TestEveryAlarmFiresOnItsConditionAndOnNothingElse(t *testing.T) {
 			"no node has asked the issuer again about 2 sign-in(s) for over an hour, so their sessions will be " +
 				"answered 503",
 		},
+		"sign-ins no node asks about while the store takes no write": {
+			statelog.KindIssuerUnconfirmed,
+			statelog.Reading{IssuerSignIns: 5, IssuerUnanswered: 4, IssuerWaiting: 5, IssuerUnkept: 1},
+			"no node has asked the issuer again about 5 sign-in(s) for over an hour, so their sessions will be " +
+				"answered 503; the coordination store takes no write of 1 answer(s) of the issuer's, and nobody else " +
+				"is asked about until it does; the issuer hasn't confirmed 4 of 5 sign-in(s) for over an hour",
+		},
+		"answers of the issuer's that the store doesn't take": {
+			statelog.KindIssuerUnconfirmed,
+			statelog.Reading{IssuerSignIns: 5, IssuerUnanswered: 4, IssuerUnkept: 1},
+			"the issuer hasn't confirmed 4 of 5 sign-in(s) for over an hour; the coordination store takes no " +
+				"write of 1 answer(s) of the issuer's, and nobody else is asked about until it does",
+		},
 		"sign-ins the issuer gave no refresh token with": {
 			statelog.KindIssuerUnconfirmed,
 			statelog.Reading{IssuerSignIns: 3, IssuerUnasked: 3},
-			"3 of 3 sign-in(s) can't be asked about, since the issuer gave no refresh token or it could not be " +
-				"kept: set `api.auth.oidc.offline_access: true` if the issuer gives one only then",
+			"3 of 3 sign-in(s) can't be asked about, since the issuer gave no refresh token, it could not be " +
+				"kept or they are another issuer's: set `api.auth.oidc.offline_access: true` if the issuer gives one only then",
 		},
 		"sign-ins with no refresh token though offline access is asked": {
 			statelog.KindIssuerUnconfirmed,
 			statelog.Reading{IssuerSignIns: 3, IssuerUnasked: 1, IssuerOffline: true},
-			"kept: `api.auth.oidc.offline_access` is on, so let the issuer give this client one",
+			"another issuer's: `api.auth.oidc.offline_access` is on, so let the issuer give this client one",
 		},
 		"capped runs' counts past the readings' budget": {
 			statelog.KindReadingCountsOver,
@@ -429,7 +442,8 @@ func TestEveryAlarmFiresOnItsConditionAndOnNothingElse(t *testing.T) {
 		"a copy of a stream this node's broker no longer writes": {
 			statelog.KindStreamWritesStopped,
 			statelog.Reading{StoppedWrites: 1, StoppedWritesStream: "KV_crewlet_leases", StoppedWritesCopies: 3},
-			"its copy of stream KV_crewlet_leases, one of 3: the stream goes on while most copies are written",
+			"its copy of stream KV_crewlet_leases, one of 3: the stream goes on while most copies are written; " +
+				"it writes again only once this node is restarted, with its volume well",
 		},
 		"a consumer's position this node's broker no longer writes": {
 			statelog.KindStreamWritesStopped,
@@ -439,7 +453,7 @@ func TestEveryAlarmFiresOnItsConditionAndOnNothingElse(t *testing.T) {
 		"a broker whose list of streams is no longer written": {
 			statelog.KindStreamWritesStopped, statelog.Reading{StoppedWrites: 1, StoppedWritesKept: `"node-c"'s broker gave no answer`},
 			`its copy of the list of streams, and refuses nearly every request about streams and consumers for the whole fleet: ` +
-				`turns stand still on every node. It can't step aside: "node-c"'s broker gave no answer`,
+				`turns stand still on every node, and no short copy is refilled. It can't step aside: "node-c"'s broker gave no answer`,
 		},
 		"a broker that stepped aside": {
 			statelog.KindStreamWritesStopped, statelog.Reading{StoppedWrites: 1, StoppedWritesAll: true, StoppedWritesAside: true},

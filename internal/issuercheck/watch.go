@@ -107,7 +107,7 @@ func (w *Watch) Step(ctx context.Context) error {
 	}
 	signIns := map[string]bool{}
 	for _, s := range sessions {
-		if !s.Check.Since.Fresh(w.o.Fleet, coord.IssuerCheckEvery) {
+		if s.Check.ID != "" && !s.Check.Since.Fresh(w.o.Fleet, coord.IssuerCheckEvery) {
 			signIns[s.Check.ID] = true
 		}
 	}

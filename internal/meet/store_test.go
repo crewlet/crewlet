@@ -50,14 +50,15 @@ func TestAMeetIsReadBackWhole(t *testing.T) {
 	m.WorkingFor = &types.WorkingFor{Kind: types.WorkingForSeat, Seat: "ceo", Grants: &grants}
 	m.Participants[0].Waiting = &meet.Waiting{Job: "job-1", Until: opened.Add(4 * time.Minute)}
 	m.Participants[0].Since, m.Participants[0].Spoke, m.Participants[0].Asked = 1, 2, 3
-	m.Participants[0].Unread = 4
+	m.Participants[0].Unread, m.Participants[0].Done = 4, 5
 	m.Seq, m.Used = 3, 2
 	m.ClosedAt, m.ClosedBy, m.CloseReason = opened.Add(time.Hour), "lead", meet.CloseOutcome
+	m.Outcome = &meet.Outcome{Seq: 2, By: "lead/turn-2", At: opened.Add(time.Minute)}
 	m.OutcomePosted = &meet.Ref{Kind: named.WorkItem, ID: "t-1"}
-	m.Confirmations = []meet.Confirmation{{Seat: "eng", Verdict: meet.VerdictObject, At: opened.Add(time.Hour)}}
-	m.Unsent = []meet.Word{{Seq: 2, Kind: meet.WordDeclined, About: "lead/turn-2", Reason: meet.ReasonLost,
-		To: []string{"lead", "eng"}, Recorded: true, At: opened}, {Seq: 3, Kind: meet.WordClosing,
-		To: []string{"eng"}, At: opened.Add(time.Hour)}}
+	m.Unsent = []meet.Word{{Seq: 1, Kind: meet.WordAwaited, To: []string{"eng"}, At: opened},
+		{Seq: 2, Kind: meet.WordDeclined, About: "lead/turn-2", Reason: meet.ReasonLost,
+			To: []string{"lead", "eng"}, Recorded: true, At: opened}, {Seq: 3, Kind: meet.WordClosing,
+			To: []string{"eng"}, At: opened.Add(time.Hour)}}
 
 	s := meet.NewStore(memory.NewFleet())
 	if err := s.Create(t.Context(), m); err != nil {
@@ -174,7 +175,7 @@ func TestAWatchHandsTheMeetThenEachNewerStateAndEndsWithItsContext(t *testing.T)
 	}
 	for range 3 {
 		if _, err := s.Update(t.Context(), m.ID, func(m meet.Meet) (meet.Meet, error) {
-			m, _, err := m.Send("lead", nil, false, false, opened)
+			m, _, err := m.Send("lead", nil, false, "", opened)
 			return m, err
 		}); err != nil {
 			t.Fatalf("Update: %v", err)

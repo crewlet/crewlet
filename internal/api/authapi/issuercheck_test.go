@@ -68,9 +68,9 @@ func (r *issuerRig) askedAboutBy(t *testing.T) {
 	if check.ID != one.id || check.Since != one.asked || check.Since.IsZero() {
 		t.Errorf("the session is asked about by %+v, want what was kept as %s since %v", check, one.id, one.asked)
 	}
-	if one.who.Refresh == "" || one.who.Subject != r.issuer.Subject(issuerClient, dana.Key) {
+	if one.who.Refresh.Token == "" || one.who.Subject != r.issuer.Subject(issuerClient, dana.Key) {
 		t.Errorf("kept for the subject %q (a token: %v), want dana's with the issuer's token",
-			one.who.Subject, one.who.Refresh != "")
+			one.who.Subject, one.who.Refresh.Token != "")
 	}
 	if one.sessions != 0 {
 		t.Error("the refresh token was kept after the session opened, which names it before it is there")

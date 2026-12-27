@@ -115,13 +115,13 @@ func (d judgedDirectory) Resolve(ctx context.Context, lineage, person string) (s
 	return d.engine.issuerJudged(identity), err
 }
 
-// issuerCheckClaim claims or renews the lease, and gives it back while this node writes
-// nothing or its identity copy is out of service: the duty reads who is signed in off
-// that copy.
-func (e *Engine) issuerCheckClaim() func(context.Context) (bool, error) {
+// issuerCheckClaim claims or renews the lease, and gives it back while the duty doesn't
+// want it, this node writes nothing or its identity copy is out of service: the duty
+// reads who is signed in off that copy.
+func (e *Engine) issuerCheckClaim() func(context.Context, bool) (bool, error) {
 	lease := e.liveDuty(issuerCheckDutyName, issuerCheckDutyTTL)
-	return func(ctx context.Context) (bool, error) {
-		return lease.holds(ctx, e.mode.Publishes() && !e.identityOut(ctx))
+	return func(ctx context.Context, wanted bool) (bool, error) {
+		return lease.holds(ctx, wanted && e.mode.Publishes() && !e.identityOut(ctx))
 	}
 }
 
@@ -187,5 +187,5 @@ func (e *Engine) issuerReading(out *statelog.Reading) {
 	stands := held.duty.Standing()
 	out.IssuerSignIns, out.IssuerUnanswered = stands.SignIns, stands.Unanswered
 	out.IssuerUnasked, out.IssuerRefusal = stands.Unasked, stands.Refusal
-	out.IssuerOffline = held.offline
+	out.IssuerOffline, out.IssuerUnkept = held.offline, stands.Unkept
 }

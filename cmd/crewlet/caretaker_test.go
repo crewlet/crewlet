@@ -121,6 +121,8 @@ func (n *wholeNode) told(op string, flags ...string) (said string, err error) {
 		case <-told:
 		case <-n.exited:
 			n.t.Fatal("the node ended, and whoever waited for it would ask on for good")
+		case <-time.After(drainProbeBudget): //fixedwait:liveness
+			n.t.Fatalf("crewlet fleet %s %s still waits for the node", op, strings.Join(flags, " "))
 		}
 		refused, _ := errors.AsType[*nodeRefusal](err)
 		return !comesBack(err) && (refused == nil || refused.Code != string(httpjson.CodeNodeStarting))

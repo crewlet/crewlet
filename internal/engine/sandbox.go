@@ -1266,6 +1266,10 @@ type resumeInput struct {
 	// tells no lead.
 	Leads sandbox.TurnLeads
 
+	// AtWork is a reopening's: the run still works, so no segment of its turn
+	// runs yet ([Engine.reopenAgentRun]).
+	AtWork bool
+
 	State   execstate.State
 	Turn    *turnctx.Turn
 	Answer  string
@@ -1705,8 +1709,14 @@ func (e *Engine) resumeTurn(ctx context.Context, in resumeInput) error {
 // which later iterations' launcher seals briefs from ([agentLauncher.notes]).
 func (e *Engine) parkedTurnRunner(ctx context.Context, company *Company, in resumeInput, notes *rowSource,
 ) (input RunnerInput, tel turnTelemetry, err error) {
-	// AND EVERY WAKE ITS RUN READ: the turn answers those too (wakeitem.go).
-	resumedReply, err := e.runSteers.turnReply(in.Run)
+	// AND EVERY WAKE ITS RUN READ: the turn answers those too (wakeitem.go). A RUN
+	// STILL AT WORK is held to them as it submits ([RunnerInput.Joined]): fixed here,
+	// one it hands back later would bind it still.
+	owes := e.runSteers.turnReply
+	if in.AtWork {
+		owes = resumeReply
+	}
+	resumedReply, err := owes(in.Run)
 	if err != nil {
 		return input, tel, err
 	}
@@ -1733,10 +1743,12 @@ func (e *Engine) parkedTurnRunner(ctx context.Context, company *Company, in resu
 		// citation naming any surface at all, before the loop's later
 		// checks ever ran.
 		Reply: resumedReply,
+		// AND WHAT JOINS ITS RUN, the one at work or the turn's next.
+		Joined: e.runSteers.joinedTo(in.Run.TurnID),
 		// AND THE READ OF A PICKUP'S ANSWER, from the turn's first launch,
 		// which no write of the turn precedes: its row keeps that instant
 		// across every relaunch (ADR-0122).
-		PickupAnswer: e.pickupAnswerFor(in.Run.AgentHandle, in.Run.CreatedAt, resumedReply),
+		PickupAnswer: e.pickupAnswerFor(in.Run.AgentHandle, in.Run.CreatedAt),
 		HandOver:     e.takeOverCheck(in.Run.AgentHandle, in.Run.TurnID),
 		TaskLeft:     e.taskLeftFor(in.Run.AgentHandle, in.Run.TurnID, in.Run.WorkItem, takenUpAt(in.Run), in.Run.WakeIDs),
 		Publisher:    e.backends.Queue,
@@ -3196,6 +3208,8 @@ func (e *Engine) coordinatorOptions(pending sandbox.PendingStore, manager *sandb
 		// seat under, so the seat's next holder can fence this node off
 		// the run. See [sandbox.CoordinatorOptions.Lease].
 		Lease: e.launchFence,
+		// AND WHERE A BOX'S HOST IS, which a seat's new holder waits for to keep the box.
+		BoxHost: e.boxHost,
 		// AND WITH THIS NODE, whose host a direct or container box is on:
 		// only this node touches such a box, a peer holding its seat asks
 		// this one to read it, and this node tells the box's host when it

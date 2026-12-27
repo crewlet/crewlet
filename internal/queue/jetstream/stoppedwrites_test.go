@@ -1,8 +1,6 @@
 package jetstream_test
 
 import (
-	"context"
-	"errors"
 	"testing"
 
 	"github.com/nats-io/nats.go/jetstream"
@@ -45,9 +43,7 @@ func TestAStreamNoLongerWrittenIsNamedUntilTheBrokerStartsAgain(t *testing.T) {
 			t.Fatalf("create %s: %v", name, err)
 		}
 	}
-	brokertest.StopWrites(t, api, dir, "FAILS", "FAILS.a", func(err error) bool {
-		return errors.Is(err, context.DeadlineExceeded)
-	})
+	brokertest.StopWrites(t, api, dir, "FAILS", "FAILS.a")
 	if _, err := api.Publish(t.Context(), "WELL.a", nil); err != nil {
 		t.Errorf("a write to the other stream: %v", err)
 	}

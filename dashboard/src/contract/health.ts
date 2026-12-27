@@ -47,6 +47,8 @@ interface HealthIssuerChecks {
   unanswered: number;
   /** How many the issuer can't be asked about, no refresh token being kept. */
   unasked: number;
+  /** How many of its answers the coordination store hasn't taken, for which nobody else is asked about. */
+  unkept: number;
   /** How many no node has asked about again for over an hour. */
   waiting: number;
   /** What to do where some wait, or can't be asked about; absent where none is so. */

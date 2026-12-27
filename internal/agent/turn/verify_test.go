@@ -778,7 +778,7 @@ func TestADeliveryClaimThatOnlyActedIsToldWhatItCalled(t *testing.T) {
 			Calls: []ledger.Call{{Name: call}}}
 	}
 	asked := []ledger.Iteration{{Iteration: 1, Calls: []ledger.Call{{Name: "call_meet"}}}}
-	const where = "on `work`, where this was asked"
+	const where = "on `work`, where an answer is still owed"
 	for _, reply := range []turn.Reply{turn.ToolReply("work"), turn.ToolReply("")} {
 		v := turn.Check(claim("call_meet"), nil, reply, s)
 		if !strings.Contains(v.Correction, `called "call_meet"`) ||

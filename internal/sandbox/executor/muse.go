@@ -60,6 +60,14 @@ func (Muse) Name() string { return MuseName }
 // 1050-second bound was answered whole (measured on 1.4.25).
 func (Muse) MCPCallCeiling() time.Duration { return 0 }
 
+// NamesTool is `mcp__<server>_<nonce>__<tool>` ([writeMuseServers]), the server's
+// name [underscored]; whether a tool's is was not measured, so both are read. A
+// server's name past [museServerNameShown] is shown as a hash, which is none.
+func (Muse) NamesTool(name, server, tool string) bool {
+	opens := "mcp__" + underscored(server) + "_"
+	return noncedTool(name, opens, "__"+tool) || noncedTool(name, opens, "__"+underscored(tool))
+}
+
 // ResidentPeak is measured on 1.4.25 (residentpeak.go): MiB at
 // one turn, then resuming 16, 64, 128 and 256 MiB of session.
 func (Muse) ResidentPeak() ResidentPeak { return measuredPeak("1.4.25", 318, 572, 1207, 2042, 3713) }
@@ -277,8 +285,8 @@ done
 gl=${gm#*:}; gk=; gn=
 while IFS= read -r gx; do case "$gx" in ` + strings.Join(names, "|") + `) gk=1; gt=$(printf '%s' "$gx" | tr - _); case "$gl" in *"\"mcp__${gt}__"*) gn=1 ;; esac ;; esac; done < ` + q(paths.MuseServersAdded()) + ` 2> /dev/null
 [ -n "$gk" ] && [ -z "$gn" ] || return 0
-gf=; gd=$(pwd -P); gr=$(git rev-parse --show-toplevel 2> /dev/null)
-while :; do [ ! -f "$gd/.mcp.json" ] || gf="$gf${gf:+, }$gd/.mcp.json"; case "$gr" in ''|"$gd") break ;; esac; [ "$gd" != / ] || break; gd=$(dirname "$gd"); done
+` + dirUp + `gf=; gd=$(pwd -P); gr=$(git rev-parse --show-toplevel 2> /dev/null)
+while :; do [ ! -f "$gd/.mcp.json" ] || gf="$gf${gf:+, }$gd/.mcp.json"; case "$gr" in ''|"$gd") break ;; esac; [ "$gd" != / ] || break; dirup "$gd"; gd=$dru; done
 [ ! -f ` + settings + ` ] || gf="$gf${gf:+, }"` + settings + `
 gh=$(muse mcp list --user --json < /dev/null 2>&1 | grep -e mcp_configuration_fault -e ' failed (' | head -c 400)
 printf 'crewlet: %s%s. The run was ended as it started.\n' "Muse Code started without Crewlet's MCP server, which the run's notes and tools go through: it leaves out every MCP server, saying nothing, where one entry under mcpServers in a file it reads them from is one it does not take (measured on 1.4.25: a type it does not know, a server with no command or url or with both, a field of the wrong kind, a variable it cannot expand in a url or env), or the file is no JSON object, or the home's settings hold mcp_servers beside it, and no setting of the run's undoes that. Fix or remove the entry in ${gf:-the files it reads (each .mcp.json from the root of the repository down to the start directory, and the settings of the home)}" "${gh:+; Muse says of the settings of the home: $gh}" >&2
@@ -1177,7 +1185,7 @@ func museWiring(paths Paths) string {
 	off := q(paths.MusePluginOff())
 	own := museLeasedPlugin(paths)
 	line(`if [ -f %s ]; then mn=%s; else mn=%s; fi`, q(own.record), paths.MuseOwnPlugin(), museNotesPlugin)
-	line(`[ -e %s ] || muse plugins remove "$mn" --json < /dev/null > /dev/null 2>&1; rm -f %s`, off, installed)
+	line(`hstays || exit 1; [ -e %s ] || muse plugins remove "$mn" --json < /dev/null > /dev/null 2>&1; rm -f %s`, off, installed)
 	line(`if [ ! -e %s ] && [ -f %s ]; then`, off, q(plugin+"/.muse-plugin/plugin.json"))
 	line(`  chmod 0755 %s %s 2> /dev/null`, q(paths.MuseNoteHelper()), q(paths.MuseOwnHook()))
 	line(`  museplug || { museunplugged; rm -f %s; }`, installed)
@@ -1185,8 +1193,8 @@ func museWiring(paths Paths) string {
 	line(`for f in %s/*.json; do`, q(paths.MuseServers()))
 	line(`  [ -f "$f" ] || continue`)
 	line(`  n=${f##*/}; n=${n%%.json}`)
-	line(`  printf '%%s\n' "$n" >> %s`, added)
-	line(`  muse mcp add-json "$n" "$(cat "$f")" --user < /dev/null > /dev/null 2> %s || { echo "crewlet: the MCP server $n could not be added to the run's settings, so the run does not start: $(head -c 400 %s 2> /dev/null)" >&2; exit 1; }`,
+	line(`  printf '%%s\n' "$n" >> %s; mj=$(cat "$f"); hstays || exit 1`, added)
+	line(`  muse mcp add-json "$n" "$mj" --user < /dev/null > /dev/null 2> %s || { echo "crewlet: the MCP server $n could not be added to the run's settings, so the run does not start: $(head -c 400 %s 2> /dev/null)" >&2; exit 1; }`,
 		errs, errs)
 	line(`done`)
 	line(`rm -f %s`, errs)

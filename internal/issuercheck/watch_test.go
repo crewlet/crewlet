@@ -138,16 +138,25 @@ func TestANodeThatStartsWaitsForTheFirstPass(t *testing.T) {
 }
 
 // A PASS IS WRITTEN DOWN ONLY WHERE IT LEFT NOTHING OPEN: not on a list that may lack a
-// session, not where an end failed, not where nobody signed in through the issuer, and
-// it carries when it began. Mutation: write one down whatever it left.
+// session, not where an end failed or somebody past their time hasn't had their chance,
+// not where nobody signed in through the issuer, and it carries when it began. A session
+// this build can't read holds up nothing. Mutation: write one down whatever it left.
 func TestOnlyAFinishedPassIsWrittenDown(t *testing.T) {
 	t.Parallel()
 	for name, c := range map[string]struct {
 		set  func(*rig)
 		want bool
 	}{
-		"nothing left":      {func(r *rig) { r.signIn("jane", "rt") }, true},
-		"a silent issuer":   {func(r *rig) { r.signIn("jane", "rt"); r.issuer.answer = silent }, true},
+		"nothing left":    {func(r *rig) { r.signIn("jane", "rt") }, true},
+		"a silent issuer": {func(r *rig) { r.signIn("jane", "rt"); r.issuer.answer = silent }, false},
+		"inside the grace": {func(r *rig) {
+			r.signIn("jane", "rt")
+			r.issuer.answer, r.grace = silent, 10*time.Hour
+		}, true},
+		"one not read": {func(r *rig) {
+			r.signIn("jane", "rt")
+			r.sessions["old"] = iamdomain.IssuerCheckedSession{Lineage: "old", PersonID: "p-old"}
+		}, true},
 		"nobody signed in":  {func(*rig) {}, false},
 		"a list in part":    {func(r *rig) { r.signIn("jane", "rt"); r.whole = false }, false},
 		"an end that fails": {func(r *rig) { r.signIn("jane", ""); r.duty.o.End = failingEnd }, false},
@@ -171,6 +180,93 @@ func TestOnlyAFinishedPassIsWrittenDown(t *testing.T) {
 			})
 		})
 	}
+}
+
+// ONE PERSON'S TROUBLE HOLDS NO PASS UP: an issuer that now refuses one and is now silent
+// about them, past their time, leaves everybody else's sessions served. Where it confirms
+// nobody else either, the passes stop counting. Mutations: let whoever hasn't had their
+// chance hold it up; let nobody.
+func TestOnePersonsTroubleHoldsNoPassUp(t *testing.T) {
+	t.Parallel()
+	for name, others := range map[string]bool{"the others confirmed": true, "nobody confirmed": false} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				r := newRig(t)
+				r.signIn("ann", "rt")
+				r.signIn("bob", "rt")
+				r.watchFor(r.duty, time.Hour)
+				bob, odd := r.sessions["bob"].Check, false
+				r.issuer.answer = func(_ int, subject string) error {
+					if subject == "bob" && others {
+						return nil
+					}
+					if odd = !odd; odd {
+						return about("consent_required")
+					}
+					return down()
+				}
+				w := r.watch()
+				unknown := false
+				for range 12 * time.Hour / Tick {
+					r.watchFor(r.duty, Tick, w)
+					unknown = unknown || w.Unknown(bob) && r.sessions["bob"].Lineage != ""
+				}
+				if _, served := r.sessions["bob"]; others && (!served || unknown) {
+					t.Errorf("bob, whom the issuer confirms: unknown %v, sessions %v", unknown, r.sessions)
+				}
+				if !others && !unknown && len(r.ended) == 0 {
+					t.Errorf("with nobody confirmed nobody is unknown or ended, sessions %v", r.sessions)
+				}
+			})
+		})
+	}
+}
+
+// WHAT WAS FOUND STANDS WHILE NOBODY ANSWERS THE CLAIM, answers at hand included, or a
+// store that takes no write would clear the figures that say so. Another holder clears
+// them, but for an answer not kept yet, and that is gone once it is written. Mutations:
+// clear all as the lease is lost; keep all; forget the answers at hand.
+func TestTheStandingOutlivesAClaimNobodyAnswers(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		r := newRig(t)
+		r.signInAll(8)
+		time.Sleep(2 * time.Hour)
+		claim, out := r.duty.o.Claim, false
+		r.duty.o.Claim = func(ctx context.Context, wanted bool) (bool, error) {
+			if out {
+				return false, errors.New("the store can't be reached")
+			}
+			return claim(ctx, wanted)
+		}
+		r.noWritesUntil = time.Now().Add(24 * time.Hour)
+		r.stepFor(r.duty, Tick)
+		found := r.duty.Standing()
+		if !found.Held || found.SignIns != 8 || found.Unanswered == 0 || found.Unkept != 1 {
+			t.Fatalf("the premise's standing is %+v", found)
+		}
+		out = true
+		for minute := range 60 {
+			time.Sleep(Tick)
+			if err := r.duty.Step(t.Context()); err == nil {
+				t.Fatal("a claim nobody answered passed")
+			}
+			if s := r.duty.Standing(); s != found {
+				t.Fatalf("minute %d without an answer to the claim: %+v, want %+v", minute, s, found)
+			}
+		}
+		out, r.holder = false, r.node(r.issuer, binding{})
+		r.stepFor(r.duty, Tick)
+		if s := r.duty.Standing(); s != (Standing{Unkept: 1}) {
+			t.Errorf("beside another holder: %+v, want the answer at hand alone", s)
+		}
+		r.noWritesUntil = time.Time{}
+		r.stepFor(r.duty, Tick)
+		if s := r.duty.Standing(); s != (Standing{}) {
+			t.Errorf("once it is written: %+v, want nothing", s)
+		}
+	})
 }
 
 func failingEnd(context.Context, iamdomain.IssuerCheckedSession, Why) error {

@@ -930,7 +930,7 @@ func TestAnEndedRunSaysItsBoxIsStillBeingKept(t *testing.T) {
 	if got := keeping(); got != true {
 		t.Errorf("an ended run whose box is not decided on says keeping_box %v, want true", got)
 	}
-	if marked, err := store.MarkBoxDone(t.Context(), "t1", decided.Ending.ID); err != nil || !marked {
+	if marked, err := store.MarkBoxDone(t.Context(), "t1", decided.Ending.ID, ""); err != nil || !marked {
 		t.Fatalf("MarkBoxDone = %v, %v", marked, err)
 	}
 	if got := keeping(); got != false {

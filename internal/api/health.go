@@ -246,8 +246,12 @@ type HealthIssuerChecks struct {
 	SignIns int `json:"sign_ins"`
 	// Unanswered is how many of them the issuer has not confirmed for over an hour.
 	Unanswered int `json:"unanswered"`
-	// Unasked is how many the issuer can't be asked about, no refresh token being kept.
+	// Unasked is how many the issuer can't be asked about, no refresh token of its being
+	// kept.
 	Unasked int `json:"unasked"`
+	// Unkept is how many of its answers the coordination store hasn't taken, for which
+	// nobody else is asked about.
+	Unkept int `json:"unkept"`
 	// Waiting is how many no node has asked about again for over an hour: their
 	// sessions are answered `503` once the grace is over too.
 	Waiting int `json:"waiting"`
@@ -256,16 +260,17 @@ type HealthIssuerChecks struct {
 }
 
 // issuerUnaskedDetail is [HealthIssuerChecks.Detail].
-const issuerUnaskedDetail = "The issuer gave no refresh token with some sign-ins, so their sessions end an hour " +
-	"and sign_in.issuer_grace_seconds after signing in. If it gives one only for offline_access, set " +
-	"api.auth.oidc.offline_access to true"
+const issuerUnaskedDetail = "There is no refresh token to ask the issuer with for some sign-ins, so their sessions " +
+	"end an hour and sign_in.issuer_grace_seconds after it last confirmed them. If it gives one only for " +
+	"offline_access, set api.auth.oidc.offline_access to true. After a change of issuer or client, the sign-ins " +
+	"before it are such ones"
 
 // issuerWaitingDetail is that where no node asks the issuer again.
 const issuerWaitingDetail = "No node has asked the issuer again for over an hour. One that writes, serves the API with " +
-	"api.auth.oidc set and holds sound identity data has to run"
+	"api.auth.oidc set and holds sound identity data has to run, and the coordination store has to take its writes"
 
-// issuerChecksHealth is that on the node holding the duty, and on every node while
-// sign-ins wait for one to hold it.
+// issuerChecksHealth is that on the node holding the duty, on one with answers the store
+// hasn't taken, and on every node while sign-ins wait for one to hold it.
 func (a *App) issuerChecksHealth() *HealthIssuerChecks {
 	var stands issuercheck.Standing
 	if a.issuerChecks != nil {
@@ -275,11 +280,11 @@ func (a *App) issuerChecksHealth() *HealthIssuerChecks {
 	if a.issuerWatch != nil {
 		waiting = a.issuerWatch.Waiting()
 	}
-	if !stands.Held && waiting == 0 {
+	if !stands.Held && stands.Unkept == 0 && waiting == 0 {
 		return nil
 	}
 	out := &HealthIssuerChecks{SignIns: max(stands.SignIns, waiting), Unanswered: stands.Unanswered,
-		Unasked: stands.Unasked, Waiting: waiting}
+		Unasked: stands.Unasked, Unkept: stands.Unkept, Waiting: waiting}
 	switch {
 	case waiting > 0:
 		out.Detail = issuerWaitingDetail

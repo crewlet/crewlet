@@ -333,7 +333,9 @@ Usage:
   crewlet fleet set <node> <setting>=<value> …
                               Change a node's settings file and restart it with that,
                               which it keeps once it is at work again (-check says
-                              only what would change)
+                              only what would change), or once somebody who got in
+                              says so (-keep), where it moves who gets in and no
+                              other node takes requests
   crewlet fleet broker <cmd>  The fleet broker's members, as the nodes advertise them
                               and as its metadata group counts them: list, and
                               remove a member that is gone for good
@@ -1198,7 +1200,8 @@ func runEngine(args []string, stderr io.Writer, bind bindFunc, parent enginepare
 		func(ctx context.Context, opts engine.Options) (*engine.Engine, error) {
 			opts.Metrics, opts.NextStart, opts.Mode, opts.AskedMode = recorder, nextStart, nodeMode, asked
 			opts.Process, opts.HasParent, opts.GoesDown = start.process, parent.Beside(), start.goesDown
-			opts.SettingsFile = flags.settingsFile(read.file)
+			opts.Closes, opts.SettingsFile = start.file.closes, flags.settingsFile(read.file)
+			opts.SettingsFile.Keep = start.keep
 			// By the program that would make it, as whatever starts the node again would.
 			opts.CheckStart = func(ctx context.Context, file string) error {
 				return engineparent.Check(ctx, installed, flags.startedBy(cmp.Or(file, *flags.cfg.bootstrap), true)...)
@@ -1317,7 +1320,7 @@ func runEngine(args []string, stderr io.Writer, bind bindFunc, parent enginepare
 		return err
 	}
 	start.started = true
-	go start.follow(ctx, e.AtWork(), log)
+	go start.follow(ctx, e.AtWork(), e.GoBack, log)
 
 	// Started only once serving: a mid-boot reconcile would apply an epoch to
 	// a node that has claimed nothing.

@@ -15,6 +15,7 @@ import (
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/jsprovision"
 	"github.com/crewlet/crewlet/internal/queue/jetstream"
+	"github.com/crewlet/crewlet/internal/seat/placement"
 	"github.com/crewlet/crewlet/internal/settingsfile"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/words"
@@ -51,6 +52,9 @@ type SettingsChanged struct {
 	Moves []config.SettingMove
 	// Warnings are those of the changed file, and which of them it brings.
 	Warnings []config.CheckedWarning
+	// NeedsKeeping is that the node goes back to what it had unless somebody who gets in with the change has it keep
+	// that ([FleetNodes.KeepSettings]).
+	NeedsKeeping bool
 	// Away is what the node says of itself from then on, nil where it does nothing.
 	Away *AwayNode
 }
@@ -99,6 +103,10 @@ type settingsJudged struct {
 	// base is what the file holds, and text what it is to hold.
 	base, text []byte
 	moves      []config.SettingMove
+	// since is the path of all that isn't as the node last got to work with it: more than moves, where this joins a
+	// change that wasn't tried yet. needsKeeping is [Engine.needsKeeping] of that.
+	since        []string
+	needsKeeping bool
 	// was and is are what the node runs with by the one and by the other, its command line over both. was is nil where the
 	// node couldn't be started with it.
 	was, is *config.Bootstrap
@@ -156,7 +164,12 @@ func (s *SettingsFile) judge(node string, runs bool, c SettingsChange) (settings
 	if held, unread := lies.file.Change(map[string]any{}, nil); unread == nil && s.Over(held.Is) == nil {
 		out.was = held.Is
 	}
-	return out, nil
+	proven, err := s.File.Proven(node)
+	if err != nil {
+		return none, err
+	}
+	out.since, err = config.SettingsBetween(proven.Text(), out.text)
+	return out, err
 }
 
 // patch is [SettingsChange.Patch] read, each number as it was written.
@@ -178,19 +191,10 @@ func refusedSettings(err error) error {
 	return &SettingsInvalid{Problems: config.Problems(err)}
 }
 
-// make has the file hold what was judged, for by. What it is to be known for is all that isn't as the node last got to
-// work with it: more than this change, where that joins one that wasn't tried yet.
+// make has the file hold what was judged, for by.
 func (s *SettingsFile) make(node string, judged settingsJudged, by iam.Actor, at time.Time) error {
-	proven, err := s.File.Proven(node)
-	if err != nil {
-		return err
-	}
-	settings, err := config.SettingsBetween(proven.Text(), judged.text)
-	if err != nil {
-		return err
-	}
-	err = s.File.Make(node, judged.base, judged.text, settingsfile.Asked{By: by.Name, ByKind: by.Kind,
-		OperatorID: by.OperatorID, At: at.UTC(), Settings: settings})
+	err := s.File.Make(node, judged.base, judged.text, settingsfile.Asked{By: by.Name, ByKind: by.Kind,
+		OperatorID: by.OperatorID, At: at.UTC(), Settings: judged.since, NeedsKeeping: judged.needsKeeping})
 	// WHAT WASN'T SO AS IT WAS JUDGED, a moment ago.
 	fixed, isFixed := errors.AsType[*settingsfile.Fixed](err)
 	switch {
@@ -206,8 +210,9 @@ func (s *SettingsFile) make(node string, judged settingsJudged, by iam.Actor, at
 
 // settingsOutcome is what comes of a change, as the node that judged it says so.
 type settingsOutcome struct {
-	Moves    []config.SettingMove    `json:"moves"`
-	Warnings []config.CheckedWarning `json:"warnings"`
+	Moves        []config.SettingMove    `json:"moves"`
+	Warnings     []config.CheckedWarning `json:"warnings"`
+	NeedsKeeping bool                    `json:"needs_keeping"`
 	// entry is what that node says of itself from then on, nil where it does nothing.
 	entry *coord.NodeAway
 }
@@ -234,18 +239,24 @@ func (e *Engine) changeSettings(ctx context.Context, c SettingsChange, from stri
 		return none, err
 	}
 	if err = e.sparesSettings(ctx, judged); err != nil && (!c.Force || isRefused(err)) {
-		return none, err
+		return none, e.unchanged(ctx, err)
 	}
 	starts := func(ctx context.Context) error { return e.startsWith(ctx, judged.text) }
 	if t.again || c.Force {
 		err = undecided(starts(ctx))
 	} else {
-		err = e.mayGo(ctx, t.entry.Reason, starts)
+		err = e.mayGo(ctx, &t, starts)
 	}
-	if _, fails := errors.AsType[*WouldNotStart](err); err != nil && (!c.Force || fails) {
-		return none, err
+	if err != nil && (!c.Force || isRefused(err)) {
+		return none, e.unchanged(ctx, err)
 	}
-	out := settingsOutcome{Moves: judged.moves, Warnings: e.settingsWarnings(ctx, judged)}
+	// BOUNDED, both at once, or who the others are keeps a node from going whose list of streams stopped: no lease is
+	// read then.
+	others, read := context.WithTimeout(ctx, placeWait)
+	defer read()
+	judged.needsKeeping = e.needsKeeping(others, judged)
+	out := settingsOutcome{Moves: judged.moves, Warnings: e.settingsWarnings(others, judged),
+		NeedsKeeping: judged.needsKeeping}
 	if c.Check {
 		return out, nil
 	}
@@ -260,10 +271,20 @@ func (e *Engine) changeSettings(ctx context.Context, c SettingsChange, from stri
 	return out, nil
 }
 
-// isRefused reports whether err is a rule that settings break, which nothing gets past.
+// isRefused reports whether err is a rule that settings break, or a start that they fail, which nothing gets past.
 func isRefused(err error) bool {
-	_, is := errors.AsType[*SettingsInvalid](err)
-	return is
+	_, breaks := errors.AsType[*SettingsInvalid](err)
+	_, fails := errors.AsType[*WouldNotStart](err)
+	return breaks || fails
+}
+
+// unchanged is err, for which this node keeps its settings and doesn't restart, as a restart's refusal is where force gets
+// past it: beside what the node's copies hold.
+func (e *Engine) unchanged(ctx context.Context, err error) error {
+	if isRefused(err) {
+		return err
+	}
+	return e.besideItsCopies(ctx, err)
 }
 
 // sparesSettings is nil where the changed settings leave the company and the broker what they need of this node: a role
@@ -274,8 +295,15 @@ func (e *Engine) sparesSettings(ctx context.Context, judged settingsJudged) erro
 			return err
 		}
 	}
-	if judged.moved("node.roles") {
-		return undecided(e.rolesSpare(ctx, judged.is.Profile(e.id).Roles.Has))
+	if judged.moved("node.roles") || judged.moved("api.port") {
+		// BOUNDED, as in [Engine.changeSettings], or nothing is left to check the file's start in, which holds a change
+		// that is forced as well.
+		others, read := context.WithTimeout(ctx, placeWait)
+		defer read()
+		roles := judged.is.Profile(e.id).Roles
+		return undecided(e.rolesSpare(others, func(role placement.NodeRole) bool {
+			return roles.Has(role) && (role != placement.RoleIngress || takesRequests(judged.is, e.id))
+		}))
 	}
 	return nil
 }
@@ -328,8 +356,12 @@ func (e *Engine) settingsWarnings(ctx context.Context, judged settingsJudged) []
 		others = words.AndMore(names, namesSaid)
 	}
 	for _, move := range alike {
+		then := "Change it on "
+		if config.Entrance(move.Path) {
+			then = "Sign in at this one with it first, then change it on "
+		}
 		out = append(out, config.CheckedWarning{Introduced: true, Warning: config.AdvisoryAt(move.Path,
-			"whichever node a request reaches goes by its own, so the whole fleet should have this alike. Change it on "+
+			"whichever node a request reaches goes by its own, so the whole fleet should have this alike. "+then+
 				others+" as well, one after another")})
 	}
 	return out
@@ -341,24 +373,23 @@ const nodeChangesSettings NodeOp = "change"
 
 // settingsRequest is what a [nodeRequest] asks for beside what an order does.
 type settingsRequest struct {
-	Patch   json.RawMessage `json:"patch"`
-	Base    string          `json:"base,omitempty"`
-	Check   bool            `json:"check,omitempty"`
-	Trusted bool            `json:"trusted,omitempty"`
+	Patch json.RawMessage `json:"patch"`
+	Base  string          `json:"base,omitempty"`
+	Check bool            `json:"check,omitempty"`
 }
 
 // changeRequest is the request that says c ([nodeRequest.change]).
 func changeRequest(c SettingsChange) nodeRequest {
 	req := orderRequest(NodeOrder{Op: nodeChangesSettings, Now: c.Now, Force: c.Force, By: c.By})
-	req.Change = &settingsRequest{Patch: c.Patch, Base: c.Base, Check: c.Check, Trusted: c.Trusted}
+	req.Trusted, req.Change = c.Trusted, &settingsRequest{Patch: c.Patch, Base: c.Base, Check: c.Check}
 	return req
 }
 
 func (r nodeRequest) change() SettingsChange {
 	order := r.order()
-	out := SettingsChange{Now: order.Now, Force: order.Force, By: order.By}
+	out := SettingsChange{Trusted: r.Trusted, Now: order.Now, Force: order.Force, By: order.By}
 	if what := r.Change; what != nil {
-		out.Patch, out.Base, out.Check, out.Trusted = what.Patch, what.Base, what.Check, what.Trusted
+		out.Patch, out.Base, out.Check = what.Patch, what.Base, what.Check
 	}
 	return out
 }
@@ -387,7 +418,7 @@ func (f *FleetNodes) Change(ctx context.Context, node string, c SettingsChange) 
 }
 
 func (f *FleetNodes) changed(node string, out settingsOutcome) SettingsChanged {
-	changed := SettingsChanged{Node: node, Moves: out.Moves, Warnings: out.Warnings}
+	changed := SettingsChanged{Node: node, Moves: out.Moves, Warnings: out.Warnings, NeedsKeeping: out.NeedsKeeping}
 	if out.entry != nil {
 		away := awayNode(*out.entry, f.e.FleetTime())
 		changed.Away = &away

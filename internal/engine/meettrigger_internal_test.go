@@ -77,7 +77,7 @@ func TestAMeetsMessageIsReadAsItsSeatsForItsCallersWork(t *testing.T) {
 	}
 
 	word := said
-	word.From, word.FromTurn, word.AsksAnswer, word.Closing = "", "", false, true
+	word.From, word.FromTurn, word.AsksAnswer, word.Kind = "", "", false, types.MeetKindClosing
 	closing := events.New(word, events.TraceContext{})
 	if got := requesterOf([]*events.Event{closing}, nil, "swe"); got != "" {
 		t.Errorf("the engine's word names requester %q", got)

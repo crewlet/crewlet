@@ -753,6 +753,10 @@ removal reaches](../concepts/identity-and-access.md#removing-somebody-erases-wha
 - **Do not restore a KV estate into a running fleet** (the epoch rewind
   above).
 - **Do not back the keyring up beside the data it seals.**
+- **Do not start a copy of a running company with its `api.auth.oidc`.** The
+  backup holds what the issuer is asked again with about each sign-in, and an
+  issuer that sees one asked with twice may end it: take the block out of the
+  copy's `crewlet.yaml`.
 
 ## Filesystem snapshots — the other online option
 

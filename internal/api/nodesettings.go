@@ -37,7 +37,7 @@ func (a *App) serveNodeSettings(w http.ResponseWriter, r *http.Request) {
 func answerNodeSettings(w http.ResponseWriter, r *http.Request, says engine.NodeSettings, err error) {
 	w.Header().Set("Cache-Control", "no-store")
 	if err != nil {
-		refusal := RenderNodeSettingsRefusal(err)
+		refusal := RenderNodeSettingsRefusal(r.PathValue("node"), err)
 		log.WarnContext(r.Context(), "api_node_settings_unread", "node", r.PathValue("node"), "code", refusal.Code,
 			"error", err)
 		refusal.Write(w)
@@ -57,11 +57,11 @@ func answerNodeSettings(w http.ResponseWriter, r *http.Request, says engine.Node
 	writeJSON(w, http.StatusOK, nodeSettings{NodeSettings: says, Refusal: unchangedFor(says.Refusal)})
 }
 
-// RenderNodeSettingsRefusal renders err, which kept a node's settings from being read. AS AN ORDER'S REFUSAL IS
+// RenderNodeSettingsRefusal renders err, which kept node's settings from being read. AS AN ORDER'S REFUSAL IS
 // ([RenderNodeRefusal]), whose codes say the same of a node here, but that nothing was asked for that the node
 // may be doing.
-func RenderNodeSettingsRefusal(err error) FleetRefusal {
-	refusal, known := RenderNodeRefusal(err)
+func RenderNodeSettingsRefusal(node string, err error) FleetRefusal {
+	refusal, known := RenderNodeRefusal(node, err)
 	switch {
 	case !known:
 		return FleetRefusal{Status: http.StatusInternalServerError, Code: httpjson.CodeNodeSettingsFailed,
@@ -100,7 +100,9 @@ func renderSettingsRefusal(why *engine.SettingsRefusal) (code httpjson.Code, fie
 		code, hint = httpjson.CodeNodeSettingsByHand, theirs
 	case engine.SettingsChanging:
 		code, byHand = httpjson.CodeNodeSettingsChanging, false
-		hint = "wait until the node is at work, or has gone back to the settings before"
+		if hint = "wait until the node is at work, or has gone back to the settings before"; why.AtWork {
+			hint = "have the node keep that first, or restart it to have it go back"
+		}
 	case engine.SettingsEdited:
 		code, byHand = httpjson.CodeNodeSettingsEdited, false
 		hint = "restart the node, which then runs with what the file says"

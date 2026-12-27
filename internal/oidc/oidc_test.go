@@ -141,9 +141,9 @@ func TestASignInVerifiesUnderEveryKeyTypeTheEngineAccepts(t *testing.T) {
 			if err != nil {
 				t.Fatalf("Redeem: %v", err)
 			}
-			want := oidc.Identity{Issuer: r.issuer.URL, Subject: r.issuer.Subject(clientID, jane.Key),
+			want := oidc.Identity{Issuer: r.issuer.URL, ClientID: clientID, Subject: r.issuer.Subject(clientID, jane.Key),
 				Email: jane.Email, SessionID: "sid-1", Refresh: id.Refresh}
-			if id != want || id.Refresh == "" {
+			if id != want || id.Refresh.Token == "" {
 				t.Errorf("identity %+v, want %+v", id, want)
 			}
 		})

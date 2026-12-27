@@ -32,7 +32,8 @@ func (f *FleetStore) IssuerCheck(ctx context.Context, id uuid.UUID) (coord.Issue
 	return c, err == nil, err
 }
 
-// ListIssuerChecks returns every check, ordered by id.
+// ListIssuerChecks returns every check, ordered by id. ONE THAT DOESN'T DECODE is left
+// out and logged, the others being whole: read by itself, it is an error.
 func (f *FleetStore) ListIssuerChecks(ctx context.Context) ([]coord.IssuerCheck, error) {
 	var out []coord.IssuerCheck
 	err := f.eachUnder(ctx, f.issuerChecks, coord.DocumentFilter(coord.IssuerCheckClass), "the issuer checks",
@@ -42,8 +43,13 @@ func (f *FleetStore) ListIssuerChecks(ctx context.Context) ([]coord.IssuerCheck,
 				return nil
 			}
 			c, err := issuerCheckOf(id, kve)
+			if err != nil {
+				log.WarnContext(ctx, "coord_kv_undecodable_record", "bucket", f.issuerChecks.Bucket(),
+					"key", kve.Key(), "error", err.Error())
+				return nil
+			}
 			out = append(out, c)
-			return err
+			return nil
 		})
 	if err != nil {
 		return nil, err

@@ -15,6 +15,7 @@ import (
 	"github.com/crewlet/crewlet/internal/engine"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/iam"
+	"github.com/crewlet/crewlet/internal/settingsfile"
 	"github.com/crewlet/crewlet/internal/words"
 )
 
@@ -27,8 +28,12 @@ import (
 // settingsChangeMax is the most that is read of one, many times a whole settings file, which is a few KiB.
 const settingsChangeMax = 256 << 10
 
-// opSettingsChange is what the log and the audit call it, beside the orders' own names ([engine.NodeOps]).
-const opSettingsChange = "change"
+// opSettingsChange and opSettingsKeep are what the log and the audit call the two, beside the orders' own names
+// ([engine.NodeOps]).
+const (
+	opSettingsChange = "change"
+	opSettingsKeep   = "keep"
+)
 
 // nodeSettingsChanged is the answer to a change that the node makes, or would make.
 type nodeSettingsChanged struct {
@@ -39,6 +44,8 @@ type nodeSettingsChanged struct {
 	Moves   []config.SettingMove `json:"moves"`
 	// Warnings are about the whole changed file, each saying whether the change introduces it.
 	Warnings []config.CheckedWarning `json:"warnings"`
+	// NeedsKeeping is whether the node, once it is at work with that, goes back unless somebody has it keep it.
+	NeedsKeeping bool `json:"needs_keeping"`
 	// Away is the node's entry of GET /fleet's `away`, null where it restarts for nothing.
 	Away *engine.AwayNode `json:"away"`
 }
@@ -63,14 +70,11 @@ func (a *App) changeNodeSettings(w http.ResponseWriter, r *http.Request) {
 	}
 	change := asked.change
 	change.By = iam.ActorFor(caller)
-	// WHAT ONLY A PERSON CHANGES the node with the file alone can say, so whoever asks is judged for it beforehand and
-	// the node is told what came of that.
-	trusted := authz.Decide(r.Context(), caller, authz.ActionFleetTrust, authz.Object{Kind: authz.KindCompany},
-		authz.NoChart{}, a.fleet)
+	trusted := a.trusts(r.Context(), caller)
 	change.Trusted = trusted.Allowed
 	// WithoutCancel, as [App.serveNodeOrder] has it.
 	out, err := a.fleetNodes.Change(context.WithoutCancel(r.Context()), asked.node, change)
-	refusal := renderChangeRefusal(err, asked.patch, trusted)
+	refusal := renderChangeRefusal(asked.node, err, asked.patch, trusted)
 	settings := config.SettingsNamed(asked.patch)
 	said := []any{"by", change.By.Name, "operator", change.By.OperatorID, "node", asked.node, "op", opSettingsChange,
 		"settings", settings, "now", change.Now, "force", change.Force}
@@ -93,7 +97,67 @@ func (a *App) changeNodeSettings(w http.ResponseWriter, r *http.Request) {
 		status = http.StatusAccepted
 	}
 	writeJSON(w, status, nodeSettingsChanged{Node: out.Node, Changed: len(out.Moves) > 0, Moves: out.Moves,
-		Warnings: out.Warnings, Away: out.Away})
+		Warnings: out.Warnings, NeedsKeeping: out.NeedsKeeping, Away: out.Away})
+}
+
+// trusts is whether caller may change what only a person changes. WHAT THAT IS the node with the file alone can say, so
+// whoever asks is judged for it beforehand and the node is told what came of that.
+func (a *App) trusts(ctx context.Context, caller iam.Principal) authz.Decision {
+	return authz.Decide(ctx, caller, authz.ActionFleetTrust, authz.Object{Kind: authz.KindCompany}, authz.NoChart{}, a.fleet)
+}
+
+// nodeSettingsKept is the answer to a node having been told to keep a change of its settings.
+type nodeSettingsKept struct {
+	Node string `json:"node"`
+	// Change is the change, as GET answers it.
+	Change *settingsfile.Change `json:"change"`
+}
+
+// keepNodeSettings has a node keep the change of its settings that it is at work with: POST /fleet/settings/{node}/keep,
+// without a body. WHOEVER ASKS GOT IN with those settings, which is all that the node waits for ([engine.SettingsKeep]).
+func (a *App) keepNodeSettings(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	node, ok := nodeNamed(w, r)
+	if !ok {
+		return
+	}
+	caller, ok := auth.Caller(w, r)
+	if !ok {
+		return
+	}
+	by, trusted := iam.ActorFor(caller), a.trusts(r.Context(), caller)
+	kept, err := a.fleetNodes.KeepSettings(context.WithoutCancel(r.Context()), node,
+		engine.SettingsKeep{Trusted: trusted.Allowed, By: by})
+	refusal := renderKeepRefusal(node, err, trusted)
+	record := types.NodeOrdered{Ordered: node, Action: opSettingsKeep}
+	if err == nil {
+		record.Settings = kept.Settings
+	}
+	said := []any{"by", by.Name, "operator", by.OperatorID, "node", node, "op", opSettingsKeep, "settings", record.Settings}
+	a.auditNodeOrder(r, by, record, err, refusal)
+	if err != nil {
+		log.WarnContext(r.Context(), "api_node_order_refused", append(said, "code", refusal.Code, "error", err)...)
+		refusal.Write(w)
+		return
+	}
+	log.WarnContext(r.Context(), "api_node_ordered", said...)
+	writeJSON(w, http.StatusOK, nodeSettingsKept{Node: node, Change: kept})
+}
+
+// renderKeepRefusal renders err, for which node wasn't told to keep its settings, as [renderChangeRefusal] does.
+func renderKeepRefusal(node string, err error, trusted authz.Decision) FleetRefusal {
+	if errors.Is(err, engine.ErrNothingToKeep) {
+		return FleetRefusal{Status: http.StatusConflict, Code: httpjson.CodeNodeSettingsNothingToKeep,
+			Fields: httpjson.Detail{"detail": err.Error(),
+				"hint": "read the node's settings: `change` says what came of the last change"}}
+	}
+	if persons, are := errors.AsType[*engine.PersonOnly](err); are {
+		return renderPersonOnly(persons, trusted, func(settings string) string {
+			return "only an administrator signed in as themselves has a node keep a change of who gets in to it and what " +
+				"it trusts, and this one changed " + settings + "; confirm who you are and send it again"
+		})
+	}
+	return renderChangeRefusal(node, err, nil, trusted)
 }
 
 // settingsAskedOf is what r asks to change in the settings of which node, less who asks. False is a request that asks
@@ -172,9 +236,9 @@ func settingsBase(w http.ResponseWriter, r *http.Request) (string, bool) {
 	return tag, true
 }
 
-// renderChangeRefusal renders err, for which a node's settings weren't changed. patch is the change as it was sent, for
+// renderChangeRefusal renders err, for which the settings of node weren't changed. patch is the change as it was sent, for
 // whoever has to make it by hand, and trusted what was decided of whoever asks about what only a person changes.
-func renderChangeRefusal(err error, patch map[string]any, trusted authz.Decision) FleetRefusal {
+func renderChangeRefusal(node string, err error, patch map[string]any, trusted authz.Decision) FleetRefusal {
 	conflict := func(code httpjson.Code, fields httpjson.Detail) FleetRefusal {
 		return FleetRefusal{Status: http.StatusConflict, Code: code, Fields: fields}
 	}
@@ -195,7 +259,10 @@ func renderChangeRefusal(err error, patch map[string]any, trusted authz.Decision
 			"settings": settingPaths(steps.Moves),
 			"hint":     "leave that out of the change, and follow the steps on the page that the detail names"})
 	case errors.As(err, &persons):
-		return renderPersonOnly(persons, trusted)
+		return renderPersonOnly(persons, trusted, func(settings string) string {
+			return "only an administrator signed in as themselves changes who gets in to a node and what it trusts, and " +
+				"this would change " + settings + "; confirm who you are and send it again, or leave that out"
+		})
 	case errors.Is(err, engine.ErrSettingsMoved):
 		return FleetRefusal{Status: http.StatusPreconditionFailed, Code: httpjson.CodeVersionMoved, Fields: httpjson.Detail{
 			"detail": "the node's settings aren't what If-Match names any more",
@@ -217,7 +284,7 @@ func renderChangeRefusal(err error, patch map[string]any, trusted authz.Decision
 		return conflict(httpjson.CodeNodeWouldNotStart, httpjson.Detail{"detail": fails.Why(),
 			"hint": "the file is as it was. Put that right and send the change again"})
 	}
-	if refusal, known := RenderNodeRefusal(err); known {
+	if refusal, known := RenderNodeRefusal(node, err); known {
 		return refusal
 	}
 	return FleetRefusal{Status: http.StatusInternalServerError, Code: httpjson.CodeNodeSettingsFailed,
@@ -225,8 +292,8 @@ func renderChangeRefusal(err error, patch map[string]any, trusted authz.Decision
 }
 
 // renderPersonOnly is the authority table's own refusal for the settings in a change that only a person changes, naming
-// them, with what Ask Crewlet's model tells its person where the request was its.
-func renderPersonOnly(persons *engine.PersonOnly, d authz.Decision) FleetRefusal {
+// them, with what hint says of them, and what Ask Crewlet's model tells its person where the request was its.
+func renderPersonOnly(persons *engine.PersonOnly, d authz.Decision, hint func(settings string) string) FleetRefusal {
 	if d.Unknown() {
 		return FleetRefusal{Status: http.StatusServiceUnavailable, Code: httpjson.CodeUnavailable,
 			RetryAfter: authz.RetryUndecidedSeconds}
@@ -244,8 +311,7 @@ func renderPersonOnly(persons *engine.PersonOnly, d authz.Decision) FleetRefusal
 	for i, path := range paths {
 		said[i] = words.Said(path)
 	}
-	fields["hint"] = "only an administrator signed in as themselves changes who gets in to a node and what it trusts, and " +
-		"this would change " + words.And(said) + "; confirm who you are and send it again, or leave that out"
+	fields["hint"] = hint(words.And(said))
 	return FleetRefusal{Status: status, Code: code, Fields: fields}
 }
 

@@ -26,8 +26,8 @@ func renewing(t *testing.T, how oidctest.Refreshing) (rig, oidc.Identity) {
 	return r, id
 }
 
-func (r rig) renew(id oidc.Identity) (oidc.RefreshToken, error) {
-	return r.rp.Renew(context.Background(), id.Refresh, id.Subject)
+func (r rig) renew(id oidc.Identity) (oidc.Refresh, error) {
+	return r.rp.Renew(context.Background(), id.Refresh.Token, id.Subject)
 }
 
 // A SESSION THAT STANDS IS ASKED ABOUT AGAIN AND AGAIN, with the token each answer
@@ -117,7 +117,7 @@ func TestOnlyTheIssuersWordAboutThePersonEndsASession(t *testing.T) {
 			if silent := errors.Is(err, oidc.ErrUnreachable); silent != (!c.ended && c.reason == "") {
 				t.Errorf("answered as a silent issuer: %v (%v)", silent, err)
 			}
-			saysNothingItHeld(t, err, r.issuer.LastIDToken(), id.Subject, string(id.Refresh), "sub-mallory")
+			saysNothingItHeld(t, err, r.issuer.LastIDToken(), id.Subject, string(id.Refresh.Token), "sub-mallory")
 		})
 	}
 }
@@ -130,7 +130,7 @@ func TestARotatedTokenIsAnsweredBesideAnIDTokenThatFails(t *testing.T) {
 	r, id := renewing(t, oidctest.Refreshing{})
 	r.issuer.Reshape(func(tok *oidctest.Token) { tok.Claims["aud"] = "other-company" })
 	next, err := r.renew(id)
-	if reasonOf(err) != oidc.ReasonAudience || next == id.Refresh || next == "" {
+	if reasonOf(err) != oidc.ReasonAudience || next.Token == id.Refresh.Token || next.Token == "" {
 		t.Fatalf("the renewal answered (new token: %v), %v, want the new token and the audience refused",
 			next != id.Refresh, err)
 	}
@@ -174,7 +174,7 @@ func TestOfflineAccessIsAskedForOnlyAsConfigured(t *testing.T) {
 			if err != nil {
 				t.Fatalf("Redeem: %v", err)
 			}
-			if got := id.Refresh != ""; got != offline {
+			if got := id.Refresh.Token != ""; got != offline {
 				t.Fatalf("the sign-in was given a refresh token: %v, want %v", got, offline)
 			}
 			if !offline {
@@ -197,10 +197,10 @@ func TestARefreshTokenIsNeverPrinted(t *testing.T) {
 	t.Parallel()
 	_, id := renewing(t, oidctest.Refreshing{})
 	var logged strings.Builder
-	slog.New(slog.NewTextHandler(&logged, nil)).Info("x", "token", id.Refresh, "identity", id)
-	for _, said := range []string{fmt.Sprint(id), fmt.Sprintf("%+v|%#v|%s|%q", id, id, id.Refresh, id.Refresh), logged.String()} {
-		if strings.Contains(said, string(id.Refresh)) {
-			t.Errorf("a refresh token is printed: %s", strings.ReplaceAll(said, string(id.Refresh), "<it>"))
+	slog.New(slog.NewTextHandler(&logged, nil)).Info("x", "token", id.Refresh.Token, "identity", id)
+	for _, said := range []string{fmt.Sprint(id), fmt.Sprintf("%+v|%#v|%s|%q", id, id, id.Refresh.Token, id.Refresh.Token), logged.String()} {
+		if strings.Contains(said, string(id.Refresh.Token)) {
+			t.Errorf("a refresh token is printed: %s", strings.ReplaceAll(said, string(id.Refresh.Token), "<it>"))
 		}
 	}
 }
@@ -216,5 +216,47 @@ func TestARenewalNeedsItsTokenAndSubject(t *testing.T) {
 	}
 	if got := r.issuer.Served("/token"); got != served {
 		t.Errorf("the issuer was asked %d times", got-served)
+	}
+}
+
+// WHAT THE ISSUER SAYS A TOKEN LIVES IS ANSWERED WITH IT, at the sign-in and at each
+// renewal, and a token left past it is over. An issuer that says nothing, or nothing
+// that makes sense, is never refused for it. Mutations: read it off one answer alone;
+// fail the answer on a value that is no number.
+func TestATokensLifeIsAnsweredWithIt(t *testing.T) {
+	t.Parallel()
+	const idle = 30 * time.Minute
+	r, id := renewing(t, oidctest.Refreshing{Idle: idle})
+	if id.Refresh.Lasts != idle {
+		t.Errorf("the sign-in's token lasts %v, want %v", id.Refresh.Lasts, idle)
+	}
+	for i := range 3 {
+		r.clock.advance(idle - time.Minute)
+		next, err := r.renew(id)
+		if err != nil || next.Lasts != idle {
+			t.Fatalf("renewal %d: %v, lasts %v, want %v", i+1, err, next.Lasts, idle)
+		}
+		id.Refresh = next
+	}
+	r.issuer.Refresh(oidctest.Refreshing{Idle: idle, Unstated: true})
+	next, err := r.renew(id)
+	if err != nil || next.Lasts != 0 {
+		t.Fatalf("a renewal that states nothing: %v, lasts %v, want none", err, next.Lasts)
+	}
+	id.Refresh = next
+	r.clock.advance(idle)
+	if _, err := r.renew(id); !errors.Is(err, oidc.ErrEnded) {
+		t.Errorf("a token left past its life: %v, want ErrEnded", err)
+	}
+}
+
+// A NEW TOKEN THAT CAN'T BE KEPT LEAVES NONE TO ASK WITH: the issuer has spent the one it
+// replaces, which asked with again would end the sign-in. Mutation: answer the old one.
+func TestANewTokenThatCantBeKeptLeavesNone(t *testing.T) {
+	t.Parallel()
+	r, id := renewing(t, oidctest.Refreshing{})
+	r.issuer.Refresh(oidctest.Refreshing{Long: true})
+	if next, err := r.renew(id); err != nil || next.Token != "" {
+		t.Errorf("the renewal answered %d bytes to ask with, %v, want a good answer and none", len(next.Token), err)
 	}
 }

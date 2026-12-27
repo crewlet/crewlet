@@ -41,6 +41,10 @@ var ReproducibleTables = []string{
 	// and every remark in it.
 	"artifact_comment_threads", "artifact_comments",
 
+	// The packages of the company's modules (the fourth table that NAMES
+	// OBJECTS, declared in internal/objstore/references).
+	"module_packages",
+
 	// The gate tables, which outlive the records that wrote them, and the
 	// reanchor's audit row.
 	"artifacts_deletions", "artifacts_evictions", "artifacts_log_generations",

@@ -197,6 +197,9 @@ func piAnswered(stop string) bool { return stop == "stop" || stop == "toolUse" |
 type piEvents struct {
 	// lost is whether pi sent again a request no status refused ([requestLoser]).
 	lost bool
+	// broke says the newest assistant message is a failed attempt no word of which says
+	// it was refused or never sent ([piEvents.answered]).
+	broke bool
 	// skips notes a usage line past the read bound ([spendGapper]).
 	skips usageSkips
 
@@ -270,6 +273,7 @@ func (d *piEvents) Skipped(line LongLine) {
 		switch {
 		case role == "assistant" && stop != "":
 			d.counted(stop)
+			d.answered(stop, windowField(line.Tail, "errorMessage", true))
 			d.skips.skip()
 		case role == "" || role == "assistant":
 			d.undecided++
@@ -307,6 +311,8 @@ func (d *piEvents) Line(line []byte) {
 		d.shells.line(line)
 	case "turn_start", "compaction_start":
 		d.asking = true
+		// A PROMPT TOO LONG IS REFUSED, whatever its words: pi compacts and asks again.
+		d.broke = d.broke && ev.Reason != "overflow"
 	case "message_end":
 		switch m := ev.Message; {
 		case m == nil:
@@ -328,7 +334,7 @@ func (d *piEvents) Line(line []byte) {
 			d.entry(*ev.Entry)
 		}
 	case "auto_retry_start":
-		d.lost = d.lost || !piRefused().MatchString(ev.ErrorMessage) && !piUnsent().MatchString(ev.ErrorMessage)
+		d.lost = d.lost || piBroke(ev.ErrorMessage)
 		d.transcript.add(activityline.Words(activityline.TagError, fmt.Sprintf("retrying (attempt %d of %d): %s",
 			ev.Attempt, ev.MaxAttempts, firstLine(ev.ErrorMessage, transcriptDetailLimit))))
 	case "compaction_end":
@@ -343,6 +349,7 @@ func (d *piEvents) Line(line []byte) {
 // its usage.
 func (d *piEvents) assistant(m piMessage) {
 	d.counted(m.StopReason)
+	d.answered(m.StopReason, m.ErrorMessage)
 	if m.Usage != nil {
 		u := *m.Usage
 		d.spent.add(u)
@@ -535,6 +542,20 @@ var piRefused = sync.OnceValue(func() *regexp.Regexp {
 var piUnsent = sync.OnceValue(func() *regexp.Regexp {
 	return regexp.MustCompile(`\b(?:ECONNREFUSED|ENOTFOUND|EAI_AGAIN)\b`)
 })
+
+// piBroke is whether a failed attempt's words say neither, so that its vendor may have
+// answered and charged it. Words this build doesn't know are taken for that.
+func piBroke(words string) bool {
+	return !piRefused().MatchString(words) && !piUnsent().MatchString(words)
+}
+
+// answered takes one assistant message's stop, and its error's words. A failed attempt
+// followed by another message was sent again, whether or not a release still announces
+// its retries as this build reads them (`auto_retry_start`).
+func (d *piEvents) answered(stop, words string) {
+	d.lost = d.lost || d.broke && stop != "aborted"
+	d.broke = stop == "error" && piBroke(words)
+}
 
 // lostRequest implements [requestLoser]: pi runs no sub-agent of its own.
 func (d *piEvents) lostRequest() bool { return d.lost }

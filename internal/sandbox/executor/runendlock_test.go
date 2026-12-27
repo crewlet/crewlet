@@ -224,7 +224,7 @@ func TestAStopAfterItsHarnessPutsTheHomeBack(t *testing.T) {
 	t.Parallel()
 	const own = `{"mcpServers":{},"own":1}`
 	putBack := func(file string) string {
-		return `cat() { case "$1" in */` + filepath.Base(file) + `.crewlet-shared) if ( set -C; : > "$HOME/stopped" ) 2> /dev/null; ` +
+		return `cat() { case "$#${k-}" in 0*/` + filepath.Base(file) + `.crewlet-shared) if [ /dev/stdin -ef "$k" ] && ( set -C; : > "$HOME/stopped" ) 2> /dev/null; ` +
 			`then kill -s TERM $$; exit 1; fi;; esac; command cat "$@"; }`
 	}
 	for when, c := range map[string]struct {

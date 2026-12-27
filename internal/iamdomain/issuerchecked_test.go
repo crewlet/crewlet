@@ -16,7 +16,7 @@ import (
 // another way, one closed, one past its deadline, nor one a counter ended with no word
 // on its row. And an absence counts only on rows at the log's end. Mutation: leave the
 // check out of the row the applier writes, a condition out of the read, or the vouch
-// out, and a case goes red.
+// out, or fail on one that doesn't decode or leave it out, and a case goes red.
 func TestTheSessionsAnIssuerIsAskedAboutAreTheLiveOnes(t *testing.T) {
 	t.Parallel()
 	rig := newWriteRig(t)
@@ -87,6 +87,12 @@ func TestTheSessionsAnIssuerIsAskedAboutAreTheLiveOnes(t *testing.T) {
 	}
 	if _, vouched := list(time.Now(), 1); vouched {
 		t.Error("rows short of the log's end were vouched for")
+	}
+
+	// ONE THAT DOESN'T DECODE hides no other, and is listed with nothing to ask by.
+	plant(t, rig, `UPDATE iam_sessions SET document = '{' WHERE lineage = ?`, short)
+	if got, vouched := list(time.Now(), 0); !vouched || !slices.Equal(lineages(got), want) || !got[2].Check.IsZero() {
+		t.Errorf("beside one that doesn't decode: %+v (vouched %v), want %v, the last with no check", got, vouched, want)
 	}
 
 	if err := rig.draining(func() error {

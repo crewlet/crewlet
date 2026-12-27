@@ -188,7 +188,7 @@ func TestTheIamOpsLedgerCarriesTheFrameworksFiveColumns(t *testing.T) {
 // FOUR ARRIVE IN MIGRATIONS OF THEIR OWN, defaulted: an invitation's `seat_id`
 // (0042), recomputed by the identity applier's Rederive, never an UPDATE; a
 // person's `issuer_blind` (0219); and a session's `issuer_session` (0223) and
-// `issuer_check` (0263), empty until a record sets one. Asserted so none goes.
+// `issuer_check` (0264), empty until a record sets one. Asserted so none goes.
 func TestTheIamTablesShipTheColumnsAMigrationCannotAddLater(t *testing.T) {
 	t.Parallel()
 

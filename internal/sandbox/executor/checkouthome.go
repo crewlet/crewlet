@@ -125,11 +125,6 @@ func (h checkoutHome) homeFile(ctx context.Context, box sandbox.Sandbox, req san
 // or removes the one the run made, whichever the next run would choose.
 const heldLive = ".live"
 
-// heldMade names the topmost directory the gate made for the home file
-// (held+heldMade), written before it makes it, so the put-back, this run's or
-// a killed run's next, removes what it made and nothing the home had.
-const heldMade = ".made"
-
 // staging is where the helper builds a checkout's skill before one rename
 // moves it into the skills directory (internal/notehelper's stagingDir):
 // under the run's state, outside every skills directory, which Grok Build
@@ -226,6 +221,12 @@ type checkoutRepoConfig struct {
 	// Trusts is, for a harness that starts in a checkout, the folders it
 	// trusts, in place of Servers, Hooks, Agent and Home.
 	Trusts *checkoutRepoTrusts `json:"trusts,omitempty"`
+	// OwnServers, Plugin, SignIn and TrustAdded are for a harness that starts in
+	// a checkout only where the seat trusts it ([claudeRepoConfig]).
+	OwnServers []string        `json:"ownServers,omitempty"`
+	Plugin     string          `json:"plugin,omitempty"`
+	SignIn     *checkoutSignIn `json:"signIn,omitempty"`
+	TrustAdded string          `json:"trustAdded,omitempty"`
 }
 
 // repoConfigInstruction is what a run of h is told of its checkouts' own
@@ -460,9 +461,9 @@ func (h checkoutHome) launchConfig(paths Paths, spec checkoutSpec, repos []strin
 // listed and the state with its staging removed, checkout-launch run, and the
 // checkouts' sections written after the home's own (where the home has none,
 // after the first fallback file there, [checkoutHome]) through a link as the
-// home keeps the file, its directory made where there is none (a fresh home,
-// or a Qwen Code context.fileName naming a path below it; [heldMade]), the
-// file left untouched where they hand nothing or the harness reads none.
+// home keeps the file, its directory made by the hold where there is none (a
+// fresh home, or a Qwen Code context.fileName naming a path below it;
+// [heldMade]), the file left untouched where they hand nothing or the harness reads none.
 func (h checkoutHome) gate() string { return h.prepare() + h.compose() }
 
 // prepare is [checkoutHome.gate] up to checkout-launch: the hold, the
@@ -539,7 +540,7 @@ func (h checkoutHome) holdHome(line func(string, ...any)) {
 // compose is the shell writing the home's instruction file from what
 // [checkoutHome.prepare] held and the launch wrote: the run's own (where h has
 // a file of them), the home's own, then the sections, through a link as the
-// home keeps it, its directory made where there is none ([heldMade]); left
+// home keeps it, its directory made again where it went since the hold; left
 // untouched where the run adds nothing or the harness reads no home file. One
 // closed to writes fails the run before its harness, naming the file and the
 // way out. A Copilot run composes again for each launch attempt
@@ -559,12 +560,12 @@ func (h checkoutHome) compose() string {
 		text = `{ rs=; for rf in ` + o + ` ` + home + ` "$rq"; do if [ -s "$rf" ]; then printf "$rs"; cat "$rf"; rs='\n\n'; fi; done; }`
 	}
 	return fmt.Sprintf(`if %s && [ -n "$ra" ]; then %s > "$rq.all" && `+
-		`{ rmd=$(dirname "$ra"); rmt=; while [ ! -e "$rmd" ]; do rmt=$rmd; rmd=$(dirname "$rmd"); done; rmw=; `+
+		`{ %sdirup "$ra"; rmd=$dru; while [ ! -e "$rmd" ]; do dirup "$rmd"; rmd=$dru; done; rmw=; `+
 		`if [ -e "$ra" ]; then [ -w "$ra" ] || rmw="it is read-only: make it writable (chmod u+w), or point a link at a writable copy"; `+
 		`elif [ ! -w "$rmd" ]; then rmw="its directory $rmd cannot be written by the box's user: make the directory writable"; fi; `+
 		`[ -z "$rmw" ] || { echo "crewlet: the run was not started: its instructions could not be added to the box home's $ra: $rmw" >&2; exit 1; }; `+
-		`[ -z "$rmt" ] || { printf '%%s\n' "$rmt" > "$rha%s" && mkdir -p "$(dirname "$ra")"; }; } && `+
-		`cat "$rq.all" > "$ra" && rm -f "$rq.all" || exit 1; fi`+"\n", has, text, heldMade)
+		`dirup "$ra"; mkdir -p "$dru"; } && `+
+		`cat "$rq.all" > "$ra" && rm -f "$rq.all" || exit 1; fi`+"\n", has, text, dirUp)
 }
 
 // restore is the shell marking the run ended once no firing holds the
@@ -659,8 +660,7 @@ func (h checkoutHome) putBack() string {
 	}
 	if len(h.agents) == 1 {
 		live := shellword.Quote(h.agents[0])
-		return "{ " + putBackHomeAt(live, h.held, h.box, sandbox.HomeLeftInstructions) + ` && { [ -n "$crkp" ] || { ` +
-			h.removeMade(live) + "; }; }; }"
+		return putBackHomeAt(live, h.held, h.box, sandbox.HomeLeftInstructions)
 	}
 	q := shellword.Quote
 	at := q(h.held + heldLive)
@@ -668,10 +668,10 @@ func (h checkoutHome) putBack() string {
 	// copy nowhere to go: never written over a file the harness does not read.
 	// The made record goes with it, as no later live may be judged by it.
 	lost := homeLost(strings.Join([]string{at, q(h.held), q(h.held + heldNone), q(h.held + heldLink),
-		q(h.held + heldMade), q(h.held + heldTarget), q(h.held + heldToken)}, " "),
+		q(h.held + heldMade), q(h.held + heldTarget), q(h.held + heldToken), q(h.held + heldBegun), q(h.held + heldMoved), q(h.held + heldPlace)}, " "),
 		sandbox.HomeLeftInstructions, at)
-	return fmt.Sprintf(`{ if %[4]s; then %[5]s; elif [ -f %[1]s ]; then rhl=$(cat %[1]s) && if %[6]s; then %[2]s && { [ -n "$crkp" ] || { %[3]s && rm -f %[1]s; }; }; `+
-		`else %[5]s; fi; fi; }`, at, putBackHomeAt(`"$rhl"`, h.held, h.box, sandbox.HomeLeftInstructions), h.removeMade(`"$rhl"`),
+	return fmt.Sprintf(`{ if %[3]s; then %[4]s; elif [ -f %[1]s ]; then rhl=$(cat %[1]s) && if %[5]s; then %[2]s && { [ -n "$crkp" ] || rm -f %[1]s; }; `+
+		`else %[4]s; fi; fi; }`, at, putBackHomeAt(`"$rhl"`, h.held, h.box, sandbox.HomeLeftInstructions),
 		lostFile(at), lost, h.candidate(`"$rhl"`))
 }
 
@@ -689,15 +689,4 @@ func (h checkoutHome) candidate(live string) string {
 		words[i] = q(a)
 	}
 	return `{ case ` + live + ` in ` + strings.Join(words, "|") + `) true;; *) false;; esac; }`
-}
-
-// removeMade is the shell removing, once the home file at the shell word live
-// is put back, each directory the gate made for it ([heldMade]), deepest
-// first, while it is empty, up to the one recorded; one the home had, or a
-// record naming no directory above live, is left alone.
-func (h checkoutHome) removeMade(live string) string {
-	m := shellword.Quote(h.held + heldMade)
-	return fmt.Sprintf(`if %[3]s; then %[4]s; elif [ -f %[1]s ]; then rmt=$(cat %[1]s) && rmd=$(dirname %[2]s) && case $rmd in "$rmt"|"$rmt"/*) `+
-		`while rmdir "$rmd" 2> /dev/null && [ "$rmd" != "$rmt" ]; do rmd=$(dirname "$rmd"); done;; esac; rm -f %[1]s; fi`, m, live,
-		lostFile(m), removeAny(m))
 }

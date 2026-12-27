@@ -772,12 +772,14 @@ type Reading struct {
 
 	// IssuerSignIns is how many live sign-ins the OpenID Connect issuer is asked about
 	// again, on the node that asks; IssuerUnanswered how many of them had no good answer
-	// for the hour, and IssuerUnasked how many have no refresh token to be asked with.
+	// for the hour, IssuerUnasked how many have no refresh token to be asked with, and
+	// IssuerUnkept how many answers the coordination store hasn't taken.
 	// IssuerRefusal is what the issuer last refused with, empty for none, and
 	// IssuerOffline whether it is asked for `offline_access`. Zero on every other node.
 	IssuerSignIns    int
 	IssuerUnanswered int
 	IssuerUnasked    int
+	IssuerUnkept     int
 	IssuerRefusal    string
 	IssuerOffline    bool
 
@@ -2227,9 +2229,12 @@ var table = []rule{
 			"with two such nodes, restart either one first. A refused write gets no answer, so what depends on it ends " +
 			"at its deadline and names the wait, not the disk. Where a stream has several copies, restart one " +
 			"node at a time and keep the others running: a second copy that stops ends the stream's writes for " +
-			"everybody. Restart it even while another node raises stream_copy_short, a refill under way included, " +
-			"which may be waiting for just that; where that alarm names this node alone as holding a stream whole, " +
-			"copy stream.store_dir while the node is stopped. See docs/guides/deployment.md, A stream that is no " +
+			"everybody. Until then the node gives up the reading it leads on such a stream to one that still " +
+			"writes it (consumer_leads_handed_over), and no other copy is measured by this one. " +
+			"Restart it even while another node raises stream_copy_short, a refill under way included, " +
+			"which may be waiting for just that; but where that alarm says to restart the node that raises it, " +
+			"do that first, and where it says to copy this node's stream.store_dir first, copy it while the " +
+			"node is stopped. See docs/guides/deployment.md, A stream that is no " +
 			"longer written.",
 	},
 	{
@@ -2355,9 +2360,15 @@ var table = []rule{
 			"confirm them. Check that it runs and still knows Crewlet.",
 		fires: func(r Reading) (string, bool) {
 			var said []string
+			unkept := ""
+			if r.IssuerUnkept > 0 {
+				unkept = fmt.Sprintf("; the coordination store takes no write of %d answer(s) of the issuer's, "+
+					"and nobody else is asked about until it does", r.IssuerUnkept)
+			}
 			if r.IssuerWaiting > 0 {
 				said = append(said, fmt.Sprintf("no node has asked the issuer again about %d sign-in(s) for over "+
-					"an hour, so their sessions will be answered 503", r.IssuerWaiting))
+					"an hour, so their sessions will be answered 503%s", r.IssuerWaiting, unkept))
+				unkept = ""
 			}
 			if r.IssuerUnanswered > 0 {
 				one := fmt.Sprintf("the issuer hasn't confirmed %d of %d sign-in(s) for over an hour",
@@ -2365,7 +2376,7 @@ var table = []rule{
 				if r.IssuerRefusal != "" {
 					one += "; it last refused with " + r.IssuerRefusal
 				}
-				said = append(said, one)
+				said = append(said, one+unkept)
 			}
 			if r.IssuerUnasked > 0 {
 				way := "set `api.auth.oidc.offline_access: true` if the issuer gives one only then"
@@ -2373,18 +2384,20 @@ var table = []rule{
 					way = "`api.auth.oidc.offline_access` is on, so let the issuer give this client one"
 				}
 				said = append(said, fmt.Sprintf("%d of %d sign-in(s) can't be asked about, since the issuer gave "+
-					"no refresh token or it could not be kept: %s", r.IssuerUnasked, r.IssuerSignIns, way))
+					"no refresh token, it could not be kept or they are another issuer's: %s", r.IssuerUnasked, r.IssuerSignIns, way))
 			}
 			return strings.Join(said, "; "), len(said) > 0
 		},
 		remedy: "Each session opened through the issuer ends an hour and `sign_in.issuer_grace_seconds` after its " +
 			"last confirmation, and the person signs in again. Read the issuer_check_unanswered lines on this " +
 			"node: silence is the issuer or the network to it, and a refusal is this client's registration " +
-			"there (`api.auth.oidc.client_id`, the refresh token grant, no client secret). Where no refresh token " +
+			"there (`api.auth.oidc.client_id`, the refresh token grant, no client secret). Answers the store " +
+			"doesn't take end nobody's session for about a day, then everybody signs in again: read the " +
+			"issuer_check_answers_unkept lines. Where no refresh token " +
 			"comes, look for api_issuer_check_not_filed lines. Where no node asks, one that writes, serves the " +
-			"API with `api.auth.oidc` set and holds sound identity data has to run: look for " +
-			"issuer_check_step_failed and issuer_pass_unread lines. Until then an administrator signs in with a " +
-			"password. See docs/concepts/identity-and-access.md, The " +
+			"API with `api.auth.oidc` set and holds sound identity data has to run, and the coordination store has " +
+			"to take its writes: look for issuer_check_step_failed and issuer_pass_unread lines. Until then an " +
+			"administrator signs in with a password. See docs/concepts/identity-and-access.md, The " +
 			"issuer is asked again every hour.",
 	},
 	{
@@ -3427,10 +3440,10 @@ func (r Reading) stoppedWritesSaid() string {
 		return "this node's broker could no longer write its list of streams, so it switched its streams off: the fleet " +
 			"goes on without it, with one copy fewer, and this node runs on as a client of the others"
 	case r.StoppedWritesAll:
-		return "this node's broker switched all its streams off: it writes and reads none of them"
+		said = "this node's broker switched all its streams off: it writes and reads none of them"
 	case r.StoppedWritesStream == "":
 		said = "this node's broker no longer writes its copy of the list of streams, and refuses nearly every request " +
-			"about streams and consumers for the whole fleet: turns stand still on every node"
+			"about streams and consumers for the whole fleet: turns stand still on every node, and no short copy is refilled"
 		if r.StoppedWritesKept != "" {
 			said += ". It can't step aside: " + r.StoppedWritesKept
 		}
@@ -3449,10 +3462,10 @@ func (r Reading) stoppedWritesSaid() string {
 				"goes on while most copies are written", r.StoppedWritesStream, r.StoppedWritesCopies)
 		}
 	}
-	if r.StoppedWrites > 1 {
+	if r.StoppedWrites > 1 && !r.StoppedWritesAll {
 		said += fmt.Sprintf(", and %d more", r.StoppedWrites-1)
 	}
-	return said
+	return said + "; it writes again only once this node is restarted, with its volume well"
 }
 
 // EvaluateLocal reports every [LocalKinds] alarm currently true, in the

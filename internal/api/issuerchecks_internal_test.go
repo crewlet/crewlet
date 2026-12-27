@@ -19,8 +19,10 @@ import (
 // noIssuer answers nobody, and seals nothing.
 type noIssuer struct{}
 
-func (noIssuer) Renew(_ context.Context, held oidc.RefreshToken, _ string) (oidc.RefreshToken, error) {
-	return held, oidc.ErrUnreachable
+func (noIssuer) Issuer() string   { return "https://issuer.example.com" }
+func (noIssuer) ClientID() string { return "crewlet" }
+func (noIssuer) Renew(_ context.Context, held oidc.RefreshToken, _ string) (oidc.Refresh, error) {
+	return oidc.Refresh{Token: held}, oidc.ErrUnreachable
 }
 func (noIssuer) Encrypt(plaintext, _ string) (string, error) { return plaintext, nil }
 func (noIssuer) Decrypt(token, _ string) (string, error)     { return token, nil }
@@ -41,7 +43,7 @@ func TestAHealthBodySaysHowTheIssuersSignInsStand(t *testing.T) {
 		},
 		End:   func(context.Context, iamdomain.IssuerCheckedSession, issuercheck.Why) error { return nil },
 		Grace: func() time.Duration { return time.Hour },
-		Claim: func(context.Context) (bool, error) { return held, nil },
+		Claim: func(context.Context, bool) (bool, error) { return held, nil },
 	})
 	if err != nil {
 		t.Fatal(err)
