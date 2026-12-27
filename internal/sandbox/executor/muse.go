@@ -60,6 +60,14 @@ func (Muse) Name() string { return MuseName }
 // 1050-second bound was answered whole (measured on 1.4.25).
 func (Muse) MCPCallCeiling() time.Duration { return 0 }
 
+// NamesTool is `mcp__<server>_<nonce>__<tool>` ([writeMuseServers]), the server's
+// name [underscored]; whether a tool's is was not measured, so both are read. A
+// server's name past [museServerNameShown] is shown as a hash, which is none.
+func (Muse) NamesTool(name, server, tool string) bool {
+	opens := "mcp__" + underscored(server) + "_"
+	return noncedTool(name, opens, "__"+tool) || noncedTool(name, opens, "__"+underscored(tool))
+}
+
 // ResidentPeak is measured on 1.4.25 (residentpeak.go): MiB at
 // one turn, then resuming 16, 64, 128 and 256 MiB of session.
 func (Muse) ResidentPeak() ResidentPeak { return measuredPeak("1.4.25", 318, 572, 1207, 2042, 3713) }

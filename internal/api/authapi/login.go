@@ -13,6 +13,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/api/auth"
 	"github.com/crewlet/crewlet/internal/api/httpjson"
+	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
@@ -285,6 +286,50 @@ func (s *Service) opener(elsewhere bool, person iam.Principal) Opener {
 		return s.elsewhere(person)
 	}
 	return s.behalf(person)
+}
+
+// account is what person's own account is changed through: another node, or this
+// node's own writer.
+func (s *Service) account(elsewhere bool, person iam.Principal) AccountWriter {
+	if elsewhere {
+		return s.accountElsewhere(person)
+	}
+	return s.behalf(person)
+}
+
+// refusedThere answers a change to one's own account that another node refused on
+// its own rows ([authz.Refused]), as this one's routes would have on them, and
+// reports whether err was one. Newer rows are no answer yet: asked again, the
+// change is judged here on rows that hold as much.
+func (s *Service) refusedThere(w http.ResponseWriter, r *http.Request, event, opID string, err error) bool {
+	var there *authz.Refused
+	if !errors.As(err, &there) {
+		return false
+	}
+	log.InfoContext(r.Context(), event, "op_id", opID, "error", there)
+	switch {
+	case there.Newer:
+		httpjson.UnavailableWith(w, httpjson.CodeUnavailable, auth.RetryIdentity(nil), httpjson.Detail{
+			"detail": "Your account changed while this was asked, so nothing was changed. " +
+				statelog.TryAgainSoon, "op_id": opID})
+	case there.Over:
+		s.clearSession(w)
+		httpjson.Fail(w, http.StatusUnauthorized, httpjson.CodeSessionRevoked)
+	default:
+		status, code, fields := authz.RefusalFields(there.Decision())
+		httpjson.FailWithFields(w, status, code, fields)
+	}
+	return true
+}
+
+// openAside is [Service.openSignIn] after a change that has landed, whose failure
+// must not be answered as the change's: aside holds what it answered.
+func (s *Service) openAside(r *http.Request, held iamdomain.Sighting, how signIn) (
+	answer loginResponse, aside *navigation, opened bool) {
+
+	aside = newNavigation()
+	answer, opened = s.openSignIn(aside, r, held, how)
+	return answer, aside, opened
 }
 
 // rehashPassword rewrites a password verifier written under a weaker cost at
@@ -797,6 +842,10 @@ type signIn struct {
 	undated  bool
 	absolute fleettime.Deadline
 
+	// ended is replaces already over by the record of the change that leads here,
+	// a password's, so nothing is left to close and no end to be refused by.
+	ended bool
+
 	// provedAt is when this sign-in's person proved who they are where that
 	// was NOT here and now; nil for every way in that was (password, second
 	// factor, invitation, password change).
@@ -822,6 +871,10 @@ type signIn struct {
 	// back-channel logout ends it by ([iamdomain.Session.IssuerSession]).
 	issuerSession string
 
+	// issuerCheck is what the issuer is asked again about an issuer's sign-in by, or
+	// the replaced session's ([iamdomain.Session.IssuerCheck]).
+	issuerCheck session.IssuerCheck
+
 	// began is when the sign-in began, for the issuer's notices to be ordered
 	// against ([signIn.nameable]): at the issuer for one through it, and as the
 	// request came for a password's. Zero can't be told from one before a notice
@@ -836,12 +889,13 @@ type signIn struct {
 }
 
 // replacing is how, opening its session in the place of replaced: under the issuer's
-// session that one was opened under, which still ends it, and as old as it is.
+// session that one was opened under, which still ends it, asked about as that one is,
+// and as old as it is.
 func (how signIn) replacing(replaced session.Validation) signIn {
 	how.replaces = replaced.Bearer.Lineage.String()
 	how.signedIn, how.undated = replaced.Bearer.SignedInAt, replaced.Bearer.Undated
 	how.absolute = replaced.Bearer.AbsoluteExpiresAt
-	how.issuerSession = replaced.Session.IssuerSession
+	how.issuerSession, how.issuerCheck = replaced.Session.IssuerSession, replaced.Session.IssuerCheck
 	return how
 }
 
@@ -937,6 +991,10 @@ func (s *Service) completeSignIn(w http.ResponseWriter, r *http.Request,
 	httpjson.Write(w, http.StatusOK, answer)
 }
 
+// replacedAndOver is what somebody is told whose old session ended and whose new one
+// nothing opened: asked again, the request would come from a session that is over.
+const replacedAndOver = "Couldn't finish that, and you've been signed out. Sign in again."
+
 // openSignIn opens the session, sets its cookie and announces it, answering
 // what a JSON caller is told — or false once it has written a refusal.
 //
@@ -962,7 +1020,7 @@ func (s *Service) openSignIn(w http.ResponseWriter, r *http.Request,
 	if !s.sparedByNotices(w, r, held, how) {
 		return loginResponse{}, false
 	}
-	if how.replaces != "" {
+	if how.replaces != "" && !how.ended {
 		// THE SESSION BEING REPLACED ENDS FIRST, and a failure to end it
 		// fails the gesture. In the other order a close that did not land
 		// would leave the new session open beside the old one — the
@@ -991,6 +1049,9 @@ func (s *Service) openSignIn(w http.ResponseWriter, r *http.Request,
 		// THROUGH WHAT WILL OPEN THE NEW ONE, never what can only end: with no
 		// other node to open one, the old session stays. A node that closes and
 		// then can't open leaves the person to sign in again.
+		//
+		// A SIGN-OUT THAT LANDS AFTER THIS CLOSE finds that session over and leaves
+		// the new one standing, as one made a moment after the gesture would.
 		closed, closeErr := s.opener(how.elsewhere, madeBy(held, how.replaces)).CloseSession(
 			r.Context(), how.replaces, held.ID, because, closeOp)
 		if errors.Is(closeErr, iamdomain.ErrSessionEnded) {
@@ -1040,8 +1101,8 @@ func (s *Service) openSignIn(w http.ResponseWriter, r *http.Request,
 		// THE BROWSER AND WHERE IT SIGNED IN FROM, so the person's list of
 		// sessions can tell this one from the rest ([iamdomain.Session.UserAgent]).
 		UserAgent: r.UserAgent(), Remote: s.sourceOf(r),
-		IssuerSession: how.issuerSession,
-		OpID:          sessionOpID(lineage),
+		IssuerSession: how.issuerSession, IssuerCheck: how.issuerCheck,
+		OpID: sessionOpID(lineage),
 		// A SIGN-IN IS THE ONE WRITE IN THIS ESTATE THAT DOES NOT WAIT,
 		// because nothing in this answer reads the row: the bearer carries
 		// the position and every node validates against its own applier.
@@ -1064,6 +1125,15 @@ func (s *Service) openSignIn(w http.ResponseWriter, r *http.Request,
 			httpjson.Fail(w, http.StatusInternalServerError, httpjson.CodeInternalError)
 			return loginResponse{}, false
 		}
+		if how.replaces != "" {
+			opID := sessionOpID(lineage)
+			log.WarnContext(r.Context(), "api_step_up_open_failed",
+				"replaces", how.replaces, "op_id", opID, "error", err)
+			s.clearSession(w)
+			httpjson.UnavailableWith(w, httpjson.CodeUnavailable, 0,
+				httpjson.Detail{"detail": replacedAndOver, "op_id": opID})
+			return loginResponse{}, false
+		}
 		// A COLLAPSED START ([iamdomain.ErrCollapsed]) arrives here too:
 		// the epoch and the generation a bearer carries are the decide's,
 		// and nothing can prove they are the landed record's — so no
@@ -1076,6 +1146,11 @@ func (s *Service) openSignIn(w http.ResponseWriter, r *http.Request,
 		// zero, which every node that has applied anything reads as a
 		// session that ended — a cookie that signs its holder out on
 		// their first request, beside an event saying they signed in.
+		if how.replaces != "" {
+			s.clearSession(w)
+			unresolvedSaying(w, r, "api_step_up_session_unresolved", opened.Result, replacedAndOver)
+			return loginResponse{}, false
+		}
 		unresolved(w, r, "api_sign_in_session_unresolved", opened.Result)
 		return loginResponse{}, false
 	}

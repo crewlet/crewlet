@@ -956,12 +956,12 @@ const (
 	// the caller's to decide.
 	CodeNodeRestarted Code = "node_restarted"
 	// CodeNodesAway is an order refused because another node takes no work now, one
-	// going at a time. 409: wait for it, or force the order.
+	// going at a time. 409: do what the hint says ends that, or force the node to go.
 	CodeNodesAway Code = "nodes_away"
 	// CodeNodeNeeded is a restart or a stop refused because the fleet's broker would lose
 	// its majority with the node, or messages that another copy lacks, and a stop because
-	// no other node has a role the company needs. 409: put right what the detail names,
-	// or force it.
+	// no other node has a role the company needs. 409: put right what the detail names, or
+	// force the node to go where the body's `actions` offer that.
 	CodeNodeNeeded Code = "node_needed"
 	// CodeNodeWouldNotStart is a restart refused because the node wouldn't come back: the
 	// release its next start is from says what it would fail at. 409: put that right, or
@@ -981,9 +981,10 @@ const (
 	CodeNodeOrderFailed Code = "node_order_failed"
 
 	// A NODE'S OWN SETTINGS FILE: reading it (GET /fleet/settings/{node}) is refused as an order is, and
-	// the answer's `refusal` says why nothing in the file is changed, with `detail` and `hint`.
+	// the answer's `refusal` says why nothing in the file is changed, with `detail` and `hint`. A change
+	// of it (PATCH) is refused for that, 409 or for an undecided one 503, as a restart is, or for what it asks.
 
-	// CodeNodeSettingsFailed is a node's settings that couldn't be read otherwise. 500.
+	// CodeNodeSettingsFailed is a node's settings that couldn't be read or changed otherwise. 500.
 	CodeNodeSettingsFailed Code = "node_settings_failed"
 	// CodeNodeSettingsManaged is a file that another tool writes (`node.managed_by`).
 	CodeNodeSettingsManaged Code = "node_settings_managed"
@@ -993,12 +994,18 @@ const (
 	CodeNodeSettingsUnwritable Code = "node_settings_unwritable"
 	// CodeNodeSettingsShared is a file that other nodes of the machine read too.
 	CodeNodeSettingsShared Code = "node_settings_shared"
-	// CodeNodeSettingsChanging is a file whose last change the node is trying.
+	// CodeNodeSettingsChanging is a file whose last change isn't settled.
 	CodeNodeSettingsChanging Code = "node_settings_changing"
 	// CodeNodeSettingsEdited is a file that was edited since the node started, and so was never tried.
 	CodeNodeSettingsEdited Code = "node_settings_edited"
 	// CodeNodeSettingsUndecided is a file of which it couldn't be told whether it can be changed.
 	CodeNodeSettingsUndecided Code = "node_settings_undecided"
+	// CodeNodeSettingsByHand is a change that only a person can make in the file, the way that is written.
+	CodeNodeSettingsByHand Code = "node_settings_by_hand"
+	// CodeNodeSettingsProcedure is a change of a setting that takes more than a new value and a restart. 409.
+	CodeNodeSettingsProcedure Code = "node_settings_procedure"
+	// CodeNodeSettingsNothingToKeep is a node that waits for nobody to have it keep a change. 409.
+	CodeNodeSettingsNothingToKeep Code = "node_settings_nothing_to_keep"
 
 	// THE WAKE FEEDS' DEAD LETTERS: an operator's discard of one entry under
 	// /feeds/dead-letters. Refusals carry `detail` and `hint` (`crewlet feeds
@@ -1320,6 +1327,10 @@ const (
 	// CodeDeviceSignInUnavailable is a device sign-in whose harness printed no code
 	// in time, its first line beside it. 502.
 	CodeDeviceSignInUnavailable Code = "device_sign_in_unavailable"
+	// CodeModuleUnusable is a module looked up or handed over that can't be
+	// installed: its registry has none or didn't answer, or the package is no
+	// module this engine reads. The detail says which. 422.
+	CodeModuleUnusable Code = "module_unusable"
 	// CodeNoHostLogin is a host login check of a model that signs in with no
 	// harness login. 422.
 	CodeNoHostLogin Code = "no_host_login"
@@ -1645,7 +1656,7 @@ var codes = map[Code]string{
 	CodeNodeNotRunning: "No process answers for that node, so there was nothing " +
 		"to tell. Read who is live from the fleet view.",
 	CodeNodeStarting: "That node hasn't finished starting, so it takes no order " +
-		"yet. Ask again once it has.",
+		"yet. Ask again once it has, or once this start has failed.",
 	CodeNodeRestarting: "That node is already restarting, so it was told nothing " +
 		"else. Wait until it is back.",
 	CodeNodeRunning: "That node's engine runs already, so nothing was done.",
@@ -1659,7 +1670,7 @@ var codes = map[Code]string{
 	CodeNodeRestarted: "That node restarted while it was asked, so nothing was " +
 		"done. Read the fleet view, and ask again if you still want it.",
 	CodeNodesAway: "Another node takes no work now, and nodes go one at a time. " +
-		"The detail says which: wait for it, or force this.",
+		"The detail says which, and the hint what ends that.",
 	CodeNodeNeeded: "The rest of the fleet can't do without that node now, so nothing " +
 		"was done. The detail says what for.",
 	CodeNodeWouldNotStart: "That node wouldn't start again, so it was not restarted. " +
@@ -1672,7 +1683,7 @@ var codes = map[Code]string{
 		"it may be doing it: read the fleet view before asking again.",
 	CodeNodeOrderFailed: "The order failed, and this node's log says why. Read " +
 		"the fleet view before asking again.",
-	CodeNodeSettingsFailed: "That node's settings couldn't be read. The detail says why.",
+	CodeNodeSettingsFailed: "That node's settings couldn't be read or changed. The detail says why.",
 	CodeNodeSettingsManaged: "Another tool writes that node's settings file, so " +
 		"nothing in it is changed from here.",
 	CodeNodeSettingsUnreadable: "That node's settings file can't be read as it is now, " +
@@ -1681,12 +1692,18 @@ var codes = map[Code]string{
 		"it is changed from here. The detail says why.",
 	CodeNodeSettingsShared: "Another node reads that node's settings file too, so nothing " +
 		"in it is changed for one of them.",
-	CodeNodeSettingsChanging: "That node's settings were changed just now, and it isn't at " +
-		"work with them yet, so nothing more in them is changed until it is.",
+	CodeNodeSettingsChanging: "The last change of that node's settings isn't settled yet, " +
+		"so nothing more in them is changed until it is.",
 	CodeNodeSettingsEdited: "Somebody edited that node's settings file since the node " +
 		"started, so nothing in it is changed until the node has started with it.",
 	CodeNodeSettingsUndecided: "Couldn't tell whether that node's settings file can be " +
 		"changed, so nothing in it is.",
+	CodeNodeSettingsByHand: "This change can't be made in that node's settings file from " +
+		"here, so nothing was changed. The detail says why.",
+	CodeNodeSettingsProcedure: "This change takes more than a new value and a restart, so " +
+		"nothing was changed. The detail says where its steps are.",
+	CodeNodeSettingsNothingToKeep: "That node isn't waiting to be told to keep a change of " +
+		"its settings.",
 
 	CodeDeadLetterInvalid: "That is not a dead letter's id, so nothing was " +
 		"discarded. Name the entry by the id the dead-letter listing shows.",
@@ -1952,6 +1969,7 @@ var codes = map[Code]string{
 		"then check again.",
 	CodeNoDeviceSignIn:          "This model can't sign in with a device code.",
 	CodeDeviceSignInUnavailable: "The harness didn't print a sign-in code in time. Try again.",
+	CodeModuleUnusable:          "This module can't be installed. The detail says why.",
 	CodeNoHostLogin:             "This model signs in without a harness login, so there is none to check.",
 	CodeUnknownProvider:         "The model catalogue lists no provider by that name.",
 }

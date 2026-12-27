@@ -247,9 +247,10 @@ const (
 	// the ledger answers a repeat with the first copy's result, so an
 	// unanswered one, or one a node answered `unvouched`
 	// ([statelog.Result.Unvouched]: its ledger cannot say whether it landed,
-	// another's may), is asked of the next data node under the same id. One
-	// no node ran while some never answered is [ErrOutcomeUnknown], never
-	// [ErrUnserved]: the silent one may have run it.
+	// another's may), is asked of the next data node under the same id. Once
+	// one was sent it and never answered, no other's refusal is the answer:
+	// with none that made it, that is [ErrOutcomeUnknown], since the silent one
+	// may have run it.
 	opIdempotentWrite
 
 	// opOnceWrite has no id a caller holds, so a repeat is a second write.
@@ -614,8 +615,8 @@ type opSpec struct {
 	// attempt is a git write's attempt on one Gitlet node FOR ITS ARGUMENTS
 	// ([op.attemptBy]) — an engine write's, which follows its kind's build
 	// (Timing.GitWriteAttemptFor) — a caller check's [CallerAttempt]
-	// ([op.checksACaller]) or a way-in write's [WayInAttempt]
-	// ([op.byTheWayIn]), and nil for every operation whose attempt is its
+	// ([op.checksACaller]), another short read's ([op.waitsAtMost]) or a
+	// way-in write's [WayInAttempt] ([op.byTheWayIn]), and nil for every operation whose attempt is its
 	// class's alone ([Router.wholeAttempt]).
 	attempt func(args any, t Timing) time.Duration
 }
@@ -673,7 +674,13 @@ func (o op[A, R]) attemptBy(of func(A, Timing) time.Duration) op[A, R] {
 // checksACaller declares a read a request waits on before it is admitted: it
 // waits [CallerAttempt] on one node, not a whole read's attempt.
 func (o op[A, R]) checksACaller() op[A, R] {
-	o.spec.attempt = func(_ any, t Timing) time.Duration { return min(t.ReadAttempt, CallerAttempt) }
+	return o.waitsAtMost(CallerAttempt)
+}
+
+// waitsAtMost declares a read that waits attempt on one node, where a whole read's attempt
+// would leave its caller's deadline no time for a second node.
+func (o op[A, R]) waitsAtMost(attempt time.Duration) op[A, R] {
+	o.spec.attempt = func(_ any, t Timing) time.Duration { return min(t.ReadAttempt, attempt) }
 	return o
 }
 

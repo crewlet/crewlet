@@ -467,12 +467,6 @@ type Writer interface {
 	// expectation.
 	SetCredentials(ctx context.Context, in iamdomain.CredentialSet) (statelog.Result, error)
 
-	// EnrolAuthenticator gives a person an authenticator app, and
-	// ReplaceRecoveryCodes a new set of recovery codes, each in place of what
-	// they held and refused by its own rule over it in the snapshot.
-	EnrolAuthenticator(ctx context.Context, in iamdomain.AuthenticatorEnrolment) (statelog.Result, error)
-	ReplaceRecoveryCodes(ctx context.Context, in iamdomain.RecoveryCodes) (statelog.Result, error)
-
 	// SpendSecondFactor records a second factor as used, judged in the
 	// record's own snapshot.
 	SpendSecondFactor(ctx context.Context, in iamdomain.FactorSpend) (iamdomain.FactorSpent, error)
@@ -482,9 +476,23 @@ type Writer interface {
 	// — a reset link's spend.
 	SetPassword(ctx context.Context, in iamdomain.PasswordSet) (statelog.Result, error)
 
+	AccountWriter
+}
+
+// AccountWriter makes what a person changes of how they prove who they are: this
+// node's own writer, or another data node's while this one's identity copy is out
+// of service, which judges the person again on its own rows
+// (internal/engine's OwnAccountElsewhere).
+type AccountWriter interface {
+	// EnrolAuthenticator gives a person an authenticator app, and
+	// ReplaceRecoveryCodes a new set of recovery codes, each in place of what
+	// they held and refused by its own rule over it in the snapshot.
+	EnrolAuthenticator(ctx context.Context, in iamdomain.AuthenticatorEnrolment) (statelog.Result, error)
+	ReplaceRecoveryCodes(ctx context.Context, in iamdomain.RecoveryCodes) (statelog.Result, error)
+
 	// ChangeOwnPassword is SetPassword for somebody who proved the password
 	// they hold, refused where that is no longer the one held.
-	ChangeOwnPassword(ctx context.Context, in iamdomain.OwnPassword) (statelog.Result, error)
+	ChangeOwnPassword(ctx context.Context, in iamdomain.OwnPassword) (iamdomain.Ended, error)
 
 	// SetIssuerLink links a person's own account at the issuer, the one
 	// link this surface makes: for the person who asked, through the
@@ -563,6 +571,19 @@ func errText(err error) string {
 func unresolved(w http.ResponseWriter, r *http.Request, event string,
 	result statelog.Result) {
 
+	detail := "Couldn't confirm that change was saved. Try again."
+	if result.Unvouched {
+		detail = "This node can't confirm that change. Try again on another " +
+			"node."
+	}
+	unresolvedSaying(w, r, event, result, detail)
+}
+
+// unresolvedSaying is [unresolved] in detail's words, for a change whose person has
+// something better to do than ask again.
+func unresolvedSaying(w http.ResponseWriter, r *http.Request, event string,
+	result statelog.Result, detail string) {
+
 	log.WarnContext(r.Context(), event, "op_id", result.OpID,
 		"outcome", string(result.Outcome), "collapsed", result.Collapsed,
 		"unvouched", result.Unvouched)
@@ -573,11 +594,6 @@ func unresolved(w http.ResponseWriter, r *http.Request, event string,
 			httpjson.Detail{"detail": collapsedDetail, "op_id": result.OpID})
 		return
 	}
-	detail := "Couldn't confirm that change was saved. Try again."
-	if result.Unvouched {
-		detail = "This node can't confirm that change. Try again on another " +
-			"node."
-	}
 	httpjson.UnknownOutcome(w, auth.RetryIdentity(nil), result.OpID, result.Unvouched,
 		httpjson.Detail{"detail": detail})
 }
@@ -585,6 +601,10 @@ func unresolved(w http.ResponseWriter, r *http.Request, event string,
 // built reports whether a write landed AS THIS CALL'S OWN, so that what its
 // decide computed describes the record that landed: [landed], and not
 // [statelog.Result.Collapsed] — see [unresolved].
+//
+// NOT ASKED OF A CHANGE TO ONE'S OWN PROOF (a password, an authenticator, recovery
+// codes): its operation is minted for the request and all it stores comes with it, so
+// a copy of it that landed is that change.
 func built(result statelog.Result) bool {
 	return landed(result) && !result.Collapsed
 }
@@ -771,6 +791,12 @@ type Options struct {
 	// answered its look-up ([Opener]). REQUIRED.
 	Elsewhere func(person iam.Principal) Opener
 
+	// OutOfService reports that this node's own identity copy is, and
+	// AccountElsewhere is what a person's own account is changed through then.
+	// REQUIRED.
+	OutOfService     func(ctx context.Context) bool
+	AccountElsewhere func(person iam.Principal) AccountWriter
+
 	// Seats is the organisation this node runs, which an invitation's view
 	// names its seat from. Optional: with none, the view names the seat by
 	// the handle the invitation holds and nothing more.
@@ -839,6 +865,10 @@ type Options struct {
 	// route of the issuer's answering 404 and every other route as it was.
 	Issuer RelyingParty
 
+	// Checks keeps what the issuer is asked again with whether a sign-in stands
+	// ([IssuerChecks]). REQUIRED with an Issuer.
+	Checks IssuerChecks
+
 	// Claims is the fleet's memory a notice from the issuer is claimed in
 	// once ([NoticeClaims]). REQUIRED with an Issuer.
 	Claims NoticeClaims
@@ -865,16 +895,20 @@ type Service struct {
 	ends      Ender
 	endsFor   func(person iam.Principal) Ender
 	elsewhere func(person iam.Principal) Opener
-	seats     session.Chart
-	signer    *session.Signer
-	hasher    *credential.Hasher
-	throttle  *credential.Throttle
-	blinder   Blinds
-	sessions  session.Directory
-	sealer    Sealer
-	clients   *auth.Clients
-	audit     Audit
-	now       func() time.Time
+
+	outOfService     func(ctx context.Context) bool
+	accountElsewhere func(person iam.Principal) AccountWriter
+
+	seats    session.Chart
+	signer   *session.Signer
+	hasher   *credential.Hasher
+	throttle *credential.Throttle
+	blinder  Blinds
+	sessions session.Directory
+	sealer   Sealer
+	clients  *auth.Clients
+	audit    Audit
+	now      func() time.Time
 
 	// issuer is the configured issuer, or nil, flights seals the cookie a
 	// sign-in through it rides in ([flight]), and requests sign an
@@ -882,6 +916,7 @@ type Service struct {
 	issuer   RelyingParty
 	flights  *flights
 	requests *requestKeys
+	checks   IssuerChecks
 	claims   NoticeClaims
 	marks    NoticeMarks
 	devices  Devices
@@ -929,6 +964,8 @@ func New(opts Options) (*Service, error) {
 		{"Ends", opts.Ends == nil},
 		{"EndsFor", opts.EndsFor == nil},
 		{"Elsewhere", opts.Elsewhere == nil},
+		{"OutOfService", opts.OutOfService == nil},
+		{"AccountElsewhere", opts.AccountElsewhere == nil},
 		{"Signer", opts.Signer == nil},
 		{"Hasher", opts.Hasher == nil},
 		{"Throttle", opts.Throttle == nil},
@@ -938,6 +975,7 @@ func New(opts Options) (*Service, error) {
 		{"Clients", opts.Clients == nil},
 		{"Audit", opts.Audit == nil},
 		{"Devices", opts.Devices == nil},
+		{"Checks", opts.Issuer != nil && opts.Checks == nil},
 		{"Claims", opts.Issuer != nil && opts.Claims == nil},
 		{"Marks", opts.Marks == nil},
 	} {
@@ -953,6 +991,7 @@ func New(opts Options) (*Service, error) {
 	s := &Service{
 		boot: opts.Bootstrap, policy: opts.SignIn, directory: opts.Directory, writer: opts.Writer,
 		behalf: opts.Behalf, ends: opts.Ends, endsFor: opts.EndsFor, elsewhere: opts.Elsewhere,
+		outOfService: opts.OutOfService, accountElsewhere: opts.AccountElsewhere,
 		signer: opts.Signer, hasher: opts.Hasher, throttle: opts.Throttle,
 		blinder: opts.Blinder,
 		// THE GUARD'S READING OF A BEARER'S SUBJECT, built from the same
@@ -961,7 +1000,7 @@ func New(opts Options) (*Service, error) {
 		sessions: auth.SessionSubjects(opts.Bootstrap, opts.Sessions),
 		sealer:   opts.Sealer,
 		clients:  opts.Clients, audit: opts.Audit, now: opts.Now,
-		seats: opts.Seats, issuer: opts.Issuer, claims: opts.Claims, marks: opts.Marks,
+		seats: opts.Seats, issuer: opts.Issuer, checks: opts.Checks, claims: opts.Claims, marks: opts.Marks,
 		devices: opts.Devices,
 	}
 	s.logouts.limit = maxLogoutFollowUps

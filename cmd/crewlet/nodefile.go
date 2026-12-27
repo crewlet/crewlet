@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/config"
@@ -15,8 +16,9 @@ import (
 )
 
 // nodeFile is a node's settings file as one process of the node goes by it, with the last change that the node made
-// there settled, or tried by this process: then the change stays only where the node gets to work, and otherwise the
-// next process of it puts the old file back ([settingsfile.File.Begin]).
+// there settled, or tried by this process: then the change stays only where the node gets to work, and where that takes
+// somebody ([settingsfile.Asked]), once they had it kept. Otherwise the next process of it puts the old file back
+// ([settingsfile.File.Begin]).
 type nodeFile struct {
 	cfg configFlags
 	log *slog.Logger
@@ -29,15 +31,32 @@ type nodeFile struct {
 	change            *settingsfile.Change
 	unheld, unsettled error
 
-	mu sync.Mutex
-	// open is that the change is being tried and the node isn't at work yet, and late that its time for that is over.
-	open, late bool
-	// stop ends the run, nil until there is one to end. alarm goes off when the time is over, and forced ends the
-	// process where it hangs from there.
+	mu    sync.Mutex
+	trial trial
+	// stop ends the run, nil until there is one to end. alarm goes off when the time for getting to work is over, and
+	// forced ends the process where it hangs from there.
 	stop   func()
 	alarm  *time.Timer
 	forced *seat.Watchdog
+	// watched says whether the engine holds its own stop to a limit, nil until it first does.
+	// NOT UNDER mu, which whoever ends forced holds as it waits for it.
+	watched atomic.Pointer[func() bool]
 }
+
+// trial is how far a process has got with a change that it tries.
+type trial int
+
+const (
+	// trialOver is one that is settled as far as this process goes, or none.
+	trialOver trial = iota
+	// trialStarts is a node that isn't at work with it yet, and trialLate one whose time for that is over.
+	trialStarts
+	trialLate
+	// trialAtWork is a node that is, where that isn't enough yet, and trialUnkept one that nobody had keep the change
+	// in the time for that.
+	trialAtWork
+	trialUnkept
+)
 
 // engineFile is the file as an engine goes by it. What was changed there and not tried yet it tries.
 func engineFile(ctx context.Context, cfg configFlags, log *slog.Logger) *nodeFile {
@@ -45,7 +64,7 @@ func engineFile(ctx context.Context, cfg configFlags, log *slog.Logger) *nodeFil
 	if f.change != nil && f.change.State == settingsfile.ChangeTrying {
 		f.mu.Lock()
 		defer f.mu.Unlock()
-		f.open, f.alarm = true, time.AfterFunc(engine.NodeReturnWait(), f.timeIsUp)
+		f.trial, f.alarm = trialStarts, time.AfterFunc(engine.NodeReturnWait(), f.timeIsUp)
 	}
 	return f
 }
@@ -150,8 +169,7 @@ func (f *nodeFile) say() {
 				"within that time")...)
 	case settingsfile.ChangePutBack:
 		f.log.Warn("settings_change_put_back", f.about("error", f.change.Why,
-			"detail", "the node didn't get to work with its changed settings, so its file holds again what it held "+
-				"before")...)
+			"detail", "the node didn't keep its changed settings, so its file holds again what it held before")...)
 	case settingsfile.ChangeOverwritten:
 		f.log.Warn("settings_change_overwritten", f.about(
 			"detail", "somebody edited the node's settings file after it was changed and before that was tried "+
@@ -167,46 +185,64 @@ func (f *nodeFile) about(more ...any) []any {
 		"changed_at", f.change.At}, more...)
 }
 
-// tries reports whether this process tries a change that the node isn't at work with yet.
+// tries reports whether this process tries a change that isn't settled yet.
 func (f *nodeFile) tries() bool {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return f.open
+	return f.trial != trialOver
 }
 
 // endBy has stop end the run once the time is over in which the node had to get to work, which it may be already.
 func (f *nodeFile) endBy(stop func()) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if f.stop = stop; f.late {
+	if f.stop = stop; f.trial == trialLate {
 		stop()
 	}
 }
 
 // timeIsUp ends a run whose node isn't at work in time. WHAT HANGS IN THAT IS ENDED BY FORCE, after as long as a host is
 // told to allow a stop. It costs nothing: the next start puts the old file back however this one ended.
+//
+// THE ENGINE'S OWN STOP IS LEFT TO THE ENGINE, which knows what that waits for and leaves the next start word of one that
+// hangs ([engine.Engine.Closing]). What is ended here leaves none: a start that takes long to end may wait for something.
 func (f *nodeFile) timeIsUp() {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if !f.open {
+	if f.trial != trialStarts {
 		return
 	}
-	f.late = true
+	f.trial = trialLate
 	f.log.Error("settings_change_late", f.about("error", errLate.Error(),
 		"detail", "this engine stops, and the next one goes by the settings the node had before")...)
 	f.forced = seat.NewStopWatchdog(engine.StopLimit(seat.SeatLeaseTTL))
-	f.forced.Watch("the end of an engine that didn't get to work", endsSince(time.Now()))
+	f.forced.Watch("the end of an engine that didn't get to work", &endPulse{last: time.Now(), file: f})
 	f.forced.Start(context.Background())
 	if f.stop != nil {
 		f.stop()
 	}
 }
 
-// endsSince is an end as its watchdog sees it: it began then, and nothing is heard of it until it is over.
-type endsSince time.Time
+// closes is [engine.Options.Closes].
+func (f *nodeFile) closes(watched func() bool) { f.watched.Store(&watched) }
+
+// endPulse is an end as its watchdog sees it: nothing is heard of it until it is over, but for as long as the engine
+// watches its own stop.
+type endPulse struct {
+	file *nodeFile
+	mu   sync.Mutex
+	last time.Time
+}
 
 // Beat is [seat.Pulse].
-func (e endsSince) Beat() (last time.Time, live bool) { return time.Time(e), true }
+func (p *endPulse) Beat() (last time.Time, live bool) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if watched := p.file.watched.Load(); watched != nil && (*watched)() {
+		p.last = time.Now()
+	}
+	return p.last, true
+}
 
 // errLate is a node that isn't at work in time.
 var errLate = fmt.Errorf("it wasn't at work within %.0f minutes of being started with changed settings",
@@ -216,50 +252,109 @@ var errLate = fmt.Errorf("it wasn't at work within %.0f minutes of being started
 func (f *nodeFile) lateness() error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if f.late {
+	if f.trial == trialLate {
 		return errLate
 	}
 	return nil
 }
 
-// kept is the node being at work: a change that this process tried stays. It reports whether there was one.
-func (f *nodeFile) kept() bool {
+// isAtWork is the node being at work with the change that this process tries, whose time for that is no longer counted. It
+// reports whether there is one that can still be kept.
+func (f *nodeFile) isAtWork() bool {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if !f.open || f.late {
+	if f.trial != trialStarts {
 		return false
 	}
-	f.open = false
-	f.log.Info("settings_change_kept", f.about()...)
-	if err := f.at.Kept(f.node); err != nil {
-		f.log.Error("settings_change_not_settled", "error", err.Error(), "path", f.at.Path(),
-			"detail", "the node is at work with its changed settings, and that couldn't be written down whole. While "+
-				"`crewlet fleet settings` says that the change is being tried, the node's next start takes it back")
-	}
+	f.trial = trialAtWork
+	f.alarm.Stop()
 	return true
 }
 
-// failed is the end of a run by err, nil for none, and told that somebody had the node go down. It keeps why the node
-// never got to work with a change that this process tried, and reports whether there was one. NOR HAS A NODE THAT WAS
-// TOLD TO GO DOWN PROVEN ANYTHING: whoever waits for one that doesn't come up has it started again.
+// awaitsKeeping has the change wait for somebody to have it kept, from now on, which the node is at work with. It reports
+// whether there still is one to keep.
+func (f *nodeFile) awaitsKeeping() bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.trial != trialAtWork {
+		return false
+	}
+	until := time.Now().Add(engine.NodeReturnWait())
+	f.at.AwaitsKeeping(until)
+	f.log.Warn("settings_change_awaits_keeping", f.about("until", until.UTC(),
+		"detail", "the node is at work with changed settings that may keep everybody out, and goes back to the old "+
+			"ones unless somebody who gets in has it keep them by then: crewlet fleet set "+f.node+" -keep")...)
+	return true
+}
+
+// unkept is the time being over in which somebody had to have the change kept. It reports whether nobody did.
+func (f *nodeFile) unkept() bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.trial != trialAtWork {
+		return false
+	}
+	f.trial = trialUnkept
+	f.log.Error("settings_change_unkept", f.about("error", errUnkept.Error(),
+		"detail", "the node restarts with the settings it had before")...)
+	return true
+}
+
+// errUnkept is a change that nobody had the node keep in time.
+var errUnkept = fmt.Errorf("nobody had the node keep it within %.0f minutes of its being at work with it",
+	engine.NodeReturnWait().Minutes())
+
+// kept has the change that this process tries stay, once the node is at work with it. WHAT LIES BESIDE THE FILE SAYS WHETHER
+// IT DOES, so one that couldn't be settled stays on trial, and can be kept again.
+func (f *nodeFile) kept() error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	switch f.trial {
+	case trialOver:
+		return nil
+	case trialLate:
+		return errLate
+	}
+	f.alarm.Stop()
+	unwritten := f.at.Kept(f.node)
+	if unwritten != nil {
+		if is, err := f.at.Change(f.node); err != nil || is == nil || !is.State.Settled() {
+			return errors.Join(unwritten, err)
+		}
+		f.log.Warn("settings_change_unwritten", f.about("error", unwritten.Error(),
+			"detail", "the node keeps its changed settings, and that couldn't be written down whole beside its file")...)
+	}
+	f.trial = trialOver
+	f.log.Info("settings_change_kept", f.about()...)
+	return nil
+}
+
+// failed is the end of a run by err, nil for none, and told that somebody had the node go down. It keeps why a change that
+// this process tried doesn't stay, and reports whether there was one. NOR HAS A NODE THAT WAS TOLD TO GO DOWN BEFORE IT WAS
+// AT WORK PROVEN ANYTHING: whoever waits for one that doesn't come up has it started again.
 func (f *nodeFile) failed(err error, told bool) bool {
 	if f == nil {
 		return false
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if !f.open {
+	was := f.trial
+	if was == trialOver {
 		return false
 	}
-	f.open = false
+	f.trial = trialOver
 	why := "the node was told to go down before it was at work"
 	switch {
-	case f.late && err != nil && !errors.Is(err, errLate):
+	case was == trialLate && err != nil && !errors.Is(err, errLate):
 		why = fmt.Sprintf("%v: %v", errLate, err)
-	case f.late:
+	case was == trialLate:
 		why = errLate.Error()
 	case err != nil && !told:
 		why = err.Error()
+	case was == trialUnkept:
+		why = errUnkept.Error()
+	case was == trialAtWork:
+		why = "the node was told to go down before anybody had it keep that"
 	}
 	f.log.Warn("settings_change_failed", f.about("error", why,
 		"detail", "the node's next start puts back what its settings file held before")...)
@@ -277,7 +372,7 @@ func (f *nodeFile) end() {
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.open = false
+	f.trial = trialOver
 	if f.alarm != nil {
 		f.alarm.Stop()
 	}

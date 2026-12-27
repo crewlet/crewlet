@@ -1289,8 +1289,7 @@ func lifecycleRefused(tool, repo string, res gitlet.LifecycleResult) tools.Resul
 func (d CodeDeps) failedWrite(ctx context.Context, turn *turnctx.Turn, tool string, c codeCaller,
 	repo gitlet.RepoRef, opID string, err error) tools.Result {
 
-	var unserved *estate.ErrUnserved
-	if errors.Is(err, estate.ErrOutcomeUnknown) || errors.As(err, &unserved) && unserved.Silent() {
+	if mayHaveLanded(err) {
 		return unknownWrite(c.actor, tool, fmt.Sprintf("the write to %s landed", repo.Name), opID, false,
 			unknownNext(false, sameCall(c.actor, tool), fmt.Sprintf("Read it with %s", CodeGetRepoTool),
 				"the same change would be made twice"))

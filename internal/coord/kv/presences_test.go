@@ -1,6 +1,7 @@
 package kv
 
 import (
+	"fmt"
 	"maps"
 	"testing"
 	"time"
@@ -26,8 +27,8 @@ func TestLivePresencesListsOnlyLiveNodeLeasesAndWritesNothing(t *testing.T) {
 		return out
 	}
 
-	if holders, err := LivePresences(ctx, js, "absent", false); err != nil || len(holders) != 0 {
-		t.Fatalf("LivePresences with no lease bucket = %v, %v; want none", holders, err)
+	if live, err := LivePresences(ctx, js, "absent", false); err != nil || len(live) != 0 {
+		t.Fatalf("LivePresences with no lease bucket = %v, %v; want none", live, err)
 	}
 	if got := streams(); len(got) != 0 {
 		t.Fatalf("LivePresences with no lease bucket created %v", got)
@@ -35,25 +36,34 @@ func TestLivePresencesListsOnlyLiveNodeLeasesAndWritesNothing(t *testing.T) {
 
 	const prefix = "presences"
 	s := openStoreAt(t, js, InProcess, time.Minute, prefix)
-	acquire := func(resource, owner string) *coord.Lease {
+	acquire := func(resource, owner string, meta map[string]any) *coord.Lease {
 		t.Helper()
-		lease, refusal, err := s.TryAcquire(ctx, resource, coord.AcquireOptions{Owner: owner, TTL: time.Minute})
+		lease, refusal, err := s.TryAcquire(ctx, resource, coord.AcquireOptions{Owner: owner, TTL: time.Minute, Meta: meta})
 		if err != nil || lease == nil {
 			t.Fatalf("acquire %s: %v (%v)", resource, err, refusal)
 		}
 		return lease
 	}
-	nodeA := acquire(coord.NodeResource("node-a"), "node-a:1")
-	acquire(coord.NodeResource("node-b"), "node-b:1")
-	acquire(coord.ClassSeat.Resource("ceo"), "node-a:1")
+	nodeA := acquire(coord.NodeResource("node-a"), "node-a:1", map[string]any{"roles": "data"})
+	acquire(coord.NodeResource("node-b"), "node-b:1", map[string]any{"roles": "seats"})
+	acquire(coord.ClassSeat.Resource("ceo"), "node-a:1", nil)
 
-	before := streams()
-	holders, err := LivePresences(ctx, js, prefix, false)
-	if err != nil {
-		t.Fatalf("LivePresences: %v", err)
+	// says is each node's lease, by the process that holds it and what that one is.
+	says := func() map[string]string {
+		t.Helper()
+		live, err := LivePresences(ctx, js, prefix, false)
+		if err != nil {
+			t.Fatalf("LivePresences: %v", err)
+		}
+		out := map[string]string{}
+		for node, lease := range live {
+			out[node] = fmt.Sprintf("%s %v", lease.Owner, lease.Meta["roles"])
+		}
+		return out
 	}
-	if want := map[string]string{"node-a": "node-a:1", "node-b": "node-b:1"}; !maps.Equal(holders, want) {
-		t.Fatalf("LivePresences = %v, want the two nodes, each by its process, and not the seat", holders)
+	before := streams()
+	if got, want := says(), (map[string]string{"node-a": "node-a:1 data", "node-b": "node-b:1 seats"}); !maps.Equal(got, want) {
+		t.Fatalf("LivePresences = %v, want the two nodes, each by its own lease, and not the seat", got)
 	}
 	if after := streams(); !maps.Equal(before, after) {
 		t.Fatalf("LivePresences changed the broker's streams from %v to %v", before, after)
@@ -62,7 +72,7 @@ func TestLivePresencesListsOnlyLiveNodeLeasesAndWritesNothing(t *testing.T) {
 	if _, err := s.Release(ctx, nodeA.Resource, nodeA.Owner, nodeA.Epoch); err != nil {
 		t.Fatalf("release node-a's presence: %v", err)
 	}
-	if holders, err = LivePresences(ctx, js, prefix, false); err != nil || !maps.Equal(holders, map[string]string{"node-b": "node-b:1"}) {
-		t.Fatalf("LivePresences after node-a let go = %v, %v; want node-b alone", holders, err)
+	if got := says(); !maps.Equal(got, map[string]string{"node-b": "node-b:1 seats"}) {
+		t.Fatalf("LivePresences after node-a let go = %v, want node-b alone", got)
 	}
 }

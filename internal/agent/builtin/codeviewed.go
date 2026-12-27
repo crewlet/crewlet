@@ -2,14 +2,12 @@ package builtin
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"slices"
 	"strings"
 
 	"github.com/crewlet/crewlet/internal/agent/turnctx"
 	"github.com/crewlet/crewlet/internal/authz"
-	"github.com/crewlet/crewlet/internal/estate"
 	"github.com/crewlet/crewlet/internal/gitlet"
 	"github.com/crewlet/crewlet/internal/queue/topics"
 	"github.com/crewlet/crewlet/internal/statelog"
@@ -121,8 +119,7 @@ func (t *codeMarkViewed) CallForTurn(ctx context.Context, turn *turnctx.Turn,
 		Files: &gitlet.ViewedGesture{RepoID: change.RepoID, ChangeID: change.ID, Viewed: viewed,
 			Unviewed: unviewed}})
 	if err != nil {
-		var unserved *estate.ErrUnserved
-		if errors.Is(err, estate.ErrOutcomeUnknown) || errors.As(err, &unserved) && unserved.Silent() {
+		if mayHaveLanded(err) {
 			return t.unknown(actor, change.Ref, opID), nil
 		}
 		return codeWriteFailure(ctx, t.Name(), actor, "Gitlet", err), nil

@@ -47,6 +47,7 @@ type nodeSettingsChange struct {
 	Settings []string                 `json:"settings"`
 	State    settingsfile.ChangeState `json:"state"`
 	Why      string                   `json:"why"`
+	KeepBy   time.Time                `json:"keep_by"`
 }
 
 func fleetSettings(environ config.Source, args []string, stdout, stderr io.Writer) error {
@@ -107,7 +108,7 @@ func renderNodeSettings(w io.Writer, v nodeSettingsView, all bool) error {
 	}
 	if c := v.Change; c != nil {
 		fmt.Fprintf(w, "\n%s changed %s there through Crewlet at %s. %s\n", c.By, words.And(settingPaths(c.Settings)),
-			c.At.Local().Format(time.DateTime), c.became())
+			c.At.Local().Format(time.DateTime), c.became(v.Node))
 	}
 	if v.Refusal != nil {
 		fmt.Fprintf(w, "\nCrewlet can't change that file for you. %s %s\n", v.Refusal.Detail, v.Refusal.Hint)
@@ -115,18 +116,32 @@ func renderNodeSettings(w io.Writer, v nodeSettingsView, all bool) error {
 	return nil
 }
 
-// became is what became of the change, or is to.
-func (c *nodeSettingsChange) became() string {
+// settled reports whether nothing more comes of the change.
+func (c *nodeSettingsChange) settled() bool {
+	return c.State != settingsfile.ChangeUntried && c.State != settingsfile.ChangeTrying
+}
+
+// waits reports whether the node is at work with the change and waits for somebody to have it keep that.
+func (c *nodeSettingsChange) waits() bool {
+	return c.State == settingsfile.ChangeTrying && !c.KeepBy.IsZero()
+}
+
+// became is what became of the change of node's settings, or is to.
+func (c *nodeSettingsChange) became(node string) string {
 	switch c.State {
 	case settingsfile.ChangeUntried:
 		return "The node's next start tries that."
 	case settingsfile.ChangeTrying:
+		if c.waits() {
+			return fmt.Sprintf("The node is at work with that, and goes back to what it had at %s unless somebody has it keep "+
+				"that: crewlet fleet set %s -keep", c.KeepBy.Local().Format(time.TimeOnly), node)
+		}
 		return fmt.Sprintf("The node is starting with that, and goes back to what it had where it isn't at work "+
 			"within %.0f minutes.", engine.NodeReturnWait().Minutes())
 	case settingsfile.ChangeKept:
-		return "The node got to work with that."
+		return "The node got to work with that, and keeps it."
 	case settingsfile.ChangePutBack:
-		return "The node didn't get to work with that, so the file is as it was before. It says why: " + c.Why
+		return "The node didn't keep that, so the file is as it was before. It says why: " + c.Why
 	case settingsfile.ChangeOverwritten:
 		return "Somebody edited the file before that was tried out, so it is as they left it."
 	}

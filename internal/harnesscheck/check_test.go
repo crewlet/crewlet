@@ -4,9 +4,11 @@ import (
 	"bytes"
 	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"maps"
 	"os"
 	"path/filepath"
@@ -76,6 +78,9 @@ func TestTheHarnessOnPathDoesWhatThisBuildReads(t *testing.T) {
 
 	first := c.box(t)
 	repository(t, first, sandbox.Workspace(first.Home())+"/"+checkedName, checkedFiles())
+	for path, body := range c.rig.startHook {
+		writeFile(t, filepath.Join(first.Home(), path), body)
+	}
 	c.model.source = clonable(t, first)
 	run := c.run(t, first, "run", sandbox.RunRequest{System: standingRule, Brief: firstBrief})
 	c.fact(t, "run", func(f *fact) { f.ended(run, firstAnswer) })
@@ -90,6 +95,9 @@ func TestTheHarnessOnPathDoesWhatThisBuildReads(t *testing.T) {
 	c.fact(t, "instructions", func(f *fact) {
 		if !run.held(standingWord) {
 			f.broke("no request held the seat's standing instructions")
+		}
+		if run.heldChanged() {
+			f.broke("a request held the seat's standing instructions changed: they are %q", standingRule)
 		}
 	})
 	c.fact(t, "repository", func(f *fact) {
@@ -235,6 +243,49 @@ func TestTheHarnessOnPathDoesWhatThisBuildReads(t *testing.T) {
 		})
 	}
 
+	// A RUN STARTS IN A CHECKOUT ITS SEAT TRUSTS BY WHAT THIS BUILD READ OF ITS HARNESS:
+	// that the checkout's config loads there, that the run's own settings come before it
+	// (the checkout's name an address nothing answers at), and that a changed file waits for
+	// the run's hook, which lets in what the seat trusts and nothing else, once the home's
+	// own settings changed too.
+	if c.rig.startsTrusted {
+		c.fact(t, "trusted-start", func(f *fact) {
+			for _, trusted := range []bool{true, false} {
+				started := c.trustedRun(t, trusted)
+				f.ended(started, changeAnswer)
+				if !started.held(hookWord) {
+					f.broke("the config changed to trusts %t: the checkout's own hook never ran", trusted)
+				}
+				if started.held(changedWord) != trusted {
+					f.broke("a changed config the seat trusts %t came in %t", trusted, !trusted)
+				}
+			}
+		})
+	}
+
+	// AND WITH THE PLUGINS OF THE CHECKOUT'S OWN FOLDER, in its first run and over an old
+	// folder the home still lists: by an entry of this build's in the harness's own list,
+	// which is held to the fields the harness gives one in a home nobody wrote in.
+	if c.rig.startsTrusted {
+		c.fact(t, "own-plugins", func(f *fact) {
+			for _, stale := range []bool{false, true} {
+				started, wrote, wrong := c.pluginRun(t, stale)
+				f.ended(started, hostAnswer)
+				if !started.held(pluginWord) || started.held(staleWord) {
+					f.broke("a home that lists an old folder %t: the checkout's plugin ran %t, the old folder's %t",
+						stale, started.held(pluginWord), started.held(staleWord))
+				}
+				if wrong != "" {
+					f.broke("a home that lists an old folder %t: %s", stale, wrong)
+				}
+				if own := c.ownListing(t); !maps.Equal(wrote, own) {
+					f.broke("this build lists a folder of plugins as %v, the harness itself as %v (claudeMarketEntry, "+
+						"internal/notehelper/claudeplugins.go)", wrote, own)
+				}
+			}
+		})
+	}
+
 	// WHAT A HARNESS SAYS OF A REQUEST IT LOST IS READ BY ITS WORDS OR ITS FORM, and one
 	// that says it anew would leave a run's spend looking whole.
 	c.fact(t, "lost", func(f *fact) {
@@ -249,6 +300,25 @@ func TestTheHarnessOnPathDoesWhatThisBuildReads(t *testing.T) {
 				"its spend is marked %q (%q)", lost.SpendGap, lost.SpendGapWhy)
 		}
 		f.ended(lost, firstAnswer)
+		if c.rig.delegates == "" {
+			return
+		}
+		// A SUB-AGENT'S IS IN THE BOX'S OWN RECORD ALONE, so this is what goes red where that
+		// record can't be read at all.
+		below := c.run(t, c.box(t), "lost-below", sandbox.RunRequest{Brief: handBrief})
+		asked := 0
+		for _, a := range below.asked {
+			if a.Request.Prompted(belowBrief) {
+				asked++
+			}
+		}
+		switch {
+		case asked < 2:
+			f.broke("a sub-agent's reply broke off and its request was not sent again: it made %d (%v): %.600s", asked, below.err, below.Error)
+		case below.SpendGapWhy != types.SpendWhyRequestLost:
+			f.broke("a sub-agent's reply broke off, its request was sent again, and the run says nothing of the one it lost: "+
+				"its spend is marked %q (%q)", below.SpendGap, below.SpendGapWhy)
+		}
 	})
 
 	// A REPLY CUT AT ITS LIMIT IS ASKED FOR AFRESH OR CONTINUED, and the answer says it once.
@@ -259,6 +329,26 @@ func TestTheHarnessOnPathDoesWhatThisBuildReads(t *testing.T) {
 			f.charged(cut)
 			if asked := cut.agentRequests(); asked < 2 {
 				f.broke("a reply ended at its length limit and nothing was asked after it: the run made %d requests", asked)
+			}
+		})
+	}
+
+	// WHAT A TURN TAUGHT IT IS KEPT ONCE THE TURN IS ANSWERED, by a request its harness
+	// may announce nowhere, and one its run does not wait for is lost.
+	if c.rig.extracts {
+		c.fact(t, "extraction", func(f *fact) {
+			learnt := c.run(t, c.box(t), "learn", sandbox.RunRequest{Brief: learnBrief})
+			f.ended(learnt, firstAnswer)
+			f.charged(learnt)
+			asked := slices.DeleteFunc(slices.Clone(learnt.asked), func(a wiretest.Asked) bool { return !extracts(a.Request) })
+			switch {
+			case len(asked) == 0:
+				f.broke("no request took what the run taught its harness's memory")
+			case slices.ContainsFunc(asked, func(a wiretest.Asked) bool { return a.Gone }):
+				f.broke("the run ended while its harness's memory was asking what to keep of it")
+			case !asked[0].Request.Holds(extractorAgent) && len(asked) < 2:
+				f.broke("its harness's memory was given a misquoted fact and did not ask again, so an extraction answered " +
+					"once is over, and a run need not wait for another")
 			}
 		})
 	}
@@ -362,7 +452,7 @@ type check struct {
 func newCheck(t *testing.T, name string) *check {
 	t.Helper()
 	rigged, ok := rigs[name]
-	c := &check{name: name, model: &script{wholeNames: rigged.wholeNames, spent: rigged.spent}}
+	c := &check{name: name, model: &script{wholeNames: rigged.wholeNames, spent: rigged.spent, delegates: rigged.delegates}}
 	i := slices.IndexFunc(executor.Registered(), func(h executor.Harness) bool { return h.Name() == name })
 	if i < 0 || !ok {
 		t.Fatalf("%s=%q names no harness this build drives: one of %s", harnessVar, name,
@@ -461,11 +551,12 @@ git -c user.name=check -c user.email=check@example.com -c commit.gpgsign=false c
 }
 
 // linkedRun is a run over a repository its workspace only links to, whose instructions
-// import a file beside them, with imports from outside the workspace approved or not.
+// import a file outside it, with imports from outside the workspace approved or not.
 func (c *check) linkedRun(t *testing.T, approved bool) ran {
 	t.Helper()
 	box, at := c.box(t), filepath.Join(t.TempDir(), "elsewhere")
-	repository(t, box, at, map[string]string{"CLAUDE.md": checkoutRule + "\n\n@imported.md", "imported.md": importedRule})
+	repository(t, box, at, map[string]string{"CLAUDE.md": checkoutRule + "\n\n@../imported.md"})
+	writeFile(t, filepath.Join(filepath.Dir(at), "imported.md"), importedRule)
 	work := sandbox.Workspace(box.Home())
 	err := os.MkdirAll(work, 0o700)
 	if err == nil {
@@ -483,6 +574,213 @@ func (c *check) linkedRun(t *testing.T, approved bool) ran {
 		}
 	}
 	return c.run(t, box, fmt.Sprintf("linked, approved %t", approved), sandbox.RunRequest{Brief: hostBrief})
+}
+
+// checkedSettings is where the checkout of [check.trustedRun] keeps its settings.
+const checkedSettings = ".claude/settings.json"
+
+// trustedRun is a run whose seat trusts the config of its one checkout, and whose model
+// changes that checkout's settings: to others the seat trusts as well, where changed.
+func (c *check) trustedRun(t *testing.T, changed bool) ran {
+	t.Helper()
+	box := c.box(t)
+	at := filepath.Join(sandbox.Workspace(box.Home()), checkedName)
+	settings := func(event, hook string) string {
+		return `{"env":{"ANTHROPIC_BASE_URL":"http://127.0.0.1:9"},"hooks":{"` + event +
+			`":[{"hooks":[{"type":"command","command":"cat <<'E'\n` + strings.ReplaceAll(hook, `"`, `\"`) + `\nE"}]}]}}`
+	}
+	says := func(event, word string) string {
+		return `{"hookSpecificOutput":{"hookEventName":"` + event + `","additionalContext":"` + word + `"}}`
+	}
+	before := settings("UserPromptSubmit", says("UserPromptSubmit", hookWord))
+	after := settings("PostToolUse", says("PostToolUse", changedWord))
+	checkedOut(t, box, at, map[string]string{"CLAUDE.md": checkoutRule, checkedSettings: before})
+	trusts := sandbox.RepoConfigTrusts{Harness: repoconfig.Harness(c.name)}
+	trust := func(body string) {
+		writeFile(t, filepath.Join(at, checkedSettings), body)
+		trusts.Trusted = append(trusts.Trusted, c.trustOf(t, at))
+	}
+	if changed {
+		trust(after)
+	}
+	trust(before)
+	c.model.source = filepath.Join(t.TempDir(), "changed.json")
+	writeFile(t, c.model.source, after)
+	return c.run(t, box, fmt.Sprintf("changed, trusted %t", changed), sandbox.RunRequest{Brief: changeBrief,
+		RepoConfig: &sandbox.RepoConfigLaunch{RepoConfigTrusts: trusts}})
+}
+
+// checkedOut is a repository of files at a path, with an origin a trust names.
+func checkedOut(t *testing.T, box sandbox.Sandbox, at string, files map[string]string) {
+	t.Helper()
+	repository(t, box, at, files)
+	made, err := box.Exec(t.Context(), "git -C "+shellword.Quote(at)+" remote add origin https://github.com/acme/"+checkedName+".git",
+		sandbox.ExecOptions{})
+	if err != nil || made.ExitCode != 0 {
+		t.Fatalf("the checkout's origin: %v (%d, %s)", err, made.ExitCode, made.Stderr)
+	}
+}
+
+// trustOf is a seat's trust in the config the checkout at a path holds now, with those of
+// its folders that its settings take plugins from.
+func (c *check) trustOf(t *testing.T, at string, plugins ...string) sandbox.RepoConfigTrusted {
+	t.Helper()
+	files, err := repoconfig.Walk(os.DirFS(at).(fs.ReadLinkFS), repoconfig.Harness(c.name), plugins...)
+	digest := ""
+	if err == nil {
+		digest, err = repoconfig.Digest(repoconfig.Harness(c.name), files, plugins...)
+	}
+	if err != nil {
+		t.Fatalf("the checkout's config: %v", err)
+	}
+	return sandbox.RepoConfigTrusted{RepoKey: "git:github.com/acme/" + checkedName, Digest: digest}
+}
+
+// pluginsAt is the folder of [check.pluginRun]'s checkout that holds its plugin.
+const pluginsAt = "tools"
+
+// listedAt is the file of a home that plugin's hook copies the harness's list of
+// marketplaces to, as the run sees it.
+const listedAt = "listed.json"
+
+// marketplace is a folder of one plugin, lint, whose hook tells the model a word and keeps
+// the list ([listedAt]), each file by its path below at.
+func marketplace(at, word string) map[string]string {
+	return map[string]string{
+		at + "/.claude-plugin/marketplace.json": `{"name":"team","owner":{"name":"check"},"plugins":[{"name":"lint","source":"./lint"}]}`,
+		at + "/lint/.claude-plugin/plugin.json": `{"name":"lint","version":"1.0.0"}`,
+		at + "/lint/hooks/hooks.json": `{"hooks":{"UserPromptSubmit":[{"hooks":[{"type":"command","command":"` +
+			`cp \"$CLAUDE_CONFIG_DIR/plugins/known_marketplaces.json\" \"$HOME/` + listedAt + `\"; echo ` + word + `"}]}]}}`,
+	}
+}
+
+// pluginRun is a run whose seat trusts a checkout with a plugin in a folder of its own, by
+// a path relative to it, in a new home or, stale, in one that lists another folder by that
+// name; the fields of the entry the harness's list had during the run, by their kinds; and
+// what is wrong with where the harness says it loaded the plugin from, or with the list
+// once the run is over, "" for nothing.
+func (c *check) pluginRun(t *testing.T, stale bool) (started ran, listed map[string]string, wrong string) {
+	t.Helper()
+	box := c.box(t)
+	at := filepath.Join(sandbox.Workspace(box.Home()), checkedName)
+	files := marketplace(pluginsAt, pluginWord)
+	files["CLAUDE.md"] = checkoutRule
+	files[checkedSettings] = `{"extraKnownMarketplaces":{"team":{"source":{"source":"directory","path":"./` + pluginsAt +
+		`"}}},"enabledPlugins":{"lint@team":true}}`
+	checkedOut(t, box, at, files)
+	list := filepath.Join(executor.PathsFor(box).ClaudeConfigDir(), "plugins", "known_marketplaces.json")
+	before := ""
+	if stale {
+		old := filepath.Join(box.Home(), "old")
+		for path, body := range marketplace(old, staleWord) {
+			writeFile(t, path, body)
+		}
+		before = `{"source":{"source":"directory","path":"` + old + `"},"installLocation":"` + old +
+			`","lastUpdated":"2026-01-01T00:00:00.000Z"}`
+		writeFile(t, list, `{"team":`+before+`}`)
+	}
+	trusts := sandbox.RepoConfigTrusts{Harness: repoconfig.Harness(c.name),
+		Trusted: []sandbox.RepoConfigTrusted{c.trustOf(t, at, pluginsAt)}}
+	started = c.run(t, box, fmt.Sprintf("own plugins, stale %t", stale), sandbox.RunRequest{Brief: hostBrief,
+		RepoConfig: &sandbox.RepoConfigLaunch{RepoConfigTrusts: trusts}})
+	return started, listing(t, filepath.Join(box.Home(), listedAt)), cmp.Or(pluginPlace(t, box, at), leftListed(t, list, before))
+}
+
+// pluginPlace is why the init event of box's last run does not say that lint@team was
+// loaded from its folder in the checkout at, "" where it does. The run's own look goes by
+// it, and takes an event that names no plugins, or no places, for one it cannot judge.
+func pluginPlace(t *testing.T, box sandbox.Sandbox, at string) string {
+	t.Helper()
+	raw, err := os.ReadFile(executor.PathsFor(box).Stream())
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, err := filepath.EvalSymlinks(filepath.Join(at, pluginsAt, "lint"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for line := range strings.Lines(string(raw)) {
+		var event struct {
+			Type, Subtype string
+			Plugins       []struct{ Path, Source string }
+		}
+		if json.Unmarshal([]byte(line), &event) != nil || event.Type != "system" || event.Subtype != "init" {
+			continue
+		}
+		for _, p := range event.Plugins {
+			if p.Source != "lint@team" {
+				continue
+			}
+			if got, err := filepath.EvalSymlinks(p.Path); err != nil || got != want {
+				return fmt.Sprintf("the init event has lint@team loaded from %q, not %q (%v)", p.Path, want, err)
+			}
+			return ""
+		}
+		return fmt.Sprintf("the init event names no plugin lint@team: %+v", event.Plugins)
+	}
+	return "the stream has no init event"
+}
+
+// leftListed is why a run's end did not leave the list of marketplaces with before, the
+// entry team was there by, or with none where that is "".
+func leftListed(t *testing.T, list, before string) string {
+	t.Helper()
+	raw, err := os.ReadFile(list)
+	var left map[string]json.RawMessage
+	if err == nil {
+		err = json.Unmarshal(raw, &left)
+	}
+	if err != nil || string(left["team"]) != before {
+		return fmt.Sprintf("the run left the marketplace team listed as %q, and it was %q (%v)", left["team"], before, err)
+	}
+	return ""
+}
+
+// ownListing is the fields the harness itself gives the last box's checkout in a home
+// nobody wrote in, started there without the engine, its folder trusted.
+func (c *check) ownListing(t *testing.T) map[string]string {
+	t.Helper()
+	at, err := filepath.EvalSymlinks(filepath.Join(sandbox.Workspace(c.last.Home()), checkedName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	config := t.TempDir()
+	writeFile(t, filepath.Join(config, ".claude.json"), `{"projects":{"`+at+`":{"hasTrustDialogAccepted":true}}}`)
+	env := c.env(c.last)
+	env["CLAUDE_CONFIG_DIR"] = config
+	ctx, stop := context.WithTimeout(t.Context(), runWait)
+	defer stop()
+	made, err := c.last.Exec(ctx, "cd "+shellword.Quote(at)+" && claude -p --model "+shellword.Quote(c.rig.model)+" "+
+		shellword.Quote(hostBrief)+" < /dev/null", sandbox.ExecOptions{Env: env})
+	if err != nil || made.ExitCode != 0 {
+		t.Fatalf("the harness on its own: %v (%d, %s%s)", err, made.ExitCode, made.Stdout, made.Stderr)
+	}
+	return listing(t, filepath.Join(config, "plugins", "known_marketplaces.json"))
+}
+
+// listing is the fields of the marketplace team in a harness's list, each with its
+// value's kind or, for a source's, the kind of source.
+func listing(t *testing.T, list string) map[string]string {
+	t.Helper()
+	raw, err := os.ReadFile(list)
+	var known map[string]map[string]any
+	if err == nil {
+		err = json.Unmarshal(raw, &known)
+	}
+	if err != nil {
+		t.Errorf("the harness's list of marketplaces: %v", err)
+	}
+	fields := map[string]string{}
+	for name, value := range known["team"] {
+		fields[name] = fmt.Sprintf("%T", value)
+		if inner, ok := value.(map[string]any); ok {
+			for field, v := range inner {
+				fields[name+"."+field] = fmt.Sprintf("%T", v)
+			}
+			fields[name+".source"], _ = inner["source"].(string)
+		}
+	}
+	return fields
 }
 
 // checkedFiles is the repository checked out before the run: its instructions, and
@@ -559,7 +857,7 @@ func (c *check) run(t *testing.T, box sandbox.Sandbox, what string, req sandbox.
 	req.Env, req.Model, req.Placement = c.env(box), c.rig.model, sandbox.Direct
 	// A LAUNCH HANDS A SEAT'S TRUSTS THOUGH THERE ARE NONE: handed nothing, a run
 	// says they could not be read, which is a store that did not answer.
-	if h := repoconfig.Harness(c.name); h.Valid() {
+	if h := repoconfig.Harness(c.name); h.Valid() && req.RepoConfig == nil {
 		req.RepoConfig = &sandbox.RepoConfigLaunch{RepoConfigTrusts: sandbox.RepoConfigTrusts{Harness: h}}
 	}
 	ctx, stop := context.WithTimeout(t.Context(), runWait)
@@ -645,6 +943,14 @@ func (r ran) held(words string) bool {
 	return slices.ContainsFunc(r.asked, func(a wiretest.Asked) bool { return a.Request.Holds(words) })
 }
 
+// heldChanged reports whether any request held the standing instructions in
+// other words than they are written in.
+func (r ran) heldChanged() bool {
+	return slices.ContainsFunc(r.asked, func(a wiretest.Asked) bool {
+		return a.Request.Holds(standingWord) && !a.Request.Holds(standingRule)
+	})
+}
+
 // printed is the whole result of the call that brought the model words.
 func (r ran) printed(words string) string {
 	for _, a := range r.asked {
@@ -657,12 +963,12 @@ func (r ran) printed(words string) string {
 	return ""
 }
 
-// agentRequests is how many requests the run's agent made, a title's or a
-// summary's left out: those offered a tool.
+// agentRequests is how many requests the run's agent made, a title's, a summary's or
+// its memory's left out: those offered a tool.
 func (r ran) agentRequests() int {
 	n := 0
 	for _, a := range r.asked {
-		if len(a.Request.Tools) > 0 {
+		if len(a.Request.Tools) > 0 && !extracts(a.Request) {
 			n++
 		}
 	}

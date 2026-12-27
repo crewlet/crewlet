@@ -37,6 +37,7 @@ import (
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/jira"
+	"github.com/crewlet/crewlet/internal/module/moduletest"
 	"github.com/crewlet/crewlet/internal/provision"
 	"github.com/crewlet/crewlet/internal/secrets"
 	"github.com/crewlet/crewlet/internal/setup"
@@ -134,7 +135,10 @@ func (v *vault) Set(_ context.Context, name, value string, by secrets.Author,
 		return v.fail
 	}
 	if v.values == nil {
-		v.values, v.authors = map[string]string{}, map[string]secrets.Author{}
+		v.values = map[string]string{}
+	}
+	if v.authors == nil {
+		v.authors = map[string]secrets.Author{}
 	}
 	if winner, ok := v.replaced[name]; ok {
 		value = winner
@@ -296,7 +300,8 @@ func newConfigSurface(t *testing.T, writers ...string) configFixture {
 			return nil, nil
 		},
 		CompanyWriters: writers, Node: thisNode,
-		Now: func() time.Time { return pinned },
+		Modules: moduletest.Packages{moduletest.Digest: moduletest.Desk, postedDigest: posted, companysOnlyDigest: companysOnly},
+		Now:     func() time.Time { return pinned },
 	})
 	if err != nil {
 		t.Fatalf("configapi.New: %v", err)
@@ -570,10 +575,14 @@ func (s *surface) seed(t *testing.T) {
 }
 
 // seedDocument stores one document and activates it, sealed as every writer
-// stores one, over whatever the fleet's pointer named.
+// stores one, over whatever the fleet's pointer named. No module is read for it,
+// as none is for the file a node is started from.
 func (s *surface) seedDocument(t *testing.T, document string) {
 	t.Helper()
-	cfg, err := config.ParseCompany([]byte(document))
+	cfg, err := config.ParseCompanyDocument([]byte(document))
+	if err == nil {
+		err = cfg.WithoutUnread(cfg.Validate())
+	}
 	if err != nil {
 		t.Fatalf("parse the fixture: %v", err)
 	}
@@ -2961,20 +2970,20 @@ func TestAGatedFieldFollowsTheAnswerThatRevealsIt(t *testing.T) {
 				at[req.Field] = i
 			}
 			for i, req := range tc.reqs {
-				if req.RequiredWhen == nil {
+				if req.AskedWhen == nil {
 					continue
 				}
-				gate, declared := at[req.RequiredWhen.Field]
+				gate, declared := at[req.AskedWhen.Field]
 				if !declared {
 					t.Errorf("%s.%s is gated on %q, which this app declares "+
 						"nowhere — so the gate is shut for ever and the field "+
-						"can never appear", tc.kind, req.Field, req.RequiredWhen.Field)
+						"can never appear", tc.kind, req.Field, req.AskedWhen.Field)
 					continue
 				}
 				if gate > i {
 					t.Errorf("%s.%s is gated on %q and is declared above it, "+
 						"so it appears where the reader has already been",
-						tc.kind, req.Field, req.RequiredWhen.Field)
+						tc.kind, req.Field, req.AskedWhen.Field)
 				}
 			}
 		})

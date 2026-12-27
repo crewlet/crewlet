@@ -208,16 +208,22 @@ func (i PasswordLinkIssue) On(p Person, now time.Time,
 }
 
 // IssuePasswordLink gives a person a one-time password link, revoking every
-// outstanding one in the same record.
+// outstanding one in the same record. A repeat of one that landed answers as it did
+// while the link still opens ([Writer.landedAs]).
 func (w *Writer) IssuePasswordLink(ctx context.Context, in PasswordLinkIssue) (
 	statelog.Result, error) {
 
-	return w.UpdatePerson(ctx, PersonUpdate{
+	result, err := w.UpdatePerson(ctx, PersonUpdate{
 		PersonID: in.PersonID, OpID: in.OpID, Reason: in.Reason,
 		Apply: func(p Person) (Person, error) {
 			return in.On(p, w.Now().UTC(), w.MayConfer)
 		},
 	})
+	if err == nil && result.Collapsed {
+		_, err = w.landedAs(ctx, result, in.PersonID,
+			Credential{ID: in.CredentialID, Method: MethodReset, Verifier: in.Verifier})
+	}
+	return result, err
 }
 
 // GrantsEdit is a change to the grants somebody holds: the whole set, or what to

@@ -542,6 +542,12 @@ func appendGeneration(t *testing.T, running *runningLog, gen uint32, through []u
 // what was written on one since the restore, and answers which.
 func reanchorWhatItIsAheadOn(t *testing.T, e *Engine) []string {
 	t.Helper()
+	return reanchorsWhatItIsAheadOn(t, e, false)
+}
+
+// reanchorsWhatItIsAheadOn is [reanchorWhatItIsAheadOn], over the force flag where forced.
+func reanchorsWhatItIsAheadOn(t *testing.T, e *Engine, forced bool) []string {
+	t.Helper()
 	var reanchored []string
 	for _, running := range e.core.Load().log.running() {
 		name := running.domain.Name()
@@ -554,7 +560,7 @@ func reanchorWhatItIsAheadOn(t *testing.T, e *Engine) []string {
 		}
 		plan, err := e.Reanchor(t.Context(), ReanchorRequest{
 			Stream: running.spec.Name, Confirm: statelog.ConfirmationOf(view.CreatedAt), By: reanchorOperator,
-			Discard: true,
+			Discard: true, Force: forced,
 		})
 		if err != nil {
 			t.Fatalf("Reanchor of %s: %v", name, err)
@@ -817,11 +823,7 @@ func TestADatabaseMovedAsideOwesEveryUsageDay(t *testing.T) {
 	stop(e, back)
 
 	restoreBroker(t, copied, &b)
-	for _, file := range []string{"", "-wal", "-shm"} {
-		if err := os.Remove(store.ReplicatedPath(b.Store.Path, "") + file); err != nil && !errors.Is(err, os.ErrNotExist) {
-			t.Fatalf("move the database aside: %v", err)
-		}
-	}
+	losesItsRows(t, &b)
 	e, _ = bootNode(t, &b, cfg)
 	if anew := copyAnswered(t, e); anew == "" || anew == first {
 		t.Errorf("the new file is named %q and the old one was %q, want a name of its own", anew, first)

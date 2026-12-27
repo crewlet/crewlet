@@ -93,6 +93,15 @@ func TestTheRetentionsOutlastWhatTheyCover(t *testing.T) {
 			"mark lapses", coord.NoticeMarkRetention, outlives)
 	}
 
+	// An issuer check outlives the longest grace its session goes on for, on any
+	// leader's clock. Shorter, the session reads as one never kept and ends early.
+	if outlives := coord.IssuerCheckEvery + coord.MaxIssuerGrace +
+		2*objstore.AssumedClockSkew; coord.IssuerCheckRetention < outlives {
+		t.Errorf("coord.IssuerCheckRetention %v is shorter than an hour's check, the longest grace and "+
+			"the bucket's clock's room (%v), so a session inside its grace can lose its check",
+			coord.IssuerCheckRetention, outlives)
+	}
+
 	// A rebase is inherited while it lies within the state log's mint
 	// horizon of the attempt reading it, and the bucket's age counts from
 	// the write, which is no earlier than the instant recorded. A bucket

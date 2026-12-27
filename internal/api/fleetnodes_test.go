@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -17,16 +18,20 @@ import (
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/seat/placement"
+	"github.com/crewlet/crewlet/internal/settingsfile"
 	"github.com/crewlet/crewlet/internal/statelog"
 )
 
 // fakeFleetNodes is the seam a node is told through: the orders it was given, the
-// refusal it answers them with, and what a node asked for its settings says.
+// refusal it answers them with, what a node asked for its settings says, and what comes of a
+// change of those.
 type fakeFleetNodes struct {
 	orders   []toldNode
 	refuse   error
 	away     []engine.AwayNode
 	settings func(node string) (engine.NodeSettings, error)
+	change   func(node string, c engine.SettingsChange) (engine.SettingsChanged, error)
+	keep     func(node string, k engine.SettingsKeep) (*settingsfile.Change, error)
 }
 
 type toldNode struct {
@@ -50,6 +55,20 @@ func (f *fakeFleetNodes) Settings(_ context.Context, node string) (engine.NodeSe
 		return engine.NodeSettings{Node: node}, nil
 	}
 	return f.settings(node)
+}
+
+func (f *fakeFleetNodes) Change(_ context.Context, node string, c engine.SettingsChange) (engine.SettingsChanged, error) {
+	if f.change == nil {
+		return engine.SettingsChanged{Node: node}, nil
+	}
+	return f.change(node, c)
+}
+
+func (f *fakeFleetNodes) KeepSettings(_ context.Context, node string, k engine.SettingsKeep) (*settingsfile.Change, error) {
+	if f.keep == nil {
+		return &settingsfile.Change{State: settingsfile.ChangeKept}, nil
+	}
+	return f.keep(node, k)
 }
 
 // AN ORDER REACHES THE ENGINE AS IT WAS ASKED, for the node the path names and by whoever
@@ -115,8 +134,8 @@ func TestAnOrderReachesTheEngineAsItWasAsked(t *testing.T) {
 // the errors its stores answer with.
 //
 // Mutation: answer two of them alike; record an unanswered order as refused; send a 503
-// without its wait, or with the store's own error; offer forcing for a node that is starting,
-// or not for one the broker needs.
+// without its wait, or with the store's own error; offer forcing for a node that is starting, or for
+// one whose copy may be the only whole one, or not for one the broker needs otherwise.
 func TestEveryRefusalOfAnOrderIsAnsweredAndRecordedAsItIs(t *testing.T) {
 	t.Parallel()
 	seam, audit, b := &fakeFleetNodes{}, &operateAudit{}, closedPosture()
@@ -135,6 +154,8 @@ func TestEveryRefusalOfAnOrderIsAnsweredAndRecordedAsItIs(t *testing.T) {
 			http.StatusConflict, "nodes_away", "node-c is restarting", types.AuditRefused, "nodes_away"},
 		{&engine.BrokerNeedsNode{Node: "node-b", Down: []string{"node-c"}},
 			http.StatusConflict, "node_needed", `"node-c" isn't running`, types.AuditRefused, "node_needed"},
+		{&engine.BrokerNeedsNode{Node: "node-b", Short: []string{"node-c"}, ShortStreams: 1}, http.StatusConflict,
+			"node_needed", `he copy of 1 stream on "node-c" lacks messages`, types.AuditRefused, "node_needed"},
 		{&engine.BrokerNeedsNode{Node: "node-b", FewCopies: 2}, http.StatusConflict, "node_needed",
 			"2 streams have too few copies to go on without node-b", types.AuditRefused, "node_needed"},
 		{&engine.RolesNeedNode{Node: "node-b", Roles: []placement.NodeRole{placement.RoleWorkers}},
@@ -182,7 +203,8 @@ func TestEveryRefusalOfAnOrderIsAnsweredAndRecordedAsItIs(t *testing.T) {
 			t.Errorf("%v answered %d %s, want %d %s", tc.err, rec.Code, rec.Body, tc.status, tc.code)
 		}
 		var past []statelog.GateAction
-		if slices.Contains([]string{"nodes_away", "node_needed", "node_would_not_start", "node_undecided"}, tc.code) {
+		if slices.Contains([]string{"nodes_away", "node_needed", "node_would_not_start", "node_undecided"}, tc.code) &&
+			!strings.Contains(tc.detail, "lacks messages") {
 			past = []statelog.GateAction{statelog.GateWait, statelog.GateForce}
 		}
 		if !slices.Equal(body.Actions, past) {
@@ -201,33 +223,68 @@ func TestEveryRefusalOfAnOrderIsAnsweredAndRecordedAsItIs(t *testing.T) {
 		want := types.NewNodeOrdered(types.NodeOrdered{ActorName: "token:founder", ActorKind: string(iam.ActorOperator),
 			OperatorID: "token:founder", Ordered: "node-b", Action: "restart", Mode: "seal", Now: true, Force: true,
 			Remote: "192.0.2.1", Outcome: tc.outcome, Refusal: tc.refusal})
-		if got, ok := audit.records[0].(*types.NodeOrdered); !ok || *got != want {
+		if got, ok := audit.records[0].(*types.NodeOrdered); !ok || !reflect.DeepEqual(*got, want) {
 			t.Errorf("%v is recorded as %+v, want %+v", tc.err, audit.records[0], want)
 		}
 	}
 }
 
-// A PERSON IS TOLD TO WAIT ONLY FOR WHAT PASSES: a member that catches up, a node that comes back.
-// Too few copies stay too few, and a role that nobody else has stays so, until somebody changes it.
+// A PERSON IS TOLD TO WAIT ONLY FOR WHAT PASSES: a member that catches up, a node that comes back. What
+// stays as it is until somebody does something is said to be that: a node that was drained or stopped,
+// an engine that can't run, a copy that only a restart has written again, too few copies, a role that
+// nobody else has. Nor is one to wait for a start alone that may fail each time: the node takes orders
+// between two. WHICH NODE IS FORCED is said, which isn't the one to see to, and forcing isn't offered
+// where what this node holds may be all there is, nor without a word where that couldn't be told.
 //
-// Mutation: answer every node that is needed alike.
+// Mutation: answer every node that is needed alike, or every node that is away; have a person wait until a
+// node has started; name no node; or offer forcing alike whether the copies were compared or not.
 func TestAPersonIsToldToWaitOnlyForWhatPasses(t *testing.T) {
 	t.Parallel()
+	const waits, forced = "wait for it, or force node-b to go all the same", ", or force node-b to go all the same"
+	const fills = "wait until no copy lacks any: one is filled by itself, or by restarting its node where that one's stream_copy_short alarm says so"
+	away := func(nodes ...coord.NodeAway) error { return &engine.OthersAway{Nodes: nodes} }
+	restarts, drained := coord.NodeAway{Node: "node-c", Reason: coord.AwayRestart}, coord.NodeAway{Node: "node-d", Reason: coord.AwayDrain}
 	for _, tc := range []struct {
-		err    error
-		passes bool
+		err  error
+		says string
 	}{
-		{&engine.OthersAway{Nodes: []coord.NodeAway{{Node: "node-c", Reason: coord.AwayRestart}}}, true},
-		{&engine.BrokerNeedsNode{Node: "node-b", Behind: []string{"node-c"}, Streams: 1}, true},
-		{&engine.BrokerNeedsNode{Node: "node-b", FewMembers: true}, false},
-		{&engine.BrokerNeedsNode{Node: "node-b", Down: []string{"node-c"}, FewCopies: 1}, false},
-		{&engine.RolesNeedNode{Node: "node-b", Alone: true}, false},
-		{&engine.WouldNotStart{Node: "node-b", Reason: "no such key"}, false},
+		{away(restarts), waits},
+		{away(restarts, coord.NodeAway{Node: "node-e", Reason: coord.AwayStop}), "wait for them" + forced},
+		{away(drained), "restart node-d first" + forced},
+		{away(restarts, drained), "restart node-d first" + forced},
+		{away(coord.NodeAway{Node: "node-c", Reason: coord.AwayRestart, State: coord.AwayFailed}), "put right what node-c's engine fails at" + forced},
+		{&engine.BrokerNeedsNode{Node: "node-b", Behind: []string{"node-c"}, Streams: 1}, waits},
+		{&engine.BrokerNeedsNode{Node: "node-b", Off: []string{"node-c"}}, "do that first" + forced},
+		{&engine.BrokerNeedsNode{Node: "node-b", Stopped: []string{"node-c"}, StoppedStreams: 1}, "do that first" + forced},
+		{&engine.BrokerNeedsNode{Node: "node-b", Unlisted: []string{"node-c"}}, "do that first" + forced},
+		{&engine.BrokerNeedsNode{Node: "node-b", Unlisted: []string{"node-c"}, Short: []string{"node-d"}, ShortStreams: 1}, fills},
+		{&engine.BrokerNeedsNode{Node: "node-b", FewMembers: true, Short: []string{"node-d"}, ShortStreams: 1}, fills},
+		{&engine.BrokerNeedsNode{Node: "node-b", FewMembers: true},
+			"have the broker keep three copies on three members, or force node-b to go, and do without it until it is started"},
+		{&engine.BrokerNeedsNode{Node: "node-b", Down: []string{"node-c"}, FewCopies: 1},
+			"have the broker keep three copies on three members, or force node-b to go, and do without it until it is started"},
+		{&engine.RolesNeedNode{Node: "node-b", Alone: true},
+			"have another node do that first, or force node-b to go, and do without it until it is started"},
+		{&engine.WouldNotStart{Node: "node-b", Reason: "no such key"}, "put that right and ask again" + forced},
+		{engine.ErrNodeStarting, "ask again once it has started, or once this start has failed"},
+		{engine.ErrNodeUndecided, "ask again, or force node-b to go without knowing"},
+		{&engine.BrokerNeedsNode{Node: "node-b", Aside: []string{"node-c"}}, `restart "node-c" first` + forced},
+		{&engine.ListUnwritten{Node: "node-b"},
+			"restart it first, then stop it, or force node-b to go, and do without it until it is started"},
+		{&engine.HoldsMore{Refusal: away(restarts)}, waits + ", which may lose messages that only its copies hold"},
+		{&engine.HoldsMore{Refusal: engine.ErrNodeUndecided},
+			"ask again, or force node-b to go without knowing, which may lose messages that only its copies hold"},
+		{&engine.HoldsMore{Refusal: engine.ErrNodeUndecided, Lacking: []string{"node-c"}},
+			`ask again, and don't force node-b: copies on "node-c" lack messages that its own hold`},
+		{&engine.HoldsMore{Refusal: away(restarts), Lacking: []string{"node-c", "node-d"}},
+			`wait for it, and don't force node-b: copies on "node-c" and "node-d" lack messages that its own hold`},
 	} {
-		refusal, known := api.RenderNodeRefusal(tc.err)
-		hint, _ := refusal.Fields["hint"].(string)
-		if !known || hint == "" || strings.Contains(hint, "wait for it") != tc.passes {
-			t.Errorf("%v: somebody is told %q, want told to wait for it: %t", tc.err, hint, tc.passes)
+		refusal, known := api.RenderNodeRefusal("node-b", tc.err)
+		if hint, _ := refusal.Fields["hint"].(string); !known || hint != tc.says {
+			t.Errorf("%v: somebody is told %q, want %q", tc.err, hint, tc.says)
+		}
+		if _, offers := refusal.Fields["actions"]; offers != strings.Contains(tc.says, "or force node-b") {
+			t.Errorf("%v: forcing is offered: %t, beside %q", tc.err, offers, tc.says)
 		}
 	}
 }

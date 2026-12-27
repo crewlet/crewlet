@@ -74,28 +74,72 @@ func (s *engineStart) comesBack(log *slog.Logger) {
 	}
 }
 
-// follow keeps the settings that this start tries once the engine is at work, and takes back what its
-// parent process was told until then. NOT WHAT IT WAS TOLD SINCE: a person may have had the node go
-// down by now.
-func (s *engineStart) follow(ctx context.Context, atWork <-chan struct{}, log *slog.Logger) {
+// triesSettings is the engine of a start, as one that tries changed settings is followed ([engine.Engine]).
+type triesSettings interface {
+	AtWork() <-chan struct{}
+	MayShutOut(ctx context.Context, settings []string) bool
+	GoBack(ctx context.Context)
+}
+
+// follow keeps the settings that this start tries once the node is at work with them. Where that takes somebody, it is
+// theirs to do ([engineStart.keep]), and e goes back where nobody has in time.
+func (s *engineStart) follow(ctx context.Context, e triesSettings, log *slog.Logger) {
 	select {
 	case <-ctx.Done():
 		return
-	case <-atWork:
+	case <-e.AtWork():
 	}
-	if !s.file.kept() {
+	if !s.file.isAtWork() {
 		return
+	}
+	// WHETHER IT TAKES SOMEBODY IS JUDGED AGAIN, by who takes requests now: a node that was stopped tries the change
+	// whenever it is started, and the others may be gone by then. What was said of it as it was made stands.
+	change := s.file.change
+	takes := change.NeedsKeeping || e.MayShutOut(ctx, change.Settings)
+	if ctx.Err() != nil {
+		return
+	}
+	if !takes {
+		if err := s.keep(); err != nil {
+			log.Error("settings_change_not_settled", "error", err.Error(),
+				"detail", "the node is at work with its changed settings, and that couldn't be written down, so its "+
+					"next start takes them back. Free what keeps the folder of its settings file from being written "+
+					"to, and have it keep them with crewlet fleet set "+s.file.node+" -keep")
+		}
+		return
+	}
+	if !s.file.awaitsKeeping() {
+		return
+	}
+	select {
+	case <-ctx.Done():
+	case <-time.After(engine.NodeReturnWait()):
+		if s.file.unkept() {
+			e.GoBack(ctx)
+		}
+	}
+}
+
+// keep has the settings that this start tries stay ([engine.SettingsFile.Keep]), and takes back what its parent process
+// was told for as long as they might not. NOT WHAT IT WAS TOLD SINCE: a person may have had the node go down by now.
+func (s *engineStart) keep() error {
+	if !s.file.tries() {
+		return nil
+	}
+	if err := s.file.kept(); err != nil {
+		return err
 	}
 	s.telling.Lock()
 	defer s.telling.Unlock()
 	if s.told {
-		return
+		return nil
 	}
 	if err := s.parent.Unsay(); err != nil {
-		log.Error("parent_not_told", "error", err.Error(),
-			"detail", "the process beside the engine couldn't be told that the node is at work with its changed "+
-				"settings, so it starts another engine should this one end")
+		logging.Get("cli").Error("parent_not_told", "error", err.Error(),
+			"detail", "the process beside the engine couldn't be told that the node keeps its changed settings, so it "+
+				"starts another engine should this one end")
 	}
+	return nil
 }
 
 // goesDown is [engine.Options.GoesDown]: it has the parent process start the next engine, or none

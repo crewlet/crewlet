@@ -285,6 +285,22 @@
             "boolean",
             "null"
           ]
+        },
+        "offline_access": {
+          "anyOf": [
+            {
+              "pattern": "^(?:y|Y|yes|Yes|YES|n|N|no|No|NO|on|On|ON|off|Off|OFF)$"
+            },
+            {
+              "pattern": "^\\$\\{[A-Za-z_][A-Za-z0-9_]*\\}$"
+            }
+          ],
+          "description": "Ask the issuer for offline_access, for an issuer that gives a refresh token only then. With it, the hourly check still ends the session of a closed account, but not one whose sign-out at the issuer Crewlet never heard of. Default false.",
+          "type": [
+            "boolean",
+            "string",
+            "null"
+          ]
         }
       },
       "type": [
@@ -1280,11 +1296,22 @@
         "roles": {
           "description": "What this node does: data, gitlet, ingress, seats, workers. Omit for all five. A node without data keeps no durable state and needs store.scratch; it joins an embedded fleet as a leaf, through stream.leaf.urls, and runs neither ingress nor workers. gitlet needs ingress.",
           "items": {
-            "type": [
-              "string",
-              "number",
-              "boolean",
-              "null"
+            "anyOf": [
+              {
+                "enum": [
+                  "data",
+                  "gitlet",
+                  "ingress",
+                  "seats",
+                  "workers",
+                  "",
+                  null
+                ]
+              },
+              {
+                "pattern": "\\$\\{[A-Za-z_][A-Za-z0-9_]*\\}",
+                "type": "string"
+              }
             ]
           },
           "type": [
@@ -1835,6 +1862,15 @@
         },
         "max_idle_timeout": {
           "description": "Longest idle limit the company may set (default 720h, 15m..720h).",
+          "type": [
+            "string",
+            "number",
+            "boolean",
+            "null"
+          ]
+        },
+        "max_issuer_grace": {
+          "description": "Longest sign_in.issuer_grace_seconds the company may set (default 24h, 0s..24h).",
           "type": [
             "string",
             "number",

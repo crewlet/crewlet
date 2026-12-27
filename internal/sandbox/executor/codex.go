@@ -45,6 +45,14 @@ func (Codex) Name() string { return CodexName }
 // set to 1050, a 1040-second call was answered whole (measured on 0.171.0).
 func (Codex) MCPCallCeiling() time.Duration { return 0 }
 
+// NamesTool is `mcp__<server>__<tool>` as Codex's stream and hooks name a call
+// ([codexToolName]) or with each of the two as its model is shown them, [underscored]
+// and with no prefix where the server's then opens with one (measured on 0.171.0).
+func (Codex) NamesTool(name, server, tool string) bool {
+	shown := strings.TrimPrefix(underscored(server), "mcp__")
+	return name == mcpToolName(server, tool) || name == mcpToolName(shown, underscored(tool))
+}
+
 // ResidentPeak is measured on 0.171.0, its git helpers included (residentpeak.go): MiB at
 // one turn, then resuming 16, 64, 128 and 256 MiB of session.
 func (Codex) ResidentPeak() ResidentPeak { return measuredPeak("0.171.0", 192, 254, 503, 843, 1474) }
@@ -241,8 +249,9 @@ func codexScript(req sandbox.RunRequest, session Session, paths Paths, times cod
 	// THE RUN'S FILE IN THE START DIRECTORY NAMED, where the gate wrote it
 	// ([codexStartDocs]). A bound of more digits than a sum holds ([countHeld]) is past
 	// any file as it is.
-	line(`pn= pb=; [ -z "$rp" ] || { { { IFS= read -r pn && read -r pb; } < %s && pz=$(wc -c < "$rq" | tr -d ' ') && %s; } || exit 1; `+
-		`if %s; then pb=$((pb + pz)); fi; pb=project_doc_max_bytes=$pb; }`, q(paths.CodexStartDocs()), countHeld("pz"), countHeld("pb"))
+	line(`pn= pb=; [ -z "$rp" ] || { { { IFS= read -r pn && read -r pb; } < %s && pz=$(wc -c < "$rq" | tr -d ' ') && %s; } || %s; `+
+		`if %s; then pb=$((pb + pz)); fi; pb=project_doc_max_bytes=$pb; }`, q(paths.CodexStartDocs()), countHeld("pz"),
+		unstarted("Codex could not be told of the run's file of its repositories' instructions"), countHeld("pb"))
 	// The config.toml it loads is the home's with the run's over it
 	// ([codexConfigOver]), as a person's session loads the home's. Started in the
 	// script's own directory, exec's: under --remote a relative path and an

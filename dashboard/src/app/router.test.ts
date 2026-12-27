@@ -1130,6 +1130,13 @@ describe("the resolver", () => {
     ).toBe(false);
     expect(resolve(["settings", "config", "revision"]).resolved).toBe(false);
     expect(resolve(["settings", "audit", "x"]).resolved).toBe(false);
+    // A NODE'S SETTINGS ARE THE ONE PAGE UNDER ITS OWN.
+    expect(resolve(["settings", "nodes", "core-1", "settings"])).toMatchObject({
+      screen: "node-settings",
+      node: "core-1",
+    });
+    expect(resolve(["settings", "nodes", "core-1", "roles"]).resolved).toBe(false);
+    expect(resolve(["settings", "nodes", "core-1", "settings", "x"]).resolved).toBe(false);
   });
 });
 
@@ -1155,6 +1162,7 @@ describe("the breadcrumb", () => {
       ["live", "turns", "t-1"],
       ["settings", "config", "revisions", "r-1"],
       ["settings", "backups", "tracker"],
+      ["settings", "nodes", "core-1", "settings"],
       // THE TWO-SEGMENT FORMS, which are live addresses and were the ones
       // with the blank crumb: the list of revisions, and the page of a tool
       // that happens to be called `servers`.

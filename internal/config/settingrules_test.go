@@ -1,7 +1,9 @@
 package config
 
 import (
+	"encoding/json"
 	"reflect"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -100,6 +102,116 @@ func TestASettingIsHeldToTheNearestRule(t *testing.T) {
 	}
 	if under, above := RuleOf("secrets.vault.address").How, RuleOf("secrets.keys").How; under == above {
 		t.Errorf("the vault's settings point to %s, the keyring's own page, and not to their own", under)
+	}
+}
+
+// WHAT THE WHOLE FLEET IS TO HAVE ALIKE IS IN THE GUIDE, name by name, and is in the file. What a procedure is for isn't
+// among it: its steps say what else of the fleet changes.
+//
+// Mutations: add a setting that isn't there, one that a procedure is for, or one that the guide doesn't name; take one out
+// that it does.
+func TestTheGuideNamesWhatTheFleetHasAlike(t *testing.T) {
+	t.Parallel()
+	guideNames(t, "**The whole fleet should have some settings alike**", fleetWide)
+}
+
+// A SETTING THAT A PAGE CHANGES OR SHOWS IS ONE: somebody types it as it stands there, and one that no file has is refused.
+//
+// Mutation: name another in the guide, in what the API is sent or in what it answers.
+func TestThePagesNameSettingsThatAreThere(t *testing.T) {
+	t.Parallel()
+	named := map[string][]string{}
+	const guide, sent, answered = "the guide", "what the API is sent", "what the API answers"
+	for _, found := range regexp.MustCompile(`([a-z_]+(?:\.\w+)+)=`).FindAllStringSubmatch(
+		string(readRepoFile(t, "docs", "guides", "node-settings.md")), -1) {
+		named[guide] = append(named[guide], found[1])
+	}
+	_, page, _ := strings.Cut(string(readRepoFile(t, "docs", "reference", "api-endpoints.md")), "\n### A node's settings\n")
+	page, _, _ = strings.Cut(page, "\n### Keeping a change of a node's settings\n")
+	for _, found := range regexp.MustCompile(`"path": "([^"]+)"`).FindAllStringSubmatch(page, -1) {
+		named[answered] = append(named[answered], found[1])
+	}
+	var leaves func(above string, held map[string]any)
+	leaves = func(above string, held map[string]any) {
+		for name, value := range held {
+			path := strings.TrimPrefix(above+"."+name, ".")
+			if under, block := value.(map[string]any); block {
+				leaves(path, under)
+				continue
+			}
+			named[sent] = append(named[sent], path)
+		}
+	}
+	for _, body := range regexp.MustCompile(`(?m)^\{"settings": .*\}$`).FindAllString(page, -1) {
+		var change struct {
+			Settings map[string]any `json:"settings"`
+		}
+		if err := json.Unmarshal([]byte(body), &change); err != nil {
+			t.Fatalf("the API's page sends %s: %v", body, err)
+		}
+		leaves("", change.Settings)
+	}
+	places := placesOf(reflect.TypeFor[Bootstrap](), "")
+	for _, where := range []string{guide, sent, answered} {
+		if len(named[where]) == 0 {
+			t.Errorf("control: %s names no setting", where)
+		}
+		for _, path := range named[where] {
+			setting, there := places[path]
+			for above := path; !there && strings.Contains(above, "."); { // One key of a map is under the setting that the map is.
+				above = above[:strings.LastIndexByte(above, '.')]
+				setting, there = places[above]
+			}
+			if !setting {
+				t.Errorf("%s names %s, which is no setting of a node's file", where, path)
+			}
+		}
+	}
+}
+
+// guideNames holds the settings that the guide names, in its paragraph that starts with says, to those of the file in want.
+func guideNames(t *testing.T, says string, want map[string]bool) {
+	t.Helper()
+	_, says, found := strings.Cut(string(readRepoFile(t, "docs", "guides", "node-settings.md")), says)
+	says, _, _ = strings.Cut(says, "\n\n")
+	var named []string
+	for i, said := range strings.Split(says, "`") {
+		if i%2 == 1 {
+			named = append(named, said)
+		}
+	}
+	if !found || len(named) == 0 {
+		t.Fatal("control: the guide has no such paragraph, or it names no setting")
+	}
+	places := placesOf(reflect.TypeFor[Bootstrap](), "")
+	for path := range want {
+		if _, there := places[path]; !there || !slices.Contains(named, path) {
+			t.Errorf("%s: a setting or a block of Tier A (%t), named in the guide (%t)", path, there,
+				slices.Contains(named, path))
+		}
+		if rule := RuleOf(path); rule.Class == SettingProcedure {
+			t.Errorf("%s has a procedure of its own, %s", path, rule.How)
+		}
+	}
+	for _, path := range named {
+		if !want[path] {
+			t.Errorf("the guide names %s there, and Crewlet doesn't take it for one of them", path)
+		}
+	}
+}
+
+// WHICH CHANGES MAY SHUT EVERYBODY OUT OF A NODE IS IN THE GUIDE, name by name: who gets in, and where, however deep in one
+// of those blocks. What isn't is what a node serves to others than its people, who take nothing back.
+//
+// Mutations: take the sign-in out, or only the block's own name for it; count the address that others are given.
+func TestTheGuideNamesWhatMayShutEverybodyOut(t *testing.T) {
+	t.Parallel()
+	guideNames(t, "**A change of who gets in, or where, may need your word as well.**", entrances)
+	for path, want := range map[string]bool{"api.auth": true, "api.auth.oidc.issuer": true, "api.port": true, "api": false,
+		"api.public.port": false, "api.artifacts.external_url": false, "operate": false, "node.id": false} {
+		if got := Entrance(path); got != want {
+			t.Errorf("a change of %s may shut everybody out: %t, want %t", path, got, want)
+		}
 	}
 }
 

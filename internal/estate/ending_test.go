@@ -91,9 +91,10 @@ func TestAnEndCrossesWithWhoMadeIt(t *testing.T) {
 	})
 }
 
-// A DATA NODE TAKES SIXTEEN WRITES ON THE IDENTITY LOG AND NO OTHER: a sign-in's
-// two, a sign-out's two, and the people pages' twelve, seven that take somebody's
-// access away and five that give it, each judged there again ([PeopleChanger]).
+// A DATA NODE TAKES TWENTY-ONE WRITES ON THE IDENTITY LOG AND NO OTHER: a sign-in's
+// two, a sign-out's two, the people pages' twelve, seven that take somebody's access
+// away and five that give it, and five of one's own account, each judged there again
+// ([PeopleChanger]).
 // Whoever holds the fleet's bus alone can ask for none: a request is signed under
 // the keyring every record of the log is signed under too, so who can ask could
 // write the record itself. No other log's write waits as these do.
@@ -113,9 +114,11 @@ func TestTheIdentityLogTakesOnlyTheseWritesFromAnotherNode(t *testing.T) {
 	}
 	slices.Sort(got)
 	slices.Sort(wayIn)
-	want := []string{"identity.cancel_invitation", "identity.create_person", "identity.end_session",
-		"identity.end_sessions", "identity.invite", "identity.open_session", "identity.reactivate",
-		"identity.remove", "identity.remove_issuer_link", "identity.reset_second_factor",
+	want := []string{"identity.cancel_invitation", "identity.change_own_password", "identity.create_person",
+		"identity.end_session", "identity.end_sessions", "identity.enrol_authenticator", "identity.invite",
+		"identity.link_issuer", "identity.mint_own_token", "identity.open_session", "identity.reactivate",
+		"identity.remove", "identity.remove_issuer_link", "identity.replace_recovery_codes",
+		"identity.reset_second_factor",
 		"identity.revoke_credential", "identity.set_grants", "identity.sign_out_everyone",
 		"identity.sign_out_person", "identity.spend_factor", "identity.suspend"}
 	if !slices.Equal(got, want) || !slices.Equal(wayIn, want) {

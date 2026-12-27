@@ -286,11 +286,15 @@ var alarmMeaning = map[Kind]string{
 		"its agent has not been asked whether to go on. It names how many and the seat longest without a report " +
 		"taken, and clears when a report is taken and when the run ends, which it does after three intervals.",
 	KindSealedBoxWaits: "A conversation of an agent on this node has waited more than " + spoken(SealedBoxAlarm) +
-		" for the box its last turn left, sealed to move, because something its restore needs does not answer, the " +
-		"object store and the node that keeps the box among them. Its messages wait and the agent's other conversations go on. Or a box that " +
+		" for the box its last turn left, because something its restore needs does not answer, the object store and " +
+		"the node that keeps the box among them, or because the node the box is on has yet to keep it. Its messages wait and the agent's other conversations go on. Or a box that " +
 		"has to make room, past the node's kept-box budget or on a disk short of space, has waited that long to be sealed. " +
-		"It names how many of either wait, the seat of the first and what failed last, and clears when none has " +
+		"It names how many of either wait, the seat of the first and what was found last, and clears when none has " +
 		"waited that long.",
+	KindIssuerUnconfirmed: "Sessions opened through the OpenID Connect issuer whose sign-in it has not confirmed for " +
+		"over an hour, or can't be asked about because no refresh token of its is kept. The node that asks the issuer " +
+		"raises it. It names how many of each, what the issuer last refused with and, where no refresh token came, " +
+		"the setting that asks for one, and clears when every sign-in is confirmed again or has ended.",
 	KindSpendUnread: "A launch this node's event log keeps from the last " + spoken(SpendUnreadWindow) +
 		" spent tokens Crewlet could not read whole: none of them (`unknown`, counted as zero) or only " +
 		"part (`cut`, counted as a lower bound). " + types.SpendUnreadWords +
@@ -310,7 +314,10 @@ var alarmMeaning = map[Kind]string{
 		"file it could not write or make, the broker refuses every later write to that stream until it " +
 		"starts again, and goes on answering reads. The alarm names the stream, says whether other " +
 		"members still write it, and also covers a consumer's position, the broker's list of streams, and " +
-		"a broker that switched all its streams off. It clears after the restart. While the broker can't " +
+		"a broker that switched all its streams off. Meanwhile the node gives up the reading it leads on " +
+		"such a stream to a member that still writes it. Where the list of streams is what stopped, its " +
+		"streams go on, but until its restart every node is refused much of what it asks the broker, such as " +
+		"reading one message or making a stream. It clears after the restart. While the broker can't " +
 		"say, what it last said stands. An external cluster raises nothing: watch its servers' `/healthz`.",
 	KindClockSkew: "A clock stands further from the fleet's than the hour every rule " +
 		"comparing two machines' clocks assumes: this node's own, or the clock of the " +

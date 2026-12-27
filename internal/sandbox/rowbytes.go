@@ -72,7 +72,7 @@ const (
 	// The conversation's read ([PendingRun.Base]) is at [ConversationBaseMaxBytes].
 	ExtraRowBytes = 256<<10 - wakeRowBytes - wroteRowBytes - parkedRowBytes - mediaRowBytes -
 		browserHoldRowBytes - memoryRowBytes - holdRowBytes - homeLeftRowBytes - meetsRowBytes - frameStopRowBytes -
-		stepsRowBytes - passesRowBytes
+		stepsRowBytes - passesRowBytes - keeperRowBytes
 
 	// stepsRowBytes is the figure of the round's failed and repeated steps
 	// ([PendingRun.RoundSteps]), moved out of the room a later build adds keys
@@ -111,6 +111,12 @@ const (
 	// bytes at most with the fields' names (TestTheWholeRowFitsItsBudget
 	// weighs it).
 	frameStopRowBytes = 1 << 10
+
+	// keeperRowBytes is the figure of who keeps the box and where it is kept
+	// ([PendingRun.BoxKeeper], [PendingRun.BoxKeptOn]), moved out of the room a
+	// later build adds keys in: two node names, an incarnation at its bound and a
+	// store stamp (TestTheWholeRowFitsItsBudget weighs them).
+	keeperRowBytes = 1 << 10
 
 	// holdRowBytes is the figure of the job's hold ([PendingRun.Hold]), moved
 	// out of the room a later build adds keys in: three lists of [MaxHeldWork]

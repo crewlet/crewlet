@@ -189,7 +189,8 @@ func TestAnInformedAnswerOwesTheChatSurface(t *testing.T) {
 // A COLLEAGUE IN A MEET IS ANSWERED IN THE MEET, ONLY WHERE ONE ASKS: a meet's
 // start and a colleague's question owe a meet's answer, off the wire too;
 // Crewlet's own word, even one
-// marked as asking, its close and a message asking nothing owe nothing. A tool
+// marked as asking, its close and a message asking nothing owe nothing, nor does an
+// outcome, which a run that ends without a word on it leaves with the meet. A tool
 // obligation beside a meet's wins in either order, since a meet tool delivers
 // nothing; and the turn's end names the meet as where it was owed.
 //
@@ -198,20 +199,21 @@ func TestAnInformedAnswerOwesTheChatSurface(t *testing.T) {
 // naming no surface, and this goes red.
 func TestAColleagueInAMeetIsAnsweredInTheMeetOnlyWhereOneAsks(t *testing.T) {
 	t.Parallel()
-	said := func(from string, asks, closing bool) *events.Event {
+	said := func(from string, asks bool, kind types.MeetMessageKind) *events.Event {
 		return events.New(types.MeetMessage{Seq: 3, From: from, Text: "and the canary?", AsksAnswer: asks,
-			Closing: closing}, events.TraceContext{})
+			Kind: kind}, events.TraceContext{})
 	}
-	asked := said("lead", true, false)
+	asked := said("lead", true, "")
 	for name, tc := range map[string]struct {
 		ev   *events.Event
 		want turn.ReplyKind
 	}{
 		"a meet's start":          {wake(t, types.MeetStartType), turn.ReplyMeet},
 		"a colleague's question":  {asked, turn.ReplyMeet},
-		"a colleague's statement": {said("lead", false, false), turn.ReplyNone},
-		"Crewlet's word":          {said("", true, false), turn.ReplyNone},
-		"Crewlet's close":         {said("", false, true), turn.ReplyNone},
+		"a colleague's statement": {said("lead", false, ""), turn.ReplyNone},
+		"a colleague's outcome":   {said("lead", false, types.MeetKindOutcome), turn.ReplyNone},
+		"Crewlet's word":          {said("", true, ""), turn.ReplyNone},
+		"Crewlet's close":         {said("", false, types.MeetKindClosing), turn.ReplyNone},
 	} {
 		if got := ReplyFor([]*events.Event{tc.ev}); got.Kind != tc.want {
 			t.Errorf("%s owes %s, want %s", name, got, tc.want)

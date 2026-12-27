@@ -96,6 +96,10 @@ const framing = "\n[User message received during tool execution]: "
 // a limit only off a run that exited so (qwen.go, limitExit).
 const limitExit = 429 % 256
 
+// limitPollMs is the pause between two looks for the record of a request Qwen Code
+// failed the turn on (limitSaid).
+const limitPollMs = 50
+
 // stoppedExit is what the helper exits with once a signal stopped the turn,
 // as a process SIGTERM ended would.
 const stoppedExit = 143
@@ -194,9 +198,10 @@ const gapFresh = "What follows first is the brief written for a run that starts 
   "what you still have. Where it says that the run does not continue the session, that does not hold: you have the part that was read.\n\n"
 const gapOwn = "## What this run is asked\n\nThis is the brief of this run, and the one to act on.\n\n"
 
-// MEMORY'S OWN AGENTS OUTLIVE THE TURN: its extraction, its dream and its skill
-// review each start as the brief's turn ends, and a closed stdin ends Qwen Code
-// within 0.2 s, cutting them off before they write anything (measured on
+// MEMORY'S OWN AGENTS OUTLIVE THE TURN: its extraction (an agent up to 0.31.1, and
+// extractorPrefix says when since), its dream and its skill review each start as the
+// brief's turn ends, and a closed stdin ends Qwen Code within 0.2 s, cutting them
+// off before they write anything (measured on
 // 0.28.4 and 0.30.9, testdata/qwen/<release>/dream/measured.json). Nothing of
 // ACP's lists them, but each request of theirs is a session/update whose
 // lifecycle names the agent `managed-...`, so the run waits until none is out
@@ -205,6 +210,19 @@ const gapOwn = "## What this run is asked\n\nThis is the brief of this run, and 
 // reviewAgentPrefix its skill review's; every other is a pass over its notes.
 const memoryAgentPrefix = "managed-"
 const reviewAgentPrefix = "managed-skill-"
+
+// THE EXTRACTION IS A PLAIN REQUEST FROM 0.32.0, which no update announces: an
+// agent (extractorPrefix) runs only where the request alone will not do. What tells
+// its end is Qwen Code's own record beside the project's notes, extractRecord, which
+// holds, by session, when the last extraction that ended well began: written whether
+// it saved a note or none, and by the agent's too (measured on 0.28.4 and 0.32.0).
+// One that failed writes nothing; extracted says when it is taken for that.
+const extractorPrefix = "managed-auto-memory-extractor"
+const extractRecord = "extract-cursor.json"
+
+// memoryWriters is the tools whose call on a file of memory's has Qwen Code extract
+// nothing from the turn (read: 0.28.4's and 0.32.0's WRITE_TOOL_NAMES).
+const memoryWriters = new Set(["write_file", "edit", "replace", "create_file"])
 
 // memoryStartMs is how long past the turn a run that has seen no memory request
 // waits for one, holding its answer: the first starts within 0.1 s of the
@@ -303,6 +321,24 @@ class Host {
     this.memoryAgents = new Map()
     this.marked = 0
     this.memoryWaiting = false
+    // extracting is set while the turn's extraction is waited for, and extractCut
+    // where the wait ended first; asked is when the newest request for a client's
+    // prompt began, and learnt that of the newest prompt Qwen Code extracts from, 0
+    // for none; saved is whether the newest prompt's agent wrote to its memory itself
+    // (savedNote), and saving each call of its that may have.
+    this.extracting = false
+    this.extractCut = false
+    this.asked = 0
+    this.learnt = 0
+    this.saved = false
+    this.saving = new Map()
+    // requestsOut is every request Qwen Code announced and still has out, whoever's;
+    // counts what it had counted as the newest prompt was answered (countRequests),
+    // null from when another's request may be in a later count; and failedAt when
+    // the extraction was first seen to have failed.
+    this.requestsOut = new Set()
+    this.counts = null
+    this.failedAt = 0
     // notes is the notes structured recall is to rewrite, the project's and the
     // user's, while they still wait (rewriting), and notesAt when the last was
     // done; remembering is set where the turn ended with any, and notesCut where
@@ -356,6 +392,8 @@ class Host {
     // and it exits.
     const env = defaultsEnv(this.config)
     this.memoryBound = memoryBoundMs(this.config, env)
+    this.extractBound = memoryOff(env) ? 0 : extractBoundMs(this.config, env)
+    this.places = memoryPlaces(env)
     this.notes = notesWaiting(this.config, env)
     this.child = spawn("qwen", args, { stdio: ["pipe", "pipe", "inherit"], detached: true, env })
     this.exited = new Promise((resolve) => {
@@ -410,7 +448,7 @@ class Host {
       this.inbox.start(this.chatFile(session))
       this.prompting = true
       this.promptID = this.nextID + 1
-      ended = await this.call("session/prompt", { sessionId: session, prompt: [{ type: "text", text: brief }] }, true)
+      ended = await this.prompt(session, brief)
     } catch (err) {
       ended = { error: { message: String(err?.message ?? err) } }
     }
@@ -449,7 +487,7 @@ class Host {
       code = 1
       if (error.code === 429) {
         code = limitExit
-        const said = this.limitRecord(session)
+        const said = await this.limitSaid(session)
         if (said !== "") this.out({ type: "crewlet_qwen_limit", status_code: 429, error_message: said })
       }
       this.out({ type: "crewlet_qwen_end", error })
@@ -841,7 +879,7 @@ class Host {
     }
     mine.written = mine.taken = true
     this.out({ type: "crewlet_qwen_said", number: mine.number, message: text })
-    const m = await this.call("session/prompt", { sessionId: session, prompt: [{ type: "text", text }] }, true)
+    const m = await this.prompt(session, text)
     mine.taken = false
     this.hookOver()
     this.unrequested(mine)
@@ -875,7 +913,7 @@ class Host {
     const note = off() ? undefined : this.inbox.take()
     if (note !== undefined) {
       mine.written = mine.taken = true
-      const m = await this.call("session/prompt", { sessionId: session, prompt: [{ type: "text", text: note }] }, true)
+      const m = await this.prompt(session, note)
       mine.taken = false
       this.hookOver()
       this.unrequested(mine)
@@ -996,46 +1034,151 @@ class Host {
   // there is none, and the run ends as one with no passes does. An agent whose
   // request ended before the wait counts while its quiet time runs: it may be
   // waiting to send it again. Notes still to be rewritten are waited for beside
-  // them, as a pass of memory's (rewriting). How each pass ended is recorded once
-  // the wait is over.
+  // them, as a pass of memory's (rewriting), and so is the turn's extraction, up to
+  // extractBound, its marker written at once since nothing announces it
+  // (extractRecord), and none where it is over already. How each pass ended is
+  // recorded once the wait is over.
   async memorySettle(code) {
     this.memoryWaiting = true
     const bound = this.memoryBound
     const from = Date.now()
     const deadline = from + bound
+    this.extracting = this.extractBound > 0 && this.learnt > 0 && !this.extractor() && !this.recorded()
     const working = new Set(this.memoryOut.values())
     for (const [agent, { at, ms }] of [...this.memoryAgents]) {
       if (!working.has(agent) && from - at >= ms) this.memoryAgents.delete(agent)
     }
     this.rewriting(from)
     this.notesAt = from
-    this.remembering = this.notes.length > 0
+    this.remembering = this.notes.length > 0 || this.extracting
     while (!this.stopping && !this.outputClosed) {
+      this.markFinishing(code, deadline - Date.now())
+      if (this.extracting) this.extracting = !(await this.extracted())
       const now = Date.now()
-      this.markFinishing(code, deadline - now)
       const rewriting = this.rewriting(now)
-      const left = Math.max(rewriting, this.memoryAgents.size > 0 ? this.memoryLeft(now) : from + memoryStartMs - now)
+      const extracting = this.extracting ? from + this.extractBound - now : 0
+      const left = Math.max(rewriting, extracting,
+        this.memoryAgents.size > 0 ? this.memoryLeft(now) : from + memoryStartMs - now)
       if (left <= 0) break
       if (now >= deadline) {
         process.stderr.write(`crewlet: Qwen Code's memory agents were still at work after ${bound / 1000}s; ` +
           "the run ended without them\n")
         break
       }
-      await this.pause(Math.min(left, deadline - now, rewriting > 0 ? taskPollMs : Infinity))
+      await this.pause(Math.min(left, deadline - now, rewriting > 0 || extracting > 0 ? taskPollMs : Infinity))
     }
     this.memoryWaiting = false
     this.rewriting(Date.now())
-    if (this.notes.length > 0) {
-      // A REWRITE STILL OUT IS COUNTED NOWHERE, in no lifecycle and no usage file,
-      // so the run says its spend may be short of one (requestended.go,
-      // unansweredMark).
-      this.notesCut = true
-      this.out({ type: "crewlet.request_unanswered" })
+    this.notesCut = this.notes.length > 0
+    this.extractCut = this.extracting && !(this.extractor() || this.recorded())
+    // A REWRITE OR AN EXTRACTION STILL OUT IS COUNTED NOWHERE, in no lifecycle and no
+    // usage file, so the run says its spend may be short of one (requestended.go,
+    // unansweredMark).
+    if (this.notesCut || this.extractCut) this.out({ type: "crewlet.request_unanswered" })
+    if (this.extractCut) {
+      process.stderr.write("crewlet: the run ended without Qwen Code's memory extraction, " +
+        `not known to have ended ${Math.round((Date.now() - from) / 1000)}s past the turn\n`)
+    }
+    if (this.notesCut) {
       process.stderr.write("crewlet: the run ended with notes Qwen Code's structured recall had still to rewrite, " +
         `none done for ${Math.round((Date.now() - this.notesAt) / 1000)}s: ` +
         this.notes.flatMap((scope) => scope.files.map((one) => one.file)).join(", ") + "\n")
     }
     this.recordPasses()
+  }
+
+  // extracted reports whether the turn's extraction is over: ended well by its record,
+  // gone over to an agent, which memorySettle waits for as for any, or failed.
+  //
+  // A FAILURE IS TOLD BY QWEN CODE'S COUNT OF REQUESTS ALONE, so it is taken for one
+  // only where nothing else can be in the count: none out as the prompt was answered,
+  // no note to rewrite then, whose requests are announced no more than this one's
+  // (prompt), and none begun since (requested). A REQUEST ANSWERED IS NO FAILURE: Qwen
+  // Code asks once more, unannounced, where a fact is no exact quote (read: 0.32.0's
+  // extractIncrementally). One refused is sent once and ends it, and so do two ended,
+  // with config.passIdleMs for the record or the agent that may still come. Anything
+  // else that ends without a record is waited for until extractBound.
+  async extracted() {
+    if (this.extractor() || this.recorded()) return true
+    const was = await this.counts
+    const now = was === null ? null : await this.countRequests()
+    if (now === null || this.counts === null) return false
+    if (now.failed === was.failed && now.ended < was.ended + 2) return false
+    if (this.failedAt === 0) this.failedAt = Date.now()
+    if (Date.now() - this.failedAt < this.config.passIdleMs) return this.extractor() || this.recorded()
+    process.stderr.write("crewlet: Qwen Code's memory extraction failed; the turn's facts are read again on the session's next\n")
+    return true
+  }
+
+  // extractor reports whether an agent extracts from the turn learnt names.
+  extractor() {
+    return [...this.memoryAgents].some(([agent, one]) => agent.startsWith(extractorPrefix) && one.at >= this.learnt)
+  }
+
+  // recorded reports whether extractRecord holds an extraction of this session's that
+  // began no earlier than the last request of the turn learnt names: ITS, never an
+  // earlier turn's of the session it continues nor another session's of the same box.
+  // Both times are Qwen Code's own, by the box's one clock.
+  recorded() {
+    return this.places.records().some((file) => {
+      const all = readSettings(file)
+      const one = all?.sessions?.[this.config.session] ?? (all?.sessionId === this.config.session ? all : undefined)
+      return Date.parse(one?.updatedAt) >= this.learnt
+    })
+  }
+
+  // prompt gives the session text as a client's prompt and is its answer. Qwen Code
+  // extracts from a turn that ends end_turn and wrote no memory itself (read: 0.28.4
+  // and 0.32.0); after any other an earlier one's may still be out. WHAT IT HAS
+  // COUNTED IS ASKED FOR AS THE ANSWER IS READ, since the extraction it starts then
+  // may have failed before the run waits for it.
+  async prompt(session, text) {
+    this.saved = false
+    this.failedAt = 0
+    const ended = await this.call("session/prompt", { sessionId: session, prompt: [{ type: "text", text }] }, true)
+    const learns = ended?.result?.stopReason === "end_turn" && !this.saved
+    if (learns) this.learnt = this.asked
+    this.counts = !learns || this.requestsOut.size > 0 || this.notes.length > 0 ? null : this.countRequests()
+    return ended
+  }
+
+  // countRequests is how many of the session's requests Qwen Code says ended, and how
+  // many of those failed, null where it does not say.
+  async countRequests() {
+    const said = await this.call("qwen/status/session/stats", { sessionId: this.config.session }, true, stopWaitMs)
+    const models = said?.result?.models
+    if (models === null || typeof models !== "object") return null
+    const sum = (what) => Object.values(models).reduce((n, model) => n + Number(model?.api?.[what]), 0)
+    const [ended, failed] = [sum("totalRequests"), sum("totalErrors")]
+    return Number.isSafeInteger(ended) && Number.isSafeInteger(failed) ? { ended, failed } : null
+  }
+
+  // requested follows every request Qwen Code announces, whoever's, for counts.
+  requested(life) {
+    if (life?.kind !== "request") return
+    const id = String(life.executionId ?? "")
+    if (life.phase === "started") {
+      this.requestsOut.add(id)
+      this.counts = null
+    } else if (life.phase === "ended") this.requestsOut.delete(id)
+  }
+
+  // savedNote notes a call by which the main agent wrote to its memory itself, after
+  // which Qwen Code extracts nothing from the turn (read: 0.28.4's and 0.32.0's
+  // historyWritesToMemory; measured on both).
+  savedNote(update) {
+    const id = update?.toolCallId
+    const meta = update?._meta
+    if (typeof id !== "string" || meta?.parentToolCallId) return
+    const input = update.rawInput
+    if (input !== null && typeof input === "object" && Object.keys(input).length > 0) {
+      const file = input.file_path ?? input.path ?? input.target_file
+      const saves = meta?.toolName === "manage_memory" ? input.action === "remember"
+        : memoryWriters.has(meta?.toolName) && typeof file === "string" && this.places.holds(file)
+      if (saves) this.saving.set(id, true)
+    }
+    if (update.status !== "completed" && update.status !== "failed") return
+    if (this.saving.delete(id) && update.status === "completed") this.saved = true
   }
 
   // notesTurn is where structured recall's count for a turn begins: at the start of
@@ -1093,7 +1236,7 @@ class Host {
   }
 
   // memoryPasses is each pass memory's agents made, once, the rewriting of notes
-  // one of memory's.
+  // and the extraction one of memory's.
   memoryPasses() {
     return [...new Set([...(this.remembering ? ["memory"] : []), ...[...this.memoryAgents.values()].map((one) => one.pass)])]
   }
@@ -1111,11 +1254,11 @@ class Host {
   // recordPasses writes how each marked pass ended (passes.go, passesEnded):
   // done where each of its agents is (memoryLeft), else crashed where Qwen Code
   // went, else cut, by the bound or a signal, whose reason the engine that sent
-  // it has; memory's is cut where a note still waited too.
+  // it has; memory's is cut where a note or the extraction still waited too.
   recordPasses() {
     if (this.marked === 0) return
     const now = Date.now()
-    const over = (pass) => this.memoryLeft(now, pass) <= 0 && !(pass === "memory" && this.notesCut)
+    const over = (pass) => this.memoryLeft(now, pass) <= 0 && !(pass === "memory" && (this.notesCut || this.extractCut))
     writeMarker(this.config.passesEnded, { v: 1, passes: this.memoryPasses().map((pass) => ({ pass,
       outcome: over(pass) ? "done" : this.outputClosed ? "crashed" : "cut" })) })
   }
@@ -1255,6 +1398,21 @@ class Host {
     return gapTold + (fresh.trim() === "" ? "" : gapFresh + fresh.trimEnd() + "\n\n" + gapOwn) + brief
   }
 
+  // limitSaid is limitRecord once the record is there: QWEN CODE WRITES IT BESIDE ITS
+  // ANSWER, some 2 to 10 ms after it now and then (measured on 0.31.1), and a run that
+  // did not wait read a spent account as a failure of its own. One that has not come
+  // within config.limitRecordMs is taken as none, and a run told to stop, or a Qwen
+  // Code that is gone, waits for nothing more.
+  async limitSaid(session) {
+    const until = Date.now() + this.config.limitRecordMs
+    for (;;) {
+      const last = this.failedRequest === "" || this.stopping || this.outputClosed || Date.now() >= until
+      const said = this.limitRecord(session)
+      if (said !== "" || last) return said
+      await sleep(limitPollMs)
+    }
+  }
+
   // limitRecord is the provider's own words for the 429 Qwen Code failed the
   // turn on: the error record of the request that failed last, in the telemetry
   // file beside its chat file (0.31.0) or in the chat file (0.28.4), "" where
@@ -1346,7 +1504,12 @@ class Host {
       this.hooked(update)
       this.told(update)
       this.memory(life)
-      if (clientRequest(update)) this.notesTurn(life.startedAt)
+      this.requested(life)
+      this.savedNote(update)
+      if (clientRequest(update)) {
+        this.asked = life.startedAt
+        this.notesTurn(life.startedAt)
+      }
       const fired = this.schedule.update(update)
       process.stdout.write(line + "\n")
       this.updated(update, fired)
@@ -2317,28 +2480,82 @@ function defaultsEnv(config) {
   return { ...process.env, QWEN_CODE_SYSTEM_DEFAULTS_PATH: config.defaults }
 }
 
-// memoryBoundMs is how long the run waits for memory's own agents past the
-// turn, from Qwen Code's own limit on each, memory.agentTimeoutMinutes, as it
-// resolves the limit in env: the system tier over the home's over the defaults
-// file, a working directory's dropped (with a warning, read: 0.28.4's and
-// 0.30.9's WORKSPACE_RESTRICTED_SETTINGS), the value kept only where its Config keeps it (not null, at or
-// above 0 as JavaScript compares). Unset, config.memoryChainMs, the agents'
-// own limits' longest chain; T, twice T, a chain being two agents; each with
-// config.memoryAnswerMs for the last answer (qwen.go, qwenMemoryChain). 0 is
-// Qwen Code's no limit. None is past config.passBoundMs, the engine's bound on
-// a harness's passes (qwen.go, qwenPassBound).
-function memoryBoundMs(config, env) {
+// agentMinutes is Qwen Code's own limit on each of memory's agents,
+// memory.agentTimeoutMinutes, as it resolves it in env: the system tier over the
+// home's over the defaults file, a working directory's dropped (with a warning,
+// read: 0.28.4's and 0.30.9's WORKSPACE_RESTRICTED_SETTINGS). Undefined where it is
+// unset, or no value its Config keeps (null, or not at or above 0 as JavaScript
+// compares); 0 is no limit.
+function agentMinutes(env) {
   const system = env.QWEN_CODE_SYSTEM_SETTINGS_PATH || "/etc/qwen-code/settings.json"
   for (const file of [system, path.join(os.homedir(), ".qwen", "settings.json"),
     env.QWEN_CODE_SYSTEM_DEFAULTS_PATH || path.join(path.dirname(system), "system-defaults.json")]) {
     const memory = readSettings(file)?.memory
     if (memory === null || typeof memory !== "object" || !Object.hasOwn(memory, "agentTimeoutMinutes")) continue
     const minutes = memory.agentTimeoutMinutes
-    if (minutes === null || !(minutes >= 0)) break
-    return Number(minutes) === 0 ? config.passBoundMs
-      : Math.min(2 * Number(minutes) * 60_000 + config.memoryAnswerMs, config.passBoundMs)
+    return minutes !== null && minutes >= 0 ? Number(minutes) : undefined
   }
-  return config.memoryChainMs + config.memoryAnswerMs
+  return undefined
+}
+
+// memoryBoundMs is how long the run waits for memory's own agents past the turn, by
+// Qwen Code's own limit on each (agentMinutes). Unset, config.memoryChainMs, the
+// agents' own limits' longest chain; T, twice T, a chain being two agents; each with
+// config.memoryAnswerMs for the last answer (qwen.go, qwenMemoryChain). None is past
+// config.passBoundMs, the engine's bound on a harness's passes (qwen.go,
+// qwenPassBound), which 0 is.
+function memoryBoundMs(config, env) {
+  const minutes = agentMinutes(env)
+  if (minutes === undefined) return config.memoryChainMs + config.memoryAnswerMs
+  return minutes === 0 ? config.passBoundMs : Math.min(2 * minutes * 60_000 + config.memoryAnswerMs, config.passBoundMs)
+}
+
+// extractBoundMs is how long the run waits for an extraction that is a plain request,
+// or two: Qwen Code's own limit over both, which cuts them short where they stand, so
+// with no room past it. Unset, config.memoryExtractMs (qwen.go, qwenMemoryExtract).
+function extractBoundMs(config, env) {
+  const minutes = agentMinutes(env)
+  if (minutes === undefined) return config.memoryExtractMs
+  return minutes === 0 ? config.passBoundMs : Math.min(minutes * 60_000, config.passBoundMs)
+}
+
+// memoryOff is whether the run's own settings, above every other, have memory off.
+function memoryOff(env) {
+  const system = env.QWEN_CODE_SYSTEM_SETTINGS_PATH
+  return Boolean(system) && readSettings(system)?.memory?.enableManagedAutoMemory === false
+}
+
+// memoryBase is where Qwen Code keeps the run's memory outside its workspace.
+function memoryBase(env) {
+  return env.QWEN_CODE_MEMORY_BASE_DIR || path.join(os.homedir(), ".qwen-memory")
+}
+
+// projectKeys is the directories under the memory's projects/, one a workspace, none
+// where it cannot be read: no run of this box's has written there.
+function projectKeys(base) {
+  try {
+    return fs.readdirSync(path.join(base, "projects"))
+  } catch {
+    return []
+  }
+}
+
+// memoryPlaces is where the run's memory lies: records, each file extractRecord may
+// be, and holds, whether a file is one of its notes, the user's, the project's or the
+// team's. QWEN_CODE_MEMORY_LOCAL moves the project's into the working directory (read:
+// 0.32.0's getAutoMemoryRoot).
+function memoryPlaces(env) {
+  const base = memoryBase(env)
+  const local = env.QWEN_CODE_MEMORY_LOCAL === "1" ? path.join(workingDir(), ".qwen") : undefined
+  const states = () => local === undefined ? projectKeys(base).map((key) => path.join(base, "projects", key)) : [local]
+  return {
+    records: () => states().map((dir) => path.join(dir, extractRecord)),
+    holds: (file) => {
+      const at = path.resolve(workingDir(), file)
+      return [path.join(base, "memories"), ...states().map((dir) => path.join(dir, "memory"))]
+        .some((dir) => at.startsWith(dir + path.sep)) || at.includes(path.join(path.sep, ".qwen", "team-memory", path.sep))
+    },
+  }
 }
 
 // notesWaiting is the notes config.rewriting names, each at its file in this box
@@ -2348,20 +2565,13 @@ function memoryBoundMs(config, env) {
 // project's by names of their own (harnessmemory.go, memoryKeyToken): the box names
 // the first in its environment, and the second is the one directory there.
 function notesWaiting(config, env) {
-  const system = env.QWEN_CODE_SYSTEM_SETTINGS_PATH
-  if (system && readSettings(system)?.memory?.enableManagedAutoMemory === false) return []
-  const base = env.QWEN_CODE_MEMORY_BASE_DIR || path.join(os.homedir(), ".qwen-memory")
+  if (memoryOff(env)) return []
+  const base = memoryBase(env)
   const project = ".qwen-memory/projects/crewlet-workspace/"
   const files = (stored) => {
     if (!stored.startsWith(".qwen-memory/")) return [path.join(os.homedir(), stored)]
     if (!stored.startsWith(project)) return [path.join(base, stored.slice(".qwen-memory/".length))]
-    let keys = []
-    try {
-      keys = fs.readdirSync(path.join(base, "projects"))
-    } catch {
-      // None was restored, so none waits.
-    }
-    return keys.map((key) => path.join(base, "projects", key, stored.slice(project.length)))
+    return projectKeys(base).map((key) => path.join(base, "projects", key, stored.slice(project.length)))
   }
   return [config.rewriting?.project, config.rewriting?.user].map((notes) => ({
     files: (notes ?? []).flatMap(files).filter((file) => noteText(file) !== null).map((file) => {

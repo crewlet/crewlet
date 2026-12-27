@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"testing/iotest"
 	"testing/synctest"
@@ -1332,4 +1333,84 @@ func TestALaunchWaitsForOneOfItsNodesRestoresAtMostTheWait(t *testing.T) {
 			})
 		})
 	}
+}
+
+// A TAKE THAT BEGAN BEFORE THE SEAL WAS QUEUED MAY LAND DURING IT: until the box's name is being
+// written, nothing keeps a launch from it, and however the seal ends the box is the taker's.
+//
+// Mutation: drop the box off the record as the seal was queued with it.
+func TestASealLeavesABoxTakenSinceToItsTaker(t *testing.T) {
+	t.Parallel()
+	for name, set := range map[string]func(*sealingProvider, *conversationLog){
+		"sealed": func(*sealingProvider, *conversationLog) {},
+		"its home can't be read": func(p *sealingProvider, _ *conversationLog) {
+			p.sealErr = errors.New("a file of the home does not read")
+		},
+		"its session released": func(_ *sealingProvider, logbook *conversationLog) {
+			logbook.mu.Lock()
+			defer logbook.mu.Unlock()
+			delete(logbook.rows, "t2")
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			inBubble(t, func(t *testing.T) {
+				rig, logbook, provider, store, _, m, _ := sealingNode(t, 32<<30)
+				c := rig.coordinator
+				kept := askedBox(t, rig, m, logbook, "t2", "b1")
+				set(provider, logbook)
+				c.evictKept(t.Context(), c.mgr(), c.keeperOf(Direct), kept, false)
+				job, sealCtx := c.nextSeal(t.Context())
+				if job == nil {
+					t.Fatal("the premise: no seal was queued")
+				}
+				if lost, err := store.Take(t.Context(), kept, "t3", ""); err != nil || lost != "" {
+					t.Fatalf("Take: %q, %v", lost, err)
+				}
+				c.sealKept(t.Context(), sealCtx, job)
+				if r, ok := store.record(kept.Box); !ok || r.TakenBy != "t3" || r.Gone != "" ||
+					slices.Contains(provider.KilledIDs(), kept.Box) {
+					t.Errorf("the box has the record %+v (%v) and the deleted are %v; want it the taker's", r, ok,
+						provider.KilledIDs())
+				}
+			})
+		})
+	}
+}
+
+// A SEAL WHOSE NAMING WAS NEVER WRITTEN PUT NO BOX OUT OF REACH: the node needs the box's bytes, its
+// record's disk is full until the seal gives up, and a turn that took the box by then keeps it. FULL, as
+// that still lets a record go ([closeKept]): one that fails every write lets no box be deleted either.
+//
+// Mutation: go by the seal having come to that write, and the taker's box is deleted.
+func TestASealThatCouldNotWriteItsNamingLeavesABoxTakenSince(t *testing.T) {
+	t.Parallel()
+	inBubble(t, func(t *testing.T) {
+		rig, logbook, provider, store, _, m, sealed := sealingNode(t, 32<<30)
+		c := rig.coordinator
+		kept := askedBox(t, rig, m, logbook, "t2", "b1")
+		c.evictKept(t.Context(), c.mgr(), c.keeperOf(Direct), kept, true)
+		job, sealCtx := c.nextSeal(t.Context())
+		if job == nil {
+			t.Fatal("the premise: no seal was queued")
+		}
+		began, refused := time.Now(), 0
+		store.failKeep = func() (bool, error) { // under the store's lock, so the take is written as one
+			if refused++; time.Since(began) >= sealTriedFor {
+				taken := store.boxes[kept.Box]
+				taken.TakenBy, taken.Cut = "t3", taken.Cut+1
+				store.boxes[kept.Box] = taken
+			}
+			return false, syscall.ENOSPC
+		}
+		c.sealKept(t.Context(), sealCtx, job)
+		if refused < 2 || sealed.names != 0 {
+			t.Fatalf("the premise: the naming was refused %d times and the name asked %d; want it tried again and never",
+				refused, sealed.names)
+		}
+		if r, ok := store.record(kept.Box); !ok || r.TakenBy != "t3" || r.Gone != "" ||
+			slices.Contains(provider.KilledIDs(), kept.Box) {
+			t.Errorf("the box has the record %+v (%v) and the deleted are %v; want it the taker's", r, ok, provider.KilledIDs())
+		}
+	})
 }

@@ -11,6 +11,7 @@ import (
 	"sync"
 
 	"github.com/crewlet/crewlet/internal/assistant/wire"
+	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/words"
@@ -59,7 +60,7 @@ type screen struct {
 // moved there fails here.
 //
 // The placeholders are the router fixture's own (`{KEY}`, `{id}`, `{handle}`,
-// `{CONTAINER}`, `{turn_id}`, `{kind}`), so one table fills them on both sides.
+// `{CONTAINER}`, `{turn_id}`, `{kind}`, `{node}`), so one table fills them on both sides.
 // Built at first use, so a push's hook pays nothing for it at init.
 var links = sync.OnceValue(func() map[string]screen {
 	return map[string]screen{
@@ -118,10 +119,18 @@ var links = sync.OnceValue(func() map[string]screen {
 		"spend":            {address: "#/settings/spend", label: "Token spend"},
 		"spend-tasks":      {address: "#/settings/spend/tasks", app: iam.GrantWorklet, label: "Expensive tasks"},
 		"nodes":            {address: "#/settings/nodes", app: iam.GrantAdmin, label: "Nodes"},
-		"backups":          {address: "#/settings/backups", app: iam.GrantAdmin, label: "Backups"},
-		"config":           {address: "#/settings/config/revisions", app: iam.GrantAdmin, label: "Configuration"},
-		"models":           {address: "#/settings/models", app: iam.GrantAdmin, label: "Models"},
-		"mcp-tools":        {address: "#/settings/mcp-tools", app: iam.GrantAdmin, label: "Tool servers"},
+		// ONE NODE, by its id, which is the name a person knows it by: its page,
+		// its settings, and those with one of them searched for (`q=`), which
+		// also shows one that the node's file doesn't give.
+		"node": {address: "#/settings/nodes/{node}", app: iam.GrantAdmin},
+		"node-settings": {address: "#/settings/nodes/{node}/settings", app: iam.GrantAdmin,
+			title: func(p map[string]string) string { return p["node"] + "'s settings" }},
+		"node-setting": {address: "#/settings/nodes/{node}/settings", query: "q={setting}",
+			app: iam.GrantAdmin, title: func(p map[string]string) string { return p["setting"] + " on " + p["node"] }},
+		"backups":   {address: "#/settings/backups", app: iam.GrantAdmin, label: "Backups"},
+		"config":    {address: "#/settings/config/revisions", app: iam.GrantAdmin, label: "Configuration"},
+		"models":    {address: "#/settings/models", app: iam.GrantAdmin, label: "Models"},
+		"mcp-tools": {address: "#/settings/mcp-tools", app: iam.GrantAdmin, label: "Tool servers"},
 		// THE ATLAS, by the keys its screens read on arrival: an entry's page by
 		// its id, and the map with the frame's peek open on an entry (the
 		// frame's `peek=` key, `app/frame/peekAddress.ts`), lit along its trace
@@ -185,6 +194,23 @@ func (seatHandles) MatchString(v string) bool { return iam.ValidSeatHandle(v) }
 func (seatHandles) String() string {
 	return "a seat's handle (lowercase letters, digits and hyphens)"
 }
+
+// nodeIDs holds `{node}` to a node id's one definition ([config.ValidNodeID]).
+type nodeIDs struct{}
+
+func (nodeIDs) MatchString(v string) bool { return config.ValidNodeID(v) }
+
+func (nodeIDs) String() string { return "a node's id, as GET /fleet lists it" }
+
+// settingPaths holds `{setting}` to the settings that a node's file can hold ([config.Settings]), so a link
+// never opens a search that finds nothing.
+type settingPaths struct{}
+
+func (settingPaths) MatchString(v string) bool {
+	return slices.ContainsFunc(config.Settings(), func(s config.Setting) bool { return s.Path == v })
+}
+
+func (settingPaths) String() string { return "a setting's path, as GET /fleet/settings lists it" }
 
 // integrationTitle names an integration's link by its name and what of it the
 // link opens ("Google Cloud setup").
@@ -273,6 +299,8 @@ var placeholders = sync.OnceValue(func() map[string]placeholder {
 		"{direction}": {"direction", pattern(lazyGrammar(`^(?:up|down)$`))},
 		"{kind}":      {"kind", func() paramGrammar { return integrationKeys{} }},
 		"{action}":    {"action", func() paramGrammar { return seatActionKeys{} }},
+		"{node}":      {"node", func() paramGrammar { return nodeIDs{} }},
+		"{setting}":   {"setting", func() paramGrammar { return settingPaths{} }},
 	}
 })
 

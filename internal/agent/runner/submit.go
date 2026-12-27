@@ -57,11 +57,13 @@
 // rotated.go, refused.go) relaunches through continued.go, which decides the
 // session it continues and what each brief tells it; leads.go retells a
 // brief's leads to a session that may lack it, and readalike.go marks the
-// calls a session could take for one another. phases.go builds every phase's
-// surface (seatSnapshot, executorActive) and its notes' one source
-// ([SteerSource]); handedskills.go hands the executor its skills as its
-// harness's own; recordbytes.go holds a durable record to one message and the
-// live frame to its stream.
+// calls a session could take for one another. This file reads a submission and
+// holds a run at work to what its turn owes, joined.go to the messages that
+// joined it, handover.go to a run that can take its work over. phases.go
+// builds every phase's surface (seatSnapshot, executorActive) and its notes'
+// one source ([SteerSource]); handedskills.go hands the executor its skills as
+// its harness's own; recordbytes.go holds a durable record to one message and
+// the live frame to its stream.
 //
 // # A continued session's words and measure
 //
@@ -118,6 +120,7 @@ package runner
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
@@ -156,11 +159,69 @@ type workPayload struct {
 	HandedTo string `json:"handed_to"`
 }
 
-// decodeWork validates a submission against the engine's own record of the
-// turn: a closure, because whether a cited tool was really called and whether
-// anybody is waiting are facts the model does not control. Checked HERE, a
-// wrong claim costs one bounced call the model can fix, not a review round or
-// an accepted no-op.
+// readWork is what a submission says: an outcome this build knows, a summary, and
+// what that outcome needs said with it.
+//
+// BOTH ENDS READ A SUBMISSION BY IT: the live tool before it holds the run to
+// what it owes ([decodeWork]), and the collection by it ALONE ([replaySubmission]).
+// What a run owes can grow after it submitted, by a message a later step read,
+// so a collection held to that would drop a report the live tool took; what is
+// still owed once the run is over is [turn.Check]'s and [turn.OverrideDone]'s.
+func readWork(args map[string]any) (workPayload, error) {
+	var w workPayload
+	if err := structured.Remarshal(args, &w); err != nil {
+		return w, err
+	}
+	switch turn.Outcome(w.Outcome) {
+	case turn.OutcomeDelivered, turn.OutcomeNoAction, turn.OutcomeBlocked, turn.OutcomeHandedOver:
+	case "":
+		// Absent is `delivered`: the claim is checked against the
+		// record either way, so a forgotten field costs a correction
+		// at worst, where refusing it throws away a round of work.
+		w.Outcome = string(turn.OutcomeDelivered)
+	default:
+		return w, fmt.Errorf(
+			"outcome must be one of delivered, no_action, blocked or handed_over, got %q", w.Outcome)
+	}
+	if strings.TrimSpace(w.Summary) == "" {
+		return w, fmt.Errorf("summary is required: say what you did")
+	}
+	if w.HandedTo = strings.TrimSpace(w.HandedTo); w.HandedTo != "" &&
+		turn.Outcome(w.Outcome) != turn.OutcomeHandedOver {
+		// A RUN THAT NAMES A TAKER BELIEVES IT GAVE ITS WORK AWAY, and any
+		// other outcome keeps it.
+		return w, fmt.Errorf("handed_to names a run that takes this work over, and %s keeps it "+
+			"with this one: submit handed_over to give it away, or leave handed_to out", w.Outcome)
+	}
+	switch {
+	case turn.Outcome(w.Outcome) == turn.OutcomeBlocked && strings.TrimSpace(w.Evidence) == "":
+		return w, fmt.Errorf("blocked needs evidence: what did you try, and what " +
+			"stopped you")
+	case turn.Outcome(w.Outcome) == turn.OutcomeHandedOver && w.HandedTo == "":
+		return w, fmt.Errorf("handed_over needs handed_to: the turn id of the run of your " +
+			"seat that takes this work over")
+	}
+	return w, nil
+}
+
+// wordsOf is what a submission [readWork] refuses says in the fields this build
+// knows, for its round's reviewer: never a taker, which the engine would act on, and
+// its round's outcome is the engine's own ([Runner.finishWork]).
+func wordsOf(args map[string]any) workPayload {
+	var said workPayload
+	if blob, err := json.Marshal(args); err == nil {
+		// WHAT DOES NOT FIT ITS FIELD IS LEFT OUT, the rest read all the same.
+		_ = json.Unmarshal(blob, &said)
+	}
+	said.HandedTo = ""
+	return said
+}
+
+// decodeWork is [readWork] for a submission a run is MAKING, held to what reply
+// owes by the engine's own record of the turn: a closure, because whether a
+// cited tool was really called and whether anybody is waiting are facts the
+// model does not control. Checked HERE, a wrong claim costs one bounced call
+// the model can fix, not a review round or an accepted no-op.
 //
 // `called` is the TURN's record, closed rounds included ([turn.Record]), never
 // the phase's: a delivery an earlier round made is citable, since the
@@ -168,30 +229,9 @@ type workPayload struct {
 func decodeWork(reply turn.Reply, called func() []ledger.Call, surface func() turn.Surface,
 ) func(map[string]any) (workPayload, error) {
 	return func(args map[string]any) (workPayload, error) {
-		var w workPayload
-		if err := structured.Remarshal(args, &w); err != nil {
+		w, err := readWork(args)
+		if err != nil {
 			return w, err
-		}
-		switch turn.Outcome(w.Outcome) {
-		case turn.OutcomeDelivered, turn.OutcomeNoAction, turn.OutcomeBlocked, turn.OutcomeHandedOver:
-		case "":
-			// Absent is `delivered`: the claim is checked against the
-			// record either way, so a forgotten field costs a correction
-			// at worst, where refusing it throws away a round of work.
-			w.Outcome = string(turn.OutcomeDelivered)
-		default:
-			return w, fmt.Errorf(
-				"outcome must be one of delivered, no_action, blocked or handed_over, got %q", w.Outcome)
-		}
-		if strings.TrimSpace(w.Summary) == "" {
-			return w, fmt.Errorf("summary is required: say what you did")
-		}
-		if w.HandedTo = strings.TrimSpace(w.HandedTo); w.HandedTo != "" &&
-			turn.Outcome(w.Outcome) != turn.OutcomeHandedOver {
-			// A RUN THAT NAMES A TAKER BELIEVES IT GAVE ITS WORK AWAY, and any
-			// other outcome keeps it.
-			return w, fmt.Errorf("handed_to names a run that takes this work over, and %s keeps it "+
-				"with this one: submit handed_over to give it away, or leave handed_to out", w.Outcome)
 		}
 		switch turn.Outcome(w.Outcome) {
 		case turn.OutcomeNoAction:
@@ -199,19 +239,8 @@ func decodeWork(reply turn.Reply, called func() []ledger.Call, surface func() tu
 				// SILENCE IS NOT A DECLINE: the requester cannot tell it
 				// from a lost message, so it is refused while the model
 				// can still act.
-				return w, fmt.Errorf("this turn was asked for directly, so no_action is not " +
-					"available: reply where you were asked — even to decline — and report " +
-					"that as delivered")
-			}
-		case turn.OutcomeBlocked:
-			if strings.TrimSpace(w.Evidence) == "" {
-				return w, fmt.Errorf("blocked needs evidence: what did you try, and what " +
-					"stopped you")
-			}
-		case turn.OutcomeHandedOver:
-			if w.HandedTo == "" {
-				return w, fmt.Errorf("handed_over needs handed_to: the turn id of the run of your " +
-					"seat that takes this work over")
+				return w, fmt.Errorf("somebody is waiting for this turn's answer, so no_action is not " +
+					"available: reply where they asked — even to decline — and report that as delivered")
 			}
 		case turn.OutcomeDelivered:
 			if err := citations(w.Deliveries, reply, called(), surface()); err != nil {
@@ -232,7 +261,7 @@ func decodeWork(reply turn.Reply, called func() []ledger.Call, surface func() tu
 // FIRST, before decode's checks, so a run that wrote nothing is told what
 // answers the pickup rather than that any delivery would do. answer reads the
 // record at the submission, under the call's context.
-func typedPickup(reply turn.Reply, answer func(context.Context) types.PickupAnswer,
+func typedPickup(reply turn.Reply, answer func(context.Context, turn.Reply) types.PickupAnswer,
 	decode func(map[string]any) (workPayload, error),
 ) func(context.Context, map[string]any) (workPayload, error) {
 	return func(ctx context.Context, args map[string]any) (workPayload, error) {
@@ -242,7 +271,7 @@ func typedPickup(reply turn.Reply, answer func(context.Context) types.PickupAnsw
 		outcome, _ := args["outcome"].(string)
 		switch turn.Outcome(outcome) {
 		case "", turn.OutcomeDelivered, turn.OutcomeBlocked:
-			if !answer(ctx).Accepted() {
+			if !answer(ctx, reply).Accepted() {
 				return workPayload{}, errors.New(turn.PickupUntyped)
 			}
 		}
@@ -259,8 +288,6 @@ func typedPickup(reply turn.Reply, answer func(context.Context) types.PickupAnsw
 // log keeps, since the run's own spelling of the canonical form can only add
 // to it, and never past the other half. The size is stated rounded up
 // (kept.SizeUp), so a byte past never reads as the bound itself.
-//
-// LIVE ONLY: the replay decodes without it, as the submission is already made.
 func keptWhole(decode func(map[string]any) (workPayload, error)) func(map[string]any) (workPayload, error) {
 	return func(args map[string]any) (workPayload, error) {
 		text, err := tools.RecordArgs(args)
@@ -276,16 +303,12 @@ func keptWhole(decode func(map[string]any) (workPayload, error)) func(map[string
 	}
 }
 
-// makingWork is decode for a submission a run is MAKING: [decodeWork]'s rules,
-// then a no_action refused once the turn's record shows it acted outside the
-// engine ([turn.Acted]), saying what it did ([turn.ActedAccount]). One bounced
-// call here saves [turn.Check]'s correction a relaunched run and a review. On
-// an awaited turn decodeWork's refusal of any no_action speaks first.
-//
-// LIVE ONLY: the replay checks against EVERY call the round made
-// ([Runner.resumeAgentRun]), those after the submission included, so a
-// no_action made before acting would collect as no submission, its account
-// lost. Accepted on replay, [turn.Check] corrects it by the same rule.
+// makingWork is [decodeWork], then a no_action refused once the turn's record
+// shows it acted outside the engine ([turn.Acted]), saying what it did
+// ([turn.ActedAccount]). One bounced call here saves [turn.Check]'s correction,
+// by the same rule, a relaunched run and a review; a no_action made before the
+// run acted is left to it. On an awaited turn decodeWork's refusal of any
+// no_action speaks first.
 func makingWork(reply turn.Reply, called func() []ledger.Call, surface func() turn.Surface,
 ) func(map[string]any) (workPayload, error) {
 	decode := decodeWork(reply, called, surface)
@@ -303,14 +326,13 @@ func makingWork(reply turn.Reply, called func() []ledger.Call, surface func() tu
 }
 
 // NotDeliveredOn is the clause each of [citations]' surface-named refusals
-// opens with: a turn that claims delivery while nothing reached the surface it
-// was asked on.
+// opens with: a turn that claims delivery while nothing reached a surface it
+// owes an answer on.
 //
 // EXPORTED, because a test that scripts a model must recognise the refusal,
 // and a copied sentence drifts silently.
 func NotDeliveredOn(surface string) string {
-	return fmt.Sprintf("nothing has been delivered on `%s` yet, which is where this was asked",
-		surface)
+	return fmt.Sprintf("nothing has been delivered on `%s` yet, where an answer is still owed", surface)
 }
 
 // citations checks that a delivery claim names calls that actually happened,
@@ -336,58 +358,72 @@ func citations(cited []string, reply turn.Reply, calls []ledger.Call, s turn.Sur
 
 // citedFor is [citations] for one answer owed.
 func citedFor(cited []string, reply turn.Reply, calls []ledger.Call, s turn.Surface) error {
+	eligible, named := citable(cited, reply, calls, s)
+	switch {
+	case named:
+		return nil
+	case len(eligible) == 0:
+		return undelivered(reply, calls, s)
+	}
+	on := ""
+	if reply.Surface != "" && s.Reaches(reply.Surface) {
+		on = " on `" + reply.Surface + "`"
+	}
+	return fmt.Errorf("deliveries names no call that delivered%s: cite one of %s, "+
+		"or report the outcome honestly if none of them is the delivery", on,
+		words.Or(eligible))
+}
+
+// citable is each tool whose successful call in calls gave the answer reply
+// owes, once, in name order, and whether cited names one of them.
+func citable(cited []string, reply turn.Reply, calls []ledger.Call, s turn.Surface) (eligible []string, named bool) {
 	countable := turn.DeliverersFor(s, reply)
-	var eligible []string
 	for _, c := range calls {
 		if !c.Failed && slices.Contains(countable, c.Name) && !slices.Contains(eligible, c.Name) {
 			eligible = append(eligible, c.Name)
 		}
 	}
-	for _, name := range cited {
-		if slices.Contains(eligible, name) {
-			return nil
-		}
-	}
 	slices.Sort(eligible)
-	if len(eligible) == 0 {
-		// THE REMEDY NAMES THE TOOLS ([turn.Remedy]), not discovery, which
-		// can lead to a server where nothing could count the post.
-		remedy := turn.Remedy(s, reply)
-		on := reply.Surface
-		named := on != "" && s.Reaches(on)
-		acted := turn.ActedWith(calls, s)
-		switch {
-		case named && turn.KnownDelivered(calls, s):
-			// A write elsewhere is NAMED, or "no tool was called" reads as
-			// false and the model argues rather than acts. Known, not
-			// presumed ([turn.KnownDelivered]): an unhinted call falls to
-			// the next case.
-			return fmt.Errorf("%s — a call that reached somewhere else does not "+
-				"answer the person waiting. %s Do that before reporting the work "+
-				"delivered", NotDeliveredOn(on), remedy)
-		case named && acted != "":
-			// ACTED, AND REACHED NOBODY WAITING (an ask, a reaction, a
-			// publish): told what it called ([turn.ActedWith]), since "no
-			// call reached anybody" would be false.
-			return fmt.Errorf("%s: this turn called %s, but none of that reached the person "+
-				"waiting there. %s Do that before reporting the work delivered",
-				NotDeliveredOn(on), acted, remedy)
-		case named:
-			// Only when TRUE, or the model looks for a write it never made.
-			return fmt.Errorf("%s: no call in this turn has reached anybody. %s Do "+
-				"that before reporting the work delivered", NotDeliveredOn(on), remedy)
-		case acted != "":
-			return fmt.Errorf("nothing has been delivered yet: this turn called %s, but none of "+
-				"that delivers anything to the person waiting. %s Do that before reporting the "+
-				"work delivered", acted, remedy)
-		}
-		return fmt.Errorf("nothing has been delivered yet: no tool that acts outside the "+
-			"engine has been called successfully in this turn. %s Do that before "+
-			"reporting the work delivered", remedy)
+	return eligible, slices.ContainsFunc(cited, func(name string) bool { return slices.Contains(eligible, name) })
+}
+
+// undelivered is why a claim of delivery is refused where no call in calls gave
+// the answer reply owes.
+func undelivered(reply turn.Reply, calls []ledger.Call, s turn.Surface) error {
+	// THE REMEDY NAMES THE TOOLS ([turn.Remedy]), not discovery, which
+	// can lead to a server where nothing could count the post.
+	remedy := turn.Remedy(s, reply)
+	on := reply.Surface
+	named := on != "" && s.Reaches(on)
+	acted := turn.ActedWith(calls, s)
+	switch {
+	case named && turn.KnownDelivered(calls, s):
+		// A write elsewhere is NAMED, or "no tool was called" reads as
+		// false and the model argues rather than acts. Known, not
+		// presumed ([turn.KnownDelivered]): an unhinted call falls to
+		// the next case.
+		return fmt.Errorf("%s — a call that reached somewhere else does not "+
+			"answer the person waiting. %s Do that before reporting the work "+
+			"delivered", NotDeliveredOn(on), remedy)
+	case named && acted != "":
+		// ACTED, AND REACHED NOBODY WAITING (an ask, a reaction, a
+		// publish): told what it called ([turn.ActedWith]), since "no
+		// call reached anybody" would be false.
+		return fmt.Errorf("%s: this turn called %s, but none of that reached the person "+
+			"waiting there. %s Do that before reporting the work delivered",
+			NotDeliveredOn(on), acted, remedy)
+	case named:
+		// Only when TRUE, or the model looks for a write it never made.
+		return fmt.Errorf("%s: no call in this turn has reached anybody. %s Do "+
+			"that before reporting the work delivered", NotDeliveredOn(on), remedy)
+	case acted != "":
+		return fmt.Errorf("nothing has been delivered yet: this turn called %s, but none of "+
+			"that delivers anything to the person waiting. %s Do that before reporting the "+
+			"work delivered", acted, remedy)
 	}
-	return fmt.Errorf("deliveries names no call that delivered: cite one of %s, "+
-		"or report the outcome honestly if none of them is the delivery",
-		words.Or(eligible))
+	return fmt.Errorf("nothing has been delivered yet: no tool that acts outside the "+
+		"engine has been called successfully in this turn. %s Do that before "+
+		"reporting the work delivered", remedy)
 }
 
 // reviewPayload is the wire shape of a submitted review.

@@ -30,10 +30,13 @@ const (
 	SettingProcedure SettingClass = "procedure"
 )
 
-// Valid reports whether c is one of this build's classes.
-func (c SettingClass) Valid() bool {
-	return c == SettingOpen || c == SettingPerson || c == SettingProcedure
+// SettingClasses is every class there is.
+func SettingClasses() []SettingClass {
+	return []SettingClass{SettingOpen, SettingPerson, SettingProcedure}
 }
+
+// Valid reports whether c is one of this build's classes.
+func (c SettingClass) Valid() bool { return slices.Contains(SettingClasses(), c) }
 
 // SettingRule is what a change of one setting is held to.
 type SettingRule struct {
@@ -133,6 +136,43 @@ var settingRules = func() map[string]SettingRule {
 	}
 	return out
 }()
+
+// fleetWide are the settings and blocks that every node is to have alike: what they say holds for the company, and whichever
+// node a request or a duty of the fleet falls to goes by its own. What a procedure is for isn't among them: its steps say
+// what else of the fleet changes.
+var fleetWide = func() map[string]bool {
+	out := map[string]bool{}
+	for _, path := range []string{
+		"api.external_url", "api.public.external_url", "api.artifacts.external_url", // What each node builds links on.
+		"api.auth.tokens", "api.auth.oidc", // Who signs in, on whichever node they reach.
+		"api.auth.limits.max_issuer_grace", // By the one node that asks the issuer.
+		"artifacts.limits",                 // The company's, by whichever node takes the write.
+		"platform_mail",                    // Queued by the node that invites somebody, and sent by any that runs workers.
+		// When a log is trimmed, by whichever data node does.
+		"stream.tracker_retention.min_age", "stream.tracker_retention.backup_max_age",
+		"stream.tracker_retention.backup_floor",
+	} {
+		out[path] = true
+	}
+	return out
+}()
+
+// FleetWide reports whether the setting at path is one that every node is to have alike.
+func FleetWide(path string) bool {
+	is, _ := nearest(fleetWide, path)
+	return is
+}
+
+// entrances are the settings and blocks that say who gets in to a node, and where. A change of one can leave the node at work
+// and everybody outside, which the node can't tell.
+var entrances = map[string]bool{"api.auth": true, "api.external_url": true, "api.host": true, "api.port": true,
+	"api.trusted_proxies": true}
+
+// Entrance reports whether the setting at path says who gets in to its node, or where.
+func Entrance(path string) bool {
+	is, _ := nearest(entrances, path)
+	return is
+}
 
 // SettingRules is every rule with the setting or the block it is for, in no order.
 func SettingRules() iter.Seq2[string, SettingRule] { return maps.All(settingRules) }

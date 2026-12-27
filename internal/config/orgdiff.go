@@ -549,7 +549,7 @@ func credentialsOf(v any) map[string]string {
 				if !field.IsExported() {
 					continue
 				}
-				value, inner := v.Field(i), at(path, jsonName(field))
+				value, inner := v.Field(i), under(path, field)
 				if !secrets.Field(field) {
 					walk(value, inner)
 					continue

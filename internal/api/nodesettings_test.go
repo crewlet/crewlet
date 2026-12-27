@@ -4,8 +4,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
+	"net/url"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -27,7 +30,7 @@ import (
 // the last one is said where there was one.
 //
 // Mutations: answer for the node that was asked; leave the refusal out where there is none; leave out what a flag
-// gave, or nothing; leave out the change.
+// gave, or nothing; leave out the change, or by when somebody has to have it kept.
 func TestANodesSettingsAreAnsweredAsItSaysThem(t *testing.T) {
 	t.Parallel()
 	roles := config.SettingInForce{Path: "node.roles", Value: []any{"data"}, From: config.FromFlag, By: "-roles"}
@@ -36,14 +39,19 @@ func TestANodesSettingsAreAnsweredAsItSaysThem(t *testing.T) {
 	changed := &settingsfile.Change{Asked: settingsfile.Asked{By: "ada", ByKind: iam.ActorHuman, OperatorID: "op-1",
 		At: at, Settings: []string{"api.port"}}, State: settingsfile.ChangePutBack, Why: "address already in use",
 		SettledAt: at.Add(time.Minute)}
+	waits := &settingsfile.Change{Asked: settingsfile.Asked{By: "ada", ByKind: iam.ActorHuman, OperatorID: "op-1", At: at,
+		Settings: []string{"api.port"}, NeedsKeeping: true}, State: settingsfile.ChangeTrying, KeepBy: at.Add(12 * time.Minute)}
 	b := closedPosture()
 	a := newApp(t, api.Options{Bootstrap: &b, FleetNodes: &fakeFleetNodes{
 		settings: func(node string) (engine.NodeSettings, error) {
-			says := engine.NodeSettings{Node: node, File: "/srv/" + node + ".yaml",
+			says := engine.NodeSettings{Node: node, File: "/srv/" + node + ".yaml", Tag: "abc123",
 				Settings:  map[string]any{"node": map[string]any{"id": node}},
 				Effective: []config.SettingInForce{port, roles}}
-			if node == "node-c" {
+			switch node {
+			case "node-c":
 				says.Change = changed
+			case "node-d":
+				says.Change = waits
 			}
 			return says, nil
 		}}})
@@ -55,24 +63,95 @@ func TestANodesSettingsAreAnsweredAsItSaysThem(t *testing.T) {
 		"/fleet/settings/node-b?defaults=false": {saidRoles},
 	} {
 		status, body := getAs(t, a, path)
-		if want := map[string]any{"node": "node-b", "file": "/srv/node-b.yaml", "refusal": nil,
+		if want := map[string]any{"node": "node-b", "file": "/srv/node-b.yaml", "tag": "abc123", "refusal": nil,
 			"settings":  map[string]any{"node": map[string]any{"id": "node-b"}},
 			"effective": effective}; status != http.StatusOK || !reflect.DeepEqual(body, want) {
 			t.Errorf("GET %s answered %d %v, want 200 %v", path, status, body, want)
 		}
 	}
-	_, body := getAs(t, a, "/fleet/settings/node-c")
-	if want := map[string]any{"by": "ada", "by_kind": "human", "operator_id": "op-1", "at": "2026-04-01T09:00:00Z",
-		"settings": []any{"api.port"}, "state": "put_back", "why": "address already in use",
-		"settled_at": "2026-04-01T09:01:00Z"}; !reflect.DeepEqual(body["change"], want) {
-		t.Errorf("a node whose file was changed answers %v of that, want %v", body["change"], want)
+	for node, more := range map[string]map[string]any{
+		"node-c": {"state": "put_back", "why": "address already in use", "settled_at": "2026-04-01T09:01:00Z", "needs_keeping": false},
+		"node-d": {"state": "trying", "keep_by": "2026-04-01T09:12:00Z", "needs_keeping": true},
+	} {
+		want := map[string]any{"by": "ada", "by_kind": "human", "operator_id": "op-1", "at": "2026-04-01T09:00:00Z",
+			"settings": []any{"api.port"}}
+		maps.Copy(want, more)
+		if _, body := getAs(t, a, "/fleet/settings/"+node); !reflect.DeepEqual(body["change"], want) {
+			t.Errorf("%s, whose file was changed, answers %v of that, want %v", node, body["change"], want)
+		}
+	}
+}
+
+// WHICH SETTINGS THERE ARE IS ANSWERED WITH ALL THAT A CHANGE OF ONE HAS TO BE, and with what can't be said of one as
+// null, for whoever offers a change: what the setting takes, whether it is a credential's, and who may change it here.
+//
+// Mutations: answer the names alone; leave out a bound that isn't there; answer a node's own settings.
+func TestTheSettingsThereAreSayWhatAChangeOfOneHasToBe(t *testing.T) {
+	t.Parallel()
+	b := closedPosture()
+	status, body := getAs(t, newApp(t, api.Options{Bootstrap: &b}), "/fleet/settings")
+	said := map[any]map[string]any{}
+	rows, _ := body["settings"].([]any)
+	for _, row := range rows {
+		row := row.(map[string]any)
+		if said[row["path"]] = row; row["description"] == "" {
+			t.Errorf("%v isn't described", row["path"])
+		}
+		delete(row, "description")
+	}
+	if status != http.StatusOK || len(rows) != len(config.Settings()) || len(said) != len(rows) {
+		t.Fatalf("GET /fleet/settings answered %d with %d settings, %d of them by a name of their own, want %d", status,
+			len(rows), len(said), len(config.Settings()))
+	}
+	for _, want := range []map[string]any{
+		{"path": "logging.level", "class": "open", "type": "string", "enum": []any{"debug", "info", "warn", "error"},
+			"minimum": nil, "maximum": nil, "secret": false, "fleet_wide": false},
+		{"path": "api.port", "class": "open", "type": "integer", "minimum": 0.0, "maximum": 65535.0, "secret": false,
+			"fleet_wide": false},
+		{"path": "api.auth.tokens", "class": "person", "type": "array", "items": "object", "minimum": nil, "maximum": nil,
+			"secret": true, "fleet_wide": true},
+		{"path": "stream.replicas", "class": "procedure", "how": config.RuleOf("stream.replicas").How, "type": "integer",
+			"minimum": 0.0, "maximum": 5.0, "secret": false, "fleet_wide": false},
+	} {
+		if got := said[want["path"]]; !reflect.DeepEqual(got, want) {
+			t.Errorf("%v is answered as %v, want %v", want["path"], got, want)
+		}
+	}
+}
+
+// A SETTING IS FOUND BY WHAT IT IS CALLED AND BY WHAT IT DOES, by every word of what is looked for and in either case. What
+// nothing is about is answered with no setting, which a client reads as one.
+//
+// Mutations: take one word of them for enough; look at the names alone, or at what they do alone; tell the cases apart;
+// answer null for none.
+func TestASettingIsFoundByItsNameAndByWhatItDoes(t *testing.T) {
+	t.Parallel()
+	b := closedPosture()
+	a := newApp(t, api.Options{Bootstrap: &b})
+	for q, want := range map[string][]any{
+		"max_open_conns":          {"store.max_open_conns"},
+		"Readers of the DATABASE": {"store.max_open_conns"},
+		"logging rotated":         {"logging.file.max_backups"},
+		"sails":                   {},
+	} {
+		status, body := getAs(t, a, "/fleet/settings?q="+url.QueryEscape(q))
+		rows, listed := body["settings"].([]any)
+		found := []any{}
+		for _, row := range rows {
+			found = append(found, row.(map[string]any)["path"])
+		}
+		if status != http.StatusOK || !listed || !slices.Equal(found, want) {
+			t.Errorf("%q finds %v (%d), want %v", q, found, status, want)
+		}
 	}
 }
 
 // WHY NOTHING IN A NODE'S FILE IS CHANGED FROM HERE IS SAID AS THE REFUSAL OF A CHANGE, each reason with a code and
-// something to do of its own. One that a node of a newer release gives, which this one can't know, is no yes.
+// something to do of its own, and with whether a person can still make a change where the file is. One that a node of a
+// newer release gives, which this one can't know, is no yes.
 //
-// Mutations: say two of them alike; leave the tool's name out; take a reason nobody knows for none.
+// Mutations: say two of them alike; leave the tool's name out; take a reason nobody knows for none; have a person write
+// to a file that can't be read, or that the node is trying.
 func TestWhyNothingInANodesFileIsChangedIsARefusalOfItsOwn(t *testing.T) {
 	t.Parallel()
 	var why *engine.SettingsRefusal
@@ -86,22 +165,26 @@ func TestWhyNothingInANodesFileIsChangedIsARefusalOfItsOwn(t *testing.T) {
 		why          engine.SettingsRefusal
 		code         string
 		detail, hint string
+		byHand       bool
 	}{
 		{engine.SettingsRefusal{Code: engine.SettingsManaged, Tool: "ansible"}, "node_settings_managed",
-			"Ansible writes the file, and would write over a change made here.", "Make the change where ansible takes the file from."},
+			"Ansible writes the file, and would write over a change made here.", "Make the change where ansible takes the file from.", true},
 		{engine.SettingsRefusal{Code: engine.SettingsUnreadable, Detail: "line 3: did not find expected key"},
-			"node_settings_unreadable", "The file can't be read as it is now: line 3: did not find expected key.", "Put the file right"},
+			"node_settings_unreadable", "The file can't be read as it is now: line 3: did not find expected key.", "Put the file right", false},
 		{engine.SettingsRefusal{Code: engine.SettingsUnwritable, Detail: "its folder, /etc/crewlet, is mounted to be read only"},
-			"node_settings_unwritable", "Its folder, /etc/crewlet, is mounted to be read only.", "Make the change in the file yourself"},
+			"node_settings_unwritable", "Its folder, /etc/crewlet, is mounted to be read only.", "Make the change in the file yourself", true},
 		{engine.SettingsRefusal{Code: engine.SettingsShared, Nodes: []string{"node-c"}}, "node_settings_shared",
-			`"node-c" reads the same file, and would go by what is changed here as well.`, "Give each node a file of its own"},
+			`"node-c" reads the same file, and would go by what is changed here as well.`, "Give each node a file of its own", true},
 		{engine.SettingsRefusal{Code: engine.SettingsChanging}, "node_settings_changing",
-			"The file was changed, and the node hasn't got to work with that yet.", "Wait until the node is at work"},
+			"The file was changed, and the node hasn't got to work with that yet.", "Wait until the node is at work", false},
+		{engine.SettingsRefusal{Code: engine.SettingsChanging, AtWork: true}, "node_settings_changing",
+			"The node is at work with its last change, and goes back to what it had unless somebody has it keep that.",
+			"Have the node keep that first", false},
 		{engine.SettingsRefusal{Code: engine.SettingsEdited}, "node_settings_edited",
-			"The file was edited since the node started, so what it says now was never tried.", "Restart the node"},
+			"The file was edited since the node started, so what it says now was never tried.", "Restart the node", false},
 		{engine.SettingsRefusal{Code: engine.SettingsUndecided, Detail: "no such device"}, "node_settings_undecided",
-			"Whether the file can be changed couldn't be told: no such device.", "Put that right"},
-		{engine.SettingsRefusal{Code: "sealed"}, "node_settings_undecided", "that this one has no words for: sealed.", "Put that right"},
+			"Whether the file can be changed couldn't be told: no such device.", "Put that right", true},
+		{engine.SettingsRefusal{Code: "sealed"}, "node_settings_undecided", "that this one has no words for: sealed.", "Put that right", true},
 	} {
 		why = &tc.why
 		status, body := getAs(t, a, "/fleet/settings/node-b")
@@ -110,8 +193,9 @@ func TestWhyNothingInANodesFileIsChangedIsARefusalOfItsOwn(t *testing.T) {
 		hint, _ := refusal["hint"].(string)
 		message, _ := refusal["message"].(string)
 		if status != http.StatusOK || refusal["error"] != tc.code || !strings.HasSuffix(detail, tc.detail) ||
-			!strings.HasPrefix(hint, tc.hint) || message == "" {
-			t.Errorf("%+v is answered %d %v, want %s: %s %s", tc.why, status, refusal, tc.code, tc.detail, tc.hint)
+			!strings.HasPrefix(hint, tc.hint) || message == "" || refusal["by_hand"] != tc.byHand {
+			t.Errorf("%+v is answered %d %v, want %s: %s %s, by hand: %t", tc.why, status, refusal, tc.code, tc.detail,
+				tc.hint, tc.byHand)
 		}
 		if other, said := hints[hint]; said && other != tc.code {
 			t.Errorf("%s and %s have a person do the same: %q", other, tc.code, hint)

@@ -25,6 +25,7 @@ import (
 	"github.com/crewlet/crewlet/internal/gitlet/cache"
 	"github.com/crewlet/crewlet/internal/gitlet/gitproc"
 	"github.com/crewlet/crewlet/internal/iam"
+	"github.com/crewlet/crewlet/internal/iamdomain"
 	"github.com/crewlet/crewlet/internal/inbox"
 	"github.com/crewlet/crewlet/internal/knowledge"
 	"github.com/crewlet/crewlet/internal/logging"
@@ -1568,6 +1569,73 @@ func TestASilentNodeBesideOnesNobodyServesLeavesAWriteUnknown(t *testing.T) {
 				if !errors.Is(err, ErrOutcomeUnknown) || errors.As(err, &unserved) || !strings.Contains(err.Error(), first) {
 					t.Errorf("a write %s never answered and nobody else was handed = %v, want it unknown, naming %s",
 						first, err, first)
+				}
+			})
+		})
+	}
+}
+
+// NO NODE'S REFUSAL ANSWERS FOR ONE THAT WAS SENT THE WRITE AND SAID NOTHING: that one
+// may have made it, and may be why this one refuses. A refusal that says something
+// landed is an answer, as is any where the nodes before it were handed nothing. A
+// refusal costs the walk no more than an answer: no second wait.
+//
+// Mutations: let any refusal answer; hold back what says something landed; count a
+// node nobody serves as one that was sent the write; take this node's own refusal.
+func TestARefusalAfterASilentNodeIsNoAnswer(t *testing.T) {
+	t.Parallel()
+	conflict := fmt.Errorf("the task moved: %w", statelog.ErrConflict)
+	isConflict := func(err error) bool {
+		return errors.Is(err, statelog.ErrConflict) && !errors.Is(err, ErrOutcomeUnknown)
+	}
+	unknown := func(err error) bool { return errors.Is(err, ErrOutcomeUnknown) }
+	create := func(ctx context.Context, r *Router) error {
+		_, err := r.WriterAs(swe).CreateTask(ctx, "op-7", worklet.Task{Project: "ENG"}, nil)
+		return err
+	}
+	for name, tc := range map[string]struct {
+		refusal error
+		unheard bool
+		want    func(error) bool
+	}{
+		"a conflict": {refusal: conflict, want: unknown},
+		"a stopped move": {refusal: &worklet.MoveStopped{Root: "t-1", Key: "ENG-1", Target: "ENG"},
+			want: func(err error) bool { return errors.As(err, new(*worklet.MoveStopped)) }},
+		"a stopped removal": {refusal: &worklet.SubtreeStopped{Verb: "removal", Root: "t-1", OpID: "op-7"},
+			want: func(err error) bool { return errors.As(err, new(*worklet.SubtreeStopped)) }},
+		"an end already made": {refusal: iamdomain.ErrSessionEnded,
+			want: func(err error) bool { return errors.Is(err, iamdomain.ErrSessionEnded) }},
+		"a conflict after nobody": {refusal: conflict, unheard: true, want: isConflict},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			inBubble(t, func(t *testing.T) {
+				nodes, wait := []string{"data-a", "data-b"}, writeAttempt
+				if tc.unheard {
+					nodes, wait = nodes[:1], 0
+				}
+				f := newFleet(t, nodes...)
+				for _, node := range f.nodes {
+					node.set(func(n *fakeNode) { n.refusal = tc.refusal })
+				}
+				if tc.unheard {
+					// Named so that the node nobody serves is asked first.
+					for i := 0; ; i++ {
+						f.placement.nodes = []string{"data-a", fmt.Sprintf("dead-%d", i)}
+						if asked, _ := f.first(t, f.client); asked != "data-a" {
+							break
+						}
+					}
+				} else {
+					_, first := f.first(t, f.client)
+					first.set(func(n *fakeNode) { n.silent = true })
+				}
+				asked := time.Now()
+				if err := create(t.Context(), f.client); !tc.want(err) {
+					t.Errorf("the write = %v", err)
+				}
+				if waited := time.Since(asked); waited != wait {
+					t.Errorf("the walk took %v, want %v", waited, wait)
 				}
 			})
 		})

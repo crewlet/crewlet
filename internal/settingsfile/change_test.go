@@ -8,6 +8,7 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -21,7 +22,7 @@ const was, is = "# Ours.\nnode:\n  id: a\n", "# Ours.\nnode:\n  id: a\n  max_con
 // byAda is who asked for a change, and what it moves.
 func byAda() settingsfile.Asked {
 	return settingsfile.Asked{By: "ada", ByKind: iam.ActorHuman, OperatorID: "session:1",
-		At: time.Date(2031, 4, 2, 3, 4, 5, 0, time.UTC), Settings: []string{"node.max_concurrent"}}
+		At: time.Date(2031, 4, 2, 3, 4, 5, 0, time.UTC), Settings: []string{"node.max_concurrent"}, NeedsKeeping: true}
 }
 
 // changing is a settings file that held was, in a folder of its own, and that its node's process changed to is.
@@ -165,7 +166,7 @@ func TestAChangeStaysOnceTheNodeIsAtWorkWithIt(t *testing.T) {
 // it; lose the reason, or the whole of a long one's bound.
 func TestAChangeTheNodeDidNotGetToWorkWithIsTakenBack(t *testing.T) {
 	t.Parallel()
-	const silent = "its process ended before it was at work"
+	const silent = "its process ended while it tried that"
 	for name, tc := range map[string]struct {
 		as        func(*settingsfile.File, string) (*settingsfile.File, *settingsfile.Change, error)
 		said, why string
@@ -197,6 +198,39 @@ func TestAChangeTheNodeDidNotGetToWorkWithIsTakenBack(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A CHANGE THAT SOMEBODY HAS TO HAVE THE NODE KEEP SAYS BY WHEN, for as long as it is tried and by the process that tries it:
+// nothing else counts that time.
+//
+// Mutations: go on saying it of a change that is kept; say it in the zone of the machine; write it down for others to read.
+func TestAChangeSaysByWhenItHasToBeKept(t *testing.T) {
+	t.Parallel()
+	at, file := changing(t)
+	engine, _ := follows(t, file, at, (*settingsfile.File).Begin)
+	saysBy := func(file *settingsfile.File, want time.Time) {
+		t.Helper()
+		change, err := file.Change("a")
+		if err != nil || change == nil {
+			t.Fatalf("knows of the change %+v (%v)", change, err)
+		}
+		if !change.KeepBy.Equal(want) || change.KeepBy.Location() != time.UTC {
+			t.Errorf("a change that is %s is to be kept by %v, want %v", change.State, change.KeepBy, want)
+		}
+	}
+	saysBy(engine, time.Time{})
+	by := byAda().At.Add(10 * time.Minute)
+	engine.AwaitsKeeping(by.In(time.FixedZone("theirs", 3600)))
+	saysBy(engine, by)
+	another, err := settingsfile.Read(at)
+	if err != nil {
+		t.Fatal(err)
+	}
+	saysBy(another, time.Time{})
+	if err = engine.Kept("a"); err != nil {
+		t.Fatal(err)
+	}
+	saysBy(engine, time.Time{})
 }
 
 // WHAT STANDS IN FOR AN ENGINE TRIES NOTHING: a change that no engine was started with is still untried after it.
@@ -415,6 +449,61 @@ func TestAChangeThatIsNotMadeLeavesEverythingAsItWas(t *testing.T) {
 			t.Errorf("it leaves %v there (%v)", entries, err)
 		}
 	})
+}
+
+// A TEXT IS LOOKED AT WHERE THE FILE IS, as open as that is, and nothing of it stays: not after a look that fails, nor of a
+// process that was killed in the middle of one. Of two at once each sees its own.
+//
+// Mutations: let anybody read it; leave it there; keep to itself what the look found; trip over one that a kill left there;
+// have two look at once.
+func TestATextIsLookedAtBesideTheFile(t *testing.T) {
+	t.Parallel()
+	at := filepath.Join(t.TempDir(), "crewlet.yaml")
+	write(t, at, was)
+	if err := os.Chmod(at, 0o640); err != nil {
+		t.Fatal(err)
+	}
+	file := settingsAt(t, filepath.Dir(at), "crewlet.yaml")
+	if err := file.Hold(t.Context(), "a"); err != nil {
+		t.Fatal(err)
+	}
+	killed := filepath.Join(filepath.Dir(at), ".crewlet.yaml@a.check")
+	write(t, killed, third)
+	found := errors.New("no such key")
+	if err := file.Staged("a", []byte(is), func(path string) error {
+		as, err := os.Stat(path)
+		if held, unread := os.ReadFile(path); err != nil || unread != nil || string(held) != is || as.Mode().Perm() != 0o640 ||
+			filepath.Dir(path) != filepath.Dir(at) {
+			t.Errorf("what is to be looked at is %s, %v (%v), and holds %q (%v)", path, as, err, held, unread)
+		}
+		return found
+	}); !errors.Is(err, found) {
+		t.Errorf("the look comes to %v, want what it found", err)
+	}
+	lies(t, at, was)
+
+	var looks sync.WaitGroup
+	for i := range 8 {
+		looks.Go(func() {
+			own := strings.Repeat("#", i+1) + "\n"
+			for range 10 {
+				if err := file.Staged("a", []byte(own), func(path string) error {
+					if held, err := os.ReadFile(path); string(held) != own {
+						t.Errorf("a look at %q sees %q (%v)", own, held, err)
+					}
+					return nil
+				}); err != nil {
+					t.Error(err)
+				}
+			}
+		})
+	}
+	looks.Wait()
+	lies(t, at, was)
+
+	write(t, killed, third)
+	follows(t, file, at, (*settingsfile.File).Begin)
+	lies(t, at, was)
 }
 
 // A CHANGE THAT NO ENGINE WAS STARTED WITH YET CAN BE CHANGED AGAIN, and stays one, as it was asked for last: where the

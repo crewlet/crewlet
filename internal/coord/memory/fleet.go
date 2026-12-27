@@ -45,10 +45,13 @@ type Fleet struct {
 	claims  map[string]claimEntry[coord.InClaims]
 	spends  map[string]claimEntry[coord.InSpends]
 	notices map[string]noticeMark
-	worked  map[string]workedEntry
-	applies map[string]coord.NodeApply
-	budgets map[string]coord.Tally
-	meets   map[uuid.UUID][]byte
+	// issuerChecks are versioned from issuerCheckVersion.
+	issuerChecks       map[uuid.UUID]issuerCheck
+	issuerCheckVersion uint64
+	worked             map[string]workedEntry
+	applies            map[string]coord.NodeApply
+	budgets            map[string]coord.Tally
+	meets              map[uuid.UUID][]byte
 	// meetWatchers are the open watches of one meet each, told of every
 	// write of it under the lock that made it ([Fleet.WatchMeet]).
 	meetWatchers map[uuid.UUID]map[*watcher[coord.MeetUpdate]]struct{}
@@ -333,6 +336,7 @@ func NewFleet() *Fleet {
 		claims:            map[string]claimEntry[coord.InClaims]{},
 		spends:            map[string]claimEntry[coord.InSpends]{},
 		notices:           map[string]noticeMark{},
+		issuerChecks:      map[uuid.UUID]issuerCheck{},
 		worked:            map[string]workedEntry{},
 		applies:           map[string]coord.NodeApply{},
 		budgets:           map[string]coord.Tally{},
@@ -1484,6 +1488,23 @@ func (f *Fleet) Following(_ context.Context, backend, handle, channel, thread st
 		return "", false, nil
 	}
 	return entry.reason, true, nil
+}
+
+// Followers is every seat that follows a thread, by its reason.
+func (f *Fleet) Followers(_ context.Context, backend, channel, thread string) (map[string]string, error) {
+	if backend == "" || channel == "" || thread == "" {
+		return nil, nil
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	followers := map[string]string{}
+	for key, entry := range f.follows {
+		segments, ok := coord.DocumentSegments(key)
+		if ok && len(segments) == 5 && segments[1] == backend && segments[3] == channel && segments[4] == thread {
+			followers[segments[2]] = entry.reason
+		}
+	}
+	return followers, nil
 }
 
 // ---- the per-person chat read state ------------------------------------ //

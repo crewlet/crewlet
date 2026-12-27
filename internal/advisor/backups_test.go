@@ -86,27 +86,37 @@ func TestANodeWhoseBackupsReachNoBucketIsNamed(t *testing.T) {
 }
 
 // A COMPANY WHOSE BACKUPS ARE ALL BESIDE ITS DATA IS TOLD ONCE, as worth knowing: what
-// else copies its disks is nothing the engine sees.
+// else copies its disks is nothing the engine sees. The settings that name a bucket are
+// opened where one node has them, and the nodes where each has to.
 //
-// Mutation: raise it with none beside, or as what costs.
+// Mutations: raise it with none beside, or as what costs; open one node's settings for
+// several.
 func TestACompanyWithNoBackupElsewhereIsTold(t *testing.T) {
 	t.Parallel()
-	for beside, headline := range map[int]string{
-		0: "",
-		1: "The only backups Crewlet knows of are on the company's own server.",
-		3: "The only backups Crewlet knows of are on the company's own 3 servers.",
+	for _, tc := range []struct {
+		beside                 []string
+		headline, opens, whose string
+	}{
+		{nil, "", "", ""},
+		{[]string{"data-1"}, "The only backups Crewlet knows of are on the company's own server.", "data-1", "of data-1."},
+		{[]string{"data-1", "data-2", "data-3"}, "The only backups Crewlet knows of are on the company's own 3 servers.", "",
+			"of every node that holds data."},
 	} {
-		found := stalls(t, stallShape, advisor.Evidence{Until: monday, Own: advisor.OwnBackups{Beside: beside}},
+		found := stalls(t, stallShape, advisor.Evidence{Until: monday, Own: advisor.OwnBackups{Beside: tc.beside}},
 			advisor.ClassBackupNotOffsite)
-		if headline == "" {
+		if tc.headline == "" {
 			if len(found) != 0 {
 				t.Errorf("raised %+v with none beside", found)
 			}
 			continue
 		}
-		if len(found) != 1 || found[0].Headline != headline || found[0].Severity != advisor.SeverityNote ||
-			found[0].Subject.Kind != advisor.SubjectCompany || found[0].Fix.Setting != "backup.offsite" {
-			t.Errorf("%d nodes raise %+v, want one note of the company reading %q", beside, found, headline)
+		if len(found) != 1 || found[0].Headline != tc.headline || found[0].Severity != advisor.SeverityNote ||
+			found[0].Subject.Kind != advisor.SubjectCompany {
+			t.Fatalf("%v raise %+v, want one note of the company reading %q", tc.beside, found, tc.headline)
+		}
+		if fix := found[0].Fix; fix.Kind != advisor.FixOpenPage || fix.Page != advisor.PageNodeSettings ||
+			fix.Target != tc.opens || fix.Setting != "backup.offsite" || !strings.HasSuffix(fix.Sentence, tc.whose) {
+			t.Errorf("%v are fixed by %+v, want backup.offsite opened in the settings %s", tc.beside, fix, tc.whose)
 		}
 	}
 }

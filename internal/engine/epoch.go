@@ -260,6 +260,7 @@ func (e *Engine) Apply(ctx context.Context, cfg *config.Company,
 		e.reconcileJira(ctx, next)
 		e.reconcileGitLab(ctx, next)
 		e.reconcileGitHub(ctx, next)
+		e.reconcileModules(ctx, next)
 		// The chat surface too, or one connected after boot routes every
 		// delivery to nobody until a restart ([Engine.reconcileSlack]).
 		e.reconcileSlack(ctx, next)

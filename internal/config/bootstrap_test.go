@@ -645,6 +645,20 @@ func TestEveryBadNodeLabelKeyIsReportedInOneStableOrder(t *testing.T) {
 	}
 }
 
+// NO NUMBER OF TURNS STANDS FOR NO LIMIT, and a refusal sends nobody to one: a node
+// starts with no more at once than its machine has memory for.
+//
+// Mutation: advise a large number.
+func TestFewerThanNoTurnsAreRefusedWithWhatBoundsThem(t *testing.T) {
+	t.Parallel()
+	_, err := ParseRunnableBootstrap([]byte("node:\n  max_concurrent: -1\n"), EnvOnly())
+	got := Problems(err)
+	if len(got) != 1 || got[0].Path != "node.max_concurrent" ||
+		!strings.Contains(got[0].Message, "the node keeps memory for each turn") {
+		t.Errorf("-1 turns at once: %+v, want one problem that says what bounds them", got)
+	}
+}
+
 // NODE LABELS ARE HELD TO A COUNT, A LENGTH AND A GRAMMAR, on the node and on
 // the selector alike. Every label rides the node's presence lease, rewritten
 // on every heartbeat and held to coord.MaxLeaseMetaBytes, so the bounds are

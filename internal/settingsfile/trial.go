@@ -3,6 +3,7 @@ package settingsfile
 import (
 	"os"
 	"path/filepath"
+	"time"
 
 	"github.com/crewlet/crewlet/internal/hostbox"
 	"github.com/crewlet/crewlet/internal/textcut"
@@ -60,8 +61,8 @@ func (f *File) follow(node string, tries bool) (*File, *Change, error) {
 			return f, &c.Change, hostbox.SyncDir(filepath.Dir(f.target))
 		}
 	} else {
-		err = f.putBack(node, lies, "its process ended before it was at work, and nothing says why: it was killed, for "+
-			"want of memory say, or it crashed")
+		err = f.putBack(node, lies, "its process ended while it tried that, and nothing says why: it was killed, for want "+
+			"of memory say, or it crashed")
 	}
 	before.release, f.release = f.release, nil
 	if c.State == ChangePutBack {
@@ -70,8 +71,16 @@ func (f *File) follow(node string, tries bool) (*File, *Change, error) {
 	return before, nil, err
 }
 
-// Kept settles the change that node's engine was started with: it is at work with it. Somebody may have written over
-// the file meanwhile, and what they wrote stays.
+// AwaitsKeeping says of the change that this process tries, and is at work with, that it goes back to what it had then
+// unless somebody has it keep the change by that time ([Asked.NeedsKeeping]).
+func (f *File) AwaitsKeeping(until time.Time) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.keepBy = until.UTC()
+}
+
+// Kept settles the change that node's engine was started with: it is at work with it, and was told to keep it where that
+// takes somebody. Somebody may have written over the file meanwhile, and what they wrote stays.
 func (f *File) Kept(node string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -86,8 +95,8 @@ func (f *File) Kept(node string) error {
 	return f.settle(node, lies.change, state, "")
 }
 
-// Failed keeps why the engine that was started with node's change never got to work, for the process that puts the old
-// file back to say.
+// Failed keeps why the engine that was started with node's change doesn't keep it, for the process that puts the old file
+// back to say.
 func (f *File) Failed(node, why string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()

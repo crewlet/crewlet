@@ -216,8 +216,8 @@ func TestEveryAlarmFiresOnItsConditionAndOnNothingElse(t *testing.T) {
 			statelog.KindSealedBoxWaits,
 			statelog.Reading{SealedBoxWaits: 2, SealedBoxSeat: "swe", SealedBoxFor: 25 * time.Minute,
 				SealedBoxWhy: "the object store gave none of the sealed box"},
-			"2 conversation(s) of this node's agents wait for their box to be restored, swe's for 25m, past 10m; " +
-				"what failed last: the object store gave none of the sealed box",
+			"2 conversation(s) of this node's agents wait for their box, swe's for 25m, past 10m; " +
+				"what was found last: the object store gave none of the sealed box",
 		},
 		"kept boxes waiting past the threshold for their seal": {
 			statelog.KindSealedBoxWaits,
@@ -225,6 +225,28 @@ func TestEveryAlarmFiresOnItsConditionAndOnNothingElse(t *testing.T) {
 				SealsPutOffWhy: "its home could not be stored"},
 			"3 box(es) of this node wait to be sealed to make room, the oldest swe's, for 25m, past 10m; " +
 				"what failed last: its home could not be stored",
+		},
+		"sign-ins the issuer refuses to confirm": {
+			statelog.KindIssuerUnconfirmed,
+			statelog.Reading{IssuerSignIns: 5, IssuerUnanswered: 2, IssuerRefusal: "invalid_client"},
+			"the issuer hasn't confirmed 2 of 5 sign-in(s) for over an hour; it last refused with invalid_client",
+		},
+		"answers of the issuer's that the store doesn't take": {
+			statelog.KindIssuerUnconfirmed,
+			statelog.Reading{IssuerSignIns: 5, IssuerUnanswered: 4, IssuerUnkept: 1},
+			"the issuer hasn't confirmed 4 of 5 sign-in(s) for over an hour; the coordination store takes no " +
+				"write of 1 answer(s) of the issuer's, and nobody else is asked about until it does",
+		},
+		"sign-ins the issuer gave no refresh token with": {
+			statelog.KindIssuerUnconfirmed,
+			statelog.Reading{IssuerSignIns: 3, IssuerUnasked: 3},
+			"3 of 3 sign-in(s) can't be asked about, since the issuer gave no refresh token, it could not be " +
+				"kept or they are another issuer's: set `api.auth.oidc.offline_access: true` if the issuer gives one only then",
+		},
+		"sign-ins with no refresh token though offline access is asked": {
+			statelog.KindIssuerUnconfirmed,
+			statelog.Reading{IssuerSignIns: 3, IssuerUnasked: 1, IssuerOffline: true},
+			"another issuer's: `api.auth.oidc.offline_access` is on, so let the issuer give this client one",
 		},
 		"capped runs' counts past the readings' budget": {
 			statelog.KindReadingCountsOver,
@@ -407,7 +429,8 @@ func TestEveryAlarmFiresOnItsConditionAndOnNothingElse(t *testing.T) {
 		"a copy of a stream this node's broker no longer writes": {
 			statelog.KindStreamWritesStopped,
 			statelog.Reading{StoppedWrites: 1, StoppedWritesStream: "KV_crewlet_leases", StoppedWritesCopies: 3},
-			"its copy of stream KV_crewlet_leases, one of 3: the stream goes on while most copies are written",
+			"its copy of stream KV_crewlet_leases, one of 3: the stream goes on while most copies are written; " +
+				"it writes again only once this node is restarted, with its volume well",
 		},
 		"a consumer's position this node's broker no longer writes": {
 			statelog.KindStreamWritesStopped,
@@ -417,7 +440,7 @@ func TestEveryAlarmFiresOnItsConditionAndOnNothingElse(t *testing.T) {
 		"a broker whose list of streams is no longer written": {
 			statelog.KindStreamWritesStopped, statelog.Reading{StoppedWrites: 1, StoppedWritesKept: `"node-c"'s broker gave no answer`},
 			`its copy of the list of streams, and refuses nearly every request about streams and consumers for the whole fleet: ` +
-				`turns stand still on every node. It can't step aside: "node-c"'s broker gave no answer`,
+				`turns stand still on every node, and no short copy is refilled. It can't step aside: "node-c"'s broker gave no answer`,
 		},
 		"a broker that stepped aside": {
 			statelog.KindStreamWritesStopped, statelog.Reading{StoppedWrites: 1, StoppedWritesAll: true, StoppedWritesAside: true},

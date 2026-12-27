@@ -42,6 +42,9 @@ type drained struct {
 	// replace puts a newer delivery in the place of one waiting elsewhere, where
 	// there is one ([queue.Dispatch.Replace]); nil for none.
 	replace func(delivery) bool
+	// holds reports mail of a conversation the drain under way holds, which what a keeps
+	// of joins by [queue.Dispatch.Gather] and not by a read; nil for none.
+	holds func(delivery) bool
 	// windowed, where not nil, counts batch for [Queue.InWindow].
 	windowed *atomic.Int64
 	// fresh is each mailbox whose newest message read was on its first delivery.
@@ -74,6 +77,7 @@ func (g *drained) collect(msg mail) {
 	}
 	for _, held := range [][]delivery{g.batch, g.kept} {
 		if i := slices.IndexFunc(held, d.sameMessage); i >= 0 {
+			d.readmitted = held[i].readmitted
 			held[i] = d
 			return
 		}
@@ -156,22 +160,36 @@ func (g *drained) readNow(read drainRead, box mailbox) error {
 
 // readLane takes what the priority lane holds now, what of it was put off first,
 // and reports a read that failed. Nothing on a topic with no lane.
+//
+// WHERE WHAT IS KEPT OF THE LANE IS A DRAIN'S WORTH THE BROKER KEEPS THE REST: people
+// writing into one conversation faster than its turns take it would else fill this node.
+// The next drain begins with what is kept, so some of it has run when the lane is asked
+// again. One read past the bound is another drain's worth at most.
 func (g *drained) readLane(read drainRead) error {
 	if g.a.lane == nil {
 		return nil
 	}
-	g.a.takeReadmitted(true, g.take)
+	g.a.takeReadmitted(func(d delivery) bool {
+		return queue.Prioritized(d.ev) && (g.holds == nil || !g.holds(d))
+	}, g.take)
+	kept := slices.DeleteFunc(g.a.keeps(), func(d delivery) bool { return !queue.Prioritized(d.ev) })
+	if drainsWorth(kept, g.maxBatch) {
+		return nil
+	}
 	return g.readNow(read, g.a.lane)
 }
 
 // overrun reports that what the drain put off is itself a drain's worth, past which
 // it is handed no more.
-func (g *drained) overrun() bool {
+func (g *drained) overrun() bool { return drainsWorth(g.kept, g.maxBatch) }
+
+// drainsWorth reports whether items are as much as one drain takes.
+func drainsWorth(items []delivery, maxBatch int) bool {
 	total := 0
-	for _, d := range g.kept {
+	for _, d := range items {
 		total += d.size()
 	}
-	return len(g.kept) >= g.maxBatch || total >= queue.MaxDrainBytes
+	return len(items) >= maxBatch || total >= queue.MaxDrainBytes
 }
 
 // unanswered reports whether err is a read the broker did not answer, having kept

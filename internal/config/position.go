@@ -3,6 +3,7 @@ package config
 import (
 	"fmt"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -146,15 +147,34 @@ func (idx *bufferIndex) typeFault(line string) *Fault {
 		if replacement, removed := removedKeys[removedKey(m[3], m[2])]; removed {
 			return &Fault{Kind: ErrUnknownField, pos: pos, Detail: replacement}
 		}
+		if slices.Contains(connectionTypes, m[3]) {
+			return &Fault{Kind: ErrUnknownField, pos: pos, Detail: fmt.Sprintf(notInAConnection, name)}
+		}
 		return &Fault{Kind: ErrUnknownField, pos: pos, Detail: fmt.Sprintf(
 			"%q isn't a setting. Check the spelling and the block it's under", name)}
 	}
 	if m := positionedLineRE().FindStringSubmatch(line); m != nil {
 		lineNo, _ := strconv.Atoi(m[1])
+		// NO BLOCK AT ALL UNDER A NAME THE ENGINE HAS NOT, so the name is
+		// what is wrong, and the value says nothing about it.
+		if slices.ContainsFunc(connectionTypes, func(t string) bool { return strings.HasSuffix(m[2], " into "+t) }) {
+			var name string
+			pos, _ := idx.find(lineNo, func(c placed) bool { name = c.node.Value; return c.key })
+			return &Fault{Kind: ErrUnknownField, pos: pos, Detail: fmt.Sprintf(notInAConnection, name)}
+		}
 		return &Fault{Kind: ErrShape, Detail: m[2], pos: idx.valueOn(lineNo, m[2])}
 	}
 	return &Fault{Kind: ErrShape, Detail: strings.TrimSpace(line)}
 }
+
+// connectionTypes are what an entry of `integrations` that is none of the
+// engine's own is decoded into.
+var connectionTypes = []string{"config.Connection", "config.RoleConnection"}
+
+// notInAConnection refuses what such an entry can't hold. Its name may be a
+// misspelt one of the engine's own, or of a setting it has no more.
+const notInAConnection = "%q isn't a setting here. Check the spelling of the integration's name: one that Crewlet " +
+	"doesn't have itself is an installed module's, whose answers stand under settings"
 
 // valueOn finds the value node a failure reported by line alone is about. A
 // "cannot unmarshal !!str" names the tag of the node it refused, which picks it

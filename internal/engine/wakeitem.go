@@ -93,7 +93,9 @@ type wakeSealBody struct {
 	Seq          int                `json:"seq"`
 	MeetSince    int                `json:"meet_since"`
 
-	Happened *types.NotificationEvent `json:"happened,omitempty"`
+	MeetKind   types.MeetMessageKind    `json:"meet_kind"`
+	MeetAwaits types.MeetAwaits         `json:"meet_awaits"`
+	Happened   *types.NotificationEvent `json:"happened,omitempty"`
 }
 
 // errNoWakeSeal is a wake sealed by run steers built with no wake seal.
@@ -127,7 +129,7 @@ func (s *runSteers) sealWake(turnID, job string, w steer.Wake) (_ sandbox.Sealed
 			OtherPin: w.OtherPin, Name: w.Name, Platform: w.Platform, Account: w.Account,
 			WritesFor: w.WritesFor, RunsFor: w.RunsFor,
 			Message: w.Message, Earlier: w.Earlier, Meet: w.Meet, Seq: w.Seq, MeetSince: w.MeetSince,
-			Happened: w.Happened,
+			MeetKind: w.MeetKind, MeetAwaits: w.MeetAwaits, Happened: w.Happened,
 		})
 		if marshalErr != nil {
 			return sandbox.SealedWake{}, fmt.Errorf("engine: sealing wake %s to turn %s: %w", w.ID, turnID,
@@ -184,7 +186,8 @@ func (s *runSteers) openWake(turnID, job string, sealed sandbox.SealedWake) (ste
 		Relation: body.Relation, OtherPin: body.OtherPin, Name: body.Name,
 		Platform: body.Platform, Account: body.Account, WritesFor: body.WritesFor, RunsFor: body.RunsFor,
 		Message: body.Message, Earlier: body.Earlier, Meet: body.Meet, Seq: body.Seq, MeetSince: body.MeetSince,
-		Happened: body.Happened, HandedBack: sealed.HandedBack != nil, Answered: sealed.Answered}, true
+		MeetKind: body.MeetKind, MeetAwaits: body.MeetAwaits, Happened: body.Happened,
+		HandedBack: sealed.HandedBack != nil, Answered: sealed.Answered}, true
 }
 
 // wakeUnverified says once that a wake on turnID's record does not open.
@@ -706,6 +709,24 @@ func (s *runSteers) given(run sandbox.PendingRun) (given, gaveBack []string) {
 	return given, gaveBack
 }
 
+// heldWakes is every wake of run's record that ended as one of ends
+// ([sandbox.RunNote.WakeEnd]) and the run has not handed back, as this node opens
+// it, in the order they were filed.
+func (s *runSteers) heldWakes(run sandbox.PendingRun, ends ...types.JoinOutcome) []steer.Wake {
+	var out []steer.Wake
+	for _, n := range run.Steer.Notes {
+		if !slices.Contains(ends, n.WakeEnd()) {
+			continue
+		}
+		for _, w := range s.openWakes(run.TurnID, n) {
+			if !w.HandedBack {
+				out = append(out, w)
+			}
+		}
+	}
+	return out
+}
+
 // turnReply is the obligation run's resumed turn answers: the one its turn
 // parked with ([resumeReply]), held to every wake a step of the run read as
 // well (ADR-3065), each one's own ([steer.Wake.Owes]) held beside the rest
@@ -718,20 +739,26 @@ func (s *runSteers) turnReply(run sandbox.PendingRun) (turn.Reply, error) {
 	if err != nil || s == nil {
 		return reply, err
 	}
-	merge := func(owes string) {
-		if owed := turn.ParseReply(owes); owes != "" && owed.Valid() {
-			reply = reply.With(owed)
-		}
-	}
-	for _, n := range run.Steer.Notes {
-		if !n.IsWake() || n.WakeEnd() != types.JoinDelivered {
-			continue
-		}
-		for _, w := range s.openWakes(run.TurnID, n) {
-			if !w.HandedBack {
-				merge(w.Owes)
-			}
-		}
+	for _, w := range s.heldWakes(run, types.JoinDelivered) {
+		reply = reply.With(turn.ParseReply(w.Owes))
 	}
 	return reply, nil
+}
+
+// joinedTo reads the wakes turnID's run was handed while it works and has not handed
+// back ([runner.Config.Joined]), off its record at each call: what [runSteers.turnReply]
+// would hold the turn to, were the run over now, and every wake SERVED TOO, whose read
+// its session has not shown yet, for its model may answer it only while it works. A
+// run with no record was handed none. Nil on an engine that keeps no runs.
+func (s *runSteers) joinedTo(turnID string) func(context.Context) ([]steer.Wake, error) {
+	if s == nil {
+		return nil
+	}
+	return func(ctx context.Context) ([]steer.Wake, error) {
+		run, found, err := s.store.Get(ctx, turnID)
+		if err != nil || !found {
+			return nil, err
+		}
+		return s.heldWakes(run, types.JoinDelivered, types.JoinUnconfirmed), nil
+	}
 }

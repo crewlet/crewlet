@@ -2,8 +2,10 @@ package engine
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"iter"
+	"path/filepath"
 	"slices"
 	"sync/atomic"
 	"testing"
@@ -12,7 +14,10 @@ import (
 	"github.com/crewlet/crewlet/internal/coord"
 	coordmem "github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/fleettime"
+	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/statelog"
+	"github.com/crewlet/crewlet/internal/store"
+	"github.com/crewlet/crewlet/internal/store/storetest"
 )
 
 // holdsPresence has process take node's presence up.
@@ -114,8 +119,70 @@ func TestWhatRunsANodeIsWhatItsLeaseOrTheRecordNames(t *testing.T) {
 					t.Errorf("%s, its engine is run by %q (%v, %v, %v), want %q", asked, process, runs, err, allErr, tc.runs)
 				}
 			}
-			if present, err := (nodeRoster{e}).Present(t.Context(), "node-a"); err != nil || present != (tc.runs != "") {
-				t.Errorf("the sandbox is told %v (%v) of a node whose engine is run by %q", present, err, tc.runs)
+		})
+	}
+}
+
+// evictedOnExecutorLog is a data node's store holding node's eviction from the executor log, as its
+// applier writes one, and its return where back is set.
+func evictedOnExecutorLog(t *testing.T, node string, back bool) *store.DB {
+	t.Helper()
+	db, estate := storetest.OpenEstate(t, filepath.Join(t.TempDir(), "node.db"), store.Options{}, 1)
+	t.Cleanup(func() { _ = db.Close() })
+	var readmitted any
+	if back {
+		readmitted = int64(60)
+	}
+	if err := estate.Tx(t.Context(), func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(t.Context(), `
+			INSERT INTO executor_evictions (node_id, at, by, from_position, readmitted_position, version)
+			VALUES (?, ?, 'operator', 50, ?, 60)`, node, store.EncodeTime(time.Now().UTC()), readmitted)
+		return err
+	}); err != nil {
+		t.Fatalf("evict %s: %v", node, err)
+	}
+	return db
+}
+
+// A BOX'S HOST IS WAITED FOR WHILE IT RUNS OR IS STARTED AGAIN, however its starts fail: the box is on
+// its disk. So is one that nothing names, for the host grace. One that was stopped keeps no box; nor
+// does one that was evicted, whatever it does since: an eviction is how a person ends the wait.
+//
+// Mutation: take a node that is down to start again, that fails to, or that nothing names, for one
+// that is gone, or a stopped one for one that comes back; ask for no eviction, or go by one taken back.
+func TestABoxsHostIsWaitedForWhileItRunsOrStartsAgain(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		holds string
+		away  []coord.NodeAway
+		// evicted is its eviction from the executor log, back whether it was taken back since.
+		evicted, back bool
+		want          sandbox.BoxHost
+	}{
+		"it was evicted, and takes work": {holds: "node-a:1", evicted: true},
+		"it was evicted, and is down":    {away: []coord.NodeAway{isAway("node-a", coord.AwayGone)}, evicted: true},
+		"it was evicted and taken back":  {holds: "node-a:1", evicted: true, back: true, want: sandbox.BoxHost{Boot: "node-a:1"}},
+		"it takes work":                  {holds: "node-a:1", want: sandbox.BoxHost{Boot: "node-a:1"}},
+		"it is down":                     {away: []coord.NodeAway{isAway("node-a", coord.AwayGone)}, want: sandbox.BoxHost{Awaited: "is starting again"}},
+		"it starts":                      {away: []coord.NodeAway{isAway("node-a", coord.AwayStarting)}, want: sandbox.BoxHost{Awaited: "is starting again"}},
+		"it fails to start": {away: []coord.NodeAway{isAway("node-a", coord.AwayFailed)}, want: sandbox.BoxHost{
+			Awaited: "has yet to get its engine started (failed starts in a row: 1)"}},
+		"it was stopped": {away: []coord.NodeAway{isStopped("node-a")}},
+		"it is nowhere": {want: sandbox.BoxHost{Awaited: "runs no engine and has not said why, for 0s so far, " +
+			"and is given up in 15m0s"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			leases := coordmem.New()
+			if tc.holds != "" {
+				holdsPresence(t, leases, "node-a", tc.holds)
+			}
+			e := &Engine{id: "node-b", backends: &Backends{Coord: leases, Fleet: recordsAway(t.Context(), t, tc.away...)}}
+			if tc.evicted {
+				e.backends.Store = evictedOnExecutorLog(t, "node-a", tc.back)
+			}
+			if got, err := e.boxHost(t.Context(), "node-a"); err != nil || got != tc.want {
+				t.Errorf("the box's holder is told %+v (%v), want %+v", got, err, tc.want)
 			}
 		})
 	}
@@ -366,9 +433,10 @@ func TestAnUnreachableStoreNeverSaysThatANodeIsGone(t *testing.T) {
 		"the record can't be read again": func() *Backends { return unread(2) },
 	} {
 		for question, ask := range map[string]func(e *Engine) (any, error){
-			"who drives its boxes": func(e *Engine) (any, error) { return nodeRoster{e}.Present(t.Context(), "node-a") },
+			"who drives its boxes": func(e *Engine) (any, error) { return nodeRoster{e}.Silent(t.Context(), "node-a") },
 			"where they all are":   func(e *Engine) (any, error) { return e.whereAll(t.Context()) },
 			"may it be evicted":    func(e *Engine) (any, error) { return e.nodeSeen(t.Context(), "node-a") },
+			"may it keep a box":    func(e *Engine) (any, error) { return e.boxHost(t.Context(), "node-a") },
 		} {
 			if said, err := ask(&Engine{id: "node-b", backends: stores()}); !errors.Is(err, errStoreDown) {
 				t.Errorf("%s, asked %s: answered %+v (%v), want what failed", name, question, said, err)

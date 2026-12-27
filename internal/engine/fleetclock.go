@@ -364,11 +364,17 @@ func (e *Engine) runClock(ctx context.Context, fleet clockFleet) {
 	defer e.fleetTime.forget()
 	tick := time.NewTicker(statelog.PositionHeartbeat)
 	defer tick.Stop()
+	var started <-chan struct{}
+	if e.starting() {
+		started = e.orders.started.done
+	}
 	for {
 		e.clockBeat(ctx, fleet)
 		select {
 		case <-ctx.Done():
 			return
+		case <-started:
+			started = nil // Said at once, as a data node's heartbeat does.
 		case <-tick.C:
 		}
 	}
@@ -380,8 +386,10 @@ func (e *Engine) runClock(ctx context.Context, fleet clockFleet) {
 // estate.
 func (e *Engine) clockBeat(ctx context.Context, fleet clockFleet) {
 	self := e.selfNode()
+	row := e.clockOnStart(ctx, fleet, self)
 	at, ack := e.fleetTime.stamp()
-	if err := fleet.PutClock(ctx, coord.NodeClock{NodeID: self, At: at.UTC(), AckWithin: ack}); err != nil {
+	row.At, row.AckWithin = at.UTC(), ack
+	if err := fleet.PutClock(ctx, row); err != nil {
 		e.fleetTime.observe(nil, nil, false, "this node's clock row could not be written: "+err.Error())
 		return
 	}
@@ -407,4 +415,24 @@ func (e *Engine) clockBeat(ctx context.Context, fleet clockFleet) {
 		peers = append(peers, positionsClock(row))
 	}
 	e.fleetTime.observe(own, peers, false, "")
+}
+
+// clockOnStart is self's clock row before its stamp: until its start is over, saying when an engine
+// last ran there by the row before, as [stateLog.publishPositions] does on the other. The row before
+// is read for that alone, and one that can't be begins the count, as there.
+func (e *Engine) clockOnStart(ctx context.Context, fleet clockFleet, self string) coord.NodeClock {
+	row := coord.NodeClock{NodeID: self}
+	if !e.starting() {
+		return row
+	}
+	clocks, err := fleet.Clocks(ctx)
+	if err != nil {
+		return row
+	}
+	for _, before := range clocks {
+		if before.NodeID == self {
+			row.LastRan = before.Ran()
+		}
+	}
+	return row
 }

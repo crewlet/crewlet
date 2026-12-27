@@ -176,17 +176,15 @@ func TestAPasswordChangeEndsEveryOtherSessionAndKeepsThisBrowser(t *testing.T) {
 	if len(changed) != 1 || changed[0].Login != "jane.doe" {
 		t.Errorf("announced %+v, want one password change by jane.doe", changed)
 	}
-	// THE CLOSE OF THIS BROWSER'S SESSION NAMES THE CHANGE'S OWN REASON: the
-	// change's epoch move ended that session first, and a row keeps the first
-	// reason, so a close worded otherwise put two reasons on one session — the
-	// person's session list read one and the trail's close row the other.
-	// Mutation: word the close apart from the change and this goes red.
+	// THE CHANGE'S RECORD ENDED THIS BROWSER'S SESSION with the others, saying why:
+	// a close of it now is refused, and would leave the browser signed out.
+	// Mutation: close the replaced session too.
 	r.estate.mu.Lock()
-	closes := slices.Clone(r.estate.closes)
+	closes := r.estate.closeCalls
 	r.estate.mu.Unlock()
-	if len(closes) != 1 || closes[0].reason != sets[0].Reason || sets[0].Reason == "" {
-		t.Errorf("the change wrote %q and closed %+v, want one close with "+
-			"the change's own reason", sets[0].Reason, closes)
+	if closes != 0 || sets[0].Reason == "" {
+		t.Errorf("the change gave the reason %q and asked for %d closes, want a reason and none",
+			sets[0].Reason, closes)
 	}
 }
 

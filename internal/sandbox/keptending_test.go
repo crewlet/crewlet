@@ -230,6 +230,12 @@ func TestABoxsPastIsBoundedToItsNewestTurns(t *testing.T) {
 func decideSettled(t *testing.T, rig *coordRig, turnID string, state CaptureState) PendingRun {
 	t.Helper()
 	rig.suspend(turnID)
+	return settle(t, rig, turnID, state)
+}
+
+// settle is [decideSettled] of a run that suspended already.
+func settle(t *testing.T, rig *coordRig, turnID string, state CaptureState) PendingRun {
+	t.Helper()
 	run := rig.get(turnID)
 	if stamped, err := rig.pending.StampCapture(t.Context(), turnID,
 		SessionCapture{LaunchSeq: run.LaunchSeq, CaptureSeq: 1, Launch: run.LaunchID,

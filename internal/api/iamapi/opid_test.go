@@ -10,6 +10,7 @@ import (
 	"github.com/crewlet/crewlet/internal/api/httpjson"
 	"github.com/crewlet/crewlet/internal/api/opkey"
 	"github.com/crewlet/crewlet/internal/iam"
+	"github.com/crewlet/crewlet/internal/iamdomain"
 	"github.com/crewlet/crewlet/internal/statelog"
 )
 
@@ -280,29 +281,44 @@ func TestARetryAnsweredFromTheLedgerIsNeverAnnounced(t *testing.T) {
 	}
 }
 
-// A MINT THAT LANDED AS A COPY HANDS OUT NO VALUE.
+// A CREDENTIAL WHOSE FIRST ANSWER WAS LOST IS SHOWN WHERE IT STANDS, AND NEVER WHERE NOT:
+// the domain has read it back, and answers one that has ended or that it can't read. Then
+// the answer says which, naming the credential so that it can be revoked, and nothing is
+// shown or announced.
 //
-// The domain answers a collapsed mint with [iamdomain.ErrCollapsed]: what the
-// token was granted is the decide's, and the copy that landed may not be this
-// call's — so a value built on it could carry grants no record gave it. The
-// answer is the 503 every identity write this node could not finish is, with
-// the operation, and nothing is shown or announced.
-//
-// Mutation: build the token on a collapsed mint and the value is shown.
-func TestACollapsedMintHandsOutNoValue(t *testing.T) {
+// Mutations: show the value beside an error; take a repeat that stands for a write that
+// isn't this call's.
+func TestACredentialWhoseAnswerWasLostIsShownWhereItStands(t *testing.T) {
 	t.Parallel()
-	r := newRig(t)
-	r.writer.collapsed = map[string]bool{"mint": true}
-	got := r.as(administrator(), http.MethodPost,
-		"/iam/credentials?person="+alice.String(), map[string]any{})
-	if got.status != http.StatusServiceUnavailable || got.body["op_id"] == nil {
-		t.Fatalf("answered %d %v, want 503 naming the operation", got.status, got.body)
-	}
-	if _, shown := got.body["token"]; shown {
-		t.Error("a token value was handed out on a mint this call cannot prove")
-	}
-	if seen := r.audit.all(); len(seen) != 0 {
-		t.Errorf("announced %#v", seen)
+	for name, c := range map[string]struct{ call, target, value string }{
+		"a token":         {"mint", "/iam/credentials?person=" + alice.String(), "token"},
+		"a password link": {"update", "/iam/people/" + bob.String() + "/password-reset", "url"},
+	} {
+		for how, w := range map[string]struct {
+			err    error
+			status int
+		}{
+			"standing": {nil, http.StatusCreated}, "ended": {iamdomain.ErrEndedSince, http.StatusConflict},
+			"unread": {iamdomain.ErrCollapsed, http.StatusServiceUnavailable},
+		} {
+			t.Run(name+" "+how, func(t *testing.T) {
+				t.Parallel()
+				r := newRig(t)
+				r.writer.collapsed = map[string]bool{c.call: true}
+				r.writer.readBack = w.err
+				got := r.as(administrator(), http.MethodPost, c.target, map[string]any{})
+				if got.status != w.status {
+					t.Fatalf("answered %d %v, want %d", got.status, got.body, w.status)
+				}
+				_, shown := got.body[c.value]
+				if stands := w.err == nil; shown != stands || (len(r.audit.all()) == 1) != stands {
+					t.Errorf("shown %v, announced %d times, want both only where it stands", shown, len(r.audit.all()))
+				}
+				if named, _ := got.body["credential"].(string); w.err != nil && named == "" {
+					t.Errorf("the answer names no credential: %v", got.body)
+				}
+			})
+		}
 	}
 }
 

@@ -19,9 +19,15 @@
 // run may execute anyway, and the trust gates what the harness enables, as a
 // person's folder trust does.
 //
+// A Claude Code checkout's settings may name folders of the repository's own as
+// marketplaces of plugins, which it runs from where they lie. Those are roots
+// too ([AllRoots]): the note helper reads them out of the settings and the
+// marketplace's list, both digested, each time it takes a digest, so a config
+// that names another folder digests to another one.
+//
 // # The digest
 //
-// [Digest] is SHA-256 over "crewlet.repo-config.v1\n", the harness and "\n",
+// [Digest] is SHA-256 over "crewlet.repo-config.v2\n", the harness and "\n",
 // then one line per file in path byte order: path, NUL, kind, NUL, size in
 // decimal, NUL, the hex SHA-256 of its content, "\n". A path holds no NUL and
 // what follows it is fixed vocabulary, digits and hex, so no two manifests
@@ -73,9 +79,12 @@ const AntigravityCLI Harness = "antigravity-cli"
 // Copilot is GitHub Copilot CLI.
 const Copilot Harness = "copilot"
 
+// ClaudeCode is Claude Code.
+const ClaudeCode Harness = "claude-code"
+
 // Harnesses is the closed set: those whose roots this package knows. A
 // runner joins it with the measurement of what its harness loads.
-var Harnesses = []Harness{AntigravityCLI, Copilot}
+var Harnesses = []Harness{AntigravityCLI, Copilot, ClaudeCode}
 
 // Valid reports whether h is one of [Harnesses].
 func (h Harness) Valid() bool { return slices.Contains(Harnesses, h) }
@@ -85,11 +94,18 @@ func (h Harness) Valid() bool { return slices.Contains(Harnesses, h) }
 // package does not know. Antigravity reads each of its four spellings, 1.5.30
 // and 1.6.2 alike (measured). Copilot 1.0.129's are what it loads of the
 // checkout it starts in only where that folder is trusted (measured), and not
-// what it loads there either way: instructions, skills and agents.
+// what it loads there either way: instructions, skills and agents. Claude Code
+// 2.1.358's are all it loads of the checkout it starts in but its instructions,
+// CLAUDE.md files and rules: it asks nobody in print mode, so its gate is where a
+// run starts: elsewhere it takes up none of them but the skills, below which it reads a
+// file (measured).
 func Roots(h Harness) []string {
 	switch h {
 	case AntigravityCLI:
 		return []string{".agents", ".agent", "_agents", "_agent"}
+	case ClaudeCode:
+		return []string{".claude/agents", ".claude/commands", ".claude/output-styles", ".claude/settings.json",
+			".claude/settings.local.json", ".claude/skills", ".claude/workflows", ".mcp.json"}
 	case Copilot:
 		return []string{".claude/settings.json", ".claude/settings.local.json", ".copilot/skills",
 			".github/copilot", ".github/extensions", ".github/hooks", ".github/mcp.json", ".mcp.json"}
@@ -97,9 +113,9 @@ func Roots(h Harness) []string {
 	return nil
 }
 
-// underRoots reports whether the clean, relative path p lies under one of
+// UnderRoots reports whether the clean, relative path p lies under one of
 // roots, or is one.
-func underRoots(roots []string, p string) bool {
+func UnderRoots(roots []string, p string) bool {
 	for _, r := range roots {
 		if p == r || len(p) > len(r) && p[len(r)] == '/' && p[:len(r)] == r {
 			return true

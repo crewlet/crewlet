@@ -2,7 +2,9 @@ package engine
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"slices"
 	"sync"
 	"time"
 
@@ -16,8 +18,8 @@ import (
 // keeps itself for as long as it takes no work: from the order that sends it away, the
 // stop nobody ordered or the start after a crash, until it has started and holds its
 // presence again. It is written beside what it tells of and never in its way, but for one
-// write that decides something: an order's claim ([awayKept.claim]), which in one step
-// finds nobody else away and goes on the record.
+// write that decides something: the claim of an order, or of a node that waited to go
+// ([awayKept.claim]), which in one step finds nobody else away and goes on the record.
 
 // returnWithin is how long a node that was told to restart may be gone before it holds
 // the others up no longer and reads as overdue: Kubernetes' own default for a rollout
@@ -168,6 +170,25 @@ func (a *awayKept) put(entry coord.NodeAway) {
 	a.set(func(*coord.NodeAway) *coord.NodeAway { return &entry })
 }
 
+// takeBack has the record say before again, nil for nothing, where it says entry still, which an order put
+// there that wasn't taken after all. HOW FAR THE NODE HAS GOT SINCE stays as it is, and so does what took
+// that entry's place: it may be stopping by now.
+func (a *awayKept) takeBack(entry coord.NodeAway, before *coord.NodeAway) {
+	a.set(func(says *coord.NodeAway) *coord.NodeAway {
+		if says == nil || says.Reason != entry.Reason || !says.Since.Equal(entry.Since) {
+			return says
+		}
+		if before == nil {
+			return nil
+		}
+		back := *before
+		if says.State != entry.State {
+			back.State, back.InFlight, back.Waits = says.State, says.InFlight, says.Waits
+		}
+		return &back
+	})
+}
+
 // at has the record say how far this node has got on its way down, and what it waits
 // for. One that never started isn't on its way down: what it owes is its return.
 func (a *awayKept) at(state coord.AwayState, waits string) {
@@ -177,6 +198,17 @@ func (a *awayKept) at(state coord.AwayState, waits string) {
 		}
 		return says
 	})
+}
+
+// waitsNoMore has the record say of a node that waited to go that it goes, before anything of it ends:
+// another may go past one that waits ([Engine.holdsGoing]), and both would be down. One whose turn was
+// claimed says so already. One that was told not to wait claims none, so this is the first that the
+// others hear of it.
+func (a *awayKept) waitsNoMore(ctx context.Context) {
+	if says, on := a.current(); on && says.State == coord.AwayWaiting {
+		a.at(coord.AwayDrained, "")
+		a.tell(context.WithoutCancel(ctx))
+	}
 }
 
 // drains has a node that drains be on the record, for reason where nobody told it
@@ -246,23 +278,30 @@ func (a *awayKept) wake() {
 	}
 }
 
-// others is every other node that is away.
-func (a *awayKept) others(ctx context.Context) ([]coord.NodeAway, error) {
+// others is every other node on the record that holds this one.
+func (a *awayKept) others(ctx context.Context, holds awayHolds) ([]coord.NodeAway, error) {
 	away, err := a.records.NodesAway(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("engine: read the nodes away: %w", err)
 	}
-	return away.Others(a.node, a.clock()), nil
+	return a.holding(away, a.clock(), holds), nil
 }
 
-// claim puts entry on the record as one step with finding nobody else away, and is
-// refused with an [*OthersAway] where somebody is. Nothing is claimed where the record
-// can't be read or written.
-func (a *awayKept) claim(ctx context.Context, entry coord.NodeAway) error {
+// holding is who of away's other nodes holds this one at now.
+func (a *awayKept) holding(away coord.NodesAway, now fleettime.Clock, holds awayHolds) []coord.NodeAway {
+	return slices.DeleteFunc(slices.Clone(away.Nodes), func(n coord.NodeAway) bool { return n.Node == a.node || !holds(n, now) })
+}
+
+// claim puts entry on the record as one step with finding nobody else away who holds this
+// node, and is refused with an [*OthersAway] where somebody is. Nothing is claimed where the
+// record can't be read or written. A write whose answer was lost may be on it all the same, so
+// what the node doesn't say of itself is taken off at the next beat.
+func (a *awayKept) claim(ctx context.Context, entry coord.NodeAway, holds awayHolds) error {
 	a.writing.Lock()
 	defer a.writing.Unlock()
+	written := false
 	err := a.write(ctx, func(away coord.NodesAway, now fleettime.Clock) (coord.NodesAway, error) {
-		if others := away.Others(a.node, now); len(others) > 0 {
+		if others := a.holding(away, now, holds); len(others) > 0 {
 			return away, &OthersAway{Nodes: others}
 		}
 		if entry.Reason == coord.AwayStop {
@@ -271,10 +310,17 @@ func (a *awayKept) claim(ctx context.Context, entry coord.NodeAway) error {
 				return away, err
 			}
 		}
-		return away.With(a.renewed(entry, now), now)
+		away, err := away.With(a.renewed(entry, now), now)
+		written = err == nil
+		return away, err
 	})
-	if err == nil {
+	switch {
+	case err == nil:
 		a.put(entry)
+	case written:
+		a.mu.Lock()
+		a.left = true
+		a.mu.Unlock()
 	}
 	return err
 }
@@ -420,9 +466,12 @@ func (a *awayKept) write(ctx context.Context,
 
 // writeAway puts what change makes of the record on it, again from what is there now for as
 // long as another node's write comes first.
+//
+// A WRITE WHOSE ANSWER IS LOST may stand all the same, so the record is read back and written
+// once more: what change makes of its own work is that again.
 func writeAway(ctx context.Context, records coord.NodesAwayRecords, clock func() fleettime.Clock,
 	change func(coord.NodesAway, fleettime.Clock) (coord.NodesAway, error)) error {
-	for {
+	for lost := false; ; {
 		away, err := records.NodesAway(ctx)
 		if err != nil {
 			return fmt.Errorf("engine: read the nodes away: %w", err)
@@ -436,6 +485,10 @@ func writeAway(ctx context.Context, records coord.NodesAwayRecords, clock func()
 		}
 		_, landed, err := records.SetNodesAway(ctx, next)
 		if err != nil {
+			if !lost && errors.Is(err, coord.ErrUnavailable) {
+				lost = true
+				continue
+			}
 			return fmt.Errorf("engine: write the nodes away: %w", err)
 		}
 		if landed {
@@ -497,8 +550,20 @@ func (e *Engine) takeOrders(ctx context.Context) {
 				"instead of trying")
 	}
 	e.away.started()
-	e.orders.started.say()
+	e.startOver()
 	e.isAtWork()
+}
+
+// starting reports whether this engine's start isn't over, and may yet fail.
+func (e *Engine) starting() bool { return e.orders != nil && !e.orders.started.is() }
+
+// startOver has it be over, which this node's row says at once: one killed before the next
+// heartbeat ran all the same.
+func (e *Engine) startOver() {
+	e.orders.started.say()
+	if c := e.core.Load(); c != nil && c.log != nil {
+		c.log.nudgeHeartbeat()
+	}
 }
 
 // leaveAway is this node's last word on the fleet's record of the nodes away, a step of

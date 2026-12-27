@@ -106,7 +106,8 @@ func WidestPositionsRecords() []PositionsWidest {
 	node := coord.NodePositions{NodeID: plain(coord.MaxNodeIDBytes), At: widestAt,
 		EngineVersion: plain(coord.MaxEngineVersionBytes), Domains: map[string]coord.DomainPosition{},
 		SnapshotBytes: math.MinInt64, SnapshotSkip: plain(coord.MaxSnapshotSkipBytes), AckWithin: math.MaxInt64,
-		KeptSince: coord.StoredOn[coord.InPositions](widestAt), KeptTo: coord.StoredOn[coord.InPositions](widestAt)}
+		KeptSince: coord.StoredOn[coord.InPositions](widestAt), KeptTo: coord.StoredOn[coord.InPositions](widestAt),
+		LastRan: coord.StoredOn[coord.InPositions](widestAt)}
 	for i := range coord.MaxLogDomains {
 		node.Domains[numbered(i, coord.MaxDomainNameBytes)] = coord.DomainPosition{
 			Seq: math.MaxUint64, Generation: math.MaxUint32, AppliedThrough: math.MaxUint64,
@@ -242,7 +243,8 @@ func WidestPositionsRecords() []PositionsWidest {
 			return f.PutRecordReads(ctx, past)
 		}})
 
-	clock := coord.NodeClock{NodeID: plain(coord.MaxNodeIDBytes), At: widestAt, AckWithin: math.MaxInt64}
+	clock := coord.NodeClock{NodeID: plain(coord.MaxNodeIDBytes), At: widestAt, AckWithin: math.MaxInt64,
+		LastRan: coord.StoredOn[coord.InPositions](widestAt)}
 	add(PositionsWidest{Class: coord.ClockClass, Key: coord.ClockKey(clock.NodeID),
 		Bound: coord.SmallValueBytes, Record: clock,
 		Write: func(ctx context.Context, f coord.Fleet) error { return f.PutClock(ctx, clock) },
@@ -466,10 +468,14 @@ func WidestPositionsRecords() []PositionsWidest {
 
 	trust := coord.RepoConfigTrust{Seat: seat,
 		RepoKey: repoconfig.RemotePrefix + "h/" + escaped(coord.MaxRepoConfigRepoKeyBytes-len(repoconfig.RemotePrefix)-2),
-		Harness: repoconfig.AntigravityCLI, Digest: strings.Repeat("f", 64), Repo: escaped(coord.MaxRepoConfigRepoNameBytes),
+		Harness: repoconfig.ClaudeCode, Digest: strings.Repeat("f", 64), Repo: escaped(coord.MaxRepoConfigRepoNameBytes),
 		Commit: strings.Repeat("f", 64), Branch: escaped(coord.MaxRepoConfigBranchBytes),
 		Reason: escaped(coord.MaxRepoConfigReasonBytes), By: escaped(coord.MaxActorBytes), At: widestAt}
+	// THE HARNESS WITH FOLDERS OF PLUGINS, as many as a trust names in as many bytes.
 	roots := repoconfig.Roots(trust.Harness)
+	for i := range repoconfig.MaxPluginRoots {
+		roots = append(roots, numbered(i, repoconfig.MaxPluginRootBytes/repoconfig.MaxPluginRoots-len(`""`)))
+	}
 	for _, root := range roots {
 		trust.Roots = append(trust.Roots, coord.RepoConfigRoot{Path: root, Files: repoconfig.MaxFiles / len(roots),
 			Bytes: repoconfig.MaxBytes / int64(len(roots))})

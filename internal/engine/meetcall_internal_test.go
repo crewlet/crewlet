@@ -234,7 +234,7 @@ func TestAStartThatCouldNotBePublishedGivesItsClaimBack(t *testing.T) {
 		asked: []meetAsked{{seats: []string{"gone", "reached"}}}, answers: map[string]meetSeatAnswer{
 			"gone": {Seat: "gone", State: meet.StateCalled, Claim: claim}, "reached": reached}}
 
-	r.e.startMeetSeats(ctx, m, c, m.Message(1, "lead", "lead-turn", nil, "Ship it?", false, false))
+	r.e.startMeetSeats(ctx, m, c, m.Message(1, "lead", "lead-turn", nil, "Ship it?", false, ""))
 	if n := r.reserved("swe"); n != 0 {
 		t.Errorf("a start nobody was told of still holds %d slots", n)
 	}
@@ -279,7 +279,7 @@ func TestAStartedSeatJoinsOnceAndACopyOfItsStartStartsNothing(t *testing.T) {
 		t.Fatalf("swe joined %+v, want in a started turn", joined)
 	}
 
-	msg := m.Message(1, "lead", "lead-turn", []string{"swe"}, "Can we ship on Friday?", true, false)
+	msg := m.Message(1, "lead", "lead-turn", []string{"swe"}, "Can we ship on Friday?", true, "")
 	fresh, err := r.rt.coordinator.ClaimMeet(t.Context(), sandbox.MeetAsk{Handle: "swe", Conversation: "chatlet:c2", Meet: m.ID})
 	if err != nil {
 		t.Fatalf("swe has no slot for the copy's claim: %v", err)
@@ -319,7 +319,7 @@ func TestAStartWhoseClaimLapsedDecidesTheSeatAgain(t *testing.T) {
 	if err := r.e.meets.Create(t.Context(), m); err != nil {
 		t.Fatal(err)
 	}
-	msg := m.Message(1, "lead", "lead-turn", nil, "Can we ship on Friday?", false, false)
+	msg := m.Message(1, "lead", "lead-turn", nil, "Can we ship on Friday?", false, "")
 	start := m.Start(uuid.New(), "swe", msg)
 	ev := events.New(start, tracing.TraceOf(t.Context()))
 	r.e.takeMeetStart(t.Context(), r.rt, "swe", ev, start)
@@ -408,7 +408,7 @@ func (r *meetRig) started(t *testing.T) (uuid.UUID, func()) {
 		!joined {
 		t.Fatalf("joinMeetSeat = %v, %v", joined, err)
 	}
-	start := m.Start(uuid.New(), "swe", m.Message(1, "lead", "lead-turn", nil, "Ship it?", false, false))
+	start := m.Start(uuid.New(), "swe", m.Message(1, "lead", "lead-turn", nil, "Ship it?", false, ""))
 	return m.ID, func() {
 		r.e.runMeetStart(t.Context(), "swe", m, "run-1",
 			[]*events.Event{events.New(start, tracing.TraceOf(t.Context()))})

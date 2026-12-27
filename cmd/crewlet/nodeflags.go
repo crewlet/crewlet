@@ -1,6 +1,8 @@
 package main
 
 import (
+	"cmp"
+	"context"
 	"errors"
 	"flag"
 	"fmt"
@@ -213,13 +215,16 @@ func (f *nodeFlags) gives() config.FlagSettings {
 	return out
 }
 
-// settingsFile is file as the engine, or what stands in for it, answers for it.
-func (f *nodeFlags) settingsFile(file *settingsfile.File) *engine.SettingsFile {
+// settingsFile is file as the engine, or what stands in for it, answers for it. program is what the node's next engine
+// is started from, as [nodeFlags.startedBy] says it with imported.
+func (f *nodeFlags) settingsFile(file *settingsfile.File, program string, imported bool) *engine.SettingsFile {
 	return &engine.SettingsFile{File: file, Flags: f.gives(), Over: func(boot *config.Bootstrap) error {
 		if err := f.foldLogging(boot); err != nil {
 			return err
 		}
 		return f.fold(boot)
+	}, CheckStart: func(ctx context.Context, path string) error {
+		return engineparent.Check(ctx, program, f.startedBy(cmp.Or(path, *f.cfg.bootstrap), imported)...)
 	}}
 }
 
@@ -230,7 +235,12 @@ const importCompanyFlag = "import-company"
 // the company it was told to import, once it has. The flag says NOW: given again by a
 // restart, weeks later, it would put that company back over all the company has become.
 func (f *nodeFlags) startedAgain(imported bool) []string {
-	args := []string{"-config=" + *f.cfg.bootstrap}
+	return f.startedBy(*f.cfg.bootstrap, imported)
+}
+
+// startedBy is startedAgain with the settings file at path in the place of the node's own.
+func (f *nodeFlags) startedBy(path string, imported bool) []string {
+	args := []string{"-config=" + path}
 	f.set.Visit(func(given *flag.Flag) {
 		if given.Name == "config" || imported && given.Name == importCompanyFlag {
 			return

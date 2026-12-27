@@ -106,9 +106,10 @@ func (s startRules) sentence(sections string) string {
 func (s startRules) place(sections, said string) string {
 	q := shellword.Quote
 	return strings.NewReplacer("ASKED", q(s.asked), "DIR", q(s.dir), "SECTIONS", sections, "SAID", said,
-		"WRITE", s.write(sections), "TAKEN", startRulesTaken).Replace(
+		"WRITE", s.write(sections), "TAKEN", startRulesTaken,
+		"UNREAD", unstarted("what its launch found in the run's start directory could not be read")).Replace(
 		`rp=; if [ -s SECTIONS ]; then rpt= rpo=; { IFS= read -r rpt; while IFS= read -r rpn; do `+
-			`if [ -e DIR/"$rpn" ] || [ -L DIR/"$rpn" ]; then rpo=$rpn; break; fi; done; } < ASKED || exit 1; `+
+			`if [ -e DIR/"$rpn" ] || [ -L DIR/"$rpn" ]; then rpo=$rpn; break; fi; done; } < ASKED || UNREAD; `+
 			`if [ "$rpt" = TAKEN ]; then echo "crewlet: the instructions of the repositories in" DIR "are in" SECTIONS`+
 			`", which the run's standing instructions name: the directory has instructions of its own or is a `+
 			`repository itself, so the run writes none there" >> SAID; `+

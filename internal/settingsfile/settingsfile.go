@@ -31,6 +31,9 @@
 // UNTIL AN ENGINE IS STARTED WITH IT a change can be changed again, and stays one: what is put back
 // is what the node got to work with last.
 //
+// ONE THAT MAY HAVE SHUT EVERYBODY OUT stays on trial while the node is at work with it, until somebody
+// who got in has the node keep it (ADR-3733; [Asked.NeedsKeeping], [File.AwaitsKeeping]).
+//
 // NOTHING IS PUT BACK OVER AN EDIT: the record has the digests of the text before the change and
 // after it, and where the file holds neither, somebody else wrote it.
 //
@@ -70,8 +73,11 @@ type File struct {
 	release      func()
 	// unheld is why this process didn't get its lock, nil where it did or never asked for it.
 	unheld error
-	// mu is held over what lies beside the file of a change of it (change.go).
-	mu sync.Mutex
+	// mu is held over what lies beside the file of a change of it (change.go), and looking over a look at one that isn't
+	// made ([File.Staged]), which can take seconds.
+	mu, looking sync.Mutex
+	// keepBy is [Change.KeepBy] of the change that this process tries. Under mu.
+	keepBy time.Time
 }
 
 // Read reads the file at path.

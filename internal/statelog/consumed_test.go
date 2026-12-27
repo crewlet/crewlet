@@ -170,8 +170,10 @@ func TestAReanchorGivesUpTheRowsItsOperatorAccepted(t *testing.T) {
 	}
 	in := reanchorInputs()
 	in.KeyedTo, in.FirstSeq, in.LastSeq, in.Position = in.StreamCreatedAt, 1, 90, 100
-	in.Highest, in.HighestPeer = 130, "node-c"
-	in.Ahead = []statelog.GivenUp{peer("node-b", 110), peer("node-c", 130), peer("node-d", 95)}
+	in.Highest = 130
+	in.Ahead = []statelog.AheadPeer{{GivenUp: peer("node-b", 110)}, {GivenUp: peer("node-c", 130)},
+		{GivenUp: peer("node-d", 95), Held: statelog.HeldThere}}
+	wants := []statelog.GivenUp{peer("node-b", 110), peer("node-c", 130)}
 
 	_, err := statelog.PermitReanchor(in, confirmed())
 	if want := "node-b reached 110 and node-c reached 130"; err == nil || !strings.Contains(err.Error(), want) {
@@ -184,8 +186,8 @@ func TestAReanchorGivesUpTheRowsItsOperatorAccepted(t *testing.T) {
 		guard    statelog.ReanchorGuard
 		wants    []statelog.GivenUp
 	}{
-		"forced":               {guard: forced, wants: in.Ahead[:2]},
-		"forced and discarded": {discards: true, guard: forced, wants: in.Ahead[:2]},
+		"forced":               {guard: forced, wants: wants},
+		"forced and discarded": {discards: true, guard: forced, wants: wants},
 	} {
 		facts, guard := in, tc.guard
 		if tc.discards {
@@ -196,7 +198,7 @@ func TestAReanchorGivesUpTheRowsItsOperatorAccepted(t *testing.T) {
 			t.Errorf("%s: gives up %+v (%v), want %+v", name, plan.GivenUp, err, tc.wants)
 		}
 	}
-	in.Ahead, in.Highest, in.HighestPeer = nil, 0, ""
+	in.Ahead, in.Highest = nil, 0
 	if plan, err := statelog.PermitReanchor(in, confirmed()); err != nil || len(plan.GivenUp) != 0 {
 		t.Errorf("a reanchor nobody had to accept anything for gives up %+v (%v)", plan.GivenUp, err)
 	}

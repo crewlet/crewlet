@@ -16,6 +16,7 @@ import (
 	"github.com/crewlet/crewlet/internal/caveat"
 	"github.com/crewlet/crewlet/internal/gitlet"
 	"github.com/crewlet/crewlet/internal/iam"
+	"github.com/crewlet/crewlet/internal/iamdomain"
 	"github.com/crewlet/crewlet/internal/incarnation"
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/rendezvous"
@@ -778,6 +779,16 @@ type held struct {
 	node string
 }
 
+// keep holds h while the walk asks another node, in place of what it held. A REFUSAL
+// NEVER REPLACES AN ANSWER THAT MAY STAND: a node that ran nothing says nothing of
+// what one asked before it may have written.
+func (w *walk) keep(h held) {
+	if w.fallback != nil && !anothersToGive(w.fallback.err) && anothersToGive(h.err) {
+		return
+	}
+	w.fallback = &h
+}
+
 // heldAnswer is the answer the walk kept, now that no node gave a better one.
 // A peer's refusal is logged as it becomes the answer ([peerRefused]), here
 // rather than where it was kept, since a refusal another answer replaced was
@@ -793,6 +804,16 @@ func (w *walk) heldAnswer(ctx context.Context, spec *opSpec) (any, error) {
 		peerRefused(ctx, spec, w.fallback.node, w.fallback.err)
 	}
 	return w.fallback.value, w.fallback.err
+}
+
+// answers reports whether a node's err may be the walk's answer. A REFUSAL IS NONE
+// once another node was sent the write and said nothing: that one may have made it,
+// and may be why this one refuses. What says that something landed still is, and so is
+// a session that is over: the ledger answers for the end the silent node was sent.
+func (w *walk) answers(err error) bool {
+	return err == nil || len(w.unanswered) == 0 || errors.As(err, new(*iamdomain.NotReadBack)) ||
+		errors.As(err, new(*worklet.MoveStopped)) || errors.As(err, new(*worklet.SubtreeStopped)) ||
+		errors.Is(err, iamdomain.ErrSessionEnded)
 }
 
 // peerRefused logs the data node whose condition failure is, as it is handed
@@ -1129,10 +1150,12 @@ func (r *Router) tryLocal(ctx context.Context, spec *opSpec, x exchange, acceptL
 		// remembering nothing.
 		w.unreadBy(r.self, unread)
 	case unvouched(spec, value, ran):
-		w.fallback = &held{value: value, err: ran}
+		w.keep(held{value: value, err: ran})
 	case refusedHere(spec, ran):
-		w.fallback = &held{err: ran}
+		w.keep(held{err: ran})
 		w.paid(ran)
+		w.note("%s: %v", r.self, ran)
+	case !w.answers(ran):
 		w.note("%s: %v", r.self, ran)
 	default:
 		return value, true, ran
@@ -1304,7 +1327,7 @@ func (r *Router) settle(ctx context.Context, spec *opSpec, x exchange, node stri
 		if refusedHere(spec, failure) {
 			// NOT ANSWERED-BY, so not the node asked first next time:
 			// it ran nothing, and what made it refuse is its own.
-			w.fallback = &held{err: failure, node: node}
+			w.keep(held{err: failure, node: node})
 			w.paid(failure)
 			w.note("%s: %v", node, failure)
 			return nil, false, nil
@@ -1330,8 +1353,12 @@ func (r *Router) settle(ctx context.Context, spec *opSpec, x exchange, node stri
 	r.markAnswered(node, spec.copies, op)
 	if failure != nil {
 		if unvouched(spec, nil, failure) {
-			w.fallback = &held{err: failure, node: node}
+			w.keep(held{err: failure, node: node})
 			w.note("%s: unvouched", node)
+			return nil, false, nil
+		}
+		if !w.answers(failure) {
+			w.note("%s: %v", node, failure)
 			return nil, false, nil
 		}
 		peerRefused(ctx, spec, node, failure)
@@ -1351,7 +1378,7 @@ func (r *Router) settle(ctx context.Context, spec *opSpec, x exchange, node stri
 			"cannot decode: %w", spec.name, node, err)
 	}
 	if unvouched(spec, value, nil) {
-		w.fallback = &held{value: value}
+		w.keep(held{value: value})
 		w.note("%s: unvouched", node)
 		return nil, false, nil
 	}

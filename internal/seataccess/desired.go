@@ -2,6 +2,7 @@ package seataccess
 
 import (
 	"fmt"
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -152,6 +153,9 @@ func DesiredOf(role *config.Role, lane Lane) (Desired, bool) {
 			d.Permissions = Permissions(b.Permissions)
 		}
 	default:
+		if part, ok := in.Connections[string(lane)]; ok {
+			return Desired{Enabled: config.SeatAccessOn(part.Enabled)}, true
+		}
 		// A growth product's seat block, read through config's one shape.
 		a, ok := role.GrowthSeatAccess(string(lane))
 		if !ok {
@@ -258,6 +262,17 @@ func SetDesired(role *config.Role, lane Lane, d Desired) error {
 			in.GitHub.Permissions = map[string]config.GitHubAccess(d.Permissions)
 		}
 	default:
+		if !lane.Valid() {
+			// A connection's own answers are its form's to write.
+			parts := maps.Clone(in.Connections)
+			if parts == nil {
+				parts = map[string]config.RoleConnection{}
+			}
+			part := parts[string(lane)]
+			part.Enabled = &on
+			parts[string(lane)], in.Connections = part, parts
+			return nil
+		}
 		// A DRAFT THAT NAMES NO IDENTITY KEEPS THE ONE WRITTEN: the identity is
 		// set by its own route ([IdentityAsk]), and a level edit must not
 		// quietly put a seat back on the company's.

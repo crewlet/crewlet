@@ -133,9 +133,6 @@ type KubeBoxes struct {
 	// extras is what the cluster gave the last box this node made, or the newest it
 	// found, nil until it knows of one ([KubeBoxes.boxExtras]).
 	extras *podExtras
-	// absent is when the sweep first found each box owner's node gone
-	// from the fleet ([KubeBoxes.sweep]).
-	absent map[string]time.Time
 
 	// homeWaits are a kept home's waits ([kubeHomeWaitsOf]), a field for a test.
 	homeWaits kubeHomeWaits
@@ -185,7 +182,7 @@ func NewKubeBoxes(opts KubeBoxesOptions) (*KubeBoxes, error) {
 	}
 	return &KubeBoxes{
 		opts: opts, api: opts.API, owner: hex.EncodeToString(sum[:16]), uses: uses,
-		absent: map[string]time.Time{}, homeWaits: kubeHomeWaitsOf,
+		homeWaits: kubeHomeWaitsOf,
 	}, nil
 }
 

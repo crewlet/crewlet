@@ -587,12 +587,15 @@ up to four minutes for the hold it finds, or one taken meanwhile, to end.
 **Nor is `trust_repository_config`,** offered on an executor's run's surface
 beside `ask_and_wait` where a harness of its seat's executor chain loads a
 repository's own config only at a digest the seat trusted: Antigravity CLI
-(hooks, servers, agents, plugins, rules, skills) and GitHub Copilot CLI (hooks,
-`.mcp.json` servers, settings, `.copilot/skills`). It records the seat's trust in
+(hooks, servers, agents, plugins, rules, skills), GitHub Copilot CLI (hooks,
+`.mcp.json` servers, settings, `.copilot/skills`) and Claude Code (hooks,
+`.mcp.json` servers, settings, skills, commands, agents, output styles,
+workflows). It records the seat's trust in
 one digest of a repository's config for one `harness`: `repo` (a Gitlet name
 the run checked out, kept by the repository's id, or a remote URL of another
 host; a URL of the company's own Gitlet is refused with the name to pass
-instead), the `digest` and `roots` (each config directory with its file and
+instead), the `digest` and `roots` (each config directory, or folder of
+plugins Claude Code's settings add from the checkout, with its file and
 byte counts), `reason`, and optionally `commit` and `branch`. The box's note
 helper prints all but `reason` as one JSON object, run in the checkout as
 `-adapter repo-config -harness <harness>`: a Gitlet clone named by its name,
@@ -895,17 +898,18 @@ Two more are an agent's alone, and record in the atlas
 | `atlas_dispute` | `atlas_entry`, `reason` (`gone`, `wrong_value` with `fact` and for a fact that holds several a `value`, or `wrong_link` with `relation` and `to`), and `seen_in` | That the entry, fact or relation is not as the atlas holds it. Nothing is removed |
 
 `seen_in` is required on both: the name of a tool the agent called in the same
-turn. The engine refuses a record whose values that call's answer does not
-show, and sets trust from that tool: a read of a server or of a vendor through
-the agent's own credential makes it likely, a repository file likely as
-declared in code, anything else unconfirmed and hidden until a person confirms
-it. The answer says which (`evidence`, `shown_as`), how many claims were
-`recorded`, and how many the atlas `already_known`. An agent cannot record a
-purpose, environment, importance, owner or dependency, and a value shaped like
-a credential is refused. A turn records at most 20 times and an agent at most
-200 a day; past either the call is refused as `quota_exceeded`. Neither tool is
-offered to a person, and both are refused in a turn woken by somebody without
-`atlas`. `atlas.agent_records: false` turns both off for the company.
+turn, its own or the one its harness shows it under. The engine refuses a
+record whose values that call's answer does not show, and sets trust from that
+tool: a read of a server or of a vendor through the agent's own credential
+makes it likely, a repository file likely as declared in code, anything else
+unconfirmed and hidden until a person confirms it. The answer says which
+(`evidence`, `shown_as`), how many claims were `recorded`, and how many the
+atlas `already_known`. An agent cannot record a purpose, environment,
+importance, owner or dependency, and a value shaped like a credential is
+refused. A turn records at most 20 times and an agent at most 200 a day; past
+either the call is refused as `quota_exceeded`. Neither tool is offered to a
+person, and both are refused in a turn woken by somebody without `atlas`.
+`atlas.agent_records: false` turns both off for the company.
 
 **An agent reads an internal address only within its own reach.** A private IP
 address or private-network host name is shown to an agent only on an entry its

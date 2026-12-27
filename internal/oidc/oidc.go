@@ -17,7 +17,8 @@
 // returns with its flight's ([Flight.StateMatches], constant time) before it
 // redeems anything, and [RelyingParty.Redeem] exchanges the code with the
 // verifier at the token endpoint and verifies the ID token in the answer. The
-// access and refresh tokens in that answer are neither kept nor logged. A code
+// access token in that answer is neither kept nor logged, and the refresh token is
+// handed over as one that prints as nothing ([RefreshToken]). A code
 // is redeemed once because the issuer spends it (RFC 6749 section 4.1.2): this
 // package keeps no record of the codes it redeemed, so a replayed return is
 // refused by the issuer's invalid_grant, and the caller spends its flight.
@@ -32,6 +33,16 @@
 // [RequestLifetime]; one a request cannot carry is never signed. An issuer
 // that reads invitations returns the invited address folded, and [FoldEmail]
 // folds the invitation's the same way (ADR-0208).
+//
+// # Asking again
+//
+// [RelyingParty.Renew] asks whether a session still stands at the issuer, with the
+// refresh token its sign-in was answered with. ONLY the issuer's word about that one
+// person ends it ([ErrEnded]); what may be about the client, can't be read or doesn't
+// verify leaves it to the caller's own bound. `offline_access` is asked for only where
+// the operator says so ([Settings.OfflineAccess]): a token issued under it normally
+// outlives a sign-out at the issuer (Back-Channel Logout 1.0 section 2.7), so asking
+// with it finds a closed account and no sign-out a notice was lost for.
 //
 // # What an ID token must be
 //
@@ -122,6 +133,9 @@ import (
 // Scope is what a sign-in asks the issuer for: the subject, and a verified
 // address an invitation's redemption compares with its own.
 const Scope = "openid email"
+
+// ScopeOffline is asked for beside [Scope] under [Settings.OfflineAccess].
+const ScopeOffline = "offline_access"
 
 // MethodS256 is the one PKCE challenge method this package sends.
 const MethodS256 = "S256"
@@ -235,6 +249,9 @@ type Settings struct {
 	// RedirectURL is the one redirect URI, an https URL the issuer holds as an
 	// exact match.
 	RedirectURL string
+	// OfflineAccess asks for a refresh token that outlives the person's session at
+	// the issuer, for an issuer that gives no other.
+	OfflineAccess bool
 	// Client sends every request; the engine's is internal/httpx's.
 	Client *http.Client
 	// Fleet is the time every instant the issuer states is judged on, and a
@@ -247,10 +264,10 @@ type Settings struct {
 
 // RelyingParty signs people in through one issuer. Safe for concurrent use.
 type RelyingParty struct {
-	issuer, clientID, redirect string
-	client                     *http.Client
-	fleet                      fleettime.Clock
-	now                        func() time.Time
+	issuer, clientID, redirect, scope string
+	client                            *http.Client
+	fleet                             fleettime.Clock
+	now                               func() time.Time
 
 	// reading admits one read of the issuer at a time.
 	reading chan struct{}
@@ -300,8 +317,12 @@ func New(s Settings) (*RelyingParty, error) {
 	if now == nil {
 		now = time.Now
 	}
+	scope := Scope
+	if s.OfflineAccess {
+		scope += " " + ScopeOffline
+	}
 	return &RelyingParty{
-		issuer: s.Issuer, clientID: s.ClientID, redirect: s.RedirectURL,
+		issuer: s.Issuer, clientID: s.ClientID, redirect: s.RedirectURL, scope: scope,
 		client: &client, fleet: s.Fleet.WithinAtMost(fleettime.WindowClockErr), now: now, reading: make(chan struct{}, 1),
 		exchanging: make(chan struct{}, ExchangeConcurrency),
 	}, nil
@@ -348,6 +369,9 @@ func CheckIssuer(issuer string) error {
 
 // Issuer is the issuer this relying party signs in through, as configured.
 func (rp *RelyingParty) Issuer() string { return rp.issuer }
+
+// ClientID is the client this relying party is at the issuer.
+func (rp *RelyingParty) ClientID() string { return rp.clientID }
 
 // Flight is one sign-in between its start and the issuer's return: the state
 // and nonce that bind the answer to it and the PKCE verifier only it holds.
@@ -430,7 +454,7 @@ func (rp *RelyingParty) AuthorizationURL(ctx context.Context, f Flight, prompt P
 	q.Set("response_type", "code")
 	q.Set("client_id", rp.clientID)
 	q.Set("redirect_uri", rp.redirect)
-	q.Set("scope", Scope)
+	q.Set("scope", rp.scope)
 	q.Set("state", f.State)
 	q.Set("nonce", f.Nonce)
 	q.Set("code_challenge", challengeOf(f.Verifier))
@@ -442,16 +466,21 @@ func (rp *RelyingParty) AuthorizationURL(ctx context.Context, f Flight, prompt P
 	return u.String(), nil
 }
 
-// Identity is what a verified ID token says, and all this engine reads of it.
+// Identity is what a verified ID token says, and all this engine reads of it, with
+// the refresh token that came beside it.
 type Identity struct {
 	// Issuer is the configured issuer, which the token's `iss` equals.
 	Issuer string
+	// ClientID is the configured client, which the token was issued to.
+	ClientID string
 	// Subject is `sub`: who signed in, local to this client.
 	Subject string
 	// Email is `email`, which the issuer said it verified.
 	Email string
 	// SessionID is `sid` where the issuer sent one, for its logout.
 	SessionID string
+	// Refresh is what [RelyingParty.Renew] asks with.
+	Refresh Refresh
 }
 
 // Redeem exchanges the code the issuer returned to f for an ID token and
@@ -478,11 +507,16 @@ func (rp *RelyingParty) Redeem(ctx context.Context, f Flight, code string) (Iden
 	if err != nil {
 		return Identity{}, err
 	}
-	raw, err := rp.exchange(ctx, doc, f, code)
+	answer, err := rp.exchange(ctx, doc, f, code)
 	if err != nil {
 		return Identity{}, err
 	}
-	return rp.verify(ctx, doc, raw, f)
+	identity, err := rp.verify(ctx, doc, answer.IDToken, f)
+	if err != nil {
+		return Identity{}, err
+	}
+	identity.Refresh = Refresh{Token: answer.Refresh.kept(), Lasts: time.Duration(answer.Lasts)}
+	return identity, nil
 }
 
 // mayExchange takes one exchange from the token bucket, refilled at

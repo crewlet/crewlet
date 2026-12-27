@@ -45,8 +45,8 @@ import (
 // repeat is not safe for ([opOnceWrite]) is reported at the first node that
 // did not answer, and is read back before it is written again. One carrying
 // its caller's operation id ([opIdempotentWrite]) is reported only once no
-// other data node ran it either; retry it under that SAME id, since a fresh
-// one is a second write.
+// other data node made it either, a refusal of theirs included; retry it under
+// that SAME id, since a fresh one is a second write.
 var ErrOutcomeUnknown = errors.New("estate: the write was sent to a data node " +
 	"that did not answer, so whether it landed is unknown")
 
@@ -205,6 +205,7 @@ var sentinels = []sentinel{
 	{"iamdomain.ErrAssistRefused", iamdomain.ErrAssistRefused},
 	{"iamdomain.ErrClaimed", iamdomain.ErrClaimed},
 	{"iamdomain.ErrCollapsed", iamdomain.ErrCollapsed},
+	{"iamdomain.ErrEndedSince", iamdomain.ErrEndedSince},
 	{"iamdomain.ErrFactorHeld", iamdomain.ErrFactorHeld},
 	{"iamdomain.ErrFactorSpent", iamdomain.ErrFactorSpent},
 	{"iamdomain.ErrInvalid", iamdomain.ErrInvalid},
@@ -263,6 +264,7 @@ var sentinels = []sentinel{
 	{"artifactsdomain.ErrFolderNotFound", artifactsdomain.ErrFolderNotFound},
 	{"artifactsdomain.ErrLabelTaken", artifactsdomain.ErrLabelTaken},
 	{"artifactsdomain.ErrLabelsFull", artifactsdomain.ErrLabelsFull},
+	{"artifactsdomain.ErrModuleNotKept", artifactsdomain.ErrModuleNotKept},
 	{"artifactsdomain.ErrNotFound", artifactsdomain.ErrNotFound},
 	{"artifactsdomain.ErrNotInTrash", artifactsdomain.ErrNotInTrash},
 	{"artifactsdomain.ErrNotTheAuthor", artifactsdomain.ErrNotTheAuthor},

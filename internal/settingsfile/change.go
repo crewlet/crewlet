@@ -10,6 +10,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/hostbox"
@@ -23,9 +24,10 @@ type ChangeState string
 const (
 	// ChangeUntried is one that no engine was started with yet.
 	ChangeUntried ChangeState = "untried"
-	// ChangeTrying is one that an engine was started with, which hasn't got to work yet.
+	// ChangeTrying is one that an engine was started with and that isn't settled: the node isn't at work with it yet, or
+	// is and waits to be told to keep it ([Change.KeepBy]).
 	ChangeTrying ChangeState = "trying"
-	// ChangeKept is one that an engine got to work with.
+	// ChangeKept is one that an engine got to work with, and that somebody had it keep where that takes somebody.
 	ChangeKept ChangeState = "kept"
 	// ChangePutBack is one whose file holds again what it held before.
 	ChangePutBack ChangeState = "put_back"
@@ -33,13 +35,18 @@ const (
 	ChangeOverwritten ChangeState = "overwritten"
 )
 
+// ChangeStates is every state there is, in the order a change can pass them.
+func ChangeStates() []ChangeState {
+	return []ChangeState{ChangeUntried, ChangeTrying, ChangeKept, ChangePutBack, ChangeOverwritten}
+}
+
 // Settled reports whether nothing is to become of a change any more.
 func (s ChangeState) Settled() bool {
 	return s == ChangeKept || s == ChangePutBack || s == ChangeOverwritten
 }
 
 // Valid reports whether this build knows s.
-func (s ChangeState) Valid() bool { return s == ChangeUntried || s == ChangeTrying || s.Settled() }
+func (s ChangeState) Valid() bool { return slices.Contains(ChangeStates(), s) }
 
 // Asked is a change as somebody asked for it.
 type Asked struct {
@@ -50,6 +57,9 @@ type Asked struct {
 	At         time.Time     `json:"at"`
 	// Settings are the ones it moves, by path.
 	Settings []string `json:"settings"`
+	// NeedsKeeping is that the node being at work with it isn't enough, and somebody has to come in to the node and have
+	// it keep the change: one that may have shut everybody out.
+	NeedsKeeping bool `json:"needs_keeping"`
 }
 
 // Change is the last change that a node's process made in the file, and what became of it.
@@ -62,6 +72,9 @@ type Change struct {
 	Why string `json:"why,omitempty"`
 	// SettledAt is when nothing was to become of it any more, zero until then.
 	SettledAt time.Time `json:"settled_at,omitzero"`
+	// KeepBy is when the node goes back to what it had unless it was told by then to keep the change, which it is at
+	// work with. Zero for any other: the time is counted by the process that tries it, and ends with that.
+	KeepBy time.Time `json:"keep_by,omitzero"`
 }
 
 // record is a change as it lies beside the file, with the digests of what that held before and after it: by them what
@@ -85,10 +98,12 @@ const (
 	// nextSuffix is a text on its way to the file, and stagedSuffix a record on its way to its own.
 	nextSuffix   = ".next"
 	stagedSuffix = ".change-next"
+	// checkSuffix is a text that is only looked at ([File.Staged]).
+	checkSuffix = ".check"
 )
 
 // passing is every name but the record's, which stays.
-var passing = []string{nextSuffix, beforeSuffix, triedSuffix}
+var passing = []string{nextSuffix, beforeSuffix, triedSuffix, checkSuffix}
 
 var (
 	// ErrTrying is a change that an engine keeps from being made that is trying the one before it.
@@ -176,7 +191,9 @@ func (f *File) Change(node string) (*Change, error) {
 	if err != nil || lies.change == nil {
 		return nil, err
 	}
-	lies.change.State = lies.state()
+	if lies.change.State = lies.state(); lies.change.State == ChangeTrying {
+		lies.change.KeepBy = f.keepBy
+	}
 	return &lies.change.Change, nil
 }
 
@@ -238,6 +255,27 @@ func (f *File) Make(node string, base, text []byte, asked Asked) error {
 		err = errors.Join(err, f.drop(node, anew), f.note(node, lies.change))
 	}
 	return fmt.Errorf("settingsfile: change %s: %w", f.path, err)
+}
+
+// Staged has look see text in a file as the settings file is, at the path it is handed, and takes that away again: a program
+// that is asked what it would make of a text has to read it somewhere. BESIDE THE SETTINGS FILE, where who may read it was
+// settled, and where the node's next process finds it if this one is killed meanwhile.
+func (f *File) Staged(node string, text []byte, look func(path string) error) error {
+	if f.unheld != nil {
+		return f.unheld
+	}
+	f.looking.Lock()
+	defer f.looking.Unlock()
+	path, only := f.beside(node, checkSuffix), []string{checkSuffix}
+	err := f.drop(node, only)
+	if err == nil {
+		err = f.stage(path, text)
+	}
+	if err != nil {
+		return fmt.Errorf("settingsfile: put a changed copy beside %s: %w", f.path, err)
+	}
+	defer func() { _ = f.drop(node, only) }()
+	return look(path)
 }
 
 // replace has the file hold text and not base, once all that it takes to undo that lies beside it.

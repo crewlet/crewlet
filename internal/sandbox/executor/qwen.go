@@ -43,6 +43,10 @@ func (QwenCode) Name() string { return QwenCodeName }
 // answered whole (measured on 0.28.4).
 func (QwenCode) MCPCallCeiling() time.Duration { return 0 }
 
+// NamesTool is `mcp__<server>__<tool>` (measured on 0.28.4), cut past
+// [qwenProviderNameMax].
+func (QwenCode) NamesTool(name, server, tool string) bool { return name == mcpToolName(server, tool) }
+
 // ResidentPeak is measured on 0.28.4 (residentpeak.go): MiB at
 // one turn, then resuming 16, 64, 128 and 256 MiB of session.
 func (QwenCode) ResidentPeak() ResidentPeak { return measuredPeak("0.28.4", 283, 372, 699, 1159, 2045) }
@@ -594,6 +598,9 @@ type qwenHelperConfig struct {
 	// ([qwenMemoryChain], [qwenMemoryAnswer]).
 	MemoryChainMs  int64 `json:"memoryChainMs"`
 	MemoryAnswerMs int64 `json:"memoryAnswerMs"`
+	// MemoryExtractMs is the helper's bound on its wait for an extraction Qwen
+	// Code makes as a plain request, its own limit unset ([qwenMemoryExtract]).
+	MemoryExtractMs int64 `json:"memoryExtractMs"`
 	// Rewriting is the notes structured recall is to rewrite ([qwenNotesWaiting]),
 	// which the helper waits for as the turn ends, NoteRewriteMs past the last one
 	// done ([qwenNoteRewrite]).
@@ -611,6 +618,9 @@ type qwenHelperConfig struct {
 	PassExitMs  int64  `json:"passExitMs"`
 	Finishing   string `json:"finishing"`
 	PassesEnded string `json:"passesEnded"`
+	// LimitRecordMs is how long the helper waits for the record of the request a
+	// 429 failed the turn on ([qwenLimitRecord]).
+	LimitRecordMs int64 `json:"limitRecordMs"`
 }
 
 // qwenMCPWait bounds the wait for the run's MCP servers to connect before its
@@ -631,6 +641,21 @@ const qwenMCPWait = 60 * time.Second
 // scheduleUserDream), so 2 + 5. The helper takes 2T for a limit T set, and
 // [qwenPassBound] for 0, Qwen Code's none (qwen_helper.mjs, memoryBoundMs).
 const qwenMemoryChain = 7 * time.Minute
+
+// qwenMemoryExtract is the longest an extraction runs that Qwen Code makes as a
+// plain request of its own, which no update announces, where its
+// memory.agentTimeoutMinutes is unset (read: 0.32.0's getExtractTimeoutMs). ITS OWN
+// LIMIT AND NO LESS: one the run did not wait for is lost, and 2 s, the wait for an
+// agent to start, lost every one a real model took longer over. A run whose
+// extraction Qwen Code skipped, short of memory, is held for all of it, since nothing
+// tells: its answer is out by then, and a message that waits ends it after 30 s.
+const qwenMemoryExtract = 2 * time.Minute
+
+// qwenLimitRecord is how long a turn that failed on a 429 waits for Qwen Code's
+// record of that request, which alone tells a spent account from a passing rate
+// limit. It came 2 to 10 ms after the answer where it came late (measured on
+// 0.31.1): a hundred times that, on a run that is over and failed anyway.
+const qwenLimitRecord = time.Second
 
 // qwenPassIdle is how long after its last request was answered an agent of Qwen
 // Code's memory is taken as done, its end being told nowhere. What lies between
@@ -681,26 +706,28 @@ const qwenNoteRewrite = 2 * qwenMemoryAnswer
 // qwenHelperConfigOf is req's [qwenHelperConfig].
 func qwenHelperConfigOf(req sandbox.RunRequest, paths Paths) qwenHelperConfig {
 	c := qwenHelperConfig{
-		AuthType:       qwenSignIn(req.Env),
-		Model:          req.Model,
-		QwenHome:       paths.QwenDir(),
-		Record:         paths.SessionRecord(),
-		FreshBrief:     paths.FreshBrief(),
-		Servers:        slices.Sorted(maps.Keys(req.MCPServers)),
-		MCPWaitMs:      qwenMCPWait.Milliseconds(),
-		Namespace:      sandbox.SkillNamespace,
-		Kept:           paths.QwenRunStart(),
-		Defaults:       paths.QwenSystemDefaults(),
-		MemoryChainMs:  qwenMemoryChain.Milliseconds(),
-		MemoryAnswerMs: qwenMemoryAnswer.Milliseconds(),
-		Rewriting:      qwenNotesWaiting(req.Memory, req.Env),
-		NoteRewriteMs:  qwenNoteRewrite.Milliseconds(),
-		PassIdleMs:     qwenPassIdle.Milliseconds(),
-		PassRetryMs:    qwenPassRetry.Milliseconds(),
-		PassBoundMs:    qwenPassBound.Milliseconds(),
-		PassExitMs:     qwenPassExit.Milliseconds(),
-		Finishing:      paths.Finishing(),
-		PassesEnded:    paths.PassesEnded(),
+		AuthType:        qwenSignIn(req.Env),
+		Model:           req.Model,
+		QwenHome:        paths.QwenDir(),
+		Record:          paths.SessionRecord(),
+		FreshBrief:      paths.FreshBrief(),
+		Servers:         slices.Sorted(maps.Keys(req.MCPServers)),
+		MCPWaitMs:       qwenMCPWait.Milliseconds(),
+		Namespace:       sandbox.SkillNamespace,
+		Kept:            paths.QwenRunStart(),
+		Defaults:        paths.QwenSystemDefaults(),
+		MemoryChainMs:   qwenMemoryChain.Milliseconds(),
+		MemoryAnswerMs:  qwenMemoryAnswer.Milliseconds(),
+		MemoryExtractMs: qwenMemoryExtract.Milliseconds(),
+		Rewriting:       qwenNotesWaiting(req.Memory, req.Env),
+		NoteRewriteMs:   qwenNoteRewrite.Milliseconds(),
+		PassIdleMs:      qwenPassIdle.Milliseconds(),
+		PassRetryMs:     qwenPassRetry.Milliseconds(),
+		PassBoundMs:     qwenPassBound.Milliseconds(),
+		PassExitMs:      qwenPassExit.Milliseconds(),
+		LimitRecordMs:   qwenLimitRecord.Milliseconds(),
+		Finishing:       paths.Finishing(),
+		PassesEnded:     paths.PassesEnded(),
 	}
 	if bridge, ok := req.MCPServers[config.ToolServerName]; ok {
 		c.Bridge, c.BridgeURL = config.ToolServerName, bridge.URL

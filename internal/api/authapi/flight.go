@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/fleettime"
+	"github.com/crewlet/crewlet/internal/iam/session"
 	"github.com/crewlet/crewlet/internal/iamdomain"
 	"github.com/crewlet/crewlet/internal/oidc"
 	"github.com/crewlet/crewlet/internal/runtoken"
@@ -92,6 +93,10 @@ type flight struct {
 	// ([iamdomain.Session.IssuerSession]).
 	Link  string `json:"link,omitempty"`
 	Under string `json:"under,omitempty"`
+	// Check is what the issuer is asked again about the sign-in by
+	// ([iamdomain.Session.IssuerCheck]): its refresh token is kept already, and never
+	// rides here.
+	Check session.IssuerCheck `json:"check,omitzero"`
 	// Vouched is where the person's counters stood when the issuer vouched
 	// for the link ([iamdomain.SessionProof.VouchedAt]).
 	Vouched *iamdomain.Counters `json:"vouched,omitempty"`

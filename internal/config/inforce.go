@@ -21,10 +21,13 @@ const (
 	FromDefault     SettingFrom = "default"
 )
 
-// Valid reports whether f is one of this build's.
-func (f SettingFrom) Valid() bool {
-	return slices.Contains([]SettingFrom{FromFile, FromFlag, FromEnvironment, FromDefault}, f)
+// SettingSources is everything a setting can come from.
+func SettingSources() []SettingFrom {
+	return []SettingFrom{FromFile, FromFlag, FromEnvironment, FromDefault}
 }
+
+// Valid reports whether f is one of this build's.
+func (f SettingFrom) Valid() bool { return slices.Contains(SettingSources(), f) }
 
 // SettingInForce is one setting a node runs with.
 type SettingInForce struct {
@@ -45,6 +48,19 @@ type FlagSettings map[string]string
 func (f FlagSettings) Flag(path string) string {
 	flag, _ := nearest(f, path)
 	return flag
+}
+
+// Overrides is a fault for each of moves that the command line gives, nil for none: the node never reads what its file says
+// of those.
+func (f FlagSettings) Overrides(moves []SettingMove) error {
+	var p problems
+	for _, move := range moves {
+		if flag := f.Flag(move.Path); flag != "" {
+			p.add(field(move.Path), ErrConflict, "%s on this node's command line gives it, and wins over the file. "+
+				"Change it where the node is started from", flag)
+		}
+	}
+	return p.err()
 }
 
 // InForce is every setting that a node started with text as its file runs with, by path. ONE THAT IS EMPTY AND

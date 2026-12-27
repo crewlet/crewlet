@@ -104,13 +104,13 @@ func held(rec *httptest.ResponseRecorder) bool {
 	return c != nil && c.Value != ""
 }
 
-// stillOpen is every session the estate opened and nothing closed.
+// stillOpen is every session the estate opened and nothing ended.
 func (r *issuerRig) stillOpen() []string {
 	closed := r.closedLineages()
 	r.estate.mu.Lock()
 	defer r.estate.mu.Unlock()
 	var out []string
-	for _, start := range r.estate.starts {
+	for _, start := range r.estate.starts[r.estate.endedStarts:] {
 		if !slices.Contains(closed, start.Lineage) {
 			out = append(out, start.Lineage)
 		}

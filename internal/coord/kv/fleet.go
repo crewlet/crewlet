@@ -233,7 +233,7 @@ func createKeyValue(ctx context.Context, js jetstream.JetStream, clustered bool,
 
 // The fleet-shared state on JetStream KV.
 //
-// # Why TWENTY-EIGHT buckets and not one
+// # Why TWENTY-NINE buckets and not one
 //
 // A bucket's TTL is its stream's MaxAge and jetstream.KeyTTL is create-only
 // (package doc, "Per-key TTL cannot be used for this"), so retention belongs
@@ -269,6 +269,9 @@ func createKeyValue(ctx context.Context, js jetstream.JetStream, clustered bool,
 
 //	notices    past the longest sign-in under way when the issuer's notice came,
 //	           and its follow-up, on any leader's clock (coord)
+//	issuerChecks
+//	           past the longest an issuer's session goes on unanswered, on any
+//	           leader's clock: sooner, one still in its grace is signed out
 //	fires      the catchup ceiling, days: an earlier expiry runs a fire twice
 //	rebases    a month, the operation ledger's: a rebase is inherited only
 //	           within the mint horizon, so it goes when none can inherit it;
@@ -320,6 +323,7 @@ const (
 	claimsSuffix         = "_claims"
 	spendsSuffix         = "_spends"
 	noticesSuffix        = "_notices"
+	issuerChecksSuffix   = "_issuer_checks"
 	ledgerSuffix         = "_ledger"
 	statusSuffix         = "_status"
 	configSuffix         = "_config"
@@ -348,7 +352,7 @@ const (
 )
 
 // FleetConfig is what a [FleetStore] needs at construction. Every duration is
-// a BUCKET's retention; see "Why TWENTY-EIGHT buckets" for why each has its own.
+// a BUCKET's retention; see "Why TWENTY-NINE buckets" for why each has its own.
 type FleetConfig struct {
 	// BucketPrefix names every bucket. Empty means "crewlet", matching the
 	// lease store; two companies on one NATS account take different prefixes.
@@ -487,6 +491,7 @@ type FleetStore struct {
 	claims         jetstream.KeyValue
 	spends         jetstream.KeyValue
 	notices        jetstream.KeyValue
+	issuerChecks   jetstream.KeyValue
 	ledger         jetstream.KeyValue
 	status         jetstream.KeyValue
 	config         jetstream.KeyValue
@@ -661,6 +666,10 @@ func OpenFleet(ctx context.Context, js jetstream.JetStream, cfg FleetConfig) (*F
 		{&store.notices, noticesSuffix,
 			"Crewlet marks of the identity issuer's notices; the bucket TTL outlasts every sign-in one can end",
 			coord.NoticeMarkRetention, claimHolding},
+		{&store.issuerChecks, issuerChecksSuffix,
+			"Crewlet sign-ins through the identity issuer, each with its sealed refresh token; the bucket TTL " +
+				"outlasts the longest grace a session goes on for unanswered",
+			coord.IssuerCheckRetention, issuerCheckHolding},
 		{&store.deliveries, deliveriesSuffix,
 			"Crewlet webhook deliveries taken, by the vendor's delivery id; the bucket TTL outlasts the " +
 				"longest window a vendor redelivers in",
@@ -814,7 +823,7 @@ func (f *FleetStore) Allow(ctx context.Context, bucket string, limit int, window
 	if limit <= 0 || window <= 0 {
 		return false, nil
 	}
-	// THE BUCKET WHOSE AGE OUTLASTS THE WINDOW (see "Why TWENTY-EIGHT buckets"):
+	// THE BUCKET WHOSE AGE OUTLASTS THE WINDOW (see "Why TWENTY-NINE buckets"):
 	// one reaped before it closed restarts its count mid-window, so a longer
 	// window is refused loudly.
 	kv, lines := f.rate, &f.rates

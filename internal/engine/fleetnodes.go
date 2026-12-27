@@ -4,16 +4,21 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/incarnation"
+	"github.com/crewlet/crewlet/internal/jsprovision"
 	"github.com/crewlet/crewlet/internal/objstore"
 	"github.com/crewlet/crewlet/internal/queue"
+	"github.com/crewlet/crewlet/internal/queue/jetstream"
 	"github.com/crewlet/crewlet/internal/raftpeer"
 	"github.com/crewlet/crewlet/internal/recordseal"
+	"github.com/crewlet/crewlet/internal/settingsfile"
 	"github.com/crewlet/crewlet/internal/signedask"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/textcut"
@@ -45,11 +50,14 @@ func nodeOrderSubject(node string) string {
 
 const (
 	// nodeJudgeWait is how long a node may take to judge an order. A broker that is
-	// well answers at once. At worst the copies are compared for four seconds
-	// ([jetstream.Queue.OthersLack]), then a stream that can't answer is read three
-	// times, each up to four seconds (jsapi's wait for the streams' leaders), two pauses
-	// of one second between them, and what is left writes the record. The node's next
-	// start is checked meanwhile ([startsAgainWait]).
+	// well answers at once. At worst the copies are compared three times, for four seconds each
+	// ([jetstream.Queue.OthersLack]): for who may be gone past, for what the broker needs and, where
+	// that couldn't be told, for what forcing the node could lose. The members are asked three
+	// times how a stream's copies stand, each up to one second ([jetstream.Queue.StreamCopies]), two
+	// pauses of one second between them. That is 17 s for an order that is refused. One that is
+	// taken needs no third comparison, and a change of the settings reads who the others are in its
+	// place ([placeWait]). What is left writes the record, through an election of the store that keeps it
+	// if need be. The node's next start is checked meanwhile ([startsAgainWait]).
 	nodeJudgeWait = 20 * time.Second
 
 	// nodeReplyMargin is what the asker waits beyond that for the answer to cross.
@@ -83,7 +91,8 @@ func newNodeOrderWire(ring recordseal.Keyring) (*nodeOrderWire, error) {
 	return wire, nil
 }
 
-// nodeRequest is one order as it crosses to the node it is for, or a question ([nodeSaysSettings]).
+// nodeRequest is one order as it crosses to the node it is for, a question ([nodeSaysSettings]), a change of the
+// node's settings ([nodeChangesSettings]), or the word that one stays ([nodeKeepsSettings]).
 type nodeRequest struct {
 	// ID and Deadline bind the request ([signedask.Request]), and WaitMS is the same
 	// wait for the asked node to count on its own clock ([signedask.Due]).
@@ -98,6 +107,11 @@ type nodeRequest struct {
 	Mode  statelog.MaintenanceMode `json:"mode,omitempty"`
 	Now   bool                     `json:"now,omitempty"`
 	Force bool                     `json:"force,omitempty"`
+
+	// Change is what to change, for [nodeChangesSettings], and Trusted whether By may change what only a person may,
+	// for that and for [nodeKeepsSettings].
+	Change  *settingsRequest `json:"change,omitempty"`
+	Trusted bool             `json:"trusted,omitempty"`
 
 	// By, ByKind and OperatorID are who asked ([NodeOrder.By]), and From the node
 	// that took the request, for the asked one's log.
@@ -128,8 +142,11 @@ type nodeReply struct {
 	Request string `json:"request,omitempty"`
 
 	Entry *coord.NodeAway `json:"entry,omitempty"`
-	// Settings is the answer to [nodeSaysSettings].
-	Settings *NodeSettings `json:"settings,omitempty"`
+	// Settings is the answer to [nodeSaysSettings], Changed that to [nodeChangesSettings], beside Entry where the node
+	// restarts for it, and Kept that to [nodeKeepsSettings].
+	Settings *NodeSettings        `json:"settings,omitempty"`
+	Changed  *settingsOutcome     `json:"changed,omitempty"`
+	Kept     *settingsfile.Change `json:"kept,omitempty"`
 
 	Code   nodeOrderCode `json:"code,omitempty"`
 	Detail string        `json:"detail,omitempty"`
@@ -139,6 +156,16 @@ type nodeReply struct {
 	Needs  *BrokerNeedsNode `json:"needs,omitempty"`
 	Roles  *RolesNeedNode   `json:"roles,omitempty"`
 	Fails  *WouldNotStart   `json:"fails,omitempty"`
+	// HoldsMore is whether the refusal is a [HoldsMore], and Lacking whose copies lack messages that
+	// this node's hold. Unwritten is a [ListUnwritten], of this node.
+	HoldsMore bool     `json:"holds_more,omitempty"`
+	Lacking   []string `json:"lacking,omitempty"`
+	Unwritten bool     `json:"unwritten,omitempty"`
+
+	// Unchanged, Moves and Problems are what a refusal of a change of its settings names.
+	Unchanged *SettingsRefusal     `json:"unchanged,omitempty"`
+	Moves     []config.SettingMove `json:"moves,omitempty"`
+	Problems  []config.Problem     `json:"problems,omitempty"`
 }
 
 // Answers is the id of the request this reply answers ([signedask.Reply]).
@@ -161,6 +188,17 @@ const (
 	nodeCodeWouldNotStart nodeOrderCode = "would_not_start"
 	nodeCodeUndecided     nodeOrderCode = "undecided"
 	nodeCodeFailed        nodeOrderCode = "failed"
+	nodeCodeNotRunning    nodeOrderCode = "not_running"
+
+	// The refusals of a change of its settings: [SettingsRefusal], [config.ProcedureError], [PersonOnly],
+	// [SettingsInvalid] and [ErrSettingsMoved].
+	nodeCodeSettingsKept      nodeOrderCode = "settings_kept"
+	nodeCodeSettingsProcedure nodeOrderCode = "settings_procedure"
+	nodeCodeSettingsPerson    nodeOrderCode = "settings_person"
+	nodeCodeSettingsInvalid   nodeOrderCode = "settings_invalid"
+	nodeCodeSettingsMoved     nodeOrderCode = "settings_moved"
+	// nodeCodeNothingToKeep is [ErrNothingToKeep].
+	nodeCodeNothingToKeep nodeOrderCode = "nothing_to_keep"
 
 	// nodeCodeAnotherProcess is an ask for a process that has gone since: the node
 	// restarted.
@@ -181,6 +219,9 @@ var nodeOrderRefusals = map[nodeOrderCode]error{
 	nodeCodeStopped:        ErrNodeStopped,
 	nodeCodeKeptRunning:    ErrNodeKeptRunning,
 	nodeCodeUndecided:      ErrNodeUndecided,
+	nodeCodeNotRunning:     ErrNodeNotRunning,
+	nodeCodeSettingsMoved:  ErrSettingsMoved,
+	nodeCodeNothingToKeep:  ErrNothingToKeep,
 	nodeCodeAnotherProcess: ErrNodeRestarted,
 	nodeCodeUntaken:        ErrNodeNotAsked,
 }
@@ -205,11 +246,29 @@ var (
 // nodeReplyFor is the reply that says err.
 func nodeReplyFor(err error) nodeReply {
 	reply := nodeReply{Code: nodeCodeFailed, Detail: err.Error()}
+	if more, is := errors.AsType[*HoldsMore](err); is {
+		reply.HoldsMore, reply.Lacking = true, more.Lacking
+	}
 	var away *OthersAway
 	var needs *BrokerNeedsNode
 	var roles *RolesNeedNode
 	var fails *WouldNotStart
+	var unwritten *ListUnwritten
+	var kept *SettingsRefusal
+	var steps *config.ProcedureError
+	var persons *PersonOnly
+	var invalid *SettingsInvalid
 	switch {
+	case errors.As(err, &unwritten):
+		reply.Code, reply.Unwritten = nodeCodeNeeded, true
+	case errors.As(err, &kept):
+		reply.Code, reply.Unchanged = nodeCodeSettingsKept, kept
+	case errors.As(err, &steps):
+		reply.Code, reply.Moves = nodeCodeSettingsProcedure, steps.Moves
+	case errors.As(err, &persons):
+		reply.Code, reply.Moves = nodeCodeSettingsPerson, persons.Moves
+	case errors.As(err, &invalid):
+		reply.Code, reply.Problems = nodeCodeSettingsInvalid, invalid.Problems
 	case errors.As(err, &away):
 		reply.Code, reply.Others = nodeCodeOthersAway, away.Nodes
 	case errors.As(err, &needs):
@@ -239,16 +298,35 @@ func (r nodeReply) result() (coord.NodeAway, error) {
 // refusal is the reply as the error it was made of, so a caller tells refusals apart whichever
 // node judged the order.
 func (r nodeReply) refusal() error {
+	refused := r.refused()
+	if r.HoldsMore {
+		return &HoldsMore{Refusal: refused, Lacking: r.Lacking}
+	}
+	return refused
+}
+
+// refused is [nodeReply.refusal] without what the node's copies hold.
+func (r nodeReply) refused() error {
 	refusal, known := nodeOrderRefusals[r.Code]
 	switch {
 	case r.Code == nodeCodeOthersAway && len(r.Others) > 0:
 		return &OthersAway{Nodes: r.Others}
+	case r.Code == nodeCodeNeeded && r.Unwritten:
+		return &ListUnwritten{Node: r.Node}
 	case r.Code == nodeCodeNeeded && r.Needs != nil:
 		return r.Needs
 	case r.Code == nodeCodeNeeded && r.Roles != nil:
 		return r.Roles
 	case r.Code == nodeCodeWouldNotStart && r.Fails != nil:
 		return r.Fails
+	case r.Code == nodeCodeSettingsKept && r.Unchanged != nil:
+		return r.Unchanged
+	case r.Code == nodeCodeSettingsProcedure && len(r.Moves) > 0:
+		return &config.ProcedureError{Moves: r.Moves}
+	case r.Code == nodeCodeSettingsPerson && len(r.Moves) > 0:
+		return &PersonOnly{Moves: r.Moves}
+	case r.Code == nodeCodeSettingsInvalid && len(r.Problems) > 0:
+		return &SettingsInvalid{Problems: r.Problems}
 	case known && r.Detail == refusal.Error(): // Which is all that it says.
 		return fmt.Errorf("%w (%s)", refusal, r.Node)
 	case known:
@@ -267,15 +345,25 @@ type nodeOrderDesk struct {
 	// take judges an order and carries it out, and answers what the node says of itself from
 	// then on. from is the node that passed it.
 	take func(ctx context.Context, order NodeOrder, from string) (coord.NodeAway, error)
-	// settings is what the node's settings file says.
+	// settings is what the node's settings file says, change changes it, as take does an order, and keep has the change
+	// that the node tries stay.
 	settings func() (NodeSettings, error)
+	change   func(ctx context.Context, c SettingsChange, from string) (settingsOutcome, error)
+	keep     func(ctx context.Context, keep SettingsKeep, from string) (*settingsfile.Change, error)
 }
 
 // does is the answer to req, which is for this process and in time.
 func (d nodeOrderDesk) does(ctx context.Context, req nodeRequest) (nodeReply, error) {
-	if req.Op == nodeSaysSettings {
+	switch req.Op {
+	case nodeSaysSettings:
 		says, err := d.settings()
 		return nodeReply{Settings: &says}, err
+	case nodeChangesSettings:
+		out, err := d.change(ctx, req.change(), req.From)
+		return nodeReply{Changed: &out, Entry: out.entry}, err
+	case nodeKeepsSettings:
+		kept, err := d.keep(ctx, SettingsKeep{Trusted: req.Trusted, By: req.order().By}, req.From)
+		return nodeReply{Kept: kept}, err
 	}
 	entry, err := d.take(ctx, req.order(), req.From)
 	return nodeReply{Entry: &entry}, err
@@ -305,7 +393,8 @@ func (d nodeOrderDesk) serve(ctx context.Context, broker nodeOrderServer) (queue
 // started for maintenance has to be told to come back.
 func (e *Engine) serveNodeOrders(ctx context.Context) (err error) {
 	e.stopNodeOrders, err = nodeOrderDesk{node: e.id, process: e.incarnation, wire: e.nodeWire,
-		held: idsHeld(e.metrics), take: e.orderSelf, settings: e.ownSettings}.serve(ctx, e.backends.Queue)
+		held: idsHeld(e.metrics), take: e.orderSelf, settings: e.ownSettings, change: e.changeSettings,
+		keep: e.keepSettings}.serve(ctx, e.backends.Queue)
 	return err
 }
 
@@ -479,24 +568,33 @@ func (f *FleetNodes) order(ctx context.Context, node string, order NodeOrder) (c
 		defer cancel()
 		return f.e.orderSelf(judged, order, f.e.id)
 	}
-	ctx, cancel := context.WithTimeout(ctx, NodeOrderWait())
-	defer cancel()
-	at, err := f.e.whereIs(ctx, node)
-	if err != nil {
-		return coord.NodeAway{}, fmt.Errorf("%w: %w", ErrNodeNotAsked, err)
-	}
-	if says := at.doesAlready(order); says != nil {
-		return *says, nil
-	}
-	process, err := at.answering(node, f.e.FleetTime())
-	if err != nil {
-		return coord.NodeAway{}, err
-	}
-	reply, err := f.ask(ctx, node, process, orderRequest(order))
+	reply, err := f.passOn(ctx, node, orderRequest(order))
 	if err != nil {
 		return coord.NodeAway{}, err
 	}
 	return reply.result()
+}
+
+// passOn has the process that answers for node, another one than this, answer what.
+func (f *FleetNodes) passOn(ctx context.Context, node string, what nodeRequest) (nodeReply, error) {
+	ctx, cancel := context.WithTimeout(ctx, NodeOrderWait())
+	defer cancel()
+	at, unread := f.whereIs(ctx, node)
+	if says := at.doesAlready(what.order()); says != nil && unread == nil {
+		return nodeReply{Entry: says}, nil
+	}
+	process, err := f.answering(ctx, node, at, unread)
+	if err != nil {
+		return nodeReply{}, err
+	}
+	return f.ask(ctx, node, process, what)
+}
+
+// whereIs is [Engine.whereIs] within placeWait.
+func (f *FleetNodes) whereIs(ctx context.Context, node string) (whereabouts, error) {
+	ctx, cancel := context.WithTimeout(ctx, placeWait)
+	defer cancel()
+	return f.e.whereIs(ctx, node)
 }
 
 // doesAlready is what the node says of itself where it does what order says and has nobody left
@@ -511,21 +609,29 @@ func (w whereabouts) doesAlready(order NodeOrder) *coord.NodeAway {
 	return nil
 }
 
-// answering is the process that answers for node now: the one its presence names, or for a
-// node that starts, drains, was stopped or whose engine failed, the one on the record.
-func (w whereabouts) answering(node string, now fleettime.Clock) (process string, err error) {
-	n := w.entry()
+// answering is the process that answers for node now, which is at: the one its presence names, or
+// for a node that starts, drains, was stopped or whose engine failed, the one on the record. unread
+// is what kept its presence from being read. THE RECORD IS GONE BY ALL THE SAME: no lease is read
+// for sure while a list of streams is stopped, and a process that has ended answers nothing.
+func (f *FleetNodes) answering(ctx context.Context, node string, at whereabouts, unread error) (process string, err error) {
+	n := at.entry()
 	switch {
-	case w.stopped != nil && !w.stopped.Standing(now):
+	case at.stopped != nil && !at.stopped.Standing(f.e.FleetTime()):
 		return "", fmt.Errorf("%w: %s is stopped, and nothing there answers any longer: start its service, "+
 			"or its machine", ErrNodeNotRunning, node)
-	case w.stopped != nil && w.stopped.Boot == "":
+	case at.stopped != nil && at.stopped.Boot == "":
 		return "", fmt.Errorf("%w (%s: its engine has only just ended)", ErrNodeStopping, node)
-	case w.stopped != nil:
-		return w.stopped.Boot, nil
-	case n == nil && w.held != nil:
-		return w.held.Owner, nil
+	case at.stopped != nil:
+		return at.stopped.Boot, nil
+	case n == nil && at.held != nil:
+		return at.held.Owner, nil
 	case n == nil:
+		if process, heard := f.e.brokerProcess(ctx, node); heard {
+			return process, nil
+		}
+		if unread != nil {
+			return "", fmt.Errorf("%w: %w", ErrNodeNotAsked, unread)
+		}
 		return "", fmt.Errorf("%w: %s", ErrNodeNotRunning, node)
 	case n.State != coord.AwayGone:
 		return n.Boot, nil
@@ -534,6 +640,41 @@ func (w whereabouts) answering(node string, now fleettime.Clock) (process string
 			ErrNodeNotRunning, node)
 	}
 	return "", fmt.Errorf("%w: %s restarts, and is down now", ErrNodeNotRunning, node)
+}
+
+// placeWait bounds what an order reads to find its node, the record and the lease, each asked again
+// once. Its broker is asked next, and the node has the rest of [NodeOrderWait] to judge the order.
+const placeWait = 4 * jsprovision.ReadTerm
+
+// brokerProcess is the process whose member of the embedded broker answers for node.
+//
+// A NODE WITHOUT A PRESENCE MAY RUN ALL THE SAME: while a member's list of streams is stopped, that
+// one before all, a claim of the lease can't be read back. A process whose engine runs no more
+// takes no order. A member that is up and answers late is asked again, one the broker lost isn't.
+func (e *Engine) brokerProcess(ctx context.Context, node string) (process string, heard bool) {
+	b, ok := e.backends.Queue.(copyComparer)
+	if !ok || e.backends.broker == nil {
+		return "", false
+	}
+	group, err := e.backends.broker.MetaGroup()
+	if err != nil || !slices.ContainsFunc(group.Peers, func(p jetstream.MetaPeer) bool {
+		return p.Peer == raftpeer.IDOf(node) && !p.Offline
+	}) {
+		return "", false
+	}
+	ctx, cancel := context.WithTimeout(ctx, placeWait)
+	defer cancel()
+	for {
+		// What keeps it from being told keeps the node from being found, and the caller says so.
+		if others, err := b.OthersLack(ctx); err == nil && others.Heard[raftpeer.IDOf(node)] != "" {
+			return others.Heard[raftpeer.IDOf(node)], true
+		}
+		select {
+		case <-ctx.Done():
+			return "", false
+		case <-time.After(jsprovision.ReAsk):
+		}
+	}
 }
 
 // ask passes what to process, which answers for node, and reads its answer within ctx.

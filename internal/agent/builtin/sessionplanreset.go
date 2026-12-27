@@ -175,7 +175,7 @@ func (t *resetSessionPlans) CallForTurn(ctx context.Context, turn *turnctx.Turn,
 		return refusedBy(tools.RefusalUnavailable, waits(), fmt.Sprintf("%s's conversation was not reset: "+
 			"%s. Try again once every node is upgraded.", seat.Handle(), refusal.Why)), nil
 	case err != nil:
-		return nodeFailure(ctx, ResetSessionPlansTool, err, "Could not reset "+seat.Handle()+
+		return nodeWriteFailure(ctx, ResetSessionPlansTool, err, "Could not reset "+seat.Handle()+
 			"'s conversation's plans", "Whether it was reset is unknown; resetting it again is safe."), nil
 	}
 	return jsonResult(map[string]any{
