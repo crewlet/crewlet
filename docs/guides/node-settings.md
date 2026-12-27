@@ -74,10 +74,11 @@ a person's machine token, or Ask Crewlet.
 
 **The whole fleet should have some settings alike**: `api.external_url`,
 `api.public.external_url`, `api.artifacts.external_url`, `api.auth.tokens`, `api.auth.oidc`,
-`artifacts.limits`, `platform_mail`, `stream.tracker_retention.min_age`,
-`stream.tracker_retention.backup_max_age` and `stream.tracker_retention.backup_floor`. Change one
-node, wait until it keeps the change, then change the next. After a change of who gets in, sign in
-at the first one before that: nothing takes back what shuts you out of every node.
+`api.auth.limits.max_issuer_grace`, `artifacts.limits`, `platform_mail`,
+`stream.tracker_retention.min_age`, `stream.tracker_retention.backup_max_age` and
+`stream.tracker_retention.backup_floor`. Change one node, wait until it keeps the change, then
+change the next. After a change of who gets in, sign in at the first one before that: nothing takes
+back what shuts you out of every node.
 
 ### In the file itself
 

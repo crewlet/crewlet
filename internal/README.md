@@ -104,8 +104,10 @@
 | `oidc` | The OpenID Connect relying party for the one issuer a node configures (ADR-0185): discovery, PKCE S256, the code exchange and every ID token check. Holds no session; `api/authapi` signs the person in |
 | `oidc/oidctest` | An OpenID Connect issuer a test serves itself over https: discovery, keys, PKCE-checked codes and ID tokens a test reshapes to prove each refusal |
 | `mcp/catalogue` | The MCP servers this build knows: the curated table, the one recognition of a configured server by address or command, and the search of a community registry |
+| `module/asks` | What a module asks of the company that installs it: its hosts, secrets, box entries, tools and every sentence an agent is told, and what an update adds. |
 | `module/modulekeep` | Finds the package of a module the settings name: this node's folder, then the company's object store, then its registry; and has the company keep it. |
 | `module/pack` | A module as one file: the archive its author publishes, written the same each time and read with every bound held before a byte is unpacked, and the digest that names it. |
+| `module/storeindex` | The signed list of modules a company can browse: read from a registry and kept an hour, built and signed for the store that publishes it. |
 | `module/registry` | Fetches a module's package from the container registry it was published to: one request for a pinned digest, the manifest only for a version somebody typed, public packages only. |
 | `meet` | A meet between agent seats: its record (who is in it and in which run, its budget, how it closed; no words but its title), the transitions that return each change with its row, and the store over the fleet's. |
 | `decision` | The shape of a structured ask (question, two to four options, recommendation, evidence, role) and its validation, shared by the tracker and executor asks that put a choice to a person. |
@@ -213,6 +215,7 @@
 | `api/llmapi` | The model routes Settings › Models writes through: a credential tested before it is stored, model checks run on the node's own time, retries, host-login checks and Codex device sign-ins, each audited |
 | `api/repoconfigapi` | Settings › Access's view of the repository configs seats trust: every seat's or one's, and a person's revoke at the version read, audited |
 | `api/mcpapi` | Settings › MCP & tools' own routes: the catalogue, a server's detail, restart, the tests, tool levels, write-only values and the OAuth sign-in, each guarded and audited |
+| `api/modulesapi` | The modules a company installed, and what one would ask for before it is: an address looked up, a file taken in. |
 | `api/operator` | The operator catalogue: Worklet, Doclet, Chatlet, code and health tools, built per call and served to the people running the company through one dispatch over MCP, the dashboard act route and the write surface. |
 | `assistant` | The Dashboard Assistant's orchestrator: a person's question answered by a model through `agent/toolloop`, every read made as that person and every write a proposal they approve; not a seat (ADR-0050). |
 | `assistant/wire` | The Dashboard Assistant's protocol vocabulary, a leaf: event kinds, closed sets, frames, cards and route bodies, and the stream's one encoding, held to the dashboard's TypeScript contract both ways |
@@ -265,6 +268,7 @@
 | `webpush` | Sends one encrypted message to one browser through its own push service (Web Push), and says what the service answered. |
 | `webpush/webpushtest` | TEST-ONLY: a browser that opens the messages it is sent, and a push service that keeps what it took. |
 | `pushdevice` | The browsers a person is told on: who turned each on, on which proof, and when it is over with the session it was added from. |
+| `issuercheck` | The duty that asks the OpenID Connect issuer again whether each sign-in through it stands, and what a sign-in keeps for it to ask with. |
 | `pushduty` | The duty that tells people on their devices what has come to wait on them: what is news, what is held back, and how much at once. |
 | `personpush` | What waits on a person, said as their own devices are told it: one line for each thing, worded from the domains' rows. |
 | `panics` | The one way a contained panic is read: every `recover()` that keeps a defect from ending the process calls `Recovered`, which names the panicking function and its kind and tells the observers. |

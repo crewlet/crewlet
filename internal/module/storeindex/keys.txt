@@ -1,0 +1,2 @@
+The public keys an engine takes the store's list from, as openssl pkey -pubout prints them.
+Without one, a node reads no list.

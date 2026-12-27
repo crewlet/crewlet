@@ -95,6 +95,7 @@ func TestAnEventIsRoutedByTheSettingsOfToday(t *testing.T) {
 	for _, handle := range []string{"ada", "sam"} {
 		runs(t, e, triage(handle), moduletest.Desk)
 		reg := partyRegistry(e.Company().Org, e.LookupSecret)
+		reg.SetAccounts(nil) // read, and nobody has one
 		routed, err := parser.Parse(t.Context(), types.RawWebhook{
 			BodyRaw: []byte(`{"type": "ticket", "ticket": {"id": 7}}`)}, reg)
 		if err != nil || len(routed) != 1 || routed[0].To.Handle != handle {

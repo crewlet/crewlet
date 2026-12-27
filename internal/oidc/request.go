@@ -204,7 +204,7 @@ func (rp *RelyingParty) InvitationURL(ctx context.Context, f Flight, inv Invitat
 		Iss: rp.clientID, Aud: rp.issuer,
 		Iat: signed.Unix(), Exp: signed.Add(RequestLifetime).Unix(),
 		Jti:          base64.RawURLEncoding.EncodeToString(jti),
-		ResponseType: "code", ClientID: rp.clientID, RedirectURI: rp.redirect, Scope: Scope,
+		ResponseType: "code", ClientID: rp.clientID, RedirectURI: rp.redirect, Scope: rp.scope,
 		State: f.State, Nonce: f.Nonce,
 		CodeChallenge: challengeOf(f.Verifier), CodeChallengeMethod: MethodS256,
 		Invitation: invitationMember{

@@ -229,6 +229,8 @@ func runIn(inv invocation, args []string, stdout, stderr io.Writer) (err error) 
 		return runSecrets(environ, rest, stdout, stderr)
 	case "config":
 		return runConfig(environ, rest, stdout, stderr)
+	case "module":
+		return runModule(environ, rest, os.Stdin, stdout, stderr)
 	case "iam":
 		return runIAM(environ, rest, os.Stdin, stdout, stderr)
 	case "migrate":
@@ -356,6 +358,8 @@ Usage:
                               long a room keeps them
   crewlet secrets <cmd>       Read and rotate the encrypted secret store
   crewlet config <cmd>        Import, inspect and activate company revisions
+  crewlet module <cmd>        Install integrations from outside the engine, and
+                              pack and publish your own
   crewlet iam <cmd>           People, seats, invitations, permissions,
                               sessions and tokens
   crewlet llm <cmd>           Log in, verify and export the harnesses every model
@@ -1963,6 +1967,10 @@ func serveAPI(ctx context.Context, boot *config.Bootstrap, e *engine.Engine,
 		return nil, errors.New("api: the engine opened no access estate: " +
 			"engine.New opens it beside the identity estate on every node holding the estate")
 	}
+	moduleSurface, err := api.NewModuleSurface(e, boot.Modules)
+	if err != nil {
+		return nil, err
+	}
 	secretSurface, err := secretsapi.New(secretsapi.Options{
 		Fleet: e.Backends().Fleet, Cipher: cipher, Clock: e.FleetTime(),
 		ActiveKeyID: boot.Secrets.ActiveKeyID,
@@ -2305,8 +2313,8 @@ func serveAPI(ctx context.Context, boot *config.Bootstrap, e *engine.Engine,
 		// listener writes the event store here, as the operator surface's does.
 		Audit:   e.Backends().Queue,
 		Config:  configSurface,
-		Secrets: secretSurface,
-		Setup:   setupSurface,
+		Secrets: secretSurface, Modules: moduleSurface,
+		Setup: setupSurface,
 		// The operate surface's own reads and writes: the active document as
 		// /config masks it, the directory's people, the fleet's executor runs,
 		// and this node's drain and box stop. Mounted only where Tier A sets

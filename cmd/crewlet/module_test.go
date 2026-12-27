@@ -1,0 +1,336 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/crewlet/crewlet/internal/api/modulesapi"
+	"github.com/crewlet/crewlet/internal/config"
+	moduleasks "github.com/crewlet/crewlet/internal/module/asks"
+	"github.com/crewlet/crewlet/internal/module/modulekeep"
+	"github.com/crewlet/crewlet/internal/module/pack"
+	"github.com/crewlet/crewlet/internal/module/registry"
+)
+
+// moduleNode is a node that offers one module and records what it is asked.
+type moduleNode struct {
+	installed []modulesapi.Module
+	offer     modulesapi.Offer
+
+	looked  string
+	handed  []byte
+	patched string
+	summary string
+
+	// document is the company's settings, and matched the revision a change
+	// says it was made to.
+	document string
+	matched  string
+}
+
+func (n *moduleNode) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	body, _ := io.ReadAll(r.Body)
+	var answer any = struct{}{}
+	switch r.Method + " " + r.URL.Path {
+	case "GET /modules":
+		answer = modulesapi.Installed{Modules: n.installed}
+	case "POST /modules/look":
+		n.looked, answer = string(body), n.offer
+	case "POST /modules":
+		n.handed, n.looked, answer = body, r.URL.RawQuery, n.offer
+	case "GET /config":
+		w.Header().Set("ETag", `"r7"`)
+		answer = json.RawMessage(n.document)
+	case "PATCH /config":
+		n.patched, n.summary, n.matched = string(body), r.Header.Get("X-Summary"), r.Header.Get("If-Match")
+	default:
+		http.NotFound(w, r)
+		return
+	}
+	_ = json.NewEncoder(w).Encode(answer)
+}
+
+// moduleCmd runs `crewlet module` against n, with what somebody types.
+func moduleCmd(t *testing.T, n *moduleNode, typed string, args ...string) (string, error) {
+	t.Helper()
+	server := httptest.NewServer(asEngine(n))
+	defer server.Close()
+	var out, errs bytes.Buffer
+	err := runModule(config.MapSource{apiTokenEnv: "t"}, append(args, "-api", server.URL), strings.NewReader(typed), &out, &errs)
+	return out.String(), err
+}
+
+const trackerDigest = "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+
+func offeredTracker() modulesapi.Offer {
+	a := moduleasks.Asks{Hosts: []string{"api.example.com"}, Secrets: []moduleasks.Secret{{Name: "key", Label: "API key"}, {Name: "token", Label: "Token", Agents: true}},
+		Box: []string{"TRACKER_TOKEN"}, Events: []moduleasks.Event{{Did: "Somebody commented", Told: []string{"Answer the comment."}, Wakes: []string{"a"}}}, Servers: []string{"tracker"},
+		Tools: []moduleasks.Tool{{Name: "comment", About: "Comment on an issue.", Writes: true}, {Name: "find", About: "Search."}}}
+	return modulesapi.Offer{New: a, Module: modulesapi.Module{Name: "tracker", Title: "Acme Tracker", Summary: "Tracks.",
+		Version: "1.4.0", Source: "ghcr.io/acme/tracker", Digest: trackerDigest, Asks: a}}
+}
+
+// NOTHING IS INSTALLED BEFORE SOMEBODY SAW WHAT IT ASKS FOR AND SAID YES.
+func TestAModuleIsInstalledOnlyOnAYes(t *testing.T) {
+	t.Parallel()
+	for _, typed := range []string{"", "\n", "n\n", "what\n"} {
+		n := &moduleNode{offer: offeredTracker()}
+		out, err := moduleCmd(t, n, typed, "add", "ghcr.io/acme/tracker")
+		if err == nil || !strings.Contains(err.Error(), "nothing was changed") || n.patched != "" {
+			t.Errorf("answering %q says %v and sends %q", typed, err, n.patched)
+		}
+		for _, want := range []string{"api.example.com", "API key, the company's", "Token, each agent's own", "TRACKER_TOKEN",
+			"comment: Comment on an issue.", "find: Search.", "Answer the comment.", trackerDigest, "Install Acme Tracker as tracker?"} {
+			if !strings.Contains(out, want) {
+				t.Errorf("it never shows %q:\n%s", want, out)
+			}
+		}
+	}
+	for _, args := range [][]string{{"add", "ghcr.io/acme/tracker"}, {"add", "ghcr.io/acme/tracker", "-yes"}} {
+		n := &moduleNode{offer: offeredTracker()}
+		out, err := moduleCmd(t, n, "y\n", args...)
+		if err != nil || n.looked != `{"address":"ghcr.io/acme/tracker","as":""}` || n.summary != "Install Acme Tracker 1.4.0" ||
+			n.patched != `{"modules":{"tracker":{"digest":"`+trackerDigest+`","source":"ghcr.io/acme/tracker","version":"1.4.0"}}}` {
+			t.Errorf("%q: %v, looked at %s, sent %s as %q\n%s", args, err, n.looked, n.patched, n.summary, out)
+		}
+	}
+}
+
+// AN UPDATE SHOWS WHAT IT ADDS, and the same package again changes nothing.
+func TestAnUpdateShowsWhatItAdds(t *testing.T) {
+	t.Parallel()
+	offer := offeredTracker()
+	was := offer.Module
+	was.Version, was.Digest = "1.3.0", "sha256:old"
+	offer.Installed, offer.New = &was, moduleasks.Asks{Hosts: []string{"new.example.com"}}
+	n := &moduleNode{offer: offer}
+	out, err := moduleCmd(t, n, "yes\n", "add", "ghcr.io/acme/tracker:1.4.0")
+	if err != nil || !strings.Contains(out, "Beyond what tracker 1.3.0 has") || !strings.Contains(out, "new.example.com") ||
+		strings.Contains(out, "Search.") || n.summary != "Change tracker from 1.3.0 to 1.4.0" {
+		t.Errorf("%v, %q\n%s", err, n.summary, out)
+	}
+
+	offer.New = moduleasks.Asks{}
+	offer.Reworded = []moduleasks.Rewording{{Of: "find", Was: []string{"Look."}, Now: []string{"Search."}}}
+	n = &moduleNode{offer: offer}
+	if out, err = moduleCmd(t, n, "", "add", "ghcr.io/acme/tracker"); err != nil || n.patched == "" ||
+		!strings.Contains(out, "It asks for nothing that tracker 1.3.0 doesn't have already") ||
+		!strings.Contains(out, "was: Look.") || strings.Contains(out, "[y/N]") {
+		t.Errorf("an update asking nothing new: %v, sent %q\n%s", err, n.patched, out)
+	}
+
+	elsewhere := was
+	elsewhere.Source = "ghcr.io/other/tracker"
+	offer.Installed = &elsewhere
+	n = &moduleNode{offer: offer}
+	if out, err = moduleCmd(t, n, "", "add", "ghcr.io/acme/tracker"); err == nil || n.patched != "" {
+		t.Errorf("another publisher's, unasked: sent %q\n%s", n.patched, out)
+	}
+
+	offer.Installed = &offer.Module
+	n = &moduleNode{offer: offer}
+	if out, err = moduleCmd(t, n, "", "add", "ghcr.io/acme/tracker"); err != nil || n.patched != "" ||
+		!strings.Contains(out, "already installed") {
+		t.Errorf("the installed package again: %v, sent %q\n%s", err, n.patched, out)
+	}
+}
+
+// UNDER ANOTHER NAME it is another installation, measured against what has that
+// name now.
+func TestAModuleIsInstalledUnderAnotherName(t *testing.T) {
+	t.Parallel()
+	offer := offeredTracker()
+	other := offer.Module
+	other.Name, other.Version, other.Digest = "second", "1.0.0", "sha256:old"
+	offer.Module.Name, offer.Installed, offer.New = "second", &other, moduleasks.Asks{Box: []string{"SECOND"}}
+	n := &moduleNode{offer: offer}
+	out, err := moduleCmd(t, n, "y\n", "add", "ghcr.io/acme/tracker", "-name", "second")
+	if err != nil || !strings.HasPrefix(n.patched, `{"modules":{"second":`) || n.looked != `{"address":"ghcr.io/acme/tracker","as":"second"}` ||
+		!strings.Contains(out, "Change second from 1.0.0 to 1.4.0?") {
+		t.Errorf("%v, sent %s\n%s", err, n.patched, out)
+	}
+}
+
+// ONE WORD IS THE STORE'S.
+func TestAModuleOfTheStoreIsNamedInOneWord(t *testing.T) {
+	t.Parallel()
+	n := &moduleNode{offer: offeredTracker()}
+	if _, err := moduleCmd(t, n, "y\n", "add", "tracker"); err != nil || n.looked != `{"as":"","name":"tracker"}` || n.patched == "" {
+		t.Errorf("%v, looked at %s, sent %s", err, n.looked, n.patched)
+	}
+}
+
+// A STORE'S FOLDER IS CHECKED WITHOUT ITS KEY, and nothing is published
+// without it.
+func TestAStoreIsPublishedOnlyWithItsKey(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	store := func(args ...string) error {
+		return runModule(config.MapSource{}, append([]string{"store", dir}, args...), nil, io.Discard, io.Discard)
+	}
+	if err := store(); err != nil {
+		t.Errorf("an empty store: %v", err)
+	}
+	if err := store("registry.example.com/acme/store"); err == nil || !strings.Contains(err.Error(), storeKeyEnv) {
+		t.Errorf("without the key: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "tracker.yaml"), []byte("publisher: Acme\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := store(); err == nil || !strings.Contains(err.Error(), "tracker.yaml") {
+		t.Errorf("an entry without an address: %v", err)
+	}
+}
+
+// WHAT THE NEW VERSION DOESN'T TAKE LEAVES WITH THE CHANGE, wherever the agent
+// stands, and is asked about first, as is what stops the module from working.
+func TestAnUpdateRemovesTheAnswersItNoLongerTakes(t *testing.T) {
+	t.Parallel()
+	offer := offeredTracker()
+	was := offer.Module
+	was.Version, was.Digest = "1.3.0", "sha256:old"
+	offer.Installed, offer.New = &was, moduleasks.Asks{}
+	offer.Stale = []modulesapi.Answer{{Connection: "tracker", Setting: "region", Label: "Region"},
+		{Connection: "tracker", Agent: "ana", Setting: "nickname", Label: "Nickname"}}
+	offer.Needed = []modulesapi.Answer{{Connection: "tracker", Setting: "plan", Label: "Plan"}}
+	document := `{"roles":[{"handle":"rex","integrations":{"tracker":{"settings":{"nickname":"R"}}}}],"units":[{"id":"eng","children":[{"id":"web",` +
+		`"roles":[{"handle":"ana","max":50000000,"integrations":{"tracker":{"enabled":true,"settings":{"nickname":"A","team":"x"}}}}]}]}]}`
+	n := &moduleNode{offer: offer, document: document}
+	out, err := moduleCmd(t, n, "n\n", "add", "ghcr.io/acme/tracker")
+	if err == nil || n.patched != "" || !strings.Contains(out, "whose answers are removed\n  Region\n  Nickname, of ana\n") ||
+		!strings.Contains(out, "until somebody fills these in\n  Plan\n") {
+		t.Errorf("a no: %v, sent %q\n%s", err, n.patched, out)
+	}
+	want := `{"integrations":{"tracker":{"settings":{"region":null}}},"modules":{"tracker":{"digest":"` + trackerDigest +
+		`","source":"ghcr.io/acme/tracker","version":"1.4.0"}},"units":[{"children":[{"id":"web","roles":[{"handle":"ana",` +
+		`"integrations":{"tracker":{"enabled":true,"settings":{"team":"x"}}},"max":50000000}]}],"id":"eng"}]}`
+	if out, err = moduleCmd(t, n, "y\n", "add", "ghcr.io/acme/tracker"); err != nil || n.patched != want || n.matched != `"r7"` {
+		t.Errorf("a yes: %v, over %s sent\n%s\nwant\n%s\n%s", err, n.matched, n.patched, want, out)
+	}
+
+	// ONLY THE COMPANY'S OWN: no agent is sent, so none is written over.
+	offer.Stale = offer.Stale[:1]
+	n = &moduleNode{offer: offer}
+	if _, err = moduleCmd(t, n, "y\n", "add", "ghcr.io/acme/tracker"); err != nil || strings.Contains(n.patched, "units") ||
+		!strings.Contains(n.patched, `"region":null`) || n.matched != "" {
+		t.Errorf("the company's alone: %v, over %q sent %s", err, n.matched, n.patched)
+	}
+}
+
+func TestAModuleIsRemovedByName(t *testing.T) {
+	t.Parallel()
+	n := &moduleNode{installed: []modulesapi.Module{offeredTracker().Module}}
+	if _, err := moduleCmd(t, n, "", "remove", "linear"); err == nil || n.patched != "" {
+		t.Errorf("removing one nobody installed: %v, sent %q", err, n.patched)
+	}
+	if out, err := moduleCmd(t, n, "", "remove", "tracker"); err == nil || n.patched != "" {
+		t.Errorf("removing without a yes: %v, sent %q\n%s", err, n.patched, out)
+	}
+	if out, err := moduleCmd(t, n, "y\n", "remove", "tracker"); err != nil || n.patched != `{"modules":{"tracker":null}}` ||
+		n.summary != "Remove Acme Tracker 1.4.0" {
+		t.Errorf("%v, sent %s as %q\n%s", err, n.patched, n.summary, out)
+	}
+	n = &moduleNode{installed: n.installed}
+	n.installed[0].Connections = []string{"tracker", "tracker_eu"}
+	if _, err := moduleCmd(t, n, "", "remove", "tracker", "-yes"); err == nil || n.patched != "" ||
+		!strings.Contains(err.Error(), `"tracker" and "tracker_eu"`) {
+		t.Errorf("removing a connected one: %v, sent %q", err, n.patched)
+	}
+	if out, err := moduleCmd(t, n, "", "list"); err != nil || !strings.Contains(out, "ghcr.io/acme/tracker") {
+		t.Errorf("%v\n%s", err, out)
+	}
+}
+
+// trackerFolder is a module as its author keeps it, a file of their own beside.
+func trackerFolder(t *testing.T) string {
+	t.Helper()
+	definition, err := os.ReadFile("../../internal/module/testdata/tracker.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	for name, body := range map[string]string{pack.Definition: string(definition), pack.Logo: "<svg/>",
+		pack.Readme: "# Tracker\n", pack.Licence: "MIT\n", "main.go": "package main\n"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return dir
+}
+
+func TestAPackedFolderIsWhatANodeTakes(t *testing.T) {
+	t.Parallel()
+	dir, to := trackerFolder(t), filepath.Join(t.TempDir(), "tracker.tar.gz")
+	var out bytes.Buffer
+	if err := runModule(config.MapSource{}, []string{"pack", dir, "-o", to}, nil, &out, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	archive, err := os.ReadFile(to)
+	if err != nil || !strings.Contains(out.String(), pack.Digest(archive)) {
+		t.Fatalf("%v, printed %s", err, out.String())
+	}
+	if _, d, _, err := (&modulekeep.Packages{Dir: t.TempDir()}).Add(archive); err != nil || d.Name != "tracker" {
+		t.Errorf("a node reads it as %+v, %v", d, err)
+	}
+
+	offer := offeredTracker()
+	offer.Module.Source = ""
+	n := &moduleNode{offer: offer}
+	if out, err := moduleCmd(t, n, "y\n", "add", to); err != nil || !bytes.Equal(n.handed, archive) ||
+		!strings.Contains(n.patched, `"source":null`) {
+		t.Errorf("%v, handed %d bytes, sent %s\n%s", err, len(n.handed), n.patched, out)
+	}
+
+	if err := os.WriteFile(to, []byte("no package"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	n = &moduleNode{offer: offer}
+	if _, err := moduleCmd(t, n, "y\n", "add", to); err == nil || n.handed != nil {
+		t.Errorf("a file that is no package reached the node: %v", err)
+	}
+	if err := os.Remove(filepath.Join(dir, pack.Logo)); err != nil {
+		t.Fatal(err)
+	}
+	if err := runModule(config.MapSource{}, []string{"pack", dir}, nil, io.Discard, io.Discard); err == nil ||
+		!strings.Contains(err.Error(), pack.Logo) {
+		t.Errorf("a folder with no logo: %v", err)
+	}
+}
+
+// THE VERSION IS THE MODULE'S: an address that says another is refused before
+// anything is sent.
+func TestAModuleIsPublishedUnderItsOwnVersion(t *testing.T) {
+	t.Parallel()
+	var at []string
+	var as registry.Login
+	push := func(address string, environ config.Source) error {
+		return pushModule(environ, []string{trackerFolder(t), address}, io.Discard, io.Discard,
+			func(_ context.Context, r registry.Reference, _ []byte, login registry.Login) error {
+				at, as = append(at, r.String()), login
+				if login.Token == "" {
+					return errors.New("the registry wants a sign-in to publish")
+				}
+				return nil
+			})
+	}
+	if err := push("registry.example.com/acme/tracker:9.9.9", config.MapSource{}); err == nil || len(at) != 0 {
+		t.Errorf("another version: %v, published at %q", err, at)
+	}
+	if err := push("registry.example.com/acme/tracker", config.MapSource{}); err == nil ||
+		!strings.Contains(err.Error(), registryTokenEnv) {
+		t.Errorf("without a sign-in: %v", err)
+	}
+	if err := push("registry.example.com/acme/tracker", config.MapSource{registryUserEnv: "acme", registryTokenEnv: "t"}); err != nil ||
+		at[len(at)-1] != "registry.example.com/acme/tracker:1.4.0" || as != (registry.Login{User: "acme", Token: "t"}) {
+		t.Errorf("%v, published at %q as %+v", err, at, as.User)
+	}
+}

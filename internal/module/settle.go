@@ -372,7 +372,43 @@ func (r *reader) settleOutgoing(d *Definition, perAgent map[string]bool) {
 		if !usedHost[h.String()] {
 			r.hosts[i].fail("is a host no request goes to")
 		}
+		if d.comesTo(h) > maxComesTo {
+			r.hosts[i].fail("comes to more than %d hosts, by what is chosen, and whoever installs it agrees to each: "+
+				"name fewer choices in it", maxComesTo)
+		}
 	}
+}
+
+// maxComesTo is the most hosts one entry may come to as its choices are
+// answered. Each is written out for whoever installs the module, and a dozen
+// choices in one host would come to more than a node can hold.
+const maxComesTo = 64
+
+// comesTo is how many ways there are to answer what decides h.
+func (d *Definition) comesTo(h Template) int {
+	ways, asked := 1, map[*Setting]bool{}
+	var ask func(place string)
+	ask = func(place string) {
+		s, _ := d.Find(place)
+		if s == nil || asked[s] || ways > maxComesTo {
+			return
+		}
+		asked[s] = true
+		if s.Only != nil {
+			half, _, _ := strings.Cut(place, ".")
+			ask(half + "." + s.Only.Setting)
+		}
+		switch s.Kind {
+		case SettingToggle:
+			ways *= 2
+		case SettingChoice:
+			ways *= len(s.Options)
+		}
+	}
+	for _, place := range h.Places() {
+		ask(place)
+	}
+	return ways
 }
 
 // settleBody holds what an auth adds to a request to a place the request has

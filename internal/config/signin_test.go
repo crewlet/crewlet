@@ -28,7 +28,7 @@ func TestTheSignInPolicyIsTheCompanysAndHeldToTheEnginesRange(t *testing.T) {
 	want := config.SignInPolicy{
 		SecondFactor: iam.SecondFactorRequired, MinPasswordLength: iam.MinPasswordChars,
 		SessionLifetime: 7 * 24 * time.Hour, IdleTimeout: 12 * time.Hour, StepUp: time.Hour,
-		IssuerSecondFactor: config.IssuerFactorNone,
+		IssuerSecondFactor: config.IssuerFactorNone, IssuerGrace: 4 * time.Hour,
 	}
 	if got := unset.SignIn.Policy(); got != want {
 		t.Errorf("a company saying nothing signs people in under %+v, want %+v", got, want)
@@ -43,6 +43,7 @@ func TestTheSignInPolicyIsTheCompanysAndHeldToTheEnginesRange(t *testing.T) {
 		{"session_lifetime_seconds", 3600, 2592000, func(p config.SignInPolicy) float64 { return p.SessionLifetime.Seconds() }, "86400", "between 3600 and 2592000"},
 		{"idle_timeout_seconds", 900, 2592000, func(p config.SignInPolicy) float64 { return p.IdleTimeout.Seconds() }, "1800", "between 900 and 2592000"},
 		{"step_up_seconds", 300, 86400, func(p config.SignInPolicy) float64 { return p.StepUp.Seconds() }, "900", "between 300 and 86400"},
+		{"issuer_grace_seconds", 0, 86400, func(p config.SignInPolicy) float64 { return p.IssuerGrace.Seconds() }, "0", "between 0 and 86400"},
 	} {
 		c, err := signInCompany(t, tc.key, tc.inside)
 		if err != nil {
@@ -84,7 +85,7 @@ func TestANodeHoldsTheCompanysSignInPolicyWithinItsLimits(t *testing.T) {
 	}
 	strict := config.APIAuth{Limits: config.SignInLimits{
 		MinPasswordLength: 20, MaxSessionLifetimeRaw: "24h", MaxIdleTimeoutRaw: "1h",
-		MaxStepUpRaw: "10m",
+		MaxStepUpRaw: "10m", MaxIssuerGraceRaw: "0s",
 	}}
 	want := config.SignInPolicy{
 		SecondFactor: iam.SecondFactorRequired, MinPasswordLength: 20,
@@ -105,7 +106,8 @@ func TestANodeHoldsTheCompanysSignInPolicyWithinItsLimits(t *testing.T) {
 // Mutation: drop the changed check and the unrelated write is refused.
 func TestAWritePastThisNodesSignInLimitIsRefused(t *testing.T) {
 	t.Parallel()
-	limits := config.SignInLimits{MaxSessionLifetimeRaw: "168h", MinPasswordLength: 14}
+	limits := config.SignInLimits{MaxSessionLifetimeRaw: "168h", MinPasswordLength: 14,
+		MaxIssuerGraceRaw: "2h"}
 	prior, _ := config.ParseCompany([]byte("name: Acme\n"))
 	for _, tc := range []struct {
 		key, value, path, said string
@@ -113,6 +115,7 @@ func TestAWritePastThisNodesSignInLimitIsRefused(t *testing.T) {
 		{"session_lifetime_seconds", "1209600", config.SignInSessionLifetimeKey, "at most 7 days"},
 		{"min_password_length", "12", config.SignInPasswordKey, "at least 14 characters"},
 		{"require_second_factor", "false", config.SignInSecondFactorKey, "requires two-step verification"},
+		{"issuer_grace_seconds", "14400", config.SignInIssuerGraceKey, "at most 2 hours"},
 	} {
 		next, err := signInCompany(t, tc.key, tc.value)
 		if err != nil {
@@ -150,6 +153,7 @@ func TestAWeakeningSignInChangeWarnsAndAStrengtheningOneDoesNot(t *testing.T) {
 		{"session_lifetime_seconds", "1209600", "14 days instead of 7 days"},
 		{"idle_timeout_seconds", "86400", "1 day instead of 12 hours"},
 		{"step_up_seconds", "7200", "2 hours instead of 1 hour"},
+		{"issuer_grace_seconds", "86400", "1 day instead of 4 hours"},
 	} {
 		next, _ := signInCompany(t, tc.key, tc.value)
 		warnings := config.SignInWeakens(next, prior)

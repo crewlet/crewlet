@@ -60,6 +60,7 @@ func TestTheSignInPolicyIsTheCompanysWithinThisNodesLimits(t *testing.T) {
 				SessionAbsoluteSeconds: int64(month.Seconds()),
 				SessionIdleSeconds:     int64(config.DefaultIdleTimeout.Seconds()),
 				StepUpSeconds:          int64(config.DefaultStepUp.Seconds()),
+				IssuerGraceSeconds:     int64(config.DefaultIssuerGrace.Seconds()),
 			}, month.Seconds()},
 		{"a strict node", config.SignInLimits{MaxSessionLifetimeRaw: "168h"},
 			queries.SignInPolicy{
@@ -67,6 +68,7 @@ func TestTheSignInPolicyIsTheCompanysWithinThisNodesLimits(t *testing.T) {
 				SessionAbsoluteSeconds: 7 * 24 * 3600,
 				SessionIdleSeconds:     int64(config.DefaultIdleTimeout.Seconds()),
 				StepUpSeconds:          int64(config.DefaultStepUp.Seconds()),
+				IssuerGraceSeconds:     int64(config.DefaultIssuerGrace.Seconds()),
 			}, 7 * 24 * 3600},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

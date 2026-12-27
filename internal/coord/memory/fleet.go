@@ -45,10 +45,13 @@ type Fleet struct {
 	claims  map[string]claimEntry[coord.InClaims]
 	spends  map[string]claimEntry[coord.InSpends]
 	notices map[string]noticeMark
-	worked  map[string]workedEntry
-	applies map[string]coord.NodeApply
-	budgets map[string]coord.Tally
-	meets   map[uuid.UUID][]byte
+	// issuerChecks are versioned from issuerCheckVersion.
+	issuerChecks       map[uuid.UUID]issuerCheck
+	issuerCheckVersion uint64
+	worked             map[string]workedEntry
+	applies            map[string]coord.NodeApply
+	budgets            map[string]coord.Tally
+	meets              map[uuid.UUID][]byte
 	// meetWatchers are the open watches of one meet each, told of every
 	// write of it under the lock that made it ([Fleet.WatchMeet]).
 	meetWatchers map[uuid.UUID]map[*watcher[coord.MeetUpdate]]struct{}
@@ -335,6 +338,7 @@ func NewFleet() *Fleet {
 		claims:            map[string]claimEntry[coord.InClaims]{},
 		spends:            map[string]claimEntry[coord.InSpends]{},
 		notices:           map[string]noticeMark{},
+		issuerChecks:      map[uuid.UUID]issuerCheck{},
 		worked:            map[string]workedEntry{},
 		applies:           map[string]coord.NodeApply{},
 		budgets:           map[string]coord.Tally{},
