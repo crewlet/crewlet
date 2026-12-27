@@ -8,6 +8,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/assistant/cards"
 	"github.com/crewlet/crewlet/internal/clientsource"
+	"github.com/crewlet/crewlet/internal/integration"
 )
 
 // ONE AGENT ON AN INTEGRATION'S AGENTS TAB IS ADDRESSABLE, and so is each of
@@ -75,9 +76,10 @@ func TestAnAgentOnTheAgentsTabIsAddressable(t *testing.T) {
 // A CONNECTION TO A MODULE HAS THE PAGES OF ANY INTEGRATION, by the name its
 // owner gave it, and one more: the form of what the module asks of one agent.
 // Until the company's own setup is read a link says that name, and then what the
-// connection is called. Mutation: hold `{kind}` to this build's own keys, name a
-// module by its connection once it is read, or give the agent's form to an
-// integration of this build's own, and this fails.
+// connection is called. The two forms are where a person who asks to connect it is
+// taken. Mutation: hold `{kind}` to this build's own keys, name a module by its
+// connection once it is read, or give the agent's form to an integration of this
+// build's own, and this fails.
 func TestAConnectionToAModuleHasTheIntegrationsPages(t *testing.T) {
 	t.Parallel()
 	at := map[string]string{"kind": "stripe_eu"}
@@ -85,16 +87,17 @@ func TestAConnectionToAModuleHasTheIntegrationsPages(t *testing.T) {
 	for _, tc := range []struct {
 		screen, href, unread, read string
 		params                     map[string]string
+		setup                      bool
 	}{
-		{"integration", "#/company/integrations/stripe_eu", "stripe_eu", "Stripe (stripe_eu)", at},
+		{"integration", "#/company/integrations/stripe_eu", "stripe_eu", "Stripe (stripe_eu)", at, false},
 		{"integration-setup", "#/company/integrations/stripe_eu?edit=settings", "stripe_eu setup",
-			"Stripe (stripe_eu) setup", at},
+			"Stripe (stripe_eu) setup", at, true},
 		{"integration-settings", "#/company/integrations/stripe_eu?tab=settings", "stripe_eu's settings",
-			"Stripe (stripe_eu)'s settings", at},
+			"Stripe (stripe_eu)'s settings", at, false},
 		{"integration-agent", "#/company/integrations/stripe_eu?seat=ada&tab=agents", "the agent on stripe_eu",
-			"Ada on Stripe (stripe_eu)", ada},
+			"Ada on Stripe (stripe_eu)", ada, false},
 		{"integration-agent-form", "#/company/integrations/stripe_eu?edit=agent&seat=ada&tab=agents",
-			"the agent's stripe_eu setup", "Ada's Stripe (stripe_eu) setup", ada},
+			"the agent's stripe_eu setup", "Ada's Stripe (stripe_eu) setup", ada, true},
 	} {
 		link, err := cards.Link(tc.screen, tc.params, "")
 		if err != nil {
@@ -107,6 +110,9 @@ func TestAConnectionToAModuleHasTheIntegrationsPages(t *testing.T) {
 		if got := cards.RecordLabel(tc.screen, tc.params, called); got != tc.read {
 			t.Errorf("%s once read is %q, want %q", tc.screen, got, tc.read)
 		}
+		if _, setup := cards.Names(tc.screen, tc.params); setup != tc.setup {
+			t.Errorf("%s is where it is set up: %v, want %v", tc.screen, setup, tc.setup)
+		}
 		if screen, params, ok := cards.ScreenOf(link.Href); !ok || screen != tc.screen || !mapsEqual(params, tc.params) {
 			t.Errorf("%s read back as %s %v (%v), want itself", link.Href, screen, params, ok)
 		}
@@ -115,6 +121,24 @@ func TestAConnectionToAModuleHasTheIntegrationsPages(t *testing.T) {
 		params := map[string]string{"kind": kind, "handle": "ada"}
 		if link, err := cards.Link("integration-agent-form", params, ""); !errors.Is(err, cards.ErrNoLink) {
 			t.Errorf("%q, which is no module's connection, has an agent's form at %q (%v)", kind, link.Href, err)
+		}
+	}
+	const either = ", or a connected module's name, and \"Git Hub\" is not one"
+	if _, err := cards.Link("integration", map[string]string{"kind": "Git Hub"}, ""); err == nil || !strings.Contains(err.Error(), either) {
+		t.Errorf("a key that names nothing is refused with %v, want it to say %q", err, either)
+	}
+}
+
+// AN INTEGRATION'S PAGES GO BY EVERY NAME A PERSON MAY SAY: its own as this build
+// writes it, its key, and the key as the words it is made of.
+func TestAnIntegrationsPagesGoByItsOwnName(t *testing.T) {
+	t.Parallel()
+	for _, tool := range integration.Tools {
+		names, _ := cards.Names("integration-agents", map[string]string{"kind": tool.Key})
+		for _, said := range []string{tool.Name, tool.Key, strings.ReplaceAll(tool.Key, "_", " ")} {
+			if !slices.Contains(names, said) {
+				t.Errorf("%s's agents go by %q, and not by %q", tool.Name, names, said)
+			}
 		}
 	}
 }

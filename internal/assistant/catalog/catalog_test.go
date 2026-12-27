@@ -3,6 +3,8 @@ package catalog_test
 import (
 	"errors"
 	"maps"
+	"net/http"
+	"net/http/httptest"
 	"slices"
 	"strings"
 	"testing"
@@ -367,6 +369,34 @@ func TestALinkToAConnectionAsksTheCompanyForIt(t *testing.T) {
 		if got, of := catalog.Opened(screen, catalog.LinkParams(args), []byte(`{}`)); got+of != "" {
 			t.Errorf("%s is called %q, of %q, by an answer that names nothing", screen, got, of)
 		}
+	}
+}
+
+// EVERY READ A LINK ASKS IS ONE ITS TOOL LISTS, whatever screen it opens and whether
+// the integration it is of is this build's own or a connection to a module.
+func TestALinkAsksOnlyWhatItsToolLists(t *testing.T) {
+	t.Parallel()
+	listed := http.NewServeMux()
+	for _, route := range catalog.ProbeRoutes() {
+		listed.HandleFunc(route, func(http.ResponseWriter, *http.Request) {})
+	}
+	asked := map[string]bool{}
+	for _, screen := range cards.Screens() {
+		for _, kind := range []string{"github", "stripe"} {
+			_, probe, err := catalog.Open(catalog.Args{"screen": screen, "kind": kind, "handle": "ada", "key": "ENG",
+				"id": uuid.NewString(), "action": "identity", "direction": "up"})
+			if err != nil || probe == nil {
+				continue
+			}
+			_, route := listed.Handler(httptest.NewRequest(probe.Method, probe.Path, nil))
+			if route == "" {
+				t.Errorf("%s of %s asks %s %s, which its tool does not list", screen, kind, probe.Method, probe.Path)
+			}
+			asked[route] = true
+		}
+	}
+	if len(asked) != len(catalog.ProbeRoutes()) {
+		t.Errorf("the screens ask %v of the %q listed, so this walk certifies too little", asked, catalog.ProbeRoutes())
 	}
 }
 

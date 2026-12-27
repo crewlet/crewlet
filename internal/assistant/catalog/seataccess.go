@@ -46,8 +46,8 @@ func accessLane(a Args) (seataccess.Lane, error) {
 	named := a.String("integration")
 	lane := seataccess.Lane(integrationKey(named))
 	if !lane.Valid() && !config.IsConnectionName(string(lane)) {
-		return "", fmt.Errorf("%w: no integration %q has agents' access; it is %s", ErrInvalidArguments, named,
-			words.Or(append(laneKeys(), "a connected module by its name")))
+		return "", fmt.Errorf("%w: no integration %q has agents' access; it is one of %s, or a connected module's name",
+			ErrInvalidArguments, named, words.Or(laneKeys()))
 	}
 	return lane, nil
 }
@@ -148,7 +148,7 @@ func seatAccessPreview(ctx context.Context, read proposal.Read, _ time.Time,
 	if err != nil {
 		return proposal.Preview{}, err
 	}
-	offer := seataccess.Options{Lane: lane}
+	var offer seataccess.Options
 	for _, o := range answer.Options {
 		if o.Lane == lane {
 			offer = o

@@ -819,25 +819,14 @@ func (s *surface) startPlan(ctx context.Context, tool catalog.Tool, args map[str
 	step := s.t.stepStart(tool, args, s.cardOptions(ctx), request, patternOf(route))
 	resp, err := s.t.svc.dispatcher.Do(ctx, s.t.read, req)
 	switch {
-	case err != nil && ctx.Err() != nil:
-		s.t.stepEnd(ctx, step, wire.StepStopped, "Stopped", nil, 0, 0)
-		return toolloop.ToolResult{}, context.Cause(ctx)
-	case err == nil && resp.Status == http.StatusUnauthorized:
+	case err != nil:
+		return s.unsent(ctx, step, tool, route, err)
+	case resp.Status == http.StatusUnauthorized:
 		s.t.stepEnd(ctx, step, wire.StepFailed, "Signed out", nil, resp.Status, 0)
 		return toolloop.ToolResult{}, errGrantEnded
-	case err != nil:
-		s.t.stepEnd(ctx, step, wire.StepRefused, "Not started", &wire.Refusal{Code: cards.CodeInvalidCall,
-			Message: "This setup could not be read."}, 0, 0)
-		return failed(mcp.Classify(mcp.RefusalUnavailable, err), "Refused: "+plan.Name(kind)+
-			"'s setup could not be read, so no plan is shown; say so."), nil
 	case !cards.Permitted(resp.Status):
-		refusal := &wire.Refusal{Code: cards.CodeInvalidCall,
-			Message: "This setup could not be read for you."}
-		if resp.Status == http.StatusNotFound {
-			asked := cards.AskedRefusal(exec.RefusalOf(resp), resp.Status)
-			refusal = &asked
-		}
-		s.t.stepEnd(ctx, step, wire.StepRefused, "Not started", refusal, resp.Status, 0)
+		refusal := exec.RefusalOf(resp)
+		s.t.stepEnd(ctx, step, wire.StepRefused, "Not started", &refusal, resp.Status, 0)
 		return failed(routeClass(resp.Status, refusal.Code), "Refused, so no plan is shown: "+
 			setupUnread(kind, resp)+". Say so."), nil
 	}

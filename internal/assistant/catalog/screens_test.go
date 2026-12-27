@@ -64,6 +64,10 @@ func TestOneAgentsAccessShowsOnItsOwnRow(t *testing.T) {
 			t.Errorf("set_seat_access on %s shows on %+v, want the agent's row %s", lane, link, want)
 		}
 	}
+	saved := catalog.ScreenOf(assistanttest.Tool(t, catalog.DoSetupStepTool), map[string]any{"integration": "Google Cloud", "step": "x"})
+	if saved == nil || saved.Href != "#/company/integrations/google_cloud?edit=settings" {
+		t.Errorf("a setup's step shows on %+v, want the form it is a box of", saved)
+	}
 	row := catalog.PlanInput(plan.Setup{Kind: "app_store_connect"}).Agent("sre", "Site Reliability Engineer")
 	if row.Href != "#/company/integrations/app_store_connect?seat=sre&tab=agents" ||
 		row.Label != "Site Reliability Engineer on App Store Connect" {

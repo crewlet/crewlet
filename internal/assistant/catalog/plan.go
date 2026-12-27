@@ -204,8 +204,8 @@ func integrationArg(module string) *schema {
 func SetupKind(named string) (string, error) {
 	kind := integrationKey(named)
 	if !integration.Kind(kind).Valid() && !config.IsConnectionName(kind) {
-		return "", fmt.Errorf("%w: %q is no integration; it is %s", ErrInvalidArguments, named,
-			words.Or(append(setupKinds(), "an installed module by its name")))
+		return "", fmt.Errorf("%w: %q is no integration; it is one of %s, or an installed module's name",
+			ErrInvalidArguments, named, words.Or(setupKinds()))
 	}
 	return kind, nil
 }

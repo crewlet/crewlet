@@ -793,7 +793,7 @@ func Next(plan wire.PlanCard, at Asked) string {
 			"its own check by itself, with nothing for them to press"
 	case s.Kind == wire.PlanOutside && browsable && s.Browser != nil:
 		act = "offer first to do it in their browser (" + quote(wire.PlanLabelAuto) + " on the card); " +
-			"otherwise, do it at " + s.Where + page
+			"otherwise, do it at " + s.Where + " from the page the step links"
 		if seen {
 			act += "; the plan checks it on its own either way, with nothing for them to press"
 		} else {

@@ -83,3 +83,43 @@ func TestStartPlanSaysWhenAGoalIsAPlan(t *testing.T) {
 		}
 	}
 }
+
+// A MODULE'S PLAN OPENS THAT CONNECTION'S OWN PAGES, each where its step is taken:
+// the form, what the vendor needs of Crewlet, an agent's row, and the form of what
+// the module asks of that agent.
+func TestAModulesPlanOpensItsConnectionsPages(t *testing.T) {
+	t.Parallel()
+	const page = "#/company/integrations/stripe_eu"
+	in := catalog.PlanInput(plan.Setup{Kind: "stripe_eu", Module: &plan.Module{Name: "stripe", Title: "Stripe"}})
+	for _, c := range []struct {
+		opens       wire.Link
+		label, href string
+	}{
+		{in.Page, "Stripe (stripe_eu)", page},
+		{in.Open, "Stripe (stripe_eu) setup", page + "?edit=settings"},
+		{in.Settings, "Stripe (stripe_eu)'s settings", page + "?tab=settings"},
+		{in.Agent("ada", "Ada"), "Ada on Stripe (stripe_eu)", page + "?seat=ada&tab=agents"},
+		{in.AgentForm("ada", "Ada"), "Ada's Stripe (stripe_eu) setup", page + "?edit=agent&seat=ada&tab=agents"},
+	} {
+		if c.opens.Label != c.label || c.opens.Href != c.href {
+			t.Errorf("a step opens %q at %s, want %q at %s", c.opens.Label, c.opens.Href, c.label, c.href)
+		}
+	}
+}
+
+// A SETUP IS ASKED FOR BY A NAME AN INTEGRATION CAN HAVE, however it is written.
+// What none can be called never becomes an address, and is told what would do.
+func TestASetupIsAskedForByANameAnIntegrationCanHave(t *testing.T) {
+	t.Parallel()
+	for named, want := range map[string]string{"Google Cloud": "google_cloud", " github ": "github", "Stripe-EU": "stripe_eu"} {
+		if got, err := catalog.SetupKind(named); err != nil || got != want {
+			t.Errorf("%q is %q (%v), want %s", named, got, err, want)
+		}
+	}
+	for _, named := range []string{"store", "../secrets", "stripe/eu", ""} {
+		got, err := catalog.SetupKind(named)
+		if !errors.Is(err, catalog.ErrInvalidArguments) || !strings.Contains(err.Error(), ", or an installed module's name") {
+			t.Errorf("%q is %q (%v), want it refused with what would do", named, got, err)
+		}
+	}
+}

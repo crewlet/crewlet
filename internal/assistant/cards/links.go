@@ -184,11 +184,11 @@ type integrationKeys struct{}
 func (integrationKeys) MatchString(v string) bool { return integrationName(v) != "" }
 
 func (integrationKeys) String() string {
-	keys := make([]string, 0, len(integration.Tools)+1)
-	for _, t := range integration.Tools {
-		keys = append(keys, t.Key)
+	keys := make([]string, len(integration.Tools))
+	for i, t := range integration.Tools {
+		keys[i] = t.Key
 	}
-	return "one of " + words.Or(append(keys, "the name of a connected module"))
+	return "one of " + words.Or(keys) + ", or a connected module's name"
 }
 
 // connectionNames holds `{connection}` to a name a connection to an installed

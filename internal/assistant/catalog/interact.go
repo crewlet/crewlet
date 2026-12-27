@@ -311,13 +311,13 @@ func Opened(screen string, params map[string]string, body []byte) (label, integr
 func openedConnection(params map[string]string, body []byte) cards.Called {
 	if _, agent := params["handle"]; agent {
 		var row seataccess.LaneView
-		if json.Unmarshal(body, &row) != nil || row.Name == "" || row.Integration == "" {
+		if json.Unmarshal(body, &row) != nil {
 			return cards.Called{}
 		}
 		return cards.Called{Record: oneLineValue(row.Name), Integration: oneLineValue(row.Integration)}
 	}
 	var s plan.Setup
-	if json.Unmarshal(body, &s) != nil || s.Module == nil {
+	if json.Unmarshal(body, &s) != nil {
 		return cards.Called{}
 	}
 	return cards.Called{Integration: oneLineValue(s.Name())}
