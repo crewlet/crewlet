@@ -651,10 +651,23 @@ func TestAProgramsCredentialIsRenewedInTime(t *testing.T) {
 				}
 				return all, err
 			}
+			var had *ask.Seen
+			w.program["change"] = func(ctx context.Context, q asktest.Question) (any, error) {
+				var asked ask.ChangeQuestion
+				if err := q.Into(&asked); err != nil {
+					return nil, err
+				}
+				had = asked.Have
+				return w.change(ctx, q)
+			}
 			found := w.sync(robotAda)
 			var want []string
 			if c.renewed {
 				want = []string{"ada mint 1/1"}
+				// THE OLD ONE STILL WORKS, so the program is not told that it is gone.
+				if had == nil || had.Credential != ask.Good || had.Ends.IsZero() {
+					t.Errorf("the mint is told that the account has %+v", had)
+				}
 			}
 			w.did("ada", "ok", want...)
 			if len(found) != 0 {
