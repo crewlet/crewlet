@@ -63,7 +63,7 @@ var written = regexp.MustCompile(atom + `(?:\.` + atom + `)*@(?:[0-9A-Za-z]` + l
 
 const (
 	atom  = `[0-9A-Za-z!#$%&'*+/=?^_\x60{|}~-]+`
-	label = `(?:[0-9A-Za-z-]{0,61}[0-9A-Za-z])?` // behind its first letter or digit
+	label = `(?:[0-9A-Za-z-]{0,61}[0-9A-Za-z])?` // behind its first letter or digit, 63 in all
 )
 
 // another is the first address in texts that is not the writer's, wherever it is written
