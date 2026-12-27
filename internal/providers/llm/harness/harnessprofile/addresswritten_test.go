@@ -625,6 +625,8 @@ func TestWhatAMarkSaysPutsTheSettingBack(t *testing.T) {
 		"a key first within one line":        "providers: {claude: {api_key: own-key-0123, request_timeout_seconds: 9}}\n" + others,
 		"a key, all in one line":             `{providers: {claude: {request_timeout_seconds: 9, api_key: own-key-0123}}` + inOne,
 		"a key as JSON":                      `{"providers": {"Claude": {"request_timeout_seconds": 9, "api_key": "own-key-0123"}}, "x": "0123"}`,
+		"a key as JSON over several lines":   "{\"providers\": {\"claude\": {\n  \"api_key\": \"own-key-0123\",\n  \"request_timeout_seconds\": 9 } }, \"x\": \"0123\"}\n",
+		"an address in braces over lines":    "model: {\n  provider: anthropic,\n  # mine\n  base_url: 'https://own.example.com'\n}\n" + others,
 		"a key with a colon in it":           "providers:\n  claude: {request_timeout_seconds: 9, api_key: \"own: key #0123\"}\n" + others,
 		"a key of digits":                    "providers:\n  claude: {request_timeout_seconds: 9, api_key: \"0123456789\"}\n" + others,
 		"an address within one line":         "model: {provider: anthropic, default: m, base_url: \"https://own.example.com\"}\n" + others,
@@ -704,6 +706,47 @@ func TestAMarkSaysWhereItsSettingStood(t *testing.T) {
 	settled, err := p.AddressRules()[0].Settle([]byte(file), by, &between)
 	if want := "providers:\n" + marked("claude") + marked("claude-code"); err != nil || string(settled.Content) != want {
 		t.Errorf("one that has the line of another (%v)\n%s\nwant\n%s", err, settled.Content, want)
+	}
+}
+
+// NO MARK STANDS WITHIN BRACES, however many lines they are broken over: Hermes keeps no comment there when it saves
+// the file. What it writes out in lines holds the mark as a line of its own.
+//
+// Mutation: comment the line out where it stands, and it goes red.
+func TestASettingWithinBracesOfSeveralLinesIsWrittenOut(t *testing.T) {
+	t.Parallel()
+	p, _ := Builtin("hermes")
+	by := Launched{Keys: []string{"ANTHROPIC_API_KEY"}, Env: map[string]string{
+		"ANTHROPIC_API_KEY": "sk-launch-1", "ANTHROPIC_BASE_URL": "https://entry.example.com"}}
+	key := markOf("providers.claude.api_key: " + whyBeside)
+	for name, tc := range map[string]struct{ file, want string }{
+		"JSON": {"{\"providers\": {\"claude\": {\n  \"api_key\": \"own-key-0123\",\n  \"request_timeout_seconds\": 9 } } }\n",
+			"\"providers\":\n  \"claude\":\n    " + key + "\"api_key\": \"own-key-0123\"\n    \"request_timeout_seconds\": 9\n"},
+		"the entry's own": {"providers:\n  claude: {\n    request_timeout_seconds: 9,\n    api_key: own-key-0123,\n  }\nx: {\n  y: 1}\n",
+			"providers:\n  claude:\n    request_timeout_seconds: 9\n    " + key + "api_key: own-key-0123\nx: {y: 1}\n"},
+		"the part's": {"providers: {\n  claude: {request_timeout_seconds: 9,\n    api_key: own-key-0123}}\n",
+			"providers:\n  claude:\n    request_timeout_seconds: 9\n    " + key + "api_key: own-key-0123\n"},
+		"an address's": {"model: {\n  provider: anthropic,\n  base_url: \"https://own.example.com\"\n}\n",
+			"model:\n  provider: anthropic\n  " + markOf("model.base_url: "+whyAddress) + "base_url: \"https://own.example.com\"\n"},
+	} {
+		settle := func(content string) string {
+			var between AddressNames
+			between.Gather(p.AddressRules()[:1], [][]byte{[]byte(content)}, by)
+			ids, _ := hermesNames(between.Asks())
+			between.Answered(ids)
+			settled, err := p.AddressRules()[0].Settle([]byte(content), by, &between)
+			if err != nil {
+				t.Fatalf("%s: %v", name, err)
+			}
+			return string(settled.Content)
+		}
+		got := settle(tc.file)
+		if got != tc.want {
+			t.Errorf("%s:\n%s\nwant\n%s", name, got, tc.want)
+		}
+		if again := settle(got); again != got {
+			t.Errorf("%s: a second launch leaves\n%s\nafter\n%s", name, again, got)
+		}
 	}
 }
 

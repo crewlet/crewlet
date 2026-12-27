@@ -242,7 +242,8 @@ var errNoLine = errors.New("the setting is not a line of its own")
 
 // linesCommented is content with each line that sets one of settings commented out, and each line
 // of the mapping or list it holds below that one. ONE WITH NO WHY LEAVES NO LINE, but the comments
-// among its own.
+// among its own. ONE WITHIN BRACES IS NO LINE OF ITS OWN, however they are broken: a harness's own save
+// drops every comment there.
 func linesCommented(content []byte, settings []goneSetting) ([]byte, error) {
 	doc, root, err := parseYAML(content)
 	if err != nil {
@@ -272,6 +273,9 @@ func linesCommented(content []byte, settings []goneSetting) ([]byte, error) {
 				no[i] = len(text) > 0 && text[0] != '#'
 			}
 			continue
+		}
+		if in := bodyOf(nodes.at(root, one.path[:len(one.path)-1])); in.Style&yaml.FlowStyle != 0 {
+			return nil, errNoLine
 		}
 		out[first] = markOf(one.said()) + string(bytes.TrimSpace(lines[first]))
 		for i := first + 1; i <= last; i++ {
