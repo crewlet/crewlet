@@ -191,6 +191,8 @@ func (r *reader) settleProgram(d *Definition) {
 			r.looksAs.fail("is with accounts that nobody has: the file says nothing of an agent")
 		case len(d.Atlas.Parts) == 0 && !d.Offers() && !slices.ContainsFunc(d.Checks, func(c Probe) bool { return c.By == ByProgram }):
 			r.looksAs.fail("is how it looks at things for the atlas, for a check and for what an agent can be given, and it does none of these")
+		case d.ListsLevels():
+			r.looksAs.fail("can't be agents where the program lists the levels: the first agent needs one before anybody is on. Write them in the file")
 		}
 	}
 	for _, k := range r.brought {
