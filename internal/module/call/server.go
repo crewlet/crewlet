@@ -108,7 +108,7 @@ func (s Server) RoundTrip(req *http.Request) (*http.Response, error) {
 		}
 	}
 	for renewed := false; ; renewed = true {
-		out, p, err := s.signed(req, body)
+		out, p, err := s.signed(req.Context(), req, body)
 		if err != nil {
 			return nil, fmt.Errorf("%s: %w", s.caller.connection, err)
 		}
@@ -130,12 +130,12 @@ func (s Server) RoundTrip(req *http.Request) (*http.Response, error) {
 }
 
 // signed is req with what the server's auth adds.
-func (s Server) signed(req *http.Request, body []byte) (*http.Request, *prepared, error) {
+func (s Server) signed(ctx context.Context, req *http.Request, body []byte) (*http.Request, *prepared, error) {
 	c, to := s.caller, For{Agent: s.agent}
 	p := &prepared{header: http.Header{}, given: !strings.HasPrefix(s.of.URL.String(), "https://")}
-	out := req.Clone(req.Context())
+	out := req.Clone(ctx)
 	if a := c.auths[s.of.As]; a != nil {
-		values := module.Values(func(place string) (any, bool, error) { return c.value(req.Context(), p, to, place) })
+		values := module.Values(func(place string) (any, bool, error) { return c.value(ctx, p, to, place) })
 		query := url.Values{}
 		if _, err := c.sign(a, p, values, query, url.Values{}, nil); err != nil {
 			return nil, nil, fmt.Errorf("signing it as %s: %w", a.Name, err)
