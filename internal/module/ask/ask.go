@@ -31,10 +31,19 @@ const (
 
 	// DoTool is an agent's call of a tool ([Asker.Tool]).
 	DoTool Do = "tool"
+
+	// DoOptions is what an agent can be given now ([Asker.Offer]).
+	DoOptions Do = "options"
+
+	// DoAccounts is what each agent has at the vendor ([Asker.Accounts]).
+	DoAccounts Do = "accounts"
+
+	// DoChange is one step of a change to an agent's account ([Asker.Change]).
+	DoChange Do = "change"
 )
 
 // Dos is every question.
-var Dos = []Do{DoCompany, DoTool}
+var Dos = []Do{DoCompany, DoTool, DoOptions, DoAccounts, DoChange}
 
 // Valid reports whether d is one this build asks.
 func (d Do) Valid() bool { return slices.Contains(Dos, d) }
@@ -307,6 +316,9 @@ const (
 	maxSaid    = 600
 	maxAddress = 1000
 )
+
+// Error makes r what a question comes to where nothing of it could be answered.
+func (r *Refused) Error() string { return r.Said }
 
 // judge makes r fit to be shown.
 func (r *Refused) judge() error {

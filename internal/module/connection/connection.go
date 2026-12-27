@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -54,7 +55,7 @@ type part struct {
 	name    string
 	on      bool
 	answers map[string]any
-	level   string
+	want    seataccess.Desired
 }
 
 // Of is the company's connection of that name, or the one its installed module
@@ -96,7 +97,7 @@ func build(c *config.Company, name, installed string, answers map[string]any, ma
 					own := role.Integrations.Connections[name]
 					want, _ := seataccess.DesiredOf(c, role, seataccess.Lane(name))
 					out[role.IdentityKey()] = part{
-						name: role.Name, on: config.SeatAccessOn(own.Enabled), answers: own.Settings, level: want.Level,
+						name: role.Name, on: config.SeatAccessOn(own.Enabled), answers: own.Settings, want: want,
 					}
 				}
 			}
@@ -136,16 +137,20 @@ func (c *Connection) Stored(read Lookup) func(ctx context.Context, agent, place 
 	}
 }
 
+// stored is what [Connection.Stored] gives. An agent that left the company still has
+// what a program made for it, until that program has taken it away.
 func (c *Connection) stored(read Lookup, agent, place string) (any, bool) {
 	half, name, _ := strings.Cut(place, ".")
 	answers := c.answers
 	if half == "agent" {
 		own, ok := c.agents()[agent]
 		switch {
-		case !ok:
+		case !ok && !c.Module.Makes():
 			return nil, false
 		case name == "handle":
 			return agent, true
+		case name == "name" && !ok:
+			return nil, false
 		case name == "name":
 			return own.name, true
 		}
@@ -221,6 +226,12 @@ func (c *Connection) party(agent string) (of *module.Party, half string) {
 		return &c.Module.Company, "company."
 	}
 	return vendor{c}.forAgents(), "agent."
+}
+
+// Same reports whether o is the same connection as c: to one version of a module, with
+// one set of answers from the company. What its agents are given may differ.
+func (c *Connection) Same(o *Connection) bool {
+	return c.Name == o.Name && c.Installed == o.Installed && c.Package == o.Package && reflect.DeepEqual(c.answers, o.answers)
 }
 
 // EachAgent reports whether the module has something of its own for each agent:

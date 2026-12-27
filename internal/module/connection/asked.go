@@ -80,23 +80,11 @@ func unstopped(s string) string { return strings.TrimRight(s, ". ") }
 // tried is what a program's look at the form says to the person who asked for it.
 func (c *Connection) tried(answer *ask.CompanyAnswer, err error) (setup.Verdict, error) {
 	app := c.Module.Title
-	if run, ok := errors.AsType[*host.RunError](err); ok {
-		whose := "Error"
-		if run.Reason == host.Failed {
-			whose = "The module said"
-		}
-		return setup.Unreachable("The "+app+" module could not say whether this works.",
-			setup.Fact{Label: whose, Value: unstopped(run.Why)}), nil
-	}
 	if err != nil {
-		return setup.Verdict{}, err
+		return c.untold(err)
 	}
-	if r := answer.Refused; r != nil {
-		details := []setup.Detail{setup.Fact{Label: "The module said", Value: unstopped(r.Said)}}
-		if r.Remedy != "" {
-			details = append(details, setup.Warning{Action: unstopped(r.Remedy) + "."})
-		}
-		return setup.Refused(app+" does not work with this.", details...), nil
+	if answer.Refused != nil {
+		return c.untold(answer.Refused)
 	}
 	var details []setup.Detail
 	for _, f := range answer.Facts {
@@ -109,4 +97,60 @@ func (c *Connection) tried(answer *ask.CompanyAnswer, err error) (setup.Verdict,
 		details = append(details, setup.Warning{Title: unstopped(f.Said) + ".", Action: c.todo(f.Remedy) + "."})
 	}
 	return setup.Works("Works. "+app+" accepts it.", details...), nil
+}
+
+// untold is a run that came to no answer, or to the program's word that the vendor won't.
+func (c *Connection) untold(err error) (setup.Verdict, error) {
+	if refused, ok := errors.AsType[*ask.Refused](err); ok {
+		return c.no(refused), nil
+	}
+	run, ok := errors.AsType[*host.RunError](err)
+	if !ok {
+		return setup.Verdict{}, err
+	}
+	whose := "Error"
+	if run.Reason == host.Failed {
+		whose = "The module said"
+	}
+	return c.undecided(setup.Fact{Label: whose, Value: unstopped(run.Why)}), nil
+}
+
+func (c *Connection) undecided(why setup.Fact) setup.Verdict {
+	return setup.Unreachable("The "+c.Module.Title+" module could not say whether this works.", why)
+}
+
+// no is a program's word that the vendor won't.
+func (c *Connection) no(r *ask.Refused) setup.Verdict {
+	details := []setup.Detail{setup.Fact{Label: "The module said", Value: unstopped(r.Said)}}
+	if r.Remedy != "" {
+		details = append(details, setup.Warning{Action: unstopped(r.Remedy) + "."})
+	}
+	return setup.Refused(c.Module.Title+" does not work with this.", details...)
+}
+
+// triedAs is [Connection.tried] for the form of the one agent asked about, which the
+// program says the account of.
+func (c *Connection) triedAs(all map[string]*ask.Seen, err error) (setup.Verdict, error) {
+	app := c.Module.Title
+	if err != nil {
+		return c.untold(err)
+	}
+	for _, seen := range all {
+		switch {
+		case seen.Refused != nil:
+			return c.untold(seen.Refused)
+		case seen.Failed != "":
+			return c.undecided(setup.Fact{Label: "The module said", Value: unstopped(seen.Failed)}), nil
+		case !seen.There:
+			return setup.Refused(app + " has no account for this."), nil
+		case !seen.On:
+			return setup.Refused(app+" has turned this account off.", setup.Warning{Action: "Turn it on there, then test again."}), nil
+		}
+		details := []setup.Detail{setup.Fact{Label: "Signs in as", Value: cmp.Or(seen.Name, seen.ID)}}
+		if !seen.Ends.IsZero() {
+			details = append(details, setup.Expiry(seen.Ends, time.Now())...)
+		}
+		return setup.Works("Works. "+app+" accepts it.", details...), nil
+	}
+	return setup.Verdict{}, fmt.Errorf("%s: nobody was asked about", c.Name)
 }

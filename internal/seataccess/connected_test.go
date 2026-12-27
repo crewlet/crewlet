@@ -12,6 +12,7 @@ import (
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/integration"
+	"github.com/crewlet/crewlet/internal/module"
 	_ "github.com/crewlet/crewlet/internal/module/connection" // answers for a company's connections
 	"github.com/crewlet/crewlet/internal/module/moduletest"
 	"github.com/crewlet/crewlet/internal/seataccess"
@@ -317,7 +318,7 @@ func TestAModulesLevelThatAdministersAsksAStepUp(t *testing.T) {
 		return map[seataccess.Lane]seataccess.Options{desk: {Lane: desk, Levels: levels}}
 	}
 	unread := func(kind integration.Kind) map[seataccess.Lane]seataccess.Options {
-		return seataccess.UnreadOffers(kind, false)
+		return seataccess.UnreadOffers(nil, kind, false)
 	}
 	for _, c := range []struct {
 		was, is string
@@ -336,6 +337,23 @@ func TestAModulesLevelThatAdministersAsksAStepUp(t *testing.T) {
 		got := seataccess.RaisesBetween(levelledDesk(t, c.was, c.wasOn), levelledDesk(t, c.is, true), false, c.offers)
 		if (len(got) == 1 && got[0] == seataccess.Raise{Kind: "desk", Handle: "sre", Lane: desk}) != c.asks || !c.asks && len(got) > 0 {
 			t.Errorf("from %q (on: %v) to %q asks for %+v", c.was, c.wasOn, c.is, got)
+		}
+	}
+}
+
+// A MODULE'S FILE NAMES A CHANGE AND ITS STEPS as the engine does.
+func TestAModuleNamesEachChangeAndStep(t *testing.T) {
+	t.Parallel()
+	var changes []string
+	for _, op := range seataccess.Ops() {
+		changes = append(changes, string(op))
+	}
+	if !slices.Equal(module.Changes, changes) {
+		t.Errorf("a file may word the changes %q, and the engine makes %q", module.Changes, changes)
+	}
+	for _, verb := range module.Verbs {
+		if !seataccess.StepVerb(verb).Valid() {
+			t.Errorf("a file may draw a step as %q, which is none of the engine's", verb)
 		}
 	}
 }

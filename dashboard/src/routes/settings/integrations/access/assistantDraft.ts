@@ -387,7 +387,7 @@ function permissionField(
 
 /** The scope dialog: entries the connection reaches, or typed where the lane takes them; null where the row draws none. */
 function scopeField(seat: AccessSeat, lane: Lane, path: string): Field | null {
-  const words = laneWords(lane.key).scope;
+  const words = laneWords(lane).scope;
   if (!lane.scoped || !words || managedOutside(lane)) return null;
   const noun = words.noun.toLowerCase();
   const reached = (lane.scope ?? []).map((id) => scopeLabel(lane, id));

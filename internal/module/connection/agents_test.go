@@ -934,18 +934,19 @@ func TestALevelTheModuleHasNoMore(t *testing.T) {
 }
 
 // A CREDENTIAL THE VENDOR REFUSES SAYS NOTHING OF THE LEVEL: the person is asked
-// for a new one, and not to change a level nobody read.
+// for a new one, and not to change a level nobody read. What stands is what the account
+// was last seen to have, which is not the level that was chosen.
 func TestARefusedCredentialSaysNoLevel(t *testing.T) {
 	t.Parallel()
 	s := newStaff(t)
 	s.definition = deskLevels(t)
 	s.user("pat-1", "U1", `, "roles": ["agent"]`)
 	s.seal(adasToken, "pat-1")
-	s.sync(adaAnswers)
+	s.sync(ada)
 	s.mu.Lock()
 	s.users = map[string]http.HandlerFunc{}
 	s.mu.Unlock()
-	s.sync(adaAnswers)
+	s.sync(ada)
 	if got := s.is("ada"); !strings.Contains(got, `no longer takes its "Personal token"`) || strings.Contains(got, "level") {
 		t.Errorf("Ada is %q", got)
 	}

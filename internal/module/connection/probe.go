@@ -52,6 +52,9 @@ func (c *Connection) Probe(agent string, read Lookup, asks Asks) setup.Probe {
 			if fault != nil {
 				return setup.Verdict{}, fault
 			}
+			if agent != "" {
+				return c.triedAs(asker.Accounts(ctx, []ask.Member{{Agent: ask.Agent{Handle: agent}, On: true}}))
+			}
 			return c.tried(asker.Company(ctx, nil))
 		}
 		answer, err := sender.Send(ctx, &party.Check.Request, call.For{Agent: agent})

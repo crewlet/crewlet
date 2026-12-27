@@ -30,7 +30,7 @@
   - `internal/aws.TestARefusedPolicyIsNeverAttached`
   - `internal/googlecloud.TestAGrantBindsBesideTheLevel`
   - `internal/googlecloud.TestAGrantOutsideTheGrantsListIsRefusedNamingIt`
-  - `internal/agent/builtin.TestRequestAccessOffersEveryGrantLane`
+  - `internal/agent/builtin.TestRequestAccessNamesEveryGrantLane`
 - **Tag-status:** unreleased
 
 ## The decision
@@ -101,7 +101,9 @@ permission set in the seat's own policy), AWS (an AWS managed policy under the
 seat boundary) and Google Cloud (a role a project's grants list names) do,
 each by setting `LaneSpec.Grants` and its `GrantTerms`, implementing
 `Granter`, reading its grants back in `Observe` and taking `OpGrants`; another
-adds them the same way. DigitalOcean and Expo take none, since a person makes
+adds them the same way. An installed module takes them where its definition has
+`grants`, and its program answers for the catalogue, the reading back and the change.
+DigitalOcean and Expo take none, since a person makes
 each of their credentials by hand and no grant could lapse without one;
 GitHub's access already is a set of permissions `request_access` edits, and
 its tokens outlive an hour's expiry; SSH narrows no credential. An operator-managed company's document is

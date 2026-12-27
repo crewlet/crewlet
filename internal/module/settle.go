@@ -523,7 +523,7 @@ func (r *reader) settleIssued(values map[half]map[string]*held) {
 }
 
 func (r *reader) settleWebhook(d *Definition, values map[half]map[string]*held) {
-	if len(r.accounts) > 0 && (d.Agent == nil || d.Agent.Check == nil || d.Agent.Check.Account == nil) {
+	if len(r.accounts) > 0 && (!d.Looks() && (d.Agent == nil || d.Agent.Check == nil || d.Agent.Check.Account == nil)) {
 		r.accounts[0].fail("names an account, and nothing says which one is an agent's: agent.check needs account")
 	}
 	for _, a := range r.answers {

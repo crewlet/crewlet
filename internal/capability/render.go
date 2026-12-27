@@ -120,7 +120,7 @@ func integrationLine(in Integration, name string, requestAccess bool) string {
 	if len(in.Grants) > 0 {
 		parts = append(parts, "Beside it: "+strings.Join(in.Grants, "; ")+".")
 	}
-	parts = append(parts, grantSentence(seataccess.Lane(in.Lane), name, requestAccess))
+	parts = append(parts, grantSentence(in, name, requestAccess))
 	if tool := toolSentence(seataccess.ToolState(in.Tool), false, voiceOf(ForSeat)); tool != "" {
 		parts = append(parts, capitalized(tool))
 	}
@@ -135,16 +135,20 @@ func integrationLine(in Integration, name string, requestAccess bool) string {
 // a lane that takes grants, how the seat asks for the one permission it was
 // refused. What the vendor calls a permission and a scope is said here and not
 // by request_access, whose text every seat reads whatever it is connected to.
-func grantSentence(lane seataccess.Lane, name string, requestAccess bool) string {
+func grantSentence(in Integration, name string, requestAccess bool) string {
+	lane := seataccess.Lane(in.Lane)
 	place := seataccess.GrantPlace(lane)
 	if !lane.Valid() {
 		place = seataccess.GrantPlaceAt(name)
 	}
 	out := "Your Crewlet grant sets this; an administrator changes it under " + place + "."
-	if !slices.Contains(seataccess.GrantLanes(), lane) {
+	terms := seataccess.GrantTermsOf(nil, lane)
+	if in.GrantTerms != nil {
+		terms = *in.GrantTerms
+	}
+	if terms == (seataccess.GrantTerms{}) {
 		return out
 	}
-	terms := seataccess.GrantTermsOf(lane)
 	out += " When " + name + " refuses a call for a permission you lack (" + terms.Refusal + "), "
 	if !requestAccess {
 		// A person editing the token at the vendor is drift the next sync
@@ -152,7 +156,8 @@ func grantSentence(lane seataccess.Lane, name string, requestAccess bool) string
 		return out + "ask an administrator for that one permission " + askedWith(false) +
 			"; never ask a person to change your credential at " + name + " by hand."
 	}
-	out += "ask for that one permission with " + toolname.RequestAccess + ": `permission` is " + terms.Permission
+	out += "ask for that one permission with " + toolname.RequestAccess + ": `integration` is `" + in.Lane +
+		"`, `permission` is " + terms.Permission
 	if terms.Scope != "" {
 		out += ", and `scope` " + terms.Scope
 	}

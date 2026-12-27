@@ -63,6 +63,12 @@ func newBench(t *testing.T) *bench {
 	if err != nil {
 		t.Fatal(err)
 	}
+	return benchOf(t, file)
+}
+
+// benchOf is [newBench] with another definition's program.
+func benchOf(t *testing.T, file []byte) *bench {
+	t.Helper()
 	d, err := module.Parse(file)
 	if err != nil {
 		t.Fatal(err)

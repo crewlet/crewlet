@@ -70,6 +70,9 @@ func (r *Role) SeatScope(lane string) (string, []string) {
 	if s := r.growthSeatOf(lane); s != nil {
 		return s.seatScopeKey(), s.SeatAccess().Scope
 	}
+	if part, ok := in.Connections[lane]; ok {
+		return "scope", part.Scope
+	}
 	return "", nil
 }
 

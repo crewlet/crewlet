@@ -270,14 +270,23 @@ type HandedIn struct {
 // StepResult is what one step did.
 type StepResult struct {
 	// AccountID and Account are set by a step that created the account: the
-	// vendor's identifier, which the ledger records, and its own name for it.
+	// vendor's identifier, which the ledger records, its own name for it, and the
+	// other ids its events name it by.
 	AccountID string
 	Account   string
+	Also      []string
 
 	// Minted are credentials the step created, which the sync seals under
 	// the seat's engine-owned names. A value that cannot be sealed is revoked
 	// through its Revoke, for every vendor.
 	Minted []Minted
+
+	// Kept are the credential fields the step sealed itself under the seat's
+	// engine-owned names, as its [Session] does whose vendor's answer is read by
+	// somebody no credential may reach. The sync records them and seals nothing.
+	// CredentialID is the vendor's for what was made ([Credential.ID]).
+	Kept         []string
+	CredentialID string
 
 	// Revoked are the fields whose sealed values this step made dead (an off
 	// that revoked the token, a rotate's old key), which the sync clears from
@@ -405,6 +414,11 @@ type Catalog struct {
 	// Lanes are the lanes this kind grants, each with what it offers.
 	Lanes []LaneSpec
 
+	// Looks is a kind whose create may go out and never be answered, and whose
+	// session finds what became of it by a mark on the account and not by its
+	// name. The ledger then says that one was tried ([Record.Tried]).
+	Looks bool
+
 	// SignedIn is a kind whose account for a seat is whoever its credential
 	// signs in as. A person may paste another account's at any time, so the
 	// ledger's account follows what the vendor answers.
@@ -426,6 +440,23 @@ func (c Catalog) Lane(lane Lane) (LaneSpec, bool) {
 		}
 	}
 	return LaneSpec{}, false
+}
+
+// fixed is o with what the catalog says of its lane whatever the vendor answers.
+func (c Catalog) fixed(o Options) Options {
+	if spec, ok := c.Lane(o.Lane); ok {
+		o.Scoped, o.ScopeRequired, o.ScopeWords = spec.Scoped, spec.ScopeRequired, spec.ScopeWords
+		o.Levelled, o.SignedIn = spec.Levels, c.SignedIn
+	}
+	return o
+}
+
+// ScopeWords are a scope's own words: what its entries are, a single one of them, and
+// what an agent that names none reaches.
+type ScopeWords struct {
+	Label string `json:"label"`
+	One   string `json:"one"`
+	Empty string `json:"empty,omitempty"`
 }
 
 // LaneSpec is what one lane offers, statically.
@@ -452,6 +483,10 @@ type LaneSpec struct {
 	// the sync and the document's rules refuse it alike
 	// (config.SeatScopeRequired restates it, held equal by a test).
 	ScopeRequired bool
+
+	// ScopeWords is what a connected module calls its scope; nil for the engine's own
+	// lanes, whose words a surface has.
+	ScopeWords *ScopeWords
 
 	// CreatedBy and EnabledBy are who makes the account and who turns it
 	// back on: [ByYou] for a GitHub App's creation and a Slack install.
@@ -525,9 +560,7 @@ func ReadOptions(ctx context.Context, v Vendor, sess Session, in OpenInput, lane
 		return Options{}, err
 	}
 	opts.Lane = lane
-	if spec, ok := v.Catalog().Lane(lane); ok {
-		opts.Scoped, opts.ScopeRequired = spec.Scoped, spec.ScopeRequired
-	}
+	opts = v.Catalog().fixed(opts)
 	opts = WithReach(opts, v, in.Config, in.Org)
 	opts.ReadAt = time.Now().UTC()
 	if g, ok := sess.(Granter); ok {
@@ -539,7 +572,7 @@ func ReadOptions(ctx context.Context, v Vendor, sess Session, in OpenInput, lane
 		if opts.Grants == nil {
 			opts.Grants = []GrantEntry{}
 		}
-		terms := GrantTermsOf(lane)
+		terms := GrantTermsOf(in.Config, lane)
 		opts.GrantWhole, opts.GrantAccount = terms.Whole, terms.Account
 	}
 	return opts, nil
@@ -740,6 +773,12 @@ type Options struct {
 
 	// ScopeRequired is [LaneSpec.ScopeRequired].
 	ScopeRequired bool `json:"scope_required,omitempty"`
+
+	// ScopeWords is [LaneSpec.ScopeWords], Levelled [LaneSpec.Levels] whatever Levels
+	// holds, and SignedIn [Catalog.SignedIn].
+	ScopeWords *ScopeWords `json:"scope_words,omitempty"`
+	Levelled   bool        `json:"levelled,omitempty"`
+	SignedIn   bool        `json:"signed_in,omitempty"`
 
 	// ToolServer is the mcp_servers entry a per-seat tool server for the lane
 	// is started from ([ToolServerOf]), so a remedy can name it; empty where
