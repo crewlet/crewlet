@@ -1172,6 +1172,20 @@ func (h *placedHome) stepsPast(cmd string, n int, other string) []homeStep {
 	return steps
 }
 
+// programs is each program cmd starts, its name and arguments, by their numbers.
+func (h *placedHome) programs(cmd string) []string {
+	h.t.Helper()
+	at := h.t.TempDir()
+	h.runs(numberedPrograms(h.t, homePrograms, h.t.TempDir(), ":", `printf '%s' "$name $*" > `+at+"/$n") + cmd)
+	entries, err := os.ReadDir(at)
+	h.do(err)
+	started := make([]string, len(entries))
+	for i := range started {
+		started[i] = readAt(at + "/" + strconv.Itoa(i+1))
+	}
+	return started
+}
+
 // asLeft is every path below the home's root with its mode and what it holds or leads to, a
 // token's name and the root's own the same in each.
 func (h *placedHome) asLeft() string {
@@ -1622,29 +1636,43 @@ func TestARunThatStoodStillLeavesThePersonsFile(t *testing.T) {
 // A PUT-BACK THAT STOOD STILL LEAVES THE SHARED COPY TO THE RUN AT WORK by then, whatever step it
 // stood at and its lock broken from under it: a third run would take that run's text for the
 // person's own where the copy is gone. One step is past help, that of the removal itself, its
-// look at the lock just behind it ([heldLock]): then, and past the removal of its entry, the next
-// clear may leave the other run's text in the file, the person's own beside it and named.
+// look at the lock just behind it ([heldLock]): then, and at the removal of its entry, the next
+// clear may leave the other run's text in the file, the person's own beside it and named. The step
+// is known by its program, which no shell starts twice: its number is not the same in each.
 //
-// Mutation: remove the shared copy without asking for the lock.
+// Mutations, each red: remove the shared copy without asking for the lock; remove it twice.
 func TestAPutBackThatStoodStillLeavesTheCopyOfARunAtWork(t *testing.T) {
 	t.Parallel()
 	for _, layout := range []string{"a file", "a link in a linked directory"} {
 		t.Run(layout, func(t *testing.T) {
 			t.Parallel()
 			shells := [][]string{{"dash"}, {"bash"}, {"busybox", "sh"}, {"mksh"}}
-			var gone, beside []int
+			for _, argv := range shells {
+				h, removals := newPlacedHome(t, argv, layout), 0
+				for _, step := range h.programs(h.putBack(false)) {
+					if step == "rm -rf -- "+h.holds+heldShared {
+						removals++
+					}
+				}
+				if removals != 1 {
+					t.Errorf("%s removes the shared copy %d times, want once", argv[0], removals)
+				}
+			}
 			for n, steps := 1, 1; n <= steps; n++ {
 				argv := shells[n%len(shells)]
 				h := newPlacedHome(t, argv, layout)
 				two := h.root + "/two/.crewlet/held.json"
 				other := "( " + soonLock(t, holdHomeShell(h.live, two, "two", "")) +
 					" ) > /dev/null && printf 'the other run' > " + h.live
-				codes, said, started := whileAt(t, argv, n, h.putBack(false), other, false)
+				codes, said, started, program := whileNamed(t, argv, n, h.putBack(false), other, false, false)
 				if steps = started; n > steps {
 					break // the two did not meet
 				}
-				if got := readAt(h.holds + heldShared); got == "" {
-					gone = append(gone, n)
+				copied := program == "rm -rf -- "+h.holds+heldShared
+				if got := readAt(h.holds + heldShared); got == "" && !copied {
+					t.Errorf("met at program %d of %d, %s: the copy beside the other run's file is gone", n, steps, program)
+				} else if got == "" {
+					t.Logf("met at program %d of %d, the removal itself: the copy is gone", n, steps)
 				} else if got != h.own {
 					t.Fatalf("met at program %d of %d: the copy beside the other run's file reads %q; said %q", n, steps, got, said)
 				}
@@ -1653,16 +1681,12 @@ func TestAPutBackThatStoodStillLeavesTheCopyOfARunAtWork(t *testing.T) {
 				}
 				code, last := h.runs(putBackHome(h.live, two, "two", ""))
 				last += h.over(true)
-				if readAt(h.live) != h.own {
-					beside = append(beside, n)
+				if entry := strings.HasPrefix(program, "rm -f "+h.holds+heldShared+".d/"); readAt(h.live) != h.own && !copied && !entry {
+					t.Errorf("met at program %d of %d, %s: the person's own is not in the file; said %q", n, steps, program, last)
 				}
 				if at, kept := h.kept()[h.own]; code != 0 || readAt(h.live) != h.own && (!kept || !strings.Contains(last, at)) {
 					t.Fatalf("met at program %d of %d: after both ends (%d) the file holds %q; said %q", n, steps, code, readAt(h.live), last)
 				}
-			}
-			if len(gone) > 1 || len(beside) > 2 {
-				t.Errorf("met at programs %v the copy beside the other run's file was gone, and at %v the person's own is not in the file, "+
-					"want that at the two removals' own steps alone", gone, beside)
 			}
 		})
 	}
@@ -1994,6 +2018,13 @@ func whileAt(t *testing.T, argv []string, n int, cmd, other string, goesOn bool)
 // so behind what that program answered and before what its script does upon it.
 func whileProgram(t *testing.T, argv []string, n int, cmd, other string, goesOn, past bool) (codes [2]int, said [2]string, started int) {
 	t.Helper()
+	codes, said, started, _ = whileNamed(t, argv, n, cmd, other, goesOn, past)
+	return codes, said, started
+}
+
+// whileNamed is [whileProgram], and what that program is, its name and arguments.
+func whileNamed(t *testing.T, argv []string, n int, cmd, other string, goesOn, past bool) (codes [2]int, said [2]string, started int, program string) {
+	t.Helper()
 	waits, at := t.TempDir(), t.TempDir()
 	sleep, err := exec.LookPath("sleep")
 	if err != nil {
@@ -2009,7 +2040,7 @@ func whileProgram(t *testing.T, argv []string, n int, cmd, other string, goesOn,
 	}
 	// The other keeps no output of the program's open, or a `$(...)` around it would wait for the
 	// other, which may wait for the lock.
-	numbered := numberedPrograms(t, homePrograms, at, "[ $_sn = "+strconv.Itoa(n)+" ]", "if [ $n = "+strconv.Itoa(n)+" ]; then "+ran[0]+"mkfifo "+told+"; exec 9<> "+told+"; ( "+
+	numbered := numberedPrograms(t, homePrograms, at, "[ $_sn = "+strconv.Itoa(n)+" ]", "if [ $n = "+strconv.Itoa(n)+" ]; then printf '%s' \"$name $*\" > "+at+"/program; "+ran[0]+"mkfifo "+told+"; exec 9<> "+told+"; ( "+
 		strings.Join(argv, " ")+" "+script+" > /dev/null 2> "+at+"/other-said 9>&-; echo $? > "+at+"/other-code; mv "+at+"/other-code "+at+"/other-done; "+
 		"echo 1<> "+told+" ) > /dev/null 9>&- & read -r _ <&9; exec 9>&-; "+ran[1]+"fi")
 	c := exec.CommandContext(t.Context(), argv[0], append(argv[1:len(argv):len(argv)], "-c", numbered+cmd)...) //nolint:gosec // the case's own shell
@@ -2039,7 +2070,7 @@ func whileProgram(t *testing.T, argv []string, n int, cmd, other string, goesOn,
 	if err != nil && n <= started {
 		t.Fatalf("the other run did not end: %v", err)
 	}
-	return codes, [2]string{stderr.String(), readAt(at + "/other-said")}, started
+	return codes, [2]string{stderr.String(), readAt(at + "/other-said")}, started, readAt(at + "/program")
 }
 
 // underLock has meet called for each program cmd starts, by its number, while the lock beside path
