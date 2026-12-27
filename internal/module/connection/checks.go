@@ -38,6 +38,9 @@ func (c *Connection) Checks(sender *call.Caller, asker *ask.Asker, read Lookup, 
 			Integration: c.Name, Name: p.Name, Said: p.About, Permission: p.Needs,
 			Credential: "the company's own credentials for " + c.Module.Title, Calls: 1,
 		}
+		if p.By == module.ByProgram && c.Module.Program.AsAgents {
+			declared.Credential = "the agents' own accounts at " + c.Module.Title
+		}
 		for _, f := range p.Fields {
 			declared.Fields = append(declared.Fields, f.Name)
 		}
@@ -120,7 +123,7 @@ func (p *prober) probe(name string) (*module.Probe, error) {
 	return &p.of.Module.Checks[i], nil
 }
 
-// Holds asks the vendor whether the company's credential may make the check.
+// Holds asks the vendor whether what the check is made with may make it.
 func (p *prober) Holds(ctx context.Context, name string) (bool, error) {
 	c, err := p.probe(name)
 	if err != nil {

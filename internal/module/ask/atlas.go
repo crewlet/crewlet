@@ -19,12 +19,24 @@ const atlasWithin = 10 * time.Minute
 type AtlasQuestion struct {
 	Question
 	Part string `json:"part"`
+
+	// Agents are those to look as, for a program that does ([module.Program.AsAgents]).
+	Agents []Agent `json:"agents,omitempty"`
 }
 
 // AtlasAnswer is the whole part, every time: the engine finds out what is new and
 // what is gone.
 type AtlasAnswer struct {
 	Entries []AtlasEntry `json:"entries"`
+
+	// Unread are entries this read can say nothing of, or not all. What the part told of
+	// one before stays, as does what it told of all that stands under its key.
+	Unread []AtlasTarget `json:"unread,omitempty"`
+
+	// More says that there may be more than the entries, and nobody can say what: all
+	// that the part told before and does not now stays. A PIPELINE STILL LEAVES where the
+	// entries have what it builds, which was read whole then.
+	More bool `json:"more,omitempty"`
 
 	// Over stands in place of the entries where there are more than that many, and
 	// more than the program reads. It is an [*Over].
@@ -71,7 +83,8 @@ type AtlasRelation struct {
 	To AtlasTarget    `json:"to"`
 }
 
-// AtlasTarget is the entry a line goes to, whose key is as [AtlasEntry.Key] is.
+// AtlasTarget is an entry by its name alone: the one a line goes to, or one that was not
+// read. Its key is as [AtlasEntry.Key] is.
 type AtlasTarget struct {
 	Kind atlas.Kind `json:"kind"`
 	Key  string     `json:"key" untrusted:"name"`
@@ -83,8 +96,13 @@ func (a *Asker) Atlas(ctx context.Context, p *module.AtlasPart) (*AtlasAnswer, e
 	if err != nil {
 		return nil, err
 	}
+	may, as, all, err := a.looks(ctx, atlasWithin)
+	if err != nil {
+		return nil, err
+	}
 	answer, sent := &AtlasAnswer{}, atomic.Int64{}
-	if err := a.ask(ctx, DoAtlas, allowed{within: atlasWithin, sent: &sent}, AtlasQuestion{Question: asked, Part: p.Name}, answer); err != nil {
+	may.sent = &sent
+	if err := a.ask(ctx, DoAtlas, may, AtlasQuestion{Question: asked, Part: p.Name, Agents: as}, answer); err != nil {
 		return nil, err
 	}
 	if answer.Refused != nil {
@@ -93,7 +111,7 @@ func (a *Asker) Atlas(ctx context.Context, p *module.AtlasPart) (*AtlasAnswer, e
 	if answer.Over > 0 {
 		return nil, &Over{Than: answer.Over}
 	}
-	answer.Calls = int(sent.Load())
+	answer.Calls, answer.More = int(sent.Load()), answer.More || !all
 	return answer, nil
 }
 
@@ -101,7 +119,7 @@ func (a *AtlasAnswer) judge(*module.Definition) error {
 	if a.Refused != nil {
 		return a.Refused.judge()
 	}
-	if a.Over < 0 || a.Over > 0 && a.Entries != nil {
+	if a.Over < 0 || a.Over > 0 && (a.Entries != nil || a.Unread != nil || a.More) {
 		return fmt.Errorf("is over %d, which stands in place of the entries and is how many the program reads", a.Over)
 	}
 	if a.Over > 0 {
@@ -110,6 +128,11 @@ func (a *AtlasAnswer) judge(*module.Definition) error {
 	if a.Entries == nil {
 		// NOTHING AT ALL IS NO EMPTY PART: it would retire all the part ever held.
 		return fmt.Errorf("has no entries: a part that holds none is an empty list")
+	}
+	for _, u := range a.Unread {
+		if !u.Kind.Valid() {
+			return fmt.Errorf("did not read an entry of the kind %q, which the atlas does not know", Said(string(u.Kind)))
+		}
 	}
 	for i := range a.Entries {
 		e := &a.Entries[i]

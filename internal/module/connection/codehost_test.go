@@ -261,6 +261,45 @@ func TestWhoCanNotBeAskedIsNot(t *testing.T) {
 	}
 }
 
+// AN AGENT THE HOST NO LONGER LETS IN keeps nobody else from reading: its app is suspended,
+// and what the company has there is the others' to see as well.
+func TestASuspendedAgentKeepsNobodyFromReading(t *testing.T) {
+	t.Parallel()
+	const typed, own = "    token: {kind: secret, label: Token}\n", "  agent:\n    headers: {Authorization: \"Bearer {agent.token}\"}\n"
+	if strings.Count(moduletest.Forge, typed) != 1 || strings.Count(moduletest.Forge, own) != 1 {
+		t.Fatal("the premise: an agent's token is typed in one place and signs in one")
+	}
+	file := strings.NewReplacer(
+		typed, typed+"  keeps:\n    pass: {secret: true, issued: {post: https://api.forge.example.com/passes, as: app, value: pass, expires: ends}}\n",
+		own, strings.Replace(own, "agent:", "app:", 1)+strings.Replace(own, "agent.token", "agent.pass", 1),
+	).Replace(moduletest.Forge)
+	h := forgeOf(t, file, bothOn, asktest.Program{"code_change": func(ctx context.Context, q asktest.Question) (any, error) {
+		got, err := q.Get(ctx, "https://api.forge.example.com/changes/41", "agent")
+		if err != nil {
+			return nil, err
+		}
+		if got.Outcome == "refused" {
+			return refusal("The forge lets it in no more.", ""), nil
+		}
+		return closedChange, nil
+	}}, func(w http.ResponseWriter, r *http.Request) {
+		switch as := r.Header.Get("Authorization"); {
+		case r.URL.Path == "/passes" && as == "Bearer sre":
+			w.WriteHeader(http.StatusForbidden)
+			fmt.Fprint(w, `{"message":"suspended"}`)
+		case r.URL.Path == "/passes":
+			fmt.Fprint(w, `{"pass":"p-1","ends":3600}`)
+		}
+	}, both)
+	if got, err := h.Read(t.Context(), "", of(h, "acme/web"), codehost.Want{}); err != nil || got.Title != closedChange.Title {
+		t.Errorf("with one of them suspended a change reads as %+v, %v", got, err)
+	}
+	_, err := h.Read(t.Context(), "sre", of(h, "acme/web"), codehost.Want{})
+	if no, ok := errors.AsType[*codehost.Forbidden](err); !ok || no.Said != "The forge lets it in no more" {
+		t.Errorf("as the one who is suspended it says %v", err)
+	}
+}
+
 // NOBODY IS ASKED BEFORE THIS NODE KNOWS WHO IS WHO THERE, since an agent's word on its own
 // change would count as somebody else's. That is not the same as nobody who can see it.
 func TestNobodyIsAskedBeforeTheAccountsAreRead(t *testing.T) {

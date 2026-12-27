@@ -307,6 +307,9 @@ func (c *Caller) read(ctx context.Context, p *prepared) (*Answer, *Error) {
 	}
 	failed.Outcome, failed.Says = answer.Outcome, c.says(resp, doc, text)
 	failed.page = httpx.IsPage(resp.Header.Get("Content-Type"), text)
+	if len(text) <= maxNo {
+		failed.answer = answer
+	}
 	switch failed.Outcome {
 	case module.Down:
 		failed.Unsure = p.writes
