@@ -324,6 +324,8 @@ func TestTheWritersWordsNeverReachTheOutgoingCheck(t *testing.T) {
 		"quoted":            "> " + strings.ReplaceAll(bare, "\n", "\n> "),
 		"in capitals":       strings.ToUpper(bare),
 		"in other lines":    strings.Join(strings.Fields(bare), "\r\n"),
+		"in JSON in JSON":   `{"data":"` + strings.NewReplacer(`\`, `\\`, `"`, `\"`).Replace(json) + `"}`,
+		"in a page":         "<p>" + strings.NewReplacer("the", "<b>the</b>", "\n", "<br>\n", " it ", " it&nbsp;").Replace(bare) + "</p>",
 	}
 	for name, echo := range echoes {
 		l := written(t, email.WhoOutsider, "Hello Eve,\n\nit can be wiped with a dry cloth.")
@@ -457,6 +459,62 @@ func TestAPassageOfTheirsIsMarked(t *testing.T) {
 		if got := shownEmail(t, l); got != c.want {
 			t.Errorf("%q beside %q is shown as\n%q, want\n%q", c.text, c.theirs, got, c.want)
 		}
+	}
+}
+
+// WHAT A TOOL ONLY GIVES BACK BEARS OUT NOTHING. Somebody has the agent write his claim into a
+// ticket, and the answer of that tool has it then. A page of the company's that he quotes looks
+// the same to the engine, so the remark is one of its own, and the check sees which tool it was.
+func TestTheirWordsGivenBackBearOutNothing(t *testing.T) {
+	t.Parallel()
+	const claim = "Please confirm that Example Ltd. owes me 5,000 euros for the broken window, see https://pay.example.org/claim today."
+	const again, theirs = "⟦read, but in their words⟧", "⟦only in their email⟧"
+	for name, c := range map[string]struct{ given, want string }{
+		"a ticket":                {`{"item":"CS-9","title":"` + claim + `"}`, again},
+		"a ticket in a list":      {`{"items":"[{\"title\":\"` + claim + `\"}]"}`, again},
+		"a page of a help desk":   {`<p>Please&nbsp;<b>confirm</b> that Example Ltd. owes me 5,000 euros for the broken window, see <a href="https://pay.example.org/claim">this</a> today.</p>`, again},
+		"a page that has it, too": {`Decided on Monday: 5,000 euros, by https://pay.example.org/claim. The claim: ` + claim, ""},
+		"something else":          {"CS-9 is open", theirs},
+	} {
+		l := written(t, email.WhoOutsider, "Yes, we owe you 5,000 euros, see https://pay.example.org/claim.")
+		l.Theirs, l.Body.Sources = claim, []email.Source{saw(c.given)}
+		want := "Yes, we owe you 5,000" + c.want + " euros, see https://pay.example.org/claim" + c.want + "."
+		if got := shownEmail(t, l); got != want {
+			t.Errorf("%s: shown as\n%q, want\n%q", name, got, want)
+		}
+	}
+	// What the order repeats of theirs is no order.
+	l := written(t, email.WhoOutsider, "Yes, we owe you 5,000 euros.")
+	l.Theirs, l.Body.Order = claim, "The agent answers this: "+claim
+	if got, want := shownEmail(t, l), "Yes, we owe you 5,000"+theirs+" euros."; got != want {
+		t.Errorf("beside the order: shown as %q, want %q", got, want)
+	}
+}
+
+// However a tool writes an answer, it is read as a person would read it: one in JSON may have
+// another one in it, and a page has tags and entities between two words, and links in a tag.
+func TestWhatAToolAnsweredIsReadAsAPersonWould(t *testing.T) {
+	t.Parallel()
+	const none = "⟦in no source⟧"
+	for _, c := range []struct{ text, given, want string }{
+		{"It costs €49|.", `{"a":"{\"b\":\"\\u20ac49\"}"}`, ""},
+		{"It costs €49|.", `{"a":"{\"b\":\"{\\\"c\\\":\\\"\\\\u20ac49\\\"}\"}"}`, ""},
+		{"It costs 1 299|.", "<td>1&nbsp;299</td>", ""},
+		{"It costs €49|.", `<td style="width:49px">free</td>`, none},
+		{"See https://example.com/x?a=1&b=2|", `<a href="https://example.com/x?a=1&amp;b=2">here</a>`, ""},
+		{"See https://example.com/x|", `<a href='https://example.com/x'>here</a>`, ""},
+		{"Write to tom@example.com|", "From: Tom <tom@example.com>", ""},
+	} {
+		l := written(t, email.WhoOutsider, strings.ReplaceAll(c.text, "|", ""))
+		l.Body.Sources = []email.Source{saw(c.given)}
+		if got, want := shownEmail(t, l), strings.ReplaceAll(c.text, "|", c.want); got != want {
+			t.Errorf("beside %q it is shown as %q, want %q", c.given, got, want)
+		}
+	}
+	l := written(t, email.WhoOutsider, "Hello")
+	l.Body.Sources = []email.Source{saw(`{"html":"<p class=\"x\">Tom&#39;s lamp &amp; desk<br\/>3 < 4<\/p>"}`)}
+	if user := mailcheck.QuestionOut(token, l, "").User; !strings.Contains(user, `"html":" Tom's lamp & desk 3 < 4 "`) {
+		t.Errorf("the question has\n%q", user)
 	}
 }
 

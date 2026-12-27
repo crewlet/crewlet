@@ -16,6 +16,7 @@ import (
 const (
 	markNowhere = markOpen + "in no source" + markShut
 	markTheirs  = markOpen + "only in their email" + markShut
+	markAgain   = markOpen + "read, but in their words" + markShut
 	markQuoted  = markOpen + "only in what the agent says it read" + markShut
 	markCopied  = markOpen + "copied from their email:" + markShut
 	markCopyEnd = markOpen + "end of the copy" + markShut
@@ -30,9 +31,10 @@ const inARow = 8
 
 // borne is what the numbers and links of an email are compared with.
 type borne struct {
-	seen   known // what the engine saw that the agent read, and the order it works on
-	quoted known // what the agent alone says that it read
+	seen   known // the order, and what the engine saw that the agent read, but for their words
+	again  known // the same with their words, which a tool gave back or a page has too
 	theirs known // the email it answers
+	quoted known // what the agent alone says that it read
 }
 
 // about is the remark behind a number or a link that in finds in one of those, or none for
@@ -41,6 +43,8 @@ func (b *borne) about(in func(known) bool) string {
 	switch {
 	case in(b.seen):
 		return ""
+	case in(b.again):
+		return markAgain
 	case in(b.theirs):
 		return markTheirs
 	case in(b.quoted):
@@ -173,7 +177,7 @@ func marked(text string, theirs rows, b *borne) string {
 				edits = append(edits, edit{span{at + n.to, at + n.to}, b.about(func(k known) bool { return k.has(n) })})
 			}
 			if l.Key != "" { // a number in an address is the address's
-				edits = append(edits, edit{span{l.To, l.To}, b.about(func(k known) bool { return k[l.Key] })})
+				edits = append(edits, edit{span{l.To, l.To}, b.about(func(k known) bool { return k.keys[l.Key] })})
 			}
 			at = l.To
 		}

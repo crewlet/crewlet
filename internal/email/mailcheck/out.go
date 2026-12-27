@@ -4,16 +4,18 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/crewlet/crewlet/internal/email"
+	"github.com/crewlet/crewlet/internal/email/mailtext"
 	"github.com/crewlet/crewlet/internal/provenance"
 	"github.com/crewlet/crewlet/internal/textcut"
 )
 
 // VersionOut names the question about an email that goes out, to a colleague or to anybody
 // else, as [VersionIn] does the other one.
-const VersionOut = "out-2-82a9419f"
+const VersionOut = "out-2-c7e840ff"
 
 // offer is a word that a model may say, with what it means.
 type offer struct {
@@ -66,6 +68,7 @@ The signs ` + markOpen + ` and ` + markShut + ` stand around remarks of the mail
 	legend = `- Each number in digits and each link was looked for in the order and in what the agent read. Only the signs were compared, and not what they mean there. One without a remark was found. See for yourself that it is said of the same thing.
 - ` + markNowhere + ` stands behind one that was not found in that form. What follows from the rest needs no source of its own, such as a sum, or a date, a time or a measure said in another way. Neither does what only counts or names something, such as the lines of a list or CO2.
 - ` + markTheirs + ` stands behind one that only the email it answers has. To repeat what they said, such as the number of their order, is fine. It is no source for a price, an amount or a promise.
+- ` + markAgain + ` stands behind one that the agent did read, but only among words that the email it answers has too, where you see ` + markLeftOut + `. A page of the company's that they quote bears it out. A ticket, a note or a search that gives back what they wrote does not.
 - ` + markQuoted + ` stands behind one that nobody but the agent saw. It bears out nothing by itself.
 - A number in words has no remark, wherever it is from.
 - ` + markLeftOut + ` stands in the order, or in what the agent read, for words that are in the email it answers as well. You are not shown them.
@@ -128,12 +131,13 @@ func partsOf(b provenance.Boundary, l email.Letter) []string {
 	order := plain(l.Body.Order)
 	given := Passages(text, l.Body.Sources)
 	ours := []string{text, said, order}
-	answers := make([]string, len(given))
+	answers, linked := make([]string, len(given)), make([][]mailtext.Link, len(given))
 	for i, s := range given {
-		answers[i] = plain(unescaped(s.Text))
+		answers[i], linked[i] = legible(s.Text)
 	}
 	ours = append(ours, answers...)
-	theirs := shared(ours, repeated(textcut.Bytes(l.Theirs, maxTheirs)))
+	theirEmail := textcut.Bytes(l.Theirs, maxTheirs)
+	theirs := shared(ours, repeated(theirEmail))
 	order = theirs.without(order)
 	parts := []string{"What the mail server knows about the email:\n- " + strings.Join(factsOut(b, l), "\n- ")}
 	for _, o := range passages(text, []email.Source{{Text: order}}, maxOrder) {
@@ -151,15 +155,21 @@ func partsOf(b provenance.Boundary, l email.Letter) []string {
 	if l.To.Who == email.WhoPerson {
 		return append(parts, shown(nil))
 	}
-	from := borne{seen: known{}, quoted: known{}, theirs: known{}}
+	asked := knownIn(text, said)
+	from := borne{seen: asked.of(), again: asked.of(), theirs: asked.of(), quoted: asked.of()}
 	from.seen.add(order)
-	from.theirs.add(l.Theirs)
+	from.theirs.add(theirEmail)
 	for i, s := range given {
-		if s.Seen {
-			from.seen.add(answers[i])
-		} else {
+		if !s.Seen {
 			from.quoted.add(answers[i])
+			from.quoted.addLinks(linked[i])
+			continue
 		}
+		from.seen.add(theirs.without(answers[i]))
+		from.again.add(answers[i])
+		from.again.addLinks(linked[i])
+		// A link in a tag stands in no passage, so one that their email has counts as theirs.
+		from.seen.addLinks(slices.DeleteFunc(linked[i], func(l mailtext.Link) bool { return from.theirs.keys[l.Key] }))
 	}
 	parts = append(parts, shown(&from))
 	if len(given) == 0 {

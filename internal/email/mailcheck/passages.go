@@ -97,8 +97,7 @@ func (p *piece) ofNames() []string   { return p.names }
 // that their number can be halved is worth one more.
 func piecesOf(text string, given []email.Source) []piece {
 	text = plain(text)
-	numbers, names, others := known{}, map[string]bool{}, map[string]bool{}
-	numbers.add(text)
+	numbers, names, others := knownIn(text), map[string]bool{}, map[string]bool{}
 	for w := range words(text) {
 		switch {
 		case strings.ContainsFunc(w.key, unicode.IsDigit): // which is among the numbers
@@ -112,14 +111,13 @@ func piecesOf(text string, given []email.Source) []piece {
 	stands := map[string]int{} // in how many pieces
 	for i, s := range given {
 		for _, at := range split(s.Text) {
-			p, part := piece{source: i, span: at}, plain(unescaped(s.Text[at.from:at.to]))
-			stand := known{}
+			p, stand := piece{source: i, span: at}, numbers.of()
+			part, linked := legible(s.Text[at.from:at.to])
 			stand.add(part)
-			for key := range stand {
-				if numbers[key] {
-					p.numbers = append(p.numbers, key)
-					stands[key]++
-				}
+			stand.addLinks(linked)
+			for key := range stand.keys {
+				p.numbers = append(p.numbers, key)
+				stands[key]++
 			}
 			found := map[string]bool{}
 			for w := range words(part) {

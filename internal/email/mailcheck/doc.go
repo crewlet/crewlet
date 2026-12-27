@@ -48,7 +48,10 @@
 // can. Each number and link of the text is looked for in what the agent read, and has a
 // remark where it stands in none of that: whether it is nowhere, only in the other side's
 // email, or only in what the agent says that it read. The last two bear out no price and
-// no promise.
+// no promise. Neither does a tool that only gives back what the other side wrote, as a ticket
+// does that the agent opened for them. But a page of the company's that they quote does, and
+// the engine can't tell the two apart. So that has a remark of its own, and the check sees
+// which tool it was.
 //
 // A MARK TOO MANY COSTS A SECOND LOOK, AND A MISSING ONE CAN COST THE COMPANY. So the rule is
 // simple, compares signs and guesses at no meaning. In the email 1.200 is 1200, and only a

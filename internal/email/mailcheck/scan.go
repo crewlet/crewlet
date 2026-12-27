@@ -1,12 +1,15 @@
 package mailcheck
 
 import (
+	"html"
 	"regexp"
 	"strconv"
 	"strings"
 	"sync"
 	"unicode"
 	"unicode/utf16"
+
+	"github.com/crewlet/crewlet/internal/email/mailtext"
 )
 
 // The signs around a remark of the engine's in a text, those of a reading copy. A text that
@@ -78,7 +81,31 @@ var escape = sync.OnceValue(func() *regexp.Regexp {
 	return regexp.MustCompile(`\\(?:["\\/bfnrt]|u[0-9a-fA-F]{4}(?:\\u[dD][c-fC-F][0-9a-fA-F]{2})?)`)
 })
 
-// unescaped is what a tool answered, with the characters there that JSON hides.
+// tag is a tag of a page, and no address in such brackets, as in "Tom <tom@example.com>".
+var tag = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`(?i)</?[a-z][a-z0-9:-]*(?:\s[^<>]*)?/?>`)
+})
+
+// legible is what a tool answered as a person would read it, or its words, numbers and links
+// were not found: without the escapes of JSON, three deep, since one answer often stands in
+// another, and without the entities and tags of a page. The links in its tags come back beside
+// it.
+func legible(text string) (shown string, linked []mailtext.Link) {
+	for range 3 {
+		bare := unescaped(text)
+		if bare == text {
+			break
+		}
+		text = bare
+	}
+	text = tag().ReplaceAllStringFunc(html.UnescapeString(text), func(t string) string {
+		linked = append(linked, mailtext.Links(t)...)
+		return " "
+	})
+	return plain(text), linked
+}
+
+// unescaped is a text with the characters in it that JSON hides.
 func unescaped(text string) string {
 	if !strings.Contains(text, `\`) {
 		return text

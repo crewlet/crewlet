@@ -60,10 +60,10 @@ func everyQuestionOut(t *testing.T) []mailcheck.Question {
 	t.Helper()
 	first := written(t, email.WhoOutsider, "Hello")
 	first.Subject, first.Body.Text = "An offer\u200b", "Hello \U000e0041"
-	answer := written(t, email.WhoOutsider, "It costs 1, 2 or 3 or 4. "+theirEmail)
-	answer.Theirs = theirEmail + " 2"
+	answer := written(t, email.WhoOutsider, "It costs 1, 2 or 3 or 4 or 5. "+theirEmail)
+	answer.Theirs = theirEmail + " 2, and that is what every single one of them costs me: 5"
 	answer.Body.Order = "jane: " + theirEmail
-	answer.Body.Sources = []email.Source{saw("1 " + strings.Repeat("a", 40<<10)), claims("3")}
+	answer.Body.Sources = []email.Source{saw("1 " + strings.Repeat("a", 40<<10)), claims("3"), saw("and that is what every single one of them costs me: 5")}
 	copied := written(t, email.WhoPerson, "Is it so that the shade can be washed with warm water or only wiped with a dry cloth?")
 	copied.Theirs = theirEmail
 	asked := []mailcheck.Question{
@@ -75,7 +75,7 @@ func everyQuestionOut(t *testing.T) []mailcheck.Question {
 	for _, q := range asked {
 		all.WriteString(q.User)
 	}
-	for _, said := range []string{"⟦signs that nobody sees: 2⟧ A\n\n⟦subject⟧", "⟦in no source⟧", "⟦only in their email⟧", "⟦only in what the agent says it read⟧",
+	for _, said := range []string{"⟦signs that nobody sees: 2⟧ A\n\n⟦subject⟧", "⟦in no source⟧", "⟦only in their email⟧", "⟦read, but in their words⟧", "⟦only in what the agent says it read⟧",
 		"⟦copied from their email:⟧", "⟦end of the copy⟧", "⟦their words⟧", "[...]", "outside the company", "own people",
 		"have not written", "an email of theirs", "The order", "read nothing", "saw it come from", "only the agent says so"} {
 		if !strings.Contains(all.String(), said) {

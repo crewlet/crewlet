@@ -162,26 +162,55 @@ func unpadded(group string) string {
 }
 
 // known are the numbers and links that stand in some texts.
-type known map[string]bool
+type known struct {
+	keys map[string]bool
+	// among are the only ones that are kept, where it is set: those of the email, which is
+	// short, and not all that somebody wrote for months.
+	among map[string]bool
+}
+
+// knownIn are the numbers and links of some texts.
+func knownIn(texts ...string) known {
+	k := known{keys: map[string]bool{}}
+	for _, text := range texts {
+		k.add(text)
+	}
+	return k
+}
+
+// of are none yet, and will be no other than those of k.
+func (k known) of() known { return known{keys: map[string]bool{}, among: k.keys} }
+
+func (k known) put(key string) {
+	if k.among == nil || k.among[key] {
+		k.keys[key] = true
+	}
+}
 
 // add takes up what stands in a text that bears something out. Nobody can tell in which way a
 // number of it was meant, so each way counts.
 func (k known) add(text string) {
-	for n := range numbers(text) {
-		k.addNumber(n)
-		for _, part := range n.parts() {
-			if !k.addNumber(part) {
-				for _, group := range part.groups { // a date
-					k[unpadded(group)] = true
+	for line := range strings.Lines(text) {
+		for n := range numbers(line) {
+			k.addNumber(n)
+			for _, part := range n.parts() {
+				if !k.addNumber(part) {
+					for _, group := range part.groups { // a date
+						k.put(unpadded(group))
+					}
 				}
 			}
 		}
+		k.addLinks(mailtext.Links(line))
 	}
-	for _, l := range mailtext.Links(text) {
-		k[l.Key] = true
+}
+
+func (k known) addLinks(links []mailtext.Link) {
+	for _, l := range links {
+		k.put(l.Key)
 		// A line of a table goes on behind an address and the comma or quote after it.
 		if end := strings.IndexAny(l.Key, ",;'"); end > 0 {
-			k[l.Key[:end]] = true
+			k.put(l.Key[:end])
 		}
 	}
 }
@@ -192,9 +221,9 @@ func (k known) addNumber(n number) bool {
 	isCode := strings.ContainsFunc(n.before+n.behind, unicode.IsDigit)
 	found := readings(n.groups, n.signs)
 	for _, reading := range found {
-		k[n.before+reading+n.behind] = true
+		k.put(n.before + reading + n.behind)
 		if !isCode {
-			k[reading] = true
+			k.put(reading)
 		}
 	}
 	return isCode || len(found) > 0
@@ -221,7 +250,7 @@ func (n number) parts() []number {
 // as the likeliest way to read it, or, where it is several numbers, with each of those.
 func (k known) has(n number) bool {
 	if found := readings(n.groups, n.signs); len(found) > 0 {
-		return k[n.before+found[0]+n.behind]
+		return k.keys[n.before+found[0]+n.behind]
 	}
-	return !slices.ContainsFunc(n.groups, func(g string) bool { return !k[unpadded(g)] })
+	return !slices.ContainsFunc(n.groups, func(g string) bool { return !k.keys[unpadded(g)] })
 }
