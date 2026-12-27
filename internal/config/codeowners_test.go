@@ -24,12 +24,14 @@ func TestARuleIsToldOfChecksThatAreNeverRead(t *testing.T) {
 	}{
 		"no code host":                          {"", "", "acme/api", none},
 		"a module nobody connected":             {installed, "", "acme/api", none},
+		"a module that hosts no code":           {moduletest.Installed, "  desk: {}\n", "acme/api", none},
 		"a module's":                            {installed, forge("Acme"), "acme/api", ""},
 		"another owner's there":                 {installed, forge("Acme"), "other/api", outside},
 		"an owner that only begins the same":    {installed, forge("Acme"), "acme-labs/api", outside},
 		"in the group it names":                 {installed, forge("acme/platform"), "Acme/Platform/api", ""},
 		"beside the group it names":             {installed, forge("acme/platform"), "acme/api", outside},
 		"behind a variable":                     {installed, forge(`"${GROUP}"`), "other/api", ""},
+		"in a group nobody named yet":           {installed, "  forge: {settings: {}}\n", "other/api", ""},
 		"GitHub's":                              {"", github, "acme/api", ""},
 		"outside GitHub, and there is a module": {installed, github + forge("other"), "other/api", ""},
 		"outside both":                          {installed, github + forge("other"), "third/api", outside},
@@ -58,7 +60,11 @@ func TestARuleIsToldOfChecksThatAreNeverRead(t *testing.T) {
 				}
 			}
 			if c.installed != "" {
-				if err := company.AttachModules(t.Context(), moduletest.Packages{moduletest.Digest: moduletest.Forge}); err != nil {
+				definition := moduletest.Forge
+				if c.installed == moduletest.Installed {
+					definition = moduletest.Desk
+				}
+				if err := company.AttachModules(t.Context(), moduletest.Packages{moduletest.Digest: definition}); err != nil {
 					t.Fatal(err)
 				}
 			}

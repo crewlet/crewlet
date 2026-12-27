@@ -322,6 +322,9 @@ func TestTheCompanysRepositoriesAreListedByHost(t *testing.T) {
 	if len(got) == 2 && (!errors.Is(got[1].Err, codehost.ErrUnreached) || len(got[1].Repositories) != 0) {
 		t.Errorf("the host that failed lists %+v", got[1])
 	}
+	if all := hostsOf(second, first).Connected(); len(all) != 2 || all[0].Connection != "forge" || all[1].Connection != "forge_eu" {
+		t.Errorf("the hosts are %+v", all)
+	}
 }
 
 // WHAT A DELIVERY SETTLES IS ASKED OF ITS OWN HOST.

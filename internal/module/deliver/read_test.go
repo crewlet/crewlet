@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/module"
 	"github.com/crewlet/crewlet/internal/module/deliver"
 )
@@ -47,6 +48,17 @@ func TestAMessageWithTwoMeaningsIsRefused(t *testing.T) {
 		if _, err := (deliver.Delivery{Body: []byte(body)}).Doc(p); err != nil {
 			t.Errorf("%s is refused: %v", name, err)
 		}
+	}
+}
+
+// TestAKeptDeliveryIsReadAsItCame holds what the event log has of a delivery to all that a
+// file may read of one: its body, and the words in its headers and its address.
+func TestAKeptDeliveryIsReadAsItCame(t *testing.T) {
+	t.Parallel()
+	d := deliver.Kept(types.RawWebhook{BodyRaw: []byte(`{"a": 1}`), Headers: map[string]string{"x-event": "merged"},
+		Query: map[string]string{"team": "core"}})
+	if string(d.Body) != `{"a": 1}` || d.Header.Get("X-Event") != "merged" || d.Query.Get("team") != "core" {
+		t.Errorf("it is read as %+v", d)
 	}
 }
 

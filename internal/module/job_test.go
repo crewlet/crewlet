@@ -52,7 +52,7 @@ func coding(t *testing.T, job string, replace ...string) []byte {
 // companysCode is what the company says of the made-up host.
 func companysCode(place string) (any, bool, error) {
 	v, ok := map[string]any{"company.org": "Acme", "company.own": "https://git.example.org:8443/code",
-		"company.groups": []any{"acme/platform/", "Beta"}}[place]
+		"company.groups": []any{"acme/platform/", "Beta", "ACME", " / "}}[place]
 	return v, ok, nil
 }
 
@@ -116,7 +116,13 @@ func TestAnAddressAtACodeHostIsReadAsTheFileSays(t *testing.T) {
 		"a page below that one":        {plain, "https://git.example.org:8443/code/acme/web/site/changes/7/files", "", "acme/web/site 7"},
 		"an issue with no dash":        {plain, "https://git.example.org:8443/code/acme/web/site/issues/7", "", ""},
 		"a commit with no dash":        {plain, "https://git.example.org:8443/code/acme/web/site/commits/0b8105039f", "", ""},
+		"a commit in capitals":         {plain, "https://git.example.org:8443/code/acme/web/site/commits/0B8105039F", "", ""},
+		"a whole one by SHA-256":       {plain, "https://git.example.org:8443/code/acme/web/site/commits/" + strings.Repeat("ab", 32), "", ""},
+		"a page below a commit":        {plain, "https://git.example.org:8443/code/acme/web/site/commits/0b8105039f/files", "", ""},
 		"a folder named as a commit's": {plain, "https://git.example.org:8443/code/acme/web/commits/tools", "acme/web/commits/tools", ""},
+		"one with too few digits":      {plain, "https://git.example.org:8443/code/acme/web/commits/0b8105", "acme/web/commits/0b8105", ""},
+		"one with too many digits": {plain, "https://git.example.org:8443/code/acme/web/commits/" + strings.Repeat("ab", 33),
+			"acme/web/commits/" + strings.Repeat("ab", 33), ""},
 	} {
 		t.Run(name, func(t *testing.T) {
 			path, ok := c.host.Repository(c.address, companysCode)
@@ -140,7 +146,7 @@ func TestAChangesPageIsWhereItIsReadFrom(t *testing.T) {
 		path, address, shown string
 	}{
 		{codeHostOf(t, owned), "Acme/a site", "https://code.example.com/Acme/a%20site/pull/42", "Acme/a site#42"},
-		{codeHostOf(t, grouped), "acme/web/site", "https://git.example.org:8443/code/acme/web/site/-/merge_requests/42", "acme/web/site!42"},
+		{codeHostOf(t, grouped), "acme/web/a site", "https://git.example.org:8443/code/acme/web/a%20site/-/merge_requests/42", "acme/web/a site!42"},
 	} {
 		address, err := c.host.Page(c.path, 42, companysCode)
 		if err != nil || address != c.address {
@@ -200,8 +206,12 @@ func TestNothingIsReadBeforeTheAddressIsKnown(t *testing.T) {
 	if owners := h.Owners(nothing); len(owners) != 0 {
 		t.Errorf("the owners are %q", owners)
 	}
-	if base, forms := h.Forms(nothing); base != "" || len(forms) != 0 {
-		t.Errorf("links under %q are drawn as %q", base, forms)
+	const under = "    under: [\"{company.org}\""
+	beside := codeHostOf(t, owned, under, "    issues: \"{company.own}/{owner}/{name}/issues/{number}\"\n"+under)
+	for which, h := range map[string]*CodeHost{"no page": h, "all but the issues": beside} {
+		if base, forms := h.Forms(nothing); base != "" || len(forms) != 0 {
+			t.Errorf("with %s known, links under %q are drawn as %q", which, base, forms)
+		}
 	}
 }
 
