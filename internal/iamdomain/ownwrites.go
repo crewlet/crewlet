@@ -138,11 +138,9 @@ func (o OwnPassword) Check(held []Credential) error {
 }
 
 // ChangeOwnPassword replaces the password its caller proved, under
-// [Writer.SetPassword]'s rules.
-func (w *Writer) ChangeOwnPassword(ctx context.Context, in OwnPassword) (
-	statelog.Result, error) {
-
-	return w.SetPassword(ctx, PasswordSet{
+// [Writer.SetPassword]'s rules, and answers the epoch their sessions ended at.
+func (w *Writer) ChangeOwnPassword(ctx context.Context, in OwnPassword) (Ended, error) {
+	return w.setPassword(ctx, PasswordSet{
 		PersonID: in.PersonID, CredentialID: in.CredentialID, Verifier: in.Verifier,
 		Check: func(p Person, _ Counters) error { return in.Check(p.Credentials) },
 		OpID:  in.OpID, Reason: in.Reason,

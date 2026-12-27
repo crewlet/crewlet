@@ -333,15 +333,15 @@ func TestGoldenANoActionAfterAMeetsCallIsRefusedInsideTheRound(t *testing.T) {
 }
 
 // A NO_ACTION MADE BEFORE THE RUN ACTED IS CORRECTED BY THE CHECK. Accepted
-// when made, as it was true then, and followed by a meet's call: the
-// collection's replay against the round's calls must take it as the run's own
-// account (refused there, the round would be rescued as one that submitted
-// nothing), and turn.Check corrects it from the same record, naming the call,
-// so the next run reports what the turn did.
+// when made, as it was true then, and followed by a meet's call: the collection
+// takes it as the run's own account (held to the round's calls there, the round
+// would be rescued as one that submitted nothing), and turn.Check corrects it
+// from the same record, naming the call, so the next run reports what the turn
+// did.
 //
-// Mutation: refuse the no_action in decodeWork rather than at the live
-// submission alone, and the replay rescues round one, whose rescue the
-// reviewer judges, ending the turn after one run.
+// Mutation: refuse the no_action in readWork rather than at the live submission
+// alone, and the collection rescues round one, whose rescue the reviewer judges,
+// ending the turn after one run.
 func TestGoldenANoActionMadeBeforeTheRunActedIsCorrectedByTheCheck(t *testing.T) {
 	t.Parallel()
 	prov := &scriptedProvider{

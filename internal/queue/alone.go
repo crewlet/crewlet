@@ -194,6 +194,10 @@ type Dispatch[T any] struct {
 	// waiting is lane mail that did not fit what the drain still holds, in order
 	// ([Dispatch.Join]).
 	waiting []T
+	// hurried is the keys a person's message had no room to join ([Dispatch.Gather]).
+	// AGED AMONG THE PEOPLE'S TURNS, never after them, or a person with a turn of older
+	// mail would wait for as long as others write.
+	hurried map[string]bool
 }
 
 // NewDispatch is a drain's items, partitioned by key and ordered. size is what one
@@ -250,6 +254,78 @@ func (d *Dispatch[T]) Join(lane []T) {
 	d.admit()
 }
 
+// Gather decides, BEFORE EVERY PARTITION RUNS, what goes with the mail a drain holds of
+// what its consumer keeps: kept, taken in hand and not run. NOTHING OVERTAKES WITHIN A
+// CONVERSATION, so each the drain holds mail of takes what is kept of it, by the events'
+// instants as [OrderForDispatch] has them, up to one turn of maxBatch and [MaxDrainBytes].
+//
+// joins is what goes in, for the consumer to keep no more and to [Dispatch.Take]; later
+// what had no room, which has left the drain and is the consumer's to keep, unspent,
+// behind what goes ahead of it. A conversation the drain holds nothing of is not looked
+// at, and none waits for another's. It asks for no [Attempt], as [Dispatch.Next] does not.
+func (d *Dispatch[T]) Gather(kept []T, maxBatch int) (joins, later []T) {
+	held := map[string][]T{}
+	for _, item := range d.Rest() {
+		held[d.keyOf(item)] = nil
+	}
+	isKept := map[*events.Event]bool{}
+	for _, item := range kept {
+		if key := d.keyOf(item); d.Holds(item) {
+			held[key] = append(held[key], item)
+			isKept[d.eventOf(item)] = true
+		}
+	}
+	for _, item := range d.Rest() {
+		if key := d.keyOf(item); held[key] != nil {
+			held[key] = append(held[key], item)
+		}
+	}
+	leaves := map[*events.Event]bool{}
+	d.hurried = map[string]bool{}
+	for key, items := range held {
+		slices.SortStableFunc(items, func(a, b T) int {
+			return d.eventOf(a).Timestamp.Compare(d.eventOf(b).Timestamp)
+		})
+		turn := NewFilling(maxBatch)
+		for _, item := range items {
+			ev, fits := d.eventOf(item), turn.Takes(d.size(item), 0)
+			if !fits && Prioritized(ev) {
+				d.hurried[key] = true
+			}
+			switch {
+			case fits && isKept[ev]:
+				joins = append(joins, item)
+			case !fits && !isKept[ev]:
+				later = append(later, item)
+				leaves[ev] = true
+			}
+		}
+	}
+	left := func(item T) bool { return leaves[d.eventOf(item)] }
+	for i := range d.parts {
+		d.parts[i].Items = slices.DeleteFunc(d.parts[i].Items, left)
+	}
+	d.parts = slices.DeleteFunc(d.parts, func(p Partition[T]) bool { return len(p.Items) == 0 })
+	d.waiting = slices.DeleteFunc(d.waiting, left)
+	return joins, later
+}
+
+// Take plans what [Dispatch.Gather] had join.
+func (d *Dispatch[T]) Take(joins []T) {
+	if len(joins)+len(d.hurried) > 0 {
+		d.plan(append(joins, d.planned()...))
+	}
+	d.admit()
+}
+
+// Holds reports whether the drain holds mail of item's conversation, not dispatched yet.
+func (d *Dispatch[T]) Holds(item T) bool {
+	key := d.keyOf(item)
+	return slices.ContainsFunc(d.Rest(), func(held T) bool { return d.keyOf(held) == key })
+}
+
+func (d *Dispatch[T]) keyOf(item T) string { return safeKey(d.eventOf(item), d.key) }
+
 // admit plans what of the waiting lane mail fits now, as mail joins and as a turn
 // has run: never in [Dispatch.Next], which a backend may call under the lock an
 // attempt is read with. An empty drain leaves none waiting: it holds nothing of any
@@ -291,17 +367,17 @@ func (d *Dispatch[T]) held() int {
 	return total
 }
 
-// Replace puts with in the place of the first item not dispatched yet that is
-// the same, reporting whether there was one.
-func (d *Dispatch[T]) Replace(same func(T) bool, with T) bool {
+// Replace puts what with makes of it in the place of the first item not dispatched yet
+// that is the same, reporting whether there was one.
+func (d *Dispatch[T]) Replace(same func(T) bool, with func(T) T) bool {
 	for _, p := range d.parts {
 		if i := slices.IndexFunc(p.Items, same); i >= 0 {
-			p.Items[i] = with
+			p.Items[i] = with(p.Items[i])
 			return true
 		}
 	}
 	if i := slices.IndexFunc(d.waiting, same); i >= 0 {
-		d.waiting[i] = with
+		d.waiting[i] = with(d.waiting[i])
 		return true
 	}
 	return false
@@ -385,7 +461,10 @@ func (d *Dispatch[T]) endTrial(key string) []T {
 func (d *Dispatch[T]) plan(items []T) {
 	var parts []Partition[T]
 	for _, p := range PartitionByKey(items, d.key, d.eventOf) {
-		parts = append(parts, d.divide(p)...)
+		for _, part := range d.divide(p) {
+			part.Hurried = d.hurried[p.Key]
+			parts = append(parts, part)
+		}
 	}
 	d.parts = OrderForDispatch(parts, d.eventOf)
 	d.longestUntriedFirst()

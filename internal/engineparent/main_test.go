@@ -367,8 +367,8 @@ func (e *engine) failed(why engineparent.Failure, next ...string) int {
 // playCaretaker says what it was told and stands in until it is let go, and for what. Its
 // engine's arguments name what else it does: stay for good; have the engine started, as one
 // does that its node was told to restart, at once or once the node is stopped; have it stopped,
-// as one does that its node was told that; end without a word; or, once, ask to be followed by
-// another. It never returns.
+// as one does that its node was told that; say what the next engine is started from; end without a
+// word; or, once, ask to be followed by another. It never returns.
 func playCaretaker(args []string) {
 	parent, err := engineparent.Of()
 	if err != nil {
@@ -388,6 +388,9 @@ func playCaretaker(args []string) {
 	} else {
 		say("%s: %s [%s], tried %d.", strings.Join(args, ","), w.Error, w.Version, w.Tries)
 		say("since %d next %d", w.Since.UnixNano(), w.Next.UnixNano())
+	}
+	if slices.Contains(args, "names") {
+		say("the next engine is started from %s", engineparent.NextProgram())
 	}
 	if slices.Contains(args, "ends") {
 		os.Exit(failing)

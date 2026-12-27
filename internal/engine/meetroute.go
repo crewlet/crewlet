@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"slices"
 	"strconv"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -564,7 +565,8 @@ func (e *Engine) meetStamp(ctx context.Context, handle string, ev *events.Event,
 	}
 	return func(run sandbox.PendingRun) steer.Wake {
 		w := e.stamped(wake, run, o, func(as wakeOrigin) bool { return e.writesAsLead(ctx, handle, run, as) })
-		w.Meet, w.Seq, w.MeetSince = msg.MeetID.String(), msg.Seq, msg.Since
+		w.Meet, w.Seq, w.MeetKind = msg.MeetID.String(), msg.Seq, msg.Kind
+		w.MeetSince, w.MeetAwaits = msg.Since, msg.Awaits
 		if _, turn, err := meet.ParseKey(msg.From); err == nil && turn != "" {
 			// A RUN'S OWN MESSAGE names its writer by its key, the name an
 			// answer addresses it by: its seat's name would be the reader's own.
@@ -648,7 +650,7 @@ func (e *Engine) fileMeetNote(ctx context.Context, msg *types.MeetMessage,
 	}
 	_, err = e.runSteers.store.FileWake(ctx, v.run.TurnID, sandbox.WakeFiling{Launch: v.run.LaunchID,
 		Wake: sealed, Room: sandbox.RoomMeet,
-		Meet: sandbox.MeetMove{ID: msg.MeetID, Join: v.joins, Leave: msg.Closing}})
+		Meet: sandbox.MeetMove{ID: msg.MeetID, Join: v.joins, Leave: msg.Kind == types.MeetKindClosing}})
 	return err
 }
 
@@ -698,19 +700,26 @@ func (e *Engine) leaveMeet(ctx context.Context, id uuid.UUID, key string, why me
 
 // leaveMeetIf is [Engine.leaveMeet] where key's place in the meet passes mine
 // (nil passes every place): a run's ending leaves only the place its own run
-// holds. A leave that leaves fewer than two participants in the meet closes
-// it, everyone_left, in the same write ([meet.Meet.LeaveSaid]): the engine's word
-// to whoever is left says both, so its run hears the close.
+// holds. A leave the rest waited for, or that leaves fewer than two of them, closes the
+// meet in the same write ([meet.Meet.LeaveSaid]): the engine's word to whoever is left
+// says both, so its run hears the close. One the meet goes on without a word of is
+// recorded alone.
 func (e *Engine) leaveMeetIf(ctx context.Context, id uuid.UUID, key string, why meet.Reason,
 	mine func(meet.Participant) bool) bool {
 
+	var unsaid *types.MeetLeft
 	at := e.runSteers.now().UTC()
 	m, err := e.changeMeet(ctx, id, func(m meet.Meet) (meet.Meet, error) {
 		if p, ok := m.Participant(key); ok && mine != nil && !mine(p) {
 			return m, meet.ErrNoChange
 		}
-		return m.LeaveSaid(key, why, at)
+		next, row, err := m.LeaveSaid(key, why, at)
+		unsaid = row
+		return next, err
 	}, changedAt(key, meet.StateLeft, at))
+	if err == nil && unsaid != nil {
+		e.publishMeetRow(ctx, meetWriter{}, unsaid)
+	}
 	e.sayOwed(ctx, m, wordSaid{})
 	switch {
 	case err == nil, errors.Is(err, meet.ErrNoChange), errors.Is(err, meet.ErrClosed),
@@ -764,13 +773,12 @@ func (e *Engine) settleMeet(ctx context.Context, handle string, ev *events.Event
 
 // meetSent is what one message's send did: its seq, whom it addressed
 // ([meetAddressees]), which of the joined may not have been handed it
-// ([Engine.deliverMeet]), and whether it spent the budget, so the engine closed the
-// meet behind it.
+// ([Engine.deliverMeet]), and the meet as it left it, closed where it was the last.
 type meetSent struct {
 	meetAddressed
 	Seq     int
 	Unheard []string
-	Closed  bool
+	Meet    meet.Meet
 }
 
 // meetAddressed is every participant a message addressed, by key: the joined, it
@@ -791,47 +799,55 @@ type meetAbsent struct {
 
 // sendMeet numbers msg in m's record, publishes its row as by, and delivers it
 // to every joined participant it addresses by key (an empty To is everyone in
-// it but its writer). A seat's message that spends the budget is followed, in the same
-// write, by the engine's closing word and the close, sent after it whatever became
-// of it.
+// it but its writer). What a participant's message comes to is written with it
+// ([meet.Meet.SendSaid]), and the engine's word of that is sent after it whatever became
+// of it: to all but its writer, whose own call says the meet is over.
 func (e *Engine) sendMeet(ctx context.Context, by meetWriter, m meet.Meet, msg types.MeetMessage) (meetSent, error) {
+	return e.sendMeetUnless(ctx, by, m, msg, nil)
+}
+
+// sendMeetUnless is [Engine.sendMeet] for a message that hold (nil for none) keeps back
+// in the same write, the record as hold leaves it ([meet.Meet.HoldUnread]): nothing is
+// numbered then, a seq of 0 and no error. [meet.ErrNoChange] from hold lets it go.
+func (e *Engine) sendMeetUnless(ctx context.Context, by meetWriter, m meet.Meet, msg types.MeetMessage,
+	hold func(meet.Meet, time.Time) (meet.Meet, error)) (meetSent, error) {
+
 	var seq int
 	at := e.runSteers.now().UTC()
 	final, err := e.changeMeet(ctx, m.ID, func(cur meet.Meet) (meet.Meet, error) {
 		seq = 0
-		next, n, err := cur.Send(msg.From, msg.To, msg.AsksAnswer, msg.Closing, at)
-		if err != nil {
-			return meet.Meet{}, err
+		if hold != nil {
+			if held, err := hold(cur, at); !errors.Is(err, meet.ErrNoChange) {
+				return held, err
+			}
 		}
+		next, n, err := cur.SendSaid(msg.From, msg.To, msg.AsksAnswer, msg.Kind, at)
 		seq = n
-		if msg.From == "" || next.Used < next.Budget {
-			return next, nil
-		}
-		return next.CloseSaid("", meet.CloseBudget, at)
+		return next, err
 	}, func(cur meet.Meet) bool {
-		if p, in := cur.Participant(msg.From); in {
+		p, in := cur.Participant(msg.From)
+		switch {
+		case !cur.LastAt.Equal(at):
+			seq = 0
+			return hold != nil && in && p.At.Equal(at)
+		case in:
 			seq = p.Spoke
-		} else {
+		default:
 			seq = cur.Seq
 		}
-		return cur.LastAt.Equal(at)
+		return true
 	})
 	defer func() { e.sayOwed(ctx, final, wordSaid{}) }()
-	if err != nil {
-		return meetSent{}, err
+	if err != nil || seq == 0 {
+		return meetSent{Meet: final}, err
 	}
-	row := meet.MessageSent(final.ID, seq, msg.From, msg.To, msg.Text, msg.AsksAnswer, msg.Closing)
+	row := meet.MessageSent(final.ID, seq, msg.From, msg.To, msg.Text, msg.AsksAnswer, msg.Kind)
 	e.publishMeetRow(ctx, by, &row)
-	said := final.Message(seq, msg.From, msg.FromTurn, msg.To, msg.Text, msg.AsksAnswer, msg.Closing)
-	sent := meetSent{meetAddressed: meetAddressees(final, msg.From, msg.To), Seq: seq, Closed: !final.Open()}
+	said := final.Message(seq, msg.From, msg.FromTurn, msg.To, msg.Text, msg.AsksAnswer, msg.Kind)
+	sent := meetSent{meetAddressed: meetAddressees(final, msg.From, msg.To), Seq: seq, Meet: final}
 	sent.Unheard, err = e.deliverMeet(ctx, final, said, by, sent.To)
 	return sent, err
 }
-
-// meetBudgetWord is the engine's closing word on a meet whose messages are
-// spent: where its outcome goes now.
-const meetBudgetWord = "This meet's messages are spent, so the engine closed it. The caller writes the " +
-	"outcome where the work lives."
 
 // meetAddressees is whom a message from from to to addresses in m, an empty to
 // being everyone but from.
@@ -855,13 +871,13 @@ func meetAddressees(m meet.Meet, from string, to []string) meetAddressed {
 }
 
 // deliverMeet publishes msg of m to each participant of to, by key, one wake
-// each on its seat's inbox naming it ([types.MeetMessage.For]), under the id
-// the meet, seq and key derive, so a retried delivery is the same delivery: a
-// partition of its own, decided alone, on the meet's conversation. A
-// participant's message is one hop past by, its writer's seat, as a meet's
-// start is past its caller, so a turn it starts is held to the depth cap; the
-// engine's word carries no hop and starts no turn. It answers who may not have been
-// handed it, by key, with why: a wake whose publish got no answer may be there.
+// each on its seat's inbox naming it ([types.MeetMessage.For]) and the outcome m waits
+// for its word on, under the id the meet, seq and key derive, so a retried delivery is
+// the same delivery: a partition of its own, decided alone, on the meet's conversation.
+// A participant's message is one hop past by, its writer's seat, as a meet's start is
+// past its caller, so a turn it starts is held to the depth cap; the engine's word
+// carries no hop and starts no turn. It answers who may not have been handed it, by key,
+// with why: a wake whose publish got no answer may be there.
 func (e *Engine) deliverMeet(ctx context.Context, m meet.Meet, msg types.MeetMessage, by meetWriter,
 	to []string) ([]string, error) {
 
@@ -884,7 +900,7 @@ func (e *Engine) deliverMeet(ctx context.Context, m meet.Meet, msg types.MeetMes
 			missed(key, err)
 			continue
 		}
-		msg.For = key
+		msg.For, msg.Awaits = key, m.Awaits(key)
 		ev := events.New(msg, tracing.TraceOf(ctx))
 		ev.ID = meetDeliveryID(m, msg.Seq, key)
 		ev.Source = types.MeetSeatOf(msg.From)

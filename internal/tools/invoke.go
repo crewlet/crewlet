@@ -14,16 +14,16 @@ import (
 
 // ---- the one way a tool is called (ADR-0059) ------------------------------ //
 //
-// EVERY CALLER CALLS A TOOL THROUGH [Invoke]: a phase's surface, the operator
-// surface (an operator's assistant over /operator/mcp and the work API's
-// dispatch), and a replay of a run's submission. So a first-party call is
-// held to its tool's schema whoever makes it, and a caller added later
-// inherits the check by calling a tool at all: a test walks the tree and
-// refuses a tool's Call or CallForTurn invoked anywhere else (a tool
-// delegating to its own variant, and a wrapper forwarding to the tool it
-// wraps, excepted). A seat's executor run is a phase's surface too: every call
-// its harness makes over the tool bridge (internal/api/mcpbridge) is admitted to
-// the run's surface and comes here, with no check of the bridge's own.
+// EVERY CALLER CALLS A TOOL THROUGH [Invoke]: a phase's surface, and the
+// operator surface (an operator's assistant over /operator/mcp and the work
+// API's dispatch). So a first-party call is held to its tool's schema whoever
+// makes it, and a caller added later inherits the check by calling a tool at
+// all: a test walks the tree and refuses a tool's Call or CallForTurn invoked
+// anywhere else (a tool delegating to its own variant, and a wrapper forwarding
+// to the tool it wraps, excepted). A seat's executor run is a phase's surface
+// too: every call its harness makes over the tool bridge (internal/api/mcpbridge)
+// is admitted to the run's surface and comes here, with no check of the bridge's
+// own.
 
 // Invocation is one call of a tool, as its caller makes it.
 type Invocation struct {
@@ -109,22 +109,27 @@ type Dropping interface {
 // droppable is faults with each misread of an argument that tool drops, through
 // every [Wrapper] around it, as one the tool decides.
 func droppable(tool Callable, faults []ArgFault) []ArgFault {
-	for tool != nil {
-		if d, ok := tool.(Dropping); ok {
-			for i, f := range faults {
-				if f.Finding == Misread && slices.ContainsFunc(d.Drops(), f.in) {
-					faults[i].Finding = Outside
-				}
-			}
-			return faults
+	d, ok := declaring[Dropping](tool)
+	if !ok {
+		return faults
+	}
+	for i, f := range faults {
+		if f.Finding == Misread && slices.ContainsFunc(d.Drops(), f.in) {
+			faults[i].Finding = Outside
 		}
-		w, ok := tool.(Wrapper)
-		if !ok {
-			return faults
-		}
-		tool = w.Unwrap()
 	}
 	return faults
+}
+
+// Citing is a tool some of whose arguments name tools its caller called, one or a
+// list: `submit_work`'s deliveries, `atlas_record`'s seen_in. A harness shows its
+// model a tool under a name of its own making (`mcp__<server>__<tool>`), so what
+// serves its calls reads each as the tool's own name BEFORE the call is made and
+// recorded ([Surface.Cites]; internal/api/mcpbridge), and no tool keeps a rule of its
+// own for a name.
+type Citing interface {
+	// Cites names those arguments, by their key at the top of the call.
+	Cites() []string
 }
 
 // withImages is a tool's answer as it may be sent: the answer itself, or, where

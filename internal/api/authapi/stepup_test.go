@@ -178,6 +178,22 @@ func TestAStepUpThatCannotEndWhatItReplacesChangesNothing(t *testing.T) {
 			t.Errorf("opened %+v beside a session it could not end", r.estate.starts)
 		}
 	})
+	// A CLOSE NOBODY CAN CONFIRM may not have landed, or may have been refused.
+	// Mutation: open the replacement whatever the close's outcome.
+	t.Run("nobody can say the close landed", func(t *testing.T) {
+		t.Parallel()
+		r := newStepUpRig(t, session.RowValid)
+		r.estate.unresolved = map[string]bool{"CloseSession": true}
+		rec := r.stepUp(t)
+		var body map[string]any
+		_ = json.Unmarshal(rec.Body.Bytes(), &body)
+		if rec.Code != http.StatusServiceUnavailable || body["outcome"] != httpjson.OutcomeUnknown {
+			t.Errorf("answered %d %v, want 503 and an unknown outcome", rec.Code, body)
+		}
+		if len(r.estate.starts) != 0 {
+			t.Errorf("opened %+v beside a session nobody can say ended", r.estate.starts)
+		}
+	})
 	// A CLOSE THAT LOST ITS RACE is the step-up made again, told in the
 	// words for a gesture: the person has nothing to look at again.
 	// Mutation: answer it through writeFailed and the sentence goes red.

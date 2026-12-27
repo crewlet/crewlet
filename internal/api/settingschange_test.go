@@ -65,8 +65,8 @@ func patchSettings(t *testing.T, a *api.App, path, body string, header map[strin
 // status as well; only a change that restarts it is on the record, by the settings it names and nothing else that it says.
 //
 // Mutations: read the patch into floats; make a check a change; leave the tag out, or its quotes in; answer 202 to a change
-// that does nothing, or say nothing of one that somebody has to have it keep; record a check, what a setting holds, or what
-// is none.
+// that does nothing, or say nothing of one that somebody has to have it keep, or of when the node tries it; record a check,
+// what a setting holds, or what is none.
 func TestAChangeReachesTheNodeAsItWasAskedFor(t *testing.T) {
 	t.Parallel()
 	var out engine.SettingsChanged
@@ -90,13 +90,13 @@ func TestAChangeReachesTheNodeAsItWasAskedFor(t *testing.T) {
 		status  int
 		changed bool
 	}{
-		{"", nil, engine.SettingsChanged{Node: "node-b", Moves: moves, Warnings: warnings, NeedsKeeping: true, Away: away},
-			change(engine.SettingsChange{}), http.StatusAccepted, true},
+		{"", nil, engine.SettingsChanged{Node: "node-b", Moves: moves, Warnings: warnings, NeedsKeeping: true,
+			TriedBy: engine.TriedByRestart, Away: away}, change(engine.SettingsChange{}), http.StatusAccepted, true},
 		{"&now=true&force=true", map[string]string{"If-Match": `"abc123"`, "Content-Type": "application/json"},
-			engine.SettingsChanged{Node: "node-b", Moves: moves, Warnings: warnings, Away: away},
+			engine.SettingsChanged{Node: "node-b", Moves: moves, Warnings: warnings, TriedBy: engine.TriedByStart, Away: away},
 			change(engine.SettingsChange{Now: true, Force: true, Base: "abc123"}), http.StatusAccepted, true},
 		{"&dry_run=true&now=false", map[string]string{"If-Match": "abc123"},
-			engine.SettingsChanged{Node: "node-b", Moves: moves, Warnings: warnings},
+			engine.SettingsChanged{Node: "node-b", Moves: moves, Warnings: warnings, TriedBy: engine.TriedByNextStart},
 			change(engine.SettingsChange{Check: true, Base: "abc123"}), http.StatusOK, true},
 		{"&dry_run=false", map[string]string{"If-Match": "*"},
 			engine.SettingsChanged{Node: "node-b", Moves: []config.SettingMove{}, Warnings: []config.CheckedWarning{}},
@@ -111,6 +111,9 @@ func TestAChangeReachesTheNodeAsItWasAskedFor(t *testing.T) {
 		if _, said := body["away"].(map[string]any); rec.Code != tc.status || said != restarts || body["node"] != "node-b" ||
 			body["changed"] != tc.changed || body["needs_keeping"] != tc.out.NeedsKeeping || rec.Header().Get("Cache-Control") != "no-store" {
 			t.Errorf("%q is answered %d %v, want %d and what the node says of itself", tc.query, rec.Code, body, tc.status)
+		}
+		if tried, _ := body["tried_by"].(string); tried != string(tc.out.TriedBy) {
+			t.Errorf("%q is answered as tried by %q, want by %q", tc.query, tried, tc.out.TriedBy)
 		}
 		moved, warned := []any{}, []any{}
 		if tc.changed {
@@ -176,7 +179,7 @@ func TestARequestThatDoesNotSayWhatItChangesIsRefused(t *testing.T) {
 		"settings that are a list": {node, `{"settings": []}`, nil, http.StatusBadRequest, "invalid_body"},
 		"a key beside them":        {node, `{"settings": {}, "dry_run": true}`, nil, http.StatusBadRequest, "invalid_body"},
 		"a body cut short":         {node, `{"settings": {`, nil, http.StatusBadRequest, "invalid_body"},
-		"a body past the bound": {node, `{"settings": {"node": {"owner": "` + strings.Repeat("a", 256<<10) + `"}}}`, nil,
+		"a body past the bound": {node, `{"settings": {"node": {"managed_by": "` + strings.Repeat("a", 256<<10) + `"}}}`, nil,
 			http.StatusRequestEntityTooLarge, "body_too_large"},
 		"a JSON patch": {node, fine, map[string]string{"Content-Type": "application/json-patch+json"},
 			http.StatusUnsupportedMediaType, "unsupported_patch_media_type"},
@@ -226,7 +229,7 @@ func TestEveryRefusalOfAChangeIsAnsweredAsItIs(t *testing.T) {
 				"segments": []any{"node", "max_concurrent"}, "kind": "out_of_range", "message": "node.max_concurrent: at least 1"}}}},
 		{&config.ProcedureError{Moves: moves}, http.StatusConflict, "node_settings_procedure", "store.path",
 			map[string]any{"settings": []any{"store.path", "secrets.keys"}}},
-		{engine.ErrSettingsMoved, http.StatusPreconditionFailed, "version_moved", "If-Match", nil},
+		{engine.ErrSettingsMoved, http.StatusPreconditionFailed, "version_moved", "since they were read", nil},
 		{kept(engine.SettingsManaged), http.StatusConflict, "node_settings_managed", "Ansible writes the file", map[string]any{"change": theirs}},
 		{kept(engine.SettingsUnwritable), http.StatusConflict, "node_settings_unwritable", "folder is read-only", map[string]any{"change": theirs}},
 		{kept(engine.SettingsShared), http.StatusConflict, "node_settings_shared", "", map[string]any{"change": theirs}},
@@ -239,6 +242,8 @@ func TestEveryRefusalOfAChangeIsAnsweredAsItIs(t *testing.T) {
 		// And as an order is refused.
 		{&engine.OthersAway{Nodes: []coord.NodeAway{{Node: "node-c", Reason: coord.AwayRestart}}}, http.StatusConflict, "nodes_away",
 			"node-c is restarting", map[string]any{"actions": []any{"wait", "force"}}},
+		{&engine.HoldsMore{Refusal: &engine.OthersAway{Nodes: []coord.NodeAway{{Node: "node-c", Reason: coord.AwayRestart}}},
+			Lacking: []string{"node-d"}}, http.StatusConflict, "nodes_away", "node-c is restarting", nil},
 		{&engine.RolesNeedNode{Node: "node-b", Roles: []placement.NodeRole{placement.RoleWorkers}}, http.StatusConflict, "node_needed",
 			`"workers"`, map[string]any{"actions": []any{"wait", "force"}}},
 		{fmt.Errorf("%w (node-b: it isn't at work)", engine.ErrNodeNotRunning), http.StatusNotFound, "node_not_running", "it isn't at work", nil},
@@ -261,6 +266,9 @@ func TestEveryRefusalOfAChangeIsAnsweredAsItIs(t *testing.T) {
 				if !reflect.DeepEqual(body[name], tc.more[name]) {
 					t.Errorf("%v is answered with the %s %v, want %v", tc.err, name, body[name], tc.more[name])
 				}
+			}
+			if _, force := tc.more["actions"]; force && !strings.Contains(hint, "force node-b") {
+				t.Errorf("%v is answered with the hint %q, want it to name the node that is forced", tc.err, hint)
 			}
 			if other, said := hints[hint]; said && other != tc.code && tc.code != "node_settings_by_hand" {
 				t.Errorf("%s and %s have a person do the same: %q", other, tc.code, hint)

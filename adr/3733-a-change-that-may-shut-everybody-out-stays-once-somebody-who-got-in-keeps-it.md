@@ -9,6 +9,7 @@
   - `internal/engine.TestANodeSaysWhichChangeHasToBeKept`
   - `internal/engine.TestANodeKeepsAChangeForWhoeverMayMakeIt`
   - `internal/engine.TestANodeGoesBackFromAChangeThatNobodyKeeps`
+  - `internal/engine.TestANodeThatGoesBackKeepsWhatItsCopiesAloneHold`
   - `internal/engine.TestANodeThatWasToldToGoIsLeftToThat`
   - `internal/engine.TestARestartIsCheckedWithTheFileItGoesBackTo`
   - `internal/api.TestANodeIsToldToKeepItsSettings`
@@ -39,14 +40,20 @@ change moved what only they may change. That is what has to hold, since whoever 
 take the change back too. Nothing else is taken for it.
 
 **A node that has company asks nobody.** Whoever gets in to another one can change this one back.
-Who else takes requests is read as the change is judged, and where that can't be told, the node
-asks.
+Who else takes requests is read as the change is judged, and again as the node is at work with
+it: one that was stopped tries it whenever somebody starts it, and may be alone by then. Where
+either finds nobody, or can't be told, the node asks.
 
 **Going back is a restart like any other**: the rest of the fleet has to spare the node, and the
 file has to be one it would start with. For the rest of the fleet it waits ten more minutes and
 then goes all the same, since nobody may get in to end what holds it, a node that was stopped for
 a week say. A start that would fail holds it for good. A node that nobody gets in to still does
 the work of its agents, and one that is down does nothing.
+
+**So does another node's copy that is known to lack messages** which this node's own copy holds:
+going could lose them, and nobody was asked. Where no look can tell any more, the node goes ten
+minutes after the last one that could, and logs that messages may be lost. A copy that nobody can
+look at may be one of a node that never comes back, and would hold this one for good.
 
 ## Why the obvious alternatives are wrong
 

@@ -424,19 +424,19 @@ func TestAFailureTheProfileNamesIsSaidBeforeTheRoute(t *testing.T) {
 // times out inside its tool call.
 func TestTheClockStopsWhileAToolRuns(t *testing.T) {
 	t.Parallel()
-	// The first stretch is the harness's start too — a race-built binary, its
-	// relay and the listing — so the limit leaves that room on a loaded
-	// runner, where 700ms was within reach of a start alone.
-	limit := 1500 * time.Millisecond
 	t.Run("a call longer than the limit", func(t *testing.T) {
 		t.Parallel()
+		// The first stretch is the harness's start too — a race-built binary, its
+		// relay and the listing — so the limit leaves that room on a loaded
+		// runner, where a start alone has taken over 2 s.
+		const limit = 10 * time.Second
 		p := fakeClaude(t, fakeScript{Responses: []fakeResponse{
 			{Text: "working", Calls: []fakeCall{{Name: "slow"}}, Usage: fakeUsage{Input: 1, Output: 1}},
 			{Text: "done", Usage: fakeUsage{Input: 1, Output: 1}},
 		}}, func(c *Config) { c.Timeout = limit })
 		host := newTestHost(t, "slow")
 		host.handle("slow", func(context.Context, map[string]any) (string, bool) {
-			time.Sleep(3 * limit)
+			time.Sleep(limit + time.Second)
 			return "finished", false
 		})
 		comp, err := p.Complete(t.Context(), phase(host))
@@ -455,6 +455,8 @@ func TestTheClockStopsWhileAToolRuns(t *testing.T) {
 	})
 	t.Run("a silent stretch past it", func(t *testing.T) {
 		t.Parallel()
+		// Reached whenever the harness is up, so it may be short.
+		const limit = 1500 * time.Millisecond
 		p := fakeClaude(t, fakeScript{Responses: []fakeResponse{
 			{Text: "thinking", SilentMS: int(4 * limit / time.Millisecond), Usage: fakeUsage{Input: 1, Output: 1}},
 		}}, func(c *Config) { c.Timeout = limit })

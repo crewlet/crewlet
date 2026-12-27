@@ -185,7 +185,7 @@ var contract = []Entry{
 	{"MEET_REASONS", ReadLiteral, "internal/meet.TestTheDashboardKnowsEveryMeetCode"},
 	{"MEET_CLOSE_REASONS", ReadLiteral, "internal/meet.TestTheDashboardKnowsEveryMeetCode"},
 	{"MEET_PARTICIPANT_STATES", ReadLiteral, "internal/meet.TestTheDashboardKnowsEveryMeetCode"},
-	{"MEET_VERDICTS", ReadLiteral, "internal/meet.TestTheDashboardKnowsEveryMeetCode"},
+	{"MEET_MESSAGE_KINDS", ReadLiteral, "internal/meet.TestTheDashboardKnowsEveryMeetCode"},
 
 	// named.ts
 	{"NAMED_REF_KINDS", ReadLiteral, "internal/api/queries.TestTheDashboardNamesWhatTheEngineNames"},
@@ -1079,6 +1079,22 @@ var contract = []Entry{
 	{"OBJECT_AUDIT_INTERVAL_SECONDS", ReadScalar, "internal/api.TestTheDashboardStatesTheCollectorsCadence"},
 	{"MACHINE_HOLDINGS", ReadLiteral, "internal/api.TestTheDashboardKnowsEverythingAVolumeHolds"},
 	{"MACHINE_WINDOWS", ReadLiteral, "internal/api.TestTheDashboardAsksForEveryWindowOfAHistory"},
+
+	// nodeSettings.ts
+	{"SETTING_CLASSES", ReadLiteral, "internal/api.TestTheDashboardReadsExactlyANodesSettings"},
+	{"SETTING_TYPES", ReadLiteral, "internal/api.TestTheDashboardReadsExactlyANodesSettings"},
+	{"SETTING_SOURCES", ReadLiteral, "internal/api.TestTheDashboardReadsExactlyANodesSettings"},
+	{"SETTINGS_CHANGE_STATES", ReadLiteral, "internal/api.TestTheDashboardReadsExactlyANodesSettings"},
+	{"SETTINGS_TRIERS", ReadLiteral, "internal/api.TestTheDashboardReadsExactlyANodesSettings"},
+	{"SETTINGS_TRIAL_MS", ReadScalar, "internal/api.TestTheDashboardReadsExactlyANodesSettings"},
+	{"NodeSetting", ReadInterface, "internal/api.TestTheDashboardReadsExactlyANodesSettings"},
+	{"NodeSettingInForce", ReadInterface, "internal/api.TestTheDashboardReadsExactlyANodesSettings"},
+	{"NodeSettingsRefusal", ReadInterface, "internal/api.TestTheDashboardReadsExactlyANodesSettings"},
+	{"NodeSettingsChange", ReadInterface, "internal/api.TestTheDashboardReadsExactlyANodesSettings"},
+	{"NodeSettings", ReadInterface, "internal/api.TestTheDashboardReadsExactlyANodesSettings"},
+	{"NodeSettingsChanged", ReadInterface, "internal/api.TestTheDashboardReadsExactlyANodesSettings"},
+	{"NodeSettingMove", ReadInterface, "internal/api.TestTheDashboardReadsExactlyANodesSettings"},
+	{"NodeSettingsByHand", ReadInterface, "internal/api.TestTheDashboardReadsExactlyANodesSettings"},
 
 	// links.ts
 	{"PAGE_ADDRESS_PREFIX", ReadScalar, "internal/doclet.TestTheDashboardAddressesAPageTheWayTheBacklinksReadIt"},

@@ -1,6 +1,7 @@
 package builtin
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -169,12 +170,13 @@ func (t *TrustRepositoryConfig) Parameters() map[string]any {
 			"harness": map[string]any{"type": "string", "enum": harnesses},
 			"digest": map[string]any{"type": "string",
 				"description": "As the repo-config command your instructions name printed it."},
-			"roots": map[string]any{"type": "array", "minItems": 1, "maxItems": len(rootNames()),
-				"description": "As printed: each config directory it holds files under. Not with `revoke`.",
+			"roots": map[string]any{"type": "array", "minItems": 1, "maxItems": mostRoots(),
+				"description": "As printed: each config file or directory it holds files under, a folder of plugins " +
+					"among them. Not with `revoke`.",
 				"items": map[string]any{"type": "object", "additionalProperties": false,
 					"required": []any{"path", "files", "bytes"},
 					"properties": map[string]any{
-						"path":  map[string]any{"type": "string", "enum": rootNames()},
+						"path":  map[string]any{"type": "string"},
 						"files": map[string]any{"type": "integer", "minimum": 1, "maximum": repoconfig.MaxFiles},
 						"bytes": map[string]any{"type": "integer", "minimum": 0, "maximum": repoconfig.MaxBytes},
 					}}},
@@ -200,18 +202,17 @@ func harnessNames() []string {
 	return out
 }
 
-// rootNames is every config directory of every harness whose config a seat
-// may trust, each once, as the schema's enum.
-func rootNames() []any {
-	var out []any
+// mostRoots is the most roots a trust of any harness's config names.
+func mostRoots() int {
+	most := 0
 	for _, h := range repoconfig.Harnesses {
-		for _, root := range repoconfig.Roots(h) {
-			if !slices.Contains(out, any(root)) {
-				out = append(out, root)
-			}
+		n := len(repoconfig.Roots(h))
+		if h.PluginRoots() {
+			n += repoconfig.MaxPluginRoots
 		}
+		most = max(most, n)
 	}
-	return out
+	return most
 }
 
 // Call is [TrustRepositoryConfig.CallForTurn] with no turn, which no run
@@ -486,7 +487,7 @@ func isTrustKey(repo string) bool {
 
 // rootsArg is the roots a trust covers, each an object of exactly its three
 // keys, held to what a record holds ([coord.CheckRepoConfigRoots]) and put in
-// [repoconfig.Roots]' order; refused naming the entry otherwise.
+// [repoconfig.AllRoots]' order; refused naming the entry otherwise.
 func rootsArg(h repoconfig.Harness, raw any) ([]coord.RepoConfigRoot, *tools.Result) {
 	refuse := func(format string, a ...any) ([]coord.RepoConfigRoot, *tools.Result) {
 		r := failedArg("roots", TrustRepositoryConfigTool+": "+fmt.Sprintf(format, a...)+" Nothing was changed.")
@@ -525,8 +526,14 @@ func rootsArg(h repoconfig.Harness, raw any) ([]coord.RepoConfigRoot, *tools.Res
 		return refuse("%s: pass them as printed.", strings.TrimPrefix(err.Error(), "coord: "))
 	}
 	order := repoconfig.Roots(h)
+	at := func(r coord.RepoConfigRoot) int { // a folder of plugins last
+		if i := slices.Index(order, r.Path); i >= 0 {
+			return i
+		}
+		return len(order)
+	}
 	slices.SortFunc(roots, func(a, b coord.RepoConfigRoot) int {
-		return slices.Index(order, a.Path) - slices.Index(order, b.Path)
+		return cmp.Or(at(a)-at(b), strings.Compare(a.Path, b.Path))
 	})
 	return roots, nil
 }

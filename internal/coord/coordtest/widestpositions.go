@@ -468,10 +468,14 @@ func WidestPositionsRecords() []PositionsWidest {
 
 	trust := coord.RepoConfigTrust{Seat: seat,
 		RepoKey: repoconfig.RemotePrefix + "h/" + escaped(coord.MaxRepoConfigRepoKeyBytes-len(repoconfig.RemotePrefix)-2),
-		Harness: repoconfig.AntigravityCLI, Digest: strings.Repeat("f", 64), Repo: escaped(coord.MaxRepoConfigRepoNameBytes),
+		Harness: repoconfig.ClaudeCode, Digest: strings.Repeat("f", 64), Repo: escaped(coord.MaxRepoConfigRepoNameBytes),
 		Commit: strings.Repeat("f", 64), Branch: escaped(coord.MaxRepoConfigBranchBytes),
 		Reason: escaped(coord.MaxRepoConfigReasonBytes), By: escaped(coord.MaxActorBytes), At: widestAt}
+	// THE HARNESS WITH FOLDERS OF PLUGINS, as many as a trust names in as many bytes.
 	roots := repoconfig.Roots(trust.Harness)
+	for i := range repoconfig.MaxPluginRoots {
+		roots = append(roots, numbered(i, repoconfig.MaxPluginRootBytes/repoconfig.MaxPluginRoots-len(`""`)))
+	}
 	for _, root := range roots {
 		trust.Roots = append(trust.Roots, coord.RepoConfigRoot{Path: root, Files: repoconfig.MaxFiles / len(roots),
 			Bytes: repoconfig.MaxBytes / int64(len(roots))})

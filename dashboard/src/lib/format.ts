@@ -763,24 +763,26 @@ export const fmtCores = (n: number) => numberFormat(undefined, TWO_FIGURES).form
 // ---------------------------------------------------------------------------
 
 /**
- * A first word that is a LITERAL rather than prose: an address
- * (`http://localhost:5199`, `example.com`), a path, a handle, a login
- * (`token:review`), an identifier (`api.external_url`, `backup_age`) or
- * anything quoted as code. Capitalised, it is a different value: the sign-in
- * screen read "Http://localhost:5199 isn't an address for this deployment."
+ * A first word of PROSE is letters alone, with an apostrophe within. Any other
+ * is a literal: an address (`http://localhost:5199`, `example.com`), a path, a
+ * handle, a login (`token:review`), a node (`core-2`), an identifier
+ * (`api.external_url`, `backup_age`) or anything quoted as code. Capitalised,
+ * it is a different value: the sign-in screen read "Http://localhost:5199 isn't
+ * an address for this deployment." The engine leaves the same words as they are
+ * (`httpjson.Sentence`).
  */
-const LITERAL_WORD = /^[`'"@/~$#<]|:\/\/|[:/_@\\]|\.[\p{L}\d]/u;
+const PROSE_WORD = /^\p{L}[\p{L}'’]*$/u;
 
 /**
  * The engine's own words, opened as a sentence: the first letter capitalised,
- * unless the first word is a literal ([LITERAL_WORD]), which is written as the
+ * unless the first word is a literal (no [PROSE_WORD]), which is written as the
  * engine wrote it. No full stop is added; see [asSentence] for that.
  */
 export function openSentence(text: string): string {
   const s = text.trim();
   if (s === "") return s;
   const first = s.split(/\s/, 1)[0]!.replace(/[,;:.!?)]+$/, "");
-  if (LITERAL_WORD.test(first)) return s;
+  if (!PROSE_WORD.test(first)) return s;
   return s.charAt(0).toUpperCase() + s.slice(1);
 }
 

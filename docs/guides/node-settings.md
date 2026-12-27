@@ -10,31 +10,46 @@ What the company is made of (its agents, models and integrations) isn't in this 
 
 ## Changing a setting
 
-From any machine that reaches one of the nodes:
+In the dashboard, open the node under **Settings › Nodes** and press **Settings**. Put your changes
+together there and press **Review changes**: the node says what they come to, and nothing is changed
+before you confirm.
+
+Or by command, from any machine that reaches one of the nodes:
 
 ```sh
 crewlet fleet set node-b node.max_concurrent=4 logging.level=debug -wait
 ```
 
 The node changes that in its file, leaves the rest as it was written, comments too, and
-[restarts](fleet.md#restarting-or-draining-a-node). It refuses what it wouldn't start with.
+[restarts](fleet.md#restarting-or-draining-a-node): what holds a restart up holds up a change too.
+It refuses what it wouldn't start with.
 
 **It keeps the change once it is at work with it.** If it isn't within 10 minutes, or can't run
-its engine, it goes back to the file it had. `-wait` tells you which of the two it was, and
-[`crewlet fleet settings`](#seeing-what-a-node-runs-with) says so later, with what went wrong.
+its engine, it goes back to the file it had. The node's page tells you which of the two it was, with
+what went wrong, and so do `-wait` and, later, [`crewlet fleet
+settings`](#seeing-what-a-node-runs-with).
+
+With the command:
 
 - **To see what a change would do**, add `-check`. Nothing is changed.
-- **To take a setting out of the file**, give it `null`: `node.owner=null` puts it back at its
-  default.
+- **To take a setting out of the file**, give it `null`: `logging.level=null` puts it back at
+  its default.
 - **A list is given whole, as JSON**: `'node.roles=["seats"]'`. A map takes one key at a time,
   `node.labels.zone=eu`, or JSON where a key has a dot in it: `'node.labels={"example.com/zone": "eu"}'`.
 - **A credential is given as the `${VAR}` that holds it**, never itself: single-quote it, or the
   shell fills it in.
 
+**A node whose engine is down takes a change too**, through another node or at its own address
+(`-api`). One that [can't run its engine](fleet.md#a-node-whose-engine-cant-run) starts it with the
+change at once, which is how you put right a setting that it fails at. One that was
+[stopped](fleet.md#stopping-a-node-and-starting-it-again) stays so, and tries the change once you
+start it.
+
 **A change of who gets in, or where, may need your word as well.** Where it moves `api.auth`,
 `api.external_url`, `api.host`, `api.port` or `api.trusted_proxies` and no other node is known to
 take requests, the node can't tell whether it shut everybody out. So 10 minutes after it is at work
-with the change it goes back to the file it had, unless somebody who gets in has it keep that:
+with the change it goes back to the file it had, unless somebody who gets in has it keep that, with
+**Keep them** on its page or by command:
 
 ```sh
 crewlet fleet set node-b -keep
@@ -42,6 +57,12 @@ crewlet fleet set node-b -keep
 
 `-wait` does so for you once it gets in, which takes its token alone. To try a changed sign-in in
 the browser first, leave it out.
+
+What holds a [restart](fleet.md#restarting-or-draining-a-node) up holds this one up for 10 more
+minutes at most. Two things hold it for as long as they last: a start that would fail, and another
+node's [copy that lacks messages](deployment.md#a-member-whose-copy-is-short) which this node's own
+copy holds. Where the copies can't be compared it goes after those minutes, and its log says that
+messages may be lost.
 
 **An administrator may change most settings.** Who gets in to the node and at what address, what
 the engine trusts, and where credentials or the company's data go take one who is signed in as
@@ -81,17 +102,19 @@ list. A link to the file stays a link.
 
 ## Seeing what a node runs with
 
-From any machine that reaches one of the nodes:
+In the dashboard, open the node under **Settings › Nodes** and press **Settings**. Or by command, from
+any machine that reaches one of the nodes:
 
 ```sh
 crewlet fleet settings node-b
 ```
 
-It lists every setting that somebody gave, its value, and whether the file, a flag or the
+Both list every setting that somebody gave, its value, and whether the file, a flag or the
 environment gives it. A flag wins over the file: for a setting that one gives, a change in the
-file does nothing. `-all` lists what is at its default too. Credentials are masked.
+file does nothing. **All settings** on the page, and `-all`, list what is at its default too.
+Credentials are masked.
 
-Under the table it says what would keep Crewlet from changing the file, where something does:
+Both say what would keep Crewlet from changing the file, where something does:
 
 - another tool writes it, or other nodes read it (below);
 - the engine can't put another file in its place: the folder it is in is read only or isn't
@@ -111,7 +134,8 @@ node:
   managed_by: ansible
 ```
 
-Crewlet then changes nothing in the file, and tells whoever asks for a change to make it there.
+Crewlet then changes nothing in the file. It tells whoever asks for a change to make it there, and
+writes out what to put in the file.
 
 ## When nodes share a file
 

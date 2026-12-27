@@ -119,7 +119,7 @@ func memoryFactsCommand(paths Paths, dir string, reads memoryReads, switches str
 	b.WriteString(`PATH=` + q(paths.BinDir()) + `:"$PATH"; export PATH; ` + switches + `
 mkdir -p -- ` + q(dir) + ` && cd -- ` + q(dir) + ` || exit 1
 mr=$(pwd -P) || exit 1; printf 'R%s\0' "$mr"
-mg=$mr; while :; do [ ! -e "$mg/.git" ] || { printf 'G%s\0' "$mg"; break; }; [ "$mg" != / ] || break; mg=$(dirname -- "$mg"); done
+` + dirUp + `mg=$mr; while :; do [ ! -e "$mg/.git" ] || { printf 'G%s\0' "$mg"; break; }; [ "$mg" != / ] || break; dirup "$mg"; mg=$dru; done
 printf 'V%s\0' "$(` + reads.Version + ` < /dev/null 2> /dev/null | head -n 1)"
 `)
 	for _, name := range reads.Env {

@@ -24,8 +24,8 @@ const SealsAtOnce = 1
 
 // SealCodecBytes is what one seal holds of the engine's heap past its
 // upload's part buffers: tar, gzip at level 1, the stream sealer and the
-// copies between. 2.0 MiB measured at full width (TestASealHoldsAtMostItsFigure,
-// its 34.0 MiB less the parts; gzip's window and tables, tar, the copies, the
+// copies between. 1.5 MiB measured at full width (TestASealHoldsAtMostItsFigure,
+// its 33.5 MiB less the parts; gzip's window and tables, tar, the copies, the
 // sealer's chunk), rounded up to whole MiB with half again to spare for a home
 // of other shapes. The codec's alone: the upload's part buffers are the
 // object store's, which the node counts in its backend's buffers
@@ -33,7 +33,7 @@ const SealsAtOnce = 1
 const SealCodecBytes = 3 << 20
 
 // RestoreCodecBytes is what one restore holds past its read's part buffers:
-// 0.9 MiB measured at full width over the test's home
+// 0.4 MiB measured at full width over the test's home
 // (TestARestoreHoldsAtMostItsFigure), 2.5 MiB over a home of many small files,
 // whose headers and writes it holds more of; rounded up to whole MiB with
 // room, as [SealCodecBytes] is. The codec's alone: the read's part buffers

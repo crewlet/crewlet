@@ -246,14 +246,16 @@ func TestSchemaEnumsMatchTheValidators(t *testing.T) {
 // exempting list takes — and none it takes.
 func TestAListOfAClosedSetHoldsEachMember(t *testing.T) {
 	t.Parallel()
-	defs, _ := schemaDoc(t, TierCompany)["$defs"].(map[string]any)
 	for _, tc := range []struct {
+		tier       Tier
 		def, field string
 		want       []string
 	}{
-		{"CodeProtection", "approvals_unless", strs(CodePathClasses)},
-		{"CodeHumanPath", "unless", strs(CodePathClasses)},
+		{TierCompany, "CodeProtection", "approvals_unless", strs(CodePathClasses)},
+		{TierCompany, "CodeHumanPath", "unless", strs(CodePathClasses)},
+		{TierBootstrap, "Node", "roles", strs(placement.Vocabulary())},
 	} {
+		defs, _ := schemaDoc(t, tc.tier)["$defs"].(map[string]any)
 		def, _ := defs[tc.def].(map[string]any)
 		props, _ := def["properties"].(map[string]any)
 		field, ok := props[tc.field].(map[string]any)

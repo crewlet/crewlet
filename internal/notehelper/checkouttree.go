@@ -415,32 +415,38 @@ func copilotScopedAway(raw []byte, s treeScope) bool {
 // (case-exact) holds patterns ([claudePatterns]) with an entry outside
 // s.Whole, which it loads only on a path that entry matches.
 func claudeScopedAway(raw []byte, s treeScope) bool {
+	patterns, ok := claudeScope(raw, s)
+	return !ok || slices.ContainsFunc(patterns, func(p string) bool { return !slices.Contains(s.Whole, p) })
+}
+
+// claudeScope is the patterns the first of s's keys present in raw's frontmatter holds,
+// none for a file with no scope; false where the frontmatter is not valid YAML.
+func claudeScope(raw []byte, s treeScope) ([]string, bool) {
 	front, ok := frontmatter(raw)
 	if !ok {
-		return false
+		return nil, true
 	}
 	var doc yaml.Node
 	if err := yaml.Unmarshal([]byte(strings.Join(front, "\n")), &doc); err != nil {
-		return true
+		return nil, false
 	}
 	if len(doc.Content) == 0 || doc.Content[0].Kind != yaml.MappingNode {
-		return false
+		return nil, true
 	}
 	fields := doc.Content[0].Content
 	for _, key := range s.Keys {
 		for i := 0; i+1 < len(fields); i += 2 {
 			if fields[i].Value == key {
-				return slices.ContainsFunc(claudePatterns(fields[i+1]),
-					func(p string) bool { return !slices.Contains(s.Whole, p) })
+				return claudePatterns(fields[i+1]), true
 			}
 		}
 	}
-	return false
+	return nil, true
 }
 
 // claudePatterns is a frontmatter value as Claude Code's patterns: a
-// string's, or each string's of a list, `,`-separated parts, trimmed, the
-// empty ones dropped; a list's other entries are dropped (measured: `["src/**",
+// string's, or each string's of a list, `,`-separated parts, a comma inside
+// braces separating none, trimmed, the empty ones dropped; a list's other entries are dropped (measured: `["src/**",
 // 5]` scopes the rule to src/**), and a value of another kind holds none.
 func claudePatterns(v *yaml.Node) []string {
 	strs := []*yaml.Node{v}
@@ -452,7 +458,16 @@ func claudePatterns(v *yaml.Node) []string {
 		if n.Kind != yaml.ScalarNode || n.Tag != "!!str" {
 			continue
 		}
-		for _, part := range strings.Split(n.Value, ",") {
+		depth := 0
+		for _, part := range strings.FieldsFunc(n.Value, func(r rune) bool {
+			switch r {
+			case '{':
+				depth++
+			case '}':
+				depth = max(0, depth-1)
+			}
+			return r == ',' && depth == 0
+		}) {
 			if p := strings.TrimSpace(part); p != "" {
 				patterns = append(patterns, p)
 			}

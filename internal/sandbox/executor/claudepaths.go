@@ -45,8 +45,10 @@ func (p Paths) ClaudeSettings() string { return p.WorkDir() + "/claude-settings.
 func (p Paths) ClaudeMarks() string { return p.WorkDir() + "/claude-marks" }
 
 // ClaudeDebugLog is the harness's warnings and errors, kept for the requests it
-// lost alone ([claudeLostLine]), read and removed as the run ends.
-func (p Paths) ClaudeDebugLog() string { return p.WorkDir() + "/claude-debug.log" }
+// lost alone ([claudeLostLine]), read and removed as the run ends. AMONG THE HOME'S
+// TEMPORARY FILES, which no archive of the home takes along: a run killed outright leaves
+// it, and it may hold a server's own words.
+func (p Paths) ClaudeDebugLog() string { return p.Home + "/.tmp/crewlet-claude-debug.log" }
 
 // ClaudeNoProxy is the NO_PROXY and no_proxy entries of the settings files a
 // Claude Code run loads, comma-joined, which its script merges into its own
@@ -124,6 +126,15 @@ func (p Paths) ClaudeCheckoutLaunch() string { return p.WorkDir() + "/claude-che
 // Code run's checkouts' hook ([writeClaudeCheckouts]), named with
 // `--plugin-dir` where the run's script starts it ([claudeCheckoutsGate]).
 func (p Paths) ClaudeCheckoutsPlugin() string { return p.WorkDir() + "/claude-checkouts" }
+
+// ClaudeStartPlugin is the DIRECTORY of the plugin that holds the checkout a run
+// started in to its trusted config ([writeClaudeStart]).
+func (p Paths) ClaudeStartPlugin() string { return p.WorkDir() + "/claude-start" }
+
+// ClaudeTrustAdded records what a run's start put into Claude Code's own files, the folder
+// it trusted and the marketplaces it listed, for the script's end, or the clear after a run
+// that was killed, to take out ([claudeDistrust]).
+func (p Paths) ClaudeTrustAdded() string { return p.WorkDir() + "/claude-trust-added.json" }
 
 // ClaudeSettingsGuarded is the guarded copy of a run's settings, handed to a
 // run with a bridge in place of every run's and

@@ -148,7 +148,7 @@ func claudeSignInSaid(req sandbox.RunRequest, paths Paths) string {
 	return `chk= chg=$chd/settings.json; [ -z "$chout" ] || chg=
 for chn in ` + strings.Join(names, " ") + `; do eval "chv=\${$chn:-}"
   case $chv in '' | 0 | [Nn][Oo] | [Oo][Ff][Ff] | [Ff][Aa][Ll][Ss][Ee]) ;; *) chk=1 ;; esac; done
-for chf in ` + strings.Join(claudeManagedSettings, " ") + ` "$PWD/.claude/settings.json" "$PWD/.claude/settings.local.json" "$chg"; do
+for chf in ` + strings.Join(claudeManagedSettings, " ") + ` ` + claudeStartSettingsFiles + ` "$chg"; do
   ! grep -qE '"(apiKeyHelper|` + strings.Join(names, "|") + `)"[[:space:]]*:' "$chf" 2> /dev/null || chk=1; done
 if [ -n "$chk" ]; then :
 elif [ -n "$chout" ]; then unchecked ` + shellword.Quote(signInKept("Claude Code directory")) + `

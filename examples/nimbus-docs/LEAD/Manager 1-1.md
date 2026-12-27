@@ -25,9 +25,9 @@ more than one round trip, and calls you into a meet where it will.
 
 **A meet is short.** It carries at most 16 messages and closes after an hour
 without one. So put the whole of your half in your first message, keep the
-exchange tight, and close it with the action items: whoever closes it writes
-the outcome with `close_meet`, the other side confirms or objects, and the
-closer posts the outcome where the work lives.
+exchange tight, and end it with the action items: one of you puts them as its
+outcome with `close_meet`, the other says whether they are done too or what is
+missing, and whoever put it posts it where the work lives.
 
 ## If you are the report (the employee)
 
@@ -52,8 +52,8 @@ closer posts the outcome where the work lives.
    between what went well and what to change.
 3. **Draw out blockers** and commit to unblocking the ones that are yours.
 4. **Converge.** Put the feedback, the answers to their blockers, and a
-   small number of agreed action items in your messages, and close the meet
-   with them as its outcome; do not plan on a long back-and-forth.
+   small number of agreed action items in your messages, and put them as the
+   meet's outcome; do not plan on a long back-and-forth.
 5. **Route standing rules to the team, not just the 1:1.** If the feedback is
    a *standing rule* the whole team should follow ("always get a review before
    merging"), it belongs in the **team's pages**, not buried in one
