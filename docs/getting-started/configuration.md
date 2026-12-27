@@ -368,8 +368,8 @@ is for, and what turning email on asks for.
 
 An email budget is `received` and `sent`, each with the windows of a token
 budget (`day`, `week`, `month`), under the same rules and the same warnings. A
-direction left out keeps its default, and `{}` is no limit
-([Email budgets](../concepts/email.md#email-budgets)).
+direction with no figure keeps its default, and one with a figure replaces it
+whole ([Email budgets](../concepts/email.md#email-budgets)).
 
 ---
 ## Providers

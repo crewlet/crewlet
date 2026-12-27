@@ -55,9 +55,9 @@ An email budget counts emails, not tokens, in the calendar windows of a token bu
 | The company, `budget` | 200 a day | 1000 a day |
 | Each agent, `seat_budget` | no limit | 100 a day |
 
-These hold where nothing is written. An agent is held to its own budget and to the company's. What its role's `email_budget` says takes the place of `seat_budget` for that agent.
+These hold where no figure is written. An agent is held to its own budget and to the company's. What its role's `email_budget` says takes the place of `seat_budget` for that agent.
 
-A direction that is left out keeps its default, which for a role's `email_budget` is what `seat_budget` says. One that is written replaces it whole: `sent: {month: 2000}` sets no limit for a day, and `sent: {}` sets none at all.
+A direction with no figure keeps its default, which for a role's `email_budget` is what `seat_budget` says, and taking the last figure away gives the default back. One with a figure replaces its default whole: `sent: {month: 2000}` sets no limit for a day. To lift a limit altogether, write a figure nobody reaches.
 
 ## Turning it on
 

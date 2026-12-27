@@ -31,8 +31,8 @@ type Email struct {
 
 	// Budget is how many emails the whole company may receive and send, and SeatBudget
 	// how many each agent may, unless its role's `email_budget` says. See [EmailBudget].
-	Budget     EmailBudget `yaml:"budget,omitempty" json:"budget,omitzero" desc:"How many emails the whole company may receive and send, per calendar window on the company clock. A direction left out keeps its default: 200 received and 1000 sent a day. One that is written replaces its default whole, and {} is no limit."`
-	SeatBudget EmailBudget `yaml:"seat_budget,omitempty" json:"seat_budget,omitzero" desc:"How many emails each agent may receive and send, per calendar window on the company clock, unless its role's email_budget says otherwise. The company's budget holds as well. A direction left out keeps its default: 100 sent a day, and no limit on what an agent receives. One that is written replaces its default whole, and {} is no limit."`
+	Budget     EmailBudget `yaml:"budget,omitempty" json:"budget,omitzero" desc:"How many emails the whole company may receive and send, per calendar window on the company clock. A direction with no figure keeps its default: 200 received and 1000 sent a day. One with a figure replaces its default whole."`
+	SeatBudget EmailBudget `yaml:"seat_budget,omitempty" json:"seat_budget,omitzero" desc:"How many emails each agent may receive and send, per calendar window on the company clock, unless its role's email_budget says otherwise. The company's budget holds as well. A direction with no figure keeps its default: 100 sent a day, and no limit on what an agent receives. One with a figure replaces its default whole."`
 }
 
 // emailRuns is whether this version of Crewlet can run agents' email. THE ONE PLACE

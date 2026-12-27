@@ -1946,7 +1946,7 @@
       "properties": {
         "budget": {
           "$ref": "#/$defs/EmailBudget",
-          "description": "How many emails the whole company may receive and send, per calendar window on the company clock. A direction left out keeps its default: 200 received and 1000 sent a day. One that is written replaces its default whole, and {} is no limit."
+          "description": "How many emails the whole company may receive and send, per calendar window on the company clock. A direction with no figure keeps its default: 200 received and 1000 sent a day. One with a figure replaces its default whole."
         },
         "checks": {
           "$ref": "#/$defs/EmailChecks",
@@ -1992,7 +1992,7 @@
         },
         "seat_budget": {
           "$ref": "#/$defs/EmailBudget",
-          "description": "How many emails each agent may receive and send, per calendar window on the company clock, unless its role's email_budget says otherwise. The company's budget holds as well. A direction left out keeps its default: 100 sent a day, and no limit on what an agent receives. One that is written replaces its default whole, and {} is no limit."
+          "description": "How many emails each agent may receive and send, per calendar window on the company clock, unless its role's email_budget says otherwise. The company's budget holds as well. A direction with no figure keeps its default: 100 sent a day, and no limit on what an agent receives. One with a figure replaces its default whole."
         },
         "server_name": {
           "description": "The mail server's own name, such as mx.agents.example.com: the one the domain's MX entry names, that it greets other mail servers with, and that its certificate is for. Not the domain itself.",
@@ -2015,11 +2015,11 @@
       "properties": {
         "received": {
           "$ref": "#/$defs/EmailsReceived",
-          "description": "The emails that may come in, counted once they have passed the spam rules. Absent = the default, which for one agent is email.seat_budget's; {} = no limit."
+          "description": "The emails that may come in, counted once they have passed the spam rules. With no figure, the default, which for one agent is email.seat_budget's."
         },
         "sent": {
           "$ref": "#/$defs/EmailsSent",
-          "description": "The emails that may go out, each counted once however often its delivery is tried. Absent = the default, which for one agent is email.seat_budget's; {} = no limit."
+          "description": "The emails that may go out, each counted once however often its delivery is tried. With no figure, the default, which for one agent is email.seat_budget's."
         }
       },
       "type": [
@@ -2072,7 +2072,7 @@
       "additionalProperties": false,
       "properties": {
         "day": {
-          "description": "Most emails one day may bring, local midnight to midnight on the company clock. Absent = no daily ceiling; 0 is refused.",
+          "description": "Most emails one day may bring, local midnight to midnight on the company clock. Absent beside another window = no daily ceiling; 0 is refused.",
           "minimum": 1,
           "type": [
             "integer",
@@ -2080,7 +2080,7 @@
           ]
         },
         "month": {
-          "description": "Most emails one calendar month (on the company clock) may bring. Absent = no monthly ceiling; 0 is refused.",
+          "description": "Most emails one calendar month (on the company clock) may bring. Absent beside another window = no monthly ceiling; 0 is refused.",
           "minimum": 1,
           "type": [
             "integer",
@@ -2088,7 +2088,7 @@
           ]
         },
         "week": {
-          "description": "Most emails one ISO week (from Monday, on the company clock) may bring. Absent = no weekly ceiling; 0 is refused.",
+          "description": "Most emails one ISO week (from Monday, on the company clock) may bring. Absent beside another window = no weekly ceiling; 0 is refused.",
           "minimum": 1,
           "type": [
             "integer",
@@ -2105,7 +2105,7 @@
       "additionalProperties": false,
       "properties": {
         "day": {
-          "description": "Most emails sent in one day, local midnight to midnight on the company clock. Absent = no daily ceiling; 0 is refused.",
+          "description": "Most emails sent in one day, local midnight to midnight on the company clock. Absent beside another window = no daily ceiling; 0 is refused.",
           "minimum": 1,
           "type": [
             "integer",
@@ -2113,7 +2113,7 @@
           ]
         },
         "month": {
-          "description": "Most emails sent in one calendar month (on the company clock). Absent = no monthly ceiling; 0 is refused.",
+          "description": "Most emails sent in one calendar month (on the company clock). Absent beside another window = no monthly ceiling; 0 is refused.",
           "minimum": 1,
           "type": [
             "integer",
@@ -2121,7 +2121,7 @@
           ]
         },
         "week": {
-          "description": "Most emails sent in one ISO week (from Monday, on the company clock). Absent = no weekly ceiling; 0 is refused.",
+          "description": "Most emails sent in one ISO week (from Monday, on the company clock). Absent beside another window = no weekly ceiling; 0 is refused.",
           "minimum": 1,
           "type": [
             "integer",
@@ -4347,7 +4347,7 @@
         },
         "email_budget": {
           "$ref": "#/$defs/EmailBudget",
-          "description": "Agent seats only. How many emails this agent may receive and send, per calendar window on the company clock, on top of the company's email.budget. A direction left out is held to email.seat_budget. One that is written replaces it whole, and {} is no limit of the agent's own."
+          "description": "Agent seats only. How many emails this agent may receive and send, per calendar window on the company clock, on top of the company's email.budget. A direction with no figure is held to email.seat_budget. One with a figure replaces it whole."
         },
         "goal": {
           "description": "What this seat is for; reaches its prompt.",
