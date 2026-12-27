@@ -43,16 +43,20 @@ func TestALinkIsFoundWhateverTouchesIt(t *testing.T) {
 		{"|https://example.com@evil.example/|", []string{"example.com@evil.example"}},
 		// A host with a word at its end that is none of it, as a program that knows endings finds it.
 		{"See |a.example.com|-x, |a.example.com|_x, |a.example.com|.Then and |a.example.com|.x.y", []string{"a.example.com", "a.example.com", "a.example.com", "a.example.com"}},
-		{"See |a.example.com|://hello, |a.example.com|@ or |first.me|@localhost", []string{"a.example.com", "a.example.com", "first.me"}},
+		{"See |a.example.com|://hello, |a.example.com|@, |first.me|@localhost, |first.me|@.x.y or |first.me|@1.2", []string{"a.example.com", "a.example.com", "first.me", "first.me", "first.me"}},
 		{"|a.example.com|에서 확인", []string{"a.example.com"}},
 		{"See |example.com./a|, or |example.com|. It is there", []string{"example.com/a", "example.com"}},
-		// Any name behind www., and an IP address with a path, which Android opens.
-		{"See |www.evil.example|, but not www. or www.5", []string{"evil.example"}},
+		// Any name behind www., and an IP address, which Android opens.
+		{"See |www.evil.example| or |www.a5|, but not www. alone", []string{"evil.example", "a5"}},
 		{"See |192.0.2.1/a|, |192.0.2.1:80/a?b|, |192.0.2.1/200|", []string{"192.0.2.1/a", "192.0.2.1:80/a?b", "192.0.2.1/200"}},
-		{"192.0.2.1 or 192.0.2.1:80, 10.0.0.0/8, 10.1.0.0/16. and 1.2.3/a", nil},
+		{"Is it |192.0.2.1|? Or |192.0.2.035:80|, |10.0.0.0/8|, but not 1.2.3/a, 1.2.3.4.5/a or 1.2.3.2026, and x.|192.0.2.1/a| or x。|192.0.2.1/b|", []string{"192.0.2.1", "192.0.2.035:80", "10.0.0.0/8", "192.0.2.1/a", "192.0.2.1/b"}},
 		// A browser wants two slashes behind the schemes it knows, and takes fewer and more.
 		{"See |https:/evil.example/a|, |https:evil.example| or |https:///evil.example/a|", []string{"evil.example/a", "evil.example", "evil.example/a"}},
-		{"See |HTTP:1572395042/a|, but not http:80 or foo:bar/a", []string{"1572395042/a"}},
+		{"See |HTTP:1572395042/a| and |http:80|, but not foo:bar/a", []string{"1572395042/a", "80"}},
+		// It goes on to a host behind signs that stand in none.
+		{"See |https://“a!www.example.com/b| or |https:/·a@example.com|, and “https://”.", []string{"xn--a!www-hw3b.example.com/b", "xn--a@example-zpa.com"}},
+		{"See |http://。a@example.com|, a_|https:evil.example/a| or в|http:evil.example/b|", []string{".a@example.com", "evil.example/a", "evil.example/b"}},
+		{`See |https:\\a@example.com| or |http://'*a!www.example.com|, and (http://).`, []string{"a@example.com", "'*a!www.example.com"}},
 		// The words of a link in Markdown are one, and end before its address.
 		{"[|https://example.com/a|](|https://example.net/|) and [|example.com/a|](|example.net|)", []string{"example.com/a", "example.net", "example.com/a", "example.net"}},
 		// In other scripts, with a space beside it or without, and in the letters it is asked for by.
@@ -67,7 +71,7 @@ func TestALinkIsFoundWhateverTouchesIt(t *testing.T) {
 		{"请看|https://example.com|。请看|https://example.com/价格|。谢谢", []string{"example.com", "example.com/价格"}},
 		{"请看|https://localhost|。谢谢", []string{"localhost"}},
 		// What only looks like one, and a file whose name ends as a host's does.
-		{"e.g. 3.50 or 1.299,00, z.B. v.2, a.m. and/or Mr.X, node.js: http:// :// ... .com 192.0.2.1", nil},
+		{"e.g. 3.50 or 1.299,00, z.B. v.2, a.m. and/or Mr.X, node.js: http:// :// ... .com 10.12.2026", nil},
 		{"Run |setup.sh| first", []string{"setup.sh"}},
 	} {
 		text := strings.ReplaceAll(c.text, "|", "")

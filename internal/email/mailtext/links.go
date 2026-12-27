@@ -1,7 +1,7 @@
 package mailtext
 
 import (
-	"net/netip"
+	"cmp"
 	"slices"
 	"strings"
 	"unicode"
@@ -29,7 +29,8 @@ type Link struct {
 //
 // Programs differ in what they make a link of, so this takes what any of them would: rather
 // setup.sh, which is a file, than none in "evil.com's page". So a host counts wherever it ends,
-// also in evil.com-x and before the :// of a scheme that nobody knows, as Android has it.
+// also in evil.com-x and before the :// of a scheme that nobody knows, and so does an IP
+// address, as Android has it.
 func Links(text string) []Link {
 	var found []Link
 	for at := 0; at < len(text); {
@@ -53,11 +54,15 @@ func Unspaced(c rune) bool {
 }
 
 // runLength is how much of a text may belong to one address: up to a sign that stands in none,
-// or to where words without spaces between them touch a word in ASCII.
+// or to where words without spaces between them touch a word in ASCII. Behind a scheme no sign
+// ends it before its first word: a program goes on to the next blank there, and whatever it finds
+// is a part of the host.
 func runLength(text string) int {
 	var before rune
+	first := false // whether the address behind a scheme has not come to its first word
 	for i, c := range text {
-		if endsLink(c) || Unspaced(before) && isAlphanumeric(c) || isAlphanumeric(before) && Unspaced(c) {
+		first = c == ':' || first && c > ' ' && !unicode.IsLetter(c) && !unicode.IsDigit(c) && !unicode.IsSpace(c) && !strings.ContainsRune("\"<>`{}\x7f", c)
+		if !first && (endsLink(c) || Unspaced(before) && isAlphanumeric(c) || isAlphanumeric(before) && Unspaced(c)) {
 			return i
 		}
 		before = c
@@ -97,15 +102,16 @@ func linksIn(run string) []Link {
 		}
 		if at >= until {
 			until = at + localLength(run[at:])
-			isLocal = strings.HasPrefix(run[until:], "@") && hasDot(run[until+1:])
+			isLocal = strings.HasPrefix(run[until:], "@") && isDomain(run[until+1:])
 		}
 		from := at + n - len(strings.TrimLeft(run[at:at+n], ends))
 		name := strings.TrimRight(run[from:at+n], ends)
 		at += n
-		host, behind := hostIn(name), run[from+len(name):]
-		if host == "" && isServer(name, behind) {
-			host = name
+		behind := run[from+len(name):]
+		if part := cmp.Or(fourNumbers(name), knownScheme(name, behind)); part != "" { // whatever touches it
+			from, name = from+len(name)-len(part), part
 		}
+		host := hostIn(name)
 		begin, to := from, from+len(host) // of the address, which stands behind the scheme
 		switch scheme := schemeLength(name, behind); {
 		case host == "" && scheme > 0:
@@ -124,9 +130,6 @@ func linksIn(run string) []Link {
 			}
 		}
 		address := withoutEnd(run[begin:to])
-		if begin > from && begin < from+len(name+"://") && !strings.ContainsAny(address, inAddress) {
-			continue
-		}
 		if key := keyOf(address); key != "" {
 			found = append(found, Link{from, begin + len(address), key})
 		}
@@ -135,23 +138,31 @@ func linksIn(run string) []Link {
 	return found
 }
 
-// inAddress are the signs of which one stands in every address, but not in "http:80".
-const inAddress = "/?#@" + dots
-
 // schemeLength is how many signs stand between the name of a scheme and its address, or 0 where
-// name is none. The slashes may be missing or too many behind the schemes that every program
-// knows, since a browser passes over them. Without them the address has to look like one.
+// name is none. The slashes may be missing, too many or the wrong way round behind the schemes
+// that every program knows, since a browser passes over them.
 func schemeLength(name, behind string) int {
 	rest, ok := strings.CutPrefix(behind, ":")
 	if !ok || name == "" {
 		return 0
 	}
-	slashes := len(rest) - len(strings.TrimLeft(rest, "/"))
-	known := slices.ContainsFunc([]string{"http", "https", "ftp", "mailto"}, func(s string) bool { return strings.EqualFold(s, name) })
-	if slashes < 2 && (!known || !strings.ContainsAny(rest[:min(len(rest), maxDomain+1)], inAddress)) {
+	slashes := len(rest) - len(strings.TrimLeft(rest, `/\`))
+	if slashes < 2 && knownScheme(name, behind) == "" {
 		return 0
 	}
 	return 1 + slashes
+}
+
+// knownScheme is the scheme that a name ends in, where it is one that every program knows.
+func knownScheme(name, behind string) string {
+	if !strings.HasPrefix(behind, ":") {
+		return ""
+	}
+	name = name[len(strings.TrimRightFunc(name, isAlphanumeric)):]
+	if slices.ContainsFunc([]string{"http", "https", "ftp", "mailto"}, func(s string) bool { return strings.EqualFold(s, name) }) {
+		return name
+	}
+	return ""
 }
 
 // addressLength is how much of a run belongs to the address that begins it. Another one that
@@ -159,13 +170,15 @@ func schemeLength(name, behind string) int {
 // and behind the host a full stop of Chinese or Japanese, which is the sentence's there.
 func addressLength(run string) int {
 	host := len(hostIn(run[:nameLength(run)]))
+	begun := false
 	for i, c := range run {
 		switch {
 		case c == ':' && strings.HasPrefix(run[i:], "://"):
 			return len(strings.TrimRightFunc(run[:i], isAlphanumeric))
-		case c == ']' && strings.HasPrefix(run[i:], "]("), i >= host && isWideDot(c):
+		case c == ']' && strings.HasPrefix(run[i:], "]("), begun && i >= host && isWideDot(c):
 			return i
 		}
+		begun = begun || unicode.IsLetter(c) || unicode.IsDigit(c)
 	}
 	return len(run)
 }
@@ -216,19 +229,25 @@ func localLength(run string) int {
 	return len(run)
 }
 
-// hasDot is whether a run begins with a name that has a dot in it, as a domain of email does.
-func hasDot(run string) bool {
-	return strings.ContainsAny(strings.Trim(run[:nameLength(run)], ends), dots)
+// isDomain is whether a run begins with a name of two labels or more, as a domain of email is,
+// of which the last is no number.
+func isDomain(run string) bool {
+	name := strings.TrimRight(run[:nameLength(run)], ends)
+	dot := strings.LastIndexAny(name, dots)
+	return dot > 0 && strings.IndexAny(name, ends) != 0 && strings.Trim(name[dot:], dots+"0123456789") != ""
 }
 
 // isBeforeAt is whether a sign may stand before the @ of an address, as it is written in a text.
-func isBeforeAt(c rune) bool { return c == '.' || isAtom(c) || c >= utf8.RuneSelf }
+func isBeforeAt(c rune) bool { return !endsLink(c) && (c == '.' || isAtom(c) || c >= utf8.RuneSelf) }
 
 // hostIn is the longest beginning of a name that is the name of a host, or nothing: one with a
 // dot in it, and an ending behind the last one that there is. What is behind that may be a word
-// that touches it, as in evil.com-x and evil.com.Then. A name that begins with www. is a host to
-// many a program, whatever its ending.
+// that touches it, as in evil.com-x and evil.com.Then. To some program a name that begins with
+// www. is a host whatever its ending, and so are the four numbers of an IP address.
 func hostIn(name string) string {
+	if fourNumbers(name) == name {
+		return name
+	}
 	for rest := name; ; {
 		dot := strings.LastIndexAny(rest, dots)
 		if dot < 1 {
@@ -244,7 +263,7 @@ func hostIn(name string) string {
 		}
 		rest = strings.TrimRight(rest[:dot], ends)
 	}
-	if dot := strings.IndexAny(name, dots); dot == len("www") && strings.EqualFold(name[:dot], "www") && strings.TrimRight(name, "0123456789") == name {
+	if dot := strings.IndexAny(name, dots); dot == len("www") && strings.EqualFold(name[:dot], "www") {
 		return name
 	}
 	return ""
@@ -267,16 +286,28 @@ func wordLength(label string) int {
 	return len(label)
 }
 
-// isServer is whether a name is an IP address with a path behind it, which Android opens
-// without a scheme too. One without a path is a number to a reader, or the version of
-// something, and 10.0.0.0/8 is a network.
-func isServer(name, behind string) bool {
-	path := behind[portLength(behind):]
-	if ip, err := netip.ParseAddr(name); err != nil || !ip.Is4() || path == "" || strings.IndexByte("/?#", path[0]) < 0 {
-		return false
+// fourNumbers is the IP address that a name ends in, or nothing. Of five numbers no four are one.
+func fourNumbers(name string) string {
+	from := len(name)
+	for groups := 1; ; groups++ {
+		digits := from - len(strings.TrimRight(name[:from], "0123456789"))
+		if digits == 0 || digits > 3 {
+			return ""
+		}
+		from -= digits
+		if groups == 4 {
+			break
+		}
+		if from == 0 || name[from-1] != '.' {
+			return ""
+		}
+		from--
 	}
-	path = withoutEnd(path[:addressLength(path)])
-	return len(path) > len("/32") || strings.Trim(path, "/0123456789") != ""
+	before := strings.TrimRight(name[:from], dots)
+	if from > 0 && (before == name[:from] || strings.TrimRight(before, "0123456789") != before) {
+		return ""
+	}
+	return name[from:]
 }
 
 // asciiHost is a host as it is asked for. One that is longer than a name can be keeps its
@@ -304,19 +335,22 @@ func keyOf(address string) string {
 }
 
 // withoutEnd is an address without the stops behind it, which are the sentence's, and without
-// a bracket there that it does not open.
+// a bracket there that it does not open. One that is nothing but signs of another script, as
+// behind the scheme in "\u201chttps://\u201d", is none.
 func withoutEnd(address string) string {
 	round := strings.Count(address, ")") - strings.Count(address, "(")
 	square := strings.Count(address, "]") - strings.Count(address, "[")
-	for ; address != ""; address = address[:len(address)-1] {
-		switch c := address[len(address)-1]; {
+	for address != "" {
+		c, size := utf8.DecodeLastRuneInString(address)
+		switch {
 		case c == ')' && round > 0:
 			round--
 		case c == ']' && square > 0:
 			square--
-		case strings.IndexByte(".,:;!?*_~'", c) < 0:
+		case !strings.ContainsRune(".,:;!?*_~'", c) && (c < utf8.RuneSelf || !endsLink(c)):
 			return address
 		}
+		address = address[:len(address)-size]
 	}
 	return ""
 }
