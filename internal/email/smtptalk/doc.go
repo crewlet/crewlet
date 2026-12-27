@@ -90,9 +90,12 @@
 //
 // Encryption is taken wherever it is offered. THE CERTIFICATE IS NOT CHECKED, because
 // nothing says what to check it against: the name of a mail server comes from the DNS,
-// where whoever can sit between two servers can often write too. A server that takes back
-// its offer is talked to in the clear. Where the handshake fails the connection is lost
-// with it, and [Result.EncryptionFailed] tells the caller that a new one may do without.
+// where whoever can sit between two servers can often write too. Neither is an old version
+// or cipher refused where the server knows no other, as with Postfix (smtp_tls_protocols),
+// since the message would go in the clear instead (RFC 9325 section 5.2). A server that
+// takes back its offer is talked to in the clear. Where the handshake fails the connection
+// is lost with it, and [Result.EncryptionFailed] tells the caller that a new one may do
+// without.
 //
 // net/smtp has a client, and it is not enough: it asks for SMTPUTF8 wherever that is
 // offered, turns a bare LF into a CRLF, reads a line of any length, and does not say

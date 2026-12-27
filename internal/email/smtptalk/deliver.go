@@ -240,18 +240,25 @@ func (c *client) hello() bool {
 	return taken
 }
 
-// unverified is the TLS of a talk that would go on in the clear without it. THE
-// CERTIFICATE IS NOT CHECKED: nothing here says which name it should have, and the
-// alternative to a wrong one is no encryption at all (RFC 7435). So it keeps out who
-// listens between the two servers, and not who can change what passes there.
-func unverified() *tls.Config { return &tls.Config{InsecureSkipVerify: true} }
+// insecure is the TLS of a talk that would go on in the clear without it, which is worse
+// than anything here (RFC 7435, RFC 9325 section 5.2). THE CERTIFICATE IS NOT CHECKED, since
+// nothing says which name it should have. And a server that knows no better than an old
+// version or cipher gets that one. So this keeps out who listens between the two servers,
+// and not who can change what passes there.
+func insecure() *tls.Config {
+	config := &tls.Config{InsecureSkipVerify: true, MinVersion: tls.VersionTLS10}
+	for _, suite := range slices.Concat(tls.CipherSuites(), tls.InsecureCipherSuites()) {
+		config.CipherSuites = append(config.CipherSuites, suite.ID)
+	}
+	return config
+}
 
-// encrypt goes on over TLS ([unverified]), or in the clear where the other server takes
-// back its offer.
+// encrypt goes on over TLS ([insecure]), or in the clear where the other server takes back
+// its offer.
 func (c *client) encrypt(ctx context.Context) bool {
 	if c.ask(StepEncrypt, "STARTTLS", 2, commandTime) {
 		c.begin(StepEncrypt)
-		conn := tls.Client(timed{c.wire.raw}, unverified())
+		conn := tls.Client(timed{c.wire.raw}, insecure())
 		c.wire.readUntil(time.Now().Add(commandTime))
 		c.wire.writeUntil(time.Now().Add(commandTime))
 		if conn.HandshakeContext(ctx) == nil {
