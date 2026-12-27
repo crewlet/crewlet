@@ -6,6 +6,7 @@ import (
 	"maps"
 	"slices"
 	"sync"
+	"time"
 
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/fleettime"
@@ -339,18 +340,21 @@ func (e *Engine) presenceOf(ctx context.Context, node string) (*coord.Lease, err
 // nodeRoster is the fleet's roster as the sandbox's waiter and box meter ask it.
 type nodeRoster struct{ e *Engine }
 
-// Present reports whether node's engine runs, so that it drives the boxes it launched: one
-// that drains or was drained takes no work and does. One that is down, starts or can't run
-// its engine drives none, and is waited for as an absent one is.
-func (r nodeRoster) Present(ctx context.Context, node string) (bool, error) {
+// Silent is how long node has run no engine ([Engine.silentFor]): nothing for one that drains or
+// was drained, which takes no work and drives the boxes it launched. One that is down, starts or
+// can't run its engine drives none, and is silent as an absent one is.
+func (r nodeRoster) Silent(ctx context.Context, node string) (time.Duration, error) {
 	at, err := r.e.whereIs(ctx, node)
-	_, runs := at.engine()
-	return runs, err
+	if err != nil {
+		return 0, err
+	}
+	return r.e.silentFor(ctx, node, at)
 }
 
 // boxHost is node as the holder of a seat asks about it whose settled run left its box there
 // ([sandbox.CoordinatorOptions.BoxHost]). ONE SOMEBODY EVICTED IS GONE, whatever it does, as for a
-// kept box that is to move ([Engine.moveKept]).
+// kept box that is to move ([Engine.moveKept]), and one that runs no engine is waited for by the
+// same rule ([Engine.awaited]).
 func (e *Engine) boxHost(ctx context.Context, node string) (sandbox.BoxHost, error) {
 	if e.evictedKeeper(ctx, node) {
 		return sandbox.BoxHost{}, nil
@@ -359,6 +363,9 @@ func (e *Engine) boxHost(ctx context.Context, node string) (sandbox.BoxHost, err
 	if err != nil {
 		return sandbox.BoxHost{}, err
 	}
-	boot, _ := at.engine()
-	return sandbox.BoxHost{Boot: boot, Returns: at.startsAgain()}, nil
+	if boot, runs := at.engine(); runs {
+		return sandbox.BoxHost{Boot: boot}, nil
+	}
+	awaited, err := e.awaited(ctx, node, at)
+	return sandbox.BoxHost{Awaited: awaited.why}, err
 }

@@ -135,6 +135,7 @@
   - `internal/sandbox.TestABoxOpensAgainOnlyOnceItsNameCanNoLongerLand`
   - `internal/executordomain.TestWhatCameOfABoxesNameIsReadOffItsOperation`
   - `internal/sandbox.TestABoxIsKeptByItsHostWhenItsSeatHasMoved`
+  - `internal/engine.TestASilentNodeIsGoneOnceTheHostGraceIsOver`
   - `internal/sandbox.TestAHolderWaitsForABoxsHostAsLongAsItMayKeepIt`
   - `internal/sandbox.TestAHostAsksWhoseABoxIsBeforeItDropsIt`
   - `internal/sandbox.TestAHostSaysThatItIsAtTheKeep`
@@ -374,6 +375,14 @@ and conversation alone. The host names its process on the row while it is at it,
 so that the holder tells a long keep from one nobody makes. Neither side takes
 silence for an answer. A host whose write is refused reads who decided, off the
 row or the turn's end, before it deletes a box it kept.
+
+**A node that went without a word is waited for as long as its jobs are**, the host
+grace from when an engine last ran on it, both by the holder of a box still to be
+kept and by the message that wants a kept one. A killed node writes nothing, and its
+boxes are on its disk while its machine boots, so giving it up at the first look
+that found it missing cost the work of every crash. One count serves every such
+wait ([ADR-0065](0065-a-local-box-is-driven-by-the-node-that-launched-it.md)), so no
+two of them disagree about a node. Whoever knows better evicts the node.
 
 **The record lies beside the boxes, never in the node's database.** Only the
 host whose disk holds a box has to agree that it is kept, and the record must

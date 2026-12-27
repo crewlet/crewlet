@@ -7,8 +7,10 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/executordomain"
 	"github.com/crewlet/crewlet/internal/executorkeep"
+	"github.com/crewlet/crewlet/internal/gitlet"
 	"github.com/crewlet/crewlet/internal/objstore"
 	"github.com/crewlet/crewlet/internal/secrets"
 	"github.com/crewlet/crewlet/internal/statelog"
@@ -125,6 +127,12 @@ var (
 type ExecutorHalf struct {
 	Reader ExecutorReader
 	Writer ExecutorWriter
+
+	// Evicted is whom the log has evicted by the serving node's rows, the last first and
+	// [MostEvicted] at most, or an error where they couldn't be read. The engine's and not
+	// the reader's: on a log built again its gates say which evictions still hold, and the
+	// engine runs the log.
+	Evicted func(ctx context.Context) ([]string, error)
 }
 
 // executorReader is the half's reader, or [errNoHalf].
@@ -475,6 +483,25 @@ var opExecutorBoxNaming = define("executor.box_naming", opRead, executorDomain, 
 		}
 		return r.BoxNaming(ctx, row)
 	}).oneAnswer()
+
+// MostEvicted is how many evicted nodes an answer names: far more than a fleet evicts within
+// the age of a box, which is as long as anybody waits for one (64 KiB of ids at their longest).
+const MostEvicted = 1024
+
+// EvictedAttempt bounds the wait on one node for whom the log has evicted: a second for the few
+// rows it reads, which wait for nothing, and [gitlet.ReplyMargin]. A node silent for longer is
+// asked last from then on, and the caller's time is left for the next one.
+const EvictedAttempt = time.Second + gitlet.ReplyMargin
+
+// Whom the log has evicted, for a node that holds none of its rows and waits for a box on
+// another: as the serving copy stands, since whoever waits asks again.
+var opExecutorEvicted = define("executor.evicted", opRead, executorDomain, false,
+	func(ctx context.Context, b Backend, _ *Actor, _ struct{}) ([]string, error) {
+		if b.Executor.Evicted == nil {
+			return nil, errNoHalf
+		}
+		return b.Executor.Evicted(ctx)
+	}).cappedAt(MostEvicted, coord.MaxNodeIDBytes+len(`"",`)).waitsAtMost(EvictedAttempt)
 
 var opExecutorAgedBoxArchives = define("executor.aged_box_archives", opRead, executorDomain, false,
 	func(ctx context.Context, b Backend, _ *Actor, a executorListingArgs) ([]executorkeep.BoxArchiveRow, error) {
@@ -883,6 +910,12 @@ type ExecutorReads struct{ r *Router }
 
 // ExecutorReads answers the executor log's reads.
 func (r *Router) ExecutorReads() ExecutorReads { return ExecutorReads{r: r} }
+
+// ExecutorEvicted answers whom the executor log has evicted ([ExecutorHalf.Evicted]): beside
+// its reads and none of them, as the domain's reader answers no such thing.
+func (r *Router) ExecutorEvicted(ctx context.Context) ([]string, error) {
+	return call(ctx, r, opExecutorEvicted, nil, struct{}{})
+}
 
 var _ ExecutorReader = ExecutorReads{}
 

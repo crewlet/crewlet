@@ -1385,6 +1385,10 @@ type Engine struct {
 	archiveAsks         *archiveAsks
 	stopArchiveAskServe queue.Unsubscribe
 
+	// evictions is whom the executor log has evicted, as last asked for on a node that
+	// holds none of its rows (evictedkeeper.go).
+	evictions evictionsHeard
+
 	// mcpChecks asks the fleet to test an MCP server and answers the tests of
 	// the servers this node runs. Nil without a broker, which is the whole
 	// fleet and tests everything itself (mcpcheck.go).
