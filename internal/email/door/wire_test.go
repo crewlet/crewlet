@@ -43,9 +43,9 @@ func (r real) LookupTXT(_ context.Context, name string) ([]string, error) {
 	return nil, &net.DNSError{Err: "no such record", IsNotFound: true}
 }
 
-func (real) LookupMX(context.Context, string) ([]*net.MX, error)        { return nil, nil }
-func (real) LookupIPAddr(context.Context, string) ([]net.IPAddr, error) { return nil, nil }
-func (real) LookupAddr(context.Context, string) ([]string, error)       { return nil, nil }
+func (real) LookupMX(context.Context, string) ([]*net.MX, error)               { return nil, nil }
+func (real) LookupNetIP(context.Context, string, string) ([]netip.Addr, error) { return nil, nil }
+func (real) LookupAddr(context.Context, string) ([]string, error)              { return nil, nil }
 
 // letter is an email as Tom's mail program writes it, with these lines on top.
 func letterText(lines ...string) string {
