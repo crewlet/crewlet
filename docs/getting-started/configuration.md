@@ -1449,6 +1449,7 @@ api:
                                  #   at most 168h (default 168h)
       max_idle_timeout: 720h     # 15m..720h (default 720h)
       max_step_up: 24h           # 5m..24h (default 24h)
+      max_issuer_grace: 24h      # 0s..24h (default 24h)
       issuer_second_factor: none # none (default) | admins | everyone: the
                                  #   least the company's
                                  #   sign_in.issuer_second_factor may ask
@@ -1461,6 +1462,10 @@ api:
                                        #   /auth/oidc/callback, jwks_uri
                                        #   external_url + /auth/oidc/jwks;
                                        #   the keyring holds at most 4
+      offline_access: false      # true for an issuer that gives a refresh
+                                 #   token only for this scope. The hourly
+                                 #   check then misses a sign-out there
+                                 #   whose notice was lost (default false)
     audit:
       changes: 9600h    # 2160h..24000h (default 9600h = 400 days)
       sessions: 2160h   # 168h..9600h   (default 2160h = 90 days), and never
@@ -2025,6 +2030,10 @@ sign_in:
   step_up_seconds: 3600                  # 300..86400 (default 1 hour): how long a
                                          #   proof of identity authorises a sensitive
                                          #   change before it is asked again
+  issuer_grace_seconds: 14400            # 0..86400 (default 4 hours): how long a
+                                         #   session opened through the node's issuer
+                                         #   goes on past the hour it is asked in,
+                                         #   while the issuer doesn't confirm it
   issuer_second_factor: none             # none (default) | admins | everyone: who
                                          #   also gives their own second factor after
                                          #   signing in through the node's issuer.

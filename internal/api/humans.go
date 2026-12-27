@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/crewlet/crewlet/internal/agent/builtin"
 	"github.com/crewlet/crewlet/internal/agent/colleague"
@@ -23,6 +24,7 @@ import (
 	"github.com/crewlet/crewlet/internal/iam/credential"
 	"github.com/crewlet/crewlet/internal/iam/session"
 	"github.com/crewlet/crewlet/internal/iamdomain"
+	"github.com/crewlet/crewlet/internal/issuercheck"
 	"github.com/crewlet/crewlet/internal/oidc"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/sandbox"
@@ -90,6 +92,10 @@ type HumanSurfaces struct {
 	// Push is what telling people what is new on their devices takes of the
 	// engine, nil on a node that can send no push message ([pushOf]).
 	Push *Push
+
+	// IssuerChecks is the duty that asks the OpenID Connect issuer again whether each
+	// sign-in through it stands, nil on a node with no issuer.
+	IssuerChecks *issuercheck.Duty
 }
 
 // NewHumanSurfaces builds a node's human surfaces over its engine and the Tier
@@ -105,7 +111,16 @@ type HumanSurfaces struct {
 // base up. Were they absent, the node a company is bootstrapped on would be the
 // one nobody could sign in to until restarted.
 func NewHumanSurfaces(boot *config.Bootstrap, e *engine.Engine) (HumanSurfaces, error) {
-	signIn, sessions, err := signInSurface(boot, e)
+	issuer, err := issuerOf(boot, e.FleetTime())
+	if err != nil {
+		return HumanSurfaces{}, err
+	}
+	signIn, sessions, err := signInSurface(boot, e, issuer)
+	if err != nil {
+		return HumanSurfaces{}, err
+	}
+	// AND THE DUTY THAT ASKS THAT ISSUER AGAIN about the sign-ins it vouched for.
+	checks, err := issuerChecksOf(boot, e, issuer)
 	if err != nil {
 		return HumanSurfaces{}, err
 	}
@@ -142,7 +157,7 @@ func NewHumanSurfaces(boot *config.Bootstrap, e *engine.Engine) (HumanSurfaces, 
 	return HumanSurfaces{
 		SignIn: signIn, Sessions: sessions, Tokens: tokens,
 		Directory: directory, Work: work, Operator: operators,
-		Listens: listens, Push: pushOf(boot, e),
+		Listens: listens, Push: pushOf(boot, e), IssuerChecks: checks,
 	}, nil
 }
 
@@ -160,7 +175,7 @@ func (h HumanSurfaces) Mount(o *Options) {
 	o.Sessions, o.Tokens = h.Sessions, h.Tokens
 	o.IAM, o.Work = h.Directory, h.Work
 	o.Operator, o.OperatorListens = h.Operator, h.Listens
-	o.Push = h.Push
+	o.Push, o.IssuerChecks = h.Push, h.IssuerChecks
 }
 
 // signInSurface builds /auth and the session arm beside it.
@@ -174,7 +189,7 @@ func (h HumanSurfaces) Mount(o *Options) {
 //
 // A session signer this function cannot build is a fault it returns, not a
 // node it quietly narrows: Tier A and the engine both refuse a missing keyring.
-func signInSurface(boot *config.Bootstrap, e *engine.Engine) (
+func signInSurface(boot *config.Bootstrap, e *engine.Engine, rp *oidc.RelyingParty) (
 	*authapi.Service, *auth.Sessions, error) {
 
 	reader, writer := e.IAM(), e.IAMWriter()
@@ -207,9 +222,10 @@ func signInSurface(boot *config.Bootstrap, e *engine.Engine) (
 		return nil, nil, errors.New("api: sign-in needs a keyring. Set " +
 			"`secrets.keys` in this node's config file")
 	}
-	issuer, err := issuerOf(boot, e.FleetTime())
-	if err != nil {
-		return nil, nil, err
+	// A NODE WITH NO ISSUER hands the surface no interface, rather than one holding nil.
+	var issuer authapi.RelyingParty
+	if rp != nil {
+		issuer = rp
 	}
 	// CHECKED HERE for the sealer's reason; built with the identity estate, so
 	// its absence is that estate's.
@@ -275,6 +291,8 @@ func signInSurface(boot *config.Bootstrap, e *engine.Engine) (
 		Audit: e.AuthEvents(),
 		// THE ISSUER `api.auth.oidc` NAMES, or none (ADR-0185).
 		Issuer: issuer,
+		// WHERE THE ISSUER'S REFRESH TOKENS ARE KEPT, for the duty that asks it again.
+		Checks: e.IssuerCheckFiles(),
 		// THE FLEET'S CLAIMS, where a notice from the issuer is taken once.
 		Claims: e.Backends().Fleet,
 		// AND ITS MARKS, which a sign-in still under way is judged by.
@@ -315,21 +333,37 @@ func signInSurface(boot *config.Bootstrap, e *engine.Engine) (
 // one: the issuer and the endpoints it publishes are the operator's chosen root
 // of trust, which a deployment may reach over a private path; internal/oidc
 // bounds each request and follows no redirect.
-func issuerOf(boot *config.Bootstrap, fleet fleettime.Clock) (authapi.RelyingParty, error) {
+func issuerOf(boot *config.Bootstrap, fleet fleettime.Clock) (*oidc.RelyingParty, error) {
 	configured := boot.API.Auth.OIDC
 	if !configured.Configured() {
 		return nil, nil
 	}
 	rp, err := oidc.New(oidc.Settings{
 		Issuer: configured.Issuer, ClientID: configured.ClientID,
-		RedirectURL: boot.API.ExternalBase() + config.OIDCCallbackPath,
-		Client:      httpx.Client(0),
-		Fleet:       fleet,
+		RedirectURL:   boot.API.ExternalBase() + config.OIDCCallbackPath,
+		OfflineAccess: configured.OfflineAccess,
+		Client:        httpx.Client(0),
+		Fleet:         fleet,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("api: the issuer `api.auth.oidc` names: %w", err)
 	}
 	return rp, nil
+}
+
+// issuerChecksOf is the duty that asks rp again whether each sign-in through it stands,
+// or nil on a node with no issuer.
+func issuerChecksOf(boot *config.Bootstrap, e *engine.Engine, rp *oidc.RelyingParty) (*issuercheck.Duty, error) {
+	if rp == nil {
+		return nil, nil
+	}
+	policy := signInPolicyOf(boot, engineCompany(e))
+	duty, err := e.IssuerChecks(rp, func() time.Duration { return policy().IssuerGrace },
+		boot.API.Auth.OIDC.OfflineAccess)
+	if err != nil {
+		return nil, fmt.Errorf("api: asking the issuer again: %w", err)
+	}
+	return duty, nil
 }
 
 // signInDirectory is the sign-in surface's [authapi.Directory]: this node's

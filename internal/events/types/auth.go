@@ -124,13 +124,18 @@ const (
 	// EndIssuerLogout is the issuer's back-channel logout ending the
 	// session: the person signed out at the issuer (ADR-0185).
 	EndIssuerLogout SessionEndReason = "issuer_logout"
+
+	// EndIssuerRecheck is the hourly question to the issuer ending the session: the
+	// issuer said the sign-in is over there, or confirmed it neither within the hour
+	// nor within the company's grace (ADR-0185).
+	EndIssuerRecheck SessionEndReason = "issuer_recheck"
 )
 
 // Valid reports whether r is a reason this build names.
 func (r SessionEndReason) Valid() bool {
 	switch r {
 	case EndLogout, EndLogoutAll, EndRevoked, EndPersonRemoved, EndIssuerDisabled,
-		EndIssuerLogout:
+		EndIssuerLogout, EndIssuerRecheck:
 		return true
 	}
 	return false

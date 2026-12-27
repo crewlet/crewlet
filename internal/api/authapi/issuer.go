@@ -10,6 +10,9 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
+	"time"
+
+	"github.com/google/uuid"
 
 	"github.com/crewlet/crewlet/internal/api/auth"
 	"github.com/crewlet/crewlet/internal/api/httpjson"
@@ -439,6 +442,7 @@ func (s *Service) IssuerCallback(w http.ResponseWriter, r *http.Request) {
 		s.refuseReturn(w, r, landing, outcomeRefused, "iss parameter")
 		return
 	}
+	asked := s.signer.Clock().Proved()
 	identity, err := s.issuer.Redeem(r.Context(), f.protocol(), query.Get("code"))
 	var refused *oidc.Refusal
 	switch {
@@ -474,10 +478,10 @@ func (s *Service) IssuerCallback(w http.ResponseWriter, r *http.Request) {
 	nav := newNavigation()
 	switch f.Purpose {
 	case purposeSignIn:
-		s.signInThroughIssuer(nav, r, f, blind, under)
+		s.signInThroughIssuer(nav, r, f, issuerSaid{identity, asked}, blind, under)
 		nav.arrive(w, r, s.at(landSignedIn), landing)
 	case purposeInvite:
-		s.redeemThroughIssuer(nav, r, f, identity, blind, under)
+		s.redeemThroughIssuer(nav, r, f, issuerSaid{identity, asked}, blind, under)
 		nav.arrive(w, r, s.at(landSignedIn), landing)
 	case purposeLink:
 		s.linkThroughIssuer(nav, r, f, blind)
@@ -569,6 +573,32 @@ func (s *Service) issuerSessionBlind(ctx context.Context, sid string) (string, e
 	return blinder.IssuerSession(s.issuer.Issuer(), sid)
 }
 
+// issuerSaid is the issuer's answer to a return: who signed in there, and when it was
+// asked.
+type issuerSaid struct {
+	identity oidc.Identity
+	asked    fleettime.Proved
+}
+
+// issuerCheckBudget bounds keeping the refresh token, which a browser waits for: one
+// write to the coordination store, tried once.
+const issuerCheckBudget = 3 * time.Second
+
+// fileIssuerCheck keeps what the issuer is asked again with, and answers what the
+// session is to name it by.
+//
+// A WRITE THAT FAILS SIGNS THEM IN ALL THE SAME: the session then names a check that
+// holds nothing, and ends an hour and the company's grace after the issuer's word.
+func (s *Service) fileIssuerCheck(r *http.Request, said issuerSaid) session.IssuerCheck {
+	id := uuid.New()
+	ctx, cancel := context.WithTimeout(r.Context(), issuerCheckBudget)
+	defer cancel()
+	if err := s.checks.File(ctx, id, said.identity, said.asked); err != nil {
+		log.WarnContext(r.Context(), "api_issuer_check_not_filed", "sign_in", id, "error", err)
+	}
+	return session.IssuerCheck{ID: id.String(), Since: said.asked}
+}
+
 // signInThroughIssuer opens the session of the person the subject is linked
 // to: the session a password opens, under the same deadlines and epoch. A
 // subject nobody holds signs nobody in and creates nobody (ADR-0185).
@@ -577,7 +607,7 @@ func (s *Service) issuerSessionBlind(ctx context.Context, sid string) (string, e
 // keyboard, which is no step-up, so every gesture asking one goes through the
 // engine's own factor ([Service.stepUpWithFactor]).
 func (s *Service) signInThroughIssuer(nav *navigation, r *http.Request, f flight,
-	blind, under string) {
+	said issuerSaid, blind, under string) {
 
 	bounded, cancel := context.WithTimeout(r.Context(), signInBudget)
 	defer cancel()
@@ -602,13 +632,14 @@ func (s *Service) signInThroughIssuer(nav *navigation, r *http.Request, f flight
 		nav.refuse(string(httpjson.CodeSignInRefused))
 		return
 	case s.policy().IssuerSecondFactor.Asks(found.Admin):
-		s.askIssuerFactor(nav, r, f, found, blind, under)
+		s.askIssuerFactor(nav, r, f, found, said, blind, under)
 		return
 	}
 	if _, ok := s.openSignIn(nav, r, held, signIn{method: types.SignInIssuer, issuer: true,
 		proof:     iamdomain.SessionProof{Issuer: blind, VouchedAt: &found.Counters},
 		elsewhere: found.Elsewhere, after: provedOn(found.SignIn()),
-		issuerSession: under, provedAt: &fleettime.Proved{}, began: f.Stamped}); ok {
+		issuerSession: under, issuerCheck: s.fileIssuerCheck(r, said),
+		provedAt: &fleettime.Proved{}, began: f.Stamped}); ok {
 		nav.WriteHeader(http.StatusOK)
 	}
 }
@@ -618,7 +649,7 @@ func (s *Service) signInThroughIssuer(nav *navigation, r *http.Request, f flight
 // browser where it asks for the code. A person holding no factor is refused
 // and told why: nothing here can enrol one from the issuer's word.
 func (s *Service) askIssuerFactor(nav *navigation, r *http.Request, f flight, found iamdomain.IssuerSignIn,
-	blind, under string) {
+	said issuerSaid, blind, under string) {
 
 	held := found.Person
 	if !holdsSecondFactor(held) {
@@ -628,7 +659,7 @@ func (s *Service) askIssuerFactor(nav *navigation, r *http.Request, f flight, fo
 		return
 	}
 	sealed, err := s.flights.seal(flight{Purpose: purposeFactor, Person: held.ID, Link: blind, Under: under,
-		Vouched: &found.Counters, Rows: found.Through, Began: s.flightClock().Started(), Stamped: f.Stamped})
+		Check: s.fileIssuerCheck(r, said), Vouched: &found.Counters, Rows: found.Through, Began: s.flightClock().Started(), Stamped: f.Stamped})
 	if err != nil {
 		log.ErrorContext(r.Context(), "api_issuer_flight_seal_failed", "error", err)
 		nav.refuse(outcomeUnavailable)
@@ -696,7 +727,7 @@ func (s *Service) IssuerFactor(w http.ResponseWriter, r *http.Request) {
 	s.completeSignIn(w, r, found.Person, signIn{method: types.SignInIssuer, factor: factor.factor,
 		proof:     iamdomain.SessionProof{Issuer: f.Link, VouchedAt: f.Vouched, Factor: factor.credential},
 		elsewhere: found.Elsewhere, after: provedOn(found),
-		issuer: true, issuerSession: f.Under, began: f.Stamped})
+		issuer: true, issuerSession: f.Under, issuerCheck: f.Check, began: f.Stamped})
 }
 
 // factorPerson is the person a factor flight names, read again BEFORE A CODE IS
@@ -727,7 +758,7 @@ func (s *Service) factorPerson(w http.ResponseWriter, r *http.Request, f flight)
 // forwarded link is no way in. The person enrols the engine's own second
 // factor next, in the session that may only do that (ADR-0185).
 func (s *Service) redeemThroughIssuer(nav *navigation, r *http.Request, f flight,
-	identity oidc.Identity, blind, under string) {
+	said issuerSaid, blind, under string) {
 
 	held, ok := s.presentedInvitation(nav, r, s.uncounted(r), f.Invitation, f.Secret)
 	if !ok {
@@ -741,7 +772,7 @@ func (s *Service) redeemThroughIssuer(nav *navigation, r *http.Request, f flight
 	// THE SAME ADDRESS (ADR-0185), folded as the issuer folds the address it
 	// signs an invitation's person in as (ADR-0208); no fold a mailbox
 	// provider might make.
-	if email == "" || oidc.FoldEmail(email) != oidc.FoldEmail(identity.Email) {
+	if email == "" || oidc.FoldEmail(email) != oidc.FoldEmail(said.identity.Email) {
 		log.InfoContext(r.Context(), "api_issuer_redemption_refused",
 			"reason", "the issuer's address is not the invitation's", "invitation", held.ID)
 		nav.refuse(outcomeAddressMismatch)
@@ -774,7 +805,8 @@ func (s *Service) redeemThroughIssuer(nav *navigation, r *http.Request, f flight
 	if opened {
 		_, opened = s.openSignIn(nav, r, person, signIn{method: types.SignInIssuer,
 			proof:  iamdomain.SessionProof{Issuer: blind, VouchedAt: &redeemed.At},
-			issuer: true, issuerSession: under, enrol: true, began: f.Stamped})
+			issuer: true, issuerSession: under, issuerCheck: s.fileIssuerCheck(r, said),
+			enrol: true, began: f.Stamped})
 	}
 	if !opened {
 		// JOINED, WHATEVER KEPT THE SESSION FROM OPENING, as [Service.RedeemInvite]

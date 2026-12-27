@@ -608,6 +608,9 @@ func (r *retention) reading(ctx context.Context, now time.Time,
 	measures := r.measures()
 	window := measures.window()
 	measures.read(ctx, &out, now, window)
+	if r.issuer != nil {
+		r.issuer(&out)
+	}
 	oldestWindow(now, windows, &out)
 	nodes.reading(now, &out)
 	r.observed(&out, window)

@@ -113,7 +113,7 @@ func (d *directoryOfTwo) browserAt(out bool) *ownBrowser {
 		},
 		Signer: signer, Hasher: b.hasher, Throttle: credential.NewThrottle(credential.ThrottleDeps{}),
 		Blinder: d.node.PersonBlinder(), Sealer: d.node.PersonSealer(), Sessions: e.SessionRows(),
-		Clients: auth.NewClients(&boot), Audit: d.node.AuthEvents(), Issuer: issuer,
+		Clients: auth.NewClients(&boot), Audit: d.node.AuthEvents(), Issuer: issuer, Checks: d.node.IssuerCheckFiles(),
 		Claims: d.node.Backends().Fleet, Marks: d.node.Backends().Fleet, Devices: d.node.PushDevices()})
 	d.must("build the sign-in surface", err)
 	sessions, err := auth.NewSessions(auth.SessionsDeps{Signer: signer, Directory: e.SessionRows(),
@@ -167,6 +167,24 @@ func (b *ownBrowser) throughIssuer(path string) *httptest.ResponseRecorder {
 	b.d.must("sign in at the issuer", err)
 	return b.send(http.MethodGet, config.OIDCCallbackPath+"?"+
 		url.Values{"code": {back.Code}, "state": {back.State}}.Encode(), nil)
+}
+
+// checks is every sign-in the issuer is asked about for a live session, each with
+// whether what it is asked with is kept.
+func (b *ownBrowser) checks() map[string]bool {
+	b.d.t.Helper()
+	held, _, err := b.d.node.issuerCheckedSessions(b.d.t.Context())
+	b.d.must("read who the issuer is asked about", err)
+	out := map[string]bool{}
+	for _, s := range held {
+		if s.Check.ID == "" {
+			continue
+		}
+		_, kept, err := b.d.node.Backends().Fleet.IssuerCheck(b.d.t.Context(), uuid.MustParse(s.Check.ID))
+		b.d.must("read what the issuer is asked with", err)
+		out[s.Check.ID] = kept
+	}
+	return out
 }
 
 // code is the authenticator's after next more steps. A code is taken once, so whoever
@@ -237,9 +255,10 @@ func madeNothing(rec *httptest.ResponseRecorder) bool {
 // WHOEVER CHANGES THEIR OWN ACCOUNT IS STILL SIGNED IN IN THAT BROWSER, whatever the
 // change does to the session it was made in: each gesture that replaces it leaves the
 // browser with the new one and the old one over, here and where everything is made
-// through another node. Linking the issuer replaces nothing, and its session stands.
+// through another node. Linking the issuer replaces nothing, and its session stands. One
+// the issuer opened goes on being asked about, and a password's isn't from then on.
 //
-// Mutations: close the session a password change ended already; open a replacement on
+// Mutations: open a replacement that names no check, or one of its own; close the session a password change ended already; open a replacement on
 // another proof than the change left; open none.
 func TestWhoeverChangesTheirOwnAccountStaysSignedIn(t *testing.T) {
 	t.Parallel()
@@ -284,18 +303,32 @@ func TestWhoeverChangesTheirOwnAccountStaysSignedIn(t *testing.T) {
 			} {
 				t.Run(gesture.name, func(t *testing.T) {
 					b.d.t = t
-					var before, after string
+					var before, after, check string
+					var earlier map[string]bool
 					var made *httptest.ResponseRecorder
 					// AGAIN FROM THE START where a real node didn't answer in time.
 					for range 10 {
 						b.required = gesture.required
 						b.startOver(gesture.factor, gesture.atIssuer)
+						earlier = b.checks()
 						if in := b.signIn(gesture.factor, gesture.atIssuer); madeNothing(in) {
 							continue
 						}
 						if before = b.cookies[session.HostCookieName]; before == "" {
 							t.Fatal("the browser is not signed in before the change")
 						}
+						check = ""
+						for id, kept := range b.checks() {
+							if _, was := earlier[id]; !was {
+								if check = id; !kept {
+									t.Error("nothing is kept to ask the issuer with")
+								}
+							}
+						}
+						if check != "" != gesture.atIssuer {
+							t.Fatalf("the sign-in is one the issuer is asked about: %v, want %v", check != "", gesture.atIssuer)
+						}
+						earlier = b.checks()
 						if made = gesture.make(); !madeNothing(made) {
 							break
 						}
@@ -311,6 +344,15 @@ func TestWhoeverChangesTheirOwnAccountStaysSignedIn(t *testing.T) {
 					}
 					if rec := b.send(http.MethodGet, "/iam/people", nil); rec.Code != http.StatusOK {
 						t.Errorf("the browser is then answered %d %s, want it signed in", rec.Code, rec.Body)
+					}
+					now := b.checks()
+					if check != "" && !now[check] {
+						t.Error("the issuer isn't asked about the sign-in any more")
+					}
+					for id := range now {
+						if _, was := earlier[id]; !was {
+							t.Error("the change left another sign-in to ask the issuer about")
+						}
 					}
 					if stood := before == after; stood != gesture.stands {
 						t.Errorf("the session it was made in stands: %v, want %v", stood, gesture.stands)

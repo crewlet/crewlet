@@ -137,7 +137,7 @@ func (i *Issuer) authorizeRequest(q url.Values, p Person) (Callback, error) {
 	// token names.
 	p.Email = foldEmail(p.Email)
 	return i.grantCode(clientID, c.RedirectURI, c.CodeChallenge, c.CodeChallengeMethod, c.Nonce,
-		c.State, p), nil
+		c.State, c.Scope, p), nil
 }
 
 // verifyRequest checks raw's header and signature under clientID's registered
