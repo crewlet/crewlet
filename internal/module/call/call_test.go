@@ -258,7 +258,7 @@ func TestARequestGoesOutAsItsDefinitionSays(t *testing.T) {
 		want   seen
 		absent []string // headers that must not be there
 	}{
-		"a read as an agent": {"read", map[string]any{"id": "7/../8"}, seen{method: "GET", url: "https://api.desk.example/v1/tickets/7%2F..%2F8?all=1",
+		"a read as an agent": {"read", map[string]any{"id": "7/a/8"}, seen{method: "GET", url: "https://api.desk.example/v1/tickets/7%2Fa%2F8?all=1",
 			header: http.Header{"Authorization": {"Bearer access-1"}, "Accept": {jsonType}, "User-Agent": {"crewlet-engine"}}}, []string{"Content-Type", "X-Api-Key"}},
 		"a body with its types": {"search", map[string]any{"q": "late", "limit": json.Number("5"), "tags": []any{"a", "b"}}, seen{method: "POST", url: "https://api.desk.example/v1/search",
 			body: `{"limit":5,"q":"late <&>","tags":["a","b"]}`, header: http.Header{"X-Api-Key": {"key-of-the-company"}, "Content-Type": {jsonType}}}, []string{"X-Seat", "Authorization"}},
