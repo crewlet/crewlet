@@ -5,8 +5,10 @@
 // People have none here: they keep the email they have. The `email` a seat's block may
 // hold is a label for commits and outside apps, and never this address. One switch in
 // the company document covers all of it, `email.enabled` (internal/config,
-// docs/concepts/email.md). This version of Crewlet can't run email yet, since it has no
-// mail server, so it refuses to have it turned on.
+// docs/concepts/email.md), and an administrator's stop beside it holds email back at once
+// (coord.EmailStops). The engine asks for both right before each step that can't be taken
+// back. This version of Crewlet can't run email yet, since it has no mail server, so it
+// refuses to have it turned on.
 //
 // What follows binds every part of the engine that carries an email.
 //
