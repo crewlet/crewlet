@@ -1968,7 +1968,7 @@ roles:
 - **What the engine keeps for a connection** isn't in the settings. It is sealed under a name of its own: `MODULE_STRIPE__SIGNING_SECRET` for the company's, `MODULE_STRIPE__TOKEN__ADA` for one agent's, and `CONNECTION_STRIPE_EU__STRIPE__TOKEN__ADA` at a second connection called `stripe_eu`. Disconnecting deletes all of it. A secret the settings name stays.
 - **An app in another's place starts afresh.** The name holds the module's, so a connection you point at another `module` never hands it what was given to the first: every agent is asked again.
 - **Its events arrive at `/webhooks/<connection>`**, or at `/webhooks/<connection>/<agent>` for a module with an address per agent, and wake [whom the module's file says](../concepts/event-system.md#a-modules-event-wakes-agents). A connection taken out of the settings takes none from then on: its address answers `404`.
-- **Its tools are the agents' that are on**, each named `<connection>_<tool>`: see [A connected module's tools](../guides/tools-and-mcp.md#a-connected-modules-tools).
+- **Its tools are the agents' that are on**, each named `<connection>_<tool>`: see [A connected module's tools](../guides/tools-and-mcp.md#a-connected-modules-tools). So are those of [the app's own MCP servers](../guides/tools-and-mcp.md#an-apps-own-mcp-servers), where the module names some.
 - **A name under `integrations`** that is neither an integration of the engine's own nor an installed module's is refused. A second connection to one module takes a name of its own and says which `module` it is. No connection is called `google` or `store`: those are pages of the dashboard already.
 
 ## Knowledge

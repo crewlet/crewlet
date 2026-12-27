@@ -1037,7 +1037,7 @@ server opens its own page: see [The MCP & tools page](#the-mcp--tools-page).
 
 ### A connected module's tools
 
-A [module](../getting-started/configuration.md#connecting-an-installed-module) can bring tools of its own, written down in its `module.yaml`. No server runs for them: each call is one request, which the engine fills in, signs and sends itself.
+A [module](../getting-started/configuration.md#connecting-an-installed-module) can bring tools of its own, written down in its `module.yaml`. No server runs for them: each call is one request, which the engine fills in, signs and sends itself. It can also name [MCP servers the app's vendor runs](#an-apps-own-mcp-servers).
 
 - **Its name is `<connection>_<tool>`**: `find` of the connection `stripe` is `stripe_find`, and a second connection to the same app has `stripe_eu_find`. A connection whose name leaves a tool no room, or gives it the name another connection's tool has, is refused as it is made. A tool that would take a built-in's name is left out, and the connection's row in **Settings → Integrations** names it.
 - **An agent has them where it is turned on** at the connection, all of them. [`mcp_limits`](#setting-each-tools-level) takes the connection's name as it takes a server's, and the module's own name for a tool.
@@ -1046,6 +1046,18 @@ A [module](../getting-started/configuration.md#connecting-an-installed-module) c
 - **A write that got no answer may have been done.** The agent is told so, and told to look before it asks again. The engine never sends one twice.
 - **A missing or refused key is a person's to fix.** The agent is told which one and where it is filled in, and to pass that on.
 - **A call is held to what the module says now.** An agent turned off, or a module updated, while a run is going has its next call refused and nothing sent.
+
+#### An app's own MCP servers
+
+Where a module names a server its vendor runs, the engine connects each agent to it over HTTP, as that agent. You add nothing under `mcp_servers`, and the engine starts no program for it.
+
+- **Its tools stand beside the module's own**, under the connection: named `<connection>_<tool>`, had by the agents that are turned on there, and held back by the same `mcp_limits`. Whether one only reads is the server's own word, and one it says nothing about counts as a write.
+- **Its writing tools run without asking anybody.** What they can do is set by the agent's own account at the app. To hold one tool back, for one agent or for a unit, set it to `approve` or `blocked` in [`mcp_limits`](#setting-each-tools-level). A tool whose definition changes waits for no review.
+- **It is connected to while the agent is on and has all it signs in with**, by the node that runs the agent. A credential you replace, or an agent you turn off, ends the connection that was made with it.
+- **Each request is signed as it is sent**, with that agent's credential, to the hosts the module declared and public addresses alone. An address you gave the connection yourself may be on a private network. The credential is taken out of whatever the server answers.
+- **A server that is down costs those tools and nothing else.** The engine connects again on its own, and the connection's row in **Settings → Integrations** says whom it is down for and why, as of its last sync.
+- **A tool can go without its name.** The module's own tool keeps a name both have, and of two servers the one the file names first. A name too long for a model to call is left out. The connection's row names each, and how short the connection's own name would have to be.
+- **It is not on [the MCP & tools page](#the-mcp--tools-page)**, which holds the servers you added.
 
 ### What every server lists
 
