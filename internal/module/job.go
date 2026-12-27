@@ -288,10 +288,17 @@ func (p placesRead) fit(want, got []string, below bool) bool {
 	return p.fit(want[1:], got[1:], below)
 }
 
+// IsRepository reports whether path can name a repository there: two names, or more where
+// the host has groups.
+func (h *CodeHost) IsRepository(path string) bool {
+	parts := strings.Split(path, "/")
+	return !slices.ContainsFunc(parts, isNoName) && (len(parts) == 2 || len(parts) > 2 && h.Repositories.nested())
+}
+
 // isNoName reports a part of a path that names no repository and nothing one is in: a step,
 // a dash by itself, which stands between a repository and its own pages where there are
-// groups, or what would be a second part, a place or a line of its own.
+// groups, or what would be two parts.
 func isNoName(s string) bool {
 	return s == "" || s == "." || s == ".." || s == "-" ||
-		strings.ContainsFunc(s, func(r rune) bool { return strings.ContainsRune(`/\{}`, r) || Unseen(r) })
+		strings.ContainsFunc(s, func(r rune) bool { return r == '/' || r == '\\' || Unseen(r) })
 }
