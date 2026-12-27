@@ -542,7 +542,7 @@ The last two differ by the **admission rules**: authoring hygiene nothing about 
 - An MCP server named `browser`, the name a browser seat's box sees its own browser under: there the box's browser takes the server's place, and everywhere else the server runs as before (see [Tools & MCP](../guides/tools-and-mcp.md#naming-a-server-and-its-tools)).
 - `providers.sandbox.local.chromium_sandbox` set where no browser seat launches in `container`, or `providers.sandbox.kubernetes.chromium_sandbox` where none launches in `kubernetes`, which nothing then reads, or to a value this build does not know, which runs as `required` (see [Code Sandbox](code-sandbox.md#chromiums-own-sandbox)).
 - Gitlet's two policy bounds, at most 10 000 repositories in `code.repos` and a `code.deleted_retention_days` of at most 365: the reconcile creates and settles any number, and the retention duty purges by any retention, so running depends on neither. Once Gitlet holds 10 000 projects, a tool's create of one more is refused `repo_limit`, the runtime cap the same number sets ([Repositories made by tools](gitlet.md#repositories-made-by-tools)). A retention too long for the engine to count in, about 292 years, is refused as a runnable rule, because every deleted repository would already have outlived it.
-- Every rule of [agents' email](email.md), the `email` block's and a seat's `email_budget`: no seat's run depends on them, and a stored revision that turns email on runs without it here.
+- Every rule of [agents' email](email.md), the `email` block's and a seat's `email_budget`: no seat's run depends on them.
 
 Five more are **whole-document** rules: each compares one part of the document against another, or one seat against every other seat.
 
