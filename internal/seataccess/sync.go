@@ -953,6 +953,9 @@ func (s *syncer) finish(rec *Record, lane Lane, want Desired, have Observed, res
 	lr := rec.Lanes[lane]
 	lr.Sync = &result
 	lr.Observed, lr.ObservedAt = have, s.now
+	if slices.ContainsFunc(result.Steps, func(o StepOutcome) bool { return o.Op == OpRetire && o.Done }) {
+		have.Retired, lr.Observed.Retired = nil, nil // a pass that ends them need not look again
+	}
 	// A GRANT THAT HAS SETTLED holds nothing.
 	if !lr.Settling.active(s.fleet) {
 		lr.Settling = nil

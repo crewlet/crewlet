@@ -138,14 +138,15 @@ func (c *Connection) Stored(read Lookup) func(ctx context.Context, agent, place 
 }
 
 // stored is what [Connection.Stored] gives. An agent that left the company still has
-// what a program made for it, until that program has taken it away.
+// what a program made for it, until that program has taken it away, and what the module
+// has to end.
 func (c *Connection) stored(read Lookup, agent, place string) (any, bool) {
 	half, name, _ := strings.Cut(place, ".")
 	answers := c.answers
 	if half == "agent" {
 		own, ok := c.agents()[agent]
 		switch {
-		case !ok && !c.Module.Makes():
+		case !ok && !c.Module.Makes() && !c.Module.Revokes():
 			return nil, false
 		case name == "handle":
 			return agent, true

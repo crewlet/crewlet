@@ -2144,6 +2144,10 @@ func (s *Service) writeInputs(w http.ResponseWriter, r *http.Request, fc fleetCo
 	if !s.vetted(w, r, state, req.Seat, values, against) {
 		return
 	}
+	if err := s.setAside(r, state, req.Seat, values); err != nil {
+		httpjson.FailWith(w, http.StatusConflict, httpjson.CodeInvalidInput, map[string]string{"detail": err.Error()})
+		return
+	}
 
 	// The site, where the organization knows it and the submission does not.
 	// Config refuses Jira and Confluence with neither url nor cloud_id, and the

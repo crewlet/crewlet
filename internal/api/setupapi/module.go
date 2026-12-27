@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"slices"
 	"strings"
@@ -15,6 +16,7 @@ import (
 	"github.com/crewlet/crewlet/internal/module"
 	"github.com/crewlet/crewlet/internal/module/connection"
 	"github.com/crewlet/crewlet/internal/org"
+	"github.com/crewlet/crewlet/internal/secrets"
 	"github.com/crewlet/crewlet/internal/setup"
 	"github.com/crewlet/crewlet/internal/words"
 )
@@ -132,6 +134,27 @@ func (s *Service) vetted(w http.ResponseWriter, r *http.Request, state ToolState
 		"outcome", string(verdict.Outcome), "by", attributionOf(r).Name, "operator", attributionOf(r).OperatorID)
 	httpjson.FailWith(w, status, httpjson.CodeInvalidInput, map[string]string{"detail": inWords(verdict), "field": field})
 	return false
+}
+
+// setAside keeps what an agent of a module's signs in with until its vendor has ended it,
+// where values has another in its place. IT IS KEPT BEFORE THE OTHER IS SAVED: a save that
+// fails after it leaves the agent with what it had, and nothing ends that.
+func (s *Service) setAside(r *http.Request, state ToolState, seat string, values map[string]string) error {
+	if state.Module == nil || seat == "" || values[connection.OnField] == "false" {
+		return nil
+	}
+	pasted := make(map[string]string, len(values))
+	for field, value := range values {
+		pasted[field] = strings.TrimSpace(value)
+	}
+	name, value, err := state.Module.of.SetAside(seat, pasted, s.resolve)
+	if err != nil || name == "" {
+		return err
+	}
+	if err := s.secrets.Set(r.Context(), name, value, authorOf(attributionOf(r)), secrets.SourceSetup, s.now()); err != nil {
+		return fmt.Errorf("nothing was saved, since what the agent signs in with now could not be kept until it is ended: %w", err)
+	}
+	return nil
 }
 
 // inWords is a verdict as one text, for an answer that holds no more.

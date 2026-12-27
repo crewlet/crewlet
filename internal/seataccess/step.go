@@ -62,9 +62,9 @@ const (
 	// request.
 	OpRotate Op = "rotate"
 
-	// OpRetire is a person deleting the credentials an account still holds
-	// besides the sealed one ([Observed.Retired]), planned on every pass
-	// until the vendor no longer shows them.
+	// OpRetire ends the credentials an account still holds besides the sealed
+	// one ([Observed.Retired]), by a person or by the engine, planned on every
+	// pass until there are none.
 	OpRetire Op = "retire"
 )
 

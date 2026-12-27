@@ -234,3 +234,33 @@ func TestThePermissionsOfEachLevelAgree(t *testing.T) {
 		t.Errorf("of an account the program makes: %v", err)
 	}
 }
+
+// ONLY WHAT A PERSON PASTED FOR THE AGENT IS ENDED, by a request that says which.
+func TestWhatIsEndedIsTheAgentsOwn(t *testing.T) {
+	t.Parallel()
+	const revoke = "  revoke: {post: \"{company.url}/api/tokens/end\", as: ending}\n"
+	good := strings.Replace(moduletest.Desk, "\nauth:\n", "\n"+revoke+"auth:\n  ending: {form: {token: \"{agent.token}\"}}\n", 1)
+	if d, err := module.Parse([]byte(good)); err != nil || !d.Revokes() {
+		t.Fatalf("it is read as one that ends nothing: %v", err)
+	}
+	for name, c := range map[string]struct{ was, is, want string }{
+		"one that only reads":    {"tokens/end\", as", "tokens/end\", writes: false, as", "agent.revoke only reads, and ends nothing"},
+		"signed by the company":  {"as: ending}", "as: company}", "signs with no secret of the agent's"},
+		"signed by nobody":       {"as: ending}", "as: nobody}", "signs with no secret of the agent's"},
+		"a setting of that name": {"    token: {kind: secret, label: Personal token}\n", "    token: {kind: secret, label: Personal token}\n    retired: {kind: secret, label: Old}\n", "choose another name"},
+		"what the engine made": {"    token: {kind: secret, label: Personal token}\n",
+			"    token: {kind: secret, label: Personal token}\n  keeps:\n    hook: {secret: true, make: token}\n", "only what a person pasted is ended"},
+	} {
+		file := strings.Replace(good, c.was, c.is, 1)
+		if name == "what the engine made" {
+			file = strings.Replace(file, `ending: {form: {token: "{agent.token}"}}`, `ending: {form: {token: "{agent.token}", hook: "{agent.hook}"}}`, 1)
+		}
+		if _, err := module.Parse([]byte(file)); err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: refused with %v, want %q", name, err, c.want)
+		}
+	}
+	robots := strings.Replace(moduletest.Robots, "\nagent:\n", "\nagent:\n  revoke: {post: https://api.robots.example.com/end, as: nobody}\n", 1)
+	if _, err := module.Parse([]byte(robots)); err == nil || !strings.Contains(err.Error(), "is for what a person pasted") {
+		t.Errorf("where the program makes the account: %v", err)
+	}
+}
