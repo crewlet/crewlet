@@ -750,6 +750,7 @@ describe("one reading of a /config refusal", () => {
           { kind: "unit", id: "platform", side: "after", place: "platform", why: "self" },
           { kind: "unit", id: "tooling", why: "key", value: "project" },
           { kind: "seat", id: "sre", why: "grant", value: "health_tools" },
+          { kind: "seat", id: "sre", why: "grant", value: "email_budget" },
           { kind: "seat", id: "sre", why: "widens", value: "mcp_limits.linear.tools.delete_issue" },
           {
             kind: "seat",
@@ -801,6 +802,12 @@ describe("one reading of a /config refusal", () => {
         "sre",
         undefined,
         "@sre: health_tools gives the seat what only Admin access reads, so setting or clearing it takes Admin access.",
+      ],
+      [
+        "refused",
+        "sre",
+        undefined,
+        "@sre: how many emails an agent may receive and send counts for the whole company, so changing it takes Admin access.",
       ],
       [
         "refused",
