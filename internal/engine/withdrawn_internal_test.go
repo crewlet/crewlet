@@ -506,8 +506,7 @@ func (v *overtakenVendor) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		<-v.said
 		v.mu.Lock()
 	}
-	v.issued++
-	v.good(w, r, v.issued)
+	v.good(w, r, int(v.issued.Add(1)))
 }
 
 // A TOKEN ISSUED BEFORE ITS VENDOR'S NO DOES NOT COME BACK AFTER IT, where two asked at
