@@ -66,10 +66,11 @@ func init() {
 	for name, does := range impostors {
 		standIns[name] = func() { does(newChannel(os.Stdin)) }
 	}
-	if len(os.Args) > 1 && os.Args[1] == "is held in part" {
+	if len(os.Args) > 1 && (os.Args[1] == "is held in part" || os.Args[1] == "first thread") {
 		runtime.LockOSThread() // its main function then runs on its first thread
 	}
 	standIns["contained"], standIns["without Landlock"] = contained, withoutLandlock
+	standIns["ends threads"], standIns["first thread"] = endsThreads, firstThread
 	standIns["strict"] = func() { _ = standard.run("strict", os.Args[2:], nil) }
 }
 
@@ -115,6 +116,49 @@ func withoutLandlock() {
 		_, err = set(context.Background(), p, "count processors", nil)
 	}
 	fmt.Println(err)
+}
+
+// endsThreads is an engine behind a filter that ends the thread of a call: of any by its other
+// number, or of one that every process tries. It starts a process, and says what came of it.
+func endsThreads() {
+	ends := bpfAny(otherNumbers, 1)
+	if os.Args[2] == ringTry {
+		ends = bpfWhen(unix.SYS_IO_URING_SETUP, 1)
+	}
+	behindOwn(bpfLoad(callNumber), ends, bpfEnd(unix.SECCOMP_RET_KILL_THREAD), bpfEnd(allow))
+	p, err := here.start(context.Background(), Command{Name: "many", Memory: 256 << 20})
+	if err == nil {
+		_, err = set(context.Background(), p, "count processors", nil)
+	}
+	fmt.Println(err)
+}
+
+// firstThread says whether what is done apart is done on its first thread, from where it asks.
+func firstThread() {
+	on := make(chan int, 1)
+	apart(func() { on <- unix.Gettid() })
+	fmt.Println(<-on == os.Getpid())
+}
+
+// A FILTER AROUND THE ENGINE CAN ANSWER A TRY BY ENDING ITS THREAD, which nobody waits for. One
+// that knows a single architecture, as systemd's SystemCallArchitectures=native sets, does so to a
+// call by x32's number: that way is shut, and the process starts. Of any other it is not known
+// which wall that was.
+func TestATryThatEndsItsThread(t *testing.T) {
+	// The first thread stays there until the last has ended, whatever ended it.
+	if said, err := exec.CommandContext(t.Context(), os.Args[0], "first thread").Output(); err != nil || string(said) != "false\n" {
+		t.Fatalf("whether a try is made on the first thread came to %q (%v)", said, err)
+	}
+	const starting = "starting crewlet many behind its walls: the lock on this process does not hold: "
+	for try, want := range map[string]string{
+		"open a socket by the call's other number": "<nil>",
+		ringTry: starting + "it did not say whether it could " + ringTry,
+	} {
+		said, err := exec.CommandContext(t.Context(), os.Args[0], "ends threads", try).Output()
+		if err != nil || string(said) != want+"\n" {
+			t.Errorf("where the thread is ended that tries to %s, a start came to %q (%v), want %q", try, said, err, want)
+		}
+	}
 }
 
 // A PROCESS THAT WAS NOT SEEN TO BE HELD IS NONE, whatever it says of itself, and nothing

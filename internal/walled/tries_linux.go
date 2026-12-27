@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strconv"
 	"sync"
+	"time"
 	"unsafe"
 
 	"golang.org/x/sys/unix"
@@ -239,21 +240,22 @@ const atOnce = 4
 // returned everything else. It is what became of the tries, by their names. The threads are
 // there before the filter, and end with this.
 func tryAll(at targets, landlock bool, filter func() error) ([]map[string]string, error) {
-	var there, over sync.WaitGroup
+	var there sync.WaitGroup
 	begin := make(chan struct{})
-	came := make([]map[string]string, atOnce)
-	for i := range came {
-		came[i] = map[string]string{}
+	threads := make([]trying, atOnce)
+	for i := range threads {
+		t := &threads[i]
+		t.came = make(chan string, 1+len(tries))
 		there.Add(1)
-		over.Go(func() {
-			runtime.LockOSThread() // and never let go, so the thread ends here
+		go apart(func() {
+			t.id = unix.Gettid()
 			if landlock {
-				came[i][landlockTry.name] = landlockTry.from(at, unix.EACCES)
+				t.came <- landlockTry.from(at, unix.EACCES)
 			}
 			there.Done()
 			<-begin
-			for _, t := range tries {
-				came[i][t.name] = t.from(at, unix.EPERM)
+			for _, try := range tries {
+				t.came <- try.from(at, unix.EPERM)
 			}
 		})
 	}
@@ -262,8 +264,58 @@ func tryAll(at targets, landlock bool, filter func() error) ([]map[string]string
 		return nil, err
 	}
 	close(begin)
-	over.Wait()
+	came := make([]map[string]string, atOnce)
+	for i, t := range threads {
+		came[i] = map[string]string{}
+		if landlock {
+			came[i][landlockTry.name] = <-t.came
+		}
+		for _, try := range tries {
+			// Of any other try that ends its thread nothing is said, and [judge] names it.
+			if is, said := t.next(); said || try.name == numberTry {
+				came[i][try.name] = is
+			}
+		}
+	}
 	return came, nil
+}
+
+// trying is a thread that tries the walls.
+type trying struct {
+	id   int         // the kernel's for it
+	came chan string // what became of each of its tries, in their order
+}
+
+// next is what became of the thread's next try. Where the thread was ended for it that is a
+// refusal nobody was left to say: a filter that the engine itself is behind can answer like
+// that, as systemd's SystemCallArchitectures=native does to a call by x32's number.
+func (t trying) next() (is string, said bool) {
+	for {
+		select {
+		case is = <-t.came:
+			return is, true
+		case <-time.After(time.Millisecond):
+		}
+		if errors.Is(unix.Tgkill(os.Getpid(), t.id, 0), unix.ESRCH) {
+			select {
+			case is = <-t.came: // before it ended
+				return is, true
+			default:
+				return refused, false
+			}
+		}
+	}
+}
+
+// apart does it on a thread that ends with it, and never on the process's first: the kernel
+// keeps that one until the last has ended, so nobody could see that it had.
+func apart(does func()) {
+	runtime.LockOSThread() // and never let go, so the thread ends here
+	if unix.Gettid() == os.Getpid() {
+		go apart(does) // which cannot come to this thread any more
+		return
+	}
+	does()
 }
 
 // judge is [ErrNotHeld] unless came says of every try, on every thread, that it was refused.
