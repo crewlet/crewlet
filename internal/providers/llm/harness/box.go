@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -16,15 +15,24 @@ import (
 )
 
 // Box is where a run with the harness's own tools goes ([Provider.Boxed]): a box closed
-// to everything, made for that run and gone with it.
+// to everything, for that run alone and gone with it.
 type Box struct {
-	// Start runs argv in a new box as a [boxrun.Exec] does, each of dirs an empty
-	// directory there that the run may write.
-	Start func(ctx context.Context, dirs, argv []string, stdin io.Reader, stdout, stderr io.Writer) error
-	// Helper is the engine's program at the box's end.
-	Helper boxrun.Helper
+	// Open is a box that has what needs names, found closed.
+	Open func(ctx context.Context, needs BoxNeeds) (OpenBox, error)
 	// Files is the directory that the run works in.
 	Files BoxFiles
+}
+
+// BoxNeeds is what a box has to have for the runs of an entry. IT IS THE SAME FOR EACH OF
+// THEM, so a box can be there before its run is.
+type BoxNeeds struct {
+	// Dirs are the directories that a run may write, each empty as the box begins.
+	Dirs []string
+}
+
+// OpenBox is a box that has been given no run yet, as a [boxrun.Box] is.
+type OpenBox interface {
+	Run(ctx context.Context, job boxrun.Job) (*boxrun.Outcome, error)
 }
 
 // BoxFiles is the one directory that outlives a box, as an archive that only a box
@@ -69,16 +77,21 @@ func (p *Provider) Boxed(box Box) (*Provider, error) {
 	if !ok {
 		return nil, fmt.Errorf("the %s harness %s", p.harness, p.profile.BoxedProblem())
 	}
-	if box.Start == nil || box.Helper == nil || !filepath.IsAbs(box.Files.Dir) || box.Files.Bytes <= 0 ||
+	if box.Open == nil || !filepath.IsAbs(box.Files.Dir) || box.Files.Bytes <= 0 ||
 		box.Files.Laid == nil || box.Files.Left == nil {
 		return nil, errors.New("the box it would run in is not whole")
+	}
+	homes := p.ws.boxRoot(p.boxEntry())
+	if within(homes, box.Files.Dir) || within(box.Files.Dir, homes) {
+		return nil, fmt.Errorf("a box has the files that a run works on at %s, and the state_dir of providers.llm.%s puts "+
+			"the runs' homes at %s: neither can be inside the other", box.Files.Dir, p.key, homes)
 	}
 	if builtin, known := harnessprofile.Builtin(p.harness); known {
 		// THE BOX'S OWN PROGRAM: an entry's `binary` is a file of this machine's.
 		profile.Binary = builtin.Binary
 	}
 	b := p.over(profile, p.slots)
-	b.box = &box
+	b.box, b.boxNeeds = &box, BoxNeeds{Dirs: []string{homes, box.Files.Dir}}
 	env := childEnv(b.profile, &Checkout{boxed: true}, b.callEnv(), b.auth)
 	reach, _ := b.reach(env, nil)
 	switch {
@@ -93,25 +106,31 @@ func (p *Provider) Boxed(box Box) (*Provider, error) {
 // checkOut is the place that a call runs from: its seat's home, its key home, or a
 // home for a box.
 func (p *Provider) checkOut(ctx context.Context, seat, callID string) (*Checkout, error) {
-	keyed := p.signsInWithKey()
 	switch {
-	case p.box != nil && keyed:
-		return p.ws.AcquireForBox(ctx, p.key, callID, p)
 	case p.box != nil:
-		return p.ws.AcquireForBox(ctx, "", callID, p)
-	case keyed:
+		return p.ws.AcquireForBox(ctx, p.boxEntry(), callID, p)
+	case p.signsInWithKey():
 		return p.ws.AcquireForKey(ctx, seat, p.key, callID, p)
 	}
 	return p.ws.Acquire(ctx, seat, callID, p)
+}
+
+// boxEntry is whose homes p's runs in boxes have ([Workspace.AcquireForBox]): the entry's
+// own where a key signs it in, and "" where the shared login does.
+func (p *Provider) boxEntry() string {
+	if p.signsInWithKey() {
+		return p.key
+	}
+	return ""
 }
 
 // boxedRun is one run in a box, put together as its call is and run where the call would
 // have started the harness on this machine.
 type boxedRun struct {
 	box      *Box
+	needs    BoxNeeds
 	checkout *Checkout
 	handed   *handed
-	hooks    *runHooks
 	// prose is the run's words on their way to whoever watches, nil for nobody.
 	prose *liveProse
 
@@ -129,7 +148,7 @@ type boxedRun struct {
 // inBox is the run of checkout in p's box behind gate. env, its environment, is made one
 // for the box: what it names of this machine's files goes there with it.
 func (p *Provider) inBox(checkout *Checkout, gate callGate, env map[string]string) (*boxedRun, error) {
-	b := &boxedRun{box: p.box, checkout: checkout, handed: &handed{}, hooks: p.hooks, gate: gate.gate.Addr()}
+	b := &boxedRun{box: p.box, needs: p.boxNeeds, checkout: checkout, handed: &handed{}, gate: gate.gate.Addr()}
 	if !checkout.keyed {
 		b.logins = p.profile.CredentialPaths
 	}
@@ -156,13 +175,11 @@ func (b *boxedRun) run(ctx context.Context, spec childrun.Spec) (*childrun.Resul
 	if err != nil {
 		return nil, err
 	}
-	dirs, inBox := []string{b.checkout.dir(), b.box.Files.Dir}, boxrun.Run
-	if b.hooks != nil && b.hooks.boxed != nil {
-		inBox = b.hooks.boxed
+	box, err := b.box.Open(ctx, b.needs)
+	if err != nil {
+		return nil, err
 	}
-	out, err := inBox(ctx, func(ctx context.Context, argv []string, stdin io.Reader, stdout, stderr io.Writer) error {
-		return b.box.Start(ctx, dirs, argv, stdin, stdout, stderr)
-	}, b.box.Helper, job)
+	out, err := box.Run(ctx, job)
 	if err != nil {
 		return nil, err
 	}
@@ -174,11 +191,7 @@ func (b *boxedRun) run(ctx context.Context, spec childrun.Spec) (*childrun.Resul
 // job is spec as a box runs it: at the paths that it has here, which its arguments, its
 // variables and its files name.
 func (b *boxedRun) job(spec childrun.Spec) (boxrun.Job, error) {
-	own, files := b.checkout.dir(), b.box.Files
-	if within(own, files.Dir) || within(files.Dir, own) {
-		return boxrun.Job{}, fmt.Errorf("a box has the files that a run works on at %s, and this entry's state_dir puts the "+
-			"run's home at %s: neither can be inside the other", files.Dir, own)
-	}
+	files := b.box.Files
 	// NOT THIS PROCESS'S, nor this disk's: the box's end has seams and memory of its own.
 	spec.Hooks, spec.Janitor, spec.OutDir, spec.Setting = nil, nil, "", ""
 	spec.Out.OnLine, spec.Err.OnLine = b.handed.lines(spec.Out.OnLine), b.handed.lines(spec.Err.OnLine)

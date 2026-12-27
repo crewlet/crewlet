@@ -22,6 +22,7 @@ import (
 	"github.com/crewlet/crewlet/internal/notehelper/helperbuild"
 	"github.com/crewlet/crewlet/internal/providers/llm"
 	"github.com/crewlet/crewlet/internal/providers/llm/harness"
+	"github.com/crewlet/crewlet/internal/providers/llm/harness/boxrun"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/toolsession"
 )
@@ -120,13 +121,14 @@ func TestARunInAClosedBoxReachesItsModelAlone(t *testing.T) {
 
 	var files []byte
 	boxed, err := entry.Boxed(harness.Box{
-		Start: func(ctx context.Context, dirs, argv []string, stdin io.Reader, stdout, stderr io.Writer) error {
-			return local.RunClosed(ctx, sandbox.ClosedSpec{Dirs: dirs, FilesBytes: 32 << 20, MemoryBytes: 256 << 20},
-				argv, stdin, stdout, stderr)
-		},
-		Helper: func(string) ([]byte, error) {
-			return os.ReadFile(filepath.Join(os.Getenv(helperbuild.DirEnv),
-				helperbuild.File(helperbuild.Platform{OS: "linux", Arch: goruntime.GOARCH})))
+		Open: func(ctx context.Context, needs harness.BoxNeeds) (harness.OpenBox, error) {
+			return boxrun.Open(ctx, func(ctx context.Context, argv []string, stdin io.Reader, stdout, stderr io.Writer) error {
+				return local.RunClosed(ctx, sandbox.ClosedSpec{Dirs: needs.Dirs, FilesBytes: 32 << 20, MemoryBytes: 256 << 20},
+					argv, stdin, stdout, stderr)
+			}, func(string) ([]byte, error) {
+				return os.ReadFile(filepath.Join(os.Getenv(helperbuild.DirEnv),
+					helperbuild.File(helperbuild.Platform{OS: "linux", Arch: goruntime.GOARCH})))
+			}, nil)
 		},
 		Files: harness.BoxFiles{Dir: "/work", Bytes: 1 << 20, Laid: func() []byte { return files },
 			Left: func(archive []byte, lost string) {
