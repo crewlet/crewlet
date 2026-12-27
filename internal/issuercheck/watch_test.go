@@ -218,19 +218,29 @@ func TestANodeThatSleptWaitsForTheFirstPass(t *testing.T) {
 			t.Errorf("no pass came: unknown %v, %d waiting", w.Unknown(jane), w.Waiting())
 		}
 
-		time.Sleep(sleptFor - 2*Tick)
+		time.Sleep(8 * time.Minute)
 		r.watchFor(nil, Tick, w)
 		if !w.Unknown(jane) {
 			t.Error("a sleep shorter than that made the node start over")
 		}
-		// THE MONOTONIC READING STANDS STILL WHILE A MACHINE SLEEPS, which no test's
-		// clock does, so neither instant may hold one.
-		for _, at := range []time.Time{w.began, w.stepped} {
-			if strings.Contains(at.String(), " m=") {
-				t.Errorf("the watch holds a monotonic reading: %s", at)
-			}
-		}
 	})
+}
+
+// A SLEEP IS SEEN BY THE WALL CLOCK: the monotonic reading stands still while a machine
+// sleeps, so no instant the watch compares holds one. Outside a bubble, whose clock has
+// none. Mutation: keep the clock's reading as it is.
+func TestTheWatchGoesByTheWallClock(t *testing.T) {
+	t.Parallel()
+	r := newRig(t)
+	w := r.watch()
+	if err := w.Step(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	for _, at := range []time.Time{w.began, w.stepped, w.o.Now()} {
+		if strings.Contains(at.String(), " m=") {
+			t.Errorf("the watch holds a monotonic reading: %s", at)
+		}
+	}
 }
 
 // A STORE THAT HANGS KEEPS NOBODY FROM JUDGING: a look ends at its bound, and is no sleep.
@@ -424,9 +434,9 @@ func TestOnlyAFinishedPassIsWrittenDown(t *testing.T) {
 }
 
 // ONE PERSON'S TROUBLE HOLDS NO PASS UP: an issuer that now refuses one and is now silent
-// about them, past their time, leaves everybody else's sessions served. Where it confirms
-// nobody else either, the passes stop counting. Mutations: let whoever hasn't had their
-// chance hold it up; let nobody.
+// about them, past their time, leaves everybody else's sessions served, and the alarm
+// tells of nobody. Where it confirms nobody else either, the passes stop counting.
+// Mutations: let whoever hasn't had their chance hold it up; let nobody.
 func TestOnePersonsTroubleHoldsNoPassUp(t *testing.T) {
 	t.Parallel()
 	for name, others := range map[string]bool{"the others confirmed": true, "nobody confirmed": false} {
@@ -451,13 +461,15 @@ func TestOnePersonsTroubleHoldsNoPassUp(t *testing.T) {
 					return down()
 				}
 				w := r.watch()
-				unknown := false
+				unknown, told := false, 0
 				for range 24 * time.Hour / Tick {
 					r.watchFor(r.duty, Tick, w)
 					unknown = unknown || w.Unknown(bob) && r.sessions["bob"].Lineage != ""
+					told = max(told, w.Waiting())
 				}
-				if others && (len(r.ended) != 0 || unknown) {
-					t.Errorf("with only ann in trouble: bob unknown %v, ended %v, want neither", unknown, r.ended)
+				if others && (len(r.ended) != 0 || unknown || told != 0) {
+					t.Errorf("with only ann in trouble: bob unknown %v, ended %v, %d told of as waiting; want none of it",
+						unknown, r.ended, told)
 				}
 				if !others && !unknown && len(r.ended) == 0 {
 					t.Errorf("with nobody confirmed nobody is unknown or ended, sessions %v", r.sessions)

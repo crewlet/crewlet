@@ -65,9 +65,7 @@ type Watch struct {
 	o WatchOptions
 
 	mu sync.Mutex
-	// began is when this node started, or woke, and stepped when it last looked. BY THE
-	// WALL CLOCK, without the monotonic reading, which stands still while a machine
-	// sleeps.
+	// began is when this node started, or woke, and stepped when it last looked.
 	began, stepped time.Time
 	// last is the last pass read, zero for none.
 	last fleettime.Proved
@@ -90,7 +88,10 @@ func NewWatch(o WatchOptions) (*Watch, error) {
 	if o.Now == nil {
 		o.Now = time.Now
 	}
-	now := o.Now().Round(0)
+	// THE WALL CLOCK ALONE: the monotonic reading stands still while a machine sleeps.
+	clock := o.Now
+	o.Now = func() time.Time { return clock().Round(0) }
+	now := o.Now()
 	return &Watch{o: o, began: now, stepped: now}, nil
 }
 
@@ -132,9 +133,9 @@ func (w *Watch) Step(ctx context.Context) error {
 func (w *Watch) look(ctx context.Context) error {
 	w.mu.Lock()
 	if w.slept() {
-		w.began, w.judges = w.o.Now().Round(0), false
+		w.began, w.judges = w.o.Now(), false
 	}
-	w.stepped = w.o.Now().Round(0)
+	w.stepped = w.o.Now()
 	w.mu.Unlock()
 	pass, _, err := w.o.Passes.IssuerPass(ctx)
 	var answered map[string]fleettime.Proved
@@ -145,7 +146,7 @@ func (w *Watch) look(ctx context.Context) error {
 	if err == nil {
 		w.last, w.answered = pass.Finished, answered
 		w.judges = w.judges || pass.Finished.Fresh(w.o.Fleet, coord.IssuerCheckEvery) ||
-			w.o.Now().Round(0).Sub(w.began) >= firstPassWithin
+			w.o.Now().Sub(w.began) >= firstPassWithin
 	}
 	late := w.late(coord.IssuerCheckEvery)
 	if !late {
@@ -184,7 +185,7 @@ func (w *Watch) late(within time.Duration) bool {
 // slept is whether this node's last look is [sleptFor] ago, or still to come: its clock
 // was set back. Under the lock.
 func (w *Watch) slept() bool {
-	ago := w.o.Now().Round(0).Sub(w.stepped)
+	ago := w.o.Now().Sub(w.stepped)
 	return ago >= sleptFor || ago < 0
 }
 
