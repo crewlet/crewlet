@@ -33,6 +33,8 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -144,7 +146,8 @@ func over(c *http.Client) *Client {
 	return &Client{http: &held}
 }
 
-// Resolve answers the digest of the version r names.
+// Resolve answers the digest of the version r names, and of the newest where it
+// names none.
 func (c *Client) Resolve(ctx context.Context, r Reference) (string, error) {
 	digest, err := c.resolve(ctx, r)
 	if err != nil {
@@ -154,11 +157,14 @@ func (c *Client) Resolve(ctx context.Context, r Reference) (string, error) {
 }
 
 func (c *Client) resolve(ctx context.Context, r Reference) (string, error) {
-	if r.Version == "" {
-		return "", errors.New("the address names no version; end it with one, such as :2.1.0")
-	}
-	ctx, cancel := context.WithTimeoutCause(ctx, 2*answerWithin, errSlow)
+	ctx, cancel := context.WithTimeoutCause(ctx, 3*answerWithin, errSlow)
 	defer cancel()
+	if r.Version == "" {
+		var err error
+		if r.Version, err = c.newest(ctx, r); err != nil {
+			return "", err
+		}
+	}
 	body, err := c.read(ctx, r, "manifests/"+r.Version, maxManifest,
 		"application/vnd.oci.image.manifest.v1+json", "application/vnd.docker.distribution.manifest.v2+json")
 	if err != nil {
@@ -188,6 +194,52 @@ func (c *Client) resolve(ctx context.Context, r Reference) (string, error) {
 		return "", tooLarge(layer.Size, pack.MaxArchive)
 	}
 	return layer.Digest, nil
+}
+
+// maxVersions bounds one answer of a repository's versions, asked for whole.
+const maxVersions = 1000
+
+// newest is the highest version r's repository has. One with a suffix is not
+// final, so somebody has to ask for it by name.
+func (c *Client) newest(ctx context.Context, r Reference) (string, error) {
+	body, err := c.read(ctx, r, "tags/list?n="+strconv.Itoa(maxVersions), maxManifest)
+	if err != nil {
+		return "", err
+	}
+	var list struct {
+		Tags []string `json:"tags"`
+	}
+	if err := json.Unmarshal(body, &list); err != nil {
+		return "", fmt.Errorf("the registry's list of versions can't be read: %w", err)
+	}
+	var newest string
+	var high [3]uint64
+	for _, tag := range list.Tags {
+		if n, ok := final(tag); ok && (newest == "" || slices.Compare(n[:], high[:]) > 0) {
+			newest, high = tag, n
+		}
+	}
+	if newest == "" {
+		return "", errors.New("it has no version such as 2.1.0; end the address with the one you want")
+	}
+	return newest, nil
+}
+
+// final reads a tag that is three numbers and nothing else.
+func final(tag string) ([3]uint64, bool) {
+	var out [3]uint64
+	numbers := strings.Split(tag, ".")
+	if len(numbers) != len(out) {
+		return out, false
+	}
+	for i, s := range numbers {
+		n, err := strconv.ParseUint(s, 10, 31)
+		if err != nil {
+			return out, false
+		}
+		out[i] = n
+	}
+	return out, true
 }
 
 // Fetch answers the archive digest names, from r's repository. The version
@@ -224,11 +276,11 @@ func (c *Client) read(ctx context.Context, r Reference, path string, most int64,
 	if !errors.As(err, &asked) {
 		return data, err
 	}
-	token, err := c.token(ctx, asked.challenge, r)
+	token, err := c.token(ctx, asked.challenge, r, "pull", "")
 	if err != nil {
 		return nil, err
 	}
-	return c.get(ctx, r.api(path), token, most, accept)
+	return c.get(ctx, r.api(path), "Bearer "+token, most, accept)
 }
 
 // signIn is a registry asking who is there. One that asks again after a token
@@ -241,7 +293,7 @@ func (*signIn) Unwrap() error { return ErrNotFound }
 // get sends one request and reads its answer to the end, at most most bytes.
 // A registry that has not begun to answer within [answerWithin] is given up
 // on; the answer itself stays under ctx's own bound.
-func (c *Client) get(ctx context.Context, address, token string, most int64, accept []string) ([]byte, error) {
+func (c *Client) get(ctx context.Context, address, auth string, most int64, accept []string) ([]byte, error) {
 	ctx, cancel := context.WithCancelCause(ctx)
 	defer cancel(nil)
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, address, nil)
@@ -254,8 +306,8 @@ func (c *Client) get(ctx context.Context, address, token string, most int64, acc
 	for _, kind := range accept {
 		req.Header.Add("Accept", kind)
 	}
-	if token != "" {
-		req.Header.Set("Authorization", "Bearer "+token)
+	if auth != "" {
+		req.Header.Set("Authorization", auth)
 	}
 	silent := time.AfterFunc(answerWithin, func() { cancel(errSilent) })
 	resp, err := c.http.Do(req)
@@ -289,9 +341,9 @@ func (c *Client) get(ctx context.Context, address, token string, most int64, acc
 	return data, nil
 }
 
-// token signs in as anybody: the registry's challenge names where, and for
-// what.
-func (c *Client) token(ctx context.Context, challenge string, r Reference) (string, error) {
+// token signs in where the registry's challenge says, for actions on r's
+// repository: as anybody, or as whom basic names.
+func (c *Client) token(ctx context.Context, challenge string, r Reference, actions, basic string) (string, error) {
 	scheme, params, _ := strings.Cut(challenge, " ")
 	if !strings.EqualFold(scheme, "Bearer") {
 		return "", ErrNotFound
@@ -306,9 +358,9 @@ func (c *Client) token(ctx context.Context, challenge string, r Reference) (stri
 		query.Set("service", asked["service"])
 	}
 	// The scope is ours to state, never the registry's to widen.
-	query.Set("scope", "repository:"+r.Repository+":pull")
+	query.Set("scope", "repository:"+r.Repository+":"+actions)
 	realm.RawQuery = query.Encode()
-	answer, err := c.get(ctx, realm.String(), "", maxToken, nil)
+	answer, err := c.get(ctx, realm.String(), basic, maxToken, nil)
 	if err != nil {
 		return "", fmt.Errorf("signing in at %s: %w", realm.Host, err)
 	}

@@ -607,6 +607,10 @@ type Options struct {
 	// them are questions ([queries.Sources.Models]).
 	Models guardedMounter
 
+	// Modules serves /modules, normally a modulesapi.Service: the
+	// integrations the company installed, and a look at one before it is.
+	Modules guardedMounter
+
 	// Secrets serves /secrets, normally a secretsapi.Service: the fleet's
 	// credential store.
 	Secrets guardedMounter
@@ -1303,6 +1307,9 @@ func New(opts Options) (*App, error) {
 		// A MODEL'S CREDENTIAL, CHECKS AND SIGN-INS, each route on its
 		// own verb (internal/api/llmapi).
 		{"models", opts.Models, logging.Get("api.llm")},
+		// WHAT AN INTEGRATION FROM OUTSIDE ASKS FOR, before `/config`
+		// installs it (internal/api/modulesapi).
+		{"modules", opts.Modules, logging.Get("api.modules")},
 		// SETTINGS › MCP & TOOLS' OWN ROUTES: its reads, and gestures
 		// that record every call of theirs, refused ones included, as an
 		// `mcp_server_acted`, so no refused write logs a line here.
@@ -1553,6 +1560,7 @@ func (o Options) missing() error {
 		{"Secrets", o.Secrets == nil},
 		{"Setup", o.Setup == nil},
 		{"Models", o.Models == nil},
+		{"Modules", o.Modules == nil},
 		{"Retention", o.Retention == nil},
 		{"Code", o.Code == nil},
 		{"Capacity", o.Capacity == nil},

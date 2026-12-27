@@ -1958,6 +1958,22 @@ cleared, secrets, oauth}`, where `removed` is the server's name and `cleared` is
 Assistant never takes it, so it may remove a server and never its values),
 `412 version_moved` (the server changed since its `ETag`),
 `422 validation_error` and `400 summary_required`.
+### `/modules`: integrations from outside the engine (auth-gated)
+
+What the company installed is [`modules`](../getting-started/configuration.md#modules) in its settings, so installing, updating and removing one is a `PATCH /config`. These routes say what there is to install.
+
+| Method | Path | Needs | Answer |
+|---|---|---|---|
+| `GET` | `/modules` | `config.read` | `{modules}`: every installed module, by name; empty on a node that runs no company |
+| `POST` | `/modules/look` | `config.write` | The body is `{"address": "ghcr.io/acme/crewlet-stripe:2.1.0", "as": "stripe"}`, `as` being the name to install it under and optional. The node fetches the package from its public registry and answers an offer. Without a version it takes the highest one that is three plain numbers |
+| `POST` | `/modules` | `config.write` | The body is the package file, at most 32 MiB, and `?as=` the name to install it under, if not its own. The node checks the file, has the company keep it, and answers an offer |
+
+A module is `{name, title, summary, category, source, version, digest, asks, connections}`, `source` empty for one added as a file and `connections` the names it is connected under. It can't be removed while it has one. `asks` is what it asks of the company, every list always present: `hosts` it sends requests to; `secrets` as `{name, label, agents}`, `agents` true where each agent has its own; `box`, the names of the variables and files it puts in an agent's box; `events` as `{did, told, wakes}`, what wakes agents and every sentence they are told with it (`wakes` stands for the deliveries it takes and whom each wakes, to compare two versions by); `tools` as `{name, about, writes}`; and `servers`, the vendor tool servers it connects agents to.
+
+An offer is `{module, installed, new, reworded, stale, needed}`: `installed` is the version installed under the same name, or null, and `new` is what `module` asks for that `installed` does not: something it can newly do or reach, or a tool that read before and writes now. Changed words are not in it but in `reworded`, as `{of, was, now}`. `stale` and `needed` are answers to the module's form, each `{connection, agent, setting, label}` with `agent` the handle of the agent whose answer it is, or empty for the company's: a `stale` one is not taken by this version and has to leave the settings in the same change, and a `needed` one is missing, so the module does not work until somebody fills it in. To install it, write `source` (none for a file), `version` and `digest` under `modules.<name>`.
+
+Refusals: `422 module_unusable`, `detail` saying what is wrong with the package or why it could not be fetched; `503 unavailable` with a `Retry-After` when the object store did not take a file.
+
 ### `/secrets/*` — the company's credentials (auth-gated)
 
 Every `/secrets/*` and `/setup/*` route takes `admin`, reads included: the listing alone says which credentials a company holds and when each last changed. Every node serving the API serves them, because every node opens the fleet's [coordination store](../concepts/coordination.md) that holds the rows.
