@@ -169,9 +169,10 @@ func TestAnUnknownMintSaysToMintAgain(t *testing.T) {
 		t.Errorf("the answer names the credential %v, want the one a token that landed is revoked by", got.body["credential"])
 	}
 	detail, _ := got.body["detail"].(string)
-	if !strings.Contains(detail, "Create another one") || strings.Contains(detail, opkey.Header) {
-		t.Errorf("an unknown mint says %q, want it to say create another and name "+
-			"no key this route would ignore", detail)
+	if !strings.Contains(detail, "Create another one") || !strings.Contains(detail, "revoke the older one") ||
+		strings.Contains(detail, opkey.Header) {
+		t.Errorf("an unknown mint says %q, want it to say create another, which of the two "+
+			"to revoke, and no key this route would ignore", detail)
 	}
 }
 
