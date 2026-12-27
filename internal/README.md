@@ -275,6 +275,7 @@
 | `errorcount` | Counts the lines this node logs at error, by name, over the last hour, for the Advisor to find what keeps coming back. |
 | `emaildomain` | The state log's record of every email an agent gets or sends: `email/book`'s decisions made on one node's rows and arbitrated on one subject, with what names a stranger sealed and found by keyed hashes. |
 | `email/mailcheck` | Asks a model one closed question about each email: may it reach an agent, may it leave? It writes the prompts, holds the answers to them and gives the verdict; who asks is its caller's. |
+| `email/mailout` | Makes a finished email of what an agent wrote, holds it to the rules that need no model, signs it, and takes it to the receiver's own mail server. |
 | `email/mailproof` | Says who wrote a message and whether SPF, DKIM and DMARC prove it: yes, no, or nobody can tell. It asks the DNS through whoever calls it. |
 | `email` | Agents' email (ADR-3915): an agent's address, the names no agent may have, and the rules that bind whatever in the engine carries a message. |
 | `email/book` | Decides what becomes of every email: which step may follow which, who may take it, how many there may be, and who still waits for a word. Pure: a store asks it. |

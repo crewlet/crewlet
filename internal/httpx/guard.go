@@ -205,8 +205,8 @@ func (g *guard) judgeTarget(ctx context.Context, u *url.URL) error {
 // DialOffHost connects to addr (host:port) where an address of the host's is on
 // the public internet and not this machine's ([NewOffHostRule]), judged at the
 // socket as [Guarded]'s dials are, and refuses it with [ErrNotPublic] otherwise.
-// It is the door for a proxy, which carries another program's bytes and so has no
-// client of its own to guard.
+// It is the door for what speaks no HTTP: a proxy, which carries another program's
+// bytes, and email, whose server the receiver's own domain names (internal/email/mailout).
 func DialOffHost(ctx context.Context, network, addr string) (net.Conn, error) {
 	return offHostGuard().dial(ctx, network, addr)
 }
