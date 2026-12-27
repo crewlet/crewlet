@@ -183,7 +183,7 @@ type Sign struct {
 // SignKind is what is odd.
 type SignKind string
 
-// The signs. The first six are text that a person does not see, by how it is hidden.
+// The signs. The first eight are text that a person does not see, by how it is hidden.
 const (
 	// SignNotShown is text that a style or an element keeps off the page.
 	SignNotShown SignKind = "hidden_not_shown"
@@ -197,6 +197,10 @@ const (
 	SignOffPage SignKind = "hidden_off_page"
 	// SignSameColor is text in the color of what is behind it, or nearly.
 	SignSameColor SignKind = "hidden_same_color"
+	// SignCovered is text in a file that a picture or a box was put over.
+	SignCovered SignKind = "hidden_covered"
+	// SignDeleted is text in a file that its writer deleted, and that stands in it still.
+	SignDeleted SignKind = "hidden_deleted"
 	// SignLinkElsewhere is a link whose words name another host than it opens.
 	SignLinkElsewhere SignKind = "link_elsewhere"
 	// SignNoWidth is characters that take no room and that nobody sees.
@@ -222,9 +226,9 @@ const (
 
 // signKinds are the signs in the order that a message has them in.
 var signKinds = []SignKind{
-	SignNotShown, SignTransparent, SignTiny, SignNoRoom, SignOffPage, SignSameColor, SignLinkElsewhere, SignNoWidth,
-	SignDirection, SignTagLetters, SignMixedLetters, SignUnknownSet, SignContradiction, SignSecondSubject,
-	SignBrokenPart, SignBrokenLine,
+	SignNotShown, SignTransparent, SignTiny, SignNoRoom, SignOffPage, SignSameColor, SignCovered, SignDeleted,
+	SignLinkElsewhere, SignNoWidth, SignDirection, SignTagLetters, SignMixedLetters, SignUnknownSet, SignContradiction,
+	SignSecondSubject, SignBrokenPart, SignBrokenLine,
 }
 
 // Valid is whether this is one of the signs.

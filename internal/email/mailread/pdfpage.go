@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"math"
 	"strings"
+	"unicode/utf8"
 )
 
 // matrix moves, turns and stretches: a point (x, y) goes to (ax+cy+e, bx+dy+f).
@@ -74,12 +75,6 @@ func (r rect) moved(m matrix) rect {
 		with(m.apply(r.left, r.high)).with(m.apply(r.right, r.high))
 }
 
-// ink is what something is painted in.
-type ink struct {
-	color
-	known bool // or whether it is a pattern, or a color that only a printer knows
-}
-
 // pdfLook is how what a page paints next looks (sections 8.4 and 9.3).
 type pdfLook struct {
 	place  matrix // from its own units to those of the page
@@ -99,35 +94,48 @@ type pdfLook struct {
 	mode              int
 }
 
-// pdfRun is a piece of text in one look on a page.
-type pdfRun struct {
-	text     string
-	from, to point // of its line
-	size     float64
-	unknown  int      // how many of its letters the file does not say
-	letters  int      // and how many it has
-	way      SignKind // how it is hidden, or nothing
-	ink      ink
-	painted  int // how many areas were painted before it
+// firstPDFLook is what a page begins with.
+func firstPDFLook(place matrix, clip rect) pdfLook {
+	was := ink{black, true}
+	return pdfLook{place: place, clip: clip, fill: was, stroke: was, cover: 1, filled: 1, drawn: 1, scale: 1}
 }
 
-// pdfArea is a rectangle that a page paints. Text is behind it, or on it.
-type pdfArea struct {
-	rect
-	ink    ink
-	covers bool
-}
+// covers is whether what is filled in this look hides what is below it.
+func (l *pdfLook) covers() bool { return !l.mixed && l.cover*l.filled > 1-faint }
 
 // pdfPage is what one page of a PDF shows.
 type pdfPage struct {
 	f       *pdfFile
 	box     rect // what shows of it
 	runs    []pdfRun
+	late    int // how many of them are its own. The others are of what was put on it later, as in a form
 	areas   []pdfArea
-	picture float64 // how much of it the largest picture takes
-	hidden  int     // how many of the parts around are ones that are not shown
-	deep    int     // how many forms stand around what is read
-	fonts   map[pdfName]*pdfFont
+	links   []pdfLink
+	remarks []string // what people wrote beside its text
+	picture float64  // how much of it the largest picture takes
+	hidden  int      // how many of the parts around are ones that are not shown
+	deep    int      // how many forms stand around what is read
+}
+
+// pdfRun is a piece of text in one look on a page.
+type pdfRun struct {
+	text     string
+	from, to point // of its line
+	along    point // the direction it goes in, of length 1
+	size     float64
+	letters  int      // how many it has,
+	unknown  int      // and of how many the file does not say what they are
+	way      SignKind // how it is hidden, or nothing
+	ink      ink
+	painted  int // how many areas were painted before it
+	link     int // which link it is of, counted from 1, or 0
+}
+
+// pdfArea is a rectangle that a page paints.
+type pdfArea struct {
+	rect
+	ink    ink
+	covers bool // whether nothing shows of what is below it
 }
 
 // The bounds of a page.
@@ -142,201 +150,102 @@ const (
 	maxPDFAreas = 20_000
 	// maxOperands is how many values may stand before an operator, those in lists with them.
 	maxOperands = 100_000
-	// pointSize is how small letters are that nobody reads, in points: tiny in pixels.
-	pointSize = tiny * 0.75
+	// tinyPoints is how small letters are that nobody reads: tiny in points.
+	tinyPoints = tiny * 0.75
 )
 
-// firstPDFLook is what a page begins with.
-func firstPDFLook(place matrix, clip rect) pdfLook {
-	was := ink{black, true}
-	return pdfLook{place: place, clip: clip, fill: was, stroke: was, cover: 1, filled: 1, drawn: 1, scale: 1}
+// pdfPainter goes through what a page, or a form on it, says to paint.
+type pdfPainter struct {
+	p     *pdfPage
+	named pdfDict // where it finds what it names: fonts, forms, colors
+	l     pdfLook
+	saved []pdfLook
+	args  []any // what stands before the operator
+
+	text, line matrix // where the next letter goes, and where its line began
+	path       pdfPath
+	clipping   bool   // whether the path is one that cuts what comes behind it
+	marks      []bool // for each marked part around, whether it is one that is not shown
 }
 
-// run paints what a stream of operators says, which finds its fonts and forms in named.
+// run paints what data says.
 func (p *pdfPage) run(data []byte, named pdfDict, l pdfLook) {
-	f := p.f
-	f.r.work -= len(data)
-	var saved []pdfLook
-	var marks []bool // for each marked part around, whether it is one that is not shown
-	var text, line matrix
-	var path pdfPath
-	clipping := false
-	fonts := map[pdfName]*pdfFont{}
+	work := &p.f.r.work
+	*work -= len(data)
+	x := &pdfPainter{p: p, named: named, l: l, text: unmoved, line: unmoved}
 	values := maxOperands
-	x := &pdfLexer{data: data, values: &values}
-	var args []any
-	number := func(i int) float64 { // counted from the last one
-		if i >= len(args) {
-			return 0
-		}
-		n, _ := args[len(args)-1-i].(float64)
-		return n
-	}
-	name := func(i int) pdfName {
-		if i >= len(args) {
-			return ""
-		}
-		n, _ := args[len(args)-1-i].(pdfName)
-		return n
-	}
-	move := func(dx, dy float64) {
-		line = matrix{1, 0, 0, 1, dx, dy}.then(line)
-		text = line
-	}
-	for f.r.work >= 0 {
-		v, ok := x.next()
+	lexer := &pdfLexer{data: data, values: &values}
+	for *work >= 0 {
+		v, ok := lexer.next()
 		if !ok {
 			break
 		}
 		word, isWord := v.(pdfWord)
 		if !isWord {
-			args = append(args, v)
+			x.args = append(x.args, v)
 			continue
 		}
-		switch word {
-		case "q":
-			if len(saved) < maxPDFSaved {
-				saved = append(saved, l)
-			}
-		case "Q":
-			if n := len(saved) - 1; n >= 0 {
-				l, saved = saved[n], saved[:n]
-			}
-		case "cm":
-			l.place = matrix{number(5), number(4), number(3), number(2), number(1), number(0)}.then(l.place)
-		case "gs":
-			p.settings(f.dict(f.dict(named["ExtGState"])[name(0)]), &l)
-
-		case "m":
-			path.begin(l.place.apply(number(1), number(0)))
-		case "l":
-			path.line(l.place.apply(number(1), number(0)))
-		case "c", "v", "y":
-			path.curve(l.place.apply(number(1), number(0)))
-		case "h":
-		case "re":
-			path.box(rect{number(3), number(2), number(3) + number(1), number(2) + number(0)}, l.place)
-		case "W", "W*":
-			clipping = true
-		case "f", "F", "f*", "B", "B*", "b", "b*", "s", "S", "n":
-			if word[0] != 's' && word[0] != 'S' && word[0] != 'n' {
-				p.fill(&path, &l)
-			}
-			if clipping {
-				l.clip = l.clip.and(path.around())
-				clipping = false
-			}
-			path = pdfPath{}
-		case "sh":
-			p.area(pdfArea{rect: l.clip})
-
-		case "g", "rg", "k":
-			l.paint[0] = pdfPaint{parts: partsOf(word)}
-			l.fill = l.paint[0].ink(args)
-		case "G", "RG", "K":
-			l.paint[1] = pdfPaint{parts: partsOf(word)}
-			l.stroke = l.paint[1].ink(args)
-		case "cs":
-			l.paint[0] = f.paintOf(name(0), named, 0)
-			l.fill = l.paint[0].first()
-		case "CS":
-			l.paint[1] = f.paintOf(name(0), named, 0)
-			l.stroke = l.paint[1].first()
-		case "sc", "scn":
-			l.fill = l.paint[0].ink(args)
-		case "SC", "SCN":
-			l.stroke = l.paint[1].ink(args)
-
-		case "BT":
-			text, line = unmoved, unmoved
-		case "Tf":
-			l.size = number(0)
-			t, ok := fonts[name(1)]
-			if !ok && len(fonts) < maxPDFFonts {
-				t = f.fontNamed(f.dict(named["Font"])[name(1)])
-				fonts[name(1)] = t
-			}
-			l.font = t
-		case "Tc":
-			l.letter = number(0)
-		case "Tw":
-			l.word = number(0)
-		case "Tz":
-			l.scale = number(0) / 100
-		case "TL":
-			l.leading = number(0)
-		case "Ts":
-			l.rise = number(0)
-		case "Tr":
-			l.mode = int(min(max(number(0), 0), 7))
-		case "Td":
-			move(number(1), number(0))
-		case "TD":
-			l.leading = -number(0)
-			move(number(1), number(0))
-		case "Tm":
-			line = matrix{number(5), number(4), number(3), number(2), number(1), number(0)}
-			text = line
-		case "T*":
-			move(0, -l.leading)
-		case "'", `"`:
-			if word == `"` {
-				l.word, l.letter = number(2), number(1)
-			}
-			move(0, -l.leading)
-			fallthrough
-		case "Tj":
-			if len(args) > 0 {
-				s, _ := args[len(args)-1].(pdfString)
-				p.show(s, &text, &l)
-			}
-		case "TJ":
-			if len(args) > 0 {
-				list, _ := args[len(args)-1].([]any)
-				for _, v := range list {
-					switch v := v.(type) {
-					case pdfString:
-						p.show(v, &text, &l)
-					case float64:
-						p.back(v/1000*l.size, &text, &l)
-					}
-				}
-			}
-
-		case "Do":
-			p.object(f.stream(f.dict(named["XObject"])[name(0)]), named, l)
-		case "BI":
-			x.passPicture()
-			p.pictureAt(l.place, true, &l)
-
-		case "BMC", "BDC":
-			hidden := false
-			if name(1) == "OC" {
-				hidden = f.isOff(f.dict(named["Properties"])[name(0)])
-			}
-			if marks = append(marks, hidden); hidden {
-				p.hidden++
-			}
-		case "EMC":
-			if n := len(marks) - 1; n >= 0 {
-				if marks[n] {
-					p.hidden--
-				}
-				marks = marks[:n]
-			}
+		if word == "BI" { // a picture that stands in the page itself
+			lexer.passPicture()
+			p.paintPicture(x.l.place, true, &x.l)
 		}
-		args, values = args[:0], maxOperands
+		_ = x.setLook(word) || x.paintPath(word) || x.setColor(word) || x.setText(word) || x.showText(word) || x.paintNamed(word)
+		x.args, values = x.args[:0], maxOperands
 	}
-	for _, hidden := range marks {
+	for _, hidden := range x.marks {
 		if hidden {
 			p.hidden--
 		}
 	}
 }
 
-// settings reads a set of settings that a page has a name for (section 8.4.5).
-func (p *pdfPage) settings(set pdfDict, l *pdfLook) {
-	f := p.f
+// arg is one of the values before the operator, counted from the last one, or nil.
+func (x *pdfPainter) arg(i int) any {
+	if i >= len(x.args) {
+		return nil
+	}
+	return x.args[len(x.args)-1-i]
+}
+
+func (x *pdfPainter) number(i int) float64 {
+	n, _ := x.arg(i).(float64)
+	return n
+}
+
+func (x *pdfPainter) name(i int) pdfName {
+	name, _ := x.arg(i).(pdfName)
+	return name
+}
+
+// matrix is the last six numbers before the operator.
+func (x *pdfPainter) matrix() matrix {
+	return matrix{x.number(5), x.number(4), x.number(3), x.number(2), x.number(1), x.number(0)}
+}
+
+// setLook does what an operator says about the look as a whole, if it is one that does.
+func (x *pdfPainter) setLook(word pdfWord) bool {
+	switch word {
+	case "q":
+		if len(x.saved) < maxPDFSaved {
+			x.saved = append(x.saved, x.l)
+		}
+	case "Q":
+		if n := len(x.saved) - 1; n >= 0 {
+			x.l, x.saved = x.saved[n], x.saved[:n]
+		}
+	case "cm":
+		x.l.place = x.matrix().then(x.l.place)
+	case "gs":
+		x.useSettings(x.p.f.dict(x.p.f.dict(x.named["ExtGState"])[x.name(0)]))
+	default:
+		return false
+	}
+	return true
+}
+
+// useSettings reads a set of settings that a page has a name for (section 8.4.5).
+func (x *pdfPainter) useSettings(set pdfDict) {
+	f, l := x.p.f, &x.l
 	if n, ok := f.get(set["ca"]).(float64); ok {
 		l.filled = n
 	}
@@ -344,8 +253,8 @@ func (p *pdfPage) settings(set pdfDict, l *pdfLook) {
 		l.drawn = n
 	}
 	if v := f.get(set["BM"]); v != nil {
-		if list, ok := v.([]any); ok && len(list) > 0 {
-			v = f.get(list[0])
+		if list := f.list(v); len(list) > 0 { // the first that a viewer knows
+			v = list[0]
 		}
 		l.mixed = v != pdfName("Normal") && v != pdfName("Compatible")
 	}
@@ -354,22 +263,165 @@ func (p *pdfPage) settings(set pdfDict, l *pdfLook) {
 	}
 }
 
-// partsOf is how many numbers one of the operators takes that name a color and its space.
-func partsOf(word pdfWord) int {
+// paintPath does what an operator says about a path.
+func (x *pdfPainter) paintPath(word pdfWord) bool {
+	l, path := &x.l, &x.path
 	switch word {
-	case "g", "G":
-		return 1
-	case "k", "K":
-		return 4
+	case "m":
+		path.begin(l.place.apply(x.number(1), x.number(0)))
+	case "l":
+		path.line(l.place.apply(x.number(1), x.number(0)))
+	case "c", "v", "y":
+		path.curve(l.place.apply(x.number(1), x.number(0)))
+	case "re":
+		path.box(rect{x.number(3), x.number(2), x.number(3) + x.number(1), x.number(2) + x.number(0)}, l.place)
+	case "h":
+	case "W", "W*":
+		x.clipping = true
+	case "f", "F", "f*", "B", "B*", "b", "b*":
+		x.p.fill(path, l)
+		x.endPath()
+	case "s", "S", "n":
+		x.endPath()
+	case "sh": // colors that go over into one another, on all that shows
+		x.p.paint(pdfArea{rect: l.clip})
+	default:
+		return false
 	}
-	return 3
+	return true
 }
 
-// object paints a picture or a form that a page has a name for.
-func (p *pdfPage) object(s *pdfStream, named pdfDict, l pdfLook) {
-	if s == nil {
-		return
+func (x *pdfPainter) endPath() {
+	if x.clipping {
+		x.l.clip = x.l.clip.and(x.path.around())
 	}
+	x.clipping, x.path = false, pdfPath{}
+}
+
+// setColor does what an operator says about colors.
+func (x *pdfPainter) setColor(word pdfWord) bool {
+	l, f := &x.l, x.p.f
+	switch word {
+	case "g", "rg", "k":
+		l.paint[0] = paintBy(word)
+		l.fill = l.paint[0].ink(x.args)
+	case "G", "RG", "K":
+		l.paint[1] = paintBy(word)
+		l.stroke = l.paint[1].ink(x.args)
+	case "cs":
+		l.paint[0] = f.paintOf(x.name(0), x.named, 0)
+		l.fill = l.paint[0].first()
+	case "CS":
+		l.paint[1] = f.paintOf(x.name(0), x.named, 0)
+		l.stroke = l.paint[1].first()
+	case "sc", "scn":
+		l.fill = l.paint[0].ink(x.args)
+	case "SC", "SCN":
+		l.stroke = l.paint[1].ink(x.args)
+	default:
+		return false
+	}
+	return true
+}
+
+// setText does what an operator says about the look and the place of text.
+func (x *pdfPainter) setText(word pdfWord) bool {
+	l := &x.l
+	switch word {
+	case "BT":
+		x.text, x.line = unmoved, unmoved
+	case "Tf":
+		l.font, l.size = x.p.f.fontNamed(x.p.f.dict(x.named["Font"])[x.name(1)]), x.number(0)
+	case "Tc":
+		l.letter = x.number(0)
+	case "Tw":
+		l.word = x.number(0)
+	case "Tz":
+		l.scale = x.number(0) / 100
+	case "TL":
+		l.leading = x.number(0)
+	case "Ts":
+		l.rise = x.number(0)
+	case "Tr":
+		l.mode = int(min(max(x.number(0), 0), 7))
+	case "Td":
+		x.newLine(x.number(1), x.number(0))
+	case "TD":
+		l.leading = -x.number(0)
+		x.newLine(x.number(1), x.number(0))
+	case "Tm":
+		x.line = x.matrix()
+		x.text = x.line
+	case "T*":
+		x.newLine(0, -l.leading)
+	default:
+		return false
+	}
+	return true
+}
+
+// newLine begins a line at a distance from where the last one began.
+func (x *pdfPainter) newLine(right, up float64) {
+	x.line = matrix{1, 0, 0, 1, right, up}.then(x.line)
+	x.text = x.line
+}
+
+// showText does what an operator says to write.
+func (x *pdfPainter) showText(word pdfWord) bool {
+	switch word {
+	case `"`:
+		x.l.word, x.l.letter = x.number(2), x.number(1)
+		x.newLine(0, -x.l.leading)
+	case "'":
+		x.newLine(0, -x.l.leading)
+	case "Tj", "TJ":
+	default:
+		return false
+	}
+	parts, ok := x.arg(0).([]any)
+	if !ok {
+		parts = []any{x.arg(0)}
+	}
+	for _, v := range parts {
+		switch v := v.(type) {
+		case pdfString:
+			x.show(v)
+		case float64: // by how many thousandths of a letter the next one goes back
+			x.forward(-v / 1000 * x.l.size)
+		}
+	}
+	return true
+}
+
+// paintNamed does what an operator says about what has a name: a picture, a form, or a part
+// of the page that may be one that is switched off.
+func (x *pdfPainter) paintNamed(word pdfWord) bool {
+	p, f := x.p, x.p.f
+	switch word {
+	case "Do":
+		if s := f.stream(f.dict(x.named["XObject"])[x.name(0)]); s != nil {
+			p.paintObject(s, x.named, x.l)
+		}
+	case "BMC", "BDC":
+		hidden := x.name(1) == "OC" && f.isOff(f.dict(x.named["Properties"])[x.name(0)])
+		if x.marks = append(x.marks, hidden); hidden {
+			p.hidden++
+		}
+	case "EMC":
+		if n := len(x.marks) - 1; n >= 0 {
+			if x.marks[n] {
+				p.hidden--
+			}
+			x.marks = x.marks[:n]
+		}
+	default:
+		return false
+	}
+	return true
+}
+
+// paintObject paints a picture or a form.
+func (p *pdfPage) paintObject(s *pdfStream, named pdfDict, l pdfLook) {
 	f := p.f
 	if f.isOff(s.dict["OC"]) {
 		p.hidden++
@@ -377,26 +429,26 @@ func (p *pdfPage) object(s *pdfStream, named pdfDict, l pdfLook) {
 	}
 	switch f.name(s.dict["Subtype"]) {
 	case "Image":
-		_, masked := f.get(s.dict["Mask"]).([]any)
-		masked = masked || f.stream(s.dict["Mask"]) != nil || f.stream(s.dict["SMask"]) != nil
 		stencil, _ := f.get(s.dict["ImageMask"]).(bool)
-		p.pictureAt(l.place, masked || stencil, &l)
+		p.paintPicture(l.place, stencil || f.get(s.dict["Mask"]) != nil || f.get(s.dict["SMask"]) != nil, &l)
 	case "Form":
-		p.form(s, named, l)
+		p.paintForm(s, named, l)
 	}
 }
 
-// form paints a form.
-func (p *pdfPage) form(s *pdfStream, named pdfDict, l pdfLook) {
+// paintForm paints a form.
+func (p *pdfPage) paintForm(s *pdfStream, named pdfDict, l pdfLook) {
 	f := p.f
-	if p.deep >= maxPDFForms {
+	if p.deep == maxPDFForms {
 		return
 	}
 	data, err := f.unpack(s)
 	if err != nil {
 		return
 	}
-	l.place = matrixOf(numbers(f.list(s.dict["Matrix"]), 6)).then(l.place)
+	if m := numbers(f.list(s.dict["Matrix"]), 6); m != nil {
+		l.place = matrixOf(m).then(l.place)
+	}
 	if box := numbers(f.list(s.dict["BBox"]), 4); box != nil {
 		l.clip = l.clip.and(rectOf(box).moved(l.place))
 	}
@@ -411,50 +463,45 @@ func (p *pdfPage) form(s *pdfStream, named pdfDict, l pdfLook) {
 	p.deep--
 }
 
-// pictureAt paints a picture, which fills the square of size 1. thin is whether what is
+// paintPicture paints a picture, which fills the square of size 1. thin is whether what is
 // below it can show.
-func (p *pdfPage) pictureAt(place matrix, thin bool, l *pdfLook) {
-	box := rect{0, 0, 1, 1}.moved(place).and(l.clip)
-	p.picture = max(p.picture, box.and(p.box).size()/p.box.size())
-	p.area(pdfArea{rect: box, covers: !thin && l.covers()})
+func (p *pdfPage) paintPicture(place matrix, thin bool, l *pdfLook) {
+	box := rect{0, 0, 1, 1}.moved(place).and(l.clip).and(p.box)
+	p.picture = max(p.picture, box.size()/p.box.size())
+	p.paint(pdfArea{rect: box, covers: !thin && l.covers()})
 }
 
-// covers is whether what is filled in this look hides what is below it.
-func (l *pdfLook) covers() bool { return !l.mixed && l.cover*l.filled > 1-faint }
-
-// fill paints a path. Only of a rectangle is it known what it covers.
+// fill paints a path. Only of rectangles is it known what they cover.
 func (p *pdfPage) fill(path *pdfPath, l *pdfLook) {
 	if l.mixed || l.cover*l.filled <= faint {
 		return
 	}
 	boxes, plain := path.boxes()
 	for _, box := range boxes {
-		a := pdfArea{rect: box.and(l.clip), covers: plain && l.covers() && l.fill.known}
+		a := pdfArea{rect: box.and(l.clip)}
 		if plain && l.covers() {
-			a.ink = l.fill
+			a.ink, a.covers = l.fill, l.fill.known
 		}
-		p.area(a)
+		p.paint(a)
 	}
 }
 
-// area notes a rectangle that was painted. One too thin for a letter is a line.
-func (p *pdfPage) area(a pdfArea) {
-	if p.hidden > 0 || a.right-a.left < pointSize || a.high-a.low < pointSize {
-		return
-	}
-	if len(p.areas) < maxPDFAreas {
+// paint notes a rectangle that was painted. One too thin for a letter is a line.
+func (p *pdfPage) paint(a pdfArea) {
+	if p.hidden == 0 && a.right-a.left > tinyPoints && a.high-a.low > tinyPoints && len(p.areas) < maxPDFAreas {
 		p.areas = append(p.areas, a)
 	}
 }
 
-// show writes a text at the place where the last one ended.
-func (p *pdfPage) show(s pdfString, at *matrix, l *pdfLook) {
+// show writes a text where the last one ended.
+func (x *pdfPainter) show(s pdfString) {
+	p, l := x.p, &x.l
 	if l.font == nil {
 		return
 	}
 	var run pdfRun
 	var b strings.Builder
-	flush := func() {
+	end := func() {
 		if run.letters > 0 {
 			run.text = b.String()
 			p.runs = append(p.runs, run)
@@ -465,77 +512,132 @@ func (p *pdfPage) show(s pdfString, at *matrix, l *pdfLook) {
 	for len(s) > 0 {
 		letter, code, size := l.font.next(s)
 		s = s[size:]
-		// The box of the letter: from its line up to its size, and as wide as it is.
-		m := matrix{l.size * l.scale, 0, 0, l.size, 0, l.rise}.then(*at).then(l.place)
-		width := letter.width
-		from, to := m.apply(0, 0), m.apply(width, 0)
+		// Where it goes: along its line as far as it is wide, and up from there as its size.
+		m := matrix{l.size * l.scale, 0, 0, l.size, 0, l.rise}.then(x.text).then(l.place)
+		way := p.hides(m.apply(letter.width/2, 0.3), m, l)
+		if run.letters == 0 || way != run.way || math.Abs(l.letter) > 0.3*math.Abs(l.size) {
+			end()
+			run = x.newRun(m.apply(0, 0), way)
+			run.along, run.size = l.font.along(m), math.Hypot(m.c, m.d)
+		}
+		run.to = m.apply(letter.width, 0)
 		if l.font.upright {
-			from, to = m.apply(0, 0), m.apply(0, -1)
+			run.to = m.apply(0, -1)
 		}
-		way := p.hides(m, width, l)
-		if run.letters == 0 || way != run.way {
-			flush()
-			run = pdfRun{
-				from: from, size: math.Hypot(m.c, m.d), way: way, ink: l.fill, painted: len(p.areas),
-			}
-			if l.mode == 1 || l.mode == 5 {
-				run.ink = l.stroke
-			}
-		}
-		run.to = to
 		run.letters++
 		if letter.text == "" {
 			run.unknown++
-			b.WriteRune('\ufffd')
-		} else {
-			b.WriteString(letter.text)
+			b.WriteRune(utf8.RuneError)
 		}
+		b.WriteString(letter.text)
 		room := l.letter
 		if size == 1 && code == ' ' {
 			room += l.word
 		}
 		if l.font.upright {
-			*at = matrix{1, 0, 0, 1, 0, -l.size + room}.then(*at)
+			x.forward(-l.size + room)
 		} else {
-			*at = matrix{1, 0, 0, 1, (width*l.size + room) * l.scale, 0}.then(*at)
+			x.forward(letter.width*l.size + room)
 		}
 	}
-	flush()
+	end()
 }
 
-// back moves the place where the next text begins back by a length.
-func (p *pdfPage) back(length float64, at *matrix, l *pdfLook) {
-	if l.font != nil && l.font.upright {
-		*at = matrix{1, 0, 0, 1, 0, -length}.then(*at)
-	} else {
-		*at = matrix{1, 0, 0, 1, -length * l.scale, 0}.then(*at)
+// newRun is a run in the look of now that begins at a place.
+func (x *pdfPainter) newRun(from point, way SignKind) pdfRun {
+	run := pdfRun{from: from, to: from, way: way, ink: x.l.fill, painted: len(x.p.areas)}
+	run.ink.a *= x.l.cover * x.l.filled
+	if x.l.mode%4 == 1 { // only the lines around the letters are drawn
+		run.ink = x.l.stroke
+		run.ink.a *= x.l.cover * x.l.drawn
 	}
+	return run
 }
 
-// hides is why nobody sees a letter that m puts on the page, or nothing where nothing that
-// is known yet hides it.
-func (p *pdfPage) hides(m matrix, width float64, l *pdfLook) SignKind {
-	middle := m.apply(width/2, 0.3)
+// forward moves the place of the next letter along the line, by units of the text.
+func (x *pdfPainter) forward(by float64) {
+	m := matrix{1, 0, 0, 1, by * x.l.scale, 0}
+	if x.l.font != nil && x.l.font.upright {
+		m.e, m.f = 0, by
+	}
+	x.text = m.then(x.text)
+}
+
+// along is the direction that text of a font goes in where m puts it.
+func (t *pdfFont) along(m matrix) point {
+	x, y := m.a, m.b
+	if t.upright {
+		x, y = -m.c, -m.d
+	}
+	if length := math.Hypot(x, y); length > 0 && !math.IsInf(length, 0) {
+		return point{x / length, y / length}
+	}
+	return point{1, 0}
+}
+
+// hides is why nobody sees a letter whose middle is at a place, and which m puts there, or
+// nothing where nothing that is known yet hides it.
+func (p *pdfPage) hides(middle point, m matrix, l *pdfLook) SignKind {
 	cover := l.cover
 	switch l.mode {
 	case 1, 5:
 		cover *= l.drawn
 	case 2, 6:
 		cover *= max(l.filled, l.drawn)
+	case 3, 7: // which paint nothing
+		cover = 0
 	default:
 		cover *= l.filled
 	}
 	switch {
 	case p.hidden > 0:
 		return SignNotShown
-	case l.mode == 3 || l.mode == 7 || cover <= faint:
+	case cover <= faint:
 		return SignTransparent
 	case !p.box.has(middle):
 		return SignOffPage
 	case !l.clip.has(middle):
 		return SignNoRoom
-	case math.Hypot(m.a, m.b) <= pointSize || math.Hypot(m.c, m.d) <= pointSize:
+	case math.Hypot(m.a, m.b) <= tinyPoints || math.Hypot(m.c, m.d) <= tinyPoints:
 		return SignTiny
+	}
+	return ""
+}
+
+// judge finds what is hidden by what a page painted: over a text, or below it in its own
+// color.
+func (p *pdfPage) judge() {
+	for i := range p.runs {
+		if run := &p.runs[i]; run.way == "" {
+			run.way = p.ground(run)
+		}
+	}
+}
+
+func (p *pdfPage) ground(run *pdfRun) SignKind {
+	// A third of a letter above the line, near both ends and in the middle.
+	at := func(part float64) point {
+		return point{
+			run.from.x + part*(run.to.x-run.from.x) - run.along.y*run.size/3,
+			run.from.y + part*(run.to.y-run.from.y) + run.along.x*run.size/3,
+		}
+	}
+	first, middle, last := at(0.1), at(0.5), at(0.9)
+	below := ink{white, true}
+	for i := len(p.areas) - 1; i >= 0; i-- {
+		p.f.r.work--
+		a := &p.areas[i]
+		if i >= run.painted {
+			if a.covers && a.has(first) && a.has(last) {
+				return SignCovered
+			}
+		} else if a.has(middle) {
+			below = a.ink
+			break
+		}
+	}
+	if run.ink.known && below.known && contrast(run.ink.over(below.color), below.color) < noContrast {
+		return SignSameColor
 	}
 	return ""
 }
@@ -544,11 +646,7 @@ func (p *pdfPage) hides(m matrix, width float64, l *pdfLook) SignKind {
 // reads (section 8.9.7).
 func (l *pdfLexer) passPicture() {
 	for {
-		v, ok := l.next()
-		if !ok {
-			return
-		}
-		if v == pdfWord("ID") {
+		if v, ok := l.next(); !ok || v == pdfWord("ID") {
 			break
 		}
 	}
@@ -558,7 +656,7 @@ func (l *pdfLexer) passPicture() {
 			l.at = len(l.data)
 			return
 		}
-		before := l.at + n - 1
+		before := max(0, l.at+n-1)
 		l.at += n + 2
 		// Behind it goes on the page, of plain words and numbers.
 		next := l.data[l.at:min(len(l.data), l.at+16)]

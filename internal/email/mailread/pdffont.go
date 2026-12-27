@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"cmp"
 	"slices"
+	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/crewlet/crewlet/internal/email/mailtext"
 )
@@ -111,12 +113,22 @@ func (f *pdfFile) font(d pdfDict) *pdfFont {
 			code, _ = integer(v)
 		case pdfName:
 			if code < len(t.names) {
-				t.names[code] = letterNamed(string(v))
+				t.names[code] = cmp.Or(letterNamed(string(v)), letterCounted(string(v), code))
 			}
 			code++
 		}
 	}
 	return t
+}
+
+// letterCounted is what a letter says that a writer only counted, as a65 or C65: where the
+// number is the code itself, the codes are still those of the text.
+func letterCounted(name string, code int) string {
+	digits := strings.TrimLeft(name, "abcgABCG")
+	if n, err := strconv.Atoi(digits); err != nil || n != code || len(name)-len(digits) != 1 {
+		return ""
+	}
+	return standardSet()[code]
 }
 
 // widths are the numbers of a list, 0 for whatever is none.
@@ -417,13 +429,12 @@ func (t *pdfFont) says(code uint32, bytes pdfString) (text string) {
 	case t.cut == nil:
 		text = t.names[code]
 	}
-	text = plainLetters(strings.Map(func(c rune) rune {
-		if c = symbolOf(c); c == 0 || c == '\ufffd' {
+	return inTurn(plainLetters(strings.Map(func(c rune) rune {
+		if c = symbolOf(c); c == 0 || c == utf8.RuneError {
 			return -1
 		}
 		return c
-	}, text))
-	return text
+	}, text)))
 }
 
 // widthOf is how wide a code is, in letters of size 1.

@@ -57,6 +57,9 @@ func (f *pdfFile) unlock() error {
 	case bits < 40 || bits > 128:
 		bits = 40
 	}
+	if k.streams == pdfPlain && k.text == pdfPlain { // only the files in it are locked
+		return nil
+	}
 	if version == 5 {
 		// The user's password proves itself by one salt, and opens the key by another.
 		user := text("U", 48)
@@ -175,11 +178,13 @@ func (k *pdfKey) open(how pdfCipher, id pdfID, data []byte) []byte {
 		sum := md5.Sum(key)
 		key = sum[:min(len(k.key)+5, len(sum))]
 	}
-	if how == pdfRC4 {
+	switch {
+	case how == pdfPlain:
+		return data
+	case how == pdfRC4:
 		return withRC4(key, data)
-	}
-	if how == pdfPlain || len(data) < 2*aes.BlockSize {
-		return data[:len(data)*int(1-min(how, 1))]
+	case len(data) < 2*aes.BlockSize:
+		return nil
 	}
 	block, err := aes.NewCipher(key)
 	if err != nil {

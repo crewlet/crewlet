@@ -112,11 +112,11 @@ func (w *walk) text(text string, l *look) {
 
 // conceal hides a text. The characters without width in it are not counted: newsletters
 // fill their hidden line with hundreds of them.
-func (w *walk) conceal(way SignKind, text string) {
+func (s *sheet) conceal(way SignKind, text string) {
 	seen, odd := cleaned(text)
-	w.r.sign(SignTagLetters, odd.letters, odd.tagged)
-	w.hide(way, seen)
-	w.hide(SignTagLetters, odd.tagged)
+	s.r.sign(SignTagLetters, odd.letters, odd.tagged)
+	s.hide(way, seen)
+	s.hide(SignTagLetters, odd.tagged)
 }
 
 // element writes what stands in n, which stands in an element with the look up.
@@ -157,7 +157,7 @@ func (w *walk) element(n *html.Node, up *look) {
 		w.said = nil
 		w.children(n, &l)
 		if w.seen > seen {
-			w.leads(e, "href", string(w.said), line)
+			w.leads(w.linkOf(e, "href"), string(w.said), line)
 		}
 		w.said = said
 	case "blockquote":
@@ -179,14 +179,14 @@ func (w *walk) element(n *html.Node, up *look) {
 		w.history(n, e, &l)
 	}
 	if e.tag == "area" && w.seen > seen {
-		w.leads(e, "href", "", line)
+		w.leads(w.linkOf(e, "href"), "", line)
 	}
 	if block {
 		w.newline()
 		w.gap = w.gap || b.below
 	}
 	if e.tag == "form" && w.seen > seen {
-		w.leads(e, "action", "", line)
+		w.leads(w.linkOf(e, "action"), "", line)
 		w.newline()
 	}
 	switch {

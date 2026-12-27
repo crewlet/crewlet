@@ -1,6 +1,7 @@
 package mailread
 
 import (
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -10,6 +11,17 @@ import (
 
 	"github.com/crewlet/crewlet/internal/email/mailtext"
 )
+
+// inTurn is what a code says that stands for several letters, as in "fi" or in a pair of
+// Arabic ones, in the order that its letters stand in on the page: from left to right.
+func inTurn(text string) string {
+	signs := []rune(text)
+	if len(signs) < 2 || !isLeftward(text) {
+		return text
+	}
+	slices.Reverse(signs)
+	return string(signs)
+}
 
 // letterset is what each byte of a text stands for in one of the sets that PDF has names
 // for (ISO 32000-1, annex D).
@@ -177,7 +189,8 @@ const namesOfLetters = `zero 0 one 1 two 2 three 3 four 4 five 5 six 6 seven 7 e
 	`arrowdown ↓ arrowboth ↔ proportional ∝ equivalence ≡ element ∈ emptyset ∅ intersection ∩ union ∪ similar ∼ ` +
 	`universal ∀ existential ∃ nabla ∇ gradient ∇ angle ∠ logicaland ∧ logicalor ∨ minute ′ second ″ prime ′ ` +
 	`club ♣ diamond ♦ heart ♥ spade ♠ filledbox ■ H22073 □ H18543 ▪ H18533 ■ H18551 ▫ triagup ▲ triagdn ▼ circle ○ ` +
-	`checkmark ✓ checkbox ☐ checkboxchecked ☑ openbullet ◦ visiblespace ␣`
+	`checkmark ✓ checkbox ☐ checkboxchecked ☑ openbullet ◦ visiblespace ␣ asteriskmath ∗ circlecopyrt © square □ ` +
+	`triangle △ overline ‾ micro µ ij ĳ IJ Ĳ`
 
 // plainLetters is text with each sign that stands for two letters, as fi has one, or for the
 // form that an Arabic letter takes between others, written as what it stands for.

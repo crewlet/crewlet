@@ -209,7 +209,7 @@ func (f *pdfFile) lookThrough() {
 	}
 	f.found = map[int]pdfPlace{}
 	f.r.work -= len(f.data)
-	var packs []int
+	var packs, firsts []int
 	for at := 0; f.values > 0; {
 		n := bytes.Index(f.data[at:], []byte("obj"))
 		if n < 0 {
@@ -229,7 +229,7 @@ func (f *pdfFile) lookThrough() {
 		case bytes.Contains(about, []byte("/ObjStm")):
 			packs = append(packs, number)
 		case bytes.Contains(about, []byte("/Catalog")):
-			f.endsWith(pdfDict{"Root": pdfRef(number)})
+			firsts = append(firsts, number)
 		case bytes.Contains(about, []byte("/XRef")):
 			l := pdfLexer{f.data, at, &f.values}
 			v, _ := l.next()
@@ -262,10 +262,14 @@ func (f *pdfFile) lookThrough() {
 				continue
 			}
 			f.found[n] = pdfPlace{at: i, in: number}
-			if f.trailer["Root"] == nil && f.dict(f.packed(p, i))["Type"] == pdfName("Catalog") {
-				f.endsWith(pdfDict{"Root": pdfRef(n)})
+			if f.dict(f.packed(p, i))["Type"] == pdfName("Catalog") {
+				firsts = append(firsts, n)
 			}
 		}
+	}
+	clear(f.objects) // some were asked for before all were found
+	for i := len(firsts) - 1; i >= 0 && f.pages() == nil; i-- {
+		f.endsWith(pdfDict{"Root": pdfRef(firsts[i])})
 	}
 }
 

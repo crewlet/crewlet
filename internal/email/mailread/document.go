@@ -15,5 +15,6 @@ const (
 	unreadBroken   unread = "it is broken"
 	unreadLocked   unread = "it opens only with a password"
 	unreadLong     unread = "there is more in it than is read"
-	unreadPictures unread = "it has only pictures"
+	unreadPictures unread = "it has no text, only pictures"
+	unreadLetters  unread = "it does not say what its letters are"
 )

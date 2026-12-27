@@ -10,6 +10,23 @@ type pdfPaint struct {
 	table string
 }
 
+// ink is what something is painted in.
+type ink struct {
+	color
+	known bool // or whether it is a pattern, or a color that only a printer knows
+}
+
+// paintBy is how one of the operators reads its numbers that name a color with its space.
+func paintBy(word pdfWord) pdfPaint {
+	switch word {
+	case "g", "G":
+		return pdfPaint{parts: 1}
+	case "k", "K":
+		return pdfPaint{parts: 4}
+	}
+	return pdfPaint{parts: 3}
+}
+
 // paintOf reads a color space, which a page has a name for or which stands in the file.
 func (f *pdfFile) paintOf(v any, named pdfDict, depth int) pdfPaint {
 	if depth > 4 { // a table of colors of a profile stands two deep

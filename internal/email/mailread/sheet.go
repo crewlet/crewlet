@@ -216,6 +216,10 @@ func (k SignKind) how() string {
 		return "off the page"
 	case SignSameColor:
 		return "in the color behind it"
+	case SignCovered:
+		return "covered"
+	case SignDeleted:
+		return "deleted"
 	case SignTagLetters:
 		return "invisible tag letters"
 	default:
