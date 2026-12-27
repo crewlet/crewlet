@@ -1,10 +1,13 @@
 package builtin
 
 import (
+	"cmp"
 	"reflect"
 	"slices"
 	"sync/atomic"
 	"testing"
+
+	"github.com/google/uuid"
 
 	"github.com/crewlet/crewlet/internal/agent/turnctx"
 	"github.com/crewlet/crewlet/internal/authz"
@@ -13,17 +16,22 @@ import (
 	"github.com/crewlet/crewlet/internal/org"
 )
 
+// outsidersThread is the email thread an outsider wrote in.
+var outsidersThread = uuid.MustParse("7d9f2c1e-0b34-4a55-9c11-6f3b2ad01e77")
+
 // WHO A HAND-ON WORKS FOR IS THE HANDING TURN'S OWN CEILING (ADR-0109), read
 // off the call's binding and nothing else: nobody for a turn that works for its
 // own seat; the seat of a person or a colleague seat, pinned to the grants the
 // ceiling holds them to, expanded, and to none where it holds none; a
-// credential with the apps its ceiling holds it to; a stranger for a stranger
-// and for any ceiling this build cannot read.
+// credential with the apps its ceiling holds it to; the same outsider, and no
+// other; a stranger for a stranger and for any ceiling this build cannot read.
 //
 // Mutation: carry a credential's grants as the directory states them rather
 // than as the ceiling narrowed them, and the narrowed token's ask is wider;
 // leave a seat's grants off, and its hand-on is read as the directory holds the
-// requester when the colleague's turn runs, not as the handing turn held them.
+// requester when the colleague's turn runs, not as the handing turn held them;
+// hand an outsider's work on as nobody's, as its bound is, and it becomes the
+// agent's own.
 func TestWhoAHandOnWorksForIsTheHandingTurnsOwnCeiling(t *testing.T) {
 	t.Parallel()
 	token := iam.Principal{Kind: iam.KindMachine, Login: "token:ci", Stage: iam.StageActive,
@@ -40,7 +48,9 @@ func TestWhoAHandOnWorksForIsTheHandingTurnsOwnCeiling(t *testing.T) {
 	}{
 		"its own seat's": {authz.Ceiling{Kind: authz.CeilingNone}, nil},
 		"a stranger's":   {authz.Ceiling{Kind: authz.CeilingStranger}, &types.WorkingFor{Kind: types.WorkingForStranger}},
-		"a person's":     {authz.Ceiling{Kind: authz.CeilingRequester, Principal: lena}, pinned("lena", iam.GrantWorklet)},
+		"an outsider's": {authz.Ceiling{Kind: authz.CeilingOutsider, Outsider: types.EmailConversation(outsidersThread)},
+			types.OutsiderOf(outsidersThread)},
+		"a person's": {authz.Ceiling{Kind: authz.CeilingRequester, Principal: lena}, pinned("lena", iam.GrantWorklet)},
 		"an administrator's, expanded": {authz.Ceiling{Kind: authz.CeilingRequester, Principal: admin},
 			pinned("founder", iam.Expand([]iam.Grant{iam.GrantAdmin})...)},
 		"a colleague seat holding none": {authz.Ceiling{Kind: authz.CeilingRequester, Principal: iam.Principal{Kind: iam.KindSeat, Seat: "cto"}}, pinned("cto")},
@@ -58,8 +68,9 @@ func TestWhoAHandOnWorksForIsTheHandingTurnsOwnCeiling(t *testing.T) {
 // A HANDED-ON TURN IS HELD TO WHOEVER IT CARRIED, read before the seat that
 // asked or answered, and composed again on this node: a person as the
 // directory holds them now, a credential narrowed by this node's resolution and
-// never widened, the seat itself (carried back to it) as its own work, a
-// stranger as one, and a kind this build does not know as a stranger.
+// never widened, the seat itself (carried back to it) as its own work, an outsider
+// as one, a stranger as one, and a kind this build does not know, or an outsider
+// that names no email thread, as a stranger.
 //
 // Mutation: read the turn's requester before its carrier, and the turn a
 // meet's call started for mallory uses the calling agent's every app.
@@ -90,12 +101,15 @@ func TestAHandedOnTurnIsHeldToWhoeverItCarried(t *testing.T) {
 			[]iam.Grant{iam.GrantWorklet}},
 		"the seat itself, carried back": {&types.WorkingFor{Kind: types.WorkingForSeat, Seat: "ops-bot"},
 			authz.CeilingNone, "", nil},
-		"a seat with no handle":   {&types.WorkingFor{Kind: types.WorkingForSeat}, authz.CeilingStranger, "", nil},
-		"a stranger":              {&types.WorkingFor{Kind: types.WorkingForStranger}, authz.CeilingStranger, "", nil},
-		"a kind this build lacks": {&types.WorkingFor{Kind: "guest"}, authz.CeilingStranger, "", nil},
+		"an outsider": {types.OutsiderOf(outsidersThread), authz.CeilingOutsider,
+			types.EmailConversation(outsidersThread), nil},
+		"an outsider of no thread": {&types.WorkingFor{Kind: types.WorkingForOutsider}, authz.CeilingStranger, "", nil},
+		"a seat with no handle":    {&types.WorkingFor{Kind: types.WorkingForSeat}, authz.CeilingStranger, "", nil},
+		"a stranger":               {&types.WorkingFor{Kind: types.WorkingForStranger}, authz.CeilingStranger, "", nil},
+		"a kind this build lacks":  {&types.WorkingFor{Kind: "guest"}, authz.CeilingStranger, "", nil},
 	} {
 		c, err := composeCeiling(t.Context(), turn(tc.w), "ops-bot", r)
-		who := c.Principal.Seat
+		who := cmp.Or(c.Principal.Seat, c.Outsider)
 		if c.Principal.Kind == iam.KindMachine {
 			who = c.Principal.Login
 		}
@@ -116,8 +130,9 @@ func TestAHandedOnTurnIsHeldToWhoeverItCarried(t *testing.T) {
 // ceiling ([workingForOf]): a person's turn hands on for the person at the
 // grants it holds them to, a credential's for the credential at the apps it is
 // held to here, a turn a hand-on woke for whoever that carried, within what it
-// pinned (so a chain never widens, and a grant gained since never reaches it),
-// and a turn nobody woke for nobody beyond its seat.
+// pinned (so a chain never widens, and a grant gained since never reaches it), an
+// outsider's for them, whoever handed it on, and a turn nobody woke for nobody
+// beyond its seat.
 //
 // Mutation: leave a seat's grants off, and the turn pinned to nothing for lena
 // hands on for her Worklet.
@@ -145,6 +160,8 @@ func TestAHandOnCarriesWhoeverTheHandingTurnWorksFor(t *testing.T) {
 	none := []iam.Grant{}
 	pinned := turnOf("cto")
 	pinned.WorkingFor = &types.WorkingFor{Kind: types.WorkingForSeat, Seat: "lena", Grants: &none}
+	outsiders := turnOf("cto")
+	outsiders.WorkingFor = types.OutsiderOf(outsidersThread)
 	lenaHeld := func(grants ...iam.Grant) *types.WorkingFor {
 		held := append([]iam.Grant{}, grants...)
 		return &types.WorkingFor{Kind: types.WorkingForSeat, Seat: "lena", Grants: &held}
@@ -158,6 +175,7 @@ func TestAHandOnCarriesWhoeverTheHandingTurnWorksFor(t *testing.T) {
 			Login: "token:ci", Apps: []iam.Grant{iam.GrantWorklet}}},
 		"a turn a hand-on woke for lena":        {chained, lenaHeld(iam.GrantWorklet)},
 		"a turn a pinned hand-on woke for lena": {pinned, lenaHeld()},
+		"a turn for an outsider":                {outsiders, types.OutsiderOf(outsidersThread)},
 		"a turn nobody woke":                    {turnOf(""), nil},
 	} {
 		ceiling, err := composeCeiling(t.Context(), tc.turn, "ops-bot", r)
