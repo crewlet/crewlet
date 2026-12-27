@@ -317,7 +317,7 @@ func (s *session) Options(ctx context.Context, lane seataccess.Lane) (seataccess
 	if agent := s.Module.Agent; agent != nil && agent.Access != nil {
 		out.Refused = agent.Access.Never
 	}
-	if !s.offersMore() {
+	if !s.Module.Offers() {
 		return out, nil
 	}
 	return s.fromProgram(ctx, out)
