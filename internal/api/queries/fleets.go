@@ -429,13 +429,10 @@ type runsOn struct {
 // runs on now: its work in flight, else where its next piece would go.
 func (r *fleetReader) assignments(models phase.Models) []FleetAssignment {
 	out := []FleetAssignment{}
-	helpers := []struct{ subject, name, ref string }{
-		{string(config.JobAssistant), "Ask Crewlet", r.company.Assistant.Model},
-		{string(config.JobAdvisor), "Advisor", r.company.Advisor.Model},
-	}
-	for _, h := range helpers {
-		on := r.helper(h.subject, h.ref)
-		out = append(out, FleetAssignment{Subject: h.subject, Kind: AssignmentHelper, Name: h.name,
+	for _, h := range r.company.HelperModels() {
+		subject := string(h.Job)
+		on := r.helper(subject, h.Ref)
+		out = append(out, FleetAssignment{Subject: subject, Kind: AssignmentHelper, Name: h.Name,
 			Target: on.target, Now: on.now, NowKind: on.kind, WaitingUntil: on.until})
 	}
 	for role := range r.company.EachRole() {

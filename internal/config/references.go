@@ -56,8 +56,8 @@ type ProviderReference struct {
 
 // ProviderReferences is every field of the document that names the
 // providers.llm entry key, in document order: each seat's `llm` and its
-// satellites, at any depth, then `assistant.model`, `advisor.model` and each
-// fleet's members, by key. A fleet's own references are asked as
+// satellites, at any depth, then each helper's model ([Company.HelperModels])
+// and each fleet's members, by key. A fleet's own references are asked as
 // [FleetRef](key).
 //
 // It reports the WRITTEN fields, not resolved chains: a flat satellite beats
@@ -100,11 +100,10 @@ func (c *Company) providerReferences() []ProviderReference {
 		add(seat, JobReview, at(path, "llm_review"), role.LLMReview)
 		add(seat, JobIntake, at(path, "llm_intake"), role.LLMIntake)
 	}
-	if c.Assistant.Model != "" {
-		add("", JobAssistant, field("assistant.model"), []string{c.Assistant.Model})
-	}
-	if c.Advisor.Model != "" {
-		add("", JobAdvisor, field("advisor.model"), []string{c.Advisor.Model})
+	for _, h := range c.HelperModels() {
+		if h.Ref != "" {
+			add("", h.Job, h.Path, []string{h.Ref})
+		}
 	}
 	for _, key := range slices.Sorted(maps.Keys(c.Providers.LLMFleets)) {
 		if members := c.Providers.LLMFleets[key].Members; len(members) > 0 {

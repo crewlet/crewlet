@@ -17,6 +17,77 @@ import (
 // helper refuses is a harness that cannot be run that way, never an entry's
 // settings: [Company.HelperModelProblem].
 
+// helpers is every setting that names a helper's model: THE ONE LIST, so whatever
+// must not pass one over asks it. TestEverySettingThatNamesAModelIsInTheHelpersList
+// fails on a model's setting that is not here.
+var helpers = []struct {
+	job  ProviderJob
+	name string
+	path string
+	// field is the setting, and model where its model is handed out.
+	field func(*Company) *string
+	model func(*Company) (string, error)
+}{
+	{JobAssistant, "Ask Crewlet", "assistant.model",
+		func(c *Company) *string { return &c.Assistant.Model }, (*Company).AssistantModel},
+	{JobAdvisor, "Advisor", "advisor.model",
+		func(c *Company) *string { return &c.Advisor.Model }, (*Company).AdvisorModel},
+}
+
+// HelperModel is one setting that names a helper's model.
+type HelperModel struct {
+	// Job is the work it points at a model, and Name whose that is, as every
+	// screen and sentence names it.
+	Job  ProviderJob
+	Name string
+	// Ref is the providers.llm entry or the fleet it names, "" where it is unset.
+	Ref string
+	// Path is where it is written.
+	Path Path
+}
+
+// HelperModels is every setting that names a helper's model, unset ones included,
+// in one order.
+func (c *Company) HelperModels() []HelperModel {
+	out := make([]HelperModel, 0, len(helpers))
+	for _, h := range helpers {
+		out = append(out, HelperModel{Job: h.job, Name: h.name, Ref: *h.field(c), Path: field(h.path)})
+	}
+	return out
+}
+
+// HelperModel is what the helper of job runs on now, or why it runs on nothing:
+// the one place each helper's model is handed out ([Company.AssistantModel],
+// [Company.AdvisorModel]), by its job.
+func (c *Company) HelperModel(job ProviderJob) (string, error) {
+	for _, h := range helpers {
+		if h.job == job {
+			return h.model(c)
+		}
+	}
+	return "", fmt.Errorf("%q is no helper's job", job)
+}
+
+// SetHelperModel has the setting of job name ref, or nothing where ref is "". A job
+// that is no helper's changes nothing.
+func (c *Company) SetHelperModel(job ProviderJob, ref string) {
+	for _, h := range helpers {
+		if h.job == job {
+			*h.field(c) = ref
+		}
+	}
+}
+
+// Helper reports whether j is a helper's work, and no seat's.
+func (j ProviderJob) Helper() bool {
+	for _, h := range helpers {
+		if h.job == j {
+			return true
+		}
+	}
+	return false
+}
+
 // HelperOverrides is the entry's overrides as a helper's run takes them: its
 // own, with `web_tools` forced to denied.
 func (l LLMProvider) HelperOverrides() map[string]any {
@@ -42,8 +113,8 @@ func (l LLMProvider) SearchOverrides() map[string]any {
 
 // HelperModelProblem says why the providers.llm entry key cannot run a helper,
 // or nil: an entry the document does not hold, or one whose harness cannot be
-// run with no tool of its own. The one rule both helpers' models are held to,
-// at admission, where each is handed out, and on the Models screen.
+// run with no tool of its own. The one rule every helper's model is held to, at
+// admission, where each is handed out, and on the Models screen.
 func (c *Company) HelperModelProblem(key string) error {
 	return c.helperModelProblem(entryPath(key), key)
 }
@@ -137,11 +208,11 @@ func mcpSeeds(p harnessprofile.Profile) []harnessprofile.SeedFile {
 // run of.
 func (c *Company) HelperKeys() []string {
 	var out []string
-	for _, model := range []string{c.Assistant.Model, c.Advisor.Model} {
-		if model == "" {
+	for _, h := range c.HelperModels() {
+		if h.Ref == "" {
 			continue
 		}
-		for _, key := range c.FleetMembers(model) {
+		for _, key := range c.FleetMembers(h.Ref) {
 			if !slices.Contains(out, key) {
 				out = append(out, key)
 			}

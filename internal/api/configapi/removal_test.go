@@ -348,6 +348,59 @@ func TestRemovingTheAdvisorsModelMovesItOrRunsItWithNone(t *testing.T) {
 	}
 }
 
+// EVERY HELPER'S MODEL IS ANSWERED BY A REMOVAL, whichever helper it is: a model one of
+// them runs on is refused naming it by a name no other has, and answered at the address
+// the refusal gave, it is moved, so nothing is left naming a model that is gone.
+//
+// Mutation: leave one helper out of helperAt or of jobWords.
+func TestARemovalAnswersEveryHelpersModel(t *testing.T) {
+	t.Parallel()
+	doc := strings.Replace(strings.Replace(removalDoc, "[house-review, aux]", "house-review", 1),
+		"assistant:\n  model: aux\n", "", 1)
+	said := map[string]config.ProviderJob{}
+	for _, h := range new(config.Company).HelperModels() {
+		company, err := config.ParseCompany([]byte(doc))
+		if err != nil {
+			t.Fatal(err)
+		}
+		company.SetHelperModel(h.Job, "aux")
+		document, err := json.Marshal(company)
+		if err != nil {
+			t.Fatal(err)
+		}
+		s := newSurface(t)
+		s.seed(t, string(document))
+
+		code, refused := removeModel(t, s, "aux", "?dry_run=true", "", nil)
+		references, _ := refused["references"].([]any)
+		problems, _ := refused["problems"].([]any)
+		if code != http.StatusUnprocessableEntity || len(references) != 1 || len(problems) != 1 {
+			t.Fatalf("removing the model %s names = %d %v, want it refused naming that", h.Path, code, refused)
+		}
+		message, _ := problems[0].(map[string]any)["message"].(string)
+		whose, _, named := strings.Cut(message, " still names aux")
+		if other, twice := said[whose]; !named || strings.TrimSpace(whose) == "" || twice {
+			t.Errorf("%s is said as %q (as %q is), want a name of its own", h.Path, message, other)
+		}
+		said[whose] = h.Job
+		body, err := json.Marshal(map[string]any{"repoint": []any{map[string]any{
+			"at": references[0].(map[string]any)["at"], "to": "default"}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		code, answer := removeModel(t, s, "aux", "", string(body), map[string]string{"X-Summary": "remove aux"})
+		if code != http.StatusCreated {
+			t.Fatalf("%s answered at the address the refusal gave = %d %v", h.Path, code, answer)
+		}
+		after := activeCompany(t, s)
+		for _, moved := range after.HelperModels() {
+			if moved.Job == h.Job && moved.Ref != "default" {
+				t.Errorf("%s names %q after the removal, want default", h.Path, moved.Ref)
+			}
+		}
+	}
+}
+
 // AN ADDRESS NAMES ONE PLACE: a seat, Ask Crewlet or the Advisor, never two.
 func TestARepointAddressesOnePlace(t *testing.T) {
 	t.Parallel()

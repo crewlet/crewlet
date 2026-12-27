@@ -830,8 +830,8 @@ var usedByPhases = []struct {
 
 // usedBy is every job the entry key runs, or is a fallback in the chain of:
 // each agent seat's phase, resolved by [phase.Resolve] (the one resolution
-// the engine's chains use), and the two helpers' fields. A use through a
-// fleet names it, at the entry's place in the fleet's list.
+// the engine's chains use), and each helper's field. A use through a fleet names
+// it, at the entry's place in the fleet's list.
 func usedBy(company *config.Company, key string) []ModelUse {
 	out := []ModelUse{}
 	models := company.Providers.PhaseModels()
@@ -850,12 +850,17 @@ func usedBy(company *config.Company, key string) []ModelUse {
 				Position: position, Written: &written, Source: string(res.Source), Fleet: res.Fleet})
 		}
 	}
-	if use, ok := helperUse(models, company.Assistant.Model, key); ok {
-		use.Assistant = "chat"
-		out = append(out, use)
-	}
-	if use, ok := helperUse(models, company.Advisor.Model, key); ok {
-		use.Advisor = "findings"
+	for _, h := range company.HelperModels() {
+		use, ok := helperUse(models, h.Ref, key)
+		if !ok {
+			continue
+		}
+		switch h.Job {
+		case config.JobAssistant:
+			use.Assistant = "chat"
+		case config.JobAdvisor:
+			use.Advisor = "findings"
+		}
 		out = append(out, use)
 	}
 	return out

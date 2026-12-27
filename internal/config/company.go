@@ -1135,7 +1135,7 @@ func (c *Company) validateProviderKeys() error {
 	var p problems
 	known := slices.Sorted(maps.Keys(c.Providers.LLM))
 	for _, ref := range c.providerReferences() {
-		if ref.Job == JobAssistant || ref.Job == JobAdvisor || ref.Fleet != "" ||
+		if ref.Job.Helper() || ref.Fleet != "" ||
 			c.fleetReferenceProblem(&p, ref.Segments, ref.Chain) || len(known) == 0 {
 			continue
 		}

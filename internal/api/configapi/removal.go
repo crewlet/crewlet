@@ -119,18 +119,42 @@ var phaseJobs = []struct {
 	{phase.Intake, config.JobIntake},
 }
 
+// helperAt is where each helper's model is addressed, by its job
+// ([config.Company.HelperModels]).
+var helperAt = map[config.ProviderJob]RemovalAt{
+	config.JobAssistant: {Assistant: AssistantChat},
+	config.JobAdvisor:   {Advisor: AdvisorFindings},
+}
+
 // addressOf is where a reference is answered.
 func addressOf(ref config.ProviderReference) RemovalAt {
 	if ref.Fleet != "" {
 		return RemovalAt{Fleet: ref.Fleet}
 	}
-	switch ref.Job {
-	case config.JobAssistant:
-		return RemovalAt{Assistant: AssistantChat}
-	case config.JobAdvisor:
-		return RemovalAt{Advisor: AdvisorFindings}
+	if at, ok := helperAt[ref.Job]; ok {
+		return at
 	}
 	return RemovalAt{Seat: ref.Seat, Job: string(ref.Job)}
+}
+
+// seatJob reports whether job is one a seat's written reference names.
+func seatJob(job string) bool {
+	for _, pj := range phaseJobs {
+		if string(pj.job) == job {
+			return true
+		}
+	}
+	return false
+}
+
+// addressesHelper reports whether at is a helper's address.
+func addressesHelper(at RemovalAt) bool {
+	for _, helper := range helperAt {
+		if at == helper {
+			return true
+		}
+	}
+	return false
 }
 
 // readRemoval reads a removal's body strictly; an empty body is a removal
@@ -176,16 +200,14 @@ func readRemoval(text []byte) (RemovalRequest, string, error) {
 				others++
 			}
 		}
-		job := config.ProviderJob(r.At.Job)
 		switch {
 		case (seat && others > 0) || others > 1:
 			return RemovalRequest{}, "", fmt.Errorf("repoint[%d].at names more than one of "+
 				"a seat, Ask Crewlet, the Advisor and a fleet: address one", i)
-		case seat && (r.At.Seat == "" || !job.Valid() ||
-			job == config.JobAssistant || job == config.JobAdvisor):
+		case seat && (r.At.Seat == "" || !seatJob(r.At.Job)):
 			return RemovalRequest{}, "", fmt.Errorf("repoint[%d].at needs a seat and its job, "+
 				"one of executor, review or intake", i)
-		case !seat && r.At.Fleet == "" && r.At.Assistant != AssistantChat && r.At.Advisor != AdvisorFindings:
+		case !seat && r.At.Fleet == "" && !addressesHelper(r.At):
 			return RemovalRequest{}, "", fmt.Errorf("repoint[%d].at needs {seat, job}, "+
 				"{assistant: chat}, {advisor: findings} or {fleet: <key>}", i)
 		}
@@ -382,20 +404,14 @@ func rewrite(c *config.Company, ref config.ProviderReference, id string, to *str
 		c.Providers.LLMFleets[ref.Fleet] = fleet
 		return
 	}
-	if ref.Job == config.JobAssistant {
-		c.Assistant.Model = ""
+	// A HELPER'S ONE MODEL moves with the removal, or is cleared: Ask Crewlet is
+	// then off, and the Advisor's checks run with no model.
+	if ref.Job.Helper() {
+		model := ""
 		if to != nil {
-			c.Assistant.Model = *to
+			model = *to
 		}
-		return
-	}
-	// THE ADVISOR'S MODEL moves with the removal, or is cleared: its checks
-	// run with no model.
-	if ref.Job == config.JobAdvisor {
-		c.Advisor.Model = ""
-		if to != nil {
-			c.Advisor.Model = *to
-		}
+		c.SetHelperModel(ref.Job, model)
 		return
 	}
 	// THE FIELD THE SEGMENTS END IN, since a seat can write one job in two
