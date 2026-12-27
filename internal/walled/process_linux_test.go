@@ -148,6 +148,12 @@ func init() {
 			<-ctx.Done()
 			_, _ = io.WriteString(conn, "421 going away\r\n")
 		},
+		"close its half": func(ctx context.Context, ch *Channel, conn *net.TCPConn) {
+			_, _ = io.WriteString(conn, "221 bye\r\n")
+			_ = conn.CloseWrite()
+			said, _ := io.ReadAll(conn)
+			_ = ch.Send(ctx, note{Said: conn.RemoteAddr().String() + " said " + string(said)})
+		},
 		"write down more than anybody reads": func(ctx context.Context, _ *Channel, _ *net.TCPConn) {
 			for ctx.Err() == nil {
 				_, _ = os.Stderr.Write(bytes.Repeat([]byte(theirs), 1000))
@@ -743,6 +749,24 @@ func TestAConnectionIsHandedOver(t *testing.T) {
 	}
 	if n, err := mine.Read(make([]byte, 1)); n != 1 || err != nil {
 		t.Errorf("the other end read %d bytes and %v", n, err)
+	}
+}
+
+// A JOB CLOSES ITS OWN HALF OF A CONNECTION: its last word is heard, and it hears the other
+// side out. A connection that is closed whole with something unread takes that word back.
+func TestAJobThatClosesItsHalf(t *testing.T) {
+	its, mine := connected(t)
+	ch := doing(t, begun(t, "many", Command{}), "close its half", its)
+	if said, err := io.ReadAll(mine); err != nil || string(said) != "221 bye\r\n" {
+		t.Errorf("the other side heard %q (%v)", said, err)
+	}
+	if _, err := io.WriteString(mine, "thanks"); err != nil {
+		t.Fatal(err)
+	}
+	_ = mine.Close()
+	var heard note
+	if err := ch.Receive(t.Context(), &heard); err != nil || heard.Said != mine.LocalAddr().String()+" said thanks" {
+		t.Errorf("after its last word the job heard that %q (%v)", heard.Said, err)
 	}
 }
 

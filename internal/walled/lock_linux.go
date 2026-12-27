@@ -329,8 +329,9 @@ func computes(pid uint32) []unix.SockFilter {
 }
 
 // talking is the filter of a process that computes and talks on the sockets it is handed
-// ([Run]): it takes in two sockets at a time with recvmsg, and makes a connection of the
-// second as [net.FileConn] does. The package doc says what is left out and why.
+// ([Run]): it takes in two sockets at a time with recvmsg, makes a connection of the second
+// as [net.FileConn] does, and closes half of that with shutdown. The package doc says what is
+// left out and why.
 //
 // A call by the second number it has on amd64 is refused as any other, and does not end
 // the process as in [computing], so that it is among what is tried at each start.

@@ -69,9 +69,9 @@
 // 38 calls. Six are for sockets: recvmsg, fcntl and getsockopt, each the way it is used
 // here and no other, and getsockname, getpeername and shutdown. With the first it takes in
 // what it is handed, without MSG_PEEK and MSG_OOB: on a Unix socket each has been a way
-// from inside a browser's sandbox into the kernel (CVE-2021-0920, CVE-2025-38236). The
-// others are what Go asks of a connection that it did not open. Left out, since nothing
-// here needs them:
+// from inside a browser's sandbox into the kernel (CVE-2021-0920, CVE-2025-38236). With the
+// next four Go makes a connection of that, and with the last a job closes its own half of
+// one and hears the other out. Left out, since nothing here needs them:
 //
 //   - sendmsg, which hands descriptors on, and like sendto can name who it sends to.
 //   - setsockopt, which reaches more of the kernel than all of those. What a connection
