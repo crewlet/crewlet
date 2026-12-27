@@ -18,7 +18,8 @@ function gigabytes(bytes: number): string {
   return `${Number.isInteger(gb) ? gb : gb.toFixed(1)} GB`;
 }
 
-/** A vendor the agent acts at: its level, the permissions it may write with, and where. */
+/** A vendor the agent acts at: its level, the permissions it may write with, where, and
+ *  that it does so with the company's account where it has none of its own. */
 export function integrationWords(i: ToldIntegration): string {
   const writes = Object.entries(i.permissions ?? {})
     .filter(([, level]) => level === "write" || level === "admin")
@@ -27,7 +28,7 @@ export function integrationWords(i: ToldIntegration): string {
   const parts = [level, writes.length > 0 ? writes.join(", ") : ""].filter(Boolean);
   const what = parts.length > 0 ? `${i.kind} (${parts.join("; ")})` : i.kind;
   const where = scopeWords(i);
-  return where ? `${what} on ${where}` : what;
+  return `${where ? `${what} on ${where}` : what}${i.shared ? ", with the company's account" : ""}`;
 }
 
 /** Where an integration acts: each scope entry by its label, an SSH host with its read commands. */
