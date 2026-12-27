@@ -35,6 +35,7 @@ type Channel struct {
 	sock    *os.File
 	from    io.Reader // what sock says
 	in, out direction
+	head    [headBytes]byte // of the frame that [Channel.next] reads
 
 	// told is what a failure is to the side that has it.
 	told func(context.Context, error) error
@@ -96,10 +97,19 @@ func newChannel(sock *os.File) *Channel {
 }
 
 // ahead has the channel read what has come of the next frames too. A side that sends a
-// stream a byte at a time then costs the other no call to the kernel for each.
+// stream a byte at a time then costs the other no call to the kernel for each, neither to
+// read it nor to keep it ([Channel.ReceiveStream]).
 func (c *Channel) ahead() *Channel {
 	c.from = bufio.NewReader(c.sock)
 	return c
+}
+
+// ready is how many bytes of what comes next can be read without a wait.
+func (c *Channel) ready() int {
+	if has, reads := c.from.(*bufio.Reader); reads {
+		return has.Buffered()
+	}
+	return 0
 }
 
 // Send sends v as a message. One that is no JSON or longer than [MaxMessage] is not sent,
@@ -195,54 +205,69 @@ func (c *Channel) SendStream(ctx context.Context, r io.Reader) (int64, error) {
 // from w would take for the end of it: a side that was done before its stream was is
 // [io.ErrUnexpectedEOF].
 func (c *Channel) ReceiveStream(ctx context.Context, w io.Writer, most int64) (int64, error) {
-	var came int64
+	var took int64
 	broke := false
 	err := c.in.use(ctx, func() error {
-		var piece []byte
-		for {
-			what, size, err := c.next()
-			if errors.Is(err, io.EOF) && piece != nil {
-				return unruly("it said its last word in the middle of a stream")
-			}
-			if err != nil {
-				return err
-			}
-			switch what {
-			case kindPiece:
-			case kindWhole:
+		var came int64
+		var held []byte // has come, and w has yet to take it
+		hand := func() error {
+			if len(held) == 0 {
 				return nil
-			case kindBroken:
-				broke = true
-				return nil
-			default:
-				return unruly("it sent a message where a stream was to come")
 			}
-			if int64(size) > most-came {
-				return unruly(fmt.Sprintf("it sent a stream of more than %d bytes", most))
-			}
-			if piece == nil {
-				piece = make([]byte, maxPiece)
-			}
-			if _, err = io.ReadFull(c.from, piece[:size]); err != nil {
-				return readFailed(err)
-			}
-			n, err := w.Write(piece[:size])
-			came += int64(n)
+			n, err := w.Write(held)
+			took, held = took+int64(n), held[:0]
 			if err != nil {
 				return fmt.Errorf("keeping a stream: %w", err)
 			}
+			return nil
+		}
+		for {
+			// Before each wait for more w is given what there is, so a stream that comes
+			// slowly is handed on as it comes.
+			if c.ready() < headBytes {
+				if err := hand(); err != nil {
+					return err
+				}
+			}
+			what, size, err := c.next()
+			switch {
+			case errors.Is(err, io.EOF) && held != nil:
+				return unruly("it said its last word in the middle of a stream")
+			case err != nil:
+				return err
+			case what == kindWhole, what == kindBroken:
+				broke = what == kindBroken
+				return hand()
+			case what != kindPiece:
+				return unruly("it sent a message where a stream was to come")
+			case int64(size) > most-came:
+				return unruly(fmt.Sprintf("it sent a stream of more than %d bytes", most))
+			}
+			if held == nil {
+				held = make([]byte, 0, maxPiece)
+			}
+			if c.ready() < size || len(held)+size > maxPiece {
+				if err := hand(); err != nil {
+					return err
+				}
+			}
+			held = held[:len(held)+size]
+			if _, err := io.ReadFull(c.from, held[len(held)-size:]); err != nil {
+				return readFailed(err)
+			}
+			came += int64(size)
 		}
 	})
 	if err != nil {
 		if err = c.tell(ctx, err); errors.Is(err, io.EOF) {
 			err = io.ErrUnexpectedEOF
 		}
-		return came, err
+		return took, err
 	}
 	if broke {
-		return came, ErrBrokenOff
+		return took, ErrBrokenOff
 	}
-	return came, nil
+	return took, nil
 }
 
 // Close gives the channel up, and ends what still goes on in it. A job's ends when the job
@@ -266,11 +291,10 @@ func (c *Channel) tell(ctx context.Context, err error) error {
 // next reads the head of the next frame. WHAT IT ANNOUNCES IS HELD TO WHAT A FRAME OF ITS
 // KIND MAY BE before anything is set aside for it.
 func (c *Channel) next() (kind, int, error) {
-	var head [headBytes]byte
-	if _, err := io.ReadFull(c.from, head[:]); err != nil {
+	if _, err := io.ReadFull(c.from, c.head[:]); err != nil {
 		return 0, 0, readFailed(err)
 	}
-	what, size := kind(head[0]), binary.BigEndian.Uint32(head[1:])
+	what, size := kind(c.head[0]), binary.BigEndian.Uint32(c.head[1:])
 	least, most := uint32(1), uint32(0)
 	switch what {
 	case kindMessage:

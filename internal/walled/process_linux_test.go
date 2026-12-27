@@ -847,11 +847,13 @@ func (c *counting) Read(p []byte) (int, error) {
 }
 
 type counted struct {
-	want  counting
-	wrong bool
+	want   counting
+	wrong  bool
+	writes int
 }
 
 func (c *counted) Write(p []byte) (int, error) {
+	c.writes++
 	want := make([]byte, len(p))
 	_, _ = c.want.Read(want)
 	c.wrong = c.wrong || !bytes.Equal(p, want)

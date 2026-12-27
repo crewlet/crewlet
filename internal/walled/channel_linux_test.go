@@ -1,6 +1,7 @@
 package walled
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/binary"
@@ -259,6 +260,91 @@ func TestStreamsArriveWhole(t *testing.T) {
 	}
 	if err := both.Wait(); err != nil {
 		t.Error(err)
+	}
+}
+
+// HOW A STREAM IS CUT INTO PIECES IS ITS SENDER'S TO CHOOSE, who can be somebody that took the
+// process over: a piece for each byte costs its receiver no write for each.
+func TestAStreamInSmallPieces(t *testing.T) {
+	here, other := facing(t)
+	const pieces = 10_000
+	var sends errgroup.Group
+	sends.Go(func() error {
+		var all []byte
+		for said := (&counting{}); said.at < pieces; {
+			all = append(all, framed(kindPiece, "?")...)
+			_, _ = said.Read(all[len(all)-1:])
+		}
+		_, err := other.Write(append(all, framed(kindWhole, "")...))
+		return err
+	})
+	came := &counted{}
+	if n, err := here.ReceiveStream(t.Context(), came, pieces); n != pieces || err != nil || came.wrong {
+		t.Errorf("it came as %d bytes (%v), as they were: %t", n, err, !came.wrong)
+	}
+	if err := sends.Wait(); err != nil {
+		t.Error(err)
+	}
+	if most := pieces / 100; came.writes > most {
+		t.Errorf("%d pieces took %d writes, want %d at most", pieces, came.writes, most)
+	}
+}
+
+// steps is a reader that gives no more than so much at a time.
+type steps struct {
+	has []byte
+	at  int
+}
+
+func (r *steps) Read(p []byte) (int, error) {
+	if len(r.has) == 0 {
+		return 0, io.EOF
+	}
+	n := copy(p[:min(len(p), r.at)], r.has)
+	r.has = r.has[n:]
+	return n, nil
+}
+
+// SHORT PIECES BESIDE LONG ONES ARRIVE AS THEY WERE, wherever what comes at once ends.
+func TestAStreamOfPiecesOfAnyLength(t *testing.T) {
+	var stream, whole []byte
+	for i, n := range []int{1, maxPiece, 1, 2, 4096, maxPiece - 1, 1, 300, maxPiece} {
+		piece := strings.Repeat(string(rune('a'+i)), n)
+		stream, whole = append(stream, framed(kindPiece, piece)...), append(whole, piece...)
+	}
+	stream = append(stream, framed(kindWhole, "")...)
+	here, _ := facing(t)
+	for at := 1; at < len(stream); at += 997 { // a prime, to end at each place of a frame
+		here.from = bufio.NewReader(&steps{stream, at})
+		var came bytes.Buffer
+		if n, err := here.ReceiveStream(t.Context(), &came, int64(len(whole))); err != nil || int(n) != len(whole) || !bytes.Equal(came.Bytes(), whole) {
+			t.Fatalf("by %d bytes at a time %d of %d came (%v), as they were: %t", at, n, len(whole), err, bytes.Equal(came.Bytes(), whole))
+		}
+	}
+}
+
+// NOTHING IS HELD BACK of a stream that comes slowly: before its receiver waits for more, all the
+// pieces that came whole have been handed on.
+func TestAStreamIsHandedOnAsItComes(t *testing.T) {
+	pieces := []string{"one", "and two", "x"}
+	var stream []byte
+	whole := map[int]string{} // what is to be had after so many bytes
+	for _, piece := range pieces {
+		stream = append(stream, framed(kindPiece, piece)...)
+		whole[len(stream)] = piece
+	}
+	want := ""
+	for cut := range len(stream) + 1 {
+		want += whole[cut]
+		here, other := facing(t)
+		if _, err := other.Write(stream[:cut]); err != nil {
+			t.Fatal(err)
+		}
+		_ = other.Close()
+		var came strings.Builder
+		if n, err := here.ReceiveStream(t.Context(), &came, 100); int(n) != len(want) || came.String() != want || !errors.Is(err, errSilent) {
+			t.Errorf("after %d bytes %q was handed on, and %d is said to be (%v), want %q", cut, &came, n, err, want)
+		}
 	}
 }
 
