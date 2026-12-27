@@ -37,6 +37,14 @@ type packages struct {
 	listing  storeindex.Listing
 	storeErr error
 	pinned   config.Module
+	pageErr  error
+}
+
+func (p *packages) Page(context.Context, config.Module) (modulekeep.Page, error) {
+	if p.pageErr != nil {
+		return modulekeep.Page{}, p.pageErr
+	}
+	return modulekeep.Page{Logo: "<svg/>", Readme: "# Tracker", Licence: "MIT"}, nil
 }
 
 func (p *packages) Read(context.Context) (storeindex.Listing, error) { return p.listing, p.storeErr }
@@ -104,7 +112,9 @@ func tracker(t *testing.T, edits ...string) *module.Definition {
 
 func running(t *testing.T, p *packages) *config.Company {
 	t.Helper()
-	c, err := config.ParseCompanyDocument([]byte("name: Acme\nmodules:\n  tracker: {version: 1.4.0, digest: \"" + digest + "\"}\n"))
+	c, err := config.ParseCompanyDocument([]byte("name: Acme\nmodules:\n  tracker: {version: 1.4.0, digest: \"" + digest + "\"}\n" +
+		"integrations: {tracker: {settings: {workspace: acme}}}\n" +
+		"roles: [{name: Ana, handle: ana, integrations: {tracker: {settings: {nickname: A}}}}]\n"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -217,6 +227,23 @@ func TestOnlyWhoChangesTheSettingsLooksAModuleUp(t *testing.T) {
 	}
 	if w := askSignedIn(t, p, nil, iam.AllGrants, -time.Hour, "GET /modules", "", nil); w.Code != http.StatusOK {
 		t.Errorf("the list on an old sign-in answers %d %s", w.Code, w.Body)
+	}
+}
+
+// A PACKAGE THAT CAN'T BE READ takes the picture off the list, never the module.
+func TestAnInstalledModuleIsListedWithoutItsPackage(t *testing.T) {
+	t.Parallel()
+	p := &packages{definition: tracker(t)}
+	c := running(t, p)
+	var installed modulesapi.Installed
+	ask(t, p, c, iam.AllGrants, "GET /modules", "", &installed)
+	if got := installed.Modules[0]; got.Logo != "<svg/>" || got.Readme != "# Tracker" || got.Licence != "MIT" {
+		t.Errorf("its page is %+v", got.Page)
+	}
+	p.pageErr = errors.New("the object store is away")
+	if w := ask(t, p, c, iam.AllGrants, "GET /modules", "", &installed); w.Code != http.StatusOK ||
+		len(installed.Modules) != 1 || installed.Modules[0].Title == "" || installed.Modules[0].Logo != "" {
+		t.Errorf("without its package the list answers %d %s", w.Code, w.Body)
 	}
 }
 

@@ -103,27 +103,54 @@ type Packages struct {
 	Registry Registry
 	Log      *slog.Logger
 
-	// read is every definition read so far, by digest. One digest is one
-	// definition for ever, and every settings change asks for them all.
+	// read is every package read so far, by digest ([known]). One digest is
+	// one definition for ever, and every settings change asks for them all.
 	read sync.Map
+}
+
+// known is what is kept in memory of a package: all but its program.
+type known struct {
+	definition *module.Definition
+	page       Page
+}
+
+// Page is what a person is shown of a module beside its definition.
+type Page struct {
+	// Logo is an SVG file and Readme Markdown, both somebody else's.
+	Logo, Readme string
+
+	// Licence is its licence's name.
+	Licence string
 }
 
 // Definition is the definition of one module the settings name, read from the
 // nearest place that has its package ([config.ModuleReader]).
 func (p *Packages) Definition(ctx context.Context, _ string, m config.Module) (*module.Definition, error) {
-	if d, ok := p.read.Load(m.Digest); ok {
-		return d.(*module.Definition), nil //nolint:forcetypeassert,errcheck // Only this method stores one.
+	k, err := p.known(ctx, m)
+	return k.definition, err
+}
+
+// Page is what a person is shown of one module the settings name.
+func (p *Packages) Page(ctx context.Context, m config.Module) (Page, error) {
+	k, err := p.known(ctx, m)
+	return k.page, err
+}
+
+func (p *Packages) known(ctx context.Context, m config.Module) (known, error) {
+	if k, ok := p.read.Load(m.Digest); ok {
+		return k.(known), nil //nolint:forcetypeassert,errcheck // Only this method stores one.
 	}
 	archive, err := p.archive(ctx, m)
 	if err != nil {
-		return nil, err
+		return known{}, err
 	}
-	d, _, err := open(archive)
+	d, files, err := open(archive)
 	if err != nil {
-		return nil, err
+		return known{}, err
 	}
-	p.read.Store(m.Digest, d)
-	return d, nil
+	k := known{definition: d, page: Page{Logo: string(files.Logo), Readme: string(files.Readme), Licence: files.LicenceName()}}
+	p.read.Store(m.Digest, k)
+	return k, nil
 }
 
 // open reads a package and the definition in it.

@@ -1926,7 +1926,10 @@ modules:
     digest: "sha256:9f2c…"                 # the package's SHA-256, which is what runs
 ```
 
-[`crewlet module add`](../reference/cli.md#crewlet-module-add) writes an entry for you, after showing what the module asks for.
+Two ways write an entry for you, each after showing what the module asks for:
+
+- **In the dashboard**, an administrator opens **Company › Integrations › Add integration**, picks a module from the store and confirms. **Add one from an address or a file**, below the list, is for a module the store doesn't have. The module's page shows its README, what it may do and which nodes have it, and is where it is updated or removed. An update asks again only for something the module can newly do or reach.
+- **On the command line**, [`crewlet module add`](../reference/cli.md#crewlet-module-add).
 
 What there is to install comes from a signed list, the store, which each node reads from a container registry when somebody opens it and keeps for an hour. The list names every package by its digest, so a changed list or package is refused. [`modules.store`](#tier-a) in a node's own configuration names a copy of the list, or `none`.
 
@@ -1935,7 +1938,7 @@ What there is to install comes from a signed list, the store, which each node re
 - **An installed module needs no registry.** Every node reads the package from the object store and saves a copy in `modules/` beside its database, which is what it starts from while the object store is still coming up. A node with neither starts without its company, says so in its log (`module_not_on_this_node`) and applies the company once it has read the package.
 - **Going back works for as long as revisions are kept.** A package stays until 400 days after the settings stopped naming it. Later than that the engine fetches it from `source` again, by its digest.
 - **Only public registries**, over https. A package from anywhere else is added as a file and has no `source`: the company's nodes hold the only copies.
-- **A name** is small letters, digits and single underscores, beginning with a letter, at most 40 characters, and not that of an integration the engine has itself. A company names at most 100 modules.
+- **A name** is small letters, digits and single underscores, beginning with a letter, at most 40 characters, and neither `store` nor that of an integration the engine has itself. A company names at most 100 modules.
 
 ### Connecting an installed module
 
