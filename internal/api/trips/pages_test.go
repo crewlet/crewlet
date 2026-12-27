@@ -637,23 +637,25 @@ func TestNoAddressIsLogged(t *testing.T) {
 	t.Cleanup(func() { logging.Configure(slog.LevelInfo, logging.FormatConsole, os.Stderr) })
 	s, ada := newStage(t), person("ada.admin")
 	var states []string
-	land := func(ctx context.Context) {
-		state := s.begins(s.pages, ada, create)
-		states = append(states, state)
+	leaves := func() string {
+		states = append(states, s.begins(s.pages, ada, create))
+		return states[len(states)-1]
+	}
+	land := func(ctx context.Context, state string) {
 		s.opens(ctx, "/trips/robots/go", state)
 		s.opens(ctx, "/trips/robots", state, "&code="+code)
 		s.opens(ctx, "/trips/robots", state, "&code="+code)
 	}
-	land(as(ada))
-	land(iam.WithAnonymous(t.Context()))
-	land(iam.WithUnresolved(t.Context(), nil))
-	land(as(person("bob.admin")))
+	land(as(ada), leaves())
+	land(iam.WithAnonymous(t.Context()), leaves())
+	land(iam.WithUnresolved(t.Context(), nil), leaves())
+	land(as(person("bob.admin")), leaves())
 	s.back = func(context.Context) (string, error) { return "", errors.New("the vault is away") }
-	land(as(ada))
+	land(as(ada), leaves())
 	s.gone = errors.New("no company")
-	land(as(ada))
+	land(as(ada), leaves())
 	s.gone, s.says[authz.ActionSecretWrite] = nil, authz.Decision{Reason: authz.ReasonNoGrant}
-	land(as(ada))
+	land(as(ada), leaves())
 	said := logs.String()
 	for _, never := range append(states, code, "acme.example.com") {
 		if strings.Contains(said, never) {
