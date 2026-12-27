@@ -143,7 +143,7 @@ func TestACallOnTheHostNamesItsProvider(t *testing.T) {
 // that names no such one doesn't start the harness for it.
 //
 // Mutations, each red: ask every time; ask in another home; end a call that has no answer; state the
-// sign-in without one.
+// sign-in without one; take words this build can't read for an answer.
 func TestACallOnTheHostStatesItsSignInUnderTheNameItUses(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -179,6 +179,9 @@ esac
 		}
 		if under := strings.Contains(string(raw), "claude:"); under != tc.states {
 			t.Errorf("named %s: the sign-in is stated under that name: %v\n%s", tc.named, under, raw)
+		}
+		if _, err := made.providerNames(t.Context(), checkout, []string{"claude"}); tc.asked && (err == nil) != tc.states {
+			t.Errorf("answered by %q, the question's own error is %v, want one: %v", tc.says, err, !tc.states)
 		}
 		if err := checkout.Release(t.Context()); err != nil {
 			t.Fatal(err)

@@ -1255,10 +1255,11 @@ def route(db_path, title, model, staged_path):
     from gateway.session_local_route import resolve_launch_route
     from hermes_cli.config import DEFAULT_CONFIG, _deep_merge, load_config
     from hermes_cli.runtime_provider import resolve_runtime_provider
-    box = load_config()
-    launch = resolve_launch_route({"model": model}, box) if model else {}
-    now = resolve_runtime_provider(requested=launch.get("provider") or None, explicit_api_key=launch.get("api_key"),
-                                   explicit_base_url=launch.get("base_url"), target_model=launch.get("model"))
+    with as_the_run_reads():
+        box = load_config()
+        launch = resolve_launch_route({"model": model}, box) if model else {}
+        now = resolve_runtime_provider(requested=launch.get("provider") or None, explicit_api_key=launch.get("api_key"),
+                                       explicit_base_url=launch.get("base_url"), target_model=launch.get("model"))
     with open(staged_path, encoding="utf-8") as f:
         own = json.load(f).get(SIGN_INS) or {}
     calls = Calls(own, box, model)
@@ -1648,12 +1649,28 @@ def provider_ids():
     return {str(name).strip().lower(): str(of).strip().lower() for name, of in _plugin_aliases().items()}
 
 
+@contextlib.contextmanager
+def as_the_run_reads():
+    """The environment as the run's own Hermes has it: over this process's the home's .env, and under both its .op.env, by
+    Hermes's own loader. ONLY FOR WHAT IS ASKED WITHIN IT: a variable the home's files set is a person's, so nothing else
+    of a launch may find it in the environment, where it would pass for the launch's."""
+    from hermes_cli.env_loader import load_hermes_dotenv
+    before = dict(os.environ)
+    try:
+        load_hermes_dotenv(hermes_home=os.environ["HERMES_HOME"], load_external_secrets=False)
+        yield
+    finally:
+        os.environ.clear()
+        os.environ.update(before)
+
+
 def called(box, model):
     """Whom a run of model calls in box, AS HERMES DECIDES IT WITHOUT A SETTING OF THE RUN'S: its provider by the name it
     goes by, what `--provider` says of it, and the model as that one is asked for it. A model written with a provider, or
     an alias of box's, chooses it, and nothing is said beside that. Else it is the one config.yaml names, or the
-    environment, or, `auto` or none, the one Hermes finds from the keys and addresses it has: only then is it asked, and
-    its answer said by name, since from 1.0 on it takes `--provider auto` for none said."""
+    environment, the home's .env in it ([as_the_run_reads]), or, `auto` or none, the one Hermes finds from the keys and
+    addresses it has: only then is it asked, and its answer said by name, since from 1.0 on it takes `--provider auto`
+    for none said."""
     from hermes_cli.model_switch import resolve_startup_model_route
     section = box.get("model")
     named = str((section.get("provider") if isinstance(section, dict) else None) or box.get("provider")
@@ -1718,15 +1735,21 @@ class Calls:
     `--provider` says; and `why`, what this Hermes Agent didn't say, if anything.
     THE RUN'S OWN PROVIDER IS SAID WHERE THE ENTRY IS THERE FOR ANOTHER PART ALONE: an entry by a provider's name is one a
     model written with that name goes to. Where it isn't known whom the run calls, nothing is stated, and the run ends
-    if something in box has an address or a key of its own ([own_ones])."""
+    if something in box has an address or a key of its own ([own_ones]).
+    A NAME OF THE PROVIDER'S WRITTEN `custom:` IS AN ENDPOINT OF A PERSON'S, and where none of that name has an address
+    Hermes refuses a run and calls the provider itself for a helper or a fallback (measured on 0.23.3 and 1.1.1): so
+    such a run ends here, before an entry stated for another part answers in its place, and such a part counts."""
 
     def __init__(self, own, box, model):
         self.models, self.say, self.why, self.ids = {}, "", "", {}
         if not own:
             return
         try:
+            from hermes_cli.config import load_config
             self.ids = provider_ids()
-            to, say, asked = called(box, model)
+            with as_the_run_reads():
+                box = load_config()  # A reference in it to a variable of the home's .env too.
+                to, say, asked = called(box, model)
         except Exception as failure:
             traceback.print_exc()
             if own_ones(box):
@@ -1735,7 +1758,12 @@ class Calls:
             self.why = "this Hermes Agent doesn't say which provider the run calls (%s), so the run states no address of " \
                        "its own there" % because(failure)
             return
+        if self.gone(to, own, box):
+            raise Untaken("the run is to call %s, by model.provider in config.yaml or HERMES_INFERENCE_PROVIDER, and no "
+                          "endpoint of that name has an address there; write one with a key of its own under "
+                          "custom_providers, or name another provider" % str(to).strip().lower())
         beside, sub = {self.id(name) for name in named_beside(box)}, box.get("delegation")
+        beside |= {self.gone(name, own, box) for name in named_beside({k: v for k, v in box.items() if k != "delegation"})}
         sub = sub if isinstance(sub, dict) else {}
         for provider in own:
             here = self.id(to) == provider
@@ -1751,6 +1779,16 @@ class Calls:
     def id(self, name):
         name = str(name).strip().lower()
         return self.ids.get(name, name)
+
+    def gone(self, name, own, box):
+        """The provider of own that name, written `custom:`, is one of the names of, where Hermes finds no endpoint of
+        box's by it; empty for any other."""
+        head, _, rest = str(name).strip().lower().partition(":")
+        if head != "custom" or self.id(rest) not in own:
+            return ""
+        from hermes_cli.runtime_provider import _get_named_custom_provider
+        found = _get_named_custom_provider("custom:" + rest, config=box, resolve_credentials=False)
+        return self.id(rest) if found is None else ""
 
 
 def keeps_cache(provider, entry, model):

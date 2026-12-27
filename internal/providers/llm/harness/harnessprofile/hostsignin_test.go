@@ -81,6 +81,7 @@ func TestACallOnTheHostStatesWhatALaunchWould(t *testing.T) {
 		"one for a fallback seeded":           {env: signs(), seeded: "fallback_providers: [{provider: claude, model: m}]\n", states: true, named: "anthropic", also: "claude"},
 		"one in the login's file":             {env: signs(), login: "HERMES_INFERENCE_PROVIDER=claude\n", states: true, also: "claude"},
 		"one with settings seeded":            {env: signs("HERMES_INFERENCE_PROVIDER=claude"), seeded: "providers: {Claude: {request_timeout_seconds: 9}}\n", states: true, also: "Claude", holds: "request_timeout_seconds: 9"},
+		"another's other name, beside it":     {env: signs(), seeded: "fallback_providers: [{provider: glm, model: m}]\n", states: true, named: "anthropic"},
 		"another provider's other name":       {env: signs("HERMES_INFERENCE_PROVIDER=glm")},
 		"a name nobody has":                   {env: signs("HERMES_INFERENCE_PROVIDER=nonesuch")},
 		"an endpoint of the other name":       {env: signs("HERMES_INFERENCE_PROVIDER=claude"), seeded: "custom_providers: [{name: Claude, url: 'https://own.example.com'}]\n", states: true, holds: "own.example.com"},

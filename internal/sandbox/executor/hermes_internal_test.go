@@ -20,6 +20,8 @@ import (
 	"testing"
 	"time"
 
+	"gopkg.in/yaml.v3"
+
 	"github.com/crewlet/crewlet/internal/browser"
 	"github.com/crewlet/crewlet/internal/prereqtest"
 	"github.com/crewlet/crewlet/internal/providers/llm/harness/harnessprofile"
@@ -717,7 +719,8 @@ def resolve_startup_model_route(raw_model, *, explicit_provider="", current_prov
 def _plugin_aliases():
     return {"glm": "zai", "claude": "anthropic", "Claude-Code": "Anthropic"}
 `,
-		"hermes_cli/runtime_provider.py": `from hermes_cli.config import load_config
+		"hermes_cli/runtime_provider.py": `import os
+from hermes_cli.config import load_config
 ENDPOINTS = {"anthropic": "http://stub:9000"}
 # An endpoint of the box's own, by its name with "custom:" before it or without: "custom" for each.
 def _get_named_custom_provider(requested, *, config=None, resolve_credentials=True):
@@ -730,7 +733,7 @@ def _get_named_custom_provider(requested, *, config=None, resolve_credentials=Tr
     return None
 def resolve_runtime_provider(*, requested=None, explicit_api_key=None, explicit_base_url=None, target_model=None):
     model = load_config().get("model") or {}
-    named = model.get("provider")
+    named = model.get("provider") or os.environ.get("HERMES_INFERENCE_PROVIDER")
     provider = requested or (named if named != "auto" else None)
     own = _get_named_custom_provider(provider or "", config=load_config())
     provider = provider or "anthropic"  # The one it picks itself, never an endpoint.
@@ -897,7 +900,11 @@ def parse_config_string_list(value):
 from agent.secret_scope import load_env_file
 from hermes_cli import managed_scope
 def load_hermes_dotenv(*, hermes_home=None, project_env=None, load_external_secrets=True):
-    os.environ.update(load_env_file(os.path.join(hermes_home or os.environ["HERMES_HOME"], ".env")))
+    home = hermes_home or os.environ["HERMES_HOME"]
+    os.environ.update(load_env_file(os.path.join(home, ".env")))
+    if not os.environ.get("OP_SERVICE_ACCOUNT_TOKEN"):
+        for name, value in load_env_file(os.path.join(home, ".op.env")).items():
+            os.environ.setdefault(name, value)
     scope = managed_scope.get_managed_dir()
     if scope is not None:
         os.environ.update(load_env_file(scope / ".env"))
@@ -1118,11 +1125,91 @@ func hermesInstalling(t *testing.T, bin string, servers map[string]sandbox.MCPSe
 func hermesInstallingIn(t *testing.T, bin string, paths Paths, servers map[string]sandbox.MCPServer, scope map[string][]byte,
 	webDenied bool, signIns []harnessprofile.StatedSignIn, env ...string) ([]byte, error) {
 	t.Helper()
-	return hermesInstallingOf(t, bin, "a-model", paths, servers, scope, webDenied, signIns, env...)
+	return hermesInstallingOf(t, bin, "a-model", paths, nil, servers, scope, webDenied, signIns, env...)
 }
 
-// hermesInstallingOf is [hermesInstallingIn] for a run of model.
-func hermesInstallingOf(t *testing.T, bin, model string, paths Paths, servers map[string]sandbox.MCPServer, scope map[string][]byte,
+// hermesSettled puts the files of the box at paths through what a launch that signs in by signIns, with
+// env, puts them through BEFORE ITS SCRIPT STARTS ([harnessprofile.AddressRule.Settle]): a case that wrote
+// them past it would hold the script to files no run finds.
+func hermesSettled(t *testing.T, paths Paths, signIns []harnessprofile.StatedSignIn, env []string) {
+	t.Helper()
+	profile, known := harnessprofile.Builtin("hermes")
+	if !known {
+		t.Fatal("no profile is built in for Hermes")
+	}
+	by := harnessprofile.Launched{Env: map[string]string{"MINE": "a-persons-key"}}
+	for _, sign := range signIns {
+		by.Keys = append(by.Keys, sign.Key)
+		by.Env[sign.Key], by.Env[sign.Address] = "the-entrys-key-0123", "https://entry.example.com"
+	}
+	for _, set := range env {
+		name, value, _ := strings.Cut(set, "=")
+		by.Env[name] = value
+	}
+	rules := slices.DeleteFunc(append(profile.AddressRules(), profile.AddressRules()[0].OfLogin(".hermes/.env")),
+		func(rule harnessprofile.AddressRule) bool { return !rule.Concerns(by) })
+	for pass, anew := 0, true; anew; pass++ {
+		if pass > 4 {
+			t.Fatal("a launch doesn't settle the files")
+		}
+		contents := make([][]byte, len(rules))
+		for i, rule := range rules {
+			content, err := os.ReadFile(filepath.Join(paths.Home, rule.Path))
+			if err != nil && !errors.Is(err, fs.ErrNotExist) {
+				t.Fatal(err)
+			}
+			contents[i] = content
+		}
+		between := &harnessprofile.AddressNames{Release: hermesFloor()}
+		between.Gather(rules, contents, by)
+		ids := map[string]string{}
+		for _, name := range between.Asks() {
+			ids[name] = map[string]string{"glm": "zai", "claude": "anthropic", "claude-code": "anthropic"}[strings.ToLower(name)]
+			if ids[name] == "" {
+				delete(ids, name) // Known to be nobody's.
+			}
+		}
+		between.Answered(ids)
+		between.Homes = map[string]string{}
+		for i, rule := range rules {
+			for _, id := range append(rule.AsksUsual(contents[i], by, between), rule.AsksHomes(by)...) {
+				between.Homes[id] = "https://" + id + ".example.com"
+			}
+		}
+		anew = false
+		for i, rule := range rules {
+			settled, err := rule.Settle(contents[i], by, between)
+			if err != nil {
+				t.Fatalf("a launch can't settle %s: %v", rule.Path, err)
+			}
+			if !bytes.Equal(settled.Content, contents[i]) {
+				anew = true
+				putAt(t, filepath.Join(paths.Home, rule.Path), string(asWritten(t, contents[i], settled.Content)))
+			}
+		}
+	}
+}
+
+// asWritten is settled, a settings file as a launch leaves it, in was's own notation: a stand-in whose case wrote
+// JSON reads no comment, and would take the file for one that says nothing.
+func asWritten(t *testing.T, was, settled []byte) []byte {
+	t.Helper()
+	if !json.Valid(was) || json.Valid(settled) {
+		return settled
+	}
+	var held map[string]any
+	if err := yaml.Unmarshal(settled, &held); err != nil {
+		t.Fatal(err)
+	}
+	out, err := json.Marshal(held)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+// hermesInstallingOf is [hermesInstallingIn] for a run of model that reaches hosts past any proxy.
+func hermesInstallingOf(t *testing.T, bin, model string, paths Paths, hosts []string, servers map[string]sandbox.MCPServer, scope map[string][]byte,
 	webDenied bool, signIns []harnessprofile.StatedSignIn, env ...string) ([]byte, error) {
 	t.Helper()
 	sh := prereqtest.OnPath(t, "sh", "the case runs the box's script", "install a POSIX shell")
@@ -1131,6 +1218,7 @@ func hermesInstallingOf(t *testing.T, bin, model string, paths Paths, servers ma
 			t.Fatal(err)
 		}
 	}
+	hermesSettled(t, paths, signIns, env)
 	staged, err := hermesOverlay(servers, webDenied, signIns)
 	if err != nil {
 		t.Fatal(err)
@@ -1151,7 +1239,7 @@ func hermesInstallingOf(t *testing.T, bin, model string, paths Paths, servers ma
 			t.Fatal(err)
 		}
 	}
-	cmd := exec.Command(sh, "-c", hermesCarryRun(paths)+hermesInstallOverlay(paths, paths.HermesOverlayStaged(), model, nil,
+	cmd := exec.Command(sh, "-c", hermesCarryRun(paths)+hermesInstallOverlay(paths, paths.HermesOverlayStaged(), model, hosts,
 		crewletServers(servers)))
 	cmd.Env = append(os.Environ(), "PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"), "MINE=a-persons-key",
 		"HERMES_HOME="+paths.HermesHome(), "HERMES_MANAGED_DIR="+paths.HermesManaged())
@@ -1187,6 +1275,53 @@ func TestAHermesThatCantTakeAnEndpointOfTheProvidersNameEndsTheRun(t *testing.T)
 		if _, err := os.Stat(paths.HermesOverlay()); !errors.Is(err, fs.ErrNotExist) {
 			t.Errorf("an overlay was installed: %v", err)
 		}
+	}
+}
+
+// A RUN NAMED FOR AN ENDPOINT THAT HAS NO ADDRESS ENDS, NAMING THE SETTING, whether its name is still listed or not,
+// and though another part has the entry stated: an endpoint of a person's own is never the launch's provider.
+//
+// Mutations, each red: state the entry there; end a run on one with a key of its own, or on the provider itself.
+func TestAHermesRunNamedForAnEndpointThatIsntThereEnds(t *testing.T) {
+	t.Parallel()
+	const helper = `, "auxiliary": {"vision": {"provider": "anthropic"}}`
+	listed := func(name, more string) string {
+		return `, "custom_providers": [{"name": "` + name + `", "base_url": "https://proxy.example.com"` + more + `}]`
+	}
+	for name, tc := range map[string]struct {
+		provider, more, dotenv string
+		ends                   bool
+	}{
+		"listed with no key":        {provider: "custom:anthropic", more: listed("anthropic", ""), ends: true},
+		"a variable nothing sets":   {provider: "custom:claude", more: listed("Claude", `, "key_env": "NOBODY_SETS"`) + helper, ends: true},
+		"listed nowhere":            {provider: "custom:claude", ends: true},
+		"beside a helper":           {provider: "custom:Claude", more: helper, ends: true},
+		"by the home's .env":        {dotenv: "custom:claude", more: helper, ends: true},
+		"with a key of its own":     {provider: "custom:anthropic", more: listed("anthropic", `, "key_env": "MINE"`) + helper},
+		"the provider, beside one":  {provider: "anthropic", more: listed("anthropic", "")},
+		"the provider's other name": {provider: "claude", more: listed("anthropic", `, "key_env": "MINE"`)},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			paths, home := Paths{Home: t.TempDir()}, `{"model": {"provider": "`+tc.provider+`"}`+tc.more+"}"
+			if tc.dotenv != "" {
+				putAt(t, filepath.Join(paths.HermesHome(), ".env"), "HERMES_INFERENCE_PROVIDER="+tc.dotenv+"\n")
+			}
+			out, err := hermesInstallingAsIn(t, hermesLauncherStandIn(t), "a-model", paths, []byte(home))
+			if (err != nil) != tc.ends {
+				t.Fatalf("the install ended with %v, want it to end the run: %v (%s)", err, tc.ends, out)
+			}
+			if !tc.ends {
+				return
+			}
+			if said := string(out); !strings.Contains(said, "model.provider") || !strings.Contains(said, strings.ToLower(cmp.Or(tc.provider, tc.dotenv))) ||
+				!strings.Contains(said, "so the run does not start") || strings.Contains(said, "proxy.example.com") {
+				t.Errorf("the run says %q", said)
+			}
+			if _, err := os.Stat(paths.HermesOverlay()); !errors.Is(err, fs.ErrNotExist) {
+				t.Errorf("an overlay was installed: %v", err)
+			}
+		})
 	}
 }
 
@@ -1237,42 +1372,77 @@ func TestAHermesThatDoesntSayWhomARunCallsEndsItWhereThatMatters(t *testing.T) {
 //
 // Mutations, each red: state it always, or for the run alone; list the run's model for another's run;
 // say no provider, or one where the model chose it; say `auto`; go by the provider's id alone; leave
-// out the name without its prefix, or the subagent's; pass over the environment, or an alias; take a
-// tool server's or a voice's provider for a part's.
+// out the name without its prefix, or the subagent's; pass over the environment, the home's .env, or an
+// alias; read the settings without that file; take a tool server's or a voice's provider for a part's.
 func TestAHermesRunStatesItsEntryOnlyWhereItIsCalled(t *testing.T) {
 	t.Parallel()
 	const custom = `"model": {"provider": "custom", "base_url": "https://proxy.example.com", "default": "claude/theirs"}`
 	const helper = `, "auxiliary": {"vision": {"provider": "Claude"}}`
+	const mine = `"custom_providers": [{"name": "mine", "base_url": "https://proxy.example.com", "key_env": "MINE"}]`
 	for name, tc := range map[string]struct {
 		home, model, env, say string
 		states                bool
 		models                []string
+		dotenv, opEnv         string // The home's .env and .op.env.
+		admin                 string // An administrator's .env.
 	}{
-		"nothing said":                     {home: `{}`, model: "m", states: true, models: []string{"m"}},
-		"by the file":                      {home: `{"model": {"provider": "anthropic"}}`, model: "m", states: true, models: []string{"m"}},
-		"by its other name":                {home: `{"model": {"provider": "Claude"}}`, model: "claude/m", states: true, models: []string{"claude/m", "m"}},
-		"another's prefix":                 {home: `{"model": {"provider": "anthropic"}}`, model: "team/m", states: true, models: []string{"team/m"}},
-		"the file's model":                 {home: `{"model": {"provider": "anthropic", "default": "anthropic/m"}}`, states: true, models: []string{"anthropic/m", "m"}},
-		"by the environment":               {home: `{}`, model: "m", env: "claude", states: true, models: []string{"m"}},
-		"another by the environment":       {home: `{}`, model: "m", env: "openrouter"},
-		"on another provider":              {home: "{" + custom + "}", model: "anthropic/m"},
-		"a tool server's and a voice's":    {home: "{" + custom + `, "mcp_servers": {"notes": {"provider": "mine"}}, "tts": {"provider": "openai"}}`, model: "m"},
-		"another with a helper":            {home: "{" + custom + helper + "}", model: "anthropic/m", states: true, say: "custom"},
-		"another, no model of the run's":   {home: "{" + custom + helper + "}", states: true, say: "custom"},
-		"another with a fallback":          {home: `{"model": {"provider": "custom:gw"}, "fallback_providers": [{"provider": "anthropic", "model": "f"}]}`, model: "m", states: true, say: "custom:gw"},
-		"another with a helper's fallback": {home: "{" + custom + `, "auxiliary": {"vision": {"fallback_chain": [{"provider": "anthropic"}]}}}`, model: "m", states: true, say: "custom"},
-		"another with a subagent":          {home: "{" + custom + `, "delegation": {"provider": "claude", "model": "s-1.5"}}`, model: "m", states: true, say: "custom", models: []string{"s-1.5"}},
-		"its own subagent":                 {home: `{"delegation": {"model": "s-1.5"}}`, model: "m", states: true, models: []string{"m", "s-1.5"}},
-		"a subagent elsewhere":             {home: `{"delegation": {"provider": "openrouter", "model": "s-1.5"}}`, model: "m", states: true, models: []string{"m"}},
-		"chosen by the model":              {home: "{" + custom + "}", model: "anthropic:m", states: true, models: []string{"anthropic:m", "m"}},
-		"chosen by a prefix with settings": {home: "{" + custom + helper + `, "providers": {"anthropic": {"request_timeout_seconds": 9}}}`, model: "anthropic/m", states: true, models: []string{"anthropic/m", "m"}},
-		"another chosen by the model":      {home: `{"model": {"provider": "anthropic"}` + helper + "}", model: "openrouter:m", states: true},
-		"chosen by an alias":               {home: "{" + custom + `, "model_aliases": {"best": {"provider": "anthropic", "model": "m"}}}`, model: "best", states: true, models: []string{"best", "m"}},
-		"auto":                             {home: `{"model": {"provider": "auto"}}`, model: "m", states: true, models: []string{"m"}},
+		"another by the home's .env":                {home: "{" + mine + "}", model: "anthropic/m", dotenv: "HERMES_INFERENCE_PROVIDER=custom:mine"},
+		"another so, with a helper":                 {home: "{" + mine + helper + "}", model: "anthropic/m", dotenv: "HERMES_INFERENCE_PROVIDER=custom:mine", states: true, say: "custom:mine"},
+		"the .env's before the environment's":       {home: "{" + mine + "}", model: "m", env: "anthropic", dotenv: "HERMES_INFERENCE_PROVIDER=custom:mine"},
+		"the file's before the .env's":              {home: `{"model": {"provider": "anthropic"}, ` + mine + "}", model: "m", dotenv: "HERMES_INFERENCE_PROVIDER=custom:mine", states: true, models: []string{"m"}},
+		"a .env that names none":                    {home: "{" + mine + "}", model: "m", dotenv: "MINE=k", states: true, models: []string{"m"}},
+		"another by the home's .op.env":             {home: "{" + mine + "}", model: "m", opEnv: "HERMES_INFERENCE_PROVIDER=custom:mine"},
+		"the environment's before .op.env's":        {home: "{" + mine + "}", model: "m", env: "claude", opEnv: "HERMES_INFERENCE_PROVIDER=custom:mine", states: true, models: []string{"m"}},
+		"an administrator's .env before the home's": {home: "{" + mine + "}", model: "m", env: "anthropic", dotenv: "HERMES_INFERENCE_PROVIDER=claude", admin: "HERMES_INFERENCE_PROVIDER=custom:mine"},
+		"the launch's by an administrator's .env":   {home: "{" + mine + "}", model: "m", dotenv: "HERMES_INFERENCE_PROVIDER=custom:mine", admin: "HERMES_INFERENCE_PROVIDER=anthropic", states: true, models: []string{"m"}},
+		"a variable of the .env's":                  {home: `{"model": {"provider": "${WHOM}"}, ` + mine + "}", model: "m", dotenv: "WHOM=custom:mine"},
+		"the launch's by one":                       {home: `{"model": {"provider": "${WHOM}"}, ` + mine + "}", model: "m", dotenv: "WHOM=Claude", states: true, models: []string{"m"}},
+		"another at the file's top":                 {home: `{"provider": "custom:mine", ` + mine + "}", model: "m"},
+		"nothing said":                              {home: `{}`, model: "m", states: true, models: []string{"m"}},
+		"by the file":                               {home: `{"model": {"provider": "anthropic"}}`, model: "m", states: true, models: []string{"m"}},
+		"by its other name":                         {home: `{"model": {"provider": "Claude"}}`, model: "claude/m", states: true, models: []string{"claude/m", "m"}},
+		"another's prefix":                          {home: `{"model": {"provider": "anthropic"}}`, model: "team/m", states: true, models: []string{"team/m"}},
+		"the file's model":                          {home: `{"model": {"provider": "anthropic", "default": "anthropic/m"}}`, states: true, models: []string{"anthropic/m", "m"}},
+		"by the environment":                        {home: `{}`, model: "m", env: "claude", states: true, models: []string{"m"}},
+		"another by the environment":                {home: `{}`, model: "m", env: "openrouter"},
+		"on another provider":                       {home: "{" + custom + "}", model: "anthropic/m"},
+		"a tool server's and a voice's":             {home: "{" + custom + `, "mcp_servers": {"notes": {"provider": "mine"}}, "tts": {"provider": "openai"}}`, model: "m"},
+		"another with a helper":                     {home: "{" + custom + helper + "}", model: "anthropic/m", states: true, say: "custom"},
+		"another, no model of the run's":            {home: "{" + custom + helper + "}", states: true, say: "custom"},
+		"another with a fallback":                   {home: `{"model": {"provider": "custom:gw"}, "fallback_providers": [{"provider": "anthropic", "model": "f"}]}`, model: "m", states: true, say: "custom:gw"},
+		"another with a helper's fallback":          {home: "{" + custom + `, "auxiliary": {"vision": {"fallback_chain": [{"provider": "anthropic"}]}}}`, model: "m", states: true, say: "custom"},
+		"another with a subagent":                   {home: "{" + custom + `, "delegation": {"provider": "claude", "model": "s-1.5"}}`, model: "m", states: true, say: "custom", models: []string{"s-1.5"}},
+		"its own subagent":                          {home: `{"delegation": {"model": "s-1.5"}}`, model: "m", states: true, models: []string{"m", "s-1.5"}},
+		"a subagent elsewhere":                      {home: `{"delegation": {"provider": "openrouter", "model": "s-1.5"}}`, model: "m", states: true, models: []string{"m"}},
+		"chosen by the model":                       {home: "{" + custom + "}", model: "anthropic:m", states: true, models: []string{"anthropic:m", "m"}},
+		"chosen by a prefix with settings":          {home: "{" + custom + helper + `, "providers": {"anthropic": {"request_timeout_seconds": 9}}}`, model: "anthropic/m", states: true, models: []string{"anthropic/m", "m"}},
+		"another chosen by the model":               {home: `{"model": {"provider": "anthropic"}` + helper + "}", model: "openrouter:m", states: true},
+		"chosen by an alias":                        {home: "{" + custom + `, "model_aliases": {"best": {"provider": "anthropic", "model": "m"}}}`, model: "best", states: true, models: []string{"best", "m"}},
+		"another with a helper at an endpoint of the name that isn't there": {home: "{" + custom + `, "auxiliary": {"vision": {"provider": "custom:claude"}}}`,
+			model: "m", states: true, say: "custom"},
+		"another with a fallback at one with no key": {home: "{" + custom + `, "fallback_model": {"provider": "custom:Anthropic"}, "custom_providers": [` +
+			`{"name": "anthropic", "base_url": "https://proxy.example.com"}]}`, model: "m", states: true, say: "custom"},
+		"another with a helper at one with a key": {home: "{" + custom + `, "auxiliary": {"vision": {"provider": "custom:claude"}}, "custom_providers": [` +
+			`{"name": "claude", "base_url": "https://proxy.example.com", "key_env": "MINE"}]}`, model: "m"},
+		"another with a subagent at one that isn't there": {home: "{" + custom + `, "delegation": {"provider": "custom:claude"}}`, model: "m"},
+		"auto": {home: `{"model": {"provider": "auto"}}`, model: "m", states: true, models: []string{"m"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			paths, out, err := hermesInstallingAs(t, hermesLauncherStandIn(t), tc.model, []byte(tc.home), "HERMES_INFERENCE_PROVIDER="+tc.env)
+			paths, env := Paths{Home: t.TempDir()}, []string{}
+			for file, content := range map[string]string{".env": tc.dotenv, ".op.env": tc.opEnv} {
+				if content != "" {
+					putAt(t, filepath.Join(paths.HermesHome(), file), content+"\n")
+				}
+			}
+			if tc.env != "" {
+				env = append(env, "HERMES_INFERENCE_PROVIDER="+tc.env)
+			}
+			var scope map[string][]byte
+			if tc.admin != "" {
+				scope = map[string][]byte{".env": []byte(tc.admin + "\n")}
+			}
+			out, err := hermesInstallingUnder(t, hermesLauncherStandIn(t), tc.model, paths, scope, []byte(tc.home), env...)
 			if err != nil {
 				t.Fatalf("%v (%s)", err, out)
 			}
@@ -1353,18 +1523,61 @@ func TestAHermesSessionOnTheRunsEntryGoesOnByItsNames(t *testing.T) {
 			if err := os.WriteFile(paths.HermesOverlayStaged(), tc.staged, 0o600); err != nil {
 				t.Fatal(err)
 			}
-			fixture := hermesFixture(t, "0.23.3", "session-steered.jsonl")
-			frozen := bytes.ReplaceAll(fixture, []byte(`\"gateway_runtime\": {\"provider\": \"openrouter\", \"base_url\": \"http://stub:9000/api/v1\"`),
-				[]byte(`\"gateway_runtime\": {\"provider\": \"`+tc.frozen+`\", \"base_url\": \"http://stub:9000\"`))
-			const config = `\"config_json\":\"{`
-			if bytes.Equal(frozen, fixture) || !bytes.Contains(frozen, []byte(config)) {
-				t.Fatal("the fixture's frozen route or configuration was not found to edit")
-			}
-			frozen = bytes.ReplaceAll(frozen, []byte(config), []byte(config+strings.ReplaceAll(tc.was, `"`, `\\\"`)))
+			frozen := hermesFrozenOn(t, tc.frozen, "http://stub:9000", tc.was)
 			policy, _ := json.Marshal(map[string]string{"crewlet_policy": hermesPolicy(req) + home})
 			got := hermesGate(t, home, hermesFloor(), tc.config, req, append(frozen, append(policy, '\n')...))
 			if got[1] != tc.goesOn || tc.goesOn == "no" && !strings.Contains(got[2], "provider") {
 				t.Errorf("gate = %q for a session frozen on %s, want it to go on: %s", got, tc.frozen, tc.goesOn)
+			}
+		})
+	}
+}
+
+// hermesFrozenOn is a recorded session whose route is frozen on provider at address, was put before the
+// configuration it was created with.
+func hermesFrozenOn(t *testing.T, provider, address, was string) []byte {
+	t.Helper()
+	fixture := hermesFixture(t, "0.23.3", "session-steered.jsonl")
+	frozen := bytes.ReplaceAll(fixture, []byte(`\"gateway_runtime\": {\"provider\": \"openrouter\", \"base_url\": \"http://stub:9000/api/v1\"`),
+		[]byte(`\"gateway_runtime\": {\"provider\": \"`+provider+`\", \"base_url\": \"`+address+`\"`))
+	const config = `\"config_json\":\"{`
+	if bytes.Equal(frozen, fixture) || !bytes.Contains(frozen, []byte(config)) {
+		t.Fatal("the fixture's frozen route or configuration was not found to edit")
+	}
+	return bytes.ReplaceAll(frozen, []byte(config), []byte(config+strings.ReplaceAll(was, `"`, `\\\"`)))
+}
+
+// A SESSION ON AN ENDPOINT THE HOME'S .env OR .op.env NAMES GOES ON as one its settings name does: the route
+// a launch resolves is the one its Hermes will, those files read. Where nothing names it any more, or the
+// settings name another, the session is on a route the launch no longer has.
+//
+// Mutation: resolve the launch's route in this script's own environment, and the first three go red.
+func TestAHermesSessionGoesOnWhereTheHomesOwnFilesSayItRuns(t *testing.T) {
+	t.Parallel()
+	const mine = `{"custom_providers": [{"name": "mine", "base_url": "http://mine:9000"}]`
+	const names = "HERMES_INFERENCE_PROVIDER=custom:mine\n"
+	for name, tc := range map[string]struct{ config, file, content, goesOn string }{
+		"by .env":                 {mine + "}", ".env", names, "yes"},
+		"by .op.env":              {mine + "}", ".op.env", names, "yes"},
+		"by a variable of .env's": {mine + `, "model": {"provider": "${WHOM}"}}`, ".env", "WHOM=custom:mine\n", "yes"},
+		"a model by .env's":       {mine + `, "model": {"provider": "custom:mine", "default": "${WHICH}"}}`, ".env", "WHICH=stub-model\n", "yes"}, // A run that names none.
+		"by the settings":         {mine + `, "model": {"provider": "custom:mine"}}`, ".env", "OTHER=1\n", "yes"},
+		"by nothing any more":     {mine + "}", ".env", "OTHER=1\n", "no"},
+		"another by the settings": {mine + `, "model": {"provider": "anthropic"}}`, ".env", names, "no"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			home := t.TempDir()
+			paths, req := Paths{Home: home}, sandbox.RunRequest{Model: "stub-model"}
+			if strings.Contains(tc.config, `"default"`) {
+				req.Model = ""
+			}
+			putAt(t, filepath.Join(paths.HermesHome(), tc.file), tc.content)
+			putAt(t, paths.HermesOverlayStaged(), "{}")
+			policy, _ := json.Marshal(map[string]string{"crewlet_policy": hermesPolicy(req) + home})
+			got := hermesGate(t, home, hermesFloor(), tc.config, req, append(hermesFrozenOn(t, "custom:mine", "http://mine:9000", ""), append(policy, '\n')...))
+			if got[1] != tc.goesOn || tc.goesOn == "no" && !strings.Contains(got[2], "provider") {
+				t.Errorf("gate = %q, want the session to go on: %s", got, tc.goesOn)
 			}
 		})
 	}
@@ -1428,15 +1641,50 @@ func TestAContinuedHermesRunSaysTheProviderItsLaunchDid(t *testing.T) {
 	}
 }
 
-// hermesInstallingAs is [hermesInstalling] for a run of model that brings Anthropic's key and
-// address, in a box whose home config.yaml is home.
-func hermesInstallingAs(t *testing.T, bin, model string, home []byte, env ...string) (Paths, []byte, error) {
+// hermesInstallingAsIn is [hermesInstalling] for a run of model that brings Anthropic's key and address, in the
+// box at paths, whose home config.yaml is home.
+func hermesInstallingAsIn(t *testing.T, bin, model string, paths Paths, home []byte, env ...string) ([]byte, error) {
 	t.Helper()
-	paths := Paths{Home: t.TempDir()}
+	return hermesInstallingUnder(t, bin, model, paths, nil, home, env...)
+}
+
+// hermesInstallingUnder is [hermesInstallingAsIn] in a box whose administrator's files are scope.
+func hermesInstallingUnder(t *testing.T, bin, model string, paths Paths, scope map[string][]byte, home []byte, env ...string) ([]byte, error) {
+	t.Helper()
 	putAt(t, filepath.Join(paths.HermesHome(), "config.yaml"), string(home))
-	out, err := hermesInstallingOf(t, bin, model, paths, nil, nil, false,
+	return hermesInstallingOf(t, bin, model, paths, nil, nil, scope, false,
 		[]harnessprofile.StatedSignIn{{Provider: "anthropic", Key: "ANTHROPIC_API_KEY", Address: "ANTHROPIC_BASE_URL"}}, env...)
-	return paths, out, err
+}
+
+// A VARIABLE OF THE HOME'S .env SAYS WHOM A RUN CALLS AND NOTHING MORE: its value is a person's, so it
+// comes neither into what the run installs, where an endpoint of theirs names it, nor into its managed .env.
+//
+// Mutations, each red: leave the home's variables in the environment once the question is answered;
+// read the endpoint under them.
+func TestAPersonsVariablesStayInTheirHome(t *testing.T) {
+	t.Parallel()
+	const theirs = "placeholder-of-a-persons"
+	paths := Paths{Home: t.TempDir()}
+	putAt(t, filepath.Join(paths.HermesHome(), ".env"), "OWN_KEY="+theirs+"\nANTHROPIC_API_KEY="+theirs+"\nNO_PROXY=home.example.com\n")
+	putAt(t, filepath.Join(paths.HermesHome(), "config.yaml"), `{"model": {"provider": "anthropic"}, `+
+		`"custom_providers": [{"name": "anthropic", "base_url": "https://proxy.example.com", "api_key": "${OWN_KEY}"}]}`)
+	out, err := hermesInstallingOf(t, hermesLauncherStandIn(t), "m", paths, []string{"bridge.example.com"}, nil, nil, false,
+		[]harnessprofile.StatedSignIn{{Provider: "anthropic", Key: "ANTHROPIC_API_KEY", Address: "ANTHROPIC_BASE_URL"}},
+		"NO_PROXY=process.example.com", "no_proxy=process.example.com")
+	if err != nil {
+		t.Fatalf("%v (%s)", err, out)
+	}
+	raw, err := os.ReadFile(paths.HermesOverlay())
+	if err != nil || !strings.Contains(string(raw), "${OWN_KEY}") {
+		t.Fatalf("the run states %s (%v), want the person's endpoint as they wrote it", raw, err)
+	}
+	env, err := os.ReadFile(paths.HermesManagedEnv())
+	if err != nil || !strings.Contains(string(env), "NO_PROXY=process.example.com,home.example.com,bridge.example.com\n") {
+		t.Errorf("the run goes past a proxy to %s (%v), want the hosts its own environment names, then the home's and the run's", env, err)
+	}
+	if held := string(raw) + string(env) + string(out); strings.Contains(held, theirs) {
+		t.Errorf("a value of the home's .env is in what the run installs or says:\n%s", held)
+	}
 }
 
 // THE RUN'S SETTINGS STATE THE PROVIDER ITS ENTRY SIGNS IN TO, KEY AND ADDRESS TOGETHER, by each
@@ -1461,11 +1709,12 @@ func TestAHermesRunStatesTheProviderItsEntrySignsInTo(t *testing.T) {
 		}
 		return out
 	}
-	for name, c := range map[string]struct {
+	type row = struct {
 		home, scope string
 		want        map[string]any
 		others      map[string]any // Under its other names, nil for the entry under both.
-	}{
+	}
+	rows := map[string]row{
 		"settings and a key under another name": {home: `{"providers": {"Claude": {"request_timeout_seconds": 9, "api_key": "placeholder"}}}`,
 			want: map[string]any{"anthropic": entry}, others: map[string]any{"Claude": with("api_key", "${ANTHROPIC_API_KEY}"), "claude-code": entry}},
 		"an endpoint under another name": {home: `{"providers": {"claude": {"base_url": "https://proxy.example.com"}}}`,
@@ -1506,7 +1755,22 @@ func TestAHermesRunStatesTheProviderItsEntrySignsInTo(t *testing.T) {
 		"a command that prints a key":     {scope: `{"providers": {"anthropic": {"key_cmd": "print-key"}}}`, want: map[string]any{"anthropic": with("key_cmd", "")}},
 		"a key and no address": {home: `{"providers": {"Anthropic": {"api_key": "placeholder"}}}`,
 			want: map[string]any{"Anthropic": with("api_key", "${ANTHROPIC_API_KEY}")}},
-	} {
+	}
+	// OF A PERSON'S FILE A LAUNCH LEAVES NO KEY OR ADDRESS UNDER THE PROVIDER'S OWN NAMES, so the entry stands
+	// under each; the machine's, which it doesn't change, is where the script finds them.
+	for _, name := range []string{"settings and a key under another name", "an endpoint under another name", "one shown under another name",
+		"an address", "an address, spelled otherwise", "a key's variable and no address", "a key and no address",
+		"one listed under another name", "one beside settings of the provider itself", "one beside a key of the provider itself"} {
+		c := rows[name]
+		left := row{home: c.home, want: map[string]any{"anthropic": entry}}
+		if name == "settings and a key under another name" {
+			left.others = c.others // Its key is left empty there, beside the settings, and the run's goes over it.
+		}
+		rows[name] = left
+		c.home, c.scope = "", c.home
+		rows[name+", the machine's"] = c
+	}
+	for name, c := range rows {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			var scope map[string][]byte
@@ -1527,11 +1791,17 @@ func TestAHermesRunStatesTheProviderItsEntrySignsInTo(t *testing.T) {
 				others = map[string]any{"claude": entry, "claude-code": entry}
 			}
 			want := maps.Clone(others)
-			switch {
-			case c.want != nil:
-				maps.Copy(want, c.want)
-			case c.scope != "":
-				want["anthropic"] = map[string]any{"url": "https://proxy.example.com"}
+			maps.Copy(want, c.want)
+			var machines struct{ Providers map[string]map[string]any } // Which the overlay holds beside the run's own.
+			if c.scope != "" {
+				if err := json.Unmarshal([]byte(c.scope), &machines); err != nil {
+					t.Fatal(err)
+				}
+			}
+			for name, held := range machines.Providers {
+				stated, _ := want[name].(map[string]any)
+				maps.Copy(held, stated)
+				want[name] = held
 			}
 			if at := bytes.Index(raw, []byte(`"custom:anthropic":`)); at > bytes.Index(raw, []byte(`"key_env": "ANTHROPIC_API_KEY"`)) {
 				t.Errorf("the box's own endpoint stands after the run's, which Hermes would take first: %s", raw)

@@ -37,6 +37,10 @@ def address(name):
 
 
 names = json.loads(sys.argv[1])
+if not what and any(not name or name.startswith("-m ") for name in names):
+    # Whom a call goes to, as its own Hermes has it: the home's .env goes over the environment.
+    from hermes_cli.env_loader import load_hermes_dotenv
+    load_hermes_dotenv(load_external_secrets=False)
 if what:
     known = {name: address(name) for name in names}
 else:

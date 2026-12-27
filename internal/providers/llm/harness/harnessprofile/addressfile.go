@@ -694,6 +694,9 @@ func (r AddressRule) keeps(address string, p *addressPlace, signed []string, sta
 	if p.entries == EntriesVendor && p.usesOwnKey(by, between) {
 		return true // Its vendor's key signs nothing beside one of its own.
 	}
+	if r.ownNamed(p, by, between) {
+		return true
+	}
 	if !every(signed, func(key string) bool { return r.isHome(address, key, by, between) }) {
 		return false
 	}
@@ -730,6 +733,18 @@ func (r AddressRule) keeps(address string, p *addressPlace, signed []string, sta
 		}
 	}
 	return !slices.ContainsFunc(providers, func(name string) bool { return !r.keepsBeside(address, name, atHost, by, between) })
+}
+
+// ownNamed reports whether p is an endpoint of a person's own that has a name of a provider the
+// launch states ([AddressRule.Stated]), with a key of its own that holds a value: listed among the
+// person's own, where the name chooses nothing but it. THE HARNESS CALLS IT WITH THAT KEY ALONE,
+// whoever names it, so it is no address of the provider's. One with no key is held to the provider's.
+func (r AddressRule) ownNamed(p *addressPlace, by Launched, between *AddressNames) bool {
+	if p.entries != EntriesEndpoint || len(p.path) == 0 || len(p.named) > 0 || !p.signsItself(HoldsText, by, between) {
+		return false
+	}
+	_, listed := p.path[len(p.path)-1].(int)
+	return listed && slices.ContainsFunc(p.endpoint, func(name string) bool { return r.statedAs(name, by, between) })
 }
 
 // allNamed is what every provider a file names says of an address that may stay beside one

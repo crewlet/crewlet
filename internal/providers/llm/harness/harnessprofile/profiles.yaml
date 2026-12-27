@@ -4581,8 +4581,8 @@ hermes:
              xiaomi, tencent-tokenplan, ollama-cloud, commandcode, deepinfra, meta-ai,
              nebius-token-factory, novita, upstage, tencent-tokenhub, lmstudio, router,
              commandcode-anthropic, gemini, kimi-coding,
-             # Before the turn it calls these two there as it is, and after a refusal at their
-             # other API's. With this one written it calls this one's, in its form, both times.
+             # Each has two APIs. The address written is one of them, and a call there is in that
+             # API's form.
              minimax, minimax-cn],
            key_never_alone: &hermes_fallback_never [azure-foundry, custom]} # Have no usual address.
         - {part: fallback_model, address: [base_url], key: [api_key, key_env, api_key_env], key_signs: true, key_signs_since: {anthropic: 1.0.8}, write_address: [openrouter],

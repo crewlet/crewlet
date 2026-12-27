@@ -110,7 +110,6 @@ func (c *check) standsBesideItsAddress(t *testing.T, f *fact, profile *harnesspr
 		t.Fatalf("a launch states %v, want the one provider", stated)
 	}
 	var box sandbox.Sandbox
-	var settings string
 	for _, named := range []struct{ what, provider string }{
 		{"a run on the launch's provider by another of its names", "claude"},
 		{"a run on the launch's provider", "anthropic"},
@@ -119,8 +118,7 @@ func (c *check) standsBesideItsAddress(t *testing.T, f *fact, profile *harnesspr
 			continue // a launch by such a name ends there, naming it
 		}
 		box = c.box(t)
-		settings = filepath.Join(box.Home(), ".hermes", "config.yaml")
-		writeFile(t, settings, "model:\n  default: stand-in\n")
+		writeFile(t, filepath.Join(box.Home(), ".hermes", "config.yaml"), "model:\n  default: stand-in\n")
 		env := maps.Clone(env)
 		env["HERMES_INFERENCE_PROVIDER"] = named.provider
 		for _, brief := range []string{refusedBrief, goOnBrief} {
@@ -146,6 +144,8 @@ func (c *check) standsBesideItsAddress(t *testing.T, f *fact, profile *harnesspr
 		}
 	}
 
+	const ownNamed = "HERMES_INFERENCE_PROVIDER=custom:mine\n"
+
 	// HERMES TELLS THE TWO APART BY THE LETTER CASE of the name the run's stands under then.
 	theirs := newEndpoint(t)
 	const timeout = "providers:\n  anthropic:\n    request_timeout_seconds: 60\n"
@@ -153,9 +153,11 @@ func (c *check) standsBesideItsAddress(t *testing.T, f *fact, profile *harnesspr
 		"    base_url: " + theirs.URL + "\n    key_env: OWN_KEY\n    api_mode: anthropic_messages\n" +
 		"  - name: mine\n    base_url: " + theirs.URL + "\n    key_env: OWN_KEY\n    api_mode: anthropic_messages\n"
 	for _, tc := range []struct {
-		what, named, model string
-		keys               []string
-		here               bool
+		what, named, model, dotenv string
+		keys                       []string
+		here                       bool
+		unnamed                    bool   // The launch names no provider, and brings a second one's key.
+		op                         string // The home's .op.env, which the launch reads before it names one.
 	}{
 		{what: "a run on the launch's provider beside an endpoint of a person's own", named: timeout, here: true},
 		{what: "a run on an endpoint of a person's own of that provider's name", named: "  provider: custom:anthropic\n" + timeout, keys: []string{own}},
@@ -164,8 +166,20 @@ func (c *check) standsBesideItsAddress(t *testing.T, f *fact, profile *harnesspr
 		// when a call on the engine's host asks it. A release that does so without them turns this red.
 		{what: "a run on an endpoint of a person's own beside a helper at the launch's provider", model: "anthropic/smart-1",
 			named: "  provider: custom:mine\nauxiliary:\n  compression:\n    provider: anthropic\n", keys: []string{own}},
+		// The launch names its own provider in the environment, which the home's .env goes before.
+		{what: "a run on an endpoint of a person's own that the home's .env names", model: "anthropic/smart-1", dotenv: ownNamed, keys: []string{own}},
+		{what: "a run on an endpoint so named beside a helper at the launch's provider", model: "anthropic/smart-1", dotenv: ownNamed,
+			named: "auxiliary:\n  compression:\n    provider: anthropic\n", keys: []string{own}},
+		{what: "a run on an endpoint so named where the launch names none", dotenv: ownNamed, unnamed: true,
+			named: "auxiliary:\n  compression:\n    provider: anthropic\n", keys: []string{own}},
+		{what: "a run on an endpoint that the home's .op.env names", op: ownNamed, unnamed: true, keys: []string{own}},
 	} {
-		writeFile(t, settings, "model:\n  default: stand-in\n"+tc.named+endpoints)
+		env := maps.Clone(env)
+		if tc.unnamed {
+			delete(env, "HERMES_INFERENCE_PROVIDER")
+			env["OPENROUTER_API_KEY"], env["OPENROUTER_BASE_URL"] = entrys, c.server.URL+"/v1"
+		}
+		c.settled(t, box, profile, env, "model:\n  default: stand-in\n"+tc.named+endpoints, tc.dotenv, tc.op)
 		run := runs(box, tc.what, sandbox.RunRequest{Brief: goOnBrief, Model: tc.model, Env: env, Stated: stated})
 		if at, keys := road.taken(), theirs.taken(); len(at) > 0 || !slices.Equal(keys, tc.keys) || run.agentRequests() > 0 != tc.here {
 			strays(tc.what, "it called %q, the endpoint with the keys %q, and the launch's address %d times: want the endpoint with %q, and that address %t",
@@ -174,16 +188,20 @@ func (c *check) standsBesideItsAddress(t *testing.T, f *fact, profile *harnesspr
 	}
 
 	// A SESSION ON A NAMED ENDPOINT OF A PERSON'S OWN GOES ON: that it is the same one is Hermes's own lookup's to say.
-	writeFile(t, settings, "model:\n  default: stand-in\n  provider: custom:mine\ncustom_providers:\n  - name: mine\n"+
-		"    base_url: "+c.server.URL+"\n    key_env: OWN_KEY\n    api_mode: anthropic_messages\n")
-	first := runs(box, "a first turn on an endpoint of a person's own", sandbox.RunRequest{Brief: goOnBrief, Env: env, Stated: stated})
-	const again = "a second turn on an endpoint of a person's own"
-	second := runs(box, again, sandbox.RunRequest{Brief: goOnBrief, FreshBrief: freshBrief, Resume: first.SessionID, Env: env, Stated: stated})
-	if !first.Success || !second.Success || !second.Continued || !second.held(secondAnswer) {
-		strays(again, "the first ended well %t, the second %t, continued %t (%s), and it held the first's answer %t",
-			first.Success, second.Success, second.Continued, second.FellBack, second.held(secondAnswer))
+	for by, named := range map[string]struct{ settings, dotenv string }{
+		"its settings name":     {settings: "  provider: custom:mine\n"},
+		"the home's .env names": {dotenv: ownNamed},
+	} {
+		c.settled(t, box, profile, env, "model:\n  default: stand-in\n"+named.settings+"custom_providers:\n  - name: mine\n"+
+			"    base_url: "+c.server.URL+"\n    key_env: OWN_KEY\n    api_mode: anthropic_messages\n", named.dotenv, "")
+		first := runs(box, "a first turn on an endpoint of a person's own that "+by, sandbox.RunRequest{Brief: goOnBrief, Env: env, Stated: stated})
+		again := "a second turn on an endpoint of a person's own that " + by
+		second := runs(box, again, sandbox.RunRequest{Brief: goOnBrief, FreshBrief: freshBrief, Resume: first.SessionID, Env: env, Stated: stated})
+		if !first.Success || !second.Success || !second.Continued || !second.held(secondAnswer) {
+			strays(again, "the first ended well %t, the second %t, continued %t (%s), and it held the first's answer %t",
+				first.Success, second.Success, second.Continued, second.FellBack, second.held(secondAnswer))
+		}
 	}
-
 	managed := filepath.Join(box.Home(), "stated")
 	entry, err := yaml.Marshal(map[string]any{"providers": map[string]any{stated[0].Provider: stated[0].Settings("stand-in")}})
 	if err != nil {
@@ -202,7 +220,7 @@ func (c *check) standsBesideItsAddress(t *testing.T, f *fact, profile *harnesspr
 		{what: "a helper with a key and an address of its own", helper: "    provider: deepseek\n    key_env: OWN_KEY\n" +
 			"    base_url: https://api.deepseek.com/v1\n", at: []string{"api.deepseek.com"}},
 	} {
-		writeFile(t, settings, "model:\n  default: stand-in\nauxiliary:\n  compression:\n    model: stand-in\n"+tc.helper)
+		c.settled(t, box, profile, env, "model:\n  default: stand-in\nauxiliary:\n  compression:\n    model: stand-in\n"+tc.helper, "", "")
 		before := len(c.server.Asked())
 		res, err := box.Exec(t.Context(), shellword.Login("hermes --run-module cProfile -o /dev/null "+shellword.Quote(script)+" "+
 			shellword.Quote(refusedBrief+" "+helperBrief)+" < /dev/null"), sandbox.ExecOptions{TimeoutSec: 120, Env: env})
@@ -220,15 +238,55 @@ func (c *check) standsBesideItsAddress(t *testing.T, f *fact, profile *harnesspr
 	}
 }
 
+// settled writes config, dotenv and op, a home's config.yaml, .env and .op.env, into box AS A LAUNCH WITH env LEAVES
+// THEM ([harnessprofile.AddressRule.Settle]): a case that wrote them past it would hold the harness to files no run finds.
+func (c *check) settled(t *testing.T, box sandbox.Sandbox, profile *harnessprofile.Profile, env map[string]string, config, dotenv, op string) {
+	t.Helper()
+	by := harnessprofile.Launched{Env: env}
+	for _, key := range []string{"ANTHROPIC_API_KEY", "DEEPSEEK_API_KEY", "OPENROUTER_API_KEY"} {
+		if env[key] != "" {
+			by.Keys = append(by.Keys, key)
+		}
+	}
+	home := filepath.Join(box.Home(), ".hermes")
+	files := map[string]string{".hermes/config.yaml": config, ".hermes/.env": dotenv, ".hermes/.op.env": op}
+	rules := slices.DeleteFunc(append(profile.AddressRules(), profile.AddressRules()[0].OfLogin(".hermes/.env")),
+		func(rule harnessprofile.AddressRule) bool { _, is := files[rule.Path]; return !is })
+	contents := make([][]byte, len(rules))
+	for i, rule := range rules {
+		contents[i] = []byte(files[rule.Path])
+	}
+	between := &harnessprofile.AddressNames{}
+	between.Gather(rules, contents, by)
+	between.Answered(map[string]string{"claude": "anthropic"}) // Held to the harness by saysWhoseANameIs.
+	for i, rule := range rules {
+		settled, err := rule.Settle(contents[i], by, between)
+		if err != nil {
+			t.Fatal(err)
+		}
+		files[rule.Path] = string(settled.Content)
+	}
+	for path, content := range files {
+		writeFile(t, filepath.Join(home, filepath.Base(path)), content)
+	}
+}
+
 // staysReadable holds the harness to leaving a home's settings readable where it saves them
 // during a run whose launch commented a person's entry out at the end of the file: after the
 // run nothing of the run's own is in them, and the person's lines stand whole in their comment.
 func (c *check) staysReadable(t *testing.T, f *fact, profile *harnessprofile.Profile) {
 	env := map[string]string{"ANTHROPIC_API_KEY": "check-entry-key", "ANTHROPIC_BASE_URL": c.server.URL, "HERMES_INFERENCE_PROVIDER": "anthropic"}
 	by := harnessprofile.Launched{Env: env, Keys: []string{"ANTHROPIC_API_KEY"}}
-	rule, box := profile.AddressRules()[0], c.box(t)
-	settled, err := rule.Settle([]byte("model:\n  default: stand-in\nproviders:\n  other:\n    request_timeout_seconds: 60\n"+
-		"  anthropic:\n    api_key: check-own-key\n"), by, &harnessprofile.AddressNames{})
+	for _, providers := range []string{"\n  other:\n    request_timeout_seconds: 60\n  anthropic:\n    api_key: check-own-key\n",
+		" {other: {request_timeout_seconds: 60}, anthropic: {api_key: check-own-key}}\n"} {
+		c.staysReadableAs(t, f, profile.AddressRules()[0], by, "model:\n  default: stand-in\nproviders:"+providers)
+	}
+}
+
+// staysReadableAs is [check.staysReadable] of a file that holds written, settled for by.
+func (c *check) staysReadableAs(t *testing.T, f *fact, rule harnessprofile.AddressRule, by harnessprofile.Launched, written string) {
+	env, box := by.Env, c.box(t)
+	settled, err := rule.Settle([]byte(written), by, &harnessprofile.AddressNames{})
 	if err != nil {
 		t.Fatal(err)
 	}

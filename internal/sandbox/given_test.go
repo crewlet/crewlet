@@ -259,8 +259,8 @@ func TestARunIsToldItsProviderWhereNobodyNamesIt(t *testing.T) {
 	t.Parallel()
 	profile, _ := harnessprofile.Builtin("hermes")
 	for name, tc := range map[string]struct {
-		named, file, env, shell, want string
-		less                          bool // The entry's address is left out.
+		named, file, env, op, shell, want string // op is the home's .op.env.
+		less                              bool   // The entry's address is left out.
 	}{
 		"by nobody":                 {want: "openrouter"},
 		"by a person":               {named: "xai", want: "xai"},
@@ -268,6 +268,7 @@ func TestARunIsToldItsProviderWhereNobodyNamesIt(t *testing.T) {
 		"by nobody, auto":           {file: "model:\n  provider: auto\n  default: m\n", want: "openrouter"},
 		"by a person, in a file":    {file: "model:\n  provider: deepseek\n  default: m\n"},
 		"by a person, in .env":      {env: "HERMES_INFERENCE_PROVIDER=xai\n"},
+		"by a person, in .op.env":   {op: "HERMES_INFERENCE_PROVIDER=custom:mine\n"},
 		"by nobody, auto in .env":   {env: "HERMES_INFERENCE_PROVIDER=auto\n", want: "openrouter"},
 		"their own address, auto":   {file: "model:\n  provider: auto\n  default: m\n  base_url: https://own.example.com\n  api_key: own\n"},
 		"an address of their own":   {file: "model: {default: m, base_url: 'https://own.example.com', api_key: own}\n"},
@@ -292,6 +293,9 @@ func TestARunIsToldItsProviderWhereNobodyNamesIt(t *testing.T) {
 		}
 		if tc.env != "" {
 			setup.Setup = append(setup.Setup, SetupStep{Name: "variables", Files: map[string]string{envRel: tc.env}})
+		}
+		if tc.op != "" {
+			setup.Setup = append(setup.Setup, SetupStep{Name: "more", Files: map[string]string{".hermes/.op.env": tc.op}})
 		}
 		req.Spec.LoginPaths = map[string]harnessprofile.FileRule{envRel: profile.FileRule(".env")}
 		req.Spec.AddressFiles, req.Spec.Naming, req.Given = profile.AddressRules(), profile.Naming(), gives(setup)

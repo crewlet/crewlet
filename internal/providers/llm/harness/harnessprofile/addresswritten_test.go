@@ -606,6 +606,49 @@ func TestAnEntryLeftWithNothingGoesWhole(t *testing.T) {
 	}
 }
 
+// AN ENDPOINT OF A PERSON'S OWN WITH A KEY OF ITS OWN IS NO ADDRESS OF THE PROVIDER WHOSE NAME IT HAS: listed under
+// `custom_providers` it stays whole, whoever names it. With no key that holds a value its address goes, and so does all
+// that stands under the provider's own name in `providers`.
+//
+// Mutations, each red: hold it to the provider's address; let one stay by a variable nothing sets, by a command, or
+// by the launch's key; let an entry under `providers` stay; let one of another provider's name stay.
+func TestAnEndpointWithItsOwnKeyIsNoneOfTheProviders(t *testing.T) {
+	t.Parallel()
+	p, _ := Builtin("hermes")
+	by := Launched{Keys: []string{"ANTHROPIC_API_KEY", "DEEPSEEK_API_KEY"}, Env: map[string]string{"OWN_KEY": "own-key-0123",
+		"ANTHROPIC_API_KEY": "sk-launch-1", "ANTHROPIC_BASE_URL": "https://entry.example.com",
+		"DEEPSEEK_API_KEY": "sk-launch-2", "DEEPSEEK_BASE_URL": "https://entry.example.com/v1"}}
+	listed := func(name, key string) string {
+		return "custom_providers:\n  - name: " + name + "\n    base_url: https://own.example.com\n" + key
+	}
+	const key, written = "    key_env: OWN_KEY\n", "    api_key: own-key-0123\n"
+	const named = "auxiliary:\n  compression:\n    provider: anthropic\nfallback_model:\n  provider: custom:anthropic\n"
+	for name, tc := range map[string]struct {
+		file  string
+		stays bool
+	}{
+		"by a variable":                  {listed("anthropic", key), true},
+		"written out":                    {listed("Claude", written), true},
+		"named by a helper":              {listed("anthropic", key) + named, true},
+		"the run's":                      {"model:\n  provider: custom:claude\n" + listed("claude", written), true},
+		"no key":                         {listed("anthropic", ""), false},
+		"a variable nothing sets":        {listed("claude", "    key_env: NOBODY_SETS\n"), false},
+		"a command alone":                {listed("anthropic", "    key_cmd: print-key\n"), false},
+		"the launch's key":               {listed("anthropic", "    key_env: ANTHROPIC_API_KEY\n"), false},
+		"under the provider's name":      {"providers:\n  anthropic:\n    base_url: https://own.example.com\n" + key, false},
+		"another provider's, not stated": {listed("deepseek", key), false},
+	} {
+		var between AddressNames
+		between.Gather(p.AddressRules()[:1], [][]byte{[]byte(tc.file)}, by)
+		ids, _ := hermesNames(between.Asks())
+		between.Answered(ids)
+		got, err := p.AddressRules()[0].Settle([]byte(tc.file), by, &between)
+		if err != nil || (string(got.Content) == tc.file) != tc.stays {
+			t.Errorf("%s: want it to stay: %v (%v), in\n%s", name, tc.stays, err, got.Content)
+		}
+	}
+}
+
 // WHAT A KILLED RUN'S SAVE LEFT EMPTY OF THE LAUNCH'S PROVIDER GOES BEFORE A PERSON'S SETTINGS ARE JUDGED, with
 // no mark of it left, and nothing else does; alone it is said to be all, since a file that can't be changed may keep it.
 //
