@@ -373,6 +373,46 @@ func TestADisconnectedModuleIsOffForEveryAgent(t *testing.T) {
 	}
 }
 
+// A LIMIT HOLDS A CONNECTION'S TOOLS BACK as it does a server's: lifting one for
+// an agent that is on there is an administrator's to do, and a disconnect takes
+// each with it, or the company would be refused for it.
+func TestALimitOnAConnectionHoldsAndGoesWithIt(t *testing.T) {
+	t.Parallel()
+	const limited = twoConnections + `units:
+  - {name: Money, id: money, mcp_limits: {stripe: {tools: {refund: approve}}, stripe_eu: {enabled: false}},
+     roles: [{name: Cleo, integrations: {stripe: {enabled: true}}, mcp_limits: {stripe: {tools: {charge: blocked}}}},
+             {name: Dana, integrations: {stripe: {enabled: false}}, mcp_limits: {stripe: {tools: {charge: blocked}}}}]}
+`
+	before, lifted, after := connected(t, limited, true), connected(t, limited, true), connected(t, limited, true)
+	if err := before.Validate(); err != nil {
+		t.Fatalf("a limit on a connection is refused: %v", err)
+	}
+	for _, r := range lifted.Units[0].Roles {
+		delete(r.MCPLimits, "stripe")
+	}
+	delete(lifted.Units[0].MCPLimits, "stripe")
+	var widened []string
+	for _, w := range config.DiffOrg(before, lifted).Widened {
+		widened = append(widened, w.Seat+" "+w.Field())
+	}
+	if want := []string{"cleo mcp_limits.stripe.tools.charge", "cleo mcp_limits.stripe.tools.refund"}; !slices.Equal(widened, want) {
+		t.Errorf("lifted for everybody, the change widens %q, want %q", widened, want)
+	}
+
+	delete(after.Integrations.Connections, "stripe")
+	after.TurnOffDisconnected(before)
+	seats, units := after.DropDisconnectedLimits(before)
+	if !slices.Equal(seats, []string{"cleo", "dana"}) || !slices.Equal(units, []string{"money"}) {
+		t.Errorf("the disconnect took limits from the seats %q and the units %q", seats, units)
+	}
+	if left := after.Units[0].MCPLimits; len(left) != 1 || !left["stripe_eu"].Enabled.IsSet() {
+		t.Errorf("the other connection's limit is %+v", left)
+	}
+	if err := after.Validate(); err != nil {
+		t.Errorf("the company is refused after a disconnect: %v", err)
+	}
+}
+
 // A LATER BUILD'S OWN INTEGRATION never stops an older node that shares the
 // company, and a write there keeps it: what is no connection is carried like
 // any other key.
