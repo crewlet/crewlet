@@ -444,9 +444,9 @@ var (
 //
 // Mutation: count such a copy, or hold a node that has one itself for another's; take a silent
 // member for whole, or wait for one that is down; ask an answer of every voter, or of none; go
-// past a copy whose node doesn't run; count a stream this node no longer writes; let what stopped
-// with a consumer excuse its stream; or, with the list stopped here, go past a copy that catches up.
-// Or go past one that a third holds whole from a node that is well, or that none does, or that just crashed.
+// past a copy whose node doesn't run; count a stream this node no longer writes; let what stopped with a consumer excuse
+// its stream; or, with the list stopped here, go past a copy that catches up. Or go past one that a third holds whole
+// from a node that is well, or that just crashed; or call a mailbox's short for sure, or a log's not.
 func TestANodeStaysWhileAnothersCopyLacksMessages(t *testing.T) {
 	t.Parallel()
 	unread := errors.New("no answer")
@@ -519,6 +519,12 @@ func TestANodeStaysWhileAnothersCopyLacksMessages(t *testing.T) {
 			waits: `the copy of 1 stream on "node-c" lacks messages`},
 		"one, of three": {queue: comparedQueue{lacking: map[string][]string{"A": {"node-c"}, "B": {"node-c"}, "D": {"node-c"}}},
 			waits: `the copies of 3 streams on "node-c" lack messages`},
+		"one, of a mailbox": {queue: comparedQueue{lacking: map[string][]string{"A": {"node-c"}}, likely: []string{"A"}},
+			waits: `the copy of 1 stream on "node-c" seems to lack messages`},
+		"one, of two mailboxes": {queue: comparedQueue{lacking: map[string][]string{"A": {"node-c"}, "B": {"node-c"}}, likely: []string{"A", "B"}},
+			waits: `the copies of 2 streams on "node-c" seem to lack messages`},
+		"one, of a mailbox and of a log": {queue: comparedQueue{lacking: map[string][]string{"A": {"node-c"}, "B": {"node-c"}}, likely: []string{"A"}},
+			waits: `the copies of 2 streams on "node-c" lack messages`},
 		// A NODE WHOSE COPIES ONLY ITS OWN START MENDS ISN'T HELD BY ONE that may wait for just that, where
 		// a third holds what that one lacks. Any other is, and so is this one for what nobody else holds.
 		"one, of a stream that a third holds whole": {queue: comparedQueue{lacking: map[string][]string{"A": {"node-c"}}, elsewhere: []string{"A"}},
