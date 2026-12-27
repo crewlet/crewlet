@@ -53,6 +53,9 @@ func TestADefinitionSaysWhatItsProgramDoes(t *testing.T) {
 	if len(d.Atlas.Parts) != 2 || !d.Atlas.Parts[1].Optional || !slices.Equal(d.Atlas.Owns, []atlas.Kind{atlas.KindDomain}) {
 		t.Errorf("the atlas is %+v", d.Atlas)
 	}
+	if d.Program.AsAgents || !mustParse(t, meter(t, "  protocol: 1\n", "  protocol: 1\n  looks_as: agents\n")).Program.AsAgents {
+		t.Error("a program looks as the agents where the file does not say so, or not where it does")
+	}
 	if d := mustParse(t, tracker(t)); d.Program != nil || d.Webhook.Register != "" {
 		t.Errorf("a file without a program has %+v, and %q registers its webhook", d.Program, d.Webhook.Register)
 	}
@@ -69,6 +72,10 @@ func TestAWrongProgramIsRefusedWithItsLine(t *testing.T) {
 		fields  = "    fields: [state, used]\n"
 		request = "    post: https://api.meter.example.com/v1/limit\n    json: {most: \"{args.most}\"}\n"
 		hook    = "  register: {by: program}\n"
+
+		looks     = "  protocol: 1\n  looks_as: agents\n"
+		ownAuth   = "  agent:\n    headers: {Authorization: \"Bearer {agent.token}\"}\n"
+		byProgram = "    by: program\n" + fields
 	)
 	whole := string(meter(t))
 	program := whole[strings.Index(whole, "program:\n"):strings.Index(whole, "company:\n")]
@@ -141,9 +148,11 @@ func TestAWrongProgramIsRefusedWithItsLine(t *testing.T) {
 		"one kind, under and whole":         {[]string{"{kind: domain}]", "{kind: domain}, {kind: monitor, under: alert}]"}, "atlas.parts.alerts.holds[0] holds monitor a second time"},
 		"one kind, under one name twice":    {[]string{"{kind: domain}]", "{kind: domain}, {kind: host, under: vm}, {kind: host, under: vm}]"}, "atlas.parts.projects.holds[3] holds host a second time"},
 		"under two names":                   {[]string{"{kind: monitor}", "{kind: monitor, under: alert/eu}"}, "under must be the part of a key after the vendor's name"},
-		"under, without a vendor's key":     {[]string{"{kind: domain}]", "{kind: domain, under: eu}]"}, "has an under, which only a kind with the vendor's name in its key"},
-		"an account under a name":           {[]string{"{kind: domain}]", "{kind: vendor_account, under: eu}]"}, "has an under, which only a kind with the vendor's name in its key"},
-		"a relation under a name":           {[]string{"from: service, to: monitor}", "from: service, under: alert}"}, "has an under, which only a kind with the vendor's name in its key"},
+		"under, without a vendor's key":     {[]string{"{kind: domain}]", "{kind: domain, under: eu}]"}, "has an under, which only a pipeline can have, and a kind with the vendor's name in its key"},
+		"a repository under a name":         {[]string{"{kind: domain}]", "{kind: repository, under: eu}]"}, "has an under, which only a pipeline can have"},
+		"an account under a name":           {[]string{"{kind: domain}]", "{kind: vendor_account, under: eu}]"}, "has an under, which only a pipeline can have"},
+		"a relation under a name":           {[]string{"from: service, to: monitor}", "from: service, under: alert}"}, "has an under, which only a pipeline can have"},
+		"a pipeline under more than a word": {[]string{"{kind: domain}]", "{kind: pipeline, under: \"workflow:ci\"}]"}, "has an under with a colon"},
 		"a part that does one thing twice":  {[]string{"      optional: true\n", "      optional: true\n      does: [monitoring, monitoring]\n"}, "atlas.parts.alerts.does[1] is here twice"},
 		"a part that does what nobody does": {[]string{"      optional: true\n", "      optional: true\n      does: alarms\n"}, "atlas.parts.alerts.does is \"alarms\": choose"},
 		"what the engine declares":          {[]string{"{kind: monitor}", "{kind: model_provider}"}, "is \"model_provider\": choose"},
@@ -151,6 +160,12 @@ func TestAWrongProgramIsRefusedWithItsLine(t *testing.T) {
 		"a thing nobody owns by a name":     {[]string{"owns: domain", "owns: service"}, "atlas.owns is \"service\": choose"},
 
 		"an address of no reading": {[]string{reads, "  reads: https://api.meter.example.com/graphql\n"}, "program.reads"},
+
+		"looking as nobody known":     {[]string{"  protocol: 1\n", "  protocol: 1\n  looks_as: company\n"}, "program.looks_as is \"company\": choose"},
+		"looking as agents of nobody": {[]string{"  protocol: 1\n", looks, "\nagent:\n  settings:\n    token: {kind: secret, label: Token}\n", "", ownAuth, ""}, "program.looks_as is with accounts that nobody has"},
+		"looking at nothing":          {[]string{"  protocol: 1\n", looks, reading, ""}, "program.looks_as is how it looks at things for the atlas and for a check, and it does neither"},
+		"a yes of the company's":      {[]string{"  protocol: 1\n", looks, "    holds: {by: program}\n", ""}, "checks.project is made by the program or has its holds by it, and the other is a request of the company's"},
+		"a yes to the company's":      {[]string{"  protocol: 1\n", looks, byProgram, "    get: https://api.meter.example.com/v1/projects/{args.project}\n    fields: {state: state, used: used}\n"}, "checks.project is made by the program or has its holds by it"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			_, err := Parse(meter(t, c.replace...))
@@ -316,6 +331,20 @@ func TestPartsShareAKind(t *testing.T) {
 			t.Errorf("%s is part %q's, want %q", key, got, want)
 		}
 	}
+	// A pipeline has none either. What its name begins with is a word, or all of it.
+	a = mustParse(t, meter(t, "{kind: domain}]", "{under: workflow, kind: pipeline}]", "{kind: monitor}", "{kind: monitor}, {kind: pipeline, under: pipeline}", "  owns: domain\n", "")).Atlas
+	for key, want := range map[string]string{
+		"github.com/acme/shop#workflow:ci.yml": "projects", "github.com/acme/shop#pipeline": "alerts", "github.com/acme/shop#pipeline:eu": "alerts",
+		"github.com/acme/shop#workflows": "", "github.com/acme/workflow#ci": "",
+	} {
+		got := ""
+		if p := a.PartOf(atlas.Claim{Subject: atlas.MustRef(atlas.KindPipeline, key)}); p != nil {
+			got = p.Name
+		}
+		if got != want {
+			t.Errorf("%s is part %q's, want %q", key, got, want)
+		}
+	}
 	// A server that only its address names has no vendor in its key.
 	a = mustParse(t, meter(t, "{kind: domain}]", "{kind: domain}, {kind: host, under: vm}]", "{kind: monitor}", "{kind: monitor}, {kind: host, under: addr}")).Atlas
 	for key, want := range map[string]string{"meter/vm/7": "projects", "addr/192.0.2.7": "alerts"} {
@@ -341,7 +370,7 @@ func TestAModuleTellsOfItsOwnAlone(t *testing.T) {
 		{atlas.KindDatastore, "meter/db/eu/main", true, "eu/main"},
 		{atlas.KindMonitor, "datadog/monitor/17", false, ""},
 		{atlas.KindAccount, "aws/123456789012", false, ""},
-		{atlas.KindCertificate, "cloudflare/c1", false, ""},
+		{atlas.KindCertificate, "scaleway/c1", false, ""},
 		{atlas.KindService, "shop", true, "shop"},
 		{atlas.KindDomain, "example.com", true, "example.com"},
 		{atlas.KindRepository, "github.com/acme/shop", true, "acme/shop"},

@@ -98,10 +98,10 @@ export const LANES: Readonly<
   entry: {
     label: "Entry",
     empty:
-      "Domains, host names and certificates appear from the zones, DNS records and certificate packs the Cloudflare integration reads, and host names from the addresses this engine answers at.",
+      "Domains, host names and certificates appear from the DNS a connected integration reads, and host names from the addresses this engine answers at.",
     link: {
-      label: "Open Cloudflare",
-      path: ["company", "integrations", "cloudflare"],
+      label: "Open Integrations",
+      path: ["company", "integrations"],
       grant: "admin",
     },
   },

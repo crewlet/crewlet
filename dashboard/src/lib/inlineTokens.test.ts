@@ -15,15 +15,12 @@ import type { LinkHost } from "~/contract/integrations.ts";
 import { LINEAR_BOUND, growth } from "../test/growth.ts";
 import {
   codeColour,
-  codeHostOwners,
   codeRoom,
   describeLink,
   inlineTokens,
   messageScope,
   NO_ROOMS,
   NO_SCOPE,
-  referenceTarget,
-  repositoryTarget,
   type RoomSet,
 } from "./inlineTokens.ts";
 
@@ -32,9 +29,28 @@ function said(text: string, owners: readonly string[] = []): string[] {
   return inlineTokens(text, new Set(owners)).map((t) => `${t.kind}:${t.text}`);
 }
 
-const GITHUB: LinkHost = { kind: "github", url: "https://github.com", owners: ["acme"] };
 const GHE: LinkHost = { kind: "github", url: "https://github.example.com" };
 const GITLAB: LinkHost = { kind: "gitlab", url: "https://code.example.com/scm", owners: ["g"] };
+const FORGE: LinkHost = {
+  kind: "module",
+  url: "https://forge.example.com",
+  owners: ["acme"],
+  app: {
+    title: "Acme Forge",
+    logo: "<svg/>",
+    forms: [
+      {
+        address: "https://forge.example.com/{repository}/issues/{number}",
+        shown: "{repository}#{number}",
+      },
+      {
+        address: "https://forge.example.com/{repository}/changes/{number}",
+        shown: "{repository}!{number}",
+      },
+      { address: "https://forge.example.com/{repository}", shown: "{repository}" },
+    ],
+  },
+};
 const JIRA: LinkHost = { kind: "jira", url: "https://jira.example.com" };
 const WIKI: LinkHost = { kind: "confluence", url: "https://wiki.example.com/confluence" };
 
@@ -176,10 +192,9 @@ const HANDLES = [
 describe("what an address is", () => {
   test("a code host's pull request, issue, commit and repository read as their references", () => {
     expect(describeLink("https://github.com/acme/backend/pull/14/files", [])).toEqual({
-      vendor: "github",
+      app: { name: "GitHub", vendor: "github" },
       label: "acme/backend#14",
       code: true,
-      kind: "GitHub",
       // ON NO HOST OF THE COMPANY'S, nothing is rebuilt.
       canonical: null,
       place: { path: "acme/backend", number: "14" },
@@ -188,35 +203,63 @@ describe("what an address is", () => {
       "acme/backend@b5362d2",
     );
     expect(describeLink("https://gitlab.com/g/sub/app/-/merge_requests/7", [])).toMatchObject({
-      vendor: "gitlab",
+      app: { name: "GitLab", vendor: "gitlab" },
       label: "g/sub/app!7",
+      // `!7` is no `#7`: a bare number in the same message is not this one.
+      place: { path: "g/sub/app", number: null },
     });
     expect(describeLink("https://github.com/acme/backend", [])?.label).toBe("acme/backend");
   });
 
+  // A MODULE'S CODE HOST IS READ AS ITS FILE SAYS, and drawn with its own name
+  // and logo; any other page of the app is still the app's.
+  test("a page of a module's code host reads as its module writes it", () => {
+    const app = { name: "Acme Forge", vendor: null, logo: "<svg/>" };
+    expect(
+      describeLink("https://forge.example.com/acme/web/changes/41?tab=files", [FORGE]),
+    ).toEqual({
+      app,
+      label: "acme/web!41",
+      code: true,
+      canonical: "https://forge.example.com/acme/web/changes/41",
+      place: { path: "acme/web", number: null },
+    });
+    expect(describeLink("https://forge.example.com/acme/web/issues/7", [FORGE])).toMatchObject({
+      label: "acme/web#7",
+      place: { path: "acme/web", number: "7" },
+    });
+    expect(describeLink("https://forge.example.com/dashboard", [FORGE])).toEqual({
+      app,
+      label: "forge.example.com/dashboard",
+      code: false,
+      canonical: null,
+      place: null,
+    });
+    expect(describeLink("https://forge.example.com/acme/web/changes/41", [])?.app).toBeNull();
+  });
+
   test("a self-hosted app is the company's only where its own hosts say so, path prefix and all", () => {
-    expect(describeLink("https://github.example.com/a/b/pull/2", [])?.vendor).toBeNull();
+    expect(describeLink("https://github.example.com/a/b/pull/2", [])?.app).toBeNull();
     expect(describeLink("https://github.example.com/a/b/pull/2", [GHE])?.label).toBe("a/b#2");
     expect(describeLink("https://code.example.com/scm/g/app/-/issues/3", [GITLAB])).toMatchObject({
-      vendor: "gitlab",
+      app: { name: "GitLab", vendor: "gitlab" },
       label: "g/app#3",
     });
-    expect(describeLink("https://code.example.com/other/g/app", [GITLAB])?.vendor).toBeNull();
+    expect(describeLink("https://code.example.com/other/g/app", [GITLAB])?.app).toBeNull();
     expect(describeLink("https://jira.example.com/browse/MOB-12", [JIRA])).toMatchObject({
-      vendor: "atlassian",
+      app: { name: "Jira", vendor: "atlassian" },
       label: "MOB-12",
-      kind: "Jira",
     });
     expect(
       describeLink("https://wiki.example.com/confluence/spaces/DES/pages/1/Brand+tokens", [WIKI]),
-    ).toMatchObject({ vendor: "atlassian", label: "DES page 1" });
+    ).toMatchObject({ app: { name: "Confluence", vendor: "atlassian" }, label: "DES page 1" });
   });
 
   test("Slack and Atlassian Cloud are theirs on their own domains", () => {
     expect(
       describeLink("https://acme.slack.com/archives/C07LQ2V4K/p1729950000123456", []),
     ).toMatchObject({
-      vendor: "slack",
+      app: { name: "Slack", vendor: "slack" },
       label: "Message in acme",
     });
     expect(describeLink("https://acme.slack.com/archives/C07LQ2V4K", [])?.label).toBe(
@@ -298,7 +341,7 @@ describe("what an address is", () => {
     // `a%2Fevil` decoded read as two segments, labelling another repository.
     const spoof = describeLink("https://github.com/a%2Fevil/b/pull/1", []);
     expect(spoof?.label).not.toContain("a/evil");
-    expect(spoof).toMatchObject({ vendor: "github", code: false });
+    expect(spoof).toMatchObject({ app: { name: "GitHub", vendor: "github" }, code: false });
     expect(describeLink("https://github.com/a/b/commit/not-a-sha", [])?.label).toBe(
       "github.com/a/b/commit/not-a-sha",
     );
@@ -314,16 +357,15 @@ describe("what an address is", () => {
       "https://notatlassian.net/browse/GP-1",
       "https://github.example.com:8443/a/b/pull/2",
     ]) {
-      expect(describeLink(raw, [GHE])?.vendor, raw).toBeNull();
+      expect(describeLink(raw, [GHE])?.app, raw).toBeNull();
     }
   });
 
   test("an address is shown as its host and path, cut, and anything that is no web address is nothing", () => {
     expect(describeLink("https://grafana.example.com/d/api-latency?orgId=1", [])).toEqual({
-      vendor: null,
+      app: null,
       label: "grafana.example.com/d/api-latency",
       code: false,
-      kind: null,
       canonical: null,
       place: null,
     });
@@ -331,57 +373,6 @@ describe("what an address is", () => {
     expect(describeLink("javascript:alert(1)", [])).toBeNull();
     expect(describeLink("#/worklet/GP-1", [])).toBeNull();
     expect(describeLink("mailto:ops@example.com", [])).toBeNull();
-  });
-});
-
-describe("where a bare reference points", () => {
-  // A HOST LINKS ONLY UNDER AN OWNER IT NAMES, and one that names none
-  // vouches for no owner at all: closed, never open.
-  //
-  // Mutation: let a host with no owners take any owner and the first case
-  // links.
-  test("a host that names no owners, or not this one, links no reference", () => {
-    const bare: LinkHost = { kind: "github", url: "https://github.com" };
-    expect(referenceTarget("acme/backend", "#", "14", [bare])).toEqual({
-      vendor: "github",
-      href: null,
-    });
-    expect(referenceTarget("other/backend", "#", "14", [GITHUB])).toEqual({
-      vendor: "github",
-      href: null,
-    });
-    expect(describeLink("https://github.com/acme/backend/pull/14", [bare])?.canonical).toBeNull();
-    expect(describeLink("https://github.com/other/x", [GITHUB])?.canonical).toBeNull();
-    expect(
-      describeLink("https://code.example.com/scm/g/app/-/issues/3", [{ ...GITLAB, owners: [] }])
-        ?.canonical,
-    ).toBeNull();
-  });
-
-  test("one code host links it there, GitHub's issue address standing for a pull request too", () => {
-    expect(referenceTarget("acme/backend", "#", "14", [GITHUB])).toEqual({
-      vendor: "github",
-      href: "https://github.com/acme/backend/issues/14",
-    });
-    expect(referenceTarget("g/sub/app", "!", "7", [GITLAB])).toEqual({
-      vendor: "gitlab",
-      href: "https://code.example.com/scm/g/sub/app/-/merge_requests/7",
-    });
-    expect(referenceTarget("g/app", "@", "b5362d2", [GITLAB])?.href).toBe(
-      "https://code.example.com/scm/g/app/-/commit/b5362d2",
-    );
-  });
-
-  test("with no code host, the spelling names the vendor and nothing links", () => {
-    expect(referenceTarget("a/b", "#", "1", [])).toEqual({ vendor: "github", href: null });
-    expect(referenceTarget("a/b", "!", "1", [])).toEqual({ vendor: "gitlab", href: null });
-    expect(referenceTarget("a/b", "@", "b5362d2", [])).toBeNull();
-  });
-
-  test("with both code hosts, a reference either could own stays text", () => {
-    expect(referenceTarget("a/b", "#", "1", [GITHUB, GITLAB])).toBeNull();
-    expect(referenceTarget("a/b", "@", "b5362d2", [GITHUB, GITLAB])).toBeNull();
-    expect(referenceTarget("a/b", "!", "1", [GITHUB, GITLAB])?.vendor).toBe("gitlab");
   });
 });
 
@@ -415,24 +406,6 @@ describe("repositories", () => {
 
   test("a reference is a reference, not a repository and a number", () => {
     expect(said("acme/backend#11", OWNERS)).toEqual(["reference:acme/backend#11"]);
-  });
-
-  test("a repository goes to its owner's code host, and nowhere when two hosts name the owner", () => {
-    const github: LinkHost = { kind: "github", url: "https://github.com", owners: ["acme"] };
-    expect(repositoryTarget("Acme", "backend", [github])).toEqual({
-      vendor: "github",
-      href: "https://github.com/Acme/backend",
-    });
-    const both: LinkHost = {
-      kind: "gitlab",
-      url: "https://gitlab.example.com",
-      owners: ["acme"],
-    };
-    expect(repositoryTarget("acme", "backend", [github, both])).toBeNull();
-    expect(repositoryTarget("other", "backend", [github])).toBeNull();
-    expect(codeHostOwners([github, { kind: "jira", url: "https://j.example.com" }])).toEqual(
-      new Set(["acme"]),
-    );
   });
 });
 

@@ -23,9 +23,10 @@ type callGate struct{ gate *webgate.Gate }
 
 // openGate opens the proxy of a call whose web fetch one holds
 // ([harnessprofile.Profile.FetchesThroughProxy]), admitting beside the public
-// internet what the entry itself names ([Provider.reach]).
+// internet what the entry itself names ([Provider.reach]), or of a run in a box, which
+// has no other way out, admitting that alone.
 func (p *Provider) openGate(ctx context.Context, seat string, checkout *Checkout) (callGate, error) {
-	if !p.profile.FetchesThroughProxy() {
+	if p.box == nil && !p.profile.FetchesThroughProxy() {
 		return callGate{}, nil
 	}
 	cfg, unread := p.reach(childEnv(p.profile, checkout, p.callEnv(), p.auth), loginTexts(&p.profile, checkout.Home))
@@ -44,6 +45,12 @@ func (p *Provider) openGate(ctx context.Context, seat string, checkout *Checkout
 		}
 	}
 	cfg.Refused, cfg.Failed = told("harness_web_refused"), told("harness_web_failed")
+	if p.box != nil {
+		// THE WAY OUT IS THIS MACHINE'S, through whatever proxy that has.
+		route := hostbox.Inherit()
+		maps.Copy(route, cfg.Env)
+		cfg.Env = route
+	}
 	gate, err := webgate.Open(ctx, cfg)
 	if err != nil {
 		return callGate{}, err
@@ -64,7 +71,11 @@ func (p *Provider) openGate(ctx context.Context, seat string, checkout *Checkout
 // its environment's over its settings' (both measured). A cloud's switch is read as
 // Claude Code reads it, the one harness behind the proxy that has any.
 func (p *Provider) reach(env map[string]string, logins []placed) (cfg webgate.Config, unread []string) {
-	hosts, texts := hostSettings(p.profile.HostSettings)
+	var hosts map[string]hostVariable
+	var texts []placed
+	if p.box == nil {
+		hosts, texts = hostSettings(p.profile.HostSettings)
+	}
 	over := maps.Clone(env)
 	if over == nil {
 		over = map[string]string{}
@@ -73,6 +84,11 @@ func (p *Provider) reach(env map[string]string, logins []placed) (cfg webgate.Co
 		over[v.name] = v.value
 	}
 	cfg = webgate.Config{Env: env, Hosts: p.profile.RouteHosts(over)}
+	if p.box != nil {
+		// A BOX REACHES ITS MODEL'S ROUTE and what its entry names: no metadata
+		// address, and nothing of this machine's settings, which its harness never reads.
+		cfg.Closed, cfg.Hosts = true, p.profile.ModelHosts(over, p.model)
+	}
 	admit := func(at string, addresses []string) {
 		for _, address := range addresses {
 			if webgate.IsAddress(address) {
@@ -95,6 +111,9 @@ func (p *Provider) reach(env map[string]string, logins []placed) (cfg webgate.Co
 	cfg.Addresses = slices.Compact(cfg.Addresses)
 	slices.Sort(unread)
 	unread = slices.Compact(unread)
+	if p.box != nil {
+		return cfg, unread
+	}
 	for _, header := range p.profile.MetadataHeaders(over) {
 		name, value, _ := strings.Cut(header, ": ")
 		cfg.Metadata = append(cfg.Metadata, webgate.Header{Name: name, Value: value})

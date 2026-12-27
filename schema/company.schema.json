@@ -684,71 +684,6 @@
         "null"
       ]
     },
-    "Cloudflare": {
-      "additionalProperties": false,
-      "properties": {
-        "enabled": {
-          "description": "Turn the integration on.",
-          "pattern": "^(?:y|Y|yes|Yes|YES|n|N|no|No|NO|on|On|ON|off|Off|OFF)$",
-          "type": [
-            "boolean",
-            "string",
-            "null"
-          ]
-        },
-        "provisioning": {
-          "$ref": "#/$defs/CloudflareProvisioning",
-          "description": "The Cloudflare account and the provisioner token the engine mints each agent's token with. Required when enabled."
-        }
-      },
-      "type": [
-        "object",
-        "null"
-      ]
-    },
-    "CloudflareProvisioning": {
-      "additionalProperties": false,
-      "properties": {
-        "account_id": {
-          "description": "Cloudflare account ID (32 hexadecimal characters) the agents' tokens are created in.",
-          "type": [
-            "string",
-            "number",
-            "boolean",
-            "null"
-          ]
-        },
-        "api_token": {
-          "description": "Account API token with Account API Tokens Write, Account Settings Read, Zone Read and every permission an agent level grants.",
-          "type": [
-            "string",
-            "number",
-            "boolean",
-            "null"
-          ],
-          "x-crewlet-secret": true
-        },
-        "zones": {
-          "description": "Zone names the agents' tokens are scoped to. Empty means every zone in the account.",
-          "items": {
-            "type": [
-              "string",
-              "number",
-              "boolean",
-              "null"
-            ]
-          },
-          "type": [
-            "array",
-            "null"
-          ]
-        }
-      },
-      "type": [
-        "object",
-        "null"
-      ]
-    },
     "Code": {
       "additionalProperties": false,
       "properties": {
@@ -1727,7 +1662,7 @@
       "additionalProperties": false,
       "properties": {
         "branch": {
-          "description": "The branch a merge targets, or a deploy's changes merged into, as GitHub names it.",
+          "description": "The branch a merge targets, or a deploy's changes merged into, as the code host names it.",
           "type": [
             "string",
             "number",
@@ -1736,7 +1671,7 @@
           ]
         },
         "checks": {
-          "description": "The checks' names exactly as GitHub shows their check runs (a workflow job's name). At least one, at most 32, each at most 128 bytes.",
+          "description": "The checks' names exactly as the code host shows them (on GitHub, a workflow job's name). At least one, at most 32, each at most 128 bytes.",
           "items": {
             "type": [
               "string",
@@ -1751,7 +1686,7 @@
           ]
         },
         "repo": {
-          "description": "The repository on the company's GitHub, as owner/name.",
+          "description": "The repository at the company's code host, as owner/name.",
           "type": [
             "string",
             "number",
@@ -1834,7 +1769,7 @@
           ]
         },
         "required_checks": {
-          "description": "Checks a GitHub repository's branch requires before a delegate's merge into it or deploy from it stands, beside any its branch protection or rulesets require: each passes only as a check run that completed with success on exactly the commit decided, reported by an app that is not one of the company's agents. Only for a rule of pr_merge or deploy. At most 64 entries, one per repository and branch.",
+          "description": "Checks a repository's branch requires before a delegate's merge into it or deploy from it stands, beside any its code host requires there: each passes only as one that ran and succeeded on exactly the commit decided, reported by somebody the code host names who is not one of the company's agents. Only for a rule of pr_merge or deploy. At most 64 entries, one per repository and branch.",
           "items": {
             "$ref": "#/$defs/DelegatedRequiredChecks"
           },
@@ -1932,6 +1867,199 @@
             "string",
             "number",
             "boolean",
+            "null"
+          ]
+        }
+      },
+      "type": [
+        "object",
+        "null"
+      ]
+    },
+    "Email": {
+      "additionalProperties": false,
+      "properties": {
+        "budget": {
+          "$ref": "#/$defs/EmailBudget",
+          "description": "How many emails the whole company may receive and send, per calendar window on the company clock. A direction with no figure keeps its default: 200 received and 1000 sent a day. One with a figure replaces its default whole."
+        },
+        "checks": {
+          "$ref": "#/$defs/EmailChecks",
+          "description": "The models that read every email, in and out, before it goes any further: which ones, what they may spend, and what must never leave the company."
+        },
+        "contact": {
+          "description": "Where somebody who wrote to an agent can turn when that went wrong: an https address, such as https://example.com/contact, or an email address outside the agents' domain. Every refusal names it. At most 254 characters.",
+          "maxLength": 254,
+          "type": [
+            "string",
+            "number",
+            "boolean",
+            "null"
+          ]
+        },
+        "domain": {
+          "description": "What stands behind the @ of every agent's address, handle@domain: a domain of the company's own, best a subdomain that carries no other mail, such as agents.example.com. At most 189 characters, which leaves room for the longest handle.",
+          "maxLength": 189,
+          "type": [
+            "string",
+            "number",
+            "boolean",
+            "null"
+          ]
+        },
+        "enabled": {
+          "description": "The one switch of agents' email. Absent or false: no agent has an address, and nothing takes or sends an email. This version of Crewlet can't run email yet, so true is refused.",
+          "pattern": "^(?:y|Y|yes|Yes|YES|n|N|no|No|NO|on|On|ON|off|Off|OFF)$",
+          "type": [
+            "boolean",
+            "string",
+            "null"
+          ]
+        },
+        "postmaster": {
+          "description": "The agent, by handle, who reads what is written to postmaster and to abuse at the domain.",
+          "type": [
+            "string",
+            "number",
+            "boolean",
+            "null"
+          ]
+        },
+        "seat_budget": {
+          "$ref": "#/$defs/EmailBudget",
+          "description": "How many emails each agent may receive and send, per calendar window on the company clock, unless its role's email_budget says otherwise. The company's budget holds as well. A direction with no figure keeps its default: 100 sent a day, and no limit on what an agent receives. One with a figure replaces its default whole."
+        },
+        "server_name": {
+          "description": "The mail server's own name, such as mx.agents.example.com: the one the domain's MX entry names, that it greets other mail servers with, and that its certificate is for. Not the domain itself.",
+          "maxLength": 253,
+          "type": [
+            "string",
+            "number",
+            "boolean",
+            "null"
+          ]
+        }
+      },
+      "type": [
+        "object",
+        "null"
+      ]
+    },
+    "EmailBudget": {
+      "additionalProperties": false,
+      "properties": {
+        "received": {
+          "$ref": "#/$defs/EmailsReceived",
+          "description": "The emails that may come in, counted once they have passed the spam rules. With no figure, the default, which for one agent is email.seat_budget's."
+        },
+        "sent": {
+          "$ref": "#/$defs/EmailsSent",
+          "description": "The emails that may go out, each counted once however often its delivery is tried. With no figure, the default, which for one agent is email.seat_budget's."
+        }
+      },
+      "type": [
+        "object",
+        "null"
+      ]
+    },
+    "EmailChecks": {
+      "additionalProperties": false,
+      "properties": {
+        "model": {
+          "description": "The model that reads every email, in and out, before it goes any further: a providers.llm key or fleet:<key>, on a harness the engine can run with no tool of its own (Claude Code or pi), which turns the harness's own web tools off for the checks whatever the entry says.",
+          "type": [
+            "string",
+            "number",
+            "boolean",
+            "null"
+          ]
+        },
+        "never_send": {
+          "description": "What must never leave the company in an email, in your own words, such as prices you have not published: the check of each email that goes out reads it. At most 4000 characters. A credential is refused: the text reaches every such check's prompt.",
+          "maxLength": 4000,
+          "type": [
+            "string",
+            "number",
+            "boolean",
+            "null"
+          ]
+        },
+        "second_model": {
+          "description": "The model that has to agree before an email is refused, held to the same rule. It shares no entry with model, and is best another maker's, since what tricks one model often tricks others from the same maker.",
+          "type": [
+            "string",
+            "number",
+            "boolean",
+            "null"
+          ]
+        },
+        "token_budget": {
+          "$ref": "#/$defs/TokenBudget",
+          "description": "The most tokens the two checks together may spend per calendar window on the company clock: day, week and month, each optional. Absent = no ceiling of their own; the company's own budget still applies. A ceiling at or above the company's on a window that holds it is warned of, since the company's is reached first."
+        }
+      },
+      "type": [
+        "object",
+        "null"
+      ]
+    },
+    "EmailsReceived": {
+      "additionalProperties": false,
+      "properties": {
+        "day": {
+          "description": "Most emails one day may bring, local midnight to midnight on the company clock. Absent beside another window = no daily ceiling; 0 is refused.",
+          "minimum": 1,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "month": {
+          "description": "Most emails one calendar month (on the company clock) may bring. Absent beside another window = no monthly ceiling; 0 is refused.",
+          "minimum": 1,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "week": {
+          "description": "Most emails one ISO week (from Monday, on the company clock) may bring. Absent beside another window = no weekly ceiling; 0 is refused.",
+          "minimum": 1,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "type": [
+        "object",
+        "null"
+      ]
+    },
+    "EmailsSent": {
+      "additionalProperties": false,
+      "properties": {
+        "day": {
+          "description": "Most emails sent in one day, local midnight to midnight on the company clock. Absent beside another window = no daily ceiling; 0 is refused.",
+          "minimum": 1,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "month": {
+          "description": "Most emails sent in one calendar month (on the company clock). Absent beside another window = no monthly ceiling; 0 is refused.",
+          "minimum": 1,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "week": {
+          "description": "Most emails sent in one ISO week (from Monday, on the company clock). Absent beside another window = no weekly ceiling; 0 is refused.",
+          "minimum": 1,
+          "type": [
+            "integer",
             "null"
           ]
         }
@@ -2766,10 +2894,6 @@
             "integer",
             "null"
           ]
-        },
-        "cloudflare": {
-          "$ref": "#/$defs/Cloudflare",
-          "description": "Cloudflare account and provisioner token, used to mint one account API token per agent. Absent = disabled."
         },
         "confluence": {
           "$ref": "#/$defs/Confluence",
@@ -4167,6 +4291,10 @@
             "null"
           ]
         },
+        "email_budget": {
+          "$ref": "#/$defs/EmailBudget",
+          "description": "Agent seats only. How many emails this agent may receive and send, per calendar window on the company clock, on top of the company's email.budget. A direction with no figure is held to email.seat_budget. One with a figure replaces it whole."
+        },
         "goal": {
           "description": "What this seat is for; reaches its prompt.",
           "type": [
@@ -4778,45 +4906,6 @@
         "null"
       ]
     },
-    "RoleCloudflare": {
-      "additionalProperties": false,
-      "properties": {
-        "enabled": {
-          "description": "Whether this agent has its own Cloudflare token. Off deletes the token.",
-          "pattern": "^(?:y|Y|yes|Yes|YES|n|N|no|No|NO|on|On|ON|off|Off|OFF)$",
-          "type": [
-            "boolean",
-            "string",
-            "null"
-          ]
-        },
-        "grants": {
-          "description": "Cloudflare permission groups this agent's token holds beside its level, each added on the Agents tab or by approving the agent's request.",
-          "items": {
-            "$ref": "#/$defs/SeatGrant"
-          },
-          "type": [
-            "array",
-            "null"
-          ]
-        },
-        "level": {
-          "description": "read (the default): zone, DNS, cache, firewall and WAF rule, IP list, SSL and analytics reads. operate: read plus cache purge and cache rule edits. configure: operate plus compression rule edits and every zone setting, the SSL mode and security level included. secure: configure plus WAF rule and IP list edits.",
-          "enum": [
-            "read",
-            "operate",
-            "configure",
-            "secure",
-            "",
-            null
-          ]
-        }
-      },
-      "type": [
-        "object",
-        "null"
-      ]
-    },
     "RoleCode": {
       "additionalProperties": false,
       "properties": {
@@ -5334,10 +5423,6 @@
         "aws": {
           "$ref": "#/$defs/RoleAWS",
           "description": "This seat's own IAM role: whether it is on and its level."
-        },
-        "cloudflare": {
-          "$ref": "#/$defs/RoleCloudflare",
-          "description": "This seat's own Cloudflare account API token: whether it is on and its level."
         },
         "confluence": {
           "$ref": "#/$defs/RoleConfluence",
@@ -6585,7 +6670,6 @@
           "description": "Integration whose per-seat credential this server reads.",
           "enum": [
             "atlassian",
-            "cloudflare",
             "digitalocean",
             "github",
             "gitlab",
@@ -6666,7 +6750,7 @@
           ]
         },
         "permission": {
-          "description": "The permission granted, as the integration's catalogue names it (a Cloudflare permission group, such as Origin Write).",
+          "description": "The permission granted, as the integration's catalogue names it.",
           "maxLength": 200,
           "type": [
             "string",
@@ -6703,7 +6787,7 @@
           ]
         },
         "scope": {
-          "description": "What the permission applies to, such as Cloudflare zone names. Empty is its whole reach: every zone the company's agents reach for a zone permission, the account for an account one.",
+          "description": "What the permission applies to, such as project ids. Empty is its whole reach on the company's connection.",
           "items": {
             "type": [
               "string",
@@ -7228,6 +7312,10 @@
     "diagnostics": {
       "$ref": "#/$defs/Diagnostics"
     },
+    "email": {
+      "$ref": "#/$defs/Email",
+      "description": "Agents' email: an address for every agent, at a mail server inside the engine. Absent: off."
+    },
     "inbox": {
       "$ref": "#/$defs/Inbox"
     },
@@ -7324,7 +7412,7 @@
       "$ref": "#/$defs/Providers"
     },
     "public_hosts": {
-      "description": "The company's own public hosts on no integrated DNS (www.acme.example), which a check may read anonymously over https. Its Cloudflare zones and the atlas's public addresses are read without listing them.",
+      "description": "The company's own public hosts on no integrated DNS (www.acme.example), which a check may read anonymously over https. The zones and the public addresses its atlas holds are read without listing them.",
       "items": {
         "type": [
           "string",

@@ -105,6 +105,7 @@ var companyFields = map[string]classified{
 	"NotificationCoalesceMaxBatch":      {exposure: exposureGuarded, why: "an operational setting"},
 	"Assistant":                         {exposure: exposureGuarded, why: "the Dashboard Assistant's model chain and limits, an operational setting"},
 	"Advisor":                           {exposure: exposureGuarded, why: "the Advisor's model, an operational setting"},
+	"Email":                             {exposure: exposureGuarded, why: "how the agents' mail server is set up and what must never leave by email: an administrator's setting, read through the config query"},
 	"Roles":                             {exposure: exposurePublic, why: "the tree itself"},
 	"Units":                             {exposure: exposurePublic, why: "the tree itself"},
 }
@@ -146,6 +147,7 @@ var roleFields = map[string]classified{
 	"Manages":              {exposurePublic, "the reporting structure the chart draws", ""},
 	"BehavioralGuidelines": {exposurePublic, "founder prose", ""},
 	"TokenBudget":          {exposurePublic, "the seat's own ceilings, beside the /budgets meter spending against them", ""},
+	"EmailBudget":          {exposureGuarded, "how many emails the seat may receive and send: an administrator's setting, as the company's `email:` block is", ""},
 	"LLM":                  {exposureResolved, "provider keys, labels for the company's model entries, resolved per phase as a turn resolves them", "llm"},
 	"LLMReview":            {exposureResolved, "provider keys, resolved into the reviewer's chain", "llm"},
 	"LLMIntake":            {exposureResolved, "provider keys, resolved into the busy seat's intake chain", "llm"},

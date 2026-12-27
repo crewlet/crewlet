@@ -34,6 +34,10 @@ type spot struct {
 	// refused, so that where a module uses one is read off its definition.
 	secrets bool
 
+	// signs says that something is signed under it, so nothing but a secret may
+	// stand here.
+	signs bool
+
 	// boxed says that it ends in an agent's box, where only that agent's
 	// own secrets go.
 	boxed bool
@@ -191,6 +195,7 @@ func (r *reader) settle(d *Definition) {
 	r.settleTools(d)
 	r.settleProbes(d, values)
 	r.settlePages(d, values)
+	r.settleJobs(d)
 	r.settleAtlas(d)
 	r.settleIssued(values)
 	r.settleWebhook(d, values)
@@ -257,6 +262,9 @@ func (r *reader) declare(h half, p *Party) map[string]*held {
 	return out
 }
 
+// noSecret is what is wrong with a place that something is signed under.
+const noSecret = "is {%s}, which is no secret, and a signature under what anybody can read proves nothing"
+
 func (r *reader) settleUse(u use, values map[half]map[string]*held) {
 	if slices.Contains(u.spot.own, u.place) {
 		return
@@ -273,6 +281,9 @@ func (r *reader) settleUse(u use, values map[half]map[string]*held) {
 	case scope == "header" && u.spot.headers && name != "":
 		return
 	case scope == agentHalf.String() && u.spot.half == agentHalf && slices.Contains(engineOwn, name):
+		if u.spot.signs {
+			u.at.fail(noSecret, u.place)
+		}
 		return
 	}
 	name, further, isFurther := strings.Cut(name, ".")
@@ -295,6 +306,8 @@ func (r *reader) settleUse(u use, values map[half]map[string]*held) {
 		u.at.fail("names {%s}, which is several values: name one, as {%s.%s}", u.place, u.place, v.parts()[0].Name)
 	case v.secret() && !u.spot.secrets:
 		u.at.fail("holds {%s}, a secret, where one may not stand: sign the request with an auth", u.place)
+	case u.spot.signs && !v.secret():
+		u.at.fail(noSecret, u.place)
 	case v.secret() && u.spot.boxed && scope == companyHalf.String():
 		u.at.fail("puts {%s} in an agent's box, and only an agent's own secret goes there", u.place)
 	case u.spot.shown && v.setting == nil:
@@ -494,15 +507,11 @@ func (o outgoing) settleBody(a Auth) {
 			members = append(members, m.name)
 		}
 	}
-	headers := names(a.Headers)
-	if a.Basic != nil {
-		headers = append(headers, "Authorization")
-	}
 	for _, both := range []struct {
 		added, own []string
 		same       func(a, b string) bool
 	}{
-		{headers, names(r.Headers), strings.EqualFold},
+		{a.Writes(), names(r.Headers), strings.EqualFold},
 		{names(a.Query), names(r.Query), equal},
 		{names(a.Form), names(r.Form), equal},
 		{names(a.JSON), members, equal},
@@ -630,8 +639,6 @@ func (r *reader) settleWebhook(d *Definition, values map[half]map[string]*held) 
 	switch {
 	case scope != of.String():
 		proof.fail("is proven with {%s}, and an address per %s with a secret of the %s's own", place, of, of)
-	case v != nil && !v.secret():
-		proof.fail("is proven with {%s}, which is no secret", place)
 	case v != nil && v.keep != nil && v.keep.Issued != nil:
 		proof.fail("is proven with {%s}, which ends and is fetched again: a webhook's secret is one that stays", place)
 	}

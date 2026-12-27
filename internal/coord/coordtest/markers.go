@@ -95,16 +95,16 @@ var markerCases = []fleetCase{{
 		if err := h.f.DeleteIntegrationStatus(h.ctx, "slack"); err != nil {
 			h.t.Fatalf("DeleteIntegrationStatus: %v", err)
 		}
-		h.putAtlasSource("cloudflare", `{"calls":1}`)
+		h.putAtlasSource("scaleway", `{"calls":1}`)
 		h.putAtlasSource("desk", `{"calls":1}`)
-		h.putAtlasMisses("cloudflare", `{"missing":[]}`)
+		h.putAtlasMisses("scaleway", `{"missing":[]}`)
 		h.putAtlasMisses("desk", `{"missing":[]}`)
-		if err := h.f.DeleteAtlasSourceStatus(h.ctx, "cloudflare"); err != nil {
+		if err := h.f.DeleteAtlasSourceStatus(h.ctx, "scaleway"); err != nil {
 			h.t.Fatalf("DeleteAtlasSourceStatus: %v", err)
 		}
-		h.putAtlasRefresh("cloudflare", `{"by":"ada"}`)
+		h.putAtlasRefresh("scaleway", `{"by":"ada"}`)
 		h.putAtlasRefresh("desk", `{"by":"ada"}`)
-		if err := h.f.DeleteAtlasSourceRefresh(h.ctx, "cloudflare"); err != nil {
+		if err := h.f.DeleteAtlasSourceRefresh(h.ctx, "scaleway"); err != nil {
 			h.t.Fatalf("DeleteAtlasSourceRefresh: %v", err)
 		}
 		h.putAtlasCodeScan("repo-a", `{"tip":"1"}`)
@@ -171,7 +171,7 @@ var markerCases = []fleetCase{{
 		if got := h.atlasSourceNames(); !slices.Equal(got, []string{"desk"}) {
 			h.t.Errorf("atlas source standings after the sweep = %v, want [desk]", got)
 		}
-		for kind, want := range map[string]bool{"cloudflare": false, "desk": true} {
+		for kind, want := range map[string]bool{"scaleway": false, "desk": true} {
 			if _, found := h.atlasMisses(kind); found != want {
 				h.t.Errorf("the %s source's misses after the sweep are found %v, want %v", kind, found, want)
 			}

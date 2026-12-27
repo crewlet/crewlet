@@ -39,6 +39,10 @@ type connections struct {
 	// a package, so another value is another package's.
 	senders map[string]sender
 
+	// code is each connection whose module is one of the company's code hosts here
+	// ([Engine.wireModuleCode]).
+	code map[string]bool
+
 	// http is how their vendors are reached, nil in production ([call.Options.HTTP]).
 	http *http.Client
 }

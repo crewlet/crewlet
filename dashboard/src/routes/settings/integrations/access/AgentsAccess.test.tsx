@@ -48,8 +48,8 @@ import {
   appStoreConnectAnswer,
   appStoreConnectIdentityAnswer,
   awsAnswer,
-  cloudflareAnswer,
-  cloudflareGrantsAnswer,
+  robotsAnswer,
+  robotsGrantsAnswer,
   scalewayGrantsAnswer,
   confluenceAnswer,
   PAGER,
@@ -250,7 +250,7 @@ function draw(
         <AppAnnouncer />
         <AgentsAccess
           kind={answer.kind}
-          name={laneWords({ key: answer.options[0]!.lane }).name || answer.name}
+          name={answer.name}
           data={answer}
           reload={reload}
           onAnswer={onAnswer}
@@ -510,26 +510,12 @@ test("a plan drawn from a newer revision reads the tab again before Save is offe
   expect(screen.queryByText(/Somebody changed these agents/)).toBeNull();
 });
 
-// CLOUDFLARE'S ACCOUNT IS THE TOKEN ITSELF: the details name it, the level it
-// holds in the tab's own words, and the variable it is sealed in, never a value.
-test("a Cloudflare seat's details name its token, its permissions and its tool", () => {
-  draw(cloudflareAnswer());
-  details("SRE", "Cloudflare");
-  const facts = within(document.querySelector<HTMLElement>('dl[aria-label="SRE on Cloudflare"]')!);
-  expect(facts.getByText("crewlet-acme-sre")).toBeTruthy();
-  expect(facts.getByText("Token permissions")).toBeTruthy();
-  expect(facts.getByText("Operate")).toBeTruthy();
-  expect(facts.getByText("CLOUDFLARE_API_TOKEN_SRE")).toBeTruthy();
-  expect(facts.getByText("Live, Cloudflare MCP server, one per agent")).toBeTruthy();
-  expect(screen.getByRole("button", { name: "Rotate credential" })).toBeTruthy();
-});
-
 // A LEVEL THE CONNECTION CANNOT GRANT YET is offered, never as a choice that
 // would only fail: disabled, with the engine's reason as its second line in
 // place of its note. Every other level carries the engine's note.
-test("a Cloudflare level the provisioner cannot grant is offered disabled, saying why", () => {
-  draw(cloudflareAnswer());
-  fireEvent.click(screen.getByRole("combobox", { name: "SRE's Cloudflare access" }));
+test("a level a module cannot give is offered disabled, saying why", () => {
+  draw(robotsAnswer());
+  fireEvent.click(screen.getByRole("combobox", { name: "SRE's Acme Robots access" }));
   const levels = ["Read", "Operate", "Configure", "Secure"];
   const options = screen.getAllByRole("option");
   expect(options.map((o) => levels.find((l) => o.textContent?.startsWith(l)))).toEqual(levels);
@@ -537,48 +523,11 @@ test("a Cloudflare level the provisioner cannot grant is offered disabled, sayin
   const [read, configure, secure] = [option("Read"), option("Configure"), option("Secure")];
   expect(secure.getAttribute("aria-disabled")).toBe("true");
   expect(secure.textContent).toContain(
-    "The Secure level is unavailable until the provisioner token holds Zone WAF: Edit and Account Filter Lists: Edit",
+    "The Secure level is unavailable until the admin key may manage members and shared secrets",
   );
   expect(secure.textContent).not.toContain("Everything Configure does");
-  expect(read.textContent).toContain("firewall and WAF rules, IP lists");
+  expect(read.textContent).toContain("projects, builds and their logs");
   expect(configure.getAttribute("aria-disabled")).not.toBe("true");
-});
-
-test("an off Cloudflare seat says turning it on mints a token limited to the company's zones", () => {
-  draw(cloudflareAnswer());
-  fireEvent.click(screen.getByRole("button", { name: "Show PM's Cloudflare details" }));
-  expect(
-    screen.getByText(
-      /Turning (it|one) on mints an account API token for the agent with the chosen permissions, limited to the company's zones\./,
-    ),
-  ).toBeTruthy();
-});
-
-// A CLOUDFLARE TOKEN IS DELETED, NOT DISABLED: nothing is left at Cloudflare
-// to turn back on, so the review says a new token is minted instead.
-test("turning a Cloudflare seat off says the token is deleted and a new one minted on return", async () => {
-  draw(cloudflareAnswer());
-  fireEvent.click(screen.getByRole("switch", { name: "SRE on Cloudflare" }));
-  fireEvent.click(screen.getByRole("button", { name: "Review changes" }));
-  expect(
-    await screen.findByText(
-      /Crewlet disables the agent's API token, so it stops working at once, then deletes it/,
-    ),
-  ).toBeTruthy();
-});
-
-test("rotating a Cloudflare token says it is rolled, and the old value stops working", async () => {
-  draw(cloudflareAnswer());
-  details("SRE", "Cloudflare");
-  fireEvent.click(screen.getByRole("button", { name: "Rotate credential" }));
-  const dialog = screen.getByRole("alertdialog", { name: "Rotate SRE's Cloudflare credential?" });
-  expect(within(dialog).getByText(/rolls the token to a new value/)).toBeTruthy();
-  fireEvent.click(within(dialog).getByRole("button", { name: "Rotate credential" }));
-  await waitFor(() =>
-    expect(calls.act).toEqual([
-      { kind: "cloudflare", handle: "sre", lane: "cloudflare", action: "rotate" },
-    ]),
-  );
 });
 
 // WHAT CREWLET PUTS IN THE BOX IS ITS OWN TO SET: a seat with no tool on a lane
@@ -2182,7 +2131,7 @@ test("an agent's own page tells Ask Crewlet every tab's draft as one", () => {
         <AccessDraftPartsContext.Provider value={parts}>
           <Gathered />
           {tabFor(pager, "Pager")}
-          {tabFor(cloudflareAnswer(), "Cloudflare")}
+          {tabFor(robotsAnswer(), "Acme Robots")}
         </AccessDraftPartsContext.Provider>
       </LayerHost>
     </Router>
@@ -2192,18 +2141,18 @@ test("an agent's own page tells Ask Crewlet every tab's draft as one", () => {
   const both = [
     "agent_1.pager.enabled",
     "agent_1.pager.level",
-    "agent_1.cloudflare.enabled",
-    "agent_1.cloudflare.level",
+    "agent_1.robots.enabled",
+    "agent_1.robots.level",
   ];
   expect(pageSnapshot()!.context.draft?.fields.map((f) => f.path)).toEqual(both);
   rerender(page({ ...pagerAnswer(), revision: "rev-8" }));
   expect(pageSnapshot()!.context.draft?.fields.map((f) => f.path)).toEqual(both);
-  expect(propose({ "agent_1.cloudflare.level": "Configure" })).toMatchObject({
+  expect(propose({ "agent_1.robots.level": "Configure" })).toMatchObject({
     outcome: "applied",
   });
   expect(screen.getAllByText("Not saved")).toHaveLength(1);
   expect(
-    within(screen.getByRole("table", { name: "Access on Cloudflare" })).getByText("Not saved"),
+    within(screen.getByRole("table", { name: "Access on Acme Robots" })).getByText("Not saved"),
   ).toBeTruthy();
 });
 
@@ -2212,18 +2161,18 @@ test("an agent's own page tells Ask Crewlet every tab's draft as one", () => {
 // draft, which the review saves. Mutation: drop the grants column and no tag
 // is drawn.
 test("an agent's grants show beside its level, and removing one is a change the review saves", async () => {
-  draw(cloudflareGrantsAnswer());
-  const tag = screen.getByText("Origin Rules: Edit · example.com · Permanent");
+  draw(robotsGrantsAnswer());
+  const tag = screen.getByText("Builds: Edit · web · Permanent");
   expect(tag.closest("[title]")?.getAttribute("title")).toContain(
-    "Granted by Ada: an origin rule for the new backend",
+    "Granted by Ada: a build for the new backend",
   );
-  fireEvent.click(screen.getByRole("button", { name: "Remove SRE's grant of Origin Rules: Edit" }));
+  fireEvent.click(screen.getByRole("button", { name: "Remove SRE's grant of Builds: Edit" }));
   fireEvent.click(screen.getByRole("button", { name: "Review changes" }));
-  await screen.findByRole("dialog", { name: "Review changes to Cloudflare" });
+  await screen.findByRole("dialog", { name: "Review changes to Acme Robots" });
   expect(calls.plan).toEqual([
     {
-      kind: "cloudflare",
-      seats: { sre: { cloudflare: { enabled: true, level: "operate", grants: [] } } },
+      kind: "robots",
+      seats: { sre: { robots: { enabled: true, level: "operate", grants: [] } } },
     },
   ]);
 });
@@ -2324,37 +2273,39 @@ test("a Scaleway bucket grant is offered for one change, an hour up to four, say
 
 // ADD GRANT PICKS ONE PERMISSION FROM THE LIVE CATALOGUE, a write marked as
 // asking a fresh sign-in and an unavailable one offered disabled with why,
-// and drafts it with its zones, how long and why, leaving the id and author
+// and drafts it with its projects, how long and why, leaving the id and author
 // for the engine to write. Mutation: offer an unavailable entry enabled and
-// the case picks a permission the provisioner cannot mint.
-test("Add grant drafts one permission from the live catalogue with its zones, length and reason", async () => {
-  draw(cloudflareGrantsAnswer());
+// the case picks a permission the module cannot give.
+test("Add grant drafts one permission from the live catalogue with its projects, length and reason", async () => {
+  draw(robotsGrantsAnswer());
   fireEvent.click(screen.getByRole("button", { name: "Add grant" }));
   const dialog = screen.getByRole("dialog", { name: "Add a grant for SRE" });
-  fireEvent.click(within(dialog).getByRole("button", { name: "SRE's new Cloudflare permission" }));
-  const dns = screen.getAllByRole("option").find((o) => o.textContent?.startsWith("DNS Write"))!;
+  fireEvent.click(within(dialog).getByRole("button", { name: "SRE's new Acme Robots permission" }));
+  const dns = screen
+    .getAllByRole("option")
+    .find((o) => o.textContent?.startsWith("members.write"))!;
   expect(dns.getAttribute("aria-disabled")).toBe("true");
-  expect(dns.textContent).toContain("The provisioner token does not hold DNS Write");
+  expect(dns.textContent).toContain("The admin key does not hold members.write");
   fireEvent.mouseDown(
-    screen.getAllByRole("option").find((o) => o.textContent?.startsWith("Origin Rules: Edit"))!,
+    screen.getAllByRole("option").find((o) => o.textContent?.startsWith("Builds: Edit"))!,
   );
   expect(within(dialog).getByText(/asks you to sign in again/)).toBeTruthy();
-  fireEvent.click(within(dialog).getByRole("checkbox", { name: "example.com" }));
+  fireEvent.click(within(dialog).getByRole("checkbox", { name: "web" }));
   fireEvent.click(within(dialog).getByRole("radio", { name: "1 day" }));
   fireEvent.change(within(dialog).getByRole("textbox", { name: "Why SRE needs it" }), {
-    target: { value: "a second origin rule" },
+    target: { value: "a second build" },
   });
   fireEvent.click(within(dialog).getByRole("button", { name: "Add grant" }));
   fireEvent.click(screen.getByRole("button", { name: "Review changes" }));
-  await screen.findByRole("dialog", { name: "Review changes to Cloudflare" });
+  await screen.findByRole("dialog", { name: "Review changes to Acme Robots" });
   const seats = calls.plan[0] as {
-    seats: { sre: { cloudflare: { grants: Record<string, unknown>[] } } };
+    seats: { sre: { robots: { grants: Record<string, unknown>[] } } };
   };
-  const added = seats.seats.sre.cloudflare.grants[1]!;
+  const added = seats.seats.sre.robots.grants[1]!;
   expect(added).toMatchObject({
-    permission: "Origin Write",
-    scope: ["example.com"],
-    reason: "a second origin rule",
+    permission: "builds.write",
+    scope: ["web"],
+    reason: "a second build",
   });
   expect(added.id).toBeUndefined();
   expect(added.granted_by).toBeUndefined();
@@ -2792,7 +2743,7 @@ test.each([
     "Growth",
     "App Store Connect",
   ],
-  ["grant", cloudflareGrantsAnswer, "sre", "SRE", "Cloudflare"],
+  ["grant", robotsGrantsAnswer, "sre", "SRE", "Acme Robots"],
   ["permissions", githubAnswer, "qa", "QA", "GitHub"],
   ["scope", githubAnswer, "qa", "QA", "GitHub"],
   ["rotate", () => pagerAnswer(), "sre", "SRE", "Pager"],

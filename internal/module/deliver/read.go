@@ -4,6 +4,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/codehost"
 	"github.com/crewlet/crewlet/internal/module"
 )
 
@@ -93,6 +94,22 @@ func Read(w *module.Webhook, d module.Doc) (Reading, bool) {
 	return r, true
 }
 
+// Settled is the change at the code host that the delivery says was merged or closed, and
+// false for one that says so of none. Without a time of the change's own it was when the
+// delivery says that it happened.
+func (r Reading) Settled() (codehost.Settled, bool) {
+	s := r.Event.Tells.Change
+	if s == nil {
+		return codehost.Settled{}, false
+	}
+	address, ok := s.Address.Read(r.doc)
+	at := instant(s.At, r.doc)
+	if at.IsZero() {
+		at = r.At
+	}
+	return codehost.Settled{Address: address, State: codehost.State(s.State), At: at}, ok
+}
+
 // ID is what tells d from a repeat of itself, and empty where it does not say.
 func ID(w *module.Webhook, d module.Doc) string {
 	id, _ := w.ID.Read(d)
@@ -100,8 +117,8 @@ func ID(w *module.Webhook, d module.Doc) string {
 }
 
 // instant reads a moment, zero for one that is not there or is none.
-func instant(p module.Path, d module.Doc) time.Time {
-	text, _ := p.First(d)
+func instant(v module.Value, d module.Doc) time.Time {
+	text, _ := v.Read(d)
 	at, _ := module.Moment(text)
 	return at
 }

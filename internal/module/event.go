@@ -16,8 +16,12 @@ type Event struct {
 	Do  string
 
 	// For is whom it wakes. Each entry adds its agents; an agent that two of
-	// them name is told the first one's reason.
+	// them name is told the first one's reason. Empty is nobody, for an event
+	// that Tells.
 	For []Audience
+
+	// Tells is what it says to the engine itself.
+	Tells Tells
 
 	// By is the account that acted, and zero where the file says `nobody`. An
 	// agent's own act does not wake it, unless TellAuthor says that it is
@@ -107,6 +111,36 @@ type Audience struct {
 	Otherwise bool
 }
 
+// Tells is what an event says to one of the [Jobs]. Its zero value is nothing.
+type Tells struct {
+	// Change is a change at the code host that was merged or closed: what waits for
+	// it goes on now, and not when the engine looks next.
+	Change *Settled
+}
+
+// Settled is a change by the address of its page, how it ended, and when ([Moment]): the
+// webhook's own time where this is zero.
+type Settled struct {
+	Address Value
+	State   SettledState
+	At      Value
+}
+
+// SettledState is how a change ends.
+type SettledState string
+
+// The two ways.
+const (
+	SettledMerged SettledState = "merged"
+	SettledClosed SettledState = "closed"
+)
+
+// SettledStates is both.
+var SettledStates = []SettledState{SettledMerged, SettledClosed}
+
+// Valid reports whether s is one of them.
+func (s SettledState) Valid() bool { return slices.Contains(SettledStates, s) }
+
 // Fact is a short pair shown with an event.
 type Fact struct {
 	Name  string
@@ -134,11 +168,12 @@ const (
 
 func (a at) event() Event {
 	var e Event
-	a.object(keys{
+	has := a.object(keys{
 		"when":        func(v at) { e.When = v.condition() },
 		"did":         func(v at) { e.Did = v.sentence(maxSentence) },
 		"do":          func(v at) { e.Do = v.sentence(maxDo) },
 		"for":         func(v at) { v.oneOrMore(maxAudience, func(v at) { e.For = append(e.For, v.audience()) }) },
+		"tells":       func(v at) { e.Tells = v.tells() },
 		"by":          func(v at) { e.By = v.actor() },
 		"tell_author": func(v at) { e.TellAuthor = v.flag() },
 		"about":       func(v at) { e.About = v.value() },
@@ -159,7 +194,10 @@ func (a at) event() Event {
 			}
 		},
 		"answer": func(v at) { e.Answer = v.answer() },
-	}, "when", "did", "for", "by", "about")
+	}, "when", "did")
+	if has["for"] || !has["tells"] {
+		a.needs(has, "for", "by", "about")
+	}
 	switch {
 	case e.Text.IsZero() && (!e.Writer.IsZero() || e.Whole):
 		a.fail("has a writer, or is whole, of a text it does not have")
@@ -179,6 +217,23 @@ func (a at) work() WorkItem {
 		"project": func(v at) { w.Project = v.value() },
 	}, "id")
 	return w
+}
+
+func (a at) tells() Tells {
+	var t Tells
+	a.object(keys{"change": func(v at) {
+		t.Change = &Settled{}
+		v.object(keys{
+			"address": func(v at) { t.Change.Address = v.value() },
+			"state":   func(v at) { t.Change.State = oneOf(v, SettledStates) },
+			"at":      func(v at) { t.Change.At = v.value() },
+		}, "address", "state")
+		a.r.told = append(a.r.told, v)
+		if t.Change.At.IsZero() {
+			a.r.timeless = append(a.r.timeless, v)
+		}
+	}}, "change")
+	return t
 }
 
 // actor reads who acted: a value, or the word for a vendor that names nobody.

@@ -7,14 +7,18 @@ import (
 	"strings"
 )
 
-// The longest an address may be, by RFC 5321: its name, its domain, and the two with
-// the @ in a path.
+// How long an address may be, by RFC 5321: its domain, and all of it in a path.
 const (
-	MaxLocal   = 64
 	maxDomain  = 253
 	maxLabel   = 63
 	maxAddress = 254
 )
+
+// MaxLocal is the longest name before the @ that every server takes (RFC 5321 section
+// 4.5.3.1.1), and what an address of the engine's own keeps to. Somebody else's may be
+// longer: large senders write the recipient's whole address into the one that failures
+// go back to, and whoever refuses that refuses their mail.
+const MaxLocal = 64
 
 // ErrAddress is a text that is no address, or one the engine does not take.
 var ErrAddress = errors.New("not an email address")
@@ -67,9 +71,6 @@ func ParseAddress(text string) (Address, error) {
 		return Address{}, fmt.Errorf("%w: it is longer than %d characters", ErrAddress, maxAddress)
 	}
 	local := text[:at]
-	if len(local) > MaxLocal {
-		return Address{}, fmt.Errorf("%w: what stands before the @ is longer than %d characters", ErrAddress, MaxLocal)
-	}
 	for part := range strings.SplitSeq(local, ".") {
 		if part == "" || strings.ContainsFunc(part, func(r rune) bool { return !isAtom(r) }) {
 			return Address{}, fmt.Errorf("%w: what stands before the @ is not letters, digits and single dots, "+

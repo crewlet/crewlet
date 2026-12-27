@@ -204,7 +204,7 @@ func TestAnAntigravityRunIsReadFromItsStream(t *testing.T) {
 func TestAnAntigravityModelIsToldWhereAToolsSchemaIsRead(t *testing.T) {
 	t.Parallel()
 	p := fakeAs(t, "antigravity-cli", fakeScript{}, nil)
-	system, _ := SplitSystem(withHarnessNote(phase(newTestHost(t, "search")), p.toolsLine()))
+	system, _ := SplitSystem(withHarnessNote(phase(newTestHost(t, "search")), p.toolsNote()))
 	for _, want := range []string{"read_resource", "ServerName `crewlet`", "Uri `" + toolsession.ToolSchemaURI + "`", "call_mcp_tool"} {
 		if !strings.Contains(system, want) {
 			t.Errorf("a call with tools is told %q, which does not name %q", system, want)
@@ -519,7 +519,7 @@ func TestAnAntigravityCallPastItsInstructionsBoundIsRefused(t *testing.T) {
 	written := func(p *Provider, req llm.Request) int {
 		route := p.routeFor(req)
 		if route.KeepsDefault {
-			req = withHarnessNote(req, p.toolsLine())
+			req = withHarnessNote(req, p.toolsNote())
 		}
 		system, _ := SplitSystem(req)
 		return len(route.Channel.File.Render(system))

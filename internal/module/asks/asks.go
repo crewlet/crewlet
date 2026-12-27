@@ -40,14 +40,14 @@ type Asks struct {
 	// Box is the variables and files each agent's box gets.
 	Box []string `json:"box"`
 
-	// Events are what wakes an agent.
+	// Events are what wakes an agent. One that wakes nobody, and only tells the engine
+	// something, belongs to a job.
 	Events []Event `json:"events"`
 
 	// Tools are the requests an agent can make itself.
 	Tools []Tool `json:"tools"`
 
-	// Checks are what a plan's step or an agent's watch may look at with the
-	// company's credentials.
+	// Checks are what a plan's step or an agent's watch may look at.
 	Checks []Check `json:"checks"`
 
 	// Atlas is what its program puts on the company's atlas, and Owns the kinds
@@ -72,10 +72,30 @@ type Asks struct {
 	// turned off or gets another: it then works nowhere, also where a person uses it too.
 	Ends bool `json:"ends"`
 
+	// Jobs are the parts of the engine it answers for.
+	Jobs []Job `json:"jobs"`
+
 	// levels are what an agent may be given there, least first: whether an update
 	// gives a tool to more agents is read in the order they had before it.
 	levels []string
 }
+
+// Job is a part of the engine that a module answers for, whose word on it the engine takes.
+type Job string
+
+// JobCodeHost is the company's code: its repositories, changes and checks are read there,
+// a merge or a deployment is decided on what it says, and a merge is made through it.
+const JobCodeHost Job = "code_host"
+
+// JobCodeFiles is the files of those repositories that say what runs where, which the atlas
+// reads through it.
+const JobCodeFiles Job = "code_files"
+
+// AllJobs is every one.
+var AllJobs = []Job{JobCodeHost, JobCodeFiles}
+
+// Valid reports whether j is one this build knows.
+func (j Job) Valid() bool { return slices.Contains(AllJobs, j) }
 
 // Secret is one credential a person hands over.
 type Secret struct {
@@ -214,7 +234,15 @@ func Of(d *module.Definition) Asks {
 	}
 	if d.Webhook != nil {
 		for _, e := range d.Webhook.Events {
-			a.Events = append(a.Events, eventOf(e))
+			if len(e.For) > 0 {
+				a.Events = append(a.Events, eventOf(e))
+			}
+		}
+	}
+	if h := d.Jobs.CodeHost; h != nil {
+		a.Jobs = append(a.Jobs, JobCodeHost)
+		if h.Files {
+			a.Jobs = append(a.Jobs, JobCodeFiles)
 		}
 	}
 	for _, l := range d.Levels() {
@@ -292,13 +320,14 @@ func (a Asks) Beyond(before Asks) Asks {
 		Program:  a.Program && !before.Program,
 		Accounts: a.Accounts && !before.Accounts,
 		Ends:     a.Ends && !before.Ends,
+		Jobs:     without(a.Jobs, before.Jobs, func(j Job) string { return string(j) }),
 	}
 }
 
 // None reports that nothing is asked for.
 func (a Asks) None() bool {
 	return !a.Program && !a.Accounts && !a.Ends && a.People == nil && len(a.Hosts)+len(a.Links)+len(a.Secrets)+len(a.Box)+len(a.Events)+len(a.Tools)+len(a.Checks)+len(a.Atlas)+len(a.Owns)+
-		len(a.Servers) == 0
+		len(a.Servers)+len(a.Jobs) == 0
 }
 
 func itself(s string) string { return s }

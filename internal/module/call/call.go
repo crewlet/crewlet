@@ -205,14 +205,14 @@ func (c *Caller) send(ctx context.Context, o outgoing, prepare func() (*prepared
 // account is who the vendor sees asking: an auth, and the agent it signs for
 // where it signs with an agent's own.
 func (c *Caller) account(as, agent string) string {
-	if c.signsForAgent(as) {
+	if c.SignsForAgent(as) {
 		return as + " " + agent
 	}
 	return as
 }
 
-// signsForAgent reports whether an auth signs with an agent's own.
-func (c *Caller) signsForAgent(as string) bool {
+// SignsForAgent reports whether an auth signs with an agent's own.
+func (c *Caller) SignsForAgent(as string) bool {
 	a := c.auths[as]
 	return a != nil && slices.ContainsFunc(a.Places(), func(place string) bool { return strings.HasPrefix(place, "agent.") })
 }
@@ -307,6 +307,9 @@ func (c *Caller) read(ctx context.Context, p *prepared) (*Answer, *Error) {
 	}
 	failed.Outcome, failed.Says = answer.Outcome, c.says(resp, doc, text)
 	failed.page = httpx.IsPage(resp.Header.Get("Content-Type"), text)
+	if len(text) <= maxNo {
+		failed.answer = answer
+	}
 	switch failed.Outcome {
 	case module.Down:
 		failed.Unsure = p.writes
@@ -355,7 +358,7 @@ func (c *Caller) says(resp *http.Response, doc module.Doc, text string) string {
 func (c *Caller) deliver(ctx context.Context, p *prepared) (resp *http.Response, sent bool, err error) {
 	var wrote atomic.Bool
 	ctx = httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{WroteHeaders: func() { wrote.Store(true) }})
-	req, err := http.NewRequestWithContext(ctx, p.method, p.address, bytes.NewReader(p.body))
+	req, err := http.NewRequestWithContext(ctx, p.method, p.to.String(), bytes.NewReader(p.body))
 	if err != nil {
 		return nil, false, err
 	}
@@ -401,6 +404,9 @@ func follow(resp *http.Response, req *http.Request, p *prepared) (next *http.Req
 		return nil, false, nil //nolint:nilerr // An answer that names no address is read as it came.
 	}
 	if to.Scheme == req.URL.Scheme && to.Host == req.URL.Host {
+		if p.bound { // what signs it is good for its own address alone
+			return nil, false, nil
+		}
 		next, err = http.NewRequestWithContext(req.Context(), req.Method, to.String(), bytes.NewReader(p.body))
 		if err == nil {
 			next.Header = req.Header
