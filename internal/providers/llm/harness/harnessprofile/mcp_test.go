@@ -1,6 +1,7 @@
 package harnessprofile
 
 import (
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -76,6 +77,14 @@ func TestARoutedProfileLoads(t *testing.T) {
 // validateCap, and its case loads.
 func TestABrokenToolRouteIsRefusedByName(t *testing.T) {
 	t.Parallel()
+	answer := map[string]any{"id": []any{"call"}, "text": []any{"text"}}
+	// answering is a record whose second rule is the one given, of a line "result".
+	answering := func(rule map[string]any) []any {
+		kind := func(kind string) []any { return []any{map[string]any{"path": []any{"type"}, "equals": kind}} }
+		rule["match"] = kind("result")
+		return []any{map[string]any{"match": kind("start"), "opens": true, "id": []any{"id"},
+			"call": map[string]any{"id": []any{"call"}, "name": []any{"name"}}}, rule}
+	}
 	server := func(content string) map[string]any {
 		return map[string]any{"seed": []any{map[string]any{"path": "m.json", "in": "work", "content": content}},
 			"args": []any{"--mcp-config", "{work}/m.json"}}
@@ -192,6 +201,29 @@ func TestABrokenToolRouteIsRefusedByName(t *testing.T) {
 						"call": map[string]any{"name": []any{"name"}}},
 				}}}},
 		}}, "requests.events[0].blocks.each[0] matches every block"},
+		"a rule that reads an answer and a request": {map[string]any{"requests": map[string]any{
+			"events": answering(map[string]any{"id": []any{"id"}, "answer": answer}),
+		}}, "requests.events[1] reads what a call was answered and something else"},
+		"an answer among blocks that are not": {map[string]any{"requests": map[string]any{
+			"events": answering(map[string]any{"blocks": map[string]any{"path": []any{"content"}, "each": []any{
+				map[string]any{"match": []any{map[string]any{"path": []any{"type"}, "equals": "result"}}, "answer": answer},
+				map[string]any{"text": []any{"text"}}}}}),
+		}}, "requests.events[1].blocks.each[1] reads no answer beside rules that do"},
+		"a block that is an answer and a call": {map[string]any{"requests": map[string]any{
+			"events": answering(map[string]any{"blocks": map[string]any{"path": []any{"content"}, "each": []any{
+				map[string]any{"answer": answer, "call": map[string]any{"id": []any{"id"}, "name": []any{"name"}}}}}}),
+		}}, "requests.events[1].blocks.each[0] reads an answer and something else"},
+		"an answer to no call": {map[string]any{"requests": map[string]any{
+			"events": answering(map[string]any{"answer": map[string]any{"text": []any{"text"}}}),
+		}}, "requests.events[1].answer.id"},
+		"an answer that says nothing": {map[string]any{"requests": map[string]any{
+			"events": answering(map[string]any{"answer": map[string]any{"id": []any{"call"}}}),
+		}}, "requests.events[1].answer.text"},
+		"an answer to a call without an id": {map[string]any{"requests": map[string]any{
+			"events": append(answering(map[string]any{"answer": answer}),
+				map[string]any{"match": []any{map[string]any{"path": []any{"type"}, "equals": "call"}}, "id": []any{"id"},
+					"call": map[string]any{"name": []any{"name"}}}),
+		}}, "requests reads what calls were answered but a call rule names no id"},
 		"a cap that says nothing": {map[string]any{"cap": map[string]any{"match": []any{}, "exit_code": nil}},
 			"cap names neither exit_code nor match"},
 		"a record with no route": {map[string]any{"mcp": nil}, "requests is set but mcp is not"},
@@ -231,6 +263,56 @@ func TestARecordNamedByItsFirstLineOrEndedByItsRulesLoads(t *testing.T) {
 	}
 	if o := p.Requests.Owner; o == nil || o.Equals != "{work}" || !p.Requests.Events[1].Closes {
 		t.Errorf("loaded %+v", p.Requests)
+	}
+}
+
+// A RECORD MAY SHOW WHAT THE HARNESS'S OWN TOOLS ANSWERED, a line or a block of one
+// each, and says so, which is how a phase comes to keep those calls.
+//
+// Mutation: read a rule of answers as one that opens or reads a request, or leave a part
+// of it out of a copy.
+func TestARecordOfAnswersLoads(t *testing.T) {
+	t.Parallel()
+	is := func(kind string) []any { return []any{map[string]any{"path": []any{"type"}, "equals": kind}} }
+	answer := map[string]any{"id": []any{"call"}, "text": []any{"text"}, "failed": []any{"failed"}}
+	asks := map[string]any{"match": is("start"), "opens": true, "id": []any{"id"},
+		"call": map[string]any{"id": []any{"call"}, "name": []any{"name"}}}
+	for name, rule := range map[string]map[string]any{
+		"a line":  {"match": is("result"), "answer": answer},
+		"a block": {"match": is("result"), "blocks": map[string]any{"path": []any{"content"}, "each": []any{map[string]any{"answer": answer}}}},
+	} {
+		p, err := load(map[string]any{"requests": map[string]any{"events": []any{asks, rule}}})
+		if err != nil {
+			t.Errorf("%s: Load: %v", name, err)
+			continue
+		}
+		if !p.Requests.ReadsAnswers() || p.Requests.Events[1].ReadsRequest() || p.Requests.Events[0].ReadsAnswers() {
+			t.Errorf("%s: the rules are taken for %+v", name, p.Requests.Events)
+		}
+		dup := p.Clone()
+		read := func(e RequestEvent) *AnswerPaths {
+			if e.Blocks != nil {
+				return e.Blocks.Each[0].Answer
+			}
+			return e.Answer
+		}
+		copied := read(dup.Requests.Events[1])
+		if !reflect.DeepEqual(copied, read(p.Requests.Events[1])) {
+			t.Errorf("%s: its rule's copy is %+v", name, copied)
+		}
+		for _, path := range []Path{copied.ID, copied.Text, copied.Failed} {
+			path[0] = "elsewhere"
+		}
+		if got := read(p.Requests.Events[1]); got.ID[0] != "call" || got.Text[0] != "text" || got.Failed[0] != "failed" {
+			t.Errorf("%s: its rule is %+v, and a copy's change reaches it", name, got)
+		}
+	}
+	without, err := load(nil)
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if without.Requests.ReadsAnswers() || (*Requests)(nil).ReadsAnswers() {
+		t.Error("a record without such a rule is said to show answers")
 	}
 }
 

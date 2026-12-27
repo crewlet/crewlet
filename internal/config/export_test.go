@@ -151,9 +151,5 @@ func Advices() []Advice {
 	return out
 }
 
-// MaxContact is the longest contact agents' email takes, and MaxNeverSend the longest list
-// of what must never leave.
-const (
-	MaxContact   = maxContact
-	MaxNeverSend = maxNeverSend
-)
+// MaxNeverSend is the longest list of what must never leave.
+const MaxNeverSend = maxNeverSend

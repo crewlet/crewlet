@@ -1,0 +1,312 @@
+package ask
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"os"
+	"reflect"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/crewlet/crewlet/internal/codehost"
+	"github.com/crewlet/crewlet/internal/module/ask/asktest"
+	"github.com/crewlet/crewlet/internal/module/host"
+)
+
+const (
+	head = "3f786850e387550fdab836ed7e6dc881de23001b"
+	base = "89e6c98d92887913cadf06b2adb97f26cde4849b"
+)
+
+// coding is a bench whose app hosts the company's code.
+func coding(t *testing.T) *bench {
+	t.Helper()
+	file, err := os.ReadFile("../testdata/meter.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	const token = "    token: {kind: secret, label: Token}\n"
+	return benchOf(t, []byte(strings.Replace(string(file), token, token+"  check: {by: program}\n", 1)+`
+jobs:
+  code_host:
+    by: program
+    called: pull request
+    repositories: "https://code.example.com/{owner}/{name}"
+    changes: "https://code.example.com/{owner}/{name}/pull/{number}"
+    shown: "{repository}#{number}"
+    under: ["{company.org}"]
+`))
+}
+
+// answering has the program answer do with said, and hands each question to seen.
+func (b *bench) answering(do Do, said string, seen func(string)) {
+	b.program[string(do)] = func(_ context.Context, q asktest.Question) (any, error) {
+		if seen != nil {
+			seen(string(q.Raw))
+		}
+		return rawJSON(said), nil
+	}
+}
+
+type rawJSON string
+
+func (r rawJSON) MarshalJSON() ([]byte, error) { return []byte(r), nil }
+
+// everyQuestion asks each question about code once, as ada, and answers its error.
+var everyQuestion = map[Do]func(ctx context.Context, b *bench) error{
+	DoCodeChange: func(ctx context.Context, b *bench) error {
+		return second(b.CodeChange(ctx, "ada", "acme/site", 42, codehost.Want{Files: true}))
+	},
+	DoCodeChecks: func(ctx context.Context, b *bench) error {
+		return second(b.CodeChecks(ctx, "ada", "acme/site", "main", "", true))
+	},
+	DoCodeContains: func(ctx context.Context, b *bench) error {
+		return second(b.CodeContains(ctx, "ada", "acme/site", base, head, ""))
+	},
+	DoCodeMerge: func(ctx context.Context, b *bench) error {
+		return second(b.CodeMerge(ctx, "ada", "acme/site", 42, head, codehost.MethodSquash))
+	},
+	DoCodeRepositories: func(ctx context.Context, b *bench) error { return second(b.CodeRepositories(ctx, "ada")) },
+	DoCodeBranches: func(ctx context.Context, b *bench) error {
+		_, _, err := b.CodeBranches(ctx, "ada", "acme/site")
+		return err
+	},
+}
+
+// TestAQuestionAboutCodeSaysWhatItIsAbout holds each question as a program gets it, which is
+// what a module's author builds on.
+func TestAQuestionAboutCodeSaysWhatItIsAbout(t *testing.T) {
+	for do, c := range map[Do]struct{ asks, answer string }{
+		DoCodeChange:       {`"repository":"acme/site","number":42,"reviews":false,"files":true`, `{"state":"closed","at":"2026-12-26T10:00:00Z"}`},
+		DoCodeChecks:       {`"repository":"acme/site","branch":"main","declared":true`, `{"required":[],"reports":[]}`},
+		DoCodeContains:     {`"repository":"acme/site","ancestor":"` + base + `","commit":"` + head + `"`, `{"contains":true}`},
+		DoCodeMerge:        {`"repository":"acme/site","number":42,"head":"` + head + `","method":"squash"`, `{"commit":"` + base + `"}`},
+		DoCodeRepositories: {`"agent":{"handle":"ada","name":"Ada","settings":{"token":true}}}`, `{"repositories":[]}`},
+		DoCodeBranches:     {`"repository":"acme/site"`, `{"branches":[]}`},
+	} {
+		t.Run(string(do), func(t *testing.T) {
+			b, asked := coding(t), ""
+			b.answering(do, c.answer, func(q string) { asked = q })
+			if err := everyQuestion[do](t.Context(), b); err != nil {
+				t.Fatal(err)
+			}
+			for _, want := range []string{`{"do":"` + string(do) + `"`, `"agent":{"handle":"ada","name":"Ada","settings":{"token":true}}`, c.asks} {
+				if !strings.Contains(asked, want) {
+					t.Errorf("the question is\n%s\nwithout %s", asked, want)
+				}
+			}
+		})
+	}
+	if len(everyQuestion) != 6 {
+		t.Errorf("%d questions are held", len(everyQuestion))
+	}
+}
+
+// TestAChangeIsReadWhole holds that what a program says of a change reaches the engine, its
+// commits by one spelling, and nobody's word on their own change with it.
+func TestAChangeIsReadWhole(t *testing.T) {
+	b := coding(t)
+	b.answering(DoCodeChange, `{"title":"Fix the\n build","state":"merged","at":"2026-12-26T10:00:00Z","author":"Ada-Bot","draft":false,
+		"head":"`+strings.ToUpper(head)+`","base":"release/2.0","merged_as":"`+strings.ToUpper(base)+`","labels":["ops  now"],"added":3,"removed":1,
+		"merges":"held","why":"a review\u202e is missing","waits_for":["bob"],"reviewed":["ada-bot","bob"],"approved":["ADA-BOT"],"merges_itself":true,
+		"paths":["a.go","b.go"],"whole":true}`, nil)
+	got, err := b.CodeChange(t.Context(), "ada", "acme/site", 42, codehost.Want{Reviews: true, Files: true})
+	want := codehost.Facts{Title: "Fix the build", State: codehost.Merged, At: time.Date(2026, 12, 26, 10, 0, 0, 0, time.UTC), Author: "Ada-Bot",
+		Head: head, Base: "release/2.0", MergedAs: base, Labels: []string{"ops  now"}, Added: 3, Removed: 1, Merges: codehost.MergingHeld,
+		Why: "a review is missing", WaitsFor: []string{"bob"}, Reviewed: []string{"bob"}, Approved: []string{}, MergesItself: true,
+		Paths: []string{"a.go", "b.go"}, Whole: true}
+	if err != nil || !reflect.DeepEqual(got, want) {
+		t.Errorf("the change is\n%+v (%v)\nand should be\n%+v", got, err, want)
+	}
+}
+
+// TestALongListOfPathsIsNotWhole holds the one list that may be cut: whoever reads it is
+// told that there are more.
+func TestALongListOfPathsIsNotWhole(t *testing.T) {
+	b := coding(t)
+	b.answering(DoCodeChange, `{"state":"closed","at":"2026-12-26T10:00:00Z","whole":true,"paths":[`+strings.TrimSuffix(strings.Repeat(`"a",`, maxPaths+1), ",")+`]}`, nil)
+	if f, err := b.CodeChange(t.Context(), "ada", "acme/site", 42, codehost.Want{Files: true}); err != nil || f.Whole || len(f.Paths) != maxPaths {
+		t.Errorf("%d paths, whole: %v (%v)", len(f.Paths), f.Whole, err)
+	}
+}
+
+// TestAChecksReportsKeepTheirOrderAndWhoseTheyAre holds what the engine takes the newest
+// word of each reporter from, and leaves its own agents out by.
+func TestAChecksReportsKeepTheirOrderAndWhoseTheyAre(t *testing.T) {
+	b := coding(t)
+	b.answering(DoCodeChecks, `{"required":[{"name":"build","by":"ci"}],"unsaid":true,"reports":[
+		{"name":"build","by":"ci","result":"failed"},{"name":"build","by":"ci","account":"ada-bot","result":"passed"}],
+		"unread":[{"needs":"Checks (Read-only)","unnamed":true}]}`, nil)
+	got, err := b.CodeChecks(t.Context(), "ada", "acme/site", "main", head, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !got.Unsaid || !slices.Equal(got.Required, []codehost.Required{{Name: "build", By: "ci"}}) || len(got.Reports) != 2 ||
+		got.Reports[0].Result != codehost.Failed || got.Reports[1].Account != "ada-bot" || got.Unread[0] != (codehost.Unread{Needs: "Checks (Read-only)", Unnamed: true}) {
+		t.Errorf("the checks are %+v", got)
+	}
+}
+
+// TestAMergeSaysWhatBecameOfIt holds the three ends of a merge the host answered.
+func TestAMergeSaysWhatBecameOfIt(t *testing.T) {
+	for said, want := range map[string]struct {
+		commit string
+		err    error
+	}{
+		`{"commit":"` + strings.ToUpper(base) + `"}`: {commit: base},
+		`{"not_made":"moved"}`:                       {err: codehost.ErrMoved},
+		`{"not_made":"held"}`:                        {err: codehost.ErrHeld},
+	} {
+		b := coding(t)
+		b.answering(DoCodeMerge, said, nil)
+		if commit, err := b.CodeMerge(t.Context(), "ada", "acme/site", 42, head, codehost.MethodMerge); commit != want.commit || !errors.Is(err, want.err) {
+			t.Errorf("%s is %q, %v", said, commit, err)
+		}
+	}
+}
+
+// TestWhatIsNoAnswerAboutCodeIsRefused names one answer for each rule about them.
+func TestWhatIsNoAnswerAboutCodeIsRefused(t *testing.T) {
+	for name, c := range map[string]struct {
+		do         Do
+		said, want string
+	}{
+		"a state of its own":              {DoCodeChange, `{"state":"locked"}`, `whose state is "locked"`},
+		"a merge of its own":              {DoCodeChange, `{"state":"closed","at":"2026-12-26T10:00:00Z","merges":"maybe"}`, `merges "maybe"`},
+		"half a commit":                   {DoCodeChange, `{"state":"open","head":"3f78685","base":"main"}`, "less than its whole id"},
+		"half a merged commit":            {DoCodeChange, `{"state":"merged","merged_as":"3f78685"}`, "less than its whole id"},
+		"an open change without a commit": {DoCodeChange, `{"state":"open","base":"main"}`, "without its newest commit"},
+		"an open change into no branch":   {DoCodeChange, `{"state":"open","head":"` + head + `"}`, "or the branch it goes into"},
+		"a merged change without a time":  {DoCodeChange, `{"state":"merged"}`, "does not say when"},
+		"a closed change without a time":  {DoCodeChange, `{"state":"closed","at":null}`, "does not say when"},
+		"fewer than no lines":             {DoCodeChange, `{"state":"closed","at":"2026-12-26T10:00:00Z","removed":-1}`, "fewer than no lines"},
+		"an account that is none":         {DoCodeChange, `{"state":"closed","at":"2026-12-26T10:00:00Z","author":" "}`, "one that is no id"},
+		"a reviewer that is none":         {DoCodeChange, `{"state":"closed","at":"2026-12-26T10:00:00Z","approved":["bob",""]}`, "one that is no id"},
+		"a label without a name":          {DoCodeChange, `{"state":"closed","at":"2026-12-26T10:00:00Z","labels":[""]}`, "a label or a branch that is no name"},
+		"a key there is not":              {DoCodeChange, `{"state":"closed","at":"2026-12-26T10:00:00Z","mergeable":true}`, "not in the shape of one"},
+		"a result of its own":             {DoCodeChecks, `{"required":[],"reports":[{"name":"build","result":"neutral"}]}`, `a report that says "neutral"`},
+		"a check without a name":          {DoCodeChecks, `{"required":[{"name":""}],"reports":[]}`, "one without a name"},
+		"a report without a name":         {DoCodeChecks, `{"required":[],"reports":[{"name":"","result":"passed"}]}`, "one without a name"},
+		"unread without what it needs":    {DoCodeChecks, `{"required":[],"reports":[],"unread":[{"needs":" "}]}`, "what the account needs for them"},
+		"neither yes nor no":              {DoCodeContains, `{}`, "does not say whether"},
+		"a merge of nothing":              {DoCodeMerge, `{}`, "the commit that the base moved to"},
+		"a merge that was made and not":   {DoCodeMerge, `{"commit":"` + base + `","not_made":"held"}`, "the commit that the base moved to"},
+		"half the merge's commit":         {DoCodeMerge, `{"commit":"3f78685"}`, "the commit that the base moved to"},
+		"a merge not made for its own":    {DoCodeMerge, `{"not_made":"tired"}`, `because it is "tired"`},
+		"a repository in a group":         {DoCodeRepositories, `{"repositories":[{"path":"acme/web/site"}]}`, `lists "acme/web/site"`},
+		"a branch without a name":         {DoCodeBranches, `{"branches":["main",""]}`, "one without a name"},
+		"a refusal without a word":        {DoCodeBranches, `{"refused":{"said":""}}`, "refuses without a word"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			b := coding(t)
+			b.answering(c.do, c.said, nil)
+			if no := failed(t, everyQuestion[c.do](t.Context(), b)); no.Reason != host.Broke || !strings.Contains(no.Why, c.want) {
+				t.Errorf("it is %s: %s, want %q", no.Reason, no.Why, c.want)
+			}
+		})
+	}
+}
+
+// TestALongListAboutCodeIsRefusedWhole holds the lists that are never cut: what is cut off
+// could be the check that failed.
+func TestALongListAboutCodeIsRefusedWhole(t *testing.T) {
+	list := func(one string, n int) string { return strings.TrimSuffix(strings.Repeat(one+",", n), ",") }
+	long := strings.Repeat("x", maxName+1)
+	for name, c := range map[string]struct {
+		do   Do
+		said string
+	}{
+		"labels":       {DoCodeChange, `{"state":"closed","at":"2026-12-26T10:00:00Z","labels":[` + list(`"a"`, maxOf+1) + `]}`},
+		"a label":      {DoCodeChange, `{"state":"closed","at":"2026-12-26T10:00:00Z","labels":["` + long + `"]}`},
+		"accounts":     {DoCodeChange, `{"state":"closed","at":"2026-12-26T10:00:00Z","waits_for":[` + list(`"a"`, maxPeople+1) + `]}`},
+		"reports":      {DoCodeChecks, `{"required":[],"reports":[` + list(`{"name":"a","result":"passed"}`, maxReports+1) + `]}`},
+		"a check":      {DoCodeChecks, `{"required":[{"name":"` + long + `"}],"reports":[]}`},
+		"repositories": {DoCodeRepositories, `{"repositories":[` + list(`{"path":"a/b"}`, maxRepositories+1) + `]}`},
+		"branches":     {DoCodeBranches, `{"branches":[` + list(`"a"`, maxOf+1) + `]}`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			b := coding(t)
+			b.answering(c.do, c.said, nil)
+			if no := failed(t, everyQuestion[c.do](t.Context(), b)); no.Reason != host.Broke {
+				t.Errorf("it is %s: %s", no.Reason, no.Why)
+			}
+		})
+	}
+}
+
+// TestAnAccountThatMayNotIsToldApart holds the three answers that are none, for every
+// question: the account may not have it, the host asks to wait, and any other failure. What
+// comes next differs: another agent is asked, nobody is for now, or it is a fault.
+func TestAnAccountThatMayNotIsToldApart(t *testing.T) {
+	for do, ask := range everyQuestion {
+		t.Run(string(do), func(t *testing.T) {
+			b := coding(t)
+			b.answering(do, `{"refused":{"said":"no such repository","remedy":"add the app to it"}}`, nil)
+			err := ask(t.Context(), b)
+			if no, ok := errors.AsType[*Refused](err); !ok || no.Remedy != "add the app to it" || errors.Is(err, codehost.ErrWait) {
+				t.Errorf("an account that may not is %v", err)
+			}
+
+			busy := func(end func() (any, error)) error {
+				b := coding(t)
+				b.answer = func(w http.ResponseWriter, _ *http.Request) {
+					w.Header().Set("Retry-After", "3600")
+					w.WriteHeader(http.StatusTooManyRequests)
+				}
+				b.program[string(do)] = func(ctx context.Context, q asktest.Question) (any, error) {
+					_, _ = q.Get(ctx, api+"/v1/x", "agent")
+					return end()
+				}
+				return ask(t.Context(), b)
+			}
+			if err := busy(func() (any, error) { return nil, errors.New("too many requests") }); !errors.Is(err, codehost.ErrWait) {
+				t.Errorf("a host that asks to wait is %v", err)
+			}
+			if err := busy(func() (any, error) { return rawJSON(`{"refused":{"said":"later"}}`), nil }); !errors.Is(err, codehost.ErrWait) {
+				t.Errorf("a program that calls that a refusal makes it %v", err)
+			}
+
+			b.program[string(do)] = func(context.Context, asktest.Question) (any, error) { return nil, errors.New("a bug") }
+			if err := ask(t.Context(), b); errors.Is(err, codehost.ErrWait) || failed(t, err).Reason != host.Failed {
+				t.Errorf("any other failure is %v", err)
+			}
+		})
+	}
+}
+
+// TestAMergeGoesOutAsTheAgent holds that a merge is made with the agent's own account, and
+// that nothing else about code changes anything.
+func TestAMergeGoesOutAsTheAgent(t *testing.T) {
+	for _, c := range []struct {
+		do   Do
+		as   string
+		goes bool
+	}{{DoCodeMerge, "agent", true}, {DoCodeMerge, "company", false}, {DoCodeChange, "agent", false}, {DoCodeChecks, "agent", false}} {
+		b := coding(t)
+		b.program[string(c.do)] = func(ctx context.Context, q asktest.Question) (any, error) {
+			_, err := q.Post(ctx, api+"/v1/merge", c.as, map[string]any{}, nil)
+			return rawJSON(`{"refused":{"said":"no"}}`), err
+		}
+		err := everyQuestion[c.do](t.Context(), b)
+		if _, answered := errors.AsType[*Refused](err); answered != c.goes || (b.requests() != "") != c.goes {
+			t.Errorf("%s as %s: the vendor got %q and it came to %v", c.do, c.as, b.requests(), err)
+		}
+	}
+}
+
+// TestAMergeNobodySawTheEndOfSaysSo holds a merge that was sent and has no answer to being
+// one that may have been made.
+func TestAMergeNobodySawTheEndOfSaysSo(t *testing.T) {
+	b := coding(t)
+	b.program[string(DoCodeMerge)] = func(ctx context.Context, q asktest.Question) (any, error) {
+		_, _ = q.Post(ctx, api+"/v1/merge", "agent", map[string]any{}, nil)
+		return nil, errors.New("it crashed")
+	}
+	_, err := b.CodeMerge(t.Context(), "ada", "acme/site", 42, head, codehost.MethodMerge)
+	if _, unfinished := errors.AsType[*Unfinished](err); !unfinished {
+		t.Errorf("it is %v", err)
+	}
+}

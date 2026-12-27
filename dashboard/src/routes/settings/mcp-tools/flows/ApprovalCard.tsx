@@ -29,7 +29,7 @@ export function heldCallFrom(
     server: server.title,
     tool: approval.tool,
     at: approval.at,
-    item: approval.item ? { id: approval.item, key: approval.item } : null,
+    item: approval.work_item,
     args: approval.args,
     acting: approval.acting,
     ...(tool ? { extra: <RiskChips tool={tool} /> } : {}),

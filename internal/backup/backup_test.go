@@ -182,7 +182,7 @@ func service(t *testing.T, db *store.DB, nc *nats.Conn) *backup.Service {
 	t.Helper()
 	fleet := memory.NewFleet()
 	return build(t, backup.Options{
-		Store: db, Estate: backup.HoldsReplicated, Conn: nc, API: jsapi.Embedded(), Timing: soloTiming, NodeID: "node-0", Holds: fleet, Backups: fleet,
+		Store: db, Estate: backup.HoldsReplicated, Conn: nc, API: jsapi.Embedded(), Timing: soloTiming, NodeID: "node-0", Holds: fleet, Register: fleet, Backups: fleet,
 		Now: func() time.Time { return clock },
 	})
 }
@@ -531,7 +531,10 @@ func TestNewRefusesAMissingStoreOrRegister(t *testing.T) {
 		"Logs": {NodeID: "n", Store: db, Estate: held, Holds: fleet, Backups: fleet,
 			Keyring: suiteRing},
 		"Timing": {NodeID: "n", Store: db, Estate: backup.HoldsNodeOnly, Holds: fleet, Backups: fleet,
-			Conn: new(nats.Conn), API: jsapi.Embedded()},
+			Conn: new(nats.Conn), API: jsapi.Embedded(), Register: fleet},
+		// NO NODES' ROWS, on a node that copies the register they are in.
+		"Register": {NodeID: "n", Store: db, Estate: backup.HoldsNodeOnly, Holds: fleet, Backups: fleet,
+			Conn: new(nats.Conn), API: jsapi.Embedded(), Timing: soloTiming},
 		// NO FLEET TIME, on a node whose point every trim ages.
 		"Clock": {NodeID: "n", Store: db, Estate: backup.HoldsNodeOnly, Holds: fleet, Backups: fleet},
 	} {

@@ -11,7 +11,7 @@ func TestSealedNameIsReferenceableAndDistinct(t *testing.T) {
 		{"github", "APP_KEY", "senior-engineer", "GITHUB_APP_KEY_SENIOR_ENGINEER"},
 		{"slack", "BOT_TOKEN", "nova.1", "SLACK_BOT_TOKEN_NOVA_1"},
 		{"gitlab", "TOKEN", "7th", "GITLAB_TOKEN_7TH"},
-		{"cloudflare", "API_TOKEN", "", "CLOUDFLARE_API_TOKEN"},
+		{"gitlab", "ADMIN_TOKEN", "", "GITLAB_ADMIN_TOKEN"},
 	} {
 		got := SealedName(tc.vendor, tc.field, tc.seat)
 		if got != tc.want {

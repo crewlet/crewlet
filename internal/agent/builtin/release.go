@@ -21,6 +21,7 @@ import (
 	"github.com/crewlet/crewlet/internal/gitlet"
 	"github.com/crewlet/crewlet/internal/gitref"
 	"github.com/crewlet/crewlet/internal/mcp"
+	"github.com/crewlet/crewlet/internal/provenance"
 	"github.com/crewlet/crewlet/internal/redact"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/statelog"
@@ -432,8 +433,15 @@ func (t *askToMerge) CallForTurn(ctx context.Context, turn *turnctx.Turn, args m
 	commit, err := t.deps.Hosts.Merge(ctx, handle, a.on, a.head, a.method)
 	host := a.on.Host
 	if no, ok := errors.AsType[*codehost.Forbidden](err); ok {
-		return refused(tools.RefusalForbidden, fmt.Sprintf("%s didn't merge %s: %s doesn't let you, since %s. "+
-			"Nothing was merged.", t.Name(), a.ref, host.Title, no.Remedy)), nil
+		// QUOTED, since a module's program may have said both, or neither.
+		quoted := func(before, words string) string {
+			if words = provenance.Quoted(turn.FenceBoundary(), words, maxModuleSays); words == "" {
+				return ""
+			}
+			return before + words + "."
+		}
+		return refused(tools.RefusalForbidden, t.Name()+" didn't merge "+a.ref+": "+host.Title+" doesn't let you."+
+			quoted(" It says: ", no.Said)+quoted(" What helps: ", no.Remedy)+" Nothing was merged."), nil
 	}
 	switch {
 	case errors.Is(err, codehost.ErrMoved):

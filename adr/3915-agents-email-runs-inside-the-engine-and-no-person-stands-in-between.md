@@ -23,11 +23,16 @@
 the other side's mail server.** Every agent has one address, its handle at a
 domain of the company's. The mail server is processes of the engine's own binary
 that can reach nothing and hold no secret, and only they open what a stranger
-sent. Every message passes fixed rules and then a model of the company's choice,
-in both directions, before it reaches an agent or leaves. No person stands in
-between. The agent that reads is the company's normal one, with every tool it
-always has, so while email is on no agent's commands run on the engine's own
-machine.
+sent. Whatever an agent reads or writes in an email passes fixed rules and then a
+model of the company's choice, in both directions, before it reaches the agent or
+leaves. No person stands in between. The agent that reads is the company's normal
+one, with every tool it always has, so while email is on no agent's commands run
+on the engine's own machine.
+
+What no agent reads or wrote needs no model: a fixed sentence of the engine's
+own, such as the one for whoever waited in vain, and an automatic reply or a
+notice of failed delivery, of which an agent learns that it came and never what
+it says.
 
 One switch in the company document, `email.enabled`, covers all of it. The right
 that every change of the settings needs turns it, and no right of its own does.
@@ -38,9 +43,10 @@ on. It isn't a setting, since it has to hold where a change of the settings can'
 be made or doesn't arrive. A node that hasn't read the switch, the stop or the
 company's hold has no email.
 
-What this forbids: a second way in or out that skips the rules or the checks, a
-setting that turns off one of them alone, code of the engine's own process that
-opens a message, and a check that has a tool or whose silence counts as a yes.
+What this forbids: a way to an agent for a stranger's words, or out for an
+agent's, that skips the rules or the checks, a setting that turns off one of them
+alone, code of the engine's own process that opens a message, and a check that has
+a tool or whose silence counts as a yes.
 
 ## Why the obvious alternative is wrong
 

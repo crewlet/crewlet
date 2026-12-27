@@ -67,6 +67,7 @@ import {
   type DraftUnit,
 } from "./model/draft.ts";
 import { handleProblem, unitKeyProblem } from "./model/identity.ts";
+import { connectionTitle, moduleConnections } from "~/lib/connectedApps.ts";
 import { getPath, isRecord } from "./model/json.ts";
 import { checkedDocument, type BuilderState } from "./model/reducer.ts";
 
@@ -210,7 +211,6 @@ export type Tool =
   | "jira"
   | "confluence"
   | "atlassian"
-  | "cloudflare"
   | "digitalocean"
   | "scaleway"
   | "aws"
@@ -231,7 +231,6 @@ export const TOOL_NAMES: Readonly<Record<Tool, string>> = {
   jira: "Jira",
   confluence: "Confluence",
   atlassian: "Atlassian",
-  cloudflare: "Cloudflare",
   digitalocean: "DigitalOcean",
   scaleway: "Scaleway",
   aws: "AWS",
@@ -459,9 +458,6 @@ const VENDOR_LANES = {
  * every seat of a company that connected the tool sends somebody to
  * decommission an account that does not exist.
  *
- * NOTHING FOR CLOUDFLARE: a seat's token is all it has there, and the engine
- * deletes it once the seat is off or gone, so nothing is left to decommission.
- *
  * NOTHING FOR DIGITALOCEAN: a seat's token is all it has there, and Crewlet
  * revokes it itself once the seat is off or gone, so nothing is left to
  * decommission.
@@ -525,23 +521,12 @@ export function moduleAccounts(
   for (const { name, module } of moduleConnections(state.draft.company)) {
     if (getPath(seat.data, ["integrations", name, "enabled"]) !== true) continue;
     const row = installed?.find((m) => m.name === module);
-    const where = row ? (name === module ? row.title : `${row.title} (${name})`) : name;
+    const where = row ? connectionTitle({ name, module }, row.title) : name;
     if (!row) out.left.push(`its account at ${where}, if it has one`);
     else if (row.asks.accounts) out.turnedOff.push(where);
     else if (row.asks.secrets.some((s) => s.agents)) out.left.push(`its account at ${where}`);
   }
   return out;
-}
-
-/** The company's connections to installed modules, each naming its own or bearing its name. */
-export function moduleConnections(company: CompanyDocument): { name: string; module: string }[] {
-  const modules = getPath(company, ["modules"]);
-  if (!isRecord(modules)) return [];
-  return Object.entries(company.integrations ?? {}).flatMap(([name, block]) => {
-    const named = getPath(block, ["module"]);
-    const module = typeof named === "string" && named !== "" ? named : name;
-    return Object.hasOwn(modules, module) ? [{ name, module }] : [];
-  });
 }
 
 // ---------------------------------------------------------------------------

@@ -24,7 +24,7 @@ const whole = `{
 	"changes": [{
 		"about": "Search", "to": "raise it?",
 		"fields": [{"name": "most", "label": "Limit", "before": "40", "after": "50"}, {"name": "held", "before": "", "after": "no"}],
-		"text": "Hello,\n\nthere", "at_most": 13,
+		"text": "Grüße,\n\nthere", "at_most": 13,
 		"answers": {"excerpt": "Great\napp", "rating": 5, "author": "Ana"}
 	}],
 	"notes": ["It ran out at\tnoon."],
@@ -82,7 +82,7 @@ func TestAPlanIsReadWhole(t *testing.T) {
 		t.Errorf("it is read as %+v", p)
 	}
 	c := p.Changes[0]
-	if c.About != "Search" || c.To != "raise it" || c.Text != "Hello,\n\nthere" || c.AtMost != 13 || len(c.Fields) != 2 ||
+	if c.About != "Search" || c.To != "raise it" || c.Text != "Grüße,\n\nthere" || c.AtMost != 13 || len(c.Fields) != 2 ||
 		c.Fields[0] != (PlanField{Name: "most", Label: "Limit", Before: "40", After: "50"}) || *c.Answers != (Answered{Excerpt: "Great app", Rating: 5, Author: "Ana"}) {
 		t.Errorf("its change is read as %+v, which answers %+v", c, c.Answers)
 	}
@@ -121,6 +121,22 @@ func TestAProgramRefusesACallBeforeAnybodyIsAsked(t *testing.T) {
 	}
 }
 
+// A CALL THAT COMES TO MORE THAN ITS TOOL ASKS FOR IS REFUSED, and the program is not at
+// fault: what a call comes to can depend on what is there. Whoever reads a refusal reads it.
+func TestACallAboveItsToolIsRefused(t *testing.T) {
+	b := newBudget(t, growth.ClassPublic)
+	p, err := b.plan(t, json.RawMessage(whole))
+	if above, ok := errors.AsType[*Above](err); !ok || p != nil || *above != (Above{Class: growth.ClassSpend, Most: growth.ClassPublic}) {
+		t.Fatalf("it says %v, %v", p, err)
+	}
+	if no, ok := errors.AsType[*Refused](err); !ok || no.Said != "This call is spend, and its tool asks an administrator for public at most." {
+		t.Errorf("it is refused with %v", no)
+	}
+	if run, ok := errors.AsType[*host.RunError](err); ok {
+		t.Errorf("it is the program's fault: %v", run)
+	}
+}
+
 // A PLAN SOMEBODY CAN ALLOW SAYS WHAT IT IS, and what can't be read, or could not be sent,
 // is no plan. The author of the program is told what is missing.
 func TestAPlanNobodyCouldAllowIsNone(t *testing.T) {
@@ -132,7 +148,6 @@ func TestAPlanNobodyCouldAllowIsNone(t *testing.T) {
 		"no class":              {map[string]any{"class": nil}, `has the class "", and a plan's is "operate", "public", "spend" or "admin"`},
 		"a class of its own":    {map[string]any{"class": "fun"}, `has the class "fun"`},
 		"one that only reads":   {map[string]any{"class": "read"}, `has the class "read"`},
-		"more than it may ask":  {map[string]any{"class": "admin"}, "the file says that budget asks for spend at most"},
 		"no word of what":       {map[string]any{"to": " . "}, "does not say what the call does"},
 		"nothing that changes":  {map[string]any{"changes": nil}, "does not say what changes"},
 		"an empty change":       {map[string]any{"changes": []any{map[string]any{}}}, "has a change that says nothing"},
@@ -153,6 +168,8 @@ func TestAPlanNobodyCouldAllowIsNone(t *testing.T) {
 		"a method of its own": {map[string]any{"writes": []any{map[string]any{"method": "MOVE", "url": api, "as": "company"}}}, "a request's method is one of"},
 		"a path that is none": {map[string]any{"writes": []any{map[string]any{"method": "POST", "url": api, "as": "company", "answer": map[string]any{"id": "a..b"}}}},
 			`has the agent read "id" at "a..b"`},
+		"an answer under no name": {map[string]any{"writes": []any{map[string]any{"method": "POST", "url": api, "as": "company", "answer": map[string]any{"The id": "id"}}}},
+			`has the agent read "The id" at "id"`},
 		"a secret in a body": {map[string]any{"writes": []any{map[string]any{"method": "POST", "url": api, "as": "company",
 			"body": []any{map[string]any{"secret": "company.admin_key", "in": "json"}}}}}, "has a request that is not sent"},
 		"a file nobody has": {map[string]any{"writes": []any{map[string]any{"method": "POST", "url": api, "as": "company",
@@ -163,6 +180,8 @@ func TestAPlanNobodyCouldAllowIsNone(t *testing.T) {
 			`the question is not about an agent "ops"`},
 		"more than anybody reads": {map[string]any{"writes": []any{map[string]any{"method": "POST", "url": api, "as": "company",
 			"body": []any{strings.Repeat("a", maxSent)}}}}, "sends more than 256 KiB"},
+		"more than that together": {map[string]any{"writes": slices.Repeat([]any{map[string]any{"to": "a", "method": "POST", "url": api, "as": "company",
+			"body": []any{strings.Repeat("a", maxSent/4)}}}, 4)}, "sends more than 256 KiB"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			var said map[string]any
@@ -185,6 +204,26 @@ func TestAPlanNobodyCouldAllowIsNone(t *testing.T) {
 	if p, err := b.plan(t, json.RawMessage(`{"class":"operate","to":"pause it","writes":[{"method":"POST","url":"`+api+`","as":"company"}]}`)); err != nil ||
 		p.Class != growth.ClassOperate || p.Writes[0].To != "" {
 		t.Errorf("a pause that nobody has to allow is read as %+v, %v", p, err)
+	}
+}
+
+// ONLY A REASON THAT AN ADMINISTRATOR READS IS THE ENGINE'S: a tool that asks nobody may
+// have an argument of that name, and its program is given it like any other.
+func TestAReasonOfTheToolsOwnIsItsPrograms(t *testing.T) {
+	b := newBench(t, `args: {month: {about: "The month, such as 2026-11"}}`, "args: {reason: {about: What it is for}}")
+	var given map[string]any
+	b.program["tool"] = func(_ context.Context, q asktest.Question) (any, error) {
+		var asked ToolQuestion
+		err := q.Into(&asked)
+		given = asked.Args
+		return ToolAnswer{}, err
+	}
+	tool, _ := b.Definition.Tool("usage")
+	if _, err := b.Tool(t.Context(), "ada", tool, map[string]any{module.AskReason: "The report."}); err != nil {
+		t.Fatal(err)
+	}
+	if given[module.AskReason] != "The report." {
+		t.Errorf("the program is given %v", given)
 	}
 }
 

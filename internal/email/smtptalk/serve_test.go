@@ -190,9 +190,7 @@ func TestNothingIsAYesBeforeTheDoorSaidSo(t *testing.T) {
 			<-thinks
 			return answer
 		}
-		s := talking(t, mx, door)
-		s.lines("EHLO client.example", "MAIL FROM:<>", "RCPT TO:<maya@mx.example.com>", "DATA")
-		s.hears("220 ", "250-", "250-", "250-", "250-", "250 ", "250 ", "250 ", "354 ")
+		s := begun(t, door)
 		s.lines("Subject: x", "", ".")
 		s.hears()
 		if len(door.mails) != 1 || door.mails[0].err != nil {
@@ -284,6 +282,73 @@ func TestTheOrderOfCommands(t *testing.T) {
 	}
 }
 
+// TestAClientOfAnotherProtocol: whoever can choose where another server sends a request, and
+// what stands in it, could write from that server, whose address speaks for its domains. What
+// such a client says before the talk in its request is no command, and ends it, also where
+// it waited for the greeting.
+func TestAClientOfAnotherProtocol(t *testing.T) {
+	const talk = "EHLO client.example\r\nMAIL FROM:<ann@client.example>\r\nRCPT TO:<maya@mx.example.com>\r\nDATA\r\nSubject: x\r\n.\r\nNOOP\r\n"
+	for name, test := range map[string]struct{ before, hears string }{
+		"HTTP":                      {"POST / HTTP/1.1\r\nHost: mx.example.com:25\r\n\r\n", "421 4.5.1 "},
+		"HTTP, and a word of ours":  {"NOOP / HTTP/1.1\r\nHost: mx.example.com:25\r\n\r\n", "421 4.5.1 "},
+		"HTTP, and a hello":         {"EHLO / HTTP/1.1\r\nHost: mx.example.com:25\r\n\r\n", "421 4.5.0 "},
+		"FTP":                       {"USER anonymous\r\n", "421 4.5.1 "},
+		"TLS":                       {"\x16\x03\x01\x02\x00\x01\x00\x01\xfc\x03\x03\r\n", "421 4.5.1 "},
+		"nothing in the first line": {"\r\n", "421 4.5.1 "},
+	} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				door := &record{}
+				s := talking(t, mx, door)
+				for line := range strings.SplitAfterSeq(test.before+talk, "\r\n") {
+					s.says(line)
+				}
+				_ = s.ended()
+				if heard := s.heard.String(); !strings.Contains(heard, "\r\n"+test.hears) {
+					t.Errorf("the client hears %q, want its last line to be %q", heard, test.hears)
+				}
+				if len(door.asked) != 1 {
+					t.Errorf("the door was asked %q, want nothing behind the greeting", door.asked)
+				}
+			})
+		})
+	}
+}
+
+// TestAClientThatDoesNotListen: a client waits for the greeting (RFC 5321 section 4.3.1), and
+// behind EHLO, HELO and DATA for its answer (RFC 2920 section 3.1). One that has said more by
+// then has written its talk down beforehand, and brings no message, also where it reckoned
+// what the server reads at once and filled that.
+func TestAClientThatDoesNotListen(t *testing.T) {
+	t.Run("the greeting", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			s := connected(t, mx, &record{})
+			s.lines("EHLO client.example")
+			s.hears("421 4.5.0 ")
+			_ = s.ended()
+		})
+	})
+	const mail, rcpt = "MAIL FROM:<>", "RCPT TO:<maya@mx.example.com>"
+	fill := func(lines ...string) string {
+		return strings.Repeat(" ", 2048-len(strings.Join(lines, "\r\n")+"\r\n"))
+	}
+	for name, script := range map[string][]string{
+		"EHLO":           {"S: 220 ", "C: EHLO client.example", "C: " + mail},
+		"HELO":           {"S: 220 ", "C: HELO client.example", "C: " + mail},
+		"EHLO, one read": {"S: 220 ", "C: EHLO client.example" + fill("EHLO client.example"), "C: " + mail},
+		"DATA":           after("C: "+mail, "C: "+rcpt, "C: DATA", "C: Subject: x", "C: .", "S: 250 ", "S: 250 "),
+		"DATA, one read": after("C: "+mail, "C: "+rcpt+fill(mail, rcpt, "DATA"), "C: DATA", "C: Subject: x", "C: .", "S: 250 ", "S: 250 "),
+	} {
+		t.Run(name, func(t *testing.T) {
+			door := &record{}
+			converse(t, mx, door, append(script, "S: 421 4.5.0 ", "S: END")...)
+			if slices.Contains(door.asked, "message") {
+				t.Error("the door was handed a message whose sender did not wait to be asked for it")
+			}
+		})
+	}
+}
+
 // TestWhatIsOfferedAndWhatNot: CHUNKING, SMTPUTF8, AUTH and the rest are not in the
 // answer to EHLO, and asking for them anyway changes nothing.
 func TestWhatIsOfferedAndWhatNot(t *testing.T) {
@@ -306,9 +371,9 @@ func TestWhatIsOfferedAndWhatNot(t *testing.T) {
 	}
 }
 
-// TestParameters: SIZE and BODY are read, and any other is refused with 555, where the
-// door is not even asked.
-func TestParameters(t *testing.T) {
+// TestOnlySIZEAndBODYAreTaken: any other parameter is refused with 555, and the door is not
+// even asked.
+func TestOnlySIZEAndBODYAreTaken(t *testing.T) {
 	for params, want := range map[string]string{
 		"":                                "250 ",
 		" SIZE=26214400":                  "250 ",
@@ -343,9 +408,9 @@ func TestParameters(t *testing.T) {
 	)...)
 }
 
-// TestAddresses: what mailtext refuses is refused here, with a code that says which
-// address it was, and the two that have no domain are the ones the standard names.
-func TestAddresses(t *testing.T) {
+// TestWhatMailtextRefusesIsRefusedHere, with a code that says which address it was. The two
+// that have no domain are the ones the standard names.
+func TestWhatMailtextRefusesIsRefusedHere(t *testing.T) {
 	for text, want := range map[string]struct{ mail, rcpt string }{
 		"<ann@client.example>":              {"250 ", "250 "},
 		" <ann@client.example>":             {"250 ", "250 "},
@@ -384,9 +449,9 @@ func TestAddresses(t *testing.T) {
 	converse(t, mx, &record{}, after("C: MAIL <>", "S: 501 ", "C: MAIL", "S: 501 ", "C: MAIL TO:<a@b.example>", "S: 501 ")...)
 }
 
-// TestHello: the name is handed on as it was said, whatever it is, and is one word of
-// printable ASCII, no longer than a domain can be.
-func TestHello(t *testing.T) {
+// TestAHelloIsOneWordOfPrintableASCII, no longer than a domain can be, and is handed on as
+// it was said.
+func TestAHelloIsOneWordOfPrintableASCII(t *testing.T) {
 	for name, want := range map[string]string{
 		"client.example": "250 ", "[192.0.2.7]": "250 ", "localhost": "250 ", "%x$(id)": "250 ",
 		"": "501 ", "two words": "501 ",
@@ -430,7 +495,12 @@ func TestTheReceivedLine(t *testing.T) {
 				client, conn := newFar(t)
 				done := make(chan error, 1)
 				go func() { done <- mx.Serve(t.Context(), conn, netip.MustParseAddr(test.client), door) }()
-				client.lines(test.hello, "MAIL FROM:<>", "RCPT TO:<maya@mx.example.com>", "DATA", "Received: x", "", ".", "QUIT")
+				client.watched()
+				client.lines(test.hello)
+				client.watched()
+				client.lines("MAIL FROM:<>", "RCPT TO:<maya@mx.example.com>", "DATA")
+				client.watched()
+				client.lines("Received: x", "", ".", "QUIT")
 				if err := <-done; err != nil {
 					t.Fatalf("Serve: %v", err)
 				}
@@ -491,11 +561,13 @@ func TestAnErrorHoldsNoWordOfAStranger(t *testing.T) {
 		"unknown commands": slices.Repeat([]string{word}, 21),
 		"a long line":      {strings.Repeat(word, 1000)},
 		"a bare LF":        {word + "\n" + word},
-		"many messages":    slices.Concat([]string{"EHLO " + word}, slices.Repeat([]string{"MAIL FROM:<" + word + "@b.example>", "RSET"}, 11)),
+		"many messages":    slices.Repeat([]string{"MAIL FROM:<" + word + "@b.example>", "RSET"}, 11),
 	} {
 		t.Run(name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				s := talking(t, mx, &record{})
+				s.lines("EHLO " + word)
+				s.watched()
 				s.lines(lines...)
 				if err := s.ended(); err == nil || strings.Contains(err.Error(), word) {
 					t.Errorf("Serve says %v, want an error without a word of the client's", err)
@@ -503,6 +575,13 @@ func TestAnErrorHoldsNoWordOfAStranger(t *testing.T) {
 			})
 		})
 	}
+	synctest.Test(t, func(t *testing.T) {
+		s := talking(t, mx, &record{})
+		s.lines(word)
+		if err := s.ended(); err == nil || strings.Contains(err.Error(), word) {
+			t.Errorf("Serve says %v to a client of another protocol, want an error without a word of its", err)
+		}
+	})
 	synctest.Test(t, func(t *testing.T) {
 		s := talking(t, mx, &record{})
 		s.hears("220 ")

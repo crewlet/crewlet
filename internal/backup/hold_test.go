@@ -442,7 +442,7 @@ func TestALogWhoseRecordsWereReplacedIsBackedUp(t *testing.T) {
 		fleet := memory.NewFleet()
 		_, err := build(t, backup.Options{
 			Store: db, Estate: backup.HoldsReplicated, Conn: nc, API: jsapi.Embedded(), Timing: soloTiming,
-			NodeID: "node-0", Holds: fleet, Backups: fleet, Now: func() time.Time { return clock },
+			NodeID: "node-0", Holds: fleet, Register: fleet, Backups: fleet, Now: func() time.Time { return clock },
 			Logs: append(suiteLogs(), spec.Name),
 			GoneBelow: func(_ context.Context, stream string, at statelog.FileCursor, first, last uint64) (uint64, error) {
 				if stream != spec.Name || at.Position.Seq != 10 || first != 40 || last != 40 {

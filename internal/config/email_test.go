@@ -2,7 +2,6 @@ package config_test
 
 import (
 	"encoding/json"
-	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -72,8 +71,8 @@ func oneProblem(t *testing.T, problems []config.Problem, path, kind, says string
 }
 
 // EACH SETTING OF AGENTS' EMAIL IS HELD TO WHAT IT NAMES, at its own field and whether or
-// not email is on: names other mail servers can look up, a contact that is not the thing
-// it stands in for, and an agent who reads for postmaster.
+// not email is on: names other mail servers can look up, a contact that a stranger can use
+// and that is not the thing it stands in for, and an agent who reads for postmaster.
 //
 // Mutation: drop any one arm of config's validateNames, validateContact or
 // validatePostmaster, and its case is admitted.
@@ -93,6 +92,10 @@ func TestAnEmailSettingIsRefusedAtItsOwnField(t *testing.T) {
 		"a domain too long":          {"{domain: " + domainOf(email.MaxDomain+1) + "}", "domain", "out_of_range", "an agent whose handle has 64 letters would have no address"},
 		"a server name of one name":  {"{server_name: mx}", "server_name", "shape", "is not a name on the internet"},
 		"a server name nobody owns":  {"{server_name: co.uk}", "server_name", "unknown_value", "many owners' domains share"},
+		"a domain for tests":         {"{domain: agents.test}", "domain", "unknown_value", "no other mail server can look"},
+		"a domain that never is":     {"{domain: agents.invalid}", "domain", "unknown_value", "no other mail server can look"},
+		"a domain of one's network":  {"{domain: agents.internal}", "domain", "unknown_value", "no other mail server can look"},
+		"a server of one's network":  {"{server_name: mx.agents.local}", "server_name", "unknown_value", "no other mail server can look"},
 		"the server called the same": {"{domain: agents.example.com, server_name: Agents.Example.com}", "server_name", "conflict", "is the domain itself"},
 		"a contact not encrypted":    {"{contact: 'http://example.com/contact'}", "contact", "shape", "is neither an https address"},
 		"a contact in one's network": {"{contact: 'https://localhost/contact'}", "contact", "shape", "is neither an https address"},
@@ -101,6 +104,11 @@ func TestAnEmailSettingIsRefusedAtItsOwnField(t *testing.T) {
 		"a telephone number":         {"{contact: '+49 30 1234567'}", "contact", "shape", "is neither an https address"},
 		"a contact of two lines":     {`{contact: "https://example.com/contact\r\n250 ok"}`, "contact", "shape", "is neither an https address"},
 		"a contact with a space":     {"{contact: 'https://example.com/con tact'}", "contact", "shape", "is neither an https address"},
+		"a contact at no port":       {"{contact: 'https://example.com:0/contact'}", "contact", "shape", "is neither an https address"},
+		"a contact past every port":  {"{contact: 'https://example.com:65536/contact'}", "contact", "shape", "is neither an https address"},
+		"a page of one's network":    {"{contact: 'https://intranet.local/contact'}", "contact", "unknown_value", "nobody outside your network can reach"},
+		"an address of one's network": {"{contact: help@mail.internal}", "contact", "unknown_value",
+			"the ending of mail.internal is set aside"},
 		"a contact too long": {"{contact: 'https://example.com/" + strings.Repeat("c", 235) + "'}", "contact", "out_of_range",
 			"at most 254 fit"},
 		"a contact at the agents' domain": {"{domain: agents.example.com, contact: help@Agents.example.com}", "contact",
@@ -137,10 +145,10 @@ func TestAnEmailSettingWrittenRightIsAdmitted(t *testing.T) {
 	const maya = "\nroles: [{name: Maya}]\nunits: [{name: Ops, id: ops, roles: [{name: Watch, handle: watch-1}]}]"
 	for _, doc := range []string{
 		"{}", "{enabled: false}", "{domain: agents.example.com}", "{domain: Agents.Example.COM}",
-		"{domain: xn--mller-kva.example}", "{domain: agents.github.io}", "{domain: agents.internal}",
+		"{domain: xn--mller-kva.example}", "{domain: agents.github.io}",
 		"{domain: " + domainOf(email.MaxDomain) + "}", "{server_name: mx.example.net}",
 		"{domain: agents.example.com, server_name: mx.agents.example.com}",
-		"{contact: 'https://example.com'}", "{contact: 'https://example.com:8443/contact?from=mail#form'}",
+		"{contact: 'https://example.com'}", "{contact: 'https://example.com:65535/contact?from=mail#form'}",
 		"{contact: 'https://example.com/" + strings.Repeat("c", 234) + "'}",
 		"{domain: agents.example.com, contact: help@example.com}",
 		"{domain: agents.example.com, contact: help@support.agents.example.com}",
@@ -184,18 +192,20 @@ func TestEmailOnAsksForEverythingItRunsWith(t *testing.T) {
 }
 
 // THIS VERSION REFUSES EMAIL ITSELF, AND NOTHING ELSE OF A COMPANY THAT HAS ALL OF IT,
-// and says so wherever somebody reads about the switch: the refusal's words for a person,
-// the setting's own, the docs, an example answer among them, and the package's doc. A
-// revision that holds it all the same (a peer of another version wrote it) runs without
-// email.
+// after whatever else is wrong anywhere in the company, and says so wherever somebody
+// reads about the switch: the refusal's words for a person, the setting's own, the docs,
+// an example answer among them, and the package's doc. A revision that holds it all the
+// same (a peer of another version wrote it) runs without email.
 //
 // Mutation: turn config's emailRuns on, and what still says that email can't run is
-// named here.
+// named here; or judge email before another part of the company.
 func TestThisVersionRefusesToTurnEmailOn(t *testing.T) {
 	t.Parallel()
 	if problems := emailProblems(t, emailCompany); len(problems) > 0 {
 		t.Errorf("a company with all email needs is refused for more than having it on: %+v", problems)
 	}
+	oneProblem(t, emailProblems(t, emailCompany+"assistant: {model: ghost}\n"), "assistant.model", "unknown_value",
+		`"ghost" is not a configured provider`)
 	company := parsed(t, emailCompany)
 	if company.EmailOn() != config.EmailRuns() {
 		t.Errorf("email is on: %t, want %t", company.EmailOn(), config.EmailRuns())
@@ -418,23 +428,41 @@ func unset(v reflect.Value) []string {
 	return out
 }
 
-// THE SCHEMA'S LENGTHS ARE VALIDATION'S, so an editor and a write agree on them.
+// THE SCHEMA'S LENGTHS ARE VALIDATION'S, so an editor and a write agree on them: a text as
+// long as the schema takes is admitted, and one letter more is refused.
 //
-// Mutation: set a tag's maxlen to a figure its constant does not carry.
+// Mutation: set a tag's maxlen to another figure than its rule's.
 func TestEmailsLengthsInTheSchemaAreTheRules(t *testing.T) {
 	t.Parallel()
-	for _, want := range []struct {
-		block reflect.Type
-		field string
-		max   int
+	for _, tc := range []struct {
+		block     reflect.Type
+		field, at string
+		of        func(n int) string
 	}{
-		{reflect.TypeFor[config.Email](), "Domain", email.MaxDomain},
-		{reflect.TypeFor[config.Email](), "Contact", config.MaxContact},
-		{reflect.TypeFor[config.EmailChecks](), "NeverSend", config.MaxNeverSend},
+		{reflect.TypeFor[config.Email](), "Domain", "domain", domainOf},
+		{reflect.TypeFor[config.Email](), "ServerName", "server_name", domainOf},
+		{reflect.TypeFor[config.Email](), "Contact", "contact", func(n int) string {
+			const page = "https://example.com/"
+			return page + strings.Repeat("c", n-len(page))
+		}},
+		{reflect.TypeFor[config.EmailChecks](), "NeverSend", "checks.never_send", func(n int) string { return strings.Repeat("n", n) }},
 	} {
-		f, ok := want.block.FieldByName(want.field)
-		if tag := f.Tag.Get("js"); !ok || tag != fmt.Sprintf("maxlen=%d", want.max) {
-			t.Errorf("%s's schema says %q, want maxlen=%d", want.field, tag, want.max)
+		f, _ := tc.block.FieldByName(tc.field)
+		longest, err := strconv.Atoi(strings.TrimPrefix(f.Tag.Get("js"), "maxlen="))
+		if err != nil {
+			t.Fatalf("%s's schema says %q, want its longest", tc.field, f.Tag.Get("js"))
+		}
+		for n, refused := range map[int]bool{longest: false, longest + 1: true} {
+			// `checks.never_send: x` as `{checks: {never_send: x}}`.
+			block, inside, nested := strings.Cut(tc.at, ".")
+			doc := "{" + block + ": " + tc.of(n) + "}"
+			if nested {
+				doc = "{" + block + ": {" + inside + ": " + tc.of(n) + "}}"
+			}
+			problems := emailProblems(t, "name: Acme\nemail: "+doc)
+			if at := len(problems) == 1 && problems[0].Path == "email."+tc.at; at != refused || !refused && len(problems) > 0 {
+				t.Errorf("%s of %d characters: %+v, want it refused: %t", tc.at, n, problems, refused)
+			}
 		}
 	}
 }

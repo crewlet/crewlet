@@ -2,6 +2,7 @@ package config
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -434,6 +435,8 @@ type idleWords struct {
 	// refused is what the ceiling would refuse, counted why the company's counts
 	// it too, and held who a lower ceiling holds to a share.
 	refused, counted, held string
+	// lower is what to do about it, "Remove it, or lower it" where it is empty.
+	lower string
 }
 
 // sentence is the one wording of an idle ceiling.
@@ -445,9 +448,10 @@ func (i IdleCeiling) sentence(w idleWords) string {
 	}
 	return fmt.Sprintf(
 		"%s.%s (%d) is at or above %s, so it can never refuse %s: %s, so the "+
-			"company's ceiling is reached first. Remove it, or lower it below %d "+
+			"company's ceiling is reached first. %s below %d "+
 			"to hold %s to a share of the company's",
-		w.key, i.Window, i.Ceiling, reason, w.refused, w.counted, i.Limit, w.held)
+		w.key, i.Window, i.Ceiling, reason, w.refused, w.counted,
+		cmp.Or(w.lower, "Remove it, or lower it"), i.Limit, w.held)
 }
 
 // budgetWarnings is every ceiling in the company that can never refuse a

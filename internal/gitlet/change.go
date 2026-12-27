@@ -488,19 +488,20 @@ func textProblem(s string, bound int, name string) string {
 	return ""
 }
 
-// workItemProblem is why w is no work item a change may carry, or "": a known
-// backend, an id, and every field a label ([labelProblem]), the bound a push's
-// run holds its labels to, so a stamping site fits them through
+// workItemProblem is why w is no work item a change may carry, or "": a name a
+// tracker can have, an id, and every field a label ([labelProblem]), the bound a
+// push's run holds its labels to, so a stamping site fits them through
 // [FitProvenance] as it fits a run's.
 func workItemProblem(w types.WorkItem) string {
 	if !w.Backend.Valid() {
-		return fmt.Sprintf("backend: %q is no tracker a work item lives in", w.Backend)
+		return fmt.Sprintf("backend: %q names no tracker: small letters, digits and underscores after a letter",
+			w.Backend)
 	}
 	if w.ID == "" {
 		return "id: a work item is named by its id, its identity in its tracker"
 	}
 	for _, f := range []struct{ name, value string }{
-		{"id", w.ID}, {"key", w.Key}, {"project", w.Project},
+		{"backend", string(w.Backend)}, {"id", w.ID}, {"key", w.Key}, {"project", w.Project},
 	} {
 		if why := labelProblem(f.value); why != "" {
 			return f.name + ": " + why

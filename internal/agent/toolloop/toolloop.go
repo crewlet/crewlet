@@ -298,6 +298,11 @@ func (r ToolResult) Unknown() bool {
 	return mcp.UnknownOf(mcp.Result{Output: r.Output, Failed: r.Failed, Cause: r.Cause})
 }
 
+// OriginHarness is the origin of the harness's own tools, beside the registry's: it
+// runs them itself, and their calls are kept where its record shows the answers
+// ([llm.ServeOptions.RecordsAnswers]).
+const OriginHarness = "harness"
+
 // Execution records one tool call for the prior-work ledger and the phase
 // record. It is the engine's own account of what ran, which is what makes a
 // self-iterate round able to tell a delivery that already fired from one the
@@ -318,10 +323,11 @@ type Execution struct {
 
 	// OutputBytes is the whole output's size where Output is only its opening,
 	// ending in the marker of the record that cut it: an executor run's call
-	// its log kept cut (internal/sandbox's BridgeCall.OutputBytes). 0 where
-	// Output is whole. Set by the run's collection alone. A record that
-	// redacts Output reads that opening only as far as its redaction settles:
-	// a credential the cut ran across left a head no rule knows.
+	// its log kept cut (internal/sandbox's BridgeCall.OutputBytes), and an
+	// answer of the harness's own tools ([llm.CallAnswer.Bytes]). 0 where Output
+	// is whole. A record that redacts Output reads that opening only as far as
+	// its redaction settles: a credential the cut ran across left a head no rule
+	// knows.
 	OutputBytes int
 
 	// Images is what the answer's images were, by type and size: the bytes
@@ -342,7 +348,8 @@ type Execution struct {
 	Duration  time.Duration
 
 	// Origin and Server are [ToolResult.Origin] and [ToolResult.Server]:
-	// who answered the call, empty when nobody did.
+	// who answered the call, [OriginHarness] the harness itself, and empty when
+	// nobody did.
 	Origin string
 	Server string
 
@@ -538,8 +545,9 @@ type RunningCall struct {
 	Round int
 	Name  string
 	Args  map[string]any
-	// StartedAt is when it was handed to the surface, in UTC — what a
-	// reader subtracts from now to say "running for 2m 41s".
+	// StartedAt is when it was handed to the surface, or when the harness was
+	// seen running it itself, in UTC — what a reader subtracts from now to say
+	// "running for 2m 41s".
 	StartedAt time.Time
 }
 

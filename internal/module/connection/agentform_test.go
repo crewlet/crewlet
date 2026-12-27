@@ -228,3 +228,17 @@ func TestWhichModuleHasSomethingForEachAgent(t *testing.T) {
 		}
 	}
 }
+
+// A STEP NAMES THE AGENT'S LEVEL and what to tick for it, as it is chosen now.
+func TestAStepNamesWhatToTickForTheLevel(t *testing.T) {
+	t.Parallel()
+	file := strings.NewReplacer("label: Read, is: viewer", "label: Read, is: viewer, permissions: [ticket:read]",
+		"is: [agent, lead]", "is: [agent, lead], permissions: [ticket:write]",
+		"is: OWNER,", "is: OWNER, permissions: [user:write],",
+		"create a token for {agent.queue}.", "create a token for {agent.level}. Tick {agent.permissions}, and not {agent.never}.").Replace(deskLevels(t))
+	c := connected(t, file, "integrations: {desk: {settings: {url: \"${DESK}\"}}}\nroles: [{name: Ada, integrations: {desk: {enabled: true, level: answer}}}]\n")
+	said, _ := json.Marshal(c.Steps("ada", variables{"DESK": "https://desk.example.com"}.read))
+	if want := "create a token for Answer. Tick ticket: read, write, and not user: write."; !strings.Contains(string(said), want) {
+		t.Errorf("the step says %s, want %q", said, want)
+	}
+}

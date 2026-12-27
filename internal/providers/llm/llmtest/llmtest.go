@@ -23,6 +23,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -91,6 +92,10 @@ type Call struct {
 	// its fetch — which its record shows and which it runs itself: it never
 	// reaches the host's session.
 	Native bool
+
+	// Answer is what the record shows a Native call was answered, once it has run
+	// ([Script.RecordsAnswers]); nil is a call its record never shows answered.
+	Answer *llm.CallAnswer
 
 	// Unknown makes the call one the harness answers itself, having no tool of
 	// that name: its record shows a call of the host's, which never arrives.
@@ -191,6 +196,10 @@ type Script struct {
 	// its calls, its cost — only once the response's calls have run, as
 	// OpenCode's does, and says so to the host.
 	LateRecord bool
+
+	// RecordsAnswers makes the harness one whose record shows what its own tools
+	// answered ([Call.Answer]), and says so to the host.
+	RecordsAnswers bool
 
 	// NumberedRequests makes the harness one whose requests are numbered from one
 	// in every run — as a backend numbers the requests of a harness whose record
@@ -326,7 +335,8 @@ func (s *Script) play(ctx context.Context, req llm.Request, run Run, n int) (*ll
 	served, err := host.Serve(ctx, llm.ServeOptions{
 		ToolTimeout: s.ToolTimeout, ObservesRequests: !s.Unobserved,
 		Concurrency: s.Concurrency, CallIDMeta: s.callIDMeta(), RecordsCallsLate: s.LateRecord,
-		Own: s.Own,
+		RecordsAnswers: s.RecordsAnswers,
+		Own:            s.Own,
 		OnCall: func(busy bool) {
 			if s.OnCall != nil {
 				s.OnCall(n, busy)
@@ -429,16 +439,35 @@ func (s *Script) play(ctx context.Context, req llm.Request, run Run, n int) (*ll
 		if s.NumberedRequests {
 			id = fmt.Sprintf("request-%d", i+1)
 		}
-		observe := func() {
-			if s.Unobserved {
-				return
-			}
+		tell := func() {
 			uu := u
 			host.Observe(llm.Turn{
 				ID: id, Text: r.Text, Calls: calls,
 				Model: s.modelOf(r), Usage: &uu, Seen: seen,
 			})
+		}
+		observe := func() {
+			if s.Unobserved {
+				return
+			}
+			tell()
 			host.Spent(u)
+		}
+		var answers sync.Mutex
+		answered := func(c Call) {
+			answers.Lock()
+			defer answers.Unlock()
+			if c.Answer == nil || isDead(dead) {
+				return
+			}
+			// A LIST OF ITS OWN: the host holds the one it was told before.
+			calls = slices.Clone(calls)
+			for j := range calls {
+				if calls[j].ID == c.ID {
+					calls[j].Answer = c.Answer
+				}
+			}
+			tell()
 		}
 		late := s.LateRecord && len(r.Calls) > 0
 		if !late {
@@ -450,7 +479,7 @@ func (s *Script) play(ctx context.Context, req llm.Request, run Run, n int) (*ll
 		if len(r.Calls) == 0 {
 			break
 		}
-		exited := s.call(ctx, cs, conn, r)
+		exited := s.call(ctx, cs, conn, r, answered)
 		if late {
 			observe()
 		}
@@ -497,7 +526,8 @@ func ended(host llm.ToolHost) bool {
 
 // call makes one response's calls, one after another or at once, and answers
 // the error the run fails with when the harness died during one ([Call.Exit]).
-func (s *Script) call(ctx context.Context, cs *mcp.ClientSession, conn net.Conn, r Response) error {
+// answered is told each call to a tool of the harness's own, once it has run.
+func (s *Script) call(ctx context.Context, cs *mcp.ClientSession, conn net.Conn, r Response, answered func(Call)) error {
 	var exitMu sync.Mutex
 	var exited error
 	one := func(c Call) {
@@ -514,6 +544,7 @@ func (s *Script) call(ctx context.Context, cs *mcp.ClientSession, conn net.Conn,
 			// The harness's own tool: it runs it itself — for as long as
 			// Before takes — and the host never hears of it beyond the
 			// record.
+			answered(c)
 			return
 		}
 		if c.Unknown {

@@ -1,0 +1,112 @@
+package main
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"io"
+	"net"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/crewlet/crewlet/internal/providers/llm/harness/boxrun"
+	"github.com/crewlet/crewlet/internal/providers/llm/harness/childrun"
+)
+
+// THE HELPER IS A BOX'S END OF A RUN, and gives none to a box that has a network,
+// which it finds out for itself. Whichever this machine is, the run is the
+// engine's: its child ran, or no child did and the engine says why.
+//
+// Mutation: have box-run do nothing, or be named otherwise than [boxrun.Command]
+// names it.
+func TestABoxsRunIsCarriedByTheHelper(t *testing.T) {
+	t.Parallel()
+	open := false
+	interfaces, err := net.Interfaces()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, i := range interfaces {
+		open = open || i.Flags&net.FlagUp != 0 && i.Flags&net.FlagLoopback == 0
+	}
+	// This binary, as the helper, with the arguments that it is started with.
+	helper := "#!/bin/sh\nNOTEHELPER_TEST_ARGS=\"[\\\"$1\\\",\\\"$2\\\"]\"\nexport NOTEHELPER_TEST_ARGS\nexec '" + os.Args[0] + "'\n"
+	at := filepath.Join(t.TempDir(), "helper")
+	out, err := boxrun.Run(t.Context(), func(ctx context.Context, _ []string, stdin io.Reader, stdout, stderr io.Writer) error {
+		argv := boxrun.Command(at)
+		cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
+		cmd.Stdout, cmd.Stderr = stdout, stderr
+		in, err := cmd.StdinPipe()
+		if err == nil {
+			err = cmd.Start()
+		}
+		if err != nil {
+			return err
+		}
+		go func() { _, _ = io.Copy(in, stdin) }()
+		return cmd.Wait()
+	}, func(string) ([]byte, error) { return []byte(helper), nil }, boxrun.Job{Child: childrun.Spec{
+		Binary: "/bin/sh", Args: []string{"-c", "cat; echo $SAID"}, Env: []string{"SAID=in the box"}, Dir: t.TempDir(),
+		Stdin: strings.NewReader("on stdin, "), Grace: time.Second,
+	}})
+	if open {
+		if err == nil || !strings.Contains(err.Error(), "network") {
+			t.Fatalf("a box with a network was given its run: %+v, %v", out, err)
+		}
+		return
+	}
+	if err != nil || out.Stdout != "on stdin, in the box\n" {
+		t.Fatalf("the run came back as %+v, %v", out, err)
+	}
+}
+
+// A HARNESS IN A BOX REACHES ITS TOOLS BY THE HELPER, both ways and to the last
+// answer: the harness's end of stdin is told on, not taken for the end of all.
+//
+// Mutation: hand mcp-relay its socket by another flag.
+func TestTheHelperRelaysToTheToolSocket(t *testing.T) {
+	t.Parallel()
+	socket := filepath.Join(t.TempDir(), "s")
+	ln, err := net.Listen("unix", socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = ln.Close() }()
+	asked := make(chan string, 1)
+	go func() {
+		conn, err := ln.Accept()
+		if err != nil {
+			asked <- err.Error()
+			return
+		}
+		defer func() { _ = conn.Close() }()
+		all, _ := io.ReadAll(bufio.NewReader(conn))
+		asked <- string(all)
+		_, _ = io.WriteString(conn, "answered")
+	}()
+	code, stdout, stderr := fire(t, []string{"-adapter", "mcp-relay", "-socket", socket}, "asked", museEnv)
+	_ = ln.Close() // for a relay that never came
+	if got := <-asked; code != exitDone || stdout != "answered" || got != "asked" || stderr != "" {
+		t.Errorf("the relay ended with %d, the engine heard %q and the harness %q: %s", code, got, stdout, stderr)
+	}
+}
+
+// ITS COMMAND LINE IS ALL THAT IT READS, so what is missing there is said.
+func TestARelayWithoutASocketSaysSo(t *testing.T) {
+	t.Parallel()
+	for _, args := range [][]string{nil, {"-socket", "s.sock"}} {
+		code, stdout, stderr := fire(t, append([]string{"-adapter", "mcp-relay"}, args...), "", museEnv)
+		if code != exitUsage || stdout != "" || !strings.Contains(stderr, "-socket") {
+			t.Errorf("mcp-relay %v ended with %d, %q and %q", args, code, stdout, stderr)
+		}
+	}
+	var said bytes.Buffer
+	gone := filepath.Join(t.TempDir(), "gone")
+	if code, _ := runOnce(t.Context(), []string{"-adapter", "mcp-relay", "-socket", gone}, museEnv, strings.NewReader(""), io.Discard, &said); code != exitError || !strings.Contains(said.String(), gone) {
+		t.Errorf("a socket that is gone ended it with %d and %q", code, &said)
+	}
+}
