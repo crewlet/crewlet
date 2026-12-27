@@ -35,8 +35,8 @@ func (f *FleetStore) HoldToLogs(ctx context.Context, reach LogReach, chat func(c
 	err := f.eachPositionKey(ctx, coord.FeedMarkClass, "the restored feed marks",
 		func(key string, value []byte, _ coord.Stored[coord.InPositions]) error {
 			var mark coord.FeedMark
-			if json.Unmarshal(value, &mark) != nil {
-				return nil
+			if unread := json.Unmarshal(value, &mark); unread != nil {
+				return nil //nolint:nilerr // its readers raise it
 			}
 			at := coord.Position{Stream: mark.Stream, Generation: mark.Generation, Seq: mark.Floor}
 			held := reach(at)
@@ -50,8 +50,8 @@ func (f *FleetStore) HoldToLogs(ctx context.Context, reach LogReach, chat func(c
 		err = f.eachPositionKey(ctx, coord.BackupPointClass, "the restored backup points",
 			func(key string, value []byte, _ coord.Stored[coord.InPositions]) error {
 				var point coord.BackupPoint
-				if json.Unmarshal(value, &point) != nil {
-					return nil
+				if unread := json.Unmarshal(value, &point); unread != nil {
+					return nil //nolint:nilerr // its readers raise it
 				}
 				moved := false
 				for name, at := range point.Streams {
