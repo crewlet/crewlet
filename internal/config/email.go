@@ -162,8 +162,8 @@ func (e Email) validateContact(path Path) error {
 	return p.err()
 }
 
-// webHost is the name of the server behind text where text is an https address, with a
-// port there is and without a password, and "" where it is none.
+// webHost is the name of the server that text, an https address, leads to, or "" where
+// text is none, holds a password or names a port that doesn't exist.
 func webHost(text string) string {
 	u, err := url.Parse(text)
 	if err != nil || u.Scheme != "https" || u.User != nil || checkPort(nil, text, u.Port()) != nil {
