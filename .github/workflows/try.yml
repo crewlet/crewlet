@@ -14,15 +14,9 @@ jobs:
       fail-fast: false
       matrix:
         what:
-          - 'say ./internal/chatlet TestAReanchorWhoseRecordIsBack|TestWhatARevivedReanchorSaid|TestAReanchorOffTheLog|TestWhatOnlyTheLongerCopy|TestATrimmedReanchorHides|TestWhatAnUndecided|TestAReanchorThatWasCutOff 1'
-          - 'suite ./internal/statelog ./internal/store ./internal/wiregate ./internal/wordsgate ./internal/commentgate ./internal/fixedwait'
-          - 'suite ./internal/chatlet'
-          - 'lint ./internal/statelog/... ./internal/chatlet/...'
-          - 'brkset v41-row-stays-ended v42-revival-unwritten v43-revival-unsaid v44-trimmed-stays-ended v45-last-word-on-the-older'
-          - 'brkset v46-earlier-words-forgotten v47-ended-one-limits v48-a-hole-revives v49-behind-an-ended-one-unasked v50-judged-by-the-newer-word'
-          - 'brkset v51-undecided-hides v52-unnamed-unjudged v54-unsure-ones-count v58-looks-down-to-nothing'
-          - 'seeds 12000000-12000250'
-          - 'seeds 13000000-13000250'
+          - 'say ./internal/chatlet TestAReanchorWhoseRecordIsBack|TestWhatAnUndecided|TestAReanchorThatWasCutOff|TestWhatIsBackUnderAGivenUp 1'
+          - 'brkset v58-looks-down-to-nothing'
+          - 'suite ./internal/commentgate ./internal/docsgate'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -31,7 +25,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: tree
-          ref: 601c4064d3603c8f5ba4962ddc42c0c662d39df9
+          ref: 861a27a53acfedd4f1bdb0ccaaec9ed4ee648f7f
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
