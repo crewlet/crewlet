@@ -42,13 +42,9 @@ type Module struct {
 	Digest  string `yaml:"digest" json:"digest" js:"required" desc:"The SHA-256 of the module's package, as sha256: and 64 hex digits. Every node runs the package with this digest and no other."`
 }
 
-// The shapes of a module's name, version and digest. The name follows a
-// module's own rule for its name, since it is a key under integrations and the
-// start of a tool's name.
+// The shapes of a module's version and digest. Its name is held to the rule
+// its author's is ([module.IsName]).
 var (
-	moduleName = sync.OnceValue(func() *regexp.Regexp {
-		return regexp.MustCompile(`^[a-z][a-z0-9]*(_[a-z0-9]+)*$`)
-	})
 	moduleVersion = sync.OnceValue(func() *regexp.Regexp {
 		return regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+(-[a-z0-9.-]+)?$`)
 	})
@@ -56,9 +52,6 @@ var (
 		return regexp.MustCompile(`^sha256:[a-f0-9]{64}$`)
 	})
 )
-
-// maxModuleName is the longest name an author gives a module, and so a company.
-const maxModuleName = 40
 
 // ModuleUnchecked warns that the module connected under name was not looked at:
 // it was added as a file, which only the company's own nodes hold.
@@ -197,9 +190,9 @@ func (c *Company) validateModuleNames() error {
 	for _, name := range slices.Sorted(maps.Keys(c.Modules)) {
 		m, path := c.Modules[name], entry(field("modules"), name)
 		switch {
-		case len(name) > maxModuleName || !moduleName().MatchString(name):
+		case !module.IsName(name):
 			p.add(path, ErrShape, "%q must be small letters, digits and single underscores, beginning with a "+
-				"letter, and at most %d characters", name, maxModuleName)
+				"letter, and at most %d characters", name, module.MaxName)
 		case slices.Contains(integrationKeys(), name):
 			p.add(path, ErrConflict, "%s is an integration of the engine's own, set up under integrations.%s; "+
 				"connect the module under another name", name, name)

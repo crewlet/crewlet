@@ -14,6 +14,16 @@ import (
 // Format is the version of the format this build reads.
 const Format = 1
 
+// ConnectionName is what people read for a connection to the module installed as
+// installed, whose title is title: that alone, with the connection's own name
+// beside it where its owner gave it another, as for a second account at one app.
+func ConnectionName(title, installed, connection string) string {
+	if connection == installed {
+		return title
+	}
+	return title + " (" + connection + ")"
+}
+
 // Definition is a module's `module.yaml`, read and checked whole.
 type Definition struct {
 	// Name is the module's own, the same as its key under `integrations:`
@@ -128,12 +138,12 @@ func (a at) definition() *Definition {
 			}
 		},
 		"name": func(v at) {
-			if d.Name = v.phrase(maxName); d.Name != "" && !isName(d.Name) {
+			if d.Name = v.phrase(MaxName); d.Name != "" && !IsName(d.Name) {
 				v.fail("must be small letters, digits and single underscores, beginning with a letter")
 			}
 		},
 		"version": func(v at) {
-			if d.Version = v.phrase(maxName); d.Version != "" && !isVersion(d.Version) {
+			if d.Version = v.phrase(MaxName); d.Version != "" && !isVersion(d.Version) {
 				v.fail("must be three numbers such as 1.4.0")
 			}
 		},

@@ -1,10 +1,12 @@
 package seataccess
 
 import (
+	"cmp"
 	"strings"
 
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/integration"
+	"github.com/crewlet/crewlet/internal/module"
 )
 
 // KindName is an integration as its vendor names itself, for a sentence a
@@ -24,13 +26,11 @@ func KindName(kind integration.Kind) string {
 // app has, says that name too.
 func KindNameIn(c *config.Company, kind integration.Kind) string {
 	d, ok := c.Connected(string(kind))
-	switch {
-	case !ok || kind.Valid():
+	if !ok || kind.Valid() {
 		return KindName(kind)
-	case d.Name != string(kind):
-		return d.Title + " (" + string(kind) + ")"
 	}
-	return d.Title
+	installed := cmp.Or(c.Integrations.Connections[string(kind)].Module, string(kind))
+	return module.ConnectionName(d.Title, installed, string(kind))
 }
 
 // LaneNameIn is [LaneName] for c, as [KindNameIn] is.

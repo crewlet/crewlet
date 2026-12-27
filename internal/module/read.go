@@ -162,8 +162,8 @@ func (a at) named(limit int, each func(name string, v at)) {
 		return
 	}
 	for _, p := range pairs {
-		if !isName(p.key) {
-			p.name.fail("must be named in small letters, digits and single underscores, at most %d characters", maxName)
+		if !IsName(p.key) {
+			p.name.fail("must be named in small letters, digits and single underscores, at most %d characters", MaxName)
 			continue
 		}
 		each(p.key, p.value)
@@ -318,16 +318,17 @@ func oneOf[E ~string](a at, set []E) E {
 	return E(s)
 }
 
-// maxName bounds a name an author chooses. A module's own is a key of the
+// MaxName bounds a name an author chooses. A module's own is a key of the
 // company document, a part of an address and of each of its tools' names,
-// and the vendors hold a tool's name to 64.
-const maxName = 40
+// and the vendors hold a tool's name to 64. A connection's is too.
+const MaxName = 40
 
-// isName reports a name an author may choose: small letters, digits and
-// single underscores, beginning with a letter. One spelling, so a key of the
-// company document, an address and a tool's name never differ by a dash.
-func isName(s string) bool {
-	if s == "" || len(s) > maxName || s[0] < 'a' || s[0] > 'z' || strings.HasSuffix(s, "_") || strings.Contains(s, "__") {
+// IsName reports a name an author may choose, or a company for a connection:
+// small letters, digits and single underscores, beginning with a letter. One
+// spelling, so a key of the company document, an address and a tool's name
+// never differ by a dash.
+func IsName(s string) bool {
+	if s == "" || len(s) > MaxName || s[0] < 'a' || s[0] > 'z' || strings.HasSuffix(s, "_") || strings.Contains(s, "__") {
 		return false
 	}
 	return !strings.ContainsFunc(s, func(r rune) bool {

@@ -198,6 +198,13 @@ var takenPages = map[string]string{
 	"store":  "store is where the Integrations page lists what there is to install",
 }
 
+// IsConnectionName reports a name a connection to a module may have, so none of
+// the engine's own integrations'. Whether the company has made one under it is
+// [Company.Connected]'s to say.
+func IsConnectionName(name string) bool {
+	return module.IsName(name) && takenPages[name] == "" && !slices.Contains(integrationKeys(), name)
+}
+
 // judgeConnection holds a connection to what one may be called, and to a module
 // there is. named is what it says it connects, empty for the module of its own
 // name.
@@ -206,9 +213,9 @@ func (c *Company) judgeConnection(p *problems, name, named string) {
 	_, installed := c.Modules[cmp.Or(named, name)]
 	_, taken := c.Modules[name]
 	switch {
-	case len(name) > maxModuleName || !moduleName().MatchString(name):
+	case !module.IsName(name):
 		p.add(path, ErrShape, "%q must be small letters, digits and single underscores, beginning with a letter, "+
-			"and at most %d characters", name, maxModuleName)
+			"and at most %d characters", name, module.MaxName)
 	case takenPages[name] != "":
 		p.add(path, ErrConflict, "%s; call this connection something else", takenPages[name])
 	case !installed && named == "":
