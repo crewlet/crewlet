@@ -44,6 +44,9 @@ type Account struct {
 	// Name is the vendor's own name for it, for a person to find it there.
 	Name string `json:"name,omitempty"`
 
+	// Also are other ids the vendor's events name it by.
+	Also []string `json:"also,omitempty"`
+
 	// CreatedAt is when the engine created it, and CreatedByPass the sync
 	// that did, for an audit to find the run.
 	CreatedAt     time.Time `json:"created_at"`

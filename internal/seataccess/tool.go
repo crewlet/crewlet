@@ -57,19 +57,20 @@ func ToolServerOf(c *config.Company, lane Lane) string {
 // [BoxDefaults]), waiting until sealed; server_off where every such server is
 // off; else builtin for Jira and Confluence and no_server for the rest. SSH is
 // builtin whatever the servers (`ssh_read`, `ssh_operate`), and so is a lane
-// whose credential the engine alone holds ([LaneSpec.EngineHeld]).
+// whose credential the engine alone holds ([LaneSpec.EngineHeld]), and every
+// connection to a module, whose tools the engine offers.
 //
 // A SERVER TURNED OFF READS NO CREDENTIAL ([config.MCPServer.IsEnabled]): a lane
 // whose only server is off is not live however well sealed; Jira and Confluence
 // stay builtin, their credential being read by the engine's own tools.
 func ToolStateOf(c *config.Company, handle string, lane Lane, want Desired, have Observed) ToolState {
-	return toolState(c, handle, lane, laneSpecOf(lane), want, have)
+	return toolState(c, handle, lane, laneSpecOf(c, lane), want, have)
 }
 
-// laneSpecOf is lane's spec as its registered vendor offers it, the zero spec
-// for a kind no vendor registered.
-func laneSpecOf(lane Lane) LaneSpec {
-	v, ok := Lookup(lane.Kind())
+// laneSpecOf is lane's spec as its vendor for c offers it, the zero spec for a
+// kind that has none.
+func laneSpecOf(c *config.Company, lane Lane) LaneSpec {
+	v, ok := VendorOf(c, lane.Kind())
 	if !ok {
 		return LaneSpec{}
 	}
@@ -82,7 +83,7 @@ func toolState(c *config.Company, handle string, lane Lane, spec LaneSpec, want 
 	if !want.Enabled || !have.Exists || !have.Enabled {
 		return ToolOff
 	}
-	if lane == LaneSSH || spec.EngineHeld {
+	if lane == LaneSSH || spec.EngineHeld || !lane.Valid() {
 		return ToolBuiltin
 	}
 	var servers []*config.MCPServer
@@ -131,10 +132,10 @@ func ToolOf(c *config.Company, handle string, lane Lane, want Desired, have Obse
 // boxCredentials is each variable lane's tool reads in the box of the seat
 // with handle, set to the seat's own sealed credential ([LaneSpec.BoxEnv]):
 // for a seat on at the lane, where the engine seals the kind's credentials
-// ([sealsSeats]). Nil otherwise, for a lane whose tool is a server, and for an
-// unregistered kind.
+// ([sealsSeats]). Nil otherwise, for a lane whose tool is a server, and for a
+// kind with no vendor.
 func boxCredentials(c *config.Company, lane Lane, handle string) map[string]string {
-	vendor, ok := Lookup(lane.Kind())
+	vendor, ok := VendorOf(c, lane.Kind())
 	if !ok {
 		return nil
 	}
@@ -153,7 +154,7 @@ func laneCredentials(c *config.Company, cat Catalog, role *config.Role, lane Lan
 	handle := strings.TrimSpace(role.IdentityKey())
 	out := make(map[string]string, len(spec.BoxEnv))
 	for _, b := range spec.BoxEnv {
-		out[b.Env] = "${" + SinkName(cat.Kind, b.Field, handle) + "}"
+		out[b.Env] = "${" + cat.SinkName(b.Field, handle) + "}"
 	}
 	return out
 }
@@ -181,7 +182,7 @@ func (f BoxFile) Credential() bool {
 // ([BoxFile.PathEnv]) among them, each by name, and the files it writes, by
 // path. Nil where there is none of them.
 func BoxOf(c *config.Company, kind integration.Kind, lane Lane, handle string) *Box {
-	vendor, ok := Lookup(kind)
+	vendor, ok := VendorOf(c, kind)
 	if !ok {
 		return nil
 	}
@@ -245,12 +246,12 @@ type BoxDefault struct {
 	File *BoxFile
 }
 
-// BoxDefaults is everything the registered vendors put in the box of the
+// BoxDefaults is everything c's vendors ([VendorsOf]) put in the box of the
 // seat with handle, each for a vendor with a lane the seat has on: the
 // credentials by variable, then the settings by variable, then the files by
 // path. Nil where there are none.
 func BoxDefaults(c *config.Company, handle string) []BoxDefault {
-	return boxDefaults(c, handle, Registered())
+	return boxDefaults(c, handle, VendorsOf(c))
 }
 
 // boxDefaults is [BoxDefaults] over vendors.
