@@ -208,7 +208,7 @@ func buildMessages(in promptInput) []llm.Message {
 // that works on the product knows it and remembers; Ask Crewlet knows the
 // engine and starts every conversation new. So it says whose work it is and why,
 // passes on the person's words with what it found, and leaves the plan to them
-// (ADR-0163).
+// (ADR-3868).
 func scopeBlock(tool string) string {
 	how := "tell the person to take it to them, and what to say"
 	switch tool {

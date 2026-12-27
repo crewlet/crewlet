@@ -51,6 +51,8 @@
 
 **Its page is a chat.** `/ask` is a full page with the person's conversation history (listed, searched by title, renamed, deleted), and the drawer opens the same conversation there.
 
+**Amended by ADR-3868.** What decides whether work goes to an agent is who knows enough to do it well, not whether it takes a shell, and what goes there is the chat, a work item only where the company runs no chat of its own.
+
 ## Why the obvious alternatives are wrong
 
 **A tool per screen.** Forty-five tools cost prompt on every turn, cover only what somebody wrapped, and drift from the routes they wrap; the route table is already the authority on what exists and what the person may read, and the model's job is to choose a route.

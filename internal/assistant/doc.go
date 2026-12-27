@@ -118,7 +118,7 @@
 // carries are handed to the model beside its prompt, where its harness takes
 // them.
 //
-// # Whose work a request is
+// # Whose work a request is (ADR-3868)
 //
 // One question decides, and stands in every prompt but a plan step's run
 // ([scopeBlock]): who knows enough to do it well. Crewlet itself, what the

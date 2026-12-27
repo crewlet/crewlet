@@ -310,8 +310,8 @@ type Receipt struct {
 	// Position is where the write landed, for a server write.
 	Position string `json:"position,omitempty"`
 	// Open is where the change takes the person who approved it, which the tab
-	// they approved it in opens at once, as the approve button said it would.
-	// Absent for a change that leaves them where they are.
+	// they approved it in opens at once, as the approve button said it would
+	// (ADR-3868). Absent for a change that leaves them where they are.
 	Open *Link `json:"open,omitempty"`
 }
 
