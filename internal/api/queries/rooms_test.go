@@ -62,10 +62,10 @@ func (memorySandbox) Get(context.Context, string) (sandbox.PendingRun, bool, err
 // ask, found in the rooms' own source: a hand-maintained list drifts towards
 // claiming the server answers more than it does.
 //
-// Every call shape counts: `useQuery`, `useSearchQuery`, `useCodeQuery` (REST,
-// never the socket's in-flight slots) and the direct `query` a pager or an
-// action uses. [clientsource.Calls] reads them by syntax; each hit is keyed by
-// path, not base name.
+// Every call shape counts: `useQuery`, `useSearchQuery`, `useCodeQuery` and
+// `useNodeLook` (REST, never the socket's in-flight slots) and the direct
+// `query` a pager or an action uses. [clientsource.Calls] reads them by syntax;
+// each hit is keyed by path, not base name.
 //
 // A kind not given as a string literal is invisible here, which is safe only
 // because the dashboard's `app/source.test.ts` ("every read names its
@@ -73,7 +73,7 @@ func (memorySandbox) Get(context.Context, string) (sandbox.PendingRun, bool, err
 func roomQueries(t *testing.T) map[string][]string {
 	t.Helper()
 	calls, err := clientsource.Calls(clientsource.Tree(t), "useQuery", "useSearchQuery", "useCodeQuery",
-		"query")
+		"useNodeLook", "query")
 	if err != nil {
 		// FAILS rather than skips: the dashboard source is always in a
 		// checkout, and a skip is indistinguishable from a pass.
@@ -576,9 +576,6 @@ var readOutsideTheDashboard = map[string]string{
 	"research_search":   "Ask Crewlet's search_web, over GET /research/search (ADR-0151)",
 	"code_repo_readers": "an admin's script: GET /gitlet/repos/{name}/readers, as docs/guides/gitlet.md prints it",
 	"advisor_capacity":  "the Advisor's deep run and an admin's script: GET /advisor/capacity (docs/guides/advisor.md)",
-	"node_log":          "`crewlet fleet log`, Ask Crewlet and the Advisor's look: GET /fleet/log/{node} (docs/guides/fleet.md)",
-	"node_programs":     "`crewlet fleet programs`, Ask Crewlet and the Advisor's look: GET /fleet/programs/{node} (docs/guides/fleet.md)",
-	"node_profile":      "`crewlet fleet profile`, Ask Crewlet and the Advisor's look: GET /fleet/profile/{node} (docs/guides/fleet.md)",
 }
 
 // AND THE SWEEP ITSELF CANNOT GO QUIET.
