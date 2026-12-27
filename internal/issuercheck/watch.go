@@ -47,8 +47,8 @@ type WatchOptions struct {
 	Grace    func() time.Duration
 
 	// Recheck decides every open connection again. Called after each look that holds a
-	// live session back ([Watch.Unknown]) or can't list them, since nothing else asks
-	// about a connection that is open already.
+	// live session back ([Watch.Unknown]) or can't tell, since nothing else asks about a
+	// connection that is open already.
 	Recheck func()
 
 	// Fleet is the fleet's time, which ages a pass.
@@ -155,11 +155,13 @@ func (w *Watch) look(ctx context.Context) error {
 	if !late {
 		return err
 	}
-	sessions, _, listed := w.o.Sessions(ctx)
+	sessions, whole, listed := w.o.Sessions(ctx)
 	left := w.o.Grace() + coord.IssuerCheckEvery
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	unknown, signIns := listed != nil, map[string]bool{}
+	// A CONNECTION'S SESSION MAY BE MISSING FROM THESE ROWS, checked on another node:
+	// rows that don't vouch for that say nothing about it.
+	unknown, signIns := listed != nil || !whole, map[string]bool{}
 	for _, s := range sessions {
 		if s.Check.ID != "" && !w.confirmed(s.Check, coord.IssuerCheckEvery) {
 			signIns[s.Check.ID] = true

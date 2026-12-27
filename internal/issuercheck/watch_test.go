@@ -109,8 +109,8 @@ func TestASignInNobodyAsksAboutIsUnknownAfterTheGrace(t *testing.T) {
 
 // THE OPEN CONNECTIONS ARE LEFT ALONE WHERE NO SESSION IS HELD BACK, though no pass was
 // ever written down: nobody signed in through the issuer, or not for as long. Where the
-// sessions can't be listed they are decided again. Mutations: go by the pass alone, or
-// take a failed list for nobody.
+// sessions can't be listed, or the rows may lack one, they are decided again. Mutations:
+// go by the pass alone, or take a failed list, or one that may lack some, for nobody.
 func TestTheOpenConnectionsAreDecidedAgainOnlyForASessionHeldBack(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
@@ -131,9 +131,15 @@ func TestTheOpenConnectionsAreDecidedAgainOnlyForASessionHeldBack(t *testing.T) 
 			t.Errorf("with no list: %v, decided again %d times, %d waiting; want an error, once, and the one known of",
 				err, r.rechecks, w.Waiting())
 		}
+		w.o.Sessions = func(context.Context) ([]iamdomain.IssuerCheckedSession, bool, error) {
+			return nil, false, nil
+		}
+		if err := w.Step(t.Context()); err != nil || r.rechecks != 2 {
+			t.Errorf("with rows that may lack one: %v, decided again %d times in all, want twice", err, r.rechecks)
+		}
 		w.o.Sessions = list
 		r.watchFor(nil, 2*Tick, w)
-		if !w.Unknown(r.sessions["jane"].Check) || r.rechecks < 2 {
+		if !w.Unknown(r.sessions["jane"].Check) || r.rechecks < 3 {
 			t.Errorf("past the grace: unknown %v, decided again %d times", w.Unknown(r.sessions["jane"].Check), r.rechecks)
 		}
 	})
