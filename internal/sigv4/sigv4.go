@@ -7,8 +7,9 @@
 // and TPM signers, which a CGO_ENABLED=0 build cannot link. Both forms share
 // one canonical request here, so the two can never drift apart, and the access
 // key form also signs what the SDK does not reach: each request to AWS's MCP
-// Server, which takes no bearer header. The SDK's own signer stays where the
-// SDK sends the request.
+// Server, which takes no bearer header, and those a module's file has signed so
+// ([github.com/crewlet/crewlet/internal/module.SigV4]). The SDK's own signer
+// stays where the SDK sends the request.
 //
 // A leaf: the standard library only. Its tests run AWS's published
 // Signature Version 4 test suite (testdata/aws4_testsuite, with AWS's NOTICE
@@ -65,9 +66,12 @@ type Request struct {
 	Method string
 	Host   string
 	// Path is unescaped; empty means "/".
-	Path   string
-	Query  url.Values
-	Header http.Header // every header to sign besides Host
+	Path string
+	// RawPath is the path as it is sent ([WirePath]), for one that Path can't say:
+	// with a slash inside a part of it. Empty is Path's own.
+	RawPath string
+	Query   url.Values
+	Header  http.Header // every header to sign besides Host
 	// PayloadHash is the lowercase hex SHA-256 of the body (PayloadHash).
 	PayloadHash string
 	// S3 escapes the path once; every other service escapes it twice.
@@ -106,12 +110,29 @@ func URIPath(path string) string {
 	return EncodeURI(path, true)
 }
 
+// WirePath is u's path as a signed request sends it. net/http leaves characters as
+// they are that a canonical request escapes, and AWS signs the path it was sent. A
+// slash inside a part of the path stays escaped there, except for S3, which knows
+// one slash only: a key's own stand in its path as they are.
+func WirePath(u *url.URL, s3 bool) string {
+	if s3 {
+		return URIPath(u.Path)
+	}
+	parts := strings.Split(u.EscapedPath(), "/")
+	for i, part := range parts {
+		if plain, err := url.PathUnescape(part); err == nil {
+			parts[i] = EncodeURI(plain, false)
+		}
+	}
+	return cmp.Or(strings.Join(parts, "/"), "/")
+}
+
 // canonicalURI is the wire path as AWS signs it: S3's as it stands, since a key may
 // hold empty parts, and every other service's escaped again, its repeated slashes
 // one. It resolves no part that is only dots, so a caller sends no such path.
-func canonicalURI(path string, s3 bool) string {
-	sent := URIPath(path)
-	if s3 {
+func canonicalURI(r Request) string {
+	sent := cmp.Or(r.RawPath, URIPath(r.Path))
+	if r.S3 {
 		return sent
 	}
 	for strings.Contains(sent, "//") {
@@ -169,7 +190,7 @@ func CanonicalRequest(r Request) (string, string) {
 	}
 	signed := strings.Join(names, ";")
 	return strings.Join([]string{
-		r.Method, canonicalURI(r.Path, r.S3), CanonicalQuery(r.Query), hdrs.String(), signed, r.PayloadHash,
+		r.Method, canonicalURI(r), CanonicalQuery(r.Query), hdrs.String(), signed, r.PayloadHash,
 	}, "\n"), signed
 }
 

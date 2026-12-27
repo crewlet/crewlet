@@ -165,7 +165,7 @@ func TestS3SignsItsGuidesExamples(t *testing.T) {
 			hash := PayloadHash([]byte(c.body))
 			c.header.Set("X-Amz-Date", at.Format(DateFormat))
 			c.header.Set("X-Amz-Content-Sha256", hash)
-			got := Sign(Request{Method: c.method, Host: u.Host, Path: u.Path, Query: u.Query(), Header: c.header,
+			got := Sign(Request{Method: c.method, Host: u.Host, RawPath: WirePath(u, true), Query: u.Query(), Header: c.header,
 				PayloadHash: hash, S3: true}, creds, "us-east-1", "s3", at)
 			if _, signature, _ := strings.Cut(got, "Signature="); signature != c.want {
 				t.Errorf("signed as\n%s\nwhere the guide has %s", got, c.want)
@@ -286,13 +286,13 @@ func TestEncodingRules(t *testing.T) {
 	if got := EncodeURI("a b/c~-_.ሴ=", false); got != "a%20b%2Fc~-_.%E1%88%B4%3D" {
 		t.Errorf("EncodeURI %q", got)
 	}
-	if got := canonicalURI("/a b", false); got != "/a%2520b" {
+	if got := canonicalURI(Request{Path: "/a b"}); got != "/a%2520b" {
 		t.Errorf("non-S3 paths are escaped twice, got %q", got)
 	}
-	if got := canonicalURI("/a b", true); got != "/a%20b" {
+	if got := canonicalURI(Request{Path: "/a b", S3: true}); got != "/a%20b" {
 		t.Errorf("S3 paths are escaped once, got %q", got)
 	}
-	if got := canonicalURI("/a//b", true); got != "/a//b" {
+	if got := canonicalURI(Request{Path: "/a//b", S3: true}); got != "/a//b" {
 		t.Errorf("a key of S3's may hold empty parts, got %q", got)
 	}
 	if got := CanonicalQuery(url.Values{"b": {"2", "1"}, "A": {"x"}}); got != "A=x&b=1&b=2" {
@@ -325,6 +325,32 @@ func TestAQueryIsSortedAsItIsEscaped(t *testing.T) {
 	} {
 		if got := CanonicalQuery(q); got != want {
 			t.Errorf("%v is written %q, want %q", q, got, want)
+		}
+	}
+}
+
+// A SLASH INSIDE A PART OF A PATH IS NONE BETWEEN TWO, so it goes out escaped and is
+// signed escaped again. S3 has one slash only. Whatever else a path holds goes out as the
+// canonical request escapes it, however the address wrote it.
+func TestAPathIsSentAsItIsSigned(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		address, sent, signed string
+		s3                    bool
+	}{
+		{"https://example.com/a%2Fb/c!d%20e", "/a%2Fb/c%21d%20e", "/a%252Fb/c%2521d%2520e", false},
+		{"https://example.com/a%2Fb/c!d%20e", "/a/b/c%21d%20e", "/a/b/c%21d%20e", true},
+		{"https://example.com/a//b/", "/a//b/", "/a/b/", false},
+		{"https://example.com", "/", "/", false},
+		{"https://example.com?acl", "/", "/", true},
+	} {
+		u, err := url.Parse(c.address)
+		if err != nil {
+			t.Fatal(err)
+		}
+		sent := WirePath(u, c.s3)
+		if got := canonicalURI(Request{RawPath: sent, S3: c.s3}); sent != c.sent || got != c.signed {
+			t.Errorf("%s (S3 %t) goes out as %q and is signed as %q, want %q and %q", c.address, c.s3, sent, got, c.sent, c.signed)
 		}
 	}
 }
