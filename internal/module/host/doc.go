@@ -3,7 +3,7 @@
 // [Host.Run] asks it one question, does for it what the engine's side allows, returns
 // its answer, and leaves nothing of the run behind. What the two say to each other is
 // internal/module/host/protocol's. This package is how a program runs and what holds
-// it.
+// it. Why it is done this way, and what else was tried, is ADR-3795.
 //
 // # A process for each program
 //
