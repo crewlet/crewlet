@@ -44,6 +44,9 @@ async function open(
     }
     if (path === "/setup/integrations/desk_eu") return engineAnswer(deskSetup("desk_eu", false), 200);
     if (path?.startsWith("/secrets/")) return secret();
+    if (call.method === "DELETE") {
+      return engineAnswer({ orphaned_secrets: ["DESK_API_KEY"], disconnecting: true }, 202);
+    }
     if (path?.endsWith("/inputs")) return engineAnswer({ revision_id: "r2" }, 200);
     return engineAnswer({}, 200);
   });
@@ -144,4 +147,18 @@ test("another account asks for a name, then the same form under it", async () =>
     expect(saved?.body).toMatchObject({ values: { "connection.module": "desk" } });
   });
   await waitFor(() => expect(location.hash).toBe(`${PAGE}_eu?module=desk`));
+});
+
+// ONE ACCOUNT LEAVES AND THE OTHER STAYS, and what stays sealed is named, since
+// only a person can take it back at the app.
+test("disconnecting one of two accounts asks for that one, and names what it leaves", async () => {
+  const calls = await open(`${PAGE}_eu`, ["desk", "desk_eu"]);
+  fireEvent.click(await screen.findByRole("button", { name: "Disconnect" }));
+  const asked = await screen.findByRole("dialog");
+  expect(asked.textContent).toContain("Disconnect Acme Desk (desk_eu)");
+  fireEvent.click(within(asked).getByRole("button", { name: /^Disconnect/ }));
+  expect(await screen.findByText(/DESK_API_KEY/)).toBeTruthy();
+  expect(calls.filter((c) => c.method === "DELETE").map((c) => c.path)).toEqual([
+    "/setup/integrations/desk_eu",
+  ]);
 });
