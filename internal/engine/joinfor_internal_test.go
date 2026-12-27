@@ -114,20 +114,23 @@ func messagesJoinTheirOwn(t *testing.T) {
 		"the engine's own record":     {wakeOrigin{engine: true}, []string{"bob's", "lead's"}},
 		"the seat's own check":        {wakeOrigin{requester: "swe", self: true}, []string{"bob's", "lead's"}},
 	} {
-		for about, set := range map[string]func(*wakeOrigin){
-			"its conversation":         func(o *wakeOrigin) { o.conversation = "chat:C1" },
-			"one it read a message of": func(o *wakeOrigin) { o.conversation = "chat:C7" },
-			"one its seat gave it":     func(o *wakeOrigin) { o.conversation = "chat:C8" },
-			"its item":                 func(o *wakeOrigin) { o.conversation, o.item = "chat:C2", item },
-			"what it wrote":            func(o *wakeOrigin) { o.conversation = change },
-			"a commit of its box":      func(o *wakeOrigin) { o.conversation, o.commit = "chat:C2", "c0ffee" },
-			"the seat, as a lead":      func(o *wakeOrigin) { o.conversation = "chat:C9" },
+		// WHAT THE RUN WORKS ON waits for it where it may not join; what it only read or
+		// wrote in is other work, beside which it starts a turn.
+		for about, on := range map[string]struct {
+			set   func(*wakeOrigin)
+			stays string
+		}{
+			"its conversation":         {func(o *wakeOrigin) { o.conversation = "chat:C1" }, stayOtherWhom},
+			"its item":                 {func(o *wakeOrigin) { o.conversation, o.item = "chat:C2", item }, stayOtherWhom},
+			"a commit of its box":      {func(o *wakeOrigin) { o.conversation, o.commit = "chat:C2", "c0ffee" }, stayOtherWhom},
+			"one it read a message of": {func(o *wakeOrigin) { o.conversation = "chat:C7" }, stayOtherWork},
+			"one its seat gave it":     {func(o *wakeOrigin) { o.conversation = "chat:C8" }, stayOtherWork},
+			"what it wrote":            {func(o *wakeOrigin) { o.conversation = change }, stayOtherWork},
+			"the seat, as a lead":      {func(o *wakeOrigin) { o.conversation = "chat:C9" }, stayOtherWork},
 		} {
 			for name, run := range runs {
-				o, stays := tc.o, stayOtherWhom
-				if set(&o); about == "the seat, as a lead" {
-					stays = stayOtherWork
-				}
+				o, stays := tc.o, on.stays
+				on.set(&o)
 				to, why := routeOf([]sandbox.PendingRun{run}, said, o, false, false, work, aLead)
 				switch want := slices.Contains(tc.joins, name); {
 				case want && len(to) != 1:
@@ -149,19 +152,33 @@ func messagesJoinTheirOwn(t *testing.T) {
 	}
 
 	// IT WAITS FOR THE RUN IT MAY NOT JOIN and then runs as a turn of its own: a second
-	// one on that work meanwhile would collide with it. A lead's word about no run's work
-	// waits for none.
+	// one on that work meanwhile would collide with it. Its writer is told so, never that
+	// the run takes it in, and the counter names why. A lead's word about no run's work
+	// waits for none, and neither does a person's where the run only wrote.
 	r, coordinator := besideRigCapped(t, 4)
 	chartRigFor(t, r)
 	r.startRunOn(t, "theirs", "t-1", func(run *sandbox.PendingRun) {
 		run.Requester, run.WorkingFor, run.ConversationKey = "", bob, "chat:C5"
 	})
+	r.wroteIn(t, "theirs", "chat:C6")
 	r.recount(t, "theirs")
+	counts := r.routedCounts(t)
 	ran := subscribeBeside(t, r)
 	comment := r.post(t, "ceo", "chat:C5", "and mind the EU region", 7)
 	if got := ran(); len(got) != 0 || r.heldBy(t, "theirs") != 0 {
 		t.Fatalf("a person's comment on bob's work ran %v and was filed %d times, want it to wait", got,
 			r.heldBy(t, "theirs"))
+	}
+	if told := toldOf(r, comment); told != asideApartLine {
+		t.Errorf("its writer is told %q, want %q", told, asideApartLine)
+	}
+	if got := counts(); got["left_queued/other_whom"] != 1 || got["waited/other_whom"] != 1 {
+		t.Errorf("the counter says %v, want the message left, and waiting, under other_whom", got)
+	}
+	news := r.post(t, "ceo", "chat:C6", "thanks, and don't pay it", 10)
+	if got := slices.Concat(ran()...); !slices.Equal(got, []string{news.ID.String()}) || r.heldBy(t, "theirs") != 0 {
+		t.Fatalf("where bob's run only told a person something, their message ran %v, want it at once in a turn of "+
+			"its own", got)
 	}
 	ours := r.postFor(t, "ops", bob, "chat:C5", "the invoice is attached", 8)
 	if got := r.idsOn(t, "theirs"); !slices.Equal(got, []string{ours.ID.String()}) {
@@ -320,6 +337,25 @@ func callsJoinTheirOwn(t *testing.T) {
 			t.Errorf("%s: swe answers %+v, want declined, busy on the work", tc.name, answer)
 		}
 	}
+
+	// A RUN THAT ONLY WROTE THERE keeps the seat from nobody's call: one line of news is
+	// no work a second run could collide with.
+	r = newMeetRig(t)
+	waitHeld(t, r.e, "swe")
+	for seat, run := range map[string]sandbox.PendingRun{
+		"lead": {ConversationKey: "chatlet:news", WorkingFor: forSeat("boss")},
+		"swe":  {ConversationKey: "chatlet:else", WorkingFor: bob}} {
+		run.TurnID, run.AgentHandle, run.Role, run.Harness, run.CreatedAt = seat+"-n", seat, seat, "claude-code", time.Now().UTC()
+		if _, err := r.rt.pending.BeginLaunch(t.Context(), run, sandbox.Fence{}); err != nil {
+			t.Fatalf("BeginLaunch %s: %v", run.TurnID, err)
+		}
+	}
+	wroteOn(t, r.rt.pending, "swe-n", "chatlet:news")
+	got, err := r.e.callMeet(t.Context(), meetCalling{Turn: "lead-n", Summary: "the release plan",
+		Message: "Can we ship on Friday?", AsksAnswer: true, Seats: []meetInvite{{Seat: "swe", Needed: true}}})
+	if err != nil || len(got.Seats) != 1 || got.Seats[0].State != meet.StateCalled {
+		t.Errorf("called where bob's run only wrote: swe answers %+v, %v, want a run of its own starting", got.Seats, err)
+	}
 }
 
 // runsMeetTheirOwn holds a call that names a run of the caller's own seat to the rule.
@@ -409,37 +445,44 @@ func meetMessagesJoinTheirOwn(t *testing.T) {
 }
 
 // A WAIT IN A MEET IS ENDED ONLY BY MAIL THE RUN IS HANDED: a person's message in the
-// conversation of an outsider's run, or on its item, waits for that run, and the meet it
-// waits in goes on; a message for the same outsider carries it on.
+// conversation of an outsider's run waits for that run, one where it only wrote starts a
+// turn of its own, and the meet the run waits in goes on either way. So does the outsider's
+// next email, which says nothing of what happened and is a turn after this one. A message
+// for the same outsider carries the run on.
 //
-// Mutation: end the wait for whatever is written there, and the run stops listening for
-// an answer with nothing to show for it.
+// Mutations, each red: end the wait for whatever is written there; or for whatever the run
+// may share, and the email starts it again with nothing to read.
 func TestAWaitInAMeetIsNotEndedByMailTheRunMayNotJoin(t *testing.T) {
 	t.Parallel()
 	for name, tc := range map[string]struct {
 		posts func(*testing.T, *routerRig, string) *events.Event
+		waits map[string]bool
 		ends  bool
 	}{
 		"a person's": {func(t *testing.T, r *routerRig, in string) *events.Event {
 			return r.post(t, "ceo", in, "and mind the EU region", 7)
-		}, false},
+		}, map[string]bool{"its conversation": true}, false},
 		"a colleague's for bob": {func(t *testing.T, r *routerRig, in string) *events.Event {
 			return r.postFor(t, "ops", bob, in, "the invoice is attached", 7)
-		}, true},
+		}, map[string]bool{"its conversation": true, "what it wrote": true}, true},
+		"bob's own next": {func(t *testing.T, _ *routerRig, _ string) *events.Event {
+			return emailFrom(bob, "and?")
+		}, map[string]bool{"its conversation": true, "what it wrote": true}, false},
 	} {
-		for about, conversation := range map[string]string{"its conversation": "chat:C5", "what it wrote": "chat:C6"} {
+		for about, conversation := range map[string]string{"its conversation": bob.Login, "what it wrote": "chat:C6"} {
 			r, _ := besideRigCapped(t, 4)
 			chartRigFor(t, r)
 			r.startRunOn(t, "theirs", "t-1", func(run *sandbox.PendingRun) {
-				run.Requester, run.WorkingFor, run.ConversationKey = "", bob, "chat:C5"
+				run.Requester, run.WorkingFor, run.ConversationKey = "", bob, bob.Login
 			})
 			r.wroteIn(t, "theirs", "chat:C6")
 			r.putIn(t, "theirs", runWaitsInMeet, "")
 			r.recount(t, "theirs")
 			ev := tc.posts(t, r, conversation)
 			at, err := r.e.beside(t.Context(), "swe", []*events.Event{ev})
-			if err != nil || at.Key == "" {
-				t.Errorf("%s message about %s waits on %+v, %v, want the run", name, about, at, err)
+			if err != nil || (at.Key != "") != tc.waits[about] {
+				t.Errorf("%s message about %s waits on %+v, %v, want it to wait for the run: %v", name, about, at, err,
+					tc.waits[about])
 			}
 			if over := mustRow(t, r.store, "theirs").MeetWait.Over(); over != tc.ends {
 				t.Errorf("%s message about %s ended the wait in the meet: %v, want %v", name, about, over, tc.ends)

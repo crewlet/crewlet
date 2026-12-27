@@ -9,9 +9,11 @@ import (
 )
 
 // mayJoinFor reports whether work for wake may join a run that works for run, THE ONE
-// RULE every way into a running run asks: a message about its work ([joins]), another
-// run's start it is given ([Engine.takeOverCheck]), new work its seat judges part of it
-// ([Engine.takersOf]) and a colleague's call to a meet ([meetHolder.joined]).
+// RULE every way for work into a running run asks: a message about its work ([joins]),
+// another run's start it is given ([Engine.takeOverCheck]), new work its seat judges part
+// of it ([Engine.takersOf]) and a colleague's call to a meet ([meetHolder.joined]). Not a
+// person's note to the run ([runSteers.File]), whom the chart or the company lets steer the
+// seat: it is about the work the run is on, whosever that is, and no work of theirs.
 //
 // EVERYBODY ELSE'S JOINS EVERYBODY ELSE'S (ADR-3065): a message's header says who wrote
 // it. AN OUTSIDER WHO WROTE AN EMAIL JOINS ONLY A RUN FOR THE SAME OUTSIDER, and nobody
@@ -42,20 +44,6 @@ func whomOf(w *types.WorkingFor) types.WorkingFor {
 	return *w
 }
 
-// writesFor is whom o is work for, as [mayJoinFor] reads it: who it carried, else
-// whoever wrote it, nobody for an account the company does not know.
-func (o wakeOrigin) writesFor() types.WorkingFor {
-	switch {
-	case o.workingFor != nil:
-		return *o.workingFor
-	case o.requester != "":
-		return types.WorkingFor{Kind: types.WorkingForSeat, Seat: o.requester}
-	case o.login != "":
-		return types.WorkingFor{Kind: types.WorkingForCredential, Login: o.login}
-	}
-	return types.WorkingFor{Kind: types.WorkingForNobody}
-}
-
 // joins reports whether ev, from o and about run's work, may join run ([mayJoinFor]).
 //
 // WHAT IS NOBODY'S WORK JOINS WHOEVER'S RUN IT IS ABOUT: the outcome of the seat's own
@@ -63,7 +51,8 @@ func (o wakeOrigin) writesFor() types.WorkingFor {
 // task is over ([tellsOwnEnd]), which asks for nothing and starts no turn. Kept from an
 // outsider's run, a check that failed on its push would start the seat's own turn on it.
 func joins(ev *events.Event, o wakeOrigin, run sandbox.PendingRun) bool {
-	return tellsOwnEnd(ev) || (o.self || o.engine) && o.workingFor == nil || mayJoinFor(o.writesFor(), runsFor(run))
+	return tellsOwnEnd(ev) || (o.self || o.engine) && o.workingFor == nil ||
+		mayJoinFor(whomOf(o.workingFor), runsFor(run))
 }
 
 // mayJoin reports whether every one of evs, mail of handle's seat, may join run ([joins]).
@@ -73,14 +62,22 @@ func (e *Engine) mayJoin(handle string, run sandbox.PendingRun, evs ...*events.E
 	})
 }
 
-// heldApart is the runs of runs whose work ev, from o, is about and which it may not join
-// ([joins]). It waits for them, since a second turn on that work would collide with the
-// first, and then runs as a turn of its own.
+// heldApart is the runs of runs at work on what ev, from o, is about and which it may not
+// join ([joins]): in its conversation, on its item, or on a commit it speaks of. It waits
+// for them, since a second turn on that work would collide with the first, and then runs
+// as a turn of its own.
+//
+// NEVER FOR ONE THAT ONLY READ OR WROTE THERE, beside which it starts a turn as anything
+// else does: one line of news in somebody's own conversation with the seat would keep all
+// they write there waiting for as long as that run goes on.
 func heldApart(runs []sandbox.PendingRun, ev *events.Event, o wakeOrigin, work map[string]runWork) []routed {
 	var out []routed
 	for _, run := range runs {
-		if at := (routed{run, aboutRun(run, o, work[run.TurnID])}); at.rule != ruleNone && !joins(ev, o, run) {
-			out = append(out, at)
+		switch aboutRun(run, o, work[run.TurnID]) {
+		case ruleConversation, ruleCommit, ruleWorkItem:
+			if !joins(ev, o, run) {
+				out = append(out, routed{run, ruleOtherWhom})
+			}
 		}
 	}
 	return out

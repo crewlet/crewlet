@@ -327,19 +327,23 @@ type RunsOn struct {
 }
 
 // Finds reports whether run, of a seat other than the one excepted, is on the
-// work on names: on its item or one linked to it, in its conversation, on what
-// its caller wrote, or having written its item or conversation.
+// work on names: at work on it ([RunsOn.Works]), or having written its item or
+// conversation.
 func (on RunsOn) Finds(run PendingRun) bool {
-	if run.AgentHandle == on.Except || !slices.Contains(Active, run.Status) {
-		return false
-	}
+	return run.AgentHandle != on.Except && slices.Contains(Active, run.Status) && (on.Works(run) || on.WrittenBy(run))
+}
+
+// Works reports whether what run itself is on is the work on names: its item or one
+// linked to it, its conversation, or what its caller wrote. Never one that only wrote
+// there, as a run that told somebody something once.
+func (on RunsOn) Works(run PendingRun) bool {
 	if on.Conversation != "" && run.ConversationKey == on.Conversation {
 		return true
 	}
 	if run.WorkItem != nil && (run.WorkItem.Ref() == on.Item || slices.Contains(on.Linked, run.WorkItem.Ref())) {
 		return true
 	}
-	return on.OnWritten(run) || on.WrittenBy(run)
+	return on.OnWritten(run)
 }
 
 // OnWritten reports whether run is charged to an item, or in a conversation,

@@ -160,6 +160,8 @@ func (e *Engine) beside(ctx context.Context, handle string, evs []*events.Event)
 	}
 	work := map[string]runWork{}
 	var behind []sandbox.PendingRun
+	// apart is the turns of behind whose runs it may not join, and waits for all the same.
+	apart := map[string]bool{}
 	if len(listed) > 0 {
 		route := e.seatRoute(handle)
 		var ok bool
@@ -199,6 +201,7 @@ func (e *Engine) beside(ctx context.Context, handle string, evs []*events.Event)
 				if at.run.Status != sandbox.StatusFinishing &&
 					(at.rule != ruleLead || slices.Contains(sandbox.Holding, at.run.Status)) {
 					behind = append(behind, at.run)
+					apart[at.run.TurnID] = at.rule == ruleOtherWhom
 				}
 			}
 		}
@@ -226,7 +229,10 @@ func (e *Engine) beside(ctx context.Context, handle string, evs []*events.Event)
 		return run.ConversationKey == conversation || slices.Contains(work[run.TurnID].served, conversation)
 	}
 	at.BoxWaits = at.Key != "" && onlyKeepsBox(listed, worksOn)
-	if at.Key != "" && (len(behind) == 0 || slices.ContainsFunc(behind, worksOn)) {
+	if i := slices.IndexFunc(behind, worksOn); at.Key != "" && (len(behind) == 0 || i >= 0) {
+		if i >= 0 && apart[behind[i].TurnID] {
+			at.Rule = ruleOtherWhom
+		}
 		return at, nil
 	}
 	for _, run := range behind {
@@ -236,7 +242,11 @@ func (e *Engine) beside(ctx context.Context, handle string, evs []*events.Event)
 			return besideAnswer{}, err
 		}
 		if held {
-			return besideAnswer{Key: key, Run: run.TurnID, Rule: ruleRun, BoxWaits: run.KeepingBox()}, nil
+			rule := ruleRun
+			if apart[run.TurnID] {
+				rule = ruleOtherWhom
+			}
+			return besideAnswer{Key: key, Run: run.TurnID, Rule: rule, BoxWaits: run.KeepingBox()}, nil
 		}
 	}
 	return at, nil
@@ -354,6 +364,8 @@ func (e *Engine) setAside(ctx context.Context, handle string, at besideAnswer, e
 		why = asideFinishingLine
 	case at.Waits:
 		why = asideWaitLine
+	case at.Rule == ruleOtherWhom:
+		why = asideApartLine
 	case at.Rule == ruleConversation:
 		why = asideLine
 	case at.Rule == ruleRun:
@@ -382,6 +394,10 @@ const (
 	asideLine    = "is working on this conversation in another run; that run takes this in, or this runs after it"
 	asideRunLine = "is working on this in another run; that run takes this in, or this runs after it"
 )
+
+// asideApartLine is why a wake about the work of a run that it may not join waits
+// ([heldApart]), as its writer is told it: that run is never handed it.
+const asideApartLine = "is working on this for somebody else; this runs after it"
 
 // asideWaitLine is why a wake of a conversation whose run waits on another of
 // the seat's runs waits (ADR-0176), as its writer is told it.

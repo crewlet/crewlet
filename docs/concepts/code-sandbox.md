@@ -4374,7 +4374,7 @@ authority of their own then runs as their turn.
 
 **What keeps a message about its work from a run** is one of these, named by
 `rule` on `crewlet.seat.wakes.routed` and as `reason` on
-`seat_wake_left_queued`, but for the last, whose `rule` is `none`:
+`seat_wake_left_queued`:
 
 | `rule` | Why | What becomes of the message |
 |---|---|---|
@@ -4382,7 +4382,7 @@ authority of their own then runs as their turn.
 | `wakes_spent` | The job or the turn holds as many wakes as it takes; part of that room is kept for the words of the run's requester and the seat's leads, never for an event. A meet's message is held to its meets' own room alone | A turn of its own; a meet's message is [said not delivered, or waits](event-system.md#a-meets-message-reaches-a-run) |
 | `wake_too_large` | The wake is past what the run's record takes | A turn of its own |
 | `paused` | The seat is [paused](agent-runtime.md#pausing-a-seat), the [company is held](../guides/operate.md#holding-the-company), or the node has not read which yet (`reason` `mail_held`) | It waits on the inbox, in order, and is read again at the lift: by the run where it still works, else as a turn |
-| `other_whom` | The run works for an outsider who wrote an email and the message isn't for them, or the other way round | It waits for the run and then is a turn of its own: two at once would collide on that work |
+| `other_whom` | The run works for an outsider who wrote an email and the message isn't for them, or the other way round; and it is about the run's own conversation or work item, or a commit its box made | It waits for the run and then is a turn of its own: two at once would collide on that work. Where the run only read or wrote something, it is a message about other work |
 
 A comment on or event about the work of a run that takes nothing now, and of no other, reaches the run's next job, or runs as a turn once the run
 ends.

@@ -198,7 +198,9 @@ func serviceInstruments() []Instrument {
 				"one another of the seat's runs gave the run as it ended; what kept any " +
 				"from the run: `paused` while the seat or its " +
 				"company is, `record_closed` for a job that had ended, `wakes_spent` " +
-				"past the wakes a job and a turn take, or `wake_too_large`; `run` " +
+				"past the wakes a job and a turn take, `wake_too_large`, or " +
+				"`other_whom` where one of the two works for an outsider who wrote " +
+				"an email and the other doesn't; `run` " +
 				"for a wake waiting on a run other than " +
 				"by its conversation; for such a seat's other decisions " +
 				"on new work, `intake_now`, " +

@@ -116,6 +116,9 @@ const (
 	ruleClosed   routeRule = "record_closed"
 	ruleSpent    routeRule = "wakes_spent"
 	ruleTooLarge routeRule = "wake_too_large"
+	// ruleOtherWhom: or one of the two works for an outsider the other does not
+	// ([mayJoinFor]), so it waits for the run ([heldApart]).
+	ruleOtherWhom routeRule = "other_whom"
 	// What a seat deciding its own intake did with new work ([Engine.intake]):
 	// its decisions ([intakeDecision.rule]), none it could make, a wait that ended
 	// with the runs it waited on, and one made without asking again
@@ -140,7 +143,7 @@ const (
 // routeRules is the closed set.
 var routeRules = []routeRule{ruleConversation, ruleWorkItem, ruleRead, ruleWrote, ruleCommit, ruleLead,
 	ruleHandedOver, ruleNone,
-	ruleRun, rulePaused, ruleClosed, ruleSpent, ruleTooLarge,
+	ruleRun, rulePaused, ruleClosed, ruleSpent, ruleTooLarge, ruleOtherWhom,
 	ruleIntakeNow, ruleIntakeFinishFirst, ruleIntakeSaveUsage, ruleIntakeSameWork, ruleIntakeFailed, ruleIntakeDue,
 	ruleIntakeSpent,
 	ruleRoom, ruleQuota, ruleSealed}
@@ -1444,7 +1447,11 @@ func (e *Engine) leaveQueued(ctx context.Context, handle string, runs []sandbox.
 	if !news {
 		return
 	}
-	e.noteRouted(ctx, handle, sandbox.PendingRun{}, id, routeLeftQueued, ruleNone, why, nil)
+	rule := ruleNone
+	if why == stayOtherWhom {
+		rule = ruleOtherWhom
+	}
+	e.noteRouted(ctx, handle, sandbox.PendingRun{}, id, routeLeftQueued, rule, why, nil)
 	if capped && why != stayWorked && why != stayMoot {
 		e.tellWaiting(ctx, handle, ev, id, e.writesAsPerson(o, handle))
 	}
