@@ -153,6 +153,7 @@ func FuzzMessage(f *testing.F) {
 		f.Add([]byte("a"+sequence+"b\r\n.\r\nNOOP\r\n"), uint8(3), uint8(5))
 	}
 	f.Add([]byte(".\r\n"), uint8(1), uint8(1))
+	f.Add([]byte("a\r\r\n.\r\nNOOP\r\n"), uint8(3), uint8(5)) // broken, and over all the same
 	f.Add([]byte("..\r\n...\r\n.a\r\n\r\n.\r\n.\r\n"), uint8(2), uint8(1))
 	f.Add([]byte("a\r\n."), uint8(9), uint8(9))
 	f.Fuzz(func(t *testing.T, sent []byte, piece, into uint8) {
