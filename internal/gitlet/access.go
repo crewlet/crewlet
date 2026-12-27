@@ -618,14 +618,13 @@ func (c WriteCeiling) invalid(asker Principal) string {
 // writtenForInvalid is why a request asker makes may not state f as whom it is
 // made for (ADR-0109), or nil, held by every node's Validate ([refusedCarrier]).
 //
-//   - first, a kind or app unknown here is a newer build's, never malformed:
-//     [unknownToThisBuild] answers it as on the wire, asking a node that knows;
+//   - first, a kind or app unknown here is a newer build's ([unknownToThisBuild]);
 //   - an agent's request states a carrier or nobody, any other carries nobody,
 //     and only a seat's carrier pins its grants, expanded, each once
 //     ([Principal.WriterKind], [types.WrittenFor.For], [types.ErrPinInvalid]);
-//   - a carrier is a seat's handle, a machine login (iam.ValidLoginFor) with
-//     its turn's apps, known and distinct, or the email thread an outsider wrote
-//     in ([types.WorkingFor.Outsider]), so at most [MaxCarrierBytes];
+//   - a carrier is a seat's handle, a machine login (iam.ValidLoginFor) with its
+//     turn's apps, known and distinct, or an outsider's email thread, so at most
+//     [MaxCarrierBytes];
 //   - never a stranger's (ADR-0110), nor a credential's naming no app, which
 //     every reader takes for one (internal/agent/builtin's credentialCeiling).
 func writtenForInvalid(asker Principal, f types.WrittenFor) error {

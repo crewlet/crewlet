@@ -385,8 +385,7 @@ func forOf(w *types.NotificationWriter) string {
 // WorkingForKey is whom a write was made for as the partition keys it: empty
 // for nobody, else [ForSeparator] and the WHOLE carrier: its kind, the seat or
 // login, a credential's apps, and a seat's pin (ADR-0109) after a colon, so two
-// writes for one seat under two pins wake two turns, each held to its own, and two
-// outsiders never share one.
+// writes for one seat under two pins, or for two outsiders, wake two turns.
 //
 // THE ONE SPELLING: readers that compare carriers (an edit's worked-through
 // mark, the drop of an edit's wake) must agree with the partition, so apps and

@@ -255,9 +255,8 @@ func unknownSender(turn *turnctx.Turn, seat string) bool {
 // this node from whoever it carried ([types.WorkingFor]): a seat requester as
 // the directory holds them now, so a revocation since applies, within any
 // grants the carrier pinned (the seat itself, carried back, is its own work);
-// a credential narrowed again, never widened ([credentialCeiling]); an
-// outsider as one; a stranger, nobody, or a kind this build does not know, as a
-// stranger.
+// a credential narrowed again, never widened ([credentialCeiling]); an outsider
+// as one; a stranger, nobody, or a kind this build does not know, as a stranger.
 //
 // Exported for internal/engine's merge-queue close of a landed change's work
 // item, a write made after the enqueuing turn ended, so it reads this same

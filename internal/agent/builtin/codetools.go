@@ -327,12 +327,11 @@ type codeCaller struct {
 // company reads nothing, and one the node could not compose or decide is
 // answered as a node that could not tell, never as a turn nobody woke. An
 // admitted colleague seat rides on every read as the ceiling, judged by the
-// answering node ([gitlet.JudgeRead]); an admitted person bounds nothing, nor does
-// an outsider ([authz.Ceiling.Unbounded]).
+// answering node ([gitlet.JudgeRead]); a person and an outsider bound nothing.
 //
 // Composed FIRST, before any argument is read: whom a call reads for decides
-// whether it reads at all, and composing reads the chart and the identity
-// directory, never a log's barrier. A person's or token's call is no deputy.
+// whether it reads at all, and composing waits on no log's barrier. A person's
+// or token's call is no deputy.
 func (d CodeDeps) caller(ctx context.Context, turn *turnctx.Turn, tool string) (codeCaller, *tools.Result) {
 	return d.callerOn(ctx, turn, tool, authz.Action(tool))
 }

@@ -26,12 +26,11 @@ var outsidersThread = uuid.MustParse("7d9f2c1e-0b34-4a55-9c11-6f3b2ad01e77")
 // credential with the apps its ceiling holds it to; the same outsider, and no
 // other; a stranger for a stranger and for any ceiling this build cannot read.
 //
-// Mutation: carry a credential's grants as the directory states them rather
-// than as the ceiling narrowed them, and the narrowed token's ask is wider;
-// leave a seat's grants off, and its hand-on is read as the directory holds the
-// requester when the colleague's turn runs, not as the handing turn held them;
-// hand an outsider's work on as nobody's, as its bound is, and it becomes the
-// agent's own.
+// Mutation: carry a credential's grants as the directory states them, not as the
+// ceiling narrowed them, and the narrowed token's ask is wider; leave a seat's off,
+// and its hand-on is read as the directory holds the requester later, not as the
+// handing turn held them; hand an outsider's work on as nobody's, as its bound is,
+// and it becomes the agent's own.
 func TestWhoAHandOnWorksForIsTheHandingTurnsOwnCeiling(t *testing.T) {
 	t.Parallel()
 	token := iam.Principal{Kind: iam.KindMachine, Login: "token:ci", Stage: iam.StageActive,

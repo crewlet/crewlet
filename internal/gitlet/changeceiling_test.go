@@ -190,10 +190,9 @@ func TestAChangeWriteIsDecidedAgainForWhoeverWokeTheTurn(t *testing.T) {
 // ceiling makes right, a stranger's or one on a person's own write, is refused
 // everywhere; a ceiling with no carrier (an older sender's) is decided by its ceiling.
 //
-// Mutations: skip the agreement or the chart's half of a decide, admit a stranger's
-// carrier or a credential with no ceiling, refuse a ceiling with no carrier or an
-// unplaced seat as an agent's, hold an outsider's carrier to a ceiling or to the chart,
-// or admit an asker-set payload carrier: each red.
+// Mutations, each red: skip the agreement or the chart's half of a decide, admit a
+// stranger's carrier or a credential with no ceiling, refuse a ceiling with no carrier
+// or an unplaced seat as an agent's, hold an outsider's to a ceiling or to the chart.
 func TestACodeWriteWhoseCarrierAndCeilingDisagreeIsRefused(t *testing.T) {
 	t.Parallel()
 	n := newNode(t)
@@ -402,10 +401,9 @@ func TestACodeWriteWhoseCarrierAndCeilingDisagreeIsRefused(t *testing.T) {
 // each once; a credential acting as no seat by its coloned machine login and the apps its
 // turn was held to, none twice and at least one (naming none, it is a stranger's to every
 // reader); an outsider by the email thread they wrote in and nothing beside it; never the
-// zero kind. Anything else is refused naming the member. A kind or
-// app this build does not know is a newer build's: Validate and EngineWrite.WrittenForOn
-// answer it as unknown, never ErrInvalidProposal or ErrInvalid, so the walk asks a node
-// that knows it (internal/estate's TestAnInProcessCommitterAnswersAStoredCarriersUnknownAppAsAnotherBuild).
+// zero kind. Anything else is refused naming the member. A kind or app this build does not
+// know is a newer build's: Validate and EngineWrite.WrittenForOn answer it as unknown, never
+// ErrInvalidProposal or ErrInvalid, so the walk asks a node that knows it.
 //
 // Mutations: admit admin as an app, an outsider of no thread or the zero kind, refuse an
 // unknown value as malformed, or drop or wrap (refusedCarrier) the rule's check of one:
