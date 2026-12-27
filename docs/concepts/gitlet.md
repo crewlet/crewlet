@@ -2704,8 +2704,9 @@ colleague could not push. A colleague who only reads a repository can ask a seat
 to change it on the seat's own branch, `seats/<handle>/…`, never on `main` or a
 `release/*` branch the seat itself could move. The seat's own work (branches
 under its namespace, every branch of a repository it owns) stays its own. A run
-a person holding the Gitlet permission asked for, or nobody, is bounded by its
-seat alone: such a person maintains every repository. A run a stranger, a person
+a person holding the Gitlet permission asked for, an outsider by email, or
+nobody, is bounded by its seat alone: such a person maintains every repository,
+and an outsider bounds nothing. A run a stranger, a person
 who may not act or a person without the Gitlet permission woke is given no
 repository: a launch naming one is refused, saying why, before any box exists
 ([Reads made for somebody else](#reads-made-for-somebody-else)).
@@ -3158,6 +3159,7 @@ A turn somebody woke (a person's message, a colleague seat's message or ask, or 
 | a person of the company or a credential acting as no seat without the Gitlet permission, or a person on a human seat no person in the directory holds | nothing: every code tool is refused before anything is read, and the seat is told an administrator can give them Gitlet |
 | a person who may not act in the company now (invited and not yet enrolled, suspended, or removed) | nothing |
 | a credential acting as no seat that holds the Gitlet permission, such as an automation's change on a work item or a page | what its own grant allows: such a credential reads every repository itself |
+| an outsider who wrote the seat an [email](email.md) | what its own grant allows: they [bound nothing](identity-and-access.md#an-agent-uses-only-the-apps-of-the-person-it-works-for) |
 | somebody the company does not know (a chat sender no seat or person maps to) or a credential the node running the turn cannot place | nothing |
 
 Who made a change is read from the kind its record holds, never from how the name is spelled. On a work item or a page, a seat's change, or a person's made as the seat they hold, is that seat's; the engine's own is nobody's. A record about a repository's change names who made it in the routing its writer stamped (a person by the human seat they hold) and, beside an agent seat that made it in a turn it worked for somebody, whom it was made for, so the turn it wakes works for them ([How a seat is woken](#how-a-seat-is-woken)). A change's home's own records name nobody, except:
@@ -3179,7 +3181,7 @@ A turn whose requester the node cannot establish (the identity directory out of 
 
 The repository's grant is the relation half of the ceiling. The app half holds every tool alike: in a turn somebody woke, an agent uses only the apps that somebody uses ([An agent uses only the apps of the person it works for](identity-and-access.md#an-agent-uses-only-the-apps-of-the-person-it-works-for)). Every code tool names `gitlet`, and the app is decided first, before any repository is read ([ADR-0110](https://github.com/crewlet/crewlet/blob/main/adr/0110-reaching-a-repository-takes-the-gitlet-permission.md)): the table's rows that read nothing are refused at the app, and the grant bounds a code read only for a colleague seat.
 
-**The ceiling crosses a meet's call.** A colleague the seat calls into a [meet](meets.md) with `call_meet` works in a turn worked for whoever the calling turn worked for (the person, the credential at the apps it was held to, or the stranger), composed by the engine from the calling turn's own ceiling, never from the call's words. The colleague's node composes them again, within the permissions the calling turn used for them, so a revocation since the call applies, a permission gained since does not, and a credential is narrowed again, never widened, and a chain of calls carries them end to end ([ADR-0109](https://github.com/crewlet/crewlet/blob/main/adr/0109-a-turn-somebody-woke-is-held-to-the-apps-they-use.md)).
+**The ceiling crosses a meet's call.** A colleague the seat calls into a [meet](meets.md) with `call_meet` works in a turn worked for whoever the calling turn worked for (the person, the credential at the apps it was held to, the outsider, or the stranger), composed by the engine from the calling turn's own ceiling, never from the call's words. The colleague's node composes them again, within the permissions the calling turn used for them, so a revocation since the call applies, a permission gained since does not, and a credential is narrowed again, never widened, and a chain of calls carries them end to end ([ADR-0109](https://github.com/crewlet/crewlet/blob/main/adr/0109-a-turn-somebody-woke-is-held-to-the-apps-they-use.md)).
 
 **So does what a seat writes on Worklet, Doclet, Chatlet and Gitlet**: a work item it files or assigns, a comment, a page or a comment on one, a Chatlet message, and a change it opens, edits, closes or reopens, an ask for a review, a review, a comment on a change, an answer to a finding, a push, a merge or an enqueue (what its executor pushes, and the change its run opens, included). Each wakes their seat in a turn worked for whoever the writing turn worked for ([An agent uses only the apps of the person it works for](identity-and-access.md#an-agent-uses-only-the-apps-of-the-person-it-works-for)): a code record carries them on each routing that may wake a seat, beside the seat that made the write ([How a seat is woken](#how-a-seat-is-woken)).
 
@@ -3196,6 +3198,7 @@ The same ceiling holds what a seat **changes** in such a turn, through the [code
 | The turn was woken by | What the seat changes |
 |---|---|
 | nobody, or the outcome of its own act | what its own grant allows |
+| an outsider who wrote the seat an [email](email.md) | what its own grant allows |
 | a person of the company holding the Gitlet permission | what its own grant allows: such a person maintains every repository |
 | a colleague seat working for nobody but itself | what **both** grants allow: a branch the colleague could push, a repository the colleague maintains, and its own work |
 | a colleague seat's ask, the answer to the seat's own ask, or what that colleague wrote on Worklet, Doclet, Chatlet or Gitlet, from a turn it worked for somebody | what this table allows for that somebody, carried through every ask, answer and write |

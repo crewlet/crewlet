@@ -276,18 +276,33 @@ A message somebody writes about a seat's running executor run, and that is hande
   - `self`: the seat's own action or its outcome;
   - `engine`: a record the engine wrote as no actor, never a person's or a colleague's;
   - `own_run`: another run of the same seat, in a meet: the same agent in a session of its own;
-  - `requester`: whom the turn works for, or a seat or credential writing for them under this run's permissions, which the header says wrote it for them, told apart from them by identity, never by the names shown;
+  - `requester`: whom the turn works for, or a seat or credential writing for them under this run's permissions, which the header says wrote it for them, told apart from them by identity, never by the names shown. An outsider who wrote an email is known by its thread alone, and named by the account they wrote from;
   - `lead`: a seat the chart puts above this one, a person's or an agent's, never an administrator or a credential;
   - `colleague`: any other seat, person or credential of the company;
   - `outside`: an account no seat, person or credential of the company holds, decided by the account alone, whoever wrote the words it carries. A writer whose seat the chart has since dropped holds none any longer, so their message is stated as outside too, by the account it was written from.
 
   A write for the requester under other permissions than the run's is stamped by who its writer is, and the header says so.
 - **Whom they wrote for**, where their write carried somebody.
-- **Whose permissions the run holds**: its requester's, a credential's apps, the seat's own, or none for a stranger's run.
+- **Whose permissions the run holds**: its requester's, a credential's apps, the seat's own, which a run for an outsider who wrote an [email](email.md) holds too, or none for a stranger's run.
 
 The header states only what the run cannot know: beside these, where the message was written, whether it asks for an answer there, its id, and of a message the run's own seat [gave it](code-sandbox.md#a-seat-can-decide-what-it-takes-on), that this was the seat's judgment, which nothing the message names bears out, and that the run hands back one that is not part of its work; and of one another run of the seat [gave it](code-sandbox.md#a-seats-runs-see-each-other) with its work, which run that was, that it may already have acted, and that this run now owes what the message asks for. A `self` or `engine` message is said to be a record. What to do with somebody else's is the seat's contract's to say, once: it may be a request too, so the run folds it in where its requester's ask covers it, answers what it asks, and hands the rest back with `hand_back_message`, by that id, to run as its writer's own turn ([Code Sandbox](code-sandbox.md#notes-to-a-running-run)). A message read after `submit_work` is answered, with `submit_work` called again, or handed back. **Every answer a read message owes binds the turn**: one per surface or item. `submit_work` is refused while one is neither given nor handed back, naming the message, and the delivery check is met only once each is delivered. A wake is one message from one writer: several writers' messages merged into one are never handed to a run, so no line is told under another writer's relation.
 
 **An event is told as what happened, from the engine.** A failed check, a closed issue or a review about the run's work is headed as the engine's and opens on the sentence its own turn's prompt would open on, which holds nothing anybody else chose. So is a task, a pickup or a schedule that another run gives this one, followed by what the engine asks with it. What it names (the item, a check, a link) follows one to a line, quoted, up to 700 characters in all with any left out counted; then who did it, where somebody did; then the words it carries, if any, in their fence. Nobody is said to have written it.
+
+### A turn that asks nobody
+
+In a turn that an [email](email.md) started, whoever wrote it, and in all work for an outsider who wrote one, however far it was handed on, no person is asked a question. Nothing an email says may have the company's people answer, and a run that waited for one would hold its machine for somebody outside.
+
+**The agent keeps every tool it has.** What is refused, at once and with the reason, is each call that asks a person:
+
+- a tool at Needs approval, a vendor's or the engine's own (`ask_to_merge`, `ask_to_deploy`, `ssh_operate`, a growth act);
+- `ask_and_wait`, `request_access` and `ask_to_operate`;
+- an `ask` to a person on a work item, and a date an item waits until for a person;
+- a comment or a chat message that `asks` and names a person, or is put to one: in a direct conversation, in a room it addresses whole, or in answer to their message.
+
+Everything else goes on: news for a person, a question to a colleague agent, a work item assigned to a person, a change they are asked to review. A message sent through a vendor's own tool says nothing of whether it asks, so the engine can't tell.
+
+The prompt says so in place of how to ask for a decision: finish what doesn't depend on it, and say in the report what was left undone and whose decision it is. A [browser seat's](code-sandbox.md#what-the-agent-is-told) run is told to leave undone what it would first ask a person for.
 
 ### The thread a turn was woken in
 

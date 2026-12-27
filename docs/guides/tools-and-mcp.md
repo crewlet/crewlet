@@ -251,7 +251,8 @@ for](../concepts/identity-and-access.md#an-agent-uses-only-the-apps-of-the-perso
 The exception is an artifact the agent owns, which anybody who uses the app and
 can message the agent may ask it to edit; reading and sharing are never exempt.
 A turn woken by somebody the company
-does not know opens no artifact at all, and authors none. The bound is the
+does not know opens no artifact at all, and authors none; an outsider who wrote
+an [email](../concepts/email.md) bounds nothing. The bound is the
 turn's, not the agent's, and follows its work: a colleague it asks, the turn the
 answer wakes, and a colleague its writes on Worklet, Doclet, Chatlet or Gitlet
 wake all read for the same somebody, and what the agent already knows is no read
@@ -543,7 +544,7 @@ including work one of the two filed or wrote
 `same_conversation`, `linked_item`, `on_what_you_wrote` or `wrote_what_you_are_on`), `stage`,
 `work_item`, `same_requester`, `this_conversation` and `takes_messages`, and for
 a run of the seat itself or one working for the same requester its `works_for_kind`
-(`own`, `seat`, `credential` or `stranger`), `works_for`, `conversation` kind,
+(`own`, `seat`, `credential`, `outsider` or `stranger`), `works_for`, `conversation` kind,
 `branch`, `started` and `title`, the title fenced. `wait_for_run` takes a `turn_id`,
 a `reason` and the `branch` the run pushed, records the wait, and tells the run
 to end its turn.
@@ -659,7 +660,7 @@ to try again rather than that it may not read.
 
 **And again for whoever woke the turn.** Inside a turn somebody woke, each call
 is decided for them too, as the artifacts tools decide theirs: a turn a person
-holding the Gitlet permission woke reads what the seat may, a turn a colleague
+holding the Gitlet permission or an outsider's email woke reads what the seat may, a turn a colleague
 seat woke only what both seats may — every other repository absent from its
 listing, and a read of one refused naming the colleague — and a turn a
 stranger, a person who may not act in the company now or a person without the
@@ -728,7 +729,7 @@ bound to nobody writes nothing. In a turn somebody woke, the write is decided
 for them too, where it is decided: a colleague seat's turn changes only what
 both seats may, and the seat's own work (its own `seats/<handle>/` branches
 and the repositories it owns, never their name, visibility, owner or status);
-a person's who holds the permission what the seat may; and a stranger's, a
+a person's who holds the permission and an outsider's by email what the seat may; and a stranger's, a
 person's who may not act in the company now or one's without the permission,
 nothing at all, the seat's own work included. The change tools are held the
 same way: a colleague must hold the access the write needs on the repository
@@ -866,7 +867,8 @@ sets a threshold; the alarm table says what is wrong.
   lists, so cost and wait do not grow with the fleet; the fleet's first page
   alone asks every Gitlet node, for its hot list.
 
-In a turn somebody woke, a seat reads them only for somebody of the company who
+In a turn somebody woke, a seat reads them only for an outsider who wrote it an
+email or for somebody of the company who
 may act: a turn a stranger woke, or a person who may not act in the company now,
 is answered nothing by either. `code_status` also asks of them the Gitlet
 permission. The repositories it names are held to the seat's grant, and in a
@@ -1508,6 +1510,9 @@ A call to a tool at `approve` is never made until a person answers it
 - **From any other phase, the call is refused.** The reviewer and the side passes run in one turn on the
   engine host with no run to park, so the call is refused as `forbidden` and
   the model is told the seat's own run, its executor, may ask.
+- **In a turn that an email started, the call is refused**, from any phase and at
+  once: [nobody is asked there](../concepts/agent-runtime.md#a-turn-that-asks-nobody).
+  A tool the company set to `allow` runs as ever.
 - **What the call would send stays sealed.** The arguments ride the run's
   record encrypted under the fleet keyring, never in the question, call log or
   ledger, and are shown only to an administrator (the MCP answer's
