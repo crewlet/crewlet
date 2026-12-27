@@ -13,12 +13,13 @@ import (
 
 // A MEMBER THAT CRASHED IS WAITED FOR UNTIL ITS COPY HAS STAYED WHOLE, half a minute after it was first
 // seen so, and says of itself how long it has been up. One that stopped cleanly is taken for whole at
-// once. And one that crashed and lost a block is never taken for whole, asked from its first answer on.
+// once. And one that crashed and lost a block is never taken for whole, asked from its first answer on, also
+// after a clean stop right after it came back.
 //
 // NOT PARALLEL, as TestAMemberWhoseCopyIsShortGivesUpTheLead.
 //
-// Mutation: have the server not say how the run before ended, or always say that it ended cleanly; or
-// believe the first look.
+// Mutation: have the server not say how the run before ended, or always say that it ended cleanly; believe the
+// first look; or have any clean stop end a crash.
 func TestAMemberThatCrashedIsWaitedForUntilItsCopyStaysWhole(t *testing.T) {
 	const bucket, stream, back = "crashed_claims", "KV_crashed_claims", 1
 	c := StartCluster(t, 3, js.Config{SyncAlways: true})
@@ -67,6 +68,8 @@ func TestAMemberThatCrashedIsWaitedForUntilItsCopyStaysWhole(t *testing.T) {
 	stopEmptied(t, c, api, back, stream)
 	brokertest.LoseBlock(t, dir, stream, 1)
 	crashes()
+	c.StopMember(back)
+	c.restartServer(t, back)
 	asked("the copy that lost a block to be found short", func(got shortcopy.Others) bool {
 		lacks := slices.Contains(got.Lacking[stream], name)
 		if !lacks && !slices.ContainsFunc(got.Settling, func(s shortcopy.Settling) bool { return s.Member == name }) {

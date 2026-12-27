@@ -112,8 +112,11 @@ every other node.
 A member that comes back after a crash can show a whole copy which its broker cuts seconds
 later. So each says how the run before ended, and after any end but a clean stop its copy
 counts as whole once looks half a minute apart found it so and none between found it short.
-Until then no other node goes, two minutes at most: a copy that no look could tell of by
-then is one that can't be compared.
+Until then no other node goes, two minutes at most, however often the member crashes in
+them: a copy that no look could tell of by then is one that can't be compared. A clean stop
+ends a crash only once each copy has had a leader for half a minute, by when the broker has
+played its log again. After an earlier one the next start plays it, and shows what this one
+showed.
 
 Until that broker restarts, no node that starts gets up, since it is refused what a
 start asks for. So the node with the stopped list waits only for what can finish

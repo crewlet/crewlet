@@ -682,6 +682,9 @@ type record struct {
 	before map[string]streamCopy
 	// proofs is since when a copy whose server started after a crash has been found whole ([record.proves]).
 	proofs map[versus]time.Time
+	// led is since when each copy here has had a leader, by which its server plays its log again
+	// ([record.playedOut]).
+	led map[string]time.Time
 	// fresh is when a stream's lead was won, or a member of it was last away, this
 	// one's own start included: for a lookEvery after, a copy may still be catching
 	// up, its counts open.
@@ -840,7 +843,7 @@ func (r *record) away(member peerID, now time.Time) bool {
 type consumer struct{ stream, name string }
 
 func newRecord(self string) *record {
-	return &record{self: idOf(self), names: names{idOf(self): self}, runs: map[peerID]run{}, proofs: map[versus]time.Time{}, differs: map[pair]difference{}, handed: map[pair]handed{}, asks: map[string]int{}, lagged: map[string]bool{},
+	return &record{self: idOf(self), names: names{idOf(self): self}, runs: map[peerID]run{}, proofs: map[versus]time.Time{}, led: map[string]time.Time{}, differs: map[pair]difference{}, handed: map[pair]handed{}, asks: map[string]int{}, lagged: map[string]bool{},
 		groups: map[string][]peerID{}, heard: map[pair]bool{}, fresh: map[string]time.Time{},
 		judged: map[pair]bool{}, full: map[string]map[peerID]fullness{}, lacked: map[pair]lack{}, moved: map[consumer]time.Time{}, kept: map[consumer]int{}, said: map[peerID]report{}, healths: map[peerID]health{}, held: map[string]string{},
 		filling: map[string]Short{}, halted: map[string]lacks{}, unled: map[string]time.Time{},

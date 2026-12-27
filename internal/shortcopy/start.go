@@ -81,8 +81,10 @@ func BeforeStart(ctx context.Context, storeDir, self string, join Join) (clean b
 	}
 	stopped, err := readList(storeDir)
 	unread(err)
-	clean = endedCleanly(storeDir, stopped)
-	for stream, was := range stopped {
+	if clean = endedCleanly(storeDir, stopped); stopped == nil {
+		stopped = &stopList{}
+	}
+	for stream, was := range stopped.Copies {
 		k, isKnown := short[stream]
 		if was.lost {
 			log.Warn("stream_files_missing", "stream", stream,

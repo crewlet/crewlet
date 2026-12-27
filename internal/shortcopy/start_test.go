@@ -633,7 +633,7 @@ func TestAStartKnowsWhatEachShortCopyHeld(t *testing.T) {
 		storeDir, msgs, _ := stoppedCopyOf(t)
 		err := writeKnown(storeDir, map[string]known{"S": {Stream: "S", Group: "S-1", Member: idOf("b"), Missing: 69, Since: noon, Held: &counts{Messages: 197, Last: 266}}})
 		if c.clean {
-			err = errOf(err, writeList(storeDir, map[string]stoppedCopy{"S": listed(held("a", 200, 70, 269))}))
+			err = errOf(err, writeList(storeDir, listOf(map[string]stoppedCopy{"S": listed(held("a", 200, 70, 269))})))
 		}
 		if c.lost {
 			err = errOf(err, os.Remove(filepath.Join(msgs, "1.blk")))

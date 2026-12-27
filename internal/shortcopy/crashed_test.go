@@ -491,24 +491,28 @@ func TestAMemberKnowsHowItsOwnLastRunEnded(t *testing.T) {
 
 // A START KNOWS WHETHER THE LAST RUN ENDED WITH A CLEAN STOP, by the list that one left, and only the start right
 // after it: the list is gone then. A store with no stream has nothing that a crash could have cost. What
-// a server could no longer write, its stop didn't write either.
+// a server could no longer write, its stop didn't write either, and what a crash before it may cost still, it
+// didn't end.
 //
 // Mutation: go by the list's streams, of which a clean stop may leave none; take a new store for a crashed
-// one; or a stop that left a copy unwritten for a clean one.
+// one; or a stop that left a copy unwritten, or unsettled, for a clean one.
 func TestAStartKnowsWhetherTheLastRunEndedCleanly(t *testing.T) {
 	t.Parallel()
 	refused := func(context.Context) (*nats.Conn, func(), error) { return nil, nil, errors.New("nobody there") }
-	list := func(c stoppedCopy) map[string]stoppedCopy { return map[string]stoppedCopy{"S": c} }
+	list := func(settled bool, copies map[string]stoppedCopy) *stopList {
+		return &stopList{Settled: settled, Copies: copies}
+	}
 	for name, tc := range map[string]struct {
-		list    map[string]stoppedCopy
+		list    *stopList
 		streams bool
 		want    bool
 	}{
 		"a new store":  {want: true},
 		"a crash":      {streams: true},
-		"a clean stop": {streams: true, list: list(stoppedCopy{}), want: true},
-		"a clean stop with none of several copies":  {streams: true, list: map[string]stoppedCopy{}, want: true},
-		"a clean stop with one that wasn't written": {streams: true, list: list(stoppedCopy{Unwritten: true})},
+		"a clean stop": {streams: true, list: list(true, map[string]stoppedCopy{"S": {}}), want: true},
+		"a clean stop with none of several copies":  {streams: true, list: list(true, nil), want: true},
+		"a clean stop with one that wasn't written": {streams: true, list: list(true, map[string]stoppedCopy{"S": {Unwritten: true}})},
+		"a clean stop too soon after a crash":       {streams: true, list: list(false, map[string]stoppedCopy{"S": {}})},
 	} {
 		storeDir := t.TempDir()
 		if tc.streams {
@@ -527,6 +531,68 @@ func TestAStartKnowsWhetherTheLastRunEndedCleanly(t *testing.T) {
 		if tc.streams && BeforeStart(t.Context(), storeDir, "a", refused) {
 			t.Errorf("%s: the start after the next one takes that list for its own", name)
 		}
+	}
+}
+
+// A CLEAN STOP ENDS A CRASH ONLY ONCE NOTHING CUTS A COPY ANY MORE: each has had a leader for half a minute
+// without a break, by when its server has played its log again. The next start plays that where it stops
+// before, and shows the copy whole for as long. A server lists no copy at first.
+//
+// Mutation: go by the crash alone, or by the time alone that the server is up; count from the first leader
+// through a time without one, or begin anew at each later one; take no copy listed for none held; or wait for
+// a leader of the only copy there is.
+func TestACleanStopSoonAfterACrashEndsNoCrash(t *testing.T) {
+	t.Parallel()
+	led, unled, none, alone := idOf("b"), peerID(""), peerID("nothing listed"), peerID("the only copy")
+	type at struct {
+		after  time.Duration
+		leader peerID
+	}
+	for name, tc := range map[string]struct {
+		clean bool
+		looks []at
+		want  bool
+	}{
+		"after a clean stop":                {clean: true, looks: []at{{0, led}}, want: true},
+		"at once":                           {looks: []at{{0, led}}},
+		"before half a minute is over":      {looks: []at{{0, led}, {staysFor - time.Second, led}}},
+		"after half a minute":               {looks: []at{{0, led}, {staysFor, led}}, want: true},
+		"no copy listed yet":                {looks: []at{{0, none}}},
+		"no copy listed, up for long":       {looks: []at{{0, none}, {staysFor, none}}, want: true},
+		"the only copy, up for long":        {looks: []at{{0, alone}, {staysFor, alone}}, want: true},
+		"up for long, with a leader lately": {looks: []at{{0, unled}, {10 * staysFor, led}, {11*staysFor - time.Second, led}}},
+		"up for long, with none":            {looks: []at{{0, unled}, {10 * staysFor, unled}}},
+		"the leader was gone meanwhile":     {looks: []at{{0, led}, {10 * time.Second, unled}, {20 * time.Second, led}, {staysFor, led}}},
+		"the leader is gone since":          {looks: []at{{0, led}, {staysFor, led}, {staysFor + time.Second, unled}}, want: true},
+	} {
+		synctest.Test(t, func(t *testing.T) {
+			storeDir, began := t.TempDir(), time.Now()
+			if err := os.MkdirAll(filepath.Join(streamDir(storeDir, "S"), blocksDir), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			w := &Watch{storeDir: storeDir, record: recordOf("a"), stopped: writesAll}
+			w.record.runs[w.record.self] = run{crashed: !tc.clean, began: began}
+			for _, l := range tc.looks {
+				time.Sleep(l.after - time.Since(began))
+				if w.ns = (ownCopy{}); l.leader != none {
+					c := with(held("a", 266, 1, 266), func(c *streamCopy) { c.leader = l.leader })
+					if l.leader == alone {
+						c.leader, c.members = "", []peerID{idOf("a")}
+					}
+					w.ns = ownCopy{&c}
+				}
+				if _, err := w.ownCopies(); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := w.LeaveList()(); err != nil {
+				t.Fatal(err)
+			}
+			left, err := readList(storeDir)
+			if got := endedCleanly(storeDir, left); err != nil || got != tc.want {
+				t.Errorf("%s: the next start takes the stop for the end of it: %t (%v), want %t", name, got, err, tc.want)
+			}
+		})
 	}
 }
 

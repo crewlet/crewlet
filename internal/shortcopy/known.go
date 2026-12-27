@@ -61,6 +61,14 @@ type counts struct {
 	At       time.Time `json:"at"`
 }
 
+// stopList is what a clean stop leaves for the start after it.
+type stopList struct {
+	// Settled is whether the copies come back as they were stopped: not where their files couldn't be
+	// read, or they may still come back as after a crash ([record.playedOut]).
+	Settled bool                   `json:"settled"`
+	Copies  map[string]stoppedCopy `json:"copies"`
+}
+
 // stoppedCopy is one stream's copy as a clean stop left it.
 type stoppedCopy struct {
 	counts
@@ -89,74 +97,114 @@ func (c stoppedCopy) lacks(now map[string]int64) bool {
 // LeaveList reads what this member holds one of several copies of, while its server still
 // runs, and answers what leaves the list of their block files once that has stopped. A
 // stream of one copy has nobody to be refilled from. What couldn't be read is in the error,
-// and the rest is listed all the same.
+// and the rest is listed all the same. NO LIST IS LEFT WHERE NOTHING COULD BE READ: an empty
+// one says that there was no copy to lose.
 func (w *Watch) LeaveList() (stopped func() error) {
 	if w == nil || w.storeDir == "" {
 		return func() error { return nil }
 	}
 	own, unread := w.ownCopies()
-	list := map[string]stoppedCopy{}
+	if unread != nil {
+		return func() error { return unread }
+	}
+	list := stopList{Copies: map[string]stoppedCopy{}}
 	w.mu.Lock()
+	list.Settled = w.record.playedOut(own, time.Now())
 	for stream, c := range own {
 		if len(c.members) > 1 {
-			list[stream] = stoppedCopy{Group: c.group, counts: *c.counts(), Members: w.record.rosterOf(stream, c.members),
+			list.Copies[stream] = stoppedCopy{Group: c.group, counts: *c.counts(), Members: w.record.rosterOf(stream, c.members),
 				Unwritten: c.writes == writingStopped}
 		}
 	}
 	w.mu.Unlock()
-	return func() error { return errors.Join(unread, writeList(w.storeDir, list)) }
+	return func() error { return writeList(w.storeDir, list) }
 }
 
 // writeList adds their files to the streams in list, and writes it.
-func writeList(storeDir string, list map[string]stoppedCopy) error {
+func writeList(storeDir string, list stopList) error {
 	var errs []error
-	for stream, c := range list {
+	for stream, c := range list.Copies {
 		var err error
 		if c.Files, err = blockSizes(filepath.Join(streamDir(storeDir, stream), blocksDir)); err != nil {
-			delete(list, stream)
+			delete(list.Copies, stream)
 			if !errors.Is(err, fs.ErrNotExist) { // Else it was removed since it was counted.
+				list.Settled = false
 				errs = append(errs, fmt.Errorf("shortcopy: list the files of stream %s: %w", stream, err))
 			}
 			continue
 		}
-		list[stream] = c
+		list.Copies[stream] = c
 	}
 	return errors.Join(append(errs, writeState(storeDir, listFile, list))...)
 }
 
 // readList is the copies as the last clean stop left them, and which of them lost a block file
 // since. It removes that stop's list, which is good for the one start after it: a server that
-// ran without leaving another moved the files. A member that crashed has none.
-func readList(storeDir string) (map[string]stoppedCopy, error) {
-	var list map[string]stoppedCopy
+// ran without leaving another moved the files. A member that crashed has none, which is nil.
+func readList(storeDir string) (*stopList, error) {
+	var list *stopList
 	if err := readState(storeDir, listFile, &list); err != nil {
 		return nil, err
 	}
-	if err := removeState(storeDir, listFile); err != nil {
+	if err := removeState(storeDir, listFile); err != nil || list == nil {
 		return nil, err
 	}
 	var errs []error
-	for stream, was := range list {
+	for stream, was := range list.Copies {
 		files, err := blockSizes(filepath.Join(streamDir(storeDir, stream), blocksDir))
 		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			list.Settled = false
 			errs = append(errs, fmt.Errorf("shortcopy: read the files of stream %s: %w", stream, err))
 			continue
 		}
 		was.lost = was.lacks(files)
-		list[stream] = was
+		list.Copies[stream] = was
 	}
 	return list, errors.Join(errs...)
 }
 
 // endedCleanly is whether the last run on storeDir ended with a clean stop, by the list that one left.
 // WHAT THE SERVER COULD NO LONGER WRITE ITS STOP DIDN'T WRITE EITHER: that copy comes back as one
-// does after a crash. A store that holds no stream has nothing to lose, as a new one hasn't.
-func endedCleanly(storeDir string, list map[string]stoppedCopy) bool {
+// does after a crash. So does one that lost a block file since ([record.mends]). A store that holds
+// no stream has nothing to lose, as a new one hasn't.
+func endedCleanly(storeDir string, list *stopList) bool {
 	if list != nil {
-		return !slices.ContainsFunc(slices.Collect(maps.Values(list)), func(c stoppedCopy) bool { return c.Unwritten })
+		return list.Settled && !slices.ContainsFunc(slices.Collect(maps.Values(list.Copies)), func(c stoppedCopy) bool { return c.Unwritten || c.lost })
 	}
 	streams, err := os.ReadDir(streamDir(storeDir, ""))
 	return len(streams) == 0 && (err == nil || errors.Is(err, fs.ErrNotExist))
+}
+
+// hasLeaders notes which copies of own, this member's, have a leader at now. One that loses it before it has
+// had one for staysFor begins anew.
+func (r *record) hasLeaders(own map[string]streamCopy, now time.Time) {
+	maps.DeleteFunc(r.led, func(stream string, _ time.Time) bool { _, listed := own[stream]; return !listed })
+	for stream, c := range own {
+		switch since, led := r.led[stream]; {
+		case !led && c.leader != "":
+			r.led[stream] = now
+		case led && c.leader == "" && now.Sub(since) < staysFor:
+			delete(r.led, stream)
+		}
+	}
+}
+
+// playedOut is whether nothing can cut the copies of own, this member's, any more for a crash before this
+// run, so that a clean stop at now ends well. ONE THAT COMES EARLIER leaves the log to the next start, which
+// plays it again. The time goes by how long each copy has had a leader: until then a server that reaches no
+// other waits with the end of its log, however long it is up (read in nats-server's source). And for as long
+// it has to be up, since it lists no copy at first.
+func (r *record) playedOut(own map[string]streamCopy, now time.Time) bool {
+	is := r.runs[r.self]
+	if !is.crashed {
+		return true
+	}
+	for stream, c := range own {
+		if since, led := r.led[stream]; len(c.members) > 1 && (!led || now.Sub(since) < staysFor) {
+			return false
+		}
+	}
+	return !is.began.IsZero() && now.Sub(is.began) >= staysFor
 }
 
 // HeldAlone is the streams, by name, that no member but self was known to hold whole when
@@ -164,12 +212,12 @@ func endedCleanly(storeDir string, list map[string]stoppedCopy) bool {
 // longer wrote is none known to be whole, and may be the only one that is, self's too. After a crash
 // there is no list, and none is named.
 func HeldAlone(storeDir, self string) ([]string, error) {
-	var list map[string]stoppedCopy
+	var list stopList
 	if err := readState(storeDir, listFile, &list); err != nil {
 		return nil, err
 	}
 	var alone []string
-	for stream, c := range list {
+	for stream, c := range list.Copies {
 		whole, lacking := false, false
 		for member, m := range c.Members {
 			if member != idOf(self) {

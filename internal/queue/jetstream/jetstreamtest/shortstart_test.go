@@ -414,7 +414,7 @@ func TestNoCopyIsEmptiedThatHoldsMoreThanTheLeaders(t *testing.T) {
 			t.Fatal(err)
 		}
 		// A clean stop's list, but for what was lost: nobody empties a copy for a leader that has just crashed.
-		if err := os.WriteFile(filepath.Join(dir(member), "stream-blocks.json"), []byte("{}"), 0o600); err != nil {
+		if err := os.WriteFile(filepath.Join(dir(member), "stream-blocks.json"), []byte(`{"settled":true}`), 0o600); err != nil {
 			t.Fatal(err)
 		}
 		c.restartServer(t, member)
