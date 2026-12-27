@@ -22,6 +22,7 @@ brkset)
 		if grep -qE '^#|build failed' /tmp/m.log; then echo "BREAK $n DOES NOT BUILD"; grep -E '\.go:' /tmp/m.log | head -3; bad=1
 		elif [ $rc = 0 ] && ! grep -E '^ok' /tmp/m.log | grep -qv 'no tests to run'; then echo "BREAK $n RAN NO TEST"; bad=1
 		elif [ $rc = 0 ]; then echo "BREAK $n UNNOTICED"; bad=1
+		elif grep -qaE '^(panic|fatal error):|test timed out' /tmp/m.log; then echo "BREAK $n DIED: $(grep -aE -m1 '^(panic|fatal error):' /tmp/m.log | cut -c1-160) $(grep -oE '^--- FAIL: [^ ]*' /tmp/m.log | awk '{print $3}' | head -4 | tr '\n' ' ')"
 		else echo "BREAK $n red: $(grep -oE '^--- FAIL: [^ ]*' /tmp/m.log | awk '{print $3}' | head -4 | tr '\n' ' ')"; fi
 	done
 	exit $bad ;;
