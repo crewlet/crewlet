@@ -102,8 +102,8 @@ func TestAMergeTheWebhookDeliversSettlesTheTasksWaitingOnIt(t *testing.T) {
 	states, blocked := settledOn(t, e, ids)
 	for i := range ids {
 		if blocked[i] || states[i].State != worklet.ChangeMerged || states[i].Source != worklet.SettledByWebhook ||
-			!states[i].At.Equal(merged) {
-			t.Errorf("%s after the merge: blocked %v, recorded %+v; want unblocked, merged by the webhook",
+			states[i].Host != github.Backend || !states[i].At.Equal(merged) {
+			t.Errorf("%s after the merge: blocked %v, recorded %+v; want unblocked, merged by the webhook at GitHub",
 				ids[i], blocked[i], states[i])
 		}
 	}
@@ -131,8 +131,9 @@ func TestThePollSettlesWhatNoDeliveryDid(t *testing.T) {
 	}
 	states, blocked := settledOn(t, e, ids)
 	for i := range ids {
-		if blocked[i] || states[i].State != worklet.ChangeClosed || states[i].Source != worklet.SettledByPoll {
-			t.Errorf("%s after the poll: blocked %v, recorded %+v; want unblocked, closed by the poll",
+		if blocked[i] || states[i].State != worklet.ChangeClosed || states[i].Source != worklet.SettledByPoll ||
+			states[i].Host != github.Backend {
+			t.Errorf("%s after the poll: blocked %v, recorded %+v; want unblocked, closed by the poll at GitHub",
 				ids[i], blocked[i], states[i])
 		}
 	}

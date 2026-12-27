@@ -18,13 +18,13 @@
 
 ## The decision
 
-**A task may wait on a pull request on the company's GitHub, and the pull
+**A task may wait on a pull request at the company's code host, and the pull
 request's merge or close is recorded on the task by the engine, with no
 agent's turn, telling whoever holds the task to update it.**
 
 1. **The wait.** `waiting_on` takes a pull request's URL under an owner the
-   company's GitHub configuration names (its organization, or the owner of a
-   repository a seat works in, the reading a chat link's preview holds), kept
+   company's settings name at the host (on GitHub its organization, or the owner
+   of a repository a seat works in, the reading a chat link's preview holds), kept
    under one name (its own page, owner and repository lower-cased). One under
    any other owner is refused naming the owners, and neither the webhook nor
    the poll settles one: the company's credentials are for its own code. The edge has no mirror and is never one-sided; the task
@@ -36,18 +36,18 @@ agent's turn, telling whoever holds the task to update it.**
    call. The record is keyed on the task, the pull request, its state and the
    host's own instant for it, so every copy of one delivery and the poll that
    saw the same thing write once.
-3. **Learned by webhook, else by poll.** The GitHub delivery of a closed pull
+3. **Learned by webhook, else by poll.** The host's delivery of a closed pull
    request settles it on the node that handles the delivery, through that node's
-   own tracker. What no delivery settled, a fleet maintenance job asks GitHub
+   own tracker. What no delivery settled, a fleet maintenance job asks the host
    about, at most fifty open pull requests a pass, resuming where the last pass
-   stopped (at the first change it left because its host asked to wait), through
-   the agents' apps' cached tokens (no token minted per pass), and only once the
+   stopped (at the first change it left because its host asked to wait), as the
+   agents there (on GitHub no token is minted per pass), and only once the
    change settled more than ten minutes ago. A pull request the host will not
    show is said once, as a warning naming it, and asked again after a wait that
    grows from an hour to a day.
 4. **A silent webhook is said.** When the poll settled a pull request in the
    last seven days and no delivery has settled one since, the advisor raises
-   `integration.inbound_silent` for the owner, naming GitHub: the poll keeps
+   `integration.inbound_silent` for the owner, naming the host: the poll keeps
    items moving, ten minutes or more late, until the webhook is fixed.
 
 ## Why the obvious alternatives are wrong

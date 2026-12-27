@@ -44,6 +44,7 @@ const ASKS: ModuleAsks = {
   accounts: true,
   ends: true,
   trips: [{ name: "install", label: "Approve the app for a whole workspace at Payments" }],
+  jobs: ["code_host"],
 };
 
 const listed = (

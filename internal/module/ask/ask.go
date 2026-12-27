@@ -62,10 +62,22 @@ const (
 	// DoTripBack what came of it once they are back ([Asker.TripBack]).
 	DoTrip     Do = "trip"
 	DoTripBack Do = "trip_back"
+
+	// The company's code, each as one agent: how a change stands ([Asker.CodeChange]), the
+	// checks of a commit ([Asker.CodeChecks]), whether one commit holds another
+	// ([Asker.CodeContains]), a merge ([Asker.CodeMerge]), and what there is to choose from
+	// ([Asker.CodeRepositories], [Asker.CodeBranches]).
+	DoCodeChange       Do = "code_change"
+	DoCodeChecks       Do = "code_checks"
+	DoCodeContains     Do = "code_contains"
+	DoCodeMerge        Do = "code_merge"
+	DoCodeRepositories Do = "code_repositories"
+	DoCodeBranches     Do = "code_branches"
 )
 
 // Dos is every question.
-var Dos = []Do{DoCompany, DoWebhook, DoTool, DoPlan, DoCheck, DoHolds, DoAtlas, DoOptions, DoAccounts, DoChange, DoTrip, DoTripBack}
+var Dos = []Do{DoCompany, DoWebhook, DoTool, DoPlan, DoCheck, DoHolds, DoAtlas, DoOptions, DoAccounts, DoChange, DoTrip, DoTripBack,
+	DoCodeChange, DoCodeChecks, DoCodeContains, DoCodeMerge, DoCodeRepositories, DoCodeBranches}
 
 // Valid reports whether d is one this build asks.
 func (d Do) Valid() bool { return slices.Contains(Dos, d) }
@@ -126,8 +138,9 @@ type allowed struct {
 	// with.
 	agents []string
 
-	// writes says that it may change something at the vendor.
-	writes bool
+	// writes says that it may change something at the vendor, and own that it does so in
+	// the name of the agent it is about, never in the company's.
+	writes, own bool
 
 	// keep seals what a request brings, nil where the question keeps nothing.
 	keep Keeper
@@ -139,8 +152,10 @@ type allowed struct {
 	// within bounds the run, the time it waits for the vendor included.
 	within time.Duration
 
-	// sent counts the requests that left for the vendor, nil where nobody asks.
+	// sent counts the requests that left for the vendor, and busy is set once the vendor
+	// has asked to wait. Each is nil where nobody wants to know.
 	sent *atomic.Int64
+	busy *atomic.Bool
 
 	// unsaid finds what the question tells that is as good as a password for a while. The
 	// program reads it, and nothing that is logged of the run has it. Nil finds nothing.
