@@ -765,7 +765,7 @@ func TestADeliveryTakenUnderNewerSettingsIsPassed(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			h := newService(t, func(o *notify.Options, _ *harness) {
-				o.Behind = func(at time.Time) bool { return at.After(served) }
+				o.Behind = func(at time.Time) bool { return at.After(served) } //fixedwait:stated the instants of the case
 			})
 			if !h.svc.Unregister("tracker") {
 				t.Fatal("the tracker's parser was not registered to take away")
