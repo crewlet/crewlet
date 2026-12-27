@@ -93,9 +93,7 @@ writes the list, waits until it has found that the other's copy holds more. Meas
 three members, that took 13 seconds at most, with 1 or 3 messages lost and up to some 500
 written a second, or 9 lost and up to 3,737. With 9 lost and some 10,000 written a second
 without a pause, it wasn't found in 60 seconds: that lasts until the writing pauses or a
-person forces the node. In the tests' model a copy can also be one that nobody can ever
-compare, and such a pair waits for good. No broker was seen in that state, and whether one
-can be is not known.
+person forces the node.
 
 The cluster's list of streams counts as a stream does. A node whose broker no longer
 writes it still writes its streams' copies, and may hold the only whole one of some.

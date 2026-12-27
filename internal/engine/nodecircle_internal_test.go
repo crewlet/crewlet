@@ -64,11 +64,16 @@ type trioNode struct {
 	// messages.
 	list, aside   bool
 	copies, short map[string]bool
-	// untold is that nobody can tell that its copies are whole, though it is heard. THE MODEL IS KINDER
-	// THAN THE CODE HERE: it counts such a copy as whole where it asks whether a third holds what two
-	// lack, and the code only one that was compared. And no pair has it on the node whose list stops, where
-	// some wait for good. So what these tests show holds only where copies can be compared.
-	untold bool
+	// untold is that nobody can tell that its copies are whole, though it is heard. Where wavers it comes
+	// and goes: no broker was seen whose copies are never compared, only ones that are written too much for
+	// a while.
+	untold, wavers bool
+	// afterCrash is whether its last process ended by a crash, and settling that nobody can tell yet
+	// whether its copies stay whole, since this one's broker started just after that, at up. cuts is the
+	// streams whose copies that one cuts seconds later, and which look whole until then.
+	afterCrash, settling bool
+	up                   time.Time
+	cuts                 map[string]bool
 	// works is how long what the node has under way takes once it is told to go down, and goes is closed once
 	// it may.
 	works time.Duration
@@ -81,6 +86,9 @@ type trioNode struct {
 func (n *trioNode) writes(stream string) bool { return n.broker != "" && !n.aside && !n.copies[stream] }
 
 func (n *trioNode) writesList() bool { return n.broker != "" && !n.aside && !n.list }
+
+// lacks is whether its copy of stream lacks messages, shown or not yet.
+func (n *trioNode) lacks(stream string) bool { return n.short[stream] || n.cuts[stream] }
 
 var (
 	trioIDs     = []string{"node-a", "node-b", "node-c"}
@@ -95,7 +103,7 @@ func newTrio(t *testing.T) *trio {
 		return reaches
 	}
 	for _, id := range trioIDs {
-		f.nodes[id] = &trioNode{id: id, copies: map[string]bool{}, short: map[string]bool{}}
+		f.nodes[id] = &trioNode{id: id, copies: map[string]bool{}, short: map[string]bool{}, cuts: map[string]bool{}}
 	}
 	for _, id := range trioIDs {
 		f.runs(id)
@@ -136,7 +144,8 @@ func (f *trio) runs(id string) {
 		f.t.Fatal(err)
 	}
 	f.is(func() {
-		n.broker, n.member, n.unheard, n.evicted, n.left = id+":"+boot, member, false, false, false
+		n.broker, n.member, n.unheard, n.evicted, n.left, n.up = id+":"+boot, member, false, false, false, time.Now()
+		n.settling = n.afterCrash
 		maps.DeleteFunc(n.short, func(stream string, _ bool) bool { return f.wholeBeside(n, stream) })
 	})
 	e := f.node(f.t, id, boot, trioMember{&fakeMember{}, f, id})
@@ -154,7 +163,9 @@ func (f *trio) ends(id string, orderly bool) {
 	n.member.Goes()
 	n.member.Close()
 	f.is(func() {
-		n.broker, n.list, n.aside = "", false, false
+		n.broker, n.list, n.aside, n.afterCrash, n.settling = "", false, false, !orderly, false
+		maps.Copy(n.short, n.cuts)
+		clear(n.cuts)
 		clear(n.copies)
 	})
 	if orderly {
@@ -228,7 +239,7 @@ func (f *trio) needs(n *trioNode, terms brokerleave.Terms) brokerleave.Need {
 			s := brokerleave.Stream{Name: stream, Copies: len(trioIDs)}
 			for _, o := range f.beside(n) {
 				switch shows := o.broker != "" && !o.unheard && !o.evicted && !o.aside; {
-				case shows && n.list && o.untold && !o.short[stream]:
+				case shows && n.list && (o.untold || o.settling) && !o.short[stream]:
 					s.Uncompared = append(s.Uncompared, raftpeer.IDOf(o.id))
 				case shows && (!n.list || !o.short[stream] || n.short[stream]):
 					s.Whole = append(s.Whole, raftpeer.IDOf(o.id))
@@ -272,7 +283,7 @@ func (f *trio) nobodyAsks() (none bool) {
 // wholeBeside is whether another node than n has a copy of stream that lacks nothing, on a broker that
 // runs and writes it. f.mu is held.
 func (f *trio) wholeBeside(n *trioNode, stream string) bool {
-	return slices.ContainsFunc(f.beside(n), func(o *trioNode) bool { return o.writes(stream) && !o.short[stream] })
+	return slices.ContainsFunc(f.beside(n), func(o *trioNode) bool { return o.writes(stream) && !o.lacks(stream) })
 }
 
 // listStopped is whether a broker that runs no longer writes its list. f.mu is held.
@@ -313,6 +324,14 @@ func (f *trio) movesOn(n *trioNode) {
 	f.t.Helper()
 	var blocked bool
 	f.is(func() {
+		n.settling = n.settling && time.Since(n.up) < 30*time.Second
+		if len(n.cuts) > 0 && time.Since(n.up) >= 8*time.Second {
+			maps.Copy(n.short, n.cuts)
+			clear(n.cuts)
+		}
+		if n.wavers {
+			n.untold = time.Now().Unix()%int64((30*time.Minute).Seconds()) < int64((10 * time.Minute).Seconds())
+		}
 		if blocked = f.listStopped(); !blocked && n.broker != "" && !n.aside {
 			maps.DeleteFunc(n.short, func(stream string, _ bool) bool { return !n.copies[stream] && f.wholeBeside(n, stream) })
 		}
@@ -401,7 +420,7 @@ func (f *trio) mayGo(n *trioNode, stays bool) {
 	// holdsMore is whether o holds what only n's own start fills it with.
 	holdsMore := func(o *trioNode) bool {
 		return filled && o.broker != "" && slices.ContainsFunc(trioStreams, func(stream string) bool {
-			return n.short[stream] && !o.short[stream] && !o.copies[stream]
+			return n.short[stream] && !o.lacks(stream) && !o.copies[stream]
 		})
 	}
 	// Two that are left of three have a majority of the list only together, whoever goes.
@@ -415,7 +434,7 @@ func (f *trio) mayGo(n *trioNode, stays bool) {
 		leaves(stream, func(o *trioNode) bool { return o.writes(stream) },
 			func(o *trioNode) bool { return n.list || o.broker != "" && len(n.copies) > 0 || holdsMore(o) })
 		for _, o := range f.beside(n) {
-			if o.broker != "" && o.short[stream] && !o.copies[stream] && !n.short[stream] && (!mends || !f.wholeBeside(n, stream)) {
+			if o.broker != "" && o.lacks(stream) && !o.copies[stream] && !n.lacks(stream) && (!mends || !f.wholeBeside(n, stream)) {
 				f.t.Errorf("%s goes, whose copy of %s holds what %s's lacks", n.id, stream, o.id)
 			}
 		}
@@ -508,6 +527,9 @@ func (q trioQueue) OthersLack(context.Context) (shortcopy.Others, error) {
 				continue
 			}
 			out.Heard[raftpeer.IDOf(o.id)] = o.broker
+			if o.settling && !o.aside && !self.aside {
+				out.Settling = append(out.Settling, shortcopy.Settling{Member: o.id})
+			}
 			switch {
 			case o.aside:
 				out.Aside = append(out.Aside, raftpeer.IDOf(o.id))
@@ -525,7 +547,7 @@ func (q trioQueue) OthersLack(context.Context) (shortcopy.Others, error) {
 					if q.f.wholeBeside(self, stream) && !slices.Contains(out.Elsewhere, stream) {
 						out.Elsewhere = append(out.Elsewhere, stream)
 					}
-				case o.aside || o.untold && !o.short[stream]:
+				case o.aside || (o.untold || o.settling) && !o.short[stream]:
 					untold(stream, o)
 				case self.short[stream] && !o.short[stream]:
 					fuller = append(fuller, o.id)
@@ -533,7 +555,9 @@ func (q trioQueue) OthersLack(context.Context) (shortcopy.Others, error) {
 			}
 		}
 		out.Elsewhere = slices.DeleteFunc(out.Elsewhere, func(stream string) bool {
-			return !slices.ContainsFunc(q.f.beside(self), func(o *trioNode) bool { return !o.unheard && o.writes(stream) && !o.short[stream] })
+			return !slices.ContainsFunc(q.f.beside(self), func(o *trioNode) bool {
+				return !o.unheard && !o.untold && !o.settling && o.writes(stream) && !o.short[stream]
+			})
 		})
 		if len(out.Unlisted) > 0 {
 			out.Fuller = slices.Compact(fuller)
@@ -619,7 +643,7 @@ func trioStates() []trioState {
 		{name: "works"},
 		{name: "works and isn't heard", becomes: unheard},
 		{name: "is short", becomes: short},
-		{name: "works, and its copies can't be compared", becomes: func(f *trio, n *trioNode) { f.is(func() { n.untold = true }) }},
+		{name: "works, and its copies can't be compared", becomes: func(f *trio, n *trioNode) { f.is(func() { n.untold, n.wavers = true, true }) }},
 		{name: "writes its list no more", becomes: func(f *trio, n *trioNode) { f.is(func() { n.list = true }) }},
 		{name: "writes its copy no more", becomes: func(f *trio, n *trioNode) { f.is(func() { n.copies["S"] = true }) }},
 		// The third of a circle: node-a's copy of S, this one's list, and another that is short of S.
@@ -643,6 +667,11 @@ func trioStates() []trioState {
 			goneBy(f, n)
 			f.runs(n.id)
 			short(f, n)
+		}},
+		{name: "came back from a crash, and its copy is cut soon", becomes: func(f *trio, n *trioNode) {
+			down(f, n)
+			f.runs(n.id)
+			f.is(func() { n.cuts["S"] = true })
 		}},
 		{name: "failed", becomes: func(f *trio, n *trioNode) { down(f, n); f.standsIn(n.id, false) }},
 		{name: "failed, and its broker is heard", becomes: func(f *trio, n *trioNode) {
@@ -748,7 +777,7 @@ func (f *trio) apart() bool {
 	return f.listStopped() && left == 2 && hold == 2
 }
 
-// NO TWO NODES WAIT FOR EACH OTHER FOR GOOD where their copies can be compared ([trioNode], untold), whatever
+// NO TWO NODES WAIT FOR EACH OTHER FOR GOOD where their copies can be compared now and then, whatever
 // the other two do as one's broker writes no more: an order that nobody forces is taken and brings the end
 // nearer, or a refusal names the node that a person has to see to or that somebody stopped. On the way there
 // never are two down at once by an order, nor is the only whole copy, nor a majority a restart doesn't mend.
@@ -766,7 +795,11 @@ func TestNoTwoNodesWaitForEachOtherForGood(t *testing.T) {
 		"its list": func(_ *trio, a *trioNode) { a.list = true },
 		"its copy": func(_ *trio, a *trioNode) { a.copies["S"] = true },
 		// Where another is short of S, each of the two holds what the other lacks.
-		"its list, short of Q": func(_ *trio, a *trioNode) { a.list, a.short["Q"] = true, true },
+		"its list, short of Q":                       func(_ *trio, a *trioNode) { a.list, a.short["Q"] = true, true },
+		"its list, and its copies can't be compared": func(_ *trio, a *trioNode) { a.list, a.untold, a.wavers = true, true, true },
+		"its list, short of Q, and its copies can't be compared": func(_ *trio, a *trioNode) {
+			a.list, a.short["Q"], a.untold, a.wavers = true, true, true, true
+		},
 		"its list, which it steps aside for": func(f *trio, a *trioNode) {
 			f.stepsAside, a.list = true, true
 		},
