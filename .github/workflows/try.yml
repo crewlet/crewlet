@@ -14,9 +14,12 @@ jobs:
       fail-fast: false
       matrix:
         what:
-          - 'say ./internal/engine TestANodeWritesOverARowOfItsOwn|TestANodesRowSays 20'
-          - 'brkset y-row-never-again zm-by-the-sequence-alone'
-          - 'lint ./internal/engine'
+          - 'say ./internal/engine TestARestoreOfABusyFleets|TestARestore|TestABackup 1'
+          - 'suite ./internal/backup ./internal/coord/kv ./internal/coord ./internal/backupschedule'
+          - 'brkset r-as-on-main r-put-back-nothing r-own-alone'
+          - 'brkset r-newcomer-stays r-every-row r-stamp-stays r-unread-is-none r-read-late'
+          - 'lint ./internal/engine ./internal/backup ./internal/coord/...'
+          - 'suite ./internal/docsgate ./internal/commentgate ./internal/api'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -25,7 +28,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: tree
-          ref: 90f09ef5705d1368e97106e365dd344472454d08
+          ref: 97a4294d89e5a08b55b180ee742e147ac9e8f000
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
