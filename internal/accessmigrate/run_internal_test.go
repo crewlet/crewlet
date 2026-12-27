@@ -25,8 +25,8 @@ func TestWhyAnIntegrationWaitsIsTheMigrationsOwnSentence(t *testing.T) {
 		"accounts could not be read" || !errors.Is(why, integration.ErrNotConfigured) {
 		t.Errorf("an unset connection waits on %q (%v)", said, why)
 	}
-	down := unread(integration.KindDatadog, errors.New("datadog: GET /api/v2/users: 503"))
-	if said := Said(down); said != "Datadog did not answer when its agents' accounts were read" {
+	down := unread(integration.KindGitLab, errors.New("gitlab: GET /api/v4/users: 503"))
+	if said := Said(down); said != "GitLab did not answer when its agents' accounts were read" {
 		t.Errorf("a vendor that failed waits on %q", said)
 	}
 	if !strings.Contains(down.Error(), "503") {

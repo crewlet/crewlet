@@ -47,9 +47,6 @@ var removedKeys = map[string]string{
 	"GitLabProvisioning.token_scopes": "`integrations.gitlab.provisioning.token_scopes` " +
 		"was removed. Remove it; a seat's token scopes follow its GitLab role " +
 		"(read_api and read_repository below Developer, api from Developer up)",
-	"DatadogProvisioning.role": "`integrations.datadog.provisioning.role` was removed. " +
-		"Set each agent's Datadog role on its own seat instead: " +
-		"`roles[].integrations.datadog.role` (a role id from GET /api/v2/roles)",
 	"RoleGitHub.tier": "`roles[].integrations.github.tier` was removed. Set the agent's " +
 		"GitHub App permissions in GitHub's own terms instead: " +
 		"`roles[].integrations.github.permissions` (for example contents: write)",

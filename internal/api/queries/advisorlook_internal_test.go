@@ -16,6 +16,7 @@ import (
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
+	"github.com/crewlet/crewlet/internal/machine"
 	"github.com/crewlet/crewlet/internal/nodelog"
 	"github.com/crewlet/crewlet/internal/statelog"
 )
@@ -77,7 +78,7 @@ func TestALookStartsFromTheErrorsAndWhatChangedBefore(t *testing.T) {
 
 // NOBODY IS NAMED TO THE ADVISOR'S MODEL: not who signed a model or a tool server in, not the
 // account it is signed in to, not a sign-in under way with its code, nor what an agent's held
-// call would send. What it is told of each beside those is whole, and the answer it was cut
+// call would send, nor who a server's programs run as. What it is told of each beside those is whole, and the answer it was cut
 // from is as it was, since a page may be reading it.
 //
 // Mutations: hand an answer over as it is; leave out one of the fields; cut the answer itself.
@@ -91,6 +92,8 @@ func TestTheAdvisorsModelIsToldOfNobody(t *testing.T) {
 		SignIn: ModelSignIn{StoredBy: said(name), HostLogins: []ModelHostLogin{{Node: "data-0", State: "refused",
 			Account: said(account)}}}}}}
 	check := ModelCheck{Entry: "claude", By: name, Failure: "no answer"}
+	programs := NodePrograms{Node: "data-0", Programs: machine.Programs{Programs: []machine.Program{
+		{Name: "postgres", Of: machine.OfOther, User: name}, {Name: "claude", Of: machine.OfBox, Agent: "dana"}}}}
 	for _, tc := range []struct {
 		answer any
 		// keeps is what the model needs of it.
@@ -99,6 +102,7 @@ func TestTheAdvisorsModelIsToldOfNobody(t *testing.T) {
 		{servers, []string{"linear", string(MCPOAuthRefreshFailed)}},
 		{models, []string{"claude", "data-0", "refused"}},
 		{check, []string{"claude", "no answer"}},
+		{programs, []string{"data-0", "postgres", "dana"}},
 	} {
 		whole, err := json.Marshal(tc.answer)
 		if err != nil {
@@ -233,6 +237,10 @@ func detailOf(t *testing.T, l lookLog) AdvisorFindingDetail {
 // askedLogs is every node's log, which keeps what was asked of it.
 type askedLogs struct{ of []nodelog.Query }
 
+func (l *askedLogs) NodePrograms(context.Context, string) (machine.Programs, error) {
+	return machine.Programs{}, nil
+}
+
 func (l *askedLogs) NodeLog(_ context.Context, _ string, q nodelog.Query) (nodelog.Answer, error) {
 	l.of = append(l.of, q)
 	return nodelog.Answer{}, nil
@@ -246,7 +254,7 @@ func (l *askedLogs) NodeLog(_ context.Context, _ string, q nodelog.Query) (nodel
 func TestTheAdvisorAsksForTheSentencesOfALog(t *testing.T) {
 	t.Parallel()
 	logs := &askedLogs{}
-	s := Sources{NodeLogs: logs}
+	s := Sources{NodeLooks: logs}
 	params := map[string]any{"node": "data-0", "q": "disk"}
 	asks := advisorAsks{ask: func(ctx context.Context, _ string, p Params) (any, error) { return s.nodeLog(ctx, p) }}
 	if _, err := asks.Answer(t.Context(), "node_log", params); err != nil {

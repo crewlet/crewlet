@@ -17,16 +17,16 @@ import (
 	"github.com/crewlet/crewlet/internal/seataccess"
 )
 
-// accessRoutes answers Datadog's Agents tab as the engine does: the SRE on at
-// the Standard Role and the QA engineer off, under a strong tag, and a check
-// that plans one step per changed lane and asks for a step-up on a raise to the
-// Admin Role.
+// accessRoutes answers Cloudflare's Agents tab as the engine does: the SRE on at
+// Operate and the QA engineer off, under a strong tag, and a check
+// that plans one step per changed lane and asks for a step-up on a raise to
+// Secure.
 type accessRoutes struct {
 	t    *testing.T
 	mu   sync.Mutex
 	sent []exec.Request
-	// twins adds a second agent called QA Engineer and a second role called
-	// Datadog Standard Role; unread answers Datadog's roles as not read.
+	// twins adds a second agent called QA Engineer and a second level called
+	// Operate; unread answers Cloudflare's levels as not read.
 	twins, unread bool
 }
 
@@ -35,28 +35,28 @@ func (a *accessRoutes) read(_ context.Context, r exec.Request) (exec.Response, e
 	a.sent = append(a.sent, r)
 	a.mu.Unlock()
 	switch {
-	case r.Method == http.MethodGet && r.Path == "/setup/integrations/datadog/access":
-		answer := seataccess.Answer{Kind: "datadog", Revision: "rev-4",
-			Options: []seataccess.Options{{Lane: seataccess.LaneDatadog, Live: true,
-				Levels: []seataccess.Level{{ID: "role-ro", Name: "Datadog Read Only Role"},
-					{ID: "role-std", Name: "Datadog Standard Role"},
-					{ID: "role-admin", Name: "Datadog Admin Role", Administers: true}}}},
+	case r.Method == http.MethodGet && r.Path == "/setup/integrations/cloudflare/access":
+		answer := seataccess.Answer{Kind: "cloudflare", Revision: "rev-4",
+			Options: []seataccess.Options{{Lane: seataccess.LaneCloudflare, Live: true,
+				Levels: []seataccess.Level{{ID: "read", Name: "Read"},
+					{ID: "operate", Name: "Operate"},
+					{ID: "secure", Name: "Secure", Administers: true}}}},
 			Seats: []seataccess.SeatAnswer{
 				{Handle: "sre", Name: "SRE", Lanes: map[seataccess.Lane]seataccess.LaneAnswer{
-					seataccess.LaneDatadog: {Desired: seataccess.Desired{Enabled: true,
-						Level: "role-std"}}}},
+					seataccess.LaneCloudflare: {Desired: seataccess.Desired{Enabled: true,
+						Level: "operate"}}}},
 				{Handle: "qa", Name: "QA Engineer", Lanes: map[seataccess.Lane]seataccess.LaneAnswer{
-					seataccess.LaneDatadog: {}}},
+					seataccess.LaneCloudflare: {}}},
 			}}
 		if a.twins {
 			answer.Seats = append(answer.Seats, seataccess.SeatAnswer{Handle: "qa-2",
 				Name: "QA Engineer", Lanes: map[seataccess.Lane]seataccess.LaneAnswer{
-					seataccess.LaneDatadog: {}}})
+					seataccess.LaneCloudflare: {}}})
 			answer.Options[0].Levels = append(answer.Options[0].Levels,
-				seataccess.Level{ID: "role-std-2", Name: "Datadog Standard Role"})
+				seataccess.Level{ID: "operate-2", Name: "Operate"})
 		}
 		if a.unread {
-			answer.Options[0] = seataccess.Options{Lane: seataccess.LaneDatadog}
+			answer.Options[0] = seataccess.Options{Lane: seataccess.LaneCloudflare}
 		}
 		raw, _ := json.Marshal(answer)
 		return exec.Response{Status: http.StatusOK, Header: http.Header{"Etag": {`"rev-4"`}},
@@ -74,10 +74,10 @@ func (a *accessRoutes) read(_ context.Context, r exec.Request) (exec.Response, e
 	if err := json.Unmarshal(r.Body, &draft); err != nil {
 		a.t.Errorf("the check's body is not a draft: %v", err)
 	}
-	plan := seataccess.PlanAnswer{Kind: "datadog", Revision: "rev-4"}
+	plan := seataccess.PlanAnswer{Kind: "cloudflare", Revision: "rev-4"}
 	for handle, lanes := range draft.Seats {
 		for lane, d := range lanes {
-			raise := d.Level == "role-admin"
+			raise := d.Level == "secure"
 			plan.StepUp = plan.StepUp || raise
 			plan.Plans = append(plan.Plans, seataccess.SeatPlan{Handle: handle, Lane: lane,
 				StepUp: raise, Steps: []seataccess.Step{{Verb: seataccess.VerbRerole,
@@ -91,10 +91,10 @@ func (a *accessRoutes) read(_ context.Context, r exec.Request) (exec.Response, e
 
 // AN AGENT'S ACCESS IS CHANGED AS ITS AGENTS TAB CHANGES IT.
 //
-// "Give the SRE the Datadog Admin Role" names the role as Datadog does. The
+// "Give the SRE Secure on Cloudflare" names the level as Cloudflare does. The
 // change is the seat's lane as read with only the role moved, sent where the
-// tab saves (PUT /setup/integrations/datadog/access) under the tag it was read
-// at; the card shows the role from Standard to Admin by Datadog's names, the
+// tab saves (PUT /setup/integrations/cloudflare/access) under the tag it was read
+// at; the card shows the level from Operate to Secure by name, the
 // step the engine will take, and that it is a raise to an administration role,
 // with its step-up. Mutation: send the role's name instead of its id, or bind
 // no revision, and this fails.
@@ -102,25 +102,25 @@ func TestAnAgentsAccessIsChangedAsItsTabChangesIt(t *testing.T) {
 	t.Parallel()
 	routes := &accessRoutes{t: t}
 	p, err := mustTool(t, "set_seat_access").Preview(t.Context(), routes.read, wednesday,
-		map[string]any{"handle": "SRE", "integration": "datadog",
-			"access": "Datadog Admin Role"})
+		map[string]any{"handle": "SRE", "integration": "cloudflare",
+			"access": "Secure"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if p.Request.Method != http.MethodPut ||
-		p.Request.Path != "/setup/integrations/datadog/access" {
+		p.Request.Path != "/setup/integrations/cloudflare/access" {
 		t.Fatalf("the change is sent as %s %s", p.Request.Method, p.Request.Path)
 	}
 	var draft seataccess.Draft
 	if err := json.Unmarshal(p.Request.Body, &draft); err != nil {
 		t.Fatal(err)
 	}
-	if got := draft.Seats["sre"][seataccess.LaneDatadog]; !got.Enabled || got.Level != "role-admin" {
-		t.Errorf("the draft is %+v, want the SRE on at Datadog's admin role id", got)
+	if got := draft.Seats["sre"][seataccess.LaneCloudflare]; !got.Enabled || got.Level != "secure" {
+		t.Errorf("the draft is %+v, want the SRE on at Cloudflare's Secure", got)
 	}
 	got := rows(p)
-	if row := got["level"]; row.From.Text() != "Datadog Standard Role" ||
-		row.To.Text() != "Datadog Admin Role" {
+	if row := got["level"]; row.From.Text() != "Operate" ||
+		row.To.Text() != "Secure" {
 		t.Errorf("the role row is %+v", row)
 	}
 	if got["plan.1"].To.Text() == "" || got["raise"].To.Text() == "" {
@@ -137,10 +137,10 @@ func TestAnAgentsAccessIsChangedAsItsTabChangesIt(t *testing.T) {
 	}
 	r, err := proposal.ParseRevision(p.SourceRevision)
 	if err != nil || r.Kind != proposal.RevisionEntity ||
-		r.ID != "/setup/integrations/datadog/access" || r.Version != "rev-4" {
+		r.ID != "/setup/integrations/cloudflare/access" || r.Version != "rev-4" {
 		t.Errorf("the change is bound to %q", p.SourceRevision)
 	}
-	if !p.StepUp || p.Target != "SRE on Datadog" {
+	if !p.StepUp || p.Target != "SRE on Cloudflare" {
 		t.Errorf("the card is %+v", p)
 	}
 	if strings.Contains(string(p.Request.Body), "${") {
@@ -150,16 +150,16 @@ func TestAnAgentsAccessIsChangedAsItsTabChangesIt(t *testing.T) {
 
 // THE CALL NAMES ONLY WHAT THE TAB OFFERS.
 //
-// A role Datadog does not list is refused with the ones it does; an agent the
+// A role Cloudflare does not list is refused with the ones it does; an agent the
 // tab does not list is refused with the ones it does; and a change that
 // changes nothing is refused rather than drawn as a card.
 func TestASeatAccessCallNamesOnlyWhatTheTabOffers(t *testing.T) {
 	t.Parallel()
 	for name, args := range map[string]map[string]any{
-		"no such role":  {"handle": "sre", "integration": "datadog", "access": "Root"},
-		"no such agent": {"handle": "nobody", "integration": "datadog", "enabled": true},
-		"no change":     {"handle": "sre", "integration": "datadog", "access": "role-std"},
-		"no levels":     {"handle": "sre", "integration": "datadog", "permissions": map[string]any{"contents": "read"}},
+		"no such role":  {"handle": "sre", "integration": "cloudflare", "access": "Root"},
+		"no such agent": {"handle": "nobody", "integration": "cloudflare", "enabled": true},
+		"no change":     {"handle": "sre", "integration": "cloudflare", "access": "operate"},
+		"no levels":     {"handle": "sre", "integration": "cloudflare", "permissions": map[string]any{"contents": "read"}},
 	} {
 		routes := &accessRoutes{t: t}
 		_, err := mustTool(t, "set_seat_access").Preview(t.Context(), routes.read, wednesday,
@@ -172,10 +172,10 @@ func TestASeatAccessCallNamesOnlyWhatTheTabOffers(t *testing.T) {
 
 // A NAME TWO AGENTS OR TWO ROLES SHARE IS NEVER GUESSED AT.
 //
-// Two agents are called QA Engineer and two roles Datadog Standard Role: a
+// Two agents are called QA Engineer and two levels Operate: a
 // call naming either by that name is refused, naming the handles or the ids
 // to choose by, and one naming the handle or the id goes ahead. A role list
-// Datadog did not answer for is refused as not read, not as a vendor with no
+// Cloudflare did not answer for is refused as not read, not as a vendor with no
 // roles. Mutation: take the first match, and a case here changes the wrong
 // agent or role.
 func TestASharedNameIsNeverGuessedAt(t *testing.T) {
@@ -189,10 +189,10 @@ func TestASharedNameIsNeverGuessedAt(t *testing.T) {
 		args map[string]any
 		says string
 	}{
-		"two agents": {map[string]any{"handle": "QA Engineer", "integration": "datadog",
+		"two agents": {map[string]any{"handle": "QA Engineer", "integration": "cloudflare",
 			"enabled": true}, "qa, qa-2"},
-		"two roles": {map[string]any{"handle": "qa", "integration": "datadog",
-			"access": "Datadog Standard Role"}, `"role-std" or "role-std-2"`},
+		"two roles": {map[string]any{"handle": "qa", "integration": "cloudflare",
+			"access": "Operate"}, `"operate" or "operate-2"`},
 	} {
 		err := preview(&accessRoutes{t: t, twins: true}, tc.args)
 		if !errors.Is(err, catalog.ErrInvalidArguments) || !strings.Contains(err.Error(), tc.says) {
@@ -200,11 +200,11 @@ func TestASharedNameIsNeverGuessedAt(t *testing.T) {
 		}
 	}
 	if err := preview(&accessRoutes{t: t, twins: true}, map[string]any{"handle": "qa-2",
-		"integration": "datadog", "access": "role-std-2"}); err != nil {
+		"integration": "cloudflare", "access": "operate-2"}); err != nil {
 		t.Errorf("by handle and id: %v", err)
 	}
 	err := preview(&accessRoutes{t: t, unread: true}, map[string]any{"handle": "qa",
-		"integration": "datadog", "access": "Datadog Standard Role"})
+		"integration": "cloudflare", "access": "Operate"})
 	if !errors.Is(err, catalog.ErrInvalidArguments) || !strings.Contains(err.Error(), "did not answer") {
 		t.Errorf("an unread role list: err = %v, want it refused as not read", err)
 	}

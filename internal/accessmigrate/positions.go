@@ -27,12 +27,6 @@ var envPositions = map[string]struct {
 	kind integration.Kind
 	keys []envKey
 }{
-	"datadog": {integration.KindDatadog, []envKey{
-		{"DD_APP_KEY", "APP_KEY"}, {"DATADOG_APP_KEY", "APP_KEY"}, {"app_key", "APP_KEY"},
-		// THE KEY DATADOG'S OWN MCP SERVER READS, which a company added by
-		// hand beside the pass's key to reach that server (design 12.4).
-		{"DD_APPLICATION_KEY", "APP_KEY"},
-	}},
 	"gitlab": {integration.KindGitLab, []envKey{
 		{"GITLAB_TOKEN", "TOKEN"}, {"GITLAB_PERSONAL_ACCESS_TOKEN", "TOKEN"},
 		{"Private-Token", "TOKEN"}, {"Authorization", "TOKEN"},
@@ -58,7 +52,7 @@ var atlassianKeys = []envKey{
 
 // managedServers are the `mcp_env` servers [envPositions] reads, in a stable
 // order.
-var managedServers = []string{"datadog", "gitlab", "atlassian", "jira", "confluence", "github"}
+var managedServers = []string{"gitlab", "atlassian", "jira", "confluence", "github"}
 
 // blockPositions are the seat block fields that held a seat's credential.
 var blockPositions = map[seataccess.Lane][]envKey{
@@ -69,7 +63,7 @@ var blockPositions = map[seataccess.Lane][]envKey{
 
 // primaryField is the field whose presence put a seat in a kind's plan.
 var primaryField = map[integration.Kind]string{
-	integration.KindDatadog: "APP_KEY", integration.KindGitLab: "TOKEN",
+	integration.KindGitLab:    "TOKEN",
 	integration.KindAtlassian: "TOKEN", integration.KindSlack: "BOT_TOKEN",
 	integration.KindGitHub: "APP_KEY",
 }
@@ -78,7 +72,6 @@ var primaryField = map[integration.Kind]string{
 // which the migration replaces and nothing else. Every lane has an entry:
 // [writeSeatIntegrations] refuses one that has none.
 var desiredKeys = map[seataccess.Lane][]string{
-	seataccess.LaneDatadog:         {"enabled", "role"},
 	seataccess.LaneGitLab:          {"enabled", "access_level", "member_role_id", "projects"},
 	seataccess.LaneJira:            {"enabled", "project_role", "projects"},
 	seataccess.LaneConfluence:      {"enabled", "space_role", "spaces"},

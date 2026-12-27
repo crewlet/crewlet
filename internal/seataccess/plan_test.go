@@ -10,8 +10,6 @@ import (
 	"github.com/crewlet/crewlet/internal/seataccess/seataccesstest"
 )
 
-const dd = seataccess.LaneDatadog
-
 var sre = seataccess.SeatRef{Handle: "sre", Name: "SRE"}
 
 func on(level string, scope ...string) seataccess.Desired {
@@ -20,7 +18,7 @@ func on(level string, scope ...string) seataccess.Desired {
 
 func held(level string, scope ...string) seataccess.Observed {
 	return seataccess.Observed{Exists: true, Enabled: true, Level: level, Scope: scope,
-		Credential: &seataccess.Credential{Variable: "DATADOG_APP_KEY_SRE"}}
+		Credential: &seataccess.Credential{Variable: "ROBOTS_APP_KEY_SRE"}}
 }
 
 func ops(steps []seataccess.Step) []seataccess.Op {
@@ -33,10 +31,10 @@ func ops(steps []seataccess.Step) []seataccess.Op {
 
 func applied(d seataccess.Desired) *seataccess.Record {
 	return &seataccess.Record{
-		Kind: integration.KindDatadog, Handle: "sre",
+		Kind: robotsKind, Handle: "sre",
 		Account:    &seataccess.Account{ID: "acct-1", State: seataccess.AccountActive},
-		Credential: &seataccess.Credential{Variable: "DATADOG_APP_KEY_SRE"},
-		Lanes:      map[seataccess.Lane]seataccess.LaneRecord{dd: {Applied: &d}},
+		Credential: &seataccess.Credential{Variable: "ROBOTS_APP_KEY_SRE"},
+		Lanes:      map[seataccess.Lane]seataccess.LaneRecord{robots: {Applied: &d}},
 	}
 }
 
@@ -102,18 +100,18 @@ func TestPlanDecidesTheOpsEveryVendorShares(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			v := seataccesstest.NewVendor(integration.KindDatadog, "APP_KEY")
+			v := seataccesstest.NewVendor(robotsKind, "APP_KEY")
 			plan, err := seataccess.Plan(v, seataccess.SeatInput{
-				Seat: sre, Want: map[seataccess.Lane]seataccess.Desired{dd: tc.want},
-				Have: map[seataccess.Lane]seataccess.Observed{dd: tc.have}, Record: tc.record, Ask: tc.ask,
+				Seat: sre, Want: map[seataccess.Lane]seataccess.Desired{robots: tc.want},
+				Have: map[seataccess.Lane]seataccess.Observed{robots: tc.have}, Record: tc.record, Ask: tc.ask,
 			})
 			if err != nil {
 				t.Fatalf("Plan: %v", err)
 			}
-			if got := ops(plan[dd]); !slices.Equal(got, tc.ops) {
+			if got := ops(plan[robots]); !slices.Equal(got, tc.ops) {
 				t.Fatalf("ops = %v, want %v", got, tc.ops)
 			}
-			for _, step := range plan[dd] {
+			for _, step := range plan[robots] {
 				if step.Drift != tc.drift {
 					t.Errorf("step %s drift = %v, want %v", step.Op, step.Drift, tc.drift)
 				}
@@ -185,7 +183,7 @@ func TestPlanTreatsAtlassianAsOneAccountOverTwoLanes(t *testing.T) {
 // one for a seat that is on rather than creating another.
 func TestPlanTakesNothingAwayWithoutALedgerRow(t *testing.T) {
 	t.Parallel()
-	v := seataccesstest.NewVendor(integration.KindDatadog, "APP_KEY")
+	v := seataccesstest.NewVendor(robotsKind, "APP_KEY")
 	for _, tc := range []struct {
 		name string
 		want seataccess.Desired
@@ -198,13 +196,13 @@ func TestPlanTakesNothingAwayWithoutALedgerRow(t *testing.T) {
 		{name: "on at another level", want: on("b"), ops: []seataccess.Op{seataccess.OpLevel}},
 	} {
 		plan, err := seataccess.Plan(v, seataccess.SeatInput{
-			Seat: sre, Want: map[seataccess.Lane]seataccess.Desired{dd: tc.want},
-			Have: map[seataccess.Lane]seataccess.Observed{dd: held("a")}, Ask: tc.ask,
+			Seat: sre, Want: map[seataccess.Lane]seataccess.Desired{robots: tc.want},
+			Have: map[seataccess.Lane]seataccess.Observed{robots: held("a")}, Ask: tc.ask,
 		})
 		if err != nil {
 			t.Fatalf("%s: Plan: %v", tc.name, err)
 		}
-		if got := ops(plan[dd]); !slices.Equal(got, tc.ops) {
+		if got := ops(plan[robots]); !slices.Equal(got, tc.ops) {
 			t.Errorf("%s: ops = %v, want %v", tc.name, got, tc.ops)
 		}
 	}
@@ -214,31 +212,31 @@ func TestPlanTakesNothingAwayWithoutALedgerRow(t *testing.T) {
 // vendor gave the step one of its own.
 func TestAPersonsStepCarriesTheLanesActionURL(t *testing.T) {
 	t.Parallel()
-	v := seataccesstest.NewVendor(integration.KindDatadog, "APP_KEY")
+	v := seataccesstest.NewVendor(robotsKind, "APP_KEY")
 	have := held("a")
 	have.Retired = []seataccess.Retired{{Label: "old-key"}}
 	const where = "https://vendor.example/keys"
 	plan, err := seataccess.Plan(v, seataccess.SeatInput{
-		Seat: sre, Want: map[seataccess.Lane]seataccess.Desired{dd: on("a")},
-		Have: map[seataccess.Lane]seataccess.Observed{dd: have}, Record: applied(on("a")),
-		Options: map[seataccess.Lane]seataccess.Options{dd: {Lane: dd, ActionURL: where}},
+		Seat: sre, Want: map[seataccess.Lane]seataccess.Desired{robots: on("a")},
+		Have: map[seataccess.Lane]seataccess.Observed{robots: have}, Record: applied(on("a")),
+		Options: map[seataccess.Lane]seataccess.Options{robots: {Lane: robots, ActionURL: where}},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(plan[dd]) != 1 || plan[dd][0].By != seataccess.ByYou || plan[dd][0].ActionURL != where {
-		t.Fatalf("plan = %+v, want the person's step at %s", plan[dd], where)
+	if len(plan[robots]) != 1 || plan[robots][0].By != seataccess.ByYou || plan[robots][0].ActionURL != where {
+		t.Fatalf("plan = %+v, want the person's step at %s", plan[robots], where)
 	}
 	plan, err = seataccess.Plan(v, seataccess.SeatInput{
-		Seat: sre, Want: map[seataccess.Lane]seataccess.Desired{dd: on("a")},
-		Have: map[seataccess.Lane]seataccess.Observed{dd: held("a")}, Record: applied(on("a")),
+		Seat: sre, Want: map[seataccess.Lane]seataccess.Desired{robots: on("a")},
+		Have: map[seataccess.Lane]seataccess.Observed{robots: held("a")}, Record: applied(on("a")),
 		Ask:     seataccess.Ask{Rotate: true},
-		Options: map[seataccess.Lane]seataccess.Options{dd: {Lane: dd, ActionURL: where}},
+		Options: map[seataccess.Lane]seataccess.Options{robots: {Lane: robots, ActionURL: where}},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, step := range plan[dd] {
+	for _, step := range plan[robots] {
 		if step.ActionURL != "" {
 			t.Errorf("Crewlet's step %+v carries the person's action URL", step)
 		}

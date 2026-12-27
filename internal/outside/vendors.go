@@ -22,17 +22,6 @@ const (
 	GoogleCloudCredentialURL = GoogleCloudConsoleURL + "apis/credentials"
 	GoogleCloudAudienceURL   = GoogleCloudConsoleURL + "auth/audience"
 
-	// DatadogAppHost is the default site's web app, which a setup step links
-	// before the company has named its site.
-	DatadogAppHost     = "app.datadoghq.com"
-	DatadogAPIKeysURL  = "https://" + DatadogAppHost + "/" + datadogAPIKeysPath
-	DatadogAppKeysURL  = "https://" + DatadogAppHost + "/" + datadogAppKeysPath
-	DatadogWebhooksURL = "https://" + DatadogAppHost + "/" + datadogWebhooksPath
-	datadogAPIKeysPath = "organization-settings/api-keys"
-	datadogAppKeysPath = "organization-settings/application-keys"
-	// datadogWebhooksPath is the Webhooks integration's tile.
-	datadogWebhooksPath = "integrations/webhooks"
-
 	CloudflareDashboardURL = "https://dash.cloudflare.com/"
 	CloudflareAPITokensURL = "https://dash.cloudflare.com/?to=/:account/api-tokens"
 
@@ -104,24 +93,6 @@ func compileGrammars() grammars {
 	}
 }
 
-// datadogHosts are the web app of each Datadog site, in config.DatadogSites'
-// order: a regional site is its own host, a bare domain's app is on `app.`.
-func datadogHosts() []string {
-	out := make([]string, 0, len(config.DatadogSites))
-	for _, site := range config.DatadogSites {
-		out = append(out, datadogHost(site))
-	}
-	return out
-}
-
-// datadogHost is site's web app host.
-func datadogHost(site string) string {
-	if strings.Count(site, ".") > 1 {
-		return site
-	}
-	return "app." + site
-}
-
 // one is v alone, nil for an empty value.
 func one(deref func(string) string, v string) []string {
 	if deref != nil {
@@ -183,7 +154,6 @@ func BuiltIn() Set { return vendors() }
 // vendors are built at first use, as the grammars are.
 var vendors = sync.OnceValue(func() Set {
 	g := compileGrammars()
-	ddHosts := datadogHosts()
 	host := Param{Pattern: g.hostname, Host: true}
 	return Set{
 		{
@@ -301,45 +271,6 @@ var vendors = sync.OnceValue(func() Set {
 					out["group"] = one(deref, b.Provisioning.Group)
 				}
 				return out
-			},
-		},
-		{
-			Kind: "datadog", Hosts: ddHosts,
-			Params: map[string]Param{"site": {Hosts: ddHosts}},
-			Roots: []Root{
-				{ID: "home", Label: []string{"Datadog"}, URL: "https://{site}/"},
-				{ID: "site", Label: []string{"Datadog"}, URL: "https://{site}/", Tail: true},
-			},
-			Places: []Place{
-				{ID: "monitors", Root: "site", Tail: "monitors/manage", Label: []string{"Datadog", "Monitors"}},
-				{ID: "new_monitor", Root: "site", Tail: "monitors/create",
-					Label: []string{"Datadog", "Monitors", "New Monitor"}},
-				{ID: "api_keys", Root: "site", Tail: datadogAPIKeysPath,
-					Label: []string{"Datadog", "Organization Settings", "API Keys"}},
-				{ID: "application_keys", Root: "site", Tail: datadogAppKeysPath,
-					Label: []string{"Datadog", "Organization Settings", "Application Keys"}},
-				{ID: "users", Root: "site", Tail: "organization-settings/users",
-					Label: []string{"Datadog", "Organization Settings", "Users"}},
-				{ID: "roles", Root: "site", Tail: "organization-settings/roles",
-					Label: []string{"Datadog", "Organization Settings", "Roles"}},
-				{ID: "webhooks", Root: "site", Tail: datadogWebhooksPath,
-					Label: []string{"Datadog", "Integrations", "Webhooks"}},
-			},
-			Deny: []string{"account/login", "oauth2", "logout"},
-			// ONLY THE HOME TAKES THE DEFAULT SITE: a company's pages open at the
-			// site it names, never a guessed one (datadog.DefaultSite).
-			Values: func(c *config.Company, deref func(string) string) Values {
-				if c == nil {
-					return Values{"site": {DatadogAppHost}}
-				}
-				if c.Integrations.Datadog == nil || c.Integrations.Datadog.Provisioning == nil {
-					return Values{}
-				}
-				named := one(deref, c.Integrations.Datadog.Provisioning.Site)
-				if len(named) == 0 {
-					return Values{}
-				}
-				return Values{"site": {datadogHost(strings.ToLower(named[0]))}}
 			},
 		},
 		{

@@ -13,20 +13,20 @@ import (
 //
 // The pass for a connected integration the migration has not moved says which
 // integration, that its access migration has not finished, and the reason the
-// migration gave where it gave one (Datadog's role lookup failed); with no
+// migration gave where it gave one (a role's lookup failed); with no
 // reason it says no more than it knows. Mutation: drop the integration's name
 // or the reason, and a case here fails.
 func TestTheWaitingIntegrationIsNamedWithItsReason(t *testing.T) {
 	t.Parallel()
-	why := `the lookup of the Datadog role "Datadog Admin Role" failed: 503 Service Unavailable`
+	why := `the lookup of the Jira role "Admin" failed: 503 Service Unavailable`
 	for name, tc := range map[string]struct {
 		kind   integration.Kind
 		reason string
 		want   []string
 		absent []string
 	}{
-		"with the migration's reason": {kind: integration.KindDatadog, reason: why,
-			want: []string{"Datadog's access migration has not finished", why}},
+		"with the migration's reason": {kind: integration.KindGitHub, reason: why,
+			want: []string{"GitHub's access migration has not finished", why}},
 		"with no reason": {kind: integration.KindGitLab,
 			want:   []string{"GitLab's access migration has not finished"},
 			absent: []string{": "}},

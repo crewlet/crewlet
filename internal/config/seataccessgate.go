@@ -59,8 +59,6 @@ func (c *Company) SeatAccessConnected(kind string) bool {
 	}
 	in := c.Integrations
 	switch kind {
-	case "datadog":
-		return in.Datadog != nil
 	case "gitlab":
 		return in.GitLab != nil
 	case "atlassian":

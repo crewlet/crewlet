@@ -86,7 +86,6 @@ const SURFACE_NAMES: Record<string, string> = {
   forge: "Forge relay",
   github: "GitHub",
   gitlab: "GitLab",
-  datadog: "Datadog",
   cloudflare: "Cloudflare",
   digitalocean: "DigitalOcean",
   scaleway: "Scaleway",
@@ -151,14 +150,6 @@ export const CATALOG: Entry[] = [
     vendor: INTEGRATION_VENDORS.gitlab,
     surfaces: surfacesOf("gitlab"),
     doc: "gitlab",
-  },
-  {
-    key: "datadog",
-    name: "Datadog",
-    description: "Alerts reach seats by tag.",
-    vendor: INTEGRATION_VENDORS.datadog,
-    surfaces: surfacesOf("datadog"),
-    doc: "datadog",
   },
   {
     key: "cloudflare",

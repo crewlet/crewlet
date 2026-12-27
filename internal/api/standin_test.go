@@ -3,6 +3,7 @@ package api_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -22,6 +23,7 @@ import (
 	"github.com/crewlet/crewlet/internal/engineparent"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/logging"
+	"github.com/crewlet/crewlet/internal/machine"
 	"github.com/crewlet/crewlet/internal/nodelog"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/version"
@@ -104,6 +106,17 @@ func (n *fakeDownNode) Log(_ context.Context, q nodelog.Query) (nodelog.Answer, 
 	}
 	return nodelog.Answer{Since: clock, Until: clock, Total: 1, Names: []nodelog.Name{}, Lines: []nodelog.Line{{At: clock,
 		Level: logging.LevelError, Component: "cli", Name: "run_failed", Error: engineError}}}, nil
+}
+
+// Programs is of a machine that another program fills.
+func (n *fakeDownNode) Programs(context.Context) (machine.Programs, error) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	if n.refuse != nil {
+		return machine.Programs{}, n.refuse
+	}
+	return machine.Programs{At: clock, Seconds: 2, Unseen: []machine.Unseen{machine.UnseenBoxes}, Programs: []machine.Program{
+		{Name: "postgres", Of: machine.OfOther, User: "postgres", Count: 9, Since: clock}}}, nil
 }
 
 // takes has it take what it is told from here on.
@@ -464,6 +477,32 @@ func TestAnAdminReadsADownNodesSettingsAtItsOwnAddress(t *testing.T) {
 			!reflect.DeepEqual(body["effective"], []any{}) {
 			t.Errorf("a node whose engine %s answers %d %v, want what its file says", name, rec.Code, body)
 		}
+	}
+}
+
+// AND WHAT RUNS ON ITS MACHINE, which may be why no engine starts there: to its administrator alone, and a refusal as any
+// other node's.
+//
+// Mutations: serve no such request; ask nobody who they are; answer a refusal with no programs.
+func TestAnAdminReadsADownNodesProgramsAtItsOwnAddress(t *testing.T) {
+	t.Parallel()
+	node := &fakeDownNode{}
+	boot := standInTold(t, threeListeners(), node)
+	rec, body := askBoot(t, boot.Handler(), http.MethodGet, "/fleet/programs/core-1")
+	programs, _ := body["programs"].([]any)
+	if rec.Code != http.StatusOK || body["node"] != "core-1" || len(programs) != 1 || !strings.Contains(fmt.Sprint(programs[0]), "postgres") ||
+		!reflect.DeepEqual(body["unseen"], []any{"boxes"}) {
+		t.Errorf("asked for its programs, a node that is down answers %d %v", rec.Code, body)
+	}
+	anonymous := httptest.NewRecorder()
+	boot.Handler().ServeHTTP(anonymous, httptest.NewRequest(http.MethodGet, "/fleet/programs/core-1", nil))
+	if strings.Contains(anonymous.Body.String(), "postgres") || anonymous.Code < 400 {
+		t.Errorf("whoever it doesn't know is answered %d %s", anonymous.Code, anonymous.Body)
+	}
+	node.refuse = errors.New("read /proc: permission denied")
+	if rec, body = askBoot(t, boot.Handler(), http.MethodGet, "/fleet/programs/core-1"); rec.Code != http.StatusServiceUnavailable ||
+		body["error"] != string(httpjson.CodeNodeUnread) || !strings.Contains(fmt.Sprint(body["detail"]), "permission denied") {
+		t.Errorf("a node that can't read them answers %d %v", rec.Code, body)
 	}
 }
 

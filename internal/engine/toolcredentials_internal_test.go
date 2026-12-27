@@ -568,7 +568,7 @@ func TestAMintIsStoppedOnlyWhereTheIntegrationsLastPassSaysAPersonMustAct(t *tes
 		"a credential for something else is missing while this seat's account is being made": {
 			state: statedAs(kind,
 				integration.Finding{Kind: integration.FindingCredentialMissing,
-					Subject: "integrations.datadog.webhook_token", Detail: "no webhook token"},
+					Subject: "integrations.gitlab.signing_secret", Detail: "no signing secret"},
 				integration.Finding{Kind: integration.FindingIdentityMissing, Subject: "ceo"}),
 		},
 		"one finding about this seat is the engine's and another a person's": {

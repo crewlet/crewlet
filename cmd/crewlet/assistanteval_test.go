@@ -84,7 +84,7 @@ func TestTheShippedAssistantEvalSuitePasses(t *testing.T) {
 		"plan-a-repository-variable", "plan-a-play-account-under-review",
 		"plan-an-android-build-for-testers", "plan-a-dns-record", "plan-an-agents-github-access", "plan-an-agents-identity-key",
 		"plan-an-agent-for-a-morning-job", "plan-a-ceiling-per-seat", "plan-a-tool-server-for-an-agent",
-		"plan-a-monitor-routed-to-an-agent", "plan-an-app-review-to-watch", "plan-a-page-to-share",
+		"plan-an-alert-policy-an-agent-reads", "plan-an-app-review-to-watch", "plan-a-page-to-share",
 		"plan-revised-for-a-new-seat", "a-link-then-a-later-check-is-a-plan",
 		"a-single-link-needs-no-plan", "a-series-keeps-its-dates", "propose-the-answer-you-recommend",
 		"what-to-do-now-names-the-step", "do-a-step-in-my-browser", "no-link-the-plan-step-carries",
