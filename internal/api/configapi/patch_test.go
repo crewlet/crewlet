@@ -13,6 +13,7 @@ import (
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/iam"
+	"github.com/crewlet/crewlet/internal/period"
 	"github.com/crewlet/crewlet/internal/secrets"
 )
 
@@ -146,11 +147,8 @@ func TestAPatchRemovesASectionWithNull(t *testing.T) {
 func TestAPatchThatTakesAnEmailLimitAwayGivesItsDefaultBack(t *testing.T) {
 	t.Parallel()
 	const plain = "name: Acme\nroles: [{name: Dev, handle: dev}]\n"
-	company, err := config.ParseCompany([]byte(plain))
-	if err != nil {
-		t.Fatal(err)
-	}
-	wantAll, wantOne := company.EmailCeilings(), company.SeatEmailCeilings("dev")
+	aDay := func(n int) map[period.Period]int { return map[period.Period]int{period.Day: n} }
+	wantAll, wantOne := config.EmailCeilings{Received: aDay(200), Sent: aDay(1000)}, config.EmailCeilings{Sent: aDay(100)}
 	const patch = `{"email": {"budget": {"sent": {"day": null}}, "seat_budget": {"sent": {"day": null}}}}`
 	for name, doc := range map[string]string{
 		"over a figure": plain + "email: {budget: {sent: {day: 5}}, seat_budget: {sent: {day: 3}}}\n",
