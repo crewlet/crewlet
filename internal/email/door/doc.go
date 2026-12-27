@@ -37,27 +37,30 @@
 //  10. text: has it come whole, and is it kept?
 //  11. place: is one still free? It stays taken until the end, so whoever sends slowly
 //     takes none.
-//  12. writer: does the From line name one, not from the agents' own mail domain, whom SPF
+//  12. reading: does the process that reads it come to its end? What it says is judged below.
+//     But nobody has to be asked for it, and the book keeps a line of each email that is
+//     refused, which has its subject then whatever it is refused for.
+//  13. writer: does the From line name one, not from the agents' own mail domain, whom SPF
 //     or DKIM proves, and both for a domain of the company's?
-//  13. person: who is that to the company?
-//  14. form: can the message be read, and in one way?
-//  15. files: does it carry one that nobody should open?
-//  16. reply: did a program write it, for somebody who is away? It is taken then, and no
-//     agent reads it. A listed system is not asked this, nor question 19.
-//  17. known: does the book have it, with an answer? Its sender hears that again. A yes is for
+//  14. person: who is that to the company?
+//  15. form: could the message be read, and in one way?
+//  16. files: does it carry one that nobody should open?
+//  17. reply: did a program write it, for somebody who is away? It is taken then, and no
+//     agent reads it. A listed system is not asked this, nor question 20.
+//  18. known: does the book have it, with an answer? Its sender hears that again. A yes is for
 //     the email, however it comes the next time. A no is for what was asked: one that a
 //     stranger altered on its way has nobody turned away who brings the email itself.
-//  18. shut out: has the check stopped several of its writer's?
-//  19. bulk: is it a newsletter, mass mail or an automatic notice, and no answer to an email
+//  19. shut out: has the check stopped several of its writer's?
+//  20. bulk: is it a newsletter, mass mail or an automatic notice, and no answer to an email
 //     of the company's own?
-//  20. limits: is there room for one more of this writer's?
-//  21. in vain: were the models asked about it so often without a word that they rest?
-//  22. last place: a writer whom no agent has answered yet never has the last free one.
-//  23. check: what do the models say?
-//  24. open at the end: as before. Who turns email off hears no more yes.
-//  25. book: is it entered? Only then does its sender hear that it is accepted.
+//  21. limits: is there room for one more of this writer's?
+//  22. in vain: were the models asked about it so often without a word that they rest?
+//  23. last place: a writer whom no agent has answered yet never has the last free one.
+//  24. check: what do the models say?
+//  25. open at the end: as before. Who turns email off hears no more yes.
+//  26. book: is it entered? Only then does its sender hear that it is accepted.
 //
-// Where the book has the models' word already, 21 to 23 are left out.
+// Where the book has the models' word already, 22 to 24 are left out.
 //
 // # Later, no and yes
 //

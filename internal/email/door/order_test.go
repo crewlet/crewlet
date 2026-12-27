@@ -61,6 +61,7 @@ var steps = []step{
 		client := v.client
 		v.text = readerFunc(func([]byte) (int, error) { fill(d.places, client); return 0, io.EOF })
 	}, LaterPlace, "keep"},
+	{"reading", func(w *world, _ *Door, _ *visit) { w.read = silence }, LaterServer, "read"},
 	{"writer", func(w *world, _ *Door, _ *visit) {
 		w.proof.Proven, w.proof.Both, w.proof.Reason = mailproof.No, mailproof.No, mailproof.ReasonUnproven
 	}, Unproven, "take"},

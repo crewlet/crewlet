@@ -2,8 +2,10 @@ package door
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"io"
+	"math"
 	"os"
 	"slices"
 	"time"
@@ -42,6 +44,33 @@ func (d *Door) unread(ctx context.Context, err error) verdict {
 		return verdict{Outcome: Broken}
 	}
 	return d.failed(ctx, LaterServer, err)
+}
+
+// read has an email read, and puts into a what the book knows it by, also where it is refused.
+// The verdict is why nobody can read it.
+func (t *Talk) read(ctx context.Context, file *os.File, a *email.Arrival) (mailread.Message, verdict) {
+	m, err := t.door.asks.Mail.Read(ctx, file)
+	var v verdict
+	if err != nil {
+		v = t.door.unread(ctx, err)
+	} else if m.Broken != "" {
+		v = verdict{Outcome: Broken}
+	}
+	if v.isNo() { // so that only its bytes tell it from the next one
+		sum := sha256.New()
+		if _, err = io.Copy(sum, io.NewSectionReader(file, 0, math.MaxInt64)); err != nil {
+			v = t.door.failed(ctx, LaterServer, err)
+		}
+		a.Digest = [32]byte(sum.Sum(nil))
+	}
+	a.To = inOrder(t.to, m.Header)
+	a.MessageID, a.Date, a.Refers, a.Subject, a.Copy = m.Header.MessageID, m.Header.Date, refers(m.Header), m.Header.Subject, m.Text
+	if a.MessageID == "" && a.Date.IsZero() {
+		// Some devices write neither, and the same words each day. That is a new email each day,
+		// or whoever should hear of them again hears of the first one alone.
+		a.Date = time.Now().UTC().Truncate(24 * time.Hour)
+	}
+	return m, v
 }
 
 // refuse is v, and keeps a line of the email where v is a no. The no is the rule's, and
@@ -127,18 +156,12 @@ func (t *Talk) message(ctx context.Context, text io.Reader) verdict {
 // of its words goes any further.
 func (t *Talk) notice(ctx context.Context, file *os.File) verdict {
 	d := t.door
-	a := email.Arrival{
-		Case: email.Case{Writer: email.Party{Who: email.WhoOutsider}},
-		To:   inOrder(t.to, mailread.Header{}), Kind: email.KindAutomatic,
+	a := email.Arrival{Case: email.Case{Writer: email.Party{Who: email.WhoOutsider}}, Kind: email.KindAutomatic}
+	m, v := t.read(ctx, file, &a)
+	if v.stands() {
+		return d.refuse(ctx, a, v)
 	}
-	m, err := d.asks.Mail.Read(ctx, file)
-	if err != nil {
-		return d.refuse(ctx, a, d.unread(ctx, err))
-	}
-	if m.Broken != "" {
-		return d.refuse(ctx, a, verdict{Outcome: Broken})
-	}
-	a.MessageID, a.Date, a.Copy = m.Header.MessageID, m.Header.Date, m.Text // to know it again
+	a.Subject, a.Refers = "", nil // its thread is that of the email whose address it is
 	if isReport(m.Files) {
 		a.Kind = email.KindReturned
 		return d.take(ctx, a, Returned)
@@ -151,8 +174,14 @@ func (t *Talk) notice(ctx context.Context, file *os.File) verdict {
 func (t *Talk) letter(ctx context.Context, file *os.File, place *place) verdict {
 	d := t.door
 	a := email.Arrival{
-		Case: email.Case{Writer: email.Party{Who: email.WhoOutsider}, Postmaster: t.to[0].target.Postmaster},
-		To:   inOrder(t.to, mailread.Header{}), Kind: email.KindMail,
+		Case: email.Case{Writer: email.Party{Who: email.WhoOutsider}, Postmaster: t.to[0].target.Postmaster}, Kind: email.KindMail,
+	}
+
+	// What it says, which nobody has to be asked about, so that the book's line has a subject
+	// also where it is refused for its writer.
+	m, unread := t.read(ctx, file, &a)
+	if unread.stands() && !unread.isNo() {
+		return unread
 	}
 
 	// Who wrote it?
@@ -173,17 +202,10 @@ func (t *Talk) letter(ctx context.Context, file *os.File, place *place) verdict 
 		return d.failed(ctx, LaterDirectory, err)
 	}
 
-	// What does it say?
-	m, err := d.asks.Mail.Read(ctx, file)
-	if err != nil {
-		return d.refuse(ctx, a, d.unread(ctx, err))
+	// Is it one that somebody wrote to be read?
+	if unread.stands() {
+		return d.refuse(ctx, a, unread)
 	}
-	if m.Broken != "" {
-		return d.refuse(ctx, a, verdict{Outcome: Broken})
-	}
-	a.To, a.Copy = inOrder(t.to, m.Header), m.Text
-	a.MessageID, a.Date, a.Subject = m.Header.MessageID, m.Header.Date, m.Header.Subject
-	a.Refers = refers(m.Header)
 	if o := files(m.Files); o != "" {
 		return d.refuse(ctx, a, verdict{Outcome: o})
 	}

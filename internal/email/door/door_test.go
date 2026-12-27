@@ -149,6 +149,91 @@ func TestEveryRuleRefuses(t *testing.T) {
 	}
 }
 
+// TestEachRefusedEmailHasItsLine, with who wrote it as far as anybody says so, its subject and
+// its own reason, whatever it was refused for. So an admin who is asked why Tom's email of
+// today did not come finds that one, and not another one of his. Of an email that nobody can
+// read there is no more than the reason, and it is another line than the next one like it.
+func TestEachRefusedEmailHasItsLine(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	d, readable := w.door(), w.message
+	type line struct{ writer, name, subject, reason string }
+	var want []line
+	for i, c := range []struct {
+		writer string
+		why    mailproof.Reason
+		broken mailread.Reason
+		rule   Outcome
+	}{
+		{"tom@customer.example", mailproof.ReasonUnproven, "", Unproven},
+		{"tom@customer.example", mailproof.ReasonOtherDomain, "", OtherDomain},
+		{"tom@customer.example", mailproof.ReasonUnproven, "", Unproven},
+		{"maya@" + domain, mailproof.ReasonUnproven, "", FromHere},
+		{"", mailproof.ReasonNoFrom, "", NoWriter},
+		{"", mailproof.ReasonSeveralWriters, "", NoWriter},
+		{"", mailproof.ReasonBrokenHeader, mailread.BrokenHeader, Broken},
+		{"", mailproof.ReasonBrokenHeader, mailread.BrokenHeader, Broken},
+		{"tom@customer.example", "", mailread.BrokenAmbiguous, Broken},
+		{"tom@customer.example", "", mailread.BrokenAmbiguous, Broken},
+	} {
+		is := line{writer: c.writer, reason: string(c.rule)}
+		w.proof = proofs(c.writer, mailproof.No, mailproof.No, c.why)
+		if c.why == "" {
+			w.proof = proofs(c.writer, mailproof.Yes, mailproof.Yes, "")
+		}
+		if c.writer != "" {
+			is.name = fmt.Sprint("somebody ", i)
+			w.proof.Name = is.name
+		}
+		w.message = mailread.Message{Broken: c.broken}
+		if c.broken == "" {
+			w.message = readable
+			w.message.Header.Subject, w.message.Header.MessageID = fmt.Sprint("Plan ", i), fmt.Sprint(i, "@customer.example")
+			is.subject = w.message.Header.Subject
+		}
+		v := letterTo("maya")
+		v.text = strings.NewReader(fmt.Sprint("What does it cost? ", i))
+		w.hears(brings(d, v), c.rule)
+		want = append(want, is)
+	}
+	var got []line
+	for _, m := range w.has() {
+		if m.State != email.StateRefused || m.Agent != "maya" || m.At.IsZero() {
+			t.Errorf("a refused email is %+v", m)
+		}
+		got = append(got, line{m.Party.Address.String(), m.Party.Name, m.Subject, m.Reason})
+	}
+	byText := func(a, b line) int { return strings.Compare(fmt.Sprint(a), fmt.Sprint(b)) }
+	slices.SortFunc(got, byText)
+	slices.SortFunc(want, byText)
+	if !slices.Equal(got, want) {
+		t.Errorf("the book has the lines\n%q\nwant\n%q", got, want)
+	}
+}
+
+// TestTheSameWordsEachDayAreAnEmailEachDay: some devices write neither a date nor an ID, and
+// report the same in the same words. Its agent hears of it once a day, and the models once.
+func TestTheSameWordsEachDayAreAnEmailEachDay(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		w := newWorld(t)
+		w.message.Header.MessageID = ""
+		d := w.door()
+		for range 3 {
+			w.hears(brings(d, letterTo("maya")), Accepted)
+			time.Sleep(time.Hour)
+			w.hears(brings(d, letterTo("maya")), Again) // whose sender did not hear the first yes
+			time.Sleep(23 * time.Hour)
+		}
+		if n := w.times("in"); n != 1 {
+			t.Errorf("the models were asked %d times about the same words", n)
+		}
+		w.message.Header.Date = time.Now() // and one that has a date is that one, whenever it comes
+		w.hears(brings(d, letterTo("maya")), Accepted)
+		time.Sleep(25 * time.Hour)
+		w.hears(brings(d, letterTo("maya")), Again)
+	})
+}
+
 // TestARefusalOfTheCheckEndsInItsRef: spam and an attack hear the same, with what finds the
 // email again. So does the email when it is brought again, and no model is asked for that.
 func TestARefusalOfTheCheckEndsInItsRef(t *testing.T) {
@@ -251,7 +336,7 @@ func TestNoErrorLeadsToAccepted(t *testing.T) {
 	honest := newWorld(t)
 	honest.hears(brings(honest.door(), letterTo("maya")), Accepted)
 	want := []string{
-		"now", "now", "target", "ready", "look", "keep", "prove", "own", "writer", "read", "ready", "look", "in", "now", "take",
+		"now", "now", "target", "ready", "look", "keep", "read", "prove", "own", "writer", "ready", "look", "in", "now", "take",
 	}
 	if !slices.Equal(honest.asked, want) {
 		t.Fatalf("an honest email is asked\n%v, want\n%v", honest.asked, want)
