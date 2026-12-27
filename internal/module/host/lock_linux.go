@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"runtime"
 	"slices"
 	"strconv"
@@ -172,7 +173,7 @@ func executable() ([]string, error) {
 			continue
 		}
 		path := strings.TrimSpace(fields[5])
-		if strings.HasPrefix(path, "/") && path != self && !slices.Contains(files, path) {
+		if filepath.IsAbs(path) && path != self && !slices.Contains(files, path) {
 			files = append(files, path)
 		}
 	}

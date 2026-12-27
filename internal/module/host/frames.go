@@ -4,6 +4,7 @@ import (
 	"encoding/binary"
 	"fmt"
 	"io"
+	"slices"
 	"sync"
 )
 
@@ -136,9 +137,9 @@ func (w *frameWriter) write(kind frameKind, run uint64, body []byte) error {
 
 // bytes is the frame as it goes over a pipe.
 func (f frame) bytes() []byte {
-	out := make([]byte, frameHead, frameHead+len(f.body))
-	out[0] = byte(f.kind)
-	binary.BigEndian.PutUint64(out[1:], f.run)
-	binary.BigEndian.PutUint32(out[9:], uint32(len(f.body))) //nolint:gosec // at most maxFrame, whoever builds one
-	return append(out, f.body...)
+	var head [frameHead]byte
+	head[0] = byte(f.kind)
+	binary.BigEndian.PutUint64(head[1:], f.run)
+	binary.BigEndian.PutUint32(head[9:], uint32(len(f.body))) //nolint:gosec // at most maxFrame, whoever builds one
+	return slices.Concat(head[:], f.body)
 }
