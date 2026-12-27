@@ -70,7 +70,7 @@ func (p *Provider) runAuxiliary(ctx context.Context, a auxiliary) (string, error
 		janitor:    &p.janitor,
 	})
 	switch {
-	case err == nil && !res.timedOut && res.exitCode == 0 && res.unfinished() == "":
+	case err == nil && !res.timedOut && res.ExitCode == 0 && res.Unfinished() == "":
 		// Ran to the end — whatever the caller's context did meanwhile,
 		// since what it was waiting for is done. A document past the
 		// bound is not here: the cut is among unfinished's reasons, and a
@@ -83,7 +83,7 @@ func (p *Provider) runAuxiliary(ctx context.Context, a auxiliary) (string, error
 	default:
 		return "", auxiliaryFailure(command, res, a.stdin)
 	}
-	return res.stdout, nil
+	return res.Stdout, nil
 }
 
 // auxiliaryFailure is the error for a command that ran and did not succeed —
@@ -91,16 +91,16 @@ func (p *Provider) runAuxiliary(ctx context.Context, a auxiliary) (string, error
 // its stderr scrubbed of what it was handed on stdin and what it printed
 // ([scrubAuxiliary]).
 func auxiliaryFailure(command string, res *rawResult, stdin string) error {
-	stderr := scrubAuxiliary(res.stderr, stdin, res.stdout)
+	stderr := scrubAuxiliary(res.Stderr, stdin, res.Stdout)
 	switch {
-	case res.cut != nil:
-		return &auxiliaryUnfinishedError{command: command, why: res.unfinished(), stderr: stderr}
+	case res.Cut != nil:
+		return &auxiliaryUnfinishedError{command: command, why: res.Unfinished(), stderr: stderr}
 	case res.timedOut:
 		return &auxiliaryTimeoutError{command: command, stderr: stderr}
-	case res.exitCode != 0:
-		return &auxiliaryExitError{command: command, code: res.exitCode, stderr: stderr}
+	case res.ExitCode != 0:
+		return &auxiliaryExitError{command: command, code: res.ExitCode, stderr: stderr}
 	default:
-		return &auxiliaryUnfinishedError{command: command, why: res.unfinished(), stderr: stderr}
+		return &auxiliaryUnfinishedError{command: command, why: res.Unfinished(), stderr: stderr}
 	}
 }
 
@@ -144,7 +144,7 @@ func (e *auxiliaryExitError) Error() string {
 // failure an exit is, a local harness that did not answer usably.
 type auxiliaryUnfinishedError struct {
 	command string
-	// why is [rawResult.unfinished], which repeats nothing the command was
+	// why is [childrun.Result.Unfinished], which repeats nothing the command was
 	// handed or printed.
 	why string
 	// stderr is already scrubbed.

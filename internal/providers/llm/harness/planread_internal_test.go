@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/providers/llm"
+	"github.com/crewlet/crewlet/internal/providers/llm/harness/childrun"
 )
 
 // usageScreen is Claude Code 2.1.325's `-p /usage --output-format json` on a plan,
@@ -223,7 +224,7 @@ func TestTheShippedClaudeCodeProfileReadsItsUsageScreen(t *testing.T) {
 	t.Parallel()
 	p := shipped(t, "claude-code", "sonnet")
 	at := time.Date(2026, time.November, 25, 5, 30, 0, 0, time.UTC)
-	readings, err := p.planReadings(&rawResult{stdout: fmt.Sprintf(usageScreen, 100)}, at)
+	readings, err := p.planReadings(&rawResult{Result: childrun.Result{Stdout: fmt.Sprintf(usageScreen, 100)}}, at)
 	if err != nil {
 		t.Fatalf("planReadings: %v", err)
 	}

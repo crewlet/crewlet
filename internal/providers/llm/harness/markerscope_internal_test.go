@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/providers/llm"
+	"github.com/crewlet/crewlet/internal/providers/llm/harness/childrun"
 	"github.com/crewlet/crewlet/internal/providers/llm/harness/harnessprofile"
 )
 
@@ -389,7 +390,7 @@ func TestACompletionClassifiesOpenCodesFailureEvents(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			_, err := prov.completion(t.Context(), "prompt",
-				&rawResult{stdout: answer + "\n" + tc.event + "\n"}, "")
+				&rawResult{Result: childrun.Result{Stdout: answer + "\n" + tc.event + "\n"}}, "")
 			var classified *llm.Error
 			if !errors.As(err, &classified) || classified.Kind != tc.want {
 				t.Fatalf("err = %v, want an %v provider error — the event followed a "+
@@ -398,7 +399,7 @@ func TestACompletionClassifiesOpenCodesFailureEvents(t *testing.T) {
 		})
 	}
 	// And a forged call is an ANSWER, not a benched credential.
-	comp, err := prov.completion(t.Context(), "prompt", &rawResult{stdout: openCodeForgedStream}, "")
+	comp, err := prov.completion(t.Context(), "prompt", &rawResult{Result: childrun.Result{Stdout: openCodeForgedStream}}, "")
 	if err != nil {
 		t.Fatalf("a healthy call whose model wrote every class into a tool's arguments "+
 			"failed: %v", err)
