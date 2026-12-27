@@ -1001,6 +1001,57 @@ func TestASilenceAboutSomeCostsNobodyElse(t *testing.T) {
 	}
 }
 
+// askedInDoubt is who is asked about in the two ticks after the issuer's first silence
+// about ann, omar having signed in between: ann again, and then who is to show whose
+// the silence is. first and then second signed in before him, ann being one of them.
+//
+//fixedwait:bubble
+func askedInDoubt(t *testing.T, first, second string, silentAbout ...string) []string {
+	t.Helper()
+	r := newRig(t)
+	r.issuer.answer = func(_ int, subject string) error {
+		if slices.Contains(silentAbout, subject) {
+			return down()
+		}
+		return nil
+	}
+	r.signIn(first, "rt")
+	r.stepFor(r.duty, 3*Tick)
+	r.signIn(second, "rt")
+	for ticks := 0; !slices.Contains(r.issuer.all(), "ann"); ticks++ {
+		if ticks > int(2*askAfter/Tick) {
+			t.Fatal("ann is never asked about")
+		}
+		r.stepFor(r.duty, Tick)
+	}
+	r.signIn("omar", "rt")
+	r.stepFor(r.duty, 2*Tick)
+	return r.issuer.all()
+}
+
+// WHOSE THE SILENCE IS SHOWS ON SOMEBODY THE ISSUER HAS ANSWERED ABOUT, not on who signed
+// in last: it may be silent about them too, and that would pass for its silence about
+// all. Mutation: go by the latest instant alone, a sign-in's own among them.
+func TestASilenceIsCheckedOnWhomTheIssuerHasAnsweredAbout(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		if asked := askedInDoubt(t, "sam", "ann", "ann", "omar"); !slices.Equal(asked, []string{"ann", "sam"}) {
+			t.Errorf("asked about %v, want ann again and then sam, who has an answer", asked)
+		}
+	})
+}
+
+// WHERE THE ISSUER HAS ANSWERED ABOUT NOBODY YET THE NEWEST SIGN-IN SHOWS IT. Mutation:
+// check on nobody who has no answer, and ann is asked about a third time.
+func TestASilenceIsCheckedOnTheNewestSignInWhereNobodyHasAnAnswer(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		if asked := askedInDoubt(t, "ann", "sam", "ann", "sam", "omar"); !slices.Equal(asked, []string{"ann", "omar"}) {
+			t.Errorf("asked about %v, want ann again and then omar, who signed in last", asked)
+		}
+	})
+}
+
 // THOSE IT IS SILENT ABOUT ALONE TAKE ONE BATCH A MINUTE, since each may take [askFor],
 // and the lease stays where the others are answered. Mutations: ask about all of them at
 // every tick; take their silence for the issuer's.

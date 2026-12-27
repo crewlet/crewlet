@@ -494,15 +494,24 @@ func (d *Duty) bad(s *signIn, said word, last fleettime.Proved) try {
 }
 
 // witness is whom to ask about before a third ask about the one in doubt: of those with
-// no bad answer the one with the latest good one, whose token is the surest. Nil where
-// nobody is in doubt, or there is nobody else.
+// no bad answer the one with the latest good one, whose token is the surest. WHOM THE
+// ISSUER HAS ANSWERED ABOUT SINCE THEY SIGNED IN COMES FIRST, however long ago: a sign-in
+// says nothing of whether it answers about that person, and one it is silent about too
+// would pass for its silence about all. Where it has about nobody, the newest sign-in is
+// asked about. Nil where nobody is in doubt, or there is nobody else.
 func (d *Duty) witness(all []*signIn) *signIn {
 	var best *signIn
+	surer := func(s, than *signIn) bool {
+		if heard := s.record.Answered.After(s.since); heard != than.record.Answered.After(than.since) {
+			return heard
+		}
+		return !s.record.Answered.Shown().Before(than.record.Answered.Shown())
+	}
 	for _, s := range all {
 		if d.doubt == uuid.Nil || s.id == d.doubt || s.sessions == nil || s.mute() || d.tried[s.id].bad != wordNone {
 			continue
 		}
-		if best == nil || !s.record.Answered.Shown().Before(best.record.Answered.Shown()) {
+		if best == nil || surer(s, best) {
 			best = s
 		}
 	}
