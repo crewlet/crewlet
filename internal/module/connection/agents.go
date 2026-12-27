@@ -134,7 +134,9 @@ func (v vendor) StepsFor(in seataccess.StepsInput) []seataccess.Step {
 			step.Verb, step.Text = seataccess.VerbMint, "Paste a new "+words.And(labels(refused))
 		}
 	case seataccess.OpLevel, seataccess.OpScope, seataccess.OpGrants:
-		if op == seataccess.OpLevel && !v.hasLevels() {
+		// OF AN ACCOUNT WHOSE CREDENTIAL IS REFUSED nobody read what it may do now, so
+		// the new credential comes first.
+		if have.CredentialGone || op == seataccess.OpLevel && !v.hasLevels() {
 			return nil
 		}
 		step.Verb, step.Text = v.usual(in)

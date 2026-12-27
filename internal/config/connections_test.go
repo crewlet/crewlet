@@ -470,7 +470,7 @@ func TestAWiderScopeOfAModuleIsARaise(t *testing.T) {
 		scope   *module.Scope
 		was, is string
 		unread  bool
-		raises  config.RaiseKind
+		raises  config.OrgRaiseKind
 	}{
 		{scope: open, was: "scope: [eu]", is: "scope: [eu, us]", raises: config.RaiseScope},
 		{scope: open, was: "scope: [eu, us]", is: "scope: [us]"},

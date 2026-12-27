@@ -52,20 +52,20 @@ func TestAProgramIsToldWhoHasWhatAndWhoShould(t *testing.T) {
 		"credential":{"id":"t-1"},"applied":{"level":"view"}}`
 	b := benchOf(t, []byte(moduletest.Robots))
 	var asked json.RawMessage
-	b.program[DoAccounts] = says(`{"agents":{}}`, &asked)
+	b.program[string(DoAccounts)] = says(`{"agents":{}}`, &asked)
 	if _, err := b.Accounts(t.Context(), []Member{ada(), bob()}); err != nil {
 		t.Fatal(err)
 	}
 	same(t, "the accounts' question", asked, `{"do":"accounts",`+base+`,"agents":[`+isAda+`,
 		{"handle":"bob","name":"Bob","settings":{},"on":false,"tried":"2026-12-26T01:00:00Z"}]}`)
 
-	b.program[DoOptions] = says(`{}`, &asked)
+	b.program[string(DoOptions)] = says(`{}`, &asked)
 	if _, err := b.Offer(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 	same(t, "the options' question", asked, `{"do":"options",`+base+`}`)
 
-	b.program[DoChange] = says(`{}`, &asked)
+	b.program[string(DoChange)] = says(`{}`, &asked)
 	if _, err := b.Change(t.Context(), ChangeQuestion{Change: "create", Step: 1, Steps: 2, Agent: ada(),
 		Have: &Seen{There: true, ID: "r-1"}, Before: []Before{{ID: "r-1", Made: "t-0"}}}, new(vault).keep); err != nil {
 		t.Fatal(err)
@@ -96,7 +96,7 @@ func TestOneAgentsWrongAnswerIsItsOwn(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			b := benchOf(t, []byte(moduletest.Robots))
-			b.program[DoAccounts] = says(`{"agents":{"ada":`+good+`,"bob":`+c.said+`,"eve":{"there":true}}}`, nil)
+			b.program[string(DoAccounts)] = says(`{"agents":{"ada":`+good+`,"bob":`+c.said+`,"eve":{"there":true}}}`, nil)
 			got, err := b.Accounts(t.Context(), []Member{ada(), bob()})
 			if err != nil {
 				t.Fatal(err)
@@ -110,7 +110,7 @@ func TestOneAgentsWrongAnswerIsItsOwn(t *testing.T) {
 		})
 	}
 	b := benchOf(t, []byte(moduletest.Robots))
-	b.program[DoAccounts] = says(`{"agents":{"ada":{"there":true,"id":"a","refused":{"said":"The key is read-only.","remedy":"Give it more."}},
+	b.program[string(DoAccounts)] = says(`{"agents":{"ada":{"there":true,"id":"a","refused":{"said":"The key is read-only.","remedy":"Give it more."}},
 		"bob":{"there":false,"id":"left over"}}}`, nil)
 	got, err := b.Accounts(t.Context(), []Member{ada(), bob()})
 	if err != nil {
@@ -142,7 +142,7 @@ func TestWhatCanBeGivenIsWhatTheDefinitionHas(t *testing.T) {
 		"a word the engine knows not": `{"grants":[{"value":"logs","writes":true}]}`,
 	} {
 		b := benchOf(t, []byte(moduletest.Robots))
-		b.program[DoOptions] = says(said, nil)
+		b.program[string(DoOptions)] = says(said, nil)
 		_, err := b.Offer(t.Context())
 		if run := failed(t, err); run.Reason != host.Broke {
 			t.Errorf("%s says %v", name, err)
@@ -153,7 +153,7 @@ func TestWhatCanBeGivenIsWhatTheDefinitionHas(t *testing.T) {
 		"a scope": `{"scope":{}}`, "grants": `{"grants":[{"value":"logs"}]}`, "levels": `{"levels":[{"value":"view"}]}`,
 	} {
 		b := newBench(t)
-		b.program[DoOptions] = says(said, nil)
+		b.program[string(DoOptions)] = says(said, nil)
 		if _, err := b.Offer(t.Context()); err == nil {
 			t.Errorf("%s of a definition without any is taken", name)
 		}
@@ -164,7 +164,7 @@ func TestWhatCanBeGivenIsWhatTheDefinitionHas(t *testing.T) {
       - {value: build, label: Build, note: Starts builds.}
       - {value: admin, label: Admin, note: Manages members., administers: true}
 `, "    levels: program\n", 1)))
-	b.program[DoOptions] = says(`{"levels":[{"value":"r1"},{"value":"r2","label":"Second\nrole"}],
+	b.program[string(DoOptions)] = says(`{"levels":[{"value":"r1"},{"value":"r2","label":"Second\nrole"}],
 		"grants":[{"value":"logs","in_level":"r2"}],"where":"http://robots.example.com","vendor_account":"Acme\u200b Inc"}`, nil)
 	offer, err := b.Offer(t.Context())
 	if err != nil {
@@ -173,7 +173,7 @@ func TestWhatCanBeGivenIsWhatTheDefinitionHas(t *testing.T) {
 	if offer.Levels[0].Label != "r1" || offer.Levels[1].Label != "Second role" || offer.Where != "" || offer.VendorAccount != "Acme Inc" {
 		t.Errorf("the offer reads %+v", offer)
 	}
-	b.program[DoOptions] = says(`{"levels":[{"value":"r1"}],"grants":[{"value":"logs","in_level":"r2"}]}`, nil)
+	b.program[string(DoOptions)] = says(`{"levels":[{"value":"r1"}],"grants":[{"value":"logs","in_level":"r2"}]}`, nil)
 	if _, err := b.Offer(t.Context()); err == nil {
 		t.Error("a grant in a level that is not listed is taken")
 	}
@@ -195,14 +195,14 @@ func TestAStepsAnswerSaysWhatBecameOfTheAccount(t *testing.T) {
 		"the secret itself":         `{"token":"a"}`,
 	} {
 		b := benchOf(t, []byte(moduletest.Robots))
-		b.program[DoChange] = says(said, nil)
+		b.program[string(DoChange)] = says(said, nil)
 		_, err := b.Change(t.Context(), ChangeQuestion{Change: "create", Steps: 1, Agent: bob()}, new(vault).keep)
 		if run := failed(t, err); run.Reason != host.Broke {
 			t.Errorf("%s says %v", name, err)
 		}
 	}
 	b := benchOf(t, []byte(moduletest.Robots))
-	b.program[DoChange] = says(`{"id":"r-2","name":"bob\nbot","made":"t-9","settles":"2m","dead":["token"],"refused":{"said":"No seat is left."}}`, nil)
+	b.program[string(DoChange)] = says(`{"id":"r-2","name":"bob\nbot","made":"t-9","settles":"2m","dead":["token"],"refused":{"said":"No seat is left."}}`, nil)
 	got, err := b.Change(t.Context(), ChangeQuestion{Change: "create", Steps: 1, Agent: bob()}, new(vault).keep)
 	if err != nil {
 		t.Fatal(err)
@@ -224,7 +224,7 @@ func TestOnlyAChangeChangesAnAccount(t *testing.T) {
 		return map[string]any{}, err
 	}
 	b.answer = func(w http.ResponseWriter, _ *http.Request) { fmt.Fprint(w, `{"value":"tok-1","id":"t-1"}`) }
-	b.program[DoAccounts], b.program[DoOptions], b.program[DoChange] = mint, mint, mint
+	b.program[string(DoAccounts)], b.program[string(DoOptions)], b.program[string(DoChange)] = mint, mint, mint
 	if _, err := b.Accounts(t.Context(), []Member{ada()}); err == nil {
 		t.Error("a look changed something")
 	}
