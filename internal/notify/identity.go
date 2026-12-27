@@ -116,81 +116,71 @@ func (r *Registry) Unregister(namespace, externalID, expected string) bool {
 	return true
 }
 
-// account is what a module's vendor knows an agent as.
-type account struct {
-	ids  []string
-	name string
+// Account is who the vendor of a connection knows an agent as: every id its
+// account acts and is named under, and the name a mention of it holds.
+type Account struct {
+	IDs  []string
+	Name string
 }
 
-// RegisterAccount says what the vendor of a connection knows an agent as:
-// every id its account acts and is named under, and the name a mention of it
-// holds. It replaces what the agent had there, and no ids and no name
-// withdraw it.
+// Accounts is who each agent is at each connection of the company, by the
+// connection's name and then the agent's handle.
+type Accounts map[string]map[string]Account
+
+// SetAccounts says who every agent is at every connection, in place of all that
+// was said before.
 //
 // BESIDE [Registry.Register], which holds one id a seat and withdraws the old
 // one for the new: a vendor may give one account several (GitHub's bot has a
-// login, and an id beside it). An id another seat holds is refused, with
-// nothing changed, for the reason Register refuses one.
-func (r *Registry) RegisterAccount(connection, handle string, ids []string, name string) error {
-	if connection == "" {
-		return fmt.Errorf("notify: the account of seat %q names no connection", handle)
-	}
-	if r.handles[connection] {
-		return fmt.Errorf("notify: %s ids are seat handles, so no account is registered there for seat %q",
-			connection, handle)
-	}
-	if party, ok := r.ByHandle(handle); !ok || party.Human {
-		return fmt.Errorf("notify: no agent %q in %s", handle, orgLabel(r.orgName))
+// login, and an id beside it). ALL AT ONCE, so two agents whose tokens were
+// pasted the wrong way round, and then put right, never stand in each other's
+// way. An id two agents hold is the first one's by handle, on every node alike.
+func (r *Registry) SetAccounts(all Accounts) {
+	accounts, owners := make(Accounts, len(all)), make(map[string]map[string]string, len(all))
+	for connection, agents := range all {
+		accounts[connection], owners[connection] = map[string]Account{}, map[string]string{}
+		for _, handle := range slices.Sorted(maps.Keys(agents)) {
+			// One that left has its record until the sync closes it, and its
+			// token may be another's by now.
+			if party, ok := r.ByHandle(handle); !ok || party.Human {
+				continue
+			}
+			account := Account{Name: agents[handle].Name}
+			for _, id := range agents[handle].IDs {
+				if _, taken := owners[connection][id]; taken {
+					continue
+				}
+				owners[connection][id] = handle
+				account.IDs = append(account.IDs, id)
+			}
+			accounts[connection][handle] = account
+		}
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	for _, id := range ids {
-		if id == "" {
-			return fmt.Errorf("notify: cannot register an empty %s id for seat %q", connection, handle)
-		}
-		held := r.accountIDs[connection][id]
-		if held == "" {
-			held = r.external[connection][id]
-		}
-		if held != "" && held != handle {
-			return fmt.Errorf("notify: %s id %q is already held by seat %q, not %q", connection, id, held, handle)
-		}
-	}
-	for _, id := range r.accounts[connection][handle].ids {
-		delete(r.accountIDs[connection], id)
-	}
-	if len(ids) == 0 && name == "" {
-		delete(r.accounts[connection], handle)
-		return nil
-	}
-	if r.accounts == nil {
-		r.accounts, r.accountIDs = map[string]map[string]account{}, map[string]map[string]string{}
-	}
-	if r.accounts[connection] == nil {
-		r.accounts[connection], r.accountIDs[connection] = map[string]account{}, map[string]string{}
-	}
-	r.accounts[connection][handle] = account{ids: slices.Clone(ids), name: name}
-	for _, id := range ids {
-		r.accountIDs[connection][id] = handle
-	}
-	return nil
+	r.accounts, r.accountIDs = accounts, owners
 }
 
 // agentsOn is every agent of the company as the vendor of a connection knows
-// it, in the company's order. One with no account there is among them: a
-// module may name an agent by its handle.
-func (r *Registry) agentsOn(connection string) []deliver.Agent {
+// it, in the company's order, and false until [Registry.SetAccounts] has said
+// who they are. One with no account there is among them: a module may name an
+// agent by its handle.
+func (r *Registry) agentsOn(connection string) ([]deliver.Agent, bool) {
 	r.mu.RLock()
-	defer r.mu.RUnlock()
+	accounts, told := r.accounts[connection], r.accounts != nil
+	r.mu.RUnlock()
+	if !told {
+		return nil, false
+	}
 	var out []deliver.Agent
 	for _, party := range r.parties {
 		if party.Human {
 			continue
 		}
-		held := r.accounts[connection][party.Handle]
-		out = append(out, deliver.Agent{Handle: party.Handle, IDs: slices.Clone(held.ids), Name: held.name})
+		account := accounts[party.Handle] // set whole and never edited
+		out = append(out, deliver.Agent{Handle: party.Handle, IDs: account.IDs, Name: account.Name})
 	}
-	return out
+	return out, true
 }
 
 // ByExternalID resolves a transport-scoped external id to a party.

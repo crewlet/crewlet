@@ -27,9 +27,15 @@ const DeferNewerSource DeferReason = "newer_source"
 // without it, an agent the company chose would be passed over in silence.
 const DeferUnreadSetting DeferReason = "unread_setting"
 
+// DeferUnreadAccounts is a module's delivery that came before this node read who
+// each agent is at that vendor, which it does as it starts and a peer has done.
+// Routed without it, an agent it names would be passed over in silence, and one
+// that acted woken by its own doing.
+const DeferUnreadAccounts DeferReason = "unread_accounts"
+
 // Valid reports whether r is one of the reasons this build names.
 func (r DeferReason) Valid() bool {
-	return r == DeferNewerRecord || r == DeferNewerSource || r == DeferUnreadSetting
+	return r == DeferNewerRecord || r == DeferNewerSource || r == DeferUnreadSetting || r == DeferUnreadAccounts
 }
 
 // Deferral is a delivery this node cannot parse and a peer can: what a
