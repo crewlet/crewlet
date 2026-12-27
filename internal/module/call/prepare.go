@@ -53,9 +53,9 @@ type prepared struct {
 	room   func(bytes int) error
 
 	// secrets are what it carries that must not come back, and fetched the
-	// credentials in it that the engine had fetched.
+	// credentials in it that the engine had fetched, by the place of each.
 	secrets []string
-	fetched []fetch
+	fetched map[string]fetch
 }
 
 // secret marks v, and the form a query gives it, as not to come back.
@@ -187,16 +187,17 @@ func (c *Caller) value(ctx context.Context, p *prepared, to For, place string) (
 	case "company":
 		agent = ""
 	}
-	if _, kept := c.def.Find(place); kept != nil && kept.Issued != nil {
-		v, held, err := c.fetch(ctx, agent, place, kept.Issued)
+	if p == nil {
+		p = &prepared{}
+	}
+	if i, all, part := c.def.Issued(place); i != nil {
+		text, err := c.credential(ctx, p, For{Agent: agent, brought: to.brought}, all, i)
 		if err != nil {
 			return nil, false, err
 		}
-		if p != nil {
-			p.secret(v)
-			p.fetched = append(p.fetched, held)
-		}
-		return v, true, nil
+		v, ok := i.Part(text, part)
+		p.secret(v)
+		return v, ok, nil
 	}
 	v, ok, err := c.def.Value(place, func(place string) (any, bool, error) {
 		if to.brought != nil {
@@ -206,10 +207,27 @@ func (c *Caller) value(ctx context.Context, p *prepared, to For, place string) (
 		}
 		return c.stored(ctx, agent, place)
 	})
-	if s, isText := v.(string); p != nil && ok && isText && c.def.Secret(place) {
+	if s, isText := v.(string); ok && isText && c.def.Secret(place) {
 		p.secret(s)
 	}
 	return v, ok, err
+}
+
+// credential is all of what i brings for a place of p's request, AND THE SAME FOR
+// EVERY PLACE THAT NAMES ITS PARTS: another fetch may be done between two of them.
+func (c *Caller) credential(ctx context.Context, p *prepared, to For, place string, i *module.Issued) (string, error) {
+	if of, ok := p.fetched[place]; ok {
+		return of.text, nil
+	}
+	held, key, err := c.fetch(ctx, to, place, i, use{needs: aRequest})
+	if err != nil {
+		return "", err
+	}
+	if p.fetched == nil {
+		p.fetched = map[string]fetch{}
+	}
+	p.fetched[place] = fetch{key: key, text: held.Text}
+	return held.Text, nil
 }
 
 // sign adds what a says to the request, and answers its JSON body.

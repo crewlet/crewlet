@@ -141,17 +141,120 @@ func TestAnAgentHalfSetUpGetsNothingInItsBox(t *testing.T) {
 	}
 }
 
-// A CREDENTIAL THE VENDOR ISSUES AT USE IS MISSING from a box, since nothing puts
-// one there, and the value that needs it is left out by that name.
-func TestAnIssuedCredentialIsMissingFromABox(t *testing.T) {
-	t.Parallel()
-	c := company(t, desk(t, wasBoxed, "  box: {env: {DESK_ACCESS: \"Bearer {agent.access}\"}}\n",
-		"    hook: {secret: true, make: token}\n", `    access: {secret: true, issued: {post: "{company.url}/oauth", as: agent, json: {ask: access}, value: access_token, lasts: 1h}}
+const (
+	adasAccess  = "MODULE_DESK__ACCESS__ADA"
+	adasSession = "MODULE_DESK__SESSION__ADA"
+
+	sessionFile = ".crewlet/apps/desk/session.json"
+	queueFile   = ".crewlet/apps/desk/queue.txt"
+)
+
+// issues is the desk that puts in an agent's box what the vendor issues it: one
+// credential that is a single text, and one that is two, which a file has among other
+// words.
+func issues(t *testing.T) string {
+	t.Helper()
+	return desk(t, wasBoxed, `  box:
+    env:
+      DESK_ACCESS: "Bearer {agent.access}"
+      DESK_KEY: "{agent.session.key}"
+      DESK_CONFIG: "{box.folder}/session.json"
+      DESK_QUEUE: "{agent.queue}"
+    files:
+      session.json: '{{"key": "{agent.session.key}", "secret": "{agent.session.secret}", "name": "{agent.name}"}}'
+      queue.txt: "{agent.queue}"
 `,
-		"    backup: {kind: secret, label: Backup token, optional: true}\n", ""), twoAgents)
-	set, left, missing := inBox(c, "ada", variables{adasToken: "a", "QUEUE": "q"}.read)
-	if len(set) > 0 || len(left) > 0 || !slices.Equal(missing, []string{"MODULE_DESK__ACCESS__ADA"}) {
-		t.Errorf("the box holds %v (%v), missing %v", set, left, missing)
+		"    hook: {secret: true, make: token}\n", `    access:
+      secret: true
+      issued: {post: "{company.url}/oauth", as: agent, value: access_token, lasts: 1h}
+    session:
+      secret: true
+      issued: {post: "{company.url}/sessions", as: agent, parts: {key: grant.id, secret: grant.key}, lasts: 15m}
+`,
+		"    backup: {kind: secret, label: Backup token, optional: true}\n", "")
+}
+
+// WHAT THE VENDOR ISSUES STANDS IN A BOX AS ANY SECRET DOES, under the name its issuer
+// answers by: all of it, or one of its parts. Each value of it is scrubbed by itself,
+// and the files that hold one are those a poll keeps, since it ends while the box may
+// still run.
+func TestABoxHoldsWhatTheVendorIssues(t *testing.T) {
+	t.Parallel()
+	c := company(t, issues(t), twoAgents)
+	issued := variables{adasToken: "a", "QUEUE": "q", adasAccess: "at-1", adasSession: `{"key":"k-1","secret":"s\"1"}`}
+	set, left, missing := inBox(c, "ada", issued.read)
+	if want := (map[string]string{
+		"DESK_ACCESS": "Bearer at-1", "DESK_KEY": "k-1", "DESK_CONFIG": "~/" + sessionFile, "DESK_QUEUE": "q", queueFile: "q",
+		sessionFile: `{"key": "k-1", "secret": "s\"1", "name": "Ada \"A\" L"}`,
+	}); !maps.Equal(set, want) || len(left) > 0 || len(missing) > 0 {
+		t.Errorf("the box holds %q (%v, missing %v), want %q", set, left, missing, want)
+	}
+	if got, want := secretsOf(c, "ada", issued.read), (map[string][]string{
+		"DESK_ACCESS": {"at-1"}, "DESK_KEY": {"k-1"}, sessionFile: {"k-1", `s"1`},
+		"setting DESK_CONFIG": nil, "setting DESK_QUEUE": nil, queueFile: nil,
+	}); !maps.EqualFunc(got, want, slices.Equal) {
+		t.Errorf("the credentials in the box are %q, want %q", got, want)
+	}
+
+	box := seataccess.BoxOf(c, integration.Kind("desk"), seataccess.Lane("desk"), "ada")
+	shown := map[string]string{}
+	for _, line := range box.Env {
+		shown[line.Name] = line.Value
+	}
+	for _, file := range box.Files {
+		shown[file.Path] = file.Value
+		if file.Rewritten != (file.Path == sessionFile) {
+			t.Errorf("%s is kept while the box runs: %v", file.Path, file.Rewritten)
+		}
+	}
+	if want := (map[string]string{
+		"DESK_ACCESS": "Bearer ${" + adasAccess + "}", "DESK_KEY": "${" + adasSession + "}.key",
+		"DESK_CONFIG": "~/" + sessionFile, "DESK_QUEUE": "${QUEUE}", queueFile: "${QUEUE}",
+		sessionFile: `{"key": "${` + adasSession + `}.key", "secret": "${` + adasSession + `}.secret", "name": "Ada \"A\" L"}`,
+	}); !maps.Equal(shown, want) {
+		t.Errorf("on the Agents tab the box is %q, want %q", shown, want)
+	}
+}
+
+// UNTIL IT IS ISSUED, WHAT HOLDS IT IS LEFT OUT by its name, and nothing else is.
+func TestABoxGoesWithoutWhatIsNotIssued(t *testing.T) {
+	t.Parallel()
+	c := company(t, issues(t), twoAgents)
+	set, left, missing := inBox(c, "ada", variables{adasToken: "a", "QUEUE": "q", adasAccess: ""}.read)
+	if want := (map[string]string{"DESK_CONFIG": "~/" + sessionFile, "DESK_QUEUE": "q", queueFile: "q"}); !maps.Equal(set, want) || len(left) > 0 {
+		t.Errorf("the box holds %q (%v), want %q", set, left, want)
+	}
+	if want := []string{adasAccess, adasSession, adasSession}; !slices.Equal(missing, want) {
+		t.Errorf("missing is %q, want %q: each value by the credential it lacks", missing, want)
+	}
+}
+
+// THE VENDOR IS ASKED FOR NOTHING THE BOX DOES NOT HOLD: reading the name of what it
+// issues is what asks it. Each value reads its own, whatever else is missing, and says so
+// to a launch that only learns the names.
+func TestABoxValueReadsTheCredentialsInItAlone(t *testing.T) {
+	t.Parallel()
+	c := company(t, issues(t), twoAgents)
+	want := map[string][]string{
+		"DESK_ACCESS": {adasAccess}, "DESK_KEY": {adasSession}, sessionFile: {adasSession},
+		"DESK_CONFIG": nil, "DESK_QUEUE": nil, queueFile: nil,
+	}
+	got := map[string][]string{}
+	for _, d := range seataccess.BoxDefaults(c, "ada") {
+		name, value := d.Env, d.Value
+		if d.File != nil {
+			name, value = d.File.Path, d.File.Content
+		}
+		got[name] = nil
+		value.Fill(func(asked string) (string, bool) {
+			if (asked == adasAccess || asked == adasSession) && !slices.Contains(got[name], asked) {
+				got[name] = append(got[name], asked)
+			}
+			return "", false
+		})
+	}
+	if !maps.EqualFunc(got, want, slices.Equal) {
+		t.Errorf("the vendor would be asked for %q, want %q", got, want)
 	}
 }
 

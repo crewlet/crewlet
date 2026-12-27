@@ -49,6 +49,9 @@ type Error struct {
 
 	// Err is why there is no answer, or none that could be read whole.
 	Err error
+
+	// page says that the answer was one, for a browser ([TakesAway]).
+	page bool
 }
 
 // Error names what was asked and what came of it.

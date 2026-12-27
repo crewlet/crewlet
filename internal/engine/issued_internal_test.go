@@ -124,8 +124,8 @@ type issuerRig struct {
 
 // issuerCases is every issuer the shared paths serve, each built fresh by its
 // rig: refused builds it with the vendor refusing every issue. GitHub's and
-// Google Cloud's run through their own fakes; the fake cloud's proves no path
-// keys on a kind.
+// Google Cloud's run through their own fakes, a module's through a made-up desk's
+// file; the fake cloud's proves no path keys on a kind.
 var issuerCases = []struct {
 	name string
 	rig  func(t *testing.T, refused bool) issuerRig
@@ -141,6 +141,7 @@ var issuerCases = []struct {
 	}},
 	{"aws", awsRig},
 	{"google cloud", googleCloudRig},
+	{"a module", deskRig},
 	{"a second issuer", func(t *testing.T, refused bool) issuerRig {
 		// GITHUB OFF, so the fake is the only issuer that issues anything.
 		c := appCompany(t, "https://github.example.com", false)
@@ -149,19 +150,23 @@ var issuerCases = []struct {
 		if refused {
 			fake.refuse = errors.New("fakecloud: POST /token: 403: the grant is not applied")
 		}
-		e.issuers = append(e.seatIssuers(), fake)
+		e.issuers = append(e.seatIssuers(nil), fake)
 		return issuerRig{e: e, c: c, kind: fakeCloud, ready: "builder", waiting: "planner",
 			says: "the grant is not applied"}
 	}},
 }
 
-// issuerOf is r's issuer as its engine lists it.
+// issuerOf is r's issuer as its engine lists it, the last where a kind has several.
 func (r issuerRig) issuerOf(t *testing.T) seatIssuer {
 	t.Helper()
-	for _, issuer := range r.e.seatIssuers() {
+	var last seatIssuer
+	for _, issuer := range r.e.seatIssuers(r.c) {
 		if issuer.kind() == r.kind {
-			return issuer
+			last = issuer
 		}
+	}
+	if last != nil {
+		return last
 	}
 	t.Fatalf("the engine lists no %s issuer", r.kind)
 	return nil
@@ -236,7 +241,7 @@ func TestEveryIssuerMeetsTheContract(t *testing.T) {
 				box.Put(path, "expired")
 				r.e.refreshTokenFiles(t.Context(), defaults, sandbox.PendingRun{TurnID: "t", AgentHandle: r.ready}, box, takesEveryToken)
 				_, tokens := r.e.seatResolver(t.Context(), r.c, r.c.Org.AgentSeatByHandle(r.ready), refreshTokenLife)
-				want, _ := tokens.Lookup(name)
+				want, _ := tokens.link(name).Lookup(name)
 				if held, _ := box.ReadFile(t.Context(), path); want == "" || string(held) != want {
 					t.Errorf("the token file holds %q, want the issued token", held)
 				}
@@ -300,7 +305,7 @@ func twoIssuers(t *testing.T) (*Engine, *Company, *fakeIssuer) {
 	c := appCompany(t, gh.url, true)
 	e := appEngine(t, c)
 	fake := newFakeIssuer("builder", "planner")
-	e.issuers = append(e.seatIssuers(), fake)
+	e.issuers = append(e.seatIssuers(nil), fake)
 	return e, c, fake
 }
 

@@ -381,10 +381,16 @@ func (s *session) wrong(party *module.Party, answers map[string]any) error {
 // module checks none, or its check was not answered yet.
 func noAccount(handle string) string { return "crewlet/" + handle }
 
+// Known reports whether anybody ever said who the agent of a ledger record is at the
+// vendor, so it got in there once. It may have been taken out since.
+func Known(rec seataccess.Record) bool {
+	return rec.Account != nil && rec.Account.ID != noAccount(rec.Handle)
+}
+
 // Account is who the agent of a ledger record is at the vendor: every id its
 // events may name it by, and its name there. ok is false while nobody has said.
 func Account(rec seataccess.Record) (ids []string, name string, ok bool) {
-	if !rec.Held() || rec.Account.ID == noAccount(rec.Handle) {
+	if !rec.Held() || !Known(rec) {
 		return nil, "", false
 	}
 	return append([]string{rec.Account.ID}, rec.Account.Also...), rec.Account.Name, true
