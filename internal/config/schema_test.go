@@ -1764,6 +1764,7 @@ func byteBounds() map[string][2]int64 {
 		"access_log_max_bytes":        {AccessLogMaxBytesFloor, AccessLogMaxBytesCeiling},
 		"atlas_log_max_bytes":         {AtlasLogMaxBytesFloor, AtlasLogMaxBytesCeiling},
 		"advisor_log_max_bytes":       {AdvisorLogMaxBytesFloor, AdvisorLogMaxBytesCeiling},
+		"email_log_max_bytes":         {EmailLogMaxBytesFloor, EmailLogMaxBytesCeiling},
 		"store_max_bytes":             {StoreMaxBytesFloor, StoreMaxBytesCeiling},
 	}
 }

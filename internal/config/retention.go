@@ -269,6 +269,17 @@ const (
 	// AdvisorLogMaxBytesCeiling is a typo guard.
 	AdvisorLogMaxBytesCeiling int64 = 64 << 30
 
+	// DefaultEmailLogMaxBytes is the email log's ceiling when unset (every step of
+	// every email of the company's agents: internal/emaildomain).
+	DefaultEmailLogMaxBytes int64 = 512 << 20
+
+	// EmailLogMaxBytesFloor is 64 MiB, by the per-log rule [IamLogMaxBytesFloor]
+	// records, and where scaling stops, for [AssistantLogMaxBytesFloor]'s reason.
+	EmailLogMaxBytesFloor int64 = 64 << 20
+
+	// EmailLogMaxBytesCeiling is a typo guard.
+	EmailLogMaxBytesCeiling int64 = 64 << 30
+
 	// DerivedPagesLogDivisor is how much smaller an unset PagesLogMaxBytes
 	// is than the mutation log's ceiling.
 	//
@@ -607,7 +618,7 @@ func (s Stream) DeclaredLogCeilings() int64 {
 		s.IamLogMaxBytes + s.UsageLogMaxBytes + s.ArtifactsLogMaxBytes +
 		s.ArtifactDataLogMaxBytes + s.AssistantLogMaxBytes + s.ChatLogMaxBytes +
 		s.ExecutorLogMaxBytes + s.CodeLogMaxBytes + s.AccessLogMaxBytes + s.AtlasLogMaxBytes +
-		s.AdvisorLogMaxBytes
+		s.AdvisorLogMaxBytes + s.EmailLogMaxBytes
 }
 
 // IamMaxBytes is the identity estate's log ceiling, and whether it was derived.
@@ -727,6 +738,19 @@ func (s Stream) AdvisorMaxBytes() (int64, bool) {
 		return s.AdvisorLogMaxBytes, false
 	}
 	return DefaultAdvisorLogMaxBytes, true
+}
+
+// EmailMaxBytes is the email log's ceiling, and whether it was derived: the
+// operator's value, or the fixed default ([DefaultEmailLogMaxBytes]), which
+// reports `true` because a value nobody wrote is one the shared-budget scaling
+// may lower. It takes no free-space argument, for [Stream.IamMaxBytes]'s
+// reason: the log grows with the emails the company's agents get and send, not
+// with the volume.
+func (s Stream) EmailMaxBytes() (int64, bool) {
+	if s.EmailLogMaxBytes > 0 {
+		return s.EmailLogMaxBytes, false
+	}
+	return DefaultEmailLogMaxBytes, true
 }
 
 // SnapshotDirFor is where a node keeps its snapshots, with the default
