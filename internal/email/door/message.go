@@ -324,10 +324,10 @@ func (d *Door) check(ctx context.Context, print [32]byte, k *check, a email.Arri
 	defer func() { reportPanic(panics.RecoveredBeforeAuthentication(panics.ScopeEmail, recover())) }()
 	a.Word, a.Looks = d.look(ctx, a.Case)
 	left := d.checks.end(print, k, a.Word, a.Looks)
-	if a.Word != "" && !left || ctx.Err() != nil {
+	if a.Word != "" && !left || ctx.Err() != nil { // one that Close ended says nothing of the models
 		return
 	}
-	a.Gone, a.Original = true, nil // the file ended with the talk
+	a.Gone = true
 	d.enter(ctx, a, saveTime)
 }
 

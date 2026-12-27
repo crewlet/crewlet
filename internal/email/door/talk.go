@@ -172,7 +172,7 @@ func (t *Talk) recipient(ctx context.Context, to mailtext.Address) (email.Target
 		// fewest limits hold of all who are owed an answer: where they have no room, nobody has.
 		probe.Kind, probe.With, probe.Writer = email.KindMail, with, email.Party{Who: email.WhoPerson, Address: to}
 	}
-	if one, _ := d.places.room(t.network); !one {
+	if !d.places.room(t.network) {
 		return none, verdict{Outcome: LaterPlace}
 	}
 	standing, err := d.asks.Book.Look(ctx, probe)

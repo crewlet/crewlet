@@ -88,13 +88,15 @@ type place struct {
 	holders int  // how many still need it
 }
 
-// room is whether one more from network would be let in, and full whether nobody would.
-func (c *crowd) room(network netip.Prefix) (one, full bool) {
+// room is whether one more from network would be let in now.
+func (c *crowd) room(network netip.Prefix) bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return c.counted(network)
+	one, _ := c.counted(network)
+	return one
 }
 
+// counted is whether one more from network may come in, and full whether nobody may.
 func (c *crowd) counted(network netip.Prefix) (one, full bool) {
 	full = c.in >= c.most
 	return !full && c.networks[network] < c.each, full

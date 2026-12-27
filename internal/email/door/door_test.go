@@ -68,6 +68,12 @@ func TestAnEmailThatIsFineIsTaken(t *testing.T) {
 	if e := (mailproof.Envelope{Client: tom, Helo: "mail.customer.example", From: address("tom@customer.example")}); w.envelope != e {
 		t.Errorf("it was proven for %+v, want %+v", w.envelope, e)
 	}
+
+	w.take, w.proof.SPF.Verdict = nil, mailproof.VerdictSoftFail
+	w.hears(brings(w.door(), letterTo("maya")), Accepted)
+	if w.taken()[1].SPF {
+		t.Error("the book is told that SPF proved an email which only its signature does")
+	}
 }
 
 // refusals are the emails that a fixed rule turns away, each with what is wrong with it.
@@ -164,6 +170,35 @@ func TestARefusalOfTheCheckEndsInItsRef(t *testing.T) {
 	}
 }
 
+// TestAnEmailThatWasTakenHearsYesAgain, whatever has become of it since: its sender never
+// heard the first one. No model reads it a second time.
+func TestAnEmailThatWasTakenHearsYesAgain(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	d := w.door()
+	w.hears(brings(d, letterTo("maya")), Accepted)
+	for _, moves := range []func() error{
+		func() error { return nil },
+		func() error {
+			return w.book.End(t.Context(), w.has()[0].ID, "", email.Outcome{State: email.StateHanded})
+		},
+		func() error { w.answers(); return nil },
+	} {
+		if err := moves(); err != nil {
+			t.Fatal(err)
+		}
+		w.hears(brings(d, letterTo("maya")), Again)
+	}
+	if n := w.times("in"); n != 1 {
+		t.Errorf("the models were asked %d times", n)
+	}
+	w = newWorld(t)
+	w.word(email.WordAttack)
+	d = w.door()
+	w.hears(brings(d, letterTo("abuse")), Held)
+	w.hears(brings(d, letterTo("abuse")), Again)
+}
+
 // TestThreeStoppedEmailsShutTheirWriterOut: the fourth is refused without asking a model,
 // and says for how long.
 func TestThreeStoppedEmailsShutTheirWriterOut(t *testing.T) {
@@ -235,11 +270,6 @@ func TestCantTellIsLater(t *testing.T) {
 		"no state at all": func(w *world) {
 			w.take = func(context.Context, email.Arrival) (email.Standing, error) { return email.Standing{}, nil }
 		},
-		"no room any more": func(w *world) {
-			w.take = func(context.Context, email.Arrival) (email.Standing, error) {
-				return email.Standing{State: email.StateChecked, Word: email.WordFine, Room: email.Room{May: email.MayLater}}, nil
-			}
-		},
 	} {
 		w := newWorld(t)
 		none(w)
@@ -290,6 +320,19 @@ func TestNoTextIsTakenWithoutRoomOrACheck(t *testing.T) {
 		if c.want == NoRoom && !strings.Contains(said.Text, "until 1 February 2027 00:00 UTC") {
 			t.Errorf("a budget that is used up for long is said so: %s", said.Text)
 		}
+	}
+}
+
+// TestRoomCanGoWhileTheModelsRead: another server took the last of it. The word is kept, and
+// the sender hears what somebody hears who comes now.
+func TestRoomCanGoWhileTheModelsRead(t *testing.T) {
+	t.Parallel()
+	for may, want := range map[email.May]Outcome{email.MayLater: LaterRoom, email.MayNo: NoRoom} {
+		w := newWorld(t)
+		w.take = func(context.Context, email.Arrival) (email.Standing, error) {
+			return email.Standing{State: email.StateChecked, Word: email.WordFine, Room: email.Room{May: may}}, nil
+		}
+		w.hears(brings(w.door(), letterTo("maya")), want)
 	}
 }
 
@@ -500,7 +543,10 @@ func TestNoWordOfAnEmailReachesTheLog(t *testing.T) {
 			t.Errorf("the log has %q", word)
 		}
 	}
-	for _, word := range []string{`"email_put_off"`, `"later_book"`, `"no answer"`, `"email_door_panicked"`, "(*world).ask"} {
+	for _, word := range []string{
+		`"email_put_off"`, `"later_directory"`, `"later_checks"`, `"later_book"`, `"later_server"`, `"later_word"`, `"no answer"`,
+		`"email_door_panicked"`, "(*world).ask",
+	} {
 		if !strings.Contains(said, word) {
 			t.Errorf("the log says nothing of %s", word)
 		}
@@ -515,6 +561,18 @@ func TestNoWordOfAnEmailReachesTheLog(t *testing.T) {
 	}
 	if n := strings.Count(lines.String(), "\n"); n != 1 {
 		t.Errorf("one failure, five emails and %d lines:\n%s", n, lines.String())
+	}
+
+	lines.Reset()
+	synctest.Test(t, func(t *testing.T) { // a check that took all of its time, when nobody waited any more
+		w := newWorld(t)
+		w.takes(time.Hour, email.WordFine)
+		brings(w.door(), letterTo("maya"))
+		time.Sleep(checkTime)
+		synctest.Wait()
+	})
+	if !strings.Contains(lines.String(), `"later_word"`) {
+		t.Errorf("a model that never answers leaves no line: %s", lines.String())
 	}
 }
 

@@ -102,6 +102,25 @@ func TestASenderWhoLeftFindsTheWord(t *testing.T) {
 	})
 }
 
+// TestNothingIsTakenForASenderWhoLeft: one that goes between the word and the book hears no
+// yes, so the email is not taken. It is when it is brought again.
+func TestNothingIsTakenForASenderWhoLeft(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	d := w.door()
+	talk := d.Talk()
+	defer talk.End()
+	bringNothing(t, talk, letterTo("maya"))
+	ctx, leave := context.WithCancel(t.Context())
+	defer leave()
+	w.now = func() smtptalk.Answer { leave(); return yesNow } // asked for the last time, behind the word
+	w.hears(talk.Message(ctx, smtptalk.Envelope{}, strings.NewReader(question)), Unfinished)
+	if has := w.has(); len(has) != 1 || has[0].State != email.StateChecked {
+		t.Fatalf("the book has %+v, want the word alone", has)
+	}
+	w.hears(brings(d, letterTo("maya")), Accepted)
+}
+
 // TestCopiesAtOnceAskOnce: talks that bring the same email at one moment share one check,
 // for as long as one of them waits, and another email has a check of its own.
 func TestCopiesAtOnceAskOnce(t *testing.T) {
@@ -232,29 +251,46 @@ func TestACheckHasAnEndOfItsOwn(t *testing.T) {
 }
 
 // TestAModelThatSaidNothingIsCounted: the book learns that the models were asked in vain,
-// once for a check however many waited for it, and lets the email rest after the third.
+// once for a check however many waited for it, and lets the email rest after the third. So
+// it is where that came as an error, but not where no model could be asked.
 func TestAModelThatSaidNothingIsCounted(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		w := newWorld(t)
-		w.takes(time.Second, "")
-		d := w.door()
-		for try := range 3 {
-			first, second := comes(d, letterTo("maya")), comes(d, letterTo("maya"))
-			w.hears((<-first).Answer, LaterWord)
-			w.hears((<-second).Answer, LaterWord)
-			synctest.Wait()
-			if n := w.times("in"); n != try+1 {
-				t.Fatalf("after %d checks the models were asked %d times", try+1, n)
-			}
-		}
-		w.hears((<-comes(d, letterTo("maya"))).Answer, LaterWord)
-		if n := w.times("in"); n != 3 {
-			t.Errorf("an email about which nobody said a word three times was asked about %d times", n)
-		}
-		time.Sleep(7 * time.Hour)
-		w.takes(time.Second, email.WordFine)
-		w.hears((<-comes(d, letterTo("maya"))).Answer, Accepted)
-	})
+	for _, c := range []struct {
+		what  string
+		looks []email.Look
+		err   error
+		rests bool
+	}{
+		{"no word", []email.Look{{Entry: "strong"}}, nil, true},
+		{"no word, and an error", []email.Look{{Entry: "strong"}}, errSilent, true},
+		{"nobody could be asked", nil, errSilent, false},
+	} {
+		t.Run(c.what, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				w := newWorld(t)
+				w.in = func(context.Context, email.Case) (email.Word, []email.Look, error) {
+					time.Sleep(time.Second)
+					return "", c.looks, c.err
+				}
+				d := w.door()
+				for try := range 3 {
+					first, second := comes(d, letterTo("maya")), comes(d, letterTo("maya"))
+					w.hears((<-first).Answer, LaterWord)
+					w.hears((<-second).Answer, LaterWord)
+					synctest.Wait()
+					if n := w.times("in"); n != try+1 {
+						t.Fatalf("after %d checks the models were asked %d times", try+1, n)
+					}
+				}
+				w.hears((<-comes(d, letterTo("maya"))).Answer, LaterWord)
+				if n := w.times("in"); (n == 3) != c.rests {
+					t.Errorf("the fourth time the models were asked %d times", n)
+				}
+				time.Sleep(7 * time.Hour)
+				w.in = nil
+				w.hears((<-comes(d, letterTo("maya"))).Answer, Accepted)
+			})
+		})
+	}
 }
 
 // TestSlowTextsTakeNoPlace: twenty clients who send a byte now and then keep nobody out who
@@ -314,22 +350,25 @@ func TestTwelveAreCheckedAtOnce(t *testing.T) {
 	})
 }
 
-// TestCloseEndsTheChecks: whoever waits hears "later", what the models would have said is
-// nobody's, and no check begins behind it.
+// TestCloseEndsTheChecks, and returns once they have ended: whoever waits hears "later", the
+// book is told nothing of the models, and no check begins behind it.
 func TestCloseEndsTheChecks(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		w := newWorld(t)
-		w.takes(time.Minute, email.WordFine)
+		w.in = func(ctx context.Context, _ email.Case) (email.Word, []email.Look, error) {
+			<-ctx.Done()
+			time.Sleep(time.Second)
+			return "", []email.Look{{Entry: "strong"}}, ctx.Err()
+		}
 		d := w.door()
-		left := comes(d, letterTo("maya"))
-		<-left // the check goes on without it
+		<-comes(d, letterTo("maya")) // whose check goes on without it
 		w.message.Text += " And plan C?"
 		waits := comes(d, letterTo("maya"))
 		time.Sleep(time.Second)
 		start := time.Now()
 		d.Close()
-		if took := time.Since(start); took != 0 { //fixedwait:stated inside a bubble
-			t.Errorf("Close took %v", took)
+		if took := time.Since(start); took != time.Second { //fixedwait:stated inside a bubble
+			t.Errorf("the checks ended after a second, and Close after %v", took)
 		}
 		w.hears((<-waits).Answer, LaterWord)
 		if has := w.has(); len(has) != 0 || d.places.in != 0 {

@@ -39,8 +39,8 @@ func TestACrowdHoldsNobodyTwice(t *testing.T) {
 	a, b, d := netip.MustParsePrefix("93.184.215.0/24"), netip.MustParsePrefix("93.184.216.0/24"), netip.MustParsePrefix("93.184.217.0/24")
 	enter := func(network netip.Prefix, want, wantFull bool) *place {
 		t.Helper()
-		if one, full := c.room(network); one != want || full != wantFull {
-			t.Errorf("room says %v, %v; want %v, %v", one, full, want, wantFull)
+		if c.room(network) != want {
+			t.Errorf("there is room: %v, want %v", !want, want)
 		}
 		p, full := c.enter(network)
 		if (p != nil) != want || full != wantFull {
