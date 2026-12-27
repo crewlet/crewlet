@@ -36,9 +36,11 @@ type BoxFiles struct {
 	Bytes int64
 	// Laid is what a run begins with, nil for nothing.
 	Laid func() []byte
-	// Left is told what a run left there, or why that is lost. A run that never
-	// started tells nothing: what it was to begin with is still what there is.
+	// Left is told what a run left there, nil for nothing, or why that is lost. A run
+	// that never started tells nothing: what it was to begin with is still what there is.
 	Left func(archive []byte, lost string)
+	// Puts is where a run is given a file while it goes on, nil for nowhere.
+	Puts *boxrun.Puts
 }
 
 // boxCarried bounds what a box is given of its call's home and directory: a login, some
@@ -161,11 +163,7 @@ func (b *boxedRun) run(ctx context.Context, spec childrun.Spec) (*childrun.Resul
 	if err != nil {
 		return nil, err
 	}
-	lost := out.Unkept
-	if out.Kept == nil && lost == "" && out.WaitErr != nil {
-		lost = out.WaitErr.Error()
-	}
-	b.box.Files.Left(out.Kept, lost)
+	b.box.Files.Left(out.Kept, out.Unkept)
 	out.Stdout, out.Stderr = b.handed.withheld(out.Stdout), b.handed.withheld(out.Stderr)
 	return &out.Result, nil
 }
@@ -182,7 +180,7 @@ func (b *boxedRun) job(spec childrun.Spec) (boxrun.Job, error) {
 	spec.Hooks, spec.Janitor, spec.OutDir, spec.Setting = nil, nil, "", ""
 	spec.Out.OnLine, spec.Err.OnLine = b.handed.lines(spec.Out.OnLine), b.handed.lines(spec.Err.OnLine)
 	job := boxrun.Job{
-		Child: spec, Dirs: []string{b.checkout.Cache}, Keep: files.Dir, KeepBytes: files.Bytes,
+		Child: spec, Dirs: []string{b.checkout.Cache}, Keep: files.Dir, KeepBytes: files.Bytes, Puts: files.Puts,
 		Forward: []boxrun.Forward{
 			{At: boxrun.Address{Network: "tcp", Address: b.gate}, To: boxrun.Address{Network: "tcp", Address: b.gate}},
 			{At: boxrun.Address{Network: "unix", Address: relaySocket}, To: boxrun.Address{Network: "unix", Address: b.socket}},

@@ -32,6 +32,7 @@ import (
 type boxFiles struct {
 	kept []byte
 	lost []string
+	puts boxrun.Puts
 }
 
 // boxFor is a whole box whose files f keeps.
@@ -41,7 +42,7 @@ func boxFor(f *boxFiles) Box {
 			return errors.New("no case starts a box")
 		},
 		Helper: func(string) ([]byte, error) { return nil, errors.New("no case starts a box") },
-		Files: BoxFiles{Dir: "/work", Bytes: 1 << 20, Laid: func() []byte { return f.kept },
+		Files: BoxFiles{Dir: "/work", Bytes: 1 << 20, Puts: &f.puts, Laid: func() []byte { return f.kept },
 			Left: func(archive []byte, lost string) { f.kept, f.lost = archive, append(f.lost, lost) }},
 	}
 }
@@ -218,7 +219,7 @@ func TestARunInABoxIsTheEntrysOwn(t *testing.T) {
 	job, again := jobs[0], jobs[1]
 	home := filepath.Join(p.ws.root, "boxes", "0")
 	env := envOf(recordedCall{Env: job.Child.Env})
-	if job.Child.Binary != "claude" || job.Child.Dir != "/work" || job.Keep != "/work" || job.KeepBytes != 1<<20 {
+	if job.Child.Binary != "claude" || job.Child.Dir != "/work" || job.Keep != "/work" || job.KeepBytes != 1<<20 || job.Puts != &files.puts {
 		t.Errorf("the box runs %s in %s and keeps %d bytes of %s", job.Child.Binary, job.Child.Dir, job.KeepBytes, job.Keep)
 	}
 	if !slices.Equal(started, []string{home, "/work"}) || !slices.Equal(job.Dirs, []string{filepath.Join(home, "cache")}) {
@@ -336,7 +337,7 @@ func TestWhatABoxSignsInWithIsNotRepeated(t *testing.T) {
 func TestABoxThatWentIsSaid(t *testing.T) {
 	t.Parallel()
 	files := &boxFiles{kept: []byte("not opened by a case")}
-	outcome, failed := &boxrun.Outcome{Result: childrun.Result{ExitCode: -1,
+	outcome, failed := &boxrun.Outcome{Unkept: "its box was lost: its command ended", Result: childrun.Result{ExitCode: -1,
 		WaitErr: errors.New("its box was lost: its command ended")}}, error(nil)
 	b := inBox(t, fakeClaude(t, fakeScript{}, nil), files,
 		func(context.Context, boxrun.Exec, boxrun.Job) (*boxrun.Outcome, error) { return outcome, failed })
@@ -347,6 +348,13 @@ func TestABoxThatWentIsSaid(t *testing.T) {
 	}
 	if files.kept != nil || !slices.Equal(files.lost, []string{"its box was lost: its command ended"}) {
 		t.Errorf("its files are %q, lost for %q", files.kept, files.lost)
+	}
+
+	// A harness that failed there left nothing, which is not lost.
+	files.kept, files.lost = []byte("not opened by a case"), nil
+	outcome = &boxrun.Outcome{Result: childrun.Result{ExitCode: 1, WaitErr: errors.New("exit status 1")}}
+	if _, err = b.Complete(t.Context(), phase(newTestHost(t))); err == nil || files.kept != nil || !slices.Equal(files.lost, []string{""}) {
+		t.Errorf("a harness that failed as %v left %q, lost for %q", err, files.kept, files.lost)
 	}
 
 	files.kept, files.lost = []byte("not opened by a case"), nil

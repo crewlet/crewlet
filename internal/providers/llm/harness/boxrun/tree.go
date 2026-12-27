@@ -17,10 +17,11 @@ import (
 // ErrTooLarge is a directory that holds more than may be kept of it.
 var ErrTooLarge = errors.New("it holds too much to keep")
 
-// Pack is dir as one archive: its folders, its files and its links, a link as it
-// is written and never followed. A socket or a pipe is nobody's to carry and is
-// left out. limit bounds what it holds rather than what that compresses to,
-// which is what a person can be told, and a file of holes compresses to nothing.
+// Pack is dir as one archive, nil where it holds nothing: its folders, its files
+// and its links, a link as it is written and never followed. A socket or a pipe
+// is nobody's to carry and is left out. limit bounds what it holds rather than
+// what that compresses to, which is what a person can be told, and a file of
+// holes compresses to nothing.
 func Pack(dir string, limit int64) ([]byte, error) {
 	out := &bytes.Buffer{}
 	// The fastest: somebody waits for the run, and it is kept for an hour.
@@ -37,6 +38,9 @@ func Pack(dir string, limit int64) ([]byte, error) {
 	if err != nil {
 		return nil, fmt.Errorf("packing %s: %w", dir, err)
 	}
+	if !p.some {
+		return nil, nil
+	}
 	return out.Bytes(), nil
 }
 
@@ -49,6 +53,8 @@ type packer struct {
 	dir     string
 	to      *bounded
 	archive *tar.Writer
+	// some is that it holds an entry.
+	some bool
 }
 
 // entry packs what stands at name. What went away since it was listed is left
@@ -86,13 +92,13 @@ func (p *packer) pack(name string, d fs.DirEntry) error {
 			return nil
 		}
 		header.Typeflag = tar.TypeDir
-		return p.archive.WriteHeader(header)
+		return p.head(header)
 	case mode&fs.ModeSymlink != 0:
 		header.Typeflag = tar.TypeSymlink
 		if header.Linkname, err = os.Readlink(name); err != nil {
 			return err
 		}
-		return p.archive.WriteHeader(header)
+		return p.head(header)
 	case !mode.IsRegular():
 		return nil
 	case info.Size() > p.to.left:
@@ -108,11 +114,16 @@ func (p *packer) pack(name string, d fs.DirEntry) error {
 	}
 	defer func() { _ = f.Close() }()
 	header.Typeflag, header.Size = tar.TypeReg, info.Size()
-	if err = p.archive.WriteHeader(header); err != nil {
+	if err = p.head(header); err != nil {
 		return err
 	}
 	_, err = io.CopyN(p.archive, f, header.Size)
 	return err
+}
+
+func (p *packer) head(of *tar.Header) error {
+	p.some = true
+	return p.archive.WriteHeader(of)
 }
 
 // bounded writes at most left bytes more.
@@ -142,6 +153,10 @@ func unpack(dir string, from io.Reader) error {
 	}
 	defer func() { _ = root.Close() }()
 	zip, err := gzip.NewReader(from)
+	if errors.Is(err, io.EOF) {
+		// Not one byte, as [Pack] has it of a directory that holds nothing.
+		return nil
+	}
 	if err != nil {
 		return fmt.Errorf("its archive is none: %w", err)
 	}
