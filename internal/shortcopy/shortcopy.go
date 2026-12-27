@@ -1479,12 +1479,16 @@ func (r *record) copyFirst(stream string, member peerID, now time.Time) bool {
 	return copyFirst(member, r.full[stream], func(other peerID) bool { return r.covers(stream, other, member, now) })
 }
 
-// covers is whether other, whose copy is whole, holds what member's holds too: it went as far
-// when it was last seen, or is behind for a moment only, as any two are that take writes. One
-// whose server switched its streams off shows none.
+// covers is whether other, whose copy is whole, holds what member's holds too ([record.goesAsFar]).
 func (r *record) covers(stream string, other, member peerID, now time.Time) bool {
-	said := r.said[other]
+	return r.goesAsFar(stream, other, r.said[member].copies[stream].last, now)
+}
+
+// goesAsFar is whether member's copy went through the message last when it was last seen, or is behind
+// for a moment only, as any two are that take writes. One whose server switched its streams off shows none.
+func (r *record) goesAsFar(stream string, member peerID, last uint64, now time.Time) bool {
+	said := r.said[member]
 	c, holds := said.copies[stream]
-	takesOn := !r.away(other, now) && now.Sub(said.since) >= r.settled && now.Sub(said.stood[stream]) < lookEvery
-	return holds && (takesOn || c.last >= r.said[member].copies[stream].last)
+	takesOn := !r.away(member, now) && now.Sub(said.since) >= r.settled && now.Sub(said.stood[stream]) < lookEvery
+	return holds && (takesOn || c.last >= last)
 }

@@ -294,15 +294,17 @@ func (w *Watch) run(ctx context.Context) {
 
 // due is whether everyone, last asked at asked, is asked again at this tick: always while a copy
 // here is no longer written, or may stop unsaid since the list of streams did, for the mail whose
-// reading this member leads waits for it.
+// reading this member leads waits for it, and whether it is the last whole one hangs on who is up
+// ([Watch.Last]).
 func (w *Watch) due(asked time.Time) bool {
 	stops, _ := w.stopped() // What was known stands where this look can't tell.
-	streams, list := stoppedOf(stops)
+	streams, none := stoppedOf(stops)
+	none = none || slices.ContainsFunc(stops, func(s stoppedwrites.Stop) bool { return s.Scope == stoppedwrites.Broker })
 	now := time.Now()
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	for stream := range w.record.groups {
-		if list || streams[stream] {
+		if none || streams[stream] {
 			return true
 		}
 	}
