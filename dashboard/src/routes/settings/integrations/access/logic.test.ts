@@ -935,12 +935,15 @@ test("a grant is part of a seat's draft, with its length from now and its words"
 // CREWLET ONLY SIGNS IN AT A MODULE, so an agent off there has no account of
 // Crewlet's to keep, disable or remove: what it signed in with is forgotten.
 test("an agent off at a module is forgotten, never an account to remove", () => {
+  const person = { ...NEUTRAL_LANE, signed_in: true };
   const sre = neutralAnswer().seats[1]!.lanes[NEUTRAL_LANE.key]!;
   const off = { ...sre, desired: { enabled: false } };
-  expect(availableActions(NEUTRAL_LANE, off, false, false)).toEqual([]);
-  expect(offSentence(NEUTRAL_LANE, off)).toBe("Off. The next sync forgets what it signed in with.");
-  expect(offSentence(NEUTRAL_LANE, off, true)).toBe(
+  expect(availableActions(person, off, false, false)).toEqual([]);
+  // Where the module makes the accounts, one of an agent that is off is there to remove.
+  expect(availableActions(NEUTRAL_LANE, off, false, false)).toContain("remove");
+  expect(offSentence(person, off)).toBe("Off. The next sync forgets what it signed in with.");
+  expect(offSentence(person, off, true)).toBe(
     "This agent left the company. The next sync forgets what it signed in with.",
   );
-  expect(offSentence(NEUTRAL_LANE, offLane())).toMatch(/^Off\. Turning it on lets it act here/);
+  expect(offSentence(person, offLane())).toMatch(/^Off\. Turning it on lets it act here/);
 });
