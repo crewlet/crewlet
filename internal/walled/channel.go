@@ -160,9 +160,9 @@ func (c *Channel) Receive(ctx context.Context, v any) error {
 var spelled = jsonv2.JoinOptions(json.DefaultOptionsV1(), jsontext.EscapeForHTML(false), jsontext.EscapeForJS(false))
 
 // strict reads one whole or not at all. Its sender is this very binary, which spells each
-// name as it is, and once.
+// name as it is, and once, and fills an array to its length.
 var strict = jsonv2.JoinOptions(jsonwhole.Rule, jsonv2.MatchCaseInsensitiveNames(false),
-	jsontext.AllowDuplicateNames(false), jsontext.AllowInvalidUTF8(false))
+	json.UnmarshalArrayFromAnyLength(false), jsontext.AllowDuplicateNames(false), jsontext.AllowInvalidUTF8(false))
 
 // SendStream sends what r holds, and returns how much that was. Where r fails the other
 // side is told that the stream broke off, r's error is returned, and the channel is as it

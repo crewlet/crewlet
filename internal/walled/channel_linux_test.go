@@ -59,6 +59,7 @@ func TestAChannelTakesNothingElse(t *testing.T) {
 		_, err := ch.ReceiveStream(t.Context(), io.Discard, 10)
 		return err
 	}
+	sum := func(ch *Channel) error { return ch.Receive(t.Context(), &struct{ Sum [2]any }{}) }
 	for name, c := range map[string]struct {
 		says []byte
 		to   func(*Channel) error
@@ -77,6 +78,8 @@ func TestAChannelTakesNothingElse(t *testing.T) {
 		"a name in capitals":         {framed(kindMessage, `{"SAID":"`+theirs+`"}`), message},
 		"a name twice":               {framed(kindMessage, `{"said":"x","said":"`+theirs+`"}`), message},
 		"a word for a number":        {framed(kindMessage, `{"count":"`+theirs+`"}`), message},
+		"more than an array has":     {framed(kindMessage, `{"Sum":[1,2,"`+theirs+`"]}`), sum},
+		"less than an array has":     {framed(kindMessage, `{"Sum":["`+theirs+`"]}`), sum},
 		"a second value":             {framed(kindMessage, `{"said":"x"}{"said":"`+theirs+`"}`), message},
 		"what is no text":            {framed(kindMessage, "{\"said\":\""+theirs+"\xff\"}"), message},
 		"a message for a stream":     {framed(kindMessage, `{"said":"`+theirs+`"}`), stream},
