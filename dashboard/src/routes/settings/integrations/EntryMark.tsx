@@ -17,7 +17,8 @@ export function ModuleLogo({ logo, size }: { logo: string; size: number }) {
   return (
     <img
       className="int-module-logo"
-      src={`data:image/svg+xml,${encodeURIComponent(logo)}`}
+      // A `#` would end the picture and start a fragment, and encodeURI leaves it.
+      src={`data:image/svg+xml,${encodeURI(logo).replaceAll("#", "%23")}`}
       width={size}
       height={size}
       alt=""

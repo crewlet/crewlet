@@ -23,6 +23,11 @@ const DECLARED: Declared[] = [
     why: "Each product's switch ends its row, whose first line is the product's name.",
   },
   {
+    where: "routes/settings/integrations/store/StorePage.tsx",
+    element: "FilterChipGroup",
+    why: "Each chip names a category of the store it stands over.",
+  },
+  {
     where: "ui/FacetRail.tsx",
     element: "FilterChipGroup",
     why: "The rail sits under the control it narrows, which names the dimension.",

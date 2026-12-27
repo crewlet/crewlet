@@ -21,9 +21,12 @@ import { appHeading } from "./catalogue.tsx";
 import { moduleEntries } from "./entries.ts";
 import type { Model } from "./model.ts";
 
-/** Where the empty form of a connection called `name` to `module` is read. */
-const formOf = (name: string, module: string) =>
-  `/setup/integrations/${pathSegment(name)}?module=${encodeURIComponent(module)}`;
+/** The empty form of a connection called `name` to `module`. */
+const formOf = async (name: string, module: string, signal?: AbortSignal) =>
+  (await rest.get(
+    `/setup/integrations/${pathSegment(name)}?${new URLSearchParams({ module })}`,
+    signal,
+  )) as SetupToolState;
 
 /** Why the engine won't have the name: its own words about it, else its refusal's. */
 function refusedName(err: unknown): string {
@@ -55,7 +58,7 @@ export function AnotherDialog({
     if (!wanted) return;
     setAsking(true);
     try {
-      await rest.get(formOf(wanted, module));
+      await formOf(wanted, module);
       nav.to(pageOf(wanted), { module, edit: "settings" });
       onClose();
     } catch (err) {
@@ -126,8 +129,8 @@ export function NewConnection({
   const made = useRef(false);
   const asked = useRest(
     // NOT ASKED AGAIN ONCE IT IS MADE: the name is taken then, by this very one.
-    saved ? null : formOf(name, module),
-    async (signal) => (await rest.get(formOf(name, module), signal)) as SetupToolState,
+    saved ? null : `${module} as ${name}`,
+    (signal) => formOf(name, module, signal),
   );
   if (saved) return <Skeleton variant="text" rows={6} label="Connecting" />;
   const state = asked.data;

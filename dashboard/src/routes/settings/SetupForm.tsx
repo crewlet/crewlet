@@ -1256,10 +1256,15 @@ export function SetupForm({
         // one request per agent, so a banner reporting the third one's
         // refusal over ten closed blocks names nothing a reader can act on.
         refused.current = section;
-        const answer = (await rest.post(requestPath(section, "inputs"), {
-          ...body,
-          ...(section.seat ? { seat: section.seat } : {}),
-        })) as Submitted;
+        const saved = await rest.request(
+          "POST",
+          `/setup/integrations/${pathSegment(section.tool.key)}/inputs`,
+          {
+            query: { module: ofModule },
+            body: { ...body, ...(section.seat ? { seat: section.seat } : {}) },
+          },
+        );
+        const answer = saved.body as Submitted;
         rotated = rotated || answer.reloaded === true;
         if (answer.forge_held) held.push(answer.forge_held);
         answers.push({ section, state: answer.state });
@@ -1750,11 +1755,6 @@ export function SetupForm({
     return "";
   }
 
-  function requestPath(section: SetupSection, what: "inputs" | "verify"): string {
-    const path = `/setup/integrations/${pathSegment(section.tool.key)}/${what}`;
-    return ofModule ? `${path}?module=${encodeURIComponent(ofModule)}` : path;
-  }
-
   /** What a place in a section's words is filled with: what the box holds, else the field's default. */
   function placed(section: SetupSection, field: string, settled?: string): string {
     const held = values[refKey(section, field)] || defaultOf(section, field);
@@ -2044,12 +2044,20 @@ export function SetupForm({
     }
     setVerdicts((was) => ({ ...was, [key]: "checking" }));
     try {
-      const answer = (await rest.post(requestPath(section, "verify"), {
-        field: r.field,
-        value,
-        ...(section.seat ? { seat: section.seat } : {}),
-        ...(Object.keys(typed).length > 0 ? { values: typed } : {}),
-      })) as SetupVerdict;
+      const checked = await rest.request(
+        "POST",
+        `/setup/integrations/${pathSegment(section.tool.key)}/verify`,
+        {
+          query: { module: ofModule },
+          body: {
+            field: r.field,
+            value,
+            ...(section.seat ? { seat: section.seat } : {}),
+            ...(Object.keys(typed).length > 0 ? { values: typed } : {}),
+          },
+        },
+      );
+      const answer = checked.body as SetupVerdict;
       setVerdicts((was) => ({ ...was, [key]: answer }));
     } catch (err) {
       // THE CHECK DID NOT RUN, which is not the app refusing the key: a

@@ -28,6 +28,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/module"
@@ -154,7 +155,10 @@ func Seal(index *Index, key ed25519.PrivateKey) ([]byte, error) {
 	return append([]byte(heading+" "+signature+"\n"), list...), nil
 }
 
-var digestShape = regexp.MustCompile(`^sha256:[a-f0-9]{64}$`)
+// digestShape is compiled at its first use, never in every start of the binary.
+var digestShape = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`^sha256:[a-f0-9]{64}$`)
+})
 
 func (x *Index) check() error {
 	if x.Format != Format || x.IssuedAt.IsZero() {
@@ -173,7 +177,7 @@ func (x *Index) check() error {
 		seen[e.Name] = true
 		versions := map[string]bool{}
 		for _, v := range e.Versions {
-			if r, err := registry.ParseReference(v.Source); err != nil || r.Version != "" || !digestShape.MatchString(v.Digest) ||
+			if r, err := registry.ParseReference(v.Source); err != nil || r.Version != "" || !digestShape().MatchString(v.Digest) ||
 				v.Version == "" || v.Published.IsZero() || v.Format < 1 || versions[v.Version] {
 				return fmt.Errorf("%q has a version %q that can't be fetched: it needs an address without a version, "+
 					"a digest, a day and a format, and to be listed once", e.Name, v.Version)

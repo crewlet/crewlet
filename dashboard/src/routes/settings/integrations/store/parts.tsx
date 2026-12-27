@@ -52,7 +52,7 @@ export function Asks({ asks, also = false }: { asks: ModuleAsks; also?: boolean 
         <Row glyph={<ServerGlyph size="sm" aria-hidden />} title={title("Connects agents to")}>
           {asks.servers.map((name) => (
             <p key={name}>
-              <InlineCode>{name}</InlineCode>, whose tools its maker can change
+              <InlineCode close=",">{name}</InlineCode> whose tools its maker can change
             </p>
           ))}
         </Row>

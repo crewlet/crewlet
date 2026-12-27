@@ -98,7 +98,7 @@ func entry(ctx context.Context, folder fs.FS, file string, from Registry) (Entry
 }
 
 func fetched(ctx context.Context, from Registry, at registry.Reference, digest string) (pack.Files, *module.Definition, error) {
-	if !digestShape.MatchString(digest) {
+	if !digestShape().MatchString(digest) {
 		return pack.Files{}, nil, fmt.Errorf("%q is no digest; crewlet module push prints it", digest)
 	}
 	archive, err := from.Fetch(ctx, at, digest)

@@ -242,7 +242,9 @@ export function RemoveDialog({
           {m.connections.map((name, i) => (
             <Fragment key={name}>
               {i > 0 && (i === m.connections.length - 1 ? " and " : ", ")}
-              <a href={href(["company", "integrations", name])}>{name}</a>
+              <a className="t-link prose-link" href={href(["company", "integrations", name])}>
+                {name}
+              </a>
             </Fragment>
           ))}{" "}
           first.
