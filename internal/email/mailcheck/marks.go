@@ -92,7 +92,7 @@ func rowsIn(text string) iter.Seq2[uint64, span] {
 			row, halves = append(row, w), halves+w.halves
 			for halves-row[0].halves >= 2*inARow {
 				halves -= row[0].halves
-				row = row[1:]
+				row = slices.Delete(row, 0, 1)
 			}
 			if halves < 2*inARow {
 				continue
