@@ -77,7 +77,7 @@ func TestEveryIfMatchReaderIsAReviewedPrecondition(t *testing.T) {
 			"TestARevokeThatLosesItsRaceSaysWhatTheTrustIsNow",
 		"emailapi/emailapi.go:ifMatch": "required, the stop's version: 428 bad_if_match " +
 			"without one, 412 version_moved with the stop that stands where it is another, " +
-			"at the read or at the store's compare-and-set; TestALiftNamesTheStopItLifts",
+			"at the store's compare-and-set alone; TestALiftNamesTheStopItLifts",
 		"settingschange.go:settingsBase": "the tag of what a node says of its settings, " +
 			"which that node judges: 412 version_moved where it says something else now, " +
 			"400 bad_if_match for what is no one tag; " +

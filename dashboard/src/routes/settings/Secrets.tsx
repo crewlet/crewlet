@@ -561,8 +561,8 @@ export function Secrets({ name }: { name?: string }) {
                 // so the name takes whatever width is spare and every fact
                 // beside it sizes to its content. As one of two `1fr` columns
                 // it split the spare width with Set by — at a 1280 window
-                // "CLOUDFLARE_API_TOK…" sat beside "founder" in ~120px of
-                // air, and beside a peek at 1440 every name fell to "CLO…".
+                // "GITLAB_SIGNING_SEC…" sat beside "founder" in ~120px of
+                // air, and beside a peek at 1440 every name fell to "GIT…".
                 //
                 // AND IT NEVER CUTS: the floor is its content. A credential's
                 // name is the one thing a reader matches against the `${VAR}`

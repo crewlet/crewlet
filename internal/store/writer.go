@@ -387,8 +387,8 @@ func ExtractTags(payload []byte) map[string]string {
 	//
 	// BOTH HALVES OR NOTHING: a backend with no id names no item, and `native:`
 	// would make every such row the same one. The backend is a string, not
-	// checked with [types.WorkBackend.Valid], so a newer peer's unknown tracker
-	// is indexed like a known one.
+	// checked with [types.WorkBackend.Valid]: what an event says is indexed as it
+	// says it.
 	if raw, ok := flat["work_item"]; ok {
 		var item struct {
 			Backend string `json:"backend"`

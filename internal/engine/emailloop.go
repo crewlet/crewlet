@@ -11,10 +11,10 @@ import (
 )
 
 // WHAT RUNS A NODE'S EMAIL: each worker ([emailWorker]) on a goroutine of its own, so none
-// waits for another, run while its need holds and stopped as soon as it doesn't. Whatever
-// may change a need kicks them ([Engine.kickEmail]): an applied revision, the company's
-// hold, the stop, a door that opened or shut. The minute is for what nobody says: a time
-// that has come, a kick that was lost.
+// waits for another, at work while its need holds and stopped as soon as it doesn't, in the
+// middle of a run too. Whatever may change a need kicks them ([Engine.kickEmail]): an applied
+// revision, the company's hold, the stop, a door that opened or shut. The minute is for what
+// nobody says: a time that has come, a kick that was lost.
 
 const (
 	// emailEvery is how often a worker runs with nobody kicking it. So a kick that was lost
@@ -44,7 +44,7 @@ type emailLoop struct {
 // emailRunner is one worker as it runs.
 type emailRunner struct {
 	emailWorker
-	// kick asks for a run now: one place, so a burst of them is one run.
+	// kick asks for a look now: one place, so a burst of them is one look.
 	kick chan struct{}
 	// failing is what the last run failed with, as the log said it.
 	failing string
@@ -58,8 +58,7 @@ func (e *Engine) startEmail(ctx context.Context) {
 	var all sync.WaitGroup
 	var runners []*emailRunner
 	for _, w := range e.emailWorkers() {
-		r := &emailRunner{emailWorker: w, kick: make(chan struct{}, 1)}
-		runners = append(runners, r)
+		runners = append(runners, &emailRunner{emailWorker: w, kick: make(chan struct{}, 1)})
 	}
 	l := &e.email.loop
 	l.mu.Lock()
@@ -126,47 +125,58 @@ func (e *Engine) stopEmail() {
 	<-left
 }
 
-// runEmail is one worker's goroutine: it runs r while its need holds, stops it once that is
-// over, and ends with life. What a run leaves in hand ends with hand at the latest.
+// runEmail is one worker's goroutine, which looks at r's need at each kick and each minute
+// and has r at work while it holds. It ends with life.
 func (e *Engine) runEmail(life, hand context.Context, r *emailRunner) {
 	every := time.NewTicker(emailEvery)
 	defer every.Stop()
-	// work is what r runs under, and over ends it: nil while r is stopped.
-	var work context.Context
-	var over context.CancelFunc
-	for life.Err() == nil {
-		switch holds := e.emailMeets(r.need) == nil; {
-		case holds:
-			if over == nil {
-				work, over = context.WithCancel(hand)
-			}
-			r.say(work, e.emailStep(work, r.name, r.run))
-		case over != nil:
-			e.endEmailWork(hand, r)
-			over()
-			over = nil
-		}
+	// next waits until it is time to look again, false once life is over.
+	next := func() bool {
 		select {
 		case <-life.Done():
 		case <-every.C:
 		case <-r.kick:
 		}
+		return life.Err() == nil
 	}
-	if over != nil {
-		e.endEmailWork(hand, r)
-		over()
+	for looks := life.Err() == nil; looks; looks = next() {
+		if e.emailMeets(r.need) {
+			e.workEmail(life, hand, r, next)
+		}
 	}
 }
 
-// endEmailWork stops r and gives it [emailStopTime] for what it has in hand, less where hand
-// ends before.
-func (e *Engine) endEmailWork(hand context.Context, r *emailRunner) {
-	if r.stop == nil {
-		return
+// workEmail runs r at once and at each look while its need holds, then stops it. What r has
+// in hand is cut [emailStopTime] later, or with hand.
+//
+// RUN IS IN A GOROUTINE BESIDE THE LOOK, so that a need that ends in the middle of one ends
+// its ctx at that moment, however long it takes.
+func (e *Engine) workEmail(life, hand context.Context, r *emailRunner, next func() bool) {
+	ctx, end := context.WithCancel(life)
+	work, cut := context.WithCancel(hand)
+	defer cut()
+	due, over := make(chan struct{}, 1), make(chan struct{})
+	go func() {
+		defer close(over)
+		for range due {
+			if ctx.Err() == nil {
+				r.say(ctx, e.emailStep(ctx, r.name, func(ctx context.Context) error { return r.run(ctx, work) }))
+			}
+		}
+	}()
+	for holds := true; holds; holds = next() && e.emailMeets(r.need) {
+		select {
+		case due <- struct{}{}:
+		default: // One is due already.
+		}
 	}
-	ctx, done := context.WithTimeout(hand, emailStopTime)
-	defer done()
-	r.say(ctx, e.emailStep(ctx, r.name, func(ctx context.Context) error { r.stop(ctx); return nil }))
+	end()
+	defer time.AfterFunc(emailStopTime, cut).Stop()
+	close(due)
+	<-over
+	if r.stop != nil {
+		_ = e.emailStep(work, r.name, func(ctx context.Context) error { r.stop(ctx); return nil })
+	}
 }
 
 // say logs what a run failed with, once for each failure and once when it has passed. What
@@ -182,26 +192,18 @@ func (r *emailRunner) say(ctx context.Context, err error) {
 		"what this worker of agents' email was to do waits; it runs again within a minute")
 }
 
-// errEmailDoorShut is the need of a worker that runs only while this node takes email.
-var errEmailDoorShut = errors.New("this node's door for email is shut")
-
-// emailMeets is nil while need holds, else why it doesn't.
-func (e *Engine) emailMeets(need emailNeed) error {
+// emailMeets reports whether need holds at this moment. One nobody knows never does.
+func (e *Engine) emailMeets(need emailNeed) bool {
 	switch need {
 	case emailNeedsNothing:
-		return nil
+		return true
 	case emailNeedsOn:
-		return e.emailOn()
+		return e.emailOn() == nil
 	case emailNeedsOpen:
-		if err := e.emailOn(); err != nil {
-			return err
-		}
-		if !e.emailDoorOpen() {
-			return errEmailDoorShut
-		}
-		return nil
+		// BOTH, since the door shuts only once its tests have ended, a moment after a stop.
+		return e.emailOn() == nil && e.emailDoorOpen()
 	}
-	return fmt.Errorf("nobody knows what an email worker's need %q is", need)
+	return false
 }
 
 // errEmailStepBroke is a step that ended in a panic, for whoever reads its error as "later".

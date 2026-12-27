@@ -135,9 +135,7 @@ func newFar(t testing.TB) (*far, net.Conn) {
 	f := &far{t: t, conn: conn, out: make(chan []byte, 4096)}
 	go func() {
 		for data := range f.out {
-			if _, err := f.conn.Write(data); err != nil {
-				return
-			}
+			_, _ = f.conn.Write(data) // where the talk is over, it is for nobody
 		}
 	}()
 	go f.listen()
@@ -173,6 +171,15 @@ func (f *far) says(text string) { f.out <- []byte(text) }
 
 // lines queues lines, each with its CRLF, in one piece.
 func (f *far) lines(lines ...string) { f.says(strings.Join(lines, "\r\n") + "\r\n") }
+
+// watched lets the moment pass for which a server watches whoever has connected or said EHLO,
+// HELO, STARTTLS or DATA, and waits until it has answered.
+//
+//fixedwait:bubble
+func (f *far) watched() {
+	time.Sleep(lookTime)
+	synctest.Wait()
+}
 
 // hears waits until nothing moves any more, and holds what came since the last time to
 // the lines that are wanted: as many of them, each beginning as its want.
@@ -212,19 +219,30 @@ type served struct {
 	stop context.CancelFunc
 	done chan error
 	took time.Duration // from the first byte to the end
+	over time.Time     // when that was
 }
 
-// talking begins a talk with a door.
+// talking begins a talk with a door, as far as its greeting.
 //
 //fixedwait:bubble
 func talking(t testing.TB, server *Server, door Door) *served {
+	s := connected(t, server, door)
+	s.watched()
+	return s
+}
+
+// connected begins a talk that has not said a word yet.
+//
+//fixedwait:bubble
+func connected(t testing.TB, server *Server, door Door) *served {
 	client, conn := newFar(t)
 	ctx, stop := context.WithCancel(t.Context())
 	s := &served{far: client, stop: stop, done: make(chan error, 1)}
 	go func() {
 		start := time.Now()
 		err := server.Serve(ctx, conn, here, door)
-		s.took = time.Since(start)
+		s.over = time.Now()
+		s.took = s.over.Sub(start)
 		s.done <- err
 	}()
 	t.Cleanup(stop)
@@ -284,6 +302,7 @@ func converse(t *testing.T, server *Server, door Door, script ...string) {
 			}
 			if len(said) > 0 {
 				s.lines(said...)
+				s.watched()
 			}
 			s.hears(want...)
 		}

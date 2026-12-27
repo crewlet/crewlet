@@ -97,13 +97,17 @@ type stoppedEmail struct {
 	Version uint64    `json:"version"`
 }
 
-// says is who stopped email, when and why, in a line.
+// says is who stopped email, when and why, in a line. A stop the node couldn't read, which a
+// later Crewlet wrote in another shape, comes without them.
 func (s stoppedEmail) says() string {
-	by := printed(s.By)
+	by, why := cmp.Or(printed(s.By), "Somebody"), printed(s.Reason)
 	if s.ByKind == "system" {
 		by = "Crewlet itself"
 	}
-	return fmt.Sprintf("%s stopped email on %s: %s", by, stampOrDash(s.At), printed(s.Reason))
+	if why == "" {
+		return by + " stopped email. The Crewlet that answers can't read why: ask a server that runs a later one."
+	}
+	return fmt.Sprintf("%s stopped email on %s: %s", by, stampOrDash(s.At), why)
 }
 
 // printed is text somebody wrote, as one line of a terminal: a character that moves a

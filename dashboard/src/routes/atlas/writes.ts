@@ -202,7 +202,6 @@ const SETTINGS_PLACES: Partial<Record<AtlasKind, DeclaredPlace>> = {
   tool_server: { label: "Open MCP & tools", path: ["settings", "mcp-tools"] },
   host: { label: "Open SSH", path: ["company", "integrations", "ssh"] },
   vendor_account: { label: "Open Integrations", path: ["company", "integrations"] },
-  domain: { label: "Open Cloudflare", path: ["company", "integrations", "cloudflare"] },
   repository: { label: "Open Integrations", path: ["company", "integrations"] },
 };
 

@@ -151,10 +151,9 @@ func Advices() []Advice {
 	return out
 }
 
-// MaxContact is the longest contact agents' email takes, MaxFooter the longest footer, and
-// MaxNeverSend the longest list of what must never leave.
+// MaxNeverSend is the longest list of what must never leave, and MaxFooter the longest
+// footer.
 const (
-	MaxContact   = maxContact
-	MaxFooter    = maxFooter
 	MaxNeverSend = maxNeverSend
+	MaxFooter    = maxFooter
 )

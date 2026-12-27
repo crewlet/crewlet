@@ -11,7 +11,6 @@ import (
 	"github.com/crewlet/crewlet/internal/email"
 	"github.com/crewlet/crewlet/internal/email/mailtext"
 	"github.com/crewlet/crewlet/internal/envref"
-	"github.com/crewlet/crewlet/internal/redact"
 	"github.com/crewlet/crewlet/internal/words"
 )
 
@@ -35,8 +34,8 @@ type Email struct {
 
 	// Budget is how many emails the whole company may receive and send, and SeatBudget
 	// how many each agent may, unless its role's `email_budget` says. See [EmailBudget].
-	Budget     EmailBudget `yaml:"budget,omitempty" json:"budget,omitzero" desc:"How many emails the whole company may receive and send, per calendar window on the company clock. A direction left out keeps its default: 200 received and 1000 sent a day. One that is written replaces its default whole, and {} is no limit."`
-	SeatBudget EmailBudget `yaml:"seat_budget,omitempty" json:"seat_budget,omitzero" desc:"How many emails each agent may receive and send, per calendar window on the company clock, unless its role's email_budget says otherwise. The company's budget holds as well. A direction left out keeps its default: 100 sent a day, and no limit on what an agent receives. One that is written replaces its default whole, and {} is no limit."`
+	Budget     EmailBudget `yaml:"budget,omitempty" json:"budget,omitzero" desc:"How many emails the whole company may receive and send, per calendar window on the company clock. A direction with no figure keeps its default: 200 received and 1000 sent a day. One with a figure replaces its default whole."`
+	SeatBudget EmailBudget `yaml:"seat_budget,omitempty" json:"seat_budget,omitzero" desc:"How many emails each agent may receive and send, per calendar window on the company clock, unless its role's email_budget says otherwise. The company's budget holds as well. A direction with no figure keeps its default: 100 sent a day, and no limit on what an agent receives. One with a figure replaces its default whole."`
 }
 
 // maxContact is the longest `email.contact`, in bytes: what an email address may have
@@ -83,7 +82,7 @@ func (c *Company) validateEmail() error {
 	p.wrap(c.validateEmailPlacement())
 	p.wrap(c.validateEmailHandles())
 	if !EmailRuns() {
-		p.addSaying(at(path, "enabled"), ErrUnknownValue, "This version of Crewlet can't run email yet.",
+		p.addSaying(at(path, "enabled"), ErrUnknownValue, EmailDoesNotRun,
 			"this version of Crewlet can't run email yet, so it can't be turned on: leave "+
 				"`enabled` out, or set it to false. The rest of the block may stay")
 	}
@@ -130,6 +129,12 @@ func mailName(p *problems, path Path, name string) string {
 				"company's own: write a domain below it", name)
 		return ""
 	}
+	if privateSuffix(parsed) {
+		p.add(path, ErrUnknownValue,
+			"no other mail server can look %q up, since its ending is set aside for private "+
+				"networks and tests: write a name on the public internet", name)
+		return ""
+	}
 	return parsed
 }
 
@@ -145,14 +150,22 @@ func (e Email) validateContact(path Path) error {
 	// PLAIN CHARACTERS ONLY, since it goes into a line of the mail server's as it stands.
 	plain := !strings.ContainsFunc(e.Contact, func(r rune) bool { return r <= ' ' || r > '~' })
 	address, notAddress := mailtext.ParseAddress(e.Contact)
+	host := address.Domain()
+	if notAddress != nil {
+		host = webHost(e.Contact)
+	}
 	switch {
 	case plain && len(e.Contact) > maxContact:
 		p.add(path, ErrOutOfRange, "has %d characters, and at most %d fit into the one line a "+
 			"mail server refuses with", len(e.Contact), maxContact)
-	case !plain || notAddress != nil && !webPage(e.Contact):
+	case !plain || host == "":
 		p.add(path, ErrShape, "%q is neither an https address anybody can open, such as "+
 			"https://example.com/contact, nor an email address, such as help@example.com", e.Contact)
-	case notAddress == nil && (strings.EqualFold(address.Domain(), e.Domain) || strings.EqualFold(address.Domain(), e.ServerName)):
+	case privateSuffix(host):
+		p.add(path, ErrUnknownValue, "nobody outside your network can reach %q, since the ending of "+
+			"%s is set aside for private networks and tests: name a contact on the public "+
+			"internet", e.Contact, host)
+	case notAddress == nil && (strings.EqualFold(host, e.Domain) || strings.EqualFold(host, e.ServerName)):
 		p.add(path, ErrConflict, "%q is an address at the agents' own mail server, which is what "+
 			"doesn't work when somebody needs the contact: name an address somewhere else, or "+
 			"an https one", e.Contact)
@@ -169,10 +182,7 @@ func (e Email) validateFooter(path Path) error {
 		p.add(path, ErrOutOfRange, "the text runs to %d characters; shorten it to at most %d, since "+
 			"it stands below every email", n, maxFooter)
 	}
-	if redact.Contains(e.Footer) {
-		p.add(path, ErrConflict, "the text holds what looks like a credential; remove it, since "+
-			"everybody an agent writes to gets it")
-	}
+	p.addCredentials(path, e.Footer, "everybody an agent writes to gets it")
 	if names := envref.Names(e.Footer); len(names) > 0 {
 		p.add(path, ErrShape, "${%s} is not looked up here, so everybody an agent writes to would "+
 			"read it as it stands: write the text itself", names[0])
@@ -180,14 +190,18 @@ func (e Email) validateFooter(path Path) error {
 	return p.err()
 }
 
-// webPage is whether text is an https address anybody can open.
-func webPage(text string) bool {
+// webHost is the name of the server that text, an https address, leads to, or "" where
+// text is none, holds a password or names a port that doesn't exist.
+func webHost(text string) string {
 	u, err := url.Parse(text)
-	if err != nil || u.Scheme != "https" || u.User != nil {
-		return false
+	if err != nil || u.Scheme != "https" || u.User != nil || checkPort(nil, text, u.Port()) != nil {
+		return ""
 	}
-	_, err = mailtext.ParseDomain(u.Hostname())
-	return err == nil
+	host, err := mailtext.ParseDomain(u.Hostname())
+	if err != nil {
+		return ""
+	}
+	return host
 }
 
 // validatePostmaster holds `email.postmaster` to naming an agent.
@@ -283,8 +297,8 @@ func (c *Company) validateEmailHandles() error {
 			continue
 		}
 		p.add(at(path, "handle"), ErrConflict,
-			"%q can't be an agent's handle while the company has email: at a mail domain it is "+
-				"not read as the name of one who answers. Give the agent another handle",
+			"%q can't be an agent's handle while the company has email, since the name means "+
+				"something else at a mail domain. Give the agent another handle",
 			seat.Handle())
 	}
 	return p.err()

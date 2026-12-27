@@ -6,7 +6,7 @@
   - `internal/atlas/collect.TestARefusedPartIsCarriedAndRetiresNothing`
   - `internal/atlas/collect.TestAVoiceDeniesOnlyWhatItSaidExists`
   - `internal/atlas.TestAMonitorsStateIsASignalOnWhatItWatches`
-- **Cost-when-tried:** not tried. ADR-0129's one source, Cloudflare, reads under a token whose every Read group the credential check already requires, and claims every entry it names, so neither question arose until a vendor with a permission per listing, whose entries point at other sources' entries, was read.
+- **Cost-when-tried:** not tried. ADR-0129's one source, a DNS vendor, reads under a token whose every Read group the credential check already requires, and claims every entry it names, so neither question arose until a vendor with a permission per listing, whose entries point at other sources' entries, was read.
 - **Tag-status:** unreleased
 
 ## The decision

@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/codehost"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/integration"
@@ -108,7 +109,8 @@ func TestEveryFindingLeadsWithOneShortLine(t *testing.T) {
 			Person: "A server's disk is nearly full.", Nodes: []string{"data-0"}}}},
 		Work: worklet.WorkPatterns{
 			Decisions: []worklet.DecisionTally{{Person: "owner", Asker: "app", Decided: minDecided, Recommended: minDecided}},
-			Settled:   []worklet.ChangeSettles{{Source: worklet.SettledByPoll, Count: 2, Newest: now}}}}
+			Settled:   []worklet.ChangeSettles{{Host: "forge", Source: worklet.SettledByPoll, Count: 2, Newest: now}}},
+		CodeHosts: []codehost.Host{{Connection: "forge", Title: "Forge", Noun: "change", Tells: true}}}
 	fs = append(fs, noVerifiedBackup(ev, nil)...)
 	fs = append(fs, engineAlarm(ev, nil)...)
 	fs = append(fs, approvalRubberStamp(ev, nil)...)

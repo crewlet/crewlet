@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"fmt"
+	"sync"
 
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
@@ -45,15 +46,18 @@ type emailWorker struct {
 
 	// run starts what is due and comes back. It is called as soon as its need holds, at
 	// every kick ([Engine.kickEmail]) and every minute, never while the call before is still
-	// in it. ctx outlives the call: it ends once the worker is over for good, so what run
-	// started may go on under it. Its error is logged, so it says nothing out of an email.
-	run func(ctx context.Context) error
+	// in it. Its error is logged, so it says nothing out of an email.
+	//
+	// ctx ENDS THE MOMENT THE NEED DOES or the node leaves, in the middle of a run too, and
+	// nothing begins after it. What it started and can't end at any moment, as a delivery
+	// whose last bytes are out, goes on under work, which ends [emailStopTime] later, or
+	// with the node.
+	run func(ctx, work context.Context) error
 
-	// stop ends what run started, once the need holds no more or the node leaves: it takes
-	// nothing new, ends at once what can end at once, gives the rest until ctx ends, and
-	// comes back with nothing left. run is not called until it has. Nil for a worker that
-	// starts nothing.
-	stop func(ctx context.Context)
+	// stop comes back once nothing is left of what run started. It is called when the need
+	// is over and run has come back, with run's work, and run is not called until it has.
+	// Nil for a worker that starts nothing.
+	stop func(work context.Context)
 }
 
 // emailTest is one thing that has to be so before a mail server takes email.
@@ -140,16 +144,12 @@ func (e *Engine) emailOffs() []EmailOff {
 	case c == nil || c.Config == nil:
 		off = append(off, EmailOff{EmailOffNoCompany, "This node runs no company yet.", "Give it a company's settings."})
 	case !config.EmailRuns():
-		off = append(off, EmailOff{EmailOffVersion, "This version of Crewlet can't run email yet.", ""})
+		off = append(off, EmailOff{EmailOffVersion, config.EmailDoesNotRun, ""})
 	case !c.Config.Email.Enabled:
 		off = append(off, EmailOff{EmailOffSwitch, "Email is off in the company's settings.",
 			"An administrator turns it on there, with `email.enabled: true`."})
 	default:
-		// ASKED AGAIN of the settings a node runs: these are rules a write is refused for,
-		// and a stored revision that breaks one is applied all the same.
-		for _, p := range config.Problems(c.emailFaults()) {
-			off = append(off, EmailOff{EmailOffSettings, p.Message, ""})
-		}
+		off = append(off, c.emailRules()...)
 	}
 	switch stop, known := e.emailStopped(); {
 	case !known:
@@ -170,30 +170,52 @@ func (e *Engine) emailOffs() []EmailOff {
 	return off
 }
 
-// emailFaults is what the rules of email say against the settings of c, asked once of an
-// epoch ([Engine.installEpoch]), which never changes.
-func (c *Company) emailFaults() error {
-	if c.emailRules == nil {
-		return c.Config.ValidateEmail()
-	}
-	return c.emailRules()
+// emailRulesOf is each rule of email that one epoch's settings break, as rules reports
+// them, asked once and at the first question.
+//
+// ASKED AGAIN of the settings a node runs, since a write is refused for breaking one and an
+// apply isn't. And CONTAINED for the same reason: a defect in a rule shows here first, where
+// it would end every node that runs the revision, at each start again. One that breaks off
+// is a no like the rest.
+func (e *Engine) emailRulesOf(ctx context.Context, rules func() error) func() []EmailOff {
+	return sync.OnceValue(func() (off []EmailOff) {
+		if err := e.emailStep(ctx, "rules", func(context.Context) error {
+			for _, p := range config.Problems(rules()) {
+				off = append(off, EmailOff{EmailOffSettings, p.Message, ""})
+			}
+			return nil
+		}); err != nil {
+			off = append(off, EmailOff{EmailOffSettings, "Crewlet can't tell whether these settings keep the " +
+				"rules of email, for a defect of its own that the server's log names.", ""})
+		}
+		return off
+	})
 }
 
-// EmailState is what a node knows of the company's email.
+// EmailState is how the company's email stands, as a node has it.
 type EmailState struct {
 	// Enabled is the switch in the settings the node runs.
 	Enabled bool
 	// Off is every reason why the company has no email at this moment, none while it has.
 	Off []EmailOff
-	// Stop is the stop that stands, nil for none and where the node hasn't read it.
+	// Stop is the stop that stands, nil for none.
 	Stop *coord.EmailStop
 }
 
-// EmailState is what this node knows of the company's email.
-func (e *Engine) EmailState() EmailState {
-	stop, _ := e.emailStopped()
+// EmailState is how the company's email stands: what this node goes by, which is in its
+// memory, and the stop itself OFF THE STORE, for whoever lifts it. The node's own copy can be
+// unread or a moment behind, and "none stands" has to be so.
+func (e *Engine) EmailState(ctx context.Context) (EmailState, error) {
+	stop, stands, err := e.backends.Fleet.EmailStop(ctx)
+	if err != nil {
+		return EmailState{}, fmt.Errorf("engine: read whether somebody stopped email: %w", err)
+	}
 	c := e.Company()
-	return EmailState{Enabled: c != nil && c.Config != nil && c.Config.Email.Enabled, Off: e.emailOffs(), Stop: stop}
+	state := EmailState{Enabled: c != nil && c.Config != nil && c.Config.Email.Enabled, Off: e.emailOffs()}
+	if stands {
+		state.Stop = &stop
+	}
+	return state, nil
 }
 
 // mailServer reports whether this node can be one of the company's mail servers, which

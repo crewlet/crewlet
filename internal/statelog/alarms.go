@@ -2198,7 +2198,8 @@ var table = []rule{
 			"Leave alone above all one that holds the stream whole, which the alarm names: a " +
 			"whole copy that was away, however briefly, can come back as short as this node's, and nothing is left " +
 			"to refill it from. Where such a one has to be restarted, or is stopped, and no other holds the stream " +
-			"whole, copy its stream.store_dir before it starts. " +
+			"whole, what only it holds can be lost as soon as it starts. To be able to read it afterwards, " +
+			"copy its stream.store_dir before it starts; the copy can't be put back. " +
 			"A file of this node's stream store went missing or could not be read, so " +
 			"look at the volume under stream.store_dir and at the node's log around its last start. The node " +
 			"refills the copy from the stream's leader by itself (stream_copy_set_aside, then " +

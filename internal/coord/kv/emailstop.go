@@ -21,6 +21,7 @@ var emailStopClass = entryClass[coord.EmailStop]{
 		s.Version = version
 		return s
 	},
+	stands: true,
 }
 
 // emailStopEntry is the class's one entry, as its key names it.

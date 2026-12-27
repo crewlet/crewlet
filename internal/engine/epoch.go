@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"maps"
-	"sync"
 	"sync/atomic"
 	"time"
 
@@ -72,9 +71,9 @@ func (e *Engine) installEpoch(ctx context.Context, c *Company) {
 		// Its chart as Gitlet judges a seat by, built at the first agent
 		// read that asks rather than at every apply.
 		c.roster = rosterOf(c)
-		// And what the rules of email say against it, asked at the first question.
+		// And which rules of email it breaks, asked at the first question.
 		if c.Config != nil {
-			c.emailRules = sync.OnceValue(c.Config.ValidateEmail)
+			c.emailRules = e.emailRulesOf(ctx, c.Config.ValidateEmail)
 		}
 	}
 	if c != nil && !e.indexes(c) {

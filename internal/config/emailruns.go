@@ -17,6 +17,10 @@ var emailRuns atomic.Bool
 // EmailRuns reports whether this version of Crewlet can run agents' email.
 func EmailRuns() bool { return emailRuns.Load() }
 
+// EmailDoesNotRun is what somebody is told where it can't: whoever turns email on, and whoever
+// asks a node why there is none.
+const EmailDoesNotRun = "This version of Crewlet can't run email yet."
+
 // RunEmailInTests makes the rest of this test binary a version that can run agents'
 // email. Anything but a test binary it ends with a panic, so that no engine somebody runs
 // can be brought to it, and TestOnlyATestRunsEmail keeps the call out of shipping code.

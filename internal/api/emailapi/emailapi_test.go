@@ -112,7 +112,7 @@ func TestAStopStandsWithItsReasonAndASecondChangesNothing(t *testing.T) {
 	got := call(t, h, admin(), http.MethodPut, complained, "")
 	stop, found, err := store.EmailStop(t.Context())
 	if err != nil || !found || stop.By != "jane.founder" || stop.ByKind != iam.ActorOperator ||
-		stop.Reason != "a customer complained" || !stop.At.Equal(began) {
+		stop.OperatorID != "jane.founder" || stop.Reason != "a customer complained" || !stop.At.Equal(began) {
 		t.Fatalf("the stop on record is %+v (%t, %v)", stop, found, err)
 	}
 	said, _ := got.body["stop"].(map[string]any)
@@ -148,6 +148,7 @@ func TestAStopWithoutAReasonIsRefused(t *testing.T) {
 	for name, body := range map[string]string{
 		"no body": "", "no reason": "{}", "an empty one": `{"reason": ""}`, "a blank one": `{"reason": " \n"}`,
 		"another field": `{"reason": "x", "until": "tomorrow"}`, "two bodies": `{"reason": "x"} {"reason": "y"}`,
+		"a brace too many": `{"reason": "x"}}`, "a list's end": `{"reason": "x"}]]`,
 		"a word": `"stop"`, "one too long": `{"reason": "` + strings.Repeat("é", coord.MaxEmailStopReasonRunes+1) + `"}`,
 	} {
 		store, audit := coordmemory.NewFleet(), &audits{}
@@ -270,10 +271,70 @@ func TestOnlyAnAdministratorStopsEmailOrLiftsTheStop(t *testing.T) {
 	}
 }
 
-// lost is a store whose writes land and are not answered, or that answers nothing.
+// raced is a store in which somebody else is quicker: read runs before a stop is read, and
+// lift before one is lifted.
+type raced struct {
+	*coordmemory.Fleet
+	read, lift func()
+}
+
+func (s raced) EmailStop(ctx context.Context) (coord.EmailStop, bool, error) {
+	if s.read != nil {
+		s.read()
+	}
+	return s.Fleet.EmailStop(ctx)
+}
+
+func (s raced) DeleteEmailStop(ctx context.Context, version uint64) (bool, error) {
+	if s.lift != nil {
+		s.lift()
+	}
+	return s.Fleet.DeleteEmailStop(ctx, version)
+}
+
+// WHAT SOMEBODY ELSE DID IN BETWEEN IS SAID AS IT IS: a stop that found one standing which was
+// lifted before it could be read stopped nothing, and is no "already"; and a lift that came
+// after another one lifted nothing.
+//
+// Mutation: answer the first with the stop that was asked for, or the second as lifted.
+func TestAStopOrALiftThatSomebodyWasQuickerThanChangesNothing(t *testing.T) {
+	t.Parallel()
+	for method, want := range map[string]struct {
+		status int
+		code   string
+	}{
+		http.MethodPut:    {http.StatusConflict, "conflict"},
+		http.MethodDelete: {http.StatusNotFound, "not_found"},
+	} {
+		held, audit := coordmemory.NewFleet(), &audits{}
+		stop := call(t, surface(t, held, &audits{}), admin(), http.MethodPut, complained, "")
+		quicker := func() {
+			standing, _, _ := held.EmailStop(t.Context())
+			if lifted, err := held.DeleteEmailStop(t.Context(), standing.Version); err != nil || !lifted {
+				t.Errorf("DeleteEmailStop = (%v, %v)", lifted, err)
+			}
+		}
+		store := raced{Fleet: held, read: quicker}
+		if method == http.MethodDelete {
+			store = raced{Fleet: held, lift: quicker}
+		}
+		got := call(t, surface(t, store, audit), admin(), method, complained, stop.etag)
+		if got.status != want.status || got.body["error"] != want.code {
+			t.Errorf("%s was answered %+v, want %d %s", method, got, want.status, want.code)
+		}
+		if rec := audit.last(t, 1); rec.Outcome != types.AuditRefused || rec.Refusal != want.code {
+			t.Errorf("%s was audited as %+v", method, rec)
+		}
+		if _, stands, _ := held.EmailStop(t.Context()); stands {
+			t.Errorf("after %s a stop stands", method)
+		}
+	}
+}
+
+// lost is a store that doesn't answer: its reads fail, or its writes land and nobody hears.
 type lost struct {
 	*coordmemory.Fleet
-	reads bool
+	reads, writes bool
 }
 
 var errAway = errors.New("the store is away")
@@ -286,13 +347,19 @@ func (s lost) EmailStop(ctx context.Context) (coord.EmailStop, bool, error) {
 }
 
 func (s lost) CreateEmailStop(ctx context.Context, stop coord.EmailStop) (coord.EmailStop, bool, error) {
-	_, _, _ = s.Fleet.CreateEmailStop(ctx, stop)
-	return coord.EmailStop{}, false, errAway
+	written, created, err := s.Fleet.CreateEmailStop(ctx, stop)
+	if s.writes {
+		return coord.EmailStop{}, false, errAway
+	}
+	return written, created, err
 }
 
 func (s lost) DeleteEmailStop(ctx context.Context, version uint64) (bool, error) {
-	_, _ = s.Fleet.DeleteEmailStop(ctx, version)
-	return false, errAway
+	lifted, err := s.Fleet.DeleteEmailStop(ctx, version)
+	if s.writes {
+		return false, errAway
+	}
+	return lifted, err
 }
 
 // A STORE THAT DOESN'T ANSWER IS SAID SO, never taken for a stop or for none: a write that was
@@ -302,31 +369,32 @@ func (s lost) DeleteEmailStop(ctx context.Context, version uint64) (bool, error)
 func TestAStoreThatDoesNotAnswerIsNoStopAndNoLift(t *testing.T) {
 	t.Parallel()
 	for name, tc := range map[string]struct {
-		store   emailapi.Store
+		stands  bool // whether email is stopped already
+		over    func(held *coordmemory.Fleet) emailapi.Store
 		method  string
 		outcome types.AuditOutcome
 	}{
-		"a stop whose answer is lost": {lost{Fleet: coordmemory.NewFleet()}, http.MethodPut, types.AuditUnknown},
-		"a lift that reads nothing":   {lost{Fleet: coordmemory.NewFleet(), reads: true}, http.MethodDelete, types.AuditFailed},
-		"a stop without a store":      {nil, http.MethodPut, types.AuditFailed},
-		"a lift without a store":      {nil, http.MethodDelete, types.AuditFailed},
+		"a stop whose answer is lost": {false, func(held *coordmemory.Fleet) emailapi.Store { return lost{Fleet: held, writes: true} },
+			http.MethodPut, types.AuditUnknown},
+		"a stop beside one that can't be read": {true, func(held *coordmemory.Fleet) emailapi.Store { return lost{Fleet: held, reads: true} },
+			http.MethodPut, types.AuditFailed},
+		"a lift that reads nothing": {true, func(held *coordmemory.Fleet) emailapi.Store { return lost{Fleet: held, reads: true} },
+			http.MethodDelete, types.AuditFailed},
+		"a lift whose answer is lost": {true, func(held *coordmemory.Fleet) emailapi.Store { return lost{Fleet: held, writes: true} },
+			http.MethodDelete, types.AuditUnknown},
+		"a stop without a store": {false, func(*coordmemory.Fleet) emailapi.Store { return nil }, http.MethodPut, types.AuditFailed},
+		"a lift without a store": {true, func(*coordmemory.Fleet) emailapi.Store { return nil }, http.MethodDelete, types.AuditFailed},
 	} {
-		audit := &audits{}
-		got := call(t, surface(t, tc.store, audit), admin(), tc.method, complained, `"1"`)
+		held, audit, ifMatch := coordmemory.NewFleet(), &audits{}, ""
+		if tc.stands {
+			ifMatch = call(t, surface(t, held, &audits{}), admin(), http.MethodPut, complained, "").etag
+		}
+		got := call(t, surface(t, tc.over(held), audit), admin(), tc.method, complained, ifMatch)
 		if got.status != http.StatusServiceUnavailable || got.body["detail"] == "" {
 			t.Errorf("%s was answered %+v, want 503 with what it means", name, got)
 		}
 		if rec := audit.last(t, 1); rec.Outcome != tc.outcome {
 			t.Errorf("%s was audited as %+v, want %s", name, rec, tc.outcome)
 		}
-	}
-	held := coordmemory.NewFleet()
-	audit := &audits{}
-	stop := call(t, surface(t, held, &audits{}), admin(), http.MethodPut, complained, "")
-	if got := call(t, surface(t, lost{Fleet: held}, audit), admin(), http.MethodDelete, "", stop.etag); got.status != http.StatusServiceUnavailable {
-		t.Errorf("a lift whose answer is lost was answered %+v", got)
-	}
-	if rec := audit.last(t, 1); rec.Outcome != types.AuditUnknown {
-		t.Errorf("a lift whose answer is lost was audited as %+v, want unknown", rec)
 	}
 }

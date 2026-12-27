@@ -15,10 +15,9 @@
   - `internal/atlasdomain.TestOnlyTheEngineRecordsAnIntegrationsRead`
   - `internal/atlasdomain.TestAReadsRetirementIsTheEntrysDenialAndALaterReadRestoresIt`
   - `internal/atlas.TestAnIntegrationDeniesOnlyTheEntryItself`
-  - `internal/cloudflare.TestTheAtlasReadsEveryNameAndCertificate`
-  - `internal/cloudflare.TestNoCredentialShapeReachesTheAtlasFromCloudflare`
-  - `internal/cloudflare.TestAPartialReadFailsWhole`
-  - `internal/cloudflare.TestOnePassListsTheZonesOnce`
+  - `internal/googlecloud.TestTheAtlasReadsProjectsAndWhatTheirServicesSay`
+  - `internal/googlecloud.TestNoCredentialShapeReachesTheAtlasFromGoogleCloud`
+  - `internal/module/atlasread.TestAProgramsEntriesAreTheConnectionsClaims`
   - `internal/redact/redacttest.TestEveryShapeIsAKnownCredential`
   - `internal/atlas/collect.TestAnAskIsHonouredOnlyOnceTheFloorHasPassed`
   - `internal/atlas/collect.TestAnAskNothingWaitsOnIsDropped`
@@ -28,7 +27,7 @@
 
 ## The decision
 
-**An integration's read of the atlas is its own fleet duty**, `atlas-collect`, claimed per tick like the reconcile loop and re-claimed before every source, on the company's `atlas.refresh_interval_seconds` (an hour by default, never under five minutes). It reads each connected integration's vendor whole, under the access the company's own credential already holds, and is never told what changed. The reconcile loop's cadence is tuned to catching access somebody revoked, its failures are findings about seats, and its contract forbids a write on a converged pass; an inventory read has a different cost, a different failure meaning and a different cadence, so it runs apart, and where the two read one listing (Cloudflare's zones) the duty repeats one cheap call an hour.
+**An integration's read of the atlas is its own fleet duty**, `atlas-collect`, claimed per tick like the reconcile loop and re-claimed before every source, on the company's `atlas.refresh_interval_seconds` (an hour by default, never under five minutes). It reads each connected integration's vendor whole, under the access the company's own credential already holds, and is never told what changed. The reconcile loop's cadence is tuned to catching access somebody revoked, its failures are findings about seats, and its contract forbids a write on a converged pass; an inventory read has a different cost, a different failure meaning and a different cadence, so it runs apart, and where the two read one listing (Scaleway's projects) the duty repeats one cheap call an hour.
 
 **A read records only what changed.** The duty reads every live claim the atlas log holds in the integration's voice, diffs the read against it, and publishes one `read` record per entry whose claims moved: the claims on it that are new or changed, and the slots of the voice's earlier claims the read no longer holds, which the log withdraws into the entry's history. An unchanged read writes nothing, so an hourly read of thousands of names costs the log nothing an hour. An entry the read lists is recorded whole and at once: a slot the read no longer holds on it is a change the vendor reported, never a skipped row.
 
@@ -38,7 +37,7 @@
 
 **A person may ask for a read, and the floor is the duty's.** A holder of the atlas asks that one source be read now (`atlas_refresh`). The ask is a record of its own in the coordination store, apart from the standing the duty rewrites whole on every visit, so it is made on any node and never lost to a visit in flight. The duty reads a source someone asked for on its next tick once five minutes have passed since the source's last attempt, the floor of the refresh interval, and drops the ask when the read is made, when a read already answered it, or when the company no longer connects the source. The tool refuses an ask inside the floor with the instant it is honoured from, and the duty holds the same floor itself, so neither a second surface nor a record written by hand reads a vendor more often than the smallest cadence a company may set. An agent cannot ask: a read is spent against the company's rate limit at the vendor.
 
-**Every value a source reports is typed, and a credential has nowhere to go.** A source maps a vendor's answer into the vocabulary's grammars through one builder, which refuses a value or a key shaped like a credential and counts what it refused by where it sat, never by what it was. A source reads no field nobody mapped: Cloudflare's TXT records, comments and tags are never decoded. A corpus of every shape the redaction pass knows, planted in every field a vendor's answer carries, reaches no read.
+**Every value a source reports is typed, and a credential has nowhere to go.** A source maps a vendor's answer into the vocabulary's grammars through one builder, which refuses a value or a key shaped like a credential and counts what it refused by where it sat, never by what it was. A source reads no field nobody mapped: a zone's TXT records are never decoded. A corpus of every shape the redaction pass knows, planted in every field a vendor's answer carries, reaches no read.
 
 ## Why the obvious alternative is wrong
 
@@ -56,4 +55,4 @@
 
 ## What this does not decide
 
-Which vendors beyond Cloudflare are read, and what each reads, which each source decides with its own tests. Whether a source reads more under an identity made for the atlas, which a later record decides. How a source's standing is drawn, which the dashboard's design reference states.
+Which vendors are read, and what each reads, which each source decides with its own tests. Whether a source reads more under an identity made for the atlas, which a later record decides. How a source's standing is drawn, which the dashboard's design reference states.

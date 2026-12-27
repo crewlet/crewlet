@@ -83,31 +83,66 @@ func TestALastWordIsHeard(t *testing.T) {
 	}
 }
 
-// TestAClientThatLeftIsKnownToHaveLeft: over TCP an answer to a closed connection seems to
-// go out, so the door would think that the client has it.
-func TestAClientThatLeftIsKnownToHaveLeft(t *testing.T) {
-	client, conn := loopback(t)
-	door := &record{}
-	door.message = func(ctx context.Context, envelope Envelope, message io.Reader) Answer {
-		answer := door.read(envelope, message)
-		_ = client.Close()
-		<-ctx.Done()
-		return answer
-	}
-	done := make(chan error, 1)
-	go func() { done <- mx.Serve(t.Context(), conn, here, door) }()
-	d := newDialog(t, client)
+// withData is a talk over TCP as far as it takes a message, seen from the client.
+func withData(t *testing.T, door Door) (d *dialog, client *net.TCPConn, done <-chan error) {
+	t.Helper()
+	near, conn := loopback(t)
+	ended := make(chan error, 1)
+	go func() { ended <- mx.Serve(t.Context(), conn, here, door) }()
+	d = newDialog(t, near)
 	d.hears("220 ")
 	d.says("HELO client.example")
 	d.hears("250 ")
-	d.says("MAIL FROM:<>")
-	d.hears("250 ")
-	d.says("RCPT TO:<maya@mx.example.com>")
-	d.hears("250 ")
-	d.says("DATA")
-	d.hears("354 ")
-	d.says(".")
-	if err := <-done; !errors.Is(err, errGone) || door.unheard != 1 {
-		t.Errorf("Serve says %v, and the door was told %d times that nobody heard it; want that the client left, and once", err, door.unheard)
+	d.says("MAIL FROM:<>", "RCPT TO:<maya@mx.example.com>", "DATA")
+	d.hears("250 ", "250 ", "354 ")
+	return d, near.(*net.TCPConn), ended
+}
+
+// TestAClientThatLeftIsKnownToHaveLeft: over TCP an answer to a closed connection seems to
+// go out, so the door would think that the client has it. One that has only closed its own
+// side may still listen. Nobody can tell the two apart, so it hears what the door says by
+// then, and the door is told that nobody may have.
+func TestAClientThatLeftIsKnownToHaveLeft(t *testing.T) {
+	for name, test := range map[string]struct {
+		leaves func(*net.TCPConn)
+		hears  string
+	}{
+		"closed":         {leaves: func(c *net.TCPConn) { _ = c.Close() }},
+		"reset":          {leaves: func(c *net.TCPConn) { _ = c.SetLinger(0); _ = c.Close() }},
+		"closed by half": {leaves: func(c *net.TCPConn) { _ = c.CloseWrite() }, hears: "250 2.0.0 Taken\r\n"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			whole := make(chan struct{})
+			door := &record{}
+			door.message = func(ctx context.Context, envelope Envelope, message io.Reader) Answer {
+				answer := door.read(envelope, message)
+				close(whole)
+				<-ctx.Done()
+				return answer
+			}
+			d, client, done := withData(t, door)
+			d.says(".")
+			<-whole
+			test.leaves(client)
+			if err := <-done; !errors.Is(err, errGone) || door.unheard != 1 {
+				t.Errorf("Serve says %v, and the door was told %d times that nobody heard it; want that the client left, and once", err, door.unheard)
+			}
+			if heard, _ := io.ReadAll(d.in); string(heard) != test.hears {
+				t.Errorf("behind its message the client hears %q, want %q", heard, test.hears)
+			}
+		})
+	}
+}
+
+// TestAClientThatHasSaidAllStillListens: one that sends its QUIT along, and then says that
+// nothing more comes, is not gone. It has its answers.
+func TestAClientThatHasSaidAllStillListens(t *testing.T) {
+	door := &record{}
+	d, client, done := withData(t, door)
+	d.says(".", "QUIT")
+	_ = client.CloseWrite()
+	d.hears("250 2.0.0 Taken", "221 ")
+	if err := <-done; err != nil || door.unheard != 0 {
+		t.Errorf("Serve says %v, and the door was told %d times that nobody heard it; want nothing of both", err, door.unheard)
 	}
 }

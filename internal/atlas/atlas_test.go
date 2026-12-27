@@ -297,7 +297,7 @@ func TestNoConfidenceIsChosenByTheCaller(t *testing.T) {
 		atlas.SettingsSource("r1"):                             atlas.WordConfirmed,
 		atlas.RecordSource(atlas.RecordGitlet):                 atlas.WordConfirmed,
 		atlas.PersonSource("ada"):                              atlas.WordConfirmed,
-		atlas.IntegrationSource("cloudflare"):                  atlas.WordConfirmed,
+		atlas.IntegrationSource("scaleway"):                    atlas.WordConfirmed,
 		atlas.AgentSource("sre", "t1", atlas.EvidenceCall):     atlas.WordLikely,
 		atlas.AgentSource("sre", "t1", atlas.EvidenceFile):     atlas.WordLikely,
 		atlas.AgentSource("sre", "t1", atlas.EvidenceNone):     atlas.WordUnconfirmed,
@@ -408,11 +408,11 @@ func TestAnEntryTheEngineNamesIsDeclaredWhereItIsNamed(t *testing.T) {
 // names no vendor is refused.
 func TestACertificateIsKeyedByItsVendorsIdentifier(t *testing.T) {
 	t.Parallel()
-	r, err := atlas.NewRef(atlas.KindCertificate, "cloudflare/3822ff90-ea29-44df-9e55-21300bb9419b")
-	if err != nil || r.Key != "cloudflare/3822ff90-ea29-44df-9e55-21300bb9419b" {
+	r, err := atlas.NewRef(atlas.KindCertificate, "scaleway/3822ff90-ea29-44df-9e55-21300bb9419b")
+	if err != nil || r.Key != "scaleway/3822ff90-ea29-44df-9e55-21300bb9419b" {
 		t.Fatalf("a certificate under its vendor: %v, %v", r, err)
 	}
-	for _, key := range []string{"3822ff90-ea29-44df-9e55-21300bb9419b", "Nobody/3822ff90", "cloudflare/", "cloudflare"} {
+	for _, key := range []string{"3822ff90-ea29-44df-9e55-21300bb9419b", "Nobody/3822ff90", "scaleway/", "scaleway"} {
 		if _, err := atlas.NewRef(atlas.KindCertificate, key); !errors.Is(err, atlas.ErrInvalid) {
 			t.Errorf("certificate key %q: %v, want ErrInvalid", key, err)
 		}
@@ -448,19 +448,19 @@ func TestAnIntegrationDeniesOnlyTheEntryItself(t *testing.T) {
 	t.Parallel()
 	m := must(t)
 	host := atlas.MustRef(atlas.KindHostname, "api.acme.example")
-	cloudflare := atlas.IntegrationSource("cloudflare")
-	exists := m(atlas.Exists(host, cloudflare, now))
+	scaleway := atlas.IntegrationSource("scaleway")
+	exists := m(atlas.Exists(host, scaleway, now))
 	retired := exists
 	retired.Denied = true
 	if err := retired.Validate(); err != nil {
 		t.Errorf("an integration's retirement of an entry: %v", err)
 	}
-	url := m(atlas.Says(host, atlas.FactURL, "https://api.acme.example", cloudflare, now))
+	url := m(atlas.Says(host, atlas.FactURL, "https://api.acme.example", scaleway, now))
 	url.Denied = true
 	if err := url.Validate(); err == nil {
 		t.Error("an integration denied a fact, which it withdraws instead")
 	}
-	zone := m(atlas.Relates(host, atlas.RelationInZone, atlas.MustRef(atlas.KindDomain, "acme.example"), cloudflare, now))
+	zone := m(atlas.Relates(host, atlas.RelationInZone, atlas.MustRef(atlas.KindDomain, "acme.example"), scaleway, now))
 	zone.Denied = true
 	if err := zone.Validate(); err == nil {
 		t.Error("an integration denied a relation, which it withdraws instead")
@@ -471,7 +471,7 @@ func TestAnIntegrationDeniesOnlyTheEntryItself(t *testing.T) {
 	if _, err := atlas.Dispute(exists, agent, now); err != nil {
 		t.Errorf("an agent's dispute of an entry: %v", err)
 	}
-	if _, err := atlas.Dispute(exists, cloudflare, now); err == nil {
+	if _, err := atlas.Dispute(exists, scaleway, now); err == nil {
 		t.Error("an integration disputed an entry")
 	}
 }
@@ -482,12 +482,12 @@ func TestAnIntegrationDeniesOnlyTheEntryItself(t *testing.T) {
 func TestAVendorTheEngineDoesNotKnowIsAConnectionsAlone(t *testing.T) {
 	t.Parallel()
 	for word, want := range map[string][3]bool{ // valid, known, connectable
-		"cloudflare": {true, true, true},
-		"acme_desk":  {true, false, true},
-		"other":      {true, true, false},
-		"gitlet":     {true, true, false},
-		"mcp":        {true, false, false},
-		"Acme":       {}, "acme__desk": {}, "acme-desk": {}, "": {}, "9desk": {}, "acme_": {},
+		"scaleway":  {true, true, true},
+		"acme_desk": {true, false, true},
+		"other":     {true, true, false},
+		"gitlet":    {true, true, false},
+		"mcp":       {true, false, false},
+		"Acme":      {}, "acme__desk": {}, "acme-desk": {}, "": {}, "9desk": {}, "acme_": {},
 		strings.Repeat("a", 41): {},
 	} {
 		v := atlas.Vendor(word)

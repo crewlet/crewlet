@@ -170,10 +170,9 @@ type Company struct {
 	// node is asked, never treating the seat as standing nowhere. A function,
 	// so an epoch copied whole copies no lock.
 	roster func() codeRoster
-	// emailRules is what the rules of email say against this epoch's settings
-	// ([Company.emailFaults]), asked at the first question and stamped at install. Nil when
-	// never installed. A function, as roster is.
-	emailRules func() error
+	// emailRules is each rule of email that this epoch's settings break, none where they keep
+	// them all ([Engine.emailRulesOf]), stamped at install. A function, as roster is.
+	emailRules func() []EmailOff
 	// catalogue is the sandbox catalogue this epoch was built with
 	// ([buildSandbox]): cells, runners, engine-wide setup steps and the
 	// default turn cap. Nil where the company reaches no cell.

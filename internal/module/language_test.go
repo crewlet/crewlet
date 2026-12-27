@@ -566,6 +566,58 @@ func TestAMomentIsReadByItsForm(t *testing.T) {
 	}
 }
 
+// TestACredentialIsReadWhole holds that every value of a credential comes from
+// one answer: one that lacks any brings none, and a part is read out of the text
+// all of them are held as.
+func TestACredentialIsReadWhole(t *testing.T) {
+	at := func(path string) Path {
+		p, err := ParsePath(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	session := &Issued{Parts: []Kept{{Name: "key", From: at("out.id")}, {Name: "secret", From: at("out.secret")}, {Name: "token", From: at("header.X-Token")}}}
+	answer := func(body, token string) Doc {
+		return Doc{Body: Decode(body), Header: func(string) (string, bool) { return token, token != "" }}
+	}
+	text, lacks := session.Read(answer(`{"out": {"id": 12345678901234567890, "secret": "a\"b<c>&"}}`, "t"))
+	if !lacks.IsZero() {
+		t.Fatalf("a whole answer lacks %s", lacks)
+	}
+	for part, want := range map[string]string{"key": "12345678901234567890", "secret": `a"b<c>&`, "token": "t"} {
+		if got, ok := session.Part(text, part); !ok || got != want {
+			t.Errorf("the part %s is %q, %t: the answer had %q", part, got, ok, want)
+		}
+	}
+	for _, none := range []string{"", "id", "Key"} {
+		if got, ok := session.Part(text, none); ok {
+			t.Errorf("a credential without the part %q gave %q for it", none, got)
+		}
+	}
+	if got, ok := session.Part("no such text", "key"); ok {
+		t.Errorf("a text that holds no parts gave %q", got)
+	}
+	for body, want := range map[string]string{`{"out": {"id": "a"}}`: "out.secret", `{"out": {"id": "a", "secret": ""}}`: "out.secret", `{}`: "out.id"} {
+		if text, lacks := session.Read(answer(body, "t")); text != "" || lacks.String() != want {
+			t.Errorf("%s brought %q and lacks %q: it has nothing at %s", body, text, lacks, want)
+		}
+	}
+	one := &Issued{Value: at("out.token")}
+	if text, lacks := one.Read(answer(`{"out": {"token": "abc"}}`, "")); text != "abc" || !lacks.IsZero() {
+		t.Errorf("one value was read as %q, and lacks %q", text, lacks)
+	}
+	if text, lacks := one.Read(answer(`{"out": {}}`, "")); text != "" || lacks.String() != "out.token" {
+		t.Errorf("an answer without it brought %q and lacks %q", text, lacks)
+	}
+	if got, ok := one.Part("abc", ""); !ok || got != "abc" {
+		t.Errorf("one value is its own text, and was read as %q, %t", got, ok)
+	}
+	if _, ok := one.Part("abc", "key"); ok {
+		t.Error("one value has no parts, and one of them was read")
+	}
+}
+
 // TestABusyAnswerSaysHowLong holds which header counts: the standard one, then
 // the vendor's own in the definition's order.
 func TestABusyAnswerSaysHowLong(t *testing.T) {

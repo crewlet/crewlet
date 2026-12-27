@@ -534,10 +534,13 @@ export function refusedSentence(entry: Record<string, unknown>): string {
     case "key":
       return `${subject}: ${value} is how another system finds it, and changing it ${grant}.`;
     // A GRANT THE SEAT'S ROLE CARRIES: `health_tools` hands a seat the
-    // administrator's view of the deployment, so whether a seat holds it is
+    // administrator's view of the deployment, and `email_budget` a share of the
+    // emails every agent sends under one name, so what a seat holds of either is
     // the administrator's to decide, set or cleared.
     case "grant":
-      return `${subject}: ${value} gives the seat what only Admin access reads, so setting or clearing it ${grant}.`;
+      return value === "email_budget"
+        ? `${subject}: how many emails an agent may receive and send counts for the whole company, so changing it ${grant}.`
+        : `${subject}: ${value} gives the seat what only Admin access reads, so setting or clearing it ${grant}.`;
     // AN MCP LIMIT THE WRITE WOULD LIFT OR LOOSEN for the seat, by editing a
     // block or moving the seat out from under one: a lead may narrow what a
     // server lets their team do, never widen it, so `value` is the limit as

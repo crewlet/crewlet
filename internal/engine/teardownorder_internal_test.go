@@ -2,6 +2,7 @@ package engine
 
 import (
 	"go/ast"
+	"go/types"
 	"slices"
 	"testing"
 	"time"
@@ -145,36 +146,36 @@ func TestTheDutiesStopBeforeTheirLeasesAndTheLogs(t *testing.T) {
 	}
 }
 
-// A NODE THAT DRAINS TAKES NO NEW EMAIL BEFORE ANYTHING IT WAITS FOR, and what a step has in
-// hand is waited out in the drain, whose bound is the stop's caller's, since the teardown
-// has no time for it.
+// A NODE THAT DRAINS TAKES NO NEW EMAIL BEFORE ANYTHING IT WAITS FOR, and waits for what a
+// step has in hand beside the wait for turns, whose minute it is: before it, it would hold up
+// all that follows, and the teardown has no time for it.
 //
-// Mutation: move leaveEmail behind the wait for turns, or awaitEmail into the teardown.
+// Mutation: move leaveEmail behind the wait for turns, awaitEmail before it or into the
+// teardown.
 func TestADrainLeavesEmailBeforeItWaitsForTurns(t *testing.T) {
 	t.Parallel()
-	order := callsIn(t, "Drain")
-	left, waits := slices.Index(order, "leaveEmail"), slices.Index(order, "UntilHurried")
-	if left < 0 || waits < 0 || left > waits {
-		t.Errorf("the drain calls %v, want leaveEmail before its first wait, UntilHurried", order)
-	}
-	awaited := false
+	var order []string
 	for _, file := range enginePackage(t) {
 		for _, decl := range file.Decls {
-			fn, ok := decl.(*ast.FuncDecl)
-			if !ok || !receiverIsEngine(fn) || fn.Name.Name != "Drain" {
-				continue
+			if fn, ok := decl.(*ast.FuncDecl); ok && receiverIsEngine(fn) && fn.Name.Name == "Drain" {
+				ast.Inspect(fn.Body, func(n ast.Node) bool {
+					if call, ok := n.(*ast.CallExpr); ok {
+						order = append(order, types.ExprString(call.Fun))
+					}
+					return true
+				})
 			}
-			ast.Inspect(fn.Body, func(n ast.Node) bool {
-				if call, ok := n.(*ast.CallExpr); ok {
-					name, ok := call.Fun.(*ast.Ident)
-					awaited = awaited || ok && name.Name == "awaitEmail"
-				}
-				return true
-			})
 		}
 	}
-	if !awaited {
-		t.Error("the drain ends without waiting for what a step of email has in hand")
+	at := -1
+	for _, call := range []string{"e.leaveEmail", "e.UntilHurried", "e.node.Drain", "awaitEmail"} {
+		next := slices.Index(order, call)
+		if next <= at {
+			t.Errorf("the drain calls %v, want e.leaveEmail before its first wait, e.UntilHurried, and awaitEmail "+
+				"after the one for turns, e.node.Drain", order)
+			break
+		}
+		at = next
 	}
 }
 

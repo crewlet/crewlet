@@ -3,8 +3,10 @@
 import type { ReactNode } from "react";
 import { Callout, CodeBlock, Disclosure, InlineCode, Section } from "@crewlethq/ui";
 import {
+  AtSignGlyph,
   CodeGlyph,
   ExternalLinkGlyph,
+  GitMergeGlyph,
   GlobeGlyph,
   KeyGlyph,
   ListChecksGlyph,
@@ -97,6 +99,18 @@ export function Asks({ asks, also = false }: { asks: ModuleAsks; also?: boolean 
           </p>
         </Row>
       )}
+      {asks.jobs.includes("code_host") && (
+        <Row
+          glyph={<GitMergeGlyph size="sm" aria-hidden />}
+          title={title("Answers for your company's code")}
+        >
+          <p>
+            Crewlet reads your repositories, changes and checks through it, as your agents. What it
+            says decides whether a merge or a deployment they ask for can go ahead, and the merge is
+            made through it.
+          </p>
+        </Row>
+      )}
       {asks.servers.length > 0 && (
         <Row glyph={<ServerGlyph size="sm" aria-hidden />} title={title("Connects agents to")}>
           {asks.servers.map((name) => (
@@ -113,6 +127,19 @@ export function Asks({ asks, also = false }: { asks: ModuleAsks; also?: boolean 
               {s.label}, {s.agents ? "one for each agent" : "one for the company"}
             </p>
           ))}
+        </Row>
+      )}
+      {asks.people && (
+        <Row
+          glyph={<AtSignGlyph size="sm" aria-hidden />}
+          title={title("Asks each of your people for")}
+        >
+          <p>{asks.people.label}</p>
+          {asks.people.mention && (
+            <p>
+              Your agents name them there as <InlineCode>{asks.people.mention}</InlineCode>
+            </p>
+          )}
         </Row>
       )}
       {asks.box.length > 0 && (

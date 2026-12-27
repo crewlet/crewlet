@@ -306,7 +306,7 @@ var keyed = map[OrgKind][]string{
 //
 // `email_budget` is how much an agent may take of what every agent shares: the
 // company's emails, and the standing of its one mail domain with other mail
-// servers.
+// servers. A removal takes it along: the seat added again is a new one.
 var granting = map[OrgKind][]string{
 	OrgSeat: {"email_budget", "health_tools"},
 }

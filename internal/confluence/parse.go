@@ -637,12 +637,9 @@ func storageOf(content map[string]any) string {
 //
 // The walk itself is [org.Organization.LeadsBy] — which seat owns a scope is
 // a question about the org chart, and this third-party app's only contribution is
-// naming the field and reporting what the walk found in its own vocabulary.
+// reporting what the walk found in its own vocabulary.
 func LeadsFrom(o *org.Organization) map[string]string {
-	leads, report := o.LeadsBy(org.Scope{
-		OfUnit: func(u *org.Unit) string { return u.Space },
-		OfRole: func(r *org.Role) string { return r.Space },
-	})
+	leads, report := o.LeadsBy(org.SpaceScope)
 	for _, unled := range report.Unled {
 		log.Warn("confluence_space_has_no_lead", "unit", unled.Unit, "space", unled.Scope)
 	}

@@ -4,6 +4,7 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/hex"
+	"encoding/json"
 	"regexp"
 	"slices"
 	"time"
@@ -201,12 +202,55 @@ func (m Make) New() string {
 // never sealed, and asked for again before it ends.
 type Issued struct {
 	Request Request
-	Value   Path
+
+	// Value is where the answer says it. A credential that is several values,
+	// good only together, has Parts in its place, and a place then names one
+	// of them (`agent.session.key`).
+	Value Path
+	Parts []Kept
 
 	// Expires is where the answer says when it ends, read by [Ends], and
 	// Lasts how long it lives where the answer never says. One of the two.
 	Expires Path
 	Lasts   time.Duration
+}
+
+// Read is the credential an answer brings, as the one text it is held as, or
+// the path the answer has nothing at.
+//
+// PARTS ARE ONE TEXT, a JSON object of them: whoever holds it, hands it on or
+// compares it has all of one answer, never one part of it beside another's.
+func (i *Issued) Read(answer Doc) (text string, lacks Path) {
+	if len(i.Parts) == 0 {
+		if text, _ = i.Value.First(answer); text == "" {
+			return "", i.Value
+		}
+		return text, Path{}
+	}
+	parts := make(map[string]string, len(i.Parts))
+	for _, p := range i.Parts {
+		v, _ := p.From.First(answer)
+		if v == "" {
+			return "", p.From
+		}
+		parts[p.Name] = v
+	}
+	whole, _ := json.Marshal(parts) // texts always encode
+	return string(whole), Path{}
+}
+
+// Part is the part of that name of a credential's text ([Issued.Read]), and the
+// text itself of one that has no parts, where no name is given.
+func (i *Issued) Part(text, name string) (string, bool) {
+	if len(i.Parts) == 0 {
+		return text, name == ""
+	}
+	var parts map[string]string
+	if json.Unmarshal([]byte(text), &parts) != nil {
+		return "", false
+	}
+	v, ok := parts[name]
+	return v, ok
 }
 
 // Check is a request made with the credentials as they are, and what its
@@ -255,7 +299,7 @@ type Account struct {
 	Shared bool
 }
 
-// Kept is where a kept value stands in an answer.
+// Kept is where a kept value, or one part of a credential, stands in an answer.
 type Kept struct {
 	Name string
 	From Path
@@ -267,6 +311,7 @@ const (
 	maxTodo      = 12
 	maxSettings  = 40
 	maxKeeps     = 24
+	maxParts     = 8
 	maxOptions   = 64
 	maxLabel     = 60
 	maxHint      = 160
@@ -376,7 +421,11 @@ func (a at) only() *Only {
 	return o
 }
 
-func (a at) shape() *Shape {
+func (a at) shape() *Shape { return a.shapeIn("") }
+
+// shapeIn is a shape whose pattern is read with flags, as a pattern begins with
+// them: `(?i)`.
+func (a at) shapeIn(flags string) *Shape {
 	var s Shape
 	a.object(keys{
 		"pattern": func(v at) {
@@ -386,7 +435,7 @@ func (a at) shape() *Shape {
 			}
 			// Held whole, so an author who leaves out the anchors has not
 			// let a value through that only contains a good one.
-			re, err := regexp.Compile(`\A(?:` + p + `)\z`)
+			re, err := regexp.Compile(flags + `\A(?:` + p + `)\z`)
 			if err != nil {
 				v.fail("is no pattern: %s", err)
 				return
@@ -432,10 +481,16 @@ func (a at) issued(half half) *Issued {
 	var i Issued
 	known := a.requestKeys(&i.Request, spot{half: half})
 	known["value"] = func(v at) { i.Value = v.pathInto() }
+	known["parts"] = func(v at) {
+		v.named(maxParts, func(name string, v at) { i.Parts = append(i.Parts, Kept{Name: name, From: v.pathInto()}) })
+	}
 	known["expires"] = func(v at) { i.Expires = v.pathInto() }
 	known["lasts"] = func(v at) { i.Lasts = v.span(time.Minute, 24*time.Hour) }
-	a.object(known, "value")
+	a.object(known)
 	a.request(&i.Request, half)
+	if i.Value.IsZero() == (len(i.Parts) == 0) {
+		a.fail("needs one of value, where the answer says the credential, and parts, for one that is several values")
+	}
 	if i.Expires.IsZero() == (i.Lasts == 0) {
 		a.fail("needs one of expires, where the answer says when it ends, and lasts")
 	}
