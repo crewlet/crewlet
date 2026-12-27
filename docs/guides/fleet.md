@@ -1036,8 +1036,10 @@ lease lapses or is released. A rolling deploy converges that way.
   hands it back rather than acknowledge it for the whole fleet
   (`inbound_deferred` and `delivery_passed`, both at `INFO`). So does a
   delivery from a first-party source the newer build added (a domain given a
-  wake feed, say) that the older node cannot parse (`reason=newer_source`); a
-  vendor's webhook nothing parses is acknowledged as before. Handed-back
+  wake feed, say) that the older node cannot parse (`reason=newer_source`), and
+  a delivery from an app connected since the settings this node runs
+  (`reason=newer_settings`), which says when the settings it was taken under
+  were activated. Any other webhook nothing parses is acknowledged. Handed-back
   deliveries return on the redelivery backoff (a second doubling to thirty) for
   the group's 25 deliveries, about ten minutes, and nothing steers them to a
   newer node, so early in a roll every one can go to an older node.
