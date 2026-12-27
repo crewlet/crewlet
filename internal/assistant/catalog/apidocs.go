@@ -10,6 +10,7 @@ import (
 
 	"github.com/crewlet/crewlet"
 	"github.com/crewlet/crewlet/internal/authz"
+	"github.com/crewlet/crewlet/internal/enginedocs"
 	"github.com/crewlet/crewlet/internal/iam"
 )
 
@@ -20,11 +21,11 @@ import (
 // (`| GET | /path | what it does |`), a table row or list item leading with it
 // (`| POST /iam/people | admin |`, `- POST /artifacts/{id}/tickets (…)`,
 // several methods on one path as `PUT`, `DELETE /path`), a heading naming it
-// (its section is the long form), and a mention in a sentence, which documents
-// a route only where nothing above does. The index is held to the mounted
-// route table in both directions (internal/api's
-// TestEveryAssistantRouteIsDocumented), so an undocumented or orphaned route
-// is a red build, not a model reading a guess.
+// (its section is the long form, as is the one a route's own row ends by
+// pointing at), and a mention in a sentence, which documents a route only
+// where nothing above does. The index is held to the mounted route table in
+// both directions (internal/api's TestEveryAssistantRouteIsDocumented), so an
+// undocumented or orphaned route is a red build, not a model reading a guess.
 
 // routeDoc is one route's documentation.
 type routeDoc struct {
@@ -32,7 +33,7 @@ type routeDoc struct {
 	// or the sentence that mentions it where nothing leads with it.
 	Summary string
 	// Heading and Section are the heading that names it and the text
-	// beneath it, where one does.
+	// beneath it, where one does, else those its row ends by pointing at.
 	Heading, Section string
 	// strong marks a summary from a line that leads with the route.
 	strong bool
@@ -52,6 +53,10 @@ var (
 	})
 	headingLine = sync.OnceValue(func() *regexp.Regexp {
 		return regexp.MustCompile(`^(#{1,6})\s`)
+	})
+	// longForm is where a row ends by pointing at its route's.
+	longForm = sync.OnceValue(func() *regexp.Regexp {
+		return regexp.MustCompile(`\(see \[[^\]]*\]\(#([^)]+)\)\)$`)
 	})
 	wildcard = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`\{[^}]*\}`) })
 	// mention is a route named in backticks anywhere in a line, with the
@@ -83,8 +88,12 @@ var referenceIndex = sync.OnceValue(func() map[string]routeDoc {
 })
 
 // indexReference reads a reference's routes.
+//
+// A SECTION A ROW POINTS AT IS ITS ROUTE'S ONLY WHERE ONE ANSWER HOLDS IT: a
+// longer one is about far more (every question's, every board's), and its start
+// says nothing of this route.
 func indexReference(md string) map[string]routeDoc {
-	out := map[string]routeDoc{}
+	out, points, sections := map[string]routeDoc{}, map[string]string{}, map[string]routeDoc{}
 	note := func(key, summary string, strong bool) {
 		doc := out[key]
 		if doc.Summary == "" || (strong && !doc.strong) {
@@ -103,18 +112,27 @@ func indexReference(md string) map[string]routeDoc {
 			continue
 		}
 		if m := tableRow().FindStringSubmatch(line); m != nil {
-			note(docKey(m[1]+" "+m[2]), strings.TrimSpace(m[3]), true)
-			continue
-		}
-		if m := headingRoute().FindStringSubmatch(line); m != nil {
-			key := docKey(m[2] + " " + strings.TrimSpace(m[3]))
-			doc := out[key]
-			if doc.Heading == "" {
-				doc.Heading = strings.TrimSpace(strings.TrimLeft(line, "# "))
-				doc.Section = section(lines[i+1:], len(m[1]))
-				out[key] = doc
+			key, summary := docKey(m[1]+" "+m[2]), strings.TrimSpace(m[3])
+			note(key, summary, true)
+			if at := longForm().FindStringSubmatch(summary); at != nil {
+				points[key] = at[1]
 			}
 			continue
+		}
+		if m := headingLine().FindStringSubmatch(line); m != nil {
+			under := routeDoc{Heading: strings.TrimSpace(strings.TrimLeft(line, "# ")),
+				Section: section(lines[i+1:], len(m[1]))}
+			if anchor := enginedocs.Anchor(under.Heading); sections[anchor].Heading == "" {
+				sections[anchor] = under
+			}
+			if m = headingRoute().FindStringSubmatch(line); m != nil {
+				key := docKey(m[2] + " " + strings.TrimSpace(m[3]))
+				if doc := out[key]; doc.Heading == "" {
+					doc.Heading, doc.Section = under.Heading, under.Section
+					out[key] = doc
+				}
+				continue
+			}
 		}
 		trimmed := strings.TrimSpace(line)
 		for _, at := range mention().FindAllStringSubmatchIndex(line, -1) {
@@ -131,6 +149,12 @@ func indexReference(md string) map[string]routeDoc {
 			for _, verb := range append(method().FindAllString(m[1], -1), m[2]) {
 				note(docKey(verb+" "+path), strings.Trim(trimmed, "|- "), strong)
 			}
+		}
+	}
+	for key, anchor := range points {
+		if doc, at := out[key], sections[anchor]; doc.Heading == "" && len(at.Section) <= docsBytes {
+			doc.Heading, doc.Section = at.Heading, at.Section
+			out[key] = doc
 		}
 	}
 	return out

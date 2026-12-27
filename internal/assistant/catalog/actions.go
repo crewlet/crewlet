@@ -85,6 +85,11 @@ type resource struct {
 	// Says, where set, is the summary in Summary's place where it turns on what the
 	// change sends: a restart that waits for nothing is another thing to approve.
 	Says func(s subject) wire.Phrase
+	// Noted, where set, is the note in Note's place, and Rows the rows in place of
+	// the diff's, where they turn on what the route answered when it was asked to
+	// check the change ([subject.checked]).
+	Noted func(s subject) wire.Phrase
+	Rows  func(s subject) changes
 	// Singleton is a resource there is one of, titled by its noun alone:
 	// the company configuration is not "company configuration Acme".
 	Singleton bool
@@ -193,16 +198,9 @@ var resources = []resource{
 			"does undone until it is started."),
 		Note: "What agents keep in boxes there, such as uncommitted changes, can't be reached while it " +
 			"is stopped. A node whose engine can't run is tried no more."},
-	{Path: "/fleet/settings/{node}", Noun: "the settings of",
-		Says: nodeOrderSays("the turns it runs", "then restarts with the changed file.",
-			"It goes although another node is away, the fleet's broker needs this one or no other node "+
-				"does what it gives up, which can leave the company unable to write until enough nodes are "+
-				"back, lose for good the messages that only this node's copy holds, or leave undone what "+
-				"only this node did."),
-		Note: "A node that isn't at work with it within 10 minutes goes back to the file it had. Where the " +
-			"change may keep everybody out, so does one that nobody then has keep it. A node whose engine " +
-			"can't run is started with it at once, and one that is stopped tries it once it is started."},
-	{Path: "/fleet/settings/{node}/keep", Action: "keep the changed settings of", Noun: "node",
+	{Path: "/fleet/settings/{node}", Noun: "node settings", Title: nodeSettingsTitle("Change", "settings", "save"),
+		Says: nodeSettingsSay, Noted: nodeSettingsNote, Rows: nodeSettingsRows},
+	{Path: "/fleet/settings/{node}/keep", Noun: "node", Title: nodeSettingsTitle("Keep", "changed settings", "keep"),
 		Summary: "It goes on with the settings it was changed to last, and doesn't go back to those it had."},
 	{Path: "/fleet/start/{node}", Says: func(subject) wire.Phrase {
 		return wire.Plain("If somebody stopped it, or its engine can't run, the next one is started now. " +
@@ -468,14 +466,18 @@ type described struct {
 }
 
 // subject is what a change is shown against beyond its route and its diff:
-// the body and the query it sends, the name a best-effort read of the record
-// it acts on answered ("#general"), or "" where nothing could be read, and
-// that record as a ref where its kind is known.
+// the body and the query it sends, what the route answered when it was asked to
+// check it (nil for one that takes no check, [Route.DryRun]), what its path
+// calls the record it acts on, where a person reads that ("node-b"), the name a
+// best-effort read of that record answered ("#general"), or "" where nothing
+// could be read, and the record as a ref where its kind is known.
 type subject struct {
-	body  map[string]any
-	query url.Values
-	named string
-	ref   wire.Phrase
+	body      map[string]any
+	query     url.Values
+	checked   any
+	addressed string
+	named     string
+	ref       wire.Phrase
 }
 
 // describe names the change req makes on route to the resource read as before
@@ -538,6 +540,9 @@ func describe(route Route, req string, creates bool, before, after any, s subjec
 	}
 	if res.Note != "" {
 		d.Note = wire.Plain(res.Note)
+	}
+	if res.Noted != nil {
+		d.Note = res.Noted(s)
 	}
 
 	gone, gonePaths := removedMembers(res, before, after, l)

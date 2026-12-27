@@ -197,6 +197,9 @@ describe("what can be changed", () => {
 /** The bar of the changes not made yet. */
 const bar = () => within(screen.getByRole("toolbar", { name: "Changes not made yet" }));
 
+/** What a screen reader was told last. */
+const announced = () => screen.getByRole("status", { name: "Announcements" }).textContent;
+
 describe("the changes put together", () => {
   // EACH ONE MADE RESTARTS THE NODE, so none is made as it is typed.
   // Mutations: ask the node as a change is added; keep one that was typed back.
@@ -226,6 +229,7 @@ describe("the changes put together", () => {
     expect(within(row("Room for the broker")).getByText("20 GiB")).toBeDefined();
     await press(screen.getByRole("button", { name: "Discard" }));
     expect(screen.queryByRole("row", { name: /^Room for the broker/ })).toBeNull();
+    expect(announced()).toBe("No changes left to make");
   });
 
   // THEY ARE NOWHERE ELSE that Ask Crewlet could read them, or add to them.
@@ -301,8 +305,8 @@ describe("the changes put together", () => {
     await waitFor(() => expect(location.hash).toBe("#/settings/nodes"));
   });
 
-  // Mutations: keep them after they were made, which makes them again; or say nothing of what the
-  // node does until the fleet is read again.
+  // Mutations: keep them after they were made, which makes them again; tell a screen reader that they
+  // were discarded; or say nothing of what the node does until the fleet is read again.
   test("are gone from the page once the node took them", async () => {
     let says = core1();
     let reads = 0;
@@ -325,6 +329,7 @@ describe("the changes put together", () => {
     ]);
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(screen.queryByRole("toolbar", { name: "Changes not made yet" })).toBeNull();
+    expect(announced()).toBe("No changes left to make");
     expect(screen.getByText("Being tried")).toBeDefined();
     expect(screen.getByText(/^Asked by ada/)).toBeDefined();
   });

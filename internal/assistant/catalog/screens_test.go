@@ -28,9 +28,14 @@ func TestEveryWriteToolNamesItsScreen(t *testing.T) {
 		"PUT /config/llm-providers/{id}": "#/settings/models",
 		"PUT /config/mcp-servers/{name}": "#/settings/mcp-tools",
 		"PATCH /config":                  "#/settings/config/revisions",
+
+		"PATCH /fleet/settings/{node}":     "#/settings/nodes/node-b/settings",
+		"POST /fleet/settings/{node}/keep": "#/settings/nodes/node-b/settings",
+		"POST /fleet/restart/{node}":       "#/settings/nodes/node-b",
+		"POST /fleet/broker/remove/{node}": "#/settings/nodes",
 	} {
 		link := catalog.ScreenOf(generic, map[string]any{"route": route,
-			"path": map[string]any{"id": "release", "name": "sentry"}})
+			"path": map[string]any{"id": "release", "name": "sentry", "node": "node-b"}})
 		if link == nil || link.Href != want {
 			t.Errorf("%s shows on %+v, want %s", route, link, want)
 		}
