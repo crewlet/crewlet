@@ -46,6 +46,9 @@ func generationReason(f statelog.GenerationFacts) string {
 		}
 		return "the log continued in " + held + "; it is followed from these rows' " +
 			"checkpoint and that generation's records are void" + skippedReason(f)
+	case statelog.ReanchorPassed:
+		return "a trim had gone past the rows of the node that re-anchored it, and no node had more; it is followed " +
+			"from these rows and the first record it held" + goneReason(f) + skippedReason(f)
 	case statelog.ReanchorRepeated:
 		reason := "the broker was restored from a copy older than this node's last reanchor " +
 			"of the log, before these rows had read its record; the log is followed from their " +

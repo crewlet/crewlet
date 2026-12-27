@@ -112,6 +112,8 @@ func WidestPositionsRecords() []PositionsWidest {
 		node.Domains[numbered(i, coord.MaxDomainNameBytes)] = coord.DomainPosition{
 			Seq: math.MaxUint64, Generation: math.MaxUint32, AppliedThrough: math.MaxUint64,
 			StreamCreatedAt: widestAt, CheckpointStoredAt: widestAt, OpenerSeq: math.MaxUint64, OpenerStoredAt: widestAt,
+			Stood: coord.StoodIn{StreamCreatedAt: widestAt, Generation: math.MaxUint32, Seq: math.MaxUint64,
+				StoredAt: widestAt},
 			SnapshotSeq:        math.MaxUint64,
 			SnapshotGeneration: math.MaxUint32, SnapshotAt: widestAt, Deferred: math.MinInt64,
 			LogDiverged: true}

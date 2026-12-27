@@ -20,7 +20,8 @@ import (
 )
 
 // losesItsRows takes node's replicated database away and the snapshots it keeps beside it, as a
-// lost volume does. With one left the node may take its rows from it, and then lacks nothing.
+// lost volume does. With one left the node may take its rows from it
+// ([TestANodeWithASnapshotOfItsOwnNeedsNoReanchor]).
 func losesItsRows(t *testing.T, node *config.Bootstrap) {
 	t.Helper()
 	for _, file := range []string{"", "-wal"} {
@@ -68,6 +69,9 @@ type replacedStage struct {
 
 	// older is B's rows from before the lost records, and before A's from before its reanchor.
 	older, before map[string][]byte
+	// wrote is where B's rows stood on the tracker's log, and findings how many the advisor's held.
+	wrote    statelog.Position
+	findings int
 }
 
 // stageBothInOneGeneration has A open a generation and B take its rows, by the engine's own transfer,
@@ -99,6 +103,7 @@ func stageBothInOneGeneration(t *testing.T) replacedStage {
 	}
 	retitle(t, eb, "op-b", "t-1", "on B at generation 1")
 	eb.core.Load().log.publishPositions(t.Context())
+	d.wrote, d.findings = trackerStands(eb), countRows(t, eb, `SELECT COUNT(*) FROM advisor_findings`)
 	stopNode(eb, eb.backends)
 	return d
 }
@@ -188,6 +193,60 @@ func TestANodeWhoseDatabaseWasReplacedGoesOn(t *testing.T) {
 				return countRows(t, e, `SELECT COUNT(*) FROM tracker_tasks WHERE id = 't-1' AND title = 'on B at generation 1'`) == 1
 			})
 			mustEvict(t, e, "a write after the reanchor", "op-after", "node-after")
+		})
+	}
+}
+
+// A NODE THAT STILL HAS A SNAPSHOT OF ITS OWN from the generation that stands open is asked nothing
+// and needs no command, with the other node gone and not evicted: it takes its rows from the
+// snapshot, and the log brings what it wrote since.
+//
+// Mutation: refuse the node's own snapshot.
+func TestANodeWithASnapshotOfItsOwnNeedsNoReanchor(t *testing.T) {
+	t.Parallel()
+	for name, empty := range map[string]bool{"an empty database": true, "a copy from before the lost records": false} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			d := stageBothInOneGeneration(t)
+			snapshots := d.b.Store.SnapshotDirFor()
+			aside := snapshots + ".aside"
+			if err := os.Rename(snapshots, aside); err != nil {
+				t.Fatal(err)
+			}
+			rows := d.older
+			if empty {
+				rows = nil
+			}
+			getsRows(t, &d.b, rows)
+			if err := os.Rename(aside, snapshots); err != nil {
+				t.Fatal(err)
+			}
+			if kept, found := newestSnapshot(snapshots); !found || kept.Domains[worklet.Domain{}.Name()].Seq >= d.wrote.Seq {
+				t.Fatalf("B keeps the snapshot %+v (%v), want one from before its last writes at %v", kept, found, d.wrote)
+			}
+
+			e, _ := bootNode(t, &d.b, d.cfg)
+			s := e.core.Load().log
+			waitUntil(t, 60*time.Second, "B to stand where it stood", func() bool {
+				s.publishPositions(t.Context())
+				at := trackerStands(e)
+				return at.Generation == d.wrote.Generation && at.Seq >= d.wrote.Seq
+			})
+			waitUntil(t, 20*time.Second, "B's findings to be back", func() bool {
+				return countRows(t, e, `SELECT COUNT(*) FROM advisor_findings`) >= d.findings
+			})
+			if got := taskState(t, e, "t-1").title; got != "on B at generation 1" {
+				t.Errorf("the task's title is %q, want B's last one", got)
+			}
+			for _, running := range s.running() {
+				if running.runner.Committed().Seq == 0 {
+					continue // it holds no record, so there is no row to judge
+				}
+				if view, err := e.ReanchorStatus(t.Context(), running.spec.Name); err != nil || view.Case != "" || view.Lacking != "" {
+					t.Errorf("%s: the status answers %+v (%v), want nothing to re-anchor and nothing lost", running.spec.Name, view, err)
+				}
+			}
+			mustEvict(t, e, "a write with no command before it", "op-after", "node-after")
 		})
 	}
 }

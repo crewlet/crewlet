@@ -2,6 +2,8 @@ package coord
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"time"
 )
@@ -56,6 +58,11 @@ type DomainPosition struct {
 	OpenerSeq      uint64    `json:"opener_seq,omitempty"`
 	OpenerStoredAt time.Time `json:"opener_stored_at,omitzero"`
 
+	// Stood is the newest generation of this log that the node's rows ever stood in, which the row
+	// carries on where the database under it is replaced ([StoodIn]). Zero is none known: a row from
+	// before the node stood in one, or an older build's.
+	Stood StoodIn `json:"stood,omitzero"`
+
 	// Snapshot is the newest VERIFIED snapshot this node holds, and its
 	// generation travels with it: a snapshot from before a reanchor is not
 	// a donor for a node that needs one after it, and a bare sequence
@@ -87,6 +94,41 @@ func (p DomainPosition) Judged() DomainPosition {
 		p.Seq, p.CheckpointStoredAt = p.OpenerSeq, p.OpenerStoredAt
 	}
 	return p
+}
+
+// StoodIn is the furthest that a node ever read a log: the newest record that its rows consumed, and the
+// generation they stood in. NOT the record that opened it: a restore can take that one alone, and what was read
+// after it was then lost unasked.
+//
+// BY MORE THAN ITS NUMBERS, which another log has too, and which a restore can give out twice on one.
+// StreamCreatedAt is that log's, apart from the row's own, which changes with the database. A reanchor asks with
+// it before it drops what this node had read, in an evicted peer's generation or with a database replaced since:
+// the eviction gave up what only that peer had. IT NAMES AN EARLIER LOG until the node stands in a generation of
+// the one built in its place, so that a database lost in between is asked about too.
+type StoodIn struct {
+	StreamCreatedAt time.Time
+	Generation      uint32
+	Seq             uint64
+	StoredAt        time.Time
+}
+
+// MarshalJSON writes s as a row stores it: the generation, the sequence, and both instants to the microsecond that two
+// readings of one are compared at. NUMBERS WITHOUT NAMES, since every log's take room in a node's widest row: named, or
+// with the instants written out, they cost the reads that fit in [sandbox.MediaReadersRoom] their spare second.
+func (s StoodIn) MarshalJSON() ([]byte, error) {
+	return json.Marshal([...]any{s.Generation, s.Seq, s.StreamCreatedAt.UnixMicro(), s.StoredAt.UnixMicro()})
+}
+
+// UnmarshalJSON reads what [StoodIn.MarshalJSON] wrote.
+func (s *StoodIn) UnmarshalJSON(raw []byte) error {
+	var out StoodIn
+	var created, stored int64
+	if err := json.Unmarshal(raw, &[...]any{&out.Generation, &out.Seq, &created, &stored}); err != nil {
+		return err
+	}
+	out.StreamCreatedAt, out.StoredAt = time.UnixMicro(created).UTC(), time.UnixMicro(stored).UTC()
+	*s = out
+	return nil
 }
 
 // NodePositions is one node's row in the register: every domain it runs, and
@@ -201,9 +243,15 @@ type PositionRegister interface {
 	Positions(ctx context.Context) ([]NodePositions, error)
 
 	// PositionsOf reads one node's row, false where the register has none: what a write
-	// that names one node asks, which may not wait on a listing.
+	// that names one node asks, which may not wait on a listing. A row that doesn't decode
+	// matches [ErrPositionsUnreadable], here and in Positions; a silent store, [ErrUnavailable].
 	PositionsOf(ctx context.Context, nodeID string) (NodePositions, bool, error)
 }
+
+// ErrPositionsUnreadable is a node's row that the register holds and this build can't decode. A FAULT
+// OF THE ROW, NEVER OF THE STORE: asking again answers the same, and only its own node's next write,
+// which replaces it whole, ends it.
+var ErrPositionsUnreadable = errors.New("coord: the positions row does not decode")
 
 // MaxEngineVersionBytes bounds the engine version a row names: a release's
 // tag or a pseudo-version (internal/version), a few dozen bytes.

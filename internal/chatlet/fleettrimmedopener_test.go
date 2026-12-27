@@ -310,8 +310,14 @@ func TestAFloorOfAGenerationARestoreTookIsNoGeneration(t *testing.T) {
 	w.log.first, w.floorStays = 3, true
 	w.restored(5)
 	a.replaced(nil)
-	if _, err := a.reanchorsAs(true, false, false); err != nil {
-		w.fails("with the force flag a is refused: %v", err)
+	a.staysOutUnasked("force flag")
+	_, err := a.reanchorsAs(true, false, false)
+	if err == nil {
+		w.fails("a goes on with the force flag alone, and room-10 and room-11 are lost with nobody asked")
+	}
+	a.says(err.Error(), "up to record 8 of generation 1", "discard flag")
+	if plan, err := a.reanchorsAs(true, false, true); err != nil || plan.ReadBefore == nil || plan.ReadBefore.Seq != 8 {
+		w.fails("with both flags a goes on without %v (%v), want record 8 named", plan.ReadBefore, err)
 	}
 	a.sync()
 	a.hasRooms("room-2", "room-3", "room-4")
