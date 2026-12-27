@@ -53,6 +53,9 @@ type Definition struct {
 	// first is the one shown where another can't be.
 	Pages []Page
 
+	// Jobs are the parts of the engine that the app is asked by.
+	Jobs Jobs
+
 	// Program is nil for a module that is its definition alone.
 	Program *Program
 }
@@ -189,6 +192,7 @@ func (a at) definition() *Definition {
 		"pages": func(v at) {
 			v.named(maxPages, func(name string, v at) { d.Pages = append(d.Pages, v.page(name)) })
 		},
+		"jobs": func(v at) { d.Jobs = v.jobs() },
 	}, "format", "name", "version", "title", "summary", "category")
 	return d
 }

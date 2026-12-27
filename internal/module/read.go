@@ -82,6 +82,10 @@ type reader struct {
 	addressed []at
 	proof     at
 
+	// jobs are the engine's that the app does, and told the events that say something to one.
+	jobs []at
+	told []at
+
 	// access and level are the agent's levels, and where its check reads one.
 	access, level at
 
@@ -151,9 +155,9 @@ type keys map[string]func(at)
 
 // object reads a mapping whose keys are the format's. An unknown key is
 // refused, never passed over: a misspelt `tell_author` that did nothing would
-// be found by an agent that never woke.
-func (a at) object(known keys, required ...string) {
-	seen := map[string]bool{}
+// be found by an agent that never woke. It answers the keys that are there.
+func (a at) object(known keys, required ...string) (seen map[string]bool) {
+	seen = map[string]bool{}
 	for _, p := range a.pairs() {
 		read, ok := known[p.key]
 		if !ok {
@@ -168,11 +172,16 @@ func (a at) object(known keys, required ...string) {
 		seen[p.key] = true
 		read(p.value)
 	}
-	if a.node.Kind != yaml.MappingNode {
-		return
+	if a.node.Kind == yaml.MappingNode {
+		a.needs(seen, required...)
 	}
-	for _, key := range required {
-		if !seen[key] {
+	return seen
+}
+
+// needs holds a mapping with the keys has to having each of these.
+func (a at) needs(has map[string]bool, each ...string) {
+	for _, key := range each {
+		if !has[key] {
 			a.fail("needs %q", key)
 		}
 	}

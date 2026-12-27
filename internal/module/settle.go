@@ -181,6 +181,7 @@ func (r *reader) settle(d *Definition) {
 	r.settleTools(d)
 	r.settleProbes(d, values)
 	r.settlePages(d, values)
+	r.settleJobs(d)
 	r.settleAtlas(d)
 	r.settleIssued(values)
 	r.settleWebhook(d, values)
