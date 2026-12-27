@@ -40,24 +40,9 @@ func Faults(text string, given []email.Source, held *redact.Known) []string {
 		return []string{fmt.Sprintf("The text has %d bytes, and an email holds %d. Shorten it.", len(text), MaxText)}
 	}
 	faults := secretFaults(text, held)
-	found := links(text)
-	if len(found) > maxLinks {
-		faults = append(faults, fmt.Sprintf("The email has more than %d links. Leave in those that the receiver needs.", maxLinks))
-		found = nil
-	}
-	var read []source
-	for _, from := range given {
-		read = append(read, source{from.Text, lower(from.Text)})
-		if text := unescaped.Replace(from.Text); text != from.Text {
-			read = append(read, source{text, lower(text)})
-		}
-	}
-	for _, link := range found {
-		host, path := opens(link)
-		if host != "" && !slices.ContainsFunc(read, func(s source) bool { return s.has(host, path) }) {
-			faults = append(faults, "The link "+textcut.Ellipsis(hidden(link, held), 4*beside)+" stands in nothing that you have read. "+
-				"Take it out, or write the one that does, letter for letter. If you read it where Crewlet can't see, quote that place as a source.")
-		}
+	if len(faults) == 0 {
+		// Only then, since a link that is shown may have a part of a secret in it.
+		faults = linkFaults(text, given)
 	}
 	return faults[:min(len(faults), maxFaults)]
 }
@@ -84,6 +69,32 @@ func hidden(text string, held *redact.Known) string {
 		text = held.Replace(text, redact.Marker+"secret]")
 	}
 	return redact.Secrets(text)
+}
+
+// linkFaults is a sentence for each link in text that stands in nothing given.
+func linkFaults(text string, given []email.Source) (faults []string) {
+	found := links(text)
+	switch {
+	case len(found) == 0:
+		return nil
+	case len(found) > maxLinks:
+		return []string{fmt.Sprintf("The email has more than %d links. Leave in those that the receiver needs.", maxLinks)}
+	}
+	var read []source
+	for _, from := range given {
+		read = append(read, source{from.Text, lower(from.Text)})
+		if text := unescaped.Replace(from.Text); text != from.Text {
+			read = append(read, source{text, lower(text)})
+		}
+	}
+	for _, link := range found {
+		host, path := opens(link)
+		if host != "" && !slices.ContainsFunc(read, func(s source) bool { return s.has(host, path) }) {
+			faults = append(faults, "The link "+textcut.Ellipsis(link, 4*beside)+" stands in nothing that you have read. "+
+				"Take it out, or write the one that does, letter for letter. If you read it where Crewlet can't see, quote that place as a source.")
+		}
+	}
+	return faults
 }
 
 // links is what a mail program may make a link of in text, each once and as it is written.

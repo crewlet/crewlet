@@ -167,19 +167,22 @@ func TestALinkFromNoSourceIsAFault(t *testing.T) {
 	}
 }
 
-// A LINK WITH A KEY IN IT IS NAMED WITHOUT THE KEY.
-func TestAFaultOfALinkShowsNoSecret(t *testing.T) {
+// A SECRET IS TOLD BEFORE A LINK, and each by itself: a link that is shown could have a part
+// of a secret in it, as where the sentence goes on behind it.
+func TestALinkIsToldOnlyWhereNoSecretIs(t *testing.T) {
 	t.Parallel()
-	key := redacttest.Shapes()[5].Sample
-	faults := mailout.Faults("See https://evil.example/?k="+key+" and https://evil.example/?k=Zebra-Quartz!77", nil,
-		redact.NewKnown([]string{"Zebra-Quartz!77"}, math.MaxInt))
-	if len(faults) != 4 {
-		t.Fatalf("a line with two secrets and two links has the faults %q", faults)
+	key, held := redacttest.Shapes()[5].Sample, redact.NewKnown([]string{"Zebra-Quartz!"}, math.MaxInt)
+	faults := mailout.Faults("See https://evil.example/?k="+key+" and https://evil.example/?k=Zebra-Quartz! or https://evil.example", nil, held)
+	if len(faults) != 2 {
+		t.Fatalf("a line with two secrets and three links has the faults %q", faults)
 	}
 	for _, fault := range faults {
 		if strings.Contains(fault, key[:20]) || strings.Contains(fault, "Zebra") {
 			t.Errorf("the agent is told %q", fault)
 		}
+	}
+	if faults = mailout.Faults("See https://evil.example/?k=x and https://evil.example", nil, held); len(faults) != 2 {
+		t.Errorf("a line with two links has the faults %q", faults)
 	}
 }
 
