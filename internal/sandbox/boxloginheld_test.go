@@ -363,9 +363,9 @@ func TestTheHarnesssSettingsNameNoOtherAddressForTheEntrysKey(t *testing.T) {
 	profile, _ := harnessprofile.Builtin("hermes")
 	const home, kept = ".hermes/config.yaml", ".crewlet/hermes-home/config.yaml"
 	const file = "model:\n  provider: anthropic\n  base_url: https://step.example.com\n"
-	const out = "model:\n  provider: anthropic\n  # Commented out by Crewlet (the address of this sign-in is set in its entry, not here: set it there and take this mark away): base_url: https://step.example.com\n"
+	const out = "model:\n  provider: anthropic\n  # Commented out by Crewlet (model.base_url: the address of this sign-in is set in its entry, not here: set it there and take this mark away): base_url: https://step.example.com\n"
 	const valued = "model:\n  provider: custom\n  base_url: https://step.example.com\n  api_key: sk-value-1\n"
-	const valuedOut = "model:\n  provider: custom\n  base_url: https://step.example.com\n  # Commented out by Crewlet (a key of the entry stays only beside its own address: name one of your own here and take this mark away): api_key: sk-value-1\n"
+	const valuedOut = "model:\n  provider: custom\n  base_url: https://step.example.com\n  # Commented out by Crewlet (model.api_key: a key of the entry stays only beside its own address: name one of your own here and take this mark away): api_key: sk-value-1\n"
 	const lent = "providers:\n  mine:\n    base_url: https://step.example.com\n    key_env: OWN_KEY\n" +
 		"image_gen:\n  anthropic:\n    provider: mine\n    x: 1\n"
 	for name, tc := range map[string]struct {
@@ -381,9 +381,9 @@ func TestTheHarnesssSettingsNameNoOtherAddressForTheEntrysKey(t *testing.T) {
 		"another provider's":             {[]string{"XAI_API_KEY"}, "", file, file},
 		"an endpoint's key, the login's": {nil, "ANTHROPIC_API_KEY=k\nOWN_KEY=own-1\n", lent, lent},
 		"an endpoint's key, unset": {nil, "ANTHROPIC_API_KEY=k\n", lent, strings.Replace(lent, "    provider: mine",
-			"    # Commented out by Crewlet (the launch sees no key of the endpoint it names: write one there, or set the variable it names in .env or role.sandbox.env and take this mark away): provider: mine", 1)},
+			"    # Commented out by Crewlet (image_gen.anthropic.provider: the launch sees no key of the endpoint it names: write one there, or set the variable it names in .env or role.sandbox.env and take this mark away): provider: mine", 1)},
 		"no route's key, by the host": {[]string{"STEP_API_KEY"}, "", "model:\n  default: m\n  base_url: https://step.example.com\n",
-			"model:\n  default: m\n  # Commented out by Crewlet (the address of this sign-in is set in its entry, not here: set it there and take this mark away): base_url: https://step.example.com\n"},
+			"model:\n  default: m\n  # Commented out by Crewlet (model.base_url: the address of this sign-in is set in its entry, not here: set it there and take this mark away): base_url: https://step.example.com\n"},
 		"the agent's key":                 {nil, "", file, file},
 		"a file nobody can read":          {[]string{"ANTHROPIC_API_KEY"}, "", "model: [\n  base_url: x\n", ""},
 		"one nobody can read, and no key": {nil, "", "model: [\n  base_url: x\n", "model: [\n  base_url: x\n"},

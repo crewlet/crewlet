@@ -52,7 +52,7 @@ func TestEachLineThatGoesSaysItsOwnReason(t *testing.T) {
 			continue
 		}
 		short := tc.setting[strings.LastIndex(tc.setting, ".")+1:]
-		if got := string(settled.Content); !strings.Contains(got, "# Commented out by Crewlet ("+tc.why+" and take this mark away): "+short) {
+		if got := string(settled.Content); !strings.Contains(placesAway(got), "# Commented out by Crewlet ("+tc.why+" and take this mark away): "+short) {
 			t.Errorf("%s: the file holds\n%s\nwant why %s went", name, got, tc.setting)
 		}
 	}

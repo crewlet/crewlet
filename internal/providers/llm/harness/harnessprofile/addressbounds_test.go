@@ -226,7 +226,7 @@ func TestEverySettingGoesThatMaySayWhoOrWhere(t *testing.T) {
 			t.Errorf("%s: %q taken out, %v", name, taken, err)
 			continue
 		}
-		left := "\n" + string(rest)
+		left := placesAway("\n" + string(rest))
 		for _, line := range tc.stay {
 			if !strings.Contains(left, "\n"+line+"\n") {
 				t.Errorf("%s: %q is gone from\n%s", name, line, rest)

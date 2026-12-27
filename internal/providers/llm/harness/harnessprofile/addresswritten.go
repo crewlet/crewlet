@@ -248,7 +248,7 @@ func entriesOut(content []byte, settings []goneSetting, entries []goneEntry, pla
 		if len(entry.path) > 1 {
 			under = place(entry.path[:len(entry.path)-1])
 		}
-		out = append(out, goneSetting{path: entry.path, why: whyEntry(names, under)})
+		out = append(out, goneSetting{path: entry.path, why: whyEntry(names, under), entry: true})
 	}
 	if rest, err := linesCommented(content, out); err == nil {
 		return rest, nil

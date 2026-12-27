@@ -9,8 +9,10 @@ import (
 	"reflect"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
+	"unicode"
 
 	"gopkg.in/yaml.v3"
 )
@@ -143,10 +145,41 @@ func textOf(value any) string {
 }
 
 // goneSetting is a setting to comment out: its path, and why, or, with no why, to take out
-// ([linesCommented]).
+// ([linesCommented]). An entry's why says itself what it holds and where that belongs ([whyEntry]).
 type goneSetting struct {
-	path []any
-	why  string
+	path  []any
+	why   string
+	entry bool
+}
+
+// said is what its mark says: THE PLACE IT STOOD AT, THEN WHY, since what a harness saves may come between the
+// two. By the names the file has: a number would be another's once an entry before it goes.
+func (g goneSetting) said() string {
+	if g.entry || len(g.path) == 1 {
+		return g.why
+	}
+	return standsAt(g.path) + ": " + g.why
+}
+
+// standsAt is path as the file has it, a name that is no plain word in quotes. FOR THE FILE ITSELF
+// ALONE: a log has [AddressRule.placing].
+func standsAt(path []any) string {
+	var b strings.Builder
+	for _, step := range path {
+		name, isName := step.(string)
+		if !isName {
+			fmt.Fprintf(&b, "[%d]", step)
+			continue
+		}
+		if b.Len() > 0 {
+			b.WriteByte('.')
+		}
+		if strings.ContainsFunc(name, func(r rune) bool { return r != '-' && r != '_' && !unicode.IsLetter(r) && !unicode.IsDigit(r) }) || name == "" {
+			name = strconv.Quote(name)
+		}
+		b.WriteString(name)
+	}
+	return b.String()
 }
 
 // settingsOut is content with each of settings taken out of it, held to mean
@@ -240,7 +273,7 @@ func linesCommented(content []byte, settings []goneSetting) ([]byte, error) {
 			}
 			continue
 		}
-		out[first] = markOf(one.why) + string(bytes.TrimSpace(lines[first]))
+		out[first] = markOf(one.said()) + string(bytes.TrimSpace(lines[first]))
 		for i := first + 1; i <= last; i++ {
 			// AT THE SETTING'S OWN DEPTH, so taking the marks away gives back what stood there; and
 			// before a comment that stands further left, which loses nothing then.
@@ -317,7 +350,7 @@ func settingsEmptied(content []byte, settings []goneSetting) ([]byte, error) {
 		}
 		in = bodyOf(in)
 		nodes.opened(whole, path)
-		note, noteErr := noteOf(one.why, name, in.Content[at+1])
+		note, noteErr := noteOf(one.said(), name, in.Content[at+1])
 		if noteErr != nil {
 			return nil, noteErr
 		}

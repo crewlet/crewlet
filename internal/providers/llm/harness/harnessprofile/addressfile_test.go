@@ -44,7 +44,7 @@ func TestASettingsFileNamesNoOtherAddressForAKeyOfTheLaunchs(t *testing.T) {
 	}
 	rule := p.AddressRules()[0]
 	const url = "https://step.example.com/v1"
-	note := markOf(whyAddress) + "base_url: " + url
+	note := markOf("model.base_url: "+whyAddress) + "base_url: " + url
 	model := func(lines string) string { return "# mine\nmodel:\n" + lines + "agent:\n  x: [1, 2]  # kept\n" }
 	keys := func(names ...string) Launched { return Launched{Keys: names} }
 	for name, tc := range map[string]struct {
@@ -68,15 +68,15 @@ func TestASettingsFileNamesNoOtherAddressForAKeyOfTheLaunchs(t *testing.T) {
 		"said before": {keys("ANTHROPIC_API_KEY"), model("  " + note + "\n  provider: anthropic\n  base_url: " + url + "\n"),
 			model("  " + note + "\n  provider: anthropic\n")},
 		"a flow mapping": {keys("ANTHROPIC_API_KEY"), "model: {provider: anthropic, base_url: \"" + url + "\"}\nx: 1\n",
-			"model:\n  provider: anthropic\n  " + markOf(whyAddress) + "base_url: \"" + url + "\"\nx: 1\n"},
+			"model:\n  provider: anthropic\n  " + markOf("model.base_url: "+whyAddress) + "base_url: \"" + url + "\"\nx: 1\n"},
 		"no provider, a host named for the key": {keys("X_AI_API_KEY"), model("  default: m\n  base_url: https://X-AI.example:8443/v1\n"),
-			model("  default: m\n  " + markOf(whyAddress) + "base_url: https://X-AI.example:8443/v1\n")},
+			model("  default: m\n  " + markOf("model.base_url: "+whyAddress) + "base_url: https://X-AI.example:8443/v1\n")},
 		"the only setting": {keys("STEP_API_KEY"), "model:\n  base_url: " + url + "\nx: 1\n",
-			"model:\n  " + markOfEmptied(whyAddress) + "base_url: " + url + "\n  base_url: \"\"\nx: 1\n"},
+			"model:\n  " + markOfEmptied("model.base_url: "+whyAddress) + "base_url: " + url + "\n  base_url: \"\"\nx: 1\n"},
 		"custom, a host named for the key": {keys("GROQ_API_KEY"), model("  provider: custom\n  base_url: api.groq.example\n"),
-			model("  provider: custom\n  " + markOf(whyAddress) + "base_url: api.groq.example\n")},
+			model("  provider: custom\n  " + markOf("model.base_url: "+whyAddress) + "base_url: api.groq.example\n")},
 		"custom, a host nobody can read": {keys("OPENAI_API_KEY"), model("  provider: Custom\n  base_url: https://${WHERE}/v1\n"),
-			model("  provider: Custom\n  " + markOf(whyAddress) + "base_url: https://${WHERE}/v1\n")},
+			model("  provider: Custom\n  " + markOf("model.base_url: "+whyAddress) + "base_url: https://${WHERE}/v1\n")},
 		"custom, another host":           {by: keys("OPENAI_API_KEY"), file: model("  provider: custom\n  base_url: " + url + "\n")},
 		"a machine's own address":        {by: keys("OLLAMA_API_KEY"), file: model("  provider: custom\n  base_url: http://[::1]:11434/v1\n")},
 		"an endpoint of its own":         {by: keys("OPENAI_API_KEY"), file: model("  provider: custom:mine\n  base_url: " + url + "\n")},
@@ -347,15 +347,15 @@ func TestAFileWrittenAnewKeepsWhatAPersonWrote(t *testing.T) {
 	const url = "https://step.example.com/v1"
 	for name, tc := range map[string]struct{ file, want string }{
 		"above and beside": {"auxiliary:\n  vision:\n    # our own proxy\n    base_url: " + url + " # since May\nmodel: {provider: anthropic}\n",
-			"auxiliary:\n  vision:\n    # our own proxy\n    " + markOfEmptied(whyAddress) + "base_url: " + url + "\n    base_url: \"\" # since May\nmodel: {provider: anthropic}\n"},
+			"auxiliary:\n  vision:\n    # our own proxy\n    " + markOfEmptied("auxiliary.vision.base_url: "+whyAddress) + "base_url: " + url + "\n    base_url: \"\" # since May\nmodel: {provider: anthropic}\n"},
 		"beside a merge": {"base: &b\n  base_url: " + url + "\nmodel:\n  provider: anthropic\n  <<: *b # as above\n",
-			"base:\n  base_url: " + url + "\nmodel:\n  provider: anthropic\n  # as above\n  " + markOfEmptied(whyAddress) + "base_url: " + url + "\n  base_url: \"\"\n"},
+			"base:\n  base_url: " + url + "\nmodel:\n  provider: anthropic\n  # as above\n  " + markOfEmptied("model.base_url: "+whyAddress) + "base_url: " + url + "\n  base_url: \"\"\n"},
 		"beside an alias": {"x: &x {y: 1}\nz: *x # the same\nmodel: {provider: anthropic, base_url: \"" + url + "\"}\n",
-			"x: &x {y: 1}\nz: *x # the same\nmodel:\n  provider: anthropic\n  " + markOf(whyAddress) + "base_url: \"" + url + "\"\n"},
+			"x: &x {y: 1}\nz: *x # the same\nmodel:\n  provider: anthropic\n  " + markOf("model.base_url: "+whyAddress) + "base_url: \"" + url + "\"\n"},
 		"a list": {"providers:\n  mine:\n    base_url: " + url + "\n    api_key: own-1\n    keys:\n      - own-1 # mine\n      - ${ANTHROPIC_API_KEY}\n",
-			"providers:\n  mine:\n    base_url: " + url + "\n    api_key: own-1\n    " + markOf(whyKey) + "keys:\n    #  - own-1 # mine\n    #  - ${ANTHROPIC_API_KEY}\n"},
+			"providers:\n  mine:\n    base_url: " + url + "\n    api_key: own-1\n    " + markOf("providers.mine.keys: "+whyKey) + "keys:\n    #  - own-1 # mine\n    #  - ${ANTHROPIC_API_KEY}\n"},
 		"a list on one line": {"providers:\n  mine: {base_url: \"" + url + "\", api_key: own-1, keys: [own-1, \"${ANTHROPIC_API_KEY}\"]}\n",
-			"providers:\n  mine:\n    base_url: \"" + url + "\"\n    api_key: own-1\n    " + markOf(whyKey) + "keys: [own-1, \"${ANTHROPIC_API_KEY}\"]\n"},
+			"providers:\n  mine:\n    base_url: \"" + url + "\"\n    api_key: own-1\n    " + markOf("providers.mine.keys: "+whyKey) + "keys: [own-1, \"${ANTHROPIC_API_KEY}\"]\n"},
 	} {
 		by := Launched{Keys: []string{"ANTHROPIC_API_KEY"}}
 		rest, names, err := lessAlone(p.AddressRules()[0], []byte(tc.file), by)

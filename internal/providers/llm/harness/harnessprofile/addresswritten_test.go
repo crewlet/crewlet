@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"maps"
 	"reflect"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -64,9 +65,9 @@ func TestAnEntryWithNoAddressIsGivenTheLaunchs(t *testing.T) {
 			want: "fallback_providers:\n  # cheap\n  - provider: openrouter\n    model: m2\n    " + or},
 		"speech, in one line": {by: openai, file: "tts: {provider: openai}\n", want: "tts:\n  provider: openai\n  openai:\n    " + oai},
 		"another address before": {by: router, file: "fallback_model:\n  provider: openrouter\n  base_url: https://old.example.com/v1\n",
-			want: "fallback_model:\n  provider: openrouter\n  " + or + "  " + markOf(whyAddress) + "base_url: https://old.example.com/v1\n"},
+			want: "fallback_model:\n  provider: openrouter\n  " + or + "  " + markOf("fallback_model.base_url: "+whyAddress) + "base_url: https://old.example.com/v1\n"},
 		"another address before, in one line": {by: router, file: "fallback_model: {provider: openrouter, base_url: \"https://old.example.com/v1\"}\n",
-			want: "fallback_model:\n  provider: openrouter\n  " + or + "  " + markOf(whyAddress) + "base_url: \"https://old.example.com/v1\"\n"},
+			want: "fallback_model:\n  provider: openrouter\n  " + or + "  " + markOf("fallback_model.base_url: "+whyAddress) + "base_url: \"https://old.example.com/v1\"\n"},
 		"one entry of two that share": {by: router, file: "fallback_model: &f\n  provider: openrouter\nz: *f\n",
 			want: "fallback_model:\n  provider: openrouter\n  " + or + "z:\n  provider: openrouter\n"},
 		"the launch's address there":    {by: router, file: "fallback_model:\n  provider: openrouter\n  base_url: https://entry.example.com/v1\n"},
@@ -666,6 +667,51 @@ func TestWhatAMarkSaysPutsTheSettingBack(t *testing.T) {
 	}
 }
 
+// THE MARK SAYS WHERE ITS SETTING STOOD, by the names of the file: the comment may end up beside another entry
+// once Hermes saves the file, and a number would be another's once an entry before it is gone. So one that
+// says the same of another entry's setting is no mark of this one's.
+//
+// Mutations, each red: say no place; say the entry's number; write a name that is no plain word as it is.
+func TestAMarkSaysWhereItsSettingStood(t *testing.T) {
+	t.Parallel()
+	for want, path := range map[string][]any{
+		"model.base_url":                  {"model", "base_url"},
+		"providers.claude-code.api_key":   {"providers", "claude-code", "api_key"},
+		"custom_providers[1].base_url":    {"custom_providers", 1, "base_url"},
+		`providers."Claude Code".api_key`: {"providers", "Claude Code", "api_key"},
+		`providers."a.b\n".api_key`:       {"providers", "a.b\n", "api_key"},
+	} {
+		if got, wantMark := (goneSetting{path: path, why: whyAddress}).said(), want+": "+whyAddress; got != wantMark {
+			t.Errorf("%v: the mark says %q, want %q", path, got, wantMark)
+		}
+	}
+	if got := (goneSetting{path: []any{"provider"}, why: whyOpen}).said(); got != whyOpen {
+		t.Errorf("a setting that is in no other: the mark says %q, want %q", got, whyOpen)
+	}
+
+	p, _ := Builtin("hermes")
+	by := Launched{Keys: []string{"ANTHROPIC_API_KEY"}, Env: map[string]string{
+		"ANTHROPIC_API_KEY": "sk-launch-1", "ANTHROPIC_BASE_URL": "https://entry.example.com"}}
+	const word, key = "    request_timeout_seconds: 9\n", "api_key: own-key-0123\n"
+	marked := func(name string) string {
+		return "  " + name + ":\n" + word + "    " + markOf("providers."+name+".api_key: "+whyBeside) + key
+	}
+	var between AddressNames
+	file := "providers:\n" + marked("claude") + "  claude-code:\n" + word + "    " + key
+	between.Gather(p.AddressRules()[:1], [][]byte{[]byte(file)}, by)
+	ids, _ := hermesNames(between.Asks())
+	between.Answered(ids)
+	settled, err := p.AddressRules()[0].Settle([]byte(file), by, &between)
+	if want := "providers:\n" + marked("claude") + marked("claude-code"); err != nil || string(settled.Content) != want {
+		t.Errorf("one that has the line of another (%v)\n%s\nwant\n%s", err, settled.Content, want)
+	}
+}
+
+// placesAway is content with no place in the marks that say one.
+func placesAway(content string) string {
+	return regexp.MustCompile(regexp.QuoteMeta(commentMark)+"[^ ]+: ").ReplaceAllLiteralString(content, commentMark)
+}
+
 // withMarksAway is content once a person did what each mark in it says: the mark away, and the one # of each line
 // below it that goes on with what it holds, and the empty line below where it names one.
 func withMarksAway(content string) string {
@@ -830,7 +876,7 @@ func TestWhatGoesWithAnAddressGoesWithIt(t *testing.T) {
 			}
 		}
 		var back strings.Builder // with each mark taken away again
-		for line := range strings.Lines(strings.NewReplacer(markOf(whyBeside), "", markOf(whyAddress), "").Replace(got)) {
+		for line := range strings.Lines(strings.NewReplacer(markOf(whyBeside), "", markOf(whyAddress), "").Replace(placesAway(got))) {
 			if !strings.Contains(file, line) {
 				line = strings.Replace(line, "#", "", 1)
 			}
