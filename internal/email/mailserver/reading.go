@@ -9,10 +9,11 @@ import (
 )
 
 // Read says what stands in an email ([mailread.Read]). The email is the whole file, wherever
-// that was read to. An error that is no [Broken] is nobody's no.
+// that was read to. An error that is no [Broken] is nobody's no. Its context has to have an
+// end, as that of [Server.Prove].
 func (s *Server) Read(ctx context.Context, email *os.File) (mailread.Message, error) {
 	var r reading
-	if err := s.open(ctx, order{Job: JobReading}, email, r.hear); err != nil {
+	if err := s.open(ctx, order{Job: JobReading}, email, new(place), r.hear); err != nil {
 		return mailread.Message{}, err
 	}
 	return r.Message, nil

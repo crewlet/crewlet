@@ -131,8 +131,8 @@ func TestAnAnswerThatIsTooLong(t *testing.T) {
 	}
 }
 
-// A STRANGER'S SILENT DNS SERVERS HOLD ONE OF THE TWO PLACES FOR AN EMAIL ONLY SO LONG, and
-// one that is silent leaves time for the others.
+// A STRANGER'S SILENT DNS SERVERS HOLD UP HIS OWN EMAIL ONLY SO LONG, since whoever brought it
+// waits, and one that is silent leaves time for the others.
 func TestSilentServersHaveTheirTime(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		q := asking(aSlowOne{time.Hour})

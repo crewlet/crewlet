@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"runtime"
 	"runtime/debug"
 	"slices"
 	"strings"
@@ -280,25 +281,23 @@ func TestAClosedServerIsOver(t *testing.T) {
 	}
 }
 
-// A SMALL SERVER HAS THE MEMORY OF TWO OPEN EMAILS. A third waits as long as its caller does,
-// and a delivery, which has no email open, waits for none.
-func TestTwoEmailsAreOpenAtOnce(t *testing.T) {
-	r, h := recorder(t), held()
-	s := played(t, Options{Names: h, Metrics: r})
-	var open []<-chan error
-	for range 2 {
-		open = append(open, proves(t.Context(), t, s, asksOnce+"say "+aProof))
-		<-h.asked
+// A SMALL SERVER HAS THE MEMORY TO WORK ON TWO EMAILS. A third waits as long as its caller does,
+// and a delivery, which opens no email, waits for none.
+func TestTwoEmailsAreWorkedOnAtOnce(t *testing.T) {
+	s := played(t, Options{Names: dns(nil)})
+	first, over := context.WithCancelCause(t.Context())
+	second, end := context.WithCancelCause(t.Context())
+	defer end(nil)
+	one, two := proves(first, t, s, "stay"), proves(second, t, s, "stay")
+	for len(s.places) < atOnce {
+		runtime.Gosched()
 	}
-	ctx, leave := context.WithCancelCause(t.Context())
+	gone, leave := context.WithCancelCause(t.Context())
 	leave(errHasGone)
 	for range 20 { // since one that found a place might still see first that its caller has gone
-		if _, err := s.Read(ctx, fileOf(t, "say "+aReading)); !errors.Is(err, errHasGone) {
-			t.Fatalf("a third email is open: %v", err)
+		if _, err := s.Read(gone, fileOf(t, "say "+aReading)); !errors.Is(err, errHasGone) {
+			t.Fatalf("a third email is worked on: %v", err)
 		}
-	}
-	if n := len(processes()); n != 2 || len(ran(r)) > 0 {
-		t.Errorf("there are %d processes, and counted are %q", n, ran(r))
 	}
 	its, _ := connected(t)
 	d := smtptalk.Delivery{Name: `say {"result":{"Outcome":"later","Step":"rcpt","Code":450}}`, To: address(t, "ann@example.org"), Message: strings.NewReader("")}
@@ -309,14 +308,47 @@ func TestTwoEmailsAreOpenAtOnce(t *testing.T) {
 	third := make(chan error, 1)
 	email := fileOf(t, "say "+aReading)
 	go func() { _, err := s.Read(t.Context(), email); third <- err }()
-	h.answers <- struct{}{}
+	over(errHasGone)
+	if err := <-one; !errors.Is(err, errHasGone) {
+		t.Errorf("the first comes to %v", err)
+	}
 	if err := <-third; err != nil {
 		t.Errorf("the third, once there was a place, is %v", err)
 	}
-	h.answers <- struct{}{}
-	for _, came := range open {
+	end(errHasGone)
+	if err := <-two; !errors.Is(err, errHasGone) {
+		t.Errorf("the second comes to %v", err)
+	}
+}
+
+// A STRANGER'S SILENT DNS SERVERS HOLD UP NOBODY ELSE'S EMAIL. He writes whose servers a proof
+// asks, so one that waits for them is worked on no more, and has no place.
+func TestAProofThatWaitsForTheDNSHoldsUpNobody(t *testing.T) {
+	h := held()
+	s := played(t, Options{Names: h})
+	ctx, end := context.WithTimeout(t.Context(), time.Minute) // else this would hang where they do hold one
+	defer end()
+	came := make(chan error, 5)
+	for range 5 {
+		email := fileOf(t, asksOnce+"say "+aProof)
+		go func() { _, err := s.Prove(ctx, envelope(), email); came <- err }()
+	}
+	for n := range 5 {
+		select {
+		case <-h.asked:
+		case err := <-came:
+			t.Fatalf("while %d proofs wait for the DNS, another comes to %v", n, err)
+		}
+	}
+	for job, script := range map[Job]string{JobProof: "say " + aProof, JobReading: "say " + aReading} {
+		if _, err := opens(t, s, job, script); err != nil {
+			t.Errorf("while five proofs wait for the DNS, a %s is %v", job, err)
+		}
+	}
+	close(h.answers)
+	for range 5 {
 		if err := <-came; err != nil {
-			t.Error(err)
+			t.Errorf("one that waited is %v", err)
 		}
 	}
 }

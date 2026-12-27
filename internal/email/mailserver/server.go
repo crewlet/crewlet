@@ -8,9 +8,11 @@ import (
 	"net"
 	"os"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/email/mailproof"
+	"github.com/crewlet/crewlet/internal/email/mailread"
 	"github.com/crewlet/crewlet/internal/logging"
 	"github.com/crewlet/crewlet/internal/statelog/metrics"
 	"github.com/crewlet/crewlet/internal/walled"
@@ -26,9 +28,15 @@ type Options struct {
 	Metrics *metrics.Recorder
 }
 
-// atOnce is how many emails are open at the same time, and the rest wait for their turn. Each
-// can take 340 MiB of this machine's memory, and a small server has no more to give.
+// atOnce is how many emails are worked on at the same time, and the rest wait for their turn.
+// Each can take 340 MiB of this machine's memory, and a small server has no more to give.
 const atOnce = 2
+
+// mostResting is how long the emails may be together whose proofs wait for the DNS without a
+// place: four of the longest, or any number of short ones. Such a process holds its email and
+// some 10 MiB, for a stranger as long as his DNS servers say nothing. One for which there is no
+// room keeps its place while it waits.
+const mostResting = 4 * mailread.MaxMessage
 
 // limit is what a process may take for its job, beside what it took to start
 // ([walled.Command]).
@@ -60,7 +68,8 @@ type Server struct {
 	metrics *metrics.Recorder
 	command string        // [WorkerCommand], or a test's own
 	limits  map[Job]limit // [limits], or a test's own
-	places  chan struct{} // holds one for each email that is open
+	places  chan struct{} // holds one for each email that is worked on
+	resting atomic.Int64  // the bytes of the ones whose proofs wait for the DNS
 	lines   lines
 
 	mu     sync.Mutex
@@ -117,8 +126,48 @@ func (s *Server) enter(ctx context.Context) (_ context.Context, leave func(), er
 // talk is the engine's side of a job, from when its process has what the job is about.
 type talk func(ctx context.Context, ch *walled.Channel) error
 
+// place is one of a server's [atOnce], for a call that works on an email.
+type place struct {
+	s    *Server
+	size int64 // of the email
+	has  bool
+}
+
+// take waits for one, for as long as ctx lasts.
+func (p *place) take(ctx context.Context) error {
+	select {
+	case p.s.places <- struct{}{}:
+		p.has = true
+		return nil
+	case <-ctx.Done():
+		return context.Cause(ctx)
+	}
+}
+
+func (p *place) give() {
+	if p.has {
+		p.has = false
+		<-p.s.places
+	}
+}
+
+// rest lets another email have the place for as long as wait takes, and then takes one again.
+// WHOEVER WRITES AN EMAIL CHOOSES HOW LONG ITS PROOF WAITS FOR THE DNS: two such emails, of a
+// hundred bytes each, would else be enough to keep every other one waiting.
+func (p *place) rest(ctx context.Context, wait func() error) error {
+	defer p.s.resting.Add(-p.size)
+	if p.s.resting.Add(p.size) > mostResting {
+		return wait()
+	}
+	p.give()
+	if err := wait(); err != nil {
+		return err
+	}
+	return p.take(ctx)
+}
+
 // open has a new process do a job on one email, once there is a place for it.
-func (s *Server) open(ctx context.Context, do order, email *os.File, hear talk) error {
+func (s *Server) open(ctx context.Context, do order, email *os.File, at *place, hear talk) error {
 	is, err := email.Stat()
 	if err != nil {
 		return fmt.Errorf("mailserver: looking how long an email is: %w", err)
@@ -129,12 +178,11 @@ func (s *Server) open(ctx context.Context, do order, email *os.File, hear talk) 
 		return err
 	}
 	defer leave()
-	select {
-	case s.places <- struct{}{}:
-		defer func() { <-s.places }()
-	case <-ctx.Done():
-		return context.Cause(ctx)
+	at.s, at.size = s, do.Size
+	if err = at.take(ctx); err != nil {
+		return err
 	}
+	defer at.give()
 	// By its places, since the file may be read somewhere else as well.
 	how, err := s.run(ctx, do, io.NewSectionReader(email, 0, do.Size), nil, hear)
 	if why := Why(how); why.Valid() {

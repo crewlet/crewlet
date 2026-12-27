@@ -67,15 +67,12 @@ var heaviest = map[string]heavy{
 func TestTheWorstMessageFitsItsRoom(t *testing.T) {
 	for _, name := range slices.Sorted(maps.Keys(heaviest)) {
 		h := heaviest[name]
-		if raceBuild && h.job == JobReading && name != "a page in an archive" {
-			continue // It is there for its time, which says nothing here.
-		}
 		t.Run(name, func(t *testing.T) {
 			email, records := h.email(t)
-			z := dns(records)
+			z := &resting{zone: dns(records), t: t}
 			s := opened(t, Options{Names: z})
-			if raceBuild {
-				s.limits = map[Job]limit{h.job: {memory: limits[h.job].memory}}
+			if raceBuild { // which computes ten times as long, and has room of its own ([walled.Hold])
+				s.limits = map[Job]limit{h.job: {memory: limits[h.job].memory, cpu: 10 * limits[h.job].cpu}}
 			}
 			if _, err := opens(t, s, h.job, email); err != nil {
 				t.Errorf("it is %v", err)
@@ -83,8 +80,48 @@ func TestTheWorstMessageFitsItsRoom(t *testing.T) {
 			if h.job == JobProof && !slices.Contains(z.questions(), "TXT s._domainkey.example.com.") {
 				t.Errorf("no signature is looked at: the DNS is asked %q", z.questions())
 			}
+			if h.job == JobProof && z.gaveBack < 128 {
+				t.Errorf("it waits for the DNS with all but %d MiB of the most that it had, and others work meanwhile", z.gaveBack)
+			}
 		})
 	}
+}
+
+// resting is a DNS that looks at the process of a proof while that waits for an answer: at
+// what it holds, once it has computed over the email.
+type resting struct {
+	*zone
+	t        *testing.T
+	gaveBack int64 // in MiB, of the most that it had
+}
+
+func (r *resting) LookupTXT(ctx context.Context, name string) ([]string, error) {
+	if strings.HasPrefix(name, "_dmarc.") {
+		pid := processes()[0]
+		r.gaveBack = max(r.gaveBack, mebibytes(r.t, pid, "VmHWM")-mebibytes(r.t, pid, "VmRSS"))
+	}
+	return r.zone.LookupTXT(ctx, name)
+}
+
+// about is what the kernel says of a process in one of its files.
+func about(t testing.TB, pid int, file string) string {
+	t.Helper()
+	text, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/" + file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(text)
+}
+
+// mebibytes is one of the lines about a process's memory.
+func mebibytes(t testing.TB, pid int, name string) int64 {
+	t.Helper()
+	_, is, _ := strings.Cut(about(t, pid, "status"), "\n"+name+":")
+	kib, err := strconv.ParseInt(strings.Fields(is)[0], 10, 64)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return kib >> 10
 }
 
 // taken is what a process took for its job.
@@ -105,22 +142,7 @@ func measured(t testing.TB, do order, conn *net.TCPConn, hear talk) taken {
 	}
 	defer func() { _ = p.Close() }()
 	pid := processes()[0]
-	of := func(file string) string {
-		text, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/" + file)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return string(text)
-	}
-	mebibytes := func(name string) int64 {
-		_, is, _ := strings.Cut(of("status"), "\n"+name+":")
-		kib, err := strconv.ParseInt(strings.Fields(is)[0], 10, 64)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return kib >> 10
-	}
-	started := mebibytes("VmSize")
+	started := mebibytes(t, pid, "VmSize")
 	ch, err := p.Open(t.Context(), conn)
 	if err == nil {
 		err = ch.Send(t.Context(), do)
@@ -133,7 +155,7 @@ func measured(t testing.TB, do order, conn *net.TCPConn, hear talk) taken {
 	}
 	// Behind its name, which can hold anything: its state, and the ticks it has computed
 	// for are the 12th and 13th from there (proc_pid_stat(5)).
-	_, stat, _ := strings.Cut(of("stat"), ") ")
+	_, stat, _ := strings.Cut(about(t, pid, "stat"), ") ")
 	ticks := 0
 	for _, field := range strings.Fields(stat)[11:13] {
 		n, err := strconv.Atoi(field)
@@ -142,7 +164,7 @@ func measured(t testing.TB, do order, conn *net.TCPConn, hear talk) taken {
 		}
 		ticks += n
 	}
-	return taken{room: mebibytes("VmPeak") - started, resident: mebibytes("VmHWM"), cpu: time.Duration(ticks) * time.Second / 100}
+	return taken{room: mebibytes(t, pid, "VmPeak") - started, resident: mebibytes(t, pid, "VmHWM"), cpu: time.Duration(ticks) * time.Second / 100}
 }
 
 // BenchmarkRoom is where [limits] and the package doc have their numbers from.
@@ -166,7 +188,7 @@ func BenchmarkRoom(b *testing.B) {
 				var hear talk = new(reading).hear
 				if h.job == JobProof {
 					do.Envelope = mailproof.Envelope{Client: netip.MustParseAddr(client), Helo: "mail.example.com", From: address(b, "ada@example.com")}
-					hear = (&proof{dns: asking(dns(records))}).hear
+					hear = (&proof{dns: asking(dns(records)), at: place{s: New(Options{})}}).hear
 				}
 				return measured(b, do, nil, func(ctx context.Context, ch *walled.Channel) error {
 					if err := give(ctx, ch, strings.NewReader(email)); err != nil {

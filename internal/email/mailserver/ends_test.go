@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/email/mailread"
 	"github.com/crewlet/crewlet/internal/walled"
 )
 
@@ -58,6 +59,58 @@ func TestWhatAnEndSaysOfTheEmail(t *testing.T) {
 		if how != c.want || why != c.why {
 			t.Errorf("%s is %q (%q), want %q (%q)", c.name, how, why, c.want, c.why)
 		}
+	}
+}
+
+// A PROOF THAT WAITS HAS NO PLACE, and has one again before its process hears the answer and
+// computes on. What waits so is held to its length: beyond that one waits in its place.
+func TestAProofRestsWhileItWaits(t *testing.T) {
+	within, end := context.WithTimeout(t.Context(), time.Minute) // else this would hang where a place is missing
+	defer end()
+	const longest = mailread.MaxMessage
+	for _, c := range []struct {
+		others, size int64
+		rests        bool
+	}{{0, longest, true}, {0, 0, true}, {mostResting - longest, longest, true}, {mostResting - longest + 1, longest, false}, {mostResting, 100, false}} {
+		s := New(Options{})
+		s.resting.Store(c.others)
+		at := &place{s: s, size: c.size}
+		if err := at.take(within); err != nil {
+			t.Fatal(err)
+		}
+		err := at.rest(within, func() error {
+			if rests := len(s.places) == 0; rests != c.rests {
+				t.Errorf("one of %d bytes beside %d waits without a place: %t", c.size, c.others, rests)
+			}
+			return nil
+		})
+		if err != nil || len(s.places) != 1 || s.resting.Load() != c.others {
+			t.Errorf("one of %d bytes comes back to %d places, %d bytes and %v", c.size, len(s.places), s.resting.Load(), err)
+		}
+		if at.give(); len(s.places) != 0 {
+			t.Errorf("one of %d bytes leaves %d places taken", c.size, len(s.places))
+		}
+	}
+
+	// Others have both by the time that it wants one again, for longer than its caller waits.
+	s := New(Options{})
+	ctx, leave := context.WithCancelCause(within)
+	why := errors.New("its sender has gone")
+	at := &place{s: s}
+	if err := at.take(ctx); err != nil {
+		t.Fatal(err)
+	}
+	err := at.rest(ctx, func() error {
+		for range atOnce {
+			if err := (&place{s: s}).take(ctx); err != nil {
+				t.Error(err)
+			}
+		}
+		leave(why)
+		return nil
+	})
+	if at.give(); !errors.Is(err, why) || len(s.places) != atOnce {
+		t.Errorf("without a place to come back to it is %v, with %d taken", err, len(s.places))
 	}
 }
 

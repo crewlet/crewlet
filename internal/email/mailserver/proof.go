@@ -5,6 +5,7 @@ import (
 	"net"
 	"net/netip"
 	"os"
+	"runtime/debug"
 	"strconv"
 	"strings"
 	"time"
@@ -24,9 +25,12 @@ const mostReceived = 100
 // Prove finds out who wrote an email, which came as e says, and what proves it
 // ([mailproof.Check]). The email is the whole file, wherever that was read to. An error that
 // is no [Broken] is nobody's no: the email may be proven the next time.
+//
+// CTX HAS TO HAVE AN END. Nothing else ends a process that somebody got into and that neither
+// computes nor asks, and it has one of the two places meanwhile.
 func (s *Server) Prove(ctx context.Context, e mailproof.Envelope, email *os.File) (mailproof.Result, error) {
 	p := proof{dns: s.questions(e.Client)}
-	err := s.open(ctx, order{Job: JobProof, Envelope: e}, email, p.hear)
+	err := s.open(ctx, order{Job: JobProof, Envelope: e}, email, &p.at, p.hear)
 	switch {
 	case err != nil:
 		return mailproof.Result{}, err
@@ -39,6 +43,7 @@ func (s *Server) Prove(ctx context.Context, e mailproof.Envelope, email *os.File
 // proof is the engine's side of one.
 type proof struct {
 	dns  *questions
+	at   place
 	said proving // last
 }
 
@@ -51,7 +56,9 @@ func (p *proof) hear(ctx context.Context, ch *walled.Channel) error {
 		if p.said.Ask == nil {
 			return p.said.proves()
 		}
-		a, err := p.dns.answer(ctx, p.said)
+		// Meanwhile the process waits for that, and computes nothing.
+		var a answer
+		err := p.at.rest(ctx, func() (err error) { a, err = p.dns.answer(ctx, p.said); return err })
 		if err == nil {
 			err = ch.Send(ctx, a)
 		}
@@ -72,16 +79,15 @@ func (p proving) proves() error {
 	return nil
 }
 
-// How long the DNS may take over a proof. A process that waits for it holds one of [atOnce]
-// places, and whoever wrote the email chose whose servers are asked.
+// How long the DNS may take over a proof, whose writer chose whose servers are asked.
 const (
 	// anAnswer is the time for one question: what Go gives a DNS server before it asks the
 	// next, where /etc/resolv.conf does not say (resolv.conf(5), timeout). So one server
 	// that is silent leaves time for the questions behind it.
 	anAnswer = 5 * time.Second
 	// allAnswers is the time for all of them together, beyond which nobody has said. RFC
-	// 7208 section 4.6.4 would have SPF alone take 20 seconds, but two emails with silent
-	// DNS servers would keep every other one waiting for as long.
+	// 7208 section 4.6.4 would have SPF alone take 20 seconds. But whoever brought the email
+	// waits meanwhile, and there is more to do with it than this.
 	allAnswers = 10 * time.Second
 )
 
@@ -200,6 +206,9 @@ func prove(ctx context.Context, ch *walled.Channel, do order) {
 		return
 	}
 	r, err := mailproof.Check(ctx, asks(func(ctx context.Context, q question) (a answer, err error) {
+		// Others work on their emails while this one waits ([place.rest]), so what this took to
+		// compute goes back to the machine first: up to 270 MiB, of an email of 25 MB.
+		debug.FreeOSMemory()
 		if err = ch.Send(ctx, proving{Ask: &q}); err == nil {
 			err = ch.Receive(ctx, &a)
 		}
