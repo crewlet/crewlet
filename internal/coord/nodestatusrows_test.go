@@ -135,7 +135,7 @@ func widestRecord(unlisted int) coord.NodeStatusRecord {
 				Since: widestInstant, Owed: long, Needs: math.MaxInt64, Free: math.MaxInt64, Unproven: true},
 			Copies: &coord.BackupCopies{Where: long, Kept: math.MaxInt, Newest: widestInstant, Copying: widestInstant,
 				Since: widestInstant, Failure: long, Overdue: true}},
-		BoxPods: &coord.BoxPods{At: widestInstant, Runs: math.MinInt, Checks: math.MinInt, Measured: math.MinInt,
+		BoxPods: &coord.BoxPods{At: widestInstant, Runs: math.MinInt, Checks: math.MinInt, Questions: math.MinInt, Measured: math.MinInt,
 			Cores: &widest, Memory: new(int64(math.MinInt64)), Quota: &coord.BoxQuota{Pods: taken, RequestsCores: taken,
 				RequestsMemory: taken, LimitsCores: taken, LimitsMemory: taken}},
 	}

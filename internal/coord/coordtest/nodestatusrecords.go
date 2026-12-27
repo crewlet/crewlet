@@ -255,7 +255,7 @@ func everyPart(node string, epoch int64, at time.Time) coord.NodeStatusRecord {
 			Memory:  &machine.Memory{Total: 1<<53 + 1, Used: 1<<53 - 1, Available: 2},
 			Volumes: []machine.Volume{{Mount: "/data", Holds: []machine.Holding{machine.HoldsStore}, Total: 3, Free: 1}},
 			System:  machine.System{OS: "Debian", BootedAt: at.Add(-time.Hour)}},
-		BoxPods: &coord.BoxPods{At: at, Runs: 3, Checks: 1, Measured: 2, Cores: &everyUsed, Memory: new(int64(1<<53 + 1)),
+		BoxPods: &coord.BoxPods{At: at, Runs: 3, Checks: 1, Questions: 2, Measured: 2, Cores: &everyUsed, Memory: new(int64(1<<53 + 1)),
 			Quota: &coord.BoxQuota{Pods: &coord.QuotaTaken{Used: 4, Hard: 10}}},
 		Errors: []coord.NodeError{{Name: "code_repos_not_applied", Component: "gitlet", Lines: 7,
 			Since: at.Add(-3 * time.Hour), Last: at, Recurring: true, Said: "no space left"}},

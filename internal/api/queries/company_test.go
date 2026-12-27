@@ -1049,7 +1049,7 @@ func TestFleetCarriesWhatTheBoxesOnKubernetesUse(t *testing.T) {
 	count("node-a", held["node-a"], 15*time.Second, 3)
 	count("node-b", held["node-b"], 0, 2)
 	count("node-c", left, time.Minute, 9)
-	want := map[string]any{"at": "2026-08-23T16:00:15Z", "runs": 3.0, "checks": 0.0, "measured": 0.0,
+	want := map[string]any{"at": "2026-08-23T16:00:15Z", "runs": 3.0, "checks": 0.0, "questions": 0.0, "measured": 0.0,
 		"quota": map[string]any{"pods": map[string]any{"used": 3.0, "hard": 8.0}}}
 	if got := says(records); !reflect.DeepEqual(got, want) {
 		t.Errorf("the boxes on Kubernetes are %v,\nwant the newer reading of the two: %v", got, want)

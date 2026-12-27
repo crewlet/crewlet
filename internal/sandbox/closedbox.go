@@ -36,6 +36,20 @@ type ClosedSpec struct {
 	FilesBytes, MemoryBytes int64
 }
 
+// check refuses a closed box for argv that would run nothing, or without a bound.
+func (s ClosedSpec) check(argv []string) error {
+	if len(argv) == 0 || s.FilesBytes <= 0 || s.MemoryBytes <= 0 {
+		return fmt.Errorf("sandbox: a closed box needs a command and a bound on its files and its memory, "+
+			"not %d words, %d bytes and %d bytes", len(argv), s.FilesBytes, s.MemoryBytes)
+	}
+	return nil
+}
+
+// closedExit is a closed box's command that exited code, other than 0.
+func closedExit(code int) error {
+	return fmt.Errorf("sandbox: the command of a closed box ended with exit status %d", code)
+}
+
 const (
 	// closedPrefix names every closed box, apart from the agents' boxes, which a
 	// sweep finds by [ContainerPrefix].
@@ -71,9 +85,8 @@ func (l *Local) RunClosed(ctx context.Context, spec ClosedSpec, argv []string, s
 	if l.opts.Placement != Container {
 		return localErrorf("a closed box is a container, and these boxes are %q", l.opts.Placement)
 	}
-	if len(argv) == 0 || spec.FilesBytes <= 0 || spec.MemoryBytes <= 0 {
-		return localErrorf("a closed box needs a command and a bound on its files and its memory, not %d words, %d bytes and %d bytes",
-			len(argv), spec.FilesBytes, spec.MemoryBytes)
+	if err := spec.check(argv); err != nil {
+		return err
 	}
 	volumes, err := l.closedImage(ctx)
 	if err != nil {
@@ -107,7 +120,7 @@ func (l *Local) RunClosed(ctx context.Context, spec ClosedSpec, argv []string, s
 		return localRefusedf(WhyConfiguration, "the container runtime would not start a closed box from image %q", l.opts.Image)
 	}
 	code, _ := hostExit(state, "")
-	return fmt.Errorf("sandbox: the command of a closed box ended with exit status %d", code)
+	return closedExit(code)
 }
 
 // FetchImage has this machine hold the backend's image, for the closed boxes to come:
