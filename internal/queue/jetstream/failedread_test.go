@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
+	"github.com/nats-io/nats.go/jetstream"
 
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/queue"
@@ -125,17 +126,34 @@ func TestAFailedReadSpendsNoDeliveryOfWhatItsDrainHeld(t *testing.T) {
 // more than one drain takes; twice over the lane read before their first turn fails, with
 // a person's message of the same conversation waiting there.
 //
-// Mutation: run that turn past the failed read, or read the lane ahead of what is kept,
-// and the person's message is not last; end a message's being kept as a drain takes it,
-// and the second failure's drain reads the lane first.
+// Mutation: run that turn past the failed read, or run the lane's mail ahead of what is
+// kept, and the person's message is not last; hand back what was kept already as a read
+// fails, rather than keep it again, and it has spent a delivery.
 func TestMailKeptPastFailedReadsKeepsItsPlace(t *testing.T) {
 	t.Parallel()
 	const budget, failures = 5, 2
 	var between atomic.Int32
+	var mu sync.Mutex
+	// happened is every read and every turn in the order they came, which a failure shows.
+	var happened []string
+	note := func(what string) {
+		mu.Lock()
+		defer mu.Unlock()
+		happened = append(happened, what)
+	}
+	t.Cleanup(func() {
+		mu.Lock()
+		defer mu.Unlock()
+		if t.Failed() {
+			t.Logf("in order:\n%s", strings.Join(happened, "\n"))
+		}
+	})
 	q := openForTest(t, Config{MaxDeliver: budget, readFault: func(read drainRead) error {
 		if read == readLaneBetween && between.Add(1) <= failures {
+			note("read the " + string(read) + ", failed")
 			return fmt.Errorf("%w (injected)", errUnanswered)
 		}
+		note("read the " + string(read))
 		return nil
 	}})
 	ctx := t.Context()
@@ -143,15 +161,15 @@ func TestMailKeptPastFailedReadsKeepsItsPlace(t *testing.T) {
 	if _, err := q.EnsureSubscription(ctx, topic, group); err != nil {
 		t.Fatalf("EnsureSubscription: %v", err)
 	}
-	var mu sync.Mutex
 	var ran []string
 	seen, lefts := map[string]bool{}, map[string]int{}
 	handler := func(hctx context.Context, evs []*events.Event) queue.Result {
 		mu.Lock()
 		defer mu.Unlock()
-		aside := false
+		aside, turn := false, "a turn of"
 		for _, ev := range evs {
 			label, _ := ev.Payload["label"].(string)
+			turn += " " + label
 			if label != "person" && !seen[label] {
 				seen[label], aside = true, true
 				continue
@@ -159,6 +177,7 @@ func TestMailKeptPastFailedReadsKeepsItsPlace(t *testing.T) {
 			left, _ := queue.DeliveriesLeftFor(hctx, ev.ID)
 			ran, lefts[label] = append(ran, label), left
 		}
+		happened = append(happened, turn)
 		if aside {
 			return queue.Aside("k", "the case sets it aside")
 		}
@@ -187,14 +206,25 @@ func TestMailKeptPastFailedReadsKeepsItsPlace(t *testing.T) {
 	if err := q.PauseTopic(ctx, topic, group, at, "case"); err != nil {
 		t.Fatalf("PauseTopic: %v", err)
 	}
+	// THE DRAIN THAT TAKES THE THREE HAS TO FIND THE PERSON'S MESSAGE IN THE LANE, or it
+	// runs a turn before any read fails: so no drain is under way as it is published, and
+	// the lane's consumer counts it before one begins.
+	parking, cancel := context.WithTimeout(ctx, heldPullStepWithin)
+	defer cancel()
+	if err := parkedLoops(parking, t, q, topic, group); err != nil {
+		t.Fatalf("the loop never parked behind the hold: %v", err)
+	}
 	person := message(4, "person")
 	queue.Prioritize(person)
 	if err := q.Publish(ctx, topic, person); err != nil {
 		t.Fatalf("Publish: %v", err)
 	}
+	awaitConsumer(t, q, queue.LaneOf(topic), group, "the lane to count the person's message",
+		func(info *jetstream.ConsumerInfo) bool { return info.NumPending == 1 })
 	if n, err := q.Readmit(ctx, topic, group, "k"); err != nil || n != 3 {
 		t.Fatalf("Readmit = %d, %v, want 3 and no error", n, err)
 	}
+	note("resumed")
 	if err := q.ResumeTopic(ctx, topic, group, at, "case"); err != nil {
 		t.Fatalf("ResumeTopic: %v", err)
 	}
