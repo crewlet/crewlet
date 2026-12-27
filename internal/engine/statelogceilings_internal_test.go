@@ -756,13 +756,26 @@ func TestAnUnstatedServerHoldsTheBucketAndEveryLog(t *testing.T) {
 //
 // A kill, timeout or refused create between two creates leaves some streams
 // existing, and the restart sizes the missing ones from what the existing ones
-// leave of the share; on this budget the parts of four of them round down to one
-// byte past their fit. So three sizings run as the broker sees them: the first
-// boot, a restart after only the tracker's create, and a restart with every
-// stream, each of which must be reported at exactly what it holds.
+// leave of the share, where a part may round down to one byte past its fit. ON
+// WHICH BUDGETS ONE DOES CHANGES WITH EVERY LOG THERE IS, so the case goes on to
+// the next budget until one has.
 func TestAnInterruptedFirstBootLeavesLogsARestartReportsAsMade(t *testing.T) {
 	t.Parallel()
-	const free, limit = 64 * gib, 48 * gib
+	const free = 64 * gib
+	for limit := 48 * gib; limit <= free; limit += gib / 4 {
+		if interruptFirstBoot(t, free, limit) > 0 {
+			return
+		}
+	}
+	t.Fatal("under no limit does a log's part of what the tracker leaves pass its fit, so nothing here asks for the cap")
+}
+
+// interruptFirstBoot runs three sizings as the broker sees them: the first boot, a
+// restart after only the tracker's create, and a restart with every stream, each of
+// which must be reported at exactly what it holds. It answers how many logs' parts
+// of what the tracker leaves would pass their fit, divided among those logs alone.
+func interruptFirstBoot(t *testing.T, free, limit int64) (past int) {
+	t.Helper()
 	host := sizingHost{budget: jetstream.StorageBudget{
 		Limit: limit, Source: jetstream.BudgetServerStore,
 	}}
@@ -789,8 +802,6 @@ func TestAnInterruptedFirstBootLeavesLogsARestartReportsAsMade(t *testing.T) {
 	host.held = map[string]int64{}
 	create(trackerName, first[trackerName].Bytes)
 
-	// THE PREMISE: divided among the others alone, what the tracker leaves is
-	// past some log's fit, or nothing here asks for the cap.
 	others := map[string]domainCeiling{}
 	for _, domain := range registeredDomains() {
 		ask, err := tierACeiling(config.Stream{}, domain, free)
@@ -802,15 +813,10 @@ func TestAnInterruptedFirstBootLeavesLogsARestartReportsAsMade(t *testing.T) {
 		}
 	}
 	share := int64(float64(limit)*StreamBudgetShare) - first[trackerName].Bytes
-	past := 0
 	for name, ceiling := range divide(others, share) {
 		if ceiling.Bytes > first[name].Bytes {
 			past++
 		}
-	}
-	if past == 0 {
-		t.Fatalf("under a %d-byte limit no log's part of what the tracker leaves passes its fit: "+
-			"choose a limit where one does", limit)
 	}
 
 	restart := boot()
@@ -824,10 +830,11 @@ func TestAnInterruptedFirstBootLeavesLogsARestartReportsAsMade(t *testing.T) {
 	for _, domain := range registeredDomains() {
 		holds := host.held[domain.Stream().Name]
 		if reported := again[domain.Name()].Bytes; reported != holds {
-			t.Errorf("%s's stream holds %d and every boot now reports it against "+
-				"%d — a capacity difference nobody made", domain.Name(), holds, reported)
+			t.Errorf("under a %d-byte limit %s's stream holds %d and every boot now reports it "+
+				"against %d — a capacity difference nobody made", limit, domain.Name(), holds, reported)
 		}
 	}
+	return past
 }
 
 // brokerWithHeadroom is an embedded file-store broker with exactly headroom

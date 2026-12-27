@@ -453,14 +453,14 @@ func setupStepPreview(ctx context.Context, read proposal.Read, _ time.Time,
 		return proposal.Preview{}, fmt.Errorf("%w: the %s plan has no step %q; its steps are %s",
 			ErrInvalidArguments, name, id, words.Or(ids))
 	case step.Kind != wire.PlanChangeStep || step.Value == "":
-		return proposal.Preview{}, fmt.Errorf("%w: %q is the person's own step (%s): the plan shows "+
-			"them where to take it, and nothing is proposed for it", ErrInvalidArguments, step.Title,
+		return proposal.Preview{}, fmt.Errorf("%w: %s is the person's own step (%s): the plan shows "+
+			"them where to take it, and nothing is proposed for it", ErrInvalidArguments, plan.Quoted(built, step),
 			step.Kind)
 	case step.State == wire.PlanDone:
-		return proposal.Preview{}, fmt.Errorf("%w: %q is already done", ErrInvalidArguments, step.Title)
+		return proposal.Preview{}, fmt.Errorf("%w: %s is already done", ErrInvalidArguments, plan.Quoted(built, step))
 	case step.State != wire.PlanNext && step.State != wire.PlanFailed:
-		return proposal.Preview{}, fmt.Errorf("%w: %q waits for an earlier step; propose the plan's "+
-			"next step first", ErrInvalidArguments, step.Title)
+		return proposal.Preview{}, fmt.Errorf("%w: %s waits for an earlier step; propose the plan's "+
+			"next step first", ErrInvalidArguments, plan.Quoted(built, step))
 	case rep.revision == "":
 		return proposal.Preview{}, fmt.Errorf("%w: %s was answered without an entity tag to bind the "+
 			"step to", ErrPreviewRead, readReq.Path)
