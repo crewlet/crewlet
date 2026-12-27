@@ -28,7 +28,7 @@ type Webhook struct {
 
 	// At is when it happened by the vendor's clock, read by [Moment]. Zero,
 	// and a delivery that does not say, take the arrival.
-	At Path
+	At Value
 
 	Events []Event
 }
@@ -145,7 +145,7 @@ func (a at) webhook() *Webhook {
 		"proof":      func(v at) { w.Proof = v.proof() },
 		"handshakes": func(v at) { v.oneOrMore(4, func(v at) { w.Handshakes = append(w.Handshakes, v.handshake()) }) },
 		"id":         func(v at) { w.ID = v.value() },
-		"at":         func(v at) { w.At = v.pathInto() },
+		"at":         func(v at) { w.At = v.value() },
 		"events":     func(v at) { v.list(maxEvents, func(v at) { w.Events = append(w.Events, v.event()) }) },
 	}
 	a.object(known, "proof", "id", "events")
