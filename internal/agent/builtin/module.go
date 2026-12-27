@@ -47,7 +47,8 @@ type ModuleConnections interface {
 	Ask(ctx context.Context, connection, agent string, t *module.Tool, args map[string]any) (*ask.ToolAnswer, error)
 
 	// Plan has p be all that the call of t it is of would change, and holds what sends
-	// it. Its error is an [*ask.Refused] where the module's program refuses the call.
+	// it. Its error is an [*ask.Refused] where the module's program refuses the call, and
+	// an [*ask.Above] where the call comes to more than t asks for.
 	Plan(ctx context.Context, p *plan.Plan, t *module.Tool, to call.For) error
 
 	// Hold keeps every other planned call from the account of p, on all nodes, until

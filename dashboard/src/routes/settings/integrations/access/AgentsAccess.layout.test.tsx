@@ -12,7 +12,7 @@ import type { AccessAnswer } from "~/contract/access.ts";
 import { AppAnnouncer } from "~/app/announcer.tsx";
 import { Router } from "~/app/router.tsx";
 import { AgentsAccess } from "./AgentsAccess.tsx";
-import { appStoreConnectIdentityAnswer, cloudflareGrantsAnswer, githubAnswer } from "./fixtures.ts";
+import { appStoreConnectIdentityAnswer, robotsGrantsAnswer, githubAnswer } from "./fixtures.ts";
 
 // LONGER THAN THE COLUMN at either width, so the chip has to give way: the
 // longest name GitHub allows, a 39 character owner and a 100 character
@@ -59,7 +59,7 @@ async function mount(width: number, data: AccessAnswer = githubWithLongScope()) 
             name={
               {
                 github: "GitHub",
-                cloudflare: "Cloudflare",
+                robots: "Acme Robots",
                 app_store_connect: "App Store Connect",
               }[data.kind] ?? data.kind
             }
@@ -111,10 +111,10 @@ test.each([1440, 390])(
   async (width) => {
     // With a grant beside the level, as a catalogue that offers grants draws
     // it: the Grants column is what leaves the Access column narrow.
-    const data = cloudflareGrantsAnswer();
-    data.seats[1]!.lanes.cloudflare!.desired.level = "secure";
+    const data = robotsGrantsAnswer();
+    data.seats[1]!.lanes.robots!.desired.level = "secure";
     await mount(width, data);
-    const trigger = document.querySelector<HTMLElement>(`[aria-label="SRE's Cloudflare access"]`)!;
+    const trigger = document.querySelector<HTMLElement>(`[aria-label="SRE's Acme Robots access"]`)!;
     trigger.click();
     await laidOut();
     const panel = document.querySelector<HTMLElement>(".crewlet-select__menu")!;

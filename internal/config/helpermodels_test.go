@@ -99,6 +99,32 @@ func TestAHelpersModelIsSetByItsJobAlone(t *testing.T) {
 	}
 }
 
+// A HELPER ON A FLEET WITH NO MODEL IS SAID TO WAIT BY ITS OWN NAME, at its own setting, so
+// whoever reads it knows what doesn't run.
+//
+// Mutation: leave a helper out of config's referenceSubject, or give two one name.
+func TestAHelperOnAFleetWithNoModelIsNamed(t *testing.T) {
+	t.Parallel()
+	named := map[string]string{}
+	for _, h := range new(config.Company).HelperModels() {
+		company := parsed(t, "name: Acme\nproviders: {llm_fleets: {none: {name: Nobody}}}\n")
+		company.SetHelperModel(h.Job, config.FleetRef("none"))
+		var got []string
+		for _, w := range company.AdvisoryWarnings() {
+			if w.Path == h.Path.String() {
+				got = append(got, w.Message)
+			}
+		}
+		if want := "Nobody has no members yet: " + h.Name + " waits until one joins"; !slices.Equal(got, []string{want}) {
+			t.Errorf("%s on a fleet with no model is warned of as %q, want %q", h.Path, got, want)
+		}
+		if other, twice := named[h.Name]; twice {
+			t.Errorf("%s and %s are both called %s", h.Path, other, h.Name)
+		}
+		named[h.Name] = h.Path.String()
+	}
+}
+
 // EACH HELPER'S MODEL IS HANDED OUT BY ITS OWN RULE, by its job as by its name: each
 // answers what its own function does ([config.Company.AssistantModel] and the others),
 // unset, set, and set to a model no helper runs on, and what is off runs on nothing.

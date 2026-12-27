@@ -12,7 +12,7 @@ import (
 // decide which list of models a person chooses from, and whether two entries run one
 // provider's.
 //
-// Mutation: give opencode a provider of its own, or leave it out of those naming one.
+// Mutation: give opencode a provider of its own.
 func TestAHarnessHasItsOwnProviderOrNamesOne(t *testing.T) {
 	t.Parallel()
 	own, naming := 0, 0

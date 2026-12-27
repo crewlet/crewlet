@@ -648,24 +648,24 @@ test("a credential field refuses every saved login", () => {
     <SetupForm
       sections={[
         {
-          name: "Cloudflare",
+          name: "Scaleway",
           tool: {
             ...tool,
-            key: "cloudflare",
+            key: "scaleway",
             requirements: [
               req({
                 field: "api_token",
                 label: "Provisioner token",
                 kind: "secret",
                 connect: true,
-                secret_name: "CLOUDFLARE_API_TOKEN",
-                config_path: "integrations.cloudflare.provisioning.api_token",
+                secret_name: "SCALEWAY_SECRET_KEY",
+                config_path: "integrations.scaleway.provisioning.secret_key",
               }),
             ],
           },
         },
       ]}
-      title="Cloudflare"
+      title="Scaleway"
       onClose={() => {}}
       onDone={() => {}}
     />,
@@ -689,7 +689,7 @@ test("an invalid_input refusal is shown against the field its path names", async
         error: "invalid_input",
         detail,
         field: "api_token",
-        path: "integrations.cloudflare.provisioning.api_token",
+        path: "integrations.scaleway.provisioning.secret_key",
       },
       400,
     ),
@@ -698,24 +698,24 @@ test("an invalid_input refusal is shown against the field its path names", async
     <SetupForm
       sections={[
         {
-          name: "Cloudflare",
+          name: "Scaleway",
           tool: {
             ...tool,
-            key: "cloudflare",
+            key: "scaleway",
             requirements: [
               req({
                 field: "api_token",
                 label: "Provisioner token",
                 kind: "secret",
                 connect: true,
-                secret_name: "CLOUDFLARE_API_TOKEN",
-                config_path: "integrations.cloudflare.provisioning.api_token",
+                secret_name: "SCALEWAY_SECRET_KEY",
+                config_path: "integrations.scaleway.provisioning.secret_key",
               }),
             ],
           },
         },
       ]}
-      title="Cloudflare"
+      title="Scaleway"
       onClose={() => {}}
       onDone={() => {}}
     />,
@@ -741,7 +741,7 @@ test("a save a gateway answered says who answered and places nothing under a fie
         JSON.stringify({
           error: "invalid_input",
           detail,
-          path: "integrations.cloudflare.provisioning.api_token",
+          path: "integrations.scaleway.provisioning.secret_key",
         }),
         { status: 400 },
       ),
@@ -750,24 +750,24 @@ test("a save a gateway answered says who answered and places nothing under a fie
     <SetupForm
       sections={[
         {
-          name: "Cloudflare",
+          name: "Scaleway",
           tool: {
             ...tool,
-            key: "cloudflare",
+            key: "scaleway",
             requirements: [
               req({
                 field: "api_token",
                 label: "Provisioner token",
                 kind: "secret",
                 connect: true,
-                secret_name: "CLOUDFLARE_API_TOKEN",
-                config_path: "integrations.cloudflare.provisioning.api_token",
+                secret_name: "SCALEWAY_SECRET_KEY",
+                config_path: "integrations.scaleway.provisioning.secret_key",
               }),
             ],
           },
         },
       ]}
-      title="Cloudflare"
+      title="Scaleway"
       onClose={() => {}}
       onDone={() => {}}
     />,
@@ -3164,7 +3164,7 @@ test("a field draws one line, with its link in it and the rest behind More", () 
     <SetupForm
       sections={[
         {
-          name: "Cloudflare",
+          name: "Scaleway",
           tool: {
             ...tool,
             requirements: [
@@ -3173,18 +3173,18 @@ test("a field draws one line, with its link in it and the rest behind More", () 
                 label: "Provisioner token",
                 kind: "secret",
                 connect: true,
-                secret_name: "CLOUDFLARE_API_TOKEN",
+                secret_name: "SCALEWAY_SECRET_KEY",
                 hint: [
-                  { text: "An account API token that can create tokens, from your " },
+                  { text: "An API key that can create keys, from your " },
                   {
-                    text: "account API tokens page",
-                    url: "https://dash.cloudflare.com/profile/api-tokens",
+                    text: "IAM API keys page",
+                    url: "https://console.scaleway.com/iam/api-keys",
                   },
                   { text: "." },
                 ],
                 more: [
                   {
-                    text: "Account permissions: Account API Tokens: Edit and Account Settings: Read.",
+                    text: "Permission sets: IAMApplicationManager and IAMPolicyManager.",
                   },
                 ],
               }),
@@ -3192,20 +3192,20 @@ test("a field draws one line, with its link in it and the rest behind More", () 
           },
         },
       ]}
-      title="Cloudflare"
+      title="Scaleway"
       onClose={() => {}}
       onDone={() => {}}
     />,
   );
-  const line = screen.getByText(/that can create tokens, from your/);
+  const line = screen.getByText(/that can create keys, from your/);
   expect(line.querySelectorAll("br")).toHaveLength(0);
   expect(line.textContent?.replace("\u2060", "")).toBe(
-    "An account API token that can create tokens, from your account API tokens page (opens in a new tab).",
+    "An API key that can create keys, from your IAM API keys page (opens in a new tab).",
   );
-  within(line).getByRole("link", { name: /^account API tokens page/ });
+  within(line).getByRole("link", { name: /^IAM API keys page/ });
   const help = line.closest(".int-help") as HTMLElement;
   fireEvent.click(within(help).getByRole("button", { name: "More" }));
-  expect(help.textContent).toContain("Account permissions: Account API Tokens: Edit");
+  expect(help.textContent).toContain("Permission sets: IAMApplicationManager");
 });
 
 // THE ONE RISK IS SAID ONCE, ABOVE THE FIRST FIELD, in the warning tone, even

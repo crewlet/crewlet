@@ -1081,20 +1081,21 @@ stamped permanently one-sided (`final`); `tracker_one_sided_final` for each edge
 stamped, with the reason; and `tracker_one_sided_repair_failed` (a warning) for
 an edge whose repair failed and is retried next pass.
 
-**A task can wait on a pull request** on the company's GitHub: give its URL in
+**A task can wait on a pull request** at the company's code host, GitHub or [a
+module's](delegated-decisions.md#a-code-host-from-a-module): give its URL in
 `waiting_on` (any tab of its page reads as the page itself). It must be under an
-owner the company's GitHub configuration names, its organization or the owner of
-a repository a seat works in; any other owner is refused naming them. The task
+owner the company's settings name there, on GitHub its organization or the owner
+of a repository a seat works in; any other owner is refused naming them. The task
 reads blocked until the pull request merges or closes. The engine records that
 with no agent's turn: a `change_settled` record keeps the pull request among the
 task's `changes` (its state, when, and whether the webhook or the poll learned
 it), unblocks the task, and tells whoever holds it to update it, addressed. The
-task's status is never moved. The engine learns it from GitHub's webhook, or
-else from a fleet poll that asks GitHub about at most fifty open pull requests
-every 15 minutes, through the agents' apps' cached tokens, once the pull request
-settled more than ten minutes ago. A rate limit ends a pass where it stood and
-the next resumes there. A pull request GitHub will not show the apps (deleted,
-moved, out of reach) is logged once as `change_poll_unreadable` and asked again
+task's status is never moved. The engine learns it from the host's webhook, or
+else from a fleet poll that asks about at most fifty open pull requests every 15
+minutes, as the agents there (on GitHub through their apps' cached tokens), once
+the pull request settled more than ten minutes ago. A host at its rate limit is
+asked nothing more in that pass, and the next resumes there. A pull request the
+host will not show any agent (deleted, moved, out of reach) is logged once as `change_poll_unreadable` and asked again
 after a wait that grows from an hour to a day; its tasks stay blocked until a
 person removes the wait. Each settle is written once however many deliveries and
 polls saw it. A wait on a pull request has no mirror, is never one-sided, and a

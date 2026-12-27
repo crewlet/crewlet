@@ -349,12 +349,18 @@ func TestRemovingTheAdvisorsModelMovesItOrRunsItWithNone(t *testing.T) {
 }
 
 // EVERY HELPER'S MODEL IS ANSWERED BY A REMOVAL, whichever helper it is: a model one of
-// them runs on is refused naming it by a name no other has, and answered at the address
-// the refusal gave, it is moved, so nothing is left naming a model that is gone.
+// them runs on is refused naming it by a name no other has, at the address a caller knows
+// it by, and answered there, it is moved, so nothing is left naming a model that is gone.
 //
-// Mutation: leave one helper out of helperAt or of jobWords.
+// Mutation: leave one helper out of helperAt or of jobWords, or swap two addresses.
 func TestARemovalAnswersEveryHelpersModel(t *testing.T) {
 	t.Parallel()
+	known := map[config.ProviderJob]string{
+		config.JobAssistant:        `{"assistant":"chat"}`,
+		config.JobAdvisor:          `{"advisor":"findings"}`,
+		config.JobEmailCheck:       `{"email":"check"}`,
+		config.JobEmailSecondCheck: `{"email":"second_check"}`,
+	}
 	doc := strings.Replace(strings.Replace(removalDoc, "[house-review, aux]", "house-review", 1),
 		"assistant:\n  model: aux\n", "", 1)
 	said := map[string]config.ProviderJob{}
@@ -387,6 +393,9 @@ func TestARemovalAnswersEveryHelpersModel(t *testing.T) {
 		at, err := json.Marshal(references[0].(map[string]any)["at"])
 		if err != nil {
 			t.Fatal(err)
+		}
+		if string(at) != known[h.Job] {
+			t.Errorf("%s is addressed as %s, want %s", h.Path, at, known[h.Job])
 		}
 		works, addresses = append(works, whose), append(addresses, string(at))
 		body := `{"repoint": [{"at": ` + string(at) + `, "to": "default"}]}`

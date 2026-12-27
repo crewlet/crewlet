@@ -20,6 +20,7 @@ const ASKS: ModuleAsks = {
     { name: "key", label: "Secret key", agents: false },
     { name: "token", label: "Restricted key", agents: true },
   ],
+  people: { label: "Payments member ID", hint: [], mention: "<@{id}>" },
   box: ["PAYMENTS_KEY", "PAYMENTS_A_VERY_LONG_NAME_OF_A_VARIABLE_THAT_DOES_NOT_WRAP_BY_ITSELF"],
   events: [
     { did: "A payment failed", told: ["Find out why, and tell its owner."], wakes: ["a"] },
@@ -42,6 +43,7 @@ const ASKS: ModuleAsks = {
   program: true,
   accounts: true,
   ends: true,
+  jobs: ["code_host"],
 };
 
 const listed = (

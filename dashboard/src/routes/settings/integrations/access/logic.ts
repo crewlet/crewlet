@@ -15,7 +15,6 @@ import type {
   AccessBoxLine,
   AccessDesired,
   AccessGrant,
-  AccessLaneKey,
   AccessLaneStatus,
   AccessObserved,
   AccessOptions,
@@ -41,7 +40,7 @@ export type Permissions = Record<string, GitHubAccess>;
  * in the reader's words, with its levels always a list.
  */
 export interface Lane extends AccessOptions {
-  key: AccessLaneKey;
+  key: string;
   name: string;
   levels: NonNullable<AccessOptions["levels"]>;
 }
@@ -324,7 +323,7 @@ export function grantExpiry(g: AccessGrant, now: number): string {
 }
 
 /** What a seat asks for on a lane as the draft stands: its drafted state, else what is saved. */
-export function wantOf(draft: AccessDraft, seat: AccessSeat, lane: AccessLaneKey): AccessDesired {
+export function wantOf(draft: AccessDraft, seat: AccessSeat, lane: string): AccessDesired {
   return draft[seat.handle]?.[lane] ?? seat.lanes[lane]!.desired;
 }
 

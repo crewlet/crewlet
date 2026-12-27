@@ -18,6 +18,7 @@ import (
 	"github.com/crewlet/crewlet/internal/module/plan"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/tools"
+	"github.com/crewlet/crewlet/internal/words"
 )
 
 // A MODULE'S TOOL THAT ASKS (`asks:` in its file) is held for an administrator, as a
@@ -125,10 +126,40 @@ func (t *ModuleTool) plan(ctx context.Context, agent string, args map[string]any
 // unplanned is what the agent is told of a call that has no plan, so that nothing of it
 // was sent.
 func (t *ModuleTool) unplanned(ctx context.Context, turn *turnctx.Turn, err error) tools.Result {
+	if more, ok := errors.AsType[*ask.Above](err); ok {
+		return t.above(ctx, more)
+	}
 	if no, ok := errors.AsType[*ask.Refused](err); ok {
 		return t.declined(turn, no)
 	}
 	return t.unanswered(ctx, turn, err)
+}
+
+// above is what the agent is told of a call that comes to more than the tool asks for: to
+// call one that asks for no more than it has to, where it is offered one (ADR-0214). Only
+// what the program plans can be the same call.
+func (t *ModuleTool) above(ctx context.Context, more *ask.Above) tools.Result {
+	var instead []words.Said
+	for _, class := range module.Asks { // The least first.
+		if class.Rank() < more.Class.Rank() {
+			continue
+		}
+		for _, other := range t.of.Tools {
+			called := module.ToolName(t.connection, other.Name)
+			if other.By == module.ByProgram && other.Asks != nil && other.Asks.For == class && tools.Offers(ctx, called) {
+				instead = append(instead, words.Said(called))
+			}
+		}
+		if len(instead) > 0 {
+			break
+		}
+	}
+	then := "None of your tools at " + t.of.Title + " asks for that. Nothing was sent, and trying again changes nothing."
+	if len(instead) > 0 {
+		then = "Call " + words.Or(instead) + " instead. Nothing was sent."
+	}
+	return refused(tools.RefusalForbidden, fmt.Sprintf("%s didn't run: this call is %s, and %s asks an administrator for %s at most. %s",
+		t.Name(), more.Class, t.Name(), more.Most, then))
 }
 
 // allowed makes a call that an administrator allowed: never one nobody was asked
@@ -214,8 +245,9 @@ func (t *ModuleTool) failed(ctx context.Context, c planned, r growth.Record, don
 	}
 }
 
-// stopped is a call that can't be planned any more. A program that refuses it by now is
-// something that changed since.
+// stopped is a call that can't be planned any more. One that is refused by now, by the
+// program or because it comes to more than the tool asks for, is something that changed
+// since.
 func (t *ModuleTool) stopped(ctx context.Context, c planned, p *plan.Plan, err error) tools.Result {
 	r := c.record(p)
 	if _, no := errors.AsType[*ask.Refused](err); no {

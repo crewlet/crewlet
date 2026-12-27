@@ -54,7 +54,7 @@ func described(t *testing.T) atlas.View {
 		m(atlas.Names(sumDB, atlas.RelationOwnedBy, atlas.ExternalSeat, "sre", aws, now)),
 		m(atlas.Exists(sumGuess, unbacked, now)),
 		m(atlas.Relates(sumGuess, atlas.RelationBelongsTo,
-			atlas.MustRef(atlas.KindAccount, "cloudflare/0123456789abcdef0123456789abcdef"), unbacked, now)),
+			atlas.MustRef(atlas.KindAccount, "scaleway/11111111-1111-4111-8111-111111111111"), unbacked, now)),
 		m(atlas.Relates(sumHost, atlas.RelationResolvesTo, sumGuess, ada, now)),
 	), coord.LogAt(now))
 }
@@ -108,7 +108,7 @@ func TestARowSaysWhoAnswersForAnEntryAndWhatReliesOnIt(t *testing.T) {
 func TestAMapAskedForEveryRelationDrawsEachInItsFamily(t *testing.T) {
 	t.Parallel()
 	v := described(t)
-	cf := atlas.MustRef(atlas.KindAccount, "cloudflare/0123456789abcdef0123456789abcdef").ID()
+	cf := atlas.MustRef(atlas.KindAccount, "scaleway/11111111-1111-4111-8111-111111111111").ID()
 	has := func(m atlas.Map, from atlas.Ref, r atlas.Relation, to atlas.Ref) bool {
 		return slices.ContainsFunc(m.Edges, func(e atlas.MapEdge) bool {
 			return e.From == from.ID() && e.To == to.ID() && e.Relation == r && e.Family == r.Family()

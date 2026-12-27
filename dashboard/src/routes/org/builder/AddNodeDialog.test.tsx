@@ -22,9 +22,15 @@ import type { AddKind } from "./BuilderContext.tsx";
 import type { BuilderState } from "./model/reducer.ts";
 import { renderInBuilder, type HarnessOptions } from "./viewTestkit.tsx";
 import { keyedState, scopedState } from "./testState.ts";
+import { PEOPLED_DESK, withDesks } from "~/routes/settings/integrations/moduleFixtures.ts";
+import { engineAnswer, stubEngine } from "~/test/settingsScreen.tsx";
+import { ADMIN_VIEWER } from "~/test/viewer.ts";
 import { pick } from "~/testing.tsx";
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
 
 function open(
   state: BuilderState,
@@ -170,6 +176,28 @@ test("choosing another kind moves an untouched default name along, and a human s
       contact: { github_login: "pat" },
     },
   });
+});
+
+// AN APP THAT ASKS PEOPLE FOR THEIR ACCOUNT asks here too, in its own words, and what
+// is typed goes under its connection.
+test("a person's account at a connected app is offered, and written under its connection", async () => {
+  stubEngine((call) =>
+    call.path === "/modules"
+      ? engineAnswer({ modules: [PEOPLED_DESK] }, 200)
+      : engineAnswer({}, 404),
+  );
+  const view = open(keyedState(withDesks(fixtureCompany())), "unit:engineering", "human", {
+    viewer: ADMIN_VIEWER as unknown as NonNullable<HarnessOptions["viewer"]>,
+  });
+  fireEvent.click(screen.getByLabelText("Contact"));
+  fireEvent.mouseDown(await screen.findByRole("option", { name: "Desk member ID (desk_eu)" }));
+  expect(screen.getByText("Profile")).toBeDefined();
+  fireEvent.change(screen.getByLabelText("Desk member ID (desk_eu)"), {
+    target: { value: " d-2 " },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Add human seat" }));
+  const op = view.state().log.ops[0];
+  expect(op?.type === "addSeat" && op.data.contact).toEqual({ accounts: { desk_eu: "d-2" } });
 });
 
 // A CONTACT IS OPTIONAL: the engine admits a human seat with none, and the

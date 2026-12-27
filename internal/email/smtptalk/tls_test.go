@@ -109,10 +109,10 @@ func (d *dialog) hears(want ...string) {
 	}
 }
 
-// encrypts goes on over TLS.
-func (d *dialog) encrypts() *dialog {
+// encrypts goes on over TLS, with these protocols in its hello.
+func (d *dialog) encrypts(protocols ...string) *dialog {
 	d.t.Helper()
-	conn := tls.Client(d.conn, &tls.Config{InsecureSkipVerify: true})
+	conn := tls.Client(d.conn, &tls.Config{InsecureSkipVerify: true, NextProtos: protocols})
 	if err := conn.HandshakeContext(d.t.Context()); err != nil {
 		d.t.Fatalf("the handshake: %v", err)
 	}
@@ -221,6 +221,7 @@ func TestNothingComesAlongWithSTARTTLS(t *testing.T) {
 				door := &record{}
 				s := talking(t, server(t), door)
 				s.lines("EHLO client.example")
+				s.watched()
 				s.hears("220 ", "250-", "250-", "250-", "250-", "250-STARTTLS", "250 ")
 				s.says("STARTTLS\r\n" + along)
 				s.hears("421 4.5.0 ")
@@ -235,8 +236,12 @@ func TestNothingComesAlongWithSTARTTLS(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			door := &record{}
 			s := talking(t, server(t), door)
-			s.lines("EHLO client.example", "STARTTLS")
-			s.hears("220 ", "250-", "250-", "250-", "250-", "250-STARTTLS", "250 ", "220 ")
+			s.lines("EHLO client.example")
+			s.watched()
+			s.hears("220 ", "250-", "250-", "250-", "250-", "250-STARTTLS", "250 ")
+			s.lines("STARTTLS")
+			s.watched()
+			s.hears("220 ")
 			s.says(injected)
 			if err := s.ended(); !errors.Is(err, errNoTLS) {
 				t.Errorf("Serve says %v, want that no encryption was agreed on", err)
@@ -334,6 +339,39 @@ func TestAnEncryptedTalkEndsWithAWordToo(t *testing.T) {
 	}
 }
 
+// TestTheLimitsHoldUnderEncryptionToo: 2,048 bytes for a command, and three minutes of
+// silence in a message.
+func TestTheLimitsHoldUnderEncryptionToo(t *testing.T) {
+	t.Run("a command", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			d, _, done := encryptedTalk(t, &record{})
+			line := "NOOP " + strings.Repeat("x", 2048-len("NOOP \r\n"))
+			d.says(line)
+			d.hears("250 ")
+			go func() { _, _ = io.WriteString(d.conn, line+"x\r\n") }() // not all of it is read
+			d.hears("421 4.5.2 ")
+			<-done
+		})
+	})
+	t.Run("a message", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			d, _, done := encryptedTalk(t, &record{})
+			for _, line := range []string{"HELO client.example", "MAIL FROM:<>", "RCPT TO:<maya@mx.example.com>"} {
+				d.says(line)
+				d.hears("250 ")
+			}
+			d.says("DATA")
+			d.hears("354 ")
+			start := time.Now()
+			d.hears("421 4.4.2 You took too long")
+			if took := time.Since(start); took != 3*time.Minute {
+				t.Errorf("a client that is silent was waited for %v, want three minutes", took)
+			}
+			<-done
+		})
+	})
+}
+
 // TestAnEncryptedClientThatNeverReads holds a server that stops for two seconds with the
 // 421, and for two more with the word that ends TLS, which would take five by itself.
 func TestAnEncryptedClientThatNeverReads(t *testing.T) {
@@ -358,7 +396,10 @@ func TestAHandshakeEnds(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				config, _ := withKeyElsewhere(t)
 				s := talking(t, &Server{Name: "mx.example.com", TLS: config}, &record{})
-				s.lines("EHLO client.example", "STARTTLS")
+				s.lines("EHLO client.example")
+				s.watched()
+				s.lines("STARTTLS")
+				s.watched()
 				s.hears("220 ", "250-", "250-", "250-", "250-", "250-", "250 ", "220 ")
 				s.says("\x16\x03\x01") // the first bytes of a handshake
 				time.Sleep(time.Minute)
@@ -369,6 +410,7 @@ func TestAHandshakeEnds(t *testing.T) {
 					want = 5 * time.Minute
 					time.Sleep(4 * time.Minute)
 				}
+				want += 3 * lookTime // in which the client was watched
 				if err := s.ended(); !errors.Is(err, errNoTLS) || s.took != want {
 					t.Errorf("the talk took %v and ended with %v, want %v and that no encryption was agreed on", s.took, err, want)
 				}

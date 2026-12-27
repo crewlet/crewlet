@@ -448,7 +448,6 @@ func Corpus(o *org.Organization, lookup org.EnvLookup, withheld func(handle stri
 	for role := range o.AllRoles() {
 		seat := colleague.Seat{
 			Handle: role.Handle(), Name: role.Name, Title: role.Title, Kind: string(role.Kind),
-			External: map[string]string{},
 		}
 		if seat.Kind == "" {
 			seat.Kind = string(org.KindAgent)
@@ -459,11 +458,9 @@ func Corpus(o *org.Organization, lookup org.EnvLookup, withheld func(handle stri
 			continue
 		}
 		for _, id := range role.Contact.ResolvedIdentities(lookup) {
-			// Every transport here is a place a message can be sent: this
-			// map is both the exact-id index and what describe renders.
-			// Keyed by transport, so an exact-id query matches whichever
-			// platform the id came from.
-			seat.External[string(id.Transport)] = id.ExternalID
+			// Both the exact-id index and what describe renders.
+			seat.External = append(seat.External,
+				colleague.Account{At: string(id.Transport), ID: id.ExternalID, Mention: id.Mention})
 		}
 		out = append(out, seat)
 	}
@@ -481,9 +478,10 @@ func describe(s colleague.Seat, notAMeet string) string {
 		fmt.Fprintf(&b, "  title: %s\n", s.Title)
 	}
 	fmt.Fprintf(&b, "  kind: %s\n", s.Kind)
-	if len(s.External) > 0 {
-		for _, transport := range sortedKeys(s.External) {
-			fmt.Fprintf(&b, "  %s: %s\n", transport, s.External[transport])
+	for _, account := range s.External {
+		fmt.Fprintf(&b, "  %s: %s\n", account.At, account.ID)
+		if account.Mention != "" {
+			fmt.Fprintf(&b, "  to mention them on %s, write: %s\n", account.At, account.Mention)
 		}
 	}
 	switch {

@@ -1180,8 +1180,6 @@ func LaneName(lane Lane) string {
 		return "Confluence"
 	case LaneSlack:
 		return "Slack"
-	case LaneCloudflare:
-		return "Cloudflare"
 	case LaneDigitalOcean:
 		return "DigitalOcean"
 	case LaneScaleway:

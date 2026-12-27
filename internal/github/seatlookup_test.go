@@ -125,31 +125,47 @@ func TestALookupSkipsSeatsThatCannotRead(t *testing.T) {
 	}
 }
 
-// A LIMIT IS KEPT OVER WHAT THE OTHER APPS SAY. The app at it may be the one that covers
-// the repository, so nobody knows that none does before it is over.
-func TestALookupKeepsALimitOverWhatTheOtherAppsSay(t *testing.T) {
+// OF WHAT THE APPS SAY THE MOST TELLING IS TOLD, whoever is asked first. The app at its
+// limit may be the one that covers the repository, so nobody knows that none does before it
+// is over; and one that is refused covers it, where a 404 says that the app does not.
+func TestALookupTellsWhatSaysMostOfWhatTheAppsAnswer(t *testing.T) {
 	t.Parallel()
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch {
-		case strings.HasSuffix(r.URL.Path, "/41/access_tokens"):
-			answer(`{"token":"at-its-limit","expires_at":"2099-01-01T00:00:00Z"}`)(w, r)
-		case strings.HasSuffix(r.URL.Path, "/access_tokens"):
-			answer(`{"token":"elsewhere","expires_at":"2099-01-01T00:00:00Z"}`)(w, r)
-		case r.Header.Get("Authorization") == "Bearer at-its-limit":
-			refuse(http.StatusForbidden, "X-RateLimit-Remaining", "0", "X-RateLimit-Reset", "4070908800")(w, r)
-		default:
-			refuse(http.StatusNotFound)(w, r)
-		}
-	}))
-	t.Cleanup(server.Close)
-	lookup := &github.SeatLookup{Opts: github.SeatAppOptions{
-		APIBase: server.URL, WebBase: server.URL, Org: "acme",
-		Seats: []github.SeatApp{installedSeat(t, "sre", 41), installedSeat(t, "dev", 42)},
-	}}
+	limit := refuse(http.StatusForbidden, "X-RateLimit-Remaining", "0", "X-RateLimit-Reset", "4070908800")
+	forbidden, elsewhere := refuse(http.StatusForbidden), refuse(http.StatusNotFound)
+	for name, c := range map[string]struct {
+		more, less http.HandlerFunc
+		status     int
+		limited    bool
+	}{
+		"a limit and an app that does not cover it": {limit, elsewhere, http.StatusForbidden, true},
+		"a limit and a refusal":                     {limit, forbidden, http.StatusForbidden, true},
+		"a refusal and an app that does not":        {forbidden, elsewhere, http.StatusForbidden, false},
+	} {
+		for _, order := range [][2]http.HandlerFunc{{c.more, c.less}, {c.less, c.more}} {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch {
+				case strings.HasSuffix(r.URL.Path, "/41/access_tokens"):
+					answer(`{"token":"first","expires_at":"2099-01-01T00:00:00Z"}`)(w, r)
+				case strings.HasSuffix(r.URL.Path, "/access_tokens"):
+					answer(`{"token":"second","expires_at":"2099-01-01T00:00:00Z"}`)(w, r)
+				case r.Header.Get("Authorization") == "Bearer first":
+					order[0](w, r)
+				default:
+					order[1](w, r)
+				}
+			}))
+			t.Cleanup(server.Close)
+			lookup := &github.SeatLookup{Opts: github.SeatAppOptions{
+				APIBase: server.URL, WebBase: server.URL, Org: "acme",
+				Seats: []github.SeatApp{installedSeat(t, "sre", 41), installedSeat(t, "dev", 42)},
+			}}
 
-	_, err := lookup.Of(t.Context(), "acme", "api", "issue", 16)
-	if api, ok := errors.AsType[*github.APIError](err); !ok || !api.RateLimited || !errors.Is(err, github.ErrNoSeatCanRead) {
-		t.Errorf("with one app at its limit and another that does not cover the repository: %v", err)
+			_, err := lookup.Of(t.Context(), "acme", "api", "issue", 16)
+			api, ok := errors.AsType[*github.APIError](err)
+			if !ok || api.Status != c.status || api.RateLimited != c.limited || !errors.Is(err, github.ErrNoSeatCanRead) {
+				t.Errorf("%s: it is told %v", name, err)
+			}
+		}
 	}
 }
 

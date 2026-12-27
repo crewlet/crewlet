@@ -58,6 +58,12 @@ func (f *Fleet) Positions(_ context.Context) ([]coord.NodePositions, error) {
 	return out, nil
 }
 
+// ReadablePositions is [Fleet.Positions]: nothing here has to decode.
+func (f *Fleet) ReadablePositions(ctx context.Context) ([]coord.NodePositions, []string, error) {
+	rows, err := f.Positions(ctx)
+	return rows, nil, err
+}
+
 // PositionsOf reads one node's row.
 func (f *Fleet) PositionsOf(_ context.Context, nodeID string) (coord.NodePositions, bool, error) {
 	f.mu.Lock()

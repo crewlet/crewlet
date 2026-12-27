@@ -359,8 +359,8 @@ func TestAnIntegrationsRetirementIsContestedByAPerson(t *testing.T) {
 	t.Parallel()
 	m := must(t)
 	host := atlas.MustRef(atlas.KindHostname, "old.acme.example")
-	cloudflare := atlas.IntegrationSource("cloudflare")
-	seen := m(atlas.Exists(host, cloudflare, now.Add(-48*time.Hour)))
+	scaleway := atlas.IntegrationSource("scaleway")
+	seen := m(atlas.Exists(host, scaleway, now.Add(-48*time.Hour)))
 	gone := seen
 	gone.Denied, gone.ObservedAt = true, now
 	v := atlas.Fold([]atlas.Claim{seen, gone}, coord.LogAt(now))

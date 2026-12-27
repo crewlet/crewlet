@@ -42,8 +42,15 @@
 //
 // # Credentials fetched while an agent works
 //
-// A kept value with a request of its own (`issued`) is fetched when a request
-// first needs it, held in memory until shortly before its end, and never sealed
-// or logged. It is held for what it was fetched with, so a key a person replaced
-// is not outlived by what the old one fetched.
+// A kept value with a request of its own (`issued`) is fetched when something
+// first needs it, held in memory for as long as it serves, and never sealed or
+// logged. It is held for what it was fetched with, so a key a person replaced is
+// not outlived by what the old one fetched.
+//
+// ONE IS HELD FOR ALL WHO USE IT on this node: these requests, a tool server and
+// an agent's box ([Caller.Issue]). Some vendors end the last credential as they
+// give the next, so a second holder would take the first's away. Only a vendor's
+// clear no to the next fetch ends one before its time ([TakesAway]): one that did
+// not answer said nothing of what it gave before, nor did one that says no to an
+// agent whose last change it is still applying ([Early]).
 package call

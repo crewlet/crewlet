@@ -71,6 +71,25 @@ func TestAMessageEndsAtCRLFDotCRLFAndNowhereElse(t *testing.T) {
 	}
 }
 
+// TestNoMessageGoesOnWithOurLine: on top of it stands the line that this server writes, and
+// a line that begins with a space or a tab is a part of the one before it. So one whose first
+// line does is broken, also where it does so only once the dot before it is taken off.
+func TestNoMessageGoesOnWithOurLine(t *testing.T) {
+	begins := after("C: MAIL FROM:<>", "S: 250 ", "C: RCPT TO:<maya@mx.example.com>", "S: 250 ", "C: DATA", "S: 354 ")
+	for _, first := range []string{"\tby bank.example", " by bank.example", ".\tby bank.example", ". by bank.example", " "} {
+		door := &record{}
+		converse(t, mx, door, slices.Concat(begins, []string{
+			"C: " + first, "C: Subject: x", "C: ", "C: .", "S: 550 5.6.0 ", "C: NOOP", "S: 250 ",
+		})...)
+		if got := door.mails[0]; got.err == nil || strings.Contains(got.text, "bank") {
+			t.Errorf("behind %q the door has %q and %v, want our line alone, and that the message is broken", first, got.text, got.err)
+		}
+	}
+	converse(t, mx, &record{}, slices.Concat(begins, []string{
+		"C: Subject: x", "C: \tgoes on", "C: ", "C:  by and by", "C: .", "S: 250 ",
+	})...)
+}
+
 // TestAMessageThatEndsAndTheNextCommand: what stands behind the end is a command, also
 // where it came in the same piece, parted anywhere.
 func TestAMessageThatEndsAndTheNextCommand(t *testing.T) {
@@ -156,6 +175,7 @@ func FuzzMessage(f *testing.F) {
 	f.Add([]byte("a\r\r\n.\r\nNOOP\r\n"), uint8(3), uint8(5)) // broken, and over all the same
 	f.Add([]byte("..\r\n...\r\n.a\r\n\r\n.\r\n.\r\n"), uint8(2), uint8(1))
 	f.Add([]byte("a\r\n."), uint8(9), uint8(9))
+	f.Add([]byte(".\tby bank.example\r\n.\r\n"), uint8(0), uint8(0)) // our own line would go on with it
 	f.Fuzz(func(t *testing.T, sent []byte, piece, into uint8) {
 		var pieces io.Reader = &chopped{rest: sent, size: int(piece) + 1}
 		data := &mailData{wire: newWire(&input{Reader: pieces}), whole: func() {}, patience: messageTime}
@@ -168,6 +188,7 @@ func FuzzMessage(f *testing.F) {
 			got = append(got, buffer[:count]...)
 		}
 		message, broken, ended := whole(sent)
+		broken = broken || bytes.HasPrefix(message, []byte(" ")) || bytes.HasPrefix(message, []byte("\t"))
 		switch {
 		case broken || !ended && errors.Is(err, errBroken):
 			if !errors.Is(err, errBroken) {
@@ -212,12 +233,14 @@ func (c *chopped) Read(into []byte) (int, error) {
 	return count, nil
 }
 
-// TestTheReaderIsAReader: a door may read in any way an [io.Reader] allows.
+// TestTheReaderIsAReader: a door may read in any way an [io.Reader] allows, our own line on
+// top included.
 func TestTheReaderIsAReader(t *testing.T) {
 	const text = "..one\r\n\r\n..\r\ntwo\r\n.\r\n"
 	message, _, _ := whole([]byte(text))
-	data := &mailData{wire: newWire(&input{Reader: strings.NewReader(text)}), whole: func() {}, patience: messageTime}
-	if err := iotest.TestReader(data, message); err != nil {
+	const top = "Received: x\r\n"
+	data := &mailData{wire: newWire(&input{Reader: strings.NewReader(text)}), top: top, whole: func() {}, patience: messageTime}
+	if err := iotest.TestReader(data, append([]byte(top), message...)); err != nil {
 		t.Fatal(err)
 	}
 }

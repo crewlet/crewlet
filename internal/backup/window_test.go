@@ -155,7 +155,7 @@ func windowServiceIn(t *testing.T, api jsapi.API, db *store.DB, nc *nats.Conn,
 	t.Helper()
 	fleet := memory.NewFleet()
 	return build(t, backup.Options{
-		Store: db, Estate: backup.HoldsReplicated, NodeID: "n", Holds: fleet, Backups: fleet,
+		Store: db, Estate: backup.HoldsReplicated, NodeID: "n", Holds: fleet, Register: fleet, Backups: fleet,
 		Conn: nc, API: api, Timing: soloTiming, Now: func() time.Time { return clock }, Objects: objs,
 	})
 }
