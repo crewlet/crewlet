@@ -66,6 +66,40 @@ func (h *placedHome) linksTo(to string) (at []string) {
 	return at
 }
 
+// A LINK LEADING NOWHERE THAT A FILE TOOK THE PLACE OF IS SAID TO BE GONE, the file made there once
+// the hold had taken the link away.
+//
+// Mutation, red: say nothing.
+func TestALinkAFileTookThePlaceOfIsSaid(t *testing.T) {
+	t.Parallel()
+	underEveryShell(t, func(t *testing.T, argv []string) {
+		gone := 0
+		for n, steps := 1, 1; n <= steps; n++ {
+			h := newPlacedHome(t, argv, "a link leading nowhere")
+			h.over(true)
+			codes, said, started := whileAt(t, h.argv, n, holdHomeShell(h.live, h.held, "box", ""),
+				"[ -e "+h.live+" ] || [ -L "+h.live+" ] || echo since > "+h.live, false)
+			if steps = started; n > steps {
+				break
+			}
+			if codes[0] != 0 {
+				t.Fatalf("a file made as program %d of %d started, the hold exited %d saying %q", n, steps, codes[0], said[0])
+			}
+			all := said[0] + h.over(false)
+			if to, _ := os.Readlink(h.live); to == h.link {
+				continue
+			}
+			gone++
+			if !strings.Contains(all, h.live+" was a link to "+h.link+" before the run") {
+				t.Errorf("a file made as program %d of %d started: the link is gone and nothing says so: %q", n, steps, all)
+			}
+		}
+		if gone == 0 {
+			t.Error("no step had the link gone")
+		}
+	})
+}
+
 // A FILE SAVED JUST AS A PUT-BACK HAS WRITTEN IT KEEPS ITS MODE AND ITS TIME, one written where it
 // stood and one made where the file system takes no hard link: what the put-back gives it past
 // that is the copy's. Behind its last look, before the two programs that give them, it is past help.

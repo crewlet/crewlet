@@ -739,7 +739,7 @@ const linkUnderAnother = `if [ -L "$t" ]; then ` +
 // standing, and what is moved is the link looked at, with nothing there after it: anything else was
 // put there since, by nobody's run. It then stands, or is named beside what does, what the hold
 // recorded goes by gone, and the hold begins again.
-const linkLast = `{ hcl=; if [ -L "$t" ] && haway "$t"; then if hwas "$hNONE" && hleads "$hqk"; then hdrop "$t"; hhas "$t" || hcl=1; ` +
+const linkLast = `{ hcl=; if [ -L "$t" ] && haway "$t"; then if hwas "$hNONE" && hleads "$hqk"; then hdrop "$t"; if hhas "$t"; then echo "crewlet: $l was a link to $hwv before the run, and is what was put there since. If you want that link, make it again" >&2; else hcl=1; fi; ` +
 	`else hgive "$t"; fi; fi; ` +
 	`[ -n "$hcl" ] || { OURS; hbn=$((hbn+1)); rm -f "$h" "$hNONE" "$k.d/$o"; KGONE; rmdir "$k.d" 2> /dev/null; hlfree; ` +
 	`[ "$hbn" -lt 5 ] || { echo "crewlet: $l was not held: where it leads kept changing" >&2; exit 1; }; continue; }; }`
