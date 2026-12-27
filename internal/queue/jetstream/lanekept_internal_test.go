@@ -24,17 +24,18 @@ func heldAside(a *attachment) int {
 
 // LANE MAIL THAT WAITS HOLDS UP NO PERSON OF ANOTHER CONVERSATION though a read brings
 // no more than it: with older mail kept for a whole turn it is kept behind that, and the
-// message behind it in the lane runs next all the same.
+// message behind it in the lane has its place by age all the same. Here that is the
+// first, for "another" is older than what is kept.
 //
 // Mutation: read the lane once before a turn, and that one waits for the turn.
 func TestTheLaneIsReadPastWhatFollowsKeptMail(t *testing.T) {
 	t.Parallel()
 	a := spacingAttachment(t, &scriptedConsumer{t: t, answers: []pullAnswer{{}}})
 	a.lane = &scriptedConsumer{t: t, answers: []pullAnswer{
-		{delivered: []mail{conversationMsg(t, "follows", "c", 4, 3, true)}}, {},
-		{delivered: []mail{conversationMsg(t, "another", "other", 5, 4, true)}}, {}}}
+		{delivered: []mail{conversationMsg(t, "follows", "c", 4, 4, true)}}, {},
+		{delivered: []mail{conversationMsg(t, "another", "other", 5, 0, true)}}, {}}}
 	for n, label := range []string{"a", "b", "c"} {
-		d, ok := a.toDelivery(conversationMsg(t, label, "c", uint64(n+1), n, false))
+		d, ok := a.toDelivery(conversationMsg(t, label, "c", uint64(n+1), n+1, false))
 		if !ok {
 			t.Fatal("a kept delivery does not decode")
 		}
