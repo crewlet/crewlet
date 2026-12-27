@@ -1,6 +1,7 @@
 package shortcopy
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -30,33 +31,40 @@ func looksLong(r *record, mine, other streamCopy, at time.Time) {
 }
 
 // ONE ASKING TELLS NOTHING OF A MAILBOX'S COPY, so a look at one in doubt goes on for ten seconds, and it lacks
-// letters where fewer than one in ten of those that could tell showed it whole. One that breaks off begins anew.
+// letters where fewer than one in four of those that could tell showed it whole. WHERE ANSWERS ARE SLOW IT GOES ON UNTIL
+// THIRTY HAVE COME, or the few that could tell by then would decide it. One that breaks off begins anew.
 //
-// Mutation: decide by the first asking or the last; let one whole one do, or ask for all; count those that can't
-// tell; or go on with one that broke off.
+// Mutation: decide by the first asking or the last; let one whole one do, or one in ten, or ask for all; count those that
+// can't tell; have it over after ten seconds with ten answers, or wait for thirty that could tell; or go on with one that
+// broke off.
 func TestALookAtAMailboxGoesOnForTenSeconds(t *testing.T) {
 	t.Parallel()
 	whole, short, untell := verdict{compared: true}, verdict{compared: true, missing: 6, settles: true}, verdict{compared: true, hides: true}
 	of := versus{pair{"S", idOf("c")}, idOf("a")}
-	of40 := func(wholes, shorts int) []verdict {
-		return slices.Concat(slices.Repeat([]verdict{whole}, wholes), slices.Repeat([]verdict{short}, shorts), slices.Repeat([]verdict{untell}, 40-wholes-shorts))
+	outOf := func(answers, wholes, shorts int) []verdict {
+		return slices.Concat(slices.Repeat([]verdict{whole}, wholes), slices.Repeat([]verdict{short}, shorts), slices.Repeat([]verdict{untell}, answers-wholes-shorts))
 	}
 	for name, tc := range map[string]struct {
 		looks []verdict
+		every time.Duration
 		gap   int
 		want  verdict
 		over  bool
 	}{
-		"whole":                         {looks: of40(40, 0), want: whole, over: true},
-		"short":                         {looks: of40(0, 40), want: short, over: true},
-		"whole at three of thirty":      {looks: of40(3, 27), want: whole, over: true},
-		"whole at two of thirty":        {looks: of40(2, 28), want: short, over: true},
-		"short once, and never whole":   {looks: of40(0, 1), want: short, over: true},
-		"whole once, and never short":   {looks: of40(1, 0), want: whole, over: true},
-		"none could tell":               {looks: of40(0, 0), want: verdict{compared: true, open: true}, over: true},
-		"it broke off after half of it": {looks: of40(0, 40), gap: 20},
+		"whole":                          {looks: outOf(40, 40, 0), want: whole, over: true},
+		"short":                          {looks: outOf(40, 0, 40), want: short, over: true},
+		"whole at ten of forty":          {looks: outOf(40, 10, 30), want: whole, over: true},
+		"whole at three of thirteen":     {looks: outOf(40, 3, 10), want: short, over: true},
+		"whole at three of 24":           {looks: outOf(40, 3, 21), want: short, over: true},
+		"short once, and never whole":    {looks: outOf(40, 0, 1), want: short, over: true},
+		"whole once, and never short":    {looks: outOf(40, 1, 0), want: whole, over: true},
+		"none could tell":                {looks: outOf(40, 0, 0), want: verdict{compared: true, open: true}, over: true},
+		"it broke off after half of it":  {looks: outOf(40, 0, 40), gap: 20},
+		"ten slow ones, and one whole":   {looks: outOf(10, 1, 3), every: time.Second},
+		"thirty slow ones, of the same":  {looks: slices.Concat(outOf(10, 1, 3), outOf(19, 0, 9)), every: time.Second, want: short, over: true},
+		"thirty slow ones, one is whole": {looks: outOf(29, 1, 3), every: time.Second, want: whole, over: true},
 	} {
-		r, now := recordOf("a"), time.Now()
+		r, now, every := recordOf("a"), time.Now(), cmp.Or(tc.every, closeEvery)
 		for i, v := range tc.looks {
 			if i > 0 && i == tc.gap {
 				now = now.Add(closeGap)
@@ -64,7 +72,7 @@ func TestALookAtAMailboxGoesOnForTenSeconds(t *testing.T) {
 			if got, over := r.looksCloser(of, v, now); over {
 				t.Errorf("%s: over after %d askings: %+v", name, i+1, got)
 			}
-			now = now.Add(closeEvery)
+			now = now.Add(every)
 		}
 		if got, over := r.looksCloser(of, untell, now); over != tc.over || got != tc.want {
 			t.Errorf("%s: %+v, over: %t; want %+v, %t", name, got, over, tc.want, tc.over)
@@ -181,13 +189,39 @@ func TestTheNextLookAtACopyWaits(t *testing.T) {
 func TestALookGoesOnWhereAnswersAreSlow(t *testing.T) {
 	t.Parallel()
 	r, now, of := recordOf("a"), time.Now(), versus{pair{"S", idOf("c")}, idOf("a")}
-	for d := time.Duration(0); d < closeFor; d += 2 * time.Second {
-		if _, over := r.looksCloser(of, verdict{compared: true}, now.Add(d)); over {
-			t.Fatalf("over after %v", d)
+	for i := range closeAnswers {
+		got, over := r.looksCloser(of, verdict{compared: true}, now.Add(time.Duration(i)*2*time.Second))
+		if last := i == closeAnswers-1; over != last || last && !got.whole() {
+			t.Fatalf("with an answer every two seconds it is over after %d: %t, and says %+v; want it whole after %d", i+1, over, got, closeAnswers)
 		}
 	}
-	if got, over := r.looksCloser(of, verdict{compared: true}, now.Add(closeFor)); !over || !got.whole() {
-		t.Errorf("with an answer every two seconds it is over after ten: %t, and says %+v; want it whole", over, got)
+}
+
+// NOBODY WAITS LONGER THAN TWO MINUTES FOR A WHOLE COPY THOUGH EACH ANSWER TAKES A SECOND, also where the first look found
+// it short.
+//
+// Mutation: have a look go on for forty answers, or the next one after a short one wait a minute.
+func TestTwoSlowLooksFitIntoTheWaitAfterACrash(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct{ short, whole time.Duration }{
+		"whole at once":          {0, 78 * time.Second},
+		"short at the first one": {29 * time.Second, 108 * time.Second},
+	} {
+		r, began, c := recordOf("a"), time.Now(), pair{"S", idOf("c")}
+		r.runs[c.member] = run{crashed: true, began: began}
+		mine, took := mail("a", 990), time.Duration(0)
+		for ; took < settledFor && r.told(c) != copyWhole; took += time.Second {
+			theirs := mail("c", 990)
+			if took <= tc.short && tc.short > 0 {
+				theirs = mail("c", 980)
+			}
+			r.before = copies(mine, false)
+			r.hears(c.member, "c1", copies(theirs, false), began.Add(took))
+			r.look(copies(mine, false), copies(theirs, false), began.Add(took))
+		}
+		if took -= time.Second; r.told(c) != copyWhole || took != tc.whole {
+			t.Errorf("%s: after %v it is %q; want it whole after %v, before %v are over", name, took, r.told(c), tc.whole, settledFor)
+		}
 	}
 }
 
@@ -259,6 +293,8 @@ func TestTheSharesOfWrongAskingsDecideNothing(t *testing.T) {
 		"16 letters short":                      {0.0064, 0.90, true, false, false},
 		"6 letters short":                       {0.0245, 0.80, true, false, false},
 		"6 letters short, never crashed":        {0.0245, 0.80, false, true, false},
+		"4 letters short":                       {0.032, 0.515, true, false, false},
+		"4 letters short, never crashed":        {0.032, 0.515, false, true, false},
 	} {
 		rng, wrong, longest := rand.New(rand.NewPCG(1, 2)), 0, time.Duration(0)
 		for range runs {

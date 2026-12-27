@@ -60,10 +60,10 @@ type trioFound struct {
 }
 
 // THE SHARES OF LOOKS THAT ARE WRONG, of S, a mailbox: whole copies called short and short ones called whole by
-// a look of ten seconds, and by what one answer takes (measured, internal/shortcopy's closeFor). Q is a log, and
-// each look at it is right.
+// a look of ten seconds, 1 of 232 and 1 of 325, rounded up, and by what one answer takes (measured,
+// internal/shortcopy's closeFor). Q is a log, and each look at it is right.
 const (
-	calledShort, calledWhole             = 0.001, 0.005
+	calledShort, calledWhole             = 0.005, 0.005
 	calledShortAtOnce, calledWholeAtOnce = 0.02, 0.6
 )
 

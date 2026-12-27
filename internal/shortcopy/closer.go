@@ -8,27 +8,37 @@ import (
 )
 
 const (
-	// closeFor is how long a look at a mailbox's copy in doubt goes on ([record.inDoubt]), closeEvery how often it
+	// closeFor is how long a look at a mailbox's copy in doubt goes on at least ([record.inDoubt]), closeEvery how often it
 	// asks meanwhile, and wholeIn how many askings that could tell there may be to each that showed the copy whole.
 	//
 	// ONE ASKING TELLS NOTHING WHERE MAIL IS READ ALL THE TIME: one member drops a letter before the other does, or
-	// after. Measured with three members at 87 to 474 letters a second, by spans of ten seconds that overlap: of
-	// 1,520 over whole copies 1 fell below a tenth, and of 591 over copies that lacked 3, 6 or 16 letters 588 did.
-	// SO BOTH MISTAKES STAY POSSIBLE. A second is too short: at 474 a second whole copies showed none for up to 3.
+	// after. Measured with three members, by looks of ten seconds: at copies that lacked 4 letters 1 of 325 showed them whole
+	// at 27 % of the askings that could tell, and no other at more than 19 %. At whole copies 1 of 232 did at 17 %, and no
+	// other at less than 31 %. ONE IN FOUR LIES BETWEEN THEM, AND BOTH MISTAKES STAY POSSIBLE: so a short copy goes by two in
+	// a row, and a whole one is looked at again. A second is too short: at 474 letters whole ones showed none for up to 3.
 	closeFor   = 10 * time.Second
 	closeEvery = 250 * time.Millisecond
-	wholeIn    = 10
+	wholeIn    = 4
+
+	// closeAnswers is how many answers a look goes on for at least, those that can't tell among them. SLOW ONES ARE TOO FEW IN
+	// TEN SECONDS: of some 15 that came 0.9 s late 4 to 6 could tell, and where 1 of 4 showed it whole twice a short copy
+	// was let go (measured).
+	//
+	// ANSWERS THAT COME AT ONCE ARE FORTY IN TEN SECONDS, so they add nothing. At 0.9 s one comes each second, and a look
+	// takes 29 s: two of them with the pause between are over after 78 s, and after 108 where one before found the copy short,
+	// within the two minutes that the others wait (settledFor).
+	closeAnswers = 30
 
 	// closeGap is after how long without an answer such a look is given up, and the question put again: twelve times
 	// what a member waits between two of them, and thirty times the longest round trip measured with, 100 ms.
 	closeGap = 3 * time.Second
 )
 
-// closeLook is a look that goes on for closeFor: how many askings showed the copy whole, and how many short.
+// closeLook is such a look: how many answers it had, and how many of them showed the copy whole, and how many short.
 type closeLook struct {
-	began, latest time.Time
-	whole, short  int
-	missing       uint64
+	began, latest         time.Time
+	answers, whole, short int
+	missing               uint64
 }
 
 // holdsAll is whether c, read after earlier, holds everything that one did, which only a copy does that dropped
@@ -53,13 +63,14 @@ func (r *record) looksCloser(of versus, v verdict, now time.Time) (all verdict, 
 		l = closeLook{began: now}
 	}
 	l.latest = now
+	l.answers++
 	switch {
 	case v.sure():
 		l.whole++
 	case v.missing > 0:
 		l.short, l.missing = l.short+1, max(l.missing, v.missing)
 	}
-	if now.Sub(l.began) < closeFor {
+	if now.Sub(l.began) < closeFor || l.answers < closeAnswers {
 		r.closer[of] = l
 		return verdict{}, false
 	}
