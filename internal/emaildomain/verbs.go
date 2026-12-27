@@ -106,9 +106,9 @@ func (b *Book) Await(ctx context.Context, id uuid.UUID) (email.Standing, error) 
 	var standing email.Standing
 	if err := b.moves.until(ctx, func() (said bool, err error) {
 		err = b.certain(ctx, wholeLog, func(v *view) error {
-			row, err := v.email(id)
+			row, lost := v.email(id)
 			standing, said = book.Said(row)
-			return err
+			return lost
 		})
 		return said, err
 	}); err != nil {
