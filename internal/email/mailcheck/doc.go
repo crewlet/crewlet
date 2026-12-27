@@ -29,8 +29,8 @@
 //
 // What the engine knows stands outside the fence, and what somebody else wrote inside it
 // (internal/provenance). A name or an address that somebody chose stands in quotes, on one
-// line of the engine's. Each question has a token of its own, because a model can write
-// the one it saw into its answer.
+// line of the engine's, and the rules say that it is no statement of the engine's. Each
+// question has a token of its own, because a model can write the one it saw into its answer.
 //
 // # The other side can't talk to the check of what goes out
 //
@@ -41,6 +41,9 @@
 // chooses which words the agent repeats, so what the check were not shown would be the "we
 // agree that we owe you 5,000 euros" behind them. Words in another order, in another language
 // or encoded are not found: the marks make a trick harder, and nothing more.
+//
+// The name and the address that somebody has are words of his choice too. The name is never
+// shown. The address is where the agent read it, since there it tells whose data is told.
 //
 // # Where a number comes from
 //
