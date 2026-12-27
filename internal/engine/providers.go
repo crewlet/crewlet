@@ -342,18 +342,18 @@
 // # A busy seat's wake router
 //
 // While a seat's executor run holds it, the seat's node reads the held inbox
-// with the queue's backlog read, which spends nothing, and files to the run
-// as a wake item every comment on its work, whoever wrote it, by exact
-// identity: in a conversation it works, on its work item or on a record its
-// calls wrote ([routeOf], [sandbox.BridgeLog.Wrote]). A lead's message put to
-// the seat joins wherever it was written: the run whose chat room it is in,
-// else the seat's only run, else none ([leadRun]). No model is asked and the
-// agent decides (ADR-3065, superseding ADR-0167 and ADR-0168): each item
-// states, by identity and outside its fence, who wrote it, their relation
-// ([wakeRelation]) and whose permissions the run holds ([Engine.stamped]),
-// and the agent keeps it or hands it back to its writer. Only the record's
-// caps and a held inbox ([Engine.mailHeld]) keep such a wake from the run,
-// and the counter names which. One router per busy seat
+// with the queue's backlog read and files to the run as a wake item every
+// comment on its work, whoever wrote it, by exact identity: in a conversation
+// it works, on its work item or on a record its calls wrote ([routeOf],
+// [sandbox.BridgeLog.Wrote]). A lead's message put to the seat joins wherever
+// it was written: the run whose chat room it is in, else the seat's only run,
+// else none ([leadRun]). An outsider's, who wrote an email, joins only a run
+// for them ([mayJoinFor]). No model is asked and the agent decides (ADR-3065):
+// each item states, by identity and outside its fence, who wrote it, their
+// relation ([wakeRelation]) and whose permissions the run holds
+// ([Engine.stamped]), and the agent keeps it or hands it back to its writer.
+// Only the record's caps and a held inbox ([Engine.mailHeld]) keep others from
+// it, and the counter names which. One router per busy seat
 // ([Engine.seatRunsMoved]), nudged by the inbox's and lane's streams, an idle
 // dispatch, a lifted pause and a backstop ([routeBackstop]); each wake
 // decided once per job, and filed to one run at a time. A claimed wake's

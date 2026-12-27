@@ -19,10 +19,11 @@ import (
 // records is theirs. So an outsider's words in a colleague's run would be done in the
 // colleague's name, and a colleague's work in an outsider's run in the outsider's.
 func mayJoinFor(wake, run types.WorkingFor) bool {
-	if !wake.IsOutsiders() && !run.IsOutsiders() {
+	if wake.Kind != types.WorkingForOutsider && run.Kind != types.WorkingForOutsider {
 		return true
 	}
-	return wake.Kind == run.Kind && wake.Login == run.Login
+	// ONE THAT NAMES NO THREAD joins nothing: it is nobody's in particular.
+	return wake.IsOutsiders() && wake.Kind == run.Kind && wake.Login == run.Login
 }
 
 // apartLine is why one run of a seat may not take what another works on, as the run that

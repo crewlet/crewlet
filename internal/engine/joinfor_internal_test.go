@@ -58,10 +58,12 @@ func TestAnOutsidersWakeJoinsNoOtherRun(t *testing.T) {
 		t.Parallel()
 		whom := map[string]*types.WorkingFor{"bob": bob, "mia": mia, "a person": forSeat("lead"),
 			"a credential": {Kind: types.WorkingForCredential, Login: "token:ci", Apps: []iam.Grant{iam.GrantWorklet}},
-			"a stranger":   {Kind: types.WorkingForStranger}, "nobody": {Kind: types.WorkingForNobody}}
+			"a stranger":   {Kind: types.WorkingForStranger}, "nobody": {Kind: types.WorkingForNobody},
+			"an outsider of no thread": {Kind: types.WorkingForOutsider}}
+		outsiders := []string{"bob", "mia", "an outsider of no thread"}
 		for wake, w := range whom {
 			for run, r := range whom {
-				want := wake == run || !w.IsOutsiders() && !r.IsOutsiders()
+				want := wake == run && w.IsOutsiders() || !slices.Contains(outsiders, wake) && !slices.Contains(outsiders, run)
 				if got := mayJoinFor(*w, *r); got != want {
 					t.Errorf("work for %s may join a run for %s: %v, want %v", wake, run, got, want)
 				}
@@ -176,17 +178,24 @@ func messagesJoinTheirOwn(t *testing.T) {
 	}
 }
 
-// aTasksEndIsToldToAll holds that whoever a run works for, it hears that its task is
-// over: the notice asks for nothing and starts no turn.
+// aTasksEndIsToldToAll holds that whoever a run works for, on the task or in its
+// conversation, it hears that its task is over: the notice asks for nothing and starts no
+// turn.
 func aTasksEndIsToldToAll(t *testing.T) {
+	const onTask = "work:task:t-1"
 	r := newChartRig(t)
 	r.startRunOn(t, "theirs", "t-1", func(run *sandbox.PendingRun) { run.Requester, run.WorkingFor = "", bob })
+	r.startRunOn(t, "beside", "", func(run *sandbox.PendingRun) {
+		run.WorkItem, run.Requester, run.WorkingFor, run.ConversationKey = nil, "", bob, onTask
+	})
 	r.startRunOn(t, "ours", "t-1")
 	notice, tasks := endedItem(endings["cancelled"])
 	r.e.wakeTasks = tasks
-	r.tracked(t, "op", "ceo", notice, 40)
+	if got := notify.ConversationIdentityOf(r.tracked(t, "op", "ceo", notice, 40)); got != onTask {
+		t.Fatalf("the task's conversation is %q, want %q", got, onTask)
+	}
 	r.e.routeSeat(t.Context(), "swe", r.subject, r.group, newSeatRoute())
-	for _, turn := range []string{"theirs", "ours"} {
+	for _, turn := range []string{"theirs", "beside", "ours"} {
 		if got := r.heldBy(t, turn); got != 1 {
 			t.Errorf("%s holds %d notices that its task is over, want one", turn, got)
 		}

@@ -383,12 +383,13 @@ func happeningOf(ev *events.Event) *types.NotificationEvent {
 }
 
 // aboutRuns is the runs of runs that ev, from o, may join ([joins]), whose work it is
-// about ([aboutRun]) and which are closest to it ([routed.farther]), in their order: WHOSE CONVERSATION
-// IT IS COMES BEFORE WHICH RUN IS OLDER, or a reply written to one run would go to
-// another that once wrote there. For a comment about none, it is the one a lead's
-// message to the seat is for ([addressesSeat], [leadRun], lead asked of that run).
-// NEVER ONE A RUN GAVE BACK: that rule takes a run for the one its writer meant, and
-// the run they meant has had it. Matched again, it would join every later run in turn.
+// about ([aboutRun]) and which are closest to it ([routed.farther]), in their order:
+// WHOSE CONVERSATION IT IS COMES BEFORE WHICH RUN IS OLDER, or a reply written to one
+// run would go to another that once wrote there. For a comment about none, it is the
+// one a lead's message to the seat is for ([addressesSeat], [leadRun], lead asked of
+// that run). NEVER ONE A RUN GAVE BACK: that rule takes a run for the one its writer
+// meant, and the run they meant has had it. Matched again, it would join every later
+// run in turn.
 func aboutRuns(runs []sandbox.PendingRun, ev *events.Event, o wakeOrigin, capped bool,
 	work map[string]runWork, lead func(sandbox.PendingRun) bool) []routed {
 

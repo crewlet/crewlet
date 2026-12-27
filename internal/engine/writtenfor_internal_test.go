@@ -216,13 +216,20 @@ func (r *roomSaid) Post(_ context.Context, actor chatlet.Actor, channelID string
 		Outcome: statelog.Result{Outcome: statelog.OutcomeApplied}}, nil
 }
 
+// roomRead is chat's reader as a post reads the room it asks in: a public one.
+type roomRead struct{ builtin.ChatReader }
+
+func (roomRead) Channel(_ context.Context, _, channelID string, _ statelog.Freshness) (chatlet.ChannelDetail, error) {
+	return chatlet.ChannelDetail{Channel: chatlet.Channel{ID: channelID, Name: "launch", Kind: chatlet.KindPublic}}, nil
+}
+
 // askInRoom is post_message in turn, asking woken.
 func askInRoom(t *testing.T, o *org.Organization, people personSeats, turn *turnctx.Turn,
 	woken string) *types.WorkingFor {
 
 	t.Helper()
 	room := &roomSaid{}
-	got := called(t, seatTool(t, o, people, builtin.Deps{Chat: builtin.ChatDeps{Writer: room}},
+	got := called(t, seatTool(t, o, people, builtin.Deps{Chat: builtin.ChatDeps{Writer: room, Reader: roomRead{}}},
 		builtin.PostMessageTool), turn, map[string]any{
 		"channel": launchRoom, "asks": true, "body": "@" + woken + " can you read the runbook?"})
 	if got.Failed || len(room.actors) != 1 {
