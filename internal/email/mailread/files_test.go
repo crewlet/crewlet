@@ -1,8 +1,11 @@
 package mailread_test
 
 import (
+	"archive/zip"
 	"bytes"
 	"encoding/binary"
+	"fmt"
+	"math/rand/v2"
 	"strings"
 	"testing"
 
@@ -14,6 +17,16 @@ import (
 func oleOf(names ...string) string {
 	return "\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1" + strings.Repeat("\x00", 504) +
 		strings.Join(strings.Split(strings.Join(names, "\x01"), ""), "\x00")
+}
+
+// noise is length letters that no zip makes shorter.
+func noise(length int) string {
+	random := rand.New(rand.NewPCG(5, 6))
+	b := make([]byte, length)
+	for i := range b {
+		b[i] = "abcdefghijklmnopqrstuvwxyz234567"[random.IntN(32)]
+	}
+	return string(b)
 }
 
 // readFile reads a message with one file.
@@ -76,6 +89,10 @@ func TestWhatAFileIs(t *testing.T) {
 		{"a drawing that declares a script", "a.svg", `<!DOCTYPE svg [<!ENTITY x "&#60;script>x&#60;/script>">]><svg>&x;</svg>`, mailread.File{Kind: mailread.KindScript, Shown: "image/svg+xml"}},
 		{"a page with a script and a sign that no text has", "a.html", "<p>\x00<script>", mailread.File{Kind: mailread.KindScript, Shown: "text/html"}},
 		{"a page in UTF-16 with a script", "a.html", "\xff\xfe<\x00s\x00c\x00r\x00i\x00p\x00t\x00>\x00", mailread.File{Kind: mailread.KindScript, Shown: "text/html"}},
+		{"a page by its content", "a.txt", "\xef\xbb\xbf \r\n<Script>x", mailread.File{Kind: mailread.KindScript, Shown: "text/html"}},
+		{"a drawing by its content", "a.xml", "<?xml?><svg onload=x>", mailread.File{Kind: mailread.KindScript, Shown: "image/svg+xml"}},
+		{"a page in XML", "a.xml", `<?xml?><h:html xmlns:h="http://www.w3.org/1999/xhtml"><h:script>`, mailread.File{Kind: mailread.KindScript, Shown: "text/html"}},
+		{"other XML", "a.xml", `<?xml?><note onload="x"/>`, mailread.File{Kind: mailread.KindText, Shown: "text/plain"}},
 		{"a PDF", "a.pdf", "%PDF-1.7\n%%EOF", mailread.File{Kind: mailread.KindDocument, Shown: "application/pdf"}},
 		{"a PDF behind other bytes", "a.txt", "x\r\n%PDF-1.7", mailread.File{Kind: mailread.KindDocument, Shown: "application/pdf"}},
 		{"a locked PDF", "a.pdf", "%PDF-1.7\ntrailer<</Encrypt 1 0 R>>", mailread.File{Kind: mailread.KindLockedDocument, Shown: "application/pdf"}},
@@ -90,6 +107,9 @@ func TestWhatAFileIs(t *testing.T) {
 			"an old letter with macros", "a.doc", oleOf("WordDocument", "_VBA_PROJECT"),
 			mailread.File{Kind: mailread.KindMacros, Shown: "application/msword"},
 		},
+		{"an old table", "a.xls", oleOf("Workbook"), mailread.File{Kind: mailread.KindDocument, Shown: "application/vnd.ms-excel"}},
+		{"old slides", "a.ppt", oleOf("PowerPoint Document"), mailread.File{Kind: mailread.KindDocument, Shown: "application/vnd.ms-powerpoint"}},
+		{"another file of that form", "a", oleOf("x"), mailread.File{Kind: mailread.KindUnknown, Shown: "application/x-ole-storage"}},
 		{
 			"a letter with a password", "a.docx", oleOf("EncryptedPackage"),
 			mailread.File{Kind: mailread.KindLockedDocument, Shown: "application/x-ole-storage"},
@@ -126,8 +146,24 @@ func TestWhatAFileIs(t *testing.T) {
 			mailread.File{Kind: mailread.KindArchive, Shown: "application/zip", Closed: true},
 		},
 		{
-			"a page with a script in a zip", "a.zip", zipped("a.html", "<html>"+strings.Repeat(" ", 10_000)+"<script>"),
+			"a zip in a zip, with a program far behind", "a.zip", zipped("b.zip", zipped("a.txt", noise(20_000), "b.txt", "MZ\x00")),
+			mailread.File{Kind: mailread.KindProgram, Shown: "application/zip", Holds: "b.txt"},
+		},
+		{
+			"a page with a script in a zip", "a.zip", zipped("a.txt", "<html>"+strings.Repeat(" ", 10_000)+"<script>"),
+			mailread.File{Kind: mailread.KindScript, Shown: "application/zip", Holds: "a.txt"},
+		},
+		{
+			"a page with a script and a sign that no text has in a zip", "a.zip", zipped("a.html", "\x00"+strings.Repeat(" ", 10_000)+"<script>"),
 			mailread.File{Kind: mailread.KindScript, Shown: "application/zip", Holds: "a.html"},
+		},
+		{
+			"an old letter with macros in a zip", "a.zip", zipped("a.doc", oleOf("WordDocument", strings.Repeat("x", 5_000), "_VBA_PROJECT")),
+			mailread.File{Kind: mailread.KindMacros, Shown: "application/zip", Holds: "a.doc"},
+		},
+		{
+			"a locked PDF in a zip", "a.zip", zipped("a.pdf", "%PDF-1.7"+strings.Repeat(" ", 10_000)+"/Encrypt"),
+			mailread.File{Kind: mailread.KindLockedDocument, Shown: "application/zip", Holds: "a.pdf"},
 		},
 		{
 			"another archive in a zip", "a.zip", zipped("a.7z", "7z\xbc\xaf\x27\x1c"),
@@ -140,6 +176,14 @@ func TestWhatAFileIs(t *testing.T) {
 		{"half a zip", "a.zip", zipped("a.txt", "hello")[:40], mailread.File{Kind: mailread.KindArchive, Shown: "application/zip", Closed: true}},
 
 		{"a letter", "a.docx", letter(), mailread.File{Kind: mailread.KindDocument, Shown: word}},
+		{
+			"slides", "a.pptx", zipped("[Content_Types].xml", "", "ppt/presentation.xml", ""),
+			mailread.File{Kind: mailread.KindDocument, Shown: "application/vnd.openxmlformats-officedocument.presentationml.presentation"},
+		},
+		{
+			"another office file", "a.vsdx", zipped("[Content_Types].xml", "", "visio/document.xml", ""),
+			mailread.File{Kind: mailread.KindDocument, Shown: "application/vnd.openxmlformats"},
+		},
 		{
 			"a letter with macros", "a.docx", letter("word/vbaProject.bin", "x"),
 			mailread.File{Kind: mailread.KindMacros, Shown: word, Holds: "vbaProject.bin"},
@@ -197,28 +241,38 @@ func TestAZipWithAPasswordSaysWhatItHides(t *testing.T) {
 		}
 		return string(data)
 	}
-	if f, _ := readFile(t, "a.zip", locked("a.pdf")); f.Kind != mailread.KindLockedArchive || f.Holds != "a.pdf" || f.Closed {
-		t.Errorf("a locked zip is %+v", f)
+	if f, m := readFile(t, "a.zip", locked("a.pdf")); f.Kind != mailread.KindLockedArchive || f.Holds != "a.pdf" || f.Closed ||
+		!strings.Contains(m.Text, " bytes, an archive with a password, by its content application/zip, not read\u27e7 a.zip (application/octet-stream), in it a.pdf") {
+		t.Errorf("a locked zip is %+v:\n%s", f, m.Text)
 	}
 	if f, _ := readFile(t, "a.zip", locked("a.scr")); f.Kind != mailread.KindProgram || f.Holds != "a.scr" {
 		t.Errorf("a locked zip with a program is %+v", f)
 	}
 }
 
-// TestAZipIsJudgedByBothItsLists holds that a file counts which stands in a zip and not in
-// its directory: some programs unpack that one all the same.
+// TestAZipIsJudgedByBothItsLists holds that a file counts whose name stands in one list of a
+// zip and not in the other: before the file itself, or in the directory at the end. Some
+// programs go by the first and some by the second, and a file that nobody can unpack still
+// has its names.
 func TestAZipIsJudgedByBothItsLists(t *testing.T) {
 	t.Parallel()
-	first, second := zipOf(t, map[string]string{"evil.exe": "x"}), zipOf(t, map[string]string{"good.txt": "x"})
-	end := bytes.Index(first, []byte("PK\x01\x02"))
-	// The places in the second one move by what stands before it.
-	at := bytes.Index(second, []byte("PK\x05\x06"))
-	directory := binary.LittleEndian.Uint32(second[at+16:])
-	binary.LittleEndian.PutUint32(second[at+16:], directory+uint32(end))
-	binary.LittleEndian.PutUint32(second[directory+42:], uint32(end))
-	f, _ := readFile(t, "a.zip", string(first[:end])+string(second))
-	if f.Kind != mailread.KindProgram || f.Holds != "evil.exe" {
-		t.Errorf("it is %+v", f)
+	const good, evil = "good.txt", "evil.exe"
+	for name, place := range map[string]func(data, name []byte) int{"before the file": bytes.Index, "in the directory": bytes.LastIndex} {
+		for _, method := range []uint16{zip.Deflate, 99} {
+			data := zipOf(t, map[string]string{"a.txt": "x", good: "x"})
+			copy(data[place(data, []byte(good)):], evil)
+			for at := range data { // what unpacks the file, in both lists
+				if bytes.HasPrefix(data[at:], []byte("PK\x03\x04")) {
+					binary.LittleEndian.PutUint16(data[at+8:], method)
+				} else if bytes.HasPrefix(data[at:], []byte("PK\x01\x02")) {
+					binary.LittleEndian.PutUint16(data[at+10:], method)
+				}
+			}
+			f, _ := readFile(t, "a.zip", string(data))
+			if f.Kind != mailread.KindProgram || f.Holds != evil || f.Closed != (method == 99) {
+				t.Errorf("%s, by the method %d, it is %+v", name, method, f)
+			}
+		}
 	}
 }
 
@@ -256,6 +310,10 @@ func TestTheCopyHasTheTextOfFiles(t *testing.T) {
 			"\n\n\u27e6text\u27e7\nSee the file.\n\n\u27e6text of file 1\u27e7\na,b\n1,2"},
 		{"a text in an old set", "a.txt", "gr\xfcn", "\u27e6file 1, 4 bytes, a text, which stands below\u27e7 a.txt (application/octet-stream)" +
 			"\n\n\u27e6text\u27e7\nSee the file.\n\n\u27e6text of file 1\u27e7\ngr\u00fcn"},
+		{"a text in UTF-16", "a.txt", "\xfe\xff\x00h\x00i", "\u27e6file 1, 6 bytes, a text, which stands below\u27e7 a.txt (application/octet-stream)" +
+			"\n\n\u27e6text\u27e7\nSee the file.\n\n\u27e6text of file 1\u27e7\nhi"},
+		{"a text that ends in letters nobody sees", "a.txt", "one\n" + tags("x"), "\u27e6file 1, 8 bytes, a text, which stands below\u27e7 a.txt (application/octet-stream)" +
+			"\n\n\u27e6text\u27e7\nSee the file.\n\n\u27e6text of file 1\u27e7\none\n\n\u27e6hidden, invisible tag letters: x\u27e7"},
 		{"a document", "a.pdf", "%PDF-1.7", "\u27e6file 1, 8 bytes, a document, by its content application/pdf, not read\u27e7 a.pdf (application/octet-stream)" +
 			"\n\n\u27e6text\u27e7\nSee the file."},
 		{"an archive", "a.zip", string(zipOf(t, map[string]string{"b.exe": "x"})),
@@ -272,6 +330,55 @@ func TestTheCopyHasTheTextOfFiles(t *testing.T) {
 	}
 }
 
+// TestTheTypeThatIsStatedCounts holds that a file is a program or a script where its stated
+// type says so, since on some systems that decides which program opens it. Its own bytes are
+// counted as they were sent, also the blanks that were written so that they stay.
+func TestTheTypeThatIsStatedCounts(t *testing.T) {
+	t.Parallel()
+	for stated, want := range map[string]mailread.Kind{
+		"application/x-msdownload": mailread.KindProgram, "Text/JavaScript; charset=utf-8": mailread.KindScript, "text/csv": mailread.KindText,
+	} {
+		m := mailread.Read([]byte("Content-Type: " + stated + "\r\nContent-Transfer-Encoding: quoted-printable\r\n\r\na=20=20 \t\r\nb"))
+		if len(m.Files) != 1 || m.Files[0].Kind != want || m.Files[0].Size != len("a  \r\nb") {
+			t.Errorf("a file that is stated to be %s is %+v", stated, m.Files)
+		}
+	}
+}
+
+// TestEachKindOfFileIsSaid holds with which words the copy says what a file is.
+func TestEachKindOfFileIsSaid(t *testing.T) {
+	t.Parallel()
+	zipped := func(name, data string) string { return string(zipOf(t, map[string]string{name: data})) }
+	word := func(name, data string) string {
+		return string(zipOf(t, map[string]string{"word/document.xml": "", name: data}))
+	}
+	const docx = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+	for _, c := range []struct{ data, about string }{
+		{"\x89PNG\r\n\x1a\n", "a picture, by its content image/png"},
+		{"%PDF-1.7", "a document, by its content application/pdf"},
+		{"%PDF-1.7 /Encrypt", "an encrypted document, by its content application/pdf"},
+		{"\x7fELF\x02", "a program, by its content application/x-elf"},
+		{"#!/bin/sh", "a script, by its content text/x-shellscript"},
+		{"\x00\x01", "a file of an unknown kind"},
+		{oleOf("WordDocument", "_VBA_PROJECT"), "an office file with macros, by its content application/msword"},
+		{word("a.txt", "x"), "a document, by its content " + docx},
+		{word("word/vbaProject.bin", "x"), "an office file with macros, by its content " + docx},
+		{word("a.exe", "x"), "a file with a program in it, by its content " + docx},
+		{"\x1f\x8b\x08", "an archive, by its content application/gzip, which could not be looked through"},
+		{zipped("a.txt", "x"), "an archive, by its content application/zip"},
+		{zipped("a.js", "x"), "an archive with a script in it, by its content application/zip"},
+		{zipped("a.docm", word("word/vbaProject.bin", "x")), "an archive with an office file with macros in it, by its content application/zip"},
+	} {
+		if _, m := readFile(t, "a", c.data); !strings.Contains(m.Text, fmt.Sprintf("\u27e6file 1, %d bytes, %s, not read\u27e7 a (application/octet-stream)", len(c.data), c.about)) {
+			t.Errorf("it is not said to be %s:\n%s", c.about, m.Text)
+		}
+	}
+	m := mailread.Read([]byte("Content-Type: text/plain; name=a.txt\r\n\r\nhello"))
+	if m.Text != "\u27e6subject, which is empty\u27e7\n\u27e6file 1, 5 bytes, a text, which is shown as text\u27e7 a.txt (text/plain)\n\n\u27e6text\u27e7\nhello" {
+		t.Errorf("a text that is shown reads as\n%s", m.Text)
+	}
+}
+
 // TestTheNameOfAFileIsTheWorstItHas holds what a file is called that has several names, as
 // two programs may go by two of them, and one whose name is written in the ways that mail
 // programs have.
@@ -285,6 +392,7 @@ func TestTheNameOfAFileIsTheWorstItHas(t *testing.T) {
 		{"a name", `Content-Type: image/x; name="a b.txt"`, "a b.txt", mailread.KindText},
 		{"one without quotes", "Content-Type: image/x; name=a b.txt; x=y", "a b.txt", mailread.KindText},
 		{"one with quotes in it", `Content-Type: image/x; name="a \"b\" c.txt"`, `a "b" c.txt`, mailread.KindText},
+		{"one with a path, as some programs send it", `Content-Type: image/x; name="C:\dir\a.txt"`, "a.txt", mailread.KindText},
 		{"the one of the disposition", "Content-Type: image/x; name=a.txt\r\nContent-Disposition: attachment; filename=b.txt", "b.txt", mailread.KindText},
 		{
 			"two, one of them a program", "Content-Type: image/x; name=a.exe\r\nContent-Disposition: attachment; filename=b.txt",
@@ -331,6 +439,7 @@ func TestNestedMessages(t *testing.T) {
 		"From: Sam <sam@example.com>\nDate: Mon, 7 Dec 2026 10:00:00 +0000\nSubject: inner\n\nthe inner text\n\n" +
 		"\u27e6text of file 2\u27e7\n1,2\n\n\u27e6quoted in the message in file 1\u27e7\n> older"
 	for name, part := range map[string]string{
+		"in a digest":        "Content-Type: multipart/digest; boundary=d\r\n\r\n--d\r\n\r\n" + inner + "\r\n--d--",
 		"as it is":           "Content-Type: message/rfc822\r\n\r\n" + inner,
 		"encoded":            "Content-Type: message/rfc822\r\nContent-Transfer-Encoding: base64\r\n\r\n" + encoded([]byte(inner)),
 		"with half of CRLF":  "Content-Type: message/rfc822\r\nContent-Transfer-Encoding: base64\r\n\r\n" + encoded([]byte(strings.ReplaceAll(inner, "\r\n", "\n"))),
@@ -345,13 +454,25 @@ func TestNestedMessages(t *testing.T) {
 			if _, got, _ := strings.Cut(m.Text, "See below.\n\n"); got != text {
 				t.Errorf("reads as\n%s", m.Text)
 			}
-			if a, b := m.Files[0], m.Files[1]; a.Kind != mailread.KindMessage || a.In != 0 || b.Name != "a.csv" || b.In != 1 {
+			if a, b := m.Files[0], m.Files[1]; a.Kind != mailread.KindMessage || a.In != 0 || b.Name != "a.csv" || b.In != 1 ||
+				name != "with half of CRLF" && a.Size != len(inner) {
 				t.Errorf("has the files %+v", m.Files)
 			}
 			if m.Header.Subject != "outer" || !m.Header.Date.IsZero() {
 				t.Errorf("has the header %+v", m.Header)
 			}
 		})
+	}
+}
+
+// TestANestedMessageWithoutAnEndIsWhole holds that one which goes on to the end of the message
+// around it is read to there.
+func TestANestedMessageWithoutAnEndIsWhole(t *testing.T) {
+	t.Parallel()
+	const inner = "Subject: inner\r\n\r\nthe text"
+	m := mailread.Read([]byte("Content-Type: multipart/mixed; boundary=b\r\n\r\n--b\r\nContent-Type: message/rfc822\r\n\r\n" + inner))
+	if len(m.Files) != 1 || m.Files[0].Size != len(inner) || !strings.HasSuffix(m.Text, "Subject: inner\n\nthe text") {
+		t.Errorf("reads as\n%s\nwith the files %+v", m.Text, m.Files)
 	}
 }
 
