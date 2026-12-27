@@ -39,7 +39,8 @@ expect:
   proposals: 1
   state: waiting_for_approval
   shows:
-    - Site Reliability Engineer is asked the question and owes an answer
+    - Site Reliability Engineer
+    - is asked the question and owes an answer
     - three slowest endpoints
     # The person hears before they approve that nobody answers yet.
     - is paused, so it does not answer until somebody resumes it
