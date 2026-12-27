@@ -21,6 +21,11 @@ type Agent struct {
 // THE FILES STAND IN A FOLDER OF THE MODULE'S OWN, and a variable says where
 // (`{box.folder}`): one that could name any path would write a shell's startup
 // file, another module's settings or the harness's.
+//
+// A VALUE IN A FILE WHOSE NAME ENDS IN .json IS ESCAPED as inside a JSON string, so
+// a token or a name with a quote or a backslash in it leaves the file whole, and
+// the file writes the quotes around its place. Every other file and every variable
+// takes a value as it is.
 type Box struct {
 	Env   []Field
 	Files []File
@@ -88,7 +93,11 @@ func (a at) box() Box {
 					p.name.fail("must be a plain path inside the module's own folder, such as config.json")
 					continue
 				}
-				b.Files = append(b.Files, File{Path: p.key, Content: p.value.template(maxFileBody, s)})
+				content := p.value.template(maxFileBody, s)
+				if slices.Contains(content.Places(), boxFolder) {
+					p.value.fail("names {%s}, which only a variable can: a file names its neighbour by a relative path", boxFolder)
+				}
+				b.Files = append(b.Files, File{Path: p.key, Content: content})
 			}
 		},
 	})
