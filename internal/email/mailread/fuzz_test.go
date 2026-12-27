@@ -93,3 +93,56 @@ func FuzzFile(f *testing.F) {
 		}
 	})
 }
+
+// FuzzPDF and the three behind it hold that a file whose text can be read is not lost, nor what
+// stands first in it, whatever comes behind that: it is there, or the copy says why it isn't.
+func FuzzPDF(f *testing.F) {
+	f.Add(pageOf(words(50, 700, "one")+"1 g 2 Tr /S gs /X Do /OC /L BDC 9 9 20 20 re W n f EMC BI /W 1 ID x EI T*", "8 0 R",
+		"<</Type/OCG/ca 0.5>>", "<</Subtype/Link/Rect[50 690 90 720]/A<</S/URI/URI(https://example.com)>>>>"))
+	f.Add(pageOf("BT /G 12 Tf 50 700 Td <0102>Tj [(a)-900<01>] TJ ET", "8 0 R", "<</Subtype/Type0/Encoding/Identity-H/ToUnicode 9 0 R/DescendantFonts[<</W[1[500 600]3 9 0]/DW 9>>]>>",
+		"<</Subtype/Widget/FT/Tx/V(value)/DA(/F 9 Tf 1 g)/Rect[50 100 90 120]>>", streamOf("", "1 beginbfrange <01> <02> [<0041> <D83DDE00>] endbfrange 1 beginbfchar <03> <0042> endbfchar")))
+	f.Add(pageOf("q 9 0 0 9 9 9 cm /X Do Q", "", streamOf("/Subtype/Form/Matrix[1 0 0 1 9 9]/BBox[0 0 9 9]/Resources 5 0 R", "BT /F 2 Tf (x) ' ET")))
+	f.Add(packedPDF(f, pageObjects(streamOf("", words(50, 700, "packed")), "")))
+	f.Add(lockedPDF(f, true, ""))
+	f.Add(lockedPDF(f, false, ""))
+	f.Fuzz(func(t *testing.T, data string) { fileHolds(t, "a.pdf", data, "") })
+}
+
+func FuzzWord(f *testing.F) {
+	f.Add(`<w:p><w:hyperlink r:id="rId2"><w:r><w:rPr><w:vanish/></w:rPr><w:t>a</w:t></w:r></w:hyperlink></w:p><w:tbl><w:tr><w:tc/></w:tr></w:tbl>`, `<w:style w:styleId="a"/>`)
+	f.Add(`<w:p><w:r><w:fldChar w:fldCharType="begin"/><w:instrText>HYPERLINK "x"</w:instrText><w:fldChar w:fldCharType="separate"/><w:t>a</w:t><w:fldChar w:fldCharType="end"/></w:r></w:p>`, `<w:docDefaults/>`)
+	f.Add(`<w:p><w:pPr><w:pStyle w:val="a"/></w:pPr><w:del><w:r><w:delText>a</w:delText></w:r></w:del><w:r><w:drawing><wp:docPr descr="b"/></w:drawing></w:r></w:p>`, `<w:style w:styleId="a"><w:rPr><w:color w:val="FFFFFF"/></w:rPr></w:style>`)
+	f.Fuzz(func(t *testing.T, body, looks string) {
+		const first = "the first words"
+		fileHolds(t, "a.docx", wordOf(t, `<w:p><w:r><w:t>`+first+`</w:t></w:r></w:p>`+body, styles(looks)), first)
+	})
+}
+
+func FuzzExcel(f *testing.F) {
+	f.Add(`<row hidden="1"><c r="B2" s="7" t="s"><v>1</v></c><c><v>-1.5</v></c></row>`, `<hyperlinks><hyperlink ref="A1:B2" r:id="rId1"/></hyperlinks>`, `#,##0.00;[Red]"x"`)
+	f.Add(`<row r="9"><c t="b"><v>1</v></c><c r="C9"><f>HYPERLINK("x","y")</f><v>y</v></c></row>`, `<drawing r:id="rId3"/>`, `yyyy\-mm\-dd hh:mm;@`)
+	f.Fuzz(func(t *testing.T, rows, behind, format string) {
+		const first = "the first words"
+		fileHolds(t, "a.xlsx", excelOf(t, `<sheetData><row><c t="str"><v>`+first+`</v></c><c s="1"><v>46023.5</v></c></row>`+rows+`</sheetData>`+behind, map[string]string{
+			"xl/styles.xml": `<styleSheet` + excelNames + `><numFmts><numFmt numFmtId="164" formatCode="` + format + `"/></numFmts><cellXfs><xf/><xf numFmtId="164"/></cellXfs></styleSheet>`,
+		}), first)
+	})
+}
+
+func FuzzSlides(f *testing.F) {
+	f.Add(shape(`<a:xfrm><a:off x="-900" y="9"/><a:ext cx="9" cy="9"/></a:xfrm>`, `sz="100"><a:hlinkClick r:id="rId2"/>`, "a"))
+	f.Add(`<p:sp hidden="1"><a:p><a:fld type="x"><a:t>a</a:t></a:fld><a:br/></a:p></p:sp><a:tbl><a:tr><a:tc><a:p/></a:tc></a:tr></a:tbl><p:pic><p:cNvPr descr="b"/></p:pic>`)
+	f.Fuzz(func(t *testing.T, shapes string) {
+		const first = "the first words"
+		fileHolds(t, "a.pptx", slidesOf(t, slide(shape("", "", first)+shapes), nil), first)
+	})
+}
+
+// fileHolds is holds for a message with this file, in which these words stand first.
+func fileHolds(t *testing.T, name, data, first string) {
+	t.Helper()
+	m := holds(t, withFile(name, []byte(data)))
+	if m.Broken != "" || len(m.Files) != 1 || !strings.Contains(m.Text, first) && !strings.Contains(m.Text, ", not read because ") {
+		t.Errorf("it reads as %q, with %d files:\n%s", m.Broken, len(m.Files), m.Text)
+	}
+}
