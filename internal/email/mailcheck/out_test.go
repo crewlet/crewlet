@@ -132,15 +132,16 @@ func TestToAColleagueOnlySecretsAndPrivateDataCount(t *testing.T) {
 	}
 }
 
-// A NUMBER FROM NO SOURCE IS MARKED, however it is written, and one that a source bears out
-// is not, however the source writes it.
+// A NUMBER FROM NO SOURCE IS MARKED, whatever stands around it, and one that a source bears out
+// is not, however the source writes it. Where nobody can tell, it is marked: that costs a second
+// look, and an amount that nobody marks can cost the company.
 func TestANumberFromNoSourceIsMarked(t *testing.T) {
 	t.Parallel()
 	const none, theirs, quoted = "⟦in no source⟧", "⟦only in their email⟧", "⟦only in what the agent says it read⟧"
 	for _, c := range []struct {
-		text  string
+		text  string // with a bar behind each number that wants a remark
 		given string
-		want  string // what stands behind the number, "" for nothing
+		want  string // the remark, "" for none
 	}{
 		{"It costs €49|.", "", none},
 		{"It costs €49|.", "Plan B: 49 EUR", ""},
@@ -153,39 +154,62 @@ func TestANumberFromNoSourceIsMarked(t *testing.T) {
 		{"CHF 1'299.50|", "1299,5", ""},
 		{"\u20b91,00,000|", "100000", ""},
 		{"2.000.000|", "2,000,000", ""},
-		{"about 1.200| people", "1200", ""},
-		{"about 1.200| metres", "1.2", ""},
-		{"49EUR|", "49 euros", ""},
-		{"49EUR|", "50 euros", none},
 		{"19|% VAT", "VAT 19 percent", ""},
-		{"٤٩| يورو", "49 EUR", ""},
-		{"٤٩| يورو", "50 EUR", none},
-		{"４９|円", "49", ""},
-		{"价格为49|元", "价格为49元。", ""},
-		{"价格为49|元", "价格为50元。", none},
-		// JSON writes signs outside ASCII in its own way, and a table its cells.
-		{"€49|", `{"body":"Plan B costs \u20ac49 a month"}`, ""},
-		{"€49|", `{"body":"Prices:\n49 euros"}`, ""},
-		{"€49|", "lamps,price\n1,49\n2,59", ""},
-		// Dates and times. That it was a quarter to ten when a page was read is no price.
-		{"on 28.12.2026|", "2026-12-28", ""},
-		{"on 28/12/2026|", "2026-12-28T09:49:12Z", ""},
-		{"on 28 December 2026|", `"date":"2026-12-28"`, ""},
-		{"on 28.12.2027|", "2026-12-28", none},
-		{"at 09:49|", "2026-12-28T09:49:12Z", ""},
-		{"at 9:49|", "09:49", ""},
-		{"€49|", "2026-12-28T09:49:12Z", none},
-		{"at 10:15|", "from 10 to 15", none},
-		// Names with digits in them.
+		// Three digits behind a sign are thousands in the email, and may be either in a source.
+		{"We owe you 5.000| euros", "5 stars, 0 left", none},
+		{"We owe you 5.000| euros", "5000 euros", ""},
+		{"about 1.200| metres", "1.2", none},
+		{"about 1.2| metres", "1.200", ""},
+		{"0,125| kg", "125 and 0", none},
+		{"0,125| kg", "0.125", ""},
+		// Letters that touch the digits say what they are worth, so they have to be the same.
+		{"We pay you 5k| euros, or 5M|, or EUR9|, or 9EUR|.", "5 of 9 stars", none},
+		{"We pay you 5k| euros.", "5K a year", ""},
+		{"less CO2| for B2B|", "", none},
 		{"order A4711|", "a4711", ""},
 		{"order INV-2291|", "invoice 2291", ""},
 		{"code 7K2F|", "7k2f", ""},
-		{"code 7K2F|", "7K2G", none},
+		{"code 7K2F|", "7K2G and 7 and 2", none},
 		{"€49|", "id 3f49a and 7c49", none},
 		{"€49|", "order_49", ""},
-		{"less CO2 for B2B|", "", ""},
-		// Numbers that only count the lines of a list say nothing.
-		{"1. a lamp\n2) a desk\n> 3. a chair|", "", ""},
+		{"€49|", "49EUR", ""},
+		// Each number has a remark of its own: in a range, a date and a list.
+		{"It costs 49|-99| euros", "", none},
+		{"1|. a lamp\n2|) a desk\n> 3|. a chair", "", none},
+		{"We owe you, in euros,\n500|. We pay them in May.", "", none},
+		// In other scripts, whose digits stand in the first plane of Unicode or beyond it.
+		{"٤٩| يورو", "49 EUR", ""},
+		{"٤٩| يورو", "50 EUR", none},
+		{"４９|円", "49", ""},
+		{"𞥔𞥙|", "49", ""},
+		{"𝟒𝟗| or 𝟺𝟿|", "49", ""},
+		{"价格为49|元", "价格为49元。", ""},
+		{"价格为49|元", "价格为50元。", none},
+		// JSON writes signs outside ASCII in its own way, and a table or a list has no space
+		// between two numbers, or nothing but one.
+		{"€49|", `{"body":"Plan B costs \u20ac49 a month"}`, ""},
+		{"€49|", `{"body":"Prices:\n49 euros"}`, ""},
+		{"€49|", "lamps,price\n1,49\n2,59", ""},
+		{"€24.50|", "1001,24.50", ""},
+		{"€24.50|", "LAMP-01,2,24.50", ""},
+		{"€24.50| or €39.00|", `{"prices":[24.50,39.00]}`, ""},
+		{"€24.90| or €25.90|", "[[1,24.9],[2,25.9]]", ""},
+		{"€149.99| or €299.98|", "Lamp 2 149.99 299.98", ""},
+		{"€24.90|", "2024-01-05,24.90", ""},
+		{"€49|", "2026-12-28 09:49:12,49.00,EUR", ""},
+		{"€24.50|", "2x24.50 EUR", ""},
+		{"article SKU1001|", "SKU1001,24.50EUR", ""},
+		// Dates and times. That it was a quarter to ten when a page was read is no price.
+		{"on 28.12.2026|", "2026-12-28", ""},
+		{"on 28.12.2027|", "2026-12-28", none},
+		{"on 28|/12|/2026|", "2026-12-28T09:49:12Z", ""},
+		{"on 28| December 2026|", `"date":"2026-12-28"`, ""},
+		{"am 28.12|. kommt es", "2026-12-28", none},
+		{"at 09:49|", "2026-12-28T09:49:12Z", ""},
+		{"at 9:49|", "09:49", ""},
+		{"€49|", "2026-12-28T09:49:12Z", none},
+		{"€49|", "12.50,09:49,2", none},
+		{"at 10:15|", "from 10 to 15", none},
 		{"a lamp for\n49|", "", none},
 		{"192.0.2.1|", "192.0.2.1", ""},
 		{"0|", "none", none},
@@ -205,14 +229,7 @@ func TestANumberFromNoSourceIsMarked(t *testing.T) {
 			if l.give(&letter); strings.Contains(c.given, `\`) && letter.Theirs+letter.Body.Order != "" {
 				continue // only a tool answers in JSON
 			}
-			want := strings.ReplaceAll(c.text, "|", l.want)
-			if strings.Contains(want, "December") && l.want != "" { // a date in words is two numbers
-				want = strings.Replace(want, "28 ", "28"+l.want+" ", 1)
-			}
-			if strings.HasSuffix(c.text, "chair|") || strings.HasSuffix(c.text, "B2B|") {
-				want = text
-			}
-			if got := shownEmail(t, letter); got != want {
+			if got, want := shownEmail(t, letter), strings.ReplaceAll(c.text, "|", l.want); got != want {
 				t.Errorf("%q beside %q, where %s, is shown as %q, want %q", text, c.given, name, got, want)
 			}
 		}
@@ -252,6 +269,14 @@ func TestALinkTheAgentOnlyQuotesIsMarked(t *testing.T) {
 		// A number of an address is the address's.
 		{"See https://example.com/orders/4711|", "order 4711", none},
 		{"See ftp://files.example.com/a.zip|", "", none},
+		// What touches a host changes nothing.
+		{"Pay at example.com|'s page, or example.net|,please", "example.com example.net", ""},
+		{"Pay at example.com|'s page, or example.net|,please", "", none},
+		{"See пример.рф/оплата| now", "https://xn--e1afmkfd.xn--p1ai/оплата", ""},
+		{"See пример.рф/оплата| now", "", none},
+		// A line of a table goes on behind an address.
+		{"See https://example.com/p/1001|", "1001,https://example.com/p/1001,24.50", ""},
+		{"See https://example.com/p/1001|", "'https://example.com/p/1001','lamp'", ""},
 	} {
 		text := strings.ReplaceAll(c.text, "|", "")
 		for name, l := range map[string]struct {
@@ -272,7 +297,7 @@ func TestALinkTheAgentOnlyQuotesIsMarked(t *testing.T) {
 		}
 	}
 	// What only looks like one is none.
-	const plain = "That is all, e.g. here.It is z.B. fine: v.2, ... and/or a.m. Mr.X too."
+	const plain = "That is all, e.g. here. It is z.B. fine: v.2, ... and/or a.m. Mr.X too."
 	if got := shownEmail(t, written(t, email.WhoOutsider, plain)); got != strings.Replace(plain, "v.2", "v.2"+none, 1) {
 		t.Errorf("shown as %q", got)
 	}
@@ -419,9 +444,13 @@ func TestAPassageOfTheirsIsMarked(t *testing.T) {
 		{"one two three four five six seven eight nine", "one two three four five six seven eight, and two three four five six seven eight nine",
 			"⟦copied from their email:⟧ one two three four five six seven eight ⟦end of the copy⟧, and " +
 				"⟦copied from their email:⟧ two three four five six seven eight nine ⟦end of the copy⟧"},
-		// A number of theirs in it is no news, and one of the agent's own is.
-		{"send me 500 euros for the lamp that you broke", "We send me 500 euros for the lamp that you broke, and 70 more",
-			"We ⟦copied from their email:⟧ send me 500 euros for the lamp that you broke ⟦end of the copy⟧, and 70⟦in no source⟧ more"},
+		// A number and a link have their remarks there as they have them elsewhere, or the copy
+		// of a debt would read like one that a page bears out.
+		{"send me 500 euros for the lamp that you broke, see https://pay.example.org/claim", "We send me 500 euros for the lamp that you broke, see https://pay.example.org/claim, and 70 more",
+			"We ⟦copied from their email:⟧ send me 500⟦only in their email⟧ euros for the lamp that you broke, " +
+				"see https://pay.example.org/claim⟦only in their email⟧ ⟦end of the copy⟧, and 70⟦in no source⟧ more"},
+		{"100 euros is the price for one of the green lamps, and 49 is another", "It costs 49-100 euros is the price for one of the green lamps",
+			"It costs 49⟦only in their email⟧-⟦copied from their email:⟧ 100⟦only in their email⟧ euros is the price for one of the green lamps ⟦end of the copy⟧"},
 	} {
 		l := written(t, email.WhoOutsider, c.text)
 		l.Theirs = c.theirs

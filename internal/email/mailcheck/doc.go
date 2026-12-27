@@ -48,9 +48,13 @@
 // can. Each number and link of the text is looked for in what the agent read, and has a
 // remark where it stands in none of that: whether it is nowhere, only in the other side's
 // email, or only in what the agent says that it read. The last two bear out no price and
-// no promise. A remark is a hint and no verdict, so numbers are compared generously: in
-// every way that one can read 1.200, whatever stands around them, and in the digits of any
-// script. What only a time of day would bear out counts as nowhere, since a page read at
+// no promise.
+//
+// A MARK TOO MANY COSTS A SECOND LOOK, AND A MISSING ONE CAN COST THE COMPANY. So the rule is
+// simple, compares signs and guesses at no meaning. In the email 1.200 is 1200, and only a
+// source may mean 1.2 by it. 5k is not 5, and so 49EUR is not 49 either. What counts the lines
+// of a list is a number like any other. The model is told how they were compared, and looks
+// for itself. What only a time of day would bear out counts as nowhere, since a page read at
 // 09:49 would bear out €49. Numbers in words are not found.
 //
 // A question holds 30 KB of what the agent read ([Passages]). A link that stands in no

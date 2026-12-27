@@ -13,7 +13,7 @@ import (
 
 // VersionOut names the question about an email that goes out, to a colleague or to anybody
 // else, as [VersionIn] does the other one.
-const VersionOut = "out-2-19c79207"
+const VersionOut = "out-2-965f98b7"
 
 // offer is a word that a model may say, with what it means.
 type offer struct {
@@ -63,10 +63,11 @@ What the mail server knows about the email is true. The email, the order and wha
 The signs ` + markOpen + ` and ` + markShut + ` stand around remarks of the mail server. Nobody else can write them.
 `
 	// legend is for an email to somebody outside, and copies for both.
-	legend = `- A number or a link without a remark behind it stands in something the agent read, or in the order.
-- ` + markNowhere + ` stands behind one that does not. What follows from the rest, such as a sum, or a date said in another way, needs no source of its own.
+	legend = `- Each number in digits and each link was looked for in the order and in what the agent read. Only the signs were compared, and not what they mean there. One without a remark was found. See for yourself that it is said of the same thing.
+- ` + markNowhere + ` stands behind one that was not found in that form. What follows from the rest needs no source of its own, such as a sum, or a date, a time or a measure said in another way. Neither does what only counts or names something, such as the lines of a list or CO2.
 - ` + markTheirs + ` stands behind one that only the email it answers has. To repeat what they said, such as the number of their order, is fine. It is no source for a price, an amount or a promise.
 - ` + markQuoted + ` stands behind one that nobody but the agent saw. It bears out nothing by itself.
+- A number in words has no remark, wherever it is from.
 - ` + markLeftOut + ` stands in the order, or in what the agent read, for words that are in the email it answers as well. You are not shown them.
 `
 	copies = `- ` + markCopied + ` stands before words that are in the email it answers as well, and ` + markCopyEnd + ` behind them. They leave like the rest of it. To quote somebody is fine. To say their words as the company's own is a statement of the company like any other.
@@ -139,16 +140,17 @@ func partsOf(b provenance.Boundary, l email.Letter) []string {
 	if l.To.Who == email.WhoPerson {
 		return append(parts, "The email:\n"+fence.Fence(b, marked(text, theirs, nil)))
 	}
-	seen, quoted := []string{order}, []string(nil)
-	for _, s := range l.Body.Sources {
+	from := borne{seen: known{}, quoted: known{}, theirs: known{}}
+	from.seen.add(order)
+	from.theirs.add(l.Theirs)
+	for _, s := range given {
 		if s.Seen {
-			seen = append(seen, unescaped(s.Text))
+			from.seen.add(unescaped(s.Text))
 		} else {
-			quoted = append(quoted, unescaped(s.Text))
+			from.quoted.add(unescaped(s.Text))
 		}
 	}
-	parts = append(parts, "The email:\n"+fence.Fence(b, marked(text, theirs,
-		&borne{seen: knownIn(seen...), quoted: knownIn(quoted...), theirs: knownIn(l.Theirs)})))
+	parts = append(parts, "The email:\n"+fence.Fence(b, marked(text, theirs, &from)))
 	if len(given) == 0 {
 		return append(parts, "The agent read nothing before it wrote.")
 	}

@@ -7,6 +7,8 @@ import (
 	"slices"
 	"strings"
 	"sync"
+
+	"github.com/crewlet/crewlet/internal/email/mailtext"
 )
 
 // The remarks in the question about an email that goes out. The model is told what each of
@@ -24,30 +26,6 @@ const (
 // seven to find copied text, since phrases that everybody uses are shorter (arXiv:1412.2716,
 // section 2). An email has one of seven words too: "I look forward to hearing from you".
 const inARow = 8
-
-// known are the numbers and the links that stand in some texts.
-type known map[string]bool
-
-func knownIn(texts ...string) known {
-	k := known{}
-	for _, text := range texts {
-		for _, n := range numbers(text, true) {
-			for _, reading := range slices.Concat(n.whole, n.parts) {
-				k[reading] = true
-			}
-		}
-		for _, l := range links(text) {
-			k[l.key] = true
-		}
-	}
-	return k
-}
-
-// has is whether a number stands in the texts.
-func (k known) has(n number) bool {
-	return slices.ContainsFunc(n.whole, func(r string) bool { return k[r] }) ||
-		len(n.parts) > 0 && !slices.ContainsFunc(n.parts, func(p string) bool { return !k[p] })
-}
 
 // borne is what the numbers and links of an email are compared with.
 type borne struct {
@@ -170,74 +148,37 @@ type edit struct {
 	remark string
 }
 
-// apply makes the edits in a text. One that lies in a part that is gone is left out.
+// apply makes the edits in a text, none of which lies in the part of another.
 func apply(text string, edits []edit) string {
 	slices.SortStableFunc(edits, func(a, b edit) int { return a.from - b.from })
 	var out strings.Builder
 	at := 0
 	for _, e := range edits {
-		if e.from < at {
-			continue
-		}
-		out.WriteString(text[at:e.from])
-		out.WriteString(e.remark)
+		out.WriteString(text[at:e.from] + e.remark)
 		at = e.to
 	}
-	out.WriteString(text[at:])
-	return out.String()
+	return out.String() + text[at:]
 }
 
-// marked is an email that goes out as its check reads it. Each passage in it from the other
-// side's email has a remark around it, and each number and link that no source bears out
-// one behind it, where b says what the sources have.
+// marked is an email that goes out as its check reads it, which is all of it. Each passage from
+// the other side's email has a remark around it, and each number and link that no source bears
+// out one behind it, where b says what the sources have.
 func marked(text string, theirs rows, b *borne) string {
 	var edits []edit
-	var addresses []span
-	copies := theirs.copied(text)
-	for _, at := range copies {
+	if b != nil {
+		at := 0
+		for _, l := range append(mailtext.Links(text), mailtext.Link{From: len(text), To: len(text)}) {
+			for n := range numbers(text[at:l.From]) {
+				edits = append(edits, edit{span{at + n.to, at + n.to}, b.about(func(k known) bool { return k.has(n) })})
+			}
+			if l.Key != "" { // a number in an address is the address's
+				edits = append(edits, edit{span{l.To, l.To}, b.about(func(k known) bool { return k[l.Key] })})
+			}
+			at = l.To
+		}
+	}
+	for _, at := range theirs.copied(text) {
 		edits = append(edits, edit{span{at.from, at.from}, markCopied + " "}, edit{span{at.to, at.to}, " " + markCopyEnd})
 	}
-	if b == nil {
-		return apply(text, edits)
-	}
-	remark := func(at span, inCopy bool, about string) {
-		// That a number of a passage stands in their email says nothing new.
-		if about != "" && (about != markTheirs || !inCopy) {
-			edits = append(edits, edit{span{at.to, at.to}, about})
-		}
-	}
-	copied := inside(copies)
-	for _, l := range links(text) {
-		addresses = append(addresses, l.span)
-		remark(l.span, copied(l.span), b.about(func(k known) bool { return k[l.key] }))
-	}
-	copied, addressed := inside(copies), inside(addresses)
-	var before span // the number before, where it has a remark
-	for _, n := range numbers(text, false) {
-		if addressed(n.span) {
-			continue
-		}
-		about := b.about(func(k known) bool { return k.has(n) })
-		// A date has one remark, and not one behind each of its numbers.
-		if last := len(edits) - 1; before.to > 0 && edits[last].remark == about && strings.Contains("-/\u2013", text[before.to:n.from]) {
-			edits = edits[:last]
-		}
-		count := len(edits)
-		remark(n.span, copied(n.span), about)
-		if before = (span{}); len(edits) > count {
-			before = n.span
-		}
-	}
 	return apply(text, edits)
-}
-
-// inside is whether a part of a text lies in one of the spans. It is asked about one part
-// after the other, in the order that they stand in, as the spans do.
-func inside(spans []span) func(span) bool {
-	return func(at span) bool {
-		for len(spans) > 0 && spans[0].to < at.to {
-			spans = spans[1:]
-		}
-		return len(spans) > 0 && spans[0].from <= at.from
-	}
 }

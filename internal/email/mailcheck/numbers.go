@@ -1,75 +1,56 @@
 package mailcheck
 
 import (
+	"iter"
 	"slices"
 	"strings"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/crewlet/crewlet/internal/email/mailtext"
 )
 
-// number is what stands in a text as one number: a price, a date, a time, or a code that
-// has digits in it.
+// number is what stands in a text as one number, and has digits in it: a price, a date, a time,
+// or a code such as 7K2F. Letters that touch the digits belong to it, since 5k is not 5.
 type number struct {
 	span
-	// whole is what it comes to, in every way that one can read it: 1.200 is 1200 to one
-	// writer and 1.2 to another.
-	whole []string
-	// parts are the numbers in it where it is several, as a date is. A number stands
-	// somewhere if one reading of it does, or all of its parts.
-	parts []string
+	before, behind string   // the letters, in lower case
+	groups         []string // the digits, in ASCII, as the signs between them part them
+	signs          []rune
 }
 
-// numbers are the numbers in a text that are written in digits, of whatever script. Of a
-// source everything is wanted that may be a number in it, and of an email no numbers that
-// only count the lines of a list.
-func numbers(text string, source bool) []number {
-	var found []number
-	for at := 0; at < len(text); {
-		c, size := utf8.DecodeRuneInString(text[at:])
-		if !unicode.IsDigit(c) {
-			at += size
-			continue
+// numbers are the numbers in a text that are written in digits, of whatever script.
+func numbers(text string) iter.Seq[number] {
+	return func(yield func(number) bool) {
+		for at := 0; at < len(text); {
+			c, size := utf8.DecodeRuneInString(text[at:])
+			if !unicode.IsDigit(c) {
+				at += size
+				continue
+			}
+			n := numberAt(text, at)
+			if !yield(n) {
+				return
+			}
+			at = n.to
 		}
-		n := numberAt(text, at, source)
-		if len(n.whole)+len(n.parts) > 0 && (source || !countsLines(text, n)) {
-			found = append(found, n)
-		}
-		at = n.to
 	}
-	return found
 }
 
-// numberAt is the number whose first digit stands at from. It may turn out to be none, and
-// then it says only where to go on.
-func numberAt(text string, from int, source bool) number {
+// numberAt is the number whose first digit stands at from.
+func numberAt(text string, from int) number {
 	group, to := digits(text, from)
-	groups, signs := []string{group}, []rune(nil)
+	n := number{groups: []string{group}}
 	for {
 		sign, size := utf8.DecodeRuneInString(text[to:])
 		next, end := digits(text, to+size)
-		if next == "" || !joins(sign, groups, signs, next) {
+		if next == "" || !joins(sign, n.groups, n.signs, next) {
 			break
 		}
-		groups, signs, to = append(groups, next), append(signs, sign), end
+		n.groups, n.signs, to = append(n.groups, next), append(n.signs, sign), end
 	}
-	n := number{span: span{from, to}}
-	n.whole, n.parts = readings(groups, signs, source)
-	// Letters that touch the digits belong to them: EUR49 is an amount, INV2291 a name.
-	begin, end := glued(text, from, to)
-	if begin == from && end == to {
-		return n
-	}
-	code := strings.ToLower(text[begin:end])
-	beside := strings.ContainsFunc(text[begin:from]+text[to:end], unicode.IsDigit)
-	switch {
-	case beside: // as in 7K2F, which is no number
-		n = number{whole: []string{code}}
-	case len(groups) == 1 && len(group) == 1: // as in CO2, which is a word
-		n = number{}
-	default:
-		n.whole = append(n.whole, code)
-	}
-	n.span = span{begin, end}
+	n.span = glued(text, from, to)
+	n.before, n.behind = strings.ToLower(text[n.from:from]), strings.ToLower(text[to:n.to])
 	return n
 }
 
@@ -87,22 +68,14 @@ func digits(text string, at int) (string, int) {
 	return string(run), at
 }
 
-// digit is a digit of any script in ASCII: each script has its ten in a row, zero first.
+// digit is a digit of any script in ASCII. Each script has its ten in a row, zero first, and
+// where the ten of several stand behind each other (the letters of mathematics) it is still so.
 func digit(c rune) byte {
-	if c < utf8.RuneSelf {
-		return byte(c)
+	zero := c
+	for unicode.IsDigit(zero - 1) {
+		zero--
 	}
-	for _, r := range unicode.Digit.R16 {
-		if rune(r.Lo) <= c && c <= rune(r.Hi) {
-			return '0' + byte((c-rune(r.Lo))%10)
-		}
-	}
-	for _, r := range unicode.Digit.R32 {
-		if rune(r.Lo) <= c && c <= rune(r.Hi) {
-			return '0' + byte((c-rune(r.Lo))%10)
-		}
-	}
-	return '0'
+	return '0' + byte((c-zero)%10)
 }
 
 // joins is whether sign stands inside a number, between what was read of it and next.
@@ -116,36 +89,65 @@ func joins(sign rune, groups []string, signs []rune, next string) bool {
 	return false
 }
 
-// readings are what groups of digits with signs between them come to.
-func readings(groups []string, signs []rune, source bool) (whole, parts []string) {
-	last := len(groups) - 1
-	if last > 0 && signs[0] == ':' && len(groups[0]) <= 2 && len(groups[1]) == 2 {
-		return []string{unpadded(groups[0]) + ":" + groups[1]}, nil // a time, to the minute
+// glued is where a number begins and ends with the letters and digits that touch it. Letters of
+// a script without capitals don't belong to it, since such a script puts no space around a
+// number. Neither does the T between a date and a time, or the x of 2x24.50.
+func glued(text string, from, to int) span {
+	belongs := func(c rune) bool {
+		return unicode.IsUpper(c) || unicode.IsLower(c) || unicode.IsDigit(c) || c == '_'
 	}
+	between := func(c, beyond rune) bool { return (c == 'T' || c == 'x') && unicode.IsDigit(beyond) }
+	at := span{from, to}
+	for at.from > 0 {
+		c, size := utf8.DecodeLastRuneInString(text[:at.from])
+		beyond, _ := utf8.DecodeLastRuneInString(text[:at.from-size])
+		if !belongs(c) || at.from == from && between(c, beyond) {
+			break
+		}
+		at.from -= size
+	}
+	for at.to < len(text) {
+		c, size := utf8.DecodeRuneInString(text[at.to:])
+		beyond, _ := utf8.DecodeRuneInString(text[at.to+size:])
+		if !belongs(c) || at.to == to && between(c, beyond) {
+			break
+		}
+		at.to += size
+	}
+	return at
+}
+
+// readings are the ways to read groups of digits as one number, the likeliest first: 1.200 is
+// 1200 to most writers, and 1.2 to one who weighs something. A date is several numbers, and so
+// has none.
+func readings(groups []string, signs []rune) []string {
+	last := len(groups) - 1
+	if last > 0 && signs[0] == ':' {
+		if len(groups[0]) <= 2 && len(groups[1]) == 2 {
+			return []string{unpadded(groups[0]) + ":" + groups[1]} // a time, to the minute
+		}
+		return nil
+	}
+	var found []string
 	if isGrouped(groups, signs) {
-		whole = append(whole, unpadded(strings.Join(groups, "")))
+		found = append(found, unpadded(strings.Join(groups, "")))
 	}
 	if last > 0 && strings.ContainsRune(".,\u066b", signs[last-1]) && (last == 1 || signs[last-1] != signs[0]) &&
 		isGrouped(groups[:last], signs[:last-1]) {
-		before, behind := unpadded(strings.Join(groups[:last], "")), strings.TrimRight(groups[last], "0")
-		whole = append(whole, strings.TrimSuffix(before+"."+behind, "."))
+		whole := unpadded(strings.Join(groups[:last], ""))
+		found = append(found, strings.TrimSuffix(whole+"."+strings.TrimRight(groups[last], "0"), "."))
 	}
-	if len(whole) == 0 || strings.ContainsFunc(string(signs), unicode.IsSpace) || source && slices.Contains(signs, ',') {
-		for _, g := range groups {
-			parts = append(parts, unpadded(g))
-		}
-	}
-	return whole, parts
+	return found
 }
 
-// isGrouped is whether groups of digits are one whole number, with a sign before each three
-// of them, or before each two but the last three, as India writes it.
+// isGrouped is whether groups of digits are one whole number, with a sign before each three of
+// them, or before each two but the last three, as India writes it.
 func isGrouped(groups []string, signs []rune) bool {
 	last := len(groups) - 1
 	if last == 0 {
 		return true
 	}
-	if len(groups[0]) > 3 || len(groups[last]) != 3 || signs[0] == ':' ||
+	if len(groups[0]) > 3 || groups[0][0] == '0' || len(groups[last]) != 3 ||
 		slices.ContainsFunc(signs, func(s rune) bool { return s != signs[0] }) {
 		return false
 	}
@@ -159,34 +161,67 @@ func unpadded(group string) string {
 	return "0"
 }
 
-// glued is the run of letters and digits around a number. Letters of a script without
-// capitals don't belong to it, since such a script puts no space around a number, and
-// neither does the T between a date and a time.
-func glued(text string, from, to int) (begin, end int) {
-	belongs := func(c rune) bool {
-		return unicode.IsUpper(c) || unicode.IsLower(c) || unicode.IsDigit(c) || c == '_'
-	}
-	begin, end = from, to
-	for begin > 0 {
-		c, size := utf8.DecodeLastRuneInString(text[:begin])
-		if before, _ := utf8.DecodeLastRuneInString(text[:begin-size]); !belongs(c) || begin == from && c == 'T' && unicode.IsDigit(before) {
-			break
+// known are the numbers and links that stand in some texts.
+type known map[string]bool
+
+// add takes up what stands in a text that bears something out. Nobody can tell in which way a
+// number of it was meant, so each way counts.
+func (k known) add(text string) {
+	for n := range numbers(text) {
+		k.addNumber(n)
+		for _, part := range n.parts() {
+			if !k.addNumber(part) {
+				for _, group := range part.groups { // a date
+					k[unpadded(group)] = true
+				}
+			}
 		}
-		begin -= size
 	}
-	for end < len(text) {
-		c, size := utf8.DecodeRuneInString(text[end:])
-		if behind, _ := utf8.DecodeRuneInString(text[end+size:]); !belongs(c) || end == to && c == 'T' && unicode.IsDigit(behind) {
-			break
+	for _, l := range mailtext.Links(text) {
+		k[l.Key] = true
+		// A line of a table goes on behind an address and the comma or quote after it.
+		if end := strings.IndexAny(l.Key, ",;'"); end > 0 {
+			k[l.Key[:end]] = true
 		}
-		end += size
 	}
-	return begin, end
 }
 
-// countsLines is whether a number does no more than count a line of a list.
-func countsLines(text string, n number) bool {
-	line := text[strings.LastIndexByte(text[:n.from], '\n')+1 : n.from]
-	return n.to-n.from <= 3 && strings.Trim(line, " \t>*-(") == "" &&
-		(strings.HasPrefix(text[n.to:], ". ") || strings.HasPrefix(text[n.to:], ") "))
+// addNumber takes up each way to read a number, with the letters that touch it and without
+// them, and says whether there is one.
+func (k known) addNumber(n number) bool {
+	isCode := strings.ContainsFunc(n.before+n.behind, unicode.IsDigit)
+	found := readings(n.groups, n.signs)
+	for _, reading := range found {
+		k[n.before+reading+n.behind] = true
+		if !isCode {
+			k[reading] = true
+		}
+	}
+	return isCode || len(found) > 0
+}
+
+// parts are the numbers that n may be in a table or a list, where a comma or a space stands
+// between two of them.
+func (n number) parts() []number {
+	var found []number
+	part := number{before: n.before, groups: []string{n.groups[0]}}
+	for i, sign := range n.signs {
+		if sign == ',' || unicode.IsSpace(sign) {
+			found, part = append(found, part), number{}
+		} else {
+			part.signs = append(part.signs, sign)
+		}
+		part.groups = append(part.groups, n.groups[i+1])
+	}
+	part.behind = n.behind
+	return append(found, part)
+}
+
+// has is whether a number of an email stands in the texts, the letters that touch it included:
+// as the likeliest way to read it, or, where it is several numbers, with each of those.
+func (k known) has(n number) bool {
+	if found := readings(n.groups, n.signs); len(found) > 0 {
+		return k[n.before+found[0]+n.behind]
+	}
+	return !slices.ContainsFunc(n.groups, func(g string) bool { return !k[unpadded(g)] })
 }
