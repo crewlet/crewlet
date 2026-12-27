@@ -357,19 +357,19 @@ is for, and what turning email on asks for.
 | `enabled` | `false` | The one switch. |
 | `domain` | none | What stands behind the @ of every agent's address, `handle@domain`. At most 189 characters, in ASCII (other letters in their `xn--` form), and no ending that many owners share, such as `co.uk`. |
 | `server_name` | none | The mail server's own name: the domain's MX entry names it, it greets other mail servers with it, and its certificate is for it. Never the domain itself. |
-| `contact` | none | Where somebody turns when an email went wrong: an https address, or an email address outside `domain`. At most 254 characters. |
+| `contact` | none | Where somebody turns when an email went wrong: an https address, or an email address at neither `domain` nor `server_name`. At most 254 characters. |
 | `postmaster` | none | The agent, by handle, who reads what is written to `postmaster` and `abuse`. |
 | `checks.model` | none | The model that reads every email, in and out: a `providers.llm` key or `fleet:<key>`, held to the rule of [Ask Crewlet's model](#ask-crewlet). |
-| `checks.second_model` | none | The model that has to agree before an email is refused, held to the same rule. It shares no entry with `checks.model`; two of one maker's bring a warning. |
+| `checks.second_model` | none | The model that has to agree before an email is refused, held to the same rule. It shares no entry with `checks.model`, and two models of one maker bring a warning. |
 | `checks.token_budget` | none | What the two checks together may spend, in the shape of [a token budget](#token-budgets), on top of the company's. |
 | `checks.never_send` | none | What must never leave in an email, in the company's words: at most 4000 characters, and never a credential. |
 | `budget` | 200 received and 1000 sent a day | How many emails the whole company may receive and send. |
 | `seat_budget` | 100 sent a day | The same for each agent, unless its role's `email_budget` says otherwise. |
 
 An email budget is `received` and `sent`, each with the windows of a token
-budget (`day`, `week`, `month`) and held to the same rules, a limit that another
-always reaches first among them. A direction left out keeps its default, and
-`{}` is no limit ([Email budgets](../concepts/email.md#email-budgets)).
+budget (`day`, `week`, `month`), under the same rules and the same warnings. A
+direction left out keeps its default, and `{}` is no limit
+([Email budgets](../concepts/email.md#email-budgets)).
 
 ---
 ## Providers
@@ -1806,7 +1806,7 @@ units:
 | `token_budget` | dict | no | This seat's own token ceilings per calendar window (`day`, `week`, `month`, each optional), on top of the company's. See [Token budgets](#token-budgets) |
 | `email_budget` | dict | no | **Agent seats only.** How many emails this seat may receive and send (`received`, `sent`), instead of `email.seat_budget`. See [Agents' email](#agents-email) |
 | `handle` | string | no | Custom identity slug (default: auto-derived) |
-| `email` | string | no | Seat email address. **No two seats may declare the same one**: the party registry keys on it and the first seat wins, so the others stop being findable by address and mail resolves to the wrong person. Compared case-insensitively |
+| `email` | string | no | Seat email address, never the one [agents' email](#agents-email) gives an agent. **No two seats may declare the same one**: the party registry keys on it and the first seat wins, so the others stop being findable by address and mail resolves to the wrong person. Compared case-insensitively |
 | `unit` | string | no | **Root-level seats only.** The **key** of the unit this seat belongs to; the seat is moved into that unit's members before anything reads the org chart, as if written under the unit. It is what `PUT /config/roles/{handle}` writes, so an API-created seat can land in a team without rewriting the unit's block; a hand-written file normally nests the seat instead. A name matching no unit leaves the seat at the root and `crewlet validate` reports a dangling reference. On a seat already nested in a unit it moves nothing, and one naming a *different* unit is refused |
 | `manages` | list[string] | no | Seat **handles** or unit **keys** this agent manages; a unit key expands to that unit's seats. Never a display name: a name gets renamed, a handle does not |
 | `responsibilities` | list[string] | no | Role responsibilities |

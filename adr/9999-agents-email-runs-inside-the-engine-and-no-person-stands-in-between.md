@@ -11,18 +11,19 @@
   - `internal/config.TestNoAgentIsCalledWhatAMailDomainMeansOtherwise`
   - `internal/config.TestACheckOfEmailRunsOnWhatAHelperCanRunOn`
   - `internal/config.TestTheSecondCheckSharesNoEntryWithTheFirst`
-  - `internal/config.TestAnEmailBudgetIsAnsweredByTheNearestThatIsWritten`
 - **Tag-status:** unreleased
 
 ## The decision
 
 **Agents' email is a part of the engine, and nothing else takes part in it but
-the other side's mail server.** Its mail server is processes of the engine's own
-binary that can reach nothing and hold no secret, and only they open what a
-stranger sent. Every message passes fixed rules and then a model of the
-company's choice, in both directions, before it reaches an agent or leaves. No
-person stands in between. The agent that reads is the company's normal one, with
-every tool it always has.
+the other side's mail server.** Every agent has one address, its handle at a
+domain of the company's. The mail server is processes of the engine's own binary
+that can reach nothing and hold no secret, and only they open what a stranger
+sent. Every message passes fixed rules and then a model of the company's choice,
+in both directions, before it reaches an agent or leaves. No person stands in
+between. The agent that reads is the company's normal one, with every tool it
+always has, so while email is on no agent's commands run on the engine's own
+machine.
 
 One switch in the company document, `email.enabled`, covers all of it. The right
 that every change of the settings needs turns it, and no right of its own does.
