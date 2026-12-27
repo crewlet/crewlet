@@ -2,6 +2,7 @@ package types
 
 import (
 	"encoding/json"
+	"slices"
 	"testing"
 )
 
@@ -38,6 +39,11 @@ func TestAuxiliaryPurposesAndStagesAreClosedSets(t *testing.T) {
 	for _, p := range AuxPurposes() {
 		if !p.Valid() {
 			t.Errorf("purpose %q is published and not valid", p)
+		}
+	}
+	for _, p := range []AuxPurpose{AuxEmailCheck, AuxEmailSecondCheck} {
+		if !slices.Contains(AuxPurposes(), p) {
+			t.Errorf("a check of email spends on %q, which is no purpose this build publishes", p)
 		}
 	}
 	for _, s := range AuxStages {
