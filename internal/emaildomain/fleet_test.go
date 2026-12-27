@@ -9,6 +9,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 
 	"github.com/google/uuid"
 
@@ -141,39 +142,53 @@ func TestOneServerWinsAClaim(t *testing.T) {
 	}
 }
 
-// A COMMIT ENDS EVERY WAIT AT ONCE, and one that comes between two looks at the rows is not
-// missed: a wait takes its word before it looks.
+// EACH COMMIT HAS EVERYBODY WHO WAITS LOOK AGAIN, AND NONE IS MISSED, also one that comes
+// while somebody looks. A wait that missed one ends the case, as nothing else would come.
 //
-// Mutation: tell nobody in Applier.Committed, or hand out one word for ever.
-func TestACommitEndsEveryWait(t *testing.T) {
+// Mutation: tell nobody in Applier.Committed, hand out one word for ever, or take the word
+// after the look in Moves.until.
+func TestEachCommitHasEveryWaitLookAgain(t *testing.T) {
 	t.Parallel()
-	moves := &emaildomain.Moves{}
-	applier := emaildomain.NewApplier(moves)
-	told := func(word <-chan struct{}) bool {
-		select {
-		case <-word:
-			return true
-		default:
-			return false
+	synctest.Test(t, func(t *testing.T) {
+		moves := &emaildomain.Moves{}
+		applier := emaildomain.NewApplier(moves)
+		var looks [2]atomic.Int32
+		var wg sync.WaitGroup
+		for i := range looks {
+			wg.Go(func() {
+				if err := moves.Until(t.Context(), func() (bool, error) { return looks[i].Add(1) == 3, nil }); err != nil {
+					t.Errorf("wait %d: %v", i, err)
+				}
+			})
 		}
-	}
-	for range 2 {
-		one, other := moves.Next(), moves.Next()
-		if told(one) || told(other) {
-			t.Fatal("a wait is told of a commit that has not been")
+		for commits := range int32(3) {
+			synctest.Wait()
+			for i := range looks {
+				if got := looks[i].Load(); got != commits+1 {
+					t.Errorf("after %d commits wait %d has looked %d times", commits, i, got)
+				}
+			}
+			applier.Committed(t.Context())
 		}
-		applier.Committed(t.Context())
-		if !told(one) || !told(other) {
-			t.Error("a commit left somebody waiting")
+		wg.Wait()
+		looked := false
+		if err := moves.Until(t.Context(), func() (bool, error) {
+			before := looked
+			if looked = true; !before {
+				applier.Committed(t.Context())
+			}
+			return before, nil
+		}); err != nil {
+			t.Errorf("a commit while somebody looks: %v", err)
 		}
-	}
+	})
 }
 
 // WHOEVER WAITS FOR THE CHECK HEARS IT FROM ANY SERVER. The agent that wrote an email waits
 // on one server and the check runs on another; and a wait ends with whoever waits, and for
 // an email that is gone.
 //
-// Mutation: look once in Book.Await, or take a claim for a word.
+// Mutation: look once in Book.Await, listen to nothing, or take a claim for a word.
 func TestAWaitHearsTheWordOfAnotherServer(t *testing.T) {
 	t.Parallel()
 	a, b := pair(t)

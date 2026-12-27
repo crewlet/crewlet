@@ -13,6 +13,9 @@ func (b *Book) Decide(ctx context.Context, body *File, make func(book.View, book
 	return err
 }
 
+// Until is how [Book.Await] waits.
+func (m *Moves) Until(ctx context.Context, look func() (bool, error)) error { return m.until(ctx, look) }
+
 // View reads the rows as a decision does.
 func (b *Book) View(ctx context.Context, fn func(book.View) error) error {
 	return b.read(ctx, asItStands, func(v *view) error { return fn(v) })

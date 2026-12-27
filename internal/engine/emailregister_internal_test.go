@@ -127,6 +127,35 @@ func TestALostKeyOfTheCompanysEmailsIsNotMadeAnew(t *testing.T) {
 	}
 }
 
+// WHOEVER WAITS FOR THE WORD ABOUT AN EMAIL IS TOLD OF EACH COMMIT, and that a peer's copy
+// took the place of this node's rows, which no commit says. Nothing else ends a wait.
+//
+// Mutation: build the applier in the register with nil, or drop Tell from estateReplaced.
+func TestWhoeverWaitsForAnEmailIsToldThatItMoved(t *testing.T) {
+	t.Parallel()
+	e := &Engine{directoryNudge: make(chan struct{}, 1)}
+	s := &stateLog{nodeID: "node-a", applyHooks: e.applyHooks()}
+	entry, ok := registrationFor(emaildomain.Domain{}.Name())
+	if !ok {
+		t.Fatal("the register has no email log")
+	}
+	applier, err := entry.NewApplier(s)
+	if err != nil {
+		t.Fatalf("build the applier: %v", err)
+	}
+	for what, moves := range map[string]func(){
+		"a commit": func() { applier.Committed(t.Context()) }, "a peer's copy": s.estateReplaced,
+	} {
+		next := e.emailMoves.Next()
+		moves()
+		select {
+		case <-next:
+		default:
+			t.Errorf("after %s nobody who waits looks again", what)
+		}
+	}
+}
+
 // THE BOOK IS HELD TO THE SETTINGS AS THEY STAND NOW: a budget that an admin raises counts
 // for the very next email, with no restart.
 //

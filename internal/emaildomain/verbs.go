@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"time"
 
 	"github.com/google/uuid"
 
@@ -101,36 +100,21 @@ func (b *Book) Write(ctx context.Context, d email.Draft) (email.Standing, error)
 	return standing, nil
 }
 
-// awaitAgain is how often a wait looks although nothing moved. A commit ends every wait at
-// once. Only rows that a snapshot of another node replaced change without one, which takes
-// that node minutes anyway.
-const awaitAgain = 10 * time.Second
-
 // Await waits until the check has said its word about an email that goes out, or until ctx
 // ends. An email that is not in the book, or no longer, is an [email.ErrLost].
 func (b *Book) Await(ctx context.Context, id uuid.UUID) (email.Standing, error) {
-	again := time.NewTicker(awaitAgain)
-	defer again.Stop()
-	for {
-		// BEFORE THE ROWS ARE READ, or a commit in between is missed.
-		moved := b.moves.Next()
-		var row book.Row
-		if err := b.certain(ctx, wholeLog, func(v *view) (err error) {
-			row, err = v.email(id)
+	var standing email.Standing
+	if err := b.moves.until(ctx, func() (said bool, err error) {
+		err = b.certain(ctx, wholeLog, func(v *view) error {
+			row, err := v.email(id)
+			standing, said = book.Said(row)
 			return err
-		}); err != nil {
-			return email.Standing{}, err
-		}
-		if standing, said := book.Said(row); said {
-			return standing, nil
-		}
-		select {
-		case <-moved:
-		case <-again.C:
-		case <-ctx.Done():
-			return email.Standing{}, ctx.Err()
-		}
+		})
+		return said, err
+	}); err != nil {
+		return email.Standing{}, err
 	}
+	return standing, nil
 }
 
 // Close ends the promise to answer an email.

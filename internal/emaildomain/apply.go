@@ -24,16 +24,16 @@ type Applier struct{ moves *Moves }
 func NewApplier(moves *Moves) *Applier { return &Applier{moves: moves} }
 
 // Committed tells [Moves] that the rows moved.
-func (a *Applier) Committed(context.Context) { a.moves.tell() }
+func (a *Applier) Committed(context.Context) { a.moves.Tell() }
 
 // Moves tells whoever waits that this node's copy of the book moved. Its zero value is
-// ready, and one is shared by the applier and everybody who waits.
+// ready, and one is shared by the applier, the engine and everybody who waits.
 type Moves struct {
 	mu   sync.Mutex
 	next chan struct{}
 }
 
-// Next is closed by the next commit. Take it BEFORE reading the rows, or a commit between
+// Next is closed when the rows move next. Take it BEFORE reading them, or a commit between
 // the two is missed.
 func (m *Moves) Next() <-chan struct{} {
 	m.mu.Lock()
@@ -44,7 +44,9 @@ func (m *Moves) Next() <-chan struct{} {
 	return m.next
 }
 
-func (m *Moves) tell() {
+// Tell says that the rows moved: with a commit, or because a peer's copy took their place,
+// which no commit says.
+func (m *Moves) Tell() {
 	if m == nil {
 		return
 	}
@@ -53,6 +55,22 @@ func (m *Moves) tell() {
 	if m.next != nil {
 		close(m.next)
 		m.next = nil
+	}
+}
+
+// until has look look at the rows, now and whenever they moved, until it is done or ctx
+// ends.
+func (m *Moves) until(ctx context.Context, look func() (done bool, err error)) error {
+	for {
+		moved := m.Next()
+		if done, err := look(); done || err != nil {
+			return err
+		}
+		select {
+		case <-moved:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
 	}
 }
 
