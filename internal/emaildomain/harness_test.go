@@ -140,6 +140,9 @@ func broker(t testing.TB) *js.Queue {
 // share with others.
 type node struct {
 	*emaildomain.Book
+	// rows is what its book decides on, and moves what tells that they moved.
+	rows  *emaildomain.Log
+	moves *emaildomain.Moves
 	// lag is how many records the node says its rows lack.
 	lag atomic.Uint64
 	// barriers is how often it asked for rows that hold the whole log, and barrier runs
@@ -282,7 +285,8 @@ func newNode(t testing.TB, q *js.Queue, id string, files emaildomain.Files, limi
 	})
 	must("NewReader", err)
 	keys := testKeys(t)
-	of, err := emaildomain.NewLog(emaildomain.Options{
+	n.moves = moves
+	n.rows, err = emaildomain.NewLog(emaildomain.Options{
 		Publisher: publisher, Reader: reader,
 		Keys: func(context.Context) (*emaildomain.Keys, error) { return keys, nil },
 		Limits: func(context.Context) (book.Limits, error) {
@@ -293,9 +297,9 @@ func newNode(t testing.TB, q *js.Queue, id string, files emaildomain.Files, limi
 		},
 	})
 	must("NewLog", err)
-	b, err := emaildomain.NewBook(of, files, moves)
+	n.Book, err = emaildomain.NewBook(n.rows, files, moves)
 	must("NewBook", err)
-	n.Book, n.publisher, n.reader, n.runner = b, publisher, reader, runner
+	n.publisher, n.reader, n.runner = publisher, reader, runner
 	n.start(consumer)
 	return n
 }

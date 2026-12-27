@@ -3,6 +3,9 @@ package emaildomain
 import (
 	"errors"
 	"fmt"
+	"strings"
+
+	"github.com/crewlet/crewlet/internal/statelog"
 )
 
 // The sentinels: each is a fact a caller acts on differently. What a decision says of an
@@ -18,7 +21,7 @@ var (
 	ErrUnsure = errors.New("emaildomain: nobody can say whether this was written")
 
 	// ErrConflict reports a write that lost its compare-and-set every round.
-	ErrConflict = errors.New("emaildomain: the book kept changing under this write")
+	ErrConflict = errors.New("emaildomain: the company's emails kept changing under this write")
 
 	// ErrInvalid reports a write or a query whose input the domain refuses, naming the
 	// field and what to change.
@@ -28,4 +31,15 @@ var (
 // invalid is an [ErrInvalid] naming what to change.
 func invalid(format string, args ...any) error {
 	return fmt.Errorf("%w: %s", ErrInvalid, fmt.Sprintf(format, args...))
+}
+
+// Sentence is a refusal of this domain worded for whoever reads it. The state log's own
+// refusals take the framework's words for a person ([statelog.Sentence]); every other loses
+// the package and class words it opens with, which say nothing about what to change.
+func Sentence(err error) string {
+	if said, ok := statelog.Sentence(err); ok {
+		return said
+	}
+	text := strings.ReplaceAll(err.Error(), ErrInvalid.Error()+": ", "")
+	return strings.ReplaceAll(text, "emaildomain: ", "")
 }
