@@ -91,6 +91,25 @@ func TestADefinitionSaysWhatItsFileSays(t *testing.T) {
 	if find.Request.Writes || find.Request.Method != "POST" || !find.Args[1].Optional || len(find.Args[1].Options) != 2 {
 		t.Errorf("the search is %+v, and it reads though it is sent as a POST", find)
 	}
+
+	if len(d.Checks) != 1 {
+		t.Fatalf("the checks are %+v", d.Checks)
+	}
+	c := d.Checks[0]
+	if c.Name != "issue_state" || c.Needs != "Read issues" || c.Request.As != "company" || c.Holds == nil || c.Holds.Method != "HEAD" ||
+		len(c.Pending) != 1 || len(c.Fields) != 2 || c.Fields[0].Name != "state" {
+		t.Errorf("the check is %+v", c)
+	}
+	if a := c.Args; len(a) != 3 || a[0].Setting != "workspace" || a[1].Shape == nil || !a[2].Optional {
+		t.Errorf("the check asks for %+v", a)
+	}
+	args, state := map[string]string{"issue": "7"}, map[string]string{"state": "open"}
+	if got := c.Say(args, state); got != "Issue 7 is open." {
+		t.Errorf("a reading is told as %q", got)
+	}
+	if got := c.Say(args, nil); got != "" {
+		t.Errorf("a reading without its state is told as %q", got)
+	}
 }
 
 // manyRegions is n options more, each with an MCP host of its own, so that with
@@ -166,7 +185,7 @@ func TestAWrongDefinitionIsRefusedWithItsLine(t *testing.T) {
 		"a place nothing fills":      {[]string{`X-Region: "{company.region}"`, `X-Region: "{company.regoin}"`}, `names {company.regoin}, which nothing here fills: "company.plan"`},
 		"an agent's in a webhook":    {[]string{"add the address with this secret", "add the address for {agent.name}"}, "names {agent.name}, which nothing here fills"},
 		"an agent's in the company":  {[]string{`X-Region: "{company.region}"`, `X-Region: "{agent.nickname}"`}, "which nothing here fills"},
-		"an argument not there":      {[]string{"issues/{args.issue}/comments", "issues/{args.number}/comments"}, "an argument the tool does not have"},
+		"an argument not there":      {[]string{"issues/{args.issue}/comments", "issues/{args.number}/comments"}, "which is none of its arguments"},
 		"a setting nothing uses":     {[]string{"    api_key: {kind", "    note: {kind: text, label: Note}\n    api_key: {kind"}, "company.settings.note is asked for, and nothing uses it"},
 		"a kept value nobody brings": {[]string{"    keeps: {team: team.name}\n", ""}, "is kept, and nothing brings it"},
 		"a kept value brought twice": {[]string{"echo: challenge}", "echo: challenge, unsigned: true, keep: signing_secret}"}, "is made or issued already"},

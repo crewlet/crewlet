@@ -169,3 +169,18 @@ tools:
     args: {issue: {about: The issue's id}, content: {about: The file's text}}
     put: https://{company.region.files}.example.com/issues/{args.issue}
     text: "{args.content}"
+
+checks:
+  issue_state:
+    about: The state of an issue.
+    needs: Read issues
+    args:
+      space: {from: {setting: workspace}}
+      issue: {shape: {pattern: "[0-9]{1,9}", says: the issue's number}}
+      branch: {shape: {pattern: "[a-z]+", says: a branch in small letters}, optional: true}
+    get: https://{company.workspace}.tracker.example.com/api/spaces/{args.space}/issues/{args.issue}
+    query: {branch: "{args.branch}"}
+    fields: {state: issue.state, title: issue.title}
+    said: Issue {args.issue} is {state}.
+    pending: {issue.state: [new, waiting]}
+    holds: {head: "https://{company.workspace}.tracker.example.com/api/issues"}

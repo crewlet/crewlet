@@ -33,7 +33,15 @@ afterEach(() => {
   location.hash = "";
 });
 
-const NOTHING: ModuleAsks = { hosts: [], secrets: [], box: [], events: [], tools: [], servers: [] };
+const NOTHING: ModuleAsks = {
+  hosts: [],
+  secrets: [],
+  box: [],
+  events: [],
+  tools: [],
+  checks: [],
+  servers: [],
+};
 
 const ASKS: ModuleAsks = {
   hosts: ["api.stripe.com"],
@@ -44,6 +52,7 @@ const ASKS: ModuleAsks = {
     { name: "refund", about: "Give a payment back.", writes: true },
     { name: "find", about: "Look a customer up.", writes: false },
   ],
+  checks: [{ name: "payout", about: "Where a payout has got to.", said: "" }],
   servers: ["stripe-docs"],
 };
 
@@ -235,6 +244,7 @@ test("an install says all it asks for, then writes the one entry", async () => {
     "STRIPE_KEY",
     "Give a payment back. Makes changes.",
     "Look a customer up.",
+    "Where a payout has got to.",
     "“A payment failed” “Find out why.”",
   ]) {
     expect(asked.textContent, words).toContain(words);

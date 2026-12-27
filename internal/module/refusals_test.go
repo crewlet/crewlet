@@ -31,7 +31,14 @@ func TestAValueOutOfItsFormIsRefused(t *testing.T) {
 		issued   = "        expires: session.ends_at\n"
 		apiKey   = "    api_key: {kind: secret, label: API key}\n"
 		triage   = "    triage: {kind: agent, label: Who gets an issue nobody owns, optional: true}\n"
-		deep     = "    json: {body: \"{args.body}\", options: {notify: \"{args.notify}\", source: crewlet}}\n"
+		checks   = "\nchecks:\n"
+		space    = "      space: {from: {setting: workspace}}\n"
+
+		// secondCheck names the argument of the first, and means another list.
+		secondCheck = "  zone_state:\n    about: A zone.\n    needs: Read zones\n    args: {space: {from: {setting: zone}}}\n" +
+			"    get: https://mcp.tracker.example.com/{args.space}\n    fields: {state: state}\n"
+		companyCheck = "  check:\n" + getTeam + "    headers: {X-Region: \"{company.region}\"}\n    keeps: {team: team.name}\n"
+		deep         = "    json: {body: \"{args.body}\", options: {notify: \"{args.notify}\", source: crewlet}}\n"
 	)
 	nested := "x"
 	for range maxDepth + 1 {
@@ -139,7 +146,23 @@ func TestAValueOutOfItsFormIsRefused(t *testing.T) {
 		"a value that is no text":   {[]string{"about: audit.id", `about: "{audit.id"`}, "webhook.events[3].about "},
 		"a value of no path":        {[]string{"about: audit.id", `about: "{audit..id}"`}, "has {audit..id}, which is no path into the message"},
 		"a tool of too long a name": {[]string{"\nname: tracker\n", "\nname: " + strings.Repeat("a", maxName) + "\n"}, "is " + strings.Repeat("a", maxName) + "_"},
-		"options of a toggle":       {[]string{notify, "      notify: {about: Whether, kind: toggle, optional: true, options: [a]}\n"}, "has options, which only a text has"},
+		// Checks.
+		"a check about anybody":          {[]string{space, ""}, "names {args.space}, which is none of its arguments"},
+		"a check nobody bound":           {[]string{"{from: {setting: workspace}}", `{shape: {pattern: "[a-z]+", says: a space}}`}, "asks about nothing the company named"},
+		"a check bound at will":          {[]string{"{from: {setting: workspace}}", "{from: {setting: workspace}, optional: true}", "/spaces/{args.space}/issues/{args.issue}\n    query: {", "/issues/{args.issue}\n    query: {space: \"{args.space}\", "}, "asks about nothing the company named"},
+		"a check of a lost argument":     {[]string{"/spaces/{args.space}/", "/spaces/"}, "space is asked for, and the request does not use it"},
+		"an argument held to none":       {[]string{"{from: {setting: workspace}}", "{}"}, "needs one of from, where the company named what it may be, and shape"},
+		"an argument held to both":       {[]string{"{from: {setting: workspace}}", "{from: {setting: workspace}, shape: {pattern: a, says: a}}"}, "needs one of from, where the company named what it may be, and shape"},
+		"a check of no setting":          {[]string{"{from: {setting: workspace}}", "{from: {setting: team}}"}, `is one of "team", which is none of the company's settings`},
+		"a check of a secret":            {[]string{"{from: {setting: workspace}}", "{from: {setting: api_key}}"}, `is one of "api_key", a secret`},
+		"one name, two lists":            {[]string{checks, checks + secondCheck}, "is one of workspace here, and one of zone in another check"},
+		"a check that writes":            {[]string{"    get: https://{company.workspace}.tracker.example.com/api/spaces/", "    post: https://{company.workspace}.tracker.example.com/api/spaces/"}, "is made again and again, so it must only read"},
+		"a check asked by a write":       {[]string{"holds: {head: ", "holds: {post: "}, "only asks whether the check can be made"},
+		"a check as an agent":            {[]string{"    pending: {issue.state", "    as: agent\n    pending: {issue.state"}, `goes out as "agent", which signs with an agent's own`},
+		"a sentence that comes and goes": {[]string{"is {state}.", "on {args.branch} is {state}."}, "names {args.branch}, which nothing here fills"},
+		"a sentence of the company":      {[]string{"is {state}.", "is {state} at {company.workspace}."}, "names {company.workspace}, which nothing here fills"},
+		"a check nothing allows":         {[]string{companyCheck, "", "    team: {label: Team}\n", "", "    holds: {head: \"https://{company.workspace}.tracker.example.com/api/issues\"}\n", ""}, "needs holds, a request that says whether the credential may make it"},
+		"options of a toggle":            {[]string{notify, "      notify: {about: Whether, kind: toggle, optional: true, options: [a]}\n"}, "has options, which only a text has"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			_, err := Parse(tracker(t, c.replace...))

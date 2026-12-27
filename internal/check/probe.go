@@ -13,6 +13,9 @@ type Probe struct {
 	// Integration is the integration's kind ("github"), Name the probe's
 	// ("workflow_run").
 	Integration, Name string
+	// Title is what people call an integration the engine has no name of its
+	// own for: an installed module's. Empty for a built-in one.
+	Title string
 	// Params are the target's parameters, in order.
 	Params []ProbeParam
 	// Fields are the result fields a run observes, the first the one a
@@ -36,6 +39,8 @@ type ProbeParam struct {
 	Bound bool
 	// Pattern holds an unbound parameter's value.
 	Pattern *regexp.Regexp
+	// Says is the pattern in words, where its declaration has them.
+	Says string
 	// Optional is a parameter a target may leave out.
 	Optional bool
 }

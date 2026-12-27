@@ -121,10 +121,13 @@ func TestAPlansCheckIsSaidInWordsBuiltFromItsFields(t *testing.T) {
 	// A PROBE'S CHECK names only the fields its probe declares, by an
 	// integration the engine knows.
 	probed := planWords{seat: words.seat, probes: check.Probes{{Integration: "github",
-		Name: "workflow_run", Fields: []string{"conclusion", "head_sha"}}}}
+		Name: "workflow_run", Fields: []string{"conclusion", "head_sha"}},
+		// AN INSTALLED MODULE'S goes by the name people know it by.
+		{Integration: "desk_eu", Title: "Acme Desk", Name: "workflow_run", Fields: []string{"state"}}}}
 	for field, want := range map[[2]string]string{
 		{"github", "head_sha"}:              "GitHub's head sha",
 		{"github", "conclusion_is_success"}: "GitHub's “conclusion_is_success”",
+		{"desk_eu", "state"}:                "Acme Desk's state",
 		{"not_a_vendor", "head_sha"}:        "“not_a_vendor”'s “head_sha”",
 	} {
 		spec := check.Spec{Kind: check.KindVendorProbe, Integration: field[0], Probe: "workflow_run",

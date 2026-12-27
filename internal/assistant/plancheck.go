@@ -1,6 +1,7 @@
 package assistant
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -239,13 +240,15 @@ func (w planWords) Reading(spec check.Spec) string {
 		return "The " + fieldWords(spec.Field, nil) + " of " + catalog.RequestTitle(spec.Route, values)
 	}
 	var declared map[string]bool
+	of := integrationWords(spec.Integration)
 	if p, ok := w.probes.Lookup(spec.Integration, spec.Probe); ok {
+		of = cmp.Or(p.Title, of)
 		declared = map[string]bool{}
 		for _, f := range p.Fields {
 			declared[f] = true
 		}
 	}
-	return integrationWords(spec.Integration) + "'s " + fieldWords(spec.Field, declared)
+	return of + "'s " + fieldWords(spec.Field, declared)
 }
 
 // Value is v as the card says it: an agent's row status in the Agents tab's

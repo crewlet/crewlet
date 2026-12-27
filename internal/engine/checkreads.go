@@ -13,6 +13,7 @@ import (
 	"github.com/crewlet/crewlet/internal/check/reads"
 	"github.com/crewlet/crewlet/internal/googleplay"
 	"github.com/crewlet/crewlet/internal/integration"
+	"github.com/crewlet/crewlet/internal/module/connection"
 	"github.com/crewlet/crewlet/internal/statelog"
 )
 
@@ -60,7 +61,31 @@ func (e *Engine) checkReadDeps() reads.Deps {
 			play = gp
 		}
 	}
-	return reads.Deps{GooglePlay: play, Atlas: e.checkAtlas}
+	return reads.Deps{GooglePlay: play, Atlas: e.checkAtlas, Connections: e.connectionChecks()}
+}
+
+// connectionChecks is what each of the company's connections lets a check look
+// at. One this node can't use now has none, as a built-in one that is not set
+// up has none.
+func (e *Engine) connectionChecks() map[string]connection.Checks {
+	out := map[string]connection.Checks{}
+	for name := range e.connectedModules() {
+		c, err := e.connection(name)
+		if err != nil {
+			log.Warn("connection_checks_unread", "connection", name, "error", err.Error())
+			continue
+		}
+		if len(c.Module.Checks) == 0 {
+			continue
+		}
+		sender, err := e.moduleCaller(c)
+		if err != nil {
+			log.Warn("connection_checks_unread", "connection", name, "error", err.Error())
+			continue
+		}
+		out[name] = c.Checks(sender, e.LookupSecret)
+	}
+	return out
 }
 
 // checkAtlas is what this node's atlas copy holds of the company's targets,
