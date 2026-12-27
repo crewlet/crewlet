@@ -41,7 +41,7 @@ type vendor struct{ *Connection }
 func (v vendor) Kind() integration.Kind { return integration.Kind(v.Name) }
 
 func (v vendor) Catalog() seataccess.Catalog {
-	fields, makes, by := v.sealedFields(), v.Module.Makes(), seataccess.ByYou
+	fields, makes, by := v.allSealed(), v.Module.Makes(), seataccess.ByYou
 	if makes {
 		by = seataccess.ByCrewlet
 	}
@@ -95,6 +95,16 @@ func (v vendor) sealedFields() []string {
 	return slices.Concat(made, first, rest)
 }
 
+// allSealed is [vendor.sealedFields] and, last, what waits for the vendor to end it, which
+// nothing but that is for: no box and no request of the agent's reads it.
+func (v vendor) allSealed() []string {
+	fields := v.sealedFields()
+	if v.Module.Revokes() {
+		fields = append(fields, module.RetiredField)
+	}
+	return fields
+}
+
 // provedBy is each secret of an agent's that the check signs in with, which is
 // what a person replaces when the vendor refuses it.
 func (v vendor) provedBy() []*module.Setting {
@@ -140,7 +150,7 @@ func (v vendor) StepsFor(in seataccess.StepsInput) []seataccess.Step {
 		if have.CredentialGone || op == seataccess.OpLevel && !v.hasLevels() {
 			return nil
 		}
-		step.Verb, step.Text = v.usual(in)
+		step = v.worded(in, seataccess.ByYou)[0]
 	case seataccess.OpDisable:
 		step.Verb, step.By = seataccess.VerbRevoke, seataccess.ByCrewlet
 		step.Text = "Forget what it signs in to " + v.Module.Title + " with"
@@ -148,8 +158,19 @@ func (v vendor) StepsFor(in seataccess.StepsInput) []seataccess.Step {
 			step.Note = v.Module.Agent.Leaves
 		}
 	}
-	if step.Text == "" {
+	ends := seataccess.Step{Op: op, Verb: seataccess.VerbRevoke, By: seataccess.ByCrewlet,
+		Text: "End what it signed in with before at " + v.Module.Title}
+	switch {
+	case op == seataccess.OpRetire && v.Module.Revokes():
+		return []seataccess.Step{ends}
+	case step.Text == "":
 		return nil // nothing to do, as for the mint of an agent that has no secret
+	case op == seataccess.OpDisable && v.Module.Revokes():
+		ends.Text, ends.Note, step.Note = "End that at "+v.Module.Title, step.Note, ""
+		return []seataccess.Step{step, ends}
+	case len(have.Retired) > 0:
+		// NOT AFTER THE PERSON'S, who may take a week, while the vendor takes the old one.
+		return []seataccess.Step{ends, step}
 	}
 	return []seataccess.Step{step}
 }
@@ -267,6 +288,9 @@ type session struct {
 // asked for, and what its program says beside that.
 func (s *session) Options(ctx context.Context, lane seataccess.Lane) (seataccess.Options, error) {
 	out := seataccess.Options{Lane: lane, Levels: s.FixedLevels(lane)}
+	if agent := s.Module.Agent; agent != nil && agent.Access != nil {
+		out.Refused = agent.Access.Never
+	}
 	if !s.offersMore() {
 		return out, nil
 	}
@@ -343,8 +367,12 @@ func (s *session) observe(ctx context.Context, handle string, rec *seataccess.Re
 	if len(left) > 0 && len(sealed) == 0 {
 		return seataccess.Observed{}, s.behind(ctx, handle, held)
 	}
+	toEnd, err := s.toEnd(handle)
+	if err != nil {
+		return seataccess.Observed{}, err
+	}
 
-	out := seataccess.Observed{Exists: true, Enabled: true, AccountID: noAccount(handle)}
+	out := seataccess.Observed{Exists: true, Enabled: true, AccountID: noAccount(handle), Retired: s.leftOver(toEnd)}
 	if held {
 		out.AccountID, out.Account, out.Also = rec.Account.ID, rec.Account.Name, rec.Account.Also
 	}
@@ -399,7 +427,7 @@ func Account(rec seataccess.Record) (ids []string, name string, ok bool) {
 
 // sealed is each of an agent's fields that something is sealed for.
 func (s *session) sealed(handle string) []string {
-	return slices.DeleteFunc(s.sealedFields(), func(field string) bool {
+	return slices.DeleteFunc(s.allSealed(), func(field string) bool {
 		_, there := s.stored(s.read, handle, "agent."+field)
 		return !there
 	})
@@ -412,7 +440,7 @@ func (s *session) behind(ctx context.Context, handle string, held bool) error {
 	if !held || s.seal == nil {
 		return nil
 	}
-	for _, field := range s.sealedFields() {
+	for _, field := range s.allSealed() {
 		name := s.SecretName(field, handle)
 		if _, there, err := s.seal.Value(ctx, name); err != nil {
 			return fmt.Errorf("reading %s: %w", name, err)
@@ -619,6 +647,12 @@ func (s *session) Apply(ctx context.Context, in seataccess.ApplyInput) (seatacce
 	waits := func(what string) (seataccess.StepResult, error) {
 		return seataccess.StepResult{Waiting: &seataccess.Waiting{Detail: what + "."}}, nil
 	}
+	switch op := in.Step.Op; {
+	case op == seataccess.OpDisable && s.Module.Revokes() && in.Step.Index == 0:
+		return s.forget(handle)
+	case s.Module.Revokes() && in.Step.By == seataccess.ByCrewlet:
+		return s.end(ctx, in)
+	}
 	switch in.Step.Op {
 	case seataccess.OpDisable:
 		// GONE, and not only off: nothing is left of it that could be turned
@@ -630,12 +664,15 @@ func (s *session) Apply(ctx context.Context, in seataccess.ApplyInput) (seatacce
 		}
 		return waits(finish)
 	case seataccess.OpLevel:
-		has := "no level that Crewlet knows"
+		has, how := "no level that Crewlet knows", "Change it there"
+		if len(s.saysHow(in.Step.Op)) > 0 {
+			how = strings.TrimRight(in.Step.Text, ".")
+		}
 		if in.Have.Level != "" {
 			has = "the level " + s.levelIn(s.levels(), in.Have.Level)
 		}
 		return waits("Its account has " + has + " at " + s.Module.Title + ", and you chose " + s.levelIn(s.levels(), in.Want.Level) +
-			". Change it there, or choose its level here")
+			". " + how + ", or choose its level here")
 	case seataccess.OpScope, seataccess.OpGrants:
 		return waits(in.Step.Text + ", or choose here what it has there")
 	case seataccess.OpMint:

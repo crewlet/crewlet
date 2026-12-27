@@ -82,8 +82,11 @@ const (
 	OfOther  Owner = "other"
 )
 
+// Owners are all of them.
+var Owners = []Owner{OfEngine, OfBox, OfKernel, OfOther}
+
 // Valid reports whether o is an owner this build names.
-func (o Owner) Valid() bool { return slices.Contains([]Owner{OfEngine, OfBox, OfKernel, OfOther}, o) }
+func (o Owner) Valid() bool { return slices.Contains(Owners, o) }
 
 // Unseen is something that [Programs] can't say.
 type Unseen string
@@ -100,10 +103,11 @@ const (
 	UnseenBoxes Unseen = "boxes"
 )
 
+// EveryUnseen is all that it may be unable to say.
+var EveryUnseen = []Unseen{UnseenOtherUsers, UnseenOutside, UnseenBoxes}
+
 // Valid reports whether u is one this build names.
-func (u Unseen) Valid() bool {
-	return slices.Contains([]Unseen{UnseenOtherUsers, UnseenOutside, UnseenBoxes}, u)
-}
+func (u Unseen) Valid() bool { return slices.Contains(EveryUnseen, u) }
 
 // watchedFor is how long the programs are watched. A process's time is counted in hundredths of a second, so what one
 // takes is told to half a percent of a processor, and whoever asked waits no longer than for a page.

@@ -49,6 +49,7 @@ import { APPLIED_REVISION, EVERY_QUESTION, session } from "~/protocol/session.ts
 import {
   engineWaitMs,
   isAbort,
+  QueryError,
   readFault,
   RestError,
   type LogRefusal,
@@ -146,6 +147,30 @@ export function restErrorCode(err: RestError | null): QueryErrorCode | null {
   if (err.status === 404) return "not_found";
   if (err.retryHint !== null) return "unavailable";
   return "query_failed";
+}
+
+/**
+ * A question refused over REST in the vocabulary every question's refusal is
+ * read in: a [QueryError] whose message is the code, carrying the refusal and
+ * the engine's sentence, so a pager reads its page's failure as it reads a
+ * socket question's. Anything that is not the transport's refusal (the
+ * caller's own abort) passes through unchanged.
+ */
+export function questionError(err: unknown): unknown {
+  if (!(err instanceof RestError)) return err;
+  const code = restErrorCode(err) ?? "query_failed";
+  return new QueryError(code, err.refusal, sentenceOf(err));
+}
+
+/**
+ * The engine's sentence where a reader acts on it: a `bad_params` or a
+ * `not_found` refusal. Never a body the engine did not write
+ * ([RestError.unanswered]): a gateway's 400 or 404 names a detail of its own,
+ * which is no word of the engine's on the request.
+ */
+export function sentenceOf(err: RestError | null): string | null {
+  if (!err || err.unanswered || (err.status !== 400 && err.status !== 404)) return null;
+  return err.detail || null;
 }
 
 /**
