@@ -176,7 +176,7 @@ Whoever was refused by the checks has a few signs from their own mail program, s
 
 One email is shown as plain text, in the very words that the agent got or wrote. The email as it came is a download, for people only: it is a stranger's file, so Crewlet never shows it as a page, and you open it only with a program that such a file can't harm.
 
-**No agent reads email this way, and [Ask Crewlet](assistant.md) reads none at all.** An email can carry a link that signs somebody in, and what the checks refused or held must reach no AI. An agent has its own way to the emails that the checks let through.
+**No agent reads email this way, and [Ask Crewlet](assistant.md) reads none at all.** An email can carry a link that signs somebody in, and what the checks refused or held must reach no AI. An agent gets only the emails that the checks let through.
 
 ## Erasing
 

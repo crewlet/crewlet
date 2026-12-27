@@ -2164,8 +2164,8 @@ steer another's turn or answer its own run's question would overrule the
 people who run it. So does who read a unit's repository: a seat that could ask would be a
 model watching the people it works for. So does watching a seat's browser,
 whose pages can show a credential in clear, which no redaction finds in
-pixels, and reading an agent's email, an agent's own included: it gets an email
-once the checks let it through, and reads it with tools of its own. So does reading the follow-ups that work for the caller
+pixels, and reading an agent's email this way, an agent's own included: it gets
+only what the checks let through. So does reading the follow-ups that work for the caller
 (`followups.for_me.read`): an agent reads its own with `list_followups`, and
 another seat's are that seat's trail. The mark composes with the rule (archiving is still the project
 lead's, a purge still needs `admin`) and is checked **first**, so an agent
