@@ -64,6 +64,7 @@ func TestALinkFromNoSourceIsAFault(t *testing.T) {
 		{Tool: "read_page", Seen: true, Text: "Prices: https://example.com/pricing (from May). Docs: www.example.com/Docs/setup?lang=en&v=2, https://example.com/page_(old)."},
 		{Tool: "search", Seen: true, Text: `{"url":"https:\/\/shop.example.net\/order\/4711?a=1\u0026b=2","next":"<a href=\"https://example.org/x?a=1&amp;b=2\">x</a>"}`},
 		{Tool: "quote", Text: "It says: write to mailto:help@example.com or see sub.example.co.uk and example.com:8443/status."},
+		{Tool: "read_page", Seen: true, Text: "https://notexample.net/y, https://example.net.other.example/x, https://example.com/list.html and http://port.example:8443/y"},
 	}
 	for text, want := range map[string]bool{ // whether it is a fault
 		"See https://example.com/pricing":                               false,
@@ -95,6 +96,10 @@ func TestALinkFromNoSourceIsAFault(t *testing.T) {
 		"See https://example.com/pricing?d=what-the-agent-knows":   true,
 		"See https://example.com/pricing#d=what-the-agent-knows":   true,
 		"See https://example.com/docs/setup?lang=en&v=3":           true,
+		"See https://example.co.uk":                                true, // others have names there too
+		"See https://example.net/y":                                true,
+		"See https://example.net":                                  true,
+		"See https://example.com/list":                             true,
 		"See https://secret.example.com/pricing":                   true,
 		"See https://example.com.evil.example/pricing":             true,
 		"See https://my-example.com/pricing":                       true,

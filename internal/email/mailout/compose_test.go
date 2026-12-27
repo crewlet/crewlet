@@ -131,6 +131,8 @@ func TestNobodysWordsMakeAHeaderLine(t *testing.T) {
 		"x\u2028Bcc: all@customer.example",
 		"x\x00\x0bBcc: all@customer.example",
 		"x>\r\n <y@z.example",
+		"x>y@z.example",
+		"x<y@z.example",
 		"=?utf-8?q?x=0D=0ABcc:_all@customer.example?=",
 		"\" <boss@example.com>, \"",
 		"\\",
@@ -205,9 +207,18 @@ func TestASubjectAndANameArriveAsTheyAre(t *testing.T) {
 			t.Errorf("the name %q arrives as %+v, %v", words, from, err)
 		}
 	}
+	// On one line, also once it is decoded: a program that puts it into a header line of its
+	// own would write a line of ours into that.
+	h, m := house, letter(email.KindFirst)
+	h.Agent = func(string) string { return "\tMaya\r\n of\x00 sales" }
+	m.Subject = " Plan\r\nB\u2028and\x07  C "
+	header, _ := read(t, compose(t, h, m, "Hello"))
+	if from := header.Get("From"); header.Get("Subject") != "Plan B and C" || from != `"Maya of sales" <maya@agents.example.com>` {
+		t.Errorf("a subject and a name of several lines arrive as %q and %q", header.Get("Subject"), from)
+	}
 	long := letter(email.KindFirst)
 	long.Subject = strings.Repeat("é ", 4_000)
-	header, _ := read(t, compose(t, house, long, "Hello"))
+	header, _ = read(t, compose(t, house, long, "Hello"))
 	if got := header.Get("Subject"); len(got) > 255 || !strings.HasSuffix(got, "…") {
 		t.Errorf("a subject of 12,000 bytes goes out with %d and ends in %q", len(got), got[len(got)-6:])
 	}

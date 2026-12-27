@@ -72,12 +72,10 @@ func compose(t testing.TB, h mailout.House, m email.Message, text string) []byte
 		if strings.ContainsFunc(line, func(r rune) bool { return (r < ' ' && r != '\t') || r > '~' }) {
 			t.Errorf("a line holds more than visible ASCII: %q", line)
 		}
-		most := 78
-		if strings.Contains(line, "=?") {
-			most = 76
-		}
-		if len(line) > most && strings.Contains(strings.TrimSpace(line[strings.Index(line, ":")+1:]), " ") {
-			t.Errorf("a header line has %d characters: %q", len(line), line)
+		_, value, _ := strings.Cut(line, ": ")
+		oneWord := !strings.Contains(strings.TrimSpace(value), " ")
+		if len(line) > 78 && !oneWord || len(line) > 76 && strings.Contains(line, "=?") {
+			t.Errorf("a line has %d characters: %q", len(line), line)
 		}
 	}
 	for line := range strings.SplitSeq(head, "\r\n") {
