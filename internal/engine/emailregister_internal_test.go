@@ -21,9 +21,9 @@ import (
 	"github.com/crewlet/crewlet/internal/secrets"
 )
 
-// emailDoc is a company that has settled its agents' email and not turned it on: the log
-// and the book over it are there all the same. day is how many emails a day it receives.
-func emailDoc(day int) string {
+// emailSettingsDoc is a company that has settled its agents' email and not turned it on: the
+// log and the book over it are there all the same. day is how many emails a day it receives.
+func emailSettingsDoc(day int) string {
 	return companyWithoutSandboxDoc + fmt.Sprintf(`
 email:
   domain: agents.example.com
@@ -91,7 +91,7 @@ func emailToSWE(t *testing.T, n int) email.Arrival {
 // Mutation: let mayMintEmailKey allow every key, or ask for emails alone in emaildomain.Holds.
 func TestALostKeyOfTheCompanysEmailsIsNotMadeAnew(t *testing.T) {
 	t.Parallel()
-	e := newSandboxNodeWith(t, parseCompany(t, emailDoc(2)), func(*Options) {})
+	e := newSandboxNodeWith(t, parseCompany(t, emailSettingsDoc(2)), func(*Options) {})
 	fleet := e.backends.Fleet
 	store := fleetsecrets.New(fleet, e.cipher).Estate()
 	names := []string{emaildomain.ContentKeyName, emaildomain.LookupKeyName}
@@ -180,7 +180,7 @@ func TestWhoeverWaitsForAnEmailIsToldThatItMoved(t *testing.T) {
 // give an agent no ceilings.
 func TestTheBookCountsByTheCompanysDayAndTheLogsClock(t *testing.T) {
 	t.Parallel()
-	doc := strings.Replace(emailDoc(20), "    handle: swe\n", "    handle: swe\n    email_budget: {received: {day: 3}}\n", 1) +
+	doc := strings.Replace(emailSettingsDoc(20), "    handle: swe\n", "    handle: swe\n    email_budget: {received: {day: 3}}\n", 1) +
 		"  seat_budget: {sent: {day: 7}}\ntimezone: Asia/Kolkata\n"
 	e := newSandboxNodeWith(t, parseCompany(t, doc), func(*Options) {})
 	b := emailBook(t, e)
@@ -226,7 +226,7 @@ func TestTheBookCountsByTheCompanysDayAndTheLogsClock(t *testing.T) {
 // Mutation: ask for the limits before a deletion.
 func TestACompanyThatTookEmailOutStillErases(t *testing.T) {
 	t.Parallel()
-	e := newSandboxNodeWith(t, parseCompany(t, emailDoc(5)), func(*Options) {})
+	e := newSandboxNodeWith(t, parseCompany(t, emailSettingsDoc(5)), func(*Options) {})
 	var away error // of the file store
 	b, err := e.EmailBook(&emailTexts{}, func(context.Context) (int64, error) { return 1 << 30, away })
 	if err != nil {
@@ -257,7 +257,7 @@ func TestACompanyThatTookEmailOutStillErases(t *testing.T) {
 // Mutation: read the company once, in EmailBook.
 func TestARaisedEmailBudgetCountsForTheNextEmail(t *testing.T) {
 	t.Parallel()
-	e := newSandboxNodeWith(t, parseCompany(t, emailDoc(2)), func(*Options) {})
+	e := newSandboxNodeWith(t, parseCompany(t, emailSettingsDoc(2)), func(*Options) {})
 	b := emailBook(t, e)
 	take := func(n int, state email.State, limit string) {
 		t.Helper()
@@ -268,7 +268,7 @@ func TestARaisedEmailBudgetCountsForTheNextEmail(t *testing.T) {
 	take(1, email.StateAccepted, "")
 	take(2, email.StateAccepted, "")
 	take(3, email.StateChecked, book.LimitReceived)
-	if status, stages, err := e.Apply(t.Context(), parseCompany(t, emailDoc(3)), time.Now()); err != nil || status != configplane.StatusOK {
+	if status, stages, err := e.Apply(t.Context(), parseCompany(t, emailSettingsDoc(3)), time.Now()); err != nil || status != configplane.StatusOK {
 		t.Fatalf("Apply = (%s, %v, %v), want ok", status, stages, err)
 	}
 	take(3, email.StateAccepted, "")
