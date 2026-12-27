@@ -217,7 +217,7 @@ func (a at) audience() Audience {
 func (a at) answer() *Answer {
 	var an Answer
 	a.object(keys{
-		"with": func(v at) { an.With = v.phrase(maxName) },
+		"with": func(v at) { an.With = v.phrase(MaxName) },
 		"args": func(v at) {
 			v.named(maxFields, func(name string, v at) { an.Args = append(an.Args, Given{Name: name, From: v.value()}) })
 		},

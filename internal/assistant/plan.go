@@ -628,19 +628,19 @@ func (s *Service) buildPlan(ctx context.Context, read exec.Grant, id uuid.UUID, 
 func (s *Service) planInput(ctx context.Context, read exec.Grant, id uuid.UUID, kind string,
 	state assistantdomain.PlanState) (plan.Input, error) {
 
-	req := exec.Request{Method: http.MethodGet, Path: "/setup/integrations/" + kind}
-	resp, err := s.dispatcher.Do(ctx, read, req)
+	resp, err := s.dispatcher.Do(ctx, read, catalog.SetupRead(kind))
 	if err != nil {
 		return plan.Input{}, err
 	}
 	if !cards.Permitted(resp.Status) {
 		return plan.Input{}, &PlanRefused{Status: resp.Status, Body: resp.Body}
 	}
-	in := catalog.PlanInput(kind)
-	in.ID, in.State = id, state
-	if err := json.Unmarshal(resp.Body, &in.Setup); err != nil {
+	var setup plan.Setup
+	if err := json.Unmarshal(resp.Body, &setup); err != nil {
 		return plan.Input{}, fmt.Errorf("assistant: %s's setup: %w", kind, err)
 	}
+	in := catalog.PlanInput(setup)
+	in.ID, in.State = id, state
 	if places := catalog.PlacesRead(kind); places != nil {
 		if got, err := s.dispatcher.Do(ctx, read, *places); err == nil && cards.Permitted(got.Status) {
 			in.Values, _ = catalog.PlacesValues(got.Body)
@@ -670,6 +670,16 @@ func (s *Service) checkStep(ctx context.Context, read exec.Grant, card wire.Plan
 	}
 	if step.Field == "" {
 		return wire.PlanCheck{Outcome: wire.PlanCheckAttested, Said: "You said this is done.", At: now}, nil
+	}
+	if plan.IsSeatStep(step.ID) {
+		// AN AGENT'S OWN BOX: the route's check reads the company's form, which
+		// may hold a box of the same name. The plan was read just now, the
+		// agent's form with it.
+		if step.State == wire.PlanDone {
+			return wire.PlanCheck{Outcome: wire.PlanCheckDone, Said: step.Title + " is saved.", At: now}, nil
+		}
+		return wire.PlanCheck{Outcome: wire.PlanCheckMissing,
+			Said: "Nothing is saved for " + step.Title + " yet.", At: now}, nil
 	}
 	req := exec.Request{Method: http.MethodGet,
 		Path: "/setup/integrations/" + kind + "/requirements/" + url.PathEscape(step.Field) + "/check"}

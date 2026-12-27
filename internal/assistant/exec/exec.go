@@ -80,9 +80,10 @@ type Request struct {
 	// beside it: the two describe two different resources.
 	IfNoneMatch string
 	// ReadLimit is how much of the answer a read keeps: zero for a step's
-	// own read ([MaxResponseBytes]), and [PreviewMaxResponseBytes] for the
-	// read a write's preview diffs against. Never more than that, whatever
-	// a caller asks.
+	// own read ([MaxResponseBytes]), and [PreviewMaxResponseBytes] for one
+	// the engine decodes and hands on in part: what a write's preview diffs
+	// against, the setup a plan is built from. Never more than that,
+	// whatever a caller asks.
 	ReadLimit int
 	// Spend is what a route that calls a model on the turn's behalf (a web
 	// search) records and charges that call under: the turn's attribution
@@ -188,7 +189,9 @@ const MaxResponseBytes = 64 << 10
 // inside the model's context, is the wrong bound for it: an agent with a
 // long history was past sixty-four kibibytes, and every pause of it was
 // refused before a card was drawn. A mebibyte holds the largest of those
-// records many times over and still bounds what one preview holds in memory.
+// records many times over and still bounds what one preview holds in memory. An
+// integration's setup, which a plan is built from, is read to it as well: at a
+// module it holds a form for every agent.
 const PreviewMaxResponseBytes = 1 << 20
 
 // Dispatcher sends a request through the API's own handler chain as the

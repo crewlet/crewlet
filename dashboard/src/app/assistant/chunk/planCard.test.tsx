@@ -279,6 +279,44 @@ test("the plan is redrawn from its route, its outside step carrying the page, th
   expect(screen.getByRole("button", { name: "Check again" })).toBeTruthy();
 });
 
+// A STEP AT THE VENDOR WITH NO PAGE THE PLAN CAN LINK opens Crewlet's own, which
+// shows the step's links, beside what to copy from it.
+// Mutation: draw no Open there, and the person is sent nowhere.
+test("a step at the vendor with no page to link opens Crewlet's own, with what to copy", async () => {
+  const address = "https://hooks.example.com/webhooks/desk";
+  const announced: AssistantPlanCard = {
+    ...plan,
+    steps: plan.steps.map((s) =>
+      s.id === "reader"
+        ? {
+            id: s.id,
+            title: "Add Crewlet's address",
+            where: "Desk",
+            kind: "outside" as const,
+            state: "next" as const,
+            reopenable: false,
+            copy: [{ label: "Address", value: address }],
+            open: {
+              label: "Desk's settings",
+              screen: "integration-settings",
+              href: "#/company/integrations/desk?tab=settings",
+            },
+          }
+        : s,
+    ),
+  };
+  call.mockResolvedValue(announced);
+  const using = handlers();
+  draw(announced, { using });
+  fireEvent.click(await screen.findByRole("button", { name: "Open Desk's settings" }));
+  expect(using.openHere).toHaveBeenCalledWith(
+    expect.objectContaining({ path: ["company", "integrations", "desk"] }),
+    "plan-1",
+  );
+  expect(screen.getByText(address)).toBeTruthy();
+  expect(screen.getByRole("button", { name: "I've done it" })).toBeTruthy();
+});
+
 test("a key is a hand-off that shows no value and asks nothing of the model", async () => {
   call.mockResolvedValue({
     ...plan,

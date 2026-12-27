@@ -201,7 +201,7 @@ roles:
 	if err != nil {
 		t.Fatal(err)
 	}
-	want, _ := seataccess.DesiredOf(seataccess.SeatsOf(company)[0].Role, seataccess.LaneGoogleAnalytics)
+	want, _ := seataccess.DesiredOf(company, seataccess.SeatsOf(company)[0].Role, seataccess.LaneGoogleAnalytics)
 	return s.(seataccess.IdentityMaker), seataccess.IdentityInput{Seat: seataccess.SeatRef{Handle: "analyst",
 		Name: "Analyst"}, Lane: seataccess.LaneGoogleAnalytics, Want: want}, access, company
 }

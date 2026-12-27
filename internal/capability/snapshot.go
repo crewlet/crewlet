@@ -53,9 +53,9 @@ type Words struct {
 // declares. A level the vendor lists live is named by its id unless the
 // caller hands in what a sync recorded ([RecordedWords]) or an offer read now
 // ([OfferedWords]).
-func WordsOf(kind integration.Kind, lane seataccess.Lane) Words {
+func WordsOf(c *config.Company, kind integration.Kind, lane seataccess.Lane) Words {
 	var w Words
-	w.Levels, _ = seataccess.KnownLevels(kind, lane)
+	w.Levels, _ = seataccess.KnownLevels(c, kind, lane)
 	if v, ok := seataccess.Lookup(kind); ok {
 		if spec, ok := v.Catalog().Lane(lane); ok {
 			w.Permissions = spec.Permissions
@@ -67,8 +67,8 @@ func WordsOf(kind integration.Kind, lane seataccess.Lane) Words {
 // RecordedWords is lane's words with the vendor's own names its last writing
 // sync recorded for the seat's grant ([seataccess.LaneRecord.Words]) ahead of
 // the ones this build fixes: what a turn is told, with no vendor asked.
-func RecordedWords(kind integration.Kind, lane seataccess.Lane, rec *seataccess.GrantWords) Words {
-	w := WordsOf(kind, lane)
+func RecordedWords(c *config.Company, kind integration.Kind, lane seataccess.Lane, rec *seataccess.GrantWords) Words {
+	w := WordsOf(c, kind, lane)
 	if rec != nil {
 		w.Levels = append(slices.Clone(rec.Levels), w.Levels...)
 		w.ScopeNames = maps.Clone(rec.ScopeNames)
@@ -78,8 +78,8 @@ func RecordedWords(kind integration.Kind, lane seataccess.Lane, rec *seataccess.
 
 // OfferedWords is lane's words as an offer read from its vendor names them,
 // ahead of the ones this build fixes.
-func OfferedWords(kind integration.Kind, offer seataccess.Options) Words {
-	w := WordsOf(kind, offer.Lane)
+func OfferedWords(c *config.Company, kind integration.Kind, offer seataccess.Options) Words {
+	w := WordsOf(c, kind, offer.Lane)
 	w.Levels = append(slices.Clone(offer.Levels), w.Levels...)
 	w.ScopeNames = maps.Clone(offer.ScopeNames)
 	if len(offer.Permissions) > 0 {
@@ -288,14 +288,14 @@ func Take(in Input) Snapshot {
 			}
 			s.Names[string(lane)] = seataccess.LaneNameIn(c, lane)
 		}
-		want, present := seataccess.DesiredOf(role, lane)
+		want, present := seataccess.DesiredOf(c, role, lane)
 		if !present || !want.Enabled {
 			s.NotGranted = append(s.NotGranted, string(lane))
 			continue
 		}
 		words, ok := in.Words[lane]
 		if !ok {
-			words = WordsOf(kind, lane)
+			words = WordsOf(c, kind, lane)
 		}
 		s.Integrations = append(s.Integrations,
 			integrationOf(c, in.Handle, lane, want, in.Observed[lane], words))

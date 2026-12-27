@@ -1973,11 +1973,13 @@ roles:
     integrations:
       stripe:
         enabled: true
+        level: refund                      # what the agent may do there, for a module with levels
         settings: {nickname: billing-bot}
 ```
 
 - **The module says what it asks**: which settings there are, what each may hold and which of them is a secret. A change with an answer that doesn't fit, or to a question the module doesn't ask, is refused at that setting. One that is only missing is a warning, since some apps show their key only once they have the connection's address.
 - **An agent is off until its part says `enabled: true`.** The `settings` there answer what the module asks about each agent. Turning an agent on, or changing one of its answers, takes an administrator, as for every integration.
+- **`level` is what the agent may do there**, for a module that has levels. They stand in the module's file, least first, and an agent whose `level` you leave out has the first. You give the account that level at the app. The engine reads back which one it holds, and says on the agent's row when that is more or less than you chose, or none it knows. A higher level takes an administrator, and one that administers the account at the app asks them to sign in again. A unit's lead may lower it.
 - **An agent's own secret is never in the settings.** You paste it on the agent's own form. The engine signs in with it, shows which account that is, and tells you when the app stops taking it. Every agent needs an account of its own, and turning an agent off deletes its secret.
 - **Texts go in quotes** where YAML would read something else: an account number is a text.
 - **What an agent's own tools in its box need**, such as a token in a variable or a settings file, the module's file names and the launch puts there ([An agent's own integration credentials](../concepts/code-sandbox.md#an-agents-own-integration-credentials)).

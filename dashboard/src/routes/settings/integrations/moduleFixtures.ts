@@ -117,6 +117,13 @@ export function connectedAs(keys: readonly string[]): IntegrationsAnswer {
   } as IntegrationsAnswer;
 }
 
+/** The levels the module has, in a suite of a module with levels. */
+export const LEVELS = [
+  { id: "read", name: "Read" },
+  { id: "answer", name: "Answer", note: "Reads and answers tickets." },
+  { id: "run", name: "Run the desk", administers: true },
+];
+
 /** Where one agent of the connection stands. */
 export type Standing = "off" | "waiting" | "on";
 
@@ -185,19 +192,33 @@ function agentSetup(key: string, handle: string, standing: Standing): SetupSeatS
 }
 
 /** Who is on at the connection, as the Agents tab asks: nothing to choose but on and off. */
-export function deskAccess(key: string, standings: Standings): AccessAnswer {
+export function deskAccess(
+  key: string,
+  standings: Standings,
+  levels?: typeof LEVELS,
+): AccessAnswer {
   const lane = key as AccessLaneKey;
   return {
     kind: key,
     name: "Acme Desk",
     revision: "r1",
     syncing: false,
-    options: [{ lane, live: false }],
+    options: [{ lane, live: false, ...(levels ? { levels } : {}) }],
     seats: Object.entries(standings).map(([handle, standing]) => ({
       handle,
       name: NAMES[handle] ?? handle,
-      lanes: { [lane]: LANES[standing](handle) },
+      lanes: { [lane]: atLevel(LANES[standing](handle), levels?.[0]?.id) },
     })),
+  };
+}
+
+/** An agent that is on, with the level it was given and the one its account has. */
+function atLevel(at: AccessSeatLane, level: string | undefined): AccessSeatLane {
+  if (level === undefined || !at.desired.enabled) return at;
+  return {
+    ...at,
+    desired: { ...at.desired, level },
+    observed: at.observed.exists ? { ...at.observed, level } : at.observed,
   };
 }
 

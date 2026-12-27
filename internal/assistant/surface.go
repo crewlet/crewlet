@@ -415,7 +415,9 @@ func (s *surface) proposeFor(ctx context.Context, tool catalog.Tool, args map[st
 			s.t.stepEnd(ctx, step, wire.StepFailed, "Not proposed", nil, 0, 0)
 			return toolloop.ToolResult{}, terr
 		}
-		ctx = plan.WithState(ctx, plan.Latest(t, catalog.Args(args).String("integration")))
+		// A CALL THAT NAMES NONE is the preview's to refuse.
+		kind, _ := catalog.PlanCall(args)
+		ctx = plan.WithState(ctx, plan.Latest(t, kind))
 	}
 	preview, err := tool.Preview(ctx, read, s.t.svc.now(), args)
 	if errors.Is(err, proposal.ErrNoChange) {
@@ -653,7 +655,7 @@ func (s *surface) navigate(ctx context.Context, tool catalog.Tool, args map[stri
 	permitted, status, size := cards.MayOpen(link.Screen, s.t.person), 0, 0
 	// THE MODEL READS THE TABLE'S OWN WORDS for the link; the card may be
 	// named by the record, which is somebody's words and stays off the model.
-	said := link.Label
+	said, integration := link.Label, ""
 	if probe != nil {
 		resp, err := s.t.svc.dispatcher.Do(ctx, s.t.read, *probe)
 		switch {
@@ -670,8 +672,8 @@ func (s *surface) navigate(ctx context.Context, tool catalog.Tool, args map[stri
 			// naming a seat anybody may read is still an admin's page.
 			permitted = permitted && cards.Permitted(resp.Status)
 			status, size = resp.Status, len(resp.Body)
-			if title := catalog.OpenedTitle(link.Screen, resp.Body); permitted && title != "" {
-				link.Label = cards.RecordLabel(link.Screen, catalog.LinkParams(args), title)
+			if label, of := catalog.Opened(link.Screen, catalog.LinkParams(args), resp.Body); permitted && label != "" {
+				link.Label, integration = label, of
 			}
 		}
 	}
@@ -681,7 +683,7 @@ func (s *surface) navigate(ctx context.Context, tool catalog.Tool, args map[stri
 	}
 	card := cards.OpenInApp(link, permitted)
 	names, setup := cards.Names(link.Screen, catalog.LinkParams(args))
-	if permitted && s.t.openedAsked(append(names, link.Label), setup) {
+	if permitted && s.t.openedAsked(append(names, link.Label, integration), setup) {
 		card.OpenInApp.Asked = true
 	}
 	if next := s.t.planCarries(link.Href); permitted && !card.OpenInApp.Asked && next != "" {
@@ -817,22 +819,16 @@ func (s *surface) startPlan(ctx context.Context, tool catalog.Tool, args map[str
 	step := s.t.stepStart(tool, args, s.cardOptions(ctx), request, patternOf(route))
 	resp, err := s.t.svc.dispatcher.Do(ctx, s.t.read, req)
 	switch {
-	case err != nil && ctx.Err() != nil:
-		s.t.stepEnd(ctx, step, wire.StepStopped, "Stopped", nil, 0, 0)
-		return toolloop.ToolResult{}, context.Cause(ctx)
-	case err == nil && resp.Status == http.StatusUnauthorized:
+	case err != nil:
+		return s.unsent(ctx, step, tool, route, err)
+	case resp.Status == http.StatusUnauthorized:
 		s.t.stepEnd(ctx, step, wire.StepFailed, "Signed out", nil, resp.Status, 0)
 		return toolloop.ToolResult{}, errGrantEnded
-	case err != nil || !cards.Permitted(resp.Status):
-		refusal := &wire.Refusal{Code: cards.CodeInvalidCall,
-			Message: "This setup could not be read for you."}
-		status := 0
-		if err == nil {
-			status = resp.Status
-		}
-		s.t.stepEnd(ctx, step, wire.StepRefused, "Not started", refusal, status, 0)
-		return failed(mcp.RefusalForbidden, "Refused: the person may not read "+
-			plan.Name(kind)+"'s setup, so no plan is shown; say so."), nil
+	case !cards.Permitted(resp.Status):
+		refusal := exec.RefusalOf(resp)
+		s.t.stepEnd(ctx, step, wire.StepRefused, "Not started", &refusal, resp.Status, 0)
+		return failed(routeClass(resp.Status, refusal.Code), "Refused, so no plan is shown: "+
+			setupUnread(kind, resp)+". Say so."), nil
 	}
 	var setup plan.Setup
 	if err = json.Unmarshal(resp.Body, &setup); err != nil {
@@ -840,8 +836,8 @@ func (s *surface) startPlan(ctx context.Context, tool catalog.Tool, args map[str
 		return failed(mcp.Classify(mcp.RefusalInvalid, err), "Refused: the setup answered "+
 			"nothing a plan reads."), nil
 	}
-	in := catalog.PlanInput(kind)
-	in.ID, in.Setup = uuid.New(), setup
+	in := catalog.PlanInput(setup)
+	in.ID = uuid.New()
 	if places := catalog.PlacesRead(kind); places != nil {
 		got, placesErr := s.t.svc.dispatcher.Do(ctx, s.t.read, *places)
 		if placesErr == nil && cards.Permitted(got.Status) {
@@ -850,7 +846,7 @@ func (s *surface) startPlan(ctx context.Context, tool catalog.Tool, args map[str
 	}
 	a := catalog.Args(args)
 	if agent := a.String("agent"); agent != "" {
-		seat, bindErr := s.t.svc.bindSeat(ctx, s.t.read, kind, agent, a.String("access"))
+		seat, bindErr := s.t.svc.bindSeat(ctx, s.t.read, setup, agent, a.String("access"))
 		if bindErr != nil {
 			return s.notPlanned(ctx, step, "Not started", bindErr)
 		}
@@ -869,7 +865,7 @@ func (s *surface) startPlan(ctx context.Context, tool catalog.Tool, args map[str
 	reason := ""
 	if revising {
 		in.ID, in.State, in.Revision = prev.PlanID, t.Plans[prev.PlanID], prev.Revision+1
-		reason = "your goal for " + in.Seat.Name + " on " + plan.Name(kind)
+		reason = "your goal for " + in.Seat.Name + " on " + setup.Name()
 		in.Revised = &wire.PlanRevision{Reason: reason}
 	}
 	built := plan.Build(in)

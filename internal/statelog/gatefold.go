@@ -63,9 +63,8 @@ type gateView struct {
 	// ignored is the gates dropped for their writer's standing, by sequence.
 	ignored map[uint64]bool
 
-	// unplaced is the nodes evicted on a log that lost its beginning, each with the
-	// generation of the record.
-	unplaced map[string]uint32
+	// unplaced is the nodes evicted on a log that lost its beginning, each by which record.
+	unplaced map[string]standingRecord
 }
 
 // alone is whether the log answers for every node, with no rows asked: a generation record
@@ -345,7 +344,7 @@ func (f foldedGates) brought(ctx context.Context, node string, from uint64,
 
 func newGateView() gateView {
 	return gateView{standing: map[string]standingRecord{}, dropped: map[uint32]standingRecord{},
-		unplaced: map[string]uint32{}, ignored: map[uint64]bool{}}
+		unplaced: map[string]standingRecord{}, ignored: map[uint64]bool{}}
 }
 
 // newView is what stood before the log's first record, but for the generations void.
@@ -401,7 +400,7 @@ func (g gateReader) apply(v *gateView, e gateEvent, placed bool) {
 		return
 	}
 	if !placed && e.evicts {
-		v.unplaced[e.node] = e.gen
+		v.unplaced[e.node] = e.standingRecord
 		return
 	}
 	delete(v.unplaced, e.node)

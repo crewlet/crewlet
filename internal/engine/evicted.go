@@ -137,6 +137,15 @@ func (s *stateLog) rebuiltOf(ctx context.Context, running *runningLog) (statelog
 	return standings.Rebuilt(ctx, s.nodeID)
 }
 
+// gatedOn is the nodes that running's log still holds a gate of ([statelog.Standings.Gated]).
+func (s *stateLog) gatedOn(ctx context.Context, running *runningLog) ([]string, error) {
+	standings, err := statelog.NewStandings(ctx, running.domain, running.spec, running.standing(), s.estate().Reader())
+	if err != nil {
+		return nil, err
+	}
+	return standings.Gated(ctx)
+}
+
 // gonePeer is [stateLog.goneOn] of one node, as a reanchor asks it ([statelog.ReanchorDeps.PeerGone]).
 func (d *runningLog) gonePeer(s *stateLog) statelog.PeerGone {
 	return func(ctx context.Context, node string, over uint32, below uint64) (bool, error) {

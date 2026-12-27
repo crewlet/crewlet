@@ -3057,6 +3057,8 @@ function StepBody({
           {run}
           {active && (
             <Actions>
+              {/* NO PAGE OF THE VENDOR'S to link: Crewlet's own, which shows the step's links. */}
+              {!step.outside && open(step.open)}
               {check}
               {skip}
             </Actions>

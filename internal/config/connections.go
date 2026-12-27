@@ -15,6 +15,7 @@ import (
 	"github.com/crewlet/crewlet/internal/envref"
 	"github.com/crewlet/crewlet/internal/module"
 	"github.com/crewlet/crewlet/internal/org"
+	"github.com/crewlet/crewlet/internal/words"
 )
 
 // Connection is one installed module connected to an account: what the company
@@ -31,6 +32,7 @@ type Connection struct {
 // RoleConnection is one agent's part in a connected module.
 type RoleConnection struct {
 	Enabled  *bool          `yaml:"enabled,omitempty" json:"enabled,omitempty" desc:"Whether this agent uses the integration."`
+	Level    string         `yaml:"level,omitempty" json:"level,omitempty" js:"maxlen=40" desc:"What the agent may do there: one of the levels the module has. Absent: the module's first, which is the least."`
 	Settings map[string]any `yaml:"settings,omitempty" json:"settings,omitempty" desc:"The answers to what the module asks about each agent, each under its setting's name. Never a secret: an agent's own is kept sealed, apart from the settings."`
 }
 
@@ -74,6 +76,7 @@ type form struct {
 	connection, agent string
 	space             module.Space
 	values            map[string]any
+	level             string // an agent's
 
 	// on says that the company or the agent uses it.
 	on bool
@@ -154,7 +157,7 @@ func (c *Company) forms(of func(connection string) (*module.Definition, bool)) i
 					asks = &d.Agent.Party
 				}
 				if !yield(form{Party: asks, module: d, connection: name, space: c.space(name), agent: role.IdentityKey(),
-					on: SeatAccessOn(part.Enabled), path: entry(at(base, "integrations"), name), values: part.Settings}) {
+					on: SeatAccessOn(part.Enabled), path: entry(at(base, "integrations"), name), values: part.Settings, level: part.Level}) {
 					return
 				}
 			}
@@ -188,8 +191,28 @@ func (c *Company) validateConnections(o *org.Organization) error {
 		if f.agent != "" && f.on && f.module.Agent == nil && len(f.module.Tools) == 0 {
 			p.add(f.path, ErrConflict, "%s gives an agent nothing to use, so none is turned on there", f.module.Title)
 		}
+		if f.level != "" {
+			f.judgeLevel(&p)
+		}
 	}
 	return p.err()
+}
+
+// judgeLevel holds an agent's level to those its module has.
+func (f form) judgeLevel(p *problems) {
+	levels := f.module.Levels()
+	if len(levels) == 0 {
+		p.add(at(f.path, "level"), ErrUnknownValue, "%s has no levels: an agent is on there or off, so leave level out", f.module.Title)
+		return
+	}
+	var known []string
+	for _, l := range levels {
+		if l.Value == f.level {
+			return
+		}
+		known = append(known, l.Value)
+	}
+	p.add(at(f.path, "level"), ErrUnknownValue, "%q is no level of %s: write %s", f.level, f.module.Title, words.Or(known))
 }
 
 // takenPages are the well-formed names no connection has, and why: the page at
@@ -197,6 +220,13 @@ func (c *Company) validateConnections(o *org.Organization) error {
 var takenPages = map[string]string{
 	"google": "google is the page that the engine's own Google integrations share",
 	"store":  "store is where the Integrations page lists what there is to install",
+}
+
+// IsConnectionName reports a name a connection to a module may have, so none of
+// the engine's own integrations'. Whether the company has made one under it is
+// [Company.Connected]'s to say.
+func IsConnectionName(name string) bool {
+	return module.IsName(name) && takenPages[name] == "" && !slices.Contains(integrationKeys(), name)
 }
 
 // judgeConnection holds a connection to what one may be called, and to a module
@@ -207,9 +237,9 @@ func (c *Company) judgeConnection(p *problems, name, named string) {
 	_, installed := c.Modules[cmp.Or(named, name)]
 	_, taken := c.Modules[name]
 	switch {
-	case len(name) > maxModuleName || !moduleName().MatchString(name):
+	case !module.IsName(name):
 		p.add(path, ErrShape, "%q must be small letters, digits and single underscores, beginning with a letter, "+
-			"and at most %d characters", name, maxModuleName)
+			"and at most %d characters", name, module.MaxName)
 	case takenPages[name] != "":
 		p.add(path, ErrConflict, "%s; call this connection something else", takenPages[name])
 	case !installed && named == "":

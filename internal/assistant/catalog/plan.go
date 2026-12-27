@@ -1,11 +1,14 @@
 package catalog
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
+	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	"github.com/crewlet/crewlet/internal/assistant/cards"
 	"github.com/crewlet/crewlet/internal/assistant/exec"
@@ -13,6 +16,7 @@ import (
 	"github.com/crewlet/crewlet/internal/assistant/proposal"
 	"github.com/crewlet/crewlet/internal/assistant/wire"
 	"github.com/crewlet/crewlet/internal/authz"
+	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/outside"
@@ -166,7 +170,7 @@ var planTurnTools = sync.OnceValues(func() (*turnTools, error) {
 // settingsRoute writes an integration's settings that hold no credential.
 const settingsRoute = "POST /setup/integrations/{kind}/settings"
 
-// setupKinds are the integrations a plan can be started for.
+// setupKinds are the integrations of this build's own a plan can be started for.
 func setupKinds() []string {
 	out := make([]string, 0, len(integration.Kinds))
 	for _, k := range integration.Kinds {
@@ -175,55 +179,97 @@ func setupKinds() []string {
 	return out
 }
 
-// PlanCall is the integration a plan call names, held to the kinds this build
-// sets up.
-func PlanCall(a Args) (string, error) {
-	kind := a.String("integration")
-	if !integration.Kind(kind).Valid() {
-		return "", fmt.Errorf("%w: %q is no integration; the integrations are %s", ErrInvalidArguments,
-			kind, words.Or(setupKinds()))
+// integrationKey is named as an integration's key is written: "Google Cloud" is
+// google_cloud.
+func integrationKey(named string) string {
+	return strings.Map(func(r rune) rune {
+		if r == ' ' || r == '-' {
+			return '_'
+		}
+		return unicode.ToLower(r)
+	}, strings.TrimSpace(named))
+}
+
+// integrationArg is the argument that names an integration: one of this build's
+// own, or module. IT LISTS NONE: an argument's words are in every round of a turn,
+// which modules there are is the company's own, and a refusal names them all.
+func integrationArg(module string) *schema {
+	return text("Its key, which is its name in small letters with underscores (google_cloud), or "+module+
+		". GET /setup/integrations lists them.", nameBytes)
+}
+
+// SetupKind is the integration named names: one of this build's own, or by the
+// name a connection to an installed module may have. WHETHER THE COMPANY HAS ONE
+// is not judged here: the setup read answers it, with the names there are.
+func SetupKind(named string) (string, error) {
+	kind := integrationKey(named)
+	if !integration.Kind(kind).Valid() && !config.IsConnectionName(kind) {
+		return "", fmt.Errorf("%w: %q is no integration; it is one of %s, or an installed module's name",
+			ErrInvalidArguments, named, words.Or(setupKinds()))
 	}
 	return kind, nil
 }
 
-// SetupLink is the integration's setup page in Crewlet.
-func SetupLink(kind string) wire.Link {
-	link, err := cards.Link("integration-setup", map[string]string{"kind": kind},
-		plan.Name(kind)+" setup")
+// PlanCall is the integration a plan call names.
+func PlanCall(a Args) (string, error) { return SetupKind(a.String("integration")) }
+
+// SetupLink is the setup page in Crewlet of kind, an integration called name.
+func SetupLink(kind, name string) wire.Link {
+	return integrationLink("integration-setup", kind, name, "?edit=settings")
+}
+
+// SettingsLink is that integration's settings, which show what its vendor needs
+// of Crewlet.
+func SettingsLink(kind, name string) wire.Link {
+	return integrationLink("integration-settings", kind, name, "?tab=settings")
+}
+
+// PageLink is that integration's own page in Crewlet.
+func PageLink(kind, name string) wire.Link { return integrationLink("integration", kind, name, "") }
+
+// integrationLink is the link to screen of kind, an integration called name; at
+// the page's own address and query where the table holds no page of that key, as
+// for a product set up on another's.
+func integrationLink(screen, kind, name, query string) wire.Link {
+	params := map[string]string{"kind": kind}
+	label := cards.RecordLabel(screen, params, cards.Called{Integration: name})
+	link, err := cards.Link(screen, params, label)
 	if err != nil {
-		return wire.Link{Label: plan.Name(kind) + " setup", Screen: "integration-setup",
-			Href: "#/company/integrations/" + kind + "?edit=settings"}
+		return wire.Link{Label: label, Screen: screen, Href: "#/company/integrations/" + kind + query}
 	}
 	return link
 }
 
-// PageLink is the integration's own page in Crewlet.
-func PageLink(kind string) wire.Link {
-	link, err := cards.Link("integration", map[string]string{"kind": kind}, plan.Name(kind))
-	if err != nil {
-		return wire.Link{Label: plan.Name(kind), Screen: "integration", Href: "#/company/integrations/" + kind}
-	}
-	return link
+// AgentLink is the row of an agent on the Agents tab of kind, an integration
+// called name, or the integration's page where the table cannot build it.
+func AgentLink(kind, name, handle, agent string) wire.Link {
+	return agentLink("integration-agent", kind, name, handle, agent)
 }
 
-// AgentLink is one agent's row on the integration's Agents tab, named name,
-// or the integration's page where the table cannot build it.
-func AgentLink(kind, handle, name string) wire.Link {
+// AgentFormLink is the form of what kind, a connection to a module, asks of an
+// agent, or its page likewise.
+func AgentFormLink(kind, name, handle, agent string) wire.Link {
+	return agentLink("integration-agent-form", kind, name, handle, agent)
+}
+
+func agentLink(screen, kind, name, handle, agent string) wire.Link {
 	params := map[string]string{"kind": kind, "handle": handle}
-	link, err := cards.Link("integration-agent", params, "")
+	link, err := cards.Link(screen, params, cards.RecordLabel(screen, params,
+		cards.Called{Record: cmp.Or(agent, "the agent"), Integration: name}))
 	if err != nil {
-		return PageLink(kind)
-	}
-	if name != "" {
-		link.Label = cards.RecordLabel(link.Screen, params, name)
+		return PageLink(kind, name)
 	}
 	return link
 }
 
-// PlanInput is a plan's input for kind but its setup, places and state.
-func PlanInput(kind string) plan.Input {
-	return plan.Input{Open: SetupLink(kind), Page: PageLink(kind), First: PageLink,
-		Agent: func(handle, name string) wire.Link { return AgentLink(kind, handle, name) }}
+// PlanInput is what the plan of the setup s is built from but the places at its
+// vendor, a goal and its state.
+func PlanInput(s plan.Setup) plan.Input {
+	kind, name := s.Kind, s.Name()
+	return plan.Input{Setup: s, Open: SetupLink(kind, name), Page: PageLink(kind, name), Settings: SettingsLink(kind, name),
+		First:     func(kind string) wire.Link { return PageLink(kind, plan.Name(kind)) },
+		Agent:     func(handle, agent string) wire.Link { return AgentLink(kind, name, handle, agent) },
+		AgentForm: func(handle, agent string) wire.Link { return AgentFormLink(kind, name, handle, agent) }}
 }
 
 // setupPlanTools are the plan tools.
@@ -236,7 +282,7 @@ func setupPlanTools() []Tool {
 			"one agent's access there, name the agent and the level their words settle, and the " +
 			"plan carries that agent's steps too.",
 		schema: object([]string{"integration"}, map[string]*schema{
-			"integration": oneOf("", setupKinds()...),
+			"integration": integrationArg("an installed module's name, or that of a connection to one"),
 			"agent":       text("The agent the goal is for, by handle or name.", nameBytes),
 			"access": text("That agent's level there, by id or exact name. The plan asks where "+
 				"it is left out.", nameBytes),
@@ -250,7 +296,7 @@ func setupPlanTools() []Tool {
 			if err != nil {
 				return exec.Request{}, err
 			}
-			return get(plan.SetupRoute, map[string]string{"kind": kind}, nil)
+			return SetupRead(kind), nil
 		},
 		Label: func(map[string]any) string { return "Reading the setup's steps" },
 	}, {
@@ -259,7 +305,7 @@ func setupPlanTools() []Tool {
 			"its value from the setup. A key, a token or anything at the vendor is the person's " +
 			"own to do.",
 		schema: object([]string{"integration", "step"}, map[string]*schema{
-			"integration": oneOf("", setupKinds()...),
+			"integration": text("As start_setup_plan takes it.", nameBytes),
 			"step":        text("The step's id.", nameBytes),
 		}),
 		Routes: []string{settingsRoute},
@@ -314,7 +360,7 @@ func planStep() *schema {
 		"wait":        text("wait: the id of the check step it sets aside.", 40),
 		"until":       text("wait: when it comes back, a date or a period (\"in 2 days\").", nameBytes),
 		"deadline":    text("wait: when to give up, likewise.", nameBytes),
-		"integration": oneOf("For setup.", setupKinds()...),
+		"integration": text("For setup: as start_setup_plan takes it.", nameBytes),
 	})
 }
 
@@ -389,11 +435,11 @@ func setupStepPreview(ctx context.Context, read proposal.Read, _ time.Time,
 	if bad := redecode(rep.doc, &s); bad != nil {
 		return proposal.Preview{}, fmt.Errorf("%w: %s's setup: %w", ErrPreviewRead, kind, bad)
 	}
-	in := PlanInput(kind)
-	in.Setup, in.State = s, plan.StateFrom(ctx)
+	in, name := PlanInput(s), s.Name()
+	in.State = plan.StateFrom(ctx)
 	if in.State.Stopped {
 		return proposal.Preview{}, fmt.Errorf("%w: the person stopped the %s plan; propose none of "+
-			"its steps unless they ask to start it again", ErrInvalidArguments, plan.Name(kind))
+			"its steps unless they ask to start it again", ErrInvalidArguments, name)
 	}
 	built := plan.Build(in)
 	id := args.String("step")
@@ -405,7 +451,7 @@ func setupStepPreview(ctx context.Context, read proposal.Read, _ time.Time,
 	switch {
 	case !ok:
 		return proposal.Preview{}, fmt.Errorf("%w: the %s plan has no step %q; its steps are %s",
-			ErrInvalidArguments, plan.Name(kind), id, words.Or(ids))
+			ErrInvalidArguments, name, id, words.Or(ids))
 	case step.Kind != wire.PlanChangeStep || step.Value == "":
 		return proposal.Preview{}, fmt.Errorf("%w: %q is the person's own step (%s): the plan shows "+
 			"them where to take it, and nothing is proposed for it", ErrInvalidArguments, step.Title,
@@ -442,16 +488,26 @@ func setupStepPreview(ctx context.Context, read proposal.Read, _ time.Time,
 	var c changes
 	c.move(step.Field, step.Label, from, step.ValueSaid)
 	recency, _ := authz.RecencyOf(authz.ActionSetupSettingsWrite)
-	return proposal.Preview{Title: step.Title, Target: "Integrations › " + plan.Name(kind),
+	return proposal.Preview{Title: step.Title, Target: "Integrations › " + name,
 		Note: wire.Plain("Saved to the company configuration as you would save it on the form; " +
 			"it can be changed back there."),
 		ApproveLabel: "Approve and save", Changes: c.rows(), Request: req,
 		StepUp: recency == iam.RecencyStepUp, SourceRevision: rep.revision}, nil
 }
 
-// SetupRead is kind's setup read, as a plan reads it.
+// SetupRead is kind's setup read, as a plan reads it. TO THE LARGER BOUND: at a
+// module every agent has a form of its own in it, so a few dozen agents pass the
+// bound of an answer a model reads.
 func SetupRead(kind string) exec.Request {
 	req, _ := get(plan.SetupRoute, map[string]string{"kind": kind}, nil)
+	req.ReadLimit = exec.PreviewMaxResponseBytes
+	return req
+}
+
+// AccessRead is kind's Agents tab, read likewise: a row for each agent.
+func AccessRead(kind string) exec.Request {
+	req, _ := get(accessReadRoute, map[string]string{"kind": kind}, nil)
+	req.ReadLimit = exec.PreviewMaxResponseBytes
 	return req
 }
 

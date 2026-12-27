@@ -75,8 +75,7 @@ func TestAChangeThatCannotBePreparedIsNeverACard(t *testing.T) {
 		strings.Contains(step.Refusal.Message, "lead") || step.Refusal.Hint != "" {
 		t.Fatalf("the change's step reads %+v, want refused in the person's words", step)
 	}
-	// THE ROUND AFTER THE CALL is the one that reads its result; the title
-	// call the finished turn makes after it carries no tool message.
+	// THE ROUND AFTER THE CALL is the one that reads its result.
 	result := ""
 	for _, m := range f.Model.Seen() {
 		if m.Role == llm.RoleTool {

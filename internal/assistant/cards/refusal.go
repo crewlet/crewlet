@@ -181,6 +181,8 @@ func askedMissing(r wire.Refusal) string {
 			return "Ask Crewlet asked for access that is not set up " + on + "."
 		}
 		return "Ask Crewlet asked for an integration that is not set up here."
+	case string(httpjson.CodeUnknownKind):
+		return "Ask Crewlet asked for an integration that is not set up here."
 	}
 	return "Ask Crewlet asked for something that is not here."
 }

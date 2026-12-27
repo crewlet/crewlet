@@ -87,6 +87,8 @@ func TestARefusalOfWhatTheCallNamedSaysAskCrewletAskedForIt(t *testing.T) {
 			"Ask Crewlet asked for access that is not set up on GitHub.", true},
 		{wire.Refusal{Code: string(httpjson.CodeNoSeatAccess)}, notFound,
 			"Ask Crewlet asked for an integration that is not set up here.", true},
+		{wire.Refusal{Code: string(httpjson.CodeUnknownKind)}, notFound,
+			"Ask Crewlet asked for an integration that is not set up here.", true},
 		{wire.Refusal{Code: string(httpjson.CodeNotFound)}, notFound,
 			"Ask Crewlet asked for something that is not here.", true},
 		{wire.Refusal{Code: "http_404"}, notFound, "Ask Crewlet asked for something that is not here.", true},

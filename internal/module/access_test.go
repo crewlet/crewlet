@@ -1,0 +1,114 @@
+package module_test
+
+import (
+	"errors"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/crewlet/crewlet/internal/module"
+	"github.com/crewlet/crewlet/internal/module/moduletest"
+)
+
+const (
+	levels = `  access:
+    levels:
+      - {value: read, label: Read, note: Sees everything., is: [viewer, guest]}
+      - {value: operate, label: Operate}
+      - {value: admin, label: Admin, administers: true, is: OWNER}
+`
+	readsLevel = "    level: roles[].name\n"
+)
+
+// levelled is the desk whose agents have levels, with each pair's first text put
+// in the place of its second.
+func levelled(t *testing.T, pairs ...string) string {
+	t.Helper()
+	const account = "    account: {id: id}\n"
+	file := strings.Replace(moduletest.Desk, "agent:\n", "agent:\n"+levels, 1)
+	file = strings.Replace(file, account, account+readsLevel, 1)
+	for pair := range slices.Chunk(pairs, 2) {
+		if strings.Count(file, pair[0]) != 1 {
+			t.Fatalf("the desk does not have this once:\n%s", pair[0])
+		}
+		file = strings.Replace(file, pair[0], pair[1], 1)
+	}
+	return file
+}
+
+// AN UNSAID LEVEL IS THE LEAST and an unknown one is none: neither is ever read
+// as more than somebody chose.
+func TestALevelIsReadLeastFirst(t *testing.T) {
+	t.Parallel()
+	d, err := module.Parse([]byte(levelled(t)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	access := d.Agent.Access
+	for value, want := range map[string]string{"": "Read", "read": "Read", "operate": "Operate", "admin": "Admin", "owner": ""} {
+		if got, ok := access.Level(value); got.Label != want || ok != (want != "") {
+			t.Errorf("the level %q is %q (%v), want %q", value, got.Label, ok, want)
+		}
+	}
+	if admin, _ := access.Level("admin"); !admin.Administers {
+		t.Error("the level that administers does not say so")
+	}
+	if operate, _ := access.Level("operate"); operate.Administers {
+		t.Error("a level that does not administer says that it does")
+	}
+	if _, ok := (*module.Access)(nil).Level(""); ok {
+		t.Error("a module with no levels has one")
+	}
+}
+
+// AN ACCOUNT HAS THE MOST OF WHAT ITS VENDOR NAMES, and no level where it names
+// none the module knows: read as the least, one with an unknown role would look
+// lower than it may be.
+func TestAnAccountHoldsTheMostItsVendorNames(t *testing.T) {
+	t.Parallel()
+	d, err := module.Parse([]byte(levelled(t)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		said []string
+		want string
+	}{
+		{[]string{"guest"}, "read"},
+		{[]string{"operate", "viewer"}, "operate"},
+		{[]string{"OWNER", "viewer"}, "admin"},
+		{[]string{"owner"}, ""},
+		{[]string{"read"}, ""},
+		{nil, ""},
+	} {
+		if got, ok := d.Agent.Access.Held(c.said); got.Value != c.want || ok != (c.want != "") {
+			t.Errorf("an account called %q holds %q (%v), want %q", c.said, got.Value, ok, c.want)
+		}
+	}
+}
+
+// LEVELS THE ENGINE COULD NOT TELL APART, or could not read back from the
+// vendor, are refused with the line they stand in.
+func TestLevelsThatCannotBeToldAreRefused(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		replace []string
+		want    string
+	}{
+		"nothing reads them":       {[]string{readsLevel, ""}, "nothing says which one an account holds"},
+		"a reading of none":        {[]string{levels, ""}, "the agent has none: write them under access"},
+		"no level at all":          {[]string{levels, "  access: {}\n"}, `needs "levels"`},
+		"two of one value":         {[]string{"value: operate", "value: read"}, `is "read", which a level before it is`},
+		"two the vendor names one": {[]string{"is: OWNER", "is: guest"}, `what the vendor calls "guest", as a level before it is`},
+		"one named as another":     {[]string{"is: OWNER", "is: operate"}, `what the vendor calls "operate", as a level before it is`},
+		"a value that is no name":  {[]string{"value: operate", "value: Can operate"}, "must be small letters, digits and single underscores"},
+		"a level with no label":    {[]string{"value: operate, label: Operate", "value: operate"}, `needs "label"`},
+		"a company that has one":   {[]string{"    keeps: {team: team.name}\n", "    keeps: {team: team.name}\n    level: team.plan\n"}, "level"},
+	} {
+		_, err := module.Parse([]byte(levelled(t, c.replace...)))
+		var invalid *module.Invalid
+		if !errors.As(err, &invalid) || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: refused with %v, want %q", name, err, c.want)
+		}
+	}
+}

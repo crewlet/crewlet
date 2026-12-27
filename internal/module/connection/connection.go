@@ -15,6 +15,7 @@ import (
 	"github.com/crewlet/crewlet/internal/envref"
 	"github.com/crewlet/crewlet/internal/module"
 	"github.com/crewlet/crewlet/internal/org"
+	"github.com/crewlet/crewlet/internal/seataccess"
 )
 
 // ErrNone reports a name that is neither a connection's nor an installed
@@ -53,6 +54,7 @@ type part struct {
 	name    string
 	on      bool
 	answers map[string]any
+	level   string
 }
 
 // Of is the company's connection of that name, or the one its installed module
@@ -92,8 +94,9 @@ func build(c *config.Company, name, installed string, answers map[string]any, ma
 			for role := range c.EachRole() {
 				if role.Kind != org.KindHuman {
 					own := role.Integrations.Connections[name]
+					want, _ := seataccess.DesiredOf(c, role, seataccess.Lane(name))
 					out[role.IdentityKey()] = part{
-						name: role.Name, on: config.SeatAccessOn(own.Enabled), answers: own.Settings,
+						name: role.Name, on: config.SeatAccessOn(own.Enabled), answers: own.Settings, level: want.Level,
 					}
 				}
 			}

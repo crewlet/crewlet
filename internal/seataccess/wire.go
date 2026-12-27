@@ -180,8 +180,8 @@ type Answer struct {
 	Seats []SeatAnswer `json:"seats"`
 }
 
-// laneName is what lane is called: a connection's is the answer's own.
-func (a Answer) laneName(lane Lane) string {
+// LaneName is what lane is called: a connection's is the answer's own.
+func (a Answer) LaneName(lane Lane) string {
 	if lane.Valid() {
 		return LaneName(lane)
 	}

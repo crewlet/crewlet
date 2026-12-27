@@ -80,10 +80,9 @@ func (f *FleetStore) PositionsOf(ctx context.Context, nodeID string) (coord.Node
 func positionRow(key string, value []byte, stored coord.Stored[coord.InPositions]) (coord.NodePositions, error) {
 	var row coord.NodePositions
 	if err := json.Unmarshal(value, &row); err != nil {
-		return row, fmt.Errorf("coord: the positions row at %s does not "+
-			"decode: the trim takes a minimum across these rows, so a row "+
+		return row, fmt.Errorf("%w: %s: the trim takes a minimum across these rows, so a row "+
 			"skipped here raises that minimum and deletes records a node "+
-			"still needs: %w", key, err)
+			"still needs: %w", coord.ErrPositionsUnreadable, key, err)
 	}
 	row.StoredAt = stored
 	return row, nil
