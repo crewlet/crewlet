@@ -2,7 +2,6 @@ package emaildomain_test
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -351,7 +350,7 @@ func TestNoSuchEmailIsSaidOnlyByRowsThatHoldTheWholeLog(t *testing.T) {
 // them wrote to would be full in a day. A server that is too far behind to say that there
 // is no such address says so, and one that comes later hears it.
 //
-// Mutation: ask wholeLog in Book.Returned, or settle in Book.Take.
+// Mutation: ask wholeLog in Book.Returned, settle in Book.Take, or raise noticeLag.
 func TestWhatStrangersAskCostsNoRecord(t *testing.T) {
 	t.Parallel()
 	n, _ := open(t)
@@ -374,10 +373,28 @@ func TestWhatStrangersAskCostsNoRecord(t *testing.T) {
 	if got := len(n.payloads(t)); got != 1 {
 		t.Errorf("the log holds %d records, want the one of the refused email", got)
 	}
-	n.lag.Store(100)
-	if _, err := n.Returned(t.Context(), nobody); err == nil || errors.Is(err, email.ErrNobody) {
-		t.Errorf("rows that lack a hundred records say that nobody has it: %v", err)
+	// AN EMAIL OF OURS HAS FOUR RECORDS MORE before anybody can be told that it did not
+	// arrive, so rows that lack three have it and rows that lack four may not.
+	for lacks, known := range map[uint64]bool{3: true, 4: false} {
+		n.lag.Store(lacks)
+		if _, err := n.Returned(t.Context(), nobody); err == nil || errors.Is(err, email.ErrNobody) != known {
+			t.Errorf("rows that lack %d records say of an address that nobody has: %v", lacks, err)
+		}
 	}
+}
+
+// newer puts a record on the log that a newer version wrote, and has n hold it.
+func (n *node) newer(t testing.TB) {
+	t.Helper()
+	payload, err := emaildomain.Encode(emaildomain.Record{Envelope: emaildomain.Envelope{Needs: []string{"Change.Later"},
+		OpID: "newer", Subject: emaildomain.BookSubject(), Op: emaildomain.OpChange, Writer: "node-newer"}, Mutation: []byte(`{}`)})
+	if err != nil {
+		t.Fatalf("encode a newer version's record: %v", err)
+	}
+	if _, _, err := n.log.Append(t.Context(), emaildomain.BookSubject().Wire(), "newer", nil, n.signer.Seal(payload)); err != nil {
+		t.Fatalf("append it: %v", err)
+	}
+	n.caughtUp(t)
 }
 
 // A SERVER THAT CAN'T READ A RECORD ANSWERS NOTHING, for as long as it holds it. The record
@@ -389,19 +406,7 @@ func TestAServerThatCannotReadARecordAnswersNothing(t *testing.T) {
 	t.Parallel()
 	n, _ := open(t)
 	id := n.accepted(t, 1)
-	body, err := json.Marshal(emaildomain.Change{Gone: []string{id.String()}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	payload, err := emaildomain.Encode(emaildomain.Record{Envelope: emaildomain.Envelope{Needs: []string{"Change.Later"},
-		OpID: "newer", Subject: emaildomain.BookSubject(), Op: emaildomain.OpChange, Writer: "node-newer"}, Mutation: body})
-	if err != nil {
-		t.Fatalf("encode a newer version's record: %v", err)
-	}
-	if _, _, err := n.log.Append(t.Context(), emaildomain.BookSubject().Wire(), "newer", nil, n.signer.Seal(payload)); err != nil {
-		t.Fatalf("append it: %v", err)
-	}
-	n.caughtUp(t)
+	n.newer(t)
 	calls := map[string]func() error{
 		"Look":     func() error { _, err := n.Look(t.Context(), arrival(t, 2)); return err },
 		"Take":     func() error { _, err := n.Take(t.Context(), arrival(t, 2)); return err },

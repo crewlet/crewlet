@@ -3,6 +3,7 @@ package emaildomain_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"testing"
 	"time"
@@ -39,6 +40,56 @@ func TestTheEmailDomainIsACertifiedDomain(t *testing.T) {
 			EncodeTrimmed: emaildomain.EncodeTrimmed,
 		}
 	})
+}
+
+// WHAT THE EMAIL LOG SAYS OF ITSELF, each answer one whose opposite nobody would notice until
+// it did harm.
+func TestTheEmailDomainsDeclaration(t *testing.T) {
+	t.Parallel()
+	d := emaildomain.Domain{}
+	if d.GatesSeatAdmission() {
+		t.Error("strangers cause this log's records, so a flood of email would keep every agent from starting")
+	}
+	if !d.ClaimsIdentity() {
+		t.Error("a node whose copy differs from the others would go on deciding about emails")
+	}
+	if spec := d.Stream(); spec.Replay != statelog.ReplayStrict {
+		t.Errorf("the replay is %q: a record that is passed over is an email that nobody answers", spec.Replay)
+	}
+	if group := d.FeedGroup(); group != "" {
+		t.Errorf("the feed group is %q, which nobody reads, so the trim would wait for it for good", group)
+	}
+	if d.Name() != "email" || d.Stream().Name != "CREWLET_EMAIL_LOG" {
+		t.Errorf("the log is %q on %q: what runs already is found by these two names", d.Name(), d.Stream().Name)
+	}
+}
+
+// A SERVER THAT IS OUT TAKES NO EMAIL, AND ONE THAT WAS TAKEN BACK DOES AGAIN. Every other
+// server drops what the first one writes, so it must not tell a sender yes.
+//
+// Mutation: have Fence.Evicted answer found alone, or no.
+func TestAServerThatWasTakenBackTakesEmailAgain(t *testing.T) {
+	t.Parallel()
+	a, b := pair(t)
+	gate, err := emaildomain.NewGateWriter(b.publisher)
+	if err != nil {
+		t.Fatal(err)
+	}
+	jane := iam.Actor{Name: "jane.doe", Kind: iam.ActorHuman}
+	for i, step := range []struct {
+		write func(context.Context, iam.Actor, string, string) (statelog.Result, error)
+		out   bool
+	}{{gate.EvictNode, true}, {gate.ReadmitNode, false}} {
+		if _, err := step.write(t.Context(), jane, statelog.NewOpID(time.Now(), "gate"), "node-a"); err != nil {
+			t.Fatalf("gate %d: %v", i, err)
+		}
+		a.caughtUp(t)
+		s, err := a.Take(t.Context(), arrival(t, i))
+		var refused *statelog.Unavailable
+		if out := errors.As(err, &refused) && refused.Reason == statelog.ReasonEvicted; out != step.out {
+			t.Errorf("out %v: an email stands %+v, %v", step.out, s, err)
+		}
+	}
 }
 
 // THE EMAIL GATE READER KEEPS THE RULE EVERY READER SHARES, on the one gate this log has: a

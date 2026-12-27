@@ -151,6 +151,7 @@ type node struct {
 	estate    store.ReplicatedHandle
 	log       *js.DomainLog
 	publisher *statelog.Publisher
+	reader    *statelog.Reader
 	metrics   *metrics.Recorder // what the publisher counts
 	runner    *statelog.Runner
 	signer    *recordseal.Signer
@@ -292,7 +293,7 @@ func newNode(t testing.TB, q *js.Queue, id string, files emaildomain.Files, limi
 		},
 	})
 	must("NewBook", err)
-	n.Book, n.publisher, n.runner = b, publisher, runner
+	n.Book, n.publisher, n.reader, n.runner = b, publisher, reader, runner
 	n.start(consumer)
 	return n
 }
