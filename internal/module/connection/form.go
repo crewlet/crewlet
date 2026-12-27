@@ -80,7 +80,7 @@ func (c *Connection) Requirements(read Lookup) []setup.Requirement {
 		}
 		r.Present, r.Resolved, r.Stored = held(s, c.answers[s.Name], read)
 		if s.Kind == module.SettingSecret {
-			r.SecretName = module.SecretName(c.Name, s.Name, "")
+			r.SecretName = c.SecretName(s.Name, "")
 			r.CheckNote = "Nothing proves it before it is used."
 			if c.proves(s.Name) {
 				r.CheckNote = c.Module.Title + " proves it with the first event it sends."
@@ -322,7 +322,7 @@ func (c *Connection) Kept(read Lookup) []Kept {
 		if keep.Issued != nil {
 			continue
 		}
-		k := Kept{Label: keep.Label, Made: keep.Make != "", SecretName: module.SecretName(c.Name, keep.Name, "")}
+		k := Kept{Label: keep.Label, Made: keep.Make != "", SecretName: c.SecretName(keep.Name, "")}
 		if k.Label == "" {
 			k.Label = strings.ToUpper(keep.Name[:1]) + strings.ReplaceAll(keep.Name[1:], "_", " ")
 		}

@@ -326,10 +326,13 @@ func TestAConnectionsKeptValuesAreRead(t *testing.T) {
 	if err := c.AttachModules(t.Context(), packages{stripeDigest: d}); err != nil {
 		t.Fatal(err)
 	}
+	kept := func(r config.Reference) bool {
+		return strings.HasPrefix(r.Name, "MODULE_") || strings.HasPrefix(r.Name, "CONNECTION_")
+	}
 	read := func() []string {
 		var out []string
 		for _, r := range c.VariablesRead() {
-			if strings.HasPrefix(r.Name, "MODULE_") {
+			if kept(r) {
 				out = append(out, r.Path+" "+r.Name)
 			}
 		}
@@ -337,9 +340,9 @@ func TestAConnectionsKeptValuesAreRead(t *testing.T) {
 	}
 	want := []string{
 		"integrations.stripe MODULE_STRIPE__SIGNING_SECRET",
-		"integrations.stripe_eu MODULE_STRIPE_EU__SIGNING_SECRET",
+		"integrations.stripe_eu CONNECTION_STRIPE_EU__STRIPE__SIGNING_SECRET",
 		"roles[0].integrations.stripe MODULE_STRIPE__TOKEN__ADA",
-		"roles[1].integrations.stripe_eu MODULE_STRIPE_EU__TOKEN__BOB",
+		"roles[1].integrations.stripe_eu CONNECTION_STRIPE_EU__STRIPE__TOKEN__BOB",
 	}
 	if got := read(); !slices.Equal(got, want) {
 		t.Errorf("the company reads\n%q\nwant\n%q", got, want)
@@ -349,7 +352,7 @@ func TestAConnectionsKeptValuesAreRead(t *testing.T) {
 	unread := connected(t, twoConnections, false)
 	names := unread.VariablesRead()
 	if !slices.ContainsFunc(names, func(r config.Reference) bool { return r.Name == "STRIPE_KEY" }) ||
-		slices.ContainsFunc(names, func(r config.Reference) bool { return strings.HasPrefix(r.Name, "MODULE_") }) {
+		slices.ContainsFunc(names, kept) {
 		t.Errorf("with the module unread the company reads %+v", names)
 	}
 }

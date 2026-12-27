@@ -97,9 +97,14 @@ func TestAConnectionsPassSealsAndItsTeardownForgets(t *testing.T) {
 		t.Error("a second pass replaced the secret somebody pasted at the desk")
 	}
 
-	const agents, others = "MODULE_DESK__TOKEN__LEFT", "MODULE_DESK_EU__TOKEN__ADA"
-	if err := errors.Join(sink.Record(t.Context(), agents, "pat-1"), sink.Record(t.Context(), others, "pat-2")); err != nil {
-		t.Fatal(err)
+	// ONE THAT LEFT THE COMPANY, one of when the connection was to another
+	// module, and one at another connection, which stays.
+	const left, earlier, others = "MODULE_DESK__TOKEN__LEFT", "CONNECTION_DESK__OLD_DESK__TOKEN__ADA",
+		"CONNECTION_DESK_EU__DESK__TOKEN__ADA"
+	for name, value := range map[string]string{left: "pat-1", earlier: "pat-0", others: "pat-2"} {
+		if err := sink.Record(t.Context(), name, value); err != nil {
+			t.Fatal(err)
+		}
 	}
 	down, ok := pass.(setup.Teardowner)
 	if !ok {
@@ -110,7 +115,7 @@ func TestAConnectionsPassSealsAndItsTeardownForgets(t *testing.T) {
 	}
 	e.refreshSecrets(t.Context())
 	for name, want := range map[string]string{
-		signer: "", team: "", agents: "", others: "pat-2", "DESK_KEY": "sk-1",
+		signer: "", team: "", left: "", earlier: "", others: "pat-2", "DESK_KEY": "sk-1",
 	} {
 		if got, _ := e.LookupSecret(name); got != want {
 			t.Errorf("after the teardown %s is %q, want %q", name, got, want)

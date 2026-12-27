@@ -94,7 +94,7 @@ func TestAModuleIsConnectedAgainUnderAnotherName(t *testing.T) {
 	if r := form[connection.ModuleField]; r.Default != "desk" || r.Present || r.ConfigPath != "integrations.desk_eu.module" {
 		t.Errorf("which module it is, is asked as %+v", r)
 	}
-	if r := form["key"]; r.Present || r.SecretName != "MODULE_DESK_EU__KEY" || r.ConfigPath != "integrations.desk_eu.settings.key" {
+	if r := form["key"]; r.Present || r.SecretName != "CONNECTION_DESK_EU__DESK__KEY" || r.ConfigPath != "integrations.desk_eu.settings.key" {
 		t.Errorf("the key is asked as %+v", r)
 	}
 	if got.Made || got.Inbound("") != "/webhooks/desk_eu" {

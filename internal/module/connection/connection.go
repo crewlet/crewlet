@@ -106,6 +106,14 @@ func Names(c *config.Company) []string {
 	return slices.Compact(names)
 }
 
+// SecretName is the name one of the connection's values is sealed under: agent's,
+// or the company's where none is named.
+func (c *Connection) SecretName(value, agent string) string {
+	return c.space().SecretName(value, agent)
+}
+
+func (c *Connection) space() module.Space { return module.SpaceOf(c.Name, c.Installed) }
+
 // Stored gives a place of the definition as it was stored: agent's own, or the
 // company's. A value that names a variable nobody set is no value, so that no
 // request is sent with a hole in it.
@@ -135,7 +143,7 @@ func (c *Connection) stored(read Lookup, agent, place string) (any, bool) {
 	}
 	setting, _ := c.Module.Find(place)
 	if setting == nil || setting.Kind == module.SettingSecret && agent != "" {
-		v, ok := read(module.SecretName(c.Name, name, agent))
+		v, ok := read(c.SecretName(name, agent))
 		return v, ok && v != ""
 	}
 	return resolved(answers[name], read)

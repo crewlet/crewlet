@@ -105,7 +105,7 @@ func (c *Connection) make(ctx context.Context, seal Sealer) error {
 		if keep.Make == "" {
 			continue
 		}
-		name := module.SecretName(c.Name, keep.Name, "")
+		name := c.SecretName(keep.Name, "")
 		if _, held, err := seal.Value(ctx, name); err != nil {
 			return fmt.Errorf("reading %s: %w", name, err)
 		} else if held {
@@ -197,7 +197,7 @@ func (c *Connection) keep(ctx context.Context, seal Sealer, check *module.Check,
 			return fmt.Errorf("%s: the answer to the check has nothing at %s, where %s should be",
 				c.Module.Title, kept.From, kept.Name)
 		}
-		name := module.SecretName(c.Name, kept.Name, "")
+		name := c.SecretName(kept.Name, "")
 		held, _, err := seal.Value(ctx, name)
 		if err != nil {
 			return fmt.Errorf("reading %s: %w", name, err)

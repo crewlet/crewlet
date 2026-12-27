@@ -64,6 +64,7 @@ type form struct {
 	module            *module.Definition
 	path              Path
 	connection, agent string
+	space             module.Space
 	values            map[string]any
 
 	// on says that the company or the agent uses it.
@@ -89,7 +90,7 @@ func (f form) unanswered() []*module.Setting {
 func (f form) keptReads() []Reference {
 	var out []Reference
 	add := func(value string) {
-		out = append(out, Reference{Path: f.path.String(), Name: module.SecretName(f.connection, value, f.agent)})
+		out = append(out, Reference{Path: f.path.String(), Name: f.space.SecretName(value, f.agent)})
 	}
 	for _, k := range f.Keeps {
 		if k.Issued == nil {
@@ -104,12 +105,17 @@ func (f form) keptReads() []Reference {
 	return out
 }
 
+// space is where the connection's own values are sealed.
+func (c *Company) space(connection string) module.Space {
+	return module.SpaceOf(connection, c.Integrations.Connections[connection].moduleOf(connection))
+}
+
 // forms is every form somebody of the company filled in, by the definition of
 // says each connection has. A connection it has none for is passed over.
 func (c *Company) forms(of func(connection string) (*module.Definition, bool)) iter.Seq[form] {
 	return func(yield func(form) bool) {
 		for _, name := range c.Connections() {
-			if d, ok := of(name); ok && !yield(form{Party: &d.Company, module: d, connection: name, on: true,
+			if d, ok := of(name); ok && !yield(form{Party: &d.Company, module: d, connection: name, space: c.space(name), on: true,
 				path: entry(field("integrations"), name), values: c.Integrations.Connections[name].Settings}) {
 				return
 			}
@@ -124,8 +130,8 @@ func (c *Company) forms(of func(connection string) (*module.Definition, bool)) i
 				if d.Agent != nil {
 					asks = &d.Agent.Party
 				}
-				if !yield(form{Party: asks, module: d, connection: name, agent: role.IdentityKey(), on: SeatAccessOn(part.Enabled),
-					path: entry(at(base, "integrations"), name), values: part.Settings}) {
+				if !yield(form{Party: asks, module: d, connection: name, space: c.space(name), agent: role.IdentityKey(),
+					on: SeatAccessOn(part.Enabled), path: entry(at(base, "integrations"), name), values: part.Settings}) {
 					return
 				}
 			}
