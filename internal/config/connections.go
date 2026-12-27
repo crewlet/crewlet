@@ -269,18 +269,30 @@ func (f form) judgeLevel(p *problems) {
 	p.add(at(f.path, "level"), ErrUnknownValue, "%q is no level of %s: write %s", f.part.Level, f.module.Title, words.Or(known))
 }
 
-// takenPages are the well-formed names no connection has, and why: the page at
-// integrations/<name>, which would be its own, shows something else.
-var takenPages = map[string]string{
-	"google": "google is the page that the engine's own Google integrations share",
-	"store":  "store is where the Integrations page lists what there is to install",
-}
+// takenNames are the well-formed names no connection has, and why: the page at
+// integrations/<name>, which would be its own, shows something else, or the
+// engine's own events and work items go by the name.
+//
+// WHOSE A NAME IS DECIDES HOW IT IS READ. Under one of the engine's, a module's
+// parser would take the engine's place, a stranger's account would be read as an
+// agent's handle, and an app's item as a task of Worklet's.
+var takenNames = func() map[string]string {
+	names := map[string]string{
+		"google": "google is the page that the engine's own Google integrations share",
+		"store":  "store is where the Integrations page lists what there is to install",
+	}
+	for _, own := range []string{"access_review", "alarms", "artifact", "atlas_drift", "chat", "code", "native",
+		"page", "work"} {
+		names[own] = own + " is what the engine calls something of its own"
+	}
+	return names
+}()
 
 // IsConnectionName reports a name a connection to a module may have, so none of
 // the engine's own integrations'. Whether the company has made one under it is
 // [Company.Connected]'s to say.
 func IsConnectionName(name string) bool {
-	return module.IsName(name) && takenPages[name] == "" && !slices.Contains(integrationKeys(), name)
+	return module.IsName(name) && takenNames[name] == "" && !slices.Contains(integrationKeys(), name)
 }
 
 // judgeConnection holds a connection to what one may be called, and to a module
@@ -294,8 +306,8 @@ func (c *Company) judgeConnection(p *problems, name, named string) {
 	case !module.IsName(name):
 		p.add(path, ErrShape, "%q must be small letters, digits and single underscores, beginning with a letter, "+
 			"and at most %d characters", name, module.MaxName)
-	case takenPages[name] != "":
-		p.add(path, ErrConflict, "%s; call this connection something else", takenPages[name])
+	case takenNames[name] != "":
+		p.add(path, ErrConflict, "%s; call this connection something else", takenNames[name])
 	case !installed && named == "":
 		p.add(path, ErrUnknownValue, "%s is no integration of the engine's own, and no module is installed under "+
 			"that name. Install it under modules.%s, or name the module it connects under module", name, name)
