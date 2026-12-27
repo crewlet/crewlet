@@ -262,6 +262,8 @@ func runIn(inv invocation, args []string, stdout, stderr io.Writer) (err error) 
 		return runArtifacts(environ, rest, stdout, stderr)
 	case "chatlet":
 		return runChatlet(environ, rest, stdout, stderr)
+	case "email":
+		return runEmail(environ, rest, os.Stdin, stdout, stderr)
 	case "llm":
 		return runLLM(environ, rest, os.Stdin, stdout, stderr)
 	case "assistant":
@@ -362,6 +364,9 @@ Usage:
   crewlet chatlet <cmd>       Read, post and search the company's chat as your
                               seat. Admins can also delete messages and set how
                               long a room keeps them
+  crewlet email <cmd>         Your agents' email: status says whether there is any
+                              and why not, stop stops it on every server at once,
+                              resume lifts that stop
   crewlet secrets <cmd>       Read and rotate the encrypted secret store
   crewlet config <cmd>        Import, inspect and activate company revisions
   crewlet module <cmd>        Install integrations from outside the engine, and
