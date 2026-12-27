@@ -14,8 +14,16 @@ jobs:
       fail-fast: false
       matrix:
         what:
-          - 'one TestRowsThatPartedWhereARecordSaysAreToldOfNoMore TestWhatABetterCopyHeldIsReadAgainFromARestoredLog TestARecordThatWasVoidBeforeTheTrimIsNotAskedAboutAgain TestANodeThatGoesPastATrimAloneIsBack TestACopyFromBeforeAReanchorPastATrimKeepsWhatLiesBetweenToo'
-          - 'say ./internal/statelog TestAPeerIsPassedByForceOnlyBelowTheTrimsFloor|TestWhatRowsMayLackIsSaidApart 1'
+          - 'brkset zm-regained-goes-on zv-unread-floor-names-it zw-newest-alone p-unasked zm-not-void'
+          - 'brkset zm-gave-up-unnamed-over p-back-uncommitted alone-below-a-trim-it-stays-out zt-reads-past-the-first r-counted-short-is-given-out'
+          - 'brkset zm-better-copy-voids q-any-reanchor zw-on-the-log-too zm-unasked y-stood-by-the-record-alone'
+          - 'brkset zm-dropped-is-regained zv-unread-floor-asked-anyway p-skips-uncounted r-asks-before-the-peers zm-unsaid'
+          - 'brkset zm-asks-again w-model-excuses-without-a-record w-model-never-excuses-a-copy y-stood-by-the-clock zh-parted-unsaid'
+          - 'brkset zh-parted-from-the-start zm-trimmed-opener-unasked zw-lacked-unread zn-number-of-any-log p-holders-unnamed'
+          - 'brkset zh-parted-past-its-restore zr-opener-is-sent-away y-stood-other-log zy-parted-is-forgotten'
+          - 'brkset zh-parted-by-another-generation f-more-parted-unsaid zn-number-stands-alone p-gone-unsaid'
+          - 'brkset zw-maybe-unsaid zw-shared-too zy-off-is-forgotten zv-none-evicted-below-the-floor'
+          - 'mainpkg main internal/chatlet/zz_beside_test.go ./internal/chatlet TestZZBeside'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -24,7 +32,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: tree
-          ref: 30c9407be77010e821215b496ded14ab145be731
+          ref: 8113f0cd4044082a044b99db7d4a432893d1c7ad
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
