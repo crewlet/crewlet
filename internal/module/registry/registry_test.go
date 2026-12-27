@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -421,16 +422,21 @@ type harbour struct {
 	t      *testing.T
 	stored map[string][]byte
 	puts   []string
+
+	// asked is what each token was wanted for.
+	asked []string
 }
 
 func (h *harbour) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	const repository = "/v2/acme/crewlet-stripe/"
 	if r.URL.Path == "/token" {
 		user, password, _ := r.BasicAuth()
-		if user != "acme" || password != "secret" || r.URL.Query().Get("scope") != "repository:acme/crewlet-stripe:pull,push" {
+		actions, ours := strings.CutPrefix(r.URL.Query().Get("scope"), "repository:acme/crewlet-stripe:")
+		if user != "acme" || password != "secret" || !ours {
 			w.WriteHeader(http.StatusUnauthorized)
 			return
 		}
+		h.asked = append(h.asked, actions)
 		_, _ = w.Write([]byte(`{"token":"t0"}`))
 		return
 	}
@@ -496,9 +502,68 @@ func TestAPublishedModuleIsFetchedAndNeverReplaced(t *testing.T) {
 	if err := c.Push(t.Context(), stripe, []byte("other bytes"), login); !errors.Is(err, registry.ErrPublished) || len(h.puts) != 3 {
 		t.Errorf("other bytes under one version: %v, stored %q", err, h.puts)
 	}
+	if want := []string{"pull,push", "pull,push", "pull,push"}; !slices.Equal(h.asked, want) {
+		t.Errorf("signed in for %q, want %q", h.asked, want)
+	}
 	// A STORE'S LIST is always replaced.
 	if err := c.Replace(t.Context(), stripe, []byte("the next list"), login); err != nil || len(h.puts) != 6 {
 		t.Errorf("the next list: %v, stored %q", err, h.puts)
+	}
+}
+
+// A REPOSITORY ITS OWNER HASN'T OPENED YET is there for them and not for anybody
+// else, and looking asks for no more than looking takes.
+func TestAVersionIsSeenByWhoMaySeeIt(t *testing.T) {
+	h := &harbour{t: t, stored: map[string][]byte{}}
+	c := registry.Over(httpxtest.InProcess(t, h))
+	acme, archive := registry.Login{User: "acme", Token: "secret"}, []byte("the package's bytes")
+	if err := c.Push(t.Context(), stripe, archive, acme); err != nil {
+		t.Fatal(err)
+	}
+	h.asked = nil
+	later := stripe
+	later.Version = "2.2.0"
+	for _, tc := range []struct {
+		name  string
+		at    registry.Reference
+		login registry.Login
+		want  string
+	}{
+		{"its owner", stripe, acme, pack.Digest(archive)},
+		{"anybody", stripe, registry.Login{}, ""},
+		{"somebody else", stripe, registry.Login{User: "eve", Token: "secret"}, ""},
+		{"its owner, a version not there", later, acme, ""},
+	} {
+		if got, err := c.Published(t.Context(), tc.at, tc.login); err != nil || got != tc.want {
+			t.Errorf("%s sees %q (%v), want %q", tc.name, got, err, tc.want)
+		}
+	}
+	if want := []string{"pull", "pull"}; !slices.Equal(h.asked, want) {
+		t.Errorf("signed in for %q, want %q", h.asked, want)
+	}
+	h.stored["manifests/2.2.0"] = []byte(`{"layers":[{"digest":"a"},{"digest":"b"}]}`)
+	if got, err := c.Published(t.Context(), later, acme); err == nil || !strings.Contains(err.Error(), "not a module") {
+		t.Errorf("an image of two layers reads as %q (%v)", got, err)
+	}
+}
+
+// SOME REGISTRIES TAKE THE LOGIN ITSELF, with no token between.
+func TestARegistryWithoutTokensIsReadWithTheLogin(t *testing.T) {
+	digest := "sha256:" + strings.Repeat("a", 64)
+	s := &shelf{answers: map[string]http.HandlerFunc{
+		"/v2/acme/crewlet-stripe/manifests/2.1.0": func(w http.ResponseWriter, r *http.Request) {
+			if user, password, _ := r.BasicAuth(); user != "acme" || password != "secret" {
+				w.Header().Set("WWW-Authenticate", `Basic realm="r"`)
+				w.WriteHeader(http.StatusUnauthorized)
+				return
+			}
+			manifest(digest, 1)(w, r)
+		},
+	}}
+	for login, want := range map[registry.Login]string{{User: "acme", Token: "secret"}: digest, {User: "acme", Token: "old"}: "", {}: ""} {
+		if got, err := client(t, s).Published(t.Context(), stripe, login); err != nil || got != want {
+			t.Errorf("%q with %q sees %q (%v), want %q", login.User, login.Token, got, err, want)
+		}
 	}
 }
 
