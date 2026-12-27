@@ -245,6 +245,11 @@ type stateLog struct {
 	// the runners and write of the row must not interleave with another's.
 	publishing sync.Mutex
 
+	// stood is what this node's row says of each log it ever stood in ([statelog.StoodSince]), under
+	// publishing. NIL UNTIL ITS LAST ROW WAS READ, and no row is written before that: the row is all
+	// that says so once the database under it was replaced.
+	stood map[string]coord.StoodIn
+
 	// goneWalks is how far each log was read for an evicted peer's records.
 	goneWalks statelog.GoneWalks
 
@@ -4128,6 +4133,50 @@ func (s *stateLog) beat(ctx context.Context, interval time.Duration,
 	}
 }
 
+// readStood takes over what this node's last row says it stood in, once, before its first write. ITS OWN ROW
+// ALONE: another's that this build can't read keeps no node from writing its own. NOR DOES ITS OWN, which it
+// writes over: until then no node can list the register, and what that row said is lost either way.
+func (s *stateLog) readStood(ctx context.Context) error {
+	if s.stood != nil {
+		return nil
+	}
+	row, _, err := s.fleet.PositionsOf(ctx, s.nodeID)
+	switch {
+	case errors.Is(err, coord.ErrPositionsUnreadable):
+		row = coord.NodePositions{}
+		log.WarnContext(ctx, "statelog_own_row_unreadable", "node", s.nodeID, "error", err.Error(),
+			"detail", "this node's last row in the positions register doesn't decode, so what it had read before its "+
+				"database is what its rows say now; it writes the row again. If its database was replaced since, a "+
+				"reanchor can't ask about what the replaced one had read")
+	case err != nil:
+		return err
+	}
+	s.stood = make(map[string]coord.StoodIn, len(row.Domains))
+	for name, at := range row.Domains {
+		s.stood[name] = at.Stood
+	}
+	return nil
+}
+
+// standsIn is what this node's next row says of running's log, created at live. What can't be read this
+// beat leaves it as it was: the next reads it again.
+func (s *stateLog) standsIn(ctx context.Context, running *runningLog, live time.Time, unread error) coord.StoodIn {
+	name := running.domain.Name()
+	if s.stood == nil || unread != nil {
+		return s.stood[name]
+	}
+	now, err := statelog.StoodIn(ctx, s.estate().Reader(), running.spec.Name)
+	switch {
+	case err == nil:
+		s.stood[name] = statelog.StoodSince(s.stood[name], now, live)
+	case ctx.Err() == nil && !errors.Is(err, store.ErrNoEstate):
+		log.WarnContext(ctx, "statelog_stood_in_unread", "node", s.nodeID, "domain", name, "error", err.Error(),
+			"detail", "which generation this node's rows stand in couldn't be read, so its row in the positions "+
+				"register says what it said before; the next beat reads it again")
+	}
+	return s.stood[name]
+}
+
 // publishPositions writes one row describing every domain this node runs (the
 // trim asks about all of them at once), with the snapshot this node holds as
 // its snapshot loop last concluded, not re-read from disk every ten seconds
@@ -4176,6 +4225,7 @@ func (s *stateLog) publishPositions(ctx context.Context) {
 	// peers could not be read waits while the others are judged
 	// ([stateLog.fleetGenerations]). These floors also build the gauges below.
 	rows, rowsErr := s.fleet.Positions(ctx)
+	unpublished := s.readStood(ctx)
 	floors := s.readFloors(ctx)
 	generations, given, unreadGen := map[string]uint32(nil), map[string]uint32(nil), map[string]error{}
 	var own *clockRow
@@ -4369,6 +4419,7 @@ func (s *stateLog) publishPositions(ctx context.Context) {
 		// by any other node would contradict this node's history
 		// ([coord.DomainPosition.LogDiverged]).
 		pos.LogDiverged = running.runner.Diverged()
+		pos.Stood = s.standsIn(ctx, running, stats.CreatedAt, statsErr)
 		row.Domains[name] = pos
 	}
 	// AND WHILE NO DATABASE IS OPEN, whatever the logs say: a join that lost it may have
@@ -4392,7 +4443,9 @@ func (s *stateLog) publishPositions(ctx context.Context) {
 	if s.starting != nil && s.starting() {
 		row.LastRan = before.Ran()
 	}
-	unpublished := s.fleet.PutPositions(ctx, row)
+	if unpublished == nil {
+		unpublished = s.fleet.PutPositions(ctx, row)
+	}
 	switch {
 	case unpublished == nil:
 		s.clock.wrote(at)

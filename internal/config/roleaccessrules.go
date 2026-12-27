@@ -70,6 +70,11 @@ func (c *Company) validateSeatBlocks() error {
 				}
 				continue
 			}
+			if _, ofModule := in.Connections[b.lane]; ofModule && !c.connects(b.lane) && (b.enabled == nil || *b.enabled) {
+				p.add(at(here, "enabled"), ErrConflict, "the company has connected nothing called %s. Check the spelling of "+
+					"the integration's name, add integrations.%s first, or turn the agent off", b.lane, b.lane)
+				continue
+			}
 			if b.enabled == nil {
 				p.add(at(here, "enabled"), ErrMissing,
 					"required: say whether this agent is on at %s. An agent is off "+

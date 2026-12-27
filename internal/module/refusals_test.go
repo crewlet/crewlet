@@ -145,7 +145,7 @@ func TestAValueOutOfItsFormIsRefused(t *testing.T) {
 		"an exception of followers": {[]string{"- {followers: true}", "- {followers: true, except: was.body}"}, "which goes with account or mention"},
 		"a value that is no text":   {[]string{"about: audit.id", `about: "{audit.id"`}, "webhook.events[3].about "},
 		"a value of no path":        {[]string{"about: audit.id", `about: "{audit..id}"`}, "has {audit..id}, which is no path into the message"},
-		"a tool of too long a name": {[]string{"\nname: tracker\n", "\nname: " + strings.Repeat("a", maxName) + "\n"}, "is " + strings.Repeat("a", maxName) + "_"},
+		"a tool of too long a name": {[]string{"\nname: tracker\n", "\nname: " + strings.Repeat("a", MaxName) + "\n"}, "is " + strings.Repeat("a", MaxName) + "_"},
 		// Checks.
 		"a check about anybody":          {[]string{space, ""}, "names {args.space}, which is none of its arguments"},
 		"a check nobody bound":           {[]string{"{from: {setting: workspace}}", `{shape: {pattern: "[a-z]+", says: a space}}`}, "asks about nothing the company named"},

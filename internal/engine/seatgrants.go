@@ -162,7 +162,7 @@ func (d grantDesk) Offer(ctx context.Context, handle string, lane seataccess.Lan
 	var want seataccess.Desired
 	for _, seat := range seataccess.SeatsOf(company.Config) {
 		if seat.Handle == handle {
-			want, _ = seataccess.DesiredOf(seat.Role, lane)
+			want, _ = seataccess.DesiredOf(company.Config, seat.Role, lane)
 		}
 	}
 	for _, o := range d.e.seatOffers(ctx, lane.Kind(), company.Config, company.Org, "", d.e.companyManaged) {
@@ -215,7 +215,7 @@ func (d grantDesk) Granted(ctx context.Context, handle, id string, permanent boo
 			continue
 		}
 		for _, lane := range seataccess.GrantLanes() {
-			want, _ := seataccess.DesiredOf(seat.Role, lane)
+			want, _ := seataccess.DesiredOf(company.Config, seat.Role, lane)
 			for _, g := range want.Grants {
 				if g.Request == id && g.Live(fleet) && (g.ExpiresAt == nil) == permanent {
 					return true, nil
@@ -291,7 +291,7 @@ func (e *Engine) LapsedGrants(ctx context.Context) ([]seataccess.GrantChange, er
 			return nil, err
 		}
 		for _, seat := range seataccess.SeatsOf(company.Config) {
-			want, _ := seataccess.DesiredOf(seat.Role, lane)
+			want, _ := seataccess.DesiredOf(company.Config, seat.Role, lane)
 			held := records[seat.Handle].Lanes[lane].Observed
 			var lapsed []seataccess.Grant
 			for _, g := range want.Grants {

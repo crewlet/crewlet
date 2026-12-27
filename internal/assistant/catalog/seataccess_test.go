@@ -209,3 +209,54 @@ func TestASharedNameIsNeverGuessedAt(t *testing.T) {
 		t.Errorf("an unread role list: err = %v, want it refused as not read", err)
 	}
 }
+
+// AN AGENT IS TURNED ON AT AN INSTALLED MODULE AS AT ANY INTEGRATION, by the
+// connection's name as a person says it: the change goes to that connection's own
+// Agents tab, its card says what the module is called, and since an agent is on or
+// off there, a level is refused in those words.
+func TestAnAgentIsTurnedOnAtAModule(t *testing.T) {
+	t.Parallel()
+	const tab, lane = "/setup/integrations/stripe_eu/access", seataccess.Lane("stripe_eu")
+	answer := seataccess.Answer{Kind: "stripe_eu", Name: "Stripe (stripe_eu)", Revision: "rev-4",
+		Options: []seataccess.Options{{Lane: lane, Live: true}},
+		Seats: []seataccess.SeatAnswer{{Handle: "ada", Name: "Ada",
+			Lanes: map[seataccess.Lane]seataccess.LaneAnswer{lane: {}}}}}
+	read := func(ctx context.Context, r exec.Request) (exec.Response, error) {
+		if r.Method == http.MethodPut && r.Path == tab && r.Query.Get(authz.DryRunQuery) == "true" {
+			return resource(tab, "", map[string]any{"kind": "stripe_eu", "revision": "rev-4", "plans": []any{},
+				"step_up": false, "warnings": []any{}})(ctx, exec.Request{Method: http.MethodGet, Path: tab})
+		}
+		return resource(tab, `"rev-4"`, answer)(ctx, r)
+	}
+	tool := mustTool(t, "set_seat_access")
+	p, err := tool.Preview(t.Context(), read, wednesday, map[string]any{"handle": "Ada", "integration": "Stripe EU", "enabled": true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.Request.Method != http.MethodPut || p.Request.Path != tab || p.Target != "Ada on Stripe (stripe_eu)" {
+		t.Errorf("it is sent as %s %s, for %q", p.Request.Method, p.Request.Path, p.Target)
+	}
+	var draft seataccess.Draft
+	if err := json.Unmarshal(p.Request.Body, &draft); err != nil {
+		t.Fatal(err)
+	}
+	if got := draft.Seats["ada"][lane]; !got.Enabled || got.Level != "" {
+		t.Errorf("the draft is %+v, want the agent on and no level", got)
+	}
+
+	_, err = tool.Preview(t.Context(), read, wednesday, map[string]any{"handle": "Ada", "integration": "stripe_eu",
+		"enabled": true, "access": "admin"})
+	if !errors.Is(err, catalog.ErrInvalidArguments) || !strings.Contains(err.Error(), "Stripe (stripe_eu) has no roles to choose from: an agent is on or off there") {
+		t.Errorf("a level at a module: %v", err)
+	}
+	// A NAME NO CONNECTION CAN HAVE never reaches a route.
+	for _, named := range []string{"store", "../secrets", ""} {
+		_, err := tool.Preview(t.Context(), func(context.Context, exec.Request) (exec.Response, error) {
+			t.Errorf("%q was read", named)
+			return exec.Response{Status: http.StatusNotFound}, nil
+		}, wednesday, map[string]any{"handle": "Ada", "integration": named, "enabled": true})
+		if !errors.Is(err, catalog.ErrInvalidArguments) {
+			t.Errorf("%q: %v, want it refused", named, err)
+		}
+	}
+}

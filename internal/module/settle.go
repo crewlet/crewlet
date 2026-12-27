@@ -172,6 +172,7 @@ func (r *reader) settle(d *Definition) {
 	r.settleIssued(values)
 	r.settleWebhook(d, values)
 	r.settleFills(d, values)
+	r.settleAccess(d.Agent)
 	for _, h := range []half{companyHalf, agentHalf} {
 		for _, v := range values[h] {
 			switch {

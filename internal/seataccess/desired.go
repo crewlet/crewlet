@@ -64,7 +64,10 @@ func (s Seat) OnAt(kind integration.Kind) bool {
 // DesiredOf is what role's block for lane asks for, and whether the block is
 // there at all. An absent block is off (D9), and so is a block whose
 // `enabled` is unset; the document's rules refuse the second on submit.
-func DesiredOf(role *config.Role, lane Lane) (Desired, bool) {
+//
+// c is the document role stands in, whose installed modules say what their own
+// levels are: an unsaid level is the lane's first, on every lane that has any.
+func DesiredOf(c *config.Company, role *config.Role, lane Lane) (Desired, bool) {
 	if role == nil {
 		return Desired{}, false
 	}
@@ -154,7 +157,11 @@ func DesiredOf(role *config.Role, lane Lane) (Desired, bool) {
 		}
 	default:
 		if part, ok := in.Connections[string(lane)]; ok {
-			return Desired{Enabled: config.SeatAccessOn(part.Enabled)}, true
+			d = Desired{Enabled: config.SeatAccessOn(part.Enabled), Level: strings.TrimSpace(part.Level)}
+			if of, read := c.Connected(string(lane)); read && d.Level == "" && len(of.Levels()) > 0 {
+				d.Level = of.Levels()[0].Value
+			}
+			return d, true
 		}
 		// A growth product's seat block, read through config's one shape.
 		a, ok := role.GrowthSeatAccess(string(lane))
@@ -269,7 +276,7 @@ func SetDesired(role *config.Role, lane Lane, d Desired) error {
 				parts = map[string]config.RoleConnection{}
 			}
 			part := parts[string(lane)]
-			part.Enabled = &on
+			part.Enabled, part.Level = &on, d.Level
 			parts[string(lane)], in.Connections = part, parts
 			return nil
 		}

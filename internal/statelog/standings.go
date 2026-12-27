@@ -179,11 +179,28 @@ func (s *Standings) Rebuilt(ctx context.Context, node string) (Rebuilt, error) {
 	out := Rebuilt{Dropped: slices.Sorted(maps.Keys(gates.dropped)), Trimmed: !gates.whole,
 		Unplaced: slices.Sorted(maps.Keys(gates.unplaced)), Out: s.out(gates.gateView, node)}
 	for _, node := range out.Unplaced {
-		if gates.unplaced[node] == 0 {
+		if gates.unplaced[node].gen == 0 {
 			out.Lasting = append(out.Lasting, node)
 		}
 	}
 	return out, nil
+}
+
+// Gated is the nodes of which the log still holds an eviction or a readmission, whatever became of it.
+func (s *Standings) Gated(ctx context.Context) ([]string, error) {
+	if !s.gated {
+		return nil, nil
+	}
+	gates, err := s.ordered(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var nodes []string
+	for subject := range gates.last {
+		nodes = append(nodes, s.gates.nodeOf(subject))
+	}
+	slices.Sort(nodes)
+	return nodes, nil
 }
 
 // out is what view says of node's eviction, "" where it has none in force.

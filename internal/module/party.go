@@ -196,6 +196,10 @@ type Check struct {
 	// agent that comments would wake itself.
 	Account *Account
 
+	// Level is where the answer says what an agent's account may do, in the
+	// vendor's own words ([Level.Is]).
+	Level Path
+
 	// Keeps are the kept values the answer fills.
 	Keeps []Kept
 }
@@ -398,6 +402,7 @@ func (a at) check(half half) Check {
 	known["expires"] = func(v at) { c.Expires = v.pathInto() }
 	if half == agentHalf {
 		known["account"] = func(v at) { c.Account = v.account() }
+		known["level"] = func(v at) { v.r.level = v; c.Level = v.pathInto() }
 	}
 	a.object(known)
 	a.request(&c.Request, half)

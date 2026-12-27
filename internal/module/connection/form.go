@@ -111,7 +111,7 @@ func (c *Connection) hidden(agent string) setup.Requirement {
 	}
 	r := setup.Requirement{
 		Field: ModuleField, Label: "Module", Kind: setup.KindText, ConfigPath: c.path("module"),
-		Hidden: true, Default: c.Installed,
+		Connect: true, Hidden: true, Default: c.Installed,
 		Judge: func(value string) string {
 			if value != c.Installed {
 				return "It has to be " + c.Installed + ", the module this form is of."

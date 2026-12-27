@@ -1,14 +1,15 @@
 package assistant
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
-	"net/url"
 	"slices"
 	"strings"
 
+	"github.com/crewlet/crewlet/internal/assistant/catalog"
 	"github.com/crewlet/crewlet/internal/assistant/exec"
 	"github.com/crewlet/crewlet/internal/assistant/plan"
 	"github.com/crewlet/crewlet/internal/assistant/wire"
@@ -25,8 +26,7 @@ import (
 
 // accessAnswer is kind's Agents tab read through read.
 func (s *Service) accessAnswer(ctx context.Context, read exec.Grant, kind string) (seataccess.Answer, error) {
-	resp, err := s.dispatcher.Do(ctx, read, exec.Request{Method: http.MethodGet,
-		Path: "/setup/integrations/" + url.PathEscape(kind) + "/access"})
+	resp, err := s.dispatcher.Do(ctx, read, catalog.AccessRead(kind))
 	switch {
 	case err != nil:
 		return seataccess.Answer{}, err
@@ -50,24 +50,32 @@ func seatLane(kind string) (seataccess.Lane, bool) {
 	return lanes[0], true
 }
 
-// bindSeat is the seat goal agent and access name at kind, bound against its
-// Agents tab as the person reads it: an agent the tab lists, by handle or
-// name, and a level of the lane's own, by id or exact name ("" for none yet).
-func (s *Service) bindSeat(ctx context.Context, read exec.Grant, kind, agent, access string) (wire.PlanSeat, error) {
+// bindSeat is the seat goal agent and access name at the integration setup is
+// of, bound against its Agents tab as the person reads it: an agent the tab
+// lists, by handle or name, and a level of the lane's own, by id or exact name
+// ("" for none yet).
+func (s *Service) bindSeat(ctx context.Context, read exec.Grant, setup plan.Setup, agent, access string) (wire.PlanSeat, error) {
+	kind, name := setup.Kind, setup.Name()
 	lane, ok := seatLane(kind)
 	if !ok {
 		return wire.PlanSeat{}, fmt.Errorf("%w: %s sets no single agent lane, so set the agent's access "+
-			"there with set_seat_access", ErrPlanStep, plan.Name(kind))
+			"there with set_seat_access", ErrPlanStep, name)
 	}
-	answer, err := s.accessAnswer(ctx, read, kind)
-	if err != nil {
-		return wire.PlanSeat{}, err
+	var answer seataccess.Answer
+	if setup.Module != nil && !setup.Configured {
+		// NO AGENTS TAB BEFORE IT IS CONNECTED: every agent may be on it then.
+		answer = s.agents()
+	} else {
+		var err error
+		if answer, err = s.accessAnswer(ctx, read, kind); err != nil {
+			return wire.PlanSeat{}, err
+		}
 	}
 	seats := make([]wire.PlanSeat, 0, len(answer.Seats))
 	for _, seat := range answer.Seats {
 		if !seat.Departed {
 			seats = append(seats, wire.PlanSeat{Handle: seat.Handle, Name: seat.Name, Lane: string(lane),
-				LaneName: seataccess.LaneName(lane)})
+				LaneName: cmp.Or(answer.LaneName(lane), name)})
 		}
 	}
 	bound, ok := plan.SeatNamed(seats, agent)
@@ -77,7 +85,7 @@ func (s *Service) bindSeat(ctx context.Context, read exec.Grant, kind, agent, ac
 			handles = append(handles, seat.Handle)
 		}
 		return wire.PlanSeat{}, fmt.Errorf("%w: no agent %q at %s; the agents are %s", ErrPlanStep, agent,
-			plan.Name(kind), words.Or(handles))
+			name, words.Or(handles))
 	}
 	var offer seataccess.Options
 	for _, o := range answer.Options {
@@ -90,12 +98,11 @@ func (s *Service) bindSeat(ctx context.Context, read exec.Grant, kind, agent, ac
 	case len(offer.Permissions) > 0:
 		// GRANTED PERMISSION BY PERMISSION: no one level a goal settles.
 		return wire.PlanSeat{}, fmt.Errorf("%w: %s grants an agent permission by permission, so set %s's "+
-			"there with set_seat_access", ErrPlanStep, plan.Name(kind), bound.Name)
+			"there with set_seat_access", ErrPlanStep, name, bound.Name)
 	case strings.TrimSpace(access) == "":
 		return bound, nil
 	case len(levels) == 0:
-		return wire.PlanSeat{}, fmt.Errorf("%w: %s has no levels; leave access out", ErrPlanStep,
-			plan.Name(kind))
+		return wire.PlanSeat{}, fmt.Errorf("%w: %s has no levels; leave access out", ErrPlanStep, name)
 	}
 	names := make([]string, 0, len(levels))
 	for _, l := range levels {
@@ -106,7 +113,21 @@ func (s *Service) bindSeat(ctx context.Context, read exec.Grant, kind, agent, ac
 		names = append(names, l.Name)
 	}
 	return wire.PlanSeat{}, fmt.Errorf("%w: %q is no level at %s; its levels are %s", ErrPlanStep, access,
-		plan.Name(kind), words.Or(names))
+		name, words.Or(names))
+}
+
+// agents are the company's agents, as the Agents tab of an integration nobody is
+// on lists them.
+func (s *Service) agents() seataccess.Answer {
+	var out seataccess.Answer
+	if _, o := s.company(); o != nil {
+		for role := range o.AllRoles() {
+			if role.IsAgent() {
+				out.Seats = append(out.Seats, seataccess.SeatAnswer{Handle: role.Handle(), Name: role.Name})
+			}
+		}
+	}
+	return out
 }
 
 // readSeat is what seat's steps read of it now through read: its lane as
@@ -115,11 +136,11 @@ func (s *Service) bindSeat(ctx context.Context, read exec.Grant, kind, agent, ac
 // that fails leaves the row unread, so no seat step reads done on it.
 func (s *Service) readSeat(ctx context.Context, read exec.Grant, kind string, seat wire.PlanSeat) plan.SeatRead {
 	lane := seataccess.Lane(seat.Lane)
-	out := plan.SeatRead{Integration: seataccess.LaneName(lane)}
 	answer, err := s.accessAnswer(ctx, read, kind)
 	if err != nil {
-		return out
+		return plan.SeatRead{}
 	}
+	out := plan.SeatRead{Integration: answer.LaneName(lane)}
 	for _, o := range answer.Options {
 		if o.Lane != lane {
 			continue

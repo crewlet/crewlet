@@ -119,7 +119,7 @@ func (a at) probeArg(name string) ProbeArg {
 	g := ProbeArg{Name: name}
 	a.object(keys{
 		"from": func(v at) {
-			v.object(keys{"setting": func(v at) { g.Setting = v.phrase(maxName) }}, "setting")
+			v.object(keys{"setting": func(v at) { g.Setting = v.phrase(MaxName) }}, "setting")
 		},
 		"shape":    func(v at) { g.Shape = v.shape() },
 		"optional": func(v at) { g.Optional = v.flag() },

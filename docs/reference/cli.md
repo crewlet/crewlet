@@ -2793,7 +2793,7 @@ confirmation means *I looked at the thing I am re-anchoring*, which a verb feedi
 stamped into its configuration (`crewlet.created_at`), which a snapshot
 restore keeps.
 
-The five cases are where the log is followed **from**:
+The six cases are where the log is followed **from**:
 
 - **recreated**: the stream is not the one this node's rows are keyed to, so it
   is followed from its first surviving record;
@@ -2821,14 +2821,18 @@ The five cases are where the log is followed **from**:
   refuses unless you pass `-discard`. It does so in the *recreated* case too, and
   counts once more after its own record is on the log. On a long log the count
   can take a minute or more before the command answers;
+- **passed**: it is the same stream, and a trim has removed the next record this
+  node's rows would read, as after an older backup was put back. It is followed
+  from its first surviving record, over the rows this node has. What lay between
+  is lost, so the verb names it and refuses unless you pass `-force`;
 - **replaced**: it is the same stream, in a generation that is open already and
   that no other node left holds, and this node's rows are from before it. Either
   its [database was replaced](../guides/retention.md#after-this-nodes-database-was-replaced)
   by an older copy or an empty one, or its rows had read
   [just what an evicted peer's had](../guides/retention.md#going-on-in-an-evicted-peers-generation)
-  when that one opened it. Where the rows end up as every node's there, the verb opens
-  no new generation: it follows the log in the open one, from where the log and the
-  rows still agree. Where they hold more, it opens the next one over that. Where the
+  when that one opened it, or this node had stood there itself. Where the rows end
+  up as every node's there, the verb opens no new generation: it follows the log in
+  the open one, from where the log and the rows still agree. Where they hold more, it opens the next one over that. Where the
   replaced database held records that the log and these rows both lack, it names
   them and every other log that asks the same, and refuses unless you pass
   `-force`, which opens the next generation. In an evicted peer's generation, it
@@ -2848,6 +2852,14 @@ The five cases are where the log is followed **from**:
   What other nodes wrote in the generations it skips is void, so the verb
   names the newest such record and refuses unless you pass `-discard`. After a
   *restored* reanchor the case is *restored* again.
+
+On every log but the usage log, the verb also refuses unless you pass
+`-discard` where this node's database
+[was replaced](../guides/retention.md#after-this-nodes-database-was-replaced) and
+had read records that neither the log nor the rows it has now hold. It names the
+newest, and the evicted nodes whose rows may hold the same.
+It asks the same where a restore brought back records that a trim had taken before
+these rows could read them.
 
 A same-stream log that reaches the checkpoint, holding there the record the
 checkpoint names and the record of this node's last reanchor, and continues in
@@ -2884,7 +2896,9 @@ overrides that rule, and
 an unreadable positions register. It overrides a re-anchored peer only where this
 node can evict nobody, and the refusal says so: on a log
 that was [built again and has lost its first records since](../guides/retention.md#evicting-a-peer-from-a-log-that-was-built-again),
-on one that ends before this node's rows do, or on one that begins past them. [No
+on one that ends before this node's rows do, on one that begins past them, or on
+one whose trim may take the next record these rows would read. On that last one it
+still evicts a peer of which the log holds an earlier eviction or readmission. [No
 flag goes past a node that still runs](../guides/retention.md#a-reanchor-never-goes-past-a-running-node)
 and holds what this one lacks. The verb never
 opens a generation another node already opened: if a peer got there first,

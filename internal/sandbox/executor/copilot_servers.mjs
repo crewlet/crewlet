@@ -351,7 +351,9 @@ function watching(folder, changed) {
 // rewrite puts what change makes of the config.json at file in its place, replacing
 // the file whole where its links lead; one that is not there trusts nothing.
 // It takes no lock, which could be held longer than Copilot waits: what another
-// run's start writes in the same instant the next look sets right.
+// run's start writes in the same instant the next look sets right. What Copilot saves
+// between the last look and the rename is lost: Node has no call by which two files
+// change places, as the note helper's do (replaceUnchanged), and the helper may be late.
 function rewrite(file, change) {
   for (let i = 0; i < writeTries; i++) {
     let at, raw

@@ -316,6 +316,10 @@ statelog.HeldRecord.generation
 statelog.HeldRecord.seq
 statelog.HeldRecord.stored_at
 statelog.HeldRecord.stream_created_at
+statelog.MissedRecords.from
+statelog.MissedRecords.held
+statelog.MissedRecords.may
+statelog.MissedRecords.to
 statelog.PeerStands.generation
 statelog.PeerStands.opener_seq
 statelog.PeerStands.opener_stored_at
@@ -328,6 +332,7 @@ statelog.Position.stream
 statelog.ReanchoredRows.from
 statelog.ReanchoredRows.held
 statelog.ReanchoredRows.lacked
+statelog.ReanchoredRows.missed
 statelog.ReanchoredRows.opened
 statelog.ReanchoredRows.restored
 statelog.ReanchoredRows.seq

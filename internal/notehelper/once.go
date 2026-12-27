@@ -64,6 +64,7 @@ var oneShots = map[string]oneShot{
 	"codex-sign-in":     {run: runCodexSignIn, config: true},
 	"codex-hold":        {run: runCodexHold},
 	"codex-alive":       {run: runCodexAlive},
+	"hermes-hold":       {run: runHermesHold},
 	"hold-stdio":        {run: runHoldStdio},
 	"hook-beat":         {run: runHookBeat},
 	"agy-save":          {run: runAgySave},
@@ -112,6 +113,7 @@ func runOnce(ctx context.Context, args []string, getenv func(string) string, std
 	set.IntVar(&f.said, "said", 0, "")
 	set.IntVar(&f.limit, "limit", 0, "")
 	set.IntVar(&f.turns, "turns", 0, "")
+	set.StringVar(&f.state, "state", "", "")
 	set.BoolVar(&f.working, "working", false, "")
 	set.BoolVar(&f.tells, "tells", false, "")
 	set.BoolVar(&f.deaf, "deaf", false, "")

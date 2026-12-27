@@ -178,8 +178,8 @@ func (a at) proof() Proof {
 	a.object(keys{
 		"kind":   func(v at) { p.Kind = oneOf(v, ProofKinds) },
 		"header": func(v at) { p.Header = v.phrase(maxLabel) },
-		"part":   func(v at) { p.Part = v.phrase(maxName) },
-		"query":  func(v at) { p.Query = v.phrase(maxName) },
+		"part":   func(v at) { p.Part = v.phrase(MaxName) },
+		"query":  func(v at) { p.Query = v.phrase(MaxName) },
 		"hash":   func(v at) { p.Hash = oneOf(v, Hashes) },
 		"value":  func(v at) { p.Value = v.template(maxLabel, spot{own: []string{"hex", "base64"}}) },
 		"signs":  func(v at) { p.Signs = v.template(maxValue, signed) },
@@ -189,7 +189,7 @@ func (a at) proof() Proof {
 			t := &ProofTime{}
 			v.object(keys{
 				"header": func(v at) { t.Header = v.phrase(maxLabel) },
-				"part":   func(v at) { t.Part = v.phrase(maxName) },
+				"part":   func(v at) { t.Part = v.phrase(MaxName) },
 				"within": func(v at) { t.Within = v.span(time.Minute, time.Hour) },
 			}, "within")
 			if t.Header == "" && t.Part == "" {
@@ -240,7 +240,7 @@ func (a at) handshake() Handshake {
 		"key":      func(v at) { h.Key = v.phrase(maxLabel) },
 		"unsigned": func(v at) { h.Unsigned = v.flag() },
 		"keep": func(v at) {
-			h.Keep = v.phrase(maxName)
+			h.Keep = v.phrase(MaxName)
 			a.r.fills = append(a.r.fills, fill{at: v, name: h.Keep, secret: true})
 		},
 	}, "when", "echo")

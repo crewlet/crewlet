@@ -104,7 +104,8 @@ func TestAConnectionReadsTheSameInBothEncodings(t *testing.T) {
 }
 
 // EVERY WRONG ANSWER IS NAMED AT ITS PLACE, and a name that is neither an
-// integration of the engine's nor an installed module's.
+// integration of the engine's nor an installed module's. One that says where its
+// value is kept is not wrong: the value is judged when it is read.
 func TestAConnectionIsHeldToItsModulesForm(t *testing.T) {
 	t.Parallel()
 	c := connected(t, `integrations:
@@ -113,6 +114,9 @@ func TestAConnectionIsHeldToItsModulesForm(t *testing.T) {
   gone: {module: linear}
   stripe:
     settings: {account: 12, regions: [eu, 7], owner: carol, acount: x}
+  stripe_eu:
+    module: stripe
+    settings: {account: "${STRIPE_EU}", owner: "${STRIPE_EU_OWNER}"}
 roles:
   - name: Ada
     integrations:
@@ -207,6 +211,8 @@ func TestAMisspeltIntegrationIsToldByItsName(t *testing.T) {
 	for _, doc := range []string{
 		"name: Acme\nintegrations:\n  gihub: {token: x}\n",
 		"name: Acme\nroles:\n  - name: Ada\n    integrations: {expoo: {level: viewer}}\n",
+		"name: Acme\nroles:\n  - name: Ada\n    integrations: {expoo: {enabled: true, level: viewer}}\n",
+		"name: Acme\nroles:\n  - name: Ada\n    integrations: {expoo: {scope: [x]}}\n",
 	} {
 		_, err := config.ParseCompany([]byte(doc))
 		if err == nil || !strings.Contains(err.Error(), "the spelling of the integration's name") {
@@ -357,9 +363,81 @@ func TestAModuleTurnedOnForAnAgentIsARaise(t *testing.T) {
 		"off and emptied":                {part(false, ada), part(false, nil), false},
 		"taken out":                      {part(true, ada), &config.Role{}, false},
 	} {
-		if got := config.RaisesSeatAccess(c.was, c.is, "stripe"); got != c.raises {
+		if got := config.RaisesSeatAccess(&config.Company{}, c.was, c.is, "stripe"); got != c.raises {
 			t.Errorf("%s: it is a raise: %v, want %v", name, got, c.raises)
 		}
+	}
+}
+
+// levelled is Stripe with levels for an agent, and Ada at the one level says,
+// which is none where it is empty.
+func levelled(t *testing.T, level string, on, read bool) *config.Company {
+	t.Helper()
+	c := withModules(t, stripe+fmt.Sprintf(`integrations: {stripe: {}}
+roles: [{name: Ada, integrations: {stripe: {enabled: %t, level: %q}}}]
+`, on, level))
+	if read {
+		d := stripeDefinition()
+		d.Agent.Access = &module.Access{Levels: []module.Level{
+			{Value: "read", Label: "Read"}, {Value: "refund", Label: "Refund"}, {Value: "admin", Label: "Admin", Administers: true}}}
+		if err := c.AttachModules(t.Context(), packages{stripeDigest: d}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return c
+}
+
+// A LATER LEVEL IS MORE and an earlier one less, by the order the module has them
+// in. One that nobody can place is more, whichever way it goes.
+func TestALaterLevelOfAModuleIsARaise(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		was, is    string
+		on, unread bool
+		raises     bool
+	}{
+		{was: "read", is: "refund", on: true, raises: true},
+		{was: "", is: "refund", on: true, raises: true},
+		{was: "refund", is: "admin", on: true, raises: true},
+		{was: "admin", is: "refund", on: true},
+		{was: "admin", is: "", on: true},
+		{was: "", is: "read", on: true},
+		{was: "refund", is: "refund", on: true},
+		{was: "read", is: "owner", on: true, raises: true},
+		{was: "owner", is: "read", on: true, raises: true},
+		{was: "read", is: "admin", on: false, raises: true},
+		{was: "admin", is: "read", on: false},
+		{was: "admin", is: "read", on: true, unread: true, raises: true},
+	} {
+		was, is := levelled(t, c.was, c.on, !c.unread), levelled(t, c.is, c.on, !c.unread)
+		raised := config.DiffOrg(was, is).Raised
+		if (len(raised) > 0) != c.raises {
+			t.Errorf("from %q to %q (on: %v, read: %v) raises %+v", c.was, c.is, c.on, !c.unread, raised)
+		}
+		for _, r := range raised {
+			if r.Kind != config.RaiseLevel || r.Field() != "integrations.stripe.level" {
+				t.Errorf("from %q to %q raises %+v", c.was, c.is, r)
+			}
+		}
+	}
+}
+
+// AN AGENT HAS A LEVEL ITS MODULE HAS, and one of a module without any has none.
+func TestAnAgentsLevelIsOneOfItsModules(t *testing.T) {
+	t.Parallel()
+	for level, want := range map[string]string{
+		"": "", "read": "", "admin": "", "owner": `"owner" is no level of Stripe: write "read", "refund" or "admin"`,
+	} {
+		err := levelled(t, level, true, true).ValidateAdmission()
+		if want == "" && err != nil || want != "" && (err == nil || !strings.Contains(err.Error(), want)) {
+			t.Errorf("at %q it is refused with %v, want %q", level, err, want)
+		}
+	}
+	none := connected(t, `integrations: {stripe: {settings: {account: a, secret_key: "${K}", live: true}}}
+roles: [{name: Ada, integrations: {stripe: {enabled: true, level: read}}}]
+`, true)
+	if err := none.ValidateAdmission(); err == nil || !strings.Contains(err.Error(), "Stripe has no levels") {
+		t.Errorf("at a module without levels it is refused with %v", err)
 	}
 }
 
@@ -587,6 +665,22 @@ func TestAConnectionsNameIsJudgedBeforeItsForm(t *testing.T) {
 		}
 		if at != tc.at || !strings.Contains(says, tc.says) || (says == "") != (tc.says == "") {
 			t.Errorf("connecting %s as %s is refused at %q: %q, want %q: %q", tc.installed, tc.name, at, says, tc.at, tc.says)
+		}
+	}
+}
+
+// A CONNECTION'S NAME IS NO OTHER PAGE'S: one a company could connect a module
+// under, so none of the engine's own integrations' and nothing that is no name.
+func TestAConnectionsNameIsNoOtherPages(t *testing.T) {
+	t.Parallel()
+	c := connected(t, "", true)
+	for name, want := range map[string]bool{"stripe": true, "stripe_eu": true, "slack": false, "google_cloud": false,
+		"check_interval_seconds": false, "google": false, "store": false, "stripe-eu": false, "Stripe": false, "../secrets": false, "": false} {
+		if got := config.IsConnectionName(name); got != want {
+			t.Errorf("%q is a connection's name: %v, want %v", name, got, want)
+		}
+		if err := c.CanConnect(name, "stripe"); (err == nil) != want {
+			t.Errorf("a module is connected as %q: %v, want that to be %v", name, err, want)
 		}
 	}
 }

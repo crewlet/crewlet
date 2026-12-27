@@ -146,7 +146,7 @@ func laneCredentials(c *config.Company, cat Catalog, role *config.Role, lane Lan
 	if !ok || len(spec.BoxEnv) == 0 || role == nil || !sealsSeats(c, cat.Kind) {
 		return nil
 	}
-	if d, _ := DesiredOf(role, lane); !d.Enabled {
+	if d, _ := DesiredOf(c, role, lane); !d.Enabled {
 		return nil
 	}
 	handle := strings.TrimSpace(role.IdentityKey())
@@ -362,7 +362,7 @@ func (d BoxDefault) order() (int, string) {
 // beside what v supplies as a [BoxDefaulter].
 func vendorDefaults(c *config.Company, role *config.Role, v Vendor) BoxSet {
 	cat := v.Catalog()
-	if role == nil || !laneOn(cat, role) {
+	if role == nil || !laneOn(c, cat, role) {
 		return BoxSet{}
 	}
 	var set BoxSet
@@ -384,9 +384,9 @@ func vendorDefaults(c *config.Company, role *config.Role, v Vendor) BoxSet {
 // laneOn reports whether role has one of cat's lanes on. Any lane, since what
 // a vendor's box CLI needs follows the seat at the vendor, whether the lane's
 // tool is that CLI, a server beside it, or both.
-func laneOn(cat Catalog, role *config.Role) bool {
+func laneOn(c *config.Company, cat Catalog, role *config.Role) bool {
 	for _, spec := range cat.Lanes {
-		if d, _ := DesiredOf(role, spec.Lane); d.Enabled {
+		if d, _ := DesiredOf(c, role, spec.Lane); d.Enabled {
 			return true
 		}
 	}

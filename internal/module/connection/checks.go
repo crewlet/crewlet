@@ -28,7 +28,7 @@ func (c *Connection) Checks(sender *call.Caller, read Lookup) Checks {
 	out := Checks{Prober: &prober{of: c, sender: sender}, Values: map[string][]string{}}
 	for _, p := range c.Module.Checks {
 		declared := check.Probe{
-			Integration: c.Name, Title: c.Module.Title, Name: p.Name, Said: p.About, Permission: p.Needs,
+			Integration: c.Name, Name: p.Name, Said: p.About, Permission: p.Needs,
 			Credential: "the company's own credentials for " + c.Module.Title, Calls: 1,
 		}
 		for _, f := range p.Fields {
