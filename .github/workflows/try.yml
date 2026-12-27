@@ -14,14 +14,10 @@ jobs:
       fail-fast: false
       matrix:
         what:
-          - 'say ./internal/engine TestARestoredCompanyCountsNo|TestARestoreBesideACluster|TestListingsHeld|TestAWriteFenceReads|TestAWriteAtZeroLands 1'
-          - 'suite ./internal/fixedwait ./cmd/crewlet'
+          - 'say ./internal/engine TestARestoredCompanyCountsNo|TestARestoreBesideACluster|TestListingsHeld|TestAWriteFenceReads|TestAWriteAtZeroLands|TestABackupCovers 1'
           - 'brk39 e1 e2 e3 e4'
-          - 'brk39 e5 e6 e7 g1'
-          - 'flaky 8'
-          - 'on tmp/rebuilt-seeds histp 14000231 14000134'
-          - 'on tmp/rebuilt-seeds histp 14000494 14000355'
-          - 'on tmp/rebuilt-seeds histp 14000323 13000131'
+          - 'brk39 e5 e6 e7'
+          - 'suite ./internal/fixedwait'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -30,7 +26,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: tree
-          ref: c4560943d9a472d8c2faf362419fb1a78b1c3c86
+          ref: 6da08497bc71b662d93fadb38fe959b9dd1c5de6
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
