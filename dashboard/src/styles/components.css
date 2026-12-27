@@ -271,6 +271,12 @@
   background: var(--color-brand-accent);
 }
 
+/* The logo of the module that connects an app, where a vendor's mark would stand. */
+.module-logo {
+  display: block;
+  object-fit: contain;
+}
+
 /* A link that IS a row takes the page's text colour, not the link colour.
    Otherwise every seat name in every list renders in the accent — which is
    identity-colouring by accident, and the accent is reserved for saying where

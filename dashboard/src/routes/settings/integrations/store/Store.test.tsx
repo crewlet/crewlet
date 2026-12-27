@@ -234,7 +234,7 @@ test("a module's logo is drawn as an image and never put into the page", async (
   await open(PAGE);
   await screen.findByRole("heading", { level: 2, name: "Stripe" });
   expect(document.querySelector("script")).toBeNull();
-  expect(document.querySelector<HTMLImageElement>(".int-module-logo")!.src).toMatch(
+  expect(document.querySelector<HTMLImageElement>(".module-logo")!.src).toMatch(
     /^data:image\/svg\+xml,/,
   );
   expect(screen.getByText("It watches payments.")).toBeTruthy();

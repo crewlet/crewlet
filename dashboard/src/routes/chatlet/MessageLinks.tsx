@@ -18,11 +18,10 @@
  *
  * AN ADDRESS OF AN APP THE DASHBOARD KNOWS, rebuilt on a host the company
  * configured, that resolved to no record still unfurls into its mark, name and
- * what the address names
- * (`acme/backend#14`), read from its PARSED host and path, never from
- * words a writer put beside it. Every other address is the address token
- * ([AddressLink]), by the rule a chat message's words are read with (`own`):
- * a writer chooses a message's links, so none opens as written.
+ * what the address names (`acme/backend#14`), read from its PARSED host and
+ * path, never from words a writer put beside it. Every other address is the
+ * address token ([AddressLink]), by the rule a chat message's words are read
+ * with (`own`): a writer chooses a message's links, so none opens as written.
  *
  * AT MOST [MAX_UNFURLS] previews: a message carries up to eight links, and
  * eight previews would bury the words they hang from. The rest are tokens.
@@ -142,7 +141,7 @@ function Unfurled({ links }: { links: readonly string[] }) {
     // ONLY ONE THE DASHBOARD CAN OPEN unfurls: an address it cannot rebuild
     // on the company's host stays the address token, whole and inert, so a
     // reader sees exactly where it would have gone.
-    if (said?.vendor && said.canonical && cards < MAX_UNFURLS) {
+    if (said?.app && said.canonical && cards < MAX_UNFURLS) {
       cards += 1;
       return { kind: "app", link: address, said };
     }
@@ -188,7 +187,7 @@ function Unfurled({ links }: { links: readonly string[] }) {
             return (
               <LinkCard
                 key={key}
-                source={{ name: d.said.kind ?? d.said.label, mark: addressMark(d.said, "xs") }}
+                source={{ name: d.said.app?.name ?? d.said.label, mark: addressMark(d.said, "xs") }}
                 title={d.said.label}
                 address={d.link}
                 href={d.said.canonical ?? undefined}

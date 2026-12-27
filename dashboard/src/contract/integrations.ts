@@ -351,7 +351,7 @@ export interface LinkForm {
 }
 
 /** An app that a module connects, as links to it are drawn (`queries.LinkApp`). */
-export interface LinkApp {
+interface LinkApp {
   title: string;
   /** An SVG file, the module's author's; empty where the module's package could not be read. */
   logo: string;
