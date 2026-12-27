@@ -1,6 +1,7 @@
 package module
 
 import (
+	"maps"
 	"slices"
 	"time"
 
@@ -71,18 +72,12 @@ type Proof struct {
 	Part   string
 	Query  string
 
-	// Hash, Value and Signs are an [ProofHMAC]'s: the hash, how the
-	// signature is written ({hex} or {base64}), and the text it covers.
-	Hash  Hash
-	Value Template
-	Signs Template
+	// HMAC is a [ProofHMAC]'s signature. Every kind has its Secret.
+	HMAC
 
 	// Time is when the vendor signed, which makes an old delivery useless to
 	// whoever copied it. Nil where the vendor signs no time.
 	Time *ProofTime
-
-	// Secret is the one place holding the secret.
-	Secret Template
 }
 
 // ProofKind is a scheme of proof.
@@ -102,24 +97,6 @@ var ProofKinds = []ProofKind{ProofHMAC, ProofToken, ProofStandard}
 
 // Valid reports whether k is a scheme this build knows.
 func (k ProofKind) Valid() bool { return slices.Contains(ProofKinds, k) }
-
-// Hash is the hash of an HMAC.
-type Hash string
-
-// The hashes a vendor's HMAC may use.
-const (
-	SHA256 Hash = "sha256"
-	SHA512 Hash = "sha512"
-	// SHA1 is still what some vendors sign with. An HMAC does not rest on
-	// what SHA-1 lost.
-	SHA1 Hash = "sha1"
-)
-
-// Hashes is every one.
-var Hashes = []Hash{SHA256, SHA512, SHA1}
-
-// Valid reports whether h is one this build knows.
-func (h Hash) Valid() bool { return slices.Contains(Hashes, h) }
 
 // ProofTime is where the time of signing stands, read by [Moment], and how old
 // one may be.
@@ -190,17 +167,13 @@ func (a at) webhook() *Webhook {
 func (a at) proof() Proof {
 	var p Proof
 	a.r.proof = a
-	signed := spot{own: []string{"body", "time", "address"}, headers: true}
-	a.object(keys{
+	// An optional secret is a webhook a company may leave alone.
+	known := p.HMAC.keys(spot{own: []string{"body", "time", "address"}, headers: true}, spot{half: agentHalf, alone: true})
+	maps.Copy(known, keys{
 		"kind":   func(v at) { p.Kind = oneOf(v, ProofKinds) },
 		"header": func(v at) { p.Header = v.phrase(maxLabel) },
 		"part":   func(v at) { p.Part = v.phrase(MaxName) },
 		"query":  func(v at) { p.Query = v.phrase(MaxName) },
-		"hash":   func(v at) { p.Hash = oneOf(v, Hashes) },
-		"value":  func(v at) { p.Value = v.template(maxLabel, spot{own: []string{"hex", "base64"}}) },
-		"signs":  func(v at) { p.Signs = v.template(maxValue, signed) },
-		// An optional secret is a webhook a company may leave alone.
-		"secret": func(v at) { p.Secret = v.template(maxLabel, spot{half: agentHalf, secrets: true, alone: true}) },
 		"time": func(v at) {
 			t := &ProofTime{}
 			v.object(keys{
@@ -213,7 +186,8 @@ func (a at) proof() Proof {
 			}
 			p.Time = t
 		},
-	}, "kind", "secret")
+	})
+	a.object(known, "kind", "secret")
 
 	hmac := p.Hash != "" || !p.Value.IsZero() || !p.Signs.IsZero() || p.Time != nil || p.Part != ""
 	switch p.Kind {
@@ -224,8 +198,6 @@ func (a at) proof() Proof {
 		}
 		signsTime := slices.Contains(p.Signs.Places(), "time")
 		switch {
-		case len(p.Value.Places()) != 1:
-			a.fail("has a value that is not one signature: it holds {hex} or {base64}, once")
 		case !slices.Contains(p.Signs.Places(), "body"):
 			a.fail("does not sign {body}, so a copied signature would carry any event")
 		case signsTime != (p.Time != nil):
@@ -239,9 +211,6 @@ func (a at) proof() Proof {
 		if p.Header != "" || p.Query != "" || hmac {
 			a.fail("is the standard scheme, which says everything but the secret")
 		}
-	}
-	if _, only := p.Secret.Only(); !only && !p.Secret.IsZero() {
-		a.fail("has a secret that is more than one place such as {company.signing_secret}")
 	}
 	return p
 }

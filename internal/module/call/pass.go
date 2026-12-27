@@ -146,6 +146,8 @@ func (c *Caller) judge(ctx context.Context, r Passed) (u *url.URL, given bool, e
 		return nil, false, unsent("the address is none: %s", bare(err))
 	case u.User != nil, u.Fragment != "", u.Host == "":
 		return nil, false, unsent("the address must be a host, a path and a query, and nothing else")
+	case module.Steps(u.Path):
+		return nil, false, unsent("the address has a part of its path that is only dots")
 	}
 	reaches, given, err := c.def.Reaches(u, c.values(ctx, nil, For{}))
 	switch {
@@ -157,6 +159,9 @@ func (c *Caller) judge(ctx context.Context, r Passed) (u *url.URL, given bool, e
 	if a != nil {
 		if name := clash(a, r, u); name != "" {
 			return nil, false, unsent("the request writes %q itself, which %q adds", name, a.Name)
+		}
+		if err = wire(a, u); err != nil {
+			return nil, false, err
 		}
 	}
 	return u, given, nil
@@ -170,14 +175,7 @@ func clash(a *module.Auth, r Passed, u *url.URL) string {
 			return f.Name
 		}
 	}
-	headers := make([]string, 0, len(a.Headers)+1)
-	for _, f := range a.Headers {
-		headers = append(headers, f.Name)
-	}
-	if a.Basic != nil {
-		headers = append(headers, "Authorization")
-	}
-	for _, name := range headers {
+	for _, name := range a.Writes() {
 		if len(r.Header.Values(name)) > 0 {
 			return name
 		}
@@ -187,20 +185,21 @@ func clash(a *module.Auth, r Passed, u *url.URL) string {
 
 // countersign is a program's request signed, ready to go out.
 func (c *Caller) countersign(ctx context.Context, r Passed, u *url.URL, given bool, o outgoing, passed bool) (*prepared, error) {
+	to := *u // which the next try begins with again
 	p := &prepared{
-		method: r.Method, shown: o.shown, given: given, writes: o.writes, account: o.account,
+		method: r.Method, to: &to, given: given, writes: o.writes, account: o.account,
 		header: r.Header.Clone(), body: r.Body, room: r.Room, passed: passed,
 	}
 	if p.header == nil {
 		p.header = http.Header{}
 	}
-	query := url.Values{}
-	if a := c.auths[r.As]; a != nil {
+	values, a := c.values(ctx, p, For{Agent: r.Agent, brought: r.Brought}), c.auths[r.As]
+	if a != nil {
 		form, object, err := bodyFor(a, r.Body)
 		if err != nil {
 			return nil, err
 		}
-		body, err := c.sign(a, p, c.values(ctx, p, For{Agent: r.Agent, brought: r.Brought}), query, form, object)
+		body, err := c.sign(a, p, values, url.Values{}, form, object)
 		if err != nil {
 			return nil, fmt.Errorf("signing it as %s: %w", a.Name, err)
 		}
@@ -213,7 +212,7 @@ func (c *Caller) countersign(ctx context.Context, r Passed, u *url.URL, given bo
 			p.body = []byte(form.Encode())
 		}
 	}
-	return p.finish(u.String(), query)
+	return c.finish(a, p, values)
 }
 
 // bodyFor is a program's body taken apart, for an auth that adds to it.
