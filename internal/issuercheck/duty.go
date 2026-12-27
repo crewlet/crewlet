@@ -161,10 +161,10 @@ type Duty struct {
 	probed int
 
 	// doubt is the sign-in whose silence may be its own: the next ask is about somebody
-	// else ([Duty.witness]). checked is whether that one brought no answer either, so the
-	// trouble is the issuer's until a good answer comes.
-	doubt   uuid.UUID
-	checked bool
+	// else ([Duty.witness]). once is whether that one brought no answer either, and checked
+	// whether one more didn't, so the trouble is the issuer's until a good answer comes.
+	doubt         uuid.UUID
+	once, checked bool
 
 	// unkept are the answers the store hasn't taken yet: one batch's at most, since
 	// nobody is asked meanwhile. LOSING THE LEASE KEEPS THEM, each being the only token
@@ -212,6 +212,9 @@ type try struct {
 	first   fleettime.Proved
 	away    bool
 	version uint64
+
+	// after is when the first refusal since a good answer about somebody else came.
+	after fleettime.Proved
 
 	// own is a silence about this one alone ([Duty.settle]), and given whether the
 	// sign-in had its chance ([Duty.bad]).
@@ -344,7 +347,9 @@ func (d *Duty) good() {
 }
 
 // over ends the run alone.
-func (d *Duty) over() { d.run, d.handed, d.checked = fleettime.Proved{}, false, false }
+func (d *Duty) over() {
+	d.run, d.handed, d.once, d.checked = fleettime.Proved{}, false, false, false
+}
 
 // long is whether what this holding has had since then lasts long enough to hand on.
 func (d *Duty) long(since time.Time) bool {
@@ -521,28 +526,37 @@ func (d *Duty) given(s *signIn) bool {
 }
 
 // bad takes in an ask about s that came to no good answer, last being the last good one
-// about anybody BEFORE it. s had its chance where such answers began [handsOnAfter] ago
-// at least and
-//   - the issuer refuses it, or was silent about it alone [asksOfOne] times, having
-//     given a good answer about somebody in between. One that comes after this ask doesn't
-//     count: then the issuer has only just recovered, and s wasn't asked about since.
-//   - this node can't open its token, another could have had the lease meanwhile, and the
-//     token is the same.
+// about anybody BEFORE it: one after it doesn't count, since the issuer has then only just
+// recovered. s had its chance [handsOnAfter] after
+//   - the first refusal that followed a good answer, with another one since: the refusals
+//     before may belong to a stop the issuer is only coming back from;
+//   - the first of [asksOfOne] silences about it alone, which it is ALONE only while a good
+//     answer has come since that first one: with everybody else signed out nobody else
+//     shows it, and the silence is the issuer's again;
+//   - the first time its token didn't open here, where it is still the same one and another
+//     node could have had the lease.
 func (d *Duty) bad(s *signIn, said word, last fleettime.Proved) try {
 	t := d.tried[s.id]
 	if t.bad != said || said == wordSealed && t.version != s.record.Version {
 		t.bad, t.times, t.first = said, 0, d.o.Fleet.Proved()
 		t.away, t.version, t.own, t.given = false, s.record.Version, false, false
+		t.after = fleettime.Proved{}
 	}
 	t.times++
-	chance := last.After(t.first)
+	chance, from := last.After(t.first), t.first
+	t.own = t.own && chance
 	switch said {
 	case wordSealed:
 		chance = t.away
 	case wordSilent:
-		chance = chance && t.own && t.times >= asksOfOne
+		chance = t.own && t.times >= asksOfOne
+	case wordRefused:
+		if chance && t.after.IsZero() {
+			t.after = d.o.Fleet.Proved()
+		}
+		chance, from = chance && last.After(t.after), t.after
 	}
-	t.given = t.given || chance && !t.first.Fresh(d.o.Fleet, handsOnAfter)
+	t.given = t.given || chance && !from.Fresh(d.o.Fleet, handsOnAfter)
 	return t
 }
 
@@ -573,9 +587,10 @@ func (d *Duty) witness(all []*signIn) *signIn {
 
 // settle takes in what the witness brought. AN ANSWER, and the silence is the doubted
 // one's own: it is asked about after everybody else from here on, where asking about it
-// alone would let the others' tokens die. NONE, and it is the issuer's, or this node's way
-// to it: the doubted one is asked about again, no other token is risked for that, and
-// whoever stood last for a silence of their own is asked about in turn again.
+// alone would let the others' tokens die. NONE, and one more is asked, since the first may
+// be somebody the issuer is silent about too. None again, and it is the issuer's, or this
+// node's way to it: the doubted one is asked about again and no other token is risked.
+// Whoever stood last for a silence of their own is asked about in turn again.
 func (d *Duty) settle(heard map[word]bool) {
 	switch {
 	case heard[wordGood] || heard[wordOver] || heard[wordLost]:
@@ -583,7 +598,7 @@ func (d *Duty) settle(heard map[word]bool) {
 		t.own = true
 		d.tried[d.doubt] = t
 	case heard[wordSilent] || heard[wordRefused] || heard[wordSealed]:
-		d.checked = true
+		d.once, d.checked = true, d.once
 		for id, t := range d.tried {
 			t.own = false
 			d.tried[id] = t
