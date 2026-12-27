@@ -137,6 +137,11 @@ func worstFiles(t testing.TB, length int) map[string]func() []byte {
 				"xl/sharedStrings.xml": `<sst` + excelNames + `><si>` + strings.Repeat(`<t>`+strings.Repeat("a ", 400_000)+`</t>`, 10) + `</si></sst>`,
 			})
 		},
+		"a long format that all numbers have": func() []byte {
+			return book("<sheetData><row>"+strings.Repeat(`<c s="1"><v>1</v></c>`, 500_000)+"</row></sheetData>", map[string]string{
+				"xl/styles.xml": `<styleSheet` + excelNames + `><numFmts><numFmt numFmtId="164" formatCode="0` + strings.Repeat("_x", 250_000) + `"/></numFmts><cellXfs><xf/>` + strings.Repeat(`<xf numFmtId="164"/>`, 10_000) + `</cellXfs></styleSheet>`,
+			})
+		},
 		"hidden columns of a table": func() []byte {
 			return book("<cols>"+strings.Repeat(`<col min="9" max="9" hidden="1"/>`, 200_000)+"</cols><sheetData>"+strings.Repeat(`<row><c><v>1</v></c></row>`, 200_000)+"</sheetData>", nil)
 		},

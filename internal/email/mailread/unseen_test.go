@@ -105,6 +105,7 @@ func TestWhatAPersonDoesNotSeeIsMarkedInFilesToo(t *testing.T) {
 		"a cell in the theme's white":  {"a.xlsx", book(secret("2")), book(secret("0")), same},
 		"a cell in small letters":      {"a.xlsx", book(secret("3")), book(secret("0")), tiny},
 		"a text that its format hides": {"a.xlsx", book(secret("4")), book(secret("8")), none},
+		"one that it writes over":      {"a.xlsx", book(secret("14")), book(secret("13")), none},
 		"a piece of a cell in white":   {"a.xlsx", book(cells(`<c r="A1" t="s"><v>3</v></c>`)), book(cells(`<c r="A1" s="6" t="s"><v>3</v></c>`)), same},
 
 		"a slide that is passed over":    {"a.pptx", slidesOf(t, strings.Replace(slide(shape("", "", "SECRET")), "<p:sld", `<p:sld show="0"`, 1), nil), slidesOf(t, strings.Replace(slide(shape("", "", "SECRET")), "<p:sld", `<p:sld show="1"`, 1), nil), none},

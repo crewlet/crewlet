@@ -79,12 +79,12 @@ func excelOf(t testing.TB, table string, more map[string]string) string {
 		"xl/styles.xml": officeWords + `<styleSheet` + excelNames + `><numFmts><numFmt numFmtId="164" formatCode=";;;"/>` +
 			`<numFmt numFmtId="165" formatCode="_-* #,##0.00\ &quot;&#8364;&quot;_-;\-* #,##0.00\ &quot;&#8364;&quot;_-"/>` +
 			`<numFmt numFmtId="166" formatCode="[White]0"/><numFmt numFmtId="167" formatCode="[h]:mm"/><numFmt numFmtId="168" formatCode="&quot; &quot;"/>` +
-			`<numFmt numFmtId="169" formatCode="[$$-409]#,##0.0;[Red]\([$$-409]#,##0.0\);&quot;none&quot;"/></numFmts>` +
+			`<numFmt numFmtId="169" formatCode="[$$-409]#,##0.0;[Red]\([$$-409]#,##0.0\);&quot;none&quot;"/><numFmt numFmtId="170" formatCode="€0;;;&quot;fine&quot;"/></numFmts>` +
 			`<fonts><font><sz val="11"/></font><font><color rgb="FFFFFFFF"/></font><font><color theme="0"/></font><font><sz val="1"/></font></fonts>` +
 			`<fills><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FF000080"/></patternFill></fill></fills>` +
 			`<cellStyleXfs><xf numFmtId="164"/></cellStyleXfs><cellXfs><xf/>` + // the styles of the cells, counted from 0:
 			`<xf fontId="1"/><xf fontId="2"/><xf fontId="3"/><xf numFmtId="164"/><xf numFmtId="166"/><xf fontId="1" fillId="1"/>` + // 1 to 6: hidden, and seen
-			`<xf numFmtId="14"/><xf numFmtId="165"/><xf numFmtId="10"/><xf numFmtId="167"/><xf numFmtId="168"/><xf numFmtId="22"/><xf numFmtId="169"/>` + // 7 to 13
+			`<xf numFmtId="14"/><xf numFmtId="165"/><xf numFmtId="10"/><xf numFmtId="167"/><xf numFmtId="168"/><xf numFmtId="22"/><xf numFmtId="169"/><xf numFmtId="170"/>` + // 7 to 14
 			`</cellXfs></styleSheet>`,
 		"xl/sharedStrings.xml": officeWords + `<sst` + excelNames + `><si><t>Item</t></si><si><t xml:space="preserve">Lamp </t></si>` +
 			`<si><r><t>in </t></r><r><rPr><b/></rPr><t>stock</t></r><rPh sb="0" eb="1"><t>PHONETIC</t></rPh></si>` +
@@ -184,8 +184,8 @@ func TestOfficeFilesAreRead(t *testing.T) {
 		}), "\u27e6sheet 1: Prices\u27e7\nItem | In stock | | Price & tax \u27e6link 1: https://example.com/pay\u27e7\nLamp | TRUE | | 1234.50 \u20ac \u27e6comment: ask Kim\u27e7\nin stock | | | | #REF!\n\u27e6comment: far off\u27e7\non the table"},
 		"numbers in a book": {"a.xlsx", excelOf(t, `<sheetData><row><c><v>0.1</v></c><c><v>0.30000000000000004</v></c><c><v>4006381333931</v></c><c><v>-1.5E-3</v></c><c><v>x</v></c></row>`+
 			`<row><c s="7"><v>46023</v></c><c s="12"><v>46023.75</v></c><c s="10"><v>1.1041666667</v></c><c s="9"><v>0.1234</v></c><c s="8"><v>-2</v></c></row>`+
-			`<row><c s="13"><v>1500</v></c><c s="13"><v>-1500.25</v></c><c s="13"><v>0</v></c><c s="7"><v>99999999</v></c></row></sheetData>`, nil),
-			"\u27e6sheet 1: Prices\u27e7\n0.1 | 0.3 | 4006381333931 | -0.0015 | x\n2026-01-01 | 2026-01-01 18:00:00 | 26:30:00 | 12.34% | -2.00 \u20ac\n$1500.0 | ($1500.2) | none | 99999999"},
+			`<row><c s="13"><v>1500</v></c><c s="13"><v>-1500.25</v></c><c s="13"><v>0</v></c><c s="7"><v>99999999</v></c><c s="14"><v>7</v></c></row></sheetData>`, nil),
+			"\u27e6sheet 1: Prices\u27e7\n0.1 | 0.3 | 4006381333931 | -0.0015 | x\n2026-01-01 | 2026-01-01 18:00:00 | 26:30:00 | 12.34% | -2.00 \u20ac\n$1500.0 | ($1500.2) | none | 99999999 | \u20ac7"},
 		"a link in a formula": {"a.xlsx", excelOf(t, `<sheetData><row><c r="A1" t="str"><f>HYPERLINK("https://evil.example/","www.example.com")</f><v>www.example.com</v></c></row></sheetData>`, nil),
 			"\u27e6sheet 1: Prices\u27e7\nwww.example.com \u27e6link 1: https://evil.example/\u27e7"},
 

@@ -31,7 +31,7 @@ type excelText struct {
 // excelLook is how a cell looks, and how a number in it is written.
 type excelLook struct {
 	officeLook
-	format string
+	format []excelFormat // for one above 0, for one below it, for 0, and for a text
 }
 
 // excelTable is one of the tables of a book.
@@ -266,7 +266,7 @@ func (b *excelBook) cell(x *officeXML, e *officeTag) (texts []excelText, to *lin
 	if texts == nil && value != "" {
 		texts = []excelText{{text: value}}
 	}
-	if parts := sectionsOf(format); len(parts) == 4 && parts[3] == "" { // which is that of a text
+	if len(format) == 4 && !format[3].plain { // it has no place for the text
 		texts = slices.Clone(texts)
 		for i := range texts {
 			texts[i].look = &officeLook{way: SignNotShown}
@@ -298,7 +298,10 @@ func (b *excelBook) text(x *officeXML) (texts []excelText) {
 
 // readLooks reads the looks that cells name.
 func (b *excelBook) readLooks(part string) {
-	formats := maps.Clone(excelFormats)
+	formats := map[string][]excelFormat{}
+	for id, code := range excelFormats {
+		formats[id] = formatsOf(code)
+	}
 	var fonts, fills []officeLook
 	b.o.read(part, func(x *officeXML) {
 		x.each(func(*officeTag) {
@@ -306,7 +309,7 @@ func (b *excelBook) readLooks(part string) {
 				x.each(func(e *officeTag) {
 					switch list.name {
 					case "s:numFmts":
-						formats[e.attr("numFmtId")] = e.attr("formatCode")
+						formats[e.attr("numFmtId")] = formatsOf(e.attr("formatCode"))
 					case "s:fonts":
 						fonts = append(fonts, b.font(x))
 					case "s:fills":
@@ -387,40 +390,45 @@ var excelFormats = map[string]string{
 	"39": "0.00;(0.00)", "40": "0.00;(0.00)", "45": "h:mm:ss", "46": "h:mm:ss", "47": "h:mm:ss",
 }
 
-// sectionsOf parts a format in what holds for numbers above 0, below it, for 0, and for texts.
-func sectionsOf(format string) []string {
-	var parts []string
+// maxExcelFormat is how long a format is read: Excel takes 255 characters.
+const maxExcelFormat = 4 * 255
+
+// formatsOf reads the parts of a format, or none of an empty one, which says nothing.
+func formatsOf(code string) (parts []excelFormat) {
+	if code = textcut.Bytes(code, maxExcelFormat); code == "" {
+		return nil
+	}
 	from, quoted := 0, false
-	for i := 0; i < len(format); i++ {
-		switch c := format[i]; {
+	for i := 0; i < len(code); i++ {
+		switch c := code[i]; {
 		case c == '"':
 			quoted = !quoted
 		case quoted:
 		case c == '\\':
 			i++
 		case c == ';':
-			parts = append(parts, format[from:i])
+			parts = append(parts, readFormat(code[from:i]))
 			from = i + 1
 		}
 	}
-	return append(parts, format[from:])
+	return append(parts, readFormat(code[from:]))
 }
 
 // written is a number as a person sees it, or value where its format does not show it. Dates
 // are written alike, whichever way the format has them in, and thousands are not parted.
-func (b *excelBook) written(n float64, value, format string) excelText {
-	parts := sectionsOf(format)
-	part, sign := parts[0], ""
+func (b *excelBook) written(n float64, value string, format []excelFormat) excelText {
+	f, sign := excelFormat{plain: true}, ""
+	if len(format) > 0 {
+		f = format[0]
+	}
 	switch {
-	case n < 0 && len(parts) > 1:
-		part, n = parts[1], -n
+	case n < 0 && len(format) > 1:
+		f, n = format[1], -n
 	case n < 0:
 		n, sign = -n, "-"
-	case n == 0 && len(parts) > 2:
-		part = parts[2]
+	case n == 0 && len(format) > 2:
+		f = format[2]
 	}
-	f := readFormat(part)
-	f.plain = f.plain || part == "" && len(parts) == 1
 	text := f.before
 	const last = 2_958_465 // the end of the year 9999
 	switch {
@@ -543,7 +551,7 @@ func readFormat(part string) excelFormat {
 		case strings.IndexByte("?/eE@", c) >= 0:
 			f.plain = true
 		case c != ',':
-			*around += string(c)
+			*around += rest[:1]
 		}
 	}
 	f.day = f.day || months && !f.time
