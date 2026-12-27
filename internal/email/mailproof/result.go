@@ -205,12 +205,13 @@ type Proof struct {
 // proves is whether p proves the writer.
 func (p Proof) proves() Answer { return p.Verdict.holds().and(p.Aligned) }
 
-// valid is whether p is one that there can be for a writer at that domain.
-func (p Proof) valid(writer string) bool {
+// valid is whether p is one that there can be for a writer at that domain. relaxed is
+// whether his DMARC record takes a proof from another domain of his owner's.
+func (p Proof) valid(writer string, relaxed bool) bool {
 	domain, err := mailtext.ParseDomain(p.Domain)
 	known := related(p.Domain, writer)
-	return p.Verdict.Valid() && p.Aligned.Valid() && (p.Domain == "" || err == nil && domain == p.Domain) &&
-		(known == Unknown || p.Aligned == known)
+	return p.Verdict.Valid() && p.Aligned.Valid() && (p.Domain == "" && p.Verdict.holds() == No || err == nil && domain == p.Domain) &&
+		(p.Aligned == known || known == Unknown && (p.Aligned != Yes || relaxed))
 }
 
 // Result is what [Check] found out about one message.
@@ -303,19 +304,24 @@ func (r Result) unproven(header mailtext.Header, over [][]string) (open []Line) 
 	return open
 }
 
-// Valid reports whether r is one that [Check] can give: each part is one there is, and the
-// sum is what the parts come to. It is for whoever gets r from the process that read the
-// message, since a stranger wrote what that process reads.
+// Valid reports whether r can be what [Check] found: each part is one there is, the parts
+// fit each other, and the sum is what they come to. It is for whoever gets r from the
+// process that read the message, since a stranger wrote what that process reads. That the
+// parts are true it does not say: whoever has taken the process over can make up some that
+// fit.
 func (r Result) Valid() bool {
 	if slices.Contains(early, r.Reason) {
 		return reflect.DeepEqual(r, unread(r.Reason))
 	}
-	writer := r.Writer.Domain()
+	writer, record := r.Writer.Domain(), r.DMARC != DMARC{}
+	others := []string{r.Shown.Key(), r.Sender.Key(), r.ReplyTo.Key()}
 	unproven := slices.DeleteFunc(slices.Clone(Lines), func(l Line) bool { return !slices.Contains(r.Unproven, l) })
-	return !r.Writer.IsZero() && len(r.Name) <= maxName && r.Name == visible(r.Name) &&
-		r.SPF.valid(writer) && len(r.Signatures) <= MaxSignatures &&
-		!slices.ContainsFunc(r.Signatures, func(s Proof) bool { return !s.valid(writer) }) &&
-		(r.DMARC == DMARC{} || r.DMARC.Policy.Valid() && within(writer, r.DMARC.Domain)) &&
+	return !r.Writer.IsZero() && len(r.Name) <= maxName && r.Name == visible(r.Name) && !slices.Contains(others, r.Writer.Key()) &&
+		r.SPF.valid(writer, record && !r.DMARC.StrictSPF) && r.SPF.Verdict != VerdictPolicy && len(r.Signatures) <= MaxSignatures &&
+		!slices.ContainsFunc(r.Signatures, func(s Proof) bool {
+			return !s.valid(writer, record && !r.DMARC.StrictDKIM) || s.Verdict == VerdictNone || s.Verdict == VerdictSoftFail
+		}) &&
+		(!record || r.DMARC.Policy.Valid() && within(writer, r.DMARC.Domain)) &&
 		slices.Equal(r.Unproven, unproven) && (len(unproven) == 0 || r.Proven == Yes && r.SPF.proves() != Yes) &&
 		reflect.DeepEqual(r, r.sum(r.Reason == ReasonTooManyQuestions))
 }

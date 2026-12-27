@@ -682,31 +682,55 @@ func TestAResultThatCheckCannotGiveIsRefused(t *testing.T) {
 		return func(r *mailproof.Result) { r.Signatures = proofs }
 	}
 	pass := mailproof.Proof{Domain: "example.com", Verdict: mailproof.VerdictPass, Aligned: mailproof.Yes}
+	// Another domain of the same owner's, which counts by the record alone.
+	below := mailproof.Proof{Domain: "mail.example.com", Verdict: mailproof.VerdictPass, Aligned: mailproof.Yes}
+	signedBelow, sentBelow := proven, unproven
+	signedBelow.Signatures = []mailproof.Proof{below}
+	sentBelow.SPF, sentBelow.Proven, sentBelow.Reason, sentBelow.Domain = below, mailproof.Yes, "", "example.com"
+	if !signedBelow.Valid() || !sentBelow.Valid() {
+		t.Fatalf("the cases are none: %+v, %+v", signedBelow, sentBelow)
+	}
 	for name, c := range map[string]struct {
 		r   mailproof.Result
 		lie func(*mailproof.Result)
 	}{
-		"nothing at all":             {mailproof.Result{}, func(*mailproof.Result) {}},
-		"another writer":             {proven, func(r *mailproof.Result) { r.Writer = other }},
-		"another domain":             {proven, func(r *mailproof.Result) { r.Domain = "example.org" }},
-		"no writer":                  {proven, func(r *mailproof.Result) { r.Writer = mailtext.Address{} }},
-		"both proofs":                {proven, func(r *mailproof.Result) { r.Both = mailproof.Yes }},
-		"proven for a reason":        {proven, func(r *mailproof.Result) { r.Reason = mailproof.ReasonNoAnswer }},
-		"proven by nothing":          {proven, signed()},
-		"by one that failed":         {proven, signed(mailproof.Proof{Domain: "example.com", Verdict: mailproof.VerdictFail, Aligned: mailproof.Yes})},
-		"by another domain":          {proven, signed(mailproof.Proof{Domain: "example.net", Verdict: mailproof.VerdictPass, Aligned: mailproof.Yes})},
-		"by nobody":                  {proven, signed(mailproof.Proof{Verdict: mailproof.VerdictPass, Aligned: mailproof.Yes})},
-		"and by a domain that is no": {proven, signed(pass, mailproof.Proof{Domain: "a b", Verdict: mailproof.VerdictFail, Aligned: mailproof.No})},
-		"and by one in capitals":     {proven, signed(pass, mailproof.Proof{Domain: "Example.net", Verdict: mailproof.VerdictFail, Aligned: mailproof.No})},
-		"and by an unknown verdict":  {proven, signed(pass, mailproof.Proof{Domain: "example.net", Verdict: "good", Aligned: mailproof.No})},
-		"by six":                     {proven, signed(slices.Repeat([]mailproof.Proof{pass}, 6)...)},
-		"a verdict nobody knows":     {proven, func(r *mailproof.Result) { r.SPF.Verdict = "good" }},
-		"an answer nobody knows":     {proven, func(r *mailproof.Result) { r.SPF.Domain, r.SPF.Aligned = "mail.example.com", "maybe" }},
-		"a policy nobody knows":      {proven, func(r *mailproof.Result) { r.DMARC.Policy = "kill" }},
-		"a record from elsewhere":    {proven, func(r *mailproof.Result) { r.DMARC.Domain = "ample.com" }},
-		"lines it knows nobody has":  {proven, func(r *mailproof.Result) { r.Unproven = []mailproof.Line{"x-other"} }},
-		"lines out of order":         {proven, func(r *mailproof.Result) { r.Unproven = []mailproof.Line{mailproof.LineTo, mailproof.LineDate} }},
-		"a line twice":               {proven, func(r *mailproof.Result) { r.Unproven = []mailproof.Line{mailproof.LineTo, mailproof.LineTo} }},
+		"nothing at all":                        {mailproof.Result{}, func(*mailproof.Result) {}},
+		"another writer":                        {proven, func(r *mailproof.Result) { r.Writer = other }},
+		"another domain":                        {proven, func(r *mailproof.Result) { r.Domain = "example.org" }},
+		"no writer":                             {proven, func(r *mailproof.Result) { r.Writer = mailtext.Address{} }},
+		"both proofs":                           {proven, func(r *mailproof.Result) { r.Both = mailproof.Yes }},
+		"proven for a reason":                   {proven, func(r *mailproof.Result) { r.Reason = mailproof.ReasonNoAnswer }},
+		"proven by nothing":                     {proven, signed()},
+		"by one that failed":                    {proven, signed(mailproof.Proof{Domain: "example.com", Verdict: mailproof.VerdictFail, Aligned: mailproof.Yes})},
+		"by another domain":                     {proven, signed(mailproof.Proof{Domain: "example.net", Verdict: mailproof.VerdictPass, Aligned: mailproof.Yes})},
+		"by nobody":                             {proven, signed(mailproof.Proof{Verdict: mailproof.VerdictPass, Aligned: mailproof.Yes})},
+		"signed by its owner, without a record": {signedBelow, func(r *mailproof.Result) { r.DMARC = mailproof.DMARC{} }},
+		"signed by its owner, where its record is strict": {signedBelow, func(r *mailproof.Result) { r.DMARC.StrictDKIM = true }},
+		"sent by its owner, without a record":             {sentBelow, func(r *mailproof.Result) { r.DMARC = mailproof.DMARC{} }},
+		"sent by its owner, where its record is strict":   {sentBelow, func(r *mailproof.Result) { r.DMARC.StrictSPF = true }},
+		"and by a server that is nobody's": {proven, func(r *mailproof.Result) {
+			r.SPF = mailproof.Proof{Verdict: mailproof.VerdictPass, Aligned: mailproof.No}
+		}},
+		"and by a verdict SPF does not have": {proven, func(r *mailproof.Result) { r.SPF.Verdict = mailproof.VerdictPolicy }},
+		"and by one that only SPF has":       {proven, signed(pass, mailproof.Proof{Domain: "example.net", Verdict: mailproof.VerdictSoftFail, Aligned: mailproof.No})},
+		"and by none, which only SPF has":    {proven, signed(pass, mailproof.Proof{Domain: "example.net", Verdict: mailproof.VerdictNone, Aligned: mailproof.No})},
+		"the writer as somebody else":        {proven, func(r *mailproof.Result) { r.Shown = r.Writer }},
+		"the writer as the sender":           {proven, func(r *mailproof.Result) { r.Sender = r.Writer }},
+		"the writer as who gets answers":     {proven, func(r *mailproof.Result) { r.ReplyTo = r.Writer }},
+		"and by a domain that is no":         {proven, signed(pass, mailproof.Proof{Domain: "a b", Verdict: mailproof.VerdictFail, Aligned: mailproof.No})},
+		"and by one in capitals":             {proven, signed(pass, mailproof.Proof{Domain: "Example.net", Verdict: mailproof.VerdictFail, Aligned: mailproof.No})},
+		"and by an unknown verdict":          {proven, signed(pass, mailproof.Proof{Domain: "example.net", Verdict: "good", Aligned: mailproof.No})},
+		"by six":                             {proven, signed(slices.Repeat([]mailproof.Proof{pass}, 6)...)},
+		"a verdict nobody knows":             {proven, func(r *mailproof.Result) { r.SPF.Verdict = "good" }},
+		"an answer nobody knows":             {proven, func(r *mailproof.Result) { r.SPF.Domain, r.SPF.Aligned = "mail.example.com", "maybe" }},
+		"a policy nobody knows":              {proven, func(r *mailproof.Result) { r.DMARC.Policy = "kill" }},
+		"a record from elsewhere":            {proven, func(r *mailproof.Result) { r.DMARC.Domain = "ample.com" }},
+		"lines it knows nobody has":          {proven, func(r *mailproof.Result) { r.Unproven = []mailproof.Line{"x-other"} }},
+		"lines out of order":                 {proven, func(r *mailproof.Result) { r.Unproven = []mailproof.Line{mailproof.LineTo, mailproof.LineDate} }},
+		"a line twice":                       {proven, func(r *mailproof.Result) { r.Unproven = []mailproof.Line{mailproof.LineTo, mailproof.LineTo} }},
+		"lines that its server proves": {proven, func(r *mailproof.Result) {
+			r.SPF, r.Both, r.Unproven = pass, mailproof.Yes, []mailproof.Line{mailproof.LineTo}
+		}},
 		"lines of an unproven one":   {unproven, func(r *mailproof.Result) { r.Unproven = []mailproof.Line{mailproof.LineTo} }},
 		"a name in two lines":        {proven, func(r *mailproof.Result) { r.Name = "Ada\nBob" }},
 		"a name as long as a letter": {proven, func(r *mailproof.Result) { r.Name = strings.Repeat("a", 255) }},
