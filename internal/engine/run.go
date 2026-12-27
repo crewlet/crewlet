@@ -88,6 +88,7 @@ import (
 	"github.com/crewlet/crewlet/internal/seat/placement"
 	"github.com/crewlet/crewlet/internal/seataccess"
 	"github.com/crewlet/crewlet/internal/secrets"
+	"github.com/crewlet/crewlet/internal/selfprofile"
 	"github.com/crewlet/crewlet/internal/setup"
 	sshint "github.com/crewlet/crewlet/internal/ssh"
 	"github.com/crewlet/crewlet/internal/statelog"
@@ -468,6 +469,8 @@ type Engine struct {
 
 	// runningHere is what runs on that machine, for everybody who asks at once ([Engine.ownPrograms]).
 	runningHere shared[machine.Programs]
+	// profiling is what this engine is busy with, likewise ([Engine.ownProfile]).
+	profiling shared[selfprofile.Profile]
 
 	// errorCounts is what this node logged at error, by name, over the last hour
 	// (errorcounts.go), published on its status record.

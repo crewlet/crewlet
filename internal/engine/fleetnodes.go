@@ -20,6 +20,7 @@ import (
 	"github.com/crewlet/crewlet/internal/queue/jetstream"
 	"github.com/crewlet/crewlet/internal/raftpeer"
 	"github.com/crewlet/crewlet/internal/recordseal"
+	"github.com/crewlet/crewlet/internal/selfprofile"
 	"github.com/crewlet/crewlet/internal/settingsfile"
 	"github.com/crewlet/crewlet/internal/signedask"
 	"github.com/crewlet/crewlet/internal/statelog"
@@ -152,9 +153,10 @@ type nodeReply struct {
 	Settings *NodeSettings        `json:"settings,omitempty"`
 	Changed  *settingsOutcome     `json:"changed,omitempty"`
 	Kept     *settingsfile.Change `json:"kept,omitempty"`
-	// Log is the answer to [nodeSaysLog], and Programs that to [nodeSaysPrograms].
-	Log      *nodelog.Answer   `json:"log,omitempty"`
-	Programs *machine.Programs `json:"programs,omitempty"`
+	// Log is the answer to [nodeSaysLog], Programs that to [nodeSaysPrograms], and Profile that to [nodeSaysProfile].
+	Log      *nodelog.Answer      `json:"log,omitempty"`
+	Programs *machine.Programs    `json:"programs,omitempty"`
+	Profile  *selfprofile.Profile `json:"profile,omitempty"`
 
 	Code   nodeOrderCode `json:"code,omitempty"`
 	Detail string        `json:"detail,omitempty"`
@@ -207,8 +209,9 @@ const (
 	nodeCodeSettingsMoved     nodeOrderCode = "settings_moved"
 	// nodeCodeNothingToKeep is [ErrNothingToKeep].
 	nodeCodeNothingToKeep nodeOrderCode = "nothing_to_keep"
-	// nodeCodeNoLog is [nodelog.ErrNotKept].
-	nodeCodeNoLog nodeOrderCode = "no_log"
+	// nodeCodeNoLog is [nodelog.ErrNotKept], and nodeCodeNoEngine is [ErrNoEngine].
+	nodeCodeNoLog    nodeOrderCode = "no_log"
+	nodeCodeNoEngine nodeOrderCode = "no_engine"
 
 	// nodeCodeAnotherProcess is an ask for a process that has gone since: the node
 	// restarted.
@@ -233,6 +236,7 @@ var nodeOrderRefusals = map[nodeOrderCode]error{
 	nodeCodeSettingsMoved:  ErrSettingsMoved,
 	nodeCodeNothingToKeep:  ErrNothingToKeep,
 	nodeCodeNoLog:          nodelog.ErrNotKept,
+	nodeCodeNoEngine:       ErrNoEngine,
 	nodeCodeAnotherProcess: ErrNodeRestarted,
 	nodeCodeUntaken:        ErrNodeNotAsked,
 }
