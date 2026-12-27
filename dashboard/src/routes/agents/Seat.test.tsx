@@ -38,6 +38,8 @@ import { emptyDay } from "~/test/myWork.ts";
 import { ZERO_VERSIONS } from "~/test/liveCall.ts";
 import { settled } from "~/test/settle.ts";
 import { ENGINE_HEADERS } from "~/test/engineAnswer.ts";
+import { PEOPLED_DESK, withDesks } from "~/routes/settings/integrations/moduleFixtures.ts";
+import { engineAnswer, stubEngine } from "~/test/settingsScreen.tsx";
 import { TRANSCRIPT_QUERY_TIMEOUT_MS } from "~/contract/wire.ts";
 
 // EVERY ROW A LIST KEEPS IN ITS VIEW, recorded: jsdom lays nothing out, so
@@ -3272,6 +3274,26 @@ test("a person's settings carry their contacts and no model, budget or credentia
   // underscores swapped for spaces.
   expect(screen.getByText("Slack member id")).toBeTruthy();
   expect(screen.queryByText("slack user id")).toBeNull();
+});
+
+// AN ACCOUNT AT A CONNECTED APP IS A CONTACT LIKE ANY OTHER, called what the app calls
+// it, and one at a connection that is gone is called after that.
+test("a person's accounts at connected apps are among their contacts", async () => {
+  stubEngine((call) =>
+    call.path === "/modules"
+      ? engineAnswer({ modules: [PEOPLED_DESK] }, 200)
+      : engineAnswer({}, 404),
+  );
+  const document = withDesks(structuredClone(DOCUMENT));
+  document.roles![1]!.contact = { accounts: { desk: "d-1", old: "o-1" } };
+  mount("#/company/org/seats/jane?tab=settings", {
+    answers: { viewer: OPERATOR, config: document },
+  });
+  expect(await screen.findByText("Desk member ID")).toBeTruthy();
+  for (const shown of ["d-1", "Account at old", "o-1"]) {
+    expect(screen.getByText(shown), shown).toBeTruthy();
+  }
+  expect(screen.queryByText(/^Reached only through the dashboard/)).toBeNull();
 });
 
 // A CONTACT IS OPTIONAL: a person with none is reached through the dashboard,

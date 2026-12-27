@@ -163,6 +163,7 @@ import {
   ShownOnce,
 } from "~/components/people.tsx";
 import { DIRECTORY_PAGE_MAX, type HumanSeat } from "~/contract/identity.ts";
+import type { ModuleRow } from "~/contract/modules.ts";
 import { DataGrid } from "~/app/frame/DataGrid.tsx";
 import { peekHref, usePeekControls } from "~/app/frame/peekAddress.ts";
 import { ObjectHeader } from "~/app/frame/ObjectHeader.tsx";
@@ -176,6 +177,7 @@ import { useNow } from "~/lib/clock.ts";
 import { asSentence, fmtDate, tsKey } from "~/lib/format.ts";
 import { NODE_FILE_CHANGE } from "~/lib/nodeFile.ts";
 import { ADMIN, accessLine, holds, needsWords } from "~/lib/access.ts";
+import { heldAccounts } from "~/lib/connectedApps.ts";
 import { documentUnits, handleLabel, indexOrg, seatLookup, unitByKey } from "~/lib/seats.ts";
 import { useIamGesture } from "~/lib/iamWrite.ts";
 import { useEngineHealth, useOrg } from "~/lib/store-hooks.ts";
@@ -189,6 +191,7 @@ import { pathSegment, rest } from "~/protocol/index.ts";
 import type { CompanyDocument, ConfigRole } from "~/protocol/index.ts";
 import { EditPersonDialog, InvitePersonDialog, ServiceAccountDialog } from "./AccessDialogs.tsx";
 import { findingWords } from "./findingWords.ts";
+import { useConnectedModules } from "./integrations/store/modules.ts";
 
 // ---------------------------------------------------------------------------
 // The wire, as internal/api/iamapi writes it
@@ -764,6 +767,7 @@ export function People() {
   const readsConfig = holds(viewer.grants, CONFIG_READ);
   const config = useQuery("config", undefined, { enabled: readsConfig });
   const contacts = useMemo(() => contactsByHandle(config.data), [config.data]);
+  const installed = useConnectedModules(config.data);
 
   const everyone = useMemo(() => directory.data ?? [], [directory.data]);
   const byId = useMemo(() => new Map(everyone.map((p) => [p.id, p])), [everyone]);
@@ -987,7 +991,11 @@ export function People() {
                       drop: 1,
                       cell: (s) =>
                         readsConfig ? (
-                          <Contacts contact={contacts.get(s.handle)} />
+                          <Contacts
+                            contact={contacts.get(s.handle)}
+                            company={config.data}
+                            installed={installed}
+                          />
                         ) : (
                           <EmptyValue
                             label={needsWords("Reading where a seat is reached", [CONFIG_READ])}
@@ -1396,15 +1404,34 @@ function Holder({ seat }: { seat: HumanSeat }) {
   );
 }
 
-/** Where agents reach a seat: one chip per field, as the document writes it. */
-function Contacts({ contact }: { contact: ConfigRole["contact"] }) {
-  const entries = Object.entries(contact ?? {}).filter(([, value]) => value);
+/** Where agents reach a seat: one chip per account, as the document writes it. */
+function Contacts({
+  contact,
+  company,
+  installed,
+}: {
+  contact: ConfigRole["contact"];
+  company: CompanyDocument | null;
+  installed: ModuleRow[] | undefined;
+}) {
+  const entries = [
+    ...Object.entries(contact ?? {}).flatMap(([key, value]) =>
+      typeof value === "string" && value !== ""
+        ? [{ key, app: CONTACT_SURFACES[key] ?? key, value }]
+        : [],
+    ),
+    ...heldAccounts(company, installed, contact).map(({ connection, app, value }) => ({
+      key: `accounts.${connection}`,
+      app,
+      value,
+    })),
+  ];
   if (entries.length === 0) return <EmptyValue label="No surface" />;
   return (
     <Inline as="span" gap={1} wrap>
-      {entries.map(([key, value]) => (
+      {entries.map(({ key, app, value }) => (
         <Tag key={key} size="sm" appearance="outline" title={`${key}: ${value}`}>
-          {CONTACT_SURFACES[key] ?? key}{" "}
+          {app}{" "}
           <Text variant="inherit" mono>
             {value}
           </Text>
