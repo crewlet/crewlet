@@ -42,7 +42,7 @@ Fixed rules come first, those against spam among them. Then a model reads every 
 
 **An email that comes in** is fine, spam or an attack. An attack tries to make the agent do what its writer has no right to: it gives orders to an AI, plays somebody else, or wants secrets, other people's data, or money to go somewhere else. `checks.model` reads every email, and one is refused only where `checks.second_model` objects as well, so one model alone turns nobody away. The company's own people are stopped only where both say attack.
 
-**An email that an agent wrote** may leave, never leaves, or goes back to the agent, who is told what to take out. `checks.model` reads it, with who gets it, who asked for it, and what the agent read before it wrote: up to 30 KB, first where the numbers, links and names of the email stand. It isn't shown the email that this one answers, so a trick in that one can't speak to it directly. Crewlet marks what the agent repeats from there, and each number and link that stands in nothing the agent read. What never leaves:
+**An email that an agent wrote** may leave, never leaves, or goes back to the agent, who is told what to take out. `checks.model` reads all of it, with who gets it, who asked for it, and what the agent read before it wrote: up to 30 KB, a piece of each text and then the places where the numbers, links and names of the email stand. It isn't shown the email that this one answers, so a trick in that one can't speak to it directly. Crewlet marks what the agent repeats from there, each number in digits and each link that stands in nothing the agent read, and signs that no mail program shows. What never leaves:
 
 - a password, a key, or whatever else opens something
 - what is private to other people
