@@ -202,8 +202,8 @@ func (c *Channel) SendStream(ctx context.Context, r io.Reader) (int64, error) {
 // bytes is a stream the other side was not to send. The error is [ErrBrokenOff] where the
 // stream was cut at its sender's, and the channel is then as it was.
 //
-// WITH ANY ERROR w HAS LESS THAN THE WHOLE, and none is [io.EOF], which whoever reads on
-// from w would take for the end of it: a side that was done before its stream was is
+// ONLY WITHOUT AN ERROR HAS w THE WHOLE. None is [io.EOF], which whoever reads on from w
+// would take for the end of it: a side that was done before its stream was is
 // [io.ErrUnexpectedEOF].
 func (c *Channel) ReceiveStream(ctx context.Context, w io.Writer, most int64) (int64, error) {
 	var took int64

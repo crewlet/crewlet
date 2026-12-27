@@ -53,8 +53,8 @@ func OutOfMemory(said string) bool {
 }
 
 // yield has the thread that calls it, and each that it starts, weigh less than the engine's
-// and whatever else serves on this machine, where there are too few processors for all. It
-// is each by itself: many of them have more of a processor than one of the engine's.
+// and whatever else serves on this machine, where there are too few processors for all.
+// Each does by itself: many of them still take more of one than a thread of the engine's.
 func yield() {
 	// It fails for an engine that yields more than this already, whose processes do too.
 	_ = syscall.Setpriority(syscall.PRIO_PROCESS, 0, Niceness)

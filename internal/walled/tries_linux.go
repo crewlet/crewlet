@@ -266,7 +266,7 @@ const atOnce = 4
 
 // tryAll has each of [atOnce] threads try Landlock, where there is one, and once filter has
 // returned everything else. It returns for each thread what became of its tries, by their
-// names. The threads are there before the filter, and end with this.
+// names. The threads are there before the filter is, and end after their last try.
 func tryAll(at targets, landlock bool, filter func() error) ([]map[string]string, error) {
 	var there sync.WaitGroup
 	begin := make(chan struct{})
