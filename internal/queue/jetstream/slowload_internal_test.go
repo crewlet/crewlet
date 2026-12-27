@@ -2,7 +2,10 @@ package jetstream
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"strings"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -47,7 +50,7 @@ func TestMailThatLoadsSlowerThanAPollIsHandedOut(t *testing.T) {
 			if _, err := q.EnsureSubscription(t.Context(), topic, group); err != nil {
 				t.Fatal(err)
 			}
-			jsapitest.SlowLoads(t, srv.NATS(), jsapitest.ConsumerNext(q.mustStream(t, topic)), nats.Token(externaltest.Token))
+			jsapitest.SlowLoads(t, srv.NATS(), jsapitest.ConsumerNext(q.mustStream(t, topic)), nil, nats.Token(externaltest.Token))
 			got := make(chan *events.Event, 8)
 			if err := attach(t, q, topic, group, got); err != nil {
 				t.Fatal(err)
@@ -66,6 +69,105 @@ func TestMailThatLoadsSlowerThanAPollIsHandedOut(t *testing.T) {
 					}
 				case <-ctx.Done():
 					t.Fatalf("message %d never came: the broker holds it and answers every poll with nothing", n)
+				}
+			}
+		})
+	}
+}
+
+// A RETURN GOES BACK BEHIND MAIL THAT LOADS SLOWER THAN A POLL, as behind any other that
+// waits: a poll that ran out is no word that none does ([jsapi.RanOut]). One message at a
+// time, so that no drain holds both.
+//
+// READ OFF THE WIRE, in the order the broker is told: sent too early, the return comes due
+// a moment later, and whether it then beats the next read is a race.
+//
+// Mutation: send what is owed once a poll ran out, and it is out as the next read comes.
+func TestAReturnGoesBackBehindMailThatLoadsSlowerThanAPoll(t *testing.T) {
+	t.Parallel()
+	for name, attach := range map[string]func(q *Queue, topic string, h queue.Handler) error{
+		"one at a time": func(q *Queue, topic string, h queue.Handler) error {
+			return q.Subscribe(t.Context(), topic, "g", h)
+		},
+		"a batch": func(q *Queue, topic string, h queue.Handler) error {
+			return q.SubscribeBatch(t.Context(), topic, "g", func(ctx context.Context, evs []*events.Event) queue.Result {
+				return h(ctx, evs[0])
+			}, func(*events.Event) string { return "c" }, queue.NewBatchOptions(0, 1))
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			const topic = "returns.slow"
+			srv := externaltest.Start(t, queue.MaxPayloadBytes)
+			cfg := testTimings(Config{URL: srv.URL(), Token: externaltest.Token})
+			cfg.NakDelay, cfg.NakCeiling = time.Millisecond, time.Millisecond
+			q := newQueueWith(t, cfg)
+			if _, err := q.EnsureSubscription(t.Context(), topic, "g"); err != nil {
+				t.Fatal(err)
+			}
+			wire, err := nats.Connect(srv.URL(), nats.Token(externaltest.Token))
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(wire.Close)
+			answers, err := wire.SubscribeSync("$JS.ACK.>")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := wire.Flush(); err != nil {
+				t.Fatal(err)
+			}
+			var seen atomic.Int32
+			returned := func() bool {
+				// What the broker was told before this read has arrived once this is answered.
+				if wire.Flush() != nil {
+					return false // the case is over
+				}
+				for {
+					m, none := answers.NextMsg(time.Nanosecond)
+					if none != nil {
+						return false
+					}
+					if strings.HasPrefix(string(m.Data), "-NAK") {
+						return true
+					}
+				}
+			}
+			jsapitest.SlowLoads(t, srv.NATS(), jsapitest.ConsumerNext(q.mustStream(t, topic)), func() {
+				if seen.Load() == 1 && returned() {
+					t.Error("the return was sent while the other message waited: a poll that ran out was taken for none waiting")
+				}
+			}, nats.Token(externaltest.Token))
+			passed, waiting := ev(1), ev(2)
+			if err := q.Publish(t.Context(), topic, passed); err != nil {
+				t.Fatal(err)
+			}
+			ran := make(chan *events.Event, 8)
+			if err := attach(q, topic, func(ctx context.Context, e *events.Event) queue.Result {
+				first := seen.Add(1) == 1
+				if first {
+					if err := q.Publish(ctx, topic, waiting); err != nil {
+						t.Errorf("publish the one that waits: %v", err)
+					}
+				}
+				ran <- e
+				if first {
+					return queue.Pass("newer_record", errors.New("a peer reads it"))
+				}
+				return queue.Ack()
+			}); err != nil {
+				t.Fatal(err)
+			}
+			ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+			defer cancel()
+			for i, want := range []*events.Event{passed, waiting, passed} {
+				select {
+				case e := <-ran:
+					if e.ID != want.ID {
+						t.Fatalf("message %d to run was %s, want %s: what was passed goes back behind what waited", i+1, e.ID, want.ID)
+					}
+				case <-ctx.Done():
+					t.Fatalf("message %d never ran", i+1)
 				}
 			}
 		})

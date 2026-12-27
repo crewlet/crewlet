@@ -181,16 +181,17 @@ func TestLaneMailThatCannotJoinStaysAtTheBroker(t *testing.T) {
 		queue.Prioritize(e)
 		return e
 	}
-	unread := func() int {
+	unread := func(box string) int {
 		t.Helper()
-		info, err := q.consumerInfo(t.Context(), seat.stream, consumerName(queue.LaneOf(seat.topic), seat.group))
+		info, err := q.consumerInfo(t.Context(), seat.stream, consumerName(box, seat.group))
 		if err != nil {
-			t.Fatalf("read the lane: %v", err)
+			t.Fatalf("read %s: %v", box, err)
 		}
 		return int(info.NumPending)
 	}
 	publish(ev(1))
 	publish(sized(2, 5))
+	waitUntil(t, "the topic to count both, for one drain to hold them", func() bool { return unread(seat.topic) == 2 })
 	turns, goOn := make(chan []int, 4), make(chan struct{})
 	t.Cleanup(sync.OnceFunc(func() { close(goOn) }))
 	if err := q.SubscribeBatch(t.Context(), seat.topic, seat.group, func(ctx context.Context, evs []*events.Event) queue.Result {
@@ -226,10 +227,10 @@ func TestLaneMailThatCannotJoinStaysAtTheBroker(t *testing.T) {
 	next(1)
 	publish(person(3, 4))
 	publish(person(4, 3))
-	waitUntil(t, "the lane to count both", func() bool { return unread() == 2 })
+	waitUntil(t, "the lane to count both", func() bool { return unread(queue.LaneOf(seat.topic)) == 2 })
 	goOn <- struct{}{}
 	next(2)
-	if got := unread(); got != 1 {
+	if got := unread(queue.LaneOf(seat.topic)); got != 1 {
 		t.Errorf("the broker still holds %d of the person's two messages, want 1", got)
 	}
 	goOn <- struct{}{}

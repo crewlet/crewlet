@@ -50,7 +50,7 @@ const (
 // static budget had no room for. No checkout's name holds it.
 const copilotNotStarted = "/"
 
-// copilotSet is one checkout's launch set: its section of the home
+// copilotSet is one checkout's launch set: its section of the run's
 // instruction file and the instruction directory Copilot is pointed at, either
 // "" where it has none; start where Copilot reads both itself, as the checkout
 // it starts in, so a launch that keeps the set hands neither.

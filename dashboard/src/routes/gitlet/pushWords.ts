@@ -2,7 +2,7 @@
 
 import { credentialOf } from "~/lib/attribution.ts";
 import { commandWord, omittedOf, refName } from "~/lib/code.ts";
-import { fmtCount, openSentence, plural, readerDay } from "~/lib/format.ts";
+import { fmtCount, humanize, plural, readerDay } from "~/lib/format.ts";
 import { tierATokenOf } from "~/lib/login.ts";
 import type { CodeChangeName, CodePushRow } from "~/protocol/index.ts";
 
@@ -112,7 +112,7 @@ export function pushWords(push: CodePushRow): PushSentence {
  */
 export function credentialTag(login: string): { words: string; name: string } {
   const named = credentialOf(login);
-  if (named) return { words: openSentence(named.kind), name: "" };
+  if (named) return { words: humanize(named.kind), name: "" };
   const token = tierATokenOf(login);
   if (token) return { words: "Deployment token", name: token };
   return { words: "Credential", name: login };

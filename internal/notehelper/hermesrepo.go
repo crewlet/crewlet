@@ -28,13 +28,24 @@ const budgetHermes = "hermes"
 
 // launchBudget is the bound the launch's sections share with the text the
 // harness reads beside them: Form, whose count applies ([budgetHermes],
-// [budgetMuse]); Own, the file of the text the sections follow (none where it
-// is not there); Bytes, the bound on both, Hermes's alone (Muse Code's is its
+// [budgetMuse]); Own, the files of the text beside them, the first that is
+// there read ([launchBudget.own]); Bytes, the bound on both, Hermes's alone (Muse Code's is its
 // reminder's own, [museRulesCap], so a muse budget names none).
 type launchBudget struct {
-	Form  string `json:"form"`
-	Own   string `json:"own"`
-	Bytes int    `json:"bytes"`
+	Form  string   `json:"form"`
+	Own   []string `json:"own"`
+	Bytes int      `json:"bytes"`
+}
+
+// own is the first limit bytes of the first of b's files that is there, none
+// where none is.
+func (b launchBudget) own(limit int64) ([]byte, error) {
+	for _, file := range b.Own {
+		if raw, err := readBounded(file, limit); !errors.Is(err, os.ErrNotExist) {
+			return raw, err
+		}
+	}
+	return nil, nil
 }
 
 // known reports whether b is a form the helper counts: Hermes's with a bound
@@ -64,8 +75,8 @@ type hermesRoom struct {
 // it, trailing newlines dropped, the blank line after it charged to the first
 // block.
 func hermesLaunchRoom(b launchBudget) (*hermesRoom, error) {
-	own, err := readBounded(b.Own, int64(b.Bytes)+1)
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
+	own, err := b.own(int64(b.Bytes) + 1)
+	if err != nil {
 		return nil, err
 	}
 	r := &hermesRoom{left: b.Bytes, count: func(s string) int { return len(s) }, where: "the run's system prompt",

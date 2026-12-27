@@ -25,13 +25,13 @@ import (
 // instructions and every file under the box home as the harness starts, and
 // under --experimental saves it into the home's settings, as Copilot does.
 const copilotLoadsStandIn = `#!/bin/sh
-case " $* " in *" config --list --json"*) while [ "$1" != config ]; do shift; done;; esac
+` + copilotReads + `case " $* " in *" config --list --json"*) while [ "$1" != config ]; do shift; done;; esac
 case "$1" in --version) echo 'GitHub Copilot CLI 1.0.129.'; exit 0;; config) [ "$3" != --json ] || if [ -z "$4" ] && [ -s "$COPILOT_HOME/settings.json" ]; then printf '%s\n' "$(cat "$COPILOT_HOME/settings.json")"; else echo '{}'; fi; exit 0;; esac
 s="$HOME/seen"; mkdir -p "$s"
 pwd > "$s/pwd"; printf '%s\n' "$@" > "$s/argv"; env > "$s/env"
 for a in "$@"; do case "$a" in @*) cat "${a#@}" > "$s/mcp";; esac; done
 cat "$COPILOT_HOME/settings.json" > "$s/settings"; cat "$COPILOT_HOME/config.json" > "$s/config"
-cat "$COPILOT_HOME/copilot-instructions.md" > "$s/instructions"
+reads > "$s/instructions"
 (cd "$HOME" && find . -path ./seen -prune -o -type f -print) | sort > "$s/files"
 for a; do [ "$a" != --experimental ] || printf '{\n  "experimental": true\n}\n' > "$COPILOT_HOME/settings.json"; done
 `
@@ -122,7 +122,7 @@ func copilotLoads(t *testing.T) {
 	}
 	t.Run("Crewlet's own beside the home's", func(t *testing.T) {
 		present(t, files, "the run's notes extension", p.CopilotExtension()+"/extension.mjs")
-		present(t, files, "the run's standing instructions", p.CopilotInstructions())
+		present(t, files, "the run's standing instructions", p.CopilotRunInstructions())
 		if got := boxFile(t, box, home+"/seen/instructions"); !strings.Contains(got, "Work well.") {
 			t.Errorf("the run's instructions are %q, want its own", got)
 		}
@@ -158,6 +158,9 @@ func copilotLoads(t *testing.T) {
 			t.Errorf("GITHUB_COPILOT_PROMPT_MODE_EXTENSIONS = %q, want the script's true", got)
 		}
 		for name, want := range added {
+			if name == "COPILOT_CUSTOM_INSTRUCTIONS_DIRS" {
+				want += "," + executor.PathsFor(box).CopilotInstructionsDir()
+			}
 			if env[name] != want {
 				t.Errorf("%s = %q, want the run's %q", name, env[name], want)
 			}
@@ -453,16 +456,15 @@ func TestACopilotRunKeepsThePersonsOwnInstructionsAndSettings(t *testing.T) {
 	if err := os.MkdirAll(p.CopilotHome(), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	for target, link := range map[string]string{dotfile: p.CopilotInstructions(), dotSettings: p.CopilotSettings()} {
+	for target, link := range map[string]string{dotfile: p.CopilotHome() + "/copilot-instructions.md", dotSettings: p.CopilotSettings()} {
 		if err := os.Symlink(target, link); err != nil {
 			t.Fatal(err)
 		}
 	}
 	runObserved(t, runner, box, sandbox.RunRequest{Brief: "go", System: "SEAT"})
 
-	if got := boxFile(t, box, box.Home()+"/seen/instructions"); !strings.HasPrefix(got, "SEAT") ||
-		!strings.HasSuffix(got, "\n\n"+own) {
-		t.Errorf("copilot started with instructions %q, want the run's and the person's after them", got)
+	if got := boxFile(t, box, box.Home()+"/seen/instructions"); !strings.HasPrefix(got, own+"\n\nSEAT\n") {
+		t.Errorf("copilot started with instructions %q, want the person's and the run's after them", got)
 	}
 	if seen := boxFile(t, box, box.Home()+"/seen/settings"); seen != settings {
 		t.Errorf("copilot started with settings %s, want the person's %s byte for byte", seen, settings)
@@ -470,7 +472,7 @@ func TestACopilotRunKeepsThePersonsOwnInstructionsAndSettings(t *testing.T) {
 	if got := boxFile(t, box, dotSettings); got != settings {
 		t.Errorf("the person's settings read %s after the run, want %s", got, settings)
 	}
-	for _, link := range []string{p.CopilotInstructions(), p.CopilotSettings()} {
+	for _, link := range []string{p.CopilotHome() + "/copilot-instructions.md", p.CopilotSettings()} {
 		if fi, err := os.Lstat(link); err != nil || fi.Mode()&os.ModeSymlink == 0 {
 			t.Errorf("the person's linked %s is no link after the run (%v)", link, err)
 		}
@@ -481,8 +483,8 @@ func TestACopilotRunKeepsThePersonsOwnInstructionsAndSettings(t *testing.T) {
 }
 
 // A KILLED COPILOT RUN'S SETTINGS AND INSTRUCTIONS LEAVE THE HOME AT THE NEXT
-// START, whichever harness it runs: the held copies go back (an empty file
-// comes back empty), a file the home did not have goes, and no held copy stays.
+// START, whichever harness it runs: the held settings go back (an empty file
+// comes back empty), the run's own instructions go, and no held copy stays.
 //
 // Mutations, each red: drop Copilot's homeRestore from the clear; delete an
 // empty held file's home file.
@@ -492,14 +494,14 @@ func TestAKilledCopilotRunsFilesLeaveTheHomeAtTheNextStart(t *testing.T) {
 	p := executor.PathsFor(box)
 	plantFile(t, p.CopilotSettings(), "")
 	executor.KilledHold(t, p, p.CopilotSettings(), p.CopilotHeldSettings(), `{"experimental":true}`)
-	executor.KilledHold(t, p, p.CopilotInstructions(), p.CopilotHeldInstructions(), "SEAT")
+	plantFile(t, p.CopilotRunInstructions(), "SEAT")
 	if _, err := runner.ClearArtifacts(t.Context(), box); err != nil {
 		t.Fatalf("the clear: %v", err)
 	}
 	if got, err := os.ReadFile(p.CopilotSettings()); err != nil || len(got) != 0 {
 		t.Errorf("the home's empty settings read %q (%v) after the clear, want them empty", got, err)
 	}
-	for _, f := range []string{p.CopilotInstructions(), p.CopilotHeldSettings(), p.CopilotHeldInstructions() + ".none"} {
+	for _, f := range []string{p.CopilotRunInstructions(), p.CopilotHeldSettings()} {
 		if _, err := os.Stat(f); !os.IsNotExist(err) {
 			t.Errorf("%s is still there after the clear (%v)", f, err)
 		}
@@ -539,9 +541,9 @@ func TestAClearWhosePutBackFailsFailsNamingTheFile(t *testing.T) {
 // Copilot does, then does what $HOME/mode says: exit 0, signal its script as a
 // teardown does (TERM, INT or HUP) and wait to be ended, or kill it outright.
 const copilotEndsStandIn = `#!/bin/sh
-case " $* " in *" config --list --json"*) while [ "$1" != config ]; do shift; done;; esac
+` + copilotReads + `case " $* " in *" config --list --json"*) while [ "$1" != config ]; do shift; done;; esac
 case "$1" in --version) echo 'GitHub Copilot CLI 1.0.129.'; exit 0;; config) [ "$3" != --json ] || echo '{}'; exit 0;; esac
-cat "$COPILOT_HOME/copilot-instructions.md" > "$HOME/seen-instructions"
+reads > "$HOME/seen-instructions"
 printf '{\n  "experimental": true\n}\n' > "$COPILOT_HOME/settings.json"
 case "$(cat "$HOME/mode")" in
 ok) exit 0;;
@@ -570,7 +572,7 @@ func TestACopilotRunPutsTheHomesOwnFilesBackHoweverItEnds(t *testing.T) {
 				plant(t, box, map[string]string{"mode": mode})
 				home := map[string]string{}
 				if own {
-					home = map[string]string{p.CopilotSettings(): `{"model":"home-model"}`, p.CopilotInstructions(): "OWN\n"}
+					home = map[string]string{p.CopilotSettings(): `{"model":"home-model"}`, p.CopilotHome() + "/copilot-instructions.md": "OWN\n"}
 				}
 				for file, body := range home {
 					plantFile(t, file, body)
@@ -589,7 +591,7 @@ func TestACopilotRunPutsTheHomesOwnFilesBackHoweverItEnds(t *testing.T) {
 					}
 				}
 				after := map[string]string{}
-				for _, file := range []string{p.CopilotSettings(), p.CopilotInstructions()} {
+				for _, file := range []string{p.CopilotSettings(), p.CopilotHome() + "/copilot-instructions.md"} {
 					if raw, err := os.ReadFile(file); err == nil {
 						after[file] = string(raw)
 					}

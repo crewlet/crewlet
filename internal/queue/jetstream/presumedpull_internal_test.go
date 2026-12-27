@@ -20,8 +20,8 @@ import (
 // scripted at the puller's sending end.
 //
 // Mutation: report a pull presumed gone as answered, and the first fetch is
-// answered; drop a late answer, or count it against a return owed after its
-// pull was sent, and emptiedAfter misreads it.
+// answered; drop a late answer, count it against a return owed after its pull was
+// sent, or take one that ran out for it, and emptiedAfter misreads it.
 func TestAPullPresumedGoneIsNoAnswerUntilTheBrokerSaysSo(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
@@ -34,7 +34,12 @@ func TestAPullPresumedGoneIsNoAnswerUntilTheBrokerSaysSo(t *testing.T) {
 		}
 		first := <-sent
 		owedAt := p.asked()
-		empty := nats.Header{"Status": []string{"408"}, "Description": []string{"Request Timeout"}}
+		empty := nats.Header{"Status": []string{"404"}, "Description": []string{"No Messages"}}
+		p.deliver(&nats.Msg{Subject: first, Header: nats.Header{"Status": []string{"408"},
+			"Description": []string{"Request Timeout"}}})
+		if p.emptiedAfter(owedAt - 1) {
+			t.Fatal("a pull that ran out counted as the broker's word that nothing waited")
+		}
 		p.deliver(&nats.Msg{Subject: first, Header: empty})
 		if p.emptiedAfter(owedAt) {
 			t.Fatal("the late answer of a pull sent before the return was owed counted for it")

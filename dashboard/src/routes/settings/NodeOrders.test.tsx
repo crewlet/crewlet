@@ -629,6 +629,33 @@ describe("a node that takes no work", () => {
     expect(toastText()).toContain("core-1 is stopped");
   });
 
+  // A SETTING CAN BE WHAT IT FAILS AT, and what answers for it changes one too. Where nothing does,
+  // its settings are out of reach.
+  //
+  // Mutations: lead there for any node that is away, or for those at work alone.
+  test("leads to its settings while something answers for it, as one at work does", async () => {
+    const leads = async (nodes: FleetNode[], gone: AwayNode[]) => {
+      const found: (string | null | undefined)[] = [];
+      for (const ui of [<Fleet key="page" node="core-1" />, <NodePeek key="peek" id="core-1" />]) {
+        mount(ui, () => Promise.resolve(fleet([...nodes, node("core-2")], gone)));
+        expect((await screen.findAllByText(/core-1/)).length).toBeGreaterThan(0);
+        await afterMicrotasks();
+        found.push(screen.queryByRole("link", { name: "Settings" })?.getAttribute("href"));
+        cleanup();
+      }
+      return found;
+    };
+    const there = ["#/settings/nodes/core-1/settings", "#/settings/nodes/core-1/settings"];
+    const down = away({ by: undefined, in_flight: 0, state: "failed", failed: FAILED });
+    expect(await leads([node("core-1")], [])).toEqual(there);
+    expect(await leads([], [down])).toEqual(there);
+    expect(await leads([], [away({ reason: "stop", state: "stopped", in_flight: 0 })])).toEqual(
+      there,
+    );
+    expect(await leads([], [away({ state: "gone" })])).toEqual([undefined, undefined]);
+    expect(await leads([], [{ ...down, overdue: true }])).toEqual([undefined, undefined]);
+  });
+
   // NO FAULT, AND NO WAY BACK BUT A START: who stopped it and since when, in a quiet tag, and the one
   // thing it can be told, for as long as anything there answers. After that its machine is where it
   // is started, and it is no node that should be back by now.

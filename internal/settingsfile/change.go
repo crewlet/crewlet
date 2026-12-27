@@ -10,6 +10,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/hostbox"
@@ -34,13 +35,18 @@ const (
 	ChangeOverwritten ChangeState = "overwritten"
 )
 
+// ChangeStates is every state there is, in the order a change can pass them.
+func ChangeStates() []ChangeState {
+	return []ChangeState{ChangeUntried, ChangeTrying, ChangeKept, ChangePutBack, ChangeOverwritten}
+}
+
 // Settled reports whether nothing is to become of a change any more.
 func (s ChangeState) Settled() bool {
 	return s == ChangeKept || s == ChangePutBack || s == ChangeOverwritten
 }
 
 // Valid reports whether this build knows s.
-func (s ChangeState) Valid() bool { return s == ChangeUntried || s == ChangeTrying || s.Settled() }
+func (s ChangeState) Valid() bool { return slices.Contains(ChangeStates(), s) }
 
 // Asked is a change as somebody asked for it.
 type Asked struct {

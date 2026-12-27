@@ -40,8 +40,9 @@ change moved what only they may change. That is what has to hold, since whoever 
 take the change back too. Nothing else is taken for it.
 
 **A node that has company asks nobody.** Whoever gets in to another one can change this one back.
-Who else takes requests is read as the change is judged, and where that can't be told, the node
-asks.
+Who else takes requests is read as the change is judged, and again as the node is at work with
+it: one that was stopped tries it whenever somebody starts it, and may be alone by then. Where
+either finds nobody, or can't be told, the node asks.
 
 **Going back is a restart like any other**: the rest of the fleet has to spare the node, and the
 file has to be one it would start with. For the rest of the fleet it waits ten more minutes and

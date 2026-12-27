@@ -592,6 +592,14 @@ function ownCrumbs(path: string[], labels: Labels): Crumb[] {
       return where.name ? inside("secrets", ownName(labels, where.name)) : sectionPage("secrets");
     case "nodes":
       return where.node ? inside("nodes", ownName(labels, where.node)) : sectionPage("nodes");
+    case "node-settings":
+      return [
+        ...inside("nodes", {
+          ...ownName(labels, where.node),
+          path: ["settings", "nodes", where.node],
+        }),
+        { label: "Node settings" },
+      ];
     case "config": {
       if (!where.revisions) return sectionPage("config");
       const config: Crumb = {
