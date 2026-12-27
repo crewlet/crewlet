@@ -15,7 +15,7 @@ import {
   type EngineCall,
 } from "~/test/settingsScreen.tsx";
 import { Integrations } from "./Directory.tsx";
-import { DESK, connectedAs, deskSetup } from "./moduleFixtures.ts";
+import { DESK, connectedAs, deskAccess, deskSetup } from "./moduleFixtures.ts";
 
 afterEach(() => {
   cleanup();
@@ -52,6 +52,7 @@ async function open(
     }
     if (path === "/setup/integrations/desk_eu")
       return engineAnswer(deskSetup("desk_eu", false), 200);
+    if (path?.endsWith("/access")) return engineAnswer(deskAccess("desk", {}), 200);
     if (path?.startsWith("/secrets/")) return secret();
     if (path?.endsWith("/inputs")) return engineAnswer({ revision_id: "r2" }, 200);
     return engineAnswer({}, 200);
@@ -62,6 +63,7 @@ async function open(
 }
 
 const PAGE = "#/company/integrations/desk";
+const SETTINGS = `${PAGE}?tab=settings`;
 const list = () => screen.findByRole("navigation", { name: "Integrations" });
 
 // THE MODULE'S PAGE IS WHERE A PERSON LEARNS IT IS NOT SET UP, so the way into
@@ -86,7 +88,7 @@ test("Connect with every box left as it is says which module it is to", async ()
 });
 
 test("a connected module says what is left at its app, in its own words", async () => {
-  await open(PAGE, ["desk"]);
+  await open(SETTINGS, ["desk"]);
   const left = (await screen.findByRole("heading", { name: "At Acme Desk" })).closest("section")!;
   expect(left.textContent).toContain("On the pro plan, add the address under");
   expect(
@@ -96,12 +98,11 @@ test("a connected module says what is left at its app, in its own words", async 
   ).toBe("https://desk.example.com/api-pro");
   expect(left.textContent).toContain("https://crewlet.example.com/webhooks/desk");
   expect(left.textContent).toContain("Support");
-  expect(screen.queryByRole("tab", { name: /Agents/ })).toBeNull();
 });
 
 // A SECRET IS READ ON A PRESS AND NEVER BEFORE, since each reading is logged.
 test("a made secret is asked for on a press alone, and hidden again on the next", async () => {
-  const calls = await open(PAGE, ["desk"]);
+  const calls = await open(SETTINGS, ["desk"]);
   const show = await screen.findByRole("button", { name: "Show Signing secret" });
   const reveals = () => calls.filter((c) => c.path.startsWith("/secrets/MODULE_"));
   expect(reveals()).toEqual([]);
@@ -115,7 +116,7 @@ test("a made secret is asked for on a press alone, and hidden again on the next"
 });
 
 test("a refused reading of the secret is said beside it", async () => {
-  await open(PAGE, ["desk"], () =>
+  await open(SETTINGS, ["desk"], () =>
     engineAnswer({ error: "forbidden", message: "Only an administrator may read it." }, 403),
   );
   fireEvent.click(await screen.findByRole("button", { name: "Show Signing secret" }));
@@ -154,7 +155,7 @@ test("another account asks for a name, then the same form under it", async () =>
     expect(saved?.path).toBe("/setup/integrations/desk_eu/inputs?module=desk");
     expect(saved?.body).toMatchObject({ values: { "connection.module": "desk" } });
   });
-  await waitFor(() => expect(location.hash).toBe(`${PAGE}_eu?module=desk`));
+  await waitFor(() => expect(location.hash).toBe(`${PAGE}_eu?module=desk&tab=settings`));
 });
 
 // ONE ACCOUNT LEAVES AND THE OTHER STAYS, and what stays sealed is named, since

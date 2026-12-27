@@ -3,9 +3,10 @@
  * from Set up to its connection. Nothing outside this file names it.
  */
 
+import type { AccessAnswer, AccessLaneKey, AccessSeatLane } from "~/contract/access.ts";
 import type { IntegrationsAnswer } from "~/contract/integrations.ts";
 import type { ModuleRow } from "~/contract/modules.ts";
-import type { SetupRequirement, SetupToolState } from "~/contract/setup.ts";
+import type { SetupRequirement, SetupSeatState, SetupToolState } from "~/contract/setup.ts";
 
 export const DESK: ModuleRow = {
   name: "desk",
@@ -115,3 +116,119 @@ export function connectedAs(keys: readonly string[]): IntegrationsAnswer {
     traffic_since: null,
   } as IntegrationsAnswer;
 }
+
+/** Where one agent of the connection stands. */
+export type Standing = "off" | "waiting" | "on";
+
+/** The agents of the made-up company, each where a suite puts it. */
+export type Standings = Readonly<Record<string, Standing>>;
+
+const NAMES: Record<string, string> = { cto: "CTO", dev: "Dev", qa: "QA" };
+
+/** The connection as [deskSetup] has it, with what it asks of each agent. */
+export function staffedSetup(key: string, standings: Standings): SetupToolState {
+  const handles = Object.keys(standings);
+  return {
+    ...deskSetup(key, true),
+    agents_waiting: handles.filter((handle) => standings[handle] === "waiting"),
+    seats: handles.map((handle) => agentSetup(key, handle, standings[handle]!)),
+  };
+}
+
+function agentSetup(key: string, handle: string, standing: Standing): SetupSeatState {
+  const sealed = `MODULE_DESK__TOKEN__${handle.toUpperCase()}`;
+  const on = standing !== "off";
+  return {
+    handle,
+    name: NAMES[handle] ?? handle,
+    enrolled: on,
+    present: on,
+    satisfied: standing === "on",
+    ...(standing === "waiting" ? { detail: 'Fill in its "Personal token"' } : {}),
+    public_url: `https://crewlet.example.com/webhooks/${key}/${handle}`,
+    requirements: [
+      field("connection.enabled", {
+        label: "On",
+        kind: "toggle",
+        hidden: true,
+        default: "true",
+        present: true,
+        value: String(on),
+      }),
+      field("token", {
+        label: "Personal token",
+        kind: "secret",
+        connect: true,
+        required: true,
+        sealed_only: true,
+        secret_name: sealed,
+        checkable: true,
+        ...(standing === "on" ? { present: true, resolved: true, value: `\${${sealed}}` } : {}),
+      }),
+      field("nickname", { label: "Nickname", connect: true }),
+    ],
+    module: {
+      steps: [{ id: "setup-1", done: false, text: [{ text: "Create an account for the agent." }] }],
+      announce: [
+        { id: "webhook-1", done: false, text: [{ text: "Add this agent's address to it." }] },
+      ],
+      kept: [
+        {
+          label: "Agent signing secret",
+          made: true,
+          secret_name: `MODULE_DESK__SIGNING__${handle.toUpperCase()}`,
+          present: on,
+        },
+      ],
+    },
+  };
+}
+
+/** Who is on at the connection, as the Agents tab asks: nothing to choose but on and off. */
+export function deskAccess(key: string, standings: Standings): AccessAnswer {
+  const lane = key as AccessLaneKey;
+  return {
+    kind: key,
+    name: "Acme Desk",
+    revision: "r1",
+    syncing: false,
+    options: [{ lane, live: false }],
+    seats: Object.entries(standings).map(([handle, standing]) => ({
+      handle,
+      name: NAMES[handle] ?? handle,
+      lanes: { [lane]: LANES[standing](handle) },
+    })),
+  };
+}
+
+const LANES: Record<Standing, (handle: string) => AccessSeatLane> = {
+  off: () => ({
+    desired: { enabled: false },
+    observed: { exists: false, enabled: false },
+    status: "off",
+    status_label: "Off",
+    plan: [],
+    tool: "off",
+  }),
+  waiting: () => ({
+    desired: { enabled: true },
+    observed: { exists: false, enabled: false },
+    status: "needs_you",
+    status_label: "Needs you",
+    plan: [{ op: "create", verb: "create", text: 'Fill in its "Personal token"', by: "you" }],
+    tool: "off",
+  }),
+  on: (handle) => ({
+    desired: { enabled: true },
+    observed: {
+      exists: true,
+      enabled: true,
+      account: `${handle}@acme-desk`,
+      credential: { variable: `MODULE_DESK__TOKEN__${handle.toUpperCase()}` },
+    },
+    status: "in_sync",
+    status_label: "In sync",
+    plan: [],
+    tool: "builtin",
+  }),
+};

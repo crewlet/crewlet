@@ -1906,15 +1906,13 @@ test("an agent's details name the settings Crewlet puts in its box, and only tho
 test("an agent's details read an issued token, the engine's wait and the files Crewlet sets", () => {
   draw(neutralAnswer({ tool: "waiting", tool_reason: "the vendor is still applying the grant" }));
   expect(screen.queryByText("Needs you")).toBeNull();
-  details("SRE", "the vendor");
-  const facts = within(document.querySelector<HTMLElement>('dl[aria-label="SRE on the vendor"]')!);
+  details("SRE", "neutral");
+  const facts = within(document.querySelector<HTMLElement>('dl[aria-label="SRE on neutral"]')!);
   expect(facts.getByText("VENDOR_TOKEN_SRE").parentElement!.textContent).toBe(
     "VENDOR_TOKEN_SRE, issued at use",
   );
   expect(
-    facts.getByText(
-      "Waiting: the vendor is still applying the grant, Its tool server, one per agent",
-    ),
+    facts.getByText("Waiting: the vendor is still applying the grant, Called by Crewlet itself"),
   ).toBeTruthy();
   expect(facts.getByText("VENDOR_TOKEN_FILE and .config/crewlet/token")).toBeTruthy();
 });

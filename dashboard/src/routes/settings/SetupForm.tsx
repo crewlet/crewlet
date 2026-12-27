@@ -487,6 +487,14 @@ function seatOf(section: SetupSection): SetupSeatState | undefined {
   return (section.tool.seats ?? []).find((s) => s.handle === section.seat);
 }
 
+/**
+ * Whether a credential is held that its box says nothing of but that: a literal
+ * the engine never sends, or one kept for an agent alone, which takes no name.
+ */
+function onlyHeld(r: SetupRequirement): boolean {
+  return r.kind === "secret" && r.present && (!r.value || r.sealed_only === true);
+}
+
 /** A section's requirements in a tool state a write answered, [] without one. */
 function requirementsOf(
   section: SetupSection,
@@ -587,7 +595,18 @@ export function SetupForm({
   // arrives with no sections at all, and an empty list called itself
   // unconfigured. The dialog then said "Connect X" with a Connect button
   // over a connected integration.
-  const connecting = sections.length > 0 && sections.every((section) => !section.tool.configured);
+  //
+  // ONE AGENT'S OWN FORM AT A MODULE is a form of its own, about that agent
+  // alone: what it says and asks is the agent's, and saving it turns the
+  // agent on.
+  const alone = sections.length === 1 && seatOf(sections[0]!)?.module ? sections[0]! : undefined;
+  const agent = alone && seatOf(alone);
+  const connecting = agent
+    ? !agent.enrolled
+    : sections.length > 0 && sections.every((section) => !section.tool.configured);
+
+  // WHOSE THE FORM IS, in its heading and in what a save says.
+  const called = alone ? `${alone.name} on ${title}` : title;
 
   // What each section OWNS, before a shared value is folded into the first
   // section that asks for it.
@@ -648,7 +667,7 @@ export function SetupForm({
   // tool is one thing to the person filling the form in, whatever the config
   // calls its blocks, so its surfaces run together with no headings and one
   // fold at the end.
-  const perSeat = sections.some((section) => section.seat !== undefined);
+  const perSeat = !alone && sections.some((section) => section.seat !== undefined);
   // NOBODY IS COMING TO DO THIS FOR YOU, said once, at the top.
   //
   // Where an app's seats are mandatory (each agent acts as itself there, so
@@ -664,24 +683,29 @@ export function SetupForm({
   // their own summary, and a per-seat app repeats one summary per agent.
   const intros = useMemo(() => {
     const seen = new Set<string>();
-    return sections
+    return (alone ? [] : sections)
       .map((section) => section.tool.summary ?? "")
       .filter((text) => text !== "" && !seen.has(text) && seen.add(text));
-  }, [sections]);
+  }, [sections, alone]);
   // THE ONE RISK EACH TOOL'S CREDENTIAL CARRIES, said above the first field
   // rather than under the field it is about, where it was one more sentence
   // in a paragraph nobody finished.
-  const cautions = useMemo(() => cautionsOf(sections), [sections]);
+  const cautions = useMemo(() => (alone ? [] : cautionsOf(sections)), [sections, alone]);
   // WHAT TO DO AT THE APP FIRST, from the one surface that says it: the
   // steps are the tool's, and a per-seat app repeats them per agent.
   const steps = useMemo(
-    () => sections.find((section) => (section.tool.prepare ?? []).length > 0)?.tool.prepare ?? [],
-    [sections],
+    () =>
+      agent
+        ? (agent.module?.steps ?? [])
+        : (sections.find((section) => (section.tool.prepare ?? []).length > 0)?.tool.prepare ?? []),
+    [sections, agent],
   );
   // OPEN UNTIL THE FORM IS FINISHED, put away once it is: the steps are the
   // work of connecting, half set up included, and noise to someone changing
   // a setting later. A person's own choice wins.
-  const unfinished = connecting || sections.some((section) => !section.tool.form_complete);
+  const unfinished =
+    connecting ||
+    (agent ? !agent.satisfied : sections.some((section) => !section.tool.form_complete));
   const [ownChoice, setOwnChoice] = useState<boolean | null>(null);
   const chosen = onStepsOpen ? (stepsOpen ?? null) : ownChoice;
   const chooseSteps = onStepsOpen ?? setOwnChoice;
@@ -710,7 +734,9 @@ export function SetupForm({
     const initial: Record<string, string> = {};
     for (const section of sections) {
       for (const r of ownBy.get(sectionKey(section)) ?? []) {
-        seed(initial, section, r, section.tool.configured);
+        // AN AGENT'S HIDDEN SWITCH opens on, whatever it is now, since saving
+        // its form is what turns it on.
+        seed(initial, section, r, alone ? !r.hidden : section.tool.configured);
       }
     }
     return initial;
@@ -772,8 +798,14 @@ export function SetupForm({
   // scroll and no way to see how many were left. Folded, the dialog opens as
   // the roster it actually is: every agent named, each saying whether it is
   // done, and one of them expanded to work in.
-  const seatGroups = useMemo(() => grouped.filter((g) => g.section.seat !== undefined), [grouped]);
-  const plainGroups = useMemo(() => grouped.filter((g) => g.section.seat === undefined), [grouped]);
+  const seatGroups = useMemo(
+    () => (perSeat ? grouped.filter((g) => g.section.seat) : []),
+    [grouped, perSeat],
+  );
+  const plainGroups = useMemo(
+    () => (perSeat ? grouped.filter((g) => !g.section.seat) : grouped),
+    [grouped, perSeat],
+  );
   // THE SHARED FOLD IS FOR THE COMPANY'S FIELDS ALONE. A seat's optional
   // fields go inside that seat's own block: gathered at the foot of the
   // dialog they lost the one thing that said whose they were, and a
@@ -826,7 +858,7 @@ export function SetupForm({
       // field pointing at the sealed store opens naming the entry it reads.
       // Only a hand-written LITERAL arrives with no value, and that is what
       // the dots are for. See [HELD].
-      if (r.kind === "secret" && !r.value && r.present) {
+      if (onlyHeld(r)) {
         // NOTHING IN THE BOX. That a credential is held is shown by the
         // placeholder — see [HELD] for what seeding the dots as the value
         // cost.
@@ -956,7 +988,7 @@ export function SetupForm({
   // `setValues` typing uses. Submitting stays the person's.
   useAssistantDraft<Readonly<Record<string, string>>>({
     kind: "client",
-    scope: `${title} settings (not saved)`,
+    scope: `${called} settings (not saved)`,
     help: SETUP_ASSISTANT_HELP,
     value: values,
     fields: setupDraftFields(
@@ -1261,6 +1293,7 @@ export function SetupForm({
       // CONNECTED ONCE NOTHING IS LEFT AT THE APP: a first save that mints a key
       // and draws its block is progress, and a save that finishes is a connect.
       const finished =
+        !alone &&
         !sections.every((section) => section.tool.satisfied) &&
         answers.every(({ state }) => state?.satisfied === true);
       const connected = next === null && (connecting || finished);
@@ -1272,8 +1305,12 @@ export function SetupForm({
         rotated
           ? `${title} credentials rotated and republished`
           : connected
-            ? `${title} connected`
-            : `${title} settings saved`,
+            ? alone
+              ? `${called} is set up`
+              : `${title} connected`
+            : alone
+              ? `Settings saved for ${called}`
+              : `${title} settings saved`,
       );
       // A SAVE THAT LEAVES THE FORGE RELAY REFUSING says so while the form is
       // still in view, naming the field, and stays until dismissed: every
@@ -1397,9 +1434,13 @@ export function SetupForm({
             <h3 id={headingId} className="int-setup-title">
               {rotate !== undefined && !connecting
                 ? `Replace the ${title} key`
-                : connecting
-                  ? `Connect ${title}`
-                  : `${title} settings`}
+                : agent
+                  ? agent.enrolled && agent.satisfied
+                    ? called
+                    : `Set up ${called}`
+                  : connecting
+                    ? `Connect ${title}`
+                    : `${title} settings`}
             </h3>
             {steps.length > 0 && narrow && (
               <SetupStepsSheet steps={steps} fill={stepFill} resolveUrl={stepUrl} />
@@ -1609,7 +1650,7 @@ export function SetupForm({
             never again, and it competes with the fields for the same
             attention; the sentence that says what to do is short enough to
             skim past. */}
-            {shown.some((r) => r.kind === "secret") && (
+            {shown.some((r) => r.kind === "secret" && !r.sealed_only) && (
               <p className="int-form-note">
                 <span>
                   Tip: keep credentials in{" "}
@@ -1649,7 +1690,15 @@ export function SetupForm({
           Cancel
         </Button>
         <Button variant="primary" type="submit" disabled={busy}>
-          {busy ? (connecting ? "Connecting" : "Saving") : connecting ? "Connect" : "Save"}
+          {busy
+            ? connecting && !alone
+              ? "Connecting"
+              : "Saving"
+            : connecting
+              ? alone
+                ? "Save and turn on"
+                : "Connect"
+              : "Save"}
         </Button>
       </div>
     </form>
@@ -1813,8 +1862,8 @@ export function SetupForm({
               // THE DOTS THAT SAY A CREDENTIAL IS HELD, and only that: a
               // placeholder is not a value, so any keystroke produces
               // exactly what was typed. See [HELD].
-              placeholder={r.kind === "secret" && !r.value && r.present ? HELD : r.example}
-              references={secretNames}
+              placeholder={onlyHeld(r) ? HELD : r.example}
+              references={r.sealed_only ? [] : secretNames}
               onReferencesNeeded={refreshSecrets}
               // THE ENGINE'S GRAMMAR decides what reads as a sealed entry's name.
               isReference={isWholeReference}

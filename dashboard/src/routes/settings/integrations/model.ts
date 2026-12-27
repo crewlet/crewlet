@@ -468,9 +468,10 @@ export function agentsWaiting(tool: Tool): WaitingAgent[] {
   for (const t of toolsOf(tool.sections)) {
     for (const handle of t.agents_waiting) {
       const seat = t.seats?.find((s) => s.handle === handle);
-      const inForm = (seat?.requirements ?? []).some(
-        (r) => r.required && !(r.present && r.resolved !== false),
-      );
+      // AN AGENT'S FORM AT A MODULE IS ITS ROW'S, never the settings form.
+      const inForm =
+        !seat?.module &&
+        (seat?.requirements ?? []).some((r) => r.required && !(r.present && r.resolved !== false));
       const was = out.get(handle);
       out.set(handle, {
         handle,
@@ -573,7 +574,7 @@ export interface DropPlan {
   apps: { handle: string; name: string; url: string }[];
   appPath?: string | undefined;
   /** Set for a connection to an installed module (`DisconnectDialog`'s `module`). */
-  module?: { address: boolean } | undefined;
+  module?: { address: boolean; agents: boolean } | undefined;
 }
 
 /** A finding about one agent, read off its subject. */
@@ -1054,7 +1055,10 @@ export function useIntegrations(): Model {
         })),
       appPath: tool.sections.find((s) => s.tool.manage_path)?.tool.manage_path,
       module: tool.entry.module && {
-        address: tool.sections.some((s) => !!s.tool.public_url),
+        address: tool.sections.some(
+          (s) => !!s.tool.public_url || s.tool.seats?.some((a) => a.enrolled && !!a.public_url),
+        ),
+        agents: tool.sections.some((s) => (s.tool.seats ?? []).length > 0),
       },
     }),
     [rows],

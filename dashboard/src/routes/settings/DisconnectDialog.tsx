@@ -185,9 +185,10 @@ export function DisconnectDialog({
   /**
    * A connection to an installed module: Crewlet made no account and no webhook
    * there, so none is offered or said to go. `address` is whether a person gave
-   * the app the address its events arrive at.
+   * the app the address its events arrive at, and `agents` whether each agent has
+   * something of its own there.
    */
-  module?: { address: boolean } | undefined;
+  module?: { address: boolean; agents: boolean } | undefined;
   onClose: () => void;
   onDone: () => void;
 }) {
@@ -366,6 +367,16 @@ export function DisconnectDialog({
       tone: "warning",
       text: "What Crewlet made and kept for this connection is deleted.",
     },
+    ...(module?.agents
+      ? [
+          {
+            kind: "fact" as const,
+            key: "agents",
+            tone: "warning" as const,
+            text: "What each agent signs in with is deleted. Its account there stays.",
+          },
+        ]
+      : []),
     ...(module?.address
       ? [
           {

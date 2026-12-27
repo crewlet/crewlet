@@ -15,7 +15,12 @@ import type { DocSection } from "../docs.ts";
  */
 
 export interface LaneWords {
-  /** The product, as the vendor names it. */
+  /**
+   * Crewlet only signs in as an account a person made there, and makes, turns
+   * off and removes none: what it holds of an agent that is off is forgotten.
+   */
+  signsIn?: boolean;
+  /** The product, as the vendor names it; "" where the access answer says it. */
   name: string;
   /** What the details call the access a seat holds there, in the vendor's word. */
   access: string;
@@ -141,14 +146,14 @@ export interface HandoffFormWords {
 export const RETIRED_GENERIC = { one: "An old credential", many: "old credentials" };
 
 const GENERIC: LaneWords = {
-  name: "the vendor",
+  name: "",
+  signsIn: true,
   access: "Access",
-  turnOn: "Turning it on creates its account with the chosen access and its own credential.",
-  off: "Crewlet disables the account and revokes its credential. The account and its history stay.",
-  remove: "Crewlet removes the account at the vendor.",
-  rotate:
-    "Crewlet mints a new credential and revokes the old one. Anything still using the old one stops working.",
-  tool: "Its tool server, one per agent",
+  turnOn: "Turning it on lets it act here, once its own setup is filled in.",
+  off: "Crewlet forgets what the agent signs in with. Its account there stays as it is.",
+  remove: "Crewlet forgets what the agent signs in with. Its account there stays as it is.",
+  rotate: "Paste a new credential in the agent's setup, and Crewlet uses it from then on.",
+  tool: "Called by Crewlet itself",
 };
 
 export const LANE_WORDS: Record<string, LaneWords> = {

@@ -8,12 +8,21 @@ import { useRoute } from "~/app/router.tsx";
 import { overflowing } from "~/test/layout.tsx";
 import { engineAnswer, mountSettings, stubEngine } from "~/test/settingsScreen.tsx";
 import { Integrations } from "./Directory.tsx";
-import { DESK, connectedAs, deskSetup } from "./moduleFixtures.ts";
+import {
+  DESK,
+  connectedAs,
+  deskAccess,
+  deskSetup,
+  staffedSetup,
+  type Standings,
+} from "./moduleFixtures.ts";
 
 function Routed() {
   const { path } = useRoute();
   return <Integrations kind={path[2]} module={path[3]} />;
 }
+
+const AGENTS: Standings = { cto: "off", dev: "waiting", qa: "on" };
 
 const LONG = "a-made-up-secret-that-no-phone-shows-on-one-line-of-its-screen-".repeat(3);
 
@@ -24,8 +33,13 @@ function open(hash: string, connected: readonly string[]) {
       return engineAnswer({ modules: [{ ...DESK, connections: connected }] }, 200);
     }
     if (path === "/setup/integrations") {
-      const tools = [deskSetup("desk", connected.length > 0)];
+      const tools = [
+        connected.length > 0 ? staffedSetup("desk", AGENTS) : deskSetup("desk", false),
+      ];
       return engineAnswer({ tools, external_url: null }, 200);
+    }
+    if (path === "/setup/integrations/desk/access") {
+      return engineAnswer(deskAccess("desk", AGENTS), 200);
     }
     if (path?.startsWith("/secrets/")) return engineAnswer({ value: LONG }, 200);
     return engineAnswer({}, 200);
@@ -51,11 +65,22 @@ test.each(SIZES)("at %ipx in %s nothing runs out sideways", async (width, theme)
   expect(overflowing(document.body)).toEqual([]);
   cleanup();
 
-  open("#/company/integrations/desk", ["desk"]);
+  open("#/company/integrations/desk?tab=settings", ["desk"]);
   fireEvent.click(await screen.findByRole("button", { name: "Show Signing secret" }));
   await screen.findByRole("button", { name: "Hide Signing secret" });
   expect(overflowing(document.body)).toEqual([]);
   fireEvent.click(screen.getByRole("button", { name: "Connect another" }));
   await screen.findByRole("textbox", { name: "Name" });
+  expect(overflowing(document.body)).toEqual([]);
+  cleanup();
+
+  // ITS AGENTS, one open with what is left for it at the app, then one's form.
+  open("#/company/integrations/desk", ["desk"]);
+  fireEvent.click(await screen.findByRole("button", { name: "Show QA's Acme Desk details" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Show Agent signing secret" }));
+  await screen.findByRole("button", { name: "Hide Agent signing secret" });
+  expect(overflowing(document.body)).toEqual([]);
+  fireEvent.click(screen.getByRole("link", { name: "Set up: Dev" }));
+  await screen.findByRole("button", { name: "Save" });
   expect(overflowing(document.body)).toEqual([]);
 });

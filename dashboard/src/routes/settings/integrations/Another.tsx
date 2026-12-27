@@ -157,7 +157,8 @@ export function NewConnection({
           made.current = true;
           setSaved(true);
           model.watch();
-          nav.replace(pageOf(name), { module });
+          // WHAT IS LEFT AT ITS APP is on Settings, as after any module's save.
+          nav.replace(pageOf(name), { module, tab: "settings" });
         }}
       />
     </>

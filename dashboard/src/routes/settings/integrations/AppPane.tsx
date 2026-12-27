@@ -27,6 +27,7 @@ import { RotateCwGlyph } from "@crewlethq/icons/glyphs";
 import { ObjectHeader, type Fact } from "~/app/frame/ObjectHeader.tsx";
 import { QueryState } from "~/components/common.tsx";
 import { SetupForm, heldReason } from "../SetupForm.tsx";
+import { agentSection, agentSetupFor } from "./AgentSetup.tsx";
 import { asSentence, listed } from "~/lib/format.ts";
 import { andList } from "~/lib/words.ts";
 import { href, useNavigator, useRoute } from "~/app/router.tsx";
@@ -35,6 +36,7 @@ import {
   GOOGLE,
   agentArrivalOf,
   formOf,
+  isAgentForm,
   isGoogleProduct,
   tabOf,
   type IntegrationForm,
@@ -198,11 +200,8 @@ export function AppPane({
 }) {
   const route = useRoute();
   const nav = useNavigator();
-  // A MODULE'S CONNECTION IS THE COMPANY'S: it has no access of an agent's own
-  // to choose, so its page has no Agents tab and opens on its settings.
   const module = tool.entry.module;
-  const asked = tabOf(route.query.get("tab"));
-  const askedTab = module && asked === "agents" ? null : asked;
+  const askedTab = tabOf(route.query.get("tab"));
   const askedForm = formOf(route.query.get("edit"));
   // ONE AGENT ON AGENTS (`seat=`) and the sheet of its row asked for (`do=`).
   const askedSeat = route.query.get("seat");
@@ -251,7 +250,7 @@ export function AppPane({
       : defaultForm
         ? "settings"
         : null;
-  const tab: IntegrationTab = open ? "settings" : (askedTab ?? (module ? "settings" : "agents"));
+  const tab: IntegrationTab = open ? "settings" : (askedTab ?? "agents");
   // THE DEFAULT IS WRITTEN INTO THE ADDRESS, so the form stays while the
   // reading moves under it, and a reload lands on it.
   useEffect(() => {
@@ -264,10 +263,16 @@ export function AppPane({
       : nav.replace(route.path, { edit: intent === "rotate" ? "key" : "settings" });
   // A SAVE LANDS WHERE THE SETUP NOW STANDS (the bare address's default);
   // Cancel on the Settings tab's read view, or the landing before a connect.
+  // A MODULE'S SAVE LANDS ON SETTINGS, which say what is left at its app.
   const saved = useRef(false);
   const closeForm = () => {
-    const back: Record<string, string> =
-      saved.current || !tool.configured ? {} : { tab: "settings" };
+    const back: Record<string, string> = saved.current
+      ? module
+        ? { tab: "settings" }
+        : {}
+      : tool.configured
+        ? { tab: "settings" }
+        : {};
     saved.current = false;
     nav.replace(route.path, back);
   };
@@ -290,7 +295,7 @@ export function AppPane({
   const [checking, setChecking] = useState(false);
   const [another, setAnother] = useState(false);
   const [refused, setRefused] = useState("");
-  const access = useAccess(tool.configured && !module ? tool.entry.key : null);
+  const access = useAccess(tool.configured ? tool.entry.key : null);
   // STABLE PROPS FOR THE ACCESS TABLE, which is `memo`: a closure made per
   // render drew every row again on each re-read of an unchanged reading.
   const accessReload = access.reload;
@@ -300,6 +305,15 @@ export function AppPane({
   const stepFor = useMemo(() => seatStepFor(tool, { guarded, managed }), [tool, guarded, managed]);
   const data = access.data;
   const readOnly = useOperatorManaged(data);
+  const held = accessHold(model.managed, model.admin, readOnly);
+  const setupFor = useMemo(() => agentSetupFor(tool, held, readOnly), [tool, held, readOnly]);
+  // ONE AGENT'S FORM AT A MODULE stands in the table's place, once the answer
+  // that says who may change it is read.
+  const askedAgent = data && isAgentForm(route.query.get("edit")) ? arrive?.seat : undefined;
+  const agentForm = useMemo(() => {
+    const section = askedAgent && agentSection(tool, askedAgent, held, readOnly);
+    return section ? [section] : undefined;
+  }, [askedAgent, tool, held, readOnly]);
   // WHY A GROWTH PRODUCT'S ENTRIES SHOW BY ID (its connections' list unread),
   // said once over the agents and in the chooser, where the IDs are.
   const row = model.rows.get(tool.entry.key);
@@ -452,7 +466,6 @@ export function AppPane({
   const kinds = tool.entry.surfaces
     .filter((s) => tool.sections.some((x) => x.tool.key === s.key))
     .map((s) => s.key);
-  const held = accessHold(model.managed, model.admin, readOnly);
   // THE SHARED-KEY NOTICE IS SAID ONCE: the access answer's, with its repair,
   // rather than again as the loop's finding. AND AN AGENT'S OWN WAIT IS SAID
   // ON ITS ROW, with the step's own control, so the list above the agents
@@ -493,30 +506,20 @@ export function AppPane({
           value={tab}
           onValueChange={setTab}
           items={[
-            ...(module
-              ? []
-              : [
-                  {
-                    value: "agents",
-                    label: "Agents",
-                    // THE AGENTS THAT ARE ON, said once the access answer has.
-                    ...(counts ? { count: counts.on } : {}),
-                    ...(tool.issues.length > 0 ||
-                    (counts?.waiting ?? 0) > 0 ||
-                    waiting.length > 0 ||
-                    data?.notice
-                      ? { marker: { tone: "warning" as const, label: "Needs attention" } }
-                      : {}),
-                  },
-                ]),
-            { value: "activity", label: "Activity" },
             {
-              value: "settings",
-              label: "Settings",
-              ...(module && tool.issues.length > 0
+              value: "agents",
+              label: "Agents",
+              // THE AGENTS THAT ARE ON, said once the access answer has.
+              ...(counts ? { count: counts.on } : {}),
+              ...(tool.issues.length > 0 ||
+              (counts?.waiting ?? 0) > 0 ||
+              waiting.length > 0 ||
+              data?.notice
                 ? { marker: { tone: "warning" as const, label: "Needs attention" } }
                 : {}),
             },
+            { value: "activity", label: "Activity" },
+            { value: "settings", label: "Settings" },
           ]}
           actions={
             model.guarded || !provisioned ? undefined : (
@@ -551,7 +554,21 @@ export function AppPane({
         )}
         {/* A TAB'S SECTIONS HEAD ONE LEVEL UNDER THE PAGE'S TITLE. */}
         <HeadingLevelProvider level={3}>
-          {tab === "agents" && (
+          {tab === "agents" && agentForm && (
+            <div className="int-tab">
+              <SetupForm
+                key={askedAgent}
+                sections={agentForm}
+                title={tool.entry.name}
+                onClose={() => nav.replace(route.path, { tab: "agents" })}
+                onDone={() => {
+                  model.watch();
+                  reloadAccess();
+                }}
+              />
+            </div>
+          )}
+          {tab === "agents" && !agentForm && (
             <div className="int-tab">
               {/* AN UNFINISHED CONNECTION LEADS WITH ITS NEXT STEP: no agent
                 can be given access through it yet. */}
@@ -601,6 +618,7 @@ export function AppPane({
                       onAnswer={access.adopt}
                       onReplaceKey={replaceKey}
                       stepFor={stepFor}
+                      setupFor={setupFor}
                       scopeNote={scopeNote}
                       arrive={arrive}
                       settle={settleArrival}
@@ -631,7 +649,6 @@ export function AppPane({
             <div className="int-tab">
               {form || (
                 <>
-                  {module && wrong}
                   <AtTheApp tool={tool} />
                   {/* A GOOGLE PRODUCT KEEPS ITS OWN SECTIONS; its shared settings are Google's. */}
                   {!googleRow && (
@@ -661,7 +678,6 @@ export function AppPane({
                     />
                   )}
                   {googleRow && <GoogleRelated row={googleRow} />}
-                  {module && <Notes notes={tool.notes} />}
                   <DocsLink tool={tool} />
                 </>
               )}
