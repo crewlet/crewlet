@@ -133,6 +133,7 @@ seeds)
 		a=${s%-*} b=${s#*-}; [ "$a" = "$b" ] && b=$((a + 1))
 		CREWLET_FLEET_SEEDS=$a-$b run '^TestAFleetAgreesWhoIsEvicted$' 40m
 		echo "== $a-$b passed $(grep -c '^    --- PASS' /tmp/m.log) of $((b - a))"
+		[ "$(grep -c '^    --- PASS' /tmp/m.log)" = $((b - a)) ] || bad=1 # a binary that died names no seed
 		for f in $(grep -oE '^    --- FAIL: [^ ]*' /tmp/m.log | sed 's#.*/##'); do bad=1; echo "SEED $f"; done
 		if [ $((b - a)) = 1 ]; then grep -oE '(!!|##) (LOST|READS|BOTH|DEAD|[A-Z]+).*' /tmp/m.log | cut -c1-330 | sort -u | head -4
 		else grep -oE '(!!|##) (LOST|READS|BOTH|DEAD|[A-Z]+).*' /tmp/m.log | sed 's/[0-9:]\{3,\}/N/g' | cut -c1-200 | sort | uniq -c | sort -rn | head -12; fi
