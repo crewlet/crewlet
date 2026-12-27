@@ -63,6 +63,9 @@ def client(argv):
     sys.exit(json.loads(said.splitlines()[-1])["exit_code"])
 
 class Registry:
+    @staticmethod
+    def _oneshot_completion_wait_seconds():
+        return 600.0
     def __init__(self):
         self.shells, self.quiet, self._completion_consumed, self._poll_observed = {}, set(), set(), set()
     def list_sessions(self):
@@ -78,6 +81,8 @@ def gateway():
         sys.modules["tools.process_registry"] = types.SimpleNamespace(process_registry=registry)
     if os.path.exists(HOME + "/no-mark"):
         del registry._completion_consumed
+    if os.path.exists(HOME + "/no-wait"):
+        del Registry._oneshot_completion_wait_seconds
     home = os.environ["HERMES_HOME"]
     spec = importlib.util.spec_from_file_location("plugin", home + "/plugins/crewlet-runner/__init__.py")
     plugin = importlib.util.module_from_spec(spec)
@@ -169,6 +174,8 @@ def gateway():
             if not step.get("unsaid"):
                 fire("on_session_end")
             return ""
+        if getattr(Registry, "_oneshot_completion_wait_seconds", lambda: 0)() > 0 and any(s == "running" for _, s in registry.shells.values()):
+            open(HOME + "/waited-by-hermes", "w").close()
         fire("post_llm_call", assistant_response=step["say"])
         fire("on_session_end")
         out += [{"type": "text", "text": step["say"]},
@@ -316,6 +323,31 @@ func TestAHeldHermesRunAsksTheEngineAndEndsOnItsWord(t *testing.T) {
 	}
 	if !res.Success || res.Text != "after the note" || res.HoldSaid != 1 {
 		t.Errorf("the run collects success %v, %q (%q), note %d heard", res.Success, res.Text, res.Error, res.HoldSaid)
+	}
+}
+
+// HERMES'S OWN WAIT FOR A SHELL ITS AGENT LEFT RUNNING IS OFF IN A HELD RUN, whose
+// engine waits and asks instead, and as the person has it in any other.
+//
+// Mutations, each red: leave it on; switch it off in every run.
+func TestHermesWaitsForAShellItselfWhereTheRunIsNotHeld(t *testing.T) {
+	t.Parallel()
+	const steps = `[{"shells":{"p1":"make watch"},"say":"it runs"}]`
+	for name, held := range map[string]bool{"held": true, "not held": false} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			runner, box, route := heldHermesBox(t, steps, nil, endRun)
+			req := sandbox.RunRequest{Brief: "watch it"}
+			if held {
+				req.Hold = route.url
+			}
+			if _, res := runToEnd(t, runner, box, req); !res.Success || res.Text != "it runs" {
+				t.Fatalf("the run collects success %v, %q (%q)", res.Success, res.Text, res.Error)
+			}
+			if waits := boxHolds(t, box, "waited-by-hermes"); waits == held {
+				t.Errorf("Hermes waits for the shell itself: %v", waits)
+			}
+		})
 	}
 }
 
@@ -696,11 +728,12 @@ func TestAHeldHermesRunEndedOnRequestSaysNoWorkWasLost(t *testing.T) {
 	}
 }
 
-// A HERMES THAT KEEPS NO REGISTRY OR NO MARK SAYS WHAT THE RUN GOES WITHOUT: with
-// no registry nothing is known to be left, so it asks of nothing; with no mark it
-// asks as ever, its agent perhaps told twice.
+// A HERMES THAT KEEPS NO REGISTRY, NO MARK OR ITS OWN WAIT ELSEWHERE SAYS WHAT THE
+// RUN GOES WITHOUT: with no registry nothing is known to be left, so it asks of
+// nothing; without either of the others it asks as ever, its agent perhaps told
+// twice, or the ask late.
 //
-// Mutation: leave either unsaid.
+// Mutation: leave any unsaid.
 func TestAHermesWithoutItsRegistrySaysWhatTheRunGoesWithout(t *testing.T) {
 	t.Parallel()
 	for lacks, c := range map[string]struct {
@@ -709,6 +742,7 @@ func TestAHermesWithoutItsRegistrySaysWhatTheRunGoesWithout(t *testing.T) {
 	}{
 		"no-registry": {"this Hermes Agent has no registry of background commands", 0},
 		"no-mark":     {"tells its agent of a command's end itself", 1},
+		"no-wait":     {"may wait for its background commands itself", 1},
 	} {
 		t.Run(lacks, func(t *testing.T) {
 			t.Parallel()

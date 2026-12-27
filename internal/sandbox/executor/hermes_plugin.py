@@ -324,6 +324,23 @@ def _registry():
     return process_registry
 
 
+def _wait_for_no_command():
+    """Has Hermes end a turn whose commands still run as soon as it is answered. 1.1.1 keeps the last turn of a one-shot
+    client open for a command it is to tell the agent of, ten minutes by default, and then tells the agent that the
+    result will not reach it (measured; 0.23.3 does neither), which is untrue of a held run: the engine waits in its
+    place, and asks first. SET IN THE GATEWAY'S OWN PROCESS: Hermes reads terminal.oneshot_completion_wait_seconds from
+    the home's config.yaml as written, never from the run's overlay (read in 1.1.1), and that file is the person's.
+    Returns what the run goes without on a release that asks its wait of something else, which then waits as it does, or
+    nothing."""
+    registry = _registry()
+    if registry is None:
+        return ""  # said by what reads it (_Held._say)
+    if not hasattr(registry, "_oneshot_completion_wait_seconds"):
+        return "this Hermes Agent may wait for its background commands itself before the run asks what becomes of them"
+    type(registry)._oneshot_completion_wait_seconds = staticmethod(lambda: 0.0)
+    return ""
+
+
 def _rests():
     """Whether the gateway says the run's session has no turn; not where it cannot be asked."""
     with _lock:
@@ -365,7 +382,7 @@ class _Held:
         self.path, self.own_path, self.prompt = settings["state"], settings["own"], settings["prompt"]
         self.lock, self.guard = None, threading.Lock()
         self.running, self.held, self.own, self.steps = False, False, False, 0
-        self.said, self.untold = None, ""
+        self.said, self.untold, self.waits = None, "", ""  # the last two, what the run's log says it goes without
         self.unheard, self.marked, self.rested = [], set(), 0.0
         self.heard, self.asks = 0.0, 0  # when a turn of Hermes's own was last heard of, and the asks since
 
@@ -388,6 +405,7 @@ class _Held:
             self.unheard = [s for s in self.unheard if not re.search(re.escape(s) + _TELLS_OF_AN_END, named)]
             if self.own:
                 self._tell("crewlet.own_turn", text=named[:_STREAM_SHOWS])
+            self.waits = _wait_for_no_command()
             self._say()
 
     def _given(self, message):
@@ -488,7 +506,8 @@ class _Held:
         # it too.
         opens = not self.running and bool(self.unheard) and time.monotonic() - self.rested < _OPENS_SECONDS
         state = {"running": self.running, "opens": opens, "held": self.held or bool(work and not self.running),
-                 "steps": self.steps, "work": work, "ended": self.unheard, "untold": self.untold}
+                 "steps": self.steps, "work": work, "ended": self.unheard,
+                 "untold": "; ".join(filter(None, (self.untold, self.waits)))}
         if state != self.said:
             with open(self.path + ".next", "w", encoding="utf-8") as f:
                 json.dump(state, f)
