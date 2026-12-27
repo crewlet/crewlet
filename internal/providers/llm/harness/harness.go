@@ -549,7 +549,7 @@ func (p *Provider) complete(ctx context.Context, req llm.Request) (*llm.Completi
 	if p.box != nil {
 		dir = p.box.Files.Dir
 		if boxed, err = p.inBox(checkout, gate, given); err != nil {
-			return nil, p.fail(llm.KindFatal, fmt.Errorf("%w: %w", ErrNoBox, err))
+			return nil, p.fail(llm.KindFatal, &NoBoxError{Cause: err})
 		}
 	}
 	in := invocation{
@@ -749,11 +749,10 @@ func (p *Provider) complete(ctx context.Context, req llm.Request) (*llm.Completi
 		// the next member is no answer to, so it is fatal. A harness that DID run
 		// comes back as a result whatever happened to it, and [completion]
 		// classifies it by what that was.
-		nothingRan := llm.ErrNotRunnable
 		if boxed != nil {
-			nothingRan = ErrNoBox
+			return nil, p.fail(llm.KindFatal, &NoBoxError{Cause: err})
 		}
-		return nil, p.fail(llm.KindFatal, fmt.Errorf("%w: %w", nothingRan, err))
+		return nil, p.fail(llm.KindFatal, fmt.Errorf("%w: %w", llm.ErrNotRunnable, err))
 	}
 	log.DebugContext(ctx, "harness_call", "provider", p.key, "agent", p.harness, "model", p.model,
 		"seat", seat, "exit", res.ExitCode, "elapsed_ms", time.Since(started).Milliseconds())
