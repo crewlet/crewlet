@@ -257,6 +257,10 @@ func describe(w io.Writer, offer modulesapi.Offer, name string) {
 		section("Makes an account for each agent", []string{"It changes what the account may do as you choose for " +
 			"the agent, and turns it off or deletes it with the agent."})
 	}
+	if now.Ends {
+		section("Ends what an agent signs in with", []string{"When you turn the agent off or paste another, it stops " +
+			"working everywhere. Give each agent one of its own."})
+	}
 	section("Lets agents change things with", writes)
 	section("Lets agents read with", reads)
 	for _, c := range now.Checks {

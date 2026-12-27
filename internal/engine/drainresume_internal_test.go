@@ -295,6 +295,55 @@ var reviewer = phasedHarness{model: "opus", pick: func(offered []string) llmtest
 	}, llm.Usage{})
 }}
 
+// countingReviewer is [reviewer], counting the reviews it was asked for: every
+// call but one that offers no tools, a park's probe.
+//
+// IT DECIDES, so the resume it reviews ends the run. A model that answers in
+// prose never decides: the turn goes to a second round the rig's company cannot
+// launch, the resume fails, and its retry collects and reviews the job again.
+type countingReviewer struct {
+	asked atomic.Int32
+
+	// hold, when set, keeps each review out until it is closed.
+	hold chan struct{}
+}
+
+func (*countingReviewer) Model() string { return "opus" }
+
+func (m *countingReviewer) Complete(ctx context.Context, req llm.Request) (*llm.Completion, error) {
+	if req.Tools != nil {
+		m.asked.Add(1)
+		if m.hold != nil {
+			select {
+			case <-m.hold:
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			}
+		}
+	}
+	return reviewer.Complete(ctx, req)
+}
+
+// settledOnce waits until t1's run is over and holds what brought it back to
+// one resume: the box collected once more than collected, and model, which
+// refused until then, asked for one review.
+//
+// NOT ONE ADMISSION: the gate may let in a copy of the completion that then
+// loses the claim, and does nothing. Only a claim that wins collects the box,
+// and none can win once the run's record is gone, so the counts are final.
+func (r *drainRig) settledOnce(t *testing.T, e *Engine, model *countingReviewer, collected int32) {
+	t.Helper()
+	eventually(t, "the kept completion's resume to settle its run", func() bool {
+		return r.settled(t, e, "t1")
+	})
+	if got := r.collected.Load() - collected; got != 1 {
+		t.Errorf("the kept completion was collected %d times once its wait ended, want once", got)
+	}
+	if got := model.asked.Load(); got != 1 {
+		t.Errorf("the kept completion was reviewed %d times once its wait ended, want once", got)
+	}
+}
+
 // settled reports whether the run of turnID is over: its record is gone, so
 // nothing can claim or collect it again.
 func (r *drainRig) settled(t *testing.T, e *Engine, turnID string) bool {
@@ -312,6 +361,20 @@ func stopWaiter(e *Engine) {
 	if w := e.sandboxWaiter.Load(); w != nil {
 		w.Stop()
 	}
+}
+
+// announcementsAnswered waits until every announcement e's stopped waiter made
+// is answered: the seat's control mail is read from its group's ack floor, so
+// one in a handler still counts. One delivered after a case's signal could
+// bring the job back in the signal's place.
+func announcementsAnswered(t *testing.T, e *Engine) {
+	t.Helper()
+	agentID, _ := org.DeriveAgentID("Nimbus", "swe")
+	eventually(t, "every announcement the stopped waiter made to be answered", func() bool {
+		mail, err := e.backends.Queue.Backlog(t.Context(), topics.AgentControl(agentID),
+			topics.AgentControlGroup(agentID), 8)
+		return err == nil && len(mail) == 0
+	})
 }
 
 // answers is a model that answers every call.

@@ -301,9 +301,6 @@ func (p *Plan) Record(done ...Done) growth.Record {
 	if !accessdomain.GrowthIDRecordable(r.Account) {
 		r.Account = p.Connection
 	}
-	if !accessdomain.GrowthIDRecordable(r.Target) {
-		r.Target = ""
-	}
 	made := 0
 	for _, d := range done {
 		if d.Outcome == Made {

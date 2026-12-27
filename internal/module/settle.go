@@ -162,6 +162,7 @@ func (r *reader) settle(d *Definition) {
 	if d.Agent != nil {
 		values[agentHalf] = r.declare(agentHalf, &d.Agent.Party)
 	}
+	r.levelPlaces = d.levelPlaces()
 	perAgent, byFile := map[string]bool{}, map[string]bool{}
 	for _, o := range r.outgoing {
 		byFile[o.as] = true
@@ -186,6 +187,7 @@ func (r *reader) settle(d *Definition) {
 	r.settleWebhook(d, values)
 	r.settleFills(d, values)
 	r.settleAccess(d.Agent)
+	r.settleRevoke(d, values)
 	for _, h := range []half{companyHalf, agentHalf} {
 		for _, v := range values[h] {
 			switch {
@@ -269,6 +271,9 @@ func (r *reader) settleUse(u use, values map[half]map[string]*held) {
 		if h.String() == scope && u.spot.half >= h {
 			v = of[name]
 		}
+	}
+	if v == nil && u.spot.shown && u.spot.half == agentHalf && scope == agentHalf.String() && slices.Contains(r.levelPlaces, name) {
+		return
 	}
 	if v == nil || isFurther && !v.hasFurther(further, u.spot.optional) {
 		u.at.fail("names {%s}, which nothing here fills%s", u.place, known(u, values))
@@ -531,6 +536,41 @@ func (r *reader) settleIssued(values map[half]map[string]*held) {
 				}
 			}
 		}
+	}
+}
+
+// settleRevoke holds the end of what an agent signs in with to what there is to end.
+func (r *reader) settleRevoke(d *Definition, values map[half]map[string]*held) {
+	if !d.Revokes() {
+		return
+	}
+	own := false
+	for _, a := range d.Auths {
+		if a.Name != d.Agent.Revoke.As {
+			continue
+		}
+		for _, place := range a.Places() {
+			scope, name, _ := strings.Cut(place, ".")
+			v := values[agentHalf][name]
+			switch {
+			case scope != agentHalf.String() || v == nil || !v.secret():
+			case v.setting == nil:
+				r.revoke.fail("goes out as %q, which signs with %s, and only what a person pasted is ended", a.Name, place)
+			default:
+				own = true
+			}
+		}
+	}
+	switch {
+	case d.Makes():
+		r.revoke.fail("is for what a person pasted, and the program makes it here: it is asked for the change revoke")
+	case !d.Agent.Revoke.Writes:
+		r.revoke.fail("only reads, and ends nothing")
+	case !own:
+		r.revoke.fail("signs with no secret of the agent's, so it can't say which one to end: name an auth with as that has it")
+	}
+	if v := values[agentHalf][RetiredField]; v != nil {
+		v.at.fail("is what the engine calls a secret that revoke still has to end: choose another name")
 	}
 }
 
