@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"sync/atomic"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/coord"
@@ -20,16 +21,35 @@ import (
 // a start and after a change of the model or of what signs it in, and is asked again each hour
 // until it answers one. Any other time a test costs nothing, however long the door waits for
 // another one, such as a DNS entry that somebody has yet to write.
+//
+// NOR IS A YES FOR EVER: a model that hung or broke off over a real email since is tried once
+// more, or its test would go on saying that it answers while every email waits.
 
 // emailTrialEvery is how often a model that gave no answer is asked again. What keeps it from
 // answering is somebody's to mend, and a mended sign-in or another model is tried at once.
 const emailTrialEvery = time.Hour
 
 // emailChecks is what this node keeps for the checks: who waits for a slot of a model, and
-// how each of the two was tried, which only the worker that asks its test touches.
+// how each of the two was tried.
 type emailChecks struct {
 	line          checkLine
-	first, second emailTrial
+	first, second emailModel
+}
+
+// of is what is kept of the first or the second model.
+func (c *emailChecks) of(second bool) *emailModel {
+	if second {
+		return &c.second
+	}
+	return &c.first
+}
+
+// emailModel is what is kept of one checking model.
+type emailModel struct {
+	// tried is touched by the worker that asks its test, and by nobody else.
+	tried emailTrial
+	// broke is that it hung or broke off over an email since it was tried.
+	broke atomic.Bool
 }
 
 // emailTrial is the last real question to one of the two models: what it was asked of, when,
@@ -43,10 +63,7 @@ type emailTrial struct {
 // testCheckModel is the test of one of the two checking models: whether it can be asked now,
 // and has answered a question as it stands.
 func (e *Engine) testCheckModel(ctx context.Context, second bool) coord.MailTest {
-	c, last := emailChecker{e}, &e.email.checks.first
-	if second {
-		last = &e.email.checks.second
-	}
+	c, last := emailChecker{e}, &e.email.checks.of(second).tried
 	if err := c.off(); err != nil {
 		return checkModel{}.told(err)
 	}
@@ -63,6 +80,9 @@ func (e *Engine) testCheckModel(ctx context.Context, second bool) coord.MailTest
 	}
 	if err := c.meter(company, checkFirst).room(ctx); err != nil {
 		return m.told(err)
+	}
+	if e.email.checks.of(second).broke.Swap(false) {
+		*last = emailTrial{}
 	}
 	of, now := m.identity(), e.now()
 	if last.of == of && (last.Answer == coord.MailYes || now.Sub(last.at) < emailTrialEvery) {

@@ -186,9 +186,12 @@ func (a checkAsker) ask(ctx context.Context, q mailcheck.Question) (mailcheck.An
 		now: a.e.now}, q)
 	if err != nil {
 		got.Look.Entry = cmp.Or(got.Look.Entry, place.entry)
-		no := noWordOf(ctx, got.Look.Entry, err)
-		if a.trial {
+		no := noWordOf(ctx, cmp.Or(got.Look.Entry, m.ref), err)
+		switch {
+		case a.trial:
 			no.said = err
+		case no.Why == noWordLate || no.Why == noWordFailed: // the others are known without a call
+			a.e.email.checks.of(q.Second).broke.Store(true)
 		}
 		return got, no
 	}

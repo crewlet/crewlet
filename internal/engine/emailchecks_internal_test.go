@@ -793,6 +793,37 @@ func TestAModelIsTriedOnceAndAgainAsItChanges(t *testing.T) {
 	}
 }
 
+// A MODEL THAT ANSWERED ONCE AND HANGS OR BREAKS OFF OVER A REAL EMAIL IS TRIED AGAIN, once for
+// however many, and its test says what came of it. One that gave no word is not, since that is
+// about the email.
+//
+// Mutation: keep a yes whatever the emails find, or try the other model.
+func TestAModelThatBreaksOffOverAnEmailIsTriedAgain(t *testing.T) {
+	t.Parallel()
+	broken := &llm.Error{Kind: llm.KindServer, Err: errUnsaid}
+	big := plays(submits("fine"), submits("x", "y"), fails(broken), fails(broken), fails(broken), submits("fine"))
+	other := plays(submits("spam"))
+	r := newCheckRig(t, emailDoc, map[string]llm.Provider{"big": big, "other": other})
+	tested := func(what string, answer coord.MailAnswer, asked int) {
+		t.Helper()
+		got, second := r.e.testCheckModel(t.Context(), false), r.e.testCheckModel(t.Context(), true)
+		if got.Answer != answer || len(big.Seen()) != asked || second.Answer != coord.MailYes || len(other.Seen()) != 1 {
+			t.Errorf("%s the tests say %+v and %+v, and the models were asked %d and %d times, want %s, yes, %d and 1",
+				what, got, second, len(big.Seen()), len(other.Seen()), answer, asked)
+		}
+	}
+	tested("after a start", coord.MailYes, 1)
+	_, _, err := r.In(t.Context(), letter(email.WhoPerson, false))
+	noWord(t, "one that gets no word", err, noWordSilent)
+	tested("after an email without a word", coord.MailYes, 2)
+	for range 2 {
+		_, _, err = r.In(t.Context(), letter(email.WhoPerson, false))
+		noWord(t, "one over which it breaks off", err, noWordFailed)
+	}
+	tested("after two that broke it off", coord.MailNo, 5)
+	tested("within the hour", coord.MailNo, 5)
+}
+
 // WAITING FOR A DNS ENTRY COSTS NO MODEL CALL: while a mail server's door stays shut for a test
 // that says no, every test is asked each minute, for as long as it takes somebody to write
 // that entry. The models were asked once.

@@ -20,7 +20,7 @@ type emailPart struct {
 	stop   emailStop   // its copy of the company's stop (emailstop.go)
 	loop   emailLoop   // what runs its workers (emailloop.go)
 	server emailServer // what its tests found, and so how its door stands (emailtests.go)
-	checks emailChecks // who waits for a checking model, and when each was tried (emailmodels.go)
+	checks emailChecks // who waits for a checking model, and how each was tried (emailmodels.go)
 
 	// workers and tests replace the lists below, for a test of the engine.
 	workers []emailWorker
