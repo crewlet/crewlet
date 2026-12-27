@@ -977,7 +977,7 @@ func TestARefusalFromBeforeAGoodAnswerEndsNobody(t *testing.T) {
 		start, refused := time.Now(), 0
 		until := map[string]time.Duration{"p0": 25 * time.Minute, "p1": 5 * time.Minute}
 		r.issuer.answer = func(_ int, subject string) error {
-			if time.Since(start) >= until[subject] { //fixedwait:stated the bubble's clock, by which the refusals end
+			if time.Since(start) >= until[subject] {
 				return nil
 			}
 			if subject == "p0" {
