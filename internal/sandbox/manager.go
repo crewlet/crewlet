@@ -280,6 +280,17 @@ func (m *Manager) configured(placement Placement) (Provider, error) {
 	return provider, nil
 }
 
+// ClosedBoxes is the backend that makes closed boxes ([Local.RunClosed]): the CURRENT
+// catalogue's container cell. A closed box is gone with its command, so there is none left
+// on a cell that the company dropped.
+func (m *Manager) ClosedBoxes() (*Local, bool) {
+	if m == nil {
+		return nil, false
+	}
+	l, ok := m.providers[Container].(*Local)
+	return l, ok
+}
+
 // EngineHost is the name the engine host answers to inside a box of placement
 // ([EngineHost]), from its backend, before any such box exists: the
 // environment a box is made with is written then, and an address of the

@@ -223,8 +223,11 @@ type observedTurn struct {
 }
 
 // ownCall is when the harness was seen making a call to a tool of its own, and
-// when that was seen answered.
-type ownCall struct{ asked, answered time.Time }
+// when that was seen answered. One that was cut has its run's end for an answer.
+type ownCall struct {
+	asked, answered time.Time
+	cut             bool
+}
 
 // open reports a call seen and not yet answered.
 func (o ownCall) open() bool { return !o.asked.IsZero() && o.answered.IsZero() }
@@ -576,7 +579,10 @@ func (d *dispatcher) callsLocked(t *observedTurn, calls []llm.TurnCall, now time
 	t.calls = calls
 	for i, c := range calls {
 		if c.Answer != nil && t.own[i].open() {
-			t.own[i].answered = now
+			// A HARNESS TOLD TO GO ENDS WHAT IT RUNS, and records that as the call's own
+			// failure.
+			over := d.state != stateOpen || r != nil && r.ctx.Err() != nil
+			t.own[i].answered, t.own[i].cut = now, over && c.Answer.Failed
 		}
 	}
 }

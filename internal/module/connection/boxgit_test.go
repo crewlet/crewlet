@@ -103,7 +103,7 @@ func TestAnAgentsGitSignsInAsTheAgent(t *testing.T) {
 			t.Errorf("%s: a commit is by %q <%s>, want %q <%s>", name, who, by, tc.who, tc.by)
 		}
 		want := []seataccess.BoxFileLine{{Path: gitSignIn, Value: tc.shown, Rewritten: tc.rewritten, Git: tc.at}}
-		if box := seataccess.BoxOf(c, integration.Kind("desk"), seataccess.Lane("desk"), "ada"); box == nil || !slices.Equal(box.Files, want) {
+		if box := seataccess.BoxOf(c, integration.Kind("desk"), "ada"); box == nil || !slices.Equal(box.Files, want) {
 			t.Errorf("%s: the Agents tab has %+v, want %+v", name, box, want)
 		}
 	}
