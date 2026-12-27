@@ -153,6 +153,7 @@ func runOnce(ctx context.Context, args []string, getenv func(string) string, std
 	set.StringVar(&f.base, "base", "", "")
 	set.StringVar(&f.plugin, "plugin", "", "")
 	set.StringVar(&f.none, "none", "", "")
+	set.StringVar(&f.wrote, "wrote", "", "")
 	set.StringVar(&f.now, "now", "", "")
 	set.StringVar(&f.file, "file", "", "")
 	if set.Parse(args) != nil {

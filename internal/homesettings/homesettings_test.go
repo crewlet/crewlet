@@ -371,18 +371,18 @@ func TestAFileKeptToLookAtHoldsNothingOfTheRuns(t *testing.T) {
 	const launched = "[mcp_servers.docs]\ncommand = \"/opt/the/docs/server\"\n[mcp_servers.crewlet]\nurl = \"http://127.0.0.1/b/tok\"\n[mcp_servers.crewlet.http_headers]\nAuthorization = \"%s\"\n"
 	const home = "[mcp_servers.docs]\ncommand = \"/opt/the/docs/server\"\n"
 	long := fmt.Sprintf(launched, "Bearer 0123456789abcdef")
-	kept, ok := Kept(text(home), text(long[:len(long)-6]+"\nmine = = 1"), text(long), codex())
+	kept, ok := Kept(Texts{Home: text(home), Now: text(long[:len(long)-6] + "\nmine = = 1"), Launched: text(long)}, codex())
 	if got := string(kept); !ok || strings.Contains(got, "0123") || strings.Contains(got, "6789") || strings.Contains(got, "127.0.0.1") ||
 		!strings.Contains(got, "/opt/the/docs/server") || !strings.Contains(got, "mine = = 1") {
 		t.Errorf("Kept = %v\n%s\nwant all but the run's address and token", ok, got)
 	}
 	short := strings.Replace(long, "/tok\"\n", "/tok\"\nomit_tools_from = [\"model\"]\nargs = [\"-x\"]\n", 1)
-	if kept, ok := Kept(text(home), text(short+"= ="), text(short), codex()); !ok || !strings.Contains(string(kept), "\"model\"") || !strings.Contains(string(kept), "\"-x\"") {
+	if kept, ok := Kept(Texts{Home: text(home), Now: text(short + "= ="), Launched: text(short)}, codex()); !ok || !strings.Contains(string(kept), "\"model\"") || !strings.Contains(string(kept), "\"-x\"") {
 		t.Errorf("a short word that is no secret: Kept = %v\n%s", ok, kept)
 	}
 	for name, l := range map[string]string{"a short token": fmt.Sprintf(launched, "0123"), "one written with an escape": fmt.Sprintf(launched, "Bearer 0123456789\\u00e9"),
 		"a launch that does not read": "a = = 1"} {
-		if kept, ok := Kept(text(home), text(l+"= ="), text(l), codex()); ok {
+		if kept, ok := Kept(Texts{Home: text(home), Now: text(l + "= ="), Launched: text(l)}, codex()); ok {
 			t.Errorf("%s: Kept = %s, want none", name, kept)
 		}
 	}

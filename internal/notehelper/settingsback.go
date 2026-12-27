@@ -8,8 +8,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/crewlet/crewlet/internal/homesettings"
@@ -22,6 +25,7 @@ const (
 	exitSettingsGone  = 11 // it is to be none
 	exitSettingsStood = 12 // it stands, the file saying nothing for sure, which is said
 	exitSettingsOver  = 13 // as exitSettingsOut, by a file saved over a link alone: -now said nothing for sure
+	exitSettingsHeld  = 14 // a record does not read, so nothing is to change, and the next look tries again
 )
 
 // The records of a held settings file beside its copy at -base, which the executor's script
@@ -30,7 +34,12 @@ const (
 // once a look has changed it, settingsLast, the file as that look read it where it told something, and by settingsOver a
 // directory for each file saved over a link to it: its text, its path, and what the last launch
 // through that link wrote; and settingsRuns, the homes of the runs that held it, a line each.
+//
+// settingsWrites is every launch's since the hold began, a directory for each by its number: what it
+// wrote and the copy it wrote that over, by the names settingsRan has, or a mark that there was none.
 const (
+	settingsWrites  = ".wrote"
+	settingsNone    = ".none"
 	settingsRan     = ".ran"
 	settingsFirst   = "first"
 	settingsNoFirst = "nofirst"
@@ -67,8 +76,8 @@ func runSettingsBack(_ context.Context, f flags, _ io.Reader, _, stderr io.Write
 }
 
 // runSettingsKept is the settings-kept adapter, for a settings file a put-back set aside: it writes -now
-// to -out without what was the run's ([homesettings.Kept]), -base being the file as the run's launch wrote it
-// and -kept the home's own. It answers [exitDone] where nothing of the run's is in it, [exitSettingsOut] with
+// to -out without what was the run's ([homesettings.Kept]), -base being the file as the run's launch wrote it,
+// -wrote every launch's ([settingsWrites]) and -kept the home's own. It answers [exitDone] where nothing of the run's is in it, [exitSettingsOut] with
 // -out written, and [exitSettingsStood] where that can't be told or done for sure.
 func runSettingsKept(_ context.Context, f flags, _ io.Reader, _, stderr io.Writer, _ func(string) string) int {
 	run, ok := homesettings.For(f.harness, f.home)
@@ -77,16 +86,17 @@ func runSettingsKept(_ context.Context, f flags, _ io.Reader, _, stderr io.Write
 		return exitUsage
 	}
 	launched, err := settingsText(f.base)
+	wrote, wroteErr := readWrites(f.wrote)
 	home, homeErr := settingsText(f.kept)
 	now, nowErr := settingsText(f.now)
-	if err = errors.Join(err, homeErr, nowErr); err != nil {
+	if err = errors.Join(err, wroteErr, homeErr, nowErr); err != nil {
 		fmt.Fprintf(stderr, "notehelper: taking the run's own out of a %s settings file: %v\n", f.harness, err)
 		return exitError
 	}
 	if !launched.Exists || !home.Exists || !now.Exists {
 		return exitSettingsStood
 	}
-	text, sure := homesettings.Kept(home, now, launched, run)
+	text, sure := homesettings.Kept(homesettings.Texts{Home: home, Launched: launched, Now: now, Launches: wrote}, run)
 	switch {
 	case !sure:
 		return exitSettingsStood
@@ -134,9 +144,12 @@ func readRan(dir string) (r ranTexts, err error) {
 
 func settingsBack(f flags) (code int, said []string, err error) {
 	dirs := []string{f.home}
+	held := func(err error) (int, []string, error) {
+		return exitSettingsHeld, []string{f.say + " was not put back: a record of what a run's launch wrote there could not be read, so it stays as it is and is looked at again"}, err
+	}
 	runs, err := settingsText(f.base + settingsRuns)
 	if err != nil {
-		return exitError, nil, err
+		return held(err)
 	}
 	for line := range strings.Lines(string(runs.Bytes)) {
 		if line = strings.TrimSuffix(line, "\n"); filepath.IsAbs(line) {
@@ -158,9 +171,14 @@ func settingsBack(f flags) (code int, said []string, err error) {
 	if f.now != "" { // the file tells nothing where it is not named
 		now, nowErr = settingsText(f.now)
 	}
-	ran, ranErr := readRan(f.base + settingsRan)
-	if err = errors.Join(err, nowErr, ranErr); err != nil {
+	if err = errors.Join(err, nowErr); err != nil {
 		return exitError, nil, err
+	}
+	ran, ranErr := readRan(f.base + settingsRan)
+	overs, oversErr := readOvers(f.base + settingsRan)
+	wrote, wroteErr := readWrites(f.base + settingsWrites)
+	if err = errors.Join(ranErr, oversErr, wroteErr); err != nil {
+		return held(err)
 	}
 	if !ran.there {
 		// NO LAUNCH HAS WRITTEN THE FILE: whatever stands there is the person's.
@@ -172,15 +190,14 @@ func settingsBack(f flags) (code int, said []string, err error) {
 	if ran.looked {
 		home = ran.first
 	}
-	overs, err := readOvers(f.base + settingsRan)
-	if err != nil {
-		return exitError, nil, err
-	}
 	stood, out := exitDone, exitSettingsOut // or exitSettingsStood and exitSettingsOver, where a text told nothing for sure
 	var changes []homesettings.Change
 	if f.now != "" {
-		texts := homesettings.Texts{Home: home, From: ran.from, Launched: ran.launched, Now: now}
+		texts := homesettings.Texts{Home: home, From: ran.from, Launched: ran.launched, Now: now, Launches: wrote}
 		change, why, changeErr := settingsChange(run, texts, f.file, f.say, ran.whole)
+		if errors.Is(changeErr, homesettings.ErrRecord) {
+			return held(changeErr)
+		}
 		if changeErr != nil {
 			return exitError, nil, changeErr
 		}
@@ -197,8 +214,11 @@ func settingsBack(f flags) (code int, said []string, err error) {
 		changes = append(changes, change)
 	}
 	for _, over := range overs {
-		over.texts.Home = home
+		over.texts.Home, over.texts.Launches = home, wrote
 		change, why, changeErr := settingsChange(run, over.texts, over.path, over.path, true)
+		if errors.Is(changeErr, homesettings.ErrRecord) {
+			return held(changeErr)
+		}
 		if changeErr != nil {
 			return exitError, nil, changeErr
 		}
@@ -217,7 +237,7 @@ func settingsBack(f flags) (code int, said []string, err error) {
 		// THE PATH WAS A LINK LEADING NOWHERE, and is one again: a file in its place would hide
 		// what it leads to once that is back.
 		if back.Exists {
-			said = append(said, keptBeside(f.file, run, homesettings.Texts{Home: home, Launched: ran.launched, Now: now},
+			said = append(said, keptBeside(f.file, run, homesettings.Texts{Home: home, Launched: ran.launched, Now: now, Launches: wrote},
 				fmt.Sprintf("%s was a link to %s before the run, where there was nothing, and is one again", f.say, none.Bytes)))
 		} else if back.RemarksLost {
 			said = append(said, f.say+settingsRemark)
@@ -309,6 +329,42 @@ func readOvers(dir string) ([]overText, error) {
 	return overs, nil
 }
 
+// readWrites is every launch dir, a [settingsWrites], has a record of, the oldest first; none where
+// there is no dir. ONE THAT LACKS A TEXT AND THE MARK THAT THERE WAS NONE is an error: it was
+// written whole, and moved to its number.
+func readWrites(dir string) ([]homesettings.Launch, error) {
+	entries, err := os.ReadDir(dir)
+	if dir == "" || errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	launches := map[int]homesettings.Launch{}
+	for _, e := range entries {
+		n, notOne := strconv.Atoi(e.Name())
+		if notOne != nil {
+			continue // one being written, or removed
+		}
+		var one homesettings.Launch
+		for name, into := range map[string]*homesettings.Text{"launched": &one.Launched, "from": &one.From} {
+			at := filepath.Join(dir, e.Name(), name)
+			if *into, err = settingsText(at); err == nil && !into.Exists {
+				_, err = os.Stat(at + settingsNone)
+			}
+			if err != nil {
+				return nil, err
+			}
+		}
+		launches[n] = one
+	}
+	all := make([]homesettings.Launch, 0, len(launches))
+	for _, n := range slices.Sorted(maps.Keys(launches)) {
+		all = append(all, launches[n])
+	}
+	return all, nil
+}
+
 // entriesNamed is the entries at paths for a person to read, a name's odd characters escaped.
 func entriesNamed(paths []string) string {
 	named := make([]string, len(paths))
@@ -322,7 +378,7 @@ func entriesNamed(paths []string) string {
 // keptBeside keeps the file at path as it stands beside it, without what is a run's
 // ([homesettings.Kept]), and is what to say of it, why first.
 func keptBeside(path string, run homesettings.Run, t homesettings.Texts, why string) string {
-	text, ok := homesettings.Kept(t.Home, t.Now, t.Launched, run)
+	text, ok := homesettings.Kept(t, run)
 	if !ok {
 		return why + ". What stood there is not kept, since the run's own entries could not be taken out of it for sure"
 	}

@@ -2,6 +2,7 @@ package homesettings
 
 import (
 	"encoding/json"
+	"fmt"
 	"maps"
 	"math"
 	"path/filepath"
@@ -38,23 +39,29 @@ func (e entry) equal(o entry) bool { return e.set == o.set && (!e.set || same(e.
 type merging struct {
 	Run
 	dropped, outdone []string
-	// servers is the run's own servers, as launched and as the home then had them.
-	servers [][2]any
+	// servers is every launch's own servers, as launched and as the home then had them.
+	servers []server
+	// all is every launch, the one the text was made from first.
+	all []laid
 }
 
-// merged is the home's settings h with what changed from l to n, but for the
-// run's own, f the home's as l was laid over it; and the entries whose change
-// is not kept.
-func (r Run) merged(h, f, l, n map[string]any) (map[string]any, []string) {
-	m := &merging{Run: r}
+type server struct {
+	name          string
+	launched, had any
+}
+
+// merged is the home's settings h with what changed to n since the launch it was made
+// from, all's first, but for what is a run's; and the entries whose change is not kept.
+func (r Run) merged(h map[string]any, all []laid, n map[string]any) (map[string]any, []string) {
+	m := &merging{Run: r, all: all}
+	f, l := all[0].f, all[0].l
 	h, spelled := r.asLaid(h, l)
-	f, _ = r.asLaid(f, l)
-	if r.Servers != "" {
-		had, _ := at(f, r.Servers).table()
-		launched, _ := at(l, r.Servers).table()
-		for name, server := range launched {
-			if !at(had, name).equal(entry{server, true}) {
-				m.servers = append(m.servers, [2]any{server, had[name]})
+	for _, one := range all {
+		had, _ := at(one.f, r.Servers).table()
+		launched, _ := at(one.l, r.Servers).table()
+		for name, s := range launched {
+			if r.Servers != "" && !at(had, name).equal(entry{s, true}) {
+				m.servers = append(m.servers, server{name, s, had[name]})
 			}
 		}
 	}
@@ -84,11 +91,6 @@ func (r *merging) back(path []string, h entry) entry {
 // launch wrote l, and n as it stands now. The file's own, at no path, is always a
 // table.
 func (r *merging) merge(path []string, h, f, l, n entry) entry {
-	named := func(paths [][]string) bool {
-		return slices.ContainsFunc(paths, func(p []string) bool {
-			return slices.EqualFunc(p, path, func(want, key string) bool { return want == "*" || want == key })
-		})
-	}
 	ours := l.set && !l.equal(f)
 	switch {
 	case n.equal(l), n.equal(h):
@@ -98,22 +100,21 @@ func (r *merging) merge(path []string, h, f, l, n entry) entry {
 		return r.back(path, h)
 	case n.set && len(path) > 0 && (r.touches(path[len(path)-1]) || r.Harness != nil && r.Harness(path, n.value)):
 		return h
+	case r.Servers != "" && len(path) == 2 && path[0] == r.Servers && n.set && (r.leads(n.value, h.value) || r.runs(path[1], n.value)):
+		return r.home(path, h)
 	case r.Servers != "" && len(path) == 2 && path[0] == r.Servers && ours:
-		switch {
-		case !n.set:
+		if !n.set {
 			return r.back(path, h)
-		case r.leads(n.value, h.value), runs(n.value, l.value, f.value):
-			return r.home(path, h)
 		}
 		return n
 	case r.Servers != "" && len(path) > 1 && path[len(path)-2] == r.Servers && n.set && r.leads(n.value, h.value):
 		// ONE OF THE RUN'S UNDER ANOTHER NAME, or in a profile, leads into the run all the same.
 		return r.home(path, h)
-	case named(r.Appended) && ours:
-		if e, ok := r.withoutText(path, h, f, l, n); ok {
+	case r.named(r.Appended, path):
+		if e, ok := r.withoutTexts(path, h, n); ok {
 			return e
 		}
-	case named(r.Added):
+	case r.named(r.Added, path):
 		if e, ok := r.withoutEntries(path, h, f, l, n); ok {
 			return r.untrusted(path, h, e)
 		}
@@ -155,8 +156,8 @@ func (e entry) isTable() bool {
 func (r *merging) leads(n, h any) bool {
 	own := slices.Collect(maps.Values(texts(h)))
 	for _, server := range r.servers {
-		had := texts(server[1])
-		for key, text := range texts(server[0]) {
+		had := texts(server.had)
+		for key, text := range texts(server.launched) {
 			field, _, _ := strings.Cut(key, "\x00")
 			switch {
 			case had[key] == text, text == "", slices.Contains(own, text):
@@ -178,16 +179,18 @@ func (r *merging) leads(n, h any) bool {
 	return false
 }
 
-// runs reports whether n is started as l is, by the same command with the same arguments,
-// where the home's own f was not.
-func runs(n, l, f any) bool {
+// runs reports whether n is started as a launch's own server name is, by the same command with
+// the same arguments, where the home's was not.
+func (r *merging) runs(name string, n any) bool {
 	line := func(v any) []any {
 		t, _ := v.(map[string]any)
 		args, _ := list(at(t, "args"))
 		return append([]any{t["command"]}, args...)
 	}
-	of := line(l)
-	return of[0] != nil && same(line(n), of) && !same(line(f), of)
+	of := line(n)
+	return of[0] != nil && slices.ContainsFunc(r.servers, func(s server) bool {
+		return s.name == name && same(line(s.launched), of) && !same(line(s.had), of)
+	})
 }
 
 // both is the entry at path as two texts have it, a and b, each a change of the home's own h
@@ -238,21 +241,40 @@ func texts(v any) map[string]string {
 	return all
 }
 
+// withoutTexts is the text setting n at path less each launch's own ([merging.withoutText]).
+func (r *merging) withoutTexts(path []string, h, n entry) (entry, bool) {
+	some := false
+	for i, one := range r.all {
+		if f, l := find(one.f, path), find(one.l, path); l.set && !l.equal(f) {
+			if e, ok := r.withoutText(path, h, f, l, n, i > 0); ok {
+				n, some = e, true
+			}
+		}
+		if some && (!n.set || n.equal(h)) {
+			break
+		}
+	}
+	return n, some
+}
+
 // withoutText is the text setting n at path less the run's own, which the launch put
 // after the home's and an empty line; false where there is none of the run's in
-// it. Where the run's stands in it no longer whole, the home's comes back, named.
-func (r *merging) withoutText(path []string, h, f, l, n entry) (entry, bool) {
-	own, ok := l.value.(string)
+// it. Where the run's stands in it no longer whole, the home's comes back, named: of ANOTHER launch than the text was made
+// from, only by a line that neither the home's own has.
+func (r *merging) withoutText(path []string, h, f, l, n entry, another bool) (entry, bool) {
+	_, ok := l.value.(string)
 	text, isText := n.value.(string)
 	if !ok || !isText {
 		return entry{}, false
 	}
-	if home, ok := f.value.(string); ok && strings.TrimSpace(home) != "" {
-		own = strings.TrimPrefix(own, home+"\n\n")
-	}
+	own := added(f, l)
 	i := strings.LastIndex(text, own)
 	if own == "" || i < 0 {
-		if !partly(text, own) {
+		known := ""
+		if another {
+			known = fmt.Sprint(h.value, "\n", f.value)
+		}
+		if part, told := partly(text, own, known); !part && (told || another || own == "") {
 			return entry{}, false
 		}
 		return r.home(path, h), true
@@ -271,21 +293,21 @@ func (r *merging) withoutText(path []string, h, f, l, n entry) (entry, bool) {
 	}
 }
 
-// partly reports whether text holds a line of own, or own has none long enough to tell.
-func partly(text, own string) bool {
-	told := false
+// partly reports whether text holds a line of own that known doesn't, and whether own has one long
+// enough to tell.
+func partly(text, own, known string) (part, told bool) {
 	for line := range strings.Lines(own) {
-		if line = strings.TrimSpace(line); len(line) >= blanked {
+		if line = strings.TrimSpace(line); len(line) >= blanked && !strings.Contains(known, line) {
 			told = true
 			if strings.Contains(text, line) {
-				return true
+				return true, true
 			}
 		}
 	}
-	return !told && own != ""
+	return false, told
 }
 
-// withoutEntries is the list n at path less the entries the launch added to the home's
+// withoutEntries is the list n at path less the entries a launch added to the home's
 // own, and less one changed that still names a directory of the run's, which is named;
 // false where one of the texts has no list there.
 func (r *merging) withoutEntries(path []string, h, f, l, n entry) (entry, bool) {
@@ -297,6 +319,11 @@ func (r *merging) withoutEntries(path []string, h, f, l, n entry) (entry, bool) 
 		return entry{}, false
 	}
 	own := without(ll, fl)
+	for _, one := range r.all[1:] {
+		had, _ := list(find(one.f, path))
+		launched, _ := list(find(one.l, path))
+		own = append(own, without(without(launched, had), own)...)
+	}
 	if len(own) == 0 {
 		return n, true
 	}

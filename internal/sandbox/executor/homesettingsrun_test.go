@@ -670,3 +670,79 @@ func TestAChangeToASettingsFileTwoRunsHoldStays(t *testing.T) {
 		}
 	}
 }
+
+// WHAT A LAUNCH WROTE IS ITS RUN'S IN WHICHEVER FILE IT TURNS UP, and however many launches came since: an editor
+// open since before one saves an earlier one's text, and the file they lead to is moved over one of the
+// links. No run's server stays in any of the files, and what the person changed does.
+//
+// Mutations, each red: hold a text to its place's launch alone; record the last launch alone; leave the
+// records behind as the file is moved over a link.
+func TestATextOfAnEarlierLaunchLeavesNothingOfItsRun(t *testing.T) {
+	t.Parallel()
+	for name, h := range settingsHarnesses {
+		for _, title := range []string{"nothing", "a value changed"} {
+			c := settingsCases[title]
+			for _, how := range []string{"saved from the first's", "saved from the second's", "moved over the first's link", "moved over the first's link, one saved there before"} {
+				runs, orders := 2, [][]int{{0, 1}, {1, 0}}
+				if how == "saved from the second's" {
+					runs, orders = 3, [][]int{{0, 1, 2}, {2, 1, 0}, {1, 2, 0}}
+				}
+				for _, order := range orders {
+					if name != "kimi-code" && name != "codex" && (title == "nothing" || order[0] != 0) {
+						continue
+					}
+					t.Run(fmt.Sprintf("%s/%s, %s/ending %v", name, title, how, order), func(t *testing.T) {
+						t.Parallel()
+						target := filepath.Join(t.TempDir(), "dotfiles", "settings")
+						plantFile(t, target, h.own)
+						runners, boxes := make([]*executor.Runner, runs), make([]sandbox.Sandbox, runs)
+						handles, files, wrote := make([]sandbox.RunHandle, runs), make([]string, runs), make([]string, runs)
+						for i := range boxes {
+							runners[i], boxes[i] = h.box(t)
+							files[i] = h.file(executor.PathsFor(boxes[i]))
+							if err := errors.Join(os.MkdirAll(filepath.Dir(files[i]), 0o700), os.Symlink(target, files[i])); err != nil {
+								t.Fatal(err)
+							}
+							if i == 1 && strings.HasSuffix(how, "before") {
+								over := settingsCases["a value changed, saved over a link"]
+								h.apply(t, over, files[0], "")
+							}
+							var err error
+							if handles[i], err = runners[i].Start(t.Context(), boxes[i], settingsRequest(settingsServer+strconv.Itoa(i))); err != nil {
+								t.Fatalf("run %d's launch: %v", i+1, err)
+							}
+							boxFileAppears(t, boxes[i], boxes[i].Home()+"/pid", "the stand-in to be at work")
+							wrote[i] = hostFile(t, target)
+						}
+						at := target
+						switch how {
+						case "saved from the first's":
+							plantFile(t, target, wrote[0])
+						case "saved from the second's":
+							plantFile(t, target, wrote[1])
+						default:
+							at = files[0]
+							if err := os.Rename(target, at); err != nil {
+								t.Fatal(err)
+							}
+						}
+						h.apply(t, c, at, "")
+						for _, i := range order {
+							plantFile(t, boxes[i].Home()+"/go", "x")
+							awaitOver(t, runners[i], boxes[i], handles[i], time.Minute, "it ends at once")
+						}
+						h.isAfter(t, c, h.own, "", at)
+						for _, file := range append(files, target) {
+							if text, err := os.ReadFile(file); err == nil && strings.Contains(string(text), settingsServer) {
+								t.Errorf("%s still holds a run's server: %q", file, text)
+							}
+							if left, err := filepath.Glob(file + "?*"); err != nil || len(left) != 0 {
+								t.Errorf("beside the file are left %q (%v)", left, err)
+							}
+						}
+					})
+				}
+			}
+		}
+	}
+}

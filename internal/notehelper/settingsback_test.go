@@ -3,8 +3,10 @@ package main
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -254,5 +256,85 @@ func TestASettingsFileSetAsideKeepsNothingOfTheRuns(t *testing.T) {
 				t.Errorf("settings-kept = %d (%v), want %d, -out holding %q, want %q: %s", code, once, tc.code, out, tc.out, stderr.String())
 			}
 		})
+	}
+}
+
+// A RECORD THAT CAN'T BE READ IS NEVER "NOBODY CHANGED IT": the copy stands, the answer says that the file is
+// to stay for the next look, and nothing a launch wrote is said. A launch's number says how old it is.
+//
+// Mutations, each red: leave such a launch out; take a text gone from a record for none; answer as for a
+// helper that failed; order the launches by their names' letters.
+func TestALaunchsRecordThatCannotBeReadChangesNothing(t *testing.T) {
+	const home, token = "a = 1\n", "Bearer 0123456789abcdef"
+	const wrote = home + "[mcp_servers.crewlet]\nurl = \"http://127.0.0.1/%s\"\nbearer = \"" + token + "\"\n"
+	for name, c := range map[string]struct {
+		plant func(t *testing.T, records string)
+		code  int
+	}{
+		"all there": {func(*testing.T, string) {}, exitSettingsOut},
+		"one being written": {func(t *testing.T, records string) {
+			writeSettings(t, records+"/.new/launched", "= {")
+		}, exitSettingsOut},
+		"a text gone": {func(t *testing.T, records string) {
+			if err := os.Remove(records + "/2/launched"); err != nil {
+				t.Fatal(err)
+			}
+		}, exitSettingsHeld},
+		"a text that is no file": {func(t *testing.T, records string) {
+			if err := errors.Join(os.Remove(records+"/2/from"), os.Mkdir(records+"/2/from", 0o700)); err != nil {
+				t.Fatal(err)
+			}
+		}, exitSettingsHeld},
+		"a text that is no settings": {func(t *testing.T, records string) {
+			writeSettings(t, records+"/2/launched", wrote+token+" = {")
+		}, exitSettingsHeld},
+		"no directory": {func(t *testing.T, records string) {
+			if err := errors.Join(os.RemoveAll(records), os.WriteFile(records, nil, 0o600)); err != nil {
+				t.Fatal(err)
+			}
+		}, exitSettingsHeld},
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			base := dir + "/copy"
+			for n := 1; n <= 10; n++ {
+				at := fmt.Sprintf("%s%s/%d", base, settingsWrites, n)
+				writeSettings(t, at+"/from", home)
+				writeSettings(t, at+"/launched", fmt.Sprintf(wrote, strconv.Itoa(n)))
+			}
+			last := fmt.Sprintf(wrote, "10")
+			for at, text := range map[string]string{base: home, base + settingsRan + "/from": home, base + settingsRan + "/launched": last, base + settingsRan + "/whole": "",
+				dir + "/now": strings.Replace(fmt.Sprintf(wrote, "3"), "a = 1", "a = 2", 1)} {
+				writeSettings(t, at, text)
+			}
+			c.plant(t, base+settingsWrites)
+			var stderr bytes.Buffer
+			code, _ := runOnce(t.Context(), []string{"-adapter", "settings-back", "-harness", "codex", "-home", dir + "/home", "-base", base, "-kept", base,
+				"-none", base + ".none", "-now", dir + "/now", "-out", dir + "/out", "-file", dir + "/config.toml", "-say", "config.toml"}, nil, nil, nil, &stderr)
+			out := readSettings(dir + "/out")
+			if code != c.code || strings.Contains(stderr.String(), "0123456789") {
+				t.Fatalf("settings-back = %d, want %d, saying %q", code, c.code, stderr.String())
+			}
+			if c.code == exitSettingsOut && out != "a = 2\n" {
+				t.Errorf("the copy is to be %q, want the change alone", out)
+			}
+			if c.code == exitSettingsHeld && (out != readSettings(dir+"/missing") || !strings.Contains(stderr.String(), "config.toml was not put back")) {
+				t.Errorf("-out holds %q, saying %q", out, stderr.String())
+			}
+		})
+	}
+	dir := t.TempDir()
+	for n := 1; n <= 11; n++ {
+		writeSettings(t, fmt.Sprintf("%s/%d/launched", dir, n), strconv.Itoa(n))
+		writeSettings(t, fmt.Sprintf("%s/%d/from%s", dir, n, settingsNone), "")
+	}
+	all, err := readWrites(dir)
+	for i, one := range all {
+		if string(one.Launched.Bytes) != strconv.Itoa(i+1) || one.From.Exists {
+			t.Errorf("launch %d is %+v", i+1, one)
+		}
+	}
+	if err != nil || len(all) != 11 {
+		t.Errorf("%d launches (%v), want 11", len(all), err)
 	}
 }

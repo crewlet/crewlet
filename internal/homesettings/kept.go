@@ -2,6 +2,7 @@ package homesettings
 
 import (
 	"bytes"
+	"maps"
 	"strings"
 )
 
@@ -11,12 +12,13 @@ import (
 const blanked = 12
 
 // Kept is now, a file that no longer reads, without what is the run's in it, for
-// somebody to look at: every text of launched that home doesn't have is blanked, any
-// twelve bytes in a row of it, so that a token a save cut short goes too. False where that
-// can't be done for sure: launched doesn't read, or a secret of the run's servers is
+// somebody to look at: every text of a launch's ([Texts.Launches], and Launched) that home doesn't
+// have is blanked, any twelve bytes in a row of it, so that a token a save cut short goes too; one
+// the home had as an earlier launch wrote is nobody's but the person's. False where that
+// can't be done for sure: a launch's text doesn't read, or a secret of the run's servers is
 // shorter than that or is written with an escape.
-func Kept(home, now Text, launched Text, run Run) ([]byte, bool) {
-	h, err := run.Form.values(home.Bytes)
+func Kept(t Texts, run Run) ([]byte, bool) {
+	h, err := run.Form.values(t.Home.Bytes)
 	if err != nil {
 		return nil, false
 	}
@@ -24,12 +26,31 @@ func Kept(home, now Text, launched Text, run Run) ([]byte, bool) {
 	for _, text := range texts(h) {
 		had[text] = true
 	}
-	out := bytes.Clone(now.Bytes)
-	l, err := run.Form.values(launched.Bytes)
+	out := bytes.Clone(t.Now.Bytes)
+	l, err := run.Form.values(t.Launched.Bytes)
 	if err != nil {
 		return nil, false
 	}
-	for key, text := range texts(l) {
+	all, err := run.launches(Texts{Home: t.Home, From: t.Home, Launched: t.Home, Launches: t.Launches})
+	if err != nil || !blankOwn(out, t.Now.Bytes, texts(l), had, run) {
+		return nil, false
+	}
+	for _, one := range all {
+		theirs := maps.Clone(had)
+		for _, text := range texts(one.f) {
+			theirs[text] = true
+		}
+		if !blankOwn(out, t.Now.Bytes, texts(one.l), theirs, run) {
+			return nil, false
+		}
+	}
+	return out, true
+}
+
+// blankOwn overwrites in out each of wrote, a launch's texts by their paths, that stands in now and
+// is not among had. False where one is a secret too short or too oddly written to be found.
+func blankOwn(out, now []byte, wrote map[string]string, had map[string]bool, run Run) bool {
+	for key, text := range wrote {
 		if had[text] || text == "" {
 			continue
 		}
@@ -37,11 +58,11 @@ func Kept(home, now Text, launched Text, run Run) ([]byte, bool) {
 		// arguments and the tools it leaves out.
 		path := strings.Split(key, "\x00")
 		if secret := run.Servers != "" && path[0] == run.Servers && len(path) > 3 && path[2] != "args" && path[2] != "omit_tools_from"; secret && (len(text) < blanked || escaped(text)) {
-			return nil, false
+			return false
 		}
-		blank(out, now.Bytes, text)
+		blank(out, now, text)
 	}
-	return out, true
+	return true
 }
 
 // blank overwrites in out every piece of text that stands in now.

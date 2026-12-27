@@ -19,11 +19,12 @@ const runsLine = "run\n"
 // linesHelper stands in for the note helper: a settings file is its lines, the run's among them, and
 // the copy as the launch left it is what each look starts at. A line of its own is kept where every text
 // has it, the file's and one saved over a link to it, and one somebody added where any has. With no
-// record of a launch, the copy is what the file held.
+// record of a launch, the copy is what the file held. A launch's record that lacks what it wrote is no answer.
 const linesHelper = `#!/bin/sh
 umask 077
 while [ $# -gt 0 ]; do case $1 in -adapter) a=$2;; -base) c=$2;; esac; case $1 in -now) n=$2;; -out) o=$2;; -kept) k=$2;; -none) x=$2;; -base) r=$2.ran;; esac; shift; done
 if [ "$a" = settings-kept ]; then grep -q "^run" "$n" || exit 0; grep -v "^run" "$n" > "$o"; exit 10; fi
+for v in "$c".wrote/[0-9]*; do [ ! -d "$v" ] || [ -f "$v/launched" ] || [ -f "$v/launched.none" ] || exit 14; done
 l=$r/launched b=$k; [ ! -e "$x" ] || b=
 if [ -e "$r/first" ]; then b=$r/first; elif [ -e "$r/nofirst" ]; then b=; fi
 [ -d "$r" ] || l=${b:-/dev/null}
@@ -904,4 +905,112 @@ func TestALinkPutThereBehindASaveIsNotFollowed(t *testing.T) {
 	if met == 0 {
 		t.Error("no link came behind a save, so nothing is shown")
 	}
+}
+
+// writes is the launches' records of the home's hold, wherever that is held, by their names.
+func (h *placedHome) writes() []string {
+	h.t.Helper()
+	var all []string
+	for _, base := range []string{h.holds + heldShared, h.held} {
+		found, err := filepath.Glob(base + heldWrites + "/*")
+		h.do(err)
+		all = append(all, found...)
+	}
+	return all
+}
+
+// WHERE A LAUNCH'S RECORD CAN'T BE READ THE FILE STAYS AS IT IS, and held: the put-back fails, and the next, once the
+// record reads again, has the change and nothing of the run's. What a launch writes there is its owner's alone.
+//
+// Mutations, each red: go on as where the helper failed; make the records with the shell's own mask.
+func TestAnUnreadLaunchLeavesTheFileHeld(t *testing.T) {
+	t.Parallel()
+	for _, layout := range []string{"a file", "a link"} {
+		t.Run(layout, func(t *testing.T) {
+			t.Parallel()
+			underEveryShell(t, func(t *testing.T, argv []string) {
+				h, launch, back := launchedHome(t, argv, layout)
+				h.launches(launch)
+				records := h.writes()
+				if len(records) != 1 {
+					t.Fatalf("one launch left the records %q", records)
+				}
+				h.do(filepath.WalkDir(filepath.Dir(records[0]), func(at string, d os.DirEntry, err error) error {
+					if err != nil {
+						return err
+					}
+					if info, infoErr := d.Info(); infoErr != nil || info.Mode().Perm()&0o077 != 0 {
+						t.Errorf("%s is open to others: %v (%v)", at, info.Mode(), infoErr)
+					}
+					return nil
+				}))
+				saved := readAt(h.target) + "mine\n"
+				putAt(t, h.target, saved)
+				h.do(os.Rename(records[0]+"/launched", h.root+"/away"))
+				if code, said := h.runs(back); code == 0 || readAt(h.target) != saved {
+					t.Fatalf("with no record the put-back exited %d, the file reading %q, saying %q", code, readAt(h.target), said)
+				}
+				h.do(os.Rename(h.root+"/away", records[0]+"/launched"))
+				if code, said := h.runs(back); code != 0 || readAt(h.target) != h.own+"mine\n" || len(h.writes()) != 0 {
+					t.Errorf("the next exited %d, the file reading %q, the records %q still there, saying %q", code, readAt(h.target), h.writes(), said)
+				}
+			})
+		})
+	}
+}
+
+// A PUT-BACK KILLED AS IT DROPS THE LAUNCHES' RECORDS leaves no half of one to go by: what is saved then stays.
+//
+// Mutation, red: remove them where they stand.
+func TestAPutBackKilledWithinTheLaunchesRemovalLeavesNoHalfOfOne(t *testing.T) {
+	t.Parallel()
+	underEveryShell(t, func(t *testing.T, argv []string) {
+		h, launch, back := launchedHome(t, argv, "a file")
+		h.launches(launch)
+		putAt(t, h.target, readAt(h.target)+"mine\n")
+		const cuts = `rm() { for rmd in "$@"; do if [ -f "$rmd/1/launched" ]; then command rm -f "$rmd/1/launched"; exit 9; fi; done; command rm "$@"; }; `
+		if code, said := h.runs(cuts + back); code == 0 || readAt(h.target) != h.own+"mine\n" {
+			t.Fatalf("the premise: the put-back exited %d having removed no records, the file reading %q; it said %q", code, readAt(h.target), said)
+		}
+		h.do(os.RemoveAll(h.holds + heldShared + ".lock"))
+		putAt(t, h.target, readAt(h.target)+"more\n")
+		if code, said := h.runs(back); code != 0 || readAt(h.target) != h.own+"mine\nmore\n" || len(h.writes()) != 0 {
+			t.Errorf("the next exited %d, the file reading %q, the records %q still there, saying %q", code, readAt(h.target), h.writes(), said)
+		}
+	})
+}
+
+// A HOLD KEEPS THE LAST [heldLaunches] LAUNCHES, and one that writes its settings again counts once.
+//
+// Mutations, each red: keep them all; let the newest go; record the same launch each time.
+func TestAHoldKeepsItsLastLaunches(t *testing.T) {
+	t.Parallel()
+	underEveryShell(t, func(t *testing.T, argv []string) {
+		h, launch, back := launchedHome(t, argv, "a file")
+		record := Paths{Home: h.root + "/box", Box: "box"}.LaunchedSettings()
+		for n := 1; n <= heldLaunches+2; n++ {
+			putAt(t, record, fmt.Sprintf("%srun %d\n", h.own, n))
+			for range 2 {
+				if code, said := h.runs(launch); code != 0 {
+					t.Fatalf("launch %d exited %d saying %q", n, code, said)
+				}
+				putAt(t, h.target, h.own) // so that the same launch writes again
+			}
+		}
+		var want []string
+		for n := 3; n <= heldLaunches+2; n++ {
+			want = append(want, fmt.Sprintf("%srun %d\n", h.own, n))
+		}
+		var got []string
+		for _, at := range h.writes() {
+			got = append(got, readAt(at+"/launched"))
+		}
+		slices.Sort(got)
+		if slices.Sort(want); !slices.Equal(got, want) {
+			t.Errorf("%d launches are kept, %q, want the last %d", len(got), got, heldLaunches)
+		}
+		if code, said := h.runs(back); code != 0 || len(h.writes()) != 0 {
+			t.Errorf("the put-back exited %d, leaving %q, saying %q", code, h.writes(), said)
+		}
+	})
 }

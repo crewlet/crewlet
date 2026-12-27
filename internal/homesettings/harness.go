@@ -22,7 +22,7 @@ var harnesses = map[string]Run{
 // where this package reads none of that harness's settings.
 func For(harness string, dirs ...string) (Run, bool) {
 	run, ok := harnesses[harness]
-	run.Dirs = dirs
+	run.Dirs, run.read = dirs, map[string]map[string]any{}
 	return run, ok
 }
 

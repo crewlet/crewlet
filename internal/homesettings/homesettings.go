@@ -9,6 +9,10 @@
 // home had one. A removal stays too, but where the entry removed was the run's:
 // what it had displaced comes back.
 //
+// WHICH LAUNCH a text was made from the text itself tells, not the place it lies at: several runs
+// write one file, an editor open since before a launch saves an earlier one's text, and a file is moved
+// over a link to it. Nothing that leads into ANY of the runs stays ([Texts.Launches]).
+//
 // FOUR KINDS OF CHANGE DON'T MAKE AN ENTRY SOMEBODY'S. A server is one entry, and
 // one that still leads into the run ([Run.Servers]) would be left standing for a run
 // that is over; a text somebody edited inside the run's words is no longer to be
@@ -78,12 +82,20 @@ type Run struct {
 	// SameKey is the one spelling of such a "*" key that the harness reads in
 	// several, whose lists the launch lays together under one; nil for none.
 	SameKey func(string) string
+	// read is every launch's text as it was read before ([Run.once]), nil to read each time.
+	read map[string]map[string]any
 }
 
 // Texts are the texts [Back] decides by. From is the home's own as the launch
 // that wrote Launched had it: what else Launched holds is that run's. Home is the
 // home's own as it is held now, which holds what an earlier look found changed.
-type Texts struct{ Home, From, Launched, Now Text }
+//
+// Launches is every launch there was, that one among them, the oldest first: what stands in Now
+// may be an earlier one's, or was read before the last ([Run.wrote]).
+type Texts struct {
+	Home, From, Launched, Now Text
+	Launches                  []Launch
+}
 
 // Result is what [Back] answers: the file as it is to stand, whether the
 // comments of the text it was made from are lost, whether one written since is
@@ -148,17 +160,19 @@ func (r Run) Changed(t Texts) (Change, error) {
 	case t.Now.blank() && t.Home.Exists && !t.Home.blank():
 		return Change{}, ErrEmpty
 	}
-	cut := !t.Now.blank() && bytes.HasPrefix(t.Launched.Bytes, t.Now.Bytes)
+	all, lerr := r.launches(t)
+	if lerr != nil {
+		return Change{}, lerr
+	}
 	n, err := r.Form.values(t.Now.Bytes)
+	all = r.wrote(all, t.Now, n, err == nil)
+	t.From, t.Launched = all[0].From, all[0].Launched
+	cut := !t.Now.blank() && bytes.HasPrefix(t.Launched.Bytes, t.Now.Bytes)
 	if err != nil && !cut {
 		return Change{}, fmt.Errorf("%w: %w", ErrUnread, err)
 	}
 	if err != nil {
 		return Change{}, ErrCut
-	}
-	l, err := r.Form.values(t.Launched.Bytes)
-	if err != nil {
-		return Change{}, fmt.Errorf("homesettings: the file as launched: %w", err)
 	}
 	var remarks []string
 	for _, c := range r.Form.comments(t.Now.Bytes) {
@@ -167,7 +181,7 @@ func (r Run) Changed(t Texts) (Change, error) {
 		}
 	}
 	switch {
-	case t.Launched.Exists && same(n, l): // its last line end alone may be gone
+	case t.Launched.Exists && same(n, all[0].l): // its last line end alone may be gone
 		return Change{remarks: remarks}, nil
 	case cut:
 		return Change{}, ErrCut
@@ -176,11 +190,7 @@ func (r Run) Changed(t Texts) (Change, error) {
 	if err != nil {
 		return Change{}, fmt.Errorf("the home's own %w: %w", ErrUnread, err)
 	}
-	f, err := r.Form.values(t.From.Bytes)
-	if err != nil {
-		return Change{}, fmt.Errorf("homesettings: the home's own as launched: %w", err)
-	}
-	want, dropped := r.merged(h, f, l, n)
+	want, dropped := r.merged(h, all, n)
 	if same(want, h) {
 		want = nil
 	}
