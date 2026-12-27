@@ -39,7 +39,7 @@ import { DataGrid } from "~/app/frame/DataGrid.tsx";
 import { QueryState } from "~/components/common.tsx";
 import { useNow } from "~/lib/clock.ts";
 import { useQuery } from "~/lib/useQuery.ts";
-import { FLEET_POLL_MS } from "./Fleet.tsx";
+import { FLEET_POLL_MS } from "./useFleet.ts";
 
 import { fmtBytes, fmtCount, fmtSetting, plural, tsKey } from "~/lib/format.ts";
 import {

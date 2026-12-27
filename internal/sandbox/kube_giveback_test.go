@@ -532,7 +532,7 @@ func endedAlone(t *testing.T, f *kubeFixture, _ *sandbox.KubeHomes, box string) 
 // for long enough.
 func nodeLeft(t *testing.T, f *kubeFixture, _ *sandbox.KubeHomes, _ string) {
 	t.Helper()
-	left, other := &roster{present: map[string]bool{}}, f.homes(t, "f1eet/node-2")
+	left, other := &roster{present: map[string]bool{}, now: f.cluster.Now}, f.homes(t, "f1eet/node-2")
 	left.pass(t, other.KubeBoxes)
 	f.cluster.Advance(24 * time.Hour)
 	left.pass(t, other.KubeBoxes)

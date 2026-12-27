@@ -52,15 +52,18 @@ export interface AdvisorFix {
   sentence: string;
   unchanged?: string;
   options: AdvisorOption[];
-  /** The document path an `open_setting` fix opens, or an external step's integration. */
+  /**
+   * The document path an `open_setting` fix opens, an external step's integration, or which
+   * of a node's settings an `open_page` fix is.
+   */
   setting?: string;
   /** Where an `external_step` is taken, where one was named. */
   url?: string;
   /** The dashboard page an `open_page` fix is taken on (`ADVISOR_PAGES`). */
   page?: AdvisorPage | (string & {});
   /**
-   * What that page opens on: an item's key, a seat's handle. On a bug the engine
-   * found in itself, the fingerprint its record is under (`issue_reports`).
+   * What that page opens on: an item's key, a seat's handle, a node's id. On a bug the
+   * engine found in itself, the fingerprint its record is under (`issue_reports`).
    */
   target?: string;
   /** The question an `ask_crewlet` fix asks Ask Crewlet. */

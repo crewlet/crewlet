@@ -78,7 +78,7 @@ const (
 	// reason that may clear.
 	letterKept letterFate = iota
 	// letterHeld is a copy this process's build cannot handle — one it
-	// passed, one that reads as no event, one whose handling panicked —
+	// passed for its build ([DeferReason.clears]), one that reads as no event, one whose handling panicked —
 	// left for a node that can, and never handled again here.
 	letterHeld
 	// letterDropped is a copy the replay handled and dropped.
@@ -143,10 +143,10 @@ func (s *Service) replay(ctx context.Context, first chan<- struct{}) {
 // that mem does not hold back, until ctx ends — leaving every copy it did not
 // reach kept — and records in mem what it made of each.
 //
-// Each copy goes through [Service.Handle]: handled means DROPPED; one this node
-// passes, reads as no event, panics on or fails as itself is KEPT for a node
+// Each copy goes through [Service.Handle]: handled means DROPPED; one this node's
+// build passes, reads as no event, panics on or fails as itself is KEPT for a node
 // that can, never retried here; one failing for the node's own reason (not
-// delivered, shedding, unreadable, drop failed) is KEPT for a later pass.
+// delivered, shedding, unreadable, drop failed, its settings) is KEPT for a later pass.
 // Poison sits on another subject, never read. A copy is contained as a
 // delivery is ([panics.Recovered], [panics.ScopeQueue]): an uncontained panic
 // ended the process at every start of the only build that reaches it.
@@ -244,6 +244,12 @@ func (s *Service) replayOne(ctx context.Context, subject string, entry queue.Kep
 			"seq", entry.Seq, "event", ev.ID, "source", ev.Source)
 		return letterDropped
 	case queue.OutcomePass:
+		if DeferReason(res.Reason).clears() {
+			log.InfoContext(ctx, "inbound_dead_letter_still_deferred", "subject", subject,
+				"seq", entry.Seq, "event", ev.ID, "source", ev.Source, "passed", res.Reason,
+				"detail", "kept, and tried again by a later pass: this node may read it by then")
+			return letterKept
+		}
 		log.InfoContext(ctx, "inbound_dead_letter_still_deferred", "subject", subject,
 			"seq", entry.Seq, "event", ev.ID, "source", ev.Source, "passed", res.Reason,
 			"detail", "this node cannot read it either; kept for a node that can")

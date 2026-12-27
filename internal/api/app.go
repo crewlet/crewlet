@@ -607,6 +607,10 @@ type Options struct {
 	// them are questions ([queries.Sources.Models]).
 	Models guardedMounter
 
+	// Modules serves /modules, normally a modulesapi.Service: the
+	// integrations the company installed, and a look at one before it is.
+	Modules guardedMounter
+
 	// Secrets serves /secrets, normally a secretsapi.Service: the fleet's
 	// credential store.
 	Secrets guardedMounter
@@ -1303,6 +1307,9 @@ func New(opts Options) (*App, error) {
 		// A MODEL'S CREDENTIAL, CHECKS AND SIGN-INS, each route on its
 		// own verb (internal/api/llmapi).
 		{"models", opts.Models, logging.Get("api.llm")},
+		// WHAT AN INTEGRATION FROM OUTSIDE ASKS FOR, before `/config`
+		// installs it (internal/api/modulesapi).
+		{"modules", opts.Modules, logging.Get("api.modules")},
 		// SETTINGS › MCP & TOOLS' OWN ROUTES: its reads, and gestures
 		// that record every call of theirs, refused ones included, as an
 		// `mcp_server_acted`, so no refused write logs a line here.
@@ -1546,12 +1553,14 @@ func (o Options) missing() error {
 		{"Inbound.Publisher", o.Inbound.Publisher == nil},
 		{"Inbound.Claims", o.Inbound.Claims == nil},
 		{"Inbound.Secrets", o.Inbound.Secrets == nil},
+		{"Inbound.SettingsAt", o.Inbound.SettingsAt == nil},
 		{"Inbound.AppFlow", o.Inbound.AppFlow == nil},
 		{"Inbound.CloudIDs", o.Inbound.CloudIDs == nil},
 		{"Config", o.Config == nil},
 		{"Secrets", o.Secrets == nil},
 		{"Setup", o.Setup == nil},
 		{"Models", o.Models == nil},
+		{"Modules", o.Modules == nil},
 		{"Retention", o.Retention == nil},
 		{"Code", o.Code == nil},
 		{"Capacity", o.Capacity == nil},
@@ -1659,13 +1668,17 @@ func deploymentPolicy(pattern string) authz.Policy {
 // cannot be wired differently here than elsewhere on this node. It needs no
 // event log or live stream: a delivery's row and live envelope both come from
 // the record it PUBLISHES, through the publish listener and every node's
-// projection. Publisher, Claims, Secrets and AppFlow are required; see
+// projection. Publisher, Claims, Secrets, SettingsAt and AppFlow are required; see
 // [Options]. Mounted on every node serving the API, each of which runs the
 // queue a delivery is republished onto.
 type Inbound struct {
 	Secrets   func() webhooks.Secrets
 	Publisher queue.Publisher
 	Claims    coord.Claims
+
+	// SettingsAt is when the settings this node runs were activated. See
+	// [webhooks.Options.SettingsAt].
+	SettingsAt func() time.Time
 
 	// Deliveries remembers the GitHub and GitLab deliveries the edge took
 	// for as long as either can redeliver one. See [webhooks.Options.Deliveries].
@@ -1715,6 +1728,7 @@ func (a *App) mountWebhooks(mux httpjson.Router, in Inbound, signIns webhooks.OA
 		AppFlow:    in.AppFlow,
 		Recheck:    in.Recheck,
 		Configured: a.Configured,
+		SettingsAt: in.SettingsAt,
 		Now:        now,
 
 		SlackInstalls: in.SlackInstalls,

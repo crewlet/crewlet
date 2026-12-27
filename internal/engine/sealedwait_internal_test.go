@@ -640,3 +640,38 @@ func TestAWaitThatCannotBeHandedBackIsTriedAgain(t *testing.T) {
 		}
 	})
 }
+
+// A CONVERSATION WHOSE BOX ITS NODE HAS YET TO KEEP WAITS AS ONE WHOSE BOX CANNOT BE HAD BACK, and the
+// alarm counts both: whichever waits longest names its agent, for how long, and what for.
+//
+// Mutation: leave the hosts' waits out, or name them, or the others, whoever waits longer.
+func TestTheAlarmCountsTheBoxesTheirNodesHaveYetToKeep(t *testing.T) {
+	t.Parallel()
+	now := time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
+	hosts := func(ago time.Duration) sandbox.HostWaits {
+		return sandbox.HostWaits{Boxes: 2, Seat: "ops", Why: "node node-a is starting again", Since: now.Add(-ago)}
+	}
+	restore := map[sealedWaitKey]*sealedWait{{"swe", "chat:C2"}: {since: now.Add(-20 * time.Minute), why: "no answer"}}
+	for name, tc := range map[string]struct {
+		hosts sandbox.HostWaits
+		waits map[sealedWaitKey]*sealedWait
+		want  statelog.Reading
+	}{
+		"none waits": {},
+		"hosts alone": {hosts: hosts(15 * time.Minute), want: statelog.Reading{SealedBoxWaits: 2, SealedBoxSeat: "ops",
+			SealedBoxFor: 15 * time.Minute, SealedBoxWhy: "node node-a is starting again"}},
+		"a host for longest": {hosts: hosts(30 * time.Minute), waits: restore, want: statelog.Reading{SealedBoxWaits: 3,
+			SealedBoxSeat: "ops", SealedBoxFor: 30 * time.Minute, SealedBoxWhy: "node node-a is starting again"}},
+		"a restore for longest": {hosts: hosts(15 * time.Minute), waits: restore, want: statelog.Reading{SealedBoxWaits: 3,
+			SealedBoxSeat: "swe", SealedBoxFor: 20 * time.Minute, SealedBoxWhy: "no answer"}},
+	} {
+		var got statelog.Reading
+		(&sealedWaits{waits: tc.waits}).reading(tc.hosts, now, &got)
+		if got.SealedBoxWaits != tc.want.SealedBoxWaits || got.SealedBoxSeat != tc.want.SealedBoxSeat ||
+			got.SealedBoxFor != tc.want.SealedBoxFor || got.SealedBoxWhy != tc.want.SealedBoxWhy {
+			t.Errorf("%s: %d wait, %s's for %v (%q), want %d, %s's for %v (%q)", name, got.SealedBoxWaits,
+				got.SealedBoxSeat, got.SealedBoxFor, got.SealedBoxWhy, tc.want.SealedBoxWaits, tc.want.SealedBoxSeat,
+				tc.want.SealedBoxFor, tc.want.SealedBoxWhy)
+		}
+	}
+}

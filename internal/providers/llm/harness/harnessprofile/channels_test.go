@@ -305,7 +305,7 @@ func TestAFileTheHarnessAlwaysReadsDeclaresItsChannelAlone(t *testing.T) {
 // CHANNEL. The same rules on both fields, because an operator overrides either:
 // one carrier per channel (a variable and an argv would hand the harness the text
 // twice), never `{file}` and `{system}` together (the second puts the text the
-// first kept private on argv), a discovery the engine knows, an argv that
+// first kept private on argv), a discovery and an escape the engine knows, an argv that
 // selects a selected file, and no path handed over for a file the harness finds by
 // its location.
 func TestEachSystemPromptChannelIsHeldToOneShape(t *testing.T) {
@@ -329,6 +329,10 @@ func TestEachSystemPromptChannelIsHeldToOneShape(t *testing.T) {
 			"a discovery the engine does not know": {
 				channel: map[string]any{"args": []any{"--agent", "seat"}, "file": discovered("sometimes")},
 				want:    `.file.discovered "sometimes"`,
+			},
+			"an escape the engine does not know": {
+				channel: map[string]any{"args": []any{"--agent-file", "{file}"}, "file": map[string]any{"escape": "quoted"}},
+				want:    `.file.escape "quoted"`,
 			},
 			"a selected file nothing selects": {
 				channel: map[string]any{"file": discovered("selected")},

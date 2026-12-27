@@ -110,8 +110,8 @@ type puller struct {
 	// sent numbers the requests, naming each one's reply subject.
 	sent uint64
 	// emptied is the newest request, by its number, the broker answered
-	// with nothing left to deliver it, on time or after a fetch presumed it
-	// gone ([puller.emptiedAfter]).
+	// with its word that no mail was due ([jsapi.NoneWaited]), on time or after
+	// a fetch presumed it gone ([puller.emptiedAfter]).
 	emptied uint64
 	// empty is when the newest request was sent the broker answered as
 	// [jsapi.HeldNothing] has it ([puller.emptySince]).
@@ -174,9 +174,11 @@ type standingRequest struct {
 	// pastBytes is the server having ended it because its next record would pass
 	// what was left of the bound.
 	pastBytes bool
-	until     time.Time
-	sent      time.Time
-	wait      time.Duration
+	// none is the server having ended it with its word that no mail was due.
+	none  bool
+	until time.Time
+	sent  time.Time
+	wait  time.Duration
 }
 
 // newPuller subscribes the standing inbox of one consumer.
@@ -469,7 +471,9 @@ func (p *puller) deliver(delivered *nats.Msg) {
 		return
 	default:
 		if n, ours := p.requestNumber(msg.Subject); ours && jsapi.NothingWaited(status) {
-			p.emptied = max(p.emptied, n)
+			if jsapi.NoneWaited(delivered) {
+				p.emptied = max(p.emptied, n)
+			}
 			switch {
 			case jsapi.RanOut(delivered):
 				p.vain = min(p.vain+1, waitsInVain)
@@ -491,7 +495,7 @@ func (p *puller) deliver(delivered *nats.Msg) {
 				if jsapi.HeldNothing(delivered) {
 					p.empty = r.sent
 				}
-				r.pastBytes = jsapi.EndedPastBytes(delivered)
+				r.pastBytes, r.none = jsapi.EndedPastBytes(delivered), jsapi.NoneWaited(delivered)
 				p.requests = append(p.requests[:i:i], p.requests[i+1:]...)
 				break
 			}
@@ -604,8 +608,11 @@ const (
 	// pullUnanswered is one refused, never sent or presumed gone, which a stalled
 	// member had not yet served, so mail waiting for it was not yet in hand (#2480).
 	pullUnanswered pullEnd = iota
-	// pullAnswered is one the broker answered: filled, or nothing more due.
+	// pullAnswered is one the broker answered: filled, or run out, which is no word
+	// that nothing waits ([jsapi.RanOut]).
 	pullAnswered
+	// pullNone is one answered with that word: no more mail was due.
+	pullNone
 	// pullFull is one answered as its next record would pass the byte bound: the
 	// consumer holds more, whatever came.
 	pullFull
@@ -689,6 +696,8 @@ func (p *puller) ask(ctx context.Context, n, maxBytes int, wait, unanswered time
 				return got, pullUnanswered, nil
 			case r.pastBytes:
 				return got, pullFull, nil
+			case r.none:
+				return got, pullNone, nil
 			}
 			return got, pullAnswered, nil
 		}
@@ -733,7 +742,7 @@ func (p *puller) ask(ctx context.Context, n, maxBytes int, wait, unanswered time
 }
 
 // asked is how many requests p has sent; emptiedAfter reports whether the
-// broker answered one sent after the asked-th with nothing left to deliver it,
+// broker answered one sent after the asked-th with its word that no mail was due,
 // on time or after its fetch presumed it gone. A pull sent after a return was
 // owed and answered empty is what puts the mail waiting then ahead of it.
 func (p *puller) asked() uint64 {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"strings"
 	"sync"
@@ -156,12 +157,6 @@ func TestAnImageThatIsNoModuleIsRefused(t *testing.T) {
 				t.Errorf("%v doesn't name the package", err)
 			}
 		})
-	}
-	unversioned := stripe
-	unversioned.Version = ""
-	s := &shelf{}
-	if _, err := client(t, s).Resolve(t.Context(), unversioned); err == nil || len(s.requests()) != 0 {
-		t.Errorf("an address without a version: %v, asked %v", err, s.requests())
 	}
 }
 
@@ -397,5 +392,121 @@ func TestDockerHubIsAskedWhereItsRegistryListens(t *testing.T) {
 	}
 	if asked := s.requests(); !strings.HasPrefix(asked[0], "registry-1.docker.io/") {
 		t.Errorf("asked %v", asked)
+	}
+}
+
+// THE NEWEST IS THE HIGHEST NUMBER, not the last published or the last by its
+// letters, and never one its author calls unfinished.
+func TestAnAddressWithNoVersionIsTheNewest(t *testing.T) {
+	r := stripe
+	r.Version = ""
+	digest := pack.Digest([]byte("x"))
+	const tags = "/v2/acme/crewlet-stripe/tags/list"
+	s := &shelf{answers: map[string]http.HandlerFunc{
+		tags: body(`{"tags":["2.9.0","latest","2.10.0","3.0.0-rc.1","1.99.0","v9.0.0","sha256-ab"]}`),
+		"/v2/acme/crewlet-stripe/manifests/2.10.0": manifest(digest, 1),
+	}}
+	if got, err := client(t, s).Resolve(t.Context(), r); err != nil || got != digest {
+		t.Errorf("the newest is %q (%v), after asking %q", got, err, s.requests())
+	}
+	s = &shelf{answers: map[string]http.HandlerFunc{tags: body(`{"tags":["latest"]}`)}}
+	if _, err := client(t, s).Resolve(t.Context(), r); err == nil || !strings.Contains(err.Error(), "end the address with") {
+		t.Errorf("no numbered version says %v", err)
+	}
+}
+
+// harbour is a registry an author publishes to, which gives a token only to
+// acme, and only for this repository.
+type harbour struct {
+	t      *testing.T
+	stored map[string][]byte
+	puts   []string
+}
+
+func (h *harbour) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	const repository = "/v2/acme/crewlet-stripe/"
+	if r.URL.Path == "/token" {
+		user, password, _ := r.BasicAuth()
+		if user != "acme" || password != "secret" || r.URL.Query().Get("scope") != "repository:acme/crewlet-stripe:pull,push" {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		_, _ = w.Write([]byte(`{"token":"t0"}`))
+		return
+	}
+	if r.Host == "store.example.net" {
+		if r.Header.Get("Authorization") != "" {
+			h.t.Error("the sign-in was sent to another host")
+		}
+	} else if r.Header.Get("Authorization") != "Bearer t0" {
+		w.Header().Set("WWW-Authenticate", `Bearer realm="https://registry.example.com/token",service="r"`)
+		w.WriteHeader(http.StatusUnauthorized)
+		return
+	}
+	switch path := strings.TrimPrefix(r.URL.Path, repository); {
+	case r.Method == http.MethodGet && h.stored[path] != nil:
+		_, _ = w.Write(h.stored[path])
+	case r.Method == http.MethodPost && path == "blobs/uploads/":
+		w.Header().Set("Location", "https://store.example.net/up?state=s")
+		w.WriteHeader(http.StatusAccepted)
+	case r.Method == http.MethodPut:
+		got, _ := io.ReadAll(r.Body)
+		if digest := r.URL.Query().Get("digest"); digest != "" {
+			if r.URL.Query().Get("state") != "s" || pack.Digest(got) != digest {
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			path = "blobs/" + digest
+		}
+		h.stored[path], h.puts = got, append(h.puts, path)
+		w.WriteHeader(http.StatusCreated)
+	default:
+		http.NotFound(w, r)
+	}
+}
+
+// WHAT AN AUTHOR PUBLISHES IS WHAT A NODE FETCHES, and a published version is
+// never given other bytes: the companies that installed it name the first ones.
+func TestAPublishedModuleIsFetchedAndNeverReplaced(t *testing.T) {
+	h := &harbour{t: t, stored: map[string][]byte{}}
+	c := registry.Over(httpxtest.InProcess(t, h))
+	login, archive := registry.Login{User: "acme", Token: "secret"}, []byte("the package's bytes")
+	if err := c.Push(t.Context(), stripe, archive, login); err != nil {
+		t.Fatal(err)
+	}
+	if n := len(h.puts); n != 3 || h.puts[n-1] != "manifests/2.1.0" {
+		t.Errorf("stored %q, want the manifest last", h.puts)
+	}
+
+	public := &shelf{answers: map[string]http.HandlerFunc{}}
+	for path, stored := range h.stored {
+		public.answers["/v2/acme/crewlet-stripe/"+path] = body(string(stored))
+	}
+	digest, err := client(t, public).Resolve(t.Context(), stripe)
+	if err != nil || digest != pack.Digest(archive) {
+		t.Fatalf("it reads as %q (%v)", digest, err)
+	}
+	if got, err := client(t, public).Fetch(t.Context(), stripe, digest); err != nil || string(got) != string(archive) {
+		t.Errorf("a node fetches %q (%v)", got, err)
+	}
+
+	if err := c.Push(t.Context(), stripe, archive, login); err != nil || len(h.puts) != 3 {
+		t.Errorf("the same again: %v, stored %q", err, h.puts)
+	}
+	if err := c.Push(t.Context(), stripe, []byte("other bytes"), login); !errors.Is(err, registry.ErrPublished) || len(h.puts) != 3 {
+		t.Errorf("other bytes under one version: %v, stored %q", err, h.puts)
+	}
+}
+
+func TestAPublishWithoutTheRightSignInSaysSo(t *testing.T) {
+	for says, login := range map[string]registry.Login{
+		"wants a sign-in":     {},
+		"refused the sign-in": {User: "acme", Token: "wrong"},
+	} {
+		h := &harbour{t: t, stored: map[string][]byte{}}
+		err := registry.Over(httpxtest.InProcess(t, h)).Push(t.Context(), stripe, []byte("x"), login)
+		if err == nil || !strings.Contains(err.Error(), says) || len(h.puts) != 0 {
+			t.Errorf("as %q: %v, stored %q; want %q", login.User, err, h.puts, says)
+		}
 	}
 }

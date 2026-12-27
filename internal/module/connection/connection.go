@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/envref"
@@ -39,7 +40,10 @@ type Connection struct {
 	Made bool
 
 	answers map[string]any
-	agents  map[string]part
+
+	// agents is worked out where it is first asked for: a connection is read
+	// per agent in places that want nothing of the others.
+	agents func() map[string]part
 }
 
 // part is one agent's.
@@ -79,18 +83,21 @@ func build(c *config.Company, name, installed string, answers map[string]any, ma
 	if !read {
 		return nil, config.ModuleUnavailable(installed, errors.New("this node has not read its package"))
 	}
-	out := &Connection{
-		Name: name, Module: d, Installed: installed, Made: made, answers: answers, agents: map[string]part{},
-	}
-	for role := range c.EachRole() {
-		if role.Kind != org.KindHuman {
-			own := role.Integrations.Connections[name]
-			out.agents[role.IdentityKey()] = part{
-				name: role.Name, on: config.SeatAccessOn(own.Enabled), answers: own.Settings,
+	return &Connection{
+		Name: name, Module: d, Installed: installed, Made: made, answers: answers,
+		agents: sync.OnceValue(func() map[string]part {
+			out := map[string]part{}
+			for role := range c.EachRole() {
+				if role.Kind != org.KindHuman {
+					own := role.Integrations.Connections[name]
+					out[role.IdentityKey()] = part{
+						name: role.Name, on: config.SeatAccessOn(own.Enabled), answers: own.Settings,
+					}
+				}
 			}
-		}
-	}
-	return out, nil
+			return out
+		}),
+	}, nil
 }
 
 // Names is every connection of the company's, and every installed module that
@@ -106,6 +113,14 @@ func Names(c *config.Company) []string {
 	return slices.Compact(names)
 }
 
+// SecretName is the name one of the connection's values is sealed under: agent's,
+// or the company's where none is named.
+func (c *Connection) SecretName(value, agent string) string {
+	return c.space().SecretName(value, agent)
+}
+
+func (c *Connection) space() module.Space { return module.SpaceOf(c.Name, c.Installed) }
+
 // Stored gives a place of the definition as it was stored: agent's own, or the
 // company's. A value that names a variable nobody set is no value, so that no
 // request is sent with a hole in it.
@@ -120,7 +135,7 @@ func (c *Connection) stored(read Lookup, agent, place string) (any, bool) {
 	half, name, _ := strings.Cut(place, ".")
 	answers := c.answers
 	if half == "agent" {
-		own, ok := c.agents[agent]
+		own, ok := c.agents()[agent]
 		switch {
 		case !ok:
 			return nil, false
@@ -135,7 +150,7 @@ func (c *Connection) stored(read Lookup, agent, place string) (any, bool) {
 	}
 	setting, _ := c.Module.Find(place)
 	if setting == nil || setting.Kind == module.SettingSecret && agent != "" {
-		v, ok := read(module.SecretName(c.Name, name, agent))
+		v, ok := read(c.SecretName(name, agent))
 		return v, ok && v != ""
 	}
 	return resolved(answers[name], read)
@@ -143,7 +158,7 @@ func (c *Connection) stored(read Lookup, agent, place string) (any, bool) {
 
 // Text is what stands in a place, worked out as a request would have it: a
 // default where nobody answered, and nothing where no answer asks for it. A list
-// is no one text, and so is nothing either.
+// is no one text.
 func (c *Connection) Text(read Lookup, agent, place string) (string, bool, error) {
 	v, ok, err := c.Module.Value(place, func(place string) (any, bool, error) {
 		v, ok := c.stored(read, agent, place)
@@ -151,7 +166,7 @@ func (c *Connection) Text(read Lookup, agent, place string) (string, bool, error
 	})
 	switch v := v.(type) {
 	case string:
-		return v, ok && v != "", err
+		return v, ok, err
 	case bool:
 		return strconv.FormatBool(v), ok, err
 	}
@@ -181,23 +196,38 @@ func resolved(v any, read Lookup) (any, bool) {
 	}
 }
 
-// answered is what the company answered, with every variable read. An answer
-// whose variable nobody set is not among it.
-func (c *Connection) answered(read Lookup) map[string]any {
+// answered is what agent answered, or the company where none is named, with
+// every variable read. An answer whose variable nobody set is not among it.
+func (c *Connection) answered(read Lookup, agent string) map[string]any {
+	party, half := c.party(agent)
 	out := map[string]any{}
-	for _, s := range c.Module.Company.Settings {
-		if v, ok := c.stored(read, "", "company."+s.Name); ok {
+	for _, s := range party.Settings {
+		if v, ok := c.stored(read, agent, half+s.Name); ok {
 			out[s.Name] = v
 		}
 	}
 	return out
 }
 
+// party is the module's part for agent, or for the company where none is named,
+// and what a place in it begins with.
+func (c *Connection) party(agent string) (of *module.Party, half string) {
+	if agent == "" {
+		return &c.Module.Company, "company."
+	}
+	return vendor{c}.forAgents(), "agent."
+}
+
+// EachAgent reports whether the module has something of its own for each agent:
+// what it asks, or what the engine keeps for it. An address per agent is proven
+// with one of those, so it never comes alone.
+func (c *Connection) EachAgent() bool { return c.Module.Agent != nil }
+
 // HasAgent reports whether the company has an agent with this handle.
 func (c *Connection) HasAgent(handle string) bool {
-	_, ok := c.agents[handle]
+	_, ok := c.agents()[handle]
 	return ok
 }
 
 // On reports whether the agent with this handle is turned on at the connection.
-func (c *Connection) On(handle string) bool { return c.agents[handle].on }
+func (c *Connection) On(handle string) bool { return c.agents()[handle].on }

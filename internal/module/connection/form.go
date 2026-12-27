@@ -1,6 +1,7 @@
 package connection
 
 import (
+	"net/url"
 	"reflect"
 	"slices"
 	"strconv"
@@ -25,32 +26,29 @@ var kinds = map[module.SettingKind]setup.Kind{
 	module.SettingToggle: setup.KindToggle, module.SettingAgent: setup.KindHandle, module.SettingList: setup.KindText,
 }
 
-// Requirements is what the module asks of the company, with what is answered
-// now. read may be nil, which says nothing of whether a variable is set.
-func (c *Connection) Requirements(read Lookup) []setup.Requirement {
-	named := setup.Requirement{
-		Field: ModuleField, Label: "Module", Kind: setup.KindText, ConfigPath: c.path("module"),
-		Hidden: true, Default: c.Installed,
-		Judge: func(value string) string {
-			if value != c.Installed {
-				return "It has to be " + c.Installed + ", the module this form is of."
-			}
-			return ""
-		},
+// OnField is the hidden field of an agent's form that turns the agent on: who
+// gives it what it signs in with means it to be. Named as [ModuleField] is.
+const OnField = "connection.enabled"
+
+// Requirements is what the module asks of agent, or of the company where none
+// is named, with what is answered now. read may be nil, which says nothing of
+// whether a variable is set.
+func (c *Connection) Requirements(agent string, read Lookup) []setup.Requirement {
+	out := []setup.Requirement{c.hidden(agent)}
+	party, half := c.party(agent)
+	answers := c.answers
+	if agent != "" {
+		answers = c.agents()[agent].answers
 	}
-	named.Present, named.Resolved, named.Stored = c.Made, &c.Made, ""
-	if c.Made {
-		named.Stored = c.Installed
-	}
-	out := []setup.Requirement{named}
-	checked := c.checked()
-	for i := range c.Module.Company.Settings {
-		s := &c.Module.Company.Settings[i]
+	wording := c.wording(agent, read)
+	checked := c.checked(agent)
+	for i := range party.Settings {
+		s := &party.Settings[i]
 		r := setup.Requirement{
 			Field: s.Name, Label: s.Label, Kind: kinds[s.Kind], ConfigPath: c.path("settings", s.Name),
 			Connect: !s.Optional, Required: !s.Optional && s.Default == "" && s.Kind != module.SettingToggle,
 			Default: s.Default, Example: s.Example, Hint: wording(s.Hint), More: wording(s.More),
-			Judge: func(value string) string { return c.judge(s, value) },
+			Judge: func(value string) string { return c.judge(party, s, value) },
 		}
 		if s.Kind == module.SettingToggle {
 			// A form opens a switch with no default as on.
@@ -75,21 +73,57 @@ func (c *Connection) Requirements(read Lookup) []setup.Requirement {
 		switch {
 		case s.Kind == module.SettingList:
 			r.Shape = setup.ShapeLines
-		case c.signs(s.Name):
+		case c.signs(half + s.Name):
 			r.Shape = setup.ShapePEM
 		}
-		r.Present, r.Resolved, r.Stored = held(s, c.answers[s.Name], read)
+		answer := answers[s.Name]
 		if s.Kind == module.SettingSecret {
-			r.SecretName = module.SecretName(c.Name, s.Name, "")
+			r.SecretName = c.SecretName(s.Name, agent)
+			if agent != "" {
+				// NOTHING IN THE DOCUMENT SAYS IT IS THERE, so the store does.
+				r.SealedOnly, answer = true, nil
+				if read != nil {
+					if _, there := c.stored(read, agent, half+s.Name); there {
+						answer = "${" + r.SecretName + "}"
+					}
+				}
+			}
 			r.CheckNote = "Nothing proves it before it is used."
-			if c.proves(s.Name) {
+			if c.proves(half + s.Name) {
 				r.CheckNote = c.Module.Title + " proves it with the first event it sends."
 			}
 		}
+		r.Present, r.Resolved, r.Stored = held(s, answer, read)
 		testable(&r, checked)
 		out = append(out, r)
 	}
 	return out
+}
+
+// hidden is what a save of the form writes without asking: the module the
+// connection is of, or that the agent is on there.
+func (c *Connection) hidden(agent string) setup.Requirement {
+	if agent != "" {
+		r := setup.Requirement{Field: OnField, Label: "On", Kind: setup.KindToggle, ConfigPath: c.path("enabled"),
+			Hidden: true, Default: "true"}
+		r.Present, r.Resolved, r.Stored = setup.Toggle(c.On(agent))
+		return r
+	}
+	r := setup.Requirement{
+		Field: ModuleField, Label: "Module", Kind: setup.KindText, ConfigPath: c.path("module"),
+		Hidden: true, Default: c.Installed,
+		Judge: func(value string) string {
+			if value != c.Installed {
+				return "It has to be " + c.Installed + ", the module this form is of."
+			}
+			return ""
+		},
+	}
+	r.Present, r.Resolved = c.Made, &c.Made
+	if c.Made {
+		r.Stored = c.Installed
+	}
+	return r
 }
 
 // path is where the document holds a part of the connection.
@@ -136,9 +170,9 @@ func typed(s *module.Setting, value string) any {
 	}
 }
 
-// judge is the module's own rule for what is typed for s.
-func (c *Connection) judge(s *module.Setting, value string) string {
-	for _, fault := range c.Module.Company.Judge(module.Answered{
+// judge is the module's own rule for what is typed for s, which it asks of.
+func (c *Connection) judge(of *module.Party, s *module.Setting, value string) string {
+	for _, fault := range of.Judge(module.Answered{
 		Values: map[string]any{s.Name: typed(s, value)}, Later: envref.Has, Agent: c.HasAgent,
 	}) {
 		return fault.Says + "."
@@ -146,14 +180,27 @@ func (c *Connection) judge(s *module.Setting, value string) string {
 	return ""
 }
 
-// checked is every setting the company's check is made with, in the form's
-// order: what its request names, what signs it, and what decides whether one of
-// them is asked at all.
-func (c *Connection) checked() []*module.Setting {
-	if c.Module.Company.Check == nil {
-		return nil
+// checked is every setting on the form that its check is made with, in order.
+func (c *Connection) checked(agent string) []*module.Setting {
+	party, half := c.party(agent)
+	needs := c.needs(party.Check)
+	var out []*module.Setting
+	for i := range party.Settings {
+		if s := &party.Settings[i]; needs[half+s.Name] {
+			out = append(out, s)
+		}
 	}
+	return out
+}
+
+// needs is every setting and kept value a check is made with, as a place names
+// it: what its request names, what signs it, and what decides whether one of
+// them is asked at all.
+func (c *Connection) needs(check *module.Check) map[string]bool {
 	needs := map[string]bool{}
+	if check == nil {
+		return needs
+	}
 	var add func(places []string)
 	request := func(r *module.Request) {
 		add(r.Places())
@@ -165,27 +212,24 @@ func (c *Connection) checked() []*module.Setting {
 	}
 	add = func(places []string) {
 		for _, place := range places {
-			s, keep := c.Module.Find(place)
-			switch {
-			case s != nil && !needs[s.Name]:
-				needs[s.Name] = true
+			half, _, _ := strings.Cut(place, ".")
+			half += "."
+			switch s, keep := c.Module.Find(place); {
+			case s != nil && !needs[half+s.Name]:
+				needs[half+s.Name] = true
 				if s.Only != nil {
-					add([]string{"company." + s.Only.Setting})
+					add([]string{half + s.Only.Setting})
 				}
-			case keep != nil && keep.Issued != nil && !needs["{"+keep.Name+"}"]:
-				needs["{"+keep.Name+"}"] = true
-				request(&keep.Issued.Request)
+			case keep != nil && !needs[half+keep.Name]:
+				needs[half+keep.Name] = true
+				if keep.Issued != nil {
+					request(&keep.Issued.Request)
+				}
 			}
 		}
 	}
-	request(&c.Module.Company.Check.Request)
-	var out []*module.Setting
-	for i := range c.Module.Company.Settings {
-		if s := &c.Module.Company.Settings[i]; needs[s.Name] {
-			out = append(out, s)
-		}
-	}
-	return out
+	request(&check.Request)
+	return needs
 }
 
 // tested is where the form has its Test, of the settings a check is made with:
@@ -238,33 +282,41 @@ func testable(r *setup.Requirement, checked []*module.Setting) {
 	}
 }
 
-// proves reports that a delivery is proven with the company's setting name.
-func (c *Connection) proves(name string) bool {
-	return c.Module.Webhook != nil && slices.Contains(c.Module.Webhook.Proof.Secret.Places(), "company."+name)
+// proves reports that a delivery is proven with the setting at place.
+func (c *Connection) proves(place string) bool {
+	return c.Module.Webhook != nil && slices.Contains(c.Module.Webhook.Proof.Secret.Places(), place)
 }
 
-// signs reports that the company's setting name is a key file, which signs a
-// token for each request.
-func (c *Connection) signs(name string) bool {
+// signs reports that the setting at place is a key file, which signs a token for
+// each request.
+func (c *Connection) signs(place string) bool {
 	return slices.ContainsFunc(c.Module.Auths, func(a module.Auth) bool {
-		return a.JWT != nil && a.JWT.Algorithm != module.HS256 && slices.Contains(a.JWT.Key.Places(), "company."+name)
+		return a.JWT != nil && a.JWT.Algorithm != module.HS256 && slices.Contains(a.JWT.Key.Places(), place)
 	})
 }
 
 // Guide is the module's introduction and what a person does at the vendor
-// before the form.
+// before the company's form.
 func (c *Connection) Guide() setup.Guide {
-	return setup.Guide{Summary: c.Module.Summary, Prepare: steps("setup", c.Module.Company.Steps)}
+	return setup.Guide{Summary: c.Module.Summary, Prepare: c.Steps("", nil)}
 }
 
-// Announce is what a person does at the vendor for its events to arrive at the
-// company's own address ([Connection.Inbound]), which is once the connection is
-// made: the address and what proves a delivery are the engine's to give.
-func (c *Connection) Announce() []setup.Step {
-	if c.Inbound("") == "" {
+// Steps is what a person does at the vendor before agent's form, or before the
+// company's where none is named.
+func (c *Connection) Steps(agent string, read Lookup) []setup.Step {
+	party, _ := c.party(agent)
+	return steps("setup", party.Steps, c.wording(agent, read))
+}
+
+// Announce is what a person does at the vendor for its events to arrive at
+// agent's own address, or the company's ([Connection.Inbound]), which is once
+// the connection is made: the address and what proves a delivery are the
+// engine's to give.
+func (c *Connection) Announce(agent string, read Lookup) []setup.Step {
+	if c.Inbound(agent) == "" {
 		return nil
 	}
-	return steps("webhook", c.Module.Webhook.Steps)
+	return steps("webhook", c.Module.Webhook.Steps, c.wording(agent, read))
 }
 
 // Inbound is the path the connection's events arrive at: the company's, or
@@ -281,7 +333,7 @@ func (c *Connection) Inbound(agent string) string {
 	return path
 }
 
-func steps(id string, texts []vendortext.Text) []setup.Step {
+func steps(id string, texts []vendortext.Text, wording func(vendortext.Text) vendortext.Text) []setup.Step {
 	var out []setup.Step
 	for i, text := range texts {
 		out = append(out, setup.Step{ID: id + "-" + strconv.Itoa(i+1), Text: wording(text)})
@@ -289,14 +341,32 @@ func steps(id string, texts []vendortext.Text) []setup.Step {
 	return out
 }
 
-// wording is one of the definition's texts on the company's form. All that one may
-// name is what the form asks, and each stays there as `{name}`, which the form
-// fills as it is typed. What a choice stands for (`{name.further}`) is with each
-// of its choices.
-func wording(text vendortext.Text) vendortext.Text {
-	return module.Words(text, func(place string, _ bool) (string, bool) {
-		return "{" + strings.TrimPrefix(place, "company.") + "}", true
-	})
+// wording is what the definition's texts say on agent's form, or on the
+// company's. What the form itself asks stays there as `{name}`, which it fills
+// as it is typed, with what a choice stands for (`{name.further}`) beside each of
+// its choices. The rest an agent's texts may name is known by now, or is not
+// answered yet and called what the company's form calls it.
+func (c *Connection) wording(agent string, read Lookup) func(vendortext.Text) vendortext.Text {
+	value := func(place string, link bool) (string, bool) {
+		half, name, _ := strings.Cut(place, ".")
+		setting, _ := c.Module.Find(place)
+		if agent == "" || half == "agent" && setting != nil {
+			return "{" + name + "}", true
+		}
+		v, ok, err := c.Text(read, agent, place)
+		switch {
+		case link:
+			// ONE PART OF THE ADDRESS, as the form has it of what is typed.
+			// Dots alone would lead up from there.
+			return strings.ReplaceAll(url.QueryEscape(v), "+", "%20"), ok && err == nil && strings.Trim(v, ".") != ""
+		case ok && err == nil:
+			return v, true
+		case setting == nil:
+			return "", false
+		}
+		return "the company's " + (setup.Requirement{Field: setting.Name, Label: setting.Label}).Noun(), true
+	}
+	return func(text vendortext.Text) vendortext.Text { return module.Words(text, value) }
 }
 
 // Kept is a value the engine keeps for the connection that nobody typed.
@@ -313,16 +383,18 @@ type Kept struct {
 	Present    bool   `json:"present"`
 }
 
-// Kept is every value the engine keeps for the connection itself: what it made,
-// and what its checks brought. They go with the connection, unlike what the
-// company pasted. One the vendor issues for an hour is kept nowhere.
-func (c *Connection) Kept(read Lookup) []Kept {
+// Kept is every value the engine keeps for agent, or for the company where none
+// is named: what it made, and what its checks brought. They go with the
+// connection, unlike what the company pasted. One the vendor issues for an hour
+// is kept nowhere.
+func (c *Connection) Kept(agent string, read Lookup) []Kept {
+	party, _ := c.party(agent)
 	var out []Kept
-	for _, keep := range c.Module.Company.Keeps {
+	for _, keep := range party.Keeps {
 		if keep.Issued != nil {
 			continue
 		}
-		k := Kept{Label: keep.Label, Made: keep.Make != "", SecretName: module.SecretName(c.Name, keep.Name, "")}
+		k := Kept{Label: keep.Label, Made: keep.Make != "", SecretName: c.SecretName(keep.Name, agent)}
 		if k.Label == "" {
 			k.Label = strings.ToUpper(keep.Name[:1]) + strings.ReplaceAll(keep.Name[1:], "_", " ")
 		}

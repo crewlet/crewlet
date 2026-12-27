@@ -13,8 +13,8 @@ import (
 // request to go there and a name it goes by, both in their words; a setup page
 // is also asked for by a request to connect what it sets up.
 //
-// Mutation: accept the verb alone, or a name inside a longer word, and this
-// fails.
+// Mutation: accept the verb alone, a name inside a longer word, or the verb
+// inside an identifier (store.max_open_conns), and this fails.
 func TestAPlaceOpensOnlyWhenTheQuestionAsksForIt(t *testing.T) {
 	t.Parallel()
 	google := []string{"Google Cloud setup", "google_cloud", "Google Cloud"}
@@ -33,6 +33,8 @@ func TestAPlaceOpensOnlyWhenTheQuestionAsksForIt(t *testing.T) {
 		{"open the Google Cloud setup", []string{"Nodes"}, false, false},
 		{"who reopened ENG-12?", []string{"ENG-12"}, false, false},
 		{"how do I open an inboxing rule?", []string{"Inbox"}, false, false},
+		{"raise store.max_open_conns on node-b", []string{"node-b"}, false, false},
+		{"open store.max_open_conns on node-b", []string{"store.max_open_conns"}, false, true},
 	} {
 		if got := askedToOpen(c.question, c.names, c.setup); got != c.want {
 			t.Errorf("%q naming %v (setup %v) asked = %v, want %v", c.question, c.names,

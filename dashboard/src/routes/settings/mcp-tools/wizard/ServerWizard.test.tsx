@@ -88,6 +88,7 @@ function cloudflareAccess(on: readonly string[]): AccessAnswer {
   });
   return {
     kind: "cloudflare",
+    name: "Cloudflare",
     revision: "rev-1",
     syncing: false,
     options: [{ lane: "cloudflare", live: false, levels: [{ id: "read", name: "Read" }] }],

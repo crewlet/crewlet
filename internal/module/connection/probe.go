@@ -13,18 +13,19 @@ import (
 	"github.com/crewlet/crewlet/internal/setup"
 )
 
-// Probe tests what stands in the form, stored or not, by making the module's
-// check with it.
-func (c *Connection) Probe(read Lookup) setup.Probe {
+// Probe tests what stands in agent's form, or in the company's where none is
+// named, stored or not, by making the module's check with it.
+func (c *Connection) Probe(agent string, read Lookup) setup.Probe {
+	party, half := c.party(agent)
 	return func(ctx context.Context, check setup.Check) (setup.Verdict, error) {
-		if !slices.ContainsFunc(tested(c.checked()), func(s *module.Setting) bool { return s.Name == check.Field }) {
+		if !slices.ContainsFunc(tested(c.checked(agent)), func(s *module.Setting) bool { return s.Name == check.Field }) {
 			return setup.Verdict{}, setup.NotCheckable(c.Name, check.Field)
 		}
 		sender, err := call.New(call.Options{
 			Definition: c.Module, Connection: c.Name,
 			Stored: func(_ context.Context, agent, place string) (any, bool, error) {
 				setting, _ := c.Module.Find(place)
-				if setting == nil {
+				if setting == nil || !strings.HasPrefix(place, half) {
 					v, ok := c.stored(read, agent, place)
 					return v, ok, nil
 				}
@@ -39,25 +40,31 @@ func (c *Connection) Probe(read Lookup) setup.Probe {
 		if err != nil {
 			return setup.Verdict{}, err
 		}
-		answer, err := sender.Send(ctx, &c.Module.Company.Check.Request, call.For{})
+		answer, err := sender.Send(ctx, &party.Check.Request, call.For{Agent: agent})
 		if err != nil {
-			return c.verdict(err)
+			return c.verdict(half, err)
 		}
 		var facts []setup.Detail
-		if ends, ok := expiry(c.Module.Company.Check, answer, time.Now()); ok {
-			facts = setup.Expiry(ends, time.Now())
+		if of := party.Check.Account; of != nil && !of.Name.IsZero() {
+			who, _ := of.Name.First(answer.Doc)
+			facts = append(facts, setup.Fact{Label: "Signs in as", Value: who})
+		}
+		if ends, ok := expiry(party.Check, answer, time.Now()); ok {
+			facts = append(facts, setup.Expiry(ends, time.Now())...)
 		}
 		return setup.Works("Works. "+c.Module.Title+" accepts it.", facts...), nil
 	}
 }
 
 // verdict is what a check that was not answered with a yes says to the person
-// who asked for it.
-func (c *Connection) verdict(err error) (setup.Verdict, error) {
+// who asked for it on the form of half.
+func (c *Connection) verdict(half string, err error) (setup.Verdict, error) {
 	app := c.Module.Title
 	if missing, ok := errors.AsType[*module.Missing](err); ok {
 		setting, keep := c.Module.Find(missing.Place)
 		switch {
+		case !strings.HasPrefix(missing.Place, half):
+			return setup.Verdict{}, setup.Unusable("Finish the company's own setup of " + app + " first.")
 		case setting != nil:
 			return setup.Verdict{}, setup.Unusable("Fill in " + setting.Label + " first.")
 		case keep != nil && keep.Make != "":

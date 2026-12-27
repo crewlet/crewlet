@@ -58,18 +58,20 @@ func heldBothWays(t *testing.T, declaration string, typ reflect.Type, floor int)
 	}
 
 	sent := map[string]bool{} // tag → omitted when empty
-	for i := range typ.NumField() {
-		field := typ.Field(i)
+	for _, field := range reflect.VisibleFields(typ) {
 		tag := field.Tag.Get("json")
 		name, opts, _ := strings.Cut(tag, ",")
-		if name == "-" || !field.IsExported() {
+		// An untagged embedded struct is no key: its own fields are, which are visible here.
+		if name == "-" || !field.IsExported() || field.Anonymous && tag == "" {
 			continue
 		}
 		if name == "" {
 			t.Fatalf("%s.%s has no json name, so the wire key is the Go "+
 				"field name and nothing on the client can be held to it", typ, field.Name)
 		}
-		sent[name] = slices.Contains(strings.Split(opts, ","), "omitempty")
+		sent[name] = slices.ContainsFunc(strings.Split(opts, ","), func(opt string) bool {
+			return opt == "omitempty" || opt == "omitzero"
+		})
 	}
 	// A FLOOR, not a count: a gate that read nothing off either side must
 	// not pass as agreement.

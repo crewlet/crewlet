@@ -7,7 +7,6 @@
 package main
 
 import (
-	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -230,6 +229,8 @@ func runIn(inv invocation, args []string, stdout, stderr io.Writer) (err error) 
 		return runSecrets(environ, rest, stdout, stderr)
 	case "config":
 		return runConfig(environ, rest, stdout, stderr)
+	case "module":
+		return runModule(environ, rest, os.Stdin, stdout, stderr)
 	case "iam":
 		return runIAM(environ, rest, os.Stdin, stdout, stderr)
 	case "migrate":
@@ -357,6 +358,8 @@ Usage:
                               long a room keeps them
   crewlet secrets <cmd>       Read and rotate the encrypted secret store
   crewlet config <cmd>        Import, inspect and activate company revisions
+  crewlet module <cmd>        Install integrations from outside the engine, and
+                              pack and publish your own
   crewlet iam <cmd>           People, seats, invitations, permissions,
                               sessions and tokens
   crewlet llm <cmd>           Log in, verify and export the harnesses every model
@@ -1236,12 +1239,8 @@ func runEngine(args []string, stderr io.Writer, bind bindFunc, parent enginepare
 		func(ctx context.Context, opts engine.Options) (*engine.Engine, error) {
 			opts.Metrics, opts.NextStart, opts.Mode, opts.AskedMode = recorder, nextStart, nodeMode, asked
 			opts.Process, opts.HasParent, opts.GoesDown = start.process, parent.Beside(), start.goesDown
-			opts.Closes, opts.SettingsFile = start.file.closes, flags.settingsFile(read.file)
+			opts.Closes, opts.SettingsFile = start.file.closes, flags.settingsFile(read.file, installed, true)
 			opts.SettingsFile.Keep = start.keep
-			// By the program that would make it, as whatever starts the node again would.
-			opts.CheckStart = func(ctx context.Context, file string) error {
-				return engineparent.Check(ctx, installed, flags.startedBy(cmp.Or(file, *flags.cfg.bootstrap), true)...)
-			}
 			// When /health turns 200: [engine.Options.Recovered].
 			opts.Recovered = listeners.recovered
 			// Where a direct box dials the bridge and telemetry receiver:
@@ -1356,7 +1355,7 @@ func runEngine(args []string, stderr io.Writer, bind bindFunc, parent enginepare
 		return err
 	}
 	start.started = true
-	go start.follow(ctx, e.AtWork(), e.GoBack, log)
+	go start.follow(ctx, e, log)
 
 	// Started only once serving: a mid-boot reconcile would apply an epoch to
 	// a node that has claimed nothing.
@@ -1968,6 +1967,10 @@ func serveAPI(ctx context.Context, boot *config.Bootstrap, e *engine.Engine,
 		return nil, errors.New("api: the engine opened no access estate: " +
 			"engine.New opens it beside the identity estate on every node holding the estate")
 	}
+	moduleSurface, err := api.NewModuleSurface(e)
+	if err != nil {
+		return nil, err
+	}
 	secretSurface, err := secretsapi.New(secretsapi.Options{
 		Fleet: e.Backends().Fleet, Cipher: cipher, Clock: e.FleetTime(),
 		ActiveKeyID: boot.Secrets.ActiveKeyID,
@@ -2310,8 +2313,8 @@ func serveAPI(ctx context.Context, boot *config.Bootstrap, e *engine.Engine,
 		// listener writes the event store here, as the operator surface's does.
 		Audit:   e.Backends().Queue,
 		Config:  configSurface,
-		Secrets: secretSurface,
-		Setup:   setupSurface,
+		Secrets: secretSurface, Modules: moduleSurface,
+		Setup: setupSurface,
 		// The operate surface's own reads and writes: the active document as
 		// /config masks it, the directory's people, the fleet's executor runs,
 		// and this node's drain and box stop. Mounted only where Tier A sets
@@ -2344,6 +2347,7 @@ func serveAPI(ctx context.Context, boot *config.Bootstrap, e *engine.Engine,
 			Secrets:    func() webhooks.Secrets { return companySecrets(e) },
 			Publisher:  e.Backends().Queue,
 			Claims:     e.Backends().Fleet,
+			SettingsAt: e.SettingsAt,
 			Deliveries: e.Backends().Fleet,
 			AppFlow:    setupSurface.AppFlow(),
 			Recheck:    e,

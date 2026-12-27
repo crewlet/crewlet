@@ -443,8 +443,8 @@ func (c *Coordinator) sealKept(ctx, sealCtx context.Context, job *sealJob) {
 	if r.naming() && !errors.Is(out.err, ErrBoxNameRefused) {
 		out.loss = "" // NO RECORD STAYS TO SAY IT IS LOST: the log may name its archive yet
 	}
-	if !job.committing {
-		// NOT OUT OF REACH YET: a take that began before the seal was queued may have it by now.
+	if !r.naming() {
+		// NOT OUT OF REACH: a take that began before the seal was queued may have it by now.
 		c.dropAsRead(ctx, job.manager, r, out.loss)
 	} else if _, gone := c.dropKept(ctx, job.manager, r, out.loss); !gone && out.loss == "" {
 		// ITS ARCHIVE IS THE BOX NOW, so no record may stand beside it: the box
