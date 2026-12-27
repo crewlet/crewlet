@@ -42,10 +42,11 @@ type House struct {
 }
 
 // Compose makes the finished email of what an agent wrote, before it is signed: the same
-// bytes each time for the same email. Of m it takes the id, the agent, the kind, the
-// receiver, the date, the subject, which in a thread is the other side's, and in Refers the
-// messages of the thread before it, the one that it answers last. An error says what of
-// these is missing or can't be used, and repeats nothing that anybody wrote.
+// bytes each time for the same email. Of m it takes the id ([email.MessageID] says which one
+// that is), the agent, the kind, the receiver, the date, the subject, which in a thread is the
+// other side's, and in Refers the messages of the thread before it, the one that it answers
+// last. An error says what of these is missing or can't be used, and repeats nothing that
+// anybody wrote.
 func Compose(h House, m email.Message, text string) ([]byte, error) {
 	from, err := email.Address(m.Agent, h.Domain)
 	if err != nil {
