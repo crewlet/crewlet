@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/crewlet/crewlet/internal/module/deliver"
 	"github.com/crewlet/crewlet/internal/org"
 )
 
@@ -115,6 +116,83 @@ func (r *Registry) Unregister(namespace, externalID, expected string) bool {
 	return true
 }
 
+// account is what a module's vendor knows an agent as.
+type account struct {
+	ids  []string
+	name string
+}
+
+// RegisterAccount says what the vendor of a connection knows an agent as:
+// every id its account acts and is named under, and the name a mention of it
+// holds. It replaces what the agent had there, and no ids and no name
+// withdraw it.
+//
+// BESIDE [Registry.Register], which holds one id a seat and withdraws the old
+// one for the new: a vendor may give one account several (GitHub's bot has a
+// login, and an id beside it). An id another seat holds is refused, with
+// nothing changed, for the reason Register refuses one.
+func (r *Registry) RegisterAccount(connection, handle string, ids []string, name string) error {
+	if connection == "" {
+		return fmt.Errorf("notify: the account of seat %q names no connection", handle)
+	}
+	if r.handles[connection] {
+		return fmt.Errorf("notify: %s ids are seat handles, so no account is registered there for seat %q",
+			connection, handle)
+	}
+	if party, ok := r.ByHandle(handle); !ok || party.Human {
+		return fmt.Errorf("notify: no agent %q in %s", handle, orgLabel(r.orgName))
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for _, id := range ids {
+		if id == "" {
+			return fmt.Errorf("notify: cannot register an empty %s id for seat %q", connection, handle)
+		}
+		held := r.accountIDs[connection][id]
+		if held == "" {
+			held = r.external[connection][id]
+		}
+		if held != "" && held != handle {
+			return fmt.Errorf("notify: %s id %q is already held by seat %q, not %q", connection, id, held, handle)
+		}
+	}
+	for _, id := range r.accounts[connection][handle].ids {
+		delete(r.accountIDs[connection], id)
+	}
+	if len(ids) == 0 && name == "" {
+		delete(r.accounts[connection], handle)
+		return nil
+	}
+	if r.accounts == nil {
+		r.accounts, r.accountIDs = map[string]map[string]account{}, map[string]map[string]string{}
+	}
+	if r.accounts[connection] == nil {
+		r.accounts[connection], r.accountIDs[connection] = map[string]account{}, map[string]string{}
+	}
+	r.accounts[connection][handle] = account{ids: slices.Clone(ids), name: name}
+	for _, id := range ids {
+		r.accountIDs[connection][id] = handle
+	}
+	return nil
+}
+
+// agentsOn is every agent of the company as the vendor of a connection knows
+// it, in the company's order. One with no account there is among them: a
+// module may name an agent by its handle.
+func (r *Registry) agentsOn(connection string) []deliver.Agent {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	var out []deliver.Agent
+	for _, party := range r.parties {
+		if party.Human {
+			continue
+		}
+		held := r.accounts[connection][party.Handle]
+		out = append(out, deliver.Agent{Handle: party.Handle, IDs: slices.Clone(held.ids), Name: held.name})
+	}
+	return out
+}
+
 // ByExternalID resolves a transport-scoped external id to a party.
 //
 // Pure map lookups, no org walks: the inbound hot path, once per sender per
@@ -133,6 +211,9 @@ func (r *Registry) ByExternalID(transport, externalID string) (Party, bool) {
 	handle, ok := r.external[transport][externalID]
 	if !ok {
 		handle, ok = r.external[BotNamespace(transport)][externalID]
+	}
+	if !ok {
+		handle, ok = r.accountIDs[transport][externalID]
 	}
 	r.mu.RUnlock()
 	if !ok {
@@ -179,7 +260,10 @@ func (r *Registry) Knows(namespace, externalID string) bool {
 	if _, ok := r.external[namespace][externalID]; ok {
 		return true
 	}
-	_, ok := r.external[BotNamespace(namespace)][externalID]
+	if _, ok := r.external[BotNamespace(namespace)][externalID]; ok {
+		return true
+	}
+	_, ok := r.accountIDs[namespace][externalID]
 	return ok
 }
 

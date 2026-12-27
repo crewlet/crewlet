@@ -60,7 +60,7 @@ in the `container` cell, so a box reached again brings none of its own.
 left the fleet.** The hard bounds are `activeDeadlineSeconds`, from the
 block's `max_run_seconds`, and the quota. The box meter
 ([ADR-0197](0197-the-fleet-counts-every-kubernetes-box-once.md)) ends a box
-whose node has been absent from the fleet's roster for the host grace and four
+whose node has run no engine for the host grace and four
 polls, paused or not. A pod that ended for any reason is a box that is gone,
 and the engine deletes it when it sees it, once it has counted the box to its
 end, so a box pod carries no finalizer. Pause stops the box's job inside its

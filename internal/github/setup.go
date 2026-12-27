@@ -123,8 +123,7 @@ func Requirements(in *config.GitHub, resolve func(string) (string, bool)) []setu
 			// user token carries; no app installation grants it, so
 			// installing every agent's app cannot clear the finding.
 			//
-			// OPTIONAL, because a company hooking each agent's own app needs
-			// none. It blocks the same finding the warning carries, so the
+			// It blocks the same finding the coverage warning carries, so the
 			// form shows it to whoever reads that warning, not every connect.
 			Field:      "token",
 			Label:      "Organization token",
@@ -132,14 +131,15 @@ func Requirements(in *config.GitHub, resolve func(string) (string, bool)) []setu
 			ConfigPath: "integrations.github.token",
 			SecretName: "GITHUB_TOKEN",
 			Checkable:  true,
-			// NEITHER REQUIRED NOR OPTIONAL: required BY AN ANSWER. It is
-			// the one thing standing between "every repository in the
-			// organization" and that being true, and a credential the
-			// other answer never uses. Stated as Required it blocked a
-			// connect that needed nothing; stated as optional it let the
-			// API store a choice it could not carry out.
-			RequiredWhen: &setup.Gate{
-				Field: "provisioning.org_webhook", Equals: string(config.ContainerWebhookRequire),
+			// REQUIRED UNDER ONE ANSWER. It is the one thing standing
+			// between "every repository in the organization" and that
+			// being true, and a credential the other answer never uses.
+			// Always asked, it blocked a connect that needed nothing;
+			// optional, it let the API store a choice it could not carry
+			// out.
+			Required: true,
+			AskedWhen: &setup.Gate{
+				Field: "provisioning.org_webhook", In: []string{string(config.ContainerWebhookRequire)},
 			},
 			Hint: vendortext.Of(vendortext.W("A user token with the "), vendortext.UI(orgHookScope),
 				vendortext.W(" scope.")),

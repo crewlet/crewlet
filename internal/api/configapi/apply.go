@@ -514,7 +514,11 @@ func (s *Service) prepare(ctx context.Context, d draft) (*prepared, error) {
 		return nil, err
 	}
 	derived := config.Derive(company)
-	invalid := d.rules(company, b.prior)
+	// ITS MODULES ARE READ HERE, by a dry run too, once the caller may make
+	// the change: a package that can't be had is one of the document's faults.
+	invalid := company.JudgeModules(ctx, s.modules, func(next *config.Company) error {
+		return d.rules(next, b.prior)
+	})
 	// A SIGN-IN VALUE PAST THIS NODE'S LIMITS is refused where it is written;
 	// a reload or an import is held to the limits by every node's sign-ins.
 	if d.authored {
@@ -807,6 +811,13 @@ func (s *Service) checks(p *prepared, summary string) error {
 // never unconditional. BY IS THE AUTHOR AND THE CREDENTIAL BOTH: a bare `pat:<id>`
 // is swept a week after it lapses, with the only record of whose write it was.
 func (s *Service) commit(ctx context.Context, p *prepared, summary string) (Applied, error) {
+	// THE PACKAGES BEFORE THE REVISION, so no node is ever pointed at a module
+	// whose package only this one has.
+	if s.modules != nil {
+		if err := s.modules.Keep(ctx, p.company.Modules); err != nil {
+			return Applied{}, &ValidationError{Err: err, Derived: p.derived}
+		}
+	}
 	by := p.by
 	at := s.now()
 	payload, origin, err := s.sealed(p, summary, at)

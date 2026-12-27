@@ -267,6 +267,10 @@ func schemaSites(t *testing.T, root reflect.Type) []schemaSite {
 				visit(f.Type, append(slices.Clone(path), name),
 					base+"/properties/"+escapePointer(name), parseDirectives(f.Tag.Get("js")))
 			}
+			// Beside its fields, a struct with an inlined map holds entries.
+			if entry, open := entriesOf(typ); open {
+				visit(entry, append(slices.Clone(path), "{}"), base+"/additionalProperties", nil)
+			}
 		case reflect.Slice, reflect.Array:
 			// A LIST'S DIRECTIVES ARE ITS MEMBERS', as the generator gives
 			// them: each item is held to the list field's enum or pattern.
@@ -286,13 +290,16 @@ func schemaSites(t *testing.T, root reflect.Type) []schemaSite {
 }
 
 // yamlFields is a struct's decoded fields in declaration order, `,inline`
-// structs flattened into their parent as yaml.v3 flattens them.
+// structs flattened into their parent as yaml.v3 flattens them. An inlined map
+// has no field of its own.
 func yamlFields(typ reflect.Type) []reflect.StructField {
 	var out []reflect.StructField
 	for i := range typ.NumField() {
 		f := typ.Field(i)
 		if inlined(f) {
-			out = append(out, yamlFields(indirect(f.Type))...)
+			if f.Type.Kind() != reflect.Map {
+				out = append(out, yamlFields(indirect(f.Type))...)
+			}
 			continue
 		}
 		if f.PkgPath != "" {
@@ -378,6 +385,9 @@ func valueAt(v reflect.Value, path []string) reflect.Value {
 			}
 			v = v.Index(0)
 		case "{}":
+			if v.Kind() == reflect.Struct {
+				v = v.FieldByIndex(inlinedMap(v.Type()))
+			}
 			v = v.MapIndex(reflect.ValueOf("k").Convert(v.Type().Key()))
 			if !v.IsValid() {
 				return reflect.Value{}
@@ -398,12 +408,25 @@ func valueAt(v reflect.Value, path []string) reflect.Value {
 	return v
 }
 
+// inlinedMap is where a struct holds the entries beside its fields.
+func inlinedMap(t reflect.Type) []int {
+	for i := range t.NumField() {
+		if f := t.Field(i); inlined(f) && f.Type.Kind() == reflect.Map {
+			return f.Index
+		}
+	}
+	return nil
+}
+
 // fieldNamed is the field a struct decodes a YAML key into, `,inline`
 // structs included.
 func fieldNamed(v reflect.Value, key string) reflect.Value {
 	for i := range v.NumField() {
 		f := v.Type().Field(i)
 		if inlined(f) {
+			if f.Type.Kind() == reflect.Map {
+				continue
+			}
 			if inner := fieldNamed(v.Field(i), key); inner.IsValid() {
 				return inner
 			}

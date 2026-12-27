@@ -283,6 +283,23 @@ test("each press is routed by its kind, and one this page does not route is left
     label: "Open ENG-12",
     href: "#/worklet/ENG-12",
   });
+  // A NODE'S SETTINGS OPEN ON THE ONE THE FINDING IS ABOUT, and on the nodes where it is about
+  // no one of them.
+  const settings = action({
+    label: "Open its settings",
+    page: "node_settings",
+    target: "node b",
+    setting: "store.max_open_conns",
+  });
+  expect(actionView(settings, f)).toEqual({
+    kind: "open",
+    label: "Open its settings",
+    href: "#/settings/nodes/node%20b/settings?q=store.max_open_conns",
+  });
+  expect(actionView({ ...settings, setting: null }, f)).toMatchObject({
+    href: "#/settings/nodes/node%20b/settings",
+  });
+  expect(actionView({ ...settings, target: null }, f)).toMatchObject({ href: "#/settings/nodes" });
   expect(
     actionView(action({ label: "Add a model entry", setting: "providers.llm" }), f),
   ).toMatchObject({

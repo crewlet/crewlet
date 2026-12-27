@@ -5,6 +5,7 @@
 
 import { Callout, Card, InlineCode, PageNote, SettingsTable } from "@crewlethq/ui";
 import { ClockGlyph, KeyGlyph, ServerGlyph } from "@crewlethq/icons/glyphs";
+import { href } from "~/app/router.tsx";
 import { LimitSetting } from "~/components/LimitSetting.tsx";
 import { TextSetting } from "~/components/TextSetting.tsx";
 import { QueryState } from "~/components/common.tsx";
@@ -12,6 +13,7 @@ import type { SignInPolicyAnswer } from "~/contract/signin.ts";
 import { fmtSetting, plural } from "~/lib/format.ts";
 import type { LimitRow } from "~/lib/limits.ts";
 import { FROM_NODE_FILE } from "~/lib/nodeFile.ts";
+import { settingLabel } from "~/lib/nodeSettings.ts";
 import { useQuery } from "~/lib/useQuery.ts";
 
 const AREA = "Sign-in policy";
@@ -117,12 +119,20 @@ function Policy({ answer, onApplied }: { answer: SignInPolicyAnswer; onApplied: 
           icon={<ServerGlyph size="sm" />}
           count={6}
           subtitle="Set in the node’s configuration file. The company’s choices stay within them."
+          actions={
+            <a
+              className="t-link"
+              href={href(["settings", "nodes", answer.node, "settings"], { q: "api.auth.limits" })}
+            >
+              Node settings →
+            </a>
+          }
         >
           <Card.Title id="sign-in-limits">This node&rsquo;s limits</Card.Title>
         </Card.Header>
         <SettingsTable aria-labelledby="sign-in-limits">
           <SettingsTable.Row
-            label="Two-step verification"
+            label={settingLabel("api.auth.limits.second_factor")}
             settingKey="api.auth.limits.second_factor"
             source={FROM_NODE_FILE}
           >
@@ -131,28 +141,28 @@ function Policy({ answer, onApplied }: { answer: SignInPolicyAnswer; onApplied: 
               : "The company may make it optional"}
           </SettingsTable.Row>
           <SettingsTable.Row
-            label="Shortest password the company may allow"
+            label={settingLabel("api.auth.limits.min_password_length")}
             settingKey="api.auth.limits.min_password_length"
             source={FROM_NODE_FILE}
           >
             {characters(answer.limits.min_password_length)}
           </SettingsTable.Row>
           <SettingsTable.Row
-            label="Longest session"
+            label={settingLabel("api.auth.limits.max_session_lifetime")}
             settingKey="api.auth.limits.max_session_lifetime"
             source={FROM_NODE_FILE}
           >
             {fmtSetting(answer.limits.max_session_lifetime_seconds)}
           </SettingsTable.Row>
           <SettingsTable.Row
-            label="Longest unused session"
+            label={settingLabel("api.auth.limits.max_idle_timeout")}
             settingKey="api.auth.limits.max_idle_timeout"
             source={FROM_NODE_FILE}
           >
             {fmtSetting(answer.limits.max_idle_timeout_seconds)}
           </SettingsTable.Row>
           <SettingsTable.Row
-            label="Longest step-up window"
+            label={settingLabel("api.auth.limits.max_step_up")}
             settingKey="api.auth.limits.max_step_up"
             source={FROM_NODE_FILE}
           >

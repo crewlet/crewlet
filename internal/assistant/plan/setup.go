@@ -196,7 +196,7 @@ func Build(in Input) wire.PlanCard {
 		if len(g.Asks) > 0 {
 			for _, field := range g.Asks {
 				r, ok := reqs[field]
-				if !ok || claimed[field] {
+				if !ok || claimed[field] || !r.Asked(in.Setup.Requirements, nil) {
 					continue
 				}
 				claimed[field] = true
@@ -250,7 +250,7 @@ func Build(in Input) wire.PlanCard {
 		steps = append(steps, s)
 	}
 	for _, r := range in.Setup.Requirements {
-		if claimed[r.Field] || !asked(r) {
+		if claimed[r.Field] || !asked(r, in.Setup.Requirements) {
 			continue
 		}
 		steps = append(steps, fieldStep(in, r, name))
@@ -310,7 +310,9 @@ func agentSteps(in Input, name string) []step {
 		if in.Agent != nil {
 			open = in.Agent(handle, seat.Name)
 		}
-		if slices.ContainsFunc(seat.Requirements, func(r setup.Requirement) bool { return r.Required && !held(r) }) {
+		if slices.ContainsFunc(seat.Requirements, func(r setup.Requirement) bool {
+			return r.Required && r.Asked(seat.Requirements, nil) && !held(r)
+		}) {
 			open = in.Open
 		}
 		s := step{PlanStep: wire.PlanStep{ID: "seat-" + handle, Title: title, Where: setup.Here,
@@ -324,10 +326,11 @@ func agentSteps(in Input, name string) []step {
 }
 
 // asked reports whether r is a field a person answers on its own, outside a
-// guide step: shown on the form, or a sign-in or address at the vendor.
-func asked(r setup.Requirement) bool {
-	return !r.Hidden && !r.Mintable && r.PrintedBy == "" && r.Group == "" && (r.Required || r.Connect ||
-		r.Kind.AtVendor())
+// guide step: shown on the form as all of it is answered now, or a sign-in or
+// address at the vendor.
+func asked(r setup.Requirement, all []setup.Requirement) bool {
+	return !r.Hidden && !r.Mintable && r.PrintedBy == "" && r.Group == "" && r.Asked(all, nil) &&
+		(r.Required || r.Connect || r.Kind.AtVendor())
 }
 
 // fieldStep is r's own step.

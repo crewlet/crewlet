@@ -1490,6 +1490,23 @@ func (f *Fleet) Following(_ context.Context, backend, handle, channel, thread st
 	return entry.reason, true, nil
 }
 
+// Followers is every seat that follows a thread, by its reason.
+func (f *Fleet) Followers(_ context.Context, backend, channel, thread string) (map[string]string, error) {
+	if backend == "" || channel == "" || thread == "" {
+		return nil, nil
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	followers := map[string]string{}
+	for key, entry := range f.follows {
+		segments, ok := coord.DocumentSegments(key)
+		if ok && len(segments) == 5 && segments[1] == backend && segments[3] == channel && segments[4] == thread {
+			followers[segments[2]] = entry.reason
+		}
+	}
+	return followers, nil
+}
+
 // ---- the per-person chat read state ------------------------------------ //
 
 // ChatRead reports one person's read state, the zero state meaning nobody has

@@ -54,6 +54,7 @@ func (c *Company) Redact() *Company {
 	out := reflect.New(reflect.TypeOf(*c))
 	copyMasking(reflect.ValueOf(*c), out.Elem(), false)
 	redacted, _ := out.Interface().(*Company)
+	c.showPlainSettings(redacted)
 	return redacted
 }
 
@@ -91,6 +92,14 @@ func copyMasking(src, dst reflect.Value, secret bool) {
 		p := reflect.New(src.Type().Elem())
 		copyMasking(src.Elem(), p.Elem(), secret)
 		dst.Set(p)
+	case reflect.Interface:
+		// What an interface holds is not addressable, so it is built apart.
+		if src.IsNil() {
+			return
+		}
+		held := reflect.New(src.Elem().Type()).Elem()
+		copyMasking(src.Elem(), held, secret)
+		dst.Set(held)
 	case reflect.Struct:
 		// THE WHOLE VALUE FIRST, then every exported field over it.
 		// Reflection can neither read nor set an unexported field on its
@@ -271,6 +280,18 @@ func (r *restorer) restore(target, prior reflect.Value, secret bool) {
 			previous = prior.Elem()
 		}
 		r.restore(target.Elem(), previous, secret)
+	case reflect.Interface:
+		if target.IsNil() {
+			return
+		}
+		var previous reflect.Value
+		if prior.IsValid() && !prior.IsNil() {
+			previous = prior.Elem()
+		}
+		held := reflect.New(target.Elem().Type()).Elem()
+		held.Set(target.Elem())
+		r.restore(held, previous, secret)
+		target.Set(held)
 	case reflect.Struct:
 		for i := range target.NumField() {
 			field := target.Type().Field(i)
@@ -416,7 +437,7 @@ func findMasks(v reflect.Value, path Path, secret bool, found *[]Path) {
 			if !field.IsExported() {
 				continue
 			}
-			findMasks(v.Field(i), at(path, jsonName(field)),
+			findMasks(v.Field(i), under(path, field),
 				secret || secrets.Field(field), found)
 		}
 	case reflect.Slice, reflect.Array:

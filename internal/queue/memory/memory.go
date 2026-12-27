@@ -45,8 +45,8 @@
 // the dead-letter subject rather than being destroyed, and EVERY return that
 // puts a message back spends one — a deferral as much as a nak, and the
 // partitions a blocked drain never dispatched as much as the one that blocked
-// it, but for those a hold stopped, which the broker's attachment keeps
-// ([subscription.keptBy]). That last clause is the contract's rather than this
+// it, but for those a hold stopped and those kept already, which the broker's
+// attachment keeps ([subscription.keptBy]). That last clause is the contract's rather than this
 // backend's convenience: a free handoff here would model a broker nobody runs
 // and certify a bound production does not have. On the only broker this engine
 // ships, leaving the mailbox IS the delivery — its counter moves when a
@@ -303,9 +303,11 @@ type subscription struct {
 	// partition handed back leaves it for the mailbox.
 	drained map[*events.Event]struct{}
 
-	// keptBy is the mailbox's events a consumer had taken when a hold stopped its
-	// drain, and which: unspent, as the broker's attachment keeps them, and
-	// charged should that consumer be dropped before it takes them again.
+	// keptBy is the events a consumer took and has not run, and which: what a hold
+	// stopped its drain with, and what a Readmit put back. Unspent, as the broker's
+	// attachment keeps them, and charged should that consumer be dropped before they
+	// run. KEPT UNTIL IT RUNS, not until a drain takes it: one cut off again leaves
+	// it its place ahead of its conversation's lane mail ([queue.Dispatch.Gather]).
 	keptBy map[*events.Event]*consumer
 
 	// arrived is when this subscription received each event it holds, by

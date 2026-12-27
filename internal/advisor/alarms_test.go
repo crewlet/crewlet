@@ -54,8 +54,9 @@ func TestANodeWhoseCallersQueueForAConnectionIsNamed(t *testing.T) {
 		t.Fatalf("raised %+v, want data-1 (three in a day) and data-2 (over an hour)", found)
 	}
 	if f := found[0]; f.Item != "3 waits in the last day, 62 minutes this week" || f.Severity != advisor.SeverityCosts ||
-		f.Fix.Kind != advisor.FixExternalStep || f.Fix.Setting != "store.max_open_conns" {
-		t.Errorf("data-1 = %+v", f)
+		f.Fix.Kind != advisor.FixOpenPage || f.Fix.Page != advisor.PageNodeSettings || f.Fix.Target != "data-1" ||
+		f.Fix.Setting != "store.max_open_conns" {
+		t.Errorf("data-1 = %+v, want that setting of the node's to be opened", f)
 	}
 	if got := stalls(t, stallShape, advisor.Evidence{Until: monday, EpisodesUntil: monday, Episodes: ev.Episodes, EpisodesUnread: true},
 		advisor.ClassPoolWaits); len(got) != 0 {
@@ -82,8 +83,9 @@ func TestANodeWhoseLaunchesWaitForRoomIsNamed(t *testing.T) {
 		t.Fatalf("raised %+v, want seats-1 alone (three in a day)", found)
 	}
 	if f := found[0]; f.Item != "3 waits in the last day, 100 minutes this week" || f.Severity != advisor.SeverityCosts ||
-		f.Fix.Kind != advisor.FixExternalStep || !strings.Contains(f.Fix.Sentence, "Give seats-1 more memory or processors") {
-		t.Errorf("seats-1 = %+v", f)
+		f.Fix.Kind != advisor.FixOpenPage || f.Fix.Page != advisor.PageNodeSettings || f.Fix.Target != "seats-1" ||
+		f.Fix.Setting != "node.boxes" || !strings.Contains(f.Fix.Sentence, "give it more memory or processors") {
+		t.Errorf("seats-1 = %+v, want those settings of the node's to be opened, and what else would help", f)
 	}
 }
 

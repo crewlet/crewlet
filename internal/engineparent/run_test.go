@@ -561,10 +561,12 @@ func TestACaretakerThatDoesNotEndIsEnded(t *testing.T) {
 
 // AN ENGINE WHOSE PROGRAM IS MISSING HAS FAILED TOO: an upgrade takes the program away
 // before it puts the next one there. The caretaker is the parent's own program, there
-// whatever became of the file, on Linux. Elsewhere a process knows its program by its path
-// alone, so nothing stands in, and the parent says so.
+// whatever became of the file, on Linux, and knows where the next engine is started from all
+// the same. Elsewhere a process knows its program by its path alone, so nothing stands in, and
+// the parent says so.
 //
-// Mutation: end the node, start the caretaker from the same path, or say nothing.
+// Mutation: end the node, start the caretaker from the same path, say nothing, or have the
+// caretaker take its own program for the next engine's.
 func TestAnEngineWhoseProgramIsMissingIsFollowedByAnother(t *testing.T) {
 	t.Parallel()
 	installed := filepath.Join(t.TempDir(), "crewlet")
@@ -572,7 +574,7 @@ func TestAnEngineWhoseProgramIsMissingIsFollowedByAnother(t *testing.T) {
 		t.Fatal(err)
 	}
 	var pid, ppid int
-	p := started(t, installed, "run", "again", "0")
+	p := started(t, installed, "run", "again", "0", "names")
 	p.line("again %d below %d", &pid, &ppid)
 	if err := os.Remove(installed); err != nil {
 		t.Fatal(err)
@@ -580,7 +582,8 @@ func TestAnEngineWhoseProgramIsMissingIsFollowedByAnother(t *testing.T) {
 	p.goOn()
 	missing := "starting the engine: fork/exec " + installed + ": no such file or directory"
 	if runtime.GOOS == "linux" {
-		p.caretaker("again,0", missing+" []", 1)
+		p.caretaker("again,0,names", missing+" []", 1)
+		p.line("the next engine is started from " + installed)
 	} else {
 		ctx, cancel := context.WithTimeout(t.Context(), within)
 		defer cancel()

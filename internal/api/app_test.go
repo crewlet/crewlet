@@ -510,6 +510,9 @@ func withRequired(opts api.Options) api.Options {
 	if opts.Inbound.Secrets == nil {
 		opts.Inbound.Secrets = func() webhooks.Secrets { return webhooks.Secrets{} }
 	}
+	if opts.Inbound.SettingsAt == nil {
+		opts.Inbound.SettingsAt = func() time.Time { return time.Time{} }
+	}
 	if opts.Inbound.AppFlow == nil {
 		opts.Inbound.AppFlow = noAppFlow{}
 	}
@@ -605,7 +608,7 @@ func TestNewRefusesEveryMissingDependencyByName(t *testing.T) {
 	for _, field := range []string{
 		"Runtime", "Sources.Company", "Sources.Events", "Sources.NodeID",
 		"Sources.Chart", "Sources.Holders", "Sources.WithheldContacts", "Sources.Coord",
-		"Inbound.Publisher", "Inbound.Claims", "Inbound.Secrets", "Inbound.AppFlow", "Inbound.CloudIDs",
+		"Inbound.Publisher", "Inbound.Claims", "Inbound.Secrets", "Inbound.SettingsAt", "Inbound.AppFlow", "Inbound.CloudIDs",
 		"Config", "Secrets", "Setup", "Models", "Retention", "Capacity", "FleetBroker", "FleetNodes", "Backup",
 		"AuthEvents", "Inbox", "Credentials", "ChatLive", "Nodes", "Code", "Audit",
 	} {

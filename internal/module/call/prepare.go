@@ -1,0 +1,331 @@
+package call
+
+import (
+	"bytes"
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/url"
+	"strings"
+	"time"
+
+	"github.com/golang-jwt/jwt/v5"
+
+	"github.com/crewlet/crewlet/internal/es256"
+	"github.com/crewlet/crewlet/internal/module"
+)
+
+const (
+	userAgent = "crewlet-engine"
+
+	// leastSecret is the shortest value taken out of an answer. Every
+	// vendor's keys are longer, and a shorter one stands inside plain words.
+	leastSecret = 6
+
+	// backdate is how far a token's time of issue is set back, so a machine
+	// whose clock is a little fast does not sign tokens from the future.
+	backdate = time.Minute
+)
+
+// prepared is a request filled and signed, ready to go out.
+type prepared struct {
+	method  string
+	address string
+	header  http.Header
+	body    []byte
+
+	// shown is the address without its query, for a person.
+	shown string
+
+	// given says that a person of the company gave the address, where the
+	// definition names every other one.
+	given bool
+
+	writes  bool
+	account string
+
+	// secrets are what it carries that must not come back, and fetched the
+	// credentials in it that the engine had fetched.
+	secrets []string
+	fetched []fetch
+}
+
+// secret marks v, and the form a query gives it, as not to come back.
+func (p *prepared) secret(v string) {
+	if len(v) < leastSecret {
+		return
+	}
+	p.secrets = append(p.secrets, v)
+	if escaped := url.QueryEscape(v); escaped != v {
+		p.secrets = append(p.secrets, escaped)
+	}
+}
+
+// prepare fills r and signs it.
+func (c *Caller) prepare(ctx context.Context, r *module.Request, to For) (*prepared, error) {
+	p := &prepared{
+		method: r.Method, writes: r.Writes, account: c.account(r, to), header: http.Header{},
+		given: !strings.HasPrefix(r.URL.String(), "https://"),
+	}
+	values := module.Values(func(place string) (any, bool, error) { return c.value(ctx, p, to, place) })
+	address, err := r.URL.Address(values)
+	if err != nil {
+		return nil, fmt.Errorf("the address: %w", err)
+	}
+	p.shown, _, _ = strings.Cut(address, "?")
+
+	query, form := url.Values{}, url.Values{}
+	for _, f := range r.Headers {
+		s, ok, bad := f.Value.Text(values)
+		if bad != nil {
+			return nil, fmt.Errorf("the header %s: %w", f.Name, bad)
+		}
+		if ok {
+			p.header.Set(f.Name, s)
+		}
+	}
+	for _, part := range []struct {
+		what   string
+		fields []module.Field
+		into   url.Values
+	}{{"query", r.Query, query}, {"form", r.Form, form}} {
+		for _, f := range part.fields {
+			all, bad := f.All(values)
+			if bad != nil {
+				return nil, fmt.Errorf("the %s's %s: %w", part.what, f.Name, bad)
+			}
+			part.into[f.Name] = append(part.into[f.Name], all...)
+		}
+	}
+	var body any
+	if r.JSON != nil {
+		if body, err = r.JSON.Fill(values); err != nil {
+			return nil, fmt.Errorf("the body: %w", err)
+		}
+	}
+	if a := c.auths[r.As]; a != nil {
+		if body, err = c.sign(a, p, values, query, form, body); err != nil {
+			return nil, fmt.Errorf("signing it as %s: %w", a.Name, err)
+		}
+	}
+
+	kind := ""
+	switch {
+	case body != nil:
+		var b bytes.Buffer
+		enc := json.NewEncoder(&b)
+		enc.SetEscapeHTML(false)
+		if err = enc.Encode(body); err != nil {
+			return nil, fmt.Errorf("the body: %w", err)
+		}
+		p.body, kind = bytes.TrimSuffix(b.Bytes(), []byte("\n")), "application/json"
+	case len(form) > 0:
+		p.body, kind = []byte(form.Encode()), "application/x-www-form-urlencoded"
+	case !r.Text.IsZero():
+		s, _, bad := r.Text.Text(values)
+		if bad != nil {
+			return nil, fmt.Errorf("the body: %w", bad)
+		}
+		p.body, kind = []byte(s), "text/plain; charset=utf-8"
+	}
+	for name, usual := range map[string]string{"Content-Type": kind, "Accept": "application/json"} {
+		if p.header.Get(name) == "" && usual != "" {
+			p.header.Set(name, usual)
+		}
+	}
+	p.header.Set("User-Agent", userAgent)
+	for name, all := range p.header {
+		if strings.ContainsFunc(all[0], func(r rune) bool { return r < ' ' && r != '\t' || r == 0x7f }) {
+			return nil, fmt.Errorf("the header %s: its value holds a line break or another control character", name)
+		}
+	}
+	p.address = address
+	if len(query) > 0 {
+		p.address += map[bool]string{true: "&", false: "?"}[strings.Contains(address, "?")] + query.Encode()
+	}
+	return p, nil
+}
+
+// value is what stands in a place of a request, and marks a secret on p, which
+// is nil where nothing is sent.
+func (c *Caller) value(ctx context.Context, p *prepared, to For, place string) (any, bool, error) {
+	scope, name, _ := strings.Cut(place, ".")
+	agent := to.Agent
+	switch scope {
+	case "args":
+		v, ok := to.Args[name]
+		return v, ok && v != nil, nil
+	case "company":
+		agent = ""
+	}
+	if _, kept := c.def.Find(place); kept != nil && kept.Issued != nil {
+		v, held, err := c.fetch(ctx, agent, place, kept.Issued)
+		if err != nil {
+			return nil, false, err
+		}
+		if p != nil {
+			p.secret(v)
+			p.fetched = append(p.fetched, held)
+		}
+		return v, true, nil
+	}
+	v, ok, err := c.def.Value(place, func(place string) (any, bool, error) { return c.stored(ctx, agent, place) })
+	if s, isText := v.(string); p != nil && ok && isText && c.def.Secret(place) {
+		p.secret(s)
+	}
+	return v, ok, err
+}
+
+// sign adds what a says to the request, and answers its JSON body.
+func (c *Caller) sign(a *module.Auth, p *prepared, values module.Values, query, form url.Values, body any) (any, error) {
+	token := ""
+	signed := module.Values(func(place string) (any, bool, error) {
+		if place != "jwt" {
+			return values(place)
+		}
+		if token == "" {
+			var err error
+			if token, err = c.token(a.JWT, values); err != nil {
+				return nil, false, err
+			}
+			p.secret(token)
+		}
+		return token, true, nil
+	})
+	add := func(fields []module.Field, set func(name, value string)) error {
+		for _, f := range fields {
+			s, ok, err := f.Value.Text(signed)
+			if err == nil && !ok {
+				err = c.absent(f.Value, values)
+			}
+			if err != nil {
+				return fmt.Errorf("%s: %w", f.Name, err)
+			}
+			if ok {
+				set(f.Name, s)
+			}
+		}
+		return nil
+	}
+	if a.Basic != nil {
+		user, _, err := a.Basic.User.Text(signed)
+		if err == nil && user == "" {
+			place, _ := a.Basic.User.Only()
+			err = &module.Missing{Place: place}
+		}
+		if err != nil {
+			return nil, err
+		}
+		password, ok, err := a.Basic.Password.Text(signed)
+		if err == nil && !ok && !a.Basic.Password.IsZero() {
+			err = c.absent(a.Basic.Password, values)
+		}
+		if err != nil {
+			return nil, err
+		}
+		both := base64.StdEncoding.EncodeToString([]byte(user + ":" + password))
+		p.secret(both)
+		p.header.Set("Authorization", "Basic "+both)
+	}
+	object, _ := body.(map[string]any)
+	if object == nil && len(a.JSON) > 0 {
+		object = map[string]any{}
+	}
+	if err := errors.Join(
+		add(a.Headers, p.header.Set),
+		add(a.Query, query.Set),
+		add(a.Form, form.Set),
+		add(a.JSON, func(name, value string) { object[name] = value }),
+	); err != nil {
+		return nil, err
+	}
+	if len(a.JSON) > 0 {
+		return object, nil
+	}
+	return body, nil
+}
+
+// absent is nil where the definition says that t's value may be missing: a
+// person may leave it out, or no answer asks for it. Any other stops the
+// request: one sent unsigned is not the one that was asked for.
+func (c *Caller) absent(t module.Template, values module.Values) error {
+	place, _ := t.Only()
+	if s, _ := c.def.Find(place); s != nil && s.Optional {
+		return nil
+	}
+	if asked, err := c.def.Asked(place, values); err != nil || !asked {
+		return err
+	}
+	return &module.Missing{Place: place}
+}
+
+// token signs one request's own token.
+func (c *Caller) token(j *module.JWT, values module.Values) (string, error) {
+	from := c.now().Add(-min(backdate, j.Lasts/4))
+	claims := jwt.MapClaims{"iat": from.Unix(), "exp": from.Add(j.Lasts).Unix()}
+	kid := ""
+	for _, t := range []struct {
+		from module.Template
+		set  func(string)
+	}{
+		{j.KeyID, func(s string) { kid = s }},
+		{j.Issuer, func(s string) { claims["iss"] = s }},
+		{j.Subject, func(s string) { claims["sub"] = s }},
+		{j.Audience, func(s string) { claims["aud"] = s }},
+	} {
+		s, ok, err := t.from.Text(values)
+		if err != nil {
+			return "", err
+		}
+		if ok && !t.from.IsZero() {
+			t.set(s)
+		}
+	}
+	for _, f := range j.Claims {
+		s, ok, err := f.Value.Text(values)
+		if err != nil {
+			return "", fmt.Errorf("%s: %w", f.Name, err)
+		}
+		if ok {
+			claims[f.Name] = s
+		}
+	}
+	secret, ok, err := j.Key.Text(values)
+	if err == nil && !ok {
+		place, _ := j.Key.Only()
+		err = &module.Missing{Place: place}
+	}
+	if err != nil {
+		return "", err
+	}
+	method, key, err := signer(j.Algorithm, secret)
+	if err != nil {
+		return "", fmt.Errorf("its key: %w", err)
+	}
+	t := jwt.NewWithClaims(method, claims)
+	if kid != "" {
+		t.Header["kid"] = kid
+	}
+	return t.SignedString(key)
+}
+
+// signer is the key as its algorithm takes it. A pasted key may have lost its
+// line breaks to a one-line box, or hold them as two characters, which is how a
+// vendor's JSON file writes them.
+func signer(g module.Algorithm, secret string) (jwt.SigningMethod, any, error) {
+	pasted := es256.NormalisePEM(strings.ReplaceAll(secret, `\n`, "\n"))
+	switch g {
+	case module.RS256:
+		key, err := jwt.ParseRSAPrivateKeyFromPEM([]byte(pasted))
+		return jwt.SigningMethodRS256, key, err
+	case module.ES256:
+		key, err := es256.ParseKey(pasted)
+		return jwt.SigningMethodES256, key, err
+	case module.HS256:
+		return jwt.SigningMethodHS256, []byte(secret), nil
+	}
+	return nil, nil, fmt.Errorf("no signer for %q", g)
+}

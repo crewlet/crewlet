@@ -1296,11 +1296,22 @@
         "roles": {
           "description": "What this node does: data, gitlet, ingress, seats, workers. Omit for all five. A node without data keeps no durable state and needs store.scratch; it joins an embedded fleet as a leaf, through stream.leaf.urls, and runs neither ingress nor workers. gitlet needs ingress.",
           "items": {
-            "type": [
-              "string",
-              "number",
-              "boolean",
-              "null"
+            "anyOf": [
+              {
+                "enum": [
+                  "data",
+                  "gitlet",
+                  "ingress",
+                  "seats",
+                  "workers",
+                  "",
+                  null
+                ]
+              },
+              {
+                "pattern": "\\$\\{[A-Za-z_][A-Za-z0-9_]*\\}",
+                "type": "string"
+              }
             ]
           },
           "type": [

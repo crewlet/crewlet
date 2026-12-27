@@ -217,6 +217,8 @@ func interactionTools() []Tool {
 	params["action"] = oneOf("For integration-agent-action: the sheet to open.",
 		cards.SeatActions()...)
 	params["unit"] = text("A unit's key or name, for its screen.", nameBytes)
+	params["node"] = text("A node's id, for its page, its settings or one of them.", nameBytes)
+	params["setting"] = text("For node-setting: the setting's path, store.max_open_conns.", nameBytes)
 	params["direction"] = oneOf("For the atlas map lit along a trace: which way it walks.",
 		wordsOf(atlas.Directions)...)
 	open := Tool{

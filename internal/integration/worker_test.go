@@ -542,8 +542,12 @@ func TestOrderIsCanonicalNotRegistrationOrder(t *testing.T) {
 		t.Fatalf("New: %v", err)
 	}
 	want := []Kind{KindAtlassian, KindJira, KindSlack, KindGitHub, KindDatadog}
-	if !slices.Equal(w.order, want) {
-		t.Fatalf("order is %v, want %v", w.order, want)
+	var order []Kind
+	for _, reg := range w.registered(nil) {
+		order = append(order, reg.kind())
+	}
+	if !slices.Equal(order, want) {
+		t.Fatalf("order is %v, want %v", order, want)
 	}
 }
 

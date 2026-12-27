@@ -565,6 +565,7 @@ func kimiDriverRun(t *testing.T, probe *kimiProbe, notes string, args ...string)
 	}
 	settings, _ := json.Marshal(map[string]any{"profile": "crewlet-probe", "notes": notes,
 		"report": probe.report, "reportStaging": probe.report + ".next", "serverPid": filepath.Join(dir, "kimi-server.pid"), "kimi": kimi,
+		"profileFile": filepath.Join(dir, "profile.md"), "sections": filepath.Join(dir, "sections.md"),
 		"servers": probe.servers, "mcpConfig": kimiMCPHome, "webDenied": probe.webDenied, "checkouts": probe.checkouts,
 		"turnCap": probe.turnCap, "hold": probe.hold})
 	for name, body := range map[string][]byte{kimi: []byte(stub), driver: []byte(source),

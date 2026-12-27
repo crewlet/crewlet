@@ -114,9 +114,83 @@ func TestLaneMailWaitsForTheRoomToJoin(t *testing.T) {
 				t.Errorf("the next lane read may take %d, want %d", events, tc.laneFor)
 			}
 			last := tc.lane[len(tc.lane)-1]
-			if !left.Replace(func(l *letter) bool { return l == last }, last) {
+			if !left.Replace(func(l *letter) bool { return l == last }, func(l *letter) *letter { return l }) {
 				t.Errorf("the lane's %d is not found to be replaced", last.n)
 			}
+			var turns [][]int
+			for part, ok := left.Next(); ok; part, ok = left.Next() {
+				turns = append(turns, numbers(part.Items))
+				left.Ran(part, queue.OutcomeAck)
+			}
+			if !slices.EqualFunc(turns, tc.turns, slices.Equal[[]int]) {
+				t.Errorf("the turns hold %v, want %v", turns, tc.turns)
+			}
+		})
+	}
+}
+
+// NOTHING OVERTAKES WITHIN A CONVERSATION: what is kept of one the drain holds mail of
+// goes in with it, oldest first, up to a turn's count and bytes, and what came after that
+// leaves the drain for the consumer to keep. Another conversation's kept mail is neither
+// taken nor waited for, and a person whose message has to leave still goes before the
+// rest, by the age of what they wait on among the other people's.
+//
+// Mutations, each red: take kept mail of any conversation; take it in the order it is
+// kept; take more than a turn; run what came after mail that had no room; leave the
+// person's turn its place among the others, or put it behind every other person's, or
+// ahead of them all.
+func TestKeptMailGoesWithItsConversation(t *testing.T) {
+	t.Parallel()
+	conversations := map[int]string{1: "one", 2: "one", 3: "one", 4: "one", 5: "two", 6: "one", 0: "two", 7: "four",
+		8: "three", 9: "three", 10: "three", 11: "three"}
+	people := []int{6, 7, 11} // a person's
+	of := func(n int) *letter {
+		l := newLetter(n)
+		if slices.Contains(people, n) {
+			queue.Prioritize(l.ev)
+		}
+		return l
+	}
+	all := func(ns []int) []*letter {
+		ls := make([]*letter, len(ns))
+		for i, n := range ns {
+			ls[i] = of(n)
+		}
+		return ls
+	}
+	for name, tc := range map[string]struct {
+		holds, kept  []int
+		large        int // the one that fills a turn alone
+		joins, later []int
+		turns        [][]int
+	}{
+		"it goes in, oldest first":      {holds: []int{5, 3}, kept: []int{2, 1}, joins: []int{1, 2}, turns: [][]int{{1, 2, 3}, {5}}},
+		"another's stays":               {holds: []int{5}, kept: []int{1, 2}, turns: [][]int{{5}}},
+		"what came after waits":         {holds: []int{5, 3, 4}, kept: []int{1, 2}, joins: []int{1, 2}, later: []int{4}, turns: [][]int{{1, 2, 3}, {5}}},
+		"for want of bytes too":         {holds: []int{5, 3}, kept: []int{1, 2}, large: 1, joins: []int{1}, later: []int{3}, turns: [][]int{{1}, {5}}},
+		"newer kept mail stays kept":    {holds: []int{1, 2, 3}, kept: []int{4}, turns: [][]int{{1, 2, 3}}},
+		"a person's turn takes it":      {holds: []int{0, 6}, kept: []int{1}, joins: []int{1}, turns: [][]int{{1, 6}, {0}}},
+		"and goes first with none left": {holds: []int{0, 6}, kept: []int{1, 2, 3}, joins: []int{1, 2, 3}, later: []int{6}, turns: [][]int{{1, 2, 3}, {0}}},
+		"ahead of a later person's":     {holds: []int{7, 6}, kept: []int{1, 2, 3}, joins: []int{1, 2, 3}, later: []int{6}, turns: [][]int{{1, 2, 3}, {7}}},
+		"behind an earlier person's":    {holds: []int{11, 7}, kept: []int{8, 9, 10}, joins: []int{8, 9, 10}, later: []int{11}, turns: [][]int{{7}, {8, 9, 10}}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			left := queue.NewDispatch(all(tc.holds), func(ev *events.Event) string {
+				return conversations[ev.Timestamp.Second()]
+			}, func(l *letter) *events.Event { return l.ev },
+				func(l *letter) queue.Attempt { return queue.Attempt{Nth: l.nth, Budget: 25} },
+				func(l *letter) int {
+					if l.n == tc.large {
+						return queue.MaxDrainBytes
+					}
+					return 1
+				}, &queue.TriedAlone{})
+			joins, later := left.Gather(all(tc.kept), 3)
+			if !slices.Equal(numbers(joins), tc.joins) || !slices.Equal(numbers(later), tc.later) {
+				t.Errorf("%v go in and %v wait, want %v and %v", numbers(joins), numbers(later), tc.joins, tc.later)
+			}
+			left.Take(joins)
 			var turns [][]int
 			for part, ok := left.Next(); ok; part, ok = left.Next() {
 				turns = append(turns, numbers(part.Items))

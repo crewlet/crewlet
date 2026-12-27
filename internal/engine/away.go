@@ -550,8 +550,20 @@ func (e *Engine) takeOrders(ctx context.Context) {
 				"instead of trying")
 	}
 	e.away.started()
-	e.orders.started.say()
+	e.startOver()
 	e.isAtWork()
+}
+
+// starting reports whether this engine's start isn't over, and may yet fail.
+func (e *Engine) starting() bool { return e.orders != nil && !e.orders.started.is() }
+
+// startOver has it be over, which this node's row says at once: one killed before the next
+// heartbeat ran all the same.
+func (e *Engine) startOver() {
+	e.orders.started.say()
+	if c := e.core.Load(); c != nil && c.log != nil {
+		c.log.nudgeHeartbeat()
+	}
 }
 
 // leaveAway is this node's last word on the fleet's record of the nodes away, a step of

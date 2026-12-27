@@ -33,10 +33,11 @@ company:
     region:
       kind: choice
       label: Region
-      only: {plan: enterprise}
+      default: eu
       options:
         - {value: eu, label: Europe, with: {files: files-eu, mcp: mcp-eu}}
         - {value: us, label: United States, with: {files: files}}
+    audit_key: {kind: secret, label: Audit key, only: {plan: enterprise}}
     triage: {kind: agent, label: Who gets an issue nobody owns, optional: true}
   keeps:
     team: {label: Team}
@@ -75,7 +76,7 @@ agent:
 
 auth:
   company:
-    headers: {X-Api-Key: "{company.api_key}"}
+    headers: {X-Api-Key: "{company.api_key}", X-Audit-Key: "{company.audit_key}"}
   agent:
     headers: {Authorization: "Bearer {agent.session}"}
   trade:

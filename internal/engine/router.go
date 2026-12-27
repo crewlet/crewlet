@@ -514,7 +514,7 @@ func (e *Engine) estateBackend(c *core, n *native) estate.Backend {
 	// wherever its seat is held, and what it did is recorded and read back at
 	// the next launch through whichever data node answers (ADR-0073).
 	if c.executorReader != nil && c.executorWriter != nil {
-		b.Executor = estate.ExecutorHalf{Reader: c.executorReader}
+		b.Executor = estate.ExecutorHalf{Reader: c.executorReader, Evicted: e.answersEvicted}
 		if publishes {
 			b.Executor.Writer = c.executorWriter
 		}

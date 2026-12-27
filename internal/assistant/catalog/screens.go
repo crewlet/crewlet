@@ -106,6 +106,9 @@ var routeFamilies = sync.OnceValue(func() []struct {
 		{regexp.MustCompile(`^/worklet/([^/]+)`), "item", "id"},
 		{regexp.MustCompile(`^/doclet/pages/([^/]+)`), "page", "id"},
 		{regexp.MustCompile(`^/setup/integrations/([^/]+)`), "integration-setup", "kind"},
+		{regexp.MustCompile(`^/fleet/settings/([^/]+)`), "node-settings", "node"},
+		{regexp.MustCompile(`^/fleet/(?:restart|drain|stop|start)/([^/]+)`), "node", "node"},
+		{regexp.MustCompile(`^/fleet`), "nodes", ""},
 	}
 })
 
