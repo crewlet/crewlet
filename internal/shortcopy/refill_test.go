@@ -456,7 +456,7 @@ func TestTheMemberToRestartIsOneThatMayStop(t *testing.T) {
 			short = append(short, idOf(member))
 			all[idOf(member)] = with(c.copies[member], func(c *streamCopy) { c.member = idOf(member) })
 		}
-		got := poorest(short, all)
+		got := recordOf("d").poorest("S", short, all)
 		if nameOf(got) != c.want {
 			t.Errorf("%s: %s is restarted first, want %s", name, nameOf(got), c.want)
 		}

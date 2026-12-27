@@ -170,3 +170,45 @@ func TestAShortLeaderIsFoundWhileItsStreamIsWritten(t *testing.T) {
 		t.Errorf("a copy known to be short handed over %+v at the first look, want its lead", hand)
 	}
 }
+
+// A COPY THAT LACKS A FEW MESSAGES IS MADE ANEW THOUGH ITS STREAM IS WRITTEN ALL THE TIME, and neither the
+// group nor a new copy is called whole that lacks some: what this member took on since it asked hides
+// nothing there either. Of two short ones each names the same.
+//
+// Mutation: hold the copy read after the answers alone against them, in any one of the four.
+func TestAShortCopyIsMadeAnewWhileItsStreamIsWritten(t *testing.T) {
+	t.Parallel()
+	const nobodyMore = "no member that holds more leads the stream"
+	for name, c := range map[string]struct {
+		lost  uint64
+		leads bool
+		held  string
+		state groupState
+	}{
+		"one lost":               {1, false, "", groupShort},
+		"one lost, and it leads": {1, true, nobodyMore, groupShort},
+		"whole":                  {0, false, nobodyMore, groupWhole},
+	} {
+		at := func(last uint64) streamCopy {
+			return with(held("a", last-c.lost, 1, last), func(s *streamCopy) { s.leads = c.leads })
+		}
+		theirs := with(held("b", 266, 1, 266), func(s *streamCopy) { s.leads = !c.leads })
+		r, own := threeCopies(at(270), theirs, held("c", 266, 1, 266), noon)
+		r.before = map[string]streamCopy{"S": at(266)}
+		if _, why := r.spare("S", own, before(250), noon); why != c.held {
+			t.Errorf("%s: held back by %q, want %q", name, why, c.held)
+		}
+		if got := r.group("S", own, before(250), noon); got != c.state {
+			t.Errorf("%s: the group's state is %d, want %d", name, got, c.state)
+		}
+		if got := r.filled("S", idOf("a"), own, before(250), noon); got != c.state {
+			t.Errorf("%s: the new copy's state is %d, want %d", name, got, c.state)
+		}
+	}
+	r := recordOf("b") // It lacks one more than a does.
+	r.before = copies(held("b", 263, 1, 266), false)
+	both := map[peerID]streamCopy{idOf("a"): held("a", 264, 1, 266), idOf("b"): held("b", 267, 1, 270)}
+	if got := r.poorest("S", []peerID{idOf("a"), idOf("b")}, both); got != idOf("b") {
+		t.Errorf("%s is restarted first, want b, which a can do without", nameOf(got))
+	}
+}
