@@ -1308,7 +1308,7 @@ func TestAReanchorOfAReplacedDatabaseSaysWhoLosesByComingBack(t *testing.T) {
 		"in the open one, which keeps a node out": {
 			more: map[string]any{"evicted": []statelog.EvictedThere{{Node: "node-b", By: "node-a", Seq: 7}},
 				"discarded": statelog.TailRecord{Seq: 9, Kind: "task", Writer: "node-b"}},
-			says: []string{"node-a evicted node-b in that generation, at sequence 7", "crewlet retention readmit node-b -confirm node-b",
+			says: []string{"node-a evicted node-b at sequence 7 of the log", "crewlet retention readmit node-b -confirm node-b",
 				"no node of that generation applies are given up"}, not: "comes back"},
 	} {
 		t.Run(name, func(t *testing.T) {

@@ -2892,7 +2892,9 @@ overrides that rule, and
 an unreadable positions register. It overrides a re-anchored peer only where this
 node can evict nobody, and the refusal says so: on a log
 that was [built again and has lost its first records since](../guides/retention.md#evicting-a-peer-from-a-log-that-was-built-again),
-on one that ends before this node's rows do, or on one that begins past them. [No
+on one that ends before this node's rows do, on one that begins past them, or on
+one whose trim may take the next record these rows would read. On that last one it
+still evicts a peer of which the log holds an earlier eviction or readmission. [No
 flag goes past a node that still runs](../guides/retention.md#a-reanchor-never-goes-past-a-running-node)
 and holds what this one lacks. The verb never
 opens a generation another node already opened: if a peer got there first,

@@ -405,12 +405,8 @@ func (e *Engine) reanchorFacts(ctx context.Context, running *runningLog, by time
 	// leaves open whether the next number is free.
 	floor, published, floorErr := readFloorsOf(ctx, c.log.fleet, []string{domain}).row(domain)
 	in.FloorUnread = floorErr != nil
-	if floorErr == nil && published && sameStream(floor.RemovedFrom, in.StreamCreatedAt) &&
-		max(floor.Floor, floor.Removed) >= in.FirstSeq {
-		in.Trim = statelog.TrimmedAt{Known: true, Generation: floor.Generation, Own: floor.By == self,
-			Floor: floor.Floor,
-			// AS [nextRemoved] TELLS IT.
-			Before: max(floor.Floor, floor.Removed) > in.LastSeq+1}
+	if floorErr == nil && published {
+		in.Trim = trimOf(floor, stats, self)
 	}
 	past := pastOf(in.Generation, in.KeyedTo, in.StreamCreatedAt)
 	var candidates []string
@@ -692,6 +688,9 @@ func (s *stateLog) weighEvictions(ctx context.Context, running *runningLog, in *
 			in.CameBack = append(in.CameBack, node)
 		}
 	}
+	if err == nil && len(in.ReanchoredPeers) > 0 {
+		in.Gated, err = s.gatedOn(ctx, running)
+	}
 	return err
 }
 
@@ -815,7 +814,7 @@ func (e *Engine) restoredTail(ctx context.Context, running *runningLog, in *stat
 	// decided names none, since the transition refuses it in its own words.
 	which, _, _ := in.Case()
 	stream := running.spec.Name
-	if in.Regained, in.Relost, err = statelog.Regained(ctx, running.domain, running.spec, c.log.estate().Reader(),
+	if in.Regained, in.Relost, err = statelog.Regained(ctx, running.domain, running.spec, enc, c.log.estate().Reader(),
 		running.standing(), *in); err != nil {
 		return reanchorUnread(err, "what %s holds again that this node's rows went on without couldn't be read, "+
 			"so what a reanchor would lose is unknown", stream)
@@ -1051,6 +1050,17 @@ func (e *Engine) ReanchorStatusWithin(ctx context.Context, stream string, within
 		view.Splitting = toldOrError(splitting)
 	}
 	return view, nil
+}
+
+// trimOf is what floor says of the log that is as log, read on node self: nothing where it is of an earlier one, or
+// says nothing of its first record.
+func trimOf(floor coord.TrimFloor, log jetstream.LogStats, self string) statelog.TrimmedAt {
+	if !sameStream(floor.RemovedFrom, log.CreatedAt) || max(floor.Floor, floor.Removed) < log.FirstSeq {
+		return statelog.TrimmedAt{}
+	}
+	return statelog.TrimmedAt{Known: true, Generation: floor.Generation, Own: floor.By == self, Floor: floor.Floor,
+		// AS [nextRemoved] TELLS IT.
+		Before: max(floor.Floor, floor.Removed) > log.LastSeq+1}
 }
 
 // pastRows is what of a log's generations is past one node's rows of it: the numbers above

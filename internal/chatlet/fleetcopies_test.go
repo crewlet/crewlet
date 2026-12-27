@@ -1094,7 +1094,8 @@ func TestCopiesPutBackKeepTheRules(t *testing.T) {
 // given up there. While the log still holds the generation in which the room was back, the same copy is asked about, and
 // a copy from before anything was given up excuses nothing at all.
 //
-// Mutations: excuse whichever copy is put back; excuse it on a log that goes on past the record.
+// Mutations: excuse whichever copy is put back; excuse it on a log that goes on past the record, or where no record
+// brought the room back.
 func TestTheJudgeGoesBackWithTheRowsAndTheLog(t *testing.T) {
 	t.Parallel()
 	p := newFleetCopies(t, 1, "b")
@@ -1113,6 +1114,10 @@ func TestTheJudgeGoesBackWithTheRowsAndTheLog(t *testing.T) {
 	b.replaced(nil)
 	forced() // without the first room
 	p.keepsAs(b, without)
+	if p.from = &p.taken[without]; p.goneThen("room-101") {
+		w.fails("the copy excuses a room that nothing has brought back since")
+	}
+	p.from = nil
 	before := len(w.log.recs)
 	b.replaced(p.copies[whole])
 	forced() // with it again

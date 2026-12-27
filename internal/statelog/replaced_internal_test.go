@@ -89,7 +89,7 @@ func TestAFloorRefusesAnEvictionFromRowsOfItsOwnGeneration(t *testing.T) {
 		"of another log":              {TrimmedAt{Generation: 1, Floor: 9}, 1, 5, 1, true},
 		"below the log's own":         {floor, 2, 5, 7, false},
 	} {
-		if got := tc.trim.evicts(tc.gen, tc.seq, tc.first); got != tc.want {
+		if got := tc.trim.Evicts(tc.gen, tc.seq, tc.first); got != tc.want {
 			t.Errorf("%s: an eviction counts %v, want %v", name, got, tc.want)
 		}
 	}

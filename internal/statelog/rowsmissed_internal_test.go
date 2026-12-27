@@ -2,6 +2,7 @@ package statelog
 
 import (
 	"slices"
+	"strings"
 	"testing"
 	"time"
 )
@@ -103,6 +104,7 @@ func TestWhatOneSideWentOnWithoutIsToldApart(t *testing.T) {
 		"both may":                      {reanchorRows{{opened: 1, missed: missedRecords{{From: 1, To: 5, May: true}}}}, ReanchoredRows{Missed: missedRecords{{From: 1, To: 3, May: true}}}, "4 to 5", true},
 		"the others may less":           {reanchorRows{{opened: 1, missed: missedRecords{{From: 1, To: 5, May: true}}}}, ReanchoredRows{Missed: missedRecords{{From: 1, To: 5, May: true, Held: 1}}}, "1 to 5", true},
 		"one both went through":         {cut(at(1, 7, 7)), ReanchoredRows{Held: at(2, 12, 60)}, "", false},
+		"that, on a log cut since":      {cut(at(1, 7, 7)), ReanchoredRows{Held: at(3, 8, 60)}, "", false},
 	} {
 		got := tc.rows.without(tc.others)
 		if got.String() != tc.want || len(got.only(true)) > 0 != tc.may {
@@ -132,6 +134,49 @@ func TestWhatATrimTookAgainIsOnlyARestoredLogs(t *testing.T) {
 			LastSeq: 8, Generation: 1}
 		if got := in.relost(missed).String(); got != tc.want {
 			t.Errorf("%s: %q, want %q", name, got, tc.want)
+		}
+	}
+}
+
+// WHAT A SECOND TRIM TOOK AGAIN IS ALREADY AMONG WHAT THESE ROWS LACK, AS UNSURE AS IT WAS: the answer names it as gone, and
+// the next generation record doesn't say for certain what nobody can tell.
+//
+// Mutation: record it once more, as records that these rows never read.
+func TestWhatASecondTrimTookStaysAsUnsureAsItWas(t *testing.T) {
+	t.Parallel()
+	created := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	unsure := missedRecords{{From: 1, To: 2, May: true, Held: 1}}
+	in := ReanchorInputs{KeyedTo: created, StreamCreatedAt: created, ClaimsIdentity: true, Position: 5, FirstSeq: 3, LastSeq: 5,
+		Relost: &GoneRecords{From: 1, To: 2}}
+	got := missing(reanchorRows{{opened: 2, openerSeq: 5, missed: unsure}}, in, ReanchorPlan{Gone: in.Relost})
+	if !slices.Equal(got, unsure) {
+		t.Errorf("the rows are said to lack %v, want %v", got, unsure)
+	}
+}
+
+// WHAT THE ROWS LACK AND WHAT THEY MAY LACK ARE SAID APART: only where a trim took the record that would tell does the
+// answer say that it isn't certain.
+//
+// Mutations: say only what is certain; say only what isn't.
+func TestWhatRowsMayLackIsSaidApart(t *testing.T) {
+	t.Parallel()
+	const certain = "records 1 to 2 from the log, and the rows this node has now went on without them in"
+	const unsure = "records 4 to 5 from the log, and the rows this node has now went on without some of them in an earlier " +
+		"generation, or may have"
+	for name, tc := range map[string]struct {
+		without missedRecords
+		says    []string
+	}{
+		"nothing": {},
+		"certain": {missedRecords{{From: 1, To: 2}}, []string{certain}},
+		"unsure":  {missedRecords{{From: 4, To: 5, May: true}}, []string{unsure}},
+		"both":    {missedRecords{{From: 1, To: 2}, {From: 4, To: 5, May: true}}, []string{certain, unsure}},
+	} {
+		got := (&Followed{without: tc.without}).missing(ReanchorInputs{FirstSeq: 7})
+		for _, sentence := range []string{certain, unsure} {
+			if want := slices.Contains(tc.says, sentence); strings.Contains(got, sentence) != want {
+				t.Errorf("%s: %q, want %q in it: %v", name, got, sentence, want)
+			}
 		}
 	}
 }

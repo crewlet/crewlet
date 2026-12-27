@@ -216,8 +216,8 @@ func (f *Followed) heldMissed(own reanchorRows, mine HeldRecord, in ReanchorInpu
 // Regained is what the log holds again of the records that db's rows went on without, and that a reanchor from
 // them makes void with nobody asked, and [ReanchorInputs.Relost]. NONE WHERE A GENERATION RECORD THAT SAYS SO still
 // stands on the log: it was decided then, for every node.
-func Regained(ctx context.Context, d Domain, spec StreamSpec, db ReadEstate, log VerifiedReader, in ReanchorInputs) (
-	SkippedRecords, *GoneRecords, error) {
+func Regained(ctx context.Context, d Domain, spec StreamSpec, enc GenerationEncoder, db ReadEstate, log VerifiedReader,
+	in ReanchorInputs) (SkippedRecords, *GoneRecords, error) {
 
 	if in.Followed != nil {
 		return in.Followed.Regained, nil, nil // by the records of the generation these rows go on over
@@ -240,7 +240,7 @@ func Regained(ctx context.Context, d Domain, spec StreamSpec, db ReadEstate, log
 			break
 		}
 	}
-	found, err := regained(ctx, d, spec, log, in, own, said)
+	found, err := regained(ctx, d, spec, enc, log, in, own, said)
 	return found, in.relost(own.missed().less(said)), err
 }
 
@@ -254,14 +254,17 @@ func (in ReanchorInputs) relost(missed missedRecords) *GoneRecords {
 }
 
 // regained counts the records of the log that rows which stand after own went on without, but for those that said
-// makes void already. What own's reanchors dropped for another reason isn't regained either.
-func regained(ctx context.Context, d Domain, spec StreamSpec, log VerifiedReader, in ReanchorInputs, own reanchorRows,
-	said missedRecords) (SkippedRecords, error) {
+// makes void already. What own's reanchors dropped for another reason isn't regained either, nor is a generation record,
+// which wrote no row that anybody could lose. WHAT WAS STORED AFTER own's NEWEST REANCHOR IS ANOTHER RECORD: a restored log
+// gives the sequences past its end out again.
+func regained(ctx context.Context, d Domain, spec StreamSpec, enc GenerationEncoder, log VerifiedReader, in ReanchorInputs,
+	own reanchorRows, said missedRecords) (SkippedRecords, error) {
 
 	out, dropped := SkippedRecords{}, slices.Clone(own)
 	for i := range dropped {
 		dropped[i].missed = nil
 	}
+	since := func(stored time.Time) bool { return !own[0].openerAt.IsZero() && stored.After(own[0].openerAt) }
 	for _, g := range own.missed() {
 		last, after := min(g.To, in.LastSeq), max(g.From, in.FirstSeq, 1)-1
 		if last <= after {
@@ -270,10 +273,13 @@ func regained(ctx context.Context, d Domain, spec StreamSpec, log VerifiedReader
 		found, err := countSkipped(ctx, log, last, after,
 			func(_ context.Context, seq uint64, read loggedRecord) (*TailRecord, bool, error) {
 				env, err := read.envelope(d, spec, seq, "whether it writes rows")
-				if err != nil || !g.lacks(env.Gen, seq) || said.lacks(env.Gen, seq) || frameworkRecord(env.Subject.Kind) || d.NodeGate(env) {
+				if err != nil || since(read.storedAt) || !g.lacks(env.Gen, seq) || said.lacks(env.Gen, seq) || frameworkRecord(env.Subject.Kind) || d.NodeGate(env) {
 					return nil, false, err
 				}
 				if _, void := dropped.voids(env.Gen, seq, false); void {
+					return nil, false, nil
+				}
+				if opener, _ := enc.GenerationSubject(env.Gen); read.subject == wireSubject(spec.SubjectPrefix, opener) {
 					return nil, false, nil
 				}
 				return tailRecordOf(env, seq, read), false, nil

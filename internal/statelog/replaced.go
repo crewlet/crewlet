@@ -388,10 +388,10 @@ type TrimmedAt struct {
 	Floor uint64
 }
 
-// evicts is whether rows of the log that begins at first, which read it up to seq in generation gen, can write an
+// Evicts is whether rows of the log that begins at first, which read it up to seq in generation gen, can write an
 // eviction there, AS THE WRITE'S OWN FENCE JUDGES IT ([ZeroFence.ClearForZero]): by the floor of their own
 // generation too, which a restore from before that trim leaves past the log's end.
-func (t TrimmedAt) evicts(gen uint32, seq, first uint64) bool {
+func (t TrimmedAt) Evicts(gen uint32, seq, first uint64) bool {
 	if t.Known && t.Generation == gen {
 		first = max(first, t.Floor)
 	}
@@ -485,8 +485,7 @@ func FollowOf(ctx context.Context, d Domain, spec StreamSpec, enc GenerationEnco
 		// NONE THAT THE LOG STILL HOLDS THE RECORD OF.
 		if f := trimmedOpener(in, facts, records, at, anew, own); f != nil {
 			f.weigh(gates, at)
-			f.Regained, err = regained(ctx, d, spec, log, in, own, nil)
-			return f, err
+			return f, nil // which always asks, by what the trim took
 		}
 	}
 	if len(records) == 0 {
@@ -510,8 +509,8 @@ func FollowOf(ctx context.Context, d Domain, spec StreamSpec, enc GenerationEnco
 			f.Lacks, goErr = lackedFrom(ctx, d, spec, db, log, at, in.FirstSeq, f.Cursor)
 		}
 		if goErr == nil && f != nil {
-			f.Regained, goErr = regained(ctx, d, spec, log, in, own, f.Rows[0].Missed)
-			f.More = f.More || f.Regained.Newest != nil || f.heldMissed(own, mine, in)
+			f.Regained, goErr = regained(ctx, d, spec, enc, log, in, own, f.Rows[0].Missed)
+			f.More = f.More || f.heldMissed(own, mine, in)
 		}
 		return f, goErr
 	}
@@ -795,9 +794,10 @@ func (f *Followed) knows(own reanchorRows, at uint32) bool {
 	return true
 }
 
-// trimmedOff is whether r re-anchored the log of in as restored, and a trim took its record since.
-func (r ReanchoredRows) trimmedOff(in ReanchorInputs) bool {
-	return r.Restored && r.Seq > 0 && r.Seq < in.FirstSeq && SameRecord(r.Held.StreamCreatedAt, in.StreamCreatedAt)
+// trimmedOff is whether s re-anchored the log of in as restored, and a trim took its record since. NO OTHER CASE: only a
+// restored log holds nothing below that record but what the rows before it had read, so that what they lack begins there.
+func (s ReanchoredRows) trimmedOff(in ReanchorInputs) bool {
+	return s.Restored && s.Seq > 0 && s.Seq < in.FirstSeq && SameRecord(s.Held.StreamCreatedAt, in.StreamCreatedAt)
 }
 
 // trimmedOff is whether rows at seq of generation at stand off the log though it no longer holds their

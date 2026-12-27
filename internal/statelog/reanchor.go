@@ -227,6 +227,10 @@ type ReanchorInputs struct {
 	Trimmed           bool
 	Unplaced, Lasting []string
 
+	// Gated is the nodes of which the log still holds an eviction or a readmission ([Standings.Gated]): it takes
+	// one more of them from rows it takes no other from ([ReanchorInputs.evicts]).
+	Gated []string
+
 	// Out is who evicted this node, so that from these rows it can evict nobody ([Rebuilt.Out]).
 	Out      string
 	PassedAt uint32
@@ -346,10 +350,10 @@ func (in ReanchorInputs) over() uint32 {
 }
 
 // goesOn is whether [ReanchorGuard.Force] takes this node past peers that stand further
-// ([ReanchorInputs.Splitting]): where it can evict nobody, it is the one way on once no node
+// ([ReanchorInputs.Splitting]): where it can evict none of them, it is the one way on once no node
 // at the new generation is left. Every other log refused has to be such a one too.
 func (in ReanchorInputs) goesOn() bool {
-	return (in.evictsNobody() || len(in.ReanchoredPeers) == 0 && len(in.FurtherOnDeleted) == 0) &&
+	return (in.evictsNobody() && len(in.evictable()) == 0 || len(in.ReanchoredPeers) == 0 && len(in.FurtherOnDeleted) == 0) &&
 		!slices.ContainsFunc(in.Elsewhere, func(e ReanchoredElsewhere) bool { return !e.Trimmed && !e.OffLog })
 }
 
@@ -360,12 +364,29 @@ func (in ReanchorInputs) evictsNobody() bool {
 	return in.Trimmed || in.offLog() || in.below() || in.belowFloor()
 }
 
+// evicts is whether an eviction of node from these rows counts. BELOW THE TRIM'S FLOOR too, where these are left behind
+// and the log still holds an earlier word on that node: the write is weighed against that record, and the floor is asked
+// about only where there is none ([Publisher.expectOnLog]). NOT WHERE THE LOG BEGINS PAST THESE ROWS: they never apply up to
+// that record, and the write is refused as behind.
+func (in ReanchorInputs) evicts(node string) bool {
+	return !in.evictsNobody() || in.belowFloor() && !in.Trimmed && !in.offLog() && in.Out == "" &&
+		len(in.ReanchoredPeers) > 0 && slices.Contains(in.Gated, node)
+}
+
+// evictable is the peers that re-anchored the log and whose eviction counts, though these rows can evict no other.
+func (in ReanchorInputs) evictable() []string {
+	return slices.DeleteFunc(slices.Clone(in.ReanchoredPeers), func(node string) bool { return !in.evicts(node) })
+}
+
 // offLog is whether the log is the one these rows came from and holds less than they do, or
-// another record at their checkpoint: every write of this node's is then refused.
+// another record at their checkpoint: every write of this node's is then refused. It asks no
+// [ReanchorInputs.Case], whose answer names who can be evicted and so asks this.
 func (in ReanchorInputs) offLog() bool {
-	which, _, err := in.Case()
-	return err == nil && (which == ReanchorRestored || which == ReanchorRepeated || in.Followed != nil &&
-		(in.Followed.Off || in.Followed.Parted || in.Followed.Trimmed))
+	if in.Followed != nil {
+		return in.Followed.Off || in.Followed.Parted || in.Followed.Trimmed
+	}
+	return IdentityOf(in.KeyedTo, in.StreamCreatedAt, true) == StreamSame &&
+		(pastEnd(in.reach(), in.LastSeq) || in.Diverged)
 }
 
 // below is whether the log begins past the next record these rows would read, an empty database's
@@ -380,14 +401,17 @@ func (in ReanchorInputs) below() bool {
 // ([ReanchorInputs.unfloored]).
 func (in ReanchorInputs) belowFloor() bool {
 	return (in.KeyedTo.IsZero() || IdentityOf(in.KeyedTo, in.StreamCreatedAt, true) == StreamSame) &&
-		Replayable(in.Position, in.FirstSeq) && !in.Trim.evicts(in.Generation, in.Position, in.FirstSeq)
+		Replayable(in.Position, in.FirstSeq) && !in.Trim.Evicts(in.Generation, in.Position, in.FirstSeq)
 }
 
 // unfloored is refusal, which sends the operator to evict a peer, saying that nobody can tell whether a node can:
 // the trim's floor couldn't be read, and an eviction is refused until it can.
 func (in ReanchorInputs) unfloored(refusal error) error {
 	var told *Telling
-	if !in.FloorUnread || in.evictsNobody() || !errors.As(refusal, &told) {
+	// Of those that the log still holds a word on, an eviction asks for no floor ([ReanchorInputs.evicts]).
+	known := in.Out == "" && len(in.ReanchoredPeers) > 0 && !slices.ContainsFunc(in.ReanchoredPeers,
+		func(node string) bool { return !slices.Contains(in.Gated, node) })
+	if !in.FloorUnread || in.evictsNobody() || known || !errors.As(refusal, &told) {
 		return refusal
 	}
 	return &Telling{Say: fmt.Sprintf("%s. The floor that the trim published couldn't be read, so nothing says which node "+
@@ -490,8 +514,9 @@ type ReanchoredElsewhere struct {
 	// node's are ([ReanchorInputs.FurtherOnDeleted]).
 	Deleted bool
 
-	// Trimmed is [ReanchorInputs.Trimmed] of that log, or that it begins past this node's rows, and
-	// OffLog whether a restore left it behind them ([ReanchorInputs.offLog]).
+	// Trimmed is [ReanchorInputs.Trimmed] of that log, or that it begins past this node's rows, or that a trim
+	// may take what they would read next and it holds no word on Peer. OffLog is whether a restore left it
+	// behind them ([ReanchorInputs.offLog]).
 	Trimmed, OffLog bool
 }
 
@@ -580,6 +605,8 @@ func (in ReanchorInputs) splittingPassed(which ReanchorCase) error {
 		gone = in.aloneRemedy(evict, "the log ends before its rows do")
 	case in.below():
 		gone = in.aloneRemedy(evict, fmt.Sprintf("the log begins at %d, past the next record its rows would read", in.FirstSeq))
+	case in.belowFloor() && len(in.evictable()) > 0:
+		gone = in.someRemedy()
 	case in.belowFloor():
 		gone = in.aloneRemedy(evict, fmt.Sprintf("its rows end at %d, and a trim may take what is below %d at any time",
 			in.Position, in.Trim.Floor))
@@ -673,6 +700,21 @@ func (in ReanchorInputs) outRemedy() string {
 		"%s rows hold", in.Out, in.Node, in.Node, peers, peers, their)
 }
 
+// someRemedy is it where this node can evict only those of whom the log still holds a word ([ReanchorInputs.evictable]).
+func (in ReanchorInputs) someRemedy() string {
+	some := in.evictable()
+	_, _, evict := reanchoredPast(some)
+	says := fmt.Sprintf("Where %s is gone for good, evict it here (%s) and re-run: the log still holds an earlier eviction or "+
+		"readmission of it, so it takes this one", words.Or(some), evict)
+	others := slices.DeleteFunc(slices.Clone(in.ReanchoredPeers), in.evicts)
+	if len(others) == 0 {
+		return says
+	}
+	return fmt.Sprintf("%s. It takes none of %s from these rows, since they end at %d and a trim may take what is below %d at "+
+		"any time. Once the others are evicted, the verb says how to go past %s", says, words.And(others), in.Position,
+		in.Trim.Floor, words.And(others))
+}
+
 // aloneRemedy is what to do about peers that re-anchored a log on which this node can evict nobody,
 // and since why: another node does, or [ReanchorGuard.Force] stands in where none is left.
 func (in ReanchorInputs) aloneRemedy(evict, since string) string {
@@ -727,7 +769,8 @@ func (in ReanchorInputs) splittingElsewhere() error {
 	}
 	if in.goesOn() {
 		gone += fmt.Sprintf(". Each of those logs takes no eviction from this node: it lost its first records since "+
-			"it was built again, or a restore left it behind this node's rows, or it begins past them. If no node is left that can evict "+
+			"it was built again, or a restore left it behind this node's rows, or it begins past them or a trim may take "+
+			"the next record they would read. If no node is left that can evict "+
 			"%s there, re-run with the force flag instead, on each of them too", first.Peer)
 	}
 	return refuseReanchor("%s already re-anchored %s past this node's rows. A snapshot is adopted whole, so "+
@@ -939,7 +982,8 @@ type ReanchorPlan struct {
 	Holders          []string
 
 	// Evicted is, for the REPLACED case, who an eviction of the generation it goes on in keeps
-	// out ([Followed.Evicted]). The operator hears it here, not from the alarm of that node.
+	// out ([Followed.Evicted]), and in every case who of GivenUp an older eviction on the log does. The operator
+	// hears it here, not from the alarm of that node.
 	Evicted []EvictedThere
 
 	// GivenUp is the peers further on whose rows the operator accepted losing over
@@ -984,7 +1028,7 @@ func (in ReanchorInputs) Case() (ReanchorCase, uint64, error) {
 		}
 		return ReanchorRecreated, in.FirstSeq - 1, nil
 	}
-	if pastEnd(in.reach(), in.LastSeq) || in.Diverged {
+	if in.offLog() {
 		if in.Repeats != nil {
 			return ReanchorRepeated, in.Position, nil
 		}
@@ -1042,6 +1086,10 @@ func (in ReanchorInputs) Case() (ReanchorCase, uint64, error) {
 			onward = fmt.Sprintf("%s. Adopt %s: this node takes it by itself while a node is there to give one. A trim "+
 				"may take what is below %d at any time, so from these rows this node can evict nobody. %s. %s", past,
 				snapshot, in.Trim.Floor, putBack, in.withoutReplaced())
+			if len(in.evictable()) > 0 {
+				onward = fmt.Sprintf("%s. Adopt %s: this node takes it by itself while a node is there to give one. %s",
+					past, snapshot, in.someRemedy())
+			}
 		}
 	}
 	// ROWS BELOW THE LOG'S FIRST RECORD are not promised what it may have removed.
@@ -1503,7 +1551,7 @@ func (d ReanchorDeps) asksForAll(ctx context.Context, spec StreamSpec, in Reanch
 		return refused
 	}
 	in.Through = in.through(plan)
-	_, reopen, err := reanchorStanding(ctx, d, spec, in, plan, given)
+	_, _, reopen, err := reanchorStanding(ctx, d, spec, in, plan, given)
 	if err != nil || !reopen {
 		return refused //nolint:nilerr // that refusal comes once this one is answered
 	}
@@ -1885,13 +1933,13 @@ func Reanchor(ctx context.Context, d ReanchorDeps, in ReanchorInputs,
 		return plan, nil
 	}
 	in.Through = in.through(plan)
-	says, reopen, err := reanchorStanding(ctx, d, spec, in, plan, guard)
+	says, stays, reopen, err := reanchorStanding(ctx, d, spec, in, plan, guard)
 	if err == nil && reopen {
 		if in, err = d.reopens(ctx, spec, in, plan.Generation); err != nil {
 			return ReanchorPlan{}, err
 		}
 		if plan, err = PermitReanchor(in, guard); err == nil {
-			says, _, err = reanchorStanding(ctx, d, spec, in, plan, guard)
+			says, stays, _, err = reanchorStanding(ctx, d, spec, in, plan, guard)
 		}
 	} else if err == nil {
 		plan, err = PermitReanchor(in, guard)
@@ -1902,6 +1950,7 @@ func Reanchor(ctx context.Context, d ReanchorDeps, in ReanchorInputs,
 		}
 		return ReanchorPlan{}, err
 	}
+	plan.Evicted = append(plan.Evicted, stays...)
 	gen := plan.Generation
 	at := Position{Stream: spec.Name, Generation: gen, Seq: plan.Cursor}
 	if err = at.Valid(); err != nil {

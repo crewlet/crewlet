@@ -56,9 +56,11 @@ func confirmed() statelog.ReanchorGuard {
 
 // A PEER PAST ROWS THAT CAN EVICT NOBODY IS LEFT BY THE FORCE FLAG, and one past rows that can by its eviction alone.
 // What says which is the floor a trim published in the rows' own generation, though the log holds their next record.
-// One that can't be read says neither, and the answer says so.
+// One that can't be read says neither, and the answer says so, also where nothing needs a reanchor. Of a peer that the log
+// holds a word on it doesn't: that eviction asks for no floor. Rows that parted from the log write no eviction either.
 //
-// Mutations: go by the log's first record alone; say nothing of a floor that wasn't read.
+// Mutations: go by the log's first record alone; say nothing of a floor that wasn't read; say it of every peer; take
+// parted rows for rows that can evict.
 func TestAPeerIsPassedByForceOnlyBelowTheTrimsFloor(t *testing.T) {
 	t.Parallel()
 	forced := confirmed()
@@ -66,6 +68,9 @@ func TestAPeerIsPassedByForceOnlyBelowTheTrimsFloor(t *testing.T) {
 	for name, tc := range map[string]struct {
 		trim   statelog.TrimmedAt
 		unread bool
+		idle   bool     // nothing needs a reanchor
+		gated  []string // whom the log holds a word on
+		parted bool     // these rows went apart from the log's, so every write of theirs is refused
 		guard  statelog.ReanchorGuard
 		says   string // "" where it goes on
 	}{
@@ -75,13 +80,25 @@ func TestAPeerIsPassedByForceOnlyBelowTheTrimsFloor(t *testing.T) {
 		"another one's, by force":    {trim: statelog.TrimmedAt{Known: true, Floor: 9}, guard: forced, says: "retention evict node-2"},
 		"none that could be read":    {unread: true, guard: confirmed(), says: "Ask again in a minute, before you evict one"},
 		"none that could, by force ": {unread: true, guard: forced, says: "Ask again in a minute, before you evict one"},
+		"none, and nothing to do":    {unread: true, idle: true, guard: confirmed(), says: "Ask again in a minute, before you evict one"},
+		"below it, with a word on it": {trim: statelog.TrimmedAt{Known: true, Generation: 1, Floor: 9},
+			gated: []string{"node-2"}, guard: forced, says: "retention evict node-2"},
+		"below it, with a word on it, by parted rows": {trim: statelog.TrimmedAt{Known: true, Generation: 1, Floor: 9},
+			gated: []string{"node-2"}, parted: true, guard: forced},
+		"none, with a word on it": {unread: true, gated: []string{"node-2"}, guard: confirmed(), says: "retention evict node-2"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			in := reanchorInputs()
 			in.KeyedTo, in.FirstSeq, in.Position, in.Highest, in.LastSeq = in.StreamCreatedAt, 1, 5, 5, 12
 			in.Abandoned, in.ReanchoredPeers = 2, []string{"node-2"}
-			in.Trim, in.FloorUnread = tc.trim, tc.unread
+			in.Trim, in.FloorUnread, in.Gated = tc.trim, tc.unread, tc.gated
+			if tc.idle {
+				in.Abandoned = 0
+			}
+			if tc.parted {
+				in.Followed = &statelog.Followed{Parted: true, Generation: 2, Writer: "node-3", Cursor: 5}
+			}
 			_, err := statelog.PermitReanchor(in, tc.guard)
 			if tc.says == "" {
 				if err != nil {
@@ -91,6 +108,37 @@ func TestAPeerIsPassedByForceOnlyBelowTheTrimsFloor(t *testing.T) {
 			}
 			if !errors.Is(err, statelog.ErrReanchorRefused) || !strings.Contains(err.Error(), tc.says) {
 				t.Fatalf("PermitReanchor = %v, want a refusal that says %q", err, tc.says)
+			}
+			if known := len(tc.gated) > 0; known && strings.Contains(err.Error(), "Ask again") {
+				t.Fatalf("PermitReanchor = %v, want no word of a floor that this eviction doesn't ask for", err)
+			}
+		})
+	}
+}
+
+// WHERE NOTHING NEEDS A REANCHOR BELOW THE TRIM'S FLOOR, the answer names an eviction of just the peers that the log
+// still holds a word on.
+//
+// Mutation: ask the case itself who can be evicted, which never answers.
+func TestBelowTheFloorTheAnswerNamesWhoCanBeEvicted(t *testing.T) {
+	t.Parallel()
+	const evict = "retention evict node-2 -confirm node-2"
+	for name, tc := range map[string]struct {
+		gated []string
+		names bool
+	}{
+		"no word on it": {},
+		"a word on it":  {gated: []string{"node-2"}, names: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			in := reanchorInputs()
+			in.KeyedTo, in.FirstSeq, in.Position, in.Highest, in.LastSeq = in.StreamCreatedAt, 1, 5, 5, 12
+			in.ReanchoredPeers, in.Gated = []string{"node-2"}, tc.gated
+			in.Trim = statelog.TrimmedAt{Known: true, Generation: 1, Floor: 9}
+			_, _, err := in.Case()
+			if !errors.Is(err, statelog.ErrReanchorRefused) || strings.Contains(err.Error(), evict) != tc.names {
+				t.Fatalf("Case = %v, want a refusal that names the eviction: %v", err, tc.names)
 			}
 		})
 	}

@@ -68,3 +68,37 @@ func TestAReanchorNeverGoesPastARunningNode(t *testing.T) {
 		})
 	}
 }
+
+// THE NODE THAT OPENED THE GENERATION A RUNNING PEER IS STOPPED AT GOES ON, though its database is empty since and that
+// peer holds more. No flag takes the peer's rows past that generation, so its own answer sends here: sent there from here,
+// nobody would go on. Where it opened none, the peer goes on.
+//
+// Mutation: go on with whoever holds more.
+func TestTheOpenerGoesOnThoughAStoppedPeerHoldsMore(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		opened      uint32
+		says, never string
+	}{
+		"it opened the next one": {opened: 1, says: `Go on with this node's, so stop "node-b"`, never: `run the verb on "node-b"`},
+		"it opened none":         {says: `run the verb on "node-b"`, never: `Go on with this node's`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			in := reanchorInputs()
+			in.KeyedTo, in.Generation, in.Position, in.Highest = time.Time{}, 0, 0, 0 // an empty database
+			in.FirstSeq, in.LastSeq, in.OwnOpened = 9_100, 9_600, tc.opened
+			peer := statelog.GivenUp{Node: "node-b", Seq: 9_500}
+			in.OnLog = []statelog.GivenUp{peer}
+			in.Peers = []statelog.PeerStanding{{GivenUp: peer, Live: true, Reads: true}}
+			in.Running = []statelog.SeenPeer{{Node: "node-b", NodeSeen: statelog.NodeSeen{Live: true}}}
+			flags := confirmed()
+			flags.Force, flags.Discard = true, true
+			_, err := statelog.PermitReanchor(in, flags)
+			if !errors.Is(err, statelog.ErrReanchorRefused) || !strings.Contains(err.Error(), tc.says) ||
+				strings.Contains(err.Error(), tc.never) {
+				t.Errorf("beside that peer: %v, want it refused, saying %q and not %q", err, tc.says, tc.never)
+			}
+		})
+	}
+}

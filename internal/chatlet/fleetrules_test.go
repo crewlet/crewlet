@@ -932,6 +932,18 @@ func TestWhatATrimHadTakenIsAskedAboutOnceARestoreBroughtItBack(t *testing.T) {
 			a.w.fails("a holds %v, want neither room that was given up", held)
 		}
 	})
+	t.Run("given up, and restored again since", func(t *testing.T) {
+		t.Parallel()
+		a, _ := story(t)
+		if _, err := a.reanchorsAs(false, false, true); err != nil {
+			a.w.fails("a can't re-anchor with the discard flag: %v", err)
+		}
+		a.opensRoom(7)
+		a.sync()
+		a.w.again(len(a.w.log.recs) - 1)
+		a.goesOnUnasked()
+		a.hasRooms("room-3", "room-4", "room-5", "room-6", "room-7")
+	})
 	t.Run("started empty", func(t *testing.T) {
 		t.Parallel()
 		a, _ := story(t)

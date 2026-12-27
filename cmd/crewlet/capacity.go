@@ -1009,7 +1009,7 @@ func reanchor(ctx context.Context, client *nodeClient, ask reanchorAsk, stdout i
 			"hold that now, and what they lack of it is given up, as you accepted.\n", *answer.ReadBefore)
 	}
 	for _, out := range answer.KeptOut {
-		fmt.Fprintf(stdout, "%s evicted %s in that generation, at sequence %d, and that stands now. To take it back, "+
+		fmt.Fprintf(stdout, "%s evicted %s at sequence %d of the log, and that stands now. To take it back, "+
 			"readmit it: `crewlet retention readmit %s -confirm %s`.\n", out.By, out.Node, out.Seq, out.Node, out.Node)
 	}
 	if answer.HoldsMore {

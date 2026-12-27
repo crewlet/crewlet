@@ -498,13 +498,7 @@ func (n *fleetNode) build() {
 	w.must(err)
 	fence := chatlet.NewFence(n.estate.Reader(), n.id)
 	fence.Floor = func(_ context.Context, gen uint32) (uint64, error) {
-		// EVERY NODE'S TRIM publishes one at its own generation, and internal/engine's floorFor
-		// compares none with rows of the one before.
-		for id, at := range w.register {
-			if at.gen > gen && sameLog(at.created, n.runner.StreamCreatedAt()) {
-				return 0, fmt.Errorf("%w: %s published it at %d and this node is on %d", statelog.ErrFloorAhead, id, at.gen, gen)
-			}
-		}
+		// THE PUBLISHED FLOOR ALONE, of whichever node's trim: where a node's rows stand is no floor.
 		if w.floor.gen > gen && sameLog(w.floor.created, n.runner.StreamCreatedAt()) {
 			return 0, fmt.Errorf("%w: a trim published it at %d and this node is on %d", statelog.ErrFloorAhead, w.floor.gen, gen)
 		}
@@ -1210,6 +1204,11 @@ func (n *fleetNode) inputs(ctx context.Context) (statelog.ReanchorInputs, error)
 			in.CameBack = append(in.CameBack, id)
 		}
 	}
+	if len(in.ReanchoredPeers) > 0 {
+		if in.Gated, err = standings.Gated(ctx); err != nil {
+			return in, err
+		}
+	}
 	unlisted := map[string]uint32{}
 	for gen, writer := range openers {
 		if evicted[writer] {
@@ -1246,7 +1245,7 @@ func (n *fleetNode) inputs(ctx context.Context) (statelog.ReanchorInputs, error)
 	if in.Through, err = statelog.WentThrough(ctx, db, d, spec, enc, w.standing(), in.Generation); err != nil {
 		return in, err
 	}
-	if in.Regained, in.Relost, err = statelog.Regained(ctx, d, spec, db, w.standing(), in); err != nil {
+	if in.Regained, in.Relost, err = statelog.Regained(ctx, d, spec, enc, db, w.standing(), in); err != nil {
 		return in, err
 	}
 	which, _, _ := in.Case()
