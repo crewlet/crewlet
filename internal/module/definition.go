@@ -48,6 +48,9 @@ type Definition struct {
 	Tools   []Tool
 	Checks  []Probe
 	Atlas   Atlas
+
+	// Program is nil for a module that is its definition alone.
+	Program *Program
 }
 
 // Category is where the Integrations page lists a module.
@@ -172,6 +175,7 @@ func (a at) definition() *Definition {
 		"atlas":   func(v at) { d.Atlas = v.atlas() },
 		"answers": func(v at) { d.Answers = v.answers() },
 		"webhook": func(v at) { d.Webhook = v.webhook() },
+		"program": func(v at) { d.Program = v.program() },
 		"tools": func(v at) {
 			v.named(maxTools, func(name string, v at) { d.Tools = append(d.Tools, v.tool(name)); v.r.tools = append(v.r.tools, v) })
 		},

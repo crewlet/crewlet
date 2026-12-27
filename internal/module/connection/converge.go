@@ -9,6 +9,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/module"
+	"github.com/crewlet/crewlet/internal/module/ask"
 	"github.com/crewlet/crewlet/internal/module/call"
 	"github.com/crewlet/crewlet/internal/setup"
 	"github.com/crewlet/crewlet/internal/words"
@@ -35,6 +36,9 @@ type Pass struct {
 	Read   Lookup
 	Sender *call.Caller
 
+	// Asker asks the module's program, and is nil for a module without one.
+	Asker *ask.Asker
+
 	// Seal is nil for a look that only looks, as Check now does: nothing is
 	// made then, and nothing the vendor's answer brings is kept.
 	Seal Sealer
@@ -60,7 +64,8 @@ func (c *Connection) Converge(ctx context.Context, p Pass) ([]integration.Findin
 	}
 	findings := []integration.Finding{}
 	answers := c.answered(p.Read, "")
-	if left := c.Module.Company.Unanswered(answers); len(left) > 0 {
+	left := c.Module.Company.Unanswered(answers)
+	if len(left) > 0 {
 		findings = append(findings, integration.Finding{
 			Kind: integration.FindingCredentialMissing, Subject: "integrations." + c.Name,
 			Title:  "Setup is not finished",
@@ -87,8 +92,10 @@ func (c *Connection) Converge(ctx context.Context, p Pass) ([]integration.Findin
 			Remedy: "Set " + key,
 		})
 	}
-	if len(wrong) > 0 {
-		return findings, nil // a request made with it would be refused for it
+	if len(wrong) > 0 || len(left) > 0 && c.Module.Company.Check.Asks() {
+		// A request made with a wrong answer would be refused for it, and a program
+		// can't tell half a form from one that does not work.
+		return findings, nil
 	}
 	checked, err := c.check(ctx, p)
 	return append(findings, checked...), err
@@ -133,8 +140,11 @@ func (c *Connection) make(ctx context.Context, seal Sealer, agent string) error 
 // is made with is there, and keeps what its answer brings.
 func (c *Connection) check(ctx context.Context, p Pass) ([]integration.Finding, error) {
 	check := c.Module.Company.Check
-	if check == nil {
+	switch {
+	case check == nil:
 		return nil, nil
+	case check.Asks():
+		return c.asked(ctx, p)
 	}
 	answer, err := p.Sender.Send(ctx, &check.Request, call.For{})
 	if missing, ok := errors.AsType[*module.Missing](err); ok {
@@ -152,9 +162,15 @@ func (c *Connection) check(ctx context.Context, p Pass) ([]integration.Finding, 
 			return nil, err
 		}
 	}
-	ends, ok := expiry(check, answer, p.Now)
-	if !ok || !integration.ExpiresSoon(ends, p.Now) {
-		return nil, nil
+	ends, _ := expiry(check, answer, p.Now)
+	return c.expiring(ends, p.Now), nil
+}
+
+// expiring tells that what the company signs in with ends soon, nothing where ends
+// is the zero time.
+func (c *Connection) expiring(ends, now time.Time) []integration.Finding {
+	if !integration.ExpiresSoon(ends, now) {
+		return nil
 	}
 	return []integration.Finding{{
 		Kind: integration.FindingCredentialExpiring, Subject: "integrations." + c.Name,
@@ -162,7 +178,7 @@ func (c *Connection) check(ctx context.Context, p Pass) ([]integration.Finding, 
 		Detail: "What Crewlet signs in to " + c.Module.Title + " with ends on " + ends.Format(time.DateOnly) +
 			", and nothing works there from then on",
 		Remedy: "Create its replacement and paste it here", ExpiresAt: ends,
-	}}, nil
+	}}
 }
 
 // refused is a check the vendor said no to, as what a person has to do about
@@ -210,21 +226,31 @@ func (c *Connection) keep(ctx context.Context, seal Sealer, check *module.Check,
 			return fmt.Errorf("%s: the answer to the check has nothing at %s, where %s should be",
 				c.Module.Title, kept.From, kept.Name)
 		}
-		name := c.SecretName(kept.Name, agent)
-		held, _, err := seal.Value(ctx, name)
+		wrote, err := c.record(ctx, seal, agent, kept.Name, found)
 		if err != nil {
-			return fmt.Errorf("reading %s: %w", name, err)
+			return err
 		}
-		if held == found {
-			continue
-		}
-		if err := seal.Record(ctx, name, found); err != nil {
-			return fmt.Errorf("keeping %s: %w", name, err)
-		}
-		changed = true
+		changed = changed || wrote
 	}
 	if !changed {
 		return nil
 	}
 	return seal.Flush(ctx)
+}
+
+// record seals value under the definition's name for it, and reports whether it was
+// another than the one there.
+func (c *Connection) record(ctx context.Context, seal Sealer, agent, value, found string) (bool, error) {
+	name := c.SecretName(value, agent)
+	held, _, err := seal.Value(ctx, name)
+	switch {
+	case err != nil:
+		return false, fmt.Errorf("reading %s: %w", name, err)
+	case held == found:
+		return false, nil
+	}
+	if err := seal.Record(ctx, name, found); err != nil {
+		return false, fmt.Errorf("keeping %s: %w", name, err)
+	}
+	return true, nil
 }

@@ -48,14 +48,14 @@ func (e *Engine) moduleServers(ctx context.Context, c *Company, seat *org.Role) 
 		if agent == nil || len(agent.Servers) == 0 || !conn.On(seat.Handle()) || seat.LimitOn(name).Off {
 			continue
 		}
-		caller, err := e.moduleCaller(conn)
+		by, err := e.moduleSender(conn)
 		if err != nil {
 			log.ErrorContext(ctx, "module_server_unconfigured", "connection", name, "seat", seat.Handle(), "error", err)
 			continue
 		}
 		for i := range agent.Servers {
 			server := &agent.Servers[i]
-			to, err := caller.Server(ctx, server, seat.Handle())
+			to, err := by.caller.Server(ctx, server, seat.Handle())
 			if err != nil {
 				report := log.ErrorContext
 				if _, missing := errors.AsType[*module.Missing](err); missing {

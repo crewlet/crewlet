@@ -3,6 +3,7 @@
 import type { ReactNode } from "react";
 import { Callout, CodeBlock, Disclosure, InlineCode, Section } from "@crewlethq/ui";
 import {
+  CodeGlyph,
   GlobeGlyph,
   KeyGlyph,
   ListChecksGlyph,
@@ -47,6 +48,14 @@ export function Asks({ asks, also = false }: { asks: ModuleAsks; also?: boolean 
               <InlineCode>{host}</InlineCode>
             </p>
           ))}
+        </Row>
+      )}
+      {asks.program && (
+        <Row glyph={<CodeGlyph size="sm" aria-hidden />} title={title("Runs a program of its own")}>
+          <p>
+            On your machines, where it sees no files and none of your secrets. It reaches nothing
+            but the hosts this integration talks to.
+          </p>
         </Row>
       )}
       {asks.servers.length > 0 && (
@@ -112,7 +121,7 @@ export function Asks({ asks, also = false }: { asks: ModuleAsks; also?: boolean 
 const said = (words: readonly string[]) => words.map((w) => `“${w}”`).join(" ");
 
 export function asksNothing(asks: ModuleAsks): boolean {
-  return Object.values(asks).every((list) => list.length === 0);
+  return Object.values(asks).every((asked) => (Array.isArray(asked) ? asked.length === 0 : !asked));
 }
 
 /** What an update says in other words, folded: it is shown and not asked about. */

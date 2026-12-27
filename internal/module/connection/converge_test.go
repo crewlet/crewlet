@@ -28,6 +28,7 @@ type kept struct {
 	flushed int
 	fails   error // reading it
 	refuses error // writing to it
+	lost    error // ending a run of writes
 }
 
 func (k *kept) read(name string) (string, bool) {
@@ -61,7 +62,7 @@ func (k *kept) Record(_ context.Context, name, value string) error {
 
 func (k *kept) Flush(context.Context) error {
 	k.flushed++
-	return nil
+	return k.lost
 }
 
 // look is a connection to the desk, its vendor and what is sealed for it.
@@ -256,6 +257,18 @@ func TestWhatALookFinds(t *testing.T) {
 	}
 }
 
+// A KEY THAT DOES NOT WORK IS SAID AS SOON AS IT CAN BE TRIED: a file names what its
+// check is made with, and the rest of the form may wait.
+func TestAFilesCheckIsMadeOnHalfAForm(t *testing.T) {
+	t.Parallel()
+	l := lookAt(t, desk(t, "label: Country, optional: true, ", "label: Country, "), ready, variables{"KEY": "k"},
+		answers(http.StatusUnauthorized, `{"error": "No such key."}`))
+	want := []string{"credential_missing integrations.desk", "credential_rejected integrations.desk"}
+	if got := l.found(t); !slices.Equal(got, want) {
+		t.Errorf("it says %q, want %q", got, want)
+	}
+}
+
 // A STORE THAT DOES NOT ANSWER IS NOT AN EMPTY ONE: a second secret made then
 // would break what the first one signs.
 func TestNoSecretIsMadeWhileTheStoreIsSilent(t *testing.T) {
@@ -280,6 +293,11 @@ func TestWhatCannotBeKeptFailsTheLook(t *testing.T) {
 		if _, err := l.Converge(t.Context(), l.pass); !errors.Is(err, l.kept.refuses) || !strings.Contains(err.Error(), name) {
 			t.Errorf("it could not keep %s, and answered %v", name, err)
 		}
+	}
+	l := newLook(t, ready, variables{"KEY": "k"}, fine)
+	l.kept.lost = errors.New("nobody was told")
+	if _, err := l.Converge(t.Context(), l.pass); !errors.Is(err, l.kept.lost) {
+		t.Errorf("what it wrote did not reach the engine, and it answered %v", err)
 	}
 }
 

@@ -8,6 +8,7 @@ import (
 	"github.com/crewlet/crewlet/internal/agent/builtin"
 	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/module"
+	"github.com/crewlet/crewlet/internal/module/ask"
 	"github.com/crewlet/crewlet/internal/module/call"
 	"github.com/crewlet/crewlet/internal/module/connection"
 	"github.com/crewlet/crewlet/internal/org"
@@ -38,11 +39,29 @@ func (m moduleTools) Send(ctx context.Context, name string, r *module.Request, t
 	if err != nil {
 		return nil, err
 	}
-	caller, err := m.engine.moduleCaller(c)
+	by, err := m.engine.moduleSender(c)
 	if err != nil {
 		return nil, err
 	}
-	return caller.Send(ctx, r, to)
+	return by.caller.Send(ctx, r, to)
+}
+
+// Ask has the program of the connection's module answer agent's call of t.
+func (m moduleTools) Ask(
+	ctx context.Context, name, agent string, t *module.Tool, args map[string]any,
+) (*ask.ToolAnswer, error) {
+	c, err := m.engine.connection(name)
+	if err != nil {
+		return nil, err
+	}
+	by, err := m.engine.moduleSender(c)
+	switch {
+	case err != nil:
+		return nil, err
+	case by.asker == nil:
+		return nil, fmt.Errorf("the module of %s brings no program", name)
+	}
+	return by.asker.Tool(ctx, agent, t, args)
 }
 
 // fileModuleTools files the tools of c's connections, after the built-ins,

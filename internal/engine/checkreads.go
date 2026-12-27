@@ -78,12 +78,12 @@ func (e *Engine) connectionChecks() map[string]connection.Checks {
 		if len(c.Module.Checks) == 0 {
 			continue
 		}
-		sender, err := e.moduleCaller(c)
+		by, err := e.moduleSender(c)
 		if err != nil {
 			log.Warn("connection_checks_unread", "connection", name, "error", err.Error())
 			continue
 		}
-		out[name] = c.Checks(sender, e.LookupSecret)
+		out[name] = c.Checks(by.caller, by.asker, e.LookupSecret)
 	}
 	return out
 }

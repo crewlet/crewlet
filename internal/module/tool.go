@@ -2,13 +2,17 @@ package module
 
 import "slices"
 
-// Tool is one request an agent can make itself. The engine sends it as the
-// agent, holds it to the agent's rights and records it, as it does for every
-// tool.
+// Tool is one thing an agent can do at the app itself: a request the engine sends
+// as the agent, or what the module's program makes of several. The engine holds it
+// to the agent's rights and records it, as it does for every tool.
 type Tool struct {
-	Name    string
-	About   string
-	Args    []Arg
+	Name  string
+	About string
+	Args  []Arg
+
+	// By is [ByProgram] where the program answers a call. Request then says no
+	// more than whether that may change something.
+	By      By
 	Request Request
 
 	// Answer is what the agent reads of the answer. Empty is all of it.
@@ -91,9 +95,31 @@ func (a at) tool(name string) Tool {
 	known["answer"] = func(v at) {
 		v.named(maxFields, func(name string, v at) { t.Answer = append(t.Answer, Kept{Name: name, From: v.pathInto()}) })
 	}
+	known["by"] = func(v at) { t.By = oneOf(v, Bys) }
 	a.object(known, "about")
-	a.request(&t.Request, agentHalf)
+	if t.By == ByProgram {
+		a.programTool(t)
+	} else {
+		a.request(&t.Request, agentHalf)
+	}
 	return *t
+}
+
+// programTool holds a tool the program answers to what the engine still has to
+// know of it.
+func (a at) programTool(t *Tool) {
+	r := t.Request
+	switch {
+	case r.written():
+		a.fail("has a request of its own, and the program that does it makes its own")
+	case t.Answer != nil:
+		a.fail("picks parts of an answer, and what the agent reads is the program's to say")
+	case r.writes == nil:
+		a.fail("needs writes: true or false. The engine can't read off a program whether it changes something")
+	default:
+		t.Request.Writes = *r.writes
+	}
+	a.asks()
 }
 
 func (a at) arg(name string) Arg {

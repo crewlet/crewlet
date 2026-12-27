@@ -70,6 +70,13 @@ func TestEverythingAModuleAsksForIsNamed(t *testing.T) {
 	}
 }
 
+// trackersCheck is what the company's answers are tried with.
+const trackersCheck = `  check:
+    get: https://{company.workspace}.tracker.example.com/api/team
+    headers: {X-Region: "{company.region}"}
+    keeps: {team: team.name}
+`
+
 // AN UPDATE IS AGREED TO FOR WHAT IT CAN NEWLY DO OR REACH, and never for how
 // it is worded, which is shown instead.
 func TestAnUpdateAsksOnlyForWhatIsNew(t *testing.T) {
@@ -96,6 +103,8 @@ func TestAnUpdateAsksOnlyForWhatIsNew(t *testing.T) {
 		"a check's words":    {[]string{"The state of an issue.", "What an issue has come to."}, nil, []string{"issue_state"}},
 		"a check's sentence": {[]string{"is {state}.", "stands at {state}."}, nil, []string{"issue_state"}},
 		"an event's words":   {[]string{"You were named", "You were asked"}, nil, []string{"Somebody commented"}},
+		"a program": {[]string{"\nhosts:", "\nprogram: {protocol: 1}\nhosts:", trackersCheck, "  check: {by: program}\n",
+			"    team: {label: Team}\n", ""}, []string{"a program"}, nil},
 	} {
 		after := tracker(t, tc.edits...)
 		got := after.Beyond(before)
@@ -114,12 +123,23 @@ func TestAnUpdateAsksOnlyForWhatIsNew(t *testing.T) {
 		for _, e := range got.Events {
 			more = append(more, e.Did)
 		}
+		if got.Program {
+			more = append(more, "a program")
+		}
+		if got.None() != (len(more) == 0) {
+			t.Errorf("%s: asking for %q is said to be nothing: %v", name, more, got.None())
+		}
 		for _, r := range after.Reworded(before) {
 			words = append(words, r.Of)
 		}
 		if !slices.Equal(more, tc.more) || !slices.Equal(words, tc.words) || got.None() != (len(tc.more) == 0) {
 			t.Errorf("an update with %s new asks for %q and rewords %q, want %q and %q", name, more, words, tc.more, tc.words)
 		}
+	}
+	// ANOTHER PROGRAM reaches the hosts the last one did, and asks for nothing.
+	programmed := []string{"\nhosts:", "\nprogram: {protocol: 1}\nhosts:", trackersCheck, "  check: {by: program}\n", "    team: {label: Team}\n", ""}
+	if more := tracker(t, append(programmed, "version: 1.4.0", "version: 1.5.0")...).Beyond(tracker(t, programmed...)); !more.None() {
+		t.Errorf("a program in the place of another asks for %+v", more)
 	}
 	// AND BACK: a tool that stops writing asks for nothing.
 	if more := before.Beyond(tracker(t, "    writes: false\n", "")); !more.None() {

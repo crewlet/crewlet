@@ -533,10 +533,10 @@ type Engine struct {
 	// ([Engine.executorMediaRead]).
 	keptAtText atomic.Pointer[string]
 
-	// hostRuns is the kinds of run the node's first company makes in boxes on
-	// its own host (config.Company.HostRuns), fixed for the process as
-	// the lines sized from them are ([Engine.holdHostRuns]).
-	hostRuns atomic.Pointer[[]config.HostRun]
+	// companyWork is what the node's first company has it run beside the engine,
+	// fixed for the process as the lines sized from it are
+	// ([Engine.holdCompanyWork]).
+	companyWork atomic.Pointer[companyWork]
 
 	// boxMemory is the room the node has for its boxes and what it sized it by
 	// ([Engine.limitMemory]), nil until its first company's lines are sized.
@@ -939,8 +939,12 @@ type Engine struct {
 	// collector's duty (objects.go).
 	objects *objectStore
 
-	// modules is the packages of the company's modules ([Engine.Modules]).
-	modules *modulekeep.Packages
+	// modules is the packages of the company's modules ([Engine.Modules]), programs
+	// the host that runs the programs in them, made as it is first needed, and
+	// preparing what compiles them ahead (moduleprograms.go).
+	modules   *modulekeep.Packages
+	programs  func() programHost
+	preparing sync.WaitGroup
 
 	// uploads is this node's artifact upload and publish pipeline, built on
 	// first use (artifactupload.go).
@@ -3626,6 +3630,8 @@ func (e *Engine) teardown(ctx context.Context) {
 	e.mintFindings.stop()
 	e.stopAtlasCollect()
 	e.stopAtlasWake()
+	// Once every tool, pass and collection that asks one has ended.
+	e.stopPrograms()
 	// After the integration loop, which runs the passes asking for a
 	// re-activation: disarming first would let a pass arm one more on a node that
 	// is shutting down.

@@ -189,7 +189,7 @@ func (p *process) hear(f frame, began time.Time) error {
 	case frameLoaded:
 		return p.loaded(f.body, began)
 	case frameFailed:
-		return errors.New(string(f.body))
+		return errors.New(words(f.body))
 	}
 	p.mu.Lock()
 	r := p.runs[f.run]
@@ -222,7 +222,9 @@ func (p *process) hear(f frame, began time.Time) error {
 }
 
 // loaded takes in that the worker runs its program: what it holds, which is what it is
-// charged from now on, and what it may still take.
+// charged from now on, and what it may still take. ONE THAT LEAVES NO ROOM FOR A RUN is
+// refused: a run of it would wait for memory that never comes, and every run after that
+// one with it.
 func (p *process) loaded(body []byte, began time.Time) error {
 	if isClosed(p.ready) {
 		return errors.New("it said twice that it had loaded")
@@ -235,6 +237,9 @@ func (p *process) loaded(body []byte, began time.Time) error {
 	is, err := footprintOf(pid)
 	if err != nil {
 		return err
+	}
+	if most := p.h.limits.line - p.h.limits.run(); is.resident > most {
+		return fmt.Errorf("it holds %d MiB once it has loaded, and this node has %d MiB for it beside one run", is.resident>>20, most>>20)
 	}
 	if err = hold(pid, int64(p.h.limits.each)*p.h.limits.run()+p.h.limits.spare, true); err != nil {
 		return err

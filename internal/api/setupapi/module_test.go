@@ -1,6 +1,7 @@
 package setupapi_test
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -13,6 +14,11 @@ import (
 	"github.com/crewlet/crewlet/internal/api/httpjson"
 	"github.com/crewlet/crewlet/internal/api/setupapi"
 	"github.com/crewlet/crewlet/internal/integration"
+	"github.com/crewlet/crewlet/internal/module/ask"
+	"github.com/crewlet/crewlet/internal/module/ask/asktest"
+	"github.com/crewlet/crewlet/internal/module/call"
+	"github.com/crewlet/crewlet/internal/module/connection"
+	"github.com/crewlet/crewlet/internal/module/host"
 	"github.com/crewlet/crewlet/internal/module/moduletest"
 	"github.com/crewlet/crewlet/internal/setup"
 )
@@ -241,6 +247,51 @@ func TestAModulesTestAsksItsVendor(t *testing.T) {
 	}
 }
 
+// A MODULE'S OWN PROGRAM ANSWERS THE TEST where the module says so, from what is typed.
+func TestAModulesTestAsksItsProgram(t *testing.T) {
+	t.Parallel()
+	var got string
+	vendor := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got = r.URL.Path + " " + r.Header.Get("X-Api-Key")
+	}))
+	defer vendor.Close()
+	s := staffedBy(t, programmedDigest, "true")
+	asked := asktest.Program{"company": func(ctx context.Context, q asktest.Question) (any, error) {
+		var about struct {
+			Test    bool           `json:"test"`
+			Company map[string]any `json:"company"`
+		}
+		if err := q.Into(&about); err != nil {
+			return nil, err
+		}
+		url, _ := about.Company["url"].(string)
+		if reply, err := q.Get(ctx, url+"/api/anything", "company"); err != nil || reply.Status != http.StatusOK || !about.Test {
+			return nil, fmt.Errorf("status %d, %w, a test: %v", reply.Status, err, about.Test)
+		}
+		return map[string]any{"facts": []map[string]string{{"label": "Tickets", "value": "12"}}}, nil
+	}}
+	s.setup = newService(t, setupapi.Options{
+		Config: s.config, Secrets: s.vault, Access: s.access, Resolve: s.vault.get, Status: s.status,
+		Now: func() time.Time { return pinned }, WebhookBase: s.webhookBase, WebhookBaseKey: s.webhookBaseKey,
+		Asks: func(c *connection.Connection, sender *call.Caller, stored connection.Stored) (*ask.Asker, error) {
+			return ask.New(ask.Options{Definition: c.Module, Connection: c.Name, Program: host.Program{Module: c.Module.Name},
+				Runner: asked, Sender: sender, Stored: stored})
+		},
+	})
+	s.mux = http.NewServeMux()
+	mount(t, s.mux, s.setup, s.config)
+	res := s.do(t, http.MethodPost, "/setup/integrations/desk/verify",
+		`{"field": "key", "value": "sk-typed", "values": {"url": "`+vendor.URL+`"}}`, nil)
+	body := decode(t, res)
+	if facts := fmt.Sprint(body["facts"]); res.Code != http.StatusOK || body["outcome"] != string(setup.VerifyWorks) ||
+		!strings.Contains(facts, "Tickets") || !strings.Contains(facts, "12") {
+		t.Errorf("it answered %d: %s", res.Code, res.Body)
+	}
+	if got != "/api/anything sk-typed" {
+		t.Errorf("the vendor was asked %q", got)
+	}
+}
+
 // A MODULE THIS NODE HAS NOT READ IS NOT AN UNKNOWN NAME: the request works
 // again shortly, and nobody is told to look for a misspelling.
 func TestAModuleThisNodeHasNotReadIsTriedAgain(t *testing.T) {
@@ -375,10 +426,22 @@ var companysOnly = strings.NewReplacer(`agent:
 `, "", `  agent: {headers: {Authorization: "Bearer {agent.token}"}}
 `, "").Replace(moduletest.Desk)
 
+// programmed is the desk with a program of its own, which looks at the company.
+var programmed = strings.NewReplacer(
+	"hosts:", "program: {protocol: 1}\nhosts:",
+	`  check:
+    get: "{company.url}/api/team"
+    expires: key.ends_at
+    keeps: {team: team.name}
+`, "  check: {by: program}\n",
+	"    team: {label: Team}\n", "",
+).Replace(moduletest.Desk)
+
 // What a document pins their packages by.
 var (
 	postedDigest       = strings.ReplaceAll(moduletest.Digest, "1", "3")
 	companysOnlyDigest = strings.ReplaceAll(moduletest.Digest, "1", "4")
+	programmedDigest   = strings.ReplaceAll(moduletest.Digest, "1", "5")
 )
 
 // ONLY AN AGENT HAS A FORM OF ITS OWN, a person never, and nobody has one at a

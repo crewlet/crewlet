@@ -1,0 +1,344 @@
+package ask
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"maps"
+	"net/http"
+	"slices"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/crewlet/crewlet/internal/module"
+	"github.com/crewlet/crewlet/internal/module/call"
+	"github.com/crewlet/crewlet/internal/module/host/protocol"
+	"github.com/crewlet/crewlet/internal/redact"
+)
+
+const (
+	// maxAsks is how many things one run asks the engine for. A program uses none
+	// of its own time while it waits, so nothing else ends one that asks for ever.
+	// The longest pass over a vendor's accounts asks for some two hundred pages.
+	maxAsks = 10_000
+
+	// maxHeld is what the answers a run has not read yet come to together: eight
+	// of the longest there are, or thirty-two of a megabyte, which is every call it
+	// may have open.
+	maxHeld = 32 << 20
+
+	// sealing bounds the sealing of what an answer brought, which outlasts the run.
+	sealing = 15 * time.Second
+
+	// kept stands in an answer for a secret the engine keeps.
+	kept = "[kept]"
+)
+
+// calls is what one run may have the engine do.
+type calls struct {
+	asker *Asker
+	do    Do
+	may   allowed
+	with  uint64 // what the company had given when the question was asked
+
+	asks    atomic.Int64
+	wrote   atomic.Bool // a request left that may have changed something
+	held    held
+	brought brought
+	keeping sync.Mutex // held while something is sealed
+}
+
+var _ protocol.Calls = (*calls)(nil)
+
+// one counts a thing the program asks for.
+func (c *calls) one() error {
+	if c.asks.Add(1) > maxAsks {
+		return protocol.Refusal(fmt.Sprintf("this run has asked for %d things, and that is the most", maxAsks))
+	}
+	return nil
+}
+
+// Send sends a request of the program's, and keeps what it says the answer brings.
+func (c *calls) Send(ctx context.Context, r protocol.Request) (protocol.Response, error) {
+	if err := c.one(); err != nil {
+		return protocol.Response{}, err
+	}
+	agent, err := c.agent(r.Agent)
+	if err != nil {
+		return protocol.Response{}, err
+	}
+	keeps, err := c.keeps(r.Keeps, agent)
+	if err != nil {
+		return protocol.Response{}, err
+	}
+	header, err := headers(r.Headers)
+	if err != nil {
+		return protocol.Response{}, err
+	}
+	body, err := c.body(r.Body)
+	if err != nil {
+		return protocol.Response{}, err
+	}
+	room := &room{of: &c.held}
+	answer, err := c.asker.Sender.Pass(ctx, call.Passed{
+		Method: r.Method, URL: r.URL, As: r.As, Agent: agent, Header: header, Body: body,
+		Writing: c.writing, Room: room.hold, Brought: func(place string) (string, bool) { return c.brought.of(agent, place) },
+	})
+	if err != nil {
+		room.leave()
+		return protocol.Response{}, c.told(ctx, err)
+	}
+	out := protocol.Response{Status: answer.Status, Header: answer.Header, Outcome: string(answer.Outcome)}
+	text := answer.Body
+	if answer.Outcome == module.Yes && len(keeps) > 0 {
+		text, out.Unkept = c.keep(ctx, keeps, answer, out.Header)
+	}
+	out.Body = &answered{Reader: strings.NewReader(text), room: room}
+	return out, nil
+}
+
+// answered is an answer's body, which is held until the program is done with it.
+type answered struct {
+	*strings.Reader
+	room *room
+}
+
+func (a *answered) Close() error { a.room.leave(); return nil }
+
+// held is what a run's answers come to that it has not read.
+type held struct {
+	mu    sync.Mutex
+	bytes int
+}
+
+// room is one answer's part of it.
+type room struct {
+	of    *held
+	bytes int
+}
+
+// hold makes the answer's part this many bytes, unless that is more than there is.
+func (r *room) hold(bytes int) error {
+	r.of.mu.Lock()
+	defer r.of.mu.Unlock()
+	r.of.bytes += bytes - r.bytes
+	if r.bytes = bytes; r.of.bytes > maxHeld {
+		return protocol.Refusal(fmt.Sprintf("the answers this run has not read come to more than %d MB: read them before asking for more",
+			maxHeld>>20))
+	}
+	return nil
+}
+
+func (r *room) leave() { _ = r.hold(0) }
+
+// brought is what a run's requests have brought so far, by whose it is and where it
+// stands: the next one may be signed with it.
+type brought struct {
+	mu     sync.Mutex
+	values map[[2]string]string
+}
+
+func (b *brought) of(agent, place string) (string, bool) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if v, ok := b.values[[2]string{agent, place}]; ok {
+		return v, true
+	}
+	v, ok := b.values[[2]string{"", place}] // the company's
+	return v, ok
+}
+
+func (b *brought) add(agent, place, value string) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.values == nil {
+		b.values = map[[2]string]string{}
+	}
+	b.values[[2]string{agent, place}] = value
+}
+
+// writing is asked before a request leaves that may change something.
+func (c *calls) writing() error {
+	if !c.may.writes {
+		return protocol.Refusal(fmt.Sprintf("the question %q only looks, and this request may change something. "+
+			"If it only reads, list it under program.reads in the module's definition", c.do))
+	}
+	c.wrote.Store(true)
+	return nil
+}
+
+// agent is whose own credential a request is signed with where its auth takes one:
+// the one it names, or the one the question is about.
+func (c *calls) agent(named string) (string, error) {
+	about := c.may.agents
+	switch {
+	case named == "" && len(about) == 1:
+		return about[0], nil
+	case named != "" && !slices.Contains(about, named):
+		return "", protocol.Refusal(fmt.Sprintf("the question is not about an agent %q", named))
+	}
+	return named, nil
+}
+
+// headers are a request's. One written in two spellings is refused: which of them
+// would be sent is nobody's to know.
+func headers(of map[string]string) (http.Header, error) {
+	out := make(http.Header, len(of))
+	for name, v := range of {
+		if out[http.CanonicalHeaderKey(name)] != nil {
+			return nil, protocol.Refusal(fmt.Sprintf("the header %s is there twice", http.CanonicalHeaderKey(name)))
+		}
+		out.Set(name, v)
+	}
+	return out, nil
+}
+
+// body is a request's in one piece.
+func (c *calls) body(pieces []protocol.Piece) ([]byte, error) {
+	var body []byte
+	for _, p := range pieces {
+		switch {
+		case p.File != nil:
+			return nil, protocol.Refusal(fmt.Sprintf("the question %q has no file to send", c.do))
+		case p.Secret != nil:
+			return nil, protocol.Refusal(fmt.Sprintf("the question %q has no secret to write into a body", c.do))
+		case p.Bytes != nil:
+			body = append(body, p.Bytes...)
+		default:
+			body = append(body, p.Text...)
+		}
+	}
+	return body, nil
+}
+
+// told is what the program hears of a request without an answer. What the engine
+// knows no words for is logged, and told as nothing more than that.
+func (c *calls) told(ctx context.Context, err error) error {
+	// First, since it was sent, whatever kept its answer from here.
+	if no, ok := errors.AsType[*call.Error](err); ok {
+		return protocol.Failure{Why: no.Error(), Unsure: no.Unsure}
+	}
+	if refusal, ok := errors.AsType[protocol.Refusal](err); ok {
+		return refusal
+	}
+	if no, ok := errors.AsType[*call.Unsent](err); ok {
+		return protocol.Refusal(no.Why)
+	}
+	if missing, ok := errors.AsType[*module.Missing](err); ok {
+		return protocol.Refusal(missing.Error() + " yet, and the request can't be signed without it")
+	}
+	if ctx.Err() == nil {
+		log.WarnContext(ctx, "module_program_call_failed", "connection", c.asker.Connection, "do", c.do, "error", err)
+	}
+	return err
+}
+
+// bringing is one value a request is to bring.
+type bringing struct {
+	place, name string
+	agent       string
+	secret      bool
+	from        module.Path
+}
+
+// keeps reads what a request is to keep, and refuses it before anything is sent.
+func (c *calls) keeps(of map[string]string, agent string) ([]bringing, error) {
+	if len(of) > 0 && c.may.keep == nil {
+		return nil, protocol.Refusal(fmt.Sprintf("the question %q keeps nothing", c.do))
+	}
+	out := make([]bringing, 0, len(of))
+	for _, place := range slices.Sorted(maps.Keys(of)) {
+		half, name, _ := strings.Cut(place, ".")
+		_, value := c.asker.Definition.Find(place)
+		if value == nil || value.Name != name || value.By != module.ByProgram {
+			return nil, protocol.Refusal(fmt.Sprintf("%q is no value the program brings: write by: %s where the definition keeps it",
+				place, module.ByProgram))
+		}
+		b := bringing{place: place, name: name, secret: value.Secret}
+		if half == "agent" {
+			if agent == "" {
+				return nil, protocol.Refusal(fmt.Sprintf("%q is an agent's own, and the request names no agent", place))
+			}
+			b.agent = agent
+		}
+		from, err := module.ParsePath(of[place])
+		if err != nil {
+			return nil, protocol.Refusal(fmt.Sprintf("%q is no path into an answer: it %s", of[place], err))
+		}
+		b.from = from
+		out = append(out, b)
+	}
+	return out, nil
+}
+
+// keep seals what the answer brings, and is the answer without the secrets in it.
+// header is freed of them in place. unkept says why something is not sealed.
+//
+// THE CREDENTIAL EXISTS BY NOW, whatever happens to the run, so the sealing lasts
+// past it.
+func (c *calls) keep(ctx context.Context, keeps []bringing, answer *call.Answer, header http.Header) (text, unkept string) {
+	c.keeping.Lock()
+	defer c.keeping.Unlock()
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), sealing)
+	defer cancel()
+	doc := module.Doc{Header: answer.Doc.Header, Body: module.Decode(answer.Body)}
+	var secrets []string
+	fail := func(format string, args ...any) {
+		if unkept == "" {
+			unkept = fmt.Sprintf(format, args...)
+		}
+	}
+	for _, b := range keeps {
+		value, _ := b.from.First(doc)
+		if value == "" {
+			fail("the answer has nothing at %s, where %s should be", b.from, b.place)
+			continue
+		}
+		if b.secret {
+			secrets = append(secrets, value)
+		}
+		if unkept != "" {
+			continue // all of them, or it is undone
+		}
+		if err := c.may.keep(ctx, b.agent, b.name, value); err != nil {
+			log.WarnContext(ctx, "module_program_value_not_kept", "connection", c.asker.Connection, "do", c.do,
+				"value", b.place, "agent", b.agent, "error", err)
+			fail("the engine could not seal %s", b.place)
+			continue
+		}
+		c.brought.add(b.agent, b.place, value)
+	}
+	for name, all := range header {
+		for i := range all {
+			header[name][i] = redact.Withhold(all[i], kept, secrets...)
+		}
+	}
+	return redact.Withhold(answer.Body, kept, secrets...), unkept
+}
+
+// Read is a value the program had the engine remember.
+func (c *calls) Read(_ context.Context, key string) (json.RawMessage, error) {
+	if err := c.one(); err != nil {
+		return nil, err
+	}
+	return c.asker.state.read(c.with, key), nil
+}
+
+// Write has the engine remember one.
+func (c *calls) Write(_ context.Context, key string, value json.RawMessage) error {
+	if err := c.one(); err != nil {
+		return err
+	}
+	return c.asker.state.write(c.with, key, value)
+}
+
+// Log takes a line of the program's, whose words are its own at any level: the
+// node's log has them where it is asked for everything.
+func (c *calls) Log(ctx context.Context, level slog.Level, line string) {
+	log.DebugContext(ctx, "module_program_said", "connection", c.asker.Connection, "do", c.do,
+		"program_level", level.String(), "line", line)
+}

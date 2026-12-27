@@ -93,7 +93,8 @@
 // FIRST COME, FIRST SERVED. One exception: no module has more than half of the node's
 // runs, so one that hangs in every run leaves the others theirs. Where there is no room,
 // the idle worker used least recently is ended. One without a run for [limits].idle is
-// ended whether there is or not.
+// ended whether there is or not. A program that once loaded leaves no room for a run is
+// refused.
 //
 // A compile stands in the same queue, for [compileRoom] or, on a node that keeps less,
 // for the whole line. What comes after it waits until it has that, and on such a node
@@ -109,7 +110,8 @@
 //
 // NOT COUNTED IN THE LINE is what the engine itself holds for a run, in its own heap: a
 // line the program has yet to end, its calls and the pieces of their answers, 10 MiB at
-// the most (internal/module/host/protocol).
+// the most (internal/module/host/protocol), and what is kept of those answers by whoever
+// answers its calls (internal/module/ask).
 //
 // # Measured
 //

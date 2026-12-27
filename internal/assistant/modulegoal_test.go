@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -20,6 +21,7 @@ import (
 	"github.com/crewlet/crewlet/internal/assistant/wire"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/iam"
+	"github.com/crewlet/crewlet/internal/module/moduletest"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/seataccess"
 	"github.com/crewlet/crewlet/internal/setup"
@@ -35,12 +37,14 @@ type deskRig struct {
 	connected, signedIn bool
 	// crew is how many more agents each answer lists.
 	crew int
-	seen []string
+	// levelled is the desk's file with two levels for an agent.
+	levelled bool
+	seen     []string
 }
 
 func (d *deskRig) company(t *testing.T) assistant.Company {
 	t.Helper()
-	c, err := config.ParseCompany([]byte(`name: Acme
+	c, err := config.ParseCompanyDocument([]byte(`name: Acme
 providers:
   sandbox: {fake: true}
   llm:
@@ -49,8 +53,21 @@ assistant: {model: assistant}
 roles:
   - {name: ada, handle: ada, kind: human}
   - {name: SRE, handle: sre, llm: assistant}
-`))
+` + moduletest.Installed))
 	if err != nil {
+		t.Fatal(err)
+	}
+	file := moduletest.Desk
+	if d.levelled {
+		file = strings.NewReplacer("\nagent:\n", `
+agent:
+  access:
+    levels:
+      - {value: read, label: Reads tickets}
+      - {value: answer, label: Answers customers}
+`, "    account: {id: id}\n", "    account: {id: id}\n    level: role\n").Replace(file)
+	}
+	if err = c.AttachModules(t.Context(), moduletest.Packages{moduletest.Digest: file}); err != nil {
 		t.Fatal(err)
 	}
 	o, err := c.Organization()
@@ -194,6 +211,34 @@ Token for SRE = waiting
 Turn SRE on = waiting
 Check SRE's Acme Desk row is In sync = waiting`; got != want {
 		t.Errorf("its steps are\n%s\nwant\n%s", got, want)
+	}
+}
+
+// A LEVEL IS SETTLED BEFORE ANYBODY CONNECTED THE MODULE, as at any integration. The
+// levels are in its file, so a goal names one of them and one that names none is asked.
+func TestALevelAtAModuleNobodyConnectedYet(t *testing.T) {
+	t.Parallel()
+	start := func(id, access string) evals.Round {
+		return evals.Call(id, catalog.StartSetupPlanTool, map[string]any{"integration": "Desk", "agent": "SRE", "access": access})
+	}
+	for access, want := range map[string]string{"": "Choose SRE's level on Acme Desk", "Answers customers": "Turn SRE on at Answers customers"} {
+		f, card := (&deskRig{levelled: true}).asked(t, start("other", "admin"), start("ok", access),
+			evals.Say("The desk is set up for SRE step by step."))
+		if answer, _ := lastToolAnswer(f, "other"); !answer.Failed || !strings.Contains(answer.Content, `its levels are "Reads tickets" or "Answers customers"`) {
+			t.Errorf("a level the desk does not have is answered %q", answer.Content)
+		}
+		if card == uuid.Nil {
+			t.Fatalf("a goal at the level %q drew no plan", access)
+		}
+		var steps []string
+		for _, s := range activePlan(t, f).Steps {
+			steps = append(steps, s.Title)
+		}
+		// As it is drawn first, and as it is read again.
+		drawn, _ := lastToolAnswer(f, "ok")
+		if !strings.Contains(drawn.Content, want) || !slices.Contains(steps, want) {
+			t.Errorf("a goal at the level %q is told as %q and has the steps %q, and not %q", access, drawn.Content, steps, want)
+		}
 	}
 }
 

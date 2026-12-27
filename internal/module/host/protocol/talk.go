@@ -246,12 +246,15 @@ type result struct {
 	Result  uint64            `json:"result"`
 	Status  int               `json:"status,omitempty"`
 	Headers map[string]string `json:"headers,omitempty"`
+	Outcome string            `json:"outcome,omitempty"`
+	Unkept  string            `json:"unkept,omitempty"`
 	Body    string            `json:"body,omitempty"`
 	Bytes   []byte            `json:"bytes,omitempty"`
 	More    bool              `json:"more,omitempty"`
 	Value   json.RawMessage   `json:"value,omitempty"`
 	Refused string            `json:"refused,omitempty"`
 	Failed  string            `json:"failed,omitempty"`
+	Unsure  bool              `json:"unsure,omitempty"`
 }
 
 // act does what one line says. It returns the answer where that is one.
@@ -411,7 +414,7 @@ func (t *Talk) send(ctx context.Context, r Request) (result, *body) {
 	if err != nil {
 		return refusedOrFailed(ctx, err), nil
 	}
-	out := result{Status: got.Status, Headers: headers(got.Header)}
+	out := result{Status: got.Status, Headers: headers(got.Header), Outcome: got.Outcome, Unkept: got.Unkept}
 	if got.Body == nil {
 		return out, nil
 	}
@@ -491,17 +494,14 @@ const notDone = "the engine could not do this; the node's log says why"
 
 // refusedOrFailed is the result that tells a program of err.
 func refusedOrFailed(ctx context.Context, err error) result {
-	var refusal Refusal
-	var failure Failure
-	switch {
-	case errors.As(err, &refusal):
+	if refusal, ok := errors.AsType[Refusal](err); ok {
 		return result{Refused: cmp.Or(string(refusal), notDone)}
-	case ctx.Err() != nil:
-		return result{Failed: "it was given up before it was done"}
-	case errors.As(err, &failure):
-		return result{Failed: cmp.Or(string(failure), notDone)}
 	}
-	return result{Failed: notDone}
+	failure, _ := errors.AsType[Failure](err)
+	if ctx.Err() != nil {
+		failure.Why = "it was given up before it was done"
+	}
+	return result{Failed: cmp.Or(failure.Why, notDone), Unsure: failure.Unsure}
 }
 
 // headers are an answer's as a program reads them: lower-case names, each with its
@@ -530,7 +530,7 @@ func (b *body) into(ctx context.Context, r result) (result, *body) {
 	piece, more, err := b.piece()
 	switch {
 	case err != nil:
-		r = refusedOrFailed(ctx, Failure("the vendor's answer broke off before its end"))
+		r = refusedOrFailed(ctx, Failure{Why: "the vendor's answer broke off before its end"})
 	case utf8.Valid(piece):
 		r.Body = string(piece)
 	default:

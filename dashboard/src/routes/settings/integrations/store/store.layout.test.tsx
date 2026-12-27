@@ -30,6 +30,7 @@ const ASKS: ModuleAsks = {
   ],
   checks: [{ name: "payout", about: "Where a payout has got to.", said: "It is {state}." }],
   servers: ["payments-docs"],
+  program: true,
 };
 
 const listed = (

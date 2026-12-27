@@ -522,7 +522,7 @@ func (h *Host) giveAway(ctx context.Context, moves []placement.Move) []string {
 			continue
 		}
 		log.InfoContext(ctx, "seat_given_away", "seat", m.Seat, "node", h.nodeID, "to", m.To,
-			"level", math.Round(m.Level*100)/100, "to_level", math.Round(m.ToLevel*100)/100)
+			"from_level", math.Round(m.Level*100)/100, "to_level", math.Round(m.ToLevel*100)/100)
 		gone = append(gone, m.Seat)
 	}
 	return gone

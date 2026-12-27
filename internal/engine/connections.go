@@ -14,6 +14,7 @@ import (
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/module"
+	"github.com/crewlet/crewlet/internal/module/ask"
 	"github.com/crewlet/crewlet/internal/module/call"
 	"github.com/crewlet/crewlet/internal/module/connection"
 	"github.com/crewlet/crewlet/internal/provision"
@@ -23,23 +24,24 @@ import (
 )
 
 // connections is what this node holds of the company's connections to installed
-// modules: each as the applied revision has it, and the sender of its requests,
-// which outlives the revision.
+// modules: each as the applied revision has it, and how its vendor is reached, which
+// outlives the revision.
 type connections struct {
 	mu   sync.Mutex
 	of   *Company
 	made map[string]*connection.Connection
 
-	// senders hold the tokens their vendors issued and the waits they asked
-	// for, so one is kept from request to request for as long as its
-	// connection is to the same package. A definition is read once for a
-	// package, so another value is another package's.
+	// senders hold the tokens their vendors issued, the waits they asked for and
+	// what programs had remembered, so one is kept from request to request for as
+	// long as its connection is to the same package. A definition is read once for
+	// a package, so another value is another package's.
 	senders map[string]sender
 }
 
 type sender struct {
 	of     *module.Definition
 	caller *call.Caller
+	asker  *ask.Asker // nil for a module without a program
 }
 
 // connection is the company's connection of that name, and [connection.ErrNone]
@@ -72,32 +74,37 @@ func (e *Engine) connection(name string) (*connection.Connection, error) {
 	return c, nil
 }
 
-// moduleCaller sends c's requests, with what the company has stored for them
-// when each is sent.
-func (e *Engine) moduleCaller(c *connection.Connection) (*call.Caller, error) {
+// moduleSender is how this node reaches c's vendor: what sends its requests, and
+// what asks its module's program, both with what the company has stored when each is
+// sent.
+func (e *Engine) moduleSender(c *connection.Connection) (sender, error) {
 	e.connections.mu.Lock()
 	defer e.connections.mu.Unlock()
 	if held, ok := e.connections.senders[c.Name]; ok && held.of == c.Module {
-		return held.caller, nil
+		return held, nil
 	}
-	caller, err := call.New(call.Options{
-		Definition: c.Module, Connection: c.Name,
-		Stored: func(ctx context.Context, agent, place string) (any, bool, error) {
-			now, err := e.connection(c.Name)
-			if err != nil {
-				return nil, false, err
-			}
-			return now.Stored(e.LookupSecret)(ctx, agent, place)
-		},
-	})
+	stored := func(ctx context.Context, agent, place string) (any, bool, error) {
+		now, err := e.connection(c.Name)
+		if err != nil {
+			return nil, false, err
+		}
+		return now.Stored(e.LookupSecret)(ctx, agent, place)
+	}
+	caller, err := call.New(call.Options{Definition: c.Module, Connection: c.Name, Stored: stored})
 	if err != nil {
-		return nil, fmt.Errorf("engine: %s: %w", c.Name, err)
+		return sender{}, fmt.Errorf("engine: %s: %w", c.Name, err)
+	}
+	made := sender{of: c.Module, caller: caller}
+	if c.Module.Program != nil {
+		if made.asker, err = e.ModuleAsker(c, caller, stored); err != nil {
+			return sender{}, fmt.Errorf("engine: %s: %w", c.Name, err)
+		}
 	}
 	if e.connections.senders == nil {
 		e.connections.senders = map[string]sender{}
 	}
-	e.connections.senders[c.Name] = sender{of: c.Module, caller: caller}
-	return caller, nil
+	e.connections.senders[c.Name] = made
+	return made, nil
 }
 
 // modulePass keeps one connection to an installed module working, as a built-in
@@ -135,7 +142,7 @@ func (p *modulePass) run(
 		return nil, nil, err
 	}
 	pass := connection.Pass{
-		Read: reads.Read, Sender: reads.Sender,
+		Read: reads.Read, Sender: reads.Sender, Asker: reads.Asker,
 		PublicURL: in.WebhookBase, PublicURLKey: in.WebhookBaseKey, Now: time.Now().UTC(),
 	}
 	if in.Sink != nil {
@@ -156,8 +163,8 @@ func (p *modulePass) run(
 // moduleReads is what a sync of the agents of c's shares with the rest of the
 // engine.
 func (e *Engine) moduleReads(c *connection.Connection) (connection.Reads, error) {
-	sender, err := e.moduleCaller(c)
-	return connection.Reads{Connection: c.Name, Sender: sender, Read: e.LookupSecret}, err
+	by, err := e.moduleSender(c)
+	return connection.Reads{Connection: c.Name, Sender: by.caller, Asker: by.asker, Read: e.LookupSecret}, err
 }
 
 // Teardown deletes what the engine keeps for the connection: what it made and

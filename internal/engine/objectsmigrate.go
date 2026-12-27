@@ -295,10 +295,10 @@ func (e *Engine) stillTaking(ctx context.Context) error {
 
 // objectsFit refuses a move to objects that this node could not keep its
 // floors through: its lines sized on the memory it read as it booted, as it
-// sizes them then ([Engine.linesOn]), its work the pass's
-// ([Engine.migrationBudget]), held to the floors it is refused at then
-// ([Engine.floorsHold]), before a byte is copied. A node that sized no lines
-// (its memory unread) is held to none, as it was at boot.
+// sizes them then, its work the pass's ([Engine.migrationBudget]), held to
+// the floors it is refused at then ([Engine.floorsOn]), before a byte is
+// copied. A node that sized no lines (its memory unread) is held to none, as
+// it was at boot.
 func (e *Engine) objectsFit(objects config.StoreObjects) error {
 	sized := e.boxMemory.Load()
 	if sized == nil {
@@ -306,11 +306,7 @@ func (e *Engine) objectsFit(objects config.StoreObjects) error {
 	}
 	budget := e.migrationBudget(objects)
 	m := nodememory.Memory{Bytes: sized.memory, From: sized.from}
-	lines, git, err := e.linesOn(e.boot, budget, m, sized.gitlet)
-	if err == nil {
-		_, err = e.floorsHold(e.boot, budget, m, lines, git)
-	}
-	if err != nil {
+	if err := e.floorsOn(e.boot, budget, m, sized.gitlet); err != nil {
 		return fmt.Errorf("%w: this node's memory cannot keep its floors while it copies its files to %s, "+
 			"holding that store's buffers beside its own store's: %w", ErrMigrationRefused,
 			objects.Identity(), err)
@@ -323,7 +319,8 @@ func (e *Engine) objectsFit(objects config.StoreObjects) error {
 // ([Engine.budgetNode]) with the target's buffers beside its store's
 // ([nodeshape.ObjectBuffers]), since the pass reads through the one and writes through
 // the other, and a seal and its restores where either store is a bucket
-// ([executor.NodeWork.Archives]), since a node running seats seals there.
+// ([executor.NodeWork.Archives]), since a node running seats seals there. No line
+// for its modules' programs, without which it starts ([Engine.holdCompanyWork]).
 // Neither the pass nor the moved node holds a term this leaves out, whatever
 // the figures: a check passed here is never refused at the restart, after
 // the final pass has sealed the old store.
@@ -333,6 +330,7 @@ func (e *Engine) migrationBudget(objects config.StoreObjects) nodebudget.Node {
 	moved.Store.Objects = objects
 	budget.Work.ObjectBuffers += nodeshape.ObjectBuffers(objects)
 	budget.Work.Archives = budget.Work.Archives || nodeshape.Work(e.profile, &moved).Archives
+	budget.Programs = false
 	return budget
 }
 

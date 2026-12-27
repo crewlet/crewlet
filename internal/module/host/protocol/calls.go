@@ -46,11 +46,16 @@ type Refusal string
 
 func (r Refusal) Error() string { return string(r) }
 
-// Failure is a call that did not work out, in words the program is told. A request
-// may have reached the vendor all the same.
-type Failure string
+// Failure is a call that did not work out, in words the program is told.
+type Failure struct {
+	Why string
 
-func (f Failure) Error() string { return string(f) }
+	// Unsure is a request that may have changed something at the vendor all the
+	// same: whoever makes it again looks there first.
+	Unsure bool
+}
+
+func (f Failure) Error() string { return f.Why }
 
 // Request is one a program asks the engine to send. This package holds it to its
 // shape alone: which hosts and which names it may use is the definition's to say.
@@ -58,9 +63,12 @@ type Request struct {
 	Method string `json:"method"`
 	URL    string `json:"url"`
 
-	// As names what the engine signs it with. Empty is the definition's own
-	// choice.
+	// As names what the engine signs it with.
 	As string `json:"as"`
+
+	// Agent is whose own credential that is, where the question is about several
+	// agents.
+	Agent string `json:"agent"`
 
 	Headers map[string]string `json:"headers"`
 
@@ -89,12 +97,40 @@ func (r Request) check() error {
 	return nil
 }
 
-// Piece is one part of a body: Text, Bytes, or a File, and one of them only.
+// Piece is one part of a body: Text, Bytes, a File or a Secret, and one of them
+// only.
 type Piece struct {
-	Text  string
-	Bytes []byte
-	File  *File
+	Text   string
+	Bytes  []byte
+	File   *File
+	Secret *Secret
 }
+
+// Secret is one the engine writes into a body, for a vendor that is told it: what
+// signs its events is agreed on that way. The program names it and never has it.
+type Secret struct {
+	// Place is what the definition calls it.
+	Place string
+
+	In SecretIn
+}
+
+// SecretIn is what a secret is written into, and so which of its characters are
+// escaped.
+type SecretIn string
+
+const (
+	// InJSON is between the quotes of a JSON text.
+	InJSON SecretIn = "json"
+	// InForm is a value of a form.
+	InForm SecretIn = "form"
+)
+
+// SecretIns are both.
+var SecretIns = []SecretIn{InJSON, InForm}
+
+// Valid is whether i is one of them.
+func (i SecretIn) Valid() bool { return slices.Contains(SecretIns, i) }
 
 // File is a file the engine reads for a body, with the rights of whoever the run
 // is for.
@@ -109,30 +145,39 @@ type File struct {
 	Base64 bool
 }
 
-// UnmarshalJSONFrom reads a piece: a string, or an object with bytes or a file.
+// UnmarshalJSONFrom reads a piece: a string, or an object with bytes, a file or a
+// secret.
 func (p *Piece) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
 	*p = Piece{}
 	if dec.PeekKind() == '"' {
 		return jsonv2.UnmarshalDecode(dec, &p.Text)
 	}
 	var o struct {
-		Bytes  *[]byte `json:"bytes"`
-		File   *string `json:"file"`
-		From   int64   `json:"from"`
-		Length int64   `json:"length"`
-		Base64 bool    `json:"base64"`
+		Bytes  *[]byte  `json:"bytes"`
+		File   *string  `json:"file"`
+		From   int64    `json:"from"`
+		Length int64    `json:"length"`
+		Base64 bool     `json:"base64"`
+		Secret *string  `json:"secret"`
+		In     SecretIn `json:"in"`
 	}
 	if err := jsonv2.UnmarshalDecode(dec, &o); err != nil {
 		return err
 	}
 	switch {
-	case (o.Bytes == nil) == (o.File == nil):
-		return errors.New("a piece of a body is text, bytes or a file")
+	case count(o.Bytes != nil, o.File != nil, o.Secret != nil) != 1:
+		return errors.New("a piece of a body is text, bytes, a file or a secret")
+	case o.File == nil && (o.From != 0 || o.Length != 0 || o.Base64):
+		return errors.New("from, length and base64 belong to a file")
+	case o.Secret == nil && o.In != "":
+		return errors.New("in belongs to a secret")
 	case o.Bytes != nil:
-		if o.From != 0 || o.Length != 0 || o.Base64 {
-			return errors.New("from, length and base64 belong to a file")
-		}
 		p.Bytes = *o.Bytes
+	case o.Secret != nil:
+		if *o.Secret == "" || !o.In.Valid() {
+			return errors.New("a secret needs its name, and says what it is written in: " + words.Or(SecretIns))
+		}
+		p.Secret = &Secret{Place: *o.Secret, In: o.In}
 	case *o.File == "" || o.From < 0 || o.Length < 0:
 		return errors.New("a file needs a name, and no part of it begins or ends before it does")
 	default:
@@ -149,4 +194,12 @@ type Response struct {
 	// Body is read as the program asks for it, and closed once it has it all or
 	// wants no more. Nil is an answer without one.
 	Body io.ReadCloser
+
+	// Outcome is what the definition makes of the answer, so a program need not
+	// know the vendor's ways of saying no a second time.
+	Outcome string
+
+	// Unkept says why what the request was to keep is not kept, though the vendor
+	// did what was asked. It is for the program to undo that.
+	Unkept string
 }

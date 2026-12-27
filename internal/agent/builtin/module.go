@@ -14,16 +14,19 @@ import (
 	"github.com/crewlet/crewlet/internal/agent/turnctx"
 	"github.com/crewlet/crewlet/internal/mcp"
 	"github.com/crewlet/crewlet/internal/module"
+	"github.com/crewlet/crewlet/internal/module/ask"
 	"github.com/crewlet/crewlet/internal/module/call"
+	"github.com/crewlet/crewlet/internal/module/host"
 	"github.com/crewlet/crewlet/internal/provenance"
 	"github.com/crewlet/crewlet/internal/tools"
 	"github.com/crewlet/crewlet/internal/tools/toolschema"
 )
 
-// THE TOOLS A MODULE'S FILE WRITES DOWN. One call is one request, which the
-// engine fills, signs, sends and answers for ([call.Caller]): no program runs,
-// and nothing here knows the app. An agent has those of the connections it is
-// turned on at, asked again as each call is made.
+// THE TOOLS A MODULE GIVES AN AGENT. One call is one request the module's file writes
+// down, which the engine fills, signs, sends and answers for ([call.Caller]), or a
+// question to the module's program, which makes as many as it takes ([ask.Asker]).
+// Nothing here knows the app. An agent has those of the connections it is turned on
+// at, asked again as each call is made.
 //
 // FILED UNDER THE CONNECTION'S NAME as an MCP server's tools are under the
 // server's ([tools.Origin]), so a harness defers them together, a company's
@@ -38,6 +41,9 @@ type ModuleConnections interface {
 
 	// Send sends r as connection's.
 	Send(ctx context.Context, connection string, r *module.Request, to call.For) (*call.Answer, error)
+
+	// Ask has the program of connection's module answer agent's call of t.
+	Ask(ctx context.Context, connection, agent string, t *module.Tool, args map[string]any) (*ask.ToolAnswer, error)
 }
 
 // ModuleTool is one tool of a connection's.
@@ -134,18 +140,67 @@ func (t *ModuleTool) Call(ctx context.Context, args map[string]any) (tools.Resul
 	return t.CallForTurn(ctx, nil, args)
 }
 
-// CallForTurn sends the tool's request for the agent whose turn it is, and
-// hands its answer back in a fence.
+// CallForTurn sends the tool's request for the agent whose turn it is, or asks the
+// module's program, and hands the answer back in a fence.
 func (t *ModuleTool) CallForTurn(ctx context.Context, turn *turnctx.Turn, args map[string]any) (tools.Result, error) {
 	agent := turn.Handle()
 	if refusal := t.refusal(agent, args); refusal != nil {
 		return *refusal, nil
 	}
+	if t.def.By == module.ByProgram {
+		return t.ask(ctx, turn, agent, args)
+	}
 	answer, err := t.connections.Send(ctx, t.connection, &t.def.Request, call.For{Agent: agent, Args: args})
 	if err != nil {
 		return t.failure(ctx, turn, err), nil
 	}
-	return t.answer(ctx, turn, agent, answer)
+	said, err := t.parts(answer)
+	if err != nil {
+		return tools.Result{}, err
+	}
+	return t.answer(ctx, turn, agent, said)
+}
+
+// ask has the module's program answer the call.
+func (t *ModuleTool) ask(ctx context.Context, turn *turnctx.Turn, agent string, args map[string]any) (tools.Result, error) {
+	answer, err := t.connections.Ask(ctx, t.connection, agent, t.def, args)
+	if err != nil {
+		return t.unanswered(ctx, turn, err), nil
+	}
+	if no := answer.Refused; no != nil {
+		then := " Trying again changes nothing."
+		if quoted := provenance.Quoted(turn.FenceBoundary(), strings.TrimSpace(no.Remedy+" "+no.URL), maxModuleSays); quoted != "" {
+			then = " What helps, it says: " + quoted + ". Trying again changes nothing until then."
+		}
+		return refused(tools.RefusalConflict, t.Name()+" wasn't done."+t.integrationSays(turn, no.Said)+then), nil
+	}
+	return t.answer(ctx, turn, agent, answer.Text())
+}
+
+// unanswered is what the agent is told of a call the module's program has no answer to.
+func (t *ModuleTool) unanswered(ctx context.Context, turn *turnctx.Turn, err error) tools.Result {
+	says := ""
+	run, failed := errors.AsType[*host.RunError](err)
+	if failed {
+		says = t.integrationSays(turn, run.Why)
+	}
+	switch _, changed := errors.AsType[*ask.Unfinished](err); {
+	case changed:
+		return t.unsure(err, "it had asked "+t.of.Title+" for a change, and ended without an answer."+says)
+	case failed:
+		return refusedBy(tools.RefusalUnavailable, err, t.Name()+" wasn't done: the "+t.of.Title+" integration failed."+says+
+			" Try again later.")
+	}
+	return t.failure(ctx, turn, err)
+}
+
+// integrationSays is a sentence of the module's program, as nobody's order.
+func (t *ModuleTool) integrationSays(turn *turnctx.Turn, said string) string {
+	quoted := provenance.Quoted(turn.FenceBoundary(), said, maxModuleSays)
+	if quoted == "" {
+		return ""
+	}
+	return " The " + t.of.Title + " integration says: " + quoted + "."
 }
 
 // refusal is why the call is not made, nil where it is.
@@ -184,29 +239,31 @@ type moduleAnswer struct {
 	Note   string `json:"note,omitempty"`
 }
 
-// answer is what the app said, or the parts of it the definition names.
-func (t *ModuleTool) answer(ctx context.Context, turn *turnctx.Turn, agent string, answer *call.Answer) (tools.Result, error) {
-	said := moduleAnswer{Answer: answer.Body}
-	if len(t.def.Answer) > 0 {
-		parts := map[string]any{}
-		for _, part := range t.def.Answer {
-			switch all := part.From.Values(answer.Doc); len(all) {
-			case 0:
-			case 1:
-				parts[part.Name] = all[0]
-			default:
-				parts[part.Name] = all
-			}
-		}
-		said.Answer = ""
-		if len(parts) > 0 {
-			text, err := encodeAnswer(parts)
-			if err != nil {
-				return tools.Result{}, err
-			}
-			said.Answer = string(text)
+// parts is what the app said, or the parts of it the definition names.
+func (t *ModuleTool) parts(answer *call.Answer) (string, error) {
+	if len(t.def.Answer) == 0 {
+		return answer.Body, nil
+	}
+	parts := map[string]any{}
+	for _, part := range t.def.Answer {
+		switch all := part.From.Values(answer.Doc); len(all) {
+		case 0:
+		case 1:
+			parts[part.Name] = all[0]
+		default:
+			parts[part.Name] = all
 		}
 	}
+	if len(parts) == 0 {
+		return "", nil
+	}
+	text, err := encodeAnswer(parts)
+	return string(text), err
+}
+
+// answer is the call done, with what came back of it.
+func (t *ModuleTool) answer(ctx context.Context, turn *turnctx.Turn, agent, text string) (tools.Result, error) {
+	said := moduleAnswer{Answer: text}
 	if strings.TrimSpace(said.Answer) == "" {
 		said = moduleAnswer{Note: t.of.Title + " did it, and said nothing more."}
 	}
@@ -240,9 +297,7 @@ func (t *ModuleTool) failure(ctx context.Context, turn *turnctx.Turn, err error)
 		says = " " + app + " says: " + quoted + "."
 	}
 	if no.Unsure {
-		return tools.Result{Failed: true, Cause: &UnknownOutcome{Err: err}, Output: t.Name() + " may have been done: it " +
-			"was sent, and no answer said whether it was." + says + " Look in " + app + " before you call it again, since " +
-			"it could then be done twice. Where you can't look, say so to whoever asked for it."}
+		return t.unsure(err, "it was sent, and no answer said whether it was."+says)
 	}
 	again := "Trying again changes nothing until then."
 	switch no.Outcome {
@@ -266,6 +321,13 @@ func (t *ModuleTool) failure(ctx context.Context, turn *turnctx.Turn, err error)
 	}
 	return refusedBy(tools.RefusalUnavailable, err, fmt.Sprintf("%s wasn't done: %s doesn't answer, or failed.%s "+
 		"Try again later.", t.Name(), app, says))
+}
+
+// unsure is a call that may have been done, for the reason why gives.
+func (t *ModuleTool) unsure(err error, why string) tools.Result {
+	return tools.Result{Failed: true, Cause: &UnknownOutcome{Err: err}, Output: t.Name() + " may have been done: " + why +
+		" Look in " + t.of.Title + " before you call it again, since it could then be done twice. Where you can't look, " +
+		"say so to whoever asked for it."}
 }
 
 // maxModuleSays bounds an app's own sentence in what an agent is told.

@@ -167,8 +167,14 @@ func serves(t *testing.T, h *Host, module string) {
 
 func TestAProgramAnswersItsQuestion(t *testing.T) {
 	h := node(t)
+	if held := h.Holds(); held != 0 {
+		t.Errorf("a host that has started nothing holds %d bytes", held)
+	}
 	serves(t, h, "tracker")
 	serves(t, h, "tracker")
+	if h.Holds() == 0 {
+		t.Error("a host whose worker waits for the next run holds nothing")
+	}
 }
 
 // TWENTY REQUESTS ARE UNDER WAY AT ONCE. None is let through before the last has come,
@@ -216,6 +222,8 @@ func TestAProgramEndsOnlyItsOwnRun(t *testing.T) {
 			beside := begun(t, h, p, `"a"`, v)
 			<-v.came
 			worker := h.worker(p)
+			// The others end by what they do, however long a busy machine takes for it.
+			h.limits.own = time.Minute
 			if c.reason == TooSlow {
 				h.limits.own = 200 * time.Millisecond
 			}

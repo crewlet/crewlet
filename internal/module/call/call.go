@@ -3,7 +3,6 @@ package call
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -125,18 +124,40 @@ type For struct {
 	// Args are a tool's arguments, which its caller has held to the
 	// definition's list.
 	Args map[string]any
+
+	// brought is what stands before the stored value in a place
+	// ([Passed.Brought]).
+	brought func(place string) (string, bool)
 }
 
 // Send sends r and answers a yes. Anything else is an [Error], or, where a
 // value the request needs is not there, a [module.Missing] and nothing sent.
 func (c *Caller) Send(ctx context.Context, r *module.Request, to For) (*Answer, error) {
-	account := c.account(r, to)
+	// The address as the file wrote it: until it is prepared nothing is filled in.
+	o := outgoing{method: r.Method, shown: r.URL.String(), account: c.account(r.As, to.Agent), writes: r.Writes}
+	answer, err := c.send(ctx, o, func() (*prepared, error) { return c.prepare(ctx, r, to) })
+	if err != nil {
+		return nil, err
+	}
+	return answer, nil
+}
+
+// outgoing is a request before it is prepared.
+type outgoing struct {
+	method, shown, account string
+	writes                 bool
+}
+
+// send sends what prepare makes, which it asks for each try: what signs a request
+// may be another by the next. The answer is there where the vendor gave one, though
+// the error says that it is no yes.
+func (c *Caller) send(ctx context.Context, o outgoing, prepare func() (*prepared, error)) (*Answer, error) {
 	waits, again, renewed := 0, 0, false
 	for {
-		if err := c.clear(ctx, r, account); err != nil {
+		if err := c.clear(ctx, o); err != nil {
 			return nil, err
 		}
-		p, err := c.prepare(ctx, r, to)
+		p, err := prepare()
 		if err != nil {
 			return nil, fmt.Errorf("%s: %w", c.connection, err)
 		}
@@ -150,28 +171,34 @@ func (c *Caller) Send(ctx context.Context, r *module.Request, to For) (*Answer, 
 			renewed = true
 			continue
 		case failed.Outcome == module.Busy:
-			c.hold(account, failed.Wait)
+			c.hold(o.account, failed.Wait)
 			if c.limit.WaitOut(ctx, waits, failed.Wait) == nil {
 				waits++
 				continue
 			}
-		case failed.Outcome == module.Down && !r.Writes && again < len(pauses):
+		case failed.Outcome == module.Down && !o.writes && again < len(pauses):
 			if c.pause(ctx, pauses[again]) == nil {
 				again++
 				continue
 			}
 		}
-		return nil, failed
+		return answer, failed
 	}
 }
 
 // account is who the vendor sees asking: an auth, and the agent it signs for
 // where it signs with an agent's own.
-func (c *Caller) account(r *module.Request, to For) string {
-	if a := c.auths[r.As]; a != nil && slices.ContainsFunc(a.Places(), func(place string) bool { return strings.HasPrefix(place, "agent.") }) {
-		return r.As + " " + to.Agent
+func (c *Caller) account(as, agent string) string {
+	if c.signsForAgent(as) {
+		return as + " " + agent
 	}
-	return r.As
+	return as
+}
+
+// signsForAgent reports whether an auth signs with an agent's own.
+func (c *Caller) signsForAgent(as string) bool {
+	a := c.auths[as]
+	return a != nil && slices.ContainsFunc(a.Places(), func(place string) bool { return strings.HasPrefix(place, "agent.") })
 }
 
 // hold keeps account from asking until wait is over.
@@ -187,23 +214,23 @@ func (c *Caller) hold(account string, wait time.Duration) {
 	c.held[account] = now.Add(min(wait, maxHold))
 }
 
-// clear waits until the vendor lets account ask, or says that this call cannot.
-func (c *Caller) clear(ctx context.Context, r *module.Request, account string) error {
+// clear waits until the vendor lets the request's account ask, or says that this
+// call cannot.
+func (c *Caller) clear(ctx context.Context, o outgoing) error {
 	for n := 0; ; n++ {
 		c.mu.Lock()
-		wait := c.held[account].Sub(c.now())
+		wait := c.held[o.account].Sub(c.now())
 		c.mu.Unlock()
 		if wait <= 0 {
 			return nil
 		}
 		if err := c.limit.WaitOut(ctx, n, wait); err != nil {
-			// The address as the file wrote it: nothing is filled in yet.
-			return &Error{Method: r.Method, Address: r.URL.String(), Outcome: module.Busy, Wait: wait, Err: err}
+			return &Error{Method: o.method, Address: o.shown, Outcome: module.Busy, Wait: wait, Err: err}
 		}
 	}
 }
 
-// once is one try.
+// once is one try. It has an answer where the vendor gave one, whatever that says.
 func (c *Caller) once(ctx context.Context, p *prepared) (*Answer, *Error) {
 	began := c.now()
 	answer, failed := c.read(ctx, p)
@@ -233,8 +260,13 @@ func (c *Caller) read(ctx context.Context, p *prepared) (*Answer, *Error) {
 	}
 	defer func() { _ = resp.Body.Close() }()
 	failed.Status = resp.StatusCode
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxAnswer+1))
+	raw, err := io.ReadAll(io.LimitReader(&roomed{from: resp.Body, room: p.room}, maxAnswer+1))
+	full, isFull := errors.AsType[*noRoom](err)
 	switch {
+	case isFull:
+		// No fault of the vendor's, and it would be as long again.
+		failed.Outcome, failed.Unsure, failed.Err = module.Wrong, p.writes, full.why
+		return nil, failed
 	case err != nil:
 		failed.Err, failed.Unsure = fmt.Errorf("the answer broke off: %w", bare(err)), p.writes
 		return nil, failed
@@ -245,14 +277,19 @@ func (c *Caller) read(ctx context.Context, p *prepared) (*Answer, *Error) {
 		return nil, failed
 	}
 	text := p.withhold(raw)
-	doc := module.Doc{Body: decode(text), Header: func(name string) (string, bool) {
+	doc := module.Doc{Header: func(name string) (string, bool) {
 		all := resp.Header.Values(name)
 		return strings.Join(all, ", "), len(all) > 0
 	}}
-	if failed.Outcome = c.def.Answers.Read(resp.StatusCode, doc); failed.Outcome == module.Yes {
-		return &Answer{Status: resp.StatusCode, Doc: doc, Body: text}, nil
+	if !p.passed || c.def.Answers.ReadsBody() {
+		doc.Body = module.Decode(text)
 	}
-	failed.Says = c.says(resp, doc, text)
+	answer := &Answer{Status: resp.StatusCode, Doc: doc, Body: text, Header: p.withholdHeader(resp.Header),
+		Outcome: c.def.Answers.Read(resp.StatusCode, doc)}
+	if answer.Outcome == module.Yes {
+		return answer, nil
+	}
+	failed.Outcome, failed.Says = answer.Outcome, c.says(resp, doc, text)
 	switch failed.Outcome {
 	case module.Down:
 		failed.Unsure = p.writes
@@ -263,7 +300,28 @@ func (c *Caller) read(ctx context.Context, p *prepared) (*Answer, *Error) {
 		}
 		failed.Wait = wait
 	}
-	return nil, failed
+	return answer, failed
+}
+
+// roomed reads an answer for as long as there is room to hold it, nil being any.
+type roomed struct {
+	from io.Reader
+	room func(bytes int) error
+	read int
+}
+
+type noRoom struct{ why error }
+
+func (n *noRoom) Error() string { return n.why.Error() }
+
+func (r *roomed) Read(p []byte) (int, error) {
+	n, err := r.from.Read(p)
+	if r.read += n; n > 0 && r.room != nil {
+		if why := r.room(r.read); why != nil {
+			return n, &noRoom{why}
+		}
+	}
+	return n, err
 }
 
 // says is the vendor's sentence about its answer, from where the definition
@@ -355,19 +413,15 @@ func bare(err error) error {
 	return err
 }
 
-// decode is text as JSON, and nil where it is none. A number keeps its digits:
-// an id of eighteen is not the same id as a float.
-func decode(text string) any {
-	dec := json.NewDecoder(strings.NewReader(text))
-	dec.UseNumber()
-	var v any
-	if dec.Decode(&v) != nil {
-		return nil
+// withholdHeader is an answer's headers without the secrets the request carried.
+func (p *prepared) withholdHeader(h http.Header) http.Header {
+	out := make(http.Header, len(h))
+	for name, all := range h {
+		for _, v := range all {
+			out.Add(name, p.withhold([]byte(v)))
+		}
 	}
-	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
-		return nil
-	}
-	return v
+	return out
 }
 
 // withhold is an answer without the secrets the request carried.

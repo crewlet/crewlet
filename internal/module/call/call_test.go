@@ -476,7 +476,7 @@ func TestAnAnswerMeansWhatItsVendorMeans(t *testing.T) {
 		t.Errorf("an answer without an end said %v", err)
 	}
 	for text, want := range map[string]any{"": nil, "plain": nil, `{"a": 1} {"b": 2}`: nil, "[1]": []any{json.Number("1")}} {
-		if got := decode(text); fmt.Sprint(got) != fmt.Sprint(want) {
+		if got := module.Decode(text); fmt.Sprint(got) != fmt.Sprint(want) {
 			t.Errorf("%q was read as %v, want %v", text, got, want)
 		}
 	}

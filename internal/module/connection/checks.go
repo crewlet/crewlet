@@ -9,6 +9,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/check"
 	"github.com/crewlet/crewlet/internal/module"
+	"github.com/crewlet/crewlet/internal/module/ask"
 	"github.com/crewlet/crewlet/internal/module/call"
 	"github.com/crewlet/crewlet/internal/redact"
 )
@@ -23,9 +24,9 @@ type Checks struct {
 }
 
 // Checks is what the module's definition lets a plan or a watch look at, sent
-// by sender as the company.
-func (c *Connection) Checks(sender *call.Caller, read Lookup) Checks {
-	out := Checks{Prober: &prober{of: c, sender: sender}, Values: map[string][]string{}}
+// by sender as the company. asker is nil for a module without a program.
+func (c *Connection) Checks(sender *call.Caller, asker *ask.Asker, read Lookup) Checks {
+	out := Checks{Prober: &prober{of: c, sender: sender, asker: asker, read: read}, Values: map[string][]string{}}
 	for _, p := range c.Module.Checks {
 		declared := check.Probe{
 			Integration: c.Name, Name: p.Name, Said: p.About, Permission: p.Needs,
@@ -90,6 +91,8 @@ func (c *Connection) named(read Lookup, setting string) []string {
 type prober struct {
 	of     *Connection
 	sender *call.Caller
+	asker  *ask.Asker
+	read   Lookup
 
 	// company is what the company's own check came to, asked once however many
 	// checks rest on it.
@@ -119,8 +122,21 @@ func (p *prober) Holds(ctx context.Context, name string) (bool, error) {
 	if c.Holds != nil {
 		return p.yes(ctx, c.Holds)
 	}
-	p.company.once.Do(func() { p.company.ok, p.company.err = p.yes(ctx, &p.of.Module.Company.Check.Request) })
+	p.company.once.Do(func() { p.company.ok, p.company.err = p.works(ctx) })
 	return p.company.ok, p.company.err
+}
+
+// works reports whether the company's own check passes.
+func (p *prober) works(ctx context.Context) (bool, error) {
+	own := p.of.Module.Company.Check
+	if !own.Asks() {
+		return p.yes(ctx, &own.Request)
+	}
+	if len(p.of.Module.Company.Unanswered(p.of.answered(p.read, ""))) > 0 {
+		return false, nil // a program can't tell half a form from one that doesn't work
+	}
+	answer, err := p.asker.Company(ctx, nil)
+	return err == nil && answer.Refused == nil, err
 }
 
 // yes reports whether the vendor does what r asks. A credential that may not,

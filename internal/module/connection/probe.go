@@ -9,36 +9,50 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/module"
+	"github.com/crewlet/crewlet/internal/module/ask"
 	"github.com/crewlet/crewlet/internal/module/call"
 	"github.com/crewlet/crewlet/internal/setup"
 )
 
+// Asks makes what asks the program of c's module, which finds a value in stored and
+// has its requests sent by sender.
+type Asks func(c *Connection, sender *call.Caller, stored Stored) (*ask.Asker, error)
+
+// Stored is what stands in a place, as [call.Options] and [ask.Options] take it.
+type Stored = func(ctx context.Context, agent, place string) (any, bool, error)
+
 // Probe tests what stands in agent's form, or in the company's where none is
-// named, stored or not, by making the module's check with it.
-func (c *Connection) Probe(agent string, read Lookup) setup.Probe {
+// named, stored or not, by making the module's check with it. asks is for one
+// that its program makes.
+func (c *Connection) Probe(agent string, read Lookup, asks Asks) setup.Probe {
 	party, half := c.party(agent)
 	return func(ctx context.Context, check setup.Check) (setup.Verdict, error) {
 		if !slices.ContainsFunc(tested(c.checked(agent)), func(s *module.Setting) bool { return s.Name == check.Field }) {
 			return setup.Verdict{}, setup.NotCheckable(c.Name, check.Field)
 		}
-		sender, err := call.New(call.Options{
-			Definition: c.Module, Connection: c.Name,
-			Stored: func(_ context.Context, agent, place string) (any, bool, error) {
-				setting, _ := c.Module.Find(place)
-				if setting == nil || !strings.HasPrefix(place, half) {
-					v, ok := c.stored(read, agent, place)
-					return v, ok, nil
-				}
-				v := check.Value(setting.Name)
-				if v == "" || setting.Kind == module.SettingSecret {
-					return v, v != "", nil
-				}
-				answer, ok := resolved(typed(setting, v), read)
-				return answer, ok, nil
-			},
-		})
+		typedIn := func(_ context.Context, agent, place string) (any, bool, error) {
+			setting, _ := c.Module.Find(place)
+			if setting == nil || !strings.HasPrefix(place, half) {
+				v, ok := c.stored(read, agent, place)
+				return v, ok, nil
+			}
+			v := check.Value(setting.Name)
+			if v == "" || setting.Kind == module.SettingSecret {
+				return v, v != "", nil
+			}
+			answer, ok := resolved(typed(setting, v), read)
+			return answer, ok, nil
+		}
+		sender, err := call.New(call.Options{Definition: c.Module, Connection: c.Name, Stored: typedIn})
 		if err != nil {
 			return setup.Verdict{}, err
+		}
+		if party.Check.Asks() {
+			asker, fault := asks(c, sender, typedIn)
+			if fault != nil {
+				return setup.Verdict{}, fault
+			}
+			return c.tried(asker.Company(ctx, nil))
 		}
 		answer, err := sender.Send(ctx, &party.Check.Request, call.For{Agent: agent})
 		if err != nil {

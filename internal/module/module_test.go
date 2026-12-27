@@ -12,17 +12,24 @@ import (
 	"github.com/crewlet/crewlet/internal/atlas"
 )
 
-// tracker is testdata/tracker.yaml, with one passage replaced.
+// tracker is testdata/tracker.yaml, with some passages replaced.
 func tracker(t *testing.T, replace ...string) []byte {
 	t.Helper()
-	raw, err := os.ReadFile("testdata/tracker.yaml")
+	return replaced(t, "testdata/tracker.yaml", replace...)
+}
+
+// replaced is a file of testdata with every second text in place of the one before
+// it, each of which stands there once.
+func replaced(t *testing.T, name string, replace ...string) []byte {
+	t.Helper()
+	raw, err := os.ReadFile(name)
 	if err != nil {
 		t.Fatal(err)
 	}
 	file := string(raw)
 	for i := 0; i+1 < len(replace); i += 2 {
-		if strings.Count(file, replace[i]) != 1 {
-			t.Fatalf("%q stands in testdata/tracker.yaml %d times, and a case replaces one place", replace[i], strings.Count(file, replace[i]))
+		if n := strings.Count(file, replace[i]); n != 1 {
+			t.Fatalf("%q stands in %s %d times, and a case replaces one place", replace[i], name, n)
 		}
 		file = strings.Replace(file, replace[i], replace[i+1], 1)
 	}

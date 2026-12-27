@@ -13,6 +13,8 @@ import (
 	"testing"
 
 	"github.com/crewlet/crewlet/internal/check"
+	"github.com/crewlet/crewlet/internal/module/ask"
+	"github.com/crewlet/crewlet/internal/module/ask/asktest"
 	"github.com/crewlet/crewlet/internal/module/call"
 	"github.com/crewlet/crewlet/internal/module/connection"
 	"github.com/crewlet/crewlet/internal/module/moduletest"
@@ -73,7 +75,7 @@ func checksOf(t *testing.T, d *checkDesk) connection.Checks {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return c.Checks(sender, read)
+	return c.Checks(sender, nil, read)
 }
 
 // A CHECK ASKS ABOUT THE COMPANY'S OWN: what a person wrote in the settings is
@@ -200,6 +202,47 @@ func TestAModulesCheckIsOfferedWhereItsKeyMayMakeIt(t *testing.T) {
 			}
 			if want := []string{team + " sk-1", regions + " sk-1"}; !slices.Equal(d.asked, want) {
 				t.Errorf("the vendor was asked %q, want %q", d.asked, want)
+			}
+		})
+	}
+}
+
+// A PROGRAM THAT LOOKS AT THE COMPANY SAYS SO for the checks that rest on that, once
+// for all of them, and is not asked before there is something to look at.
+func TestAModulesProgramSaysWhetherItsCheckMayBeMade(t *testing.T) {
+	t.Parallel()
+	away := errors.New("nobody there")
+	for name, c := range map[string]struct {
+		sealed variables
+		says   *ask.Refused
+		fails  error
+		offers bool
+		asked  int
+	}{
+		"one that works":      {variables{"KEY": "sk-1"}, nil, nil, true, 1},
+		"one that is refused": {variables{"KEY": "sk-1"}, &ask.Refused{Said: "The key ended."}, nil, false, 1},
+		"nobody can say":      {variables{"KEY": "sk-1"}, nil, away, false, 1},
+		"half a form":         {nil, nil, nil, false, 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			asked := 0
+			l := lookAt(t, programmed(t)+deskChecks, ready+", tags: [vip]", c.sealed, fine)
+			asker, err := program(func(context.Context, asktest.Question) (any, error) {
+				asked++
+				return ask.CompanyAnswer{Refused: c.says}, c.fails
+			}).asks(l.Connection, l.pass.Sender, l.Stored(l.kept.read))
+			if err != nil {
+				t.Fatal(err)
+			}
+			checks := l.Checks(l.pass.Sender, asker, l.kept.read)
+			for range 2 {
+				if ok, err := checks.Prober.Holds(t.Context(), "queue"); ok != c.offers || (err != nil) != (c.fails != nil) {
+					t.Errorf("it is offered: %v, %v", ok, err)
+				}
+			}
+			if asked != c.asked || l.asked > 0 {
+				t.Errorf("the program was asked %d times, want %d, and the vendor %d", asked, c.asked, l.asked)
 			}
 		})
 	}

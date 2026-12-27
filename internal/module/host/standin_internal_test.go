@@ -1,6 +1,7 @@
 package host
 
 import (
+	"bytes"
 	"encoding/binary"
 	"fmt"
 	"io"
@@ -37,6 +38,9 @@ func TestMain(m *testing.M) {
 		case "breaks":
 			fmt.Fprintln(os.Stderr, "panic: index out of range")
 			os.Exit(2)
+		case "babbles":
+			_, _ = os.Stdout.Write(frame{frameFailed, 0, babble}.bytes())
+			os.Exit(1)
 		case "threads":
 			threads()
 			os.Exit(0)
@@ -53,6 +57,9 @@ func TestMain(m *testing.M) {
 	_ = os.RemoveAll(programs)
 	os.Exit(code)
 }
+
+// babble is what a worker says of itself that is no text, and more of it than anybody reads.
+var babble = bytes.Repeat([]byte{'a', 0xff}, maxFrame/2)
 
 // first has a host start this binary as something else in place of its first process of
 // a kind, a compile or a worker, and returns how many of the kind it has started.

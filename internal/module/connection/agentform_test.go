@@ -183,7 +183,7 @@ func TestAnAgentsTestSaysWhoItIs(t *testing.T) {
 	}))
 	defer vendor.Close()
 	typed := setup.Check{Field: "token", Value: func(field string) string { return map[string]string{"token": "pat-typed"}[field] }}
-	verdict, err := c.Probe("ada", variables{"DESK": vendor.URL, adasToken: "pat-stored"}.read)(t.Context(), typed)
+	verdict, err := c.Probe("ada", variables{"DESK": vendor.URL, adasToken: "pat-stored"}.read, nil)(t.Context(), typed)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -195,14 +195,14 @@ func TestAnAgentsTestSaysWhoItIs(t *testing.T) {
 		t.Errorf("the vendor was asked %q", got)
 	}
 	named = ""
-	if verdict, err = c.Probe("ada", variables{"DESK": vendor.URL}.read)(t.Context(), typed); err != nil {
+	if verdict, err = c.Probe("ada", variables{"DESK": vendor.URL}.read, nil)(t.Context(), typed); err != nil {
 		t.Fatal(err)
 	}
 	if said := setuptest.Spoken(verdict); verdict.Outcome != setup.VerifyWorks || strings.Contains(said, "Signs in as") {
 		t.Errorf("where the vendor names nobody it says %s: %s", verdict.Outcome, said)
 	}
 	// THE COMPANY'S HALF IS NOT ON THIS FORM, so a person is sent to it.
-	if _, err := c.Probe("ada", variables{}.read)(t.Context(), typed); err == nil || err.Error() != "Finish the company's own setup of Acme Desk first." {
+	if _, err := c.Probe("ada", variables{}.read, nil)(t.Context(), typed); err == nil || err.Error() != "Finish the company's own setup of Acme Desk first." {
 		t.Errorf("without the company's address it says %v", err)
 	}
 	if fields := slices.DeleteFunc(c.Requirements("ada", nil), func(r setup.Requirement) bool { return !r.Checkable }); len(fields) != 1 || fields[0].Field != "token" {
@@ -211,7 +211,7 @@ func TestAnAgentsTestSaysWhoItIs(t *testing.T) {
 
 	setuptest.Run(t, setuptest.Vendor{
 		App: "Acme Desk", Requirements: c.Requirements("ada", nil),
-		Probe:  func(srv *httptest.Server) setup.Probe { return c.Probe("ada", variables{"DESK": srv.URL}.read) },
+		Probe:  func(srv *httptest.Server) setup.Probe { return c.Probe("ada", variables{"DESK": srv.URL}.read, nil) },
 		Values: func(*httptest.Server) map[string]string { return nil },
 		Accept: answers(http.StatusOK, `{"id": "U1", "name": "Ada"}`),
 		Refuse: answers(http.StatusUnauthorized, `{"error": "No such token."}`),

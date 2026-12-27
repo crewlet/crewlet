@@ -11,6 +11,7 @@ import (
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/module"
+	"github.com/crewlet/crewlet/internal/module/ask"
 	"github.com/crewlet/crewlet/internal/module/call"
 	"github.com/crewlet/crewlet/internal/seataccess"
 	"github.com/crewlet/crewlet/internal/words"
@@ -158,6 +159,7 @@ func (v vendor) toFillIn(handle string) string {
 type Reads struct {
 	Connection string
 	Sender     *call.Caller
+	Asker      *ask.Asker // nil for a module without a program
 	Read       Lookup
 }
 
@@ -219,11 +221,7 @@ func (s *session) Options(_ context.Context, lane seataccess.Lane) (seataccess.O
 
 // FixedLevels is the module's levels, least access first ([seataccess.FixedLevels]).
 func (v vendor) FixedLevels(seataccess.Lane) []seataccess.Level {
-	var out []seataccess.Level
-	for _, l := range v.Module.Levels() {
-		out = append(out, seataccess.Level{ID: l.Value, Name: l.Label, Note: l.Note, Administers: l.Administers})
-	}
-	return out
+	return seataccess.ModuleLevels(v.Module)
 }
 
 // levelNamed is what a person calls the level of that value.

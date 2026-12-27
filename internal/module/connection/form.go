@@ -195,10 +195,20 @@ func (c *Connection) checked(agent string) []*module.Setting {
 
 // needs is every setting and kept value a check is made with, as a place names
 // it: what its request names, what signs it, and what decides whether one of
-// them is asked at all.
+// them is asked at all. A program is told every answer and may sign with any, so
+// that is all but what only proves a delivery.
 func (c *Connection) needs(check *module.Check) map[string]bool {
 	needs := map[string]bool{}
-	if check == nil {
+	switch {
+	case check == nil:
+		return needs
+	case check.Asks():
+		for _, s := range c.Module.Company.Settings {
+			needs["company."+s.Name] = !c.proves("company." + s.Name)
+		}
+		for _, k := range c.Module.Company.Keeps {
+			needs["company."+k.Name] = true
+		}
 		return needs
 	}
 	var add func(places []string)

@@ -1858,7 +1858,7 @@ func companySurface(e *engine.Engine, boot *config.Bootstrap,
 		// written document is held to.
 		AgentSeatLimit: e.AgentSeatLimit,
 		// The modules' packages, which a write reads and keeps for the company.
-		Modules: e.Modules(),
+		Modules: e.Installs(),
 		// What whatever runs the engine withholds, which no write takes up
 		// (ADR-0209).
 		Withheld: engine.WithheldFeatures(e),

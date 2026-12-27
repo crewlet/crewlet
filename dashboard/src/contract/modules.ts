@@ -65,6 +65,8 @@ export interface ModuleAsks {
   tools: ModuleTool[];
   checks: ModuleCheck[];
   servers: string[];
+  /** It brings a program, which runs on the company's nodes and sends to its hosts. */
+  program: boolean;
 }
 
 /** One version of a module, and how the settings name it. */
