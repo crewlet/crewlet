@@ -209,7 +209,8 @@ func TestAReanchorRefusesEveryWayItCanBeWrong(t *testing.T) {
 				return in
 			}(),
 			guard: confirmed(),
-			names: "force flag",
+			names: "Nor is it known what this node had read, if its database was replaced since, nor which generation " +
+				"numbers other nodes have used. Re-run with the force flag",
 		},
 		"the trim's floor could not be read": {
 			in: func() statelog.ReanchorInputs {

@@ -19,8 +19,9 @@ import (
 // node of that generation, and a reanchor that makes them so asks first, by name ([Regained]).
 
 // MissedRecords are records of a log, From to To, that rows went on without. May is where nothing says which of them:
-// the record of the generation those rows went another way in was trimmed too. They hold the ones that generation Held,
-// which they stood in, or an earlier one wrote, so THE RECORDS THEMSELVES SAY IT once a restore brings them back.
+// the record of the generation those rows went another way in was trimmed too, or others read further along a tail that a
+// restore took ([reanchorRows.without]). In the first they hold the ones that generation Held, which they stood in, or an
+// earlier one wrote, so THE RECORDS THEMSELVES SAY IT once a restore brings them back.
 type MissedRecords struct {
 	From uint64 `json:"from"`
 	To   uint64 `json:"to"`
@@ -308,10 +309,15 @@ func (in ReanchorInputs) regaining(refusal error) error {
 
 // regainedSaid is refusal and lost, which the log holds again.
 func (in ReanchorInputs) regainedSaid(refusal error, lost SkippedRecords) error {
+	keep := ": it reads the log from its beginning, which gives up what only this node's rows hold"
+	if in.FirstSeq > 1 {
+		keep = fmt.Sprintf(", which gives up what only this node's rows hold. It takes the snapshot of a node that holds "+
+			"them. If there's none, run this verb again: with the flags it names then, it goes on from the log's first "+
+			"record, %d", in.FirstSeq)
+	}
 	return joined(refusal, fmt.Sprintf("%s holds %s by %s again that a trim had removed before this node's rows could read "+
 		"them, and that a restore brought back. These rows go on without them, so this reanchor makes them void on every "+
-		"node. The newest is %s, stored at %s. To keep them, stop this node, "+MoveAside+" and start it again: it reads the "+
-		"log from its beginning, which gives up what only this node's rows hold. Otherwise re-run with the discard flag, "+
-		"which gives them up for good", in.Stream, lost.count(), words.And(lost.Writers), *lost.Newest,
-		lost.Newest.StoredAt.UTC().Format(time.RFC3339Nano)))
+		"node. The newest is %s, stored at %s. To keep them, stop this node, "+MoveAside+" and start it again%s. Otherwise "+
+		"re-run with the discard flag, which gives them up for good", in.Stream, lost.count(), words.And(lost.Writers),
+		*lost.Newest, lost.Newest.StoredAt.UTC().Format(time.RFC3339Nano), keep))
 }

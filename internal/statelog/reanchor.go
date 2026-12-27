@@ -367,7 +367,7 @@ func (in ReanchorInputs) evictsNobody() bool {
 // evicts is whether an eviction of node from these rows counts. BELOW THE TRIM'S FLOOR too, where these are left behind
 // and the log still holds an earlier word on that node: the write is weighed against that record, and the floor is asked
 // about only where there is none ([Publisher.expectOnLog]). NOT WHERE THE LOG BEGINS PAST THESE ROWS: they never apply up to
-// that record, and the write is refused as behind.
+// that record, so an eviction from them keeps nothing that the force flag gives up.
 func (in ReanchorInputs) evicts(node string) bool {
 	return !in.evictsNobody() || in.belowFloor() && !in.Trimmed && !in.offLog() && in.Out == "" &&
 		len(in.ReanchoredPeers) > 0 && slices.Contains(in.Gated, node)
@@ -1463,7 +1463,7 @@ func (in ReanchorInputs) permit(guard ReanchorGuard) (ReanchorPlan, error) {
 		if !in.RegisterReadable {
 			return ReanchorPlan{}, refuseReanchor("the positions register couldn't be read, " +
 				"so whether this is the most caught-up node is unknown, and " +
-				"whatever it didn't apply is what the fleet loses. Re-run with " +
+				"whatever it didn't apply is what the fleet loses. " + unasked + ". Re-run with " +
 				"the force flag if that's accepted")
 		}
 		if refusal := in.surpassed(); refusal != nil {
@@ -1572,6 +1572,10 @@ func (in ReanchorInputs) unnumbered() error {
 		"stand there, re-run with the force flag", in.Stream)
 }
 
+// unasked is what else nobody can say without the positions register, so that the force flag goes past it.
+const unasked = "Nor is it known what this node had read, if its database was replaced since, nor which generation " +
+	"numbers other nodes have used"
+
 // permitFollowing is [PermitReanchor] for the REPLACED case, once no peer that counts is as far:
 // what is lost for good is all there is to accept, since the generation is open already.
 func (in ReanchorInputs) permitFollowing(guard ReanchorGuard) (ReanchorPlan, error) {
@@ -1586,8 +1590,8 @@ func (in ReanchorInputs) permitFollowing(guard ReanchorGuard) (ReanchorPlan, err
 	}
 	if !in.RegisterReadable && !guard.Force {
 		return ReanchorPlan{}, refuseReanchor("the positions register couldn't be read, so whether another node " +
-			"stands in that generation is unknown, whose rows this node would take. Re-run in a minute, or with " +
-			"the force flag if none does")
+			"stands in that generation is unknown, whose rows this node would take. " + unasked + ". Re-run in a " +
+			"minute, or with the force flag if none does")
 	}
 	if discards := in.Discarding(); discards != nil && !guard.Discard {
 		return ReanchorPlan{}, discards

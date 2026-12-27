@@ -2793,7 +2793,7 @@ confirmation means *I looked at the thing I am re-anchoring*, which a verb feedi
 stamped into its configuration (`crewlet.created_at`), which a snapshot
 restore keeps.
 
-The five cases are where the log is followed **from**:
+The six cases are where the log is followed **from**:
 
 - **recreated**: the stream is not the one this node's rows are keyed to, so it
   is followed from its first surviving record;
@@ -2821,6 +2821,10 @@ The five cases are where the log is followed **from**:
   refuses unless you pass `-discard`. It does so in the *recreated* case too, and
   counts once more after its own record is on the log. On a long log the count
   can take a minute or more before the command answers;
+- **passed**: it is the same stream, and a trim has removed the next record this
+  node's rows would read, as after an older backup was put back. It is followed
+  from its first surviving record, over the rows this node has. What lay between
+  is lost, so the verb names it and refuses unless you pass `-force`;
 - **replaced**: it is the same stream, in a generation that is open already and
   that no other node left holds, and this node's rows are from before it. Either
   its [database was replaced](../guides/retention.md#after-this-nodes-database-was-replaced)

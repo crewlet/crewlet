@@ -884,7 +884,7 @@ func TestALossAcceptedOnceIsNotAskedAboutAfterFewerRows(t *testing.T) {
 // database is started empty and has them.
 //
 // Mutations: look for what rows lack from the log's end alone; leave the ranges out of the generation record; ask
-// again though a record that says so stands on the log.
+// again though a record that says so stands on the log; say of a log a trim shortened that it is read from its beginning.
 func TestWhatATrimHadTakenIsAskedAboutOnceARestoreBroughtItBack(t *testing.T) {
 	t.Parallel()
 	story := func(t *testing.T) (a *fleetNode, past *fleetNode) {
@@ -950,6 +950,19 @@ func TestWhatATrimHadTakenIsAskedAboutOnceARestoreBroughtItBack(t *testing.T) {
 		a.replaced(nil)
 		a.sync()
 		a.hasRooms("room-1", "room-2", "room-3", "room-4", "room-5")
+	})
+	t.Run("started empty, and the log begins later by now", func(t *testing.T) {
+		t.Parallel()
+		a, _ := story(t)
+		a.w.trimmedTo(2)
+		a.staysOutUnasked(`holds 1 record by "a" again`, "with the flags it names then, it goes on from the log's first record, 2.")
+		a.replaced(nil)
+		a.sync()
+		if _, err := a.reanchorsAs(true, false, true); err != nil {
+			a.w.fails("a can't go on from the log's first record: %v", err)
+		}
+		a.sync()
+		a.hasRooms("room-2", "room-3", "room-4", "room-5")
 	})
 }
 
