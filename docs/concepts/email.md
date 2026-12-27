@@ -61,7 +61,7 @@ A direction that is left out keeps its default, which for a role's `email_budget
 
 ### Room for the answer
 
-An email is taken only while the budgets for sending, the company's and the agent's, still have room for its answer. That place is kept until an answer goes out, the agent says that none is needed, or whoever wrote gets a fixed sentence after a day. So an answer goes out on the fullest day, and what nobody waits for goes after it.
+An email is taken only while the budgets for sending, the company's and the agent's, still have room for its answer. That place is kept until an answer goes out, the agent says that none is needed, or whoever wrote gets a fixed sentence after a day. So an answer goes out on the fullest day, and what nobody waits for goes after it. One answer can be for several emails of a thread, and so can the sentence.
 
 ### When a budget is used up
 
@@ -85,9 +85,11 @@ These come on top of the budgets and are no settings.
 | First emails, to outsiders who have not written | 5 a day for each agent, 20 for the company, one to the same person until they answer |
 | A mail domain that has only begun to send | 50 a day, and half as many more after every three days on which it sent. After 24 such days the company's budget alone counts |
 
-**A domain that nobody knows** is one where nobody is a person of the company, one of its systems or an outsider whom an agent has answered. A mail service that gives anybody an address, such as Gmail, never counts as one: there each address stands for itself. After three emails in 30 days that the checks stopped, a writer is refused for seven days, and so is everybody at a domain that nobody knows. It never happens to the company's own people or its systems.
+An email that its server brings again counts once. If the writer's name, the subject or the text has changed, the checks have to read it anew, and it counts as another one.
 
-**Outsiders whom no agent has answered yet** use at most half of each budget for received emails, so that they never take the last of it from everybody else.
+**A domain that nobody knows** is one where nobody is a person of the company, one of its systems or an outsider whom an agent has answered. A mail service that gives anybody an address, such as Gmail, never counts as one: there each address stands for itself. Where a service gives each customer a name below its own domain, such as `onmicrosoft.com`, each of those names is a domain for itself. After three different emails in 30 days that the checks stopped, a writer is refused for seven days, and so is everybody at a domain that nobody knows. It never happens to the company's own people or its systems.
+
+**Outsiders whom no agent has answered yet** use at most half of each budget: of what may be received, and of the places for an answer. So they never take the last of it from everybody else.
 
 ## Turning it on
 

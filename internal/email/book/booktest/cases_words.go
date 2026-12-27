@@ -24,6 +24,7 @@ var wordCases = []suiteCase{
 	{"AStoppedSystemIsHeld", aStoppedSystemIsHeld},
 	{"WhatARuleRefusesIsOneLine", whatARuleRefusesIsOneLine},
 	{"AnEmailToSeveralHearsOneWord", anEmailToSeveralHearsOneWord},
+	{"NobodyHasSomebodyElsesEmailRefused", nobodyHasSomebodyElsesEmailRefused},
 }
 
 // A server brings an email again after each "later", and also where it never heard our yes.
@@ -534,14 +535,39 @@ func anEmailToSeveralHearsOneWord(w *world) {
 	}
 
 	good := w.mail(tom, "maya")
-	w.take(ruled(good, "no_proof"))
-	taken := w.accepted(w.take(fine(to(good, "maya", "ben"))))
-	if taken.Agent != "ben" {
-		w.Fatalf("it is %s's to answer", taken.Agent)
-	}
+	other := to(good, "ben")
+	other.Writer.Proof = "dkim" // over another server of his
+	w.take(says(good, email.WordSpam))
+	taken := w.accepted(w.take(fine(other)))
 	for name, s := range map[string]email.Standing{"look": w.look(to(good, "maya", "ben")), "take": w.take(ruled(to(good, "maya", "ben", "carl"), "no_proof"))} {
 		if s.State != email.StateAccepted || s.ID != taken.ID {
 			w.Errorf("%s: refused for one and taken for another, it is %s", name, words(s))
 		}
+	}
+}
+
+// Somebody has an email that Tom wrote to him too, and brings it for an agent before Tom's
+// own server does: without a proof, so that a rule refuses it, or with something odd around it,
+// so that the models do. A NO IS FOR WHAT WAS ASKED, and Tom's own email is judged by itself.
+func nobodyHasSomebodyElsesEmailRefused(w *world) {
+	for name, first := range map[string]func(a email.Arrival) email.Arrival{
+		"a rule": func(a email.Arrival) email.Arrival { return ruled(a, "no_proof") },
+		"the models": func(a email.Arrival) email.Arrival {
+			a.Facts = []email.Fact{{Name: "an answer goes to another address", Value: "eve@other.example"}}
+			return says(a, email.WordSpam)
+		},
+	} {
+		own := w.mail(tom, "maya")
+		no := w.take(first(again(own)))
+		if s := w.take(first(again(own))); no.State != email.StateRefused || s.ID != no.ID {
+			w.Errorf("refused by %s it is %s, and then %s", name, words(no), words(s))
+		}
+		if s := w.look(own); s.State != "" || s.Word != "" || s.Room.May != email.MayYes {
+			w.Errorf("after a no of %s to somebody else Tom's own email stands %s", name, words(s))
+		}
+		if m := w.accepted(w.take(fine(own))); m.Agent != "maya" {
+			w.Errorf("%s has Tom's email", m.Agent)
+		}
+		w.is(no.ID, email.StateRefused)
 	}
 }

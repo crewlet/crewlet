@@ -123,9 +123,9 @@ type arriving struct {
 	wordKey string
 	agents  []string       // whom it was written to, each once
 	about   map[string]Row // of an agent, the email of ours that this is a notice about
-	// known is, of an agent, the row this email has: the one that says what became of it, or
-	// else the one that keeps what was said to this very question. One email can have more of
-	// those, since it may come under another name each time.
+	// known is, of an agent, the row this email has: the one with which it was taken, or else
+	// the one of this very question. It can have more of those, since it may come under
+	// another name each time, or be brought by somebody else without a proof.
 	known     map[string]Row
 	others    []Row // the rows it has for agents it was not written to this time
 	named     []Row // the emails it names, the last one first
@@ -163,19 +163,26 @@ func arrive(v View, l Limits, a email.Arrival) (*arriving, error) {
 	if err != nil {
 		return nil, err
 	}
+	question := t.wordKey
+	if a.Kind != email.KindMail || a.Rule != "" {
+		question = "" // no model is asked, and the row says so
+	}
 	for _, r := range rows {
 		t.isCounted = t.isCounted || t.counted(r)
-		old, known := t.known[r.Keys.Agent]
+		_, known := t.known[r.Keys.Agent]
 		switch {
-		case r.State == email.StateChecked && r.Keys.Word != t.wordKey: // another question
+		case !wasTaken(r) && r.Keys.Word != question: // a no, or a "later", is for what was asked
 		case !slices.Contains(t.agents, r.Keys.Agent):
 			t.others = append(t.others, r)
-		case !known || old.State == email.StateChecked:
+		case wasTaken(r) || !known:
 			t.known[r.Keys.Agent] = r
 		}
 	}
 	return t, t.context()
 }
+
+// wasTaken is whether whoever brought r heard yes.
+func wasTaken(r Row) bool { return r.State != email.StateChecked && r.State != email.StateRefused }
 
 // asked is whether a model was asked about this very arrival.
 func (t *arriving) asked() bool { return len(t.a.Looks) > 0 }
@@ -503,9 +510,7 @@ func (t *arriving) count(r *Row) error {
 
 // answered is whether another agent has the email already and answers it.
 func (t *arriving) answered() bool {
-	has := func(r Row) bool {
-		return r.Reason != ReasonCopy && r.State != email.StateChecked && r.State != email.StateRefused
-	}
+	has := func(r Row) bool { return wasTaken(r) && r.Reason != ReasonCopy }
 	return slices.ContainsFunc(t.others, has) || slices.ContainsFunc(t.agents, func(a string) bool {
 		r, known := t.known[a]
 		return known && has(r)
@@ -599,10 +604,9 @@ func thread(ids []string) []string {
 // After too many in a day nothing is kept: whoever brought it hears the same.
 func (t *arriving) line(to email.State, reason string) (email.Standing, error) {
 	for _, agent := range t.agents {
-		if r, known := t.known[agent]; known && r.State != email.StateChecked {
+		if _, known := t.known[agent]; known {
 			continue
 		}
-		delete(t.known, agent)
 		r := t.of(agent)
 		r.Reason = reason
 		r.Keys.Word, r.Keys.Writer, r.Keys.Domain = "", "", ""
