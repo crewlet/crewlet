@@ -118,9 +118,9 @@ func (s *scanner) blanks() {
 
 func isDigit(c byte) bool { return '0' <= c && c <= '9' }
 
-// nameSign is whether c may stand in a name as it is. A NUL stands for a character that is
+// isNameByte is whether c may stand in a name as it is. A NUL stands for a character that is
 // none, and is one of a name as all are that are not ASCII.
-func nameSign(c byte) bool {
+func isNameByte(c byte) bool {
 	return 'a' <= c|0x20 && c|0x20 <= 'z' || isDigit(c) || c == '-' || c == '_' || c >= utf8.RuneSelf || c == 0
 }
 
@@ -132,7 +132,7 @@ func (s *scanner) escapes(at int) bool {
 
 // inName is whether what stands at a place can go on a name.
 func (s *scanner) inName(at int) bool {
-	return at < len(s.css) && nameSign(s.css[at]) || s.escapes(at)
+	return at < len(s.css) && isNameByte(s.css[at]) || s.escapes(at)
 }
 
 // beginsName is whether a name begins at a place: not with a digit, nor with a hyphen that a
@@ -148,15 +148,19 @@ func (s *scanner) beginsName(at int) bool {
 }
 
 func (s *scanner) beginsNumber(at int) bool {
-	rest := s.css[at:min(len(s.css), at+3)]
-	rest = strings.TrimPrefix(strings.TrimLeft(rest[:1], "+-")+rest[1:], ".")
-	return rest != "" && isDigit(rest[0])
+	if s.css[at] == '+' || s.css[at] == '-' {
+		at++
+	}
+	if at < len(s.css) && s.css[at] == '.' {
+		at++
+	}
+	return at < len(s.css) && isDigit(s.css[at])
 }
 
 // name is the name that begins here, with its escapes read.
 func (s *scanner) name() string {
 	from := s.at
-	for s.at < len(s.css) && nameSign(s.css[s.at]) {
+	for s.at < len(s.css) && isNameByte(s.css[s.at]) {
 		s.at++
 	}
 	if !s.escapes(s.at) {
