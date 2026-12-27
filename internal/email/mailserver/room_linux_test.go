@@ -1,0 +1,214 @@
+package mailserver
+
+import (
+	"context"
+	"fmt"
+	"maps"
+	"net"
+	"net/netip"
+	"os"
+	"slices"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/crewlet/crewlet/internal/email/mailproof"
+	"github.com/crewlet/crewlet/internal/email/mailread"
+	"github.com/crewlet/crewlet/internal/email/smtptalk"
+	"github.com/crewlet/crewlet/internal/walled"
+)
+
+// heavy is an email that takes much of what its process may, with the DNS of its writer.
+type heavy struct {
+	job   Job
+	email func(t testing.TB) (string, map[string][]string)
+}
+
+// heaviest are the ones that take the most: of the ninety that mailproof and mailread were
+// measured with, whoever is the first in memory or in time, each as long as an email may be.
+var heaviest = map[string]heavy{
+	// Five signatures, for each of which the end of the body is looked for anew, and as many
+	// header lines as fit. It is the first in memory.
+	"a proof over nothing but line ends": {JobProof, func(t testing.TB) (string, map[string][]string) {
+		_, key := signed(t, aLetter)
+		return strings.Repeat("DKIM-Signature: v=1; a=ed25519-sha256; c=relaxed/relaxed; d=example.com; s=s; h=from:subject; bh=AAAA; b=AAAA\r\n", mailproof.MaxSignatures) +
+				"From: ada@example.com\r\n" + strings.Repeat("a:\r\n", 25_000) + "\r\n" + strings.Repeat("\r\n", mailread.MaxMessage/2-60_000) + "The end.\r\n",
+			map[string][]string{"TXT s._domainkey.example.com.": {key}}
+	}},
+	// The first in time: it asks for five keys, and gives its memory back each time.
+	"a proof with five keys": {JobProof, func(t testing.TB) (string, map[string][]string) {
+		_, key := signed(t, aLetter)
+		var signatures strings.Builder
+		records := map[string][]string{}
+		for n := range mailproof.MaxSignatures {
+			fmt.Fprintf(&signatures, "DKIM-Signature: v=1; a=ed25519-sha256; c=relaxed/relaxed; d=example.com; s=s%d; h=from:subject; bh=AAAA; b=AAAA\r\n", n)
+			records[fmt.Sprintf("TXT s%d._domainkey.example.com.", n)] = []string{key}
+		}
+		return signatures.String() + "From: ada@example.com\r\n\r\n" + strings.Repeat("\r\n", mailread.MaxMessage/2-500) + "The end.\r\n", records
+	}},
+	"names of files": {JobReading, func(testing.TB) (string, map[string][]string) {
+		part := "--b\r\nContent-Type: a/b" + strings.Repeat(";name=\u00e4", 11_000) + "\r\n\r\n"
+		return "Content-Type: multipart/mixed; boundary=b\r\n\r\n" + strings.Repeat(part, (mailread.MaxMessage-100)/len(part)), nil
+	}},
+	"a page of lines": {JobReading, func(testing.TB) (string, map[string][]string) {
+		return "Content-Type: text/html\r\n\r\n<pre>" + strings.Repeat("x\r\n", (mailread.MaxMessage-100)/3), nil
+	}},
+}
+
+// THE HEAVIEST EMAIL FITS INTO WHAT ITS PROCESS MAY TAKE, or honest ones that are half as
+// heavy would come close to being refused.
+func TestTheWorstMessageFitsItsRoom(t *testing.T) {
+	for _, name := range slices.Sorted(maps.Keys(heaviest)) {
+		h := heaviest[name]
+		t.Run(name, func(t *testing.T) {
+			email, records := h.email(t)
+			z := &resting{zone: dns(records), t: t}
+			s := opened(t, Options{Names: z})
+			if raceBuild { // which computes ten times as long, and has room of its own ([walled.Hold])
+				s.limits = map[Job]limit{h.job: {memory: limits[h.job].memory, cpu: 10 * limits[h.job].cpu}}
+			}
+			if _, err := opens(t, s, h.job, email); err != nil {
+				t.Errorf("it is %v", err)
+			}
+			for name := range records {
+				if !slices.Contains(z.questions(), name) {
+					t.Errorf("a signature is not looked at: the DNS is asked %q", z.questions())
+				}
+			}
+			if h.job == JobProof && z.gaveBack < 100 {
+				t.Errorf("it waits for the DNS with all but %d MiB of the most that it had, and others work meanwhile", z.gaveBack)
+			}
+		})
+	}
+}
+
+// resting is a DNS that looks at the process of a proof while that waits for an answer: at
+// what it holds, once it has computed over the email.
+type resting struct {
+	*zone
+	t        *testing.T
+	gaveBack int64 // in MiB, of the most that it had
+}
+
+func (r *resting) LookupTXT(ctx context.Context, name string) ([]string, error) {
+	if strings.HasPrefix(name, "_dmarc.") {
+		pid := processes()[0]
+		r.gaveBack = max(r.gaveBack, mebibytes(r.t, pid, "VmHWM")-mebibytes(r.t, pid, "VmRSS"))
+	}
+	return r.zone.LookupTXT(ctx, name)
+}
+
+// about is what the kernel says of a process in one of its files.
+func about(t testing.TB, pid int, file string) string {
+	t.Helper()
+	text, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/" + file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(text)
+}
+
+// mebibytes is one of the lines about a process's memory.
+func mebibytes(t testing.TB, pid int, name string) int64 {
+	t.Helper()
+	_, is, _ := strings.Cut(about(t, pid, "status"), "\n"+name+":")
+	kib, err := strconv.ParseInt(strings.Fields(is)[0], 10, 64)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return kib >> 10
+}
+
+// taken is what a process took for its job.
+type taken struct {
+	room     int64 // of addresses, beside those it took to start, which is what [limit] counts
+	resident int64 // of this machine's memory, all in all
+	cpu      time.Duration
+}
+
+// measured has a process do a job, as [Server.start] does, and looks at it from outside
+// before it ends.
+func measured(t testing.TB, do order, conn *net.TCPConn, hear talk) taken {
+	t.Helper()
+	with := limits[do.Job]
+	p, err := walled.Start(t.Context(), walled.Command{Name: WorkerCommand, Memory: with.memory, CPU: with.cpu})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = p.Close() }()
+	pid := processes()[0]
+	started := mebibytes(t, pid, "VmSize")
+	ch, err := p.Open(t.Context(), conn)
+	if err == nil {
+		err = ch.Send(t.Context(), do)
+	}
+	if err == nil {
+		err = hear(t.Context(), ch)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Behind its name, which can hold anything: its state, and the ticks it has computed
+	// for are the 12th and 13th from there (proc_pid_stat(5)).
+	_, stat, _ := strings.Cut(about(t, pid, "stat"), ") ")
+	ticks := 0
+	for _, field := range strings.Fields(stat)[11:13] {
+		n, err := strconv.Atoi(field)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ticks += n
+	}
+	return taken{room: mebibytes(t, pid, "VmPeak") - started, resident: mebibytes(t, pid, "VmHWM"), cpu: time.Duration(ticks) * time.Second / 100}
+}
+
+// BenchmarkRoom is where [limits] and the package doc have their numbers from.
+func BenchmarkRoom(b *testing.B) {
+	report := func(b *testing.B, job func() taken) {
+		var most taken
+		for b.Loop() {
+			one := job()
+			most = taken{max(most.room, one.room), max(most.resident, one.resident), max(most.cpu, one.cpu)}
+		}
+		b.ReportMetric(float64(most.room), "MiB-room")
+		b.ReportMetric(float64(most.resident), "MiB-resident")
+		b.ReportMetric(most.cpu.Seconds(), "cpu-s")
+	}
+	for _, name := range slices.Sorted(maps.Keys(heaviest)) {
+		h := heaviest[name]
+		b.Run(strings.ReplaceAll(name, " ", "-"), func(b *testing.B) {
+			email, records := h.email(b)
+			report(b, func() taken {
+				do := order{Job: h.job, Size: int64(len(email))}
+				var hear talk = new(reading).hear
+				if h.job == JobProof {
+					do.Envelope = mailproof.Envelope{Client: netip.MustParseAddr(client), Helo: "mail.example.com", From: address(b, "ada@example.com")}
+					hear = (&proof{dns: asking(dns(records)), at: place{s: New(Options{})}}).hear
+				}
+				return measured(b, do, nil, func(ctx context.Context, ch *walled.Channel) error {
+					if err := give(ctx, ch, strings.NewReader(email)); err != nil {
+						return err
+					}
+					return hear(ctx, ch)
+				})
+			})
+		})
+	}
+	for _, encrypted := range []bool{false, true} {
+		b.Run(fmt.Sprintf("a-delivery,-encrypted-%t", encrypted), func(b *testing.B) {
+			email := strings.Repeat(strings.Repeat("x", 76)+"\r\n", smtptalk.MaxMessage/78)
+			report(b, func() taken {
+				its, mine := connected(b)
+				there := serves(mine, map[string]string{"EHLO": "250-mx.example.org\r\n250 STARTTLS"}, certified(b))
+				v := visiting{to: visit{Name: "out.example.com", To: address(b, "ann@example.org"), Plain: !encrypted}, email: strings.NewReader(email)}
+				took := measured(b, order{Job: JobDeliver, Visit: v.to}, its, v.hear)
+				if v.result.Outcome != smtptalk.Delivered || v.result.Encrypted != encrypted {
+					b.Fatalf("it comes to %+v", v.result)
+				}
+				there.hears()
+				return took
+			})
+		})
+	}
+}
