@@ -1042,7 +1042,7 @@ func TestASilenceThatMovesOnLeavesNobodyLast(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		r := newRig(t)
-		r.signInAll(3)
+		r.signInAll(asksAtOnce + 2)                    // more than one batch beside p0
 		moves := time.Now().Add(2*askAfter + 3*Tick/2) // the others are due at the next tick
 		r.issuer.answer = func(_ int, subject string) error {
 			if (subject == "p0") == time.Now().Before(moves) {
@@ -1051,8 +1051,8 @@ func TestASilenceThatMovesOnLeavesNobodyLast(t *testing.T) {
 			return nil
 		}
 		r.stepFor(r.duty, 8*time.Hour)
-		if _, gone := r.ended["p0"]; gone || len(r.ended) != 2 {
-			t.Errorf("ended %v, want p1 and p2 alone", r.ended)
+		if _, gone := r.ended["p0"]; gone || len(r.ended) != asksAtOnce+1 {
+			t.Errorf("ended %v, want everybody but p0", r.ended)
 		}
 	})
 }
@@ -1505,7 +1505,7 @@ func TestAStoreThatTakesNoAnswerCostsNobody(t *testing.T) {
 // was silent first. Mutations: count such an answer as none; let the run go on over it.
 func TestALongStopAndAStoreThatTakesNoAnswerEndNobody(t *testing.T) {
 	t.Parallel()
-	for _, quiet := range []time.Duration{0, 9 * Tick} {
+	for _, quiet := range []time.Duration{0, handsOnAfter} {
 		t.Run(fmt.Sprint("silent for ", quiet), func(t *testing.T) {
 			t.Parallel()
 			synctest.Test(t, func(t *testing.T) {
@@ -1514,7 +1514,7 @@ func TestALongStopAndAStoreThatTakesNoAnswerEndNobody(t *testing.T) {
 				time.Sleep(12 * time.Hour)
 				all := []*Duty{r.duty, r.node(r.issuer, binding{})}
 				r.issuer.answer = silent
-				if quiet > 0 { // and the lease was away for a moment
+				if quiet > 0 { // to the tick at which silence would end them, the lease away for one
 					r.stepFor(r.duty, 2*Tick)
 					r.holder = all[1]
 					r.stepFor(r.duty, Tick)
