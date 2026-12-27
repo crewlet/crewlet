@@ -819,6 +819,7 @@ var harnessMemory = map[string]memoryStore{
 			"curator.py:105-106, read), and a box's config.yaml may turn one off as a person's own would; its " +
 			"memory and skill reviews are off on every finite turn, the run's `chat --query-file` (" +
 			"background_review.py:310-314, read; measured: no review request at either interval set to 1), " +
+			"though one may follow a turn Hermes opens itself (measured), " +
 			"and its curator's pass only in a gateway an hour old, which every run's end stops (gateway/run.py:" +
 			"4419,4450), so a run shorter than that never curates; both run once the run's background work " +
 			"outlives its turn (#2806, \"Background work outlives the turn\")",

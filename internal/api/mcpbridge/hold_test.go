@@ -86,7 +86,7 @@ func TestABoxAsksWhatToDoWithWorkStillRunning(t *testing.T) {
 		}
 	})
 	resp, body := postHold(t, endpoint, http.MethodPost,
-		`{"work":[{"id":"a1","kind":"subagent","name":"survey"}],"said":2,"tells":true,"steps_left":0,"later":1}`)
+		`{"work":[{"id":"a1","kind":"subagent","name":"survey"}],"said":2,"tells":true,"untold":["s9","","s 8"],"steps_left":0,"later":1}`)
 	var word mcpbridge.HoldWord
 	if err := json.Unmarshal([]byte(body), &word); err != nil || resp.StatusCode != http.StatusOK ||
 		word != (mcpbridge.HoldWord{Do: sandbox.HoldSay, Say: "choose", Said: 3}) {
@@ -95,8 +95,11 @@ func TestABoxAsksWhatToDoWithWorkStillRunning(t *testing.T) {
 	if resp, body = postHold(t, endpoint, http.MethodPost, `{"work":[]}`); resp.StatusCode != http.StatusOK {
 		t.Errorf("a report of nothing running answered %d %s", resp.StatusCode, body)
 	}
+	if len(got) != 2 || len(got[0].Untold) != 2 || !sandbox.ValidWorkID(got[0].Untold[1]) {
+		t.Fatalf("the session was told %+v, want what ended by two ids an agent can repeat", got)
+	}
 	want := []sandbox.HoldReport{{Work: []sandbox.HeldWork{{ID: "a1", Kind: sandbox.WorkSubagent, Name: "survey"}},
-		Said: 2, Tells: true}, {Work: []sandbox.HeldWork{}, StepsLeft: -1}}
+		Said: 2, Tells: true, Untold: []string{"s9", got[0].Untold[1]}}, {Work: []sandbox.HeldWork{}, StepsLeft: -1}}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("the session was told %+v, want %+v", got, want)
 	}

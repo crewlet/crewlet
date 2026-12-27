@@ -43,6 +43,8 @@ type holdReport struct {
 	Work  []sandbox.HeldWork `json:"work"`
 	Said  int                `json:"said"`
 	Tells bool               `json:"tells"`
+	// Untold is the ids of what ended and nobody told the agent of.
+	Untold []string `json:"untold"`
 	// StepsLeft is absent for a run with no cap.
 	StepsLeft *int `json:"steps_left"`
 	Deaf      bool `json:"deaf"`
@@ -142,7 +144,7 @@ func (b *Bridge) serveHold(w http.ResponseWriter, r *http.Request, opened *bindi
 func readHold(body []byte, key func() []byte) (sandbox.HoldReport, int, error) {
 	var in holdReport
 	if err := json.Unmarshal(body, &in); err != nil {
-		return sandbox.HoldReport{}, 0, fmt.Errorf("a report is a JSON object of work, said, tells, steps_left, deaf and working: %w", err)
+		return sandbox.HoldReport{}, 0, fmt.Errorf("a report is a JSON object of work, said, tells, untold, steps_left, deaf and working: %w", err)
 	}
 	named := slices.DeleteFunc(slices.Clone(in.Work), func(w sandbox.HeldWork) bool { return w.ID == "" })
 	for i, work := range named {
@@ -154,10 +156,21 @@ func readHold(body []byte, key func() []byte) (sandbox.HoldReport, int, error) {
 			named[i].Kind = sandbox.WorkUnknown
 		}
 	}
+	// What ended is known by the id it was listed under.
+	var untold []string
+	for _, id := range in.Untold[:min(len(in.Untold), sandbox.MaxHeldWork)] {
+		if id == "" {
+			continue
+		}
+		if !sandbox.ValidWorkID(id) {
+			id = sandbox.WorkID(id, key())
+		}
+		untold = append(untold, id)
+	}
 	left := -1
 	if in.StepsLeft != nil {
 		left = max(*in.StepsLeft, 0)
 	}
-	return sandbox.HoldReport{Work: named, Said: in.Said, Tells: in.Tells, StepsLeft: left,
+	return sandbox.HoldReport{Work: named, Said: in.Said, Tells: in.Tells, Untold: untold, StepsLeft: left,
 		Deaf: in.Deaf, Working: in.Working}, len(in.Work) - len(named), nil
 }

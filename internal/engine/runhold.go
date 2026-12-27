@@ -73,6 +73,9 @@ func (e *Engine) runHold(turnID, job, handle, shellLimit string, boundary proven
 					return mcpbridge.HoldWord{}, err
 				}
 			}
+			if len(answer.Untold) > 0 {
+				say = holdFinished(answer.Untold) + "\n" + say
+			}
 			word.Said, word.Say = answer.Said, say
 		case sandbox.HoldStop:
 			word.Why = answer.Why
@@ -112,6 +115,12 @@ func holdCheckOf(c *Company, handle string) time.Duration {
 		return (*config.SandboxProvider)(nil).HoldCheck()
 	}
 	return c.Config.Providers.Sandbox.HoldCheck()
+}
+
+// holdFinished tells an agent of work of its own that ended, whether during its
+// turn or since.
+func holdFinished(ids []string) string {
+	return "Work you started has finished: " + strings.Join(ids, ", ") + ". Read the result and go on with it."
 }
 
 // holdMessage is what the main agent is asked or told about the work it left
@@ -154,7 +163,7 @@ func holdMessage(a sandbox.HoldAnswer, work []sandbox.HeldWork, held time.Durati
 	}
 	switch a.Why {
 	case sandbox.WhyFinished:
-		b.WriteString("Finished since you ended your turn: " + strings.Join(a.Named, ", ") + ". Read the result and go on with it.\n")
+		b.WriteString(holdFinished(a.Named) + "\n")
 		if len(work) > 0 {
 			b.WriteString("Still running:\n")
 			still()

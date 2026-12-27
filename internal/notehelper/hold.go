@@ -70,11 +70,14 @@ type heldWork struct {
 }
 
 // holdReport is a report as it is posted, and holdWord its answer. Tells and
-// Deaf are the runner's ([holdConfig]), set as each is sent.
+// Deaf are the runner's ([holdConfig]), set as each is sent. Untold is the ids
+// of what ended before the agent rested, where the runner keeps its harness from
+// telling it: the engine's next note names them.
 type holdReport struct {
 	Work      []heldWork `json:"work"`
 	Said      int        `json:"said"`
 	Tells     bool       `json:"tells"`
+	Untold    []string   `json:"untold,omitempty"`
 	Deaf      bool       `json:"deaf,omitempty"`
 	StepsLeft *int       `json:"steps_left,omitempty"`
 	Working   bool       `json:"working,omitempty"`

@@ -298,9 +298,14 @@ class _Hooks:
 
 # How often what runs is read while a run may hold: one list of a few entries, and a shell's end is told as late.
 _HELD_LOOK_SECONDS = 0.5
-# How long after a failed model request of a turn of Hermes's own the gateway is asked whether the turn is over, and
-# between two asks: Hermes waits 2 s and more before it sends a request again, and each ask carries the history.
-_REST_ASK_SECONDS = 5.0
+# How long a turn Hermes had queued as the agent came to rest is waited for: it opens at once (measured), so two looks.
+_OPENS_SECONDS = 1.0
+# What follows a shell's id in a message that does not tell of its end: Hermes's own words for a heartbeat and a match.
+_TELLS_OF_AN_END = "(?! heartbeat #| matched watch pattern )"
+# How long nothing was heard of a turn of Hermes's own before the gateway is asked whether it is over: an unsaid end
+# follows the last thing heard at once. Each ask after that waits twice as long, for a turn at work may be silent for
+# as long as a command runs and each ask carries the history; the longest wait is as late as an end can be told.
+_REST_ASK_SECONDS, _REST_ASK_MOST_SECONDS = 5.0, 60.0
 # How much of a prompt's start names the turn it opened (_Held): Hermes may add to its end.
 _PROMPT_TOLD = 200
 
@@ -336,13 +341,17 @@ class _Held:
     in this process would let it go, so it is opened here once and kept.
 
     AS THE AGENT RESTS, THE ENGINE ALONE TELLS IT OF A COMMAND'S END: Hermes would open a turn for it that no client
-    streams, so each running command's end is marked as read, a private field of the registry's (the same in 0.23.3 to
-    1.1.1). Where a release has none, the agent may be told twice, and the state says so.
+    streams, so the end of each command that runs is marked as read, a private field of the registry's (the same in
+    0.23.3 to 1.1.1). So is that of each that ended before the rest with the agent still to be told, as it asked
+    (notify_on_complete): Hermes looks every five seconds, and the run could be over first. Those are "ended" in the
+    state until a turn opens with a message that names them, the engine's note or one Hermes had queued. A mark holds
+    for the rest alone: in the next turn Hermes tells of a command's end as it always does. Where a release has no such
+    field, the agent may be told twice, and the state says so.
 
     WHAT ELSE THE AGENT ASKED HERMES FOR IS LEFT TO IT: a matched line waits for the next turn, and a heartbeat, or a
-    command that ended during the turn, has 0.23.3 open a turn of its own (measured). No client streams it, so it is
-    written in settings["own"] as the client would have streamed it, for the run's script to add to the stream, between
-    a line that says what opened it and one with its answer.
+    command whose end Hermes saw during the turn, has 0.23.3 open a turn of its own (measured). No client streams it, so
+    it is written in settings["own"] as the client would have streamed it, for the run's script to add to the stream,
+    between a line that says what opened it and one with its answer.
 
     A TURN IS THE RUN'S WHERE THE SCRIPT HAS A PROMPT OPEN (settings["prompt"], which names the prompt's file and which
     the turn takes) and its message holds that prompt; every other is Hermes's own. Never by its words alone: a
@@ -352,7 +361,9 @@ class _Held:
         self.path, self.own_path, self.prompt = settings["state"], settings["own"], settings["prompt"]
         self.lock, self.guard = None, threading.Lock()
         self.running, self.held, self.own, self.steps = False, False, False, 0
-        self.said, self.untold, self.refused = None, "", 0.0
+        self.said, self.untold = None, ""
+        self.unheard, self.marked, self.rested = [], set(), 0.0
+        self.heard, self.asks = 0.0, 0  # when a turn of Hermes's own was last heard of, and the asks since
 
     def started(self, message):
         with self.guard:
@@ -363,13 +374,16 @@ class _Held:
                 threading.Thread(target=self._look, name="crewlet-held", daemon=True).start()
             given = self._given(message)
             if self.own and self.running:
-                self._end("")  # it failed for good, which Hermes does not say (failed), and the next turn is here
+                self._end("")  # it ended unsaid (_unsaid), and the next turn is here
             if self.running and not given:
                 return
-            self.running, self.held, self.own, self.refused = True, False, not given, 0.0
+            self.running, self.held, self.own = True, False, not given
+            self._hears()
+            named = message if isinstance(message, str) else json.dumps(message, default=str)
+            self.unheard = [s for s in self.unheard if not re.search(re.escape(s) + _TELLS_OF_AN_END, named)]
+            self._unmark()
             if self.own:
-                opened = message if isinstance(message, str) else json.dumps(message, default=str)
-                self._tell("crewlet.own_turn", text=opened[:_STREAM_SHOWS])
+                self._tell("crewlet.own_turn", text=named[:_STREAM_SHOWS])
             self._say()
 
     def _given(self, message):
@@ -385,6 +399,7 @@ class _Held:
         with self.guard:
             if not self.own or not self.running:
                 return
+            self._hears()
             name, call, args = kw.get("tool_name"), kw.get("tool_call_id"), kw.get("args")
             output = str(kw.get("result") or "")
             self._tell("tool_use", name=name, tool_call_id=call, input=args if isinstance(args, dict) else {})
@@ -405,18 +420,35 @@ class _Held:
                 self._tell("text", text=answer)
             self._tell("crewlet.own_answer", text=answer)
         if self.running:
-            self.running = False
+            self.running, self.rested = False, time.monotonic()
             self.held = bool(self._say())
 
     def counted(self):
         with self.guard:
-            self.steps, self.refused = self.steps + 1, 0.0
+            self.steps += 1
+            self._hears()
 
-    def failed(self):
-        """A model request failed. HERMES SAYS NO END OF A TURN THAT ENDS ON ONE (measured on 0.23.3). A client's own
-        exit tells the script; of a turn of Hermes's own nothing does, so _look asks the gateway from here on."""
+    def _hears(self):
+        self.heard, self.asks = time.monotonic(), 0
+
+    def _unsaid(self):
+        """Ends a turn of Hermes's own that is over and was not said to be. HERMES ANNOUNCES ONLY AN END ITS LOOP
+        COMES TO: none where a request failed for good, or its answers were cut at the length limit until it gave up
+        (measured on 0.23.3), nor by its other early ways out (read). A client's exit tells the script of the run's
+        own turns; of these nothing does, so the gateway is asked once nothing was heard for a while. IT ENDS ONLY WHERE
+        BOTH ITS ANSWERS SAY SO: no turn runs, and none is listed as started (_rests_async)."""
         with self.guard:
-            self.refused = time.monotonic() if self.own and self.running else 0.0
+            heard, asks = self.heard, self.asks
+            wait = min(_REST_ASK_SECONDS * 2 ** min(asks, 10), _REST_ASK_MOST_SECONDS)
+            if not self.own or not self.running or time.monotonic() - heard < wait:
+                return
+        rests = _rests()
+        with self.guard:
+            if self.heard != heard or not self.running:
+                return  # something was heard of it, or of the next, while the gateway was asked
+            self.asks += 1
+            if rests:
+                self._end("")
 
     def _tell(self, kind, **line):
         """One line of a turn of Hermes's own. guard held."""
@@ -426,19 +458,12 @@ class _Held:
     def _look(self):
         while True:
             time.sleep(_HELD_LOOK_SECONDS)
-            refused = self.refused
-            if refused and time.monotonic() - refused >= _REST_ASK_SECONDS:
-                rests = _rests()
+            try:
+                self._unsaid()
                 with self.guard:
-                    if self.refused == refused:  # nothing was heard of the turn while the gateway was asked
-                        self.refused = time.monotonic()
-                        if rests:
-                            self._end("")
-            with self.guard:
-                try:
                     self._say()
-                except Exception as err:  # the last state stands; the next look tries again
-                    logger.warning("crewlet: what the run left running could not be read (%s)", type(err).__name__)
+            except Exception as err:  # the last state stands; the next look tries again
+                logger.warning("crewlet: what the run left running could not be read (%s)", type(err).__name__)
 
     def _say(self):
         """Marks what runs where the agent rests, writes the state where it changed, and is what runs. guard held."""
@@ -447,12 +472,17 @@ class _Held:
         if registry is None:
             self.untold = "this Hermes Agent has no registry of background commands"
         else:
-            work = [{"id": p["session_id"], "command": p.get("command") or ""} for p in registry.list_sessions()
+            shells = registry.list_sessions()
+            work = [{"id": p["session_id"], "command": p.get("command") or ""} for p in shells
                     if p.get("status") == "running"]
             if not self.running:
-                self._mark(registry, [w["id"] for w in work])
-        state = {"running": self.running, "held": self.held or bool(work and not self.running), "steps": self.steps,
-                 "work": work, "untold": self.untold}
+                over = [p["session_id"] for p in shells if p.get("status") != "running" and p.get("notify_on_complete")]
+                self._mark(registry, [w["id"] for w in work], over)
+        # NOTHING IS ASKED UNTIL A TURN HERMES HAD QUEUED FOR ONE OF THEM WOULD HAVE OPENED: the engine would tell of
+        # it too.
+        opens = not self.running and bool(self.unheard) and time.monotonic() - self.rested < _OPENS_SECONDS
+        state = {"running": self.running, "opens": opens, "held": self.held or bool(work and not self.running),
+                 "steps": self.steps, "work": work, "ended": self.unheard, "untold": self.untold}
         if state != self.said:
             with open(self.path + ".next", "w", encoding="utf-8") as f:
                 json.dump(state, f)
@@ -460,14 +490,29 @@ class _Held:
             self.said = state
         return work
 
-    def _mark(self, registry, ids):
+    def _mark(self, registry, runs, over):
+        """Marks the end of each of runs, and of each of over nobody told the agent of, which is then told as ended."""
         try:
-            for shell in ids:
+            for shell in runs + over:
+                if registry.is_completion_consumed(shell):
+                    continue
                 registry._completion_consumed.add(shell)
                 if not registry.is_completion_consumed(shell):
                     raise AttributeError("_completion_consumed")
+                if shell in over:
+                    self.unheard = [*self.unheard, shell]
+                else:
+                    self.marked.add(shell)
         except AttributeError:
             self.untold = "this Hermes Agent tells its agent of a command's end itself, which cannot be kept back"
+
+    def _unmark(self):
+        """Takes back the marks of what ran as the agent rested and still runs. guard held."""
+        registry, marked, self.marked = _registry(), self.marked, set()
+        if registry is not None and marked:
+            for p in registry.list_sessions():
+                if p.get("status") == "running" and p["session_id"] in marked:
+                    registry._completion_consumed.discard(p["session_id"])
 
 
 def register(ctx):
@@ -563,10 +608,6 @@ def _hook_up(ctx, settings):
         # Of a turn that ended with no answer, or cut, this alone is said (read in 0.23.3); turn_ended came first else.
         if kw.get("session_id") and ours(kw["session_id"]):
             holding(_Held.ended, "")
-
-    def request_failed(**kw):
-        if kw.get("session_id") and ours(kw["session_id"]):
-            holding(_Held.failed)
 
     def turn_ended(**kw):
         session = kw.get("session_id")
@@ -693,7 +734,6 @@ def _hook_up(ctx, settings):
     ctx.register_hook("post_llm_call", turn_ended)
     if held:
         ctx.register_hook("on_session_end", session_ended)
-        ctx.register_hook("api_request_error", request_failed)
     ctx.register_hook("post_api_request", response)
     if settings.get("open"):
         requests = _OpenRequests(settings["open"])
@@ -944,7 +984,11 @@ async def _reach(stack, session):
 async def _rests_async(session):
     async with contextlib.AsyncExitStack() as stack:
         _, snapshot = await _reach(stack, session)
-    return (snapshot or {}).get("running") is False
+    # A turn is "started" in the session's queue from before its first hook until it is settled, its compactions and
+    # retries included; "running" alone is false of a live one while an earlier turn's outcome is unknown (read in
+    # 0.23.3 and 1.1.1).
+    return (snapshot or {}).get("running") is False and not any(
+        turn.get("status") == "started" for turn in snapshot.get("pending") or [])
 
 
 async def _steer_async(session, text, sent):

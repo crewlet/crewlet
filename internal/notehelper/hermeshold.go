@@ -14,15 +14,19 @@ import (
 
 // hermesState is what the runner's plugin says of its run in the file -state
 // names, whole each time it changes: whether the session has a turn, one of
-// Hermes's own included; whether a shell ran as its last turn ended; the model
-// responses the run has had; and the shells still running. The plugin holds a
+// Hermes's own included; whether one Hermes had queued as that ended may open yet;
+// whether a shell ran as its last turn ended; the model
+// responses the run has had; the shells still running; and the ids of those that
+// ended before the agent rested and it was not told of. The plugin holds a
 // lock on the file beside it ([hermesStateLock]) for as long as its gateway
 // lives.
 type hermesState struct {
 	Running bool         `json:"running"`
+	Opens   bool         `json:"opens"`
 	Held    bool         `json:"held"`
 	Steps   int          `json:"steps"`
 	Work    []hermesWork `json:"work"`
+	Ended   []string     `json:"ended"`
 }
 
 // hermesWork is one shell as Hermes's registry names it.
@@ -37,8 +41,8 @@ const hermesStateLock = ".lock"
 // runHermesHold is -adapter hermes-hold: run by a run's script each time its
 // client is over, it reports the shells the plugin lists (-state) to the hold
 // route (-hold-env) through the hold client ([holder.hold]) and prints what
-// codex-hold does ([handOver]). A run that left nothing running and was given
-// no note asks nothing: `none 0 0`. Hermes's own word of a shell's end is kept
+// codex-hold does ([handOver]). It asks as each turn is over, where nothing runs
+// too; one whose plugin heard no turn asks nothing: `none 0 0`. Hermes's own word of a shell's end is kept
 // from the agent by the plugin, so `tells` is false. A gateway gone took the
 // shells with it: the run's work is lost ([exitLost]) where it held some, else
 // there is none. -working is codex-hold's, and -once only says by its status
@@ -88,12 +92,11 @@ func runHermesHold(ctx context.Context, f flags, _ io.Reader, stdout, stderr io.
 // watchHermes says what the plugin's state says of the run to src, looking every
 // waitFirst rising to waitMost. A state it cannot read stands as it was last
 // read, and one never written is a run whose plugin heard no turn: nothing to
-// ask. THE LOCK IS READ BEFORE THE STATE, so a gateway seen gone has written
+// ask, as where its gateway ended with nothing running. THE LOCK IS READ BEFORE THE STATE, so a gateway seen gone has written
 // its last.
 func watchHermes(ctx context.Context, f flags, src *holdSource, pace pacing) {
 	var look time.Duration
 	var state hermesState
-	asked := f.said > 0
 	for {
 		gone := hermesGone(f.state + hermesStateLock)
 		read, err := readHermesState(f.state)
@@ -104,15 +107,15 @@ func watchHermes(ctx context.Context, f flags, src *holdSource, pace pacing) {
 			src.set(nil)
 			return
 		}
-		working := len(state.Work) > 0 || state.Running
-		asked = asked || state.Held || working
 		switch {
-		case gone && (working || state.Held):
+		case gone && (len(state.Work) > 0 || state.Running || state.Held):
 			src.fail(fmt.Errorf("%w: Hermes's gateway ended", errHoldSourceGone))
 			return
-		case gone || !asked:
+		case gone:
 			src.set(nil)
 			return
+		case state.Opens:
+			// Neither at rest nor at work yet, so nothing to say.
 		default:
 			src.set(state.report(f))
 		}
@@ -129,6 +132,9 @@ func (s hermesState) report(f flags) *holdReport {
 	r := &holdReport{Work: []heldWork{}, Said: f.said, Working: s.Running}
 	for _, w := range s.Work {
 		r.Work = append(r.Work, heldWork{ID: w.ID, Kind: "shell", Name: holdName(w.Command)})
+	}
+	if !s.Running {
+		r.Untold = s.Ended
 	}
 	if f.limit > 0 && !s.Running {
 		r.StepsLeft = new(max(f.limit-s.Steps, 0))

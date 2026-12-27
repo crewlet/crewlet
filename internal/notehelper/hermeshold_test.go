@@ -74,10 +74,11 @@ func (g *hermesGateway) says(t *testing.T, state string) {
 
 // WHAT A HERMES RUN REPORTS IS WHAT ITS PLUGIN LISTS: each shell by its id, its
 // command its name, the cap less the responses it has had, never below none; a
-// turn under way, Hermes's own included, as the agent at work, no steps said.
+// turn under way, Hermes's own included, as the agent at work, no steps said; and
+// at rest the shells that ended and the agent was not told of.
 //
 // Mutations, each red: leave out the shells; say the cap whole; go below none;
-// report a turn under way as rest.
+// report a turn under way as rest; leave out what ended; say it of a turn.
 func TestAHermesRunReportsWhatItsPluginLists(t *testing.T) {
 	t.Parallel()
 	work := []heldWork{{ID: "proc_1", Kind: "shell", Name: "make watch"}}
@@ -89,7 +90,8 @@ func TestAHermesRunReportsWhatItsPluginLists(t *testing.T) {
 		"at rest": {`{"held":true,"steps":3,"work":[{"id":"proc_1","command":"make watch"}]}`, 0, holdReport{Work: work, Said: 2}},
 		"capped":  {`{"held":true,"steps":3,"work":[{"id":"proc_1","command":"make watch"}]}`, 5, holdReport{Work: work, Said: 2, StepsLeft: new(2)}},
 		"past it": {`{"held":true,"steps":7,"work":[]}`, 5, holdReport{Work: []heldWork{}, Said: 2, StepsLeft: new(0)}},
-		"in turn": {`{"running":true,"steps":3,"work":[{"id":"proc_1","command":"make watch"}]}`, 5, holdReport{Work: work, Said: 2, Working: true}},
+		"in turn": {`{"running":true,"steps":3,"work":[{"id":"proc_1","command":"make watch"}],"ended":["proc_2"]}`, 5, holdReport{Work: work, Said: 2, Working: true}},
+		"ended":   {`{"work":[],"ended":["proc_2"]}`, 0, holdReport{Work: []heldWork{}, Said: 2, Untold: []string{"proc_2"}}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -105,15 +107,55 @@ func TestAHermesRunReportsWhatItsPluginLists(t *testing.T) {
 	}
 }
 
-// ONLY A RUN THAT HELD SOMETHING ASKS, and one whose gateway went with what it
-// held has lost it: nothing left running and no note given is no report, nor is
-// a plugin that heard no turn; a shell that ended before the first look, or a
-// note given, is still one.
+// NOTHING IS SAID WHILE A TURN HERMES HAD QUEUED MAY OPEN YET: the engine would tell
+// of the end that turn is for. The state is a pipe here, a new one for each reading, so
+// that the case knows it read.
 //
-// Mutations, each red: ask for a run that left nothing; ask nothing where the
-// shell has ended since; ask nothing after a note; take a gateway gone for one
-// at rest, or for a loss where nothing ran.
-func TestOnlyAHermesRunThatHeldSomethingAsks(t *testing.T) {
+// Mutation: report the state as rest.
+func TestAHermesRunSaysNothingWhileAQueuedTurnMayOpen(t *testing.T) {
+	t.Parallel()
+	g, src := newHermesGateway(t), newHoldSource()
+	piped := func() {
+		t.Helper()
+		if err := errors.Join(syscall.Mkfifo(g.state+".next", 0o600), os.Rename(g.state+".next", g.state)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// read waits until the state is read, answers that reading, and leaves a pipe for the next.
+	read := func() *os.File {
+		t.Helper()
+		f, err := os.OpenFile(g.state, os.O_WRONLY, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		piped()
+		return f
+	}
+	piped()
+	go watchHermes(t.Context(), flags{state: g.state, said: 2}, src, quickPacing)
+	at := read()
+	_, _ = at.WriteString(`{"opens":true,"work":[],"ended":["proc_2"]}`)
+	_ = at.Close()
+	at = read()
+	r, put, changed, err := src.now()
+	if put || err != nil {
+		t.Errorf("it reported %+v (%v), want nothing yet", r, err)
+	}
+	_, _ = at.WriteString(`{"work":[],"ended":["proc_2"]}`)
+	_ = at.Close()
+	changedWithin(t, changed)
+	if r, _, _, err = src.now(); err != nil || r == nil || !reflect.DeepEqual(r.Untold, []string{"proc_2"}) {
+		t.Errorf("at rest it reports %+v (%v), want proc_2 untold", r, err)
+	}
+}
+
+// A HERMES RUN ASKS AS ITS TURN IS OVER, where nothing runs too: its agent may
+// have chosen to wait for a shell that has ended. One whose plugin heard no turn
+// has nothing to ask, and one whose gateway went with what it held has lost it.
+//
+// Mutations, each red: ask nothing where nothing was left; ask where no turn was
+// heard; take a gateway gone for one at rest, or for a loss where nothing ran.
+func TestAHermesRunAsksAsItsTurnIsOver(t *testing.T) {
 	t.Parallel()
 	const none, asks, lost = "none", "asks", "lost"
 	for name, c := range map[string]struct {
@@ -122,7 +164,7 @@ func TestOnlyAHermesRunThatHeldSomethingAsks(t *testing.T) {
 		gone  bool
 		want  string
 	}{
-		"nothing left":         {`{"work":[]}`, 0, false, none},
+		"nothing left":         {`{"work":[]}`, 0, false, asks},
 		"no turn heard":        {"", 0, false, none},
 		"ended since the turn": {`{"held":true,"work":[]}`, 0, false, asks},
 		"after a note":         {`{"work":[]}`, 1, false, asks},

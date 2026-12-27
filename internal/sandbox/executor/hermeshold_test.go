@@ -2,6 +2,7 @@ package executor_test
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -65,7 +66,8 @@ class Registry:
     def __init__(self):
         self.shells, self._completion_consumed = {}, set()
     def list_sessions(self):
-        return [{"session_id": k, "command": c, "status": s} for k, (c, s) in self.shells.items()]
+        return [{"session_id": k, "command": c, "status": s, "notify_on_complete": True}
+                for k, (c, s) in self.shells.items()]
     def is_completion_consumed(self, shell):
         return shell in self._completion_consumed
 
@@ -80,12 +82,20 @@ def gateway():
     spec = importlib.util.spec_from_file_location("plugin", home + "/plugins/crewlet-runner/__init__.py")
     plugin = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(plugin)
-    plugin._REST_ASK_SECONDS = 0.1 if not os.path.exists(HOME + "/asked-late") else 3600
-    at_work = {"turn": False}
+    if os.path.exists(HOME + "/asked-late"):
+        plugin._REST_ASK_SECONDS = plugin._REST_ASK_MOST_SECONDS = 3600
+    else:
+        plugin._REST_ASK_SECONDS = 0.1
+    at_work = {"turn": False, "asked": 0}
 
     class Client:
         async def rpc(self, call, **kw):
-            return {"running": at_work["turn"]}
+            at_work["asked"] += 1
+            if at_work["asked"] == 3:
+                open(HOME + "/asked-thrice", "w").close()
+            if os.path.exists(HOME + "/one-unknown"):
+                return {"running": False, "pending": [{"status": "unknown"}] + [{"status": "started"}] * at_work["turn"]}
+            return {"running": at_work["turn"], "pending": []}
 
     @contextlib.asynccontextmanager
     async def connect(endpoint):
@@ -139,13 +149,19 @@ def gateway():
             fire("post_tool_call", tool_name=name, args=args, result=result, tool_call_id=call, status="ok")
             out += [{"type": "tool_use", "name": name, "tool_call_id": call, "input": args},
                     {"type": "tool_result", "name": name, "tool_call_id": call, "output": result, "is_error": False}]
-        if step.get("refused"):
-            fire("api_request_error")
         awaits(step.get("until"))
+        for shell in step.get("ends", []):
+            registry.shells[shell] = (registry.shells[shell][0], "exited")
+        if step.get("unwritten"):
+            moves = os.replace
+            def refused(*_):
+                os.replace = moves
+                raise OSError("no room for the state, once")
+            os.replace = refused
         if step.get("dies"):
             os._exit(0)
         if "say" not in step:
-            if not step.get("refused"):
+            if not step.get("unsaid"):
                 fire("on_session_end")
             return ""
         fire("post_llm_call", assistant_response=step["say"])
@@ -169,6 +185,8 @@ def gateway():
         conn.sendall(turn(step, json.loads(conn.makefile().readline())).encode())
         conn.shutdown(socket.SHUT_RDWR)
         conn.close()
+        if any(shell not in registry.__dict__.get("_completion_consumed", ()) for shell in step.get("ends", [])):
+            open(HOME + "/told-by-hermes", "w").close()
         for then in step.get("rest", []):
             awaits(then.get("when"))
             for shell in then.get("ends", []):
@@ -177,6 +195,10 @@ def gateway():
                     open(HOME + "/told-by-hermes", "w").close()
             if then.get("dies"):
                 os._exit(0)
+            if then.get("queued"):
+                with open(os.environ["CREWLET_HERMES_PLUGIN"]) as f, open(json.load(f)["held"]["state"]) as said:
+                    if not json.load(said)["opens"]:
+                        open(HOME + "/not-awaited", "w").close()
             if "own" in then:
                 turn(then["own"], then["own"]["message"])
     while True:
@@ -291,14 +313,76 @@ func TestAHeldHermesRunAsksTheEngineAndEndsOnItsWord(t *testing.T) {
 	}
 }
 
-// A HERMES RUN THAT LEAVES NOTHING RUNNING ASKS NOTHING and ends on its answer.
+// A HERMES RUN THAT LEAVES NOTHING RUNNING ASKS ONCE, for what its agent may have
+// chosen of a shell that has ended, and ends on its answer.
 //
-// Mutation: report every run.
-func TestAHermesRunThatLeavesNothingAsksNothing(t *testing.T) {
+// Mutation: report no run that left nothing.
+func TestAHermesRunThatLeavesNothingAsksOnce(t *testing.T) {
 	t.Parallel()
 	box, res, reports := heldHermes(t, sandbox.RunRequest{Brief: "go"}, `[{"say":"done"}]`, nil, endRun)
-	if len(reports) != 0 || len(hermesPrompts(t, box)) != 1 || !res.Success || res.Text != "done" {
+	if len(reports) != 1 || len(reports[0].Work) != 0 || len(reports[0].Untold) != 0 || len(hermesPrompts(t, box)) != 1 || !res.Success || res.Text != "done" {
 		t.Errorf("it reported %+v and collects %v, %q (%q)", reports, res.Success, res.Text, res.Error)
+	}
+}
+
+// A SHELL THAT ENDED BEFORE THE AGENT RESTED IS TOLD OF ONCE, by one side: the
+// engine, which is told what ended, where Hermes had not looked yet; Hermes, where
+// the turn it had queued for it opens. So is one that ran on at the rest and ended
+// in the engine's note's turn.
+//
+// Mutations, each red: leave out what ended; leave its end to Hermes too; keep it
+// as ended after a turn that named it; take a heartbeat's word for its end; say it
+// before a queued turn could open; leave the marks of a rest on.
+func TestAShellThatEndedBeforeTheRestIsToldOfOnce(t *testing.T) {
+	t.Parallel()
+	note := func(n int) string {
+		return fmt.Sprintf(`{"do":"say","say":"Work you started has finished: p1.","said":%d,"wait_seconds":300}`, n)
+	}
+	// Each turn after the first awaits its own beat, which takes an answer.
+	for name, c := range map[string]struct {
+		steps   string
+		answers []string
+		untold  [][]string
+		text    string
+	}{
+		"Hermes had not looked": {`[{"shells":{"p1":"make test"},"ends":["p1"],"say":"it runs"},{"until":"beat1","say":"it passed"}]`,
+			[]string{note(1), holdOn, finished}, [][]string{{"p1"}, nil}, "it passed"},
+		"Hermes had its turn queued": {`[{"shells":{"p1":"make test"},"ends":["p1"],"say":"it runs",
+			"rest":[{"queued":true,"own":{"message":"[Background process p1 completed]","until":"beat1","say":"it passed"}}]}]`,
+			[]string{holdOn, finished}, [][]string{nil}, "it passed"},
+		"Hermes had a heartbeat of it queued": {`[{"shells":{"p1":"make test"},"ends":["p1"],"say":"it runs",
+			"rest":[{"queued":true,"own":{"message":"[Background process p1 heartbeat #1]","until":"beat1","say":"it goes on"}}]},
+			{"until":"beat2","say":"it passed"}]`,
+			[]string{holdOn, note(1), holdOn, finished}, [][]string{{"p1"}, nil}, "it passed"},
+		"it ended in the note's turn": {`[{"shells":{"p1":"make test"},"say":"it runs"},{"until":"beat1","ends":["p1"],"say":"noted"},
+			{"until":"beat2","say":"it passed"}]`,
+			[]string{sayNote, holdOn, note(2), holdOn, finished}, [][]string{nil, {"p1"}, nil}, "it passed"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			beats := 0
+			box, res, reports := heldHermes(t, sandbox.RunRequest{Brief: "test it"}, c.steps,
+				func(mark func(string), _ int, r heldReportBody) {
+					if r.Working {
+						beats++
+						mark(fmt.Sprintf("beat%d", beats))
+					}
+				}, c.answers...)
+			if boxHolds(t, box, "told-by-hermes") {
+				t.Error("Hermes tells of the end as well")
+			}
+			if boxHolds(t, box, "not-awaited") {
+				t.Error("the run is at rest with a turn Hermes had queued still to open")
+			}
+			var untold [][]string
+			for _, r := range slices.DeleteFunc(slices.Clone(reports), func(r heldReportBody) bool { return r.Working }) {
+				untold = append(untold, r.Untold)
+			}
+			if !reflect.DeepEqual(untold, c.untold) || !res.Success || res.Text != c.text {
+				t.Errorf("at rest it told %q as ended and collects %v, %q (%q), want %q and %q", untold, res.Success, res.Text,
+					res.Error, c.untold, c.text)
+			}
+		})
 	}
 }
 
@@ -390,15 +474,16 @@ func TestATurnOfHermessOwnStandsWhereItOpened(t *testing.T) {
 }
 
 // A TURN OF HERMES'S OWN THAT ENDS WITH NO ANSWER ENDS: Hermes says so of one cut
-// short, and nothing of one whose request the model's provider refused, so the
-// gateway is asked. The run's agent is at rest again, not at work for good, and
-// the answer before that turn stands.
+// short, and nothing at all of one it gives up (its request refused, its answers cut
+// at the length limit), so the gateway is asked. The run's agent is at rest again,
+// not at work for good, and the answer before that turn stands.
 //
 // Mutations, each red: hear the end from post_llm_call alone; ask the gateway
-// nothing; end the turn on the refusal, which Hermes may send again.
+// nothing; let a state that could not be written once end the looks.
 func TestATurnOfHermessOwnWithNoAnswerEnds(t *testing.T) {
 	t.Parallel()
-	for name, own := range map[string]string{"cut": `"cut":true`, "refused": `"refused":true`} {
+	for name, own := range map[string]string{"cut": `"cut":true`, "unsaid": `"unsaid":true`,
+		"unsaid, its state unwritten once": `"unsaid":true,"unwritten":true`} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			_, res, reports := heldHermes(t, sandbox.RunRequest{Brief: "fan out"},
@@ -421,6 +506,40 @@ func TestATurnOfHermessOwnWithNoAnswerEnds(t *testing.T) {
 	}
 }
 
+// A TURN OF HERMES'S OWN THAT IS SILENT AND AT WORK GOES ON, however often the
+// gateway is asked meanwhile, as one running a long command is: its answer is the run's.
+//
+// Also where an earlier turn's outcome is unknown, for which the gateway calls the
+// session not running, whatever its queue has started.
+//
+// Mutations, each red: end it on its silence alone; end it whatever the gateway
+// says; go by its "running" alone.
+func TestASilentTurnOfHermessOwnGoesOn(t *testing.T) {
+	t.Parallel()
+	for name, before := range map[string]string{"alone": "", "after one of unknown outcome": "one-unknown"} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			_, res, reports := heldHermes(t, sandbox.RunRequest{Brief: "fan out"},
+				`[{"shells":{"p1":"make watch"},"say":"it runs","rest":[{"when":"go",
+				"own":{"message":"[heartbeat]","until":"asked-thrice","say":"done at last"}}]}]`,
+				func(mark func(string), n int, _ heldReportBody) {
+					if n == 1 {
+						if before != "" {
+							mark(before)
+						}
+						mark("go")
+					}
+				}, holdOn, holdOn, endRun)
+			if len(reports) != 3 || !reports[1].Working || reports[2].Working {
+				t.Errorf("it reported %+v; want rest, the turn at work, rest", reports)
+			}
+			if !res.Success || res.Text != "done at last" || strings.Contains(res.Transcript, "ended with no answer") {
+				t.Errorf("the run collects success %v, %q (%q):\n%s", res.Success, res.Text, res.Error, res.Transcript)
+			}
+		})
+	}
+}
+
 // A TURN OF HERMES'S OWN THAT FAILED UNSAID IS OVER AS THE NEXT TURN OPENS,
 // before the gateway was ever asked: its end stands ahead of the note's turn.
 //
@@ -428,7 +547,7 @@ func TestATurnOfHermessOwnWithNoAnswerEnds(t *testing.T) {
 func TestATurnOfHermessOwnThatFailedEndsAsTheNextOpens(t *testing.T) {
 	t.Parallel()
 	runner, box, route := heldHermesBox(t,
-		`[{"shells":{"p1":"make watch"},"say":"it runs","rest":[{"when":"go","own":{"message":"[heartbeat]","refused":true}}]},
+		`[{"shells":{"p1":"make watch"},"say":"it runs","rest":[{"when":"go","own":{"message":"[heartbeat]","unsaid":true}}]},
 		{"say":"after the note"}]`,
 		func(mark func(string), _ int, r heldReportBody) {
 			if r.Working {
@@ -491,15 +610,15 @@ func TestAHeldHermesRunEndedOnRequestSaysNoWorkWasLost(t *testing.T) {
 }
 
 // A HERMES THAT KEEPS NO REGISTRY OR NO MARK SAYS WHAT THE RUN GOES WITHOUT: with
-// no registry nothing is known to be left, so the run asks nothing; with no mark
-// it asks as ever, its agent perhaps told twice.
+// no registry nothing is known to be left, so it asks of nothing; with no mark it
+// asks as ever, its agent perhaps told twice.
 //
 // Mutation: leave either unsaid.
 func TestAHermesWithoutItsRegistrySaysWhatTheRunGoesWithout(t *testing.T) {
 	t.Parallel()
 	for lacks, c := range map[string]struct {
-		said  string
-		asked int
+		said string
+		left int
 	}{
 		"no-registry": {"this Hermes Agent has no registry of background commands", 0},
 		"no-mark":     {"tells its agent of a command's end itself", 1},
@@ -510,9 +629,10 @@ func TestAHermesWithoutItsRegistrySaysWhatTheRunGoesWithout(t *testing.T) {
 			plantFile(t, filepath.Join(box.Home(), lacks), "")
 			_, res := runToEnd(t, runner, box, sandbox.RunRequest{Brief: "go", Hold: route.url})
 			errs := boxFile(t, box, executor.PathsFor(box).Err())
-			if !res.Success || len(route.all()) != c.asked || strings.Count(errs, c.said) != 1 {
-				t.Errorf("the run ended %v (%q) with %d asks, want %d and its log to say once %q:\n%s",
-					res.Success, res.Error, len(route.all()), c.asked, c.said, errs)
+			asks := route.all()
+			if !res.Success || len(asks) != 1 || len(asks[0].Work) != c.left || strings.Count(errs, c.said) != 1 {
+				t.Errorf("the run ended %v (%q) with the asks %+v, want one of %d and its log to say once %q:\n%s",
+					res.Success, res.Error, asks, c.left, c.said, errs)
 			}
 		})
 	}

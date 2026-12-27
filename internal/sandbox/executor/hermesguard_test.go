@@ -838,7 +838,8 @@ func TestAHermesCheckThatCannotBeMadeIsSaidAndTakesNoOtherWithIt(t *testing.T) {
 				"def read_raw_config():\n    raise ValueError('invalid: a value of the file')\n")
 		}, said: []string{"was not checked for a launch switch, a server switched off or its tools filtered (ValueError)"}},
 		"the gateway's client gone": {moved: gone("hermes_cli/gateway_client.py"),
-			said: []string{"a message sent during the run waits for its review, since this Hermes Agent has no hermes_cli.gateway_client"}},
+			said: []string{"a message sent during the run waits for its review, and a turn Hermes opens itself and never says is " +
+				"over holds the run open, since this Hermes Agent has no hermes_cli.gateway_client"}},
 		"a function of the gateway's renamed": {moved: func(t *testing.T, bin string) {
 			executor.HermesRenamed(t, bin, "hermes_cli/gateway_runtime.py", "attachable")
 		}, said: []string{"has no hermes_cli.gateway_runtime.attachable"}},

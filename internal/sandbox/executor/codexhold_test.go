@@ -24,6 +24,8 @@ type heldReportBody struct {
 	Said    int                `json:"said"`
 	Tells   bool               `json:"tells"`
 	Working bool               `json:"working"`
+	// Untold is of the harness whose own word of an end its runner keeps back.
+	Untold []string `json:"untold"`
 	// StepsLeft is a capped run's at rest.
 	StepsLeft *int `json:"steps_left"`
 }
