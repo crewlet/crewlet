@@ -80,13 +80,13 @@
 //
 // # One message, one set of rules
 //
-// Each email of the company's has a return address of its own, which only who got it knows.
-// So what comes there needs no proof, which reports of failure often don't have, and no
-// check, since no agent reads a word of it: the book keeps that a report or an automatic
-// reply came. A report to any other address is an email like others.
+// Each email of the company's has a return address of its own, which nobody knows but
+// whoever got that one. So what comes there needs no proof, which reports of failure often
+// don't have, and no check, since no agent reads a word of it: the book keeps that a report
+// or an automatic reply came. A report to any other address is an email like others.
 //
-// What comes to postmaster is not turned away by a check, nor because its writer is shut
-// out: whoever was turned away by mistake can say so there (RFC 5321, section 4.5.1).
+// What comes to postmaster or abuse is not turned away by a check, nor because its writer is
+// shut out: whoever was turned away by mistake can say so there (RFC 5321, section 4.5.1).
 //
 // An agent's address beside one of these would be a way around the proof or the check. So a
 // recipient that is held to other rules than the first one hears "later", and gets the
