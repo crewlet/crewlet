@@ -71,8 +71,8 @@ type Identity struct {
 	Unproven bool
 
 	// Unasked reports that the session is an issuer's sign-in nobody can vouch for:
-	// nobody has asked the issuer about it for the hour and the grace, and nobody
-	// would have ended it either. The asking node's own reading, never a peer's.
+	// nobody has asked the issuer about it for the hour and the grace. The asking
+	// node's own reading, never a peer's.
 	Unasked bool
 
 	// Session and Person are the rows, each three-valued in its own right

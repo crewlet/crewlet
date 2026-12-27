@@ -58,10 +58,9 @@ type WatchOptions struct {
 	Now func() time.Time
 }
 
-// Watch is one node's view of whether anybody still asks the issuer again: where the
-// duty stops, its ends stop too, so every node judges the sessions by the last pass that
-// finished, and by what the issuer has answered since. [Watch.Serve] is one caller's, the
-// rest anybody's.
+// Watch is one node's view of whether anybody still asks the issuer again, by which it
+// judges the sessions: by the last pass that finished, and by what the issuer has
+// answered since. [Watch.Serve] is one caller's, the rest anybody's.
 type Watch struct {
 	o WatchOptions
 

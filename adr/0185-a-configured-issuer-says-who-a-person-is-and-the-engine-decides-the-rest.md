@@ -154,10 +154,10 @@ returning to the issuer.
   `sign_in.issuer_grace_seconds` (4 hours by default, at most
   `api.auth.limits.max_issuer_grace`, itself at most 24 hours), after which
   issuer sessions fail closed. The grace counts from the issuer's last yes, a
-  stop of the company's own nodes included. Where no node asks any more, nothing
-  ends them either, so each node reads when the last pass over the sign-ins
-  finished and, once that is as long ago, answers `503` to an issuer's session
-  whose sign-in the issuer hasn't confirmed since then either.
+  stop of the company's own nodes included. They fail closed where no node asks,
+  too: each node reads when the last pass over the sign-ins finished and, once
+  that is as long ago, answers `503` to an issuer's session whose sign-in the
+  issuer hasn't confirmed since then either.
   Machine tokens are not issuer sessions and keep
   working, so a pipeline survives an issuer outage.
 
