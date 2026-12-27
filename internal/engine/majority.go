@@ -171,7 +171,8 @@ func (b *BrokerNeedsNode) Why() string {
 	return words.And(why)
 }
 
-// settling is the sentence about those that just started after a stop that wasn't clean.
+// settling is the sentence about those that just started, and may still lose what a crash cost them. It names
+// no crash: the last stop may have been a clean one, too soon after it.
 func (b *BrokerNeedsNode) settling() string {
 	var names []string
 	longest, told := time.Duration(0), true
@@ -179,10 +180,10 @@ func (b *BrokerNeedsNode) settling() string {
 		names = append(names, s.Member)
 		longest, told = max(longest, s.Up), told && s.Up > 0
 	}
-	is := oneOr(names, " isn't known to have stopped cleanly before its last start", " aren't known to have stopped cleanly before their last start")
+	is := " may still drop messages after " + oneOr(names, "its", "their") + " last start"
 	if told {
 		up := words.Count(int((longest+time.Second-1)/time.Second), "second", "seconds")
-		is = oneOr(names, " started "+up+" ago", " started within the last "+up) + " and hadn't stopped cleanly"
+		is = oneOr(names, " started "+up+" ago", " started within the last "+up) + " and may still drop messages"
 	}
 	return words.AndMore(names, namesSaid) + is + ", so it can't be told yet whether " + oneOr(names, "its", "their") + " copies are whole"
 }
