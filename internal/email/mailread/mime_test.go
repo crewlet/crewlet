@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/crewlet/crewlet/internal/email/mailread"
+	"github.com/crewlet/crewlet/internal/email/smtptalk"
 )
 
 // lines is a message by its lines.
@@ -414,6 +415,18 @@ func TestAMessagePastALimitIsBroken(t *testing.T) {
 				t.Errorf("one past the limit is broken by %q, and not by %q", m.Broken, c.reason)
 			}
 		})
+	}
+}
+
+// TestTheLongestMessageHasRoomForOurOwnLine holds that a message as long as the server takes
+// one is read with the line that the server puts on top of it.
+func TestTheLongestMessageHasRoomForOurOwnLine(t *testing.T) {
+	t.Parallel()
+	const head = "Subject: x\r\n\r\n"
+	ours := "Received: " + strings.Repeat("a", 987) + "\r\n"
+	m := mailread.Read([]byte(ours + head + strings.Repeat("x", smtptalk.MaxMessage-len(head))))
+	if m.Broken != "" || m.Header.Subject != "x" {
+		t.Errorf("behind a line of %d bytes it is broken by %q", len(ours), m.Broken)
 	}
 }
 

@@ -15,8 +15,9 @@ import (
 // broken ([Message.Broken]), and what is longer than a later one is cut or left out.
 const (
 	// MaxMessage is how long a message may be, and so what its parts come to at most when
-	// they are decoded: 25 MB, the most that Gmail lets a person send.
-	MaxMessage = 25 << 20
+	// they are decoded: 25 MB, the most that Gmail lets a person send, and the line that
+	// whoever took it put on top, which is shorter than 1,000 bytes (smtptalk.MaxMessage).
+	MaxMessage = 25<<20 + 1_000
 	// MaxLevels is how deep parts may stand in one another. Postfix stops at 100
 	// (mime_nesting_limit), and a message forwarded ten times has about thirty.
 	MaxLevels = 100
