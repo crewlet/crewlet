@@ -28,10 +28,9 @@ import (
 //  4. The person and what they hold, whose work a request is ([scopeBlock]),
 //     then [instructionsBlock].
 //  5. The history window ([historyWindow]), each card a one-line summary.
-//  6. The question, after the page context fenced under the turn's boundary
-//     (source `page_context`, trust colleague: a screen's labels are names
-//     other people chose) and the ledger ([ledger.told]), never in the
-//     system prompt, whose cached bytes a change every question would spoil.
+//  6. The question, after the page context, fenced (source `page_context`, trust
+//     colleague: a screen's labels are names other people chose), and the ledger
+//     ([ledger.told]): new each time, they would spoil the cached system prompt.
 
 // identityRules is the assistant's standing instruction: ONE LINE A RULE, and
 // only what a tool's own words, its schema or a refusal does not say where it

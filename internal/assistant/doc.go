@@ -114,7 +114,8 @@
 // are constants, as a helper's run: the harness's own web and local tools are
 // turned off when the engine builds it, whatever the entry says. It reads
 // through the generic read of the API's own routes, and the web only through
-// the engine, at addresses the conversation was given. The images a question
+// the engine, at addresses the conversation was given: no longer in a box of its
+// own (ADR-0054), nor from a list of hosts (ADR-0151). The images a question
 // carries are handed to the model beside its prompt, where its harness takes
 // them.
 //
