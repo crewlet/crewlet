@@ -707,7 +707,7 @@ test("the settings Crewlet puts in a box name its files after its variables", ()
 // sets there, and a lane with nothing set says nothing at all.
 test("the settings Crewlet sets carry the lane's note on them, and nothing without settings", () => {
   const sre = neutralAnswer().seats[1]!.lanes[NEUTRAL_LANE.key]!;
-  const words = laneWords(NEUTRAL_LANE.key);
+  const words = laneWords(NEUTRAL_LANE);
   expect(boxSettingsFact(NEUTRAL_LANE, sre)).toEqual({
     settings: "VENDOR_TOKEN_FILE and .config/crewlet/token",
   });
@@ -734,7 +734,7 @@ test("a credential reads as issued at use, minted when, or provided externally",
   vi.setSystemTime(new Date("2026-11-10T12:00:00Z"));
   const now = Date.now();
   const issued = neutralAnswer().seats[1]!.lanes[NEUTRAL_LANE.key]!.observed;
-  const words = laneWords(NEUTRAL_LANE.key);
+  const words = laneWords(NEUTRAL_LANE);
   expect(credentialNote(NEUTRAL_LANE, issued, now)).toBe(", issued at use");
   expect(credentialNote(NEUTRAL_LANE, issued, now, { ...words, issued: "15 minutes" })).toBe(
     ", issued for 15 minutes at a time, at use",

@@ -3,7 +3,12 @@
  * from Set up to its connection. Nothing outside this file names it.
  */
 
-import type { AccessAnswer, AccessLaneKey, AccessSeatLane } from "~/contract/access.ts";
+import type {
+  AccessAnswer,
+  AccessLaneKey,
+  AccessOptions,
+  AccessSeatLane,
+} from "~/contract/access.ts";
 import type { IntegrationsAnswer } from "~/contract/integrations.ts";
 import type { ModuleRow } from "~/contract/modules.ts";
 import type { SetupRequirement, SetupSeatState, SetupToolState } from "~/contract/setup.ts";
@@ -191,11 +196,15 @@ function agentSetup(key: string, handle: string, standing: Standing): SetupSeatS
   };
 }
 
+/** What the engine says of a module that only signs in as accounts a person makes. */
+export const SIGNED_IN: Partial<AccessOptions> = { signed_in: true };
+
 /** Who is on at the connection, as the Agents tab asks: nothing to choose but on and off. */
 export function deskAccess(
   key: string,
   standings: Standings,
   levels?: typeof LEVELS,
+  says: Partial<AccessOptions> = SIGNED_IN,
 ): AccessAnswer {
   const lane = key as AccessLaneKey;
   return {
@@ -203,7 +212,7 @@ export function deskAccess(
     name: "Acme Desk",
     revision: "r1",
     syncing: false,
-    options: [{ lane, live: false, ...(levels ? { levels } : {}) }],
+    options: [{ lane, live: false, ...(levels ? { levels, levelled: true } : {}), ...says }],
     seats: Object.entries(standings).map(([handle, standing]) => ({
       handle,
       name: NAMES[handle] ?? handle,
