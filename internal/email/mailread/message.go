@@ -15,8 +15,9 @@ import (
 // broken ([Message.Broken]), and what is longer than a later one is cut or left out.
 const (
 	// MaxMessage is how long a message may be, and so what its parts come to at most when
-	// they are decoded: 25 MB, the most that Gmail lets a person send.
-	MaxMessage = 25 << 20
+	// they are decoded: 25 MB, the most that Gmail lets a person send, and the line that
+	// whoever took it put on top, which is shorter than 1,000 bytes (smtptalk.MaxMessage).
+	MaxMessage = 25<<20 + 1_000
 	// MaxLevels is how deep parts may stand in one another. Postfix stops at 100
 	// (mime_nesting_limit), and a message forwarded ten times has about thirty.
 	MaxLevels = 100
@@ -52,7 +53,7 @@ const (
 	// them the longest name there is and an address of 400 bytes.
 	maxPeople = 64 << 10
 	// maxTextJSON is what the copy may come to in JSON, where <, > and & take six bytes
-	// each. Text takes about what it is long, and one that is mostly such signs ends sooner.
+	// each. Text takes about what it is long, and one that is mostly those three ends sooner.
 	maxTextJSON = 240_000
 	// maxName is how many letters are kept of a name, of a file or of a person: what a
 	// line of the copy holds beside the rest of it.
@@ -80,7 +81,7 @@ type Message struct {
 // them: a From line is only a claim, and proving it is another package's work.
 type Header struct {
 	// MessageID, InReplyTo and References name messages, without the brackets around an
-	// ID. Each is of visible ASCII signs, so it can be written into a header line.
+	// ID. Each is of visible ASCII characters, so it can be written into a header line.
 	MessageID  string   `json:"message_id,omitempty" untrusted:"name"`
 	InReplyTo  []string `json:"in_reply_to,omitempty" untrusted:"name"`
 	References []string `json:"references,omitempty" untrusted:"name"`
@@ -119,9 +120,14 @@ type File struct {
 	// Holds is the name of the file inside it that it has its kind from, where it is an
 	// archive or an office file.
 	Holds string `json:"holds,omitempty" untrusted:"name"`
-	// Closed is whether it could not be looked through: an archive that is no zip, is past
-	// a limit or is damaged, or a message that can't be read.
+	// Closed is whether it is known to hold others that could not be looked at: it is an
+	// archive but no zip, or one that is damaged or past a limit, a page or a notebook with
+	// files in it, or a message that can't be read. One with a password is told by its Kind.
 	Closed bool `json:"closed,omitempty"`
+	// Sealed is whether it, or a file in it, is an archive that may have a password of which
+	// nobody here can tell: a RAR, a 7z and their like, or one that is an archive by its name
+	// alone. A zip says so itself, and has the Kind of it.
+	Sealed bool `json:"sealed,omitempty"`
 	// In is the nested message that it is a file of, as its place in [Message.Files]
 	// counted from 1. It is 0 for a file of the message itself.
 	In int `json:"in,omitempty"`
@@ -138,7 +144,9 @@ const (
 	KindText Kind = "text"
 	// KindPicture is a picture.
 	KindPicture Kind = "picture"
-	// KindDocument is a document that is opened to be read, such as PDF, Word or HTML.
+	// KindDocument is a document that is opened to be read, such as PDF, Word or HTML. A
+	// file that is packed in a PDF, in an RTF or in an office file of before 2007 is not
+	// looked for, and neither is a script in a PDF.
 	KindDocument Kind = "document"
 	// KindArchive is a file that holds other files, none of a worse kind as far as it
 	// could be looked through ([File.Closed]).
@@ -356,5 +364,5 @@ func isClean(text string) bool {
 	return seen == text && odd == oddity{}
 }
 
-// plainMarks makes the marks of a copy into signs that any text can have.
+// plainMarks makes the brackets of a copy into those that any text can have.
 var plainMarks = strings.NewReplacer(markOpen, "[", markShut, "]")

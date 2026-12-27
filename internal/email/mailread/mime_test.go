@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/crewlet/crewlet/internal/email/mailread"
+	"github.com/crewlet/crewlet/internal/email/smtptalk"
 )
 
 // lines is a message by its lines.
@@ -68,7 +69,7 @@ func TestMailThatProgramsReadAlikeIsRead(t *testing.T) {
 			text:    "one",
 		},
 		{
-			name: "a boundary with signs that ask for quotes",
+			name: "a boundary with characters that ask for quotes",
 			message: lines("Content-Type: multipart/mixed; boundary==_(a b)/?=:,c", "", "--=_(a b)/?=:,c", "", "one",
 				"--=_(a b)/?=:,c--"),
 			text: "one",
@@ -131,7 +132,7 @@ func TestMailThatProgramsReadAlikeIsRead(t *testing.T) {
 			text:    "one\n-- a\n--ab",
 		},
 		{
-			name:    "a boundary with a sign that is quoted",
+			name:    "a boundary with a character that is quoted",
 			message: lines(`Content-Type: multipart/mixed; boundary="a\\b"`, "", `--a\b`, "", "one", `--a\b--`),
 			text:    "one",
 		},
@@ -141,7 +142,7 @@ func TestMailThatProgramsReadAlikeIsRead(t *testing.T) {
 			text:    "one", signs: []mailread.SignKind{mailread.SignBrokenPart},
 		},
 		{
-			name:    "base64 with other signs in it",
+			name:    "base64 with other characters in it",
 			message: lines("Content-Transfer-Encoding: BASE64", "", "b2!5", "l ", "IGFuZCB0d28="),
 			text:    "one and two", signs: []mailread.SignKind{mailread.SignBrokenPart},
 		},
@@ -156,7 +157,7 @@ func TestMailThatProgramsReadAlikeIsRead(t *testing.T) {
 			text:    "one two", signs: []mailread.SignKind{mailread.SignBrokenPart},
 		},
 		{
-			name:    "base64 without its last signs",
+			name:    "base64 without its padding",
 			message: lines("Content-Transfer-Encoding: base64", "", "b25lIHR3bw"),
 			text:    "one two", signs: []mailread.SignKind{mailread.SignBrokenPart},
 		},
@@ -342,14 +343,19 @@ func TestMailThatTwoProgramsReadApartIsBroken(t *testing.T) {
 func TestTextsShareWhatIsRead(t *testing.T) {
 	t.Parallel()
 	of := func(head, text string) mailread.Message {
-		part := "--b\r\n" + head + "\r\n\r\n" + strings.Repeat(text+"\r\n", 200_000/(len(text)+2)) + "\r\n"
+		part := "--b\r\n" + head + "\r\n\r\n\u200b" + strings.Repeat(text+"\r\n", 200_000/(len(text)+2)) + "\r\n"
 		return mailread.Read([]byte("Content-Type: multipart/mixed; boundary=b\r\n\r\n" + strings.Repeat(part, 100) + "--b--\r\n"))
 	}
 	for name, m := range map[string]mailread.Message{
-		"texts": of("Content-Type: text/plain", "some words"), "pages": of("Content-Type: text/html", "<p>some words"),
+		"texts": of("Content-Type: text/plain", "some words"), "pages": of("Content-Type: text/html", "<p>some words and some more, so that it is not the tags that end first"),
 		"files": of("Content-Type: text/csv; name=a.csv", "some,words"),
 	} {
-		// Of 100 times 200 KB two megabytes are read, and all but what the copy has is missing.
+		// Of 100 times 200 KB two megabytes are read, so eleven are begun. The character that each
+		// begins with is counted where it is read.
+		if n := signOf(m, mailread.SignNoWidth).Count; n != 11 {
+			t.Errorf("%d of the %s are read", n, name)
+		}
+		// All but what the copy has is missing.
 		if got := missing(t, m); got < 13_000 || got > 19_500 {
 			t.Errorf("of the %s %d KiB are missing", name, got)
 		}
@@ -409,6 +415,18 @@ func TestAMessagePastALimitIsBroken(t *testing.T) {
 				t.Errorf("one past the limit is broken by %q, and not by %q", m.Broken, c.reason)
 			}
 		})
+	}
+}
+
+// TestTheLongestMessageHasRoomForOurOwnLine holds that a message as long as the server takes
+// one is read with the line that the server puts on top of it.
+func TestTheLongestMessageHasRoomForOurOwnLine(t *testing.T) {
+	t.Parallel()
+	const head = "Subject: x\r\n\r\n"
+	ours := "Received: " + strings.Repeat("a", 987) + "\r\n"
+	m := mailread.Read([]byte(ours + head + strings.Repeat("x", smtptalk.MaxMessage-len(head))))
+	if m.Broken != "" || m.Header.Subject != "x" {
+		t.Errorf("behind a line of %d bytes it is broken by %q", len(ours), m.Broken)
 	}
 }
 
