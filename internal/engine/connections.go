@@ -149,7 +149,8 @@ func (p *modulePass) run(
 	if err != nil {
 		return findings, reads, err
 	}
-	return append(findings, p.engine.unfiledTools(p.name, c.Module)...), reads, nil
+	findings = append(findings, p.engine.unfiledTools(p.name, c.Module)...)
+	return append(findings, p.engine.moduleServerFindings(ctx, c)...), reads, nil
 }
 
 // moduleReads is what a sync of the agents of c's shares with the rest of the

@@ -393,7 +393,7 @@ func unfiled(o mcpOutcome, surface *tools.Registry) ([]mcp.RefusedTool, []mcp.Sh
 		switch {
 		case !fromMCP:
 			refused = append(refused, mcp.RefusedTool{Name: t.Name(), Reason: mcp.NameBuiltin})
-		case server != o.server:
+		case server != o.server && !sameServer(entry, o.instance):
 			shadowed = append(shadowed, mcp.ShadowedTool{Name: t.Name(), By: server})
 		}
 	}
