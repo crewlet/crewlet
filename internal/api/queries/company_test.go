@@ -72,7 +72,7 @@ roles:
     llm: zulu
     integrations:
       slack:
-        enabled: false
+        enabled: true
         bot_token: "${TOK}"
         signing_secret: "${SIGN}"
     schedules:
@@ -2320,7 +2320,7 @@ units:
         llm: zulu
         integrations:
           slack:
-            enabled: false
+            enabled: true
             bot_token: "${SLACK_BOT_TOKEN_SWE}"
             signing_secret: "${SLACK_SIGNING_SECRET_SWE}"
     children:
@@ -2331,7 +2331,7 @@ units:
             llm: zulu
             integrations:
               slack:
-                enabled: false
+                enabled: true
                 bot_token: "${SLACK_BOT_TOKEN_SRE}"
 `
 	cfg, err := config.ParseCompany([]byte(doc))
