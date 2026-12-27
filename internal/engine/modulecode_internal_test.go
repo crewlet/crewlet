@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"context"
 	"log/slog"
 	"path/filepath"
 	"reflect"
@@ -13,6 +14,8 @@ import (
 	"github.com/crewlet/crewlet/internal/module/modulekeep"
 	"github.com/crewlet/crewlet/internal/module/moduletest"
 	"github.com/crewlet/crewlet/internal/module/pack"
+	"github.com/crewlet/crewlet/internal/queue/memory"
+	"github.com/crewlet/crewlet/internal/statelog"
 )
 
 // withForge is a revision of e's company that has the made-up forge installed, its package
@@ -72,12 +75,20 @@ func TestTheCodeHostsAreTheRevisions(t *testing.T) {
 	silent := strings.Replace(moduletest.Forge[:webhook]+moduletest.Forge[jobs:], "  keeps:\n    hook_token: {secret: true, make: token}\n", "", 1)
 	of := func(name, group string) string { return name + ": {module: forge, settings: {group: " + group + "}}" }
 	e.epoch.current.Store(withForge(t, e, "integrations: {"+of("forge", "acme")+"}\n", moduletest.Forge))
-	routing(t, e)
+	q := memory.New()
+	if err := q.Start(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	e.backends.Queue, e.mode = q, statelog.ModeNormal
+	if err := e.startInbound(t.Context(), e.Company()); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { e.stopNotifications(context.Background()) })
 	for _, c := range []struct {
 		when, integrations, definition string
 		reads                          map[string]string // a repository, and the connection it is read at
 	}{
-		{"at first", "", "", map[string]string{"acme/web": "forge", "acme-labs/web": ""}},
+		{"as the node starts", "", "", map[string]string{"acme/web": "forge", "acme-labs/web": ""}},
 		{"with a second one", "integrations: {" + of("forge", "acme") + ", " + of("forge_labs", "acme-labs") + "}\n", moduletest.Forge,
 			map[string]string{"acme/web": "forge", "acme-labs/web": "forge_labs"}},
 		{"with the first gone, and the other's owner another", "integrations: {" + of("forge_labs", "acme-tools") + "}\n", moduletest.Forge,
