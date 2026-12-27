@@ -306,7 +306,8 @@ type Claims interface {
 }
 
 // SpendClaims records that a one-time setup state was issued and spent: a
-// GitHub App manifest's state, a Slack install link's nonce. A [Claims] claim
+// GitHub App manifest's state, a Slack install link's nonce, the state of a
+// person's trip to an app (internal/api/trips). A [Claims] claim
 // in a bucket of its own, aged [MaxSpendClaimTTL], so a spent marker outlives
 // its state on any bucket leader. FAILS CLOSED, unlike [Claims]: a caller
 // that cannot learn whether a state was spent refuses it.
