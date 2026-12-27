@@ -16,6 +16,9 @@ type styles struct {
 	// old is whether the page is read by the rules of old (quirks mode): the case of a class
 	// does not count then, and a length needs no unit.
 	old bool
+
+	variables map[string][]token // what they are set to, or nil for one with several values
+	fillings  int                // how often one was put in its place
 }
 
 // rules are found by what the last part of their selectors names.
@@ -348,14 +351,14 @@ func (c *styleReader) line(name string, sets []declaration, own bool) ([]declara
 		value = c.take(value)
 	}
 	value = trimmed(value)
+	if len(value) > maxValue {
+		return sets, true
+	}
 	important := false
 	if n := len(value); n > 1 && value[n-1].is("important") {
 		if rest := trimmed(value[:n-1]); rest[len(rest)-1].kind == '!' {
 			value, important = trimmed(rest[:len(rest)-1]), true
 		}
-	}
-	if len(value) > maxValue {
-		return sets, true
 	}
 	for _, d := range c.to.declare(lowered(name), value) {
 		d.important = important
@@ -366,16 +369,37 @@ func (c *styleReader) line(name string, sets []declaration, own bool) ([]declara
 	return sets, true
 }
 
-// take adds the next token to value, and where it begins a block all of that. Of a value
-// that is too long the end is left out.
+// take adds the next token to value, and where it begins a block all of that. The brackets
+// that are missing at the end of a sheet are added. Of a value that is too long the end is
+// left out.
 func (s *scanner) take(value []token) []token {
-	from := s.at
-	s.skip(s.next())
-	part := scanner{css: s.css[:s.at], at: from}
-	for t := part.next(); t.kind != tokenEnd && len(value) <= maxValue; t = part.next() {
-		value = append(value, t)
+	var open []tokenKind // the brackets that have to come, the next one last
+	for t := s.next(); ; t = s.next() {
+		switch t.kind {
+		case '(', tokenFunction:
+			open = append(open, ')')
+		case '[':
+			open = append(open, ']')
+		case '{':
+			open = append(open, '}')
+		case tokenEnd:
+			if len(open) == 0 {
+				return value
+			}
+			t.kind = open[len(open)-1]
+			open = open[:len(open)-1]
+		default:
+			if len(open) > 0 && t.kind == open[len(open)-1] {
+				open = open[:len(open)-1]
+			}
+		}
+		if len(value) <= maxValue {
+			value = append(value, t)
+		}
+		if len(open) == 0 {
+			return value
+		}
 	}
-	return value
 }
 
 // atRule reads a rule such as @media, behind that word.

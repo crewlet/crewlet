@@ -35,15 +35,13 @@ func somePage(random *rand.Rand, tags int) string {
 	return b.String()
 }
 
-// newPage is source as it is read, and the tree of it: nil where the parser refuses one so
+// pageOf is source as it is read, and the tree of it: nil where the parser refuses one so
 // deep.
-func newPage(t testing.TB, source string) (*page, *html.Node) {
+func pageOf(t testing.TB, source string) (*page, *html.Node) {
 	t.Helper()
-	p := &page{
-		r: newReader(), places: map[string]int{}, plain: map[string]*start{}, whole: map[string][]html.Attribute{},
-	}
+	p := newPage(newReader())
 	p.read(source)
-	tree, err := html.Parse(strings.NewReader(p.out.String()))
+	tree, err := p.tree()
 	if err != nil {
 		return p, nil
 	}
@@ -82,7 +80,7 @@ func TestAPageIsReadAsTheParserReadsIt(t *testing.T) {
 			}
 			return n.Data + "#"
 		})
-		p, tree := newPage(t, source)
+		p, tree := pageOf(t, source)
 		if tree == nil {
 			t.Fatalf("%s\nis written too deep for the parser, which reads the page itself", source)
 		}
@@ -122,7 +120,7 @@ func TestATreeStaysSmall(t *testing.T) {
 			b.WriteString(strings.ReplaceAll(piece, "id=n", fmt.Sprintf("id=n%d-", i)))
 		}
 		b.WriteString(strings.Repeat("<p>x", 2_000))
-		p, tree := newPage(t, b.String())
+		p, tree := pageOf(t, b.String())
 		if tree == nil {
 			continue // the parser makes none of one so deep
 		}

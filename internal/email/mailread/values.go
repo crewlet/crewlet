@@ -1,7 +1,6 @@
 package mailread
 
 import (
-	"cmp"
 	"math"
 	"slices"
 	"strings"
@@ -238,19 +237,24 @@ func isBelow(value []token) bool {
 type color struct {
 	r, g, b, a float64
 	ink        bool // whether it is that of the letters, whichever they have
+	any        bool // whether it is one that this package can't work out
 }
 
-var white, black = color{1, 1, 1, 1, false}, color{0, 0, 0, 1, false}
+var white, black = color{r: 1, g: 1, b: 1, a: 1}, color{a: 1}
 
 // over is how c looks on what is behind it.
 func (c color) over(behind color) color {
 	mix := func(front, back float64) float64 { return front*c.a + back*(1-c.a) }
-	return color{mix(c.r, behind.r), mix(c.g, behind.g), mix(c.b, behind.b), 1, false}
+	return color{mix(c.r, behind.r), mix(c.g, behind.g), mix(c.b, behind.b), 1, false, c.any || behind.any && c.a < 1}
 }
 
 // contrast is how much two colors differ, from 1 for one and the same to 21 for black and
-// white, by the rule of WCAG 2 for the text of a page.
+// white, by the rule of WCAG 2 for the text of a page. One that is not known differs from
+// every other.
 func contrast(a, b color) float64 {
+	if a.any || b.any {
+		return 21
+	}
 	light := func(c color) float64 {
 		linear := func(v float64) float64 {
 			if v <= 0.04045 {
@@ -264,6 +268,10 @@ func contrast(a, b color) float64 {
 	return (max(la, lb) + 0.05) / (min(la, lb) + 0.05)
 }
 
+// newColors are the functions that give a color in another way than by red, green and blue
+// or by its hue.
+const newColors = " color color-mix contrast-color hwb lab lch light-dark oklab oklch "
+
 // colorOf reads a color. bare is whether the six digits of one need no # before them, as in
 // a page of old.
 func colorOf(value []token, bare bool) (color, bool) {
@@ -272,7 +280,10 @@ func colorOf(value []token, bare bool) (color, bool) {
 	}
 	t := value[0]
 	switch {
-	case t.kind == tokenFunction && value[len(value)-1].kind == ')':
+	case t.kind == tokenFunction && blockEnd(value, 0) == len(value):
+		if inside := trimmed(value[1 : len(value)-1]); isAmong(t.text, newColors) || len(inside) > 0 && inside[0].is("from") {
+			return color{a: 1, any: true}, len(inside) > 0
+		}
 		return colorIn(t.text, value[1:len(value)-1])
 	case len(value) != 1:
 		return color{}, false
@@ -287,12 +298,20 @@ func colorOf(value []token, bare bool) (color, bool) {
 			return hexColor(hex)
 		}
 	}
-	digits := cmp.Or(t.raw, t.text) // of a number, or of a name
+	digits := t.text
+	if t.kind == tokenNumber { // 00ff00 is one with a unit, and 1e3 none that stands for digits
+		if digits = t.raw; strings.Trim(t.raw[:len(t.raw)-len(t.text)], "0123456789") != "" {
+			return color{}, false
+		}
+	}
 	if bare && (t.kind == tokenName || t.kind == tokenNumber) && (len(digits) == 3 || len(digits) == 6) {
 		return hexColor(digits)
 	}
 	return color{}, false
 }
+
+// isAmong is whether a word is one of words, which have a blank around each.
+func isAmong(word, words string) bool { return word != "" && strings.Contains(words, " "+word+" ") }
 
 // colorIn reads what stands in the brackets of a function that is a color: rgb or hsl, in
 // the notation with commas, in which all parts are of one kind, or in the one without (CSS
@@ -361,7 +380,7 @@ func colorIn(function string, value []token) (color, bool) {
 	for i := range n {
 		n[i] = min(max(n[i], 0), 1)
 	}
-	return color{n[0], n[1], n[2], n[3], false}, true
+	return color{r: n[0], g: n[1], b: n[2], a: n[3]}, true
 }
 
 // inTurn are the parts of a color that is written without commas: three, and behind a slash
@@ -415,7 +434,8 @@ func splitAt(value []token, sign tokenKind) (parts [][]token) {
 	return append(parts, value[from:])
 }
 
-// angleOf reads an angle, in degrees.
+// angleOf reads an angle, in degrees. The functions of a transform take a 0 without a unit
+// for one as well.
 func angleOf(value []token) (float64, bool) {
 	if len(value) != 1 || value[0].kind != tokenNumber {
 		return 0, false
@@ -433,6 +453,10 @@ func angleOf(value []token) (float64, bool) {
 	}
 	return 0, n == 0 && value[0].text == ""
 }
+
+// isWide is whether a word is one that every property can be set to, and that nothing can be
+// called by.
+func isWide(word string) bool { return isAmong(word, " inherit initial revert revert-layer unset ") }
 
 // fromHSL is the red, green and blue of a color given by hue, saturation and lightness
 // (CSS Color, section 7.1).
@@ -468,7 +492,7 @@ func hexColor(hex string) (color, bool) {
 		}
 		parts[i] = float64(b) / 255
 	}
-	return color{parts[0], parts[1], parts[2], parts[3], false}, true
+	return color{r: parts[0], g: parts[1], b: parts[2], a: parts[3]}, true
 }
 
 // oldColor reads the color of an attribute such as bgcolor, which stands for one whatever

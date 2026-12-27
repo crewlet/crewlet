@@ -25,11 +25,9 @@ type step struct {
 
 // showPage writes on s what a person sees of a page.
 func (s *sheet) showPage(source string) {
-	p := &page{
-		r: s.r, places: map[string]int{}, plain: map[string]*start{}, whole: map[string][]html.Attribute{},
-	}
+	p := newPage(s.r)
 	p.read(source)
-	tree, err := html.ParseWithOptions(strings.NewReader(p.out.String()), html.ParseOptionEnableScripting(false))
+	tree, err := p.tree()
 	switch {
 	case err != nil:
 		// Elements stand in one another deeper than the parser goes.
@@ -37,10 +35,7 @@ func (s *sheet) showPage(source string) {
 		s.mark("which of these words a person sees could not be worked out")
 		s.showWords(p)
 	default:
-		if p.gather(tree, new(bool)); !p.styles.end() {
-			p.broken = "a page with more style rules than are read"
-		}
-		if p.broken != "" {
+		if p.gather(tree); p.broken != "" {
 			s.r.sign(SignBrokenPart, 1, p.broken)
 		}
 		w := &walk{sheet: s, page: p, ink: black}
@@ -147,7 +142,7 @@ func (w *walk) element(n *html.Node, up *look) {
 		return
 	}
 	if l.way != "" { // nothing in it takes room, whatever it says of itself
-		b = box{display: "inline", small: b.small}
+		b = box{display: "inline", narrow: b.narrow, low: b.low}
 	}
 	block, along := isBlock(b.display), w.along
 	switch {
@@ -199,7 +194,7 @@ func (w *walk) element(n *html.Node, up *look) {
 	case "tr":
 		w.row(n, &l)
 	case "iframe":
-		if l.hides(w.along) == "" && !b.small {
+		if l.hides(w.along) == "" && !b.narrow && !b.low {
 			w.mark("a page in a frame, which was not read")
 		}
 		w.inside(n, e, &l)
@@ -341,7 +336,7 @@ func (w *walk) picture(e *start, l *look, b *box) {
 		alt, _ = e.get("title")
 	}
 	way := l.hides(w.along)
-	if way == "" && b.small {
+	if way == "" && (b.narrow || b.low) {
 		way = SignNoRoom
 	}
 	if way != "" {

@@ -24,6 +24,7 @@ type look struct {
 	scale   float64  // and how many pixels of the page one of those has
 	line    length   // how high a line is, in letters or in pixels
 	flat    bool     // whether it stands in a box that is as high as its lines and cuts off the rest
+	high    bool     // whether the box says how high it is
 	x, y    float64  // how far it was moved from where it would stand
 	edge    float64  // where a box around it cuts off what is further to the right
 	fixed   bool     // whether it stands in the window, and does not move with the page
@@ -120,7 +121,8 @@ type box struct {
 	display string
 	above   bool    // whether an empty line stands before it, and
 	below   bool    // behind it
-	small   bool    // whether it has next to no width or height, if nothing in it makes it larger
+	narrow  bool    // whether it has next to no width, if nothing in it makes it wider,
+	low     bool    // and next to no height
 	margin  float64 // how far it moves what stands on its line from there on
 	free    bool    // whether it stands beside the lines around it, and not among them
 }
@@ -178,6 +180,10 @@ func (w *walk) styled(e *start) *sets {
 		s.put(&e.old[i], byAttribute)
 	}
 	w.match(e, &w.page.styles.of, s)
+	if !e.asked {
+		own, _ := e.get("style")
+		e.own, e.asked = w.page.styles.styleOf(own), true
+	}
 	for i := range e.own {
 		if d := &e.own[i]; d.word != "revert-layer" || d.important { // which gives way to the rules
 			s.put(d, byElement)
@@ -428,6 +434,9 @@ func (w *walk) letters(e *start, s *sets, l, up *look) {
 			l.cover *= s[of].n
 		}
 	}
+	if blur := s[cssFilter]; blur.says() && blur.x.in(l.size, screen) >= l.size/2 { // nothing of a letter is left
+		l.cover = 0
+	}
 	switch white := s[cssWhiteSpace]; {
 	case white.is("pre", "pre-wrap", "pre-line", "break-spaces"):
 		l.kept = true
@@ -536,7 +545,7 @@ func (w *walk) place(e *start, s *sets, l *look, b *box) {
 		} else {
 			l.y -= pxHigh(s, l, cssBottom)
 		}
-		b.small = free && isLeft && isRight && !s[cssWidth].says() && screen-left-right <= tiny
+		b.narrow = free && isLeft && isRight && !s[cssWidth].says() && screen-left-right <= tiny
 	}
 	// A margin of its whole width or less is how a column is put beside the one before it,
 	// and a cell of a table has none.
@@ -584,34 +593,35 @@ func pxHigh(s *sets, l *look, of property) float64 {
 func (w *walk) fit(e *start, s *sets, l *look, b *box, gone bool) {
 	// Less than half a letter of a line, or of its beginning, says nothing to anybody.
 	room := max(tiny, l.size/2)
-	high := false // whether it says how high it is
 	at := l.x + b.margin
 	if !isBlock(b.display) {
 		at += w.along
 	}
-	wide := l.edge
-	for _, of := range []property{cssWidth, cssHeight, cssMaxWidth, cssMaxHeight} {
-		size, ok := s.px(of, l.size, screen)
-		upright := of == cssHeight || of == cssMaxHeight
-		if !ok || upright && s[of].x.share != 0 { // a share of a height that is mostly not known
-			continue
-		}
-		if size <= room {
-			b.small = true
-		}
-		if upright {
-			high = high || size > room
-		} else {
-			wide = min(wide, at+size)
+	edge, high := at+screen, false
+	for _, of := range []property{cssWidth, cssMaxWidth} {
+		if size, ok := s.px(of, l.size, screen); ok {
+			b.narrow, edge = b.narrow || size <= room, min(edge, at+size)
 		}
 	}
-	// A line of text and a cell of a table are as large as what stands in them, and
-	// without overflow that is what a small box shows as well.
+	for _, of := range []property{cssHeight, cssMaxHeight} {
+		// A share of a height counts where that is known, and else in a page of old.
+		if size, ok := s.px(of, l.size, screenHigh); ok && (!s[of].share || l.high || w.page.styles.old) {
+			b.low, high = b.low || size <= room, true
+		}
+	}
+	l.high = high
+	// A line of text and a cell of a table are as large as what stands in them. What a
+	// small box does not cut off shows as well, and what it cuts off to one side it does to
+	// the other, unless it is by clip.
 	boxed := !b.inLine() && !strings.HasPrefix(b.display, "table")
-	cuts := func(of property) bool { return s[of].says() && !s[of].is("visible") }
-	if clips := cuts(cssOverflowX) || cuts(cssOverflowY) || e.tag == "marquee"; boxed && clips {
-		gone = gone || b.small
-		l.edge, l.flat = min(l.edge, at+screen, wide), !high
+	cuts := func(of, other property) bool {
+		return e.tag == "marquee" || s[of].says() && !s[of].is("visible") || s[other].is("hidden", "scroll", "auto", "overlay")
+	}
+	if boxed && cuts(cssOverflowX, cssOverflowY) {
+		l.edge, gone = min(l.edge, edge), gone || b.narrow
+	}
+	if boxed && cuts(cssOverflowY, cssOverflowX) {
+		l.flat, gone = !high, gone || b.low
 	} else if boxed && high {
 		l.flat = false
 	}

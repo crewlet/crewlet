@@ -50,7 +50,6 @@ type page struct {
 	r      *reader
 	out    strings.Builder
 	styles styles
-	title  string // of the first of them that has one
 	base   origin // where its links begin, by its <base> element
 	left   int    // how many bytes of its text were not read
 	broken string // why it is read more simply than a browser reads it, if it is
@@ -69,14 +68,27 @@ type page struct {
 	held, room, unsure int
 }
 
+func newPage(r *reader) *page {
+	p := &page{r: r, places: map[string]int{}, plain: map[string]*start{}, whole: map[string][]html.Attribute{}}
+	p.styles.variables = map[string][]token{}
+	return p
+}
+
+// tree is the page as the parser reads it, whose scripts don't run.
+func (p *page) tree() (*html.Node, error) {
+	return html.ParseWithOptions(strings.NewReader(p.out.String()), html.ParseOptionEnableScripting(false))
+}
+
 // start is what this package reads of a start tag. Whatever takes time that grows with the
 // tag is worked out here, once: the parser may open one element anew in every paragraph.
 type start struct {
 	element
 	attributes []html.Attribute
 	text       string        // what stands in an element that holds nothing but text
-	old, own   []declaration // what its attributes set of its style, and what its style does
-	leads      *link         // where it leads, once that was asked
+	old        []declaration // what its attributes set of its style
+	own        []declaration // and what its style sets, once that was asked
+	asked      bool
+	leads      *link // where it leads, once that was asked
 	// inside is whether it holds an earlier message, and behind whether all that stands
 	// behind it does.
 	inside, behind bool
@@ -495,7 +507,7 @@ func newStart(name string, attributes []html.Attribute, styles *styles) *start {
 		case "href":
 			s.link = name == "a" || name == "area"
 		case "style":
-			s.own = styles.styleOf(a.Val)
+			styles.learn(a.Val)
 		}
 		s.old = append(s.old, oldStyle(name, a.Key, a.Val)...)
 	}
@@ -518,38 +530,57 @@ func (p *page) startOf(n *html.Node) *start {
 	return s
 }
 
-// gather reads the styles of the page and the address that its links begin with, in the
-// order that they stand in under n: those of a template, or of a formula, count for nothing.
-func (p *page) gather(n *html.Node, based *bool) {
-	for c := range n.ChildNodes() {
-		switch {
-		case c.Type != html.ElementNode || c.Data == "template" && c.Namespace == "" || c.Data == "math":
-			continue
-		case c.Data == "base" && c.Namespace == "" && !*based:
-			if address, ok := p.startOf(c).get("href"); ok {
-				p.base, *based = originOf(address), true
+// gather reads the styles of the page and the address that its links begin with.
+func (p *page) gather(tree *html.Node) {
+	var sheets []string
+	based, title := false, ""
+	var in func(n *html.Node)
+	in = func(n *html.Node) {
+		for c := range n.ChildNodes() {
+			// Those of a template, or of a formula, count for nothing.
+			if c.Type != html.ElementNode || c.Data == "template" && c.Namespace == "" || c.Data == "math" {
+				continue
 			}
-		case c.Data == "style":
-			p.style(p.startOf(c), c)
+			if c.Data == "base" && c.Namespace == "" && !based {
+				if address, ok := p.startOf(c).get("href"); ok {
+					p.base, based = originOf(address), true
+				}
+			}
+			if c.Data == "style" {
+				if sheet := p.sheet(c, &title); sheet != "" {
+					sheets = append(sheets, sheet)
+				}
+			}
+			in(c)
 		}
-		p.gather(c, based)
+	}
+	in(tree)
+	for _, sheet := range sheets {
+		p.styles.learn(sheet) // before a rule asks for a variable
+	}
+	for _, sheet := range sheets {
+		p.styles.read(sheet)
+	}
+	if !p.styles.end() {
+		p.broken = "a page with more style rules than are read"
 	}
 }
 
-// style reads the sheet in a <style>, if it is one for this page. Of those with a title only
+// sheet is what stands in a <style>, if it is one for this page. Of those with a title only
 // the ones with the first title count (CSSOM, section 6.2).
-func (p *page) style(s *start, n *html.Node) {
+func (p *page) sheet(n *html.Node, first *string) string {
+	s := p.startOf(n)
 	kind, _ := s.get("type")
 	media, _ := s.get("media")
 	title, _ := s.get("title")
 	if kind != "" && lowered(kind) != "text/css" {
-		return
+		return ""
 	}
-	if p.title == "" {
-		p.title = title
+	if *first == "" {
+		*first = title
 	}
-	if !forScreen(media) || title != "" && title != p.title {
-		return
+	if !forScreen(media) || title != "" && title != *first {
+		return ""
 	}
 	text := s.text
 	for c := range n.ChildNodes() { // of one in a drawing
@@ -557,5 +588,5 @@ func (p *page) style(s *start, n *html.Node) {
 			text += c.Data
 		}
 	}
-	p.styles.read(text)
+	return text
 }
