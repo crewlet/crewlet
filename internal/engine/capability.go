@@ -116,9 +116,9 @@ func (e *Engine) capabilityFor(ctx context.Context, company *Company, handle, tu
 	snap := capability.Take(in)
 	// HOW THE SEAT ASKS FOR MORE is said from the builtins its turns are
 	// offered: request_access only to a seat that holds it (ADR-0214).
-	access := capability.YourAccessAskingNobody(snap)
-	if !asksNobody {
-		access = capability.YourAccess(snap, company.offeredBuiltins(ctx, handle, e.FleetTime()))
+	access := capability.YourAccess(snap, company.offeredBuiltins(ctx, handle, e.FleetTime()))
+	if asksNobody {
+		access = capability.YourAccessAskingNobody(snap)
 	}
 	reads, ok := e.accessReads()
 	if !ok {

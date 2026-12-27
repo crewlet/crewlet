@@ -704,11 +704,11 @@ loses whose work it is. An agent of few tools for email was refused with email i
 
 The engine alone tells the holder of an item that its blocker ended, that another item waits on it, that
 the pull request it waits for merged or that it went quiet, and the authors of a change that its head
-conflicts or may be merged. Each of these starts a turn, and carrying nobody, each made somebody's work
-the holder's own: an outsider's item that had waited came back as nobody's. So **the engine's record
-about an item carries whom the item is for**, by the pickup's own rule and read in the snapshot the
-record is decided on (internal/worklet's `toldFor`), and a mergeability carries whom its head was pushed
-for, off the revision's row, as a failed check of that head does.
+conflicts or may be merged. The engine asks for nobody, but each of these starts a turn on work that is
+somebody's, and an outsider's item that had waited would come back from one that carried nobody as its
+holder's own. So **the engine's record about an item carries whom the item is for**, by the pickup's own
+rule and read in the snapshot the record is decided on (internal/worklet's `toldFor`), and a mergeability
+carries whom its head was pushed for, off the revision's row, as a failed check of that head does.
 
 Two carry nobody still. A removed seat's lead is told of everything it left unassigned in one record,
 and each of those items may be for another. A broken landing is a person's override.

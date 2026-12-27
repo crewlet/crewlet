@@ -114,8 +114,8 @@ func messagesJoinTheirOwn(t *testing.T) {
 		"the engine's own record":     {wakeOrigin{engine: true}, []string{"bob's", "lead's"}},
 		"the seat's own check":        {wakeOrigin{requester: "swe", self: true}, []string{"bob's", "lead's"}},
 	} {
-		// WHAT THE RUN WORKS ON waits for it where it may not join; what it only read or
-		// wrote in is other work, beside which it starts a turn.
+		// WHAT THE RUN WORKS ON waits for it where it may not join; what it only wrote in,
+		// or its seat gave it, is other work, beside which it starts a turn.
 		for about, on := range map[string]struct {
 			set   func(*wakeOrigin)
 			stays string
@@ -123,7 +123,7 @@ func messagesJoinTheirOwn(t *testing.T) {
 			"its conversation":         {func(o *wakeOrigin) { o.conversation = "chat:C1" }, stayOtherWhom},
 			"its item":                 {func(o *wakeOrigin) { o.conversation, o.item = "chat:C2", item }, stayOtherWhom},
 			"a commit of its box":      {func(o *wakeOrigin) { o.conversation, o.commit = "chat:C2", "c0ffee" }, stayOtherWhom},
-			"one it read a message of": {func(o *wakeOrigin) { o.conversation = "chat:C7" }, stayOtherWork},
+			"one it read a message of": {func(o *wakeOrigin) { o.conversation = "chat:C7" }, stayOtherWhom},
 			"one its seat gave it":     {func(o *wakeOrigin) { o.conversation = "chat:C8" }, stayOtherWork},
 			"what it wrote":            {func(o *wakeOrigin) { o.conversation = change }, stayOtherWork},
 			"the seat, as a lead":      {func(o *wakeOrigin) { o.conversation = "chat:C9" }, stayOtherWork},

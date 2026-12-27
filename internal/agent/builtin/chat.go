@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -1004,9 +1005,7 @@ func (t *sendDM) CallForTurn(ctx context.Context, turn *turnctx.Turn,
 		return chatWriteFailure(ctx, SendDMTool, rejected, ""), nil
 	}
 	if said.Asks {
-		// THE OTHER SIDE OWES THE ANSWER, whomever the words name beside them.
-		if refused = wordsAskAPerson(SendDMTool, "asks", turn, append(said.Mentions[:len(said.Mentions):len(said.Mentions)],
-			to...)...); refused != nil {
+		if refused = wordsAskAPerson(SendDMTool, "asks", turn, slices.Concat(to, said.Mentions)...); refused != nil {
 			return *refused, nil
 		}
 	}

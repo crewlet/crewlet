@@ -63,18 +63,19 @@ func (e *Engine) mayJoin(handle string, run sandbox.PendingRun, evs ...*events.E
 }
 
 // heldApart is the runs of runs at work on what ev, from o, is about and which it may not
-// join ([joins]): in its conversation, on its item, or on a commit it speaks of. It waits
-// for them, since a second turn on that work would collide with the first, and then runs
-// as a turn of its own.
+// join ([joins]): in its conversation or answering there, on its item, or on a commit it
+// speaks of. It waits for them, since a second turn on that work would collide with the
+// first, and then runs as a turn of its own.
 //
-// NEVER FOR ONE THAT ONLY READ OR WROTE THERE, beside which it starts a turn as anything
-// else does: one line of news in somebody's own conversation with the seat would keep all
-// they write there waiting for as long as that run goes on.
+// NEVER FOR ONE THAT ONLY WROTE THERE, beside which it starts a turn as anything else does:
+// one line of news in somebody's own conversation with the seat would keep all they write
+// there waiting for as long as that run goes on. One that read a message there works it,
+// and no other run of the seat may ([sandbox.ErrConversationBusy]).
 func heldApart(runs []sandbox.PendingRun, ev *events.Event, o wakeOrigin, work map[string]runWork) []routed {
 	var out []routed
 	for _, run := range runs {
 		switch aboutRun(run, o, work[run.TurnID]) {
-		case ruleConversation, ruleCommit, ruleWorkItem:
+		case ruleConversation, ruleRead, ruleCommit, ruleWorkItem:
 			if !joins(ev, o, run) {
 				out = append(out, routed{run, ruleOtherWhom})
 			}
