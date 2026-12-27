@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/crewlet/crewlet/internal/agent/phase"
 	"github.com/crewlet/crewlet/internal/api/mcpbridge"
 	"github.com/crewlet/crewlet/internal/config"
 	coordmem "github.com/crewlet/crewlet/internal/coord/memory"
@@ -14,6 +15,7 @@ import (
 	"github.com/crewlet/crewlet/internal/httpx/httpxtest"
 	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/org"
+	"github.com/crewlet/crewlet/internal/providers/llm/harness"
 	"github.com/crewlet/crewlet/internal/runtoken"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/seataccess"
@@ -454,11 +456,11 @@ func TestBoxDefaultsSitBelowEveryLayerAPersonWrites(t *testing.T) {
 	seat := c.Org.AgentSeatByHandle("qa")
 	e := &Engine{}
 	defaults := []seataccess.BoxDefault{
-		{Kind: integration.KindExpo, Env: "CLI_ORG", Value: "org-1"},
-		{Kind: integration.KindExpo, Env: "CLI_PROJECT", Value: "project-1"},
-		{Kind: integration.KindExpo, Env: "CLI_ZONE", Value: "fr-par-1"},
-		{Kind: integration.KindExpo, Env: "CREWLET_AGENT_HANDLE", Value: "impostor"},
-		{Kind: integration.KindExpo, Env: "CLI_UNSET", Value: "${NOBODY_SETS_THIS}"},
+		{Kind: integration.KindExpo, Env: "CLI_ORG", Value: seataccess.BoxRef("org-1")},
+		{Kind: integration.KindExpo, Env: "CLI_PROJECT", Value: seataccess.BoxRef("project-1")},
+		{Kind: integration.KindExpo, Env: "CLI_ZONE", Value: seataccess.BoxRef("fr-par-1")},
+		{Kind: integration.KindExpo, Env: "CREWLET_AGENT_HANDLE", Value: seataccess.BoxRef("impostor")},
+		{Kind: integration.KindExpo, Env: "CLI_UNSET", Value: seataccess.BoxRef("${NOBODY_SETS_THIS}")},
 	}
 	step := []sandbox.SetupStep{{Name: "tools", Env: map[string]string{"CLI_PROJECT": "from-step"}}}
 	run := launchEnvironment(t.Context(), e, c, seat,
@@ -503,7 +505,7 @@ func TestTheLaunchSetsEveryNameAsTheDeclaredMergeWinsIt(t *testing.T) {
 	settings := &org.RoleSandbox{Env: map[string]string{"ALL": "seat", "OWN": "seat", "TAKEN": "seat",
 		"REF": "${REF_VALUE}", "GONE": "${GONE_VALUE}"},
 		Setup: []org.SandboxSetupStep{{Name: "mine", Env: map[string]string{"ALL": "mine", "STEPS": "mine"}}}}
-	boxDefaults := []seataccess.BoxDefault{{Kind: integration.KindGitHub, Env: "TAKEN", Value: "fake-token", Credential: true}}
+	boxDefaults := []seataccess.BoxDefault{{Kind: integration.KindGitHub, Env: "TAKEN", Value: seataccess.BoxRef("fake-token"), Credential: true}}
 
 	view := declaredEnv(seat, settings, defaults, boxDefaults)
 	won := map[string]string{}
@@ -527,5 +529,59 @@ func TestTheLaunchSetsEveryNameAsTheDeclaredMergeWinsIt(t *testing.T) {
 	}
 	if run.credentials["TAKEN"] != "fake-token" {
 		t.Errorf("credentials = %v, want the integration's TAKEN", run.credentials)
+	}
+}
+
+// boxFill is a [seataccess.BoxValue] that fills as it says.
+type boxFill struct{ seataccess.BoxFill }
+
+func (boxFill) String() string                                        { return "" }
+func (boxFill) Secret() bool                                          { return true }
+func (f boxFill) Fill(func(string) (string, bool)) seataccess.BoxFill { return f.BoxFill }
+
+// WHAT AN APP PUTS IN THE BOX OF AN AGENT ONCE IT HAS IT ALL: a value naming the
+// box's home waits for the box, one that carries a credential lies over every
+// layer all the same and is scrubbed, and an app that has nothing to give yet is
+// told and holds nothing up. Mutation: lay the home's credential with the settings,
+// and the entry's line wins; make what is left a gap, and the run is said to lack it.
+func TestAnAppsValuesAreLaidAsAnIntegrationsAre(t *testing.T) {
+	t.Setenv(config.HarnessHomeEnv, t.TempDir())
+	c := companyFor(t, `
+name: Acme
+providers:
+  sandbox: {fake: true}
+  llm:
+    claude: {model: claude-sonnet-5, auth: {mode: api-key, api_key: sk-ant-company}, env: {DESK_ARGS: the entry's}}
+roles:
+  - {name: Engineer, handle: eng, llm: claude}
+`)
+	seat := seatNamed(t, c, "Engineer")
+	member, err := c.Models.Head(seat, phase.Execute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	args := []string{"--key k1 --config ", "/.crewlet/apps/desk/a.json"}
+	run := launchEnvironment(t.Context(), &Engine{}, c, seat,
+		&org.RoleSandbox{Env: map[string]string{"DESK_ARGS": "a person's"}}, nil, []seataccess.BoxDefault{
+			{Kind: "desk", Env: "DESK_ARGS", Credential: true, Value: boxFill{seataccess.BoxFill{Text: args, Secrets: []string{"k1"}}}},
+			{Kind: "desk", Env: "DESK_NONE", Value: boxFill{}},
+			{Kind: "shop", Env: "SHOP_TOKEN", Credential: true, Value: boxFill{seataccess.BoxFill{Left: "Fill in its Token"}}},
+			{Kind: "shop", File: &seataccess.BoxFile{Path: "shop.json", Content: boxFill{seataccess.BoxFill{Left: "Fill in its Token"}}}},
+		})
+	if run.gap != nil || run.facts != nil || !maps.Equal(run.left, map[integration.Kind]string{"shop": "Fill in its Token"}) {
+		t.Errorf("gap %+v, facts %+v, left %v: want the shop told, and no gap", run.gap, run.facts, run.left)
+	}
+	if len(run.setup) > 0 || len(run.credentials) > 0 || len(run.defaults) > 0 {
+		t.Errorf("an app with nothing to give gave %v, %v and %v", run.setup, run.credentials, run.defaults)
+	}
+	if !slices.Contains(run.secrets, "k1") {
+		t.Error("the credential beside the path is not scrubbed")
+	}
+	made := newExecutorEnv(member.Provider.(*harness.Provider), run)
+	if !slices.Equal(made.homePaths["DESK_ARGS"], args) {
+		t.Errorf("DESK_ARGS waits for the box as %q, want %q", made.homePaths["DESK_ARGS"], args)
+	}
+	if over, set := made.env["DESK_ARGS"]; set {
+		t.Errorf("DESK_ARGS is laid over as %q", over)
 	}
 }

@@ -1,7 +1,7 @@
 package engine
 
 import (
-	"maps"
+	"reflect"
 	"slices"
 	"testing"
 	"time"
@@ -287,8 +287,9 @@ roles:
 	run := newExecutorEnv(member.Provider.(*harness.Provider), runEnv{env: map[string]string{}, defaults: map[string]string{
 		"CLOUD_REGION": "fr-par", "CLAUDE_CODE_USE_VERTEX": "1",
 		"ANTHROPIC_API_KEY": "sk-ant-integration", "CLI_ZONE": "fr-par-1",
-	}, homePaths: map[string]string{"CLI_TOKEN_FILE": ".config/crewlet/token", "CLAUDE_CODE_USE_VERTEX": ".config/crewlet/x"}})
-	if want := map[string]string{"CLI_TOKEN_FILE": ".config/crewlet/token"}; !maps.Equal(run.homePaths, want) {
+	}, homePaths: map[string][]string{
+		"CLI_TOKEN_FILE": {"", "/.config/crewlet/token"}, "CLAUDE_CODE_USE_VERTEX": {"", "/.config/crewlet/x"}}})
+	if want := map[string][]string{"CLI_TOKEN_FILE": {"", "/.config/crewlet/token"}}; !reflect.DeepEqual(run.homePaths, want) {
 		t.Errorf("the box file variables = %v, want %v: none under a sign-in name", run.homePaths, want)
 	}
 	if vars := run.entryVars; !slices.Contains(vars, "ANTHROPIC_API_KEY") || slices.Contains(vars, "CLI_ZONE") {

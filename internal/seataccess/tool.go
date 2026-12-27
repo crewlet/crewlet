@@ -7,7 +7,6 @@ import (
 	"strings"
 
 	"github.com/crewlet/crewlet/internal/config"
-	"github.com/crewlet/crewlet/internal/envref"
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/mcp/catalogue"
@@ -133,7 +132,7 @@ func ToolOf(c *config.Company, handle string, lane Lane, want Desired, have Obse
 // for a seat on at the lane, where the engine seals the kind's credentials
 // ([sealsSeats]). Nil otherwise, for a lane whose tool is a server, and for a
 // kind with no vendor.
-func boxCredentials(c *config.Company, lane Lane, handle string) map[string]string {
+func boxCredentials(c *config.Company, lane Lane, handle string) map[string]BoxValue {
 	vendor, ok := VendorOf(c, lane.Kind())
 	if !ok {
 		return nil
@@ -142,7 +141,7 @@ func boxCredentials(c *config.Company, lane Lane, handle string) map[string]stri
 }
 
 // laneCredentials is [boxCredentials] from cat, for role.
-func laneCredentials(c *config.Company, cat Catalog, role *config.Role, lane Lane) map[string]string {
+func laneCredentials(c *config.Company, cat Catalog, role *config.Role, lane Lane) map[string]BoxValue {
 	spec, ok := cat.Lane(lane)
 	if !ok || len(spec.BoxEnv) == 0 || role == nil || !sealsSeats(c, cat.Kind) {
 		return nil
@@ -151,9 +150,9 @@ func laneCredentials(c *config.Company, cat Catalog, role *config.Role, lane Lan
 		return nil
 	}
 	handle := strings.TrimSpace(role.IdentityKey())
-	out := make(map[string]string, len(spec.BoxEnv))
+	out := make(map[string]BoxValue, len(spec.BoxEnv))
 	for _, b := range spec.BoxEnv {
-		out[b.Env] = "${" + cat.SinkName(b.Field, handle) + "}"
+		out[b.Env] = BoxRef("${" + cat.SinkName(b.Field, handle) + "}")
 	}
 	return out
 }
@@ -168,12 +167,9 @@ func sealsSeats(c *config.Company, kind integration.Kind) bool {
 	return c.SeatCredentialMode(string(kind), false) == config.SeatCredentialEngine
 }
 
-// Credential reports whether f holds one of the seat's credentials, a whole
-// reference, rather than literal text, which is a setting ([BoxSet]).
-func (f BoxFile) Credential() bool {
-	_, whole := envref.Whole(f.Ref)
-	return whole
-}
+// Credential reports whether f holds one of the seat's credentials, which is
+// the integration's, rather than a setting, which is a person's ([BoxSet]).
+func (f BoxFile) Credential() bool { return f.Content.Secret() }
 
 // BoxOf is the seat with handle's box as lane's vendor fills it while the seat
 // has one of its lanes on ([BoxDefaults]): the credentials lane's tool reads
@@ -185,35 +181,33 @@ func BoxOf(c *config.Company, kind integration.Kind, lane Lane, handle string) *
 	if !ok {
 		return nil
 	}
-	return boxOf(c, vendor, lane, roleOf(c, handle))
+	role := roleOf(c, handle)
+	sets, _ := boxSets(c, role, VendorsOf(c))
+	return boxOf(sets[kind], laneCredentials(c, vendor.Catalog(), role, lane))
 }
 
-// boxOf is [BoxOf] for vendor and role.
-func boxOf(c *config.Company, vendor Vendor, lane Lane, role *config.Role) *Box {
-	set := vendorDefaults(c, role, vendor)
-	tool := laneCredentials(c, vendor.Catalog(), role, lane)
+// boxOf is [BoxOf] of what its vendor supplies, tool being what the lane's tool
+// reads of it.
+func boxOf(set BoxSet, tool map[string]BoxValue) *Box {
 	var lines []BoxLine
 	for _, name := range slices.Sorted(maps.Keys(tool)) {
-		lines = append(lines, BoxLine{Name: name, Value: tool[name], Tool: true})
+		lines = append(lines, BoxLine{Name: name, Value: tool[name].String(), Tool: true})
 	}
-	supplied := maps.Clone(set.Env)
+	supplied := map[string]string{}
+	for name, value := range set.Env {
+		supplied[name] = value.String()
+	}
 	for name, value := range set.Credentials {
 		if _, read := tool[name]; !read {
-			if supplied == nil {
-				supplied = map[string]string{}
-			}
-			supplied[name] = value
+			supplied[name] = value.String()
 		}
 	}
 	var files []BoxFileLine
 	for _, f := range set.Files {
-		files = append(files, BoxFileLine{Path: f.Path, Value: f.Ref, Rewritten: f.Rewritten})
+		files = append(files, BoxFileLine{Path: f.Path, Value: f.Content.String(), Rewritten: f.Rewritten})
 		if _, setting := set.Env[f.PathEnv]; f.PathEnv != "" && !setting {
 			// THE PATH AS EVERY BOX READS IT, from its home: the launch joins
 			// it onto the box's own, and a setting of the same name wins.
-			if supplied == nil {
-				supplied = map[string]string{}
-			}
 			supplied[f.PathEnv] = "~/" + f.Path
 		}
 	}
@@ -238,10 +232,10 @@ func boxOf(c *config.Company, vendor Vendor, lane Lane, role *config.Role) *Box 
 type BoxDefault struct {
 	Kind       integration.Kind
 	Env        string
-	Value      string
+	Value      BoxValue
 	Credential bool
 
-	// File is one of the vendor's [BoxSet.Files], with Env and Value empty.
+	// File is one of the vendor's [BoxSet.Files], with Env empty and Value nil.
 	File *BoxFile
 }
 
@@ -255,10 +249,10 @@ func BoxDefaults(c *config.Company, handle string) []BoxDefault {
 
 // boxDefaults is [BoxDefaults] over vendors.
 func boxDefaults(c *config.Company, handle string, vendors []Vendor) []BoxDefault {
-	role := roleOf(c, handle)
 	var out []BoxDefault
+	sets, _ := boxSets(c, roleOf(c, handle), vendors)
 	for _, v := range vendors {
-		set := vendorDefaults(c, role, v)
+		set := sets[v.Kind()]
 		for env, value := range set.Credentials {
 			out = append(out, BoxDefault{Kind: v.Kind(), Env: env, Value: value, Credential: true})
 		}
@@ -275,6 +269,80 @@ func boxDefaults(c *config.Company, handle string, vendors []Vendor) []BoxDefaul
 		return cmp.Or(cmp.Compare(ar, br), strings.Compare(ak, bk), strings.Compare(string(a.Kind), string(b.Kind)))
 	})
 	return out
+}
+
+// BoxClash is a variable that a connection would set in a seat's box and that By
+// has already: the box has one value, and the connection's other tools reach the
+// second account.
+type BoxClash struct {
+	Env      string
+	Kind, By integration.Kind
+}
+
+// BoxClashes is each [BoxClash] in the box of the seat with handle, by variable.
+func BoxClashes(c *config.Company, handle string) []BoxClash {
+	_, clashes := boxSets(c, roleOf(c, handle), VendorsOf(c))
+	return clashes
+}
+
+// boxSets is what each of vendors supplies to role's box, by its kind, less every
+// variable of a connection's that another has already, and those.
+//
+// AN INTEGRATION OF THE ENGINE'S OWN HAS IT FIRST, so installing an app changes
+// nothing an agent already had. Then the connection named like its module, which
+// is the company's main one, and then the first by name.
+func boxSets(c *config.Company, role *config.Role, vendors []Vendor) (map[integration.Kind]BoxSet, []BoxClash) {
+	rank := func(v Vendor) int {
+		connected, ok := connectionOf(c, v.Kind())
+		switch {
+		case !ok:
+			return 0
+		case connected.Module == "" || connected.Module == string(v.Kind()):
+			return 1
+		}
+		return 2
+	}
+	order := slices.Clone(vendors)
+	slices.SortStableFunc(order, func(a, b Vendor) int {
+		return cmp.Or(cmp.Compare(rank(a), rank(b)), strings.Compare(string(a.Kind()), string(b.Kind())))
+	})
+	sets, has := map[integration.Kind]BoxSet{}, map[string]integration.Kind{}
+	var clashes []BoxClash
+	for _, v := range order {
+		kind, set := v.Kind(), vendorDefaults(c, role, v)
+		connected := rank(v) > 0
+		take := func(vars map[string]BoxValue) {
+			for _, name := range slices.Sorted(maps.Keys(vars)) {
+				if by, taken := has[name]; taken && connected {
+					delete(vars, name)
+					clashes = append(clashes, BoxClash{Env: name, Kind: kind, By: by})
+				} else if !taken {
+					has[name] = kind
+				}
+			}
+		}
+		take(set.Credentials)
+		take(set.Env)
+		for _, f := range set.Files {
+			if _, taken := has[f.PathEnv]; f.PathEnv != "" && !taken {
+				has[f.PathEnv] = kind
+			}
+		}
+		sets[kind] = set
+	}
+	slices.SortFunc(clashes, func(a, b BoxClash) int {
+		return cmp.Or(strings.Compare(a.Env, b.Env), strings.Compare(string(a.Kind), string(b.Kind)))
+	})
+	return sets, clashes
+}
+
+// connectionOf is the company's connection of that name.
+func connectionOf(c *config.Company, kind integration.Kind) (config.Connection, bool) {
+	if c == nil {
+		return config.Connection{}, false
+	}
+	connected, ok := c.Integrations.Connections[string(kind)]
+	return connected, ok
 }
 
 // order is where d sorts among a seat's defaults: the credentials first, by
@@ -300,11 +368,12 @@ func vendorDefaults(c *config.Company, role *config.Role, v Vendor) BoxSet {
 	var set BoxSet
 	if defaulter, ok := v.(BoxDefaulter); ok {
 		set = defaulter.BoxDefaults(c, role)
+		set.Env, set.Credentials = maps.Clone(set.Env), maps.Clone(set.Credentials)
 	}
 	for _, spec := range cat.Lanes {
 		for name, value := range laneCredentials(c, cat, role, spec.Lane) {
 			if set.Credentials == nil {
-				set.Credentials = map[string]string{}
+				set.Credentials = map[string]BoxValue{}
 			}
 			set.Credentials[name] = value
 		}

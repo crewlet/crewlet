@@ -367,12 +367,12 @@ func launchNames(c *Company, seat *org.Role, settings *org.RoleSandbox, defaults
 		}
 	}
 	for _, d := range boxDefaults {
-		if _, set := merged[d.Env]; !set || d.Credential {
-			env.Missing(d.Value)
+		if _, set := merged[d.Env]; d.File == nil && (!set || d.Credential) {
+			d.Value.Fill(env.LookupOK)
 		}
 	}
 	for _, d := range suppliedFiles(setup, boxDefaults) {
-		secrets.ReadContent(d.File.Ref, env.LookupOK)
+		d.File.Content.Fill(env.LookupOK)
 	}
 	if settings == nil {
 		return names
@@ -477,6 +477,7 @@ func (e *Engine) launchGiven(ctx context.Context, c *Company, seat *org.Role, ag
 	own, run, given := assembled(ctx, values)
 	own.logGap(ctx, handle, "the run starts without them")
 	own.logFacts(ctx, handle)
+	own.logLeft(ctx, handle)
 	if len(run.withheld) > 0 {
 		log.WarnContext(ctx, "sandbox_credential_withheld", "seat", handle, "variables", run.withheld,
 			"detail", "the run's harness signs in by these names, so the agent's own integration "+

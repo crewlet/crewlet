@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"maps"
-	"path"
 	"slices"
 	"strings"
 	"time"
@@ -582,12 +581,12 @@ type Given struct {
 	// the entry says, never where the box's login file does ([Coordinator.settleAddresses]).
 	EntryVars []string
 
-	// HomePaths is each variable the job is handed a path in its box under,
-	// to that path relative to the box's home: a file a CLI is pointed at by
-	// its absolute path, which differs by backend and so is joined only once
-	// the box is known ([jobEnvFor]). Beneath every other source of the job's
-	// environment for the names it shares. Nil sets none.
-	HomePaths map[string]string
+	// HomePaths is each variable of the job's that names a path in its box, cut
+	// where the box's home stands: a CLI is pointed at a file by its absolute
+	// path, which differs by backend and so is joined only once the box is known
+	// ([jobEnvFor]). `{"", "/x"}` is x under the home. Beneath every other source
+	// of the job's environment for the names it shares. Nil sets none.
+	HomePaths map[string][]string
 }
 
 // NoSignIn is the [Given.SignInID] of a run no sign-in of its entry's signs in:
@@ -1374,9 +1373,9 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 		// variable, it is in nothing else a scrub reads.
 		paths := maps.Clone(req.given.HomePaths)
 		if paths == nil {
-			paths = map[string]string{}
+			paths = map[string][]string{}
 		}
-		paths[GitAccessFileVar] = GitAccessFile
+		paths[GitAccessFileVar] = []string{"", "/" + GitAccessFile}
 		req.given.HomePaths = paths
 		req.given.Secrets = append(slices.Clone(req.given.Secrets), gitAccess)
 	}
@@ -2347,8 +2346,8 @@ func jobEnvFor(m *Manager, req LaunchRequest, box Sandbox, runner Runner) (map[s
 // launch reads an OpenCode box's point under ([PointAsk.Env]).
 func withHomePaths(env map[string]string, req LaunchRequest, box Sandbox) map[string]string {
 	out := make(map[string]string, len(env)+len(req.given.HomePaths)+1)
-	for name, rel := range req.given.HomePaths {
-		out[name] = path.Join(box.Home(), rel)
+	for name, text := range req.given.HomePaths {
+		out[name] = strings.Join(text, strings.TrimSuffix(box.Home(), "/"))
 	}
 	maps.Copy(out, env)
 	out[WorkspaceVar] = Workspace(box.Home())
