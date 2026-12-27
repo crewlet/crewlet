@@ -1594,6 +1594,29 @@ test("a turn on a task whose key another claimed names and opens that task, not 
   expect(askedFor("work_item_turns").map((q) => q.params)).toEqual([{ id: "t-dup", limit: 1 }]);
 });
 
+// ANOTHER TRACKER'S ITEM IS NAMED, AND WORKLET IS ASKED NOTHING ABOUT IT: a task
+// of the same key would give it that task's title, and its link opens no page of it.
+// Mutation: address it by its key, and this fails.
+test("a turn on another tracker's item names it, and opens and asks for no task", async () => {
+  const elsewhere = structuredClone(WORKING);
+  const ref = { backend: "jira", id: "10042", key: "ENG-412", project: "ENG" };
+  elsewhere.turns![0]!.work_item = ref;
+  elsewhere.live_calls![0]!.work_item = ref;
+  mount("#/company/org/seats/swe", {
+    agents: [elsewhere],
+    answers: {
+      work_item: { task: { id: "t-1", key: "ENG-412", title: "Worklet's own" } },
+      work_item_turns: { item: "t-1", key: "ENG-412", turns: [], complete: true },
+      turns: { turns: [], next: null },
+    },
+  });
+  await settle();
+  const card = document.querySelector(".prof-turn") as HTMLElement;
+  expect(card.querySelector(".prof-turn-about")?.textContent).toBe("On ENG-412");
+  expect(card.querySelector("a.work-key")).toBeNull();
+  expect([...askedFor("work_item"), ...askedFor("work_item_turns")]).toEqual([]);
+});
+
 test("the current turn names its round against the granted cap, its calls and the one running", async () => {
   mount("#/company/org/seats/swe", {
     agents: [WORKING],
