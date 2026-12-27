@@ -106,6 +106,13 @@ export const SETTING_GROUPS: readonly NodeSettingGroup[] = [
     },
   },
   {
+    key: "modules",
+    title: "The store",
+    labels: {
+      "modules.store": "Where the store’s list is read",
+    },
+  },
+  {
     key: "store",
     title: "Files on this server",
     labels: {
