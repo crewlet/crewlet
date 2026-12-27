@@ -1,7 +1,10 @@
 package harnessprofile
 
 import (
+	"cmp"
 	"maps"
+	"reflect"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -26,7 +29,7 @@ func TestAnEntryWithNoAddressIsGivenTheLaunchs(t *testing.T) {
 	router := Launched{Keys: []string{"OPENROUTER_API_KEY"}, Env: map[string]string{"OPENROUTER_BASE_URL": "https://entry.example.com/v1"}}
 	zai := Launched{Keys: []string{"GLM_API_KEY"}, Env: map[string]string{"GLM_BASE_URL": "https://entry.example.com/v4"}}
 	openai := Launched{Keys: []string{"OPENAI_API_KEY"}, Env: map[string]string{"OPENAI_BASE_URL": "https://entry.example.com/v1"}}
-	line := func(variable string) string { return `base_url: "${` + variable + `}" ` + writtenMark + "\n" }
+	line := func(variable string) string { return markedLine("${"+variable+"}", "") + "\n" }
 	or, glm, oai := line("OPENROUTER_BASE_URL"), line("GLM_BASE_URL"), line("OPENAI_BASE_URL")
 	for name, tc := range map[string]struct {
 		by         Launched
@@ -132,7 +135,7 @@ func TestAWrittenAddressGoesOnceNoLaunchBringsIt(t *testing.T) {
 			t.Errorf("%s, a launch by another key: %v, leaving\n%s\nwant\n%s", name, err, out.Content, tc.left)
 		}
 	}
-	flow := "fallback_providers:\n  - {provider: openrouter, base_url: \"${OPENROUTER_BASE_URL}\"} " + writtenMark + "\n"
+	flow := "fallback_providers:\n  - {provider: openrouter, base_url: \"${OPENROUTER_BASE_URL}\"} " + addedSetting{value: "${OPENROUTER_BASE_URL}"}.mark() + "\n"
 	if out, err := rule.LessWritten([]byte(flow), Launched{}, &AddressNames{}); err != nil || string(out) != flow {
 		t.Errorf("a comment that is not the setting's: %v, leaving\n%s", err, out)
 	}
@@ -242,8 +245,8 @@ func TestAKeyOfAPersonsOwnHasAnAddressWhereItNeedsOne(t *testing.T) {
 	const entry, usual = "https://entry.example.com/v1", "https://openrouter.example/api/v1"
 	const helper = "auxiliary:\n  vision:\n    provider: openrouter\n    model: m2\n"
 	const fallback = "fallback_model:\n  provider: openrouter\n  model: m2\n"
-	const launchs = `base_url: "${OPENROUTER_BASE_URL}" ` + writtenMark
-	const own = `base_url: "` + usual + `" ` + usualMark
+	launchs := markedLine("${OPENROUTER_BASE_URL}", "")
+	own := markedLine(usual, "one")
 	for name, tc := range map[string]struct {
 		file, login string
 		sets        map[string]string // by the run's environment
@@ -320,10 +323,411 @@ func TestAKeyOfAPersonsOwnHasAnAddressWhereItNeedsOne(t *testing.T) {
 	if rest, err := rule.LessWritten([]byte(wrote), Launched{}, &AddressNames{}); err != nil || string(rest) != file {
 		t.Errorf("after a launch that brings no key: %v, leaving\n%s", err, rest)
 	}
-	const keyless = "auxiliary:\n  vision:\n    provider: openrouter\n    " + own + "\n    model: m2\n"
+	keyless := "auxiliary:\n  vision:\n    provider: openrouter\n    " + own + "\n    model: m2\n"
 	if settled, err := settledAlone(t, keyless, by, nil); err != nil || strings.Contains(string(settled.Content), usual) || !strings.Contains(string(settled.Content), launchs) {
 		t.Errorf("without the person's key: %v, leaving\n%s", err, settled.Content)
 	}
+}
+
+// EACH KEY STANDS BESIDE ITS OWN ADDRESS: a person's in a helper, or in a fallback at
+// Anthropic, gets its provider's usual one where the launch brings another key of that
+// provider's with an address. Where there is none to write the key goes, for the reason one
+// goes whose address does. A second launch changes nothing.
+//
+// Mutations, each red: write none; for a provider the launch says no address of; for another
+// than the launch's; leave the key where none is written; go by no release; take a list's
+// entry for none; keep a variable nothing sets beside the key; pass over a helper no part of the
+// profile names, or write an address beside a key it may not read there; keep its key at
+// Anthropic; write over an address of its own; go by the helper's lists for its own fallbacks, or
+// by theirs for a fallback of the run's; leave a fallback with a list of its own out; end the launch
+// where the harness answers that it has no address, or take no answer for that one.
+func TestAKeyOfAPersonsOwnStandsBesideItsOwnAddress(t *testing.T) {
+	t.Parallel()
+	p, _ := Builtin("hermes")
+	const entry, usual = "https://entry.example.com/v1", "https://usual.example.com/v1"
+	own := markedLine(usual, "one")
+	helper := func(name, provider, key string) string {
+		return "auxiliary:\n  " + name + ":\n    provider: " + provider + "\n    model: m2\n    " + key + "\n"
+	}
+	list := func(provider string) string {
+		return "fallback_providers:\n  - provider: openrouter\n    model: m1\n  - provider: " + provider + "\n    model: m2\n    key_env: OWN_KEY\n"
+	}
+	one := func(provider string) string {
+		return "fallback_model:\n  provider: " + provider + "\n  model: m2\n  api_key: own-key-0123\n"
+	}
+	chain := func(provider string) string {
+		return "auxiliary:\n  vision:\n    provider: zai\n    fallback_chain:\n      - provider: " + provider + "\n        model: m2\n        key_env: OWN_KEY\n"
+	}
+	for name, tc := range map[string]struct {
+		file, key, address string // The file, and the launch's variables.
+		release            string
+		has, none          bool // The usual address is written; the harness answers that it has none.
+		out, why           string
+	}{
+		"a helper":                          {file: helper("compression", "deepseek", "key_env: OWN_KEY"), key: "DEEPSEEK_API_KEY", address: "DEEPSEEK_BASE_URL", has: true},
+		"another, written out":              {file: helper("vision", "anthropic", "api_key: own-key-0123"), key: "ANTHROPIC_API_KEY", address: "ANTHROPIC_BASE_URL", has: true},
+		"beside another of its keys":        {file: helper("approval", "anthropic", "api_key_env: OWN_KEY"), key: "ANTHROPIC_TOKEN", address: "ANTHROPIC_BASE_URL", has: true},
+		"a helper that runs as an agent":    {file: helper("curator", "deepseek", "api_key: own-key-0123"), key: "DEEPSEEK_API_KEY", address: "DEEPSEEK_BASE_URL", has: true},
+		"beside a variable nothing sets":    {file: helper("mcp", "xai", "api_key: own-key-0123\n    key_env: UNSET_KEY"), key: "XAI_API_KEY", address: "XAI_BASE_URL", has: true, out: "auxiliary.mcp.key_env"},
+		"a fallback at Anthropic":           {file: list("anthropic"), key: "ANTHROPIC_API_KEY", address: "ANTHROPIC_BASE_URL", release: "1.0.8", has: true},
+		"the one fallback":                  {file: one("anthropic"), key: "ANTHROPIC_API_KEY", address: "ANTHROPIC_BASE_URL", release: "1.1.1", has: true},
+		"no address of the launch's":        {file: helper("compression", "deepseek", "key_env: OWN_KEY"), key: "DEEPSEEK_API_KEY"},
+		"an address, and another's key":     {file: helper("compression", "deepseek", "key_env: OWN_KEY"), key: "XAI_API_KEY", address: "DEEPSEEK_BASE_URL"},
+		"another provider's":                {file: helper("compression", "deepseek", "key_env: OWN_KEY"), key: "XAI_API_KEY", address: "XAI_BASE_URL"},
+		"a fallback elsewhere":              {file: list("deepseek"), key: "DEEPSEEK_API_KEY", address: "DEEPSEEK_BASE_URL", has: true},
+		"the one fallback elsewhere":        {file: one("gemini"), key: "GEMINI_API_KEY", address: "GEMINI_BASE_URL", has: true},
+		"a fallback with two kinds of key":  {file: list("kimi-coding"), key: "KIMI_API_KEY", address: "KIMI_BASE_URL", has: true},
+		"a fallback with two APIs":          {file: list("minimax"), key: "MINIMAX_API_KEY", address: "MINIMAX_BASE_URL", has: true},
+		"the one with two APIs":             {file: one("minimax-cn"), key: "MINIMAX_CN_API_KEY", address: "MINIMAX_CN_BASE_URL", has: true},
+		"one the harness has none for":      {file: list("gemini"), key: "GEMINI_API_KEY", address: "GEMINI_BASE_URL", none: true, out: "fallback_providers[1].key_env"},
+		"an agent's at OpenRouter":          {file: helper("background_review", "openrouter", "api_key: own-key-0123"), key: "OPENROUTER_API_KEY", address: "OPENROUTER_BASE_URL", has: true},
+		"another agent's at OpenRouter":     {file: helper("curator", "openrouter", "api_key: own-key-0123"), key: "OPENROUTER_API_KEY", address: "OPENROUTER_BASE_URL", has: true},
+		"a plugin's at OpenRouter":          {file: helper("mine", "openrouter", "api_key: own-key-0123"), key: "OPENROUTER_API_KEY", address: "OPENROUTER_BASE_URL", has: true},
+		"OpenRouter's, no picture helper's": {file: helper("compression", "openrouter", "key_env: OWN_KEY"), key: "OPENROUTER_API_KEY", address: "OPENROUTER_BASE_URL"},
+		"a helper's own fallback":           {file: chain("deepseek"), key: "DEEPSEEK_API_KEY", address: "DEEPSEEK_BASE_URL", has: true},
+		"a helper's own, unlike the helper": {file: chain("minimax"), key: "MINIMAX_API_KEY", address: "MINIMAX_BASE_URL", has: true},
+		"a helper's own, none to write":     {file: chain("azure-foundry"), key: "AZURE_FOUNDRY_API_KEY", address: "AZURE_FOUNDRY_BASE_URL", out: "auxiliary.vision[1][0].key_env"},
+		"none to write":                     {file: helper("compression", "gemini", "key_env: OWN_KEY"), key: "GEMINI_API_KEY", address: "GEMINI_BASE_URL", out: "auxiliary.compression.key_env"},
+		"none that is the same for all":     {file: helper("vision", "kimi-coding", "api_key: own-key-0123"), key: "KIMI_API_KEY", address: "KIMI_BASE_URL", out: "auxiliary.vision.api_key"},
+		"a fallback, none to write":         {file: list("custom"), key: "OPENAI_API_KEY", address: "CUSTOM_BASE_URL", out: "fallback_providers[1].key_env"},
+		"a plugin's helper":                 {file: helper("mine", "deepseek", "api_key: own-key-0123"), key: "DEEPSEEK_API_KEY", address: "DEEPSEEK_BASE_URL", has: true},
+		"a plugin's, by a reference":        {file: helper("mine", "xai", "api_key: ${OWN_KEY}"), key: "XAI_API_KEY", address: "XAI_BASE_URL", has: true},
+		"a plugin's own fallback":           {file: strings.Replace(chain("deepseek"), "vision", "mine", 1), key: "DEEPSEEK_API_KEY", address: "DEEPSEEK_BASE_URL", out: "auxiliary[0][1][0].key_env", why: whyUnsure},
+		"a plugin's, by a variable":         {file: helper("mine", "deepseek", "key_env: OWN_KEY"), key: "DEEPSEEK_API_KEY", address: "DEEPSEEK_BASE_URL", out: "auxiliary[0].key_env", why: whyUnsure},
+		"a plugin's, by its second name":    {file: helper("mine", "zai", "api_key_env: OWN_KEY"), key: "GLM_API_KEY", address: "GLM_BASE_URL", out: "auxiliary[0].api_key_env", why: whyUnsure},
+		"a plugin's, none to write":         {file: helper("mine", "gemini", "api_key: own-key-0123"), key: "GEMINI_API_KEY", address: "GEMINI_BASE_URL", out: "auxiliary[0].api_key"},
+		"a plugin's at Anthropic":           {file: helper("mine", "anthropic", "api_key: own-key-0123"), key: "ANTHROPIC_API_KEY", address: "ANTHROPIC_BASE_URL", release: "1.1.1", out: "auxiliary[0].api_key"},
+		"a plugin's with its own address":   {file: helper("mine", "deepseek", "api_key: own-key-0123\n    base_url: https://step.example.com"), key: "DEEPSEEK_API_KEY", address: "DEEPSEEK_BASE_URL"},
+		"a plugin's with no key":            {file: helper("mine", "deepseek", "timeout: 9"), key: "DEEPSEEK_API_KEY", address: "DEEPSEEK_BASE_URL"},
+		"a plugin's, nothing brought":       {file: helper("mine", "deepseek", "key_env: OWN_KEY"), key: "XAI_API_KEY", address: "XAI_BASE_URL"},
+		"none to write, none brought":       {file: helper("compression", "gemini", "key_env: OWN_KEY"), key: "GEMINI_API_KEY"},
+		"an agent of its own at Anthropic":  {file: helper("curator", "anthropic", "api_key: own-key-0123"), key: "ANTHROPIC_API_KEY", address: "ANTHROPIC_BASE_URL", release: "1.1.1", out: "auxiliary.curator.api_key"},
+		"a fallback on an older release":    {file: list("anthropic"), key: "ANTHROPIC_API_KEY", address: "ANTHROPIC_BASE_URL", release: "0.23.3", out: "fallback_providers[1].key_env"},
+		"on a release nobody said":          {file: one("anthropic"), key: "ANTHROPIC_API_KEY", address: "ANTHROPIC_BASE_URL", out: "fallback_model.api_key"},
+	} {
+		by := Launched{Keys: []string{tc.key}, Env: map[string]string{tc.key: "sk-launch-1", "OWN_KEY": "own-key-0123"}}
+		if tc.address != "" {
+			by.Env[tc.address] = entry
+		}
+		rules := []AddressRule{p.AddressRules()[0], p.AddressRules()[0].OfLogin(".hermes/.env")}
+		settle := func(content []byte) Settled {
+			between := AddressNames{Release: tc.release}
+			between.Gather(rules, [][]byte{content, nil}, by)
+			if asks := rules[0].AsksRelease(by, &between); string(content) == tc.file && asks != (tc.file == list("anthropic") || tc.file == one("anthropic")) {
+				t.Errorf("%s: the harness is asked for its release: %v", name, asks)
+			}
+			between.Homes = map[string]string{}
+			for _, id := range rules[0].AsksUsual(content, by, &between) {
+				between.Homes[id] = map[bool]string{true: "", false: usual}[tc.none]
+			}
+			settled, err := rules[0].Settle(content, by, &between)
+			if err != nil {
+				t.Fatalf("%s: %v", name, err)
+			}
+			return settled
+		}
+		first := settle([]byte(tc.file))
+		if got := string(first.Content); strings.Contains(got, own) != tc.has || strings.Join(first.TakenOut.Settings(), ",") != tc.out {
+			t.Errorf("%s: %q taken out, leaving\n%s\nwant the usual address in it: %v, and %q out", name, first.TakenOut, got, tc.has, tc.out)
+		}
+		for _, one := range first.TakenOut {
+			if want := cmp.Or(tc.why, map[bool]string{true: whyUnset, false: whyBeside}[tc.has]); one.Why != want {
+				t.Errorf("%s: %s goes since %q, want %q", name, one.Setting, one.Why, want)
+			}
+		}
+		if again := settle(first.Content); string(again.Content) != string(first.Content) {
+			t.Errorf("%s: a second launch leaves\n%s\nafter\n%s", name, again.Content, first.Content)
+		}
+	}
+	by := Launched{Keys: []string{"DEEPSEEK_API_KEY"}, Env: map[string]string{"DEEPSEEK_API_KEY": "sk-launch-1", "OWN_KEY": "own-key-0123", "DEEPSEEK_BASE_URL": entry}}
+	// An entry of a helper's list goes by the list's own providers, whichever the helper's are.
+	alone, content := p.AddressRules()[0], []byte(chain("deepseek"))
+	alone.Parts = slices.Clone(alone.Parts)
+	for i := range alone.Parts {
+		alone.Parts[i].KeyNeedsAddress, alone.Parts[i].KeyNeverAlone = nil, nil
+	}
+	var between AddressNames
+	between.Gather([]AddressRule{alone}, [][]byte{content}, by)
+	between.Homes = map[string]string{"deepseek": usual}
+	if out, err := alone.Settle(content, by, &between); err != nil || !strings.Contains(string(out.Content), own) || !slices.Contains(alone.AsksUsual(content, by, &between), "deepseek") {
+		t.Errorf("a provider the list's own alone name: %v, leaving\n%s\nwant it asked for and its usual address in it", err, out.Content)
+	}
+	// A mark stays in a person's file for good, so none comes from a question nobody answered.
+	for _, file := range []string{helper("compression", "deepseek", "key_env: OWN_KEY"), list("deepseek"), chain("deepseek")} {
+		var between AddressNames
+		between.Gather(p.AddressRules()[:1], [][]byte{[]byte(file)}, by)
+		if out, err := p.AddressRules()[0].Settle([]byte(file), by, &between); err == nil || !strings.Contains(err.Error(), "deepseek") || len(out.TakenOut) > 0 {
+			t.Errorf("where the harness calls its provider wasn't answered: %v, %q taken out, want the launch to end, naming it, of\n%s", err, out.TakenOut, file)
+		}
+	}
+}
+
+// A PERSON'S KEY STAYS IN THEIR FILE FOR GOOD where the run's own settings name its provider
+// with an address and theirs doesn't: commented out, with why, each other line as it was.
+//
+// Mutations, each red: leave the key; leave the command; take one beside an address; go by the
+// very spelling, or by the provider's id alone; do it where the launch states no provider; take
+// another provider's; never look at a file for it.
+func TestAKeyWithNoAddressIsKeptOutOfTheRunsOwnEntry(t *testing.T) {
+	t.Parallel()
+	p, _ := Builtin("hermes")
+	key := Launched{Keys: []string{"ANTHROPIC_API_KEY"}, Env: map[string]string{
+		"ANTHROPIC_API_KEY": "sk-launch-1", "ANTHROPIC_BASE_URL": "https://entry.example.com"}}
+	alone := Launched{Keys: key.Keys, Env: map[string]string{"ANTHROPIC_API_KEY": "sk-launch-1"}}
+	entry := func(name, settings string) string {
+		return "# mine\nproviders:\n  " + name + ":\n    request_timeout_seconds: 9\n    " + settings + "\nx: 1\n"
+	}
+	for name, tc := range map[string]struct {
+		by        Launched
+		file, out string
+	}{
+		"a key":                       {by: key, file: entry("anthropic", "api_key: own-key-0123"), out: "providers.anthropic.api_key"},
+		"a key's variable":            {by: key, file: entry("anthropic", "keyEnv: OWN_KEY"), out: "providers.anthropic.keyEnv"},
+		"a command that prints one":   {by: key, file: entry("anthropic", "key_cmd: print-key"), out: "providers.anthropic.key_cmd"},
+		"in another case":             {by: key, file: entry("Anthropic", "api_key: own-key-0123"), out: "providers.Anthropic.api_key"},
+		"under another of its names":  {by: key, file: entry("claude", "api_key: own-key-0123"), out: "providers.claude.api_key"},
+		"another's other name":        {by: key, file: entry("glm", "api_key: own-key-0123")},
+		"an endpoint of their own":    {by: key, file: entry("proxy", "api_key: own-key-0123\n    url: https://own.example.com")},
+		"beside the entry's address":  {by: key, file: entry("anthropic", "api_key: own-key-0123\n    url: https://entry.example.com")},
+		"settings alone":              {by: key, file: entry("anthropic", "models: {m: {context_length: 123000}}")},
+		"another provider's":          {by: key, file: entry("deepseek", "api_key: own-key-0123")},
+		"no address of the launch's":  {by: alone, file: entry("anthropic", "api_key: own-key-0123")},
+		"another name that begins so": {by: key, file: entry("anthropic-2", "api_key: own-key-0123")},
+	} {
+		rules := []AddressRule{p.AddressRules()[0], p.AddressRules()[0].OfLogin(".hermes/.env")}
+		settle := func(content string) Settled {
+			var between AddressNames
+			between.Gather(rules, [][]byte{[]byte(content), nil}, tc.by)
+			ids, _ := hermesNames(between.Asks())
+			between.Answered(ids)
+			settled, err := rules[0].Settle([]byte(content), tc.by, &between)
+			if err != nil {
+				t.Fatalf("%s: %v", name, err)
+			}
+			return settled
+		}
+		first := settle(tc.file)
+		setting := first.TakenOut.Settings()
+		at := setting
+		for i := range at { // A name the profile doesn't know is said by its number.
+			at[i] = strings.Replace(at[i], "providers[0]", strings.TrimSuffix(tc.out, tc.out[max(0, strings.LastIndex(tc.out, ".")):]), 1)
+		}
+		if got := strings.Join(at, ","); got != tc.out {
+			t.Errorf("%s: %q goes, want %q, leaving\n%s", name, got, tc.out, first.Content)
+		}
+		for _, one := range first.TakenOut {
+			if one.Why != whyBeside {
+				t.Errorf("%s: %s goes since %q", name, one.Setting, one.Why)
+			}
+		}
+		for line := range strings.Lines(tc.file) {
+			if !strings.Contains(string(first.Content), strings.TrimSpace(line)) {
+				t.Errorf("%s: the line %q is lost, leaving\n%s", name, line, first.Content)
+			}
+		}
+		if again := settle(string(first.Content)); string(again.Content) != string(first.Content) {
+			t.Errorf("%s: a second launch leaves\n%s\nafter\n%s", name, again.Content, first.Content)
+		}
+	}
+}
+
+// AN ENTRY LEFT WITH NOTHING GOES WHOLE, its name's line too, and the part it is the only one of: with
+// the marks taken away the file is the one it was, and a second launch changes nothing. The mark says
+// what each setting was by its place, and where the lines belong if the part stays.
+//
+// Mutations, each red: leave the name's line; leave the part; take an entry that says something else;
+// leave one an address went out of; say no place.
+func TestAnEntryLeftWithNothingGoesWhole(t *testing.T) {
+	t.Parallel()
+	p, _ := Builtin("hermes")
+	by := Launched{Keys: []string{"ANTHROPIC_API_KEY"}, Env: map[string]string{"OWN_KEY": "own-key-0123",
+		"ANTHROPIC_API_KEY": "sk-launch-1", "ANTHROPIC_BASE_URL": "https://entry.example.com"}}
+	const mine = "  mine:\n    base_url: https://own.example.com\n    key_env: OWN_KEY\n"
+	const under = "these lines belong under providers"
+	for name, tc := range map[string]struct {
+		file, say string
+		left      any
+	}{
+		"alone":              {file: "providers:\n  anthropic:\n    api_key: own-key-0123\nx: 1\n", say: "of providers.anthropic.api_key: "},
+		"in one line":        {file: "providers:\n  anthropic: {api_key: own-key-0123}\nx: 1\n", say: "of providers.anthropic.api_key: "},
+		"a comment above":    {file: "providers:\n  anthropic:\n    # mine\n    api_key: own-key-0123\nx: 1\n", say: "of providers.anthropic.api_key: "},
+		"turned off":         {file: "providers:\n  anthropic:\n    enabled: false\nx: 1\n", say: "of providers.anthropic.enabled: "},
+		"last, at the end":   {file: "x: 1\nproviders:\n" + mine + "  anthropic:\n    api_key: own-key-0123\n", say: under, left: []string{"mine"}},
+		"last, a part after": {file: "providers:\n" + mine + "  claude:\n    api_key: own-key-0123\nx: 1\n", say: under, left: []string{"mine"}},
+		"two of its names":   {file: "providers:\n  anthropic:\n    api_key: own-key-0123\n  claude:\n    key_env: OWN_KEY\nx: 1\n", say: "of providers.anthropic.api_key, providers["},
+		"with an address":    {file: "providers:\n" + mine + "  anthropic:\n    base_url: https://own.example.com\n    api_key: own-key-0123\nx: 1\n", say: under, left: []string{"mine"}},
+		"with a word":        {file: "providers:\n  anthropic:\n    api_key: own-key-0123\n    request_timeout_seconds: 9\nx: 1\n", say: whyBeside, left: []string{"anthropic"}},
+	} {
+		settle := func(content string) string {
+			var between AddressNames
+			between.Gather(p.AddressRules()[:1], [][]byte{[]byte(content)}, by)
+			ids, _ := hermesNames(between.Asks())
+			between.Answered(ids)
+			settled, err := p.AddressRules()[0].Settle([]byte(content), by, &between)
+			if err != nil {
+				t.Fatalf("%s: %v", name, err)
+			}
+			return string(settled.Content)
+		}
+		got := settle(tc.file)
+		doc, err := decodeYAML([]byte(got))
+		var left any
+		if section, there := doc["providers"]; there {
+			held, _ := section.(map[string]any)
+			left = slices.Sorted(maps.Keys(held))
+		}
+		if err != nil || !reflect.DeepEqual(left, tc.left) || textOf(doc["x"]) != "1" {
+			t.Errorf("%s: %v is left of the part (%v), want %v, in\n%s", name, left, err, tc.left, got)
+		}
+		if !strings.Contains(got, tc.say) {
+			t.Errorf("%s: no mark says %q, in\n%s", name, tc.say, got)
+		}
+		var back strings.Builder
+		for line := range strings.Lines(got) {
+			if at := strings.Index(line, commentMark); at >= 0 {
+				_, was, _ := strings.Cut(line, markEnd)
+				line = line[:at] + was
+			} else if !strings.Contains(tc.file, line) {
+				line = strings.Replace(line, "#", "", 1)
+			}
+			back.WriteString(line)
+		}
+		if back.String() != tc.file {
+			t.Errorf("%s: with the marks taken away it is\n%s\nwant\n%s", name, back.String(), tc.file)
+		}
+		if again := settle(got); again != got {
+			t.Errorf("%s: a second launch leaves\n%s\nafter\n%s", name, again, got)
+		}
+	}
+}
+
+// WHAT GOES WITH AN ADDRESS GOES WITH IT where the run's own settings give the entry another, and
+// where it has none: each line of it commented out, its own comment kept, all else as it was.
+//
+// Mutations, each red: leave a setting of a kind; go by those that hold text alone; comment out the
+// first line of one alone, or a line past its last; put a line's mark at its own depth, or past the
+// start of a comment further left; write the file anew for a list as deep as its name; take what
+// the entry says of its models or of time; say a setting by its number.
+func TestWhatGoesWithAnAddressGoesWithIt(t *testing.T) {
+	t.Parallel()
+	p, _ := Builtin("hermes")
+	by := Launched{Keys: []string{"ANTHROPIC_API_KEY"}, Env: map[string]string{"OWN_KEY": "own-key-0123",
+		"ANTHROPIC_API_KEY": "sk-launch-1", "ANTHROPIC_BASE_URL": "https://entry.example.com"}}
+	const with = "    extra_headers: # what the gateway wants\n      X-Team: own-key-0123\n\n# and this\n      X-More: b\n" +
+		"    extra_body:\n      route:\n      - a\n      - b\n    ssl_ca_cert: /own.pem\n    ssl_verify: false\n" +
+		"    session_affinity_header: X-Session\n    transport: anthropic_messages\n    enabled: false\n"
+	const stays = "    # my own\n    request_timeout_seconds: 9\n    models:\n      m:\n        context_length: 123000\n"
+	const goes = "enabled extra_body extra_headers session_affinity_header ssl_ca_cert ssl_verify transport"
+	for name, tc := range map[string]struct{ name, file, goes string }{
+		"with an address":       {"anthropic", "    base_url: https://own.example.com\n    key_env: OWN_KEY\n" + with + stays, "base_url " + "enabled extra_body extra_headers key_env session_affinity_header ssl_ca_cert ssl_verify transport"},
+		"with none":             {"anthropic", stays + with, goes},
+		"another of its names":  {"claude", with + stays, goes},
+		"empty":                 {"anthropic", "    extra_headers: {}\n    extra_body:\n    ssl_ca_cert: ''\n" + stays, ""},
+		"an endpoint of theirs": {"mine", "    base_url: https://own.example.com\n    key_env: OWN_KEY\n" + with + stays, ""},
+	} {
+		rules := []AddressRule{p.AddressRules()[0], p.AddressRules()[0].OfLogin(".hermes/.env")}
+		file := "providers:\n  " + tc.name + ":\n" + tc.file + "x: 1\n"
+		settle := func(content string) Settled {
+			var between AddressNames
+			between.Gather(rules, [][]byte{[]byte(content), nil}, by)
+			ids, _ := hermesNames(between.Asks())
+			between.Answered(ids)
+			settled, err := rules[0].Settle([]byte(content), by, &between)
+			if err != nil {
+				t.Fatalf("%s: %v", name, err)
+			}
+			return settled
+		}
+		first := settle(file)
+		var out []string
+		for _, setting := range first.TakenOut.Settings() {
+			out = append(out, setting[strings.LastIndex(setting, ".")+1:])
+		}
+		if slices.Sort(out); strings.Join(out, " ") != tc.goes {
+			t.Errorf("%s: %q goes, want %q", name, out, tc.goes)
+		}
+		got, want := string(first.Content), file
+		if tc.goes != "" {
+			want = "providers:\n  " + tc.name + ":\n" + stays + "x: 1\n"
+		}
+		now, err := decodeYAML([]byte(got))
+		if left, wantErr := decodeYAML([]byte(want)); err != nil || wantErr != nil || !reflect.DeepEqual(now, left) {
+			t.Errorf("%s: what is left is %v (%v), want %v, in\n%s", name, now, err, left, got)
+		}
+		for line := range strings.Lines(file) {
+			if !strings.Contains(got, strings.TrimSpace(line)) {
+				t.Errorf("%s: the line %q is lost, leaving\n%s", name, line, got)
+			}
+		}
+		var back strings.Builder // with each mark taken away again
+		for line := range strings.Lines(strings.NewReplacer(markOf(whyBeside), "", markOf(whyAddress), "").Replace(got)) {
+			if !strings.Contains(file, line) {
+				line = strings.Replace(line, "#", "", 1)
+			}
+			back.WriteString(line)
+		}
+		if back.String() != file {
+			t.Errorf("%s: with the marks taken away it is\n%s\nwant\n%s", name, back.String(), file)
+		}
+		if !strings.Contains(got, stays) {
+			t.Errorf("%s: a setting that stays was written anew, leaving\n%s", name, got)
+		}
+		if again := settle(got); string(again.Content) != got {
+			t.Errorf("%s: a second launch leaves\n%s\nafter\n%s", name, again.Content, got)
+		}
+	}
+}
+
+// AN ADDRESS A PERSON CHANGED IS THEIRS, whatever comment a harness kept beside it: it stays, their
+// key with it, and nothing is written over it. Set back to the one the launch wrote, it is the
+// launch's again.
+//
+// Mutations, each red: go by the comment alone, for either kind; by the value alone.
+func TestAnAddressAPersonChangedIsTheirs(t *testing.T) {
+	t.Parallel()
+	const usual, changed = "https://usual.example.com/v1", "https://mine.example.com/v1"
+	p, _ := Builtin("hermes")
+	by := Launched{Keys: []string{"DEEPSEEK_API_KEY", "OPENROUTER_API_KEY"}, Env: map[string]string{
+		"DEEPSEEK_API_KEY": "sk-launch-1", "DEEPSEEK_BASE_URL": "https://entry.example.com/v1", "OWN_KEY": "own-key-0123",
+		"OPENROUTER_API_KEY": "sk-launch-2", "OPENROUTER_BASE_URL": "https://entry.example.com/or"}}
+	rule := p.AddressRules()[0]
+	settle := func(content string) (Settled, error) {
+		between := AddressNames{Homes: map[string]string{"deepseek": usual}}
+		between.Gather([]AddressRule{rule}, [][]byte{[]byte(content)}, by)
+		return rule.Settle([]byte(content), by, &between)
+	}
+	for name, tc := range map[string]struct{ file, wrote string }{
+		"a provider's usual one": {"auxiliary:\n  compression:\n    provider: deepseek\n    model: m2\n    key_env: OWN_KEY\n", usual},
+		"the launch's":           {"auxiliary:\n  compression:\n    provider: openrouter\n    model: m2\n", "${OPENROUTER_BASE_URL}"},
+	} {
+		first, err := settle(tc.file)
+		wrote := string(first.Content)
+		if err != nil || strings.Count(wrote, `"`+tc.wrote+`" `+writtenMark+tc.wrote+",") != 1 {
+			t.Fatalf("%s: %v, and the comment doesn't name the address:\n%s", name, err, wrote)
+		}
+		for _, form := range []string{changed, `"` + changed + `"`} {
+			edited := strings.Replace(wrote, `"`+tc.wrote+`"`, form, 1)
+			if tc.wrote != usual {
+				edited += "    key_env: OWN_KEY\n"
+			}
+			if out, err := settle(edited); err != nil || string(out.Content) != edited || len(out.Written) > 0 {
+				t.Errorf("%s, changed to %s: %v, %q written, leaving\n%s\nwant it as it was", name, form, err, out.Written, out.Content)
+			}
+		}
+		back := strings.Replace(wrote, `"`+tc.wrote+`"`, tc.wrote, 1)
+		if out, err := rule.LessWritten([]byte(back), Launched{}, &AddressNames{}); err != nil || string(out) != tc.file {
+			t.Errorf("%s, set back, once no launch brings the key: %v, leaving\n%s\nwant\n%s", name, err, out, tc.file)
+		}
+	}
+	const alone = "auxiliary:\n  compression:\n    provider: deepseek\n    base_url: \"" + usual + "\" # mine\n    key_env: OWN_KEY\n"
+	if out, err := rule.LessWritten([]byte(alone), Launched{}, &AddressNames{}); err != nil || string(out) != alone {
+		t.Errorf("the usual address with a person's comment: %v, leaving\n%s", err, out)
+	}
+}
+
+// markedLine is the line a launch writes of an address: its own, or usual's.
+func markedLine(address, usual string) string {
+	return `base_url: "` + address + `" ` + addedSetting{value: address, usual: usual}.mark()
 }
 
 // A KEY OF THE LAUNCH'S THAT THE BOX'S LOGIN SHELL SETS ANEW IS A PERSON'S OWN, as one the

@@ -171,6 +171,8 @@ func TestTheHarnessOnPathDoesWhatThisBuildReads(t *testing.T) {
 	}
 	if profile, ok := harnessprofile.Builtin(name); ok && len(profile.AddressFiles) > 0 {
 		c.fact(t, "keys", func(f *fact) { f.takesKeys(t, c.box(t)) })
+		c.fact(t, "address", func(f *fact) { c.standsBesideItsAddress(t, f, &profile) })
+		c.fact(t, "picks", func(f *fact) { c.picksInOrder(t, f, &profile) })
 	}
 
 	var told ran
@@ -855,10 +857,20 @@ const withNote = 1
 // next run, and never let it close.
 func (c *check) run(t *testing.T, box sandbox.Sandbox, what string, req sandbox.RunRequest, told ...int) ran {
 	t.Helper()
+	out, errs := c.runUnsaid(t, box, req, told...)
+	c.log(t, what, out, errs)
+	return out
+}
+
+// runUnsaid is [check.run] with nothing printed of it, and the run's error stream.
+func (c *check) runUnsaid(t *testing.T, box sandbox.Sandbox, req sandbox.RunRequest, told ...int) (ran, []byte) {
+	t.Helper()
 	before := len(c.server.Asked())
 	out := ran{bridge: serveBridge(t, c.name, cmp.Or(told...))}
 	req = out.bridge.wire(req)
-	req.Env, req.Model, req.Placement = c.env(box), c.rig.model, sandbox.Direct
+	env := c.env(box)
+	maps.Copy(env, req.Env)
+	req.Env, req.Model, req.Placement = env, cmp.Or(req.Model, c.rig.model), sandbox.Direct
 	// A LAUNCH HANDS A SEAT'S TRUSTS THOUGH THERE ARE NONE: handed nothing, a run
 	// says they could not be read, which is a store that did not answer.
 	if h := repoconfig.Harness(c.name); h.Valid() && req.RepoConfig == nil {
@@ -884,8 +896,7 @@ func (c *check) run(t *testing.T, box sandbox.Sandbox, what string, req sandbox.
 			}
 		}
 	}
-	c.log(t, what, out, raw)
-	return out
+	return out, raw
 }
 
 // named records the release the harness says it is, which the report is headed by:

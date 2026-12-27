@@ -160,7 +160,7 @@ func TestATimedOutCommandRepeatsNoneOfTheLogin(t *testing.T) {
 		stdout: document[:len(document)/2],
 		stderr: "still working on " + document + "\nlast read " + exampleGoogle,
 	}
-	err := auxiliaryFailure("opencode auth import", res, document)
+	err := auxiliaryFailure("opencode auth import", res, document, auxiliaryTimeout)
 	assertNoSecret(t, err, document)
 	var timeout *auxiliaryTimeoutError
 	if !errors.As(err, &timeout) {

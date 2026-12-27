@@ -353,7 +353,9 @@ func TestAFileWrittenAnewKeepsWhatAPersonWrote(t *testing.T) {
 		"beside an alias": {"x: &x {y: 1}\nz: *x # the same\nmodel: {provider: anthropic, base_url: \"" + url + "\"}\n",
 			"x: {y: 1}\nz: {y: 1} # the same\nmodel:\n  provider: anthropic\n  " + markOf(whyAddress) + "base_url: " + url + "\n  base_url: \"\"\n"},
 		"a list": {"providers:\n  mine:\n    base_url: " + url + "\n    api_key: own-1\n    keys:\n      - own-1 # mine\n      - ${ANTHROPIC_API_KEY}\n",
-			"providers:\n  mine:\n    base_url: " + url + "\n    api_key: own-1\n    " + markOf(whyKey) + "keys:\n    #   - own-1 # mine\n    #   - ${ANTHROPIC_API_KEY}\n    keys: \"\"\n"},
+			"providers:\n  mine:\n    base_url: " + url + "\n    api_key: own-1\n    " + markOf(whyKey) + "keys:\n    #  - own-1 # mine\n    #  - ${ANTHROPIC_API_KEY}\n"},
+		"a list on one line": {"providers:\n  mine: {base_url: \"" + url + "\", api_key: own-1, keys: [own-1, \"${ANTHROPIC_API_KEY}\"]}\n",
+			"providers:\n  mine:\n    base_url: \"" + url + "\"\n    api_key: own-1\n    " + markOf(whyKey) + "keys: [own-1, \"${ANTHROPIC_API_KEY}\"]\n    keys: \"\"\n"},
 	} {
 		by := Launched{Keys: []string{"ANTHROPIC_API_KEY"}}
 		rest, names, err := lessAlone(p.AddressRules()[0], []byte(tc.file), by)
@@ -378,22 +380,29 @@ func TestAnAddressFileNamesAFileAndItsKeys(t *testing.T) {
 			"key_signs": signs, "key_signs_since": map[string]any{provider: release}}}}
 	}
 	for says, file := range map[string]map[string]any{
-		`path "../x" is no path under the home`: {"path": "../x", "provider": "a", "parts": part},
-		"provider is empty":                     {"path": "x", "parts": part},
-		"names no parts":                        {"path": "x", "provider": "a"},
-		`part "b" names no address`:             {"path": "x", "provider": "a", "parts": []any{map[string]any{"part": "b"}}},
-		`part "b" has entries "x"`:              {"path": "x", "provider": "a", "parts": []any{map[string]any{"part": "b", "address": []any{"c"}, "entries": "x"}}},
-		`part "" has entries "vendor"`:          {"path": "x", "provider": "a", "parts": []any{map[string]any{"address": []any{"c"}, "entries": "vendor"}}},
-		`part "b" has write_address`:            {"path": "x", "provider": "a", "parts": []any{map[string]any{"part": "b", "address": []any{"c"}, "entries": "alias", "write_address": []any{"d"}}}},
-		`part "b" has key_needs_address`:        {"path": "x", "provider": "a", "parts": []any{map[string]any{"part": "b", "address": []any{"c"}, "key_needs_address": []any{"d"}}}},
-		`part "" has provider_key`:              {"path": "x", "provider": "a", "key_variable": []any{"d"}, "parts": []any{map[string]any{"address": []any{"c"}, "provider_key": []any{"d"}}}},
-		`part "b" has provider_key`:             {"path": "x", "provider": "a", "key_variable": []any{"d"}, "parts": []any{map[string]any{"part": "b", "address": []any{"c"}, "provider_key": []any{"e"}}}},
-		`has key_signs_since "1.0.8" for "d"`:   since(false, "d", "1.0.8"), // Beside no key_signs.
-		`has key_signs_since "1.0.8" for "D"`:   since(true, "D", "1.0.8"),
-		`has key_signs_since "v1.0.8" for "d"`:  since(true, "d", "v1.0.8"),
-		`has key_signs_since "" for "d"`:        since(true, "d", ""),
-		`path "x.env" is a file of variables`:   {"path": "x.env", "parts": part, "variables": true},
-		"by_host holds a name":                  {"path": "x", "provider": "a", "parts": part, "by_host": []any{"Custom"}},
+		`path "../x" is no path under the home`:                 {"path": "../x", "provider": "a", "parts": part},
+		"provider is empty":                                     {"path": "x", "parts": part},
+		"names no parts":                                        {"path": "x", "provider": "a"},
+		`part "b" names no address`:                             {"path": "x", "provider": "a", "parts": []any{map[string]any{"part": "b"}}},
+		`part "b" has entries "x"`:                              {"path": "x", "provider": "a", "parts": []any{map[string]any{"part": "b", "address": []any{"c"}, "entries": "x"}}},
+		`part "" has entries "vendor"`:                          {"path": "x", "provider": "a", "parts": []any{map[string]any{"address": []any{"c"}, "entries": "vendor"}}},
+		`part "b" has write_address`:                            {"path": "x", "provider": "a", "parts": []any{map[string]any{"part": "b", "address": []any{"c"}, "entries": "alias", "write_address": []any{"d"}}}},
+		`part "b" has key_needs_address or key_never_alone`:     {"path": "x", "provider": "a", "parts": []any{map[string]any{"part": "b", "address": []any{"c"}, "key": []any{"e"}, "key_needs_address": []any{"d"}}}},
+		`part "h" has key_needs_address or key_never_alone`:     {"path": "x", "provider": "a", "parts": []any{map[string]any{"part": "h", "address": []any{"c"}, "key": []any{"e"}, "key_never_alone": []any{"d"}}}},
+		`part "b" has chain_needs_address or chain_never_alone`: {"path": "x", "provider": "a", "parts": []any{map[string]any{"part": "b", "address": []any{"u"}, "chain_never_alone": []any{"d"}}}},
+		`names "d" under chain_needs_address and chain_never_alone`: {"path": "x", "provider": "a", "parts": []any{map[string]any{"part": "b", "address": []any{"u"}, "key": []any{"k"}, "key_signs": true, "key_needs_address": []any{"d"},
+			"chain_needs_address": []any{"d"}, "chain_never_alone": []any{"d"}}}},
+		`part "b" has key_unsure`:                               {"path": "x", "provider": "a", "key_variable": []any{"e"}, "parts": []any{map[string]any{"part": "b", "address": []any{"u"}, "key_unsure": []any{"e"}}}},
+		`part "b" has with_address`:                             {"path": "x", "provider": "a", "parts": []any{map[string]any{"part": "b", "address": []any{"u"}, "with_address": []any{"h"}}}},
+		`names "d" under key_needs_address and key_never_alone`: {"path": "x", "provider": "a", "parts": []any{map[string]any{"part": "b", "address": []any{"c"}, "key": []any{"e"}, "key_signs": true, "key_needs_address": []any{"d"}, "key_never_alone": []any{"d"}}}},
+		`part "" has provider_key`:                              {"path": "x", "provider": "a", "key_variable": []any{"d"}, "parts": []any{map[string]any{"address": []any{"c"}, "provider_key": []any{"d"}}}},
+		`part "b" has provider_key`:                             {"path": "x", "provider": "a", "key_variable": []any{"d"}, "parts": []any{map[string]any{"part": "b", "address": []any{"c"}, "provider_key": []any{"e"}}}},
+		`has key_signs_since "1.0.8" for "d"`:                   since(false, "d", "1.0.8"), // Beside no key_signs.
+		`has key_signs_since "1.0.8" for "D"`:                   since(true, "D", "1.0.8"),
+		`has key_signs_since "v1.0.8" for "d"`:                  since(true, "d", "v1.0.8"),
+		`has key_signs_since "" for "d"`:                        since(true, "d", ""),
+		`path "x.env" is a file of variables`:                   {"path": "x.env", "parts": part, "variables": true},
+		"by_host holds a name":                                  {"path": "x", "provider": "a", "parts": part, "by_host": []any{"Custom"}},
 	} {
 		if _, err := Load("hermes", map[string]any{"address_files": []any{file}}); err == nil || !strings.Contains(err.Error(), says) {
 			t.Errorf("%v: %v, want one saying %q", file, err, says)
@@ -450,7 +459,7 @@ func TestAnAddressIsHeldWhereverTheFileNamesAProvider(t *testing.T) {
 		"its own and the launch's":         {"delegation:\n  base_url: " + at + "\n  api_key: own-1\n  headers: {k: \"${DEEPSEEK_API_KEY}\"}\n", "delegation[2][0]"},
 		"an endpoint's key":                {"providers:\n  mine:\n    url: " + at + "\n    key_env: DEEPSEEK_API_KEY\n", "providers[0].key_env"},
 		"a reference to it":                {"custom_providers:\n  - name: mine\n    api: " + at + "\n    api_key: ${env:DEEPSEEK_API_KEY}\n", "custom_providers[0].api_key"},
-		"a header's":                       {"providers: {mine: {baseUrl: " + at + ", extra_headers: {x-key: \"Bearer ${DEEPSEEK_API_KEY}\"}}}\n", "providers[0][1][0]"},
+		"a header's":                       {"providers: {mine: {baseUrl: " + at + ", extra_headers: {x-key: \"Bearer ${DEEPSEEK_API_KEY}\"}}}\n", "providers[0].extra_headers[0]"},
 		"a command's":                      {"providers: {mine: {base_url: " + at + ", key_cmd: printenv DEEPSEEK_API_KEY}}\n", "providers[0].key_cmd"},
 		"a command where none is read":     {"delegation: {base_url: " + named + ", key_cmd: ./key}\n", "delegation.base_url,delegation.key_cmd"},
 		"the model's own key":              {"model:\n  provider: custom\n  key_env: DEEPSEEK_API_KEY\n  base_url: " + at + "\n", "model.key_env"},
@@ -1193,7 +1202,8 @@ func TestNoKeyOfAPersonsOwnIsLeftWithoutItsAddress(t *testing.T) {
 		"another's, by the one it does":      {"auxiliary:\n  curator:\n    provider: deepseek\n    api_key: " + own + "\n    base_url: " + step + "\n", ""},
 		"another such, by one it doesn't":    {"auxiliary:\n  background_review:\n    provider: deepseek\n    key_env: MINE\n    base_url: " + step + "\nMINE: " + own + "\n", "auxiliary.background_review.base_url,auxiliary.background_review.key_env"},
 		"a setting nobody reads, of no real": {"fallback_model:\n  provider: deepseek\n  base_url: " + step + "\n  some_new_key_env: MINE\nMINE: x\n", "fallback_model.base_url"},
-		"a helper's that runs as a subagent": {"auxiliary:\n  review:\n    provider: deepseek\n    api_key: " + own + "\n    base_url: " + step + "\n", "auxiliary[0].api_key,auxiliary[0].base_url"},
+		"a helper's that runs as a subagent": {"auxiliary:\n  review:\n    provider: deepseek\n    api_key: " + own + "\n    base_url: " + step + "\n", ""},
+		"a plugin's, by one it may not read": {"auxiliary:\n  review:\n    provider: deepseek\n    key_env: MINE\n    base_url: " + step + "\nMINE: " + own + "\n", "auxiliary[0].base_url,auxiliary[0].key_env"},
 		"a helper's, which nothing sets":     {"auxiliary:\n  compression:\n    provider: deepseek\n    key_env: MINE\n    base_url: " + step + "\n", "auxiliary.compression.base_url,auxiliary.compression.key_env"},
 	} {
 		settled, err := settledAlone(t, tc.file, by, nil)
@@ -1241,7 +1251,7 @@ func TestAKeyThatSignsFromAReleaseOnGoesWithItsAddressBefore(t *testing.T) {
 		for path, content := range map[string][]byte{"fallback_model": []byte("fallback_model:\n    " + entry), "fallback_providers[0]": listed} {
 			between := AddressNames{IDs: tc.ids, Release: tc.release}
 			between.Gather([]AddressRule{r}, [][]byte{content}, by)
-			if asks := between.AsksRelease(); asks == tc.unasked {
+			if asks := r.AsksRelease(by, &between); asks == tc.unasked {
 				t.Errorf("%s, %s: the release is asked for %v", name, path, asks)
 			}
 			settled, err := r.Settle(content, by, &between)
@@ -1252,14 +1262,19 @@ func TestAKeyThatSignsFromAReleaseOnGoesWithItsAddressBefore(t *testing.T) {
 	}
 	for name, file := range map[string]string{
 		"no address":       "fallback_model: {provider: anthropic, model: m2, key_env: MINE}\n",
+		"nor the launch's": "fallback_model: {provider: anthropic, model: m2, key_env: MINE}\n",
 		"no key":           "fallback_model: {provider: anthropic, model: m2, base_url: https://step.example.com}\n",
 		"no such provider": "fallback_model: {provider: custom, model: m2, base_url: https://step.example.com, key_env: MINE}\n",
 		"no such part":     "auxiliary: {compression: {provider: anthropic, model: m2, base_url: https://step.example.com, key_env: MINE}}\n",
 	} {
 		var between AddressNames
-		between.Gather([]AddressRule{r}, [][]byte{[]byte(file)}, by)
-		if between.AsksRelease() {
-			t.Errorf("%s: the release is asked for", name)
+		launched := by
+		if name == "nor the launch's" {
+			launched = Launched{Keys: []string{"DEEPSEEK_API_KEY"}, Env: map[string]string{"DEEPSEEK_API_KEY": "sk-launch-2", "MINE": "own-key-0123"}}
+		}
+		between.Gather([]AddressRule{r}, [][]byte{[]byte(file)}, launched)
+		if asks := r.AsksRelease(launched, &between); asks != (name == "no address") {
+			t.Errorf("%s: the release is asked for: %v", name, asks)
 		}
 	}
 	// ONE KNOWN TO SIGN ON NO RELEASE goes on each, and none is asked for.
@@ -1269,8 +1284,8 @@ func TestAKeyThatSignsFromAReleaseOnGoesWithItsAddressBefore(t *testing.T) {
 			between := AddressNames{Release: "1.1.1"}
 			between.Gather([]AddressRule{r}, [][]byte{content}, by)
 			settled, err := r.Settle(content, by, &between)
-			if got := strings.Join(settled.TakenOut.Settings(), ","); err != nil || got != want || between.AsksRelease() {
-				t.Errorf("%s at %s: %q taken out, %v, the release asked for %v; want %q", part, provider, got, err, between.AsksRelease(), want)
+			if got := strings.Join(settled.TakenOut.Settings(), ","); err != nil || got != want || r.AsksRelease(by, &between) {
+				t.Errorf("%s at %s: %q taken out, %v, the release asked for %v; want %q", part, provider, got, err, r.AsksRelease(by, &between), want)
 			}
 		}
 	}

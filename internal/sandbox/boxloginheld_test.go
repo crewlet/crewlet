@@ -831,7 +831,8 @@ func TestTheLoginShellSaysWhatItSets(t *testing.T) {
 }
 
 // A HELPER'S OWN KEY AND AN UNSET ONE ARE SETTLED ONCE: a second launch over the same file
-// leaves it as the first did, whichever the box's profile sets, and its log has no value.
+// leaves it as the first did, whichever the box's profile sets, and its log has no value. The
+// provider's usual address is written beside such a key, or the key goes where there is none.
 //
 // Not parallel: it captures the process-wide logger. Mutations, each red: ask no login shell;
 // ask the harness for no usual address; go on where the login shell doesn't answer, or say
@@ -840,24 +841,31 @@ func TestASecondLaunchLeavesAHelpersKeyAsTheFirstDid(t *testing.T) {
 	profile, _ := harnessprofile.Builtin("hermes")
 	const rel, usual = ".hermes/config.yaml", "https://openrouter.example/api/v1"
 	const file = "auxiliary:\n  vision:\n    provider: openrouter\n    model: m2\n    api_key_env: OWN_KEY\n"
+	const set = "export OWN_KEY=own-value\n"
+	helper := func(provider string) string {
+		return "auxiliary:\n  compression:\n    provider: " + provider + "\n    model: m2\n    api_key_env: OWN_KEY\n"
+	}
 	for name, tc := range map[string]struct {
-		profile    string
-		has, lacks string
-		ends       bool
+		file, vendor string // Unset, the file above and OpenRouter's variables.
+		profile      string
+		has, lacks   string
+		ends         bool
 	}{
-		"a key the profile sets": {profile: "export OWN_KEY=own-value\n", has: `base_url: "` + usual + `"`, lacks: "${OPENROUTER_BASE_URL}"},
-		"one nothing sets":       {has: `base_url: "${OPENROUTER_BASE_URL}"`, lacks: "\n    api_key_env: OWN_KEY"},
-		"a shell that ends":      {profile: "exit 0\n", has: file, ends: true},
+		"another helper's key":         {file: helper("deepseek"), vendor: "DEEPSEEK", profile: set, has: `base_url: "` + usual + `"`, lacks: "${DEEPSEEK_BASE_URL}"},
+		"one with no address to write": {file: helper("gemini"), vendor: "GEMINI", profile: set, has: "take this mark away): api_key_env: OWN_KEY", lacks: "base_url"},
+		"a key the profile sets":       {profile: "export OWN_KEY=own-value\n", has: `base_url: "` + usual + `"`, lacks: "${OPENROUTER_BASE_URL}"},
+		"one nothing sets":             {has: `base_url: "${OPENROUTER_BASE_URL}"`, lacks: "\n    api_key_env: OWN_KEY"},
+		"a shell that ends":            {profile: "exit 0\n", has: file, ends: true},
 	} {
 		logs := captureLogs(t)
 		local := newDirect(t)
 		box := mustCreate(t, local, Spec{TurnID: "t1", Placement: local.opts.Placement})
-		writeFile(t, filepath.Join(box.Home(), rel), file)
+		writeFile(t, filepath.Join(box.Home(), rel), cmp.Or(tc.file, file))
 		writeFile(t, filepath.Join(box.Home(), ".profile"), tc.profile)
-		req := launchReq("t1")
-		req.Spec.AddressFiles, req.given.EntryVars = profile.AddressRules(), []string{"OPENROUTER_API_KEY"}
-		req.given.Env = map[string]string{"OPENROUTER_API_KEY": "sk-value-1", "OPENROUTER_BASE_URL": "https://entry.example.com/v1"}
-		runner := &namedProviders{homes: map[string]string{"openrouter": usual}}
+		req, vendor := launchReq("t1"), cmp.Or(tc.vendor, "OPENROUTER")
+		req.Spec.AddressFiles, req.given.EntryVars = profile.AddressRules(), []string{vendor + "_API_KEY"}
+		req.given.Env = map[string]string{vendor + "_API_KEY": "sk-value-1", vendor + "_BASE_URL": "https://entry.example.com/v1"}
+		runner := &namedProviders{homes: map[string]string{"openrouter": usual, "deepseek": usual, "gemini": usual}}
 		coordinator := newCoordRig(t).coordinator
 		var first string
 		for launch := range 2 {

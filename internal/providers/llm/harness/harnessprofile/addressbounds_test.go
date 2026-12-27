@@ -198,7 +198,7 @@ func TestEverySettingGoesThatMaySayWhoOrWhere(t *testing.T) {
 	t.Parallel()
 	p, _ := Builtin("hermes")
 	settings := p.AddressRules()[0]
-	const ours = `base_url: "${OPENROUTER_BASE_URL}" ` + writtenMark
+	ours := markedLine("${OPENROUTER_BASE_URL}", "")
 	by := Launched{Keys: []string{"OPENROUTER_API_KEY"}, Env: map[string]string{"OPENROUTER_API_KEY": "sk-launch-1"},
 		Login: map[string]string{"OPENROUTER_API_KEY": digestOf("sk-launch-1")}}
 	for name, tc := range map[string]struct {

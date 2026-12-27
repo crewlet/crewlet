@@ -2,6 +2,7 @@ package harnesscheck
 
 import (
 	"fmt"
+	"net/http"
 	"regexp"
 	"slices"
 	"strings"
@@ -153,6 +154,9 @@ func (s *script) reply(r wiretest.Request) wiretest.Reply {
 			no = spentAccounts[r.API]
 		}
 		return wiretest.Reply{Refused: no}
+	case r.Prompted(refusedBrief):
+		return wiretest.Reply{Refused: wiretest.Refusal{Status: http.StatusUnauthorized,
+			Body: `{"type":"error","error":{"type":"authentication_error","message":"invalid x-api-key"}}`}}
 	case extracts(r):
 		return extraction(r)
 	case len(r.Tools) == 0 && !r.Prompted(hostBrief):

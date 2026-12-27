@@ -261,7 +261,8 @@ func hermesScript(req sandbox.RunRequest, session Session, paths Paths, times he
 // hermesLaunch is the client's command line: the prompt from its file, the
 // session the shell words session name, the stream on stdout, its error stream
 // kept by the redirection keep ([Paths.HermesStderr]), and the launch flags
-// Hermes freezes with a session ([hermesPolicy]). The standing
+// Hermes freezes with a session ([hermesPolicy]), the provider the box said among
+// them ([Paths.HermesProviderSaid]). The standing
 // instructions ride HERMES_EPHEMERAL_SYSTEM_PROMPT, the client's alone.
 func hermesLaunch(req sandbox.RunRequest, paths Paths, prompt, session, keep string) string {
 	q := shellword.Quote
@@ -269,7 +270,7 @@ func hermesLaunch(req sandbox.RunRequest, paths Paths, prompt, session, keep str
 	if flags != "" {
 		flags = " " + flags
 	}
-	return fmt.Sprintf(`HERMES_EPHEMERAL_SYSTEM_PROMPT="$sp" hermes chat --query-file %s --format stream-json %s%s 2%s %s`,
+	return fmt.Sprintf(`HERMES_EPHEMERAL_SYSTEM_PROMPT="$sp" hermes chat --query-file %s --format stream-json %s%s ${pv:+--provider "$pv"} 2%s %s`,
 		q(prompt), session, flags, keep, q(paths.HermesStderr()))
 }
 
@@ -295,7 +296,7 @@ func hermesFlags(req sandbox.RunRequest) []string {
 // hermesPolicy is the launch Hermes freezes with a session (its model, effort,
 // round cap and working directory), as the file the session gate compares
 // ([Paths.HermesPolicy]); the working directory is the script's own, so it is
-// filled in there.
+// filled in there, as the provider is where the launch says one.
 func hermesPolicy(req sandbox.RunRequest) string {
 	return fmt.Sprintf("model %s\nreasoning %s\nmax_turns %d\ncwd ", req.Model, req.Effort, req.Limits.MaxTurns)
 }
@@ -467,16 +468,17 @@ func (Hermes) Parse(stdout []byte) sandbox.Result { return decodeAll(&hermesEven
 // artifactFiles is what a Hermes run leaves in its box beside the session it
 // continues: the overlays with their tokens and the managed .env beside them,
 // the plugin's settings and record, the routes, the kept brief, the client's
-// error stream, the carry script and the one that asks for its providers, the
-// note helper with its launch config and the system prompt with the checkouts'
-// sections, and what a held run and its plugin tell each other ([hermesHeldRun]).
+// error stream, the carry script, the one that asks for its providers and what the
+// overlay said, the note helper with its launch config and the system prompt with
+// the checkouts' sections, and what a held run and its plugin tell each other
+// ([hermesHeldRun]).
 func (Hermes) artifactFiles(p Paths) []string {
 	return []string{p.HermesOverlay(), p.HermesManagedEnv(), p.HermesOverlayStaged(), p.HermesOverlayFresh(), p.HermesPluginConfig(),
 		p.HermesRecord(), p.HermesOpenRequests(), p.HermesNotesURL(), p.HermesNotesURLFresh(), p.HermesSkillsURL(),
 		p.HermesSkillsURLFresh(), p.HermesBrief(), p.HermesStderr(), p.HermesCarry(), p.HermesCarryErrors(),
 		p.HermesRecordRead(), p.HermesRunStart(), p.HermesNoteHelper(), p.HermesCheckoutLaunch(),
 		p.HermesCheckoutSections(), p.HermesSystem(), p.HermesSearched(),
-		p.HermesSessions() + ".next", p.HermesReleaseSaid(), p.HermesProviders(), p.HermesHeld(), p.HermesHeld() + ".next",
+		p.HermesSessions() + ".next", p.HermesReleaseSaid(), p.HermesProviders(), p.HermesProviderSaid(), p.HermesHeld(), p.HermesHeld() + ".next",
 		p.HermesHeld() + ".lock", p.HermesOwn(), p.HermesPrompt(), p.HermesWord(), p.HermesWord() + ".next", p.HermesNote(),
 		p.HermesNotePipe(), p.HermesOwnAdded(), p.HermesEnding()}
 }

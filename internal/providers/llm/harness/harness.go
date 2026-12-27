@@ -532,6 +532,10 @@ func (p *Provider) complete(ctx context.Context, req llm.Request) (*llm.Completi
 		}
 	}()
 
+	if err = p.stateSignIn(ctx, checkout); err != nil {
+		return nil, p.fail(llm.KindFatal, err)
+	}
+
 	gate, err := p.openGate(ctx, seat, checkout)
 	if err != nil {
 		return nil, p.fail(llm.KindFatal, err)
@@ -557,6 +561,7 @@ func (p *Provider) complete(ctx context.Context, req llm.Request) (*llm.Completi
 		hooks:      p.hooks,
 		janitor:    &p.janitor,
 	}
+	in.args = append(in.args, checkout.says...)
 	if len(req.Images) > 0 {
 		in.args = append(in.args, p.profile.ImageInput.Args...)
 	}

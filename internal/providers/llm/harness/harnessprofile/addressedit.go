@@ -200,7 +200,8 @@ func settingsOut(content []byte, settings []goneSetting) ([]byte, error) {
 // errNoLine is a setting that is no line of its own.
 var errNoLine = errors.New("the setting is not a line of its own")
 
-// linesCommented is content with each line that sets one of settings commented out.
+// linesCommented is content with each line that sets one of settings commented out, and each line
+// of the mapping or list it holds below that one.
 func linesCommented(content []byte, settings []goneSetting) ([]byte, error) {
 	doc, root, err := parseYAML(content)
 	if err != nil {
@@ -214,6 +215,7 @@ func linesCommented(content []byte, settings []goneSetting) ([]byte, error) {
 		}
 	}
 	out := map[int]string{} // the note each line leaves
+	within := map[int]int{} // where the mark goes in each line below one of those
 	nodes := nodesOf{}
 	for _, one := range settings {
 		dropValue(doc, one.path)
@@ -221,16 +223,26 @@ func linesCommented(content []byte, settings []goneSetting) ([]byte, error) {
 		if key == nil || key.Line > len(lines) {
 			return nil, errNoLine
 		}
-		out[key.Line-1] = markOf(one.why) + string(bytes.TrimSpace(lines[key.Line-1]))
+		first, last := key.Line-1, lastLineOf(lines, key, nodes.at(root, one.path))
+		out[first] = markOf(one.why) + string(bytes.TrimSpace(lines[first]))
+		for i := first + 1; i <= last; i++ {
+			// AT THE SETTING'S OWN DEPTH, so taking the marks away gives back what stood there; and
+			// before a comment that stands further left, which loses nothing then.
+			within[i] = min(key.Column-1, len(lines[i])-len(bytes.TrimLeft(lines[i], " ")))
+		}
 	}
 	var rest []byte
 	for i, line := range lines {
+		if at, below := within[i]; below {
+			rest = append(append(append(rest, line[:at]...), '#'), line[at:]...)
+			continue
+		}
 		note, taken := out[i]
 		if !taken {
 			rest = append(rest, line...)
 			continue
 		}
-		if said[note] {
+		if _, more := within[i+1]; said[note] && !more {
 			continue
 		}
 		text := bytes.TrimRight(line, "\r\n")
@@ -245,6 +257,27 @@ func linesCommented(content []byte, settings []goneSetting) ([]byte, error) {
 		return nil, errNoLine
 	}
 	return rest, nil
+}
+
+// lastLineOf is the last of lines that the setting key with value takes: its own, and for a
+// mapping or a list in lines of its own each below that stands deeper, or as deep for a list's.
+func lastLineOf(lines [][]byte, key, value *yaml.Node) int {
+	last := key.Line - 1
+	if value == nil || value.Line == key.Line || value.Kind != yaml.MappingNode && value.Kind != yaml.SequenceNode {
+		return last
+	}
+	for i := last + 1; i < len(lines); i++ {
+		text := bytes.TrimLeft(lines[i], " ")
+		depth := len(lines[i]) - len(text)
+		switch text = bytes.TrimSpace(text); {
+		case len(text) == 0 || text[0] == '#':
+			continue // Its own where a deeper line follows.
+		case depth < key.Column-1 || depth == key.Column-1 && (value.Kind != yaml.SequenceNode || text[0] != '-'):
+			return last
+		}
+		last = i
+	}
+	return last
 }
 
 // settingsEmptied is content written anew with each of settings empty and what
