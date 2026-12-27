@@ -29,7 +29,7 @@ const hermesHeldStandIn = "#!/bin/sh\n" +
 
 // hermesHeldPython is what [hermesHeldStandIn] runs: a client that hands its
 // prompt to the gateway and prints what it answers, and the gateway.
-const hermesHeldPython = `import contextlib, importlib.util, json, os, signal, socket, subprocess, sys, time, types
+const hermesHeldPython = `import contextlib, importlib.util, json, logging, os, signal, socket, subprocess, sys, time, types
 HOME = os.environ["HOME"]
 SOCKET = HOME + "/gw"
 
@@ -144,6 +144,11 @@ def gateway():
     def worked(step, message):
         out = []
         fire("pre_llm_call", user_message=message)
+        if "offline" in step:
+            log, at = logging.getLogger("agent.conversation_loop"), step["offline"]
+            log.warning("%sNetwork unreachable (%s:%s) \u2014 waiting for connectivity, budget %.0fs left %s", "", *at, 21600.0, "-")
+            awaits("network")
+            log.warning("%sNetwork back (%s:%s) after %.0fs \u2014 resuming the API call", "", *at, 7.0)
         for shell, command in step.get("shells", {}).items():
             registry.shells[shell] = (command, "running")
         registry.quiet.update(step.get("quiet", []))

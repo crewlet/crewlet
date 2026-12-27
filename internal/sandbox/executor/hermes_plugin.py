@@ -9,6 +9,8 @@ Loaded in the run's gateway, it does these things for the run its settings file 
 - records how each command ended whose answer is longer than the run's stream shows, where neither its exit code
   nor what it last printed is;
 - marks in that record each request Hermes lost and sends again, its subagents' too, which no hook fires for;
+- says in the settings' waits file that Hermes waits for an address on the way to a model, and that it goes on, which
+  the run's script shows (_Waits);
 - keeps in the settings' open file a mark while a request, a subagent's too, has no answer, so a run ended then,
   killed outright included, says so;
 - reports each load of one of the run's skills to the skill route, judged by the digest of the file
@@ -64,6 +66,7 @@ import threading
 import time
 import types
 import urllib.error
+import urllib.parse
 import urllib.request
 
 logger = logging.getLogger("crewlet")
@@ -108,6 +111,12 @@ _LOST_WARNING = re.compile(
     r"^Stream .{1,80}? on attempt (\d+)/(?!\1\b)\d+|^API call failed \(attempt (\d+)/(?!\2\))\d+\) error_type="
     r"(?!Connect(?:Timeout|Error)\b|PoolTimeout\b)\w*(?:Connection|Timeout|Protocol|Read|Network)\w*"
 )
+
+# How Hermes warns, on the second of _LOST_LOGGERS, that a turn waits for an address that takes no connection, and that
+# it is over, each before its arguments are put in: the turn's prefix, the host, the port, then the seconds left to wait
+# or waited (agent/turn_recovery_autorecover.py, the same in 1.0.8, 1.1.0 and 1.1.1).
+_WAITS = "%sNetwork unreachable (%s:%s) \u2014 waiting for connectivity, budget "
+_BACK = "%sNetwork back (%s:%s) after "
 
 _lock = threading.Lock()
 _turn = {"running": False, "session": None, "window": None, "calls": 0}
@@ -166,6 +175,53 @@ class _LostRequests(logging.Handler):
             self.said = heard
             with open(self.record, "a", encoding="utf-8") as f:
                 f.write((_LOSSES_HEARD if heard else _LOSSES_UNHEARD) + "\n")
+
+
+class _Waits(logging.Handler):
+    """Writes in path that Hermes begins to wait for an address, and that the wait is over (hermeswait.go), ONCE FOR AN
+    ADDRESS however many turns wait for it. BY HERMES'S OWN WARNING: api_request_error comes for a request sent again at
+    once too, and on a release that never waits, and names the model's address where a proxy's is waited for."""
+
+    def __init__(self, path):
+        super().__init__(logging.WARNING)
+        self.path, self.since = path, {}  # when the wait for each address began
+
+    def emit(self, entry):
+        try:
+            said, args = entry.msg, entry.args
+            if not isinstance(said, str) or not isinstance(args, tuple):
+                return
+            if said.startswith(_WAITS):
+                at, now = _address(args[1], args[2]), time.time()
+                with _lock:
+                    if at not in self.since:
+                        self._say("wait", at=at, since=int(now), minutes=max(1, round(float(args[3]) / 60)))
+                        self.since[at] = now
+            elif said.startswith(_BACK):
+                self._over(_address(args[1], args[2]))
+        except Exception as err:  # a warning of Hermes's never fails its request, nor is printed
+            sys.stderr.write("crewlet: that Hermes waits for a model's address could not be shown: %s\n" % type(err).__name__)
+
+    def answered(self, **kw):
+        """A request that was answered: a turn that a note redirected as it waited says no end of its wait."""
+        if not self.since:
+            return
+        url = urllib.parse.urlsplit(str(kw.get("base_url") or ""))
+        self._over(_address(url.hostname, url.port or (80 if url.scheme == "http" else 443)))
+
+    def _over(self, at):
+        with _lock:
+            if at in self.since:
+                self._say("back", at=at, seconds=max(0, round(time.time() - self.since[at])))
+                del self.since[at]
+
+    def _say(self, kind, **line):
+        with open(self.path, "a", encoding="utf-8") as f:
+            f.write(json.dumps({"type": "crewlet.model_" + kind, "line": line}, separators=(",", ":")) + "\n")
+
+
+def _address(host, port):
+    return ("[%s]:%s" if ":" in str(host) else "%s:%s") % (host, port)
 
 
 class _OpenRequests:
@@ -605,6 +661,10 @@ def _hook_up(ctx, settings):
             logging.getLogger(name).addHandler(lost)
         for asks in ("pre_api_request", "post_llm_call"):
             ctx.register_hook(asks, lost.say)
+    if settings.get("waits"):
+        waits = _Waits(settings["waits"])
+        logging.getLogger(_LOST_LOGGERS[1]).addHandler(waits)
+        ctx.register_hook("post_api_request", waits.answered)
 
     # A DELEGATED SUBAGENT'S TURN fires these hooks too, under its own session with parent_session_id set, inside
     # the run's turn (measured on 0.23.3); the notes are the run's session's, so only its own turns count: the
