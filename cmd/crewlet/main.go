@@ -7,7 +7,6 @@
 package main
 
 import (
-	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -1240,12 +1239,8 @@ func runEngine(args []string, stderr io.Writer, bind bindFunc, parent enginepare
 		func(ctx context.Context, opts engine.Options) (*engine.Engine, error) {
 			opts.Metrics, opts.NextStart, opts.Mode, opts.AskedMode = recorder, nextStart, nodeMode, asked
 			opts.Process, opts.HasParent, opts.GoesDown = start.process, parent.Beside(), start.goesDown
-			opts.Closes, opts.SettingsFile = start.file.closes, flags.settingsFile(read.file)
+			opts.Closes, opts.SettingsFile = start.file.closes, flags.settingsFile(read.file, installed, true)
 			opts.SettingsFile.Keep = start.keep
-			// By the program that would make it, as whatever starts the node again would.
-			opts.CheckStart = func(ctx context.Context, file string) error {
-				return engineparent.Check(ctx, installed, flags.startedBy(cmp.Or(file, *flags.cfg.bootstrap), true)...)
-			}
 			// When /health turns 200: [engine.Options.Recovered].
 			opts.Recovered = listeners.recovered
 			// Where a direct box dials the bridge and telemetry receiver:
@@ -1360,7 +1355,7 @@ func runEngine(args []string, stderr io.Writer, bind bindFunc, parent enginepare
 		return err
 	}
 	start.started = true
-	go start.follow(ctx, e.AtWork(), e.GoBack, log)
+	go start.follow(ctx, e, log)
 
 	// Started only once serving: a mid-boot reconcile would apply an epoch to
 	// a node that has claimed nothing.
@@ -2352,6 +2347,7 @@ func serveAPI(ctx context.Context, boot *config.Bootstrap, e *engine.Engine,
 			Secrets:    func() webhooks.Secrets { return companySecrets(e) },
 			Publisher:  e.Backends().Queue,
 			Claims:     e.Backends().Fleet,
+			SettingsAt: e.SettingsAt,
 			Deliveries: e.Backends().Fleet,
 			AppFlow:    setupSurface.AppFlow(),
 			Recheck:    e,

@@ -108,6 +108,11 @@ const DECLARED: Declared[] = [
     why: "The tile's label and figure head the bar.",
   },
   {
+    where: "routes/settings/NodeSettingEditor.tsx",
+    element: "KeyValueRows",
+    why: "The panel's title names the setting, right above its names and values.",
+  },
+  {
     where: "routes/settings/principles/edit/PolicyListField.tsx",
     element: "ListInput",
     why: "The card's title is the list's name, right above it.",

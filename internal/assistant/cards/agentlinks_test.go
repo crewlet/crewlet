@@ -79,13 +79,11 @@ func TestALinkNamesItsPlaceAndSaysNoVerb(t *testing.T) {
 	t.Parallel()
 	verbs := []string{"open", "show", "view", "see", "go", "set", "add", "edit", "rotate",
 		"remove", "grant", "choose", "check", "find", "read"}
-	samples := map[string]string{"id": "5f0c5c8e-1a2b-4c3d-8e9f-0a1b2c3d4e5f", "key": "ENG",
-		"handle": "pm", "direction": "up", "kind": "google_cloud", "action": "identity"}
 	walked := 0
 	for _, screen := range cards.Screens() {
 		params := map[string]string{}
 		for _, p := range cards.ScreenParams(screen) {
-			params[p] = samples[p]
+			params[p] = linkSamples[p]
 		}
 		if screen == "item" {
 			params["id"] = "ENG-12"

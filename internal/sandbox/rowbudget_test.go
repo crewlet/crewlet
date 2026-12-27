@@ -663,13 +663,13 @@ func TestAWaitersWriteOfARunsRowIsGivenTheRowsCrossingPastItsTask(t *testing.T) 
 		{
 			name: "a gone node's parked run, its box released", write: "ExpirePause", park: true, past: crossing,
 			task: func(ctx context.Context, w *Waiter, rig *waiterRig, run PendingRun) {
-				w.endGone(ctx, rig.getIn(ctx, run.TurnID), rig.now, rig.now.Add(-time.Hour), rig.now)
+				w.endGone(ctx, rig.getIn(ctx, run.TurnID), rig.now, time.Hour, rig.now)
 			},
 		},
 		{
 			name: "a gone node's running job, lost", write: "MarkLost", past: crossing + readCrossing,
 			task: func(ctx context.Context, w *Waiter, rig *waiterRig, run PendingRun) {
-				w.endGone(ctx, run, rig.now, rig.now.Add(-time.Hour), rig.now)
+				w.endGone(ctx, run, rig.now, time.Hour, rig.now)
 			},
 		},
 	} {

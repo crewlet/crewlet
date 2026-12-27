@@ -27,8 +27,8 @@ import (
 // makes of the change is printed: each setting that moves, only the warnings that the change brings, and what the node does.
 //
 // Mutations: send words for numbers, or the other way round; make a check a change; drop a flag; print a warning that was so
-// before; say of a check, or of no change, that the node restarts; or of a change that somebody has to have it keep that being
-// at work is enough.
+// before; say of a check, or of no change, that the node restarts, or of one that is down; or of a change that somebody has to
+// have it keep that being at work is enough.
 func TestASettingIsSentAsItWasTyped(t *testing.T) {
 	t.Parallel()
 	var answer, asked, sent, media string
@@ -39,17 +39,19 @@ func TestASettingIsSentAsItWasTyped(t *testing.T) {
 	})))
 	defer server.Close()
 	conf := bootstrapForURL(t, server.URL)
-	const moves = `"changed": true, "moves": [{"path": "node.labels", "class": "open", "after": {"zone":"eu"}},
-		{"path": "node.max_concurrent", "class": "open", "before": 2, "after": 4},
-		{"path": "node.owner", "class": "open", "before": "ada"}], "warnings": [{"path": "store.path", "message": "store.path: it was small before"},
+	const moves = `"changed": true, "moves": [{"path": "logging.level", "class": "open", "before": "debug"},
+		{"path": "node.labels", "class": "open", "after": {"zone":"eu"}},
+		{"path": "node.max_concurrent", "class": "open", "before": 2, "after": 4}], "warnings": [{"path": "store.path", "message": "store.path: it was small before"},
 		{"path": "node.max_concurrent", "message": "node.max_concurrent: the machine has two cores", "introduced": true}]`
 	const table = "SETTING              WAS          IS\n" +
+		"logging.level        debug        its default\n" +
 		"node.labels          its default  {\"zone\":\"eu\"}\n" +
-		"node.max_concurrent  2            4\n" +
-		"node.owner           ada          its default\n\n"
+		"node.max_concurrent  2            4\n\n"
 	const shuts = " The change may keep everybody out, and no other node is known to take requests. So once it is at work with that " +
 		"it goes back to what it had, unless somebody who gets in has it keep the change within 10 minutes: " +
 		"crewlet fleet set node-b -keep\n"
+	const keeps = " It keeps the change once it is at work with it, and otherwise goes back to what it had: " +
+		"crewlet fleet settings node-b says which.\n"
 	for _, tc := range []struct {
 		args        []string
 		query, body string
@@ -57,16 +59,15 @@ func TestASettingIsSentAsItWasTyped(t *testing.T) {
 		// says is how what is printed ends, after the table where a setting moves.
 		says string
 	}{
-		{[]string{"node.max_concurrent=4", "node.labels.zone=eu", "node.owner=null", conf}, "",
-			`{"settings":{"node":{"labels":{"zone":"eu"},"max_concurrent":4,"owner":null}}}`,
+		{[]string{"node.max_concurrent=4", "node.labels.zone=eu", "logging.level=null", conf}, "",
+			`{"settings":{"logging":{"level":null},"node":{"labels":{"zone":"eu"},"max_concurrent":4}}}`,
 			`{"node": "node-b", ` + moves + `, "away": {"node": "node-b", "reason": "restart", "state": "draining", "in_flight": 2}}`,
-			"node-b is restarting (2 still running). It keeps the change once it is at work with it, and otherwise goes back to " +
-				"what it had.\n"},
+			"node-b is restarting (2 still running)." + keeps},
 		{[]string{conf, "node.max_concurrent=4", "-check"}, "&dry_run=true", `{"settings":{"node":{"max_concurrent":4}}}`,
 			`{"node": "node-b", ` + moves + `, "away": null}`, "node-b would change that and restart.\n"},
-		{[]string{`node.roles=["data","seats"]`, "logging.level=debug", "node.owner=", "api.external_url=https://a.example/?b=c",
+		{[]string{`node.roles=["data","seats"]`, "logging.level=debug", "node.managed_by=", "api.external_url=https://a.example/?b=c",
 			"-now", "-force", conf}, "&force=true&now=true",
-			`{"settings":{"api":{"external_url":"https://a.example/?b=c"},"logging":{"level":"debug"},"node":{"owner":"","roles":["data","seats"]}}}`,
+			`{"settings":{"api":{"external_url":"https://a.example/?b=c"},"logging":{"level":"debug"},"node":{"managed_by":"","roles":["data","seats"]}}}`,
 			`{"node": "node-b", "changed": false, "moves": [], "warnings": [], "away": null}`,
 			"node-b has that already, so nothing changes.\n"},
 		{[]string{conf, "node.max_concurrent=4", "-check"}, "&dry_run=true", `{"settings":{"node":{"max_concurrent":4}}}`,
@@ -75,6 +76,19 @@ func TestASettingIsSentAsItWasTyped(t *testing.T) {
 		{[]string{"node.max_concurrent=4", conf}, "", `{"settings":{"node":{"max_concurrent":4}}}`,
 			`{"node": "node-b", ` + moves + `, "needs_keeping": true, "away": {"node": "node-b", "reason": "restart", "state": "waiting"}}`,
 			"node-b is restarting." + shuts},
+		// Of a node whose engine is down.
+		{[]string{conf, "node.max_concurrent=4", "-check"}, "&dry_run=true", `{"settings":{"node":{"max_concurrent":4}}}`,
+			`{"node": "node-b", ` + moves + `, "tried_by": "start", "away": null}`,
+			"node-b would change that and start its engine with it.\n"},
+		{[]string{"node.max_concurrent=4", conf}, "", `{"settings":{"node":{"max_concurrent":4}}}`,
+			`{"node": "node-b", ` + moves + `, "tried_by": "start", "away": {"node": "node-b", "reason": "restart", "state": "gone"}}`,
+			"node-b is restarting (down now)." + keeps},
+		{[]string{conf, "node.max_concurrent=4", "-check"}, "&dry_run=true", `{"settings":{"node":{"max_concurrent":4}}}`,
+			`{"node": "node-b", ` + moves + `, "tried_by": "next_start", "away": null}`,
+			"node-b would change that, stay stopped, and try it once it is started.\n"},
+		{[]string{"node.max_concurrent=4", conf}, "", `{"settings":{"node":{"max_concurrent":4}}}`,
+			`{"node": "node-b", ` + moves + `, "tried_by": "next_start", "away": {"node": "node-b", "reason": "stop", "state": "stopped"}}`,
+			"node-b is stopped, and tries the change once it is started: crewlet fleet start node-b." + keeps},
 	} {
 		answer = tc.answer
 		out, stderr, err := cli(t, append([]string{"fleet", "set", "node-b"}, tc.args...)...)
@@ -108,17 +122,17 @@ func TestAChangeThatIsNoneReachesNoNode(t *testing.T) {
 	for says, args := range map[string][]string{
 		"name the node":                    {"node.max_concurrent=4", conf},
 		"give at least one setting":        {"node-b", conf},
-		"before the flags":                 {"node-b", "node.owner=ada", "-now", "node.max_concurrent=4", conf},
-		"node.owner is given twice":        {"node-b", "node.owner=ada", "node.owner=bob", conf},
+		"before the flags":                 {"node-b", "logging.level=debug", "-now", "node.max_concurrent=4", conf},
+		"logging.level is given twice":     {"node-b", "logging.level=debug", "logging.level=warn", conf},
 		"node.labels is given twice":       {"node-b", "node.labels={}", "node.labels.zone=eu", conf},
 		"node.labels.zone is given twice":  {"node-b", "node.labels.zone=eu", "node.labels.zone.a=b", conf},
-		"node is given twice":              {"node-b", "node.owner=ada", "node={}", conf},
-		`"node..owner" names no setting`:   {"node-b", "node..owner=ada", conf},
+		"node is given twice":              {"node-b", "node.max_concurrent=4", "node={}", conf},
+		`"node..labels" names no setting`:  {"node-b", "node..labels={}", conf},
 		`"" names no setting`:              {"node-b", "=ada", conf},
 		`"node.labels." names no setting`:  {"node-b", "node.labels.=ada", conf},
-		"flag provided but not defined: -": {"node-b", "node.owner=ada", "-dry-run", conf},
+		"flag provided but not defined: -": {"node-b", "node.max_concurrent=4", "-dry-run", conf},
 		"name the node: `crewlet fleet":    {"-keep", conf},
-		"give no setting beside it":        {"node-b", "node.owner=ada", conf, "-keep"},
+		"give no setting beside it":        {"node-b", "node.max_concurrent=4", conf, "-keep"},
 		"none of the other flags":          {"node-b", conf, "-keep", "-wait"},
 	} {
 		if _, stderr, err := cli(t, append([]string{"fleet", "set"}, args...)...); err == nil ||
@@ -144,8 +158,8 @@ func TestAChangeToMakeByHandIsHandedOver(t *testing.T) {
 	}{
 		"to give": {&config.HandChange{Give: "node:\n  max_concurrent: 4\n"}, false, nil,
 			"Have the settings file of node-b hold this:\n\nnode:\n  max_concurrent: 4\n\n", why},
-		"to take out": {&config.HandChange{Remove: []string{"node.owner", "logging.level"}}, false, nil,
-			"Take out of the settings file of node-b: node.owner and logging.level.\n\n", why},
+		"to take out": {&config.HandChange{Remove: []string{"node.labels", "logging.level"}}, false, nil,
+			"Take out of the settings file of node-b: node.labels and logging.level.\n\n", why},
 		"both": {&config.HandChange{Give: "node: {}\n", Remove: []string{"logging.level"}}, false, []string{"-check"},
 			"Have the settings file of node-b hold this:\n\nnode: {}\n\nTake out of the settings file of node-b: logging.level.\n\n", why},
 		"neither":              {nil, false, nil, "", why},
@@ -261,6 +275,48 @@ func TestWaitingForAChangeEndsAsItIsKeptOrNot(t *testing.T) {
 	}
 }
 
+// A COMMAND THAT CAN'T BE TOLD WHAT CAME OF THE CHANGE DOESN'T PASS FOR ONE THAT WAS: a node that somebody stopped tries it
+// only once it is started, whenever that is; and where the node goes back to settings that fail as well, what it says is why
+// those do, so what the change failed at is said beside that.
+//
+// Mutations: wait for a node that is stopped, or end well; say what the old settings fail at alone.
+func TestWaitingForAChangeThatIsNotTriedOrFailsTwice(t *testing.T) {
+	t.Parallel()
+	stopped := httptest.NewServer(asEngine(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPatch {
+			t.Errorf("it asks %s %s of a node that is stopped", r.Method, r.URL)
+			httpjson.Fail(w, http.StatusUnauthorized, httpjson.CodeUnauthorized) // Which no command waits past.
+			return
+		}
+		_, _ = w.Write([]byte(`{"node": "node-b", "changed": true, "moves": [], "warnings": [], "tried_by": "next_start",
+			"away": {"node": "node-b", "reason": "stop", "state": "stopped", "by": "ada"}}`))
+	})))
+	defer stopped.Close()
+	out, _, err := cli(t, "fleet", "set", "node-b", "node.max_concurrent=4", bootstrapForURL(t, stopped.URL), "-wait")
+	if err == nil || !strings.Contains(err.Error(), "crewlet fleet start node-b -wait") || !strings.Contains(out, "node-b is stopped, and tries") {
+		t.Errorf("waiting for a node that is stopped ends with %v, and says\n%s", err, out)
+	}
+
+	for change, says := range map[string]string{
+		`{"state": "put_back", "why": "address already in use"}`: "It says why: address already in use",
+		`{"state": "trying"}`: "`crewlet fleet settings node-b` says what came of it",
+	} {
+		fails := httptest.NewServer(asEngine(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/fleet" {
+				httpjson.FailWithFields(w, http.StatusServiceUnavailable, httpjson.CodeEngineFailed,
+					httpjson.Detail{"node": "node-b", "detail": "No such key.", "hint": "Look at its log."})
+				return
+			}
+			_, _ = w.Write([]byte(`{"node": "node-b", "effective": [], "change": ` + change + `}`))
+		})))
+		defer fails.Close()
+		if out, err = follows(t, fails.URL, `{"tried_by": "start"}`); err == nil || !strings.Contains(err.Error(), "No such key.") ||
+			!strings.Contains(err.Error(), says) || out != "" {
+			t.Errorf("with a change that is %s, following a node whose engine fails ends with %v, and says %q, want %q", change, err, out, says)
+		}
+	}
+}
+
 // WHERE A CHANGE HAS THE NODE LISTEN ON ANOTHER PORT, a command that waits for the node goes on there, and says so. One that
 // asks through something in front of the node goes on where it is, and so does one that is answered there. A command that
 // goes by the node's own file goes where that says by then, which is how a node is followed that went back. THE CREDENTIAL
@@ -292,7 +348,7 @@ func TestACommandFollowsANodeToItsNewPort(t *testing.T) {
 		t.Cleanup(server.Close)
 		return server.URL
 	}
-	const moved = `{"moves": [{"path": "node.owner", "before": 1, "after": 2}, {"path": "api.port", "before": %s, "after": %s}]}`
+	const moved = `{"moves": [{"path": "node.max_concurrent", "before": 1, "after": 2}, {"path": "api.port", "before": %s, "after": %s}]}`
 
 	gone, now := "http://"+lastingAddr(t), answers("node-b")
 	out, err := follows(t, gone, fmt.Sprintf(moved, port(gone), port(now)))
@@ -483,4 +539,72 @@ func TestANodeThatIsMovedWaitsForSomebodyWhoGetsIn(t *testing.T) {
 		t.Errorf("the change that was kept is %+v", is)
 	}
 	node.ends("was moved to another port")
+}
+
+// A NODE WHOSE ENGINE IS DOWN IS CHANGED AT ITS OWN ADDRESS AS ONE THAT RUNS IS. One that was stopped stays so and tries it all
+// once it is started; one whose engine can't run is started with it, which is how a setting that it fails at is put right
+// from anywhere. Neither keeps what it doesn't get to work with, and a command that waits says what that was, though the
+// engine goes on failing at what it failed at before.
+//
+// Mutations: take no change there; start a node that was stopped, or leave one that fails to its next try; keep the change;
+// tell whoever waits only what the old settings fail at.
+func TestANodeThatIsDownIsChangedAtTheTerminal(t *testing.T) {
+	node := runsNode(t)
+	was, _ := itsFile(t, node.cfg)
+	set := func(args ...string) (string, error) {
+		t.Helper()
+		return node.told("set", args...)
+	}
+	taken, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer taken.Close()
+	// Right in itself, and nothing that a start gets past.
+	port := "api.public.port=" + strconv.Itoa(taken.Addr().(*net.TCPAddr).Port)
+	const inUse = "address already in use"
+
+	if said, err := node.told("stop", "-force", "-wait"); err != nil {
+		t.Fatalf("a node told to stop = %v, said %q", err, said)
+	}
+	for _, change := range [][]string{{port, "api.public.host=127.0.0.1", "api.public.external_url=https://hooks.example.test"},
+		{"node.labels.disk=fast"}} {
+		if said, err := set(change...); err != nil ||
+			!strings.Contains(said, "cli-test is stopped, and tries the change once it is started: crewlet fleet start cli-test.") {
+			t.Fatalf("%q on a stopped node = %v, said %q", change, err, said)
+		}
+	}
+	is, now := theChange(t, node.cfg)
+	if is.State != settingsfile.ChangeUntried || len(is.Settings) != 4 || now == string(was.Text()) {
+		t.Errorf("the change is %+v, and the file holds\n%s", is, now)
+	}
+	if said, err := node.told("start", "-wait"); err != nil || !strings.HasSuffix(said, "cli-test is back.\n") {
+		t.Fatalf("a start with what it can't run with = %v, said %q", err, said)
+	}
+	if is, now = theChange(t, node.cfg); is.State != settingsfile.ChangePutBack || !strings.Contains(is.Why, inUse) || now != string(was.Text()) {
+		t.Errorf("the change is %+v, and the file holds\n%s", is, now)
+	}
+
+	fails := strings.Replace(now, "api:\n", "api:\n  public:\n    host: 127.0.0.1\n    external_url: https://hooks.example.test\n    "+
+		strings.Replace(strings.TrimPrefix(port, "api.public."), "=", ": ", 1)+"\n", 1)
+	writeFile(t, filepath.Dir(node.cfg), filepath.Base(node.cfg), fails)
+	if said, err := node.told("restart", "-wait"); err == nil || !strings.Contains(err.Error(), "engine can't run") {
+		t.Fatalf("a restart with what it can't run with = %v, said %q", err, said)
+	}
+	if said, err := set("node.labels.disk=fast", "-wait"); err == nil || !strings.Contains(err.Error(), "engine can't run") ||
+		!strings.Contains(err.Error(), "so the file is as it was before. It says why: ") {
+		t.Errorf("a change of something else = %v, said %q", err, said)
+	}
+	if is, now = theChange(t, node.cfg); is.State != settingsfile.ChangePutBack || !strings.Contains(is.Why, inUse) || now != fails {
+		t.Errorf("the change is %+v, and the file holds\n%s", is, now)
+	}
+	free := lastingAddr(t)
+	said, err := set("api.public.port="+free[strings.LastIndexByte(free, ':')+1:], "-wait")
+	if err != nil || !strings.HasSuffix(said, "cli-test is back.\nThe node got to work with that, and keeps it.\n") {
+		t.Fatalf("what puts it right = %v, said %q", err, said)
+	}
+	if status, body := asks(t, "http://"+free+"/health", ""); status == 0 {
+		t.Errorf("nothing answers at %s (%v), where the node listens by now", free, body)
+	}
+	node.ends("was put right at the terminal")
 }

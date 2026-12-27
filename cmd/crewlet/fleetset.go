@@ -41,6 +41,7 @@ type settingsChangedView struct {
 	} `json:"moves"`
 	Warnings     []config.CheckedWarning `json:"warnings"`
 	NeedsKeeping bool                    `json:"needs_keeping"`
+	TriedBy      engine.SettingsTriedBy  `json:"tried_by"`
 	Away         *awayNodeView           `json:"away"`
 }
 
@@ -115,14 +116,38 @@ func fleetSet(environ config.Source, args []string, stdout, stderr io.Writer) er
 		return err
 	}
 	if check || says.Away == nil {
-		fmt.Fprintf(stdout, "%s would change that and restart.%s\n", node, says.keeping(node, false))
+		fmt.Fprintf(stdout, "%s would %s.%s\n", node, says.tries(), says.keeping(node, false))
 		return nil
 	}
-	fmt.Fprintf(stdout, "%s %s.%s\n", node, says.Away.doing(), says.keeping(node, wait))
-	if !wait {
+	stays := says.TriedBy == engine.TriedByNextStart
+	fmt.Fprintf(stdout, "%s %s.%s\n", node, says.does(node), says.keeping(node, wait && !stays))
+	switch {
+	case !wait:
 		return nil
+	case stays:
+		return fmt.Errorf("%s stays stopped, so nothing tries the change yet. Start it, and wait for that one: "+
+			"crewlet fleet start %s -wait", node, node)
 	}
 	return followChange(context.Background(), client, says, followEvery, stdout)
+}
+
+// tries is what a node that was only asked would do with the change.
+func (v settingsChangedView) tries() string {
+	switch v.TriedBy {
+	case engine.TriedByStart:
+		return "change that and start its engine with it"
+	case engine.TriedByNextStart:
+		return "change that, stay stopped, and try it once it is started"
+	}
+	return "change that and restart"
+}
+
+// does is what node does since it made the change.
+func (v settingsChangedView) does(node string) string {
+	if v.TriedBy == engine.TriedByNextStart {
+		return v.Away.doing() + ", and tries the change once it is started: crewlet fleet start " + node
+	}
+	return v.Away.doing()
 }
 
 // keeping is what has node keep the change, after what it does now. waits is that this command follows it.
@@ -138,7 +163,11 @@ func (v settingsChangedView) keeping(node string, waits bool) string {
 	case v.Away == nil:
 		return ""
 	}
-	return " It keeps the change once it is at work with it, and otherwise goes back to what it had."
+	const stays = " It keeps the change once it is at work with it, and otherwise goes back to what it had"
+	if waits {
+		return stays + "."
+	}
+	return stays + ": crewlet fleet settings " + node + " says which."
 }
 
 // movesTo is where the API that base names is once the change has its node listen on another port, and empty where it stays:
@@ -290,31 +319,33 @@ func followChange(ctx context.Context, client *nodeClient, says settingsChangedV
 			after = "It goes back to what it had by itself, unless somebody who gets in has it keep the change: `crewlet fleet set " +
 				node + " -keep`"
 		}
+		// WHERE THE OLD SETTINGS FAIL AS WELL, what the node says is why those do, and not what the change failed at.
+		if is, unread := changeOf(ctx, client, node); unread == nil && is != nil && is.settled() {
+			after = is.became(node)
+		}
 		return fmt.Errorf("%w\n  %s", err, after)
 	}
 	tick, back := time.NewTicker(every), time.Now()
 	defer tick.Stop()
 	for {
-		var now nodeSettingsView
-		err := client.patiently(engine.NodeOrderWait()+nodeRequestTimeout).get(ctx,
-			"/fleet/settings/"+url.PathEscape(node)+"?defaults=false", &now)
-		if err == nil && now.Change != nil && now.Change.waits() {
-			now.Change, err = keptSettings(ctx, client, node)
+		is, err := changeOf(ctx, client, node)
+		if err == nil && is != nil && is.waits() {
+			is, err = keptSettings(ctx, client, node)
 		}
 		client.movesOn(ctx, node, err)
 		switch {
 		case err != nil && !comesBack(err):
 			return err
-		case err == nil && now.Change == nil:
+		case err == nil && is == nil:
 			return fmt.Errorf("%s says nothing of the change any more", node)
-		case err == nil && now.Change.State == settingsfile.ChangeKept:
-			fmt.Fprintln(stdout, now.Change.became(node))
+		case err == nil && is.State == settingsfile.ChangeKept:
+			fmt.Fprintln(stdout, is.became(node))
 			if client.base != asked {
 				fmt.Fprintf(stdout, "It answers at %s now.\n", client.base)
 			}
 			return nil
-		case err == nil && now.Change.settled():
-			return errors.New(now.Change.became(node))
+		case err == nil && is.settled():
+			return errors.New(is.became(node))
 		case time.Since(back) > engine.NodeReturnWait():
 			return fmt.Errorf("%s is back, and doesn't say what came of the change", node)
 		}
@@ -324,4 +355,12 @@ func followChange(ctx context.Context, client *nodeClient, says settingsChangedV
 		case <-tick.C:
 		}
 	}
+}
+
+// changeOf is what node says of the last change of its settings, nil where there is none.
+func changeOf(ctx context.Context, client *nodeClient, node string) (*nodeSettingsChange, error) {
+	var now nodeSettingsView
+	err := client.patiently(engine.NodeOrderWait()+nodeRequestTimeout).get(ctx,
+		"/fleet/settings/"+url.PathEscape(node)+"?defaults=false", &now)
+	return now.Change, err
 }

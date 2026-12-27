@@ -93,9 +93,10 @@ export interface SetupRequirement {
   kind: SetupRequirementKind;
   config_path: string;
   secret_name?: string;
+  /** Whether the app cannot work without it, where it is asked. */
   required: boolean;
-  /** Shown and required only while another field of the form holds a value. */
-  required_when?: { field: string; equals: string };
+  /** Asked only while another field of the form holds one of these values. */
+  asked_when?: { field: string; in: string[] };
   /** A field that establishes the connection: these lead the form. */
   connect?: boolean;
   /** One value across every surface of the tool, asked once (Atlassian's account). */
@@ -133,12 +134,15 @@ export interface SetupRequirement {
   hint?: VendorTextPart[];
   /** What a person may want once about the field, behind its disclosure. */
   more?: VendorTextPart[];
-  choices?: { value: string; label: string; hint?: string }[];
+  /** `with` is what else choosing one settles: words that say `{field.name}` say it. */
+  choices?: { value: string; label: string; hint?: string; with?: Record<string, string> }[];
   format?: string;
   /** The one form a value has to take at the app; absent is a token. */
   shape?: string;
-  /** A value that spans lines (a PEM key): a box that keeps line breaks. */
+  /** A value that spans lines (a PEM key, a list): a box that keeps line breaks. */
   multiline?: boolean;
+  /** A value as the vendor writes one, for an empty box. */
+  example?: string;
   /** The file types such a value comes in, for a file picker. */
   accept?: string;
   /** The reconcile finding this input clears; the server's join, not read here. */
@@ -227,6 +231,29 @@ interface SetupSSHServers {
   hosts: SetupSSHServer[];
 }
 
+/** The module a connection is to, and what is left to do at its app once it is made. */
+interface SetupModule {
+  /** Its name under `modules`; more connections than one may be to it. */
+  name: string;
+  version: string;
+  title: string;
+  category: string;
+  /** What a person does at the app once connected, the address its events arrive at among it. */
+  announce?: SetupStep[];
+  kept?: SetupKept[];
+}
+
+/** A value the engine keeps for a connection that nobody typed. */
+interface SetupKept {
+  label: string;
+  /** The engine made it, for a person to paste at the app. */
+  made: boolean;
+  /** Absent for a secret, which `secret_name` names. */
+  value?: string;
+  secret_name: string;
+  present: boolean;
+}
+
 export interface SetupToolState {
   key: string;
   configured: boolean;
@@ -255,6 +282,8 @@ export interface SetupToolState {
   /** The Crewlet service the document declares in this surface's place, so its block cannot be written beside it. */
   held_by?: "doclet" | "worklet" | (string & {});
   needs_operator?: SetupRequirement | null;
+  /** The installed module this is a connection to; absent for what this build has itself. */
+  module?: SetupModule;
   /** Per-agent setup, for an app whose credentials live on the seat. */
   seats?: SetupSeatState[];
 }

@@ -3,9 +3,7 @@ package engine
 import (
 	"context"
 	"database/sql"
-	"errors"
 	"fmt"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -18,7 +16,6 @@ import (
 	"github.com/crewlet/crewlet/internal/doclet"
 	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
 	"github.com/crewlet/crewlet/internal/statelog"
-	"github.com/crewlet/crewlet/internal/store"
 	"github.com/crewlet/crewlet/internal/worklet"
 )
 
@@ -139,11 +136,7 @@ func TestANodeThatWroteOnAnEmptyBrokerKeepsItsRows(t *testing.T) {
 
 	fresh := d.b
 	fresh.Stream.StoreDir = filepath.Join(brokertest.TempDir(t), "empty")
-	for _, file := range []string{"", "-wal", "-shm"} {
-		if err := os.Remove(store.ReplicatedPath(d.b.Store.Path, "") + file); err != nil && !errors.Is(err, fs.ErrNotExist) {
-			t.Fatalf("empty B's database: %v", err)
-		}
-	}
+	losesItsRows(t, &d.b)
 	eb, backB := bootNode(t, &fresh, d.cfg)
 	waitUntil(t, 20*time.Second, "B to admit seats", hydrated(t, eb))
 	at := time.Now().UTC()

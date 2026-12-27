@@ -1,10 +1,7 @@
 package executor
 
 import (
-	"context"
 	"encoding/json"
-	"fmt"
-	"strings"
 
 	"github.com/crewlet/crewlet/internal/sandbox"
 )
@@ -18,22 +15,27 @@ var museRulesNames = []string{"AGENTS.md", "CLAUDE.md", ".agents/AGENTS.md", ".c
 // root reads of it (measured): one rules file ([museRulesNames]) and the
 // skills of its .agents/skills, .claude/skills and .codex/skills, .agents'
 // winning a name; all of a checkout's whole, within the rules reminder's bound
-// it shares with the home's file and the start directory's own (the core's
-// "muse" budget); never its hooks, MCP servers, settings, agents or commands.
-// A copy is left out where Muse would not list it beside a skill listed under
-// its name (rows so1-so6, fn1-fn4): in ~/.config/muse/skills or the start
-// directory's (listed in its place), ~/.agents/skills (neither; the helper
-// reads it as the run's skills), and,
-// where foreign says Muse lists them, ~/.claude/skills and ~/.codex/skills
-// (the copy listed in theirs).
-func museCheckouts(paths Paths, foreign bool) checkoutSpec {
+// it shares with the home's file; never its hooks, MCP servers, settings, agents
+// or commands. A copy is left out where Muse would not list it beside a skill of
+// its name (rows so1-so6, fn1-fn4): in ~/.config/muse/skills, the start
+// directory's, ~/.agents/skills and, where foreignSkills says Muse lists them,
+// ~/.claude/skills and ~/.codex/skills. started says the sections go into the
+// start directory's own file, which alone the reminder's bound holds;
+// foreignRules that Muse loads another harness's in the home file's absence.
+func museCheckouts(paths Paths, started, foreignRules, foreignSkills bool) checkoutSpec {
 	work := paths.Home + "/" + sandbox.WorkspaceSubdir
 	spec := checkoutSpec{Instructions: []checkoutSlot{{Names: museRulesNames}}, Limit: checkoutUnlimited,
-		SkillDirs: []checkoutSkillDir{{Dir: ".agents/skills"}, {Dir: ".claude/skills"}, {Dir: ".codex/skills"}},
-		Budget:    &checkoutBudget{Form: museBudget, Own: paths.MuseHomeRulesOwn()}}
+		SkillDirs: []checkoutSkillDir{{Dir: ".agents/skills"}, {Dir: ".claude/skills"}, {Dir: ".codex/skills"}}}
+	if started {
+		own := []string{paths.MuseConfig() + "/AGENTS.md", paths.MuseConfig() + "/CLAUDE.md"}
+		if foreignRules {
+			own = append(own, museForeignRules(paths)...)
+		}
+		spec.Budget = &checkoutBudget{Form: museBudget, Own: own}
+	}
 	dirs := []string{paths.MuseConfig() + "/skills", work + "/.agents/skills", work + "/.claude/skills",
 		work + "/.codex/skills"}
-	if foreign {
+	if foreignSkills {
 		dirs = append(dirs, paths.Home+"/.claude/skills", paths.Home+"/.codex/skills")
 	}
 	for _, dir := range dirs { // the skill directories directly in each, dot ones too, as ~/.agents/skills
@@ -59,24 +61,22 @@ const museListedAs = "muse"
 const museBudget = "muse"
 
 // checkoutHome is where a Muse Code run keeps its checkouts' instructions
-// and skills ([checkoutHome]): the home's rules file, $CONFIG_DIR/AGENTS.md
-// or $CONFIG_DIR/CLAUDE.md, whichever Muse loads, held beside the run, else
-// an AGENTS.md of the run's opening with the foreign personal rules Muse
-// would have loaded in its absence ([Paths.MuseForeignRules]); and
-// ~/.agents/skills, each copied as `<repository>:<skill>`.
+// and skills ([checkoutHome]): an AGENTS.md of the run's own in its start
+// directory ([startRules]), Muse reading instructions from there and the home
+// alone (measured on 1.5.5: no flag, setting or variable names another file);
+// and ~/.agents/skills, each copied as `<repository>:<skill>`.
 func (Muse) checkoutHome(paths Paths) checkoutHome {
 	return checkoutHome{box: paths.Box, state: paths.MuseCheckouts(), helper: paths.MuseNoteHelper(), launch: paths.MuseCheckoutLaunch(),
-		agents: []string{paths.MuseConfig() + "/AGENTS.md", paths.MuseConfig() + "/CLAUDE.md"},
-		held:   paths.MuseHomeRules(), sections: paths.MuseCheckoutSections(), skills: paths.MuseSkills(),
-		copied: paths.MuseCheckoutCopied(), fallback: paths.MuseForeignRules(),
-		homeText: paths.MuseHomeRulesOwn()}
+		sections: paths.MuseCheckoutSections(), skills: paths.MuseSkills(), copied: paths.MuseCheckoutCopied(),
+		start: &startRules{dir: sandbox.Workspace(paths.Home), reads: museRulesNames, asked: paths.MuseStartAsked(),
+			name: museRulesNames[0], sum: paths.MuseStartSum(), box: paths.Box}}
 }
 
 var _ homeKeeper = Muse{}
 
 // homeRestore puts the home's own settings back over the run's
-// ([musePutBack]) and its rules file, removing the checkouts' copies
-// ([checkoutHome.restore]), and gives up the run's own skills
+// ([musePutBack]), removing the checkouts' copies and the run's file in its
+// start directory ([checkoutHome.restore]), and gives up the run's own skills
 // ([releaseRunSkills]), each whatever came of the others
 // ([everyStep]), run by the script as it exits and by the clear before every
 // run, whichever harness it runs.
@@ -108,24 +108,6 @@ func museForeignOn(settings []byte) (rules, skills bool) {
 	return string(held.Context.Rules) != "false", string(held.Context.Skills) != "false"
 }
 
-// writeMuseForeign records for the run's gate the foreign personal rules
-// files Muse would load in place of a home rules file that is not there
-// ([Paths.MuseForeignRules]): none where rules says Muse loads none.
-func writeMuseForeign(ctx context.Context, box sandbox.Sandbox, paths Paths, rules bool) error {
-	files := museForeignRules(paths)
-	if !rules {
-		files = nil
-	}
-	body := ""
-	if len(files) > 0 {
-		body = strings.Join(files, "\n") + "\n"
-	}
-	if err := box.WriteFile(ctx, paths.MuseForeignRules(), []byte(body)); err != nil {
-		return fmt.Errorf("executor: recording the foreign personal rules Muse Code would load: %w", err)
-	}
-	return nil
-}
-
 // museNestedHookID is the id of the run's nested hook in its plugin
 // ([musePluginManifest]).
 const museNestedHookID = "posttooluse-checkouts"
@@ -144,25 +126,17 @@ func (p Paths) MuseCheckouts() string { return p.WorkDir() + "/muse-checkouts" }
 func (p Paths) MuseCheckoutLaunch() string { return p.WorkDir() + "/muse-checkout-launch.json" }
 
 // MuseCheckoutSections is where checkout-launch writes the run's checkouts'
-// instructions, which the gate writes after the home's own into the home's
-// rules file ([Muse.checkoutHome]).
+// instructions ([Muse.checkoutHome]).
 func (p Paths) MuseCheckoutSections() string { return p.WorkDir() + "/muse-checkout-sections.md" }
 
 // MuseCheckoutCopied lists, a name a line, the checkouts' skills a run copied
 // into [Paths.MuseSkills], so the next run's gate, or the clear, removes them.
 func (p Paths) MuseCheckoutCopied() string { return p.WorkDir() + "/muse-checkout-copied" }
 
-// MuseHomeRules is the home's rules file as the home keeps it, held while the
-// run's stands in its place; a killed run's copy waits there for the clear
-// ([Muse.homeRestore]).
-func (p Paths) MuseHomeRules() string { return p.WorkDir() + "/muse-home-rules.md" }
+// MuseStartAsked is what the launch found in the start directory
+// ([startRules.look]).
+func (p Paths) MuseStartAsked() string { return p.WorkDir() + "/muse-start-rules" }
 
-// MuseHomeRulesOwn is the text the run's rules file opens with before the
-// checkouts' sections: the home's own, or the foreign personal rules Muse
-// would have loaded in its place ([Paths.MuseForeignRules]).
-func (p Paths) MuseHomeRulesOwn() string { return p.WorkDir() + "/muse-home-rules-own.md" }
-
-// MuseForeignRules lists, a path a line, the foreign personal rules files
-// Muse Code would load where the home has no rules file of its own, none
-// where the home switched them off ([writeMuseForeign]).
-func (p Paths) MuseForeignRules() string { return p.WorkDir() + "/muse-foreign-rules" }
+// MuseStartSum is the digest of the rules file the run wrote in its start
+// directory ([startRules.write]).
+func (p Paths) MuseStartSum() string { return p.WorkDir() + "/muse-start-rules-sum" }

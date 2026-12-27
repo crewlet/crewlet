@@ -199,7 +199,7 @@ func (c *Caller) sign(a *module.Auth, p *prepared, values module.Values, query, 
 		for _, f := range fields {
 			s, ok, err := f.Value.Text(signed)
 			if err == nil && !ok {
-				err = c.absent(f.Value)
+				err = c.absent(f.Value, values)
 			}
 			if err != nil {
 				return fmt.Errorf("%s: %w", f.Name, err)
@@ -221,7 +221,7 @@ func (c *Caller) sign(a *module.Auth, p *prepared, values module.Values, query, 
 		}
 		password, ok, err := a.Basic.Password.Text(signed)
 		if err == nil && !ok && !a.Basic.Password.IsZero() {
-			err = c.absent(a.Basic.Password)
+			err = c.absent(a.Basic.Password, values)
 		}
 		if err != nil {
 			return nil, err
@@ -248,12 +248,16 @@ func (c *Caller) sign(a *module.Auth, p *prepared, values module.Values, query, 
 	return body, nil
 }
 
-// absent is nil where the definition says that t's value may be missing. Any
-// other stops the request: one sent unsigned is not the one that was asked for.
-func (c *Caller) absent(t module.Template) error {
+// absent is nil where the definition says that t's value may be missing: a
+// person may leave it out, or no answer asks for it. Any other stops the
+// request: one sent unsigned is not the one that was asked for.
+func (c *Caller) absent(t module.Template, values module.Values) error {
 	place, _ := t.Only()
 	if s, _ := c.def.Find(place); s != nil && s.Optional {
 		return nil
+	}
+	if asked, err := c.def.Asked(place, values); err != nil || !asked {
+		return err
 	}
 	return &module.Missing{Place: place}
 }

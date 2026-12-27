@@ -56,8 +56,9 @@ func TestEverythingAModuleAsksForIsNamed(t *testing.T) {
 			// EUROPE'S AND AMERICA'S, and no MCP host for America, which
 			// the definition gives none.
 			"files-eu.example.com", "files.example.com", "mcp-eu.example.com"},
-		Secrets: []asks.Secret{{Name: "api_key", Label: "API key"}, {Name: "token", Label: "Personal token", Agents: true}},
-		Box:     []string{"TRACKER_TOKEN", "TRACKER_CONFIG", "config.json"},
+		Secrets: []asks.Secret{{Name: "api_key", Label: "API key"},
+			{Name: "audit_key", Label: "Audit key"}, {Name: "token", Label: "Personal token", Agents: true}},
+		Box: []string{"TRACKER_TOKEN", "TRACKER_CONFIG", "config.json"},
 		Tools: []asks.Tool{{Name: "comment", About: "Comment on an issue.", Writes: true},
 			{Name: "find_issues", About: "Search issues by their words."},
 			{Name: "attach", About: "Attach a text file to an issue.", Writes: true}},

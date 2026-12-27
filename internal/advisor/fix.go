@@ -49,14 +49,14 @@ type Fix struct {
 	// no saying.
 	Unchanged string   `json:"unchanged,omitempty"`
 	Options   []Option `json:"options"`
-	// Setting is the path an open_setting fix opens, or the integration an
-	// external_step is about.
+	// Setting is the path an open_setting fix opens, the integration an
+	// external_step is about, or which of a node's settings an open_page one is.
 	Setting string `json:"setting,omitempty"`
 	// URL is where an external_step is taken, where the vendor named one.
 	URL string `json:"url,omitempty"`
 	// Page is the dashboard page an open_page fix is taken on, and Target
-	// what that page opens on: an item's key, a seat's handle. On a fix that
-	// tells the project of a defect the engine found, Target is its fingerprint.
+	// what that page opens on: an item's key, a seat's handle, a node's id. On a fix
+	// that tells the project of a defect the engine found, Target is its fingerprint.
 	Page   Page   `json:"page,omitempty"`
 	Target string `json:"target,omitempty"`
 	// Prompt is the question an ask_crewlet fix asks Ask Crewlet, in
@@ -75,15 +75,17 @@ type Fix struct {
 type Page string
 
 // The pages: Backups & retention, whose Take a backup takes one now; a work
-// item, by its key; and an agent's page, by its handle.
+// item, by its key; an agent's page, by its handle; and what a node reads at its
+// start, by the node's id, or every node there is where each has to have it.
 const (
-	PageBackups Page = "backups"
-	PageItem    Page = "item"
-	PageSeat    Page = "seat"
+	PageBackups      Page = "backups"
+	PageItem         Page = "item"
+	PageSeat         Page = "seat"
+	PageNodeSettings Page = "node_settings"
 )
 
 // Pages is every page an open_page fix may name.
-func Pages() []Page { return []Page{PageBackups, PageItem, PageSeat} }
+func Pages() []Page { return []Page{PageBackups, PageItem, PageSeat, PageNodeSettings} }
 
 // Valid reports whether p is a page this build names.
 func (p Page) Valid() bool { return slices.Contains(Pages(), p) }

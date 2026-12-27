@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"context"
 	"go/ast"
 	"go/parser"
 	"go/token"
@@ -19,6 +20,7 @@ import (
 	"github.com/crewlet/crewlet/internal/atlaswake"
 	"github.com/crewlet/crewlet/internal/chatlet"
 	"github.com/crewlet/crewlet/internal/confluence"
+	coordmemory "github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/datadog"
 	"github.com/crewlet/crewlet/internal/doclet"
 	"github.com/crewlet/crewlet/internal/events"
@@ -27,6 +29,7 @@ import (
 	"github.com/crewlet/crewlet/internal/gitlet"
 	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/jira"
+	"github.com/crewlet/crewlet/internal/module"
 	"github.com/crewlet/crewlet/internal/notify"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/provenance"
@@ -39,6 +42,32 @@ import (
 // promptlessSource is a source this build has no prompt for: an extension's
 // own events, rendered by notify's generic fallback.
 const promptlessSource = "an-extension"
+
+// moduleSource is a connection of a module: its source is the name the company
+// gave the connection, so no list the engine holds has it.
+const moduleSource = "a-module"
+
+// modulePrompt is the engine's own prompt for a module, over the made-up
+// tracker's definition. It panics where that can't be read, as [wakeSurfaces]
+// holds no test to fail.
+func modulePrompt() notify.Prompt {
+	raw, err := os.ReadFile("../module/testdata/tracker.yaml")
+	if err != nil {
+		panic(err)
+	}
+	definition, err := module.Parse(raw)
+	if err != nil {
+		panic(err)
+	}
+	fleet := coordmemory.NewFleet()
+	_, prompt, err := notify.NewModule(notify.ModuleOptions{Connection: moduleSource, Definition: definition,
+		Follows: fleet, Counter: fleet,
+		Setting: func(context.Context, string) (string, bool, error) { return "", false, nil }})
+	if err != nil {
+		panic(err)
+	}
+	return prompt
+}
 
 // wakeSurface is one source the engine can wake a seat from, and how a wake
 // from it is built: through the source's own prompt, delivered by the
@@ -156,6 +185,10 @@ func wakeSurfaces() map[string]wakeSurface {
 				atlaswake.KindField:    "service",
 				atlaswake.ChangesField: "alerting",
 			}), provenance.SourceAtlas},
+		// A MODULE'S WRITER is known by an account at an app the engine
+		// knows nothing of, so its words are a stranger's until one is.
+		moduleSource: {modulePrompt(), routedWake(moduleSource, modulePrompt(), "Somebody commented",
+			map[string]string{notify.BodyAuthorField: "mallory"}), provenance.SourceNotification},
 		promptlessSource: {notify.Generic{}, routedWake(promptlessSource, notify.Generic{},
 			"something_happened", nil), provenance.SourceNotification},
 	}
@@ -180,8 +213,8 @@ func TestEveryWakeSurfaceFencesWhatSomebodyWrote(t *testing.T) {
 	// THE ALARMS' SOURCE IS THE ENGINE'S TOO, and no first-party surface:
 	// a node's alarm transition names no sender (internal/alarmwake), so it
 	// is no namespace of handles, and is listed here by itself.
-	want := map[string]bool{promptlessSource: true, alarmwake.Source: true, accessreview.Source: true,
-		atlaswake.Source: true}
+	want := map[string]bool{promptlessSource: true, moduleSource: true, alarmwake.Source: true,
+		accessreview.Source: true, atlaswake.Source: true}
 	for _, source := range firstPartySources {
 		want[source] = true
 	}

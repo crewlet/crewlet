@@ -171,6 +171,42 @@ func TestAVendorWithNoPassIsRefused(t *testing.T) {
 	}
 }
 
+// modulePass is a connection's, which says what module it is of.
+type modulePass struct{ *gatePass }
+
+func (modulePass) Module() string { return "tracker" }
+
+// A CONNECTION IS CONVERGED LIKE A SURFACE THIS BUILD HAS ITSELF, found when it
+// is asked for: the company adds one under a running engine. It never stands in
+// for one of the build's own, whatever a document calls it.
+func TestARunnerServesTheCompanysConnections(t *testing.T) {
+	own, connected := &gatePass{kind: integration.KindGitHub}, &gatePass{kind: "tracker"}
+	made := false
+	r := NewRunner([]Pass{own}, nil, pinnedNow).WithConnections(func(kind integration.Kind) (Pass, bool) {
+		return modulePass{connected}, made && (kind == "tracker" || kind == integration.KindGitHub)
+	})
+	if _, err := runPass(t, r, "tracker", PassInput{}, "run-1"); !errors.Is(err, ErrNoPass) {
+		t.Errorf("before it was made, its pass says %v, want ErrNoPass", err)
+	}
+	made = true
+	run, err := runPass(t, r, "tracker", PassInput{}, "run-2")
+	if err != nil || run.State != RunDone || connected.count() != 1 {
+		t.Errorf("it was converged %d times: %+v, %v", connected.count(), run, err)
+	}
+	if !r.Serves("tracker") || r.Needs("tracker") != nil || r.Module("tracker") != "tracker" {
+		t.Errorf("the runner serves it: %t, for the module %q", r.Serves("tracker"), r.Module("tracker"))
+	}
+	if _, err := runPass(t, r, integration.KindGitHub, PassInput{}, "run-3"); err != nil || own.count() != 1 || connected.count() != 1 {
+		t.Errorf("the engine's own was converged %d times, %v", own.count(), err)
+	}
+	if of := r.Module(integration.KindGitHub); of != "" {
+		t.Errorf("the engine's own is said to be of the module %q", of)
+	}
+	if r = nil; r.Module("tracker") != "" {
+		t.Error("no runner names a module")
+	}
+}
+
 // A FAILED PASS IS REMEMBERED AS FAILED, with the fault on the run, because
 // the screen polls this row after the request that started it has returned.
 func TestAFailedPassIsRecordedRatherThanForgotten(t *testing.T) {

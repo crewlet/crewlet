@@ -263,6 +263,18 @@ func (p *Party) value(name string, stored Values) (any, bool, error) {
 	return v, true, nil
 }
 
+// Asked reports whether what a place names is asked for, by the answers to the
+// other settings, which stored gives as [Definition.Value] has them. What is no
+// setting always is.
+func (d *Definition) Asked(place string, stored Values) (bool, error) {
+	s, _ := d.Find(place)
+	if s == nil {
+		return true, nil
+	}
+	of, _, _ := strings.Cut(place, ".")
+	return d.party(of).asked(s, func(name string) (any, bool, error) { return stored(of + "." + name) })
+}
+
 // asked reports whether a setting is asked, by the answers to the others.
 func (p *Party) asked(s *Setting, stored Values) (bool, error) {
 	if s.Only == nil {

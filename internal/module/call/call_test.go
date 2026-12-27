@@ -34,6 +34,9 @@ company:
     url: {kind: url, label: Address}
     key: {kind: secret, label: Key}
     seat: {kind: secret, label: Seat key, optional: true}
+    plan: {kind: choice, label: Plan, default: team, options: [team, enterprise]}
+    audit: {kind: secret, label: Audit key, only: {plan: enterprise}}
+    pass: {kind: secret, label: Passphrase, only: {plan: enterprise}}
     org: {kind: text, label: Organization, optional: true}
     signer: {kind: secret, label: Signing key}
 agent:
@@ -49,10 +52,11 @@ agent:
         value: access_token
         expires: expires_in
 auth:
-  company: {headers: {X-Api-Key: "{company.key}", X-Seat: "{company.seat}"}}
+  company: {headers: {X-Api-Key: "{company.key}", X-Seat: "{company.seat}", X-Audit: "{company.audit}"}}
   agent: {headers: {Authorization: "Bearer {agent.access}"}}
   trade: {form: {refresh_token: "{agent.refresh}"}, basic: {user: "{company.key}"}}
   asked: {query: {api_key: "{company.key}"}}
+  basic: {basic: {user: "{company.key}", password: "{company.pass}"}}
   told: {json: {token: "{company.key}"}}
   signed:
     headers: {Authorization: "Bearer {jwt}"}
@@ -85,6 +89,7 @@ tools:
   token: {about: Read as the app., get: https://api.desk.example/v1/app, as: signed}
   upload: {about: Upload a table., args: {table: {about: CSV}}, put: https://api.desk.example/v1/table, as: company, headers: {Content-Type: text/csv, X-Note: "{args.table}"}, text: "{args.table}"}
   open: {about: Read the status., get: https://api.desk.example/status, as: nobody}
+  audit: {about: Read the audit log., get: https://api.desk.example/v1/audit, as: basic}
 `
 
 // seen is a request as the vendor got it.
@@ -298,6 +303,46 @@ func TestARequestGoesOutAsItsDefinitionSays(t *testing.T) {
 	}
 	if trade.body != "grant_type=refresh_token&refresh_token=refresh-of-an-agent" {
 		t.Errorf("the credential was fetched with %s", trade.body)
+	}
+}
+
+// TestAKeyThatIsNotAskedForIsLeftOut holds that a plan without a key signs its
+// requests without it, whatever an earlier plan left behind, and that a plan
+// with one sends nothing until it is there.
+func TestAKeyThatIsNotAskedForIsLeftOut(t *testing.T) {
+	for _, c := range []struct {
+		tool, key, header, team, enterprise string
+	}{
+		{"search", "company.audit", "X-Audit", "", "a-second-key"},
+		{"audit", "company.pass", "Authorization", "Basic a2V5LW9mLXRoZS1jb21wYW55Og==", "Basic a2V5LW9mLXRoZS1jb21wYW55OmEtc2Vjb25kLWtleQ=="},
+	} {
+		b := newBench(t)
+		send := func() error {
+			_, err := b.tool(t, c.tool, "ada", map[string]any{"q": "x"})
+			return err
+		}
+		for _, left := range []any{nil, "a-second-key"} {
+			b.stored.set(c.key, left)
+			if err := send(); err != nil {
+				t.Fatalf("%s with %v stored: %v", c.tool, left, err)
+			}
+			all := b.vendor.requests()
+			if got := all[len(all)-1].header.Get(c.header); got != c.team {
+				t.Errorf("%s with %v stored was signed with %q, want %q", c.tool, left, got, c.team)
+			}
+		}
+		b.stored.set("company.plan", "enterprise")
+		if err := send(); err != nil {
+			t.Fatal(err)
+		}
+		all := b.vendor.requests()
+		if got := all[len(all)-1].header.Get(c.header); got != c.enterprise {
+			t.Errorf("%s on the plan that asks was signed with %q, want %q", c.tool, got, c.enterprise)
+		}
+		b.stored.set(c.key, nil)
+		if missing, ok := errors.AsType[*module.Missing](send()); !ok || missing.Place != c.key || len(b.vendor.requests()) != len(all) {
+			t.Errorf("%s without a key that is asked for says %v after %d requests", c.tool, missing, len(b.vendor.requests())-len(all))
+		}
 	}
 }
 
