@@ -743,6 +743,54 @@ func TestAHoldKilledAtAnyStepIsUndoneByTheNext(t *testing.T) {
 	}
 }
 
+// A SAVE WITHIN A FIRST HOLD THAT IS THEN KILLED STANDS, OR IS KEPT, OR IS SAID TO BE GONE, at
+// whatever step it comes and as soon as the hold's entry stands or as late as its last program: the
+// entry is that run's last sign of life, so it is no newer than the hold's own look at the file.
+// Not under busybox, whose test compares whole seconds: a save in the lock's own passes for the run's.
+//
+// Mutation: give the entry the time it is written at.
+func TestASaveWithinAHoldThenKilledIsNeverLostUnsaid(t *testing.T) {
+	t.Parallel()
+	const saved, gone = "{\"theme\":\"saved just now\"}\n", "If you edited it since, that edit is gone"
+	for _, shell := range []string{"dash", "bash", "mksh"} {
+		t.Run(shell, func(t *testing.T) {
+			t.Parallel()
+			stood := 0
+			for n := 1; ; n++ {
+				h := newPlacedHome(t, []string{shell}, "a file")
+				h.over(true)
+				steps := h.stepsPast(holdHomeShell(h.live, h.held, "box"), n, "printf '%s' "+shellword.Quote(saved)+" > "+h.live+".new && mv -f "+h.live+".new "+h.live)
+				if len(steps) == 0 {
+					break
+				}
+				stands := slices.DeleteFunc(steps, func(s homeStep) bool {
+					entries, err := filepath.Glob(s.tree + strings.TrimPrefix(h.holds, h.root) + heldShared + ".d/*")
+					h.do(err)
+					return len(entries) == 0
+				})
+				if len(stands) == 0 {
+					continue
+				}
+				stood++
+				kills := []homeStep{stands[0], stands[len(stands)-1]}
+				for _, step := range kills[:min(len(stands), 2)] {
+					h.do(os.RemoveAll(h.root))
+					h.do(os.Rename(step.tree, h.root))
+					said := step.said + h.over(true)
+					_, kept := h.kept()[saved]
+					if !kept && readAt(h.live) != saved && !strings.Contains(said, gone) {
+						t.Errorf("saved as program %d started and killed as program %d, %s, did: the file reads %q and nothing says the save is gone: %q",
+							n, step.n, step.program, readAt(h.live), said)
+					}
+				}
+			}
+			if stood == 0 {
+				t.Error("no step had the entry standing")
+			}
+		})
+	}
+}
+
 // A RUN WITH NO RECORD OF WHERE THE FILE LAY LOOKS FOR NO HOLD: once its end has put the file
 // back or kept it, or with but one record left, the next clear touches nothing at the path the
 // home's leads to by then, the second layout, whose entry names the run, standing there. A copy
@@ -1072,36 +1120,52 @@ func numberedPrograms(t *testing.T, names []string, at, when, body string) strin
 	return script
 }
 
-// homeStep is what a script had left, and said, as it started program: what a kill there leaves.
-type homeStep struct{ program, tree, said string }
+// homeStep is what a script had left, and said, as it started program, its nth: what a kill there leaves.
+type homeStep struct {
+	n                   int
+	program, tree, said string
+}
 
 // steps runs cmd once, to its end, and is what a kill at each program it starts would leave:
 // the home's root as it stood then, copied whole. One run a step, killed there, would start
 // every program before it again.
 func (h *placedHome) steps(cmd string) []homeStep {
 	h.t.Helper()
-	trees := h.t.TempDir()
+	steps := h.stepsPast(cmd, 1, ":")
+	if len(steps) < 5 {
+		h.t.Fatalf("the script started %d programs, too few to be stood in for", len(steps))
+	}
+	return steps
+}
+
+// stepsPast is [placedHome.steps] from the nth program on, in their order, other run whole right
+// before that one; none where cmd starts fewer.
+func (h *placedHome) stepsPast(cmd string, n int, other string) []homeStep {
+	h.t.Helper()
+	trees, from := h.t.TempDir(), strconv.Itoa(n)
 	heard := trees + "/said"
-	numbered := numberedPrograms(h.t, homePrograms, h.t.TempDir(), ":", "cp "+heard+" "+trees+"/$$.said && cp -a "+h.root+" "+trees+"/$$.$name || echo $$ >> "+trees+"/uncopied")
+	numbered := numberedPrograms(h.t, homePrograms, h.t.TempDir(), "[ $_sn -ge "+from+" ]", "if [ $n -ge "+from+" ]; then "+
+		"if [ $n = "+from+" ]; then "+other+"; fi; "+
+		"cp "+heard+" "+trees+"/$n.said && cp -a "+h.root+" "+trees+"/$n.$name || echo $n >> "+trees+"/uncopied; fi")
 	said, err := os.Create(heard) //nolint:gosec // the test's own directory
 	h.do(err)
 	c := exec.CommandContext(h.t.Context(), h.argv[0], append(h.argv[1:len(h.argv):len(h.argv)], "-c", numbered+cmd)...) //nolint:gosec // the case's own shell
 	c.Dir, c.Stderr = h.root, said
 	err = errors.Join(c.Run(), said.Close())
 	if missed := readAt(trees + "/uncopied"); err != nil || missed != "" {
-		h.t.Fatalf("the put-back ended %v, not copied as programs %q started; it said %q", err, missed, readAt(heard))
+		h.t.Fatalf("the script ended %v, not copied as programs %q started; it said %q", err, missed, readAt(heard))
 	}
 	entries, err := os.ReadDir(trees)
 	h.do(err)
 	var steps []homeStep
 	for _, e := range entries {
-		if pid, name, _ := strings.Cut(e.Name(), "."); e.IsDir() {
-			steps = append(steps, homeStep{name, trees + "/" + e.Name(), readAt(trees + "/" + pid + ".said")})
+		if of, name, _ := strings.Cut(e.Name(), "."); e.IsDir() {
+			number, err := strconv.Atoi(of)
+			h.do(err)
+			steps = append(steps, homeStep{number, name, trees + "/" + e.Name(), readAt(trees + "/" + of + ".said")})
 		}
 	}
-	if len(steps) < 5 {
-		h.t.Fatalf("the put-back started %d programs, too few to be stood in for", len(steps))
-	}
+	slices.SortFunc(steps, func(a, b homeStep) int { return a.n - b.n })
 	return steps
 }
 

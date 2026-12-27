@@ -709,8 +709,11 @@ func holdHomeWith(live, held string, terms holdTerms) string {
 			`{ OURS; ln "$k.lockn.$o" "$k" 2> /dev/null || { OURS; [ -e "$k" ] || mv -f "$k.lockn.$o" "$k"; }; }; ` +
 			`hlx=$?; rm -f "$k.lockn.$o"; [ "$hlx" = 0 ]; ` +
 			`else ( set -C; printf '%s' "${hwd:+$hwk}" > "$kNONE" ) 2> /dev/null || { OURS; { [ -e "$kNONE" ] && [ "$(cat "$kNONE")" = "${hwd:+$hwk}" ]; } || ` +
-			`{ echo "crewlet: $l was not held: $kNONE could not be made" >&2; false; }; }; fi; }; } && { { mkdir -p "$k.d" && { ENTRY && printf '%s\n' "$hwa"; } > "$k.d/$o"; } 2> /dev/null || ` +
-			`{ OURS; echo "crewlet: $l was not held: $k.d/$o could not be written" >&2; false; }; } && ` +
+			`{ echo "crewlet: $l was not held: $kNONE could not be made" >&2; false; }; }; fi; }; } && ` +
+			// THE ENTRY COMES WITH THE LOCK'S TIME, older than this hold's look at the file: with its
+			// own, a save made since would pass for the run's were the hold killed here ([homePut]'s hlived).
+			`{ { mkdir -p "$k.d" && { ENTRY && printf '%s\n' "$hwa"; } > "$k.lockn.$o" && touch -c -r "$k.lock" "$k.lockn.$o" && mv -f "$k.lockn.$o" "$k.d/$o"; } 2> /dev/null || ` +
+			`{ rm -f "$k.lockn.$o"; OURS; echo "crewlet: $l was not held: $k.d/$o could not be written" >&2; false; }; } && ` +
 			// ITS ENTRY COUNTS ONLY UNDER A LOCK STILL ITS OWN: before it, another take may have
 			// dropped the copy for a killed hold's, which "none" here would then pass for.
 			`{ OURS; } && ` + heldDeadGone() + ` && if [ -e "$k" ]; then hcopy "$k" "$hPART" && mv -f "$hPART" "$h"; ` +
