@@ -383,8 +383,10 @@ func TestEveryAlarmFiresOnItsConditionAndOnNothingElse(t *testing.T) {
 		},
 		"the files of emails near the room they have": {
 			statelog.KindEmailSpaceNearLimit,
-			statelog.Reading{EmailSpaceBytes: 9 << 28, EmailSpaceNewBytes: 1 << 28, EmailSpaceMaxBytes: 10 << 28},
-			"take 2.2 GiB of the 2.5 GiB they may, and those of new writers 256.0 MiB of their half",
+			statelog.Reading{EmailSpaceBytes: 9 << 28, EmailSpaceNewBytes: 1 << 28, EmailSpaceMaxBytes: 10 << 28,
+				EmailSpaceLargestBytes: 24 << 20, EmailSpaceLargestOf: "swe"},
+			"take 2.2 GiB of the 2.5 GiB they may, and those of new writers 256.0 MiB of their half; " +
+				"the largest takes 24.0 MiB and is an email of swe",
 		},
 		"harness memory that waits near its bound": {
 			statelog.KindHarnessMemoryHeldUp,

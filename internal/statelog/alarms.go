@@ -644,10 +644,13 @@ type Reading struct {
 
 	// EmailSpaceBytes is how many bytes the files of all emails take,
 	// EmailSpaceNewBytes those of new writers among them, and EmailSpaceMaxBytes
-	// what all may, new writers half of it: as the collector's duty holder last
-	// read them, zero on every other node and while the company's agents have no
-	// email.
+	// what all may, new writers half of it. ...LargestBytes is what the largest
+	// takes and ...LargestOf the agent it is of, unless that has left. As the
+	// collector's duty holder last read them: zero on every other node and while
+	// the company's agents have no email.
 	EmailSpaceBytes, EmailSpaceNewBytes, EmailSpaceMaxBytes int64
+	EmailSpaceLargestBytes                                  int64
+	EmailSpaceLargestOf                                     string
 
 	// HarnessMemoryWaits is how many captures of harness memory wait for a node
 	// to apply them, HarnessMemoryBytes what they store, HarnessMemoryMaxBytes
@@ -2015,11 +2018,14 @@ var table = []rule{
 			"Give file storage more room.",
 		fires: func(r Reading) (string, bool) {
 			used := EmailSpaceAlarmFraction * float64(r.EmailSpaceMaxBytes)
-			return fmt.Sprintf("the files of agents' emails take %s of the %s they may, and those of new "+
-					"writers %s of their half", bytesHuman(r.EmailSpaceBytes), bytesHuman(r.EmailSpaceMaxBytes),
-					bytesHuman(r.EmailSpaceNewBytes)),
-				r.EmailSpaceMaxBytes > 0 &&
-					(float64(r.EmailSpaceBytes) >= used || float64(r.EmailSpaceNewBytes) >= used/2)
+			detail := fmt.Sprintf("the files of agents' emails take %s of the %s they may, and those of new "+
+				"writers %s of their half; the largest takes %s", bytesHuman(r.EmailSpaceBytes),
+				bytesHuman(r.EmailSpaceMaxBytes), bytesHuman(r.EmailSpaceNewBytes), bytesHuman(r.EmailSpaceLargestBytes))
+			if r.EmailSpaceLargestOf != "" {
+				detail += " and is an email of " + r.EmailSpaceLargestOf
+			}
+			return detail, r.EmailSpaceMaxBytes > 0 &&
+				(float64(r.EmailSpaceBytes) >= used || float64(r.EmailSpaceNewBytes) >= used/2)
 		},
 		remedy: "Once the room is full every new email is answered with \"try again later\", and an agent " +
 			"cannot save an answer; past their half, new writers are. The room is a fifth of the file " +
