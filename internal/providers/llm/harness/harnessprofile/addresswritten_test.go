@@ -828,6 +828,58 @@ func TestASettingWithinBracesOfSeveralLinesIsWrittenOut(t *testing.T) {
 	}
 }
 
+// A SETTING THAT COMES FIRST IN A LIST'S ENTRY IS A LINE OF ITS OWN ONCE IT IS MARKED, below one that stays: the first
+// shares its line with the entry's dash, which would go with the mark. The comments about it stay where they were.
+//
+// Mutations, each red: leave it first; put it behind one that goes too; leave the comment of the one that stays
+// below the dash; look for an entry within it where that stood before.
+func TestTheFirstSettingOfAnEntryIsMarkedBelowOneThatStays(t *testing.T) {
+	t.Parallel()
+	p, _ := Builtin("hermes")
+	by := Launched{Keys: []string{"ANTHROPIC_API_KEY"}, Env: map[string]string{
+		"ANTHROPIC_API_KEY": "sk-launch-1", "ANTHROPIC_BASE_URL": "https://entry.example.com"}}
+	key := func(place string) string { return markOf(place+": "+whyKey) + "key_env: ANTHROPIC_API_KEY" }
+	for name, tc := range map[string]struct{ file, want string }{
+		"in lines": {"custom_providers:\n  - name: one\n  # two\n  - key_env: ANTHROPIC_API_KEY # its key\n    # where\n    base_url: https://own.example.com\n    name: mine\nx: 1\n",
+			"custom_providers:\n  - name: one\n  # two\n  # where\n  - base_url: https://own.example.com\n    " + key(`custom_providers["mine"].key_env`) + " # its key\n    name: mine\nx: 1\n"},
+		"within one line": {"custom_providers: [{key_env: ANTHROPIC_API_KEY, base_url: 'https://own.example.com', name: mine}]\n",
+			"custom_providers:\n  - base_url: 'https://own.example.com'\n    " + key(`custom_providers["mine"].key_env`) + "\n    name: mine\n"},
+	} {
+		settle := func(content string) string {
+			var between AddressNames
+			between.Gather(p.AddressRules()[:1], [][]byte{[]byte(content)}, by)
+			ids, _ := hermesNames(between.Asks())
+			between.Answered(ids)
+			settled, err := p.AddressRules()[0].Settle([]byte(content), by, &between)
+			if err != nil {
+				t.Fatalf("%s: %v", name, err)
+			}
+			return string(settled.Content)
+		}
+		got := settle(tc.file)
+		if got != tc.want {
+			t.Errorf("%s:\n%s\nwant\n%s", name, got, tc.want)
+		}
+		if again := settle(got); again != got {
+			t.Errorf("%s: a second launch leaves\n%s\nafter\n%s", name, again, got)
+		}
+	}
+
+	two := []goneSetting{{path: []any{"custom_providers", 0, "key_env"}, why: whyKey}, {path: []any{"custom_providers", 0, "base_url"}, why: whyAddress}}
+	rest, err := settingsOut([]byte("custom_providers:\n  - key_env: K\n    base_url: https://own.example.com\n    name: mine\n    model: m\n"), two)
+	if want := "custom_providers:\n  - name: mine\n    " + markOf(`custom_providers["mine"].key_env: `+whyKey) + "key_env: K\n    " +
+		markOf(`custom_providers["mine"].base_url: `+whyAddress) + "base_url: https://own.example.com\n    model: m\n"; err != nil || string(rest) != want {
+		t.Errorf("two that go (%v):\n%s\nwant\n%s", err, rest, want)
+	}
+
+	within := []goneSetting{{path: []any{"custom_providers", 0, "key_env"}, why: whyKey}, {path: []any{"custom_providers", 0, "models", 0, "key"}, why: whyKey}}
+	rest, err = settingsOut([]byte("custom_providers:\n  - key_env: K\n    models:\n      - key: K\n        name: m\n    name: mine\n"), within)
+	if want := "custom_providers:\n  - models:\n      - name: m\n        " + markOf(`custom_providers["mine"].models["m"].key: `+whyKey) + "key: K\n    " +
+		markOf(`custom_providers["mine"].key_env: `+whyKey) + "key_env: K\n    name: mine\n"; err != nil || string(rest) != want {
+		t.Errorf("first in an entry and in one within it (%v):\n%s\nwant\n%s", err, rest, want)
+	}
+}
+
 // placesAway is content with no place in the marks that say one.
 func placesAway(content string) string {
 	return regexp.MustCompile(regexp.QuoteMeta(commentMark)+`(?:[^ "\[]|"[^"]*"|\[(?:model )?"[^"]*"(?: of "[^"]*")?\]|\[entry \d+\])+: `).ReplaceAllLiteralString(content, commentMark)

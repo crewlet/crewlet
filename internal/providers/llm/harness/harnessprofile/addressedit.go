@@ -450,8 +450,8 @@ func settingsEmptied(content []byte, settings []goneSetting) ([]byte, error) {
 	return nil, errors.Join(errors.New("it could not be taken out of the file and all else left as it is"), err)
 }
 
-// blockwise is content written anew with each mapping and list that settings are in one of lines, so
-// that each may be a line of its own ([linesCommented]).
+// blockwise is content written anew with each mapping and list that settings are in one of lines, and none of
+// them first in an entry of a list where another stays, so that each may be a line of its own ([linesCommented]).
 func blockwise(content []byte, settings []goneSetting) ([]byte, error) {
 	doc, root, err := parseYAML(content)
 	if err != nil {
@@ -461,6 +461,7 @@ func blockwise(content []byte, settings []goneSetting) ([]byte, error) {
 	for _, one := range settings {
 		nodes.opened(root, one.path)
 	}
+	nodes.stayingFirst(root, settings)
 	out, err := encoded(root)
 	if err != nil {
 		return nil, err
@@ -486,6 +487,35 @@ func (n nodesOf) opened(root *yaml.Node, path []any) {
 	for i := range path {
 		if in := n.at(root, path[:i]); in != nil {
 			unflowed(bodyOf(in))
+		}
+	}
+}
+
+// stayingFirst puts the first setting that stays of each entry of a list before those of settings that are ahead of
+// it: the first shares its line with the entry's dash. What was said above it is said above the entry.
+func (n nodesOf) stayingFirst(root *yaml.Node, settings []goneSetting) {
+	goes := map[*yaml.Node]bool{}
+	for _, one := range settings {
+		goes[n.keyAt(root, one.path)] = true
+	}
+	for _, one := range settings {
+		if len(one.path) < 2 {
+			continue
+		}
+		if _, listed := one.path[len(one.path)-2].(int); !listed {
+			continue
+		}
+		in := n.at(root, one.path[:len(one.path)-1])
+		if in == nil || len(in.Content) == 0 || !goes[in.Content[0]] {
+			continue
+		}
+		for i := 2; i < len(in.Content); i += 2 {
+			if stays := in.Content[i]; !goes[stays] {
+				in.HeadComment, stays.HeadComment = commentsOf(in.HeadComment, stays.HeadComment), ""
+				in.Content = slices.Concat(in.Content[i:i+2], in.Content[:i], in.Content[i+2:])
+				delete(n, in)
+				break
+			}
 		}
 	}
 }
