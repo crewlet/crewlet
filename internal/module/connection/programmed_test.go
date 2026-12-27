@@ -564,6 +564,41 @@ func TestARevokeDeletesWhatCanBeBroughtAgain(t *testing.T) {
 	}
 }
 
+// A CREDENTIAL THAT SOMEBODY DELETED IS NONE THAT THIS NODE HAS YET TO READ, whatever else of the
+// agent's is sealed: the agent can be turned off, and has another as it is turned on again. One
+// that the store does have stops the pass, as another node has only just sealed it.
+func TestACredentialDeletedByHandIsNotWaitedFor(t *testing.T) {
+	t.Parallel()
+	w := newWorks(t)
+	w.definition = strings.Replace(moduletest.Robots, "    token:", "    app: {label: App secret, secret: true, by: program, once: true}\n    token:", 1)
+	if err := w.sealed.Record(t.Context(), "MODULE_DESK__APP__ADA", "given-out-once"); err != nil {
+		t.Fatal(err)
+	}
+	w.sync(robotAda)
+	in := w.input(w.company(robotAda))
+	reads := in.Open.Reads.(connection.Reads)
+	reads.Read = func(name string) (string, bool) {
+		if name == robotToken {
+			return "", false
+		}
+		return w.sealed.Held(name)
+	}
+	in.Open.Reads = reads
+	w.run(in)
+	w.did("ada", "failed: this node has not read "+robotToken+" yet")
+
+	if err := w.sealed.Forget(t.Context(), robotToken); err != nil {
+		t.Fatal(err)
+	}
+	w.sync(robotAdaOff)
+	w.did("ada", "ok", "ada disable 1/1", "ada revoke 1/1")
+	w.sync(robotAda)
+	w.did("ada", "ok", "ada enable 1/1")
+	if got, _ := w.sealed.Held(robotToken); got != "secret-of-tok-3" {
+		t.Errorf("turned on again it has %q", got)
+	}
+}
+
 // A CREATE NOBODY ANSWERED IS LOOKED FOR, never made twice: by its mark, and for an
 // agent that is off by then as well.
 func TestAnAccountOfACreateWithoutAnAnswerIsFound(t *testing.T) {

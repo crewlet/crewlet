@@ -438,14 +438,18 @@ func (s *session) sealed(handle string) []string {
 	})
 }
 
-// behind fails where this node reads nothing sealed for an agent that has
-// something. A record whose account is nowhere is closed and its values deleted,
-// which a node behind the store would do to what was only just pasted.
+// behind fails where the store holds something for an agent that this node has not
+// read. A record whose account is nowhere is closed and its values deleted, which a
+// node behind the store would do to what was only just pasted.
 func (s *session) behind(ctx context.Context, handle string, held bool) error {
 	if !held || s.seal == nil {
 		return nil
 	}
+	read := s.sealed(handle)
 	for _, field := range s.allSealed() {
+		if slices.Contains(read, field) {
+			continue
+		}
 		name := s.SecretName(field, handle)
 		if _, there, err := s.seal.Value(ctx, name); err != nil {
 			return fmt.Errorf("reading %s: %w", name, err)
