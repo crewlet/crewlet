@@ -42,8 +42,9 @@
 // the domain's owner, and open his name to nobody else.
 //
 // In one place less counts than should. The DKIM library blanks what stands behind every
-// `b=` in a signature line, not in the tag b alone (its issue 77), so an honest one that
-// has a `Feb=20` in a copied date (`z=`) does not hold.
+// `b=` in a signature line, not in the tag b alone (its issue 77). So an honest one does not
+// hold where it has a copy of the date (`z=`, which PHPMailer adds by default) with a
+// `Feb=20` in it. SPF may still prove such a message.
 //
 // # Which domains are aligned
 //
