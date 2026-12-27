@@ -72,7 +72,8 @@
 // What is kept can be damaged, or cleaned away under a running engine. Where a worker
 // does not load, its program is prepared from nothing, once, before a run hears of it.
 // What did not compile, or did not load then either, is not tried again for a while
-// ([limits].again).
+// ([limits].again). What this node could not do, such as have the file or start a process,
+// is not held against the program: the next run tries again.
 //
 // # Time
 //

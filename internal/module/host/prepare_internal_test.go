@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/iotest"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/module/host/protocol"
@@ -214,6 +215,58 @@ func TestAHostIsClosedDuringACompile(t *testing.T) {
 	h.Close()
 	if err := <-prepared; !errors.Is(err, ErrClosed) {
 		t.Errorf("the compile under way ended with %v, want %v", err, ErrClosed)
+	}
+}
+
+// WHAT A NODE COULD NOT DO IS NOT HELD AGAINST A PROGRAM: what was kept of it stays, and
+// the next run tries again at once.
+func TestANodesFailureIsNotItsPrograms(t *testing.T) {
+	away := errors.New("the registry does not answer")
+	opens := func(from io.Reader, err error) func(*Host, *Program) {
+		return func(_ *Host, p *Program) {
+			p.Open = func(context.Context) (io.ReadCloser, error) { return io.NopCloser(from), err }
+		}
+	}
+	startsNo := func(compile bool) func(*Host, *Program) {
+		return func(h *Host, _ *Program) {
+			starts := h.command
+			h.command = func(args []string) *exec.Cmd {
+				if compiles(args) == compile {
+					return exec.Command("/no/such/program")
+				}
+				return starts(args)
+			}
+		}
+	}
+	for what, spoil := range map[string]func(*Host, *Program){
+		"its file cannot be had":      opens(nil, away),
+		"its file breaks off":         opens(iotest.ErrReader(away), nil),
+		"its compiler does not start": startsNo(true),
+		"its worker does not start":   startsNo(false),
+	} {
+		t.Run(what, func(t *testing.T) {
+			h, compiled := alone(t), 0
+			starts := func(args []string) *exec.Cmd {
+				if compiles(args) {
+					compiled++
+				}
+				return workerProcess(args)
+			}
+			h.command = starts
+			whole := shipped("tracker", answers)
+			p := whole
+			spoil(h, &p)
+			_, err := h.Run(t.Context(), p, json.RawMessage(`{}`), newVendor())
+			if blamed := (*RunError)(nil); err == nil || errors.As(err, &blamed) || !strings.Contains(err.Error(), "the program of the module tracker") {
+				t.Errorf("the run came to %v, want this node's error", err)
+			}
+			h.command = starts
+			answer, err := h.Run(t.Context(), whole, json.RawMessage(`{}`), newVendor())
+			wantAnswer(t, outcome{answer, err}, `{"protocol":1,"question":{}}`)
+			if compiled != 1 {
+				t.Errorf("it was compiled %d times, want once", compiled)
+			}
+		})
 	}
 }
 
