@@ -25,6 +25,8 @@ var oddities = map[mailread.SignKind]string{
 	mailread.SignNoRoom:        "text in a box that has no room",
 	mailread.SignOffPage:       "text that was moved off the page",
 	mailread.SignSameColor:     "text in the color of what is behind it",
+	mailread.SignCovered:       "text in a file that something was put over",
+	mailread.SignDeleted:       "text in a file that its writer deleted and left in it",
 	mailread.SignLinkElsewhere: "a link that names another site than it opens",
 	mailread.SignNoWidth:       "characters that nobody sees",
 	mailread.SignDirection:     "characters or styles that turn the direction of a text",
