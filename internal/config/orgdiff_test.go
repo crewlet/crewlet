@@ -401,17 +401,19 @@ func TestAKeyChangeIsListedApart(t *testing.T) {
 //
 // `health_tools` admits a seat to the administrator's reads of the deployment,
 // so a lead who could set it on a seat in their team would read the fleet's
-// health through that seat's trail with no permission of their own. A grant
-// the seat already carried is not judged again, and a field beside it that is
-// no grant is not listed.
+// health through that seat's trail with no permission of their own.
+// `email_budget` is how much a seat may take of the emails, and of the domain's
+// good name, that every agent shares. A grant the seat already carried is not
+// judged again, and a field beside it that is no grant is not listed.
 //
-// Mutation: drop health_tools from [granting]'s seat list and every case but
-// the control goes red.
+// Mutation: drop health_tools or email_budget from [granting]'s seat list and
+// its cases go red.
 func TestAGrantTheRoleCarriesIsListedApart(t *testing.T) {
 	t.Parallel()
 	base := parse(t, diffBase)
 	const sre = "            handle: sre\n"
 	granted := strings.Replace(diffBase, sre, sre+"            health_tools: true\n", 1)
+	budgeted := strings.Replace(diffBase, sre, sre+"            email_budget: {sent: {day: 5}}\n", 1)
 	for _, c := range []struct {
 		name   string
 		before string
@@ -420,6 +422,9 @@ func TestAGrantTheRoleCarriesIsListedApart(t *testing.T) {
 	}{
 		{"set on a seat", diffBase, granted, []string{"health_tools"}},
 		{"cleared", granted, diffBase, []string{"health_tools"}},
+		{"emails given to a seat", diffBase, budgeted, []string{"email_budget"}},
+		{"a seat's emails raised", budgeted, strings.Replace(budgeted, "day: 5", "day: 500", 1), []string{"email_budget"}},
+		{"a seat's own limit on emails taken away", budgeted, diffBase, []string{"email_budget"}},
 		{"a seat added carrying it", diffBase, strings.Replace(diffBase, "          - name: SRE\n",
 			"          - name: Watcher\n            handle: watcher\n            llm: zulu\n"+
 				"            health_tools: true\n          - name: SRE\n", 1), []string{"health_tools"}},

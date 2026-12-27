@@ -228,7 +228,7 @@ var problemKinds = []struct {
 	// key accepts, and a budget keyed by something no calendar window is
 	// a value outside the set — the company's own block reports the first
 	// as [ErrOutOfRange] through the same org rule.
-	{"out_of_range", org.ErrTokenCeiling},
+	{"out_of_range", org.ErrCeiling},
 	{"unknown_value", org.ErrUnknownWindow},
 	{"conflict", org.ErrAgentSeatField},
 	{"conflict", org.ErrUnrunnableSchedule},
@@ -690,8 +690,9 @@ var (
 // logged by every node applying it.
 //
 // It gathers [Company.peoplelessWarnings], [Company.executorWarnings],
-// [Company.budgetWarnings], [Company.codeWarnings],
-// [Company.connectionWarnings], [Company.delegatedAdvisories], [Company.playwrightWarnings],
+// [Company.budgetWarnings], [Company.emailCheckWarnings], [Company.emailBudgetWarnings],
+// [Company.codeWarnings], [Company.connectionWarnings], [Company.delegatedAdvisories],
+// [Company.playwrightWarnings],
 // [Company.channelAdvisories] and the setup advisor's two
 // ([AdvisoryClass]): [Company.healthWarnings] and [Company.scheduleWarnings]. A unit with no id is an ADMISSION rule, a
 // warning only on a STORED revision ([Company.AdmissionWarnings]). EMPTY,
@@ -718,6 +719,8 @@ func (c *Company) AdvisoryWarnings() []Warning {
 	out = append(out, c.executorWarnings()...)
 	out = append(out, c.emptyFleetWarnings()...)
 	out = append(out, c.budgetWarnings()...)
+	out = append(out, c.emailCheckWarnings()...)
+	out = append(out, c.emailBudgetWarnings()...)
 	out = append(out, c.codeWarnings()...)
 	out = append(out, c.sshAdvisories()...)
 	out = append(out, c.connectionWarnings()...)

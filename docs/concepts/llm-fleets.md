@@ -37,7 +37,7 @@ The first member sets the harness, and a member on another one is refused ("Runs
 
 ## The reference
 
-`fleet:<key>` is accepted wherever one entry key is: `llm` in its single form, each value of the `llm` mapping, each `llm_<phase>`, `assistant.model` and `advisor.model`. It is refused inside a list ("A fleet stands alone: choose the fleet or a list of models"): a fleet replaces a hand-ordered [fallback list](llm-backends.md#falling-back-between-entries). A key that names no fleet is refused at the field. A seat set to an entry key, or a list of them, is **pinned**: it runs exactly as before and waits at its model's limit.
+`fleet:<key>` is accepted wherever one entry key is: `llm` in its single form, each value of the `llm` mapping, each `llm_<phase>`, `assistant.model`, `advisor.model`, `email.checks.model` and `email.checks.second_model`. It is refused inside a list ("A fleet stands alone: choose the fleet or a list of models"): a fleet replaces a hand-ordered [fallback list](llm-backends.md#falling-back-between-entries). A key that names no fleet is refused at the field. A seat set to an entry key, or a list of them, is **pinned**: it runs exactly as before and waits at its model's limit.
 
 A helper on a fleet holds every member to the [helper rule](../guides/assistant.md), and the engine builds a helper's run of each.
 

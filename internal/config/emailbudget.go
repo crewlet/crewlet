@@ -1,0 +1,241 @@
+package config
+
+import (
+	"encoding/json"
+	"fmt"
+
+	"gopkg.in/yaml.v3"
+
+	"github.com/crewlet/crewlet/internal/org"
+	"github.com/crewlet/crewlet/internal/period"
+)
+
+// EmailBudget is how many emails may pass in each direction: the company's
+// (`email.budget`), every agent's (`email.seat_budget`) or one agent's (its role's
+// `email_budget`). One that is received counts from when it has passed the spam rules, so
+// what they refuse is taken from nobody's share, and one that is sent counts once, however
+// often its delivery is tried. The windows are a token budget's ([TokenBudget]).
+//
+// A DIRECTION LEFT OUT KEEPS ITS DEFAULT, where a window left out of a budget has no
+// ceiling: a company that turns email on and writes no figure must not be one whose
+// agents can send without end. One that is written replaces its default whole, so `{}` is
+// how a company asks for no limit. [Company.EmailCeilings] and
+// [Company.SeatEmailCeilings] are what the engine reads.
+type EmailBudget struct {
+	Received *EmailsReceived `yaml:"received,omitempty" json:"received,omitzero" desc:"The emails that may come in, counted once they have passed the spam rules. Absent = the default, which for one agent is email.seat_budget's; {} = no limit."`
+	Sent     *EmailsSent     `yaml:"sent,omitempty" json:"sent,omitzero" desc:"The emails that may go out, each counted once however often its delivery is tried. Absent = the default, which for one agent is email.seat_budget's; {} = no limit."`
+}
+
+// EmailsReceived is one budget's ceilings on what comes in.
+type EmailsReceived struct {
+	Day   *int `yaml:"day,omitempty" json:"day,omitempty" js:"min=1" desc:"Most emails one day may bring, local midnight to midnight on the company clock. Absent = no daily ceiling; 0 is refused."`
+	Week  *int `yaml:"week,omitempty" json:"week,omitempty" js:"min=1" desc:"Most emails one ISO week (from Monday, on the company clock) may bring. Absent = no weekly ceiling; 0 is refused."`
+	Month *int `yaml:"month,omitempty" json:"month,omitempty" js:"min=1" desc:"Most emails one calendar month (on the company clock) may bring. Absent = no monthly ceiling; 0 is refused."`
+}
+
+// EmailsSent is one budget's ceilings on what goes out.
+type EmailsSent struct {
+	Day   *int `yaml:"day,omitempty" json:"day,omitempty" js:"min=1" desc:"Most emails sent in one day, local midnight to midnight on the company clock. Absent = no daily ceiling; 0 is refused."`
+	Week  *int `yaml:"week,omitempty" json:"week,omitempty" js:"min=1" desc:"Most emails sent in one ISO week (from Monday, on the company clock). Absent = no weekly ceiling; 0 is refused."`
+	Month *int `yaml:"month,omitempty" json:"month,omitempty" js:"min=1" desc:"Most emails sent in one calendar month (on the company clock). Absent = no monthly ceiling; 0 is refused."`
+}
+
+// The words of the two directions in a refusal and in advice.
+var (
+	countsReceived = counts{Counted: org.Counted{Unit: "email", Key: "received"},
+		day: defaultCompanyReceived, month: 4000, refused: "an email", limit: "limit on received emails"}
+	countsSent = counts{Counted: org.Counted{Unit: "email", Key: "sent"},
+		day: defaultCompanySent, month: 20_000, refused: "an email", limit: "limit on sent emails"}
+)
+
+// The defaults, each a day's emails. An agent has none for what it receives: each email in
+// counts in the company's own, and how many people write to one agent is not its doing.
+const (
+	// defaultCompanyReceived bounds what others can make the company pay for in a day:
+	// each email in is read by the checking model, at times by a second one, and wakes an
+	// agent for a turn.
+	defaultCompanyReceived = 200
+	// defaultCompanySent is a fifth of the 5,000 a day to Gmail that make a domain a bulk
+	// sender there, with everything below the company's main domain counted together, and
+	// for good after one such day (support.google.com/mail/answer/14229414).
+	defaultCompanySent = 1000
+	// defaultSeatSent leaves the others nine tenths of the company's day when one agent
+	// sends without end.
+	defaultSeatSent = defaultCompanySent / 10
+)
+
+// UnmarshalYAML reads one direction ([windowCeilings.readYAML]).
+func (b *EmailsReceived) UnmarshalYAML(node *yaml.Node) error {
+	return (*windowCeilings)(b).readYAML(node, countsReceived)
+}
+
+// UnmarshalJSON reads one direction ([windowCeilings.readJSON]).
+func (b *EmailsReceived) UnmarshalJSON(data []byte) error {
+	return (*windowCeilings)(b).readJSON(data, countsReceived)
+}
+
+// UnmarshalYAML reads one direction ([windowCeilings.readYAML]).
+func (b *EmailsSent) UnmarshalYAML(node *yaml.Node) error {
+	return (*windowCeilings)(b).readYAML(node, countsSent)
+}
+
+// UnmarshalJSON reads one direction ([windowCeilings.readJSON]).
+func (b *EmailsSent) UnmarshalJSON(data []byte) error {
+	return (*windowCeilings)(b).readJSON(data, countsSent)
+}
+
+var (
+	_ yaml.Unmarshaler = (*EmailsReceived)(nil)
+	_ json.Unmarshaler = (*EmailsReceived)(nil)
+	_ yaml.Unmarshaler = (*EmailsSent)(nil)
+	_ json.Unmarshaler = (*EmailsSent)(nil)
+)
+
+// EmailCeilings is how many emails may pass in each direction, as the engine reads a
+// budget: the ceiling of every calendar window that has one, and nil for a direction
+// with no limit.
+type EmailCeilings struct {
+	Received, Sent map[period.Period]int
+}
+
+// EmailCeilings is what all the company's agents together are held to.
+func (c *Company) EmailCeilings() EmailCeilings {
+	return EmailCeilings{
+		Received: writtenOr(aDay(defaultCompanyReceived), c.Email.Budget.received()),
+		Sent:     writtenOr(aDay(defaultCompanySent), c.Email.Budget.sent()),
+	}
+}
+
+// SeatEmailCeilings is what the agent called handle is held to, on top of the company's:
+// each direction from its role's `email_budget`, or else from `email.seat_budget`, or else
+// the default. A handle that no agent has is answered as an agent's whose role writes
+// nothing, so whoever asks about one that has just gone is not told of no limit.
+func (c *Company) SeatEmailCeilings(handle string) EmailCeilings {
+	var own EmailBudget
+	for role := range c.EachRole() {
+		if seat := role.Seat(); seat.IsAgent() && seat.Handle() == handle {
+			own = role.EmailBudget
+			break
+		}
+	}
+	every := c.Email.SeatBudget
+	return EmailCeilings{
+		Received: writtenOr(nil, own.received(), every.received()),
+		Sent:     writtenOr(aDay(defaultSeatSent), own.sent(), every.sent()),
+	}
+}
+
+func (b EmailBudget) received() *windowCeilings { return (*windowCeilings)(b.Received) }
+func (b EmailBudget) sent() *windowCeilings     { return (*windowCeilings)(b.Sent) }
+
+// aDay is a budget of n in a day.
+func aDay(n int) map[period.Period]int { return map[period.Period]int{period.Day: n} }
+
+// writtenOr is the ceilings of the first budget that is written, and otherwise where none
+// is.
+func writtenOr(otherwise map[period.Period]int, budgets ...*windowCeilings) map[period.Period]int {
+	for _, b := range budgets {
+		if b != nil {
+			return b.ceilings()
+		}
+	}
+	return otherwise
+}
+
+// emailDirection is one direction of a budget as it is judged: what it counts, what was
+// written (nil: nothing), and the company's ceilings on the same emails.
+type emailDirection struct {
+	counts
+	written *windowCeilings
+	company map[period.Period]int
+	// passes is what an email does in this direction ("sends").
+	passes string
+}
+
+// directions is both directions of b beside company's.
+func (b EmailBudget) directions(company EmailCeilings) []emailDirection {
+	return []emailDirection{
+		{countsReceived, b.received(), company.Received, "receives"},
+		{countsSent, b.sent(), company.Sent, "sends"},
+	}
+}
+
+// validate holds what is written of b to a budget's rules ([org.CeilingFaults]).
+func (b EmailBudget) validate(path Path) error {
+	var p problems
+	for _, way := range b.directions(EmailCeilings{}) {
+		if way.written != nil {
+			p.wrap(way.written.validate(at(path, way.Key), way.counts))
+		}
+	}
+	return p.err()
+}
+
+// validateEmailBudgets holds every email budget of the company to a budget's rules, and
+// refuses one on a person's seat: a person has no address here, so it would read as a
+// limit and hold nobody.
+func (c *Company) validateEmailBudgets(path Path) error {
+	var p problems
+	p.wrap(c.Email.Budget.validate(at(path, "budget")))
+	p.wrap(c.Email.SeatBudget.validate(at(path, "seat_budget")))
+	for role, path := range c.EachRole() {
+		path = at(path, "email_budget")
+		switch {
+		case role.Kind != org.KindHuman:
+			p.wrap(role.EmailBudget.validate(path))
+		case role.EmailBudget != EmailBudget{}:
+			p.add(path, ErrConflict, "a human seat has no email budget: only agents have an "+
+				"address. Remove the field, or make the seat an agent seat")
+		}
+	}
+	return p.err()
+}
+
+// emailBudgetWarnings is every ceiling on emails that can never refuse one, as
+// [Company.budgetWarnings] is of tokens: one that another in the same budget always
+// reaches first, and an agent's at or above the company's, since every email of an
+// agent's is the company's too. What is judged is what is written, against what the
+// company is held to, its defaults included.
+func (c *Company) emailBudgetWarnings() []Warning {
+	var out []Warning
+	company := c.EmailCeilings()
+	judge := func(b EmailBudget, path Path, whose, key, who string) {
+		for _, way := range b.directions(company) {
+			if way.written == nil {
+				continue
+			}
+			here := at(path, way.Key)
+			out = append(out, way.written.warnings(here, whose, way.counts)...)
+			if who == "" {
+				continue
+			}
+			for _, idle := range idleUnder(way.company, way.written.ceilings()) {
+				w := emailUnderCompanyAdvice.raise(at(here, string(idle.Window)), idle.sentence(idleWords{
+					key: key + "." + way.Key, company: "email.budget." + way.Key, refused: who + " an email",
+					counted: fmt.Sprintf("every email %s %s is the company's too", who, way.passes), held: who}))
+				w.Item = limitItem(whose, idle.Window, way.limit)
+				out = append(out, w)
+			}
+		}
+	}
+	path := field("email")
+	judge(c.Email.Budget, at(path, "budget"), "company", "email.budget", "")
+	judge(c.Email.SeatBudget, at(path, "seat_budget"), "every agent's", "email.seat_budget", "an agent")
+	for role, path := range c.EachRole() {
+		seat := role.Seat()
+		if !seat.IsAgent() {
+			continue
+		}
+		before := len(out)
+		judge(role.EmailBudget, at(path, "email_budget"), "", fmt.Sprintf("seat %q's email_budget", seat.Handle()), "this seat")
+		for i := before; i < len(out); i++ {
+			out[i].Seat = seat.Handle()
+		}
+	}
+	return out
+}
+
+// emailUnderCompanyAdvice is the words of an agent's ceiling the company's leaves idle.
+var emailUnderCompanyAdvice = says("Email limits at or above the company's",
+	"The company's limit on emails is always reached first, so this one never holds an agent "+
+		"back. Lower it below the company's or remove it.")

@@ -70,7 +70,10 @@ export type FleetTarget = { fleet: string } | { pinned: string };
 export type FleetNowKind = "running" | "next" | "unlisted";
 
 /** A seat job as the engine resolves it (`config.ProviderJob`), helpers excluded. */
-export type FleetJob = Exclude<ModelJob, "assistant" | "advisor">;
+export type FleetJob = Exclude<
+  ModelJob,
+  "assistant" | "advisor" | "email_check" | "email_second_check"
+>;
 
 export interface FleetJobAssignment {
   job: FleetJob;

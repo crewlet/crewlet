@@ -323,6 +323,43 @@ func TestAModelsUsersAreTheEnginesResolution(t *testing.T) {
 	}
 }
 
+// EVERY HELPER IS NAMED AMONG A MODEL'S USERS, each in a way of its own: a model is
+// removed or kept by who runs on it, and a use that names nobody reads as no use at all.
+//
+// Mutation: leave a helper out of the switch in usedBy.
+func TestEveryHelperIsNamedAmongAModelsUsers(t *testing.T) {
+	t.Parallel()
+	backend := queries.StillLeases()
+	presentNode(t, backend, "node-a", &coord.NodeStatusRecord{})
+	said := map[queries.ModelUse]config.ProviderJob{}
+	for _, h := range new(config.Company).HelperModels() {
+		company, err := config.ParseCompany([]byte(modelsCompany))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, other := range company.HelperModels() {
+			company.SetHelperModel(other.Job, "")
+		}
+		company.SetHelperModel(h.Job, "default")
+		sources := modelSources(t, backend)
+		sources.Company = companySource(t, company)
+		var uses []queries.ModelUse
+		for _, u := range entryOf(t, answer(t, sources, "llm_entries", nil).(queries.ModelEntriesAnswer), "default").UsedBy {
+			if u.Seat == "" {
+				uses = append(uses, u)
+			}
+		}
+		if len(uses) != 1 || uses[0] == (queries.ModelUse{}) {
+			t.Errorf("with %s on the model, its helpers are %+v, want that one named", h.Path, uses)
+			continue
+		}
+		if other, twice := said[uses[0]]; twice {
+			t.Errorf("%s and %s are named alike: %+v", h.Job, other, uses[0])
+		}
+		said[uses[0]] = h.Job
+	}
+}
+
 // EVERY MODEL SAYS WHETHER A HELPER CAN RUN ON IT, by the engine's one rule:
 // the ordinary Claude Code entry the seats run with its web tools on can, and
 // Codex, whose apply_patch has no switch, cannot, said in a person's words, so
@@ -338,7 +375,7 @@ func TestEveryModelEntrySaysWhetherAHelperCanRunOnIt(t *testing.T) {
 		t.Errorf("an ordinary Claude Code entry cannot run a helper: %q", *p)
 	}
 	p := entryOf(t, got, "codex-review").HelperProblem
-	if p == nil || !strings.Contains(*p, "cannot run Ask Crewlet or the Advisor") ||
+	if p == nil || !strings.Contains(*p, "cannot run Ask Crewlet, the Advisor or a check of email") ||
 		strings.Contains(*p, "providers.llm") {
 		t.Errorf("Codex's helper problem = %v, want a person's sentence", p)
 	}
