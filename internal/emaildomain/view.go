@@ -89,7 +89,7 @@ func (v *view) Rows(p book.Pick) ([]book.Row, error) {
 }
 
 func (v *view) pick(p book.Pick) ([]book.Row, error) {
-	if !slices.Contains(book.Columns, p.Column) {
+	if !p.Column.Valid() {
 		return nil, fmt.Errorf("emaildomain: rows are not found by %q", p.Column)
 	}
 	if p.Key == "" {
