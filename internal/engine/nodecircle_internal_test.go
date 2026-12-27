@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"hash/fnv"
 	"maps"
 	"math/rand/v2"
 	"path/filepath"
@@ -37,9 +38,40 @@ type trio struct {
 	// forced how often a person had to force a node.
 	stepsAside bool
 	forced     int
+	// began is when it did, and age how long ago an instant is, by the clock of the bubble that [newTrio] needs. The
+	// engines call what reads it through interfaces, where the gate on fixed waits can't see that.
+	began time.Time
+	age   func(time.Time) time.Duration
 
-	mu    sync.Mutex // held for what the engines read of nodes meanwhile
+	mu    sync.Mutex // held for what the engines read of nodes and looked meanwhile
 	nodes map[string]*trioNode
+	// looked is what the brokers know of the copies in doubt, look after look ([trio.looksAt]).
+	looked map[trioLook]trioFound
+}
+
+// trioLook is whose copy of stream is held against beside's, and by which of the two.
+type trioLook struct{ of, stream, beside, by string }
+
+// trioFound is what those looks found: since when it looks whole, whether that proves it, and that it lacks
+// messages, which holds until then.
+type trioFound struct {
+	since        time.Time
+	whole, lacks bool
+}
+
+// THE SHARES OF LOOKS THAT ARE WRONG, of S, a mailbox: whole copies called short and short ones called whole by
+// a look of ten seconds, and by what one answer takes (measured, internal/shortcopy's closeFor). Q is a log, and
+// each look at it is right.
+const (
+	calledShort, calledWhole             = 0.001, 0.005
+	calledShortAtOnce, calledWholeAtOnce = 0.02, 0.6
+)
+
+// draw is one drawn for what at this moment, alike in every run.
+func (f *trio) draw(what trioLook) float64 {
+	h := fnv.New64a()
+	fmt.Fprint(h, what, f.age(f.began))
+	return rand.New(rand.NewPCG(h.Sum64(), 1)).Float64() //nolint:gosec // alike in every run
 }
 
 // trioNode is one of them.
@@ -66,16 +98,21 @@ type trioNode struct {
 	// messages.
 	list, aside   bool
 	copies, short map[string]bool
+	// few is those of short that lack a few letters of a mailbox, which not every look shows, as a crash costs
+	// them. What a running copy loses is a file, which every one does. since is from when on each was short.
+	few   map[string]bool
+	since map[string]time.Time
 	// untold is that nobody can tell that its copies are whole, though it is heard. Where wavers it comes
 	// and goes, as on a broker that is written too much for a while. Else it is for good: whether one can be
 	// like that isn't known.
 	untold, wavers bool
-	// afterCrash is whether its last process ended by a crash, or in order but too soon after one, and
-	// settling that nobody can tell yet whether its copies stay whole, since this one's broker started just
-	// after that, at up. cuts is the streams whose copies a broker cuts seconds after such a start, each one
-	// anew until it was up for that long, and which look whole until then.
-	afterCrash, settling bool
+	// afterCrash is whether its last process ended by a crash, or in order and with a copy that wasn't proven
+	// whole since one, and recovers that this one began after that, at up, for the time starts in a row. cuts is
+	// the streams whose copies a broker cuts seconds after such a start, each one anew until it was up for that
+	// long, and which look whole until then.
+	afterCrash, recovers bool
 	up                   time.Time
+	starts               int
 	cuts                 map[string]bool
 	// works is how long what the node has under way takes once it is told to go down, and goes is closed once
 	// it may.
@@ -100,13 +137,14 @@ var (
 
 //fixedwait:bubble
 func newTrio(t *testing.T) *trio {
-	f := &trio{toldFleet: newToldFleet(), t: t, nodes: map[string]*trioNode{}}
+	f := &trio{toldFleet: newToldFleet(), t: t, nodes: map[string]*trioNode{}, looked: map[trioLook]trioFound{}, began: time.Now(), age: time.Since}
 	f.hub.Reaches = func(from, _ string) (reaches bool) {
 		f.is(func() { reaches = !f.nodes[from].unheard })
 		return reaches
 	}
 	for _, id := range trioIDs {
-		f.nodes[id] = &trioNode{id: id, copies: map[string]bool{}, short: map[string]bool{}, cuts: map[string]bool{}}
+		f.nodes[id] = &trioNode{id: id, copies: map[string]bool{}, short: map[string]bool{}, cuts: map[string]bool{},
+			few: map[string]bool{}, since: map[string]time.Time{}}
 	}
 	for _, id := range trioIDs {
 		f.runs(id)
@@ -147,9 +185,18 @@ func (f *trio) runs(id string) {
 		f.t.Fatal(err)
 	}
 	f.is(func() {
+		if n.recovers = n.afterCrash; !n.recovers {
+			n.starts = 0
+		} else if n.starts++; f.age(n.up) >= 2*time.Minute {
+			n.starts = 1
+		}
 		n.broker, n.member, n.unheard, n.evicted, n.left, n.up = id+":"+boot, member, false, false, false, time.Now()
-		n.settling = n.afterCrash
-		maps.DeleteFunc(n.short, func(stream string, _ bool) bool { return f.wholeBeside(n, stream) })
+		f.fills(n)
+		for stream := range n.short {
+			n.since[stream] = n.up // What it didn't know of as it stopped, it has to find anew.
+		}
+		// ITS OWN LOOKS BEGIN ANEW, and so do the others' at its copies, but for what lacked messages.
+		maps.DeleteFunc(f.looked, func(at trioLook, found trioFound) bool { return at.by == id || at.of == id && !found.lacks })
 	})
 	e := f.node(f.t, id, boot, trioMember{&fakeMember{}, f, id})
 	e.backends.Queue, e.backends.Coord = trioQueue{e.backends.Queue, f, id, member}, trioLeases{f.leases, f}
@@ -166,8 +213,8 @@ func (f *trio) ends(id string, orderly bool) {
 	n.member.Goes()
 	n.member.Close()
 	f.is(func() {
-		n.afterCrash = !orderly || n.settling
-		n.broker, n.list, n.aside, n.settling = "", false, false, false
+		n.afterCrash = !orderly || n.recovers && !f.proven(n)
+		n.broker, n.list, n.aside = "", false, false
 		clear(n.copies)
 	})
 	if orderly {
@@ -241,9 +288,9 @@ func (f *trio) needs(n *trioNode, terms brokerleave.Terms) brokerleave.Need {
 			s := brokerleave.Stream{Name: stream, Copies: len(trioIDs)}
 			for _, o := range f.beside(n) {
 				switch shows := o.broker != "" && !o.unheard && !o.evicted && !o.aside; {
-				case shows && n.list && (o.untold || o.settling) && !o.short[stream]:
+				case shows && n.list && f.judges(n, o, stream) == trioUntold:
 					s.Uncompared = append(s.Uncompared, raftpeer.IDOf(o.id))
-				case shows && (!n.list || !o.short[stream] || n.short[stream]):
+				case shows && (!n.list || f.judges(n, o, stream) != trioLacks):
 					s.Whole = append(s.Whole, raftpeer.IDOf(o.id))
 				}
 			}
@@ -288,6 +335,101 @@ func (f *trio) wholeBeside(n *trioNode, stream string) bool {
 	return slices.ContainsFunc(f.beside(n), func(o *trioNode) bool { return o.writes(stream) && !o.lacks(stream) })
 }
 
+// fills has n's broker fill each copy that lacks messages, and that was short for the minute it takes to be told of,
+// from one that is whole. f.mu is held.
+func (f *trio) fills(n *trioNode) {
+	maps.DeleteFunc(n.short, func(stream string, _ bool) bool {
+		fills := !n.copies[stream] && f.age(n.since[stream]) >= time.Minute && f.wholeBeside(n, stream)
+		if fills {
+			delete(n.few, stream)
+			delete(n.since, stream)
+		}
+		return fills
+	})
+}
+
+// looksAt has the others look at n's copies, and n at its own beside theirs, where they are in doubt: after a
+// crash, or found short. Two looks half a minute apart that find one whole prove it, with none between that finds
+// it short. f.mu is held.
+func (f *trio) looksAt(n *trioNode) {
+	for _, o := range f.beside(n) {
+		for _, stream := range trioStreams {
+			if !n.writes(stream) || !o.writes(stream) || n.evicted || o.evicted {
+				continue
+			}
+			for _, by := range []*trioNode{n, o} {
+				at := trioLook{n.id, stream, o.id, by.id}
+				found := f.looked[at]
+				if !found.lacks && (!n.recovers || found.whole) || by == n && o.unheard || by == o && n.unheard {
+					continue
+				}
+				short, drawn := n.short[stream] && !o.short[stream], f.draw(at)
+				if stream == "S" && (short && n.few[stream] && drawn < calledWhole || !short && drawn < calledShort) {
+					short = !short
+				}
+				switch {
+				case short:
+					found = trioFound{lacks: true}
+				case n.untold: // No look can tell that it is whole. A log's lacks what the last one showed.
+					found.lacks = found.lacks && stream == "S"
+				case found.since.IsZero():
+					found.since = time.Now()
+				case f.age(found.since) >= 30*time.Second:
+					found = trioFound{whole: true}
+				}
+				f.looked[at] = found
+			}
+		}
+	}
+}
+
+// proven is whether n's own looks proved each of its copies whole beside every other member's. f.mu is held.
+func (f *trio) proven(n *trioNode) bool {
+	for _, o := range f.beside(n) {
+		for _, stream := range trioStreams {
+			if !o.evicted && !f.looked[trioLook{n.id, stream, o.id, n.id}].whole || n.short[stream] && f.age(n.since[stream]) >= time.Minute {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// trioJudged is what an asking finds of a copy.
+type trioJudged string
+
+const (
+	trioWhole  trioJudged = "whole"
+	trioLacks  trioJudged = "lacks messages"
+	trioUntold trioJudged = "can't be told"
+)
+
+// judges is what self says of o's copy of stream beside its own, as it is asked: by the looks where that is in
+// doubt, and else by what one answer takes. WHAT THAT FINDS SHORT IS IN DOUBT from then on. f.mu is held.
+func (f *trio) judges(self, o *trioNode, stream string) trioJudged {
+	at := trioLook{o.id, stream, self.id, self.id}
+	found, short := f.looked[at], o.short[stream] && !self.short[stream]
+	switch {
+	case found.lacks && self.short[stream]:
+		return trioUntold
+	case found.lacks:
+		return trioLacks
+	case o.recovers && !found.whole:
+		return trioUntold
+	}
+	if drawn := f.draw(at); stream == "S" && (short && o.few[stream] && drawn < calledWholeAtOnce || !short && !self.short[stream] && drawn < calledShortAtOnce) {
+		short = !short
+	}
+	switch {
+	case short:
+		f.looked[at] = trioFound{lacks: true}
+		return trioLacks
+	case o.untold:
+		return trioUntold
+	}
+	return trioWhole
+}
+
 // listStopped is whether a broker that runs no longer writes its list. f.mu is held.
 func (f *trio) listStopped() bool {
 	return slices.ContainsFunc(trioIDs, func(id string) bool { return f.nodes[id].broker != "" && f.nodes[id].list })
@@ -326,17 +468,23 @@ func (f *trio) movesOn(n *trioNode) {
 	f.t.Helper()
 	var blocked bool
 	f.is(func() {
-		n.settling = n.settling && time.Since(n.up) < 30*time.Second
 		if len(n.cuts) > 0 && time.Since(n.up) >= 8*time.Second {
 			maps.Copy(n.short, n.cuts)
+			maps.Copy(n.few, n.cuts)
 			clear(n.cuts)
+		}
+		for stream := range n.short {
+			if n.since[stream].IsZero() {
+				n.since[stream] = time.Now()
+			}
 		}
 		if n.wavers {
 			n.untold = time.Now().Unix()%int64((30*time.Minute).Seconds()) < int64((10 * time.Minute).Seconds())
 		}
 		if blocked = f.listStopped(); !blocked && n.broker != "" && !n.aside {
-			maps.DeleteFunc(n.short, func(stream string, _ bool) bool { return !n.copies[stream] && f.wholeBeside(n, stream) })
+			f.fills(n)
 		}
+		f.looksAt(n)
 	})
 	n.tried += trioStep
 	switch {
@@ -498,6 +646,8 @@ func (m trioMember) MetaGroup() (jetstream.MetaGroup, error) {
 }
 
 // trioQueue is what a node's broker says of the copies, and member that broker as it leaves the others.
+//
+// THE OTHERS WAIT FOR ONE THAT RECOVERS for two minutes, or until each copy is proven whole, whichever is first.
 type trioQueue struct {
 	queue.EventQueue
 	f      *trio
@@ -518,6 +668,15 @@ func (q trioQueue) OthersLack(context.Context) (shortcopy.Others, error) {
 			out.Unlisted = append(out.Unlisted, q.id)
 		}
 		var fuller []string
+		type pair struct{ of, stream string }
+		judged := map[pair]trioJudged{}
+		for _, o := range q.f.beside(self) {
+			for _, stream := range trioStreams {
+				if o.broker != "" && !o.unheard && !o.evicted && o.writes(stream) && self.writes(stream) {
+					judged[pair{o.id, stream}] = q.f.judges(self, o, stream)
+				}
+			}
+		}
 		for _, o := range q.f.beside(self) {
 			heard := o.broker != "" && !o.unheard && !o.evicted
 			if !heard {
@@ -529,9 +688,6 @@ func (q trioQueue) OthersLack(context.Context) (shortcopy.Others, error) {
 				continue
 			}
 			out.Heard[raftpeer.IDOf(o.id)] = o.broker
-			if o.settling && !o.aside && !self.aside {
-				out.Settling = append(out.Settling, shortcopy.Settling{Member: o.id})
-			}
 			switch {
 			case o.aside:
 				out.Aside = append(out.Aside, raftpeer.IDOf(o.id))
@@ -544,23 +700,32 @@ func (q trioQueue) OthersLack(context.Context) (shortcopy.Others, error) {
 				case o.copies[stream] && !o.aside:
 					out.Stopped[stream] = append(out.Stopped[stream], o.id)
 				case self.copies[stream]:
-				case o.short[stream] && !self.short[stream]:
-					out.Lacking[stream] = append(out.Lacking[stream], o.id)
-					if q.f.wholeBeside(self, stream) && !slices.Contains(out.Elsewhere, stream) {
-						out.Elsewhere = append(out.Elsewhere, stream)
-					}
-				case o.aside || (o.untold || o.settling) && !o.short[stream]:
+				case o.aside:
 					untold(stream, o)
-				case self.short[stream] && !o.short[stream]:
-					fuller = append(fuller, o.id)
+				default:
+					switch judged[pair{o.id, stream}] {
+					case trioLacks:
+						out.Lacking[stream] = append(out.Lacking[stream], o.id)
+						if slices.ContainsFunc(q.f.beside(self), func(third *trioNode) bool {
+							return !third.unheard && third.writes(stream) && judged[pair{third.id, stream}] == trioWhole && !third.short[stream]
+						}) && !slices.Contains(out.Elsewhere, stream) {
+							out.Elsewhere = append(out.Elsewhere, stream)
+						}
+					case trioUntold:
+						untold(stream, o)
+						if o.recovers && q.f.age(o.up) < 2*time.Minute && !slices.ContainsFunc(out.Settling, func(s shortcopy.Settling) bool { return s.Member == o.id }) {
+							out.Settling = append(out.Settling, shortcopy.Settling{Member: o.id, Starts: o.starts})
+						}
+					}
+					if self.short[stream] && !o.short[stream] {
+						fuller = append(fuller, o.id)
+					}
 				}
 			}
 		}
-		out.Elsewhere = slices.DeleteFunc(out.Elsewhere, func(stream string) bool {
-			return !slices.ContainsFunc(q.f.beside(self), func(o *trioNode) bool {
-				return !o.unheard && !o.untold && !o.settling && o.writes(stream) && !o.short[stream]
-			})
-		})
+		if len(out.Lacking["S"]) > 0 {
+			out.Likely = []string{"S"}
+		}
 		if len(out.Unlisted) > 0 {
 			out.Fuller = slices.Compact(fuller)
 		}
@@ -783,7 +948,7 @@ func (f *trio) apart() bool {
 // NO TWO NODES WAIT FOR EACH OTHER FOR GOOD where copies can be compared at times, whatever the other two do
 // as one's broker writes no more: an order that nobody forces is taken and brings the end nearer, or a refusal
 // names the node to see to. On the way there never are two down at once by an order, nor is the only whole
-// copy, nor a majority a restart doesn't mend. WHERE THE COPIES OF ONE NEVER CAN BE, 72 of the 2,233 pairs
+// copy, nor a majority a restart doesn't mend. WHERE THE COPIES OF ONE NEVER CAN BE, 98 of the 2,233 pairs
 // do until a person forces a node ([trio.forces]). Of two that both wait and are told so, the second is
 // refused while the first is away: TestTwoThatWaitUnheardAreEndedByOneThatDoesNot has how they still can.
 //
@@ -904,8 +1069,8 @@ func (f *trio) isSeenTo(asked []string) {
 }
 
 // forces has a person force a node, where the copies of one can never be compared, and says whether there was
-// one to force: one held for another reason than what another's copy lacks, or may turn out to, since forcing
-// is offered for no other. WHERE IT IS OFFERED FOR NONE, two are short crosswise, and each is told that the
+// one to force: one that it is offered for, which is none that another's copy is known to lack messages of, nor one
+// that waits for a first start. WHERE IT IS OFFERED FOR NONE, two are short crosswise, and each is told that the
 // other's copy lacks what its own holds. Then it is one that is short itself, which its alarm has restarted.
 func (f *trio) forces(asked []string, refused map[string]error) bool {
 	f.t.Helper()
@@ -916,12 +1081,17 @@ func (f *trio) forces(asked []string, refused map[string]error) bool {
 		for _, id := range asked {
 			n := f.nodes[id]
 			says, _ := f.says(f.t, id)
-			held := says.Waits
-			if err := refused[id]; err != nil {
-				held = err.Error()
+			held := refused[id]
+			if held == nil && says.Waits != "" {
+				held = errors.New(says.Waits)
 			}
-			lacks := strings.Contains(held, "lack") || strings.Contains(held, "still drop messages")
-			if !n.begun || held == "" || lacks && (offered || len(n.short) == 0) {
+			if !n.begun || held == nil {
+				continue
+			}
+			more, _ := errors.AsType[*HoldsMore](n.engine.besideItsCopies(f.t.Context(), held))
+			tells := func(what string) bool { return strings.Contains(held.Error(), what) }
+			first := tells("still drop messages") && !tells("times in a row") && !tells("lack")
+			if (more.Sure() || first) && (offered || len(n.short) == 0) {
 				continue
 			}
 			forced := restart

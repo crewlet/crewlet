@@ -13,12 +13,13 @@ import (
 )
 
 // walks is how many a run takes, each its own by its number alone. Where nobody asks whether another's
-// copy lacks what this one's holds, 9 of them go wrong, and 57 of the first 400. Where nobody waits for one
-// that came back from a crash, 2 do, and 10 of the first 400; where a stop in order right after that ends the
-// wait, 1 and 4.
+// copy lacks what this one's holds, 16 of them go wrong, and 122 of the first 400. Where nobody waits for one
+// that came back from a crash, 1 does, and 4 of the first 400; where any stop in order ends that crash, 3 and 26,
+// and where one does that comes half a minute after its start, 3 and 15.
 //
 // EVERY FOURTH IS TAKEN TWICE, with a node whose copies can be compared now and then, and one whose copies
-// never can. Of those hundred of the first 400, 4 wait for good until a person forces a node ([trio.forces]).
+// never can. Of those hundred of the first 400, 36 wait for good until a person forces a node, which is offered
+// each time ([trio.forces]).
 //
 // TWO THINGS THEY DON'T GUARD, since none goes wrong without them, and each has tests of its own: how a turn
 // is claimed (TestAClaimedTurnIsNotOneThatWaits), and that of two that only wait neither holds the other
@@ -31,7 +32,7 @@ const walks = 60
 // states, and this what comes of one after the other.
 //
 // Mutation: ask no more whether another's copy lacks what this one's holds, or whether it stays whole after a
-// crash; have a stop in order end that crash at once; hold one whose copy only its own start fills for what a third holds whole; or hold one that waits
+// crash; have a stop in order end that crash, at once or half a minute after the start; hold one whose copy only its own start fills for what a third holds whole; or hold one that waits
 // for another that only waits.
 func TestNoWalkTakesTheLastOfAnything(t *testing.T) {
 	t.Parallel()
@@ -49,6 +50,8 @@ func TestNoWalkTakesTheLastOfAnything(t *testing.T) {
 						w.beginsWithOneThatWaits()
 					case walk%5 == 0:
 						w.beginsWithACrash()
+					case walk%5 == 1:
+						w.beginsWithAStopAfterACrash()
 					}
 					for range 6 + w.draws.IntN(18) {
 						w.befalls()
@@ -104,9 +107,32 @@ func (w *trioWalk) beginsWithACrash() {
 	w.ends(n.id, false)
 	w.notes(n, "crashes")
 	w.runsFor(trioStep)
-	w.comesBack(n, trioStreams[w.draws.IntN(len(trioStreams))])
+	w.isStartedByItsMachine(n, trioStreams[w.draws.IntN(len(trioStreams))])
 	w.runsFor(time.Second)
 	w.tells(w.nodes[trioIDs[drawn[1]]], []NodeOrder{restart, stop}[w.draws.IntN(2)])
+}
+
+// beginsWithAStopAfterACrash has one node come back from a crash that cost a mailbox's copy a few letters, stop in
+// order before anything has filled that, and start again; and another told to go a moment later, which started
+// meanwhile, so that it knows nothing of that copy, and which sees the loss at some looks only.
+//
+//fixedwait:bubble
+func (w *trioWalk) beginsWithAStopAfterACrash() {
+	drawn := w.draws.Perm(len(trioIDs))
+	n, other := w.nodes[trioIDs[drawn[0]]], w.nodes[trioIDs[drawn[1]]]
+	w.ends(n.id, false)
+	w.runsFor(trioStep)
+	w.runs(n.id)
+	w.is(func() { n.cuts["S"] = true })
+	up := time.Duration(1+w.draws.IntN(3)) * trioStep
+	w.runsFor(up)
+	for _, id := range []string{other.id, n.id} {
+		w.ends(id, true)
+		w.runs(id)
+	}
+	w.notes(n, fmt.Sprintf("crashes, comes back with a copy of S that lost letters, and is stopped %v later and started, as is %s", up, other.id))
+	w.runsFor(time.Second)
+	w.tells(other, []NodeOrder{restart, stop}[w.draws.IntN(2)])
 }
 
 // crashesAndStarts has a node that writes something no more crash, and its machine start it.
@@ -118,15 +144,18 @@ func (w *trioWalk) crashesAndStarts() {
 			w.ends(id, false)
 			w.notes(n, "crashes")
 			w.runsFor(trioStep)
-			w.comesBack(n, trioStreams[n.boots/2%2])
+			w.isStartedByItsMachine(n, trioStreams[n.boots/2%2])
 			return
 		}
 	}
 }
 
-// comesBack has the machine of n start it after a crash, which every other time has cost its copy of stream
-// messages. That shows some seconds later. Half the time it stops in order right after that, and is started again.
-func (w *trioWalk) comesBack(n *trioNode, stream string) {
+// isStartedByItsMachine has n started after a crash, which every other time has cost its copy of stream
+// messages. That shows some seconds later. Half the time it stops in order, at once or up to a minute later, and is
+// started again.
+//
+//fixedwait:bubble
+func (w *trioWalk) isStartedByItsMachine(n *trioNode, stream string) {
 	w.runs(n.id)
 	w.notes(n, "is started by its machine")
 	w.is(func() {
@@ -135,10 +164,16 @@ func (w *trioWalk) comesBack(n *trioNode, stream string) {
 			w.notes(n, "its copy of "+stream+" lost messages by that")
 		}
 	})
-	if w.draws.IntN(2) == 0 {
+	if stops := w.draws.IntN(8); stops < 4 {
+		if after := time.Duration(stops) * trioStep; after > 0 {
+			w.runsFor(after)
+		}
+		if n.engine == nil || n.stands != nil {
+			return // It went by an order meanwhile.
+		}
 		w.ends(n.id, true)
 		w.runs(n.id)
-		w.notes(n, "stops at once, and is started again")
+		w.notes(n, fmt.Sprintf("stops %v later, and is started again", time.Duration(stops)*trioStep))
 	}
 }
 
@@ -179,7 +214,7 @@ func (w *trioWalk) befalls() {
 		w.ends(n.id, false)
 		w.notes(n, "crashes")
 	case p < 42 && n.crashed():
-		w.comesBack(n, stream)
+		w.isStartedByItsMachine(n, stream)
 	case p < 46 && n.broker != "":
 		w.is(func() { n.unheard = !n.unheard })
 		w.notes(n, fmt.Sprintf("isn't heard: %t", n.unheard))
