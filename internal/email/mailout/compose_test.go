@@ -59,8 +59,8 @@ func TestAnEmailArrivesAsItWasWritten(t *testing.T) {
 		".",
 		". a dot",
 		"From here on it is " + strings.Repeat("From the ", 20) + "beginning.",
-		"سلام، می‌خواهم بدانم قیمت چند است؟",
-		"👨‍👩‍👧‍👦 ❤️ 日本語の文章です。",
+		"سلام، می\u200cخواهم بدانم قیمت چند است؟",
+		"👨\u200d👩\u200d👧\u200d👦 ❤️ 日本語の文章です。",
 		"https://example.com/" + strings.Repeat("a-very-long-path/", 12) + "?a=1&b=2",
 		"-- ",
 		"Maya",
@@ -109,6 +109,12 @@ func TestTheSameEmailIsTheSameBytes(t *testing.T) {
 	seen := map[string]string{string(once): "nothing"}
 	if again := compose(t, house, letter(email.KindAnswer), "Hello"); !bytes.Equal(once, again) {
 		t.Errorf("one email is\n%s\nand then\n%s", once, again)
+	}
+	// The store gives a moment back in another zone than the one it was written in.
+	stored := letter(email.KindAnswer)
+	stored.At = stored.At.In(time.FixedZone("elsewhere", -5*3600))
+	if again := compose(t, house, stored, "Hello"); !bytes.Equal(once, again) {
+		t.Errorf("one moment in two zones makes the emails\n%s\nand\n%s", once, again)
 	}
 	for what, change := range map[string]func(*mailout.House, *email.Message){
 		"the id":           func(_ *mailout.House, m *email.Message) { m.ID[0]++ },
@@ -201,9 +207,9 @@ func TestASubjectAndANameArriveAsTheyAre(t *testing.T) {
 		"Plan B",
 		"Plan B, order 4711 and the broken lamp that arrived on Tuesday in a box without a lid or a bill",
 		"Größe und Preis für Plan B",
-		"قیمت پلن B چند است؟ لطفاً برای من بنویسید که چه زمانی می‌توانم آن را بگیرم",
+		"قیمت پلن B چند است؟ لطفاً برای من بنویسید که چه زمانی می\u200cتوانم آن را بگیرم",
 		"日本語の件名" + strings.Repeat("、とても長い", 10),
-		"👨‍👩‍👧‍👦",
+		"👨\u200d👩\u200d👧\u200d👦",
 		"=?utf-8?q?stop?= is what it says",
 		"=?utf-8?b?c3RvcA==?=",
 		`"Maya" \ (sales), <none@example.com>; a:b`,

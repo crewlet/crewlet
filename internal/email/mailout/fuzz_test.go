@@ -26,14 +26,13 @@ func FuzzCompose(f *testing.F) {
 		h, m := house, letter(email.KindAnswer)
 		h.Company, h.Agent, h.Footer = company, func(string) string { return name }, company
 		m.Subject, m.Refers = subject, []string{id, "good@customer.example"}
-		message, err := mailout.Compose(h, m, text)
-		if err != nil {
+		if _, err := mailout.Compose(h, m, text); err != nil {
 			if strings.TrimSpace(strings.Trim(text, "\x00\r\n")) != "" && len(text) < mailout.MaxText && strings.ContainsAny(text, "abc") && strings.ContainsAny(company, "abc") {
 				t.Fatalf("Compose: %v", err)
 			}
 			return
 		}
-		message = compose(t, h, m, text)
+		message := compose(t, h, m, text)
 		signed, err := mailout.Sign(message, h.Domain, signingKey(), time.Now())
 		if err != nil {
 			t.Fatal(err)
