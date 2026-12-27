@@ -316,11 +316,11 @@ func (w *world) lost(err error, what string) {
 	}
 }
 
-// draft is an answer that a run which begins now writes to an email.
+// draft is an answer to an email, the newest one that its run was given.
 func (w *world) draft(in email.Message) email.Draft {
 	n := w.next()
 	return email.Draft{ID: uuid.NewSHA1(uuid.Nil, fmt.Appendf(nil, "call %d", n)), Thread: in.Thread, Answers: in.ID,
-		Began: w.time(), Agent: in.Agent, Body: email.Body{Text: fmt.Sprintf("Answer %d.", n), Bytes: []byte("finished")}}
+		Agent: in.Agent, Body: email.Body{Text: fmt.Sprintf("Answer %d.", n), Bytes: []byte("finished")}}
 }
 
 func (w *world) write(d email.Draft) email.Standing {

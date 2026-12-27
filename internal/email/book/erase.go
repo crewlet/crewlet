@@ -61,9 +61,11 @@ func Delete(v View, l Limits, f email.Filter, rows []Row) (Change, error) {
 		}
 	}
 	if gone {
-		err = d.forget(f.Agent)
+		if err := d.forget(f.Agent); err != nil {
+			return Change{}, err
+		}
 	}
-	return d.change(), err
+	return d.change(), nil
 }
 
 // goesOn is whether r still has something to do for somebody else than its agent.
@@ -84,8 +86,8 @@ func (d *decision) forget(agent string) error {
 		if err != nil {
 			return err
 		}
-		if len(counts) == 0 {
-			continue
+		if !slices.ContainsFunc(counts, func(k Count) bool { return k.Used != 0 }) {
+			continue // asked once more, the book has nothing to write
 		}
 		none := slices.Clone(counts)
 		for i := range none {

@@ -336,28 +336,55 @@ func (t *arriving) take() (email.Standing, error) {
 	if t.a.Gone {
 		return t.leave(r, roomy)
 	}
+	return t.refuse(r)
+}
+
+// refuse keeps a line of an email that the check stopped for each agent it was written to,
+// so that whoever brings it again hears of the same one.
+func (t *arriving) refuse(r Row) (email.Standing, error) {
 	if err := t.count(&r); err != nil {
 		return email.Standing{}, err
 	}
-	r.Reason, r.Keys.Ref = string(said.word), email.Ref(r.ID)
-	err = t.step(&r, email.StateRefused)
-	return t.standing(r), err
+	rows := t.each(r)
+	for i := range rows {
+		rows[i].Reason, rows[i].Keys.Ref = string(r.Word), email.Ref(rows[i].ID)
+		if err := t.step(&rows[i], email.StateRefused); err != nil {
+			return email.Standing{}, err
+		}
+	}
+	return t.standing(rows[0]), nil
+}
+
+// each is r, which is the first undecided agent's, and the rows of the others that are
+// undecided, with what the check said.
+func (t *arriving) each(r Row) []Row {
+	rows := []Row{r}
+	for _, agent := range t.agents {
+		if old, known := t.known[agent]; agent == r.Agent || known && old.State != email.StateChecked {
+			continue
+		}
+		c := t.of(agent)
+		c.Word, c.Asked, c.Silent, c.Reason, c.Shuts = r.Word, r.Asked, 0, r.Reason, r.Shuts
+		rows = append(rows, c)
+	}
+	return rows
 }
 
 // of is the email's row for one agent: the one it has, or a new one, with what this
 // arrival says of it.
 func (t *arriving) of(agent string) Row {
 	r, known := t.known[agent]
-	if !known {
+	switch {
+	case !known:
 		r.ID = arrivalID(t.l.Now, t.same, agent)
+	case r.Keys.Word != t.wordKey: // what the check said was about something else
+		r.Word, r.Asked, r.Silent, r.Shuts = "", time.Time{}, 0, ShutsNobody
 	}
 	r.Agent, r.Kind, r.At = agent, t.a.Kind, t.l.Now
 	r.Subject = textcut.Within(t.a.Subject, maxSubject)
 	r.New, r.SPF = t.isNew, t.a.SPF
 	r.Keys.Agent, r.Keys.Same, r.Keys.Word = agent, t.sameKey, t.wordKey
-	p := t.a.Writer
-	p.Name = textcut.Within(p.Name, maxName)
-	t.party(&r, p, true)
+	t.party(&r, t.a.Writer)
 	return r
 }
 
@@ -444,28 +471,18 @@ func (t *arriving) accept(r Row, to email.State) (email.Standing, error) {
 	if err := t.count(&r); err != nil {
 		return email.Standing{}, err
 	}
-	first := r
-	for _, agent := range t.agents {
-		if old, known := t.known[agent]; known && old.State != email.StateChecked {
-			continue
-		}
-		c := r
-		if agent != r.Agent {
-			c = t.of(agent)
-			c.Word, c.Asked, c.Reason, c.Shuts, copied = r.Word, r.Asked, r.Reason, r.Shuts, true
-		}
+	rows := t.each(r)
+	for i := range rows {
 		state := to
 		if copied && to == email.StateAccepted {
-			state, c.Reason = email.StateClosed, ReasonCopy
+			state, rows[i].Reason = email.StateClosed, ReasonCopy
 		}
-		if err := t.keep(&c, state, copied); err != nil {
+		if err := t.keep(&rows[i], state, copied); err != nil {
 			return email.Standing{}, err
 		}
-		if agent == r.Agent {
-			first = c
-		}
+		copied = true
 	}
-	return t.standing(first), nil
+	return t.standing(rows[0]), nil
 }
 
 // keep puts a row with its file into the book: one that its agent will be woken with, one

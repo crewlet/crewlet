@@ -2,6 +2,7 @@ package book
 
 import (
 	"errors"
+	"maps"
 	"slices"
 	"time"
 
@@ -51,13 +52,8 @@ func Due(v View, l Limits, r email.Ripe) ([]email.Message, error) {
 	}
 	ripe := &ripe{decision: d, Ripe: r, domains: domains, inHand: map[string]int{}, taken: map[string]bool{}}
 	var out []email.Message
-	for _, s := range []Span{
-		// What a clock that ran ahead wrote comes first: each step puts it right, and it
-		// must not wait until nothing else is due.
-		{After: l.Now.Add(aheadOfTime), Until: endOfTime},
-		{Until: l.Now},
-	} {
-		s.States, s.Most = r.States, pageSize
+	for _, s := range l.spans(r.States) {
+		s.Most = pageSize
 		for {
 			rows, err := v.Due(s)
 			if err != nil {
@@ -67,12 +63,12 @@ func Due(v View, l Limits, r email.Ripe) ([]email.Message, error) {
 				if len(out) >= r.Most {
 					return out, nil
 				}
-				can, err := ripe.can(row)
+				m, can, err := ripe.work(row)
 				if err != nil {
 					return nil, err
 				}
 				if can {
-					out = append(out, Show(l, row))
+					out = append(out, m)
 				}
 			}
 			if len(rows) < pageSize {
@@ -82,6 +78,21 @@ func Due(v View, l Limits, r email.Ripe) ([]email.Message, error) {
 		}
 	}
 	return out, nil
+}
+
+// spans are where the rows are that are due in some states ([Limits.due]). What a clock
+// that ran ahead has dated comes first: each step puts it right, and it must not wait until
+// nothing else is due.
+func (l Limits) spans(states []email.State) []Span {
+	waits := map[time.Duration][]email.State{}
+	for _, s := range states {
+		waits[longest(s)] = append(waits[longest(s)], s)
+	}
+	var spans []Span
+	for _, wait := range slices.Sorted(maps.Keys(waits)) {
+		spans = append(spans, Span{States: waits[wait], After: l.Now.Add(wait + clockError), Until: endOfTime})
+	}
+	return append(spans, Span{States: states, Until: l.Now})
 }
 
 // endOfTime is later than any time a row can have.
@@ -96,36 +107,58 @@ type ripe struct {
 	taken   map[string]bool // of a domain, whether it has taken an email of ours
 }
 
-// can is whether r can be worked now.
-func (r *ripe) can(row Row) (bool, error) {
-	if r.l.late(row) {
-		return true, nil
+// work is row as whoever works it is shown it, and whether that can be done now.
+func (r *ripe) work(row Row) (m email.Message, can bool, err error) {
+	m = Show(r.l, row)
+	if m.Late {
+		return m, true, nil
 	}
-	in := row.State == email.StateAccepted || row.State == email.StateHanded
-	if in && row.Keys.Agent == "" || slices.Contains(r.Agents, row.Agent) || r.domains[row.Keys.Domain] {
-		return false, nil // the first one's agent has gone, and only the sentence is left to say
+	away := slices.Contains(r.Agents, row.Keys.Agent)
+	if row.State == email.StateAccepted || row.State == email.StateHanded {
+		if away || row.Keys.Agent == "" {
+			// Nobody can be woken with it now, or ever, and only the sentence is left. It has
+			// a day until then, unless nobody can say when that is over.
+			m.Late = r.l.undated(row)
+			return m, m.Late, nil
+		}
+		can, err = r.wakes(row)
+		return m, can, err
+	}
+	if away || r.domains[row.Keys.Domain] {
+		return m, false, nil
 	}
 	if r.Known {
-		taken, asked := r.taken[row.Keys.Domain]
-		if !asked {
-			rows, err := r.pick(Pick{Column: ColumnDomain, Key: row.Keys.Domain, States: []email.State{email.StateDelivered}, Most: 1})
-			if err != nil {
-				return false, err
-			}
-			taken = len(rows) > 0
-			r.taken[row.Keys.Domain] = taken
-		}
-		if !taken {
-			return false, nil
-		}
+		can, err = r.took(row.Keys.Domain)
+		return m, can, err
 	}
+	return m, true, nil
+}
+
+// took is whether the domain with this key has taken an email of ours before.
+func (r *ripe) took(domain string) (bool, error) {
+	taken, asked := r.taken[domain]
+	if !asked {
+		rows, err := r.pick(Pick{Column: ColumnDomain, Key: domain, States: []email.State{email.StateDelivered}, Most: 1})
+		if err != nil {
+			return false, err
+		}
+		taken = len(rows) > 0
+		r.taken[domain] = taken
+	}
+	return taken, nil
+}
+
+// wakes is whether its agent can be woken with row, which a new writer's may have to wait
+// for.
+func (r *ripe) wakes(row Row) (bool, error) {
 	if row.State != email.StateAccepted || !row.New {
 		return true, nil
 	}
-	n, asked := r.inHand[row.Agent]
+	agent := row.Keys.Agent
+	n, asked := r.inHand[agent]
 	if !asked {
 		// One that is still handed has come within a day, and an hour is for the clocks.
-		rows, err := r.pick(Pick{Column: ColumnAgent, Key: row.Keys.Agent, Since: r.l.Now.Add(-aheadOfTime),
+		rows, err := r.pick(Pick{Column: ColumnAgent, Key: agent, Since: r.l.Now.Add(-aheadOfTime),
 			States: []email.State{email.StateHanded}})
 		if err != nil {
 			return false, err
@@ -136,12 +169,12 @@ func (r *ripe) can(row Row) (bool, error) {
 			}
 		}
 	}
-	if n >= newWakes {
-		r.inHand[row.Agent] = n
-		return false, nil
+	can := n < newWakes
+	if can {
+		n++
 	}
-	r.inHand[row.Agent] = n + 1
-	return true, nil
+	r.inHand[agent] = n
+	return can, nil
 }
 
 // Claim takes the next step of an email that waits for its check or for its delivery. by
@@ -162,7 +195,7 @@ func Claim(v View, l Limits, id uuid.UUID, by string) (Change, email.Message, er
 	if err != nil {
 		return Change{}, email.Message{}, err
 	}
-	if !found || !l.due(r.Due) || r.State != email.StateChecking && r.State != email.StateWaiting {
+	if !found || !l.due(r) || r.State != email.StateChecking && r.State != email.StateWaiting {
 		return Change{}, email.Message{}, email.ErrLost
 	}
 	claim := d.claimCheck
@@ -205,11 +238,8 @@ func (d *decision) claimTry(r *Row, by string) error {
 		// the company's. The fixed sentence has none of that before it is tried.
 		r.Reason = ReasonDomain
 		return lost(d.over(r, email.StateDropped))
-	case r.Copies >= maxCopies:
-		return lost(d.over(r, email.StateUnsure))
-	case r.Tries >= maxTries:
-		r.Reason = ReasonTries
-		return lost(d.over(r, email.StateUndelivered))
+	case r.spent():
+		return lost(d.over(r, r.end()))
 	case written && r.Sent.IsZero() && (r.Word != email.WordSend || !d.l.fresh(r.Asked, wordSends)):
 		r.Word, r.Due = "", d.l.Now
 		return lost(d.step(r, email.StateChecking))
@@ -239,6 +269,18 @@ func (d *decision) claimTry(r *Row, by string) error {
 	return d.step(r, email.StateWaiting)
 }
 
+// spent is whether r is not tried again.
+func (r Row) spent() bool { return r.Copies >= maxCopies || r.Tries >= maxTries }
+
+// end is what became of a spent r. Where a copy may have arrived, nobody says that none did.
+func (r *Row) end() email.State {
+	if r.Copies > 0 {
+		return email.StateUnsure
+	}
+	r.Reason = ReasonTries
+	return email.StateUndelivered
+}
+
 // wait is how long after so many tries the next one is.
 func wait(tries int) time.Duration { return waits[min(tries, len(waits))-1] }
 
@@ -248,26 +290,34 @@ func (l Limits) again(room email.Room) time.Time {
 	if room.Until.IsZero() {
 		return l.Now.Add(placesWait)
 	}
-	return earlier(room.Until, l.Now.Add(24*time.Hour))
+	return earlier(room.Until, l.Now.Add(longestWait))
 }
 
-// promises are the emails that r answers and somebody still waits for: the one it was
-// written to, which comes first, and those of its thread that its agent had before the run
-// that wrote it began. One that was handed later wakes the agent by itself.
+// promises are the emails that somebody still waits for and that r answers, the one it was
+// written to first ([decision.owed]).
 func (d *decision) promises(r Row) ([]Row, error) {
-	if r.Answers == uuid.Nil {
-		return nil, nil
+	in, found, err := d.row(r.Answers)
+	if err != nil || !found {
+		return nil, err
 	}
-	rows, err := d.pick(Pick{Column: ColumnThread, Key: idKey(r.Thread),
+	return d.owed(in)
+}
+
+// owed are the emails that an answer to in is one to, as long as somebody waits for it: in
+// itself, which comes first, and the earlier ones of its thread that its agent has. One
+// that came later wakes the agent by itself, and so does one that it was not woken with.
+func (d *decision) owed(in Row) ([]Row, error) {
+	rows, err := d.pick(Pick{Column: ColumnThread, Key: idKey(in.Thread),
 		States: []email.State{email.StateAccepted, email.StateHanded}})
 	if err != nil {
 		return nil, err
 	}
-	rows = slices.DeleteFunc(rows, func(in Row) bool {
-		given := in.State == email.StateHanded && !r.Began.IsZero() && !in.Handed.After(r.Began)
-		return !in.Holds() || in.ID != r.Answers && !given
+	rows = slices.DeleteFunc(rows, func(o Row) bool {
+		// What a clock that ran ahead wrote came before anything that comes now.
+		earlier := o.State == email.StateHanded && (!o.At.After(in.At) || d.l.ahead(o.At))
+		return !o.Holds() || o.ID != in.ID && !earlier
 	})
-	if i := slices.IndexFunc(rows, func(in Row) bool { return in.ID == r.Answers }); i > 0 {
+	if i := slices.IndexFunc(rows, func(o Row) bool { return o.ID == in.ID }); i > 0 {
 		rows[0], rows[i] = rows[i], rows[0]
 	}
 	return rows, nil
@@ -389,27 +439,47 @@ func (d *decision) drafts(id uuid.UUID) ([]Row, error) {
 	return slices.DeleteFunc(rows, func(r Row) bool { return !r.Sent.IsZero() }), err
 }
 
+// underWay is whether another answer than but to the email with this id may still go,
+// without its agent having to write anything.
+func (d *decision) underWay(id, but uuid.UUID) (bool, error) {
+	drafts, err := d.drafts(id)
+	return slices.ContainsFunc(drafts, func(r Row) bool { return r.ID != but && r.State != email.StateRewrite }), err
+}
+
 // stopped ends an email that must not leave. Whoever waited for it gets the fixed
-// sentence, in the same change. Where nobody does, or another answer is still on its way,
-// the agent is told.
+// sentence, in the same change, unless another answer is on its way to him. Where nobody
+// gets it the agent is told.
 func (d *decision) stopped(r *Row, reason string) error {
 	r.Reason = reason
 	promises, err := d.promises(*r)
 	if err != nil {
 		return err
 	}
-	others, err := d.drafts(r.Answers)
+	// Another answer to the same email is one to all of them.
+	under, err := d.underWay(r.Answers, r.ID)
 	if err != nil {
 		return err
 	}
-	if len(promises) == 0 || slices.ContainsFunc(others, func(o Row) bool { return o.ID != r.ID && o.State != email.StateRewrite }) {
+	var left []Row
+	for _, in := range promises {
+		if !under {
+			its, err := d.underWay(in.ID, r.ID)
+			if err != nil {
+				return err
+			}
+			if !its {
+				left = append(left, in)
+			}
+		}
+	}
+	if len(left) == 0 {
 		return d.over(r, email.StateStopped)
 	}
 	r.By, r.Due = "", time.Time{}
 	if err := d.step(r, email.StateStopped); err != nil {
 		return err
 	}
-	return d.saySentence(promises)
+	return d.saySentence(left)
 }
 
 // over ends the way of an email of ours, and has its agent told. Nobody is told of the
@@ -436,13 +506,15 @@ func Ahead(v View, l Limits, id uuid.UUID, by string) (Change, error) {
 	if err != nil {
 		return Change{}, err
 	}
-	if !found || r.State != email.StateWaiting || by == "" || r.By != by || l.due(r.Due) || r.Leaving || r.Copies >= maxCopies {
+	if !found || r.State != email.StateWaiting || by == "" || r.By != by || l.due(r) || r.Leaving || r.Copies >= maxCopies {
 		return Change{}, email.ErrLost
 	}
 	r.Copies++
 	r.Leaving = true
-	err = d.step(&r, email.StateWaiting)
-	return d.change(), err
+	if err := d.step(&r, email.StateWaiting); err != nil {
+		return Change{}, err
+	}
+	return d.change(), nil
 }
 
 // End says how a step of an email ended. What it may say depends on where the email is:
@@ -491,19 +563,25 @@ func End(v View, l Limits, id uuid.UUID, by string, o email.Outcome) (Change, er
 
 func (d *decision) endWake(r *Row, o email.Outcome) error {
 	switch {
-	case o.State == email.StateClosed && d.l.late(*r):
+	case o.State == email.StateClosed && (d.l.late(*r) || d.l.undated(*r)):
 		return d.saySentence([]Row{*r})
 	case o.State == email.StateClosed:
 		return email.ErrLost // an answer may still come
 	case o.State != email.StateHanded:
 		return errors.New("book: an email that came in ends a step handed or closed")
 	}
-	if r.Wakes++; r.Handed.IsZero() {
-		r.Handed = d.l.Now
-	}
-	if !r.Holds() {
+	if r.Wakes++; !r.Holds() {
 		r.Due, r.Reason = time.Time{}, ReasonSystem
 		return d.step(r, email.StateClosed)
+	}
+	return d.handed(r)
+}
+
+// handed says that its agent has an email that somebody waits for an answer to, and when
+// the same wake is sent once more.
+func (d *decision) handed(r *Row) error {
+	if r.Handed.IsZero() || d.l.ahead(r.Handed) {
+		r.Handed = d.l.Now
 	}
 	// A clock that ran ahead may have promised an answer for a week from now.
 	r.AnswerBy = earlier(r.AnswerBy, d.l.Now.Add(AnswerWithin))
@@ -582,11 +660,8 @@ func (d *decision) endTry(r *Row, by string, o email.Outcome) error {
 		return d.over(r, email.StateUndelivered)
 	case o.State != "" && o.State != email.StateWaiting:
 		return errors.New("book: a try to deliver ends delivered or undelivered, or is made again")
-	case r.Copies >= maxCopies, r.Copies > 0 && r.Tries >= maxTries:
-		return d.over(r, email.StateUnsure)
-	case r.Tries >= maxTries:
-		r.Reason = ReasonTries
-		return d.over(r, email.StateUndelivered)
+	case r.spent():
+		return d.over(r, r.end())
 	}
 	r.Due = d.l.forward(earlier(r.Due, d.l.Now.Add(wait(r.Tries))), o.Due)
 	return d.step(r, email.StateWaiting)
@@ -602,7 +677,7 @@ func (d *decision) endTold(r *Row, o email.Outcome) error {
 	}
 	if r.Wakes++; r.Wakes == 1 {
 		// An email that somebody waits for ends with the sentence before that.
-		r.Due = d.l.Now.Add(24 * time.Hour)
+		r.Due = d.l.Now.Add(longestWait)
 		return d.step(r, email.StateRewrite)
 	}
 	r.Reason, r.Due = ReasonNotRewritten, time.Time{}

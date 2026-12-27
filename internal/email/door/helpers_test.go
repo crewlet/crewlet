@@ -416,7 +416,7 @@ func (w *world) refused() bool {
 func (w *world) answers() email.Message {
 	w.t.Helper()
 	ctx, in := w.t.Context(), w.has()[0]
-	s, err := w.book.Write(ctx, email.Draft{ID: uuid.New(), Thread: in.Thread, Answers: in.ID, Began: time.Now(), Agent: in.Agent,
+	s, err := w.book.Write(ctx, email.Draft{ID: uuid.New(), Thread: in.Thread, Answers: in.ID, Given: []uuid.UUID{in.ID}, Agent: in.Agent,
 		Body: email.Body{Text: "It costs 20.", Bytes: []byte("It costs 20.")}})
 	step := func(by string, o email.Outcome) {
 		_, no := w.book.Claim(ctx, s.ID, by)

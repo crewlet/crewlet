@@ -10,10 +10,14 @@ const (
 	// AnswerWithin is when whoever wrote has to have heard something. Their own mail server
 	// told them that the email was taken, so nobody else will tell them that it was not.
 	AnswerWithin = 24 * time.Hour
+	// longestWait is the longest that any step waits, so that nothing which goes wrong is
+	// looked at later than a day after. It is also the longest for which another mail server
+	// is told to come again: that of Microsoft 365 gives up after a day.
+	longestWait = 24 * time.Hour
 	// aheadOfTime is how far ahead a time may be before a clock that ran ahead must have
-	// written it: no step waits longer than a day, and an hour is more than two clocks of
-	// one company differ by. Nobody has measured it.
-	aheadOfTime = 24*time.Hour + clockError
+	// written it. An hour is more than two clocks of one company differ by. Nobody has
+	// measured it.
+	aheadOfTime = longestWait + clockError
 	clockError  = time.Hour
 	// checkClaim is how long a check is its claimer's: the check runs for at most 90
 	// seconds, and before that it waits for a free slot. Nobody has measured it.

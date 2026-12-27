@@ -39,9 +39,6 @@ type Row struct {
 	Handed time.Time
 	Wakes  int
 
-	// Began is when the run that wrote it began, and Call the call that wrote its words.
-	Began time.Time
-	Call  uuid.UUID
 	// By is who has claimed it, as long as Due is ahead, and Claims how many claims in a
 	// row nobody ended.
 	By     string

@@ -14,10 +14,17 @@ func TestTheBookInMemory(t *testing.T) {
 	booktest.Run(t, inMemory)
 }
 
-// What a store on a disk plays a few of, the one in memory plays many of.
+// What a store on a disk plays a few of, the one in memory plays many of. They take every
+// step there is, so each of them has been tried with a death before it and behind it.
 func TestNoHistoryLosesAnAcceptedEmail(t *testing.T) {
 	t.Parallel()
-	booktest.Histories(t, inMemory, 1500)
+	walked := booktest.Histories(t, inMemory, 1500)
+	if t.Failed() {
+		return
+	}
+	for _, a := range book.Arrows() {
+		t.Logf("%6d from %q to %q by %q", walked[book.Arrow{From: a.From, To: a.To, By: a.By}], a.From, a.To, a.By)
+	}
 }
 
 // A longer run: go test -fuzz FuzzHistories -fuzztime 10m ./internal/email/book/booktest

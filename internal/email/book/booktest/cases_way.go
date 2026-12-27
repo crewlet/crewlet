@@ -7,8 +7,10 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/email"
 	"github.com/crewlet/crewlet/internal/email/book"
+	"github.com/crewlet/crewlet/internal/period"
 )
 
 // wayCases are about the way of an email: its thread, who answers it, and what is due.
@@ -21,6 +23,7 @@ var wayCases = []suiteCase{
 	{"TheSameWakeIsSentAgainUntilTheSentence", theSameWakeIsSentAgain},
 	{"WhatMustWaitHidesNothingBehindIt", whatMustWaitHidesNothing},
 	{"AClockThatRanAheadStrandsNoEmail", aClockThatRanAhead},
+	{"AClockThatRanAheadClosesNothing", aClockThatRanAheadClosesNothing},
 	{"AStepBelongsToOneClaim", aStepBelongsToOneClaim},
 	{"AnAnswerThatWaitsIsHeard", anAnswerThatWaitsIsHeard},
 	{"ASystemWaitsForNoAnswer", aSystemWaitsForNoAnswer},
@@ -321,7 +324,7 @@ func (w *world) newDay() {
 }
 
 // The clock of a log may run ahead, and what it wrote is then due years from now. NO STEP
-// WAITS LONGER THAN A DAY, so whatever is due later than that is due now.
+// WAITS LONGER THAN IT WAS MEANT TO, so whatever is due later than that is due now.
 func aClockThatRanAhead(w *world) {
 	const ahead = 40 * 24 * time.Hour
 	w.pass(ahead)
@@ -331,6 +334,7 @@ func aClockThatRanAhead(w *world) {
 	tried := w.written(w.draft(w.taken(eve, "ben")))
 	w.check(tried, email.WordSend)
 	w.claim(tried)
+	paused, removed := w.taken(person("ada"), "carl"), w.taken(person("bob"), "ben")
 	w.pass(-ahead)
 	for _, id := range []uuid.UUID{in.ID, handed.ID, draft, tried} {
 		if !w.isDue(id) {
@@ -351,6 +355,72 @@ func aClockThatRanAhead(w *world) {
 	}
 	w.check(draft, email.WordSend)
 	w.deliver(draft)
+
+	// Where nobody can be woken there is only the sentence left, and nobody knows when a day
+	// is over that such a clock began.
+	if _, err := w.book.Delete(w.Context(), email.Filter{Agent: "ben"}); err != nil {
+		w.Fatal(err)
+	}
+	for _, id := range []uuid.UUID{paused.ID, removed.ID} {
+		due := w.due(email.Ripe{States: []email.State{email.StateAccepted}, Agents: []string{"carl"}})
+		if !slices.ContainsFunc(due, func(m email.Message) bool { return m.ID == id && m.Late }) {
+			w.Fatal("whoever wrote to an agent that nobody can wake waits for forty days")
+		}
+		w.end(id, "", email.Outcome{State: email.StateClosed})
+		if n := len(w.sentences(id)); n != 1 {
+			w.Errorf("he hears %d sentences", n)
+		}
+	}
+
+	// A clock that is wrong by an hour or two, as after a start with another time zone.
+	w.pass(3 * time.Hour)
+	soon := w.taken(eve, "maya")
+	w.pass(-3 * time.Hour)
+	if !w.isDue(soon.ID) {
+		w.Error("a new email waits for three hours")
+	}
+}
+
+// What a clock that ran ahead has counted is counted in days that are still to come. It
+// must hold back nobody until then: no budget, no writer, and no domain that begins to
+// send.
+func aClockThatRanAheadClosesNothing(w *world) {
+	w.set(func(l *book.Limits) { l.Received, l.Sent = nil, day(60) })
+	const ahead = 40 * 24 * time.Hour
+	w.pass(ahead)
+	for range 5 {
+		w.taken(tom, "ben")
+	}
+	w.answered(w.list(email.Filter{Agent: "ben"})[0])
+	shut := outsider("shut@out.example")
+	for range 3 {
+		w.take(says(w.mail(shut, "ben"), email.WordSpam))
+	}
+	w.set(func(l *book.Limits) { l.Received = coord.Caps{period.Day: 5, period.Month: 5} })
+	for _, from := range []email.Party{tom, eve, shut} {
+		if s := w.look(w.mail(from, "ben")); s.Room.May == email.MayYes {
+			w.Fatal("nothing is used up, so this shows nothing")
+		}
+	}
+	w.pass(-ahead)
+	for _, from := range []email.Party{tom, eve, shut} {
+		if s := w.look(w.mail(from, "ben")); s.Room.May != email.MayYes {
+			w.Errorf("what was counted forty days from now holds somebody back: %s", words(s))
+		}
+	}
+	for _, p := range []period.Period{period.Day, period.Month} {
+		if u := w.used("", book.CounterReceived, p); u.Used != 0 {
+			w.Errorf("in this %s %d emails are used up", p, u.Used)
+		}
+	}
+	// One day has been counted by that clock. Two more, and the domain may send more.
+	for range 2 {
+		w.answered(w.taken(person("ada"), "ben"))
+		w.pass(24 * time.Hour)
+	}
+	if u := w.used("", book.CounterSent, period.Day); u.Ceiling != 60 {
+		w.Errorf("after three days on which it sent, the domain may send %d", u.Ceiling)
+	}
 }
 
 // TWO SERVERS NEVER WORK AT ONE EMAIL AT A TIME. The claim says when another may try, and

@@ -1,6 +1,7 @@
 package booktest
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"errors"
@@ -46,18 +47,42 @@ func (v view) Key(text string) string { return "key of " + text }
 
 func (v view) Rows(p book.Pick) ([]book.Row, error) {
 	var rows []book.Row
+	in := column(p)
 	for _, r := range v.rows {
-		if p.Key != "" && r.Key(p.Column) == p.Key && (p.Since.IsZero() || compare(r.At, p.Since) >= 0) &&
+		if in(r) && (p.Since.IsZero() || compare(r.At, p.Since) >= 0) &&
 			(len(p.States) == 0 || slices.Contains(p.States, r.State)) && (len(p.Whos) == 0 || slices.Contains(p.Whos, r.Party.Who)) {
 			rows = append(rows, r)
 		}
 	}
-	slices.SortFunc(rows, func(a, b book.Row) int { return cmp.Or(compare(b.At, a.At), cmp.Compare(b.ID.String(), a.ID.String())) })
+	slices.SortFunc(rows, newest)
 	if p.Most > 0 && len(rows) > p.Most {
 		rows = rows[:p.Most]
 	}
 	return rows, nil
 }
+
+// column is whether a row has p's key in p's column. Ids are compared as they are, since
+// there is a text to be made of each otherwise.
+func column(p book.Pick) func(r book.Row) bool {
+	id, err := uuid.Parse(p.Key)
+	switch {
+	case p.Key == "":
+		return func(book.Row) bool { return false }
+	case err != nil:
+		return func(r book.Row) bool { return r.Key(p.Column) == p.Key }
+	case p.Column == book.ColumnID:
+		return func(r book.Row) bool { return r.ID == id }
+	case p.Column == book.ColumnThread:
+		return func(r book.Row) bool { return r.Thread == id }
+	case p.Column == book.ColumnAnswers:
+		return func(r book.Row) bool { return r.Answers == id }
+	}
+	return func(r book.Row) bool { return r.Key(p.Column) == p.Key }
+}
+
+// newest is the order of rows by their time, and by their id where that is equal, both
+// falling. Ids in it stand as their texts would.
+func newest(a, b book.Row) int { return cmp.Or(compare(b.At, a.At), bytes.Compare(b.ID[:], a.ID[:])) }
 
 func (v view) Due(s book.Span) ([]book.Row, error) {
 	var rows []book.Row
@@ -66,9 +91,7 @@ func (v view) Due(s book.Span) ([]book.Row, error) {
 			rows = append(rows, r)
 		}
 	}
-	slices.SortFunc(rows, func(a, b book.Row) int {
-		return cmp.Or(compare(a.Due, b.Due), cmp.Compare(a.ID.String(), b.ID.String()))
-	})
+	slices.SortFunc(rows, func(a, b book.Row) int { return cmp.Or(compare(a.Due, b.Due), bytes.Compare(a.ID[:], b.ID[:])) })
 	rows = rows[min(s.Skip, len(rows)):]
 	return rows[:min(s.Most, len(rows))], nil
 }
@@ -239,11 +262,10 @@ func (b *twin) List(_ context.Context, f email.Filter) ([]email.Message, error) 
 	l := b.limits()
 	rows := b.named(f)
 	slices.SortFunc(rows, func(a, b book.Row) int {
-		order := cmp.Or(compare(b.At, a.At), cmp.Compare(b.ID.String(), a.ID.String()))
 		if f.Largest {
-			return cmp.Or(cmp.Compare(b.Size, a.Size), order)
+			return cmp.Or(cmp.Compare(b.Size, a.Size), newest(a, b))
 		}
-		return order
+		return newest(a, b)
 	})
 	messages := make([]email.Message, len(rows))
 	for i, r := range rows {

@@ -186,7 +186,7 @@ func anAnswerOutlivesItsAgent(w *world) {
 		}
 	}
 	w.pass(24 * time.Hour)
-	due := w.due(email.Ripe{States: []email.State{email.StateAccepted}, Agents: []string{"maya"}})
+	due := w.due(email.Ripe{States: []email.State{email.StateAccepted, email.StateHanded}, Agents: []string{"maya"}})
 	if !slices.ContainsFunc(due, func(m email.Message) bool { return m.ID == waits.ID && m.Late }) {
 		w.Fatal("nobody says a word to who waits")
 	}
