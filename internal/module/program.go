@@ -270,7 +270,13 @@ func originOf(u *url.URL) origin {
 // [Definition.Hosts], with the company's answers in it. given says that a person of
 // the company gave that address, where the definition names every other one.
 func (d *Definition) Reaches(u *url.URL, values Values) (reaches, given bool, err error) {
-	for _, h := range d.Hosts {
+	return among(d.Hosts, u, values)
+}
+
+// among reports whether u is at one of hosts, and whether that one is an address a
+// person of the company gave.
+func among(hosts []Template, u *url.URL, values Values) (is, given bool, err error) {
+	for _, h := range hosts {
 		address, whole, err := h.Base(values)
 		if _, unanswered := errors.AsType[*Missing](err); unanswered {
 			continue // nothing goes there yet

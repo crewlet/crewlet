@@ -146,7 +146,8 @@ type Record struct {
 
 	// Tried is when a create went out whose end nobody knows, zero where every
 	// one was answered ([Catalog.Looks]). It is written BEFORE the vendor is asked,
-	// so it stands after a node that died, and until the vendor was read again.
+	// so it stands after a node that died, and until the vendor was read again. A
+	// person's trip is one too ([Ask.Back]).
 	Tried time.Time `json:"tried,omitzero"`
 
 	// Credential is the seat's sealed credential for this kind; nil where

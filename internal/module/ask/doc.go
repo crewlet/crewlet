@@ -54,6 +54,17 @@
 // is. Of a vendor that sends none back, it compares the fingerprint
 // ([WebhookQuestion.Fingerprint]).
 //
+// # A person on a trip
+//
+// Some things at a vendor only a person can do, who goes there and comes back
+// ([Asker.Trip], [Asker.TripBack]). As they set out, the program says where to: an
+// address, or a form for their browser to send. Either is held to the definition's hosts
+// and pages, and carries the state that the engine made for this person, so the program
+// is asked what came of it only once that state is back.
+//
+// WHAT COMES BACK WITH THEM IS AS GOOD AS A PASSWORD for some minutes. The program reads
+// it, and nothing that is logged of either question has it, nor the state.
+//
 // # When it fails
 //
 // A program that crashed, was too slow, broke the protocol or answered in another

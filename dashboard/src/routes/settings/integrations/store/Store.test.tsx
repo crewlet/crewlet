@@ -49,6 +49,7 @@ const NOTHING: ModuleAsks = {
   program: false,
   accounts: false,
   ends: false,
+  trips: [],
   spend: null,
   jobs: [],
 };
@@ -78,6 +79,7 @@ const ASKS: ModuleAsks = {
   program: true,
   accounts: true,
   ends: true,
+  trips: [{ name: "install", label: "Install at Stripe" }],
   spend: {
     label: "Balance",
     hint: [],
@@ -287,6 +289,8 @@ test("an install says all it asks for, then writes the one entry", async () => {
     "Runs a program of its own",
     "Makes accounts for your agents",
     "Ends what an agent signs in with",
+    "Sends you there to approve",
+    "Install at Stripe",
     "Lets agents ask to spend money",
     "within the two caps you set for each account",
     "Stripe may pay out more on a Monday.",
