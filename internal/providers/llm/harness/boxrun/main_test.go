@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"net/netip"
 	"os"
 	"os/signal"
 	"slices"
@@ -36,7 +37,7 @@ var standInRoles = map[string]func(){
 		if !slices.Equal(os.Args[1:], []string{"-adapter", Adapter}) {
 			err = fmt.Errorf("it was started with %q", os.Args[1:])
 		} else {
-			err = do(context.Background(), os.Stdin, os.Stdout, func() string { return "" })
+			err = do(context.Background(), os.Stdin, os.Stdout, finds(""))
 		}
 		if err != nil {
 			fmt.Fprintln(os.Stderr, err)
@@ -194,11 +195,37 @@ func childOf(t *testing.T, role string, env ...string) childrun.Spec {
 	}
 }
 
-// aBox is a box that is this process, whose network open says is open.
-func aBox(open string) Exec {
+// aBox is a box that is this process, whose looks at its network find open, one after another.
+func aBox(open ...string) Exec {
 	return boxOf(func(ctx context.Context, stdin io.Reader, stdout, _ io.Writer) error {
-		return do(ctx, stdin, stdout, func() string { return open })
+		return do(ctx, stdin, stdout, finds(open...))
 	})
+}
+
+// finds is a watch that finds each of open in its turn, and looks no more.
+func finds(open ...string) watch {
+	return func(_ context.Context, _ []netip.AddrPort, say func(string) error) {
+		for _, one := range open {
+			_ = say(one)
+		}
+	}
+}
+
+// openAndRun gives job to a box that is opened for it.
+func openAndRun(ctx context.Context, start Exec, helper Helper, job Job) (*Outcome, error) {
+	b, err := Open(ctx, start, helper, nil)
+	if err != nil {
+		return nil, err
+	}
+	return b.Run(ctx, job)
+}
+
+// begin has b, played by a case, say that its network is closed and ask for its run.
+func begin(ctx context.Context, b *boxEnd) error {
+	if err := b.send(ctx, pathNetwork, nil); err != nil {
+		return err
+	}
+	return b.read(ctx, pathJob, &jobMessage{})
 }
 
 // aMachine is what a box that is this process says it is, and aHelper what it is

@@ -78,6 +78,7 @@ func serveMarkup(t *testing.T) *httptest.Server {
 	mux.HandleFunc("GET /gitlet/repos", answer(whole))
 	mux.HandleFunc("POST /gitlet/repos/web/verify", answer(verified))
 	mux.HandleFunc("GET /feeds/dead-letters", answer(whole))
+	mux.HandleFunc("GET /email/status", answer(whole))
 	// One page of open findings, the finding and the latest run each the
 	// markup, as `crewlet doctor` reads them.
 	findings := markupAnswer(t, func(m map[string]any) any {
@@ -131,6 +132,8 @@ func jsonOutputs(t *testing.T) map[string]struct {
 		"feedsDeadLetters": {args: []string{"feeds", "dead-letters", "-json", node},
 			want: []string{markupText}, node: true},
 		"runDoctor": {args: []string{"doctor", "-json", node},
+			want: []string{markupText}, node: true},
+		"emailStatus": {args: []string{"email", "status", "-json", node},
 			want: []string{markupText}, node: true},
 	}
 }

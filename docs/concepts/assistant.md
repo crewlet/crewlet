@@ -128,10 +128,11 @@ pages:
 ```
 
 - **The key is the page's name**, and `label` its words at the vendor: one part or a list of them, outermost first, shown under the module's title.
-- **`url`** is https. Its host follows the rules of the module's `hosts`, but need not be one of them, since the engine sends nothing there. Whoever installs the module is shown the hosts of its pages.
+- **`url`** is https. Its host follows the rules of the module's `hosts`, but need not be one of them, since the engine sends nothing there. Whoever installs the module is shown the hosts of its pages, and that Ask Crewlet may work on them in a person's browser once that person starts it.
 - **A place** (`{company.account}`) is filled from the connection's settings and kept values, never a secret, and is escaped. A page whose value is missing isn't offered.
 - **`args`** makes the page one for each of something the company has: the answers to a setting, the connection's own entries of a kind [on the atlas](atlas.md#what-a-modules-program-reads), or both. A page takes one argument at most. Where there are several values, `which` picks one.
 - **`paths: true`** lets a path follow the address, under the rules above. `except` lists the paths this vendor's pages may not lead through, a `*` standing for any one part. Signing in or out, consent, installing and downloading are refused at every module's vendor.
+- **A step of the module's** (`steps:`) that links one of these pages can be worked [in the person's browser](../guides/assistant.md#what-it-can-read-and-change), on the hosts of its pages alone. The step's sentence, like a check's, is its author's: every model reads it marked as such, never as Crewlet's words, and the run in the browser is labelled as holding outside text from its start.
 - **The first page is where a person lands when another can't be opened**, so nothing but its host may be filled in.
 
 ## Its box

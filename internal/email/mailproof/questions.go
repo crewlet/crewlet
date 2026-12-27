@@ -21,15 +21,15 @@ const MaxQuestions = 40
 // DKIM library takes, of 8,192 bits, fills 1,427 bytes.
 const maxRecord = 8_192
 
-// Resolver answers DNS questions. A *[net.Resolver] is one, and so is whoever asks one on
-// this package's behalf. An empty answer, or a *[net.DNSError] with IsNotFound, is that
-// there is no such record. Every other error is that nobody answered. Every name ends with
-// a dot, and network is ip4 or ip6 and never both, so that each call is one question and
-// no answer is half of one: an address that is missing reads like one that is not listed.
+// Resolver answers DNS questions. An empty answer, or a *[net.DNSError] with IsNotFound, is
+// that there is no such record. EVERY OTHER ERROR IS THAT NOBODY ANSWERED. Every name ends with
+// a dot, and network is ip4 or ip6 and never both, so that each call is one question and no
+// answer is half of one: an address that is missing reads like one that is not listed.
 //
 // An answer may hold names that are none, such as an IP address in place of a mail server's
-// name. They are left out, and an answer of nothing else is an empty one. It is no silence:
-// it will be the same the next time.
+// name. They are left out, as an address inside a network may be, and what is left is the
+// answer, also where that is nothing. A *[net.Resolver] has an error beside it, which whoever
+// asks one for this package takes away (internal/email/mailserver).
 //
 // Each call needs a limit of its own, well under the time that [Check] has. A DNS server
 // that is gone does not fail, it says nothing, and would take all of that time alone.
@@ -125,22 +125,13 @@ func ask[T any](ctx context.Context, q *questions, kept map[string]reply[T], nam
 	return r.records, r.err
 }
 
-// brokenNames is what a net.Resolver says beside an answer out of which it left names that
-// are none. Go has no better sign for it.
-const brokenNames = "DNS response contained records which contain invalid names"
-
-// settled is what a resolver's answer comes to: records, none, or silence. Broken names
-// are the owner's doing and no silence: what is left without them is the answer, also
-// where that is nothing, or a server whose reverse name is an IP address would be asked to
-// come back for ever.
+// settled is what a resolver's answer comes to: records, none, or silence.
 func settled[T any](records []T, err error) reply[T] {
 	var said *net.DNSError
-	var kind *net.AddrError // the hosts file has the name with the other kind of address alone
-	byDNS := errors.As(err, &said)
 	switch {
-	case err == nil, byDNS && said.Err == brokenNames:
+	case err == nil:
 		return reply[T]{records: records}
-	case byDNS && said.IsNotFound && !said.Temporary(), errors.As(err, &kind):
+	case errors.As(err, &said) && said.IsNotFound && !said.Temporary():
 		return reply[T]{}
 	}
 	return reply[T]{err: errSilent}

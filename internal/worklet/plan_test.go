@@ -1170,6 +1170,9 @@ func historyReads(t *testing.T, db store.ReplicatedHandle) map[string]indexedRea
 			`["t-1","t-2"]`),
 		"the decision an answer gave a seat": seek("sqlite_autoindex_tracker_comments_1",
 			answeredDecisionStatement, "c-1", "ana"),
+		"who wrote the comment a reply answers": seek("sqlite_autoindex_tracker_comments_1",
+			commentAuthorStatement, "c-1", task),
+		"who holds the item the engine tells of": seek("sqlite_autoindex_tracker_tasks_1", itemHolderStatement, task),
 		"which of a task's asks the facts overtook": func() indexedRead {
 			query, args := overtakenStatement(task)
 			return seek("tracker_comments_thread_idx", query, args...)

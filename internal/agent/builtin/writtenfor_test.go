@@ -67,8 +67,9 @@ func writeFamilies() []writeFamily {
 			"body": "@agent-ceo can you read the runbook?"},
 			wire: func(t *testing.T, who builtin.Requesters) (*tools.Registry, func() []types.WrittenFor) {
 				chat := newFakeChat()
-				reg := tools.NewRegistry()
-				if _, err := builtin.Register(reg, gated(builtin.Deps{Chat: chatDeps(chat), Requesters: who})); err != nil {
+				reg, deps := tools.NewRegistry(), chatDeps(chat)
+				deps.Mentions = atMentions{}
+				if _, err := builtin.Register(reg, gated(builtin.Deps{Chat: deps, Requesters: who})); err != nil {
 					t.Fatalf("register: %v", err)
 				}
 				return reg, func() []types.WrittenFor {
