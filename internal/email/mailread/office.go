@@ -45,7 +45,7 @@ func (s *sheet) showOffice(data []byte) (end string, err error) {
 	case "presentation":
 		whole = o.showSlides(s)
 	default:
-		return "", unreadForm
+		return "", cmp.Or(o.err, error(unreadForm))
 	}
 	s.end()
 	switch {
@@ -60,8 +60,8 @@ func (s *sheet) showOffice(data []byte) (end string, err error) {
 // officeUses is what a part uses, in the order that its list has it in, and by the names that
 // the part has for it.
 type officeUses struct {
-	all  []officeUse
-	byID map[string]officeUse
+	all  []*officeUse
+	byID map[string]*officeUse
 }
 
 // officeUse is another part, or an address outside the file.
@@ -69,9 +69,12 @@ type officeUse struct {
 	kind    string // the last word of its type, such as hyperlink
 	target  string
 	outside bool
+	link    *link // where the address leads, once somebody asked
 }
 
-// The bounds of a part.
+// The bounds of a part. WHAT ONE ELEMENT SAYS IS PAID FOR ONCE, by its length ([officeXML.next]),
+// and many others can name it in a few bytes each. So it is cut to a length that costs nothing,
+// or what comes of it is kept.
 const (
 	// maxOfficeToken is how long one tag or one text may be. Excel takes 32,767 letters in a
 	// cell, and an element of a megabyte would be nothing but attributes.
@@ -81,6 +84,8 @@ const (
 	maxOfficeDepth = 250
 	// maxOfficeStyles is how many styles may go on from one another. Word takes ten.
 	maxOfficeStyles = 10
+	// maxOfficeName is how much is read of the name of a style. Word gives none a longer one.
+	maxOfficeName = 253
 )
 
 // openOffice opens such a file. Programs differ in which of two parts of one name they take,
@@ -107,6 +112,26 @@ func (r *reader) openOffice(data []byte) (*officeFile, error) {
 	return o, nil
 }
 
+// part is the part with this name, or nothing.
+func (u *officeUses) part(id string) string {
+	if one := u.byID[id]; one != nil {
+		return one.target
+	}
+	return ""
+}
+
+// linkOf is where the address with this name leads, or nil where it is none.
+func (r *reader) linkOf(u *officeUses, id string) *link {
+	one := u.byID[id]
+	if one == nil || !one.outside {
+		return nil
+	}
+	if one.link == nil {
+		one.link = r.linkTo(targetOf(origin{}, one.target))
+	}
+	return one.link
+}
+
 // first is the first part of a kind, or nothing.
 func (u *officeUses) first(kind string) string {
 	for _, one := range u.all {
@@ -128,12 +153,12 @@ func partName(folder, target string) string {
 
 // usesOf is what a part uses, and for no part what the file as a whole does.
 func (o *officeFile) usesOf(part string) *officeUses {
-	uses := &officeUses{byID: map[string]officeUse{}}
+	uses := &officeUses{byID: map[string]*officeUse{}}
 	folder, name := path.Split(part)
 	o.read(folder+"_rels/"+name+".rels", func(x *officeXML) {
 		x.each(func(*officeTag) {
 			x.each(func(e *officeTag) {
-				u := officeUse{path.Base(e.attr("Type")), e.attr("Target"), e.attr("TargetMode") == "External"}
+				u := &officeUse{kind: path.Base(e.attr("Type")), target: e.attr("Target"), outside: e.attr("TargetMode") == "External"}
 				if !u.outside {
 					u.target = partName(folder, u.target)
 				}
@@ -173,6 +198,9 @@ func (o *officeFile) readTheme(part string) {
 // read reads a part with do. One that isn't there has nothing in it, and behind one that could
 // not be read to its end no other is.
 func (o *officeFile) read(part string, do func(x *officeXML)) {
+	if o.err == nil && !o.r.spend(1_000+len(part)) { // a part is opened in ten microseconds
+		o.err = unreadLong
+	}
 	f := o.parts[part]
 	if f == nil || o.err != nil {
 		return
@@ -186,6 +214,7 @@ func (o *officeFile) read(part string, do func(x *officeXML)) {
 	x := &officeXML{r: o.r, in: bufio.NewReader(in)}
 	if head, _ := x.in.Peek(2); string(head) == markLittle || string(head) == markBig {
 		text, _ := io.ReadAll(io.LimitReader(x.in, int64(maxUnpacked-o.r.unpacked)))
+		o.r.unpacked += len(text) // and once more as it is read
 		x.in = bufio.NewReader(strings.NewReader(decode("", text)))
 	}
 	x.xml = xml.NewDecoder(x)
@@ -195,8 +224,8 @@ func (o *officeFile) read(part string, do func(x *officeXML)) {
 	}
 }
 
-// texts are the texts in the elements of a part that have a name, by what one of their
-// attributes says: comments by their number or by their cell.
+// texts are the texts in the elements of a part that have a name, as [sheet.comment] shows them,
+// by what one of their attributes says: comments by their number or by their cell.
 func (o *officeFile) texts(part, name, key string) map[string]string {
 	texts := map[string]string{}
 	var b strings.Builder
@@ -207,7 +236,7 @@ func (o *officeFile) texts(part, name, key string) map[string]string {
 			case name:
 				b.Reset()
 				x.each(look)
-				texts[e.attr(key)] = textcut.Bytes(b.String(), maxLink) // and [sheet.comment] shows less of it
+				texts[e.attr(key)] = o.r.name(textcut.Bytes(b.String(), maxLink), maxAlt)
 			case "w:t", "a:t", "s:t", "text":
 				b.WriteString(x.text())
 			case "w:p", "a:p":
@@ -264,7 +293,7 @@ func (x *officeXML) next() xml.Token {
 		x.err = err
 	case x.depth > maxOfficeDepth:
 		x.err = unreadBroken
-	case !x.r.spend(8 * x.token): // the decoder and who asks it take 80 nanoseconds for a byte
+	case !x.r.spend(40 + 6*x.token): // the decoder and who asks it take ten times as many nanoseconds
 		x.err = unreadLong
 	default:
 		return t
@@ -300,7 +329,11 @@ func (x *officeXML) each(do func(e *officeTag)) {
 		case nil:
 			return
 		case xml.StartElement:
-			do(&officeTag{officeSpaces[t.Name.Space] + t.Name.Local, t.Attr})
+			name := t.Name.Local
+			if space := t.Name.Space; len(space) < 100 { // the longest of them has 65 letters
+				name = officeSpaces[space] + name
+			}
+			do(&officeTag{name, t.Attr})
 			for x.depth > level && x.next() != nil {
 			}
 		case xml.EndElement:
@@ -334,6 +367,9 @@ func (e *officeTag) attr(name string) string {
 	}
 	return ""
 }
+
+// named is an attribute that names something in the part, as far as names are read.
+func (e *officeTag) named(attr string) string { return textcut.Bytes(e.attr(attr), maxOfficeName) }
 
 // used is the name that the element has for something its part uses, or nothing.
 func (e *officeTag) used() string {

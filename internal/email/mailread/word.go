@@ -6,6 +6,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/crewlet/crewlet/internal/textcut"
 )
 
 // officeText goes through a part, and writes on a sheet what a person sees of its text. Word
@@ -18,20 +20,14 @@ type officeText struct {
 	uses *officeUses // of the part
 
 	// Of a letter:
-	styles   map[string]wordStyle
-	usual    string     // the style of a paragraph that names none
+	styles   map[string]officeLook
+	usual    officeLook // of a paragraph that names no style
 	around   officeLook // what is said of the paragraph that began last from outside it
 	fields   []wordField
 	notes    map[string]int // the footnotes that the text named so far, by what they are counted as
 	comments map[string]string
 
 	wide, high float64 // of a slide
-}
-
-// wordStyle is a look with a name, which says only what is other than in the one it is based on.
-type wordStyle struct {
-	base string
-	look officeLook
 }
 
 // wordField is a part of a text that Word works out, such as the number of a page: how that
@@ -49,7 +45,7 @@ const farAway = 16_838
 
 // showWord writes what stands in a letter.
 func (o *officeFile) showWord(s *sheet) (whole string) {
-	w := &officeText{sheet: s, o: o, styles: map[string]wordStyle{}, notes: map[string]int{}}
+	w := &officeText{sheet: s, o: o, styles: map[string]officeLook{}, notes: map[string]int{}}
 	page := officeLook{behind: &white}
 	w.readStyles(o.uses.first("styles"), &page)
 	w.comments = o.texts(o.uses.first("comments"), "w:comment", "id")
@@ -136,7 +132,7 @@ func (w *officeText) element(e *officeTag, l *officeLook) {
 	case "w:p", "a:p":
 		w.newline()
 		w.around = next
-		next = next.with(w.styled(w.usual, 0))
+		next = next.with(w.usual)
 		w.inside(&next)
 		w.lineEnd()
 		w.item = ""
@@ -177,7 +173,7 @@ func (w *officeText) element(e *officeTag, l *officeLook) {
 	case "w:r", "a:r", "a:fld", "sp":
 		w.linked(&next, false)
 	case "w:hyperlink":
-		next.link = w.linkOf(e.used())
+		next.link = w.r.linkOf(w.uses, e.used())
 		w.linked(&next, false)
 	case "w:fldSimple":
 		next.link = w.linkIn(e.attr("instr"))
@@ -195,8 +191,8 @@ func (w *officeText) element(e *officeTag, l *officeLook) {
 		})
 		w.wide = wide
 	case "w:instrText":
-		if n := len(w.fields) - 1; n >= 0 && len(w.fields[n].code) < maxLink {
-			w.fields[n].code += w.x.text()
+		if n := len(w.fields) - 1; n >= 0 {
+			w.fields[n].code = textcut.Bytes(w.fields[n].code+w.x.text(), maxLink)
 		}
 	case "w:fldChar":
 		w.field(e.attr("fldCharType"))
@@ -284,14 +280,6 @@ func (w *officeText) sayAgain(before []byte) {
 	w.said = all[:min(len(all), maxLine)]
 }
 
-// linkOf is where something leads that a part has a name for, or nil.
-func (w *officeText) linkOf(id string) *link {
-	if u := w.uses.byID[id]; u.outside {
-		return w.r.linkTo(targetOf(origin{}, u.target))
-	}
-	return nil
-}
-
 // linkIn is where a field leads that is a link, or nil.
 func (w *officeText) linkIn(code string) *link {
 	name, rest, _ := strings.Cut(strings.TrimSpace(code), " ")
@@ -310,7 +298,7 @@ func (w *officeText) field(turn string) {
 	case turn == "begin" && n < maxOfficeDepth:
 		w.fields = append(w.fields, wordField{})
 	case n < 0:
-	case turn == "separate": // from here on stands what came of it
+	case turn == "separate" && w.fields[n].link == nil: // from here on stands what came of it
 		f := &w.fields[n]
 		if f.link = w.linkIn(f.code); f.link != nil {
 			f.said, f.seen, f.line, w.said = w.said, w.seen, len(w.lines), nil
@@ -348,23 +336,28 @@ func (w *officeText) row(l *officeLook) {
 // readStyles reads the looks that a letter has names for, and puts into page the one that all
 // of it has.
 func (w *officeText) readStyles(part string, page *officeLook) {
+	type style struct { // which says only what is other than in the one it is based on
+		base string
+		look officeLook
+	}
+	styles, usual := map[string]style{}, ""
 	w.o.read(part, func(x *officeXML) {
 		w.x = x
 		var look func(e *officeTag)
-		var now *wordStyle
+		var now *style
 		table := false
 		look = func(e *officeTag) {
 			switch {
 			case e.name == "w:style":
-				now, table = &wordStyle{}, e.attr("type") == "table"
+				now, table = &style{}, e.attr("type") == "table"
 				x.each(look)
-				w.styles[e.attr("styleId")] = *now
+				styles[e.named("styleId")] = *now
 				if e.attr("type") == "paragraph" && e.has("default") {
-					w.usual = e.attr("styleId")
+					usual = e.named("styleId")
 				}
 				now = nil
 			case e.name == "w:basedOn" && now != nil:
-				now.base = e.attr("val")
+				now.base = e.named("val")
 			case table && now != nil:
 				// Which cells a table fills goes by where they stand in it, so what is behind
 				// them is not known.
@@ -382,15 +375,17 @@ func (w *officeText) readStyles(part string, page *officeLook) {
 		}
 		x.each(look)
 	})
-}
-
-// styled is the look that a style gives.
-func (w *officeText) styled(name string, depth int) officeLook {
-	style, ok := w.styles[name]
-	if !ok || depth > maxOfficeStyles {
-		return officeLook{}
+	delete(styles, "")            // which nobody names, and is the base of those that have none
+	for name, s := range styles { // so that no paragraph has to go through what its style is based on
+		look := s.look
+		for range maxOfficeStyles {
+			if s = styles[s.base]; s.look != (officeLook{}) {
+				look = s.look.with(look)
+			}
+		}
+		w.styles[name] = look
 	}
-	return w.styled(style.base, depth+1).with(style.look)
+	w.usual = w.styles[usual]
 }
 
 // wordLook reads what an element with properties says into l.
@@ -399,11 +394,11 @@ func (w *officeText) wordLook(of *officeTag, l *officeLook) {
 		value := e.attr("val")
 		switch e.name {
 		case "w:pStyle":
-			*l = w.around.with(w.styled(value, 0))
+			*l = w.around.with(w.styles[e.named("val")])
 		case "w:rStyle":
-			*l = l.with(w.styled(value, 0))
+			*l = l.with(w.styles[e.named("val")])
 		case "w:tblStyle":
-			*l = l.with(officeLook{behind: w.styled(value, 0).behind})
+			*l = l.with(officeLook{behind: w.styles[e.named("val")].behind})
 		case "w:vanish":
 			l.hidden = new(isOn(value))
 		case "w:hidden": // a row
@@ -473,7 +468,7 @@ func (w *officeText) drawnLook(e *officeTag, l *officeLook) {
 		case "a:highlight":
 			l.behind = w.filled()
 		case "a:hlinkClick":
-			l.link = w.linkOf(e.used())
+			l.link = w.r.linkOf(w.uses, e.used())
 		}
 	})
 }
@@ -509,7 +504,7 @@ func (w *officeText) named(e *officeTag, l *officeLook) {
 	l.alt = cmp.Or(e.attr("descr"), e.attr("title"))
 	w.x.each(func(e *officeTag) {
 		if e.name == "a:hlinkClick" {
-			l.link = w.linkOf(e.used())
+			l.link = w.r.linkOf(w.uses, e.used())
 		}
 	})
 }

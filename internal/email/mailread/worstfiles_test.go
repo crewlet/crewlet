@@ -148,6 +148,53 @@ func worstFiles(t testing.TB, length int) map[string]func() []byte {
 		"tables of a book": func() []byte {
 			return book("", map[string]string{"xl/workbook.xml": `<workbook` + excelNames + `><sheets>` + strings.Repeat(`<sheet name="a" r:id="rId1"/>`, 500_000) + `</sheets></workbook>`})
 		},
+		"styles with long names": func() []byte {
+			name := strings.Repeat("a", 50_000)
+			return word(strings.Repeat("<w:p/>", 2_000_000), strings.ReplaceAll(many(10, `<w:style w:type="paragraph" w:default="1" w:styleId="@#"><w:basedOn w:val="@#"/></w:style>`), "@", name))
+		},
+		"elements of a long namespace": func() []byte {
+			return word(`<a xmlns:x="`+strings.Repeat("a", 500_000)+`">`+strings.Repeat("<x:a/>", 2_000_000)+"</a>", "")
+		},
+		"fields with a long link": func() []byte {
+			return word(`<w:p><w:fldChar w:fldCharType="begin"/><w:instrText>HYPERLINK "https://`+strings.Repeat("a", 500_000)+`"</w:instrText>`+
+				strings.Repeat(`<w:fldChar w:fldCharType="separate"/>`, 1_000_000)+"</w:p>", "")
+		},
+		"links with one long address": func() []byte {
+			return withFile("a.docx", []byte(wordOf(t, "<w:p>"+strings.Repeat(`<w:hyperlink r:id="a"/>`, 1_000_000)+"</w:p>", map[string]string{
+				"word/_rels/document.xml.rels": usedBy("a", "hyperlink", "!https://"+strings.Repeat("a", 500_000)),
+			})))
+		},
+		"a comment without words that all have": func() []byte {
+			return withFile("a.docx", []byte(wordOf(t, "<w:p>"+strings.Repeat(`<w:commentReference w:id="0"/>`, 1_000_000)+"</w:p>", map[string]string{
+				"word/comments.xml": `<w:comments` + officeNames + `><w:comment w:id="0"><w:t>` + strings.Repeat("\u200b", 1_000) + `</w:t></w:comment></w:comments>`,
+			})))
+		},
+		"tops of the page that are empty": func() []byte {
+			return withFile("a.docx", []byte(wordOf(t, "", map[string]string{
+				"word/_rels/document.xml.rels": strings.Replace(usedBy("a", "x", "x"), "<Relationship ", strings.Repeat(`<Relationship Type="header" Target="a"/>`, 600_000)+"<Relationship ", 1), "word/a": "",
+			})))
+		},
+		"a text of many pieces in all cells": func() []byte {
+			return book("<sheetData><row>"+strings.Repeat(`<c t="s"><v>0</v></c>`, 600_000)+"</row></sheetData>", map[string]string{
+				"xl/sharedStrings.xml": `<sst` + excelNames + `><si>` + strings.Repeat(`<t/>`, 100_000) + `</si></sst>`,
+			})
+		},
+		"links of one cell": func() []byte {
+			return book(`<sheetData><row><c r="A1"><v>1</v></c></row></sheetData><hyperlinks>`+strings.Repeat(`<hyperlink ref="A1" r:id="rId1"/>`, 1_000_000)+"</hyperlinks>", nil)
+		},
+		"slides with a long name": func() []byte {
+			name := strings.Repeat("a", 60_000)
+			return withFile("a.pptx", []byte(slidesOf(t, "", map[string]string{
+				"ppt/" + name: slide(""), "ppt/_rels/presentation.xml.rels": usedBy("a", "slide", name),
+				"ppt/presentation.xml": `<p:presentation` + officeNames + `><p:sldIdLst>` + strings.Repeat(`<p:sldId r:id="a"/>`, 1_000_000) + `</p:sldIdLst></p:presentation>`,
+			})))
+		},
+		"slides that are one in UTF-16": func() []byte {
+			return withFile("a.pptx", []byte(slidesOf(t, "", map[string]string{
+				"ppt/slides/slide1.xml": "\xff\xfe" + strings.Repeat(" \x00", 1<<20),
+				"ppt/presentation.xml":  `<p:presentation` + officeNames + `><p:sldIdLst>` + strings.Repeat(`<p:sldId r:id="rId2"/>`, 500_000) + `</p:sldIdLst></p:presentation>`,
+			})))
+		},
 		"slides that are one": func() []byte {
 			return withFile("a.pptx", []byte(slidesOf(t, slide(strings.Repeat(shape("", "", " "), 20_000)), map[string]string{
 				"ppt/presentation.xml": `<p:presentation` + officeNames + `><p:sldIdLst>` + strings.Repeat(`<p:sldId r:id="rId2"/>`, 500_000) + `</p:sldIdLst></p:presentation>`,

@@ -18,7 +18,7 @@ func (o *officeFile) showSlides(s *sheet) (whole string) {
 				case "sldSz":
 					w.wide, w.high = e.number("cx", 0), e.number("cy", 0)
 				case "sldIdLst":
-					x.each(func(e *officeTag) { slides = append(slides, o.uses.byID[e.used()].target) })
+					x.each(func(e *officeTag) { slides = append(slides, o.uses.part(e.used())) })
 				}
 			})
 		})

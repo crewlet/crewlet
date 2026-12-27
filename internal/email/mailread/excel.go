@@ -67,7 +67,7 @@ func (o *officeFile) showExcel(s *sheet) (whole string) {
 				case "s:sheets":
 					x.each(func(e *officeTag) {
 						state := cmp.Or(e.attr("state"), "visible")
-						tables = append(tables, excelTable{e.attr("name"), o.uses.byID[e.used()].target, state != "visible"})
+						tables = append(tables, excelTable{e.attr("name"), o.uses.part(e.used()), state != "visible"})
 					})
 				}
 			})
@@ -122,10 +122,9 @@ func (b *excelBook) showTable(t excelTable) {
 					case e.name == "s:hyperlink":
 						cell, _, _ := strings.Cut(e.attr("ref"), ":")
 						at, ok := places[cell]
-						if u := uses.byID[e.used()]; ok && u.outside {
-							if mark := b.linkMark(b.r.linkTo(targetOf(origin{}, u.target)), words[cell]); mark != "" {
-								b.lines[at].text += " " + mark
-							}
+						if to := b.r.linkOf(uses, e.used()); ok && to != nil && b.r.spend(len(b.lines[at].text)/8) {
+							delete(places, cell) // it has only one
+							b.lines[at].text += strings.TrimRight(" "+b.linkMark(to, words[cell]), " ")
 						}
 					}
 				})
@@ -157,11 +156,12 @@ func (b *excelBook) showRow(x *officeXML, e *officeTag, look officeLook, row *ex
 		if column++; name != "" {
 			column = columnOf(name)
 		}
-		texts, link := b.cell(x, e)
+		texts, way, link := b.cell(x, e)
 		if len(texts) == 0 && notes[name] == "" || !b.r.spend(len(row.hidden)) {
 			return
 		}
 		look := look.with(b.lookOf(e).officeLook)
+		look.way = cmp.Or(look.way, way)
 		for _, hidden := range row.hidden {
 			if hidden[0] <= column && column <= hidden[1] {
 				look.way = SignNotShown
@@ -170,7 +170,7 @@ func (b *excelBook) showRow(x *officeXML, e *officeTag, look officeLook, row *ex
 		var words strings.Builder
 		line := len(b.lines)
 		for _, t := range texts {
-			if !b.r.spend(len(t.text)) || b.isFull() { // many cells can name one long text
+			if !b.r.spend(40+len(t.text)) || b.isFull() { // many cells can name one long text
 				x.err = unreadLong
 				return
 			}
@@ -233,8 +233,9 @@ func (b *excelBook) lookOf(e *officeTag) (look excelLook) {
 	return look
 }
 
-// cell is what a cell shows, or nothing for an empty one, and where it leads.
-func (b *excelBook) cell(x *officeXML, e *officeTag) (texts []excelText, to *link) {
+// cell is what stands in a cell, or nothing for an empty one, whether its format hides that, and
+// where it leads.
+func (b *excelBook) cell(x *officeXML, e *officeTag) (texts []excelText, way SignKind, to *link) {
 	value := ""
 	x.each(func(e *officeTag) {
 		switch e.name {
@@ -258,7 +259,7 @@ func (b *excelBook) cell(x *officeXML, e *officeTag) (texts []excelText, to *lin
 		}
 	case "", "n":
 		if n, err := strconv.ParseFloat(value, 64); err == nil {
-			return []excelText{b.written(n, value, format)}, to
+			return []excelText{b.written(n, value, format)}, "", to
 		}
 	case "b":
 		value = map[string]string{"0": "FALSE", "1": "TRUE"}[value]
@@ -267,12 +268,9 @@ func (b *excelBook) cell(x *officeXML, e *officeTag) (texts []excelText, to *lin
 		texts = []excelText{{text: value}}
 	}
 	if len(format) == 4 && !format[3].plain { // it has no place for the text
-		texts = slices.Clone(texts)
-		for i := range texts {
-			texts[i].look = &officeLook{way: SignNotShown}
-		}
+		way = SignNotShown
 	}
-	return texts, to
+	return texts, way, to
 }
 
 // text reads a text of a cell, in the table of them all or in the cell itself.
