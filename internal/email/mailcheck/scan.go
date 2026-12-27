@@ -16,8 +16,9 @@ const (
 	markShut = "\u27e7"
 )
 
-// plain is a text as a question has it: without a remark in it, since every remark there is
-// the engine's, and without control characters, which some models refuse a question for.
+// plain is a text as a question has it. There is no remark in it, since every remark there is
+// the engine's, and no control character, which some models refuse a question for. What nobody
+// sees is gone too, since it parts a word, a price or a host that a person reads whole.
 func plain(text string) string {
 	return strings.Map(func(c rune) rune {
 		switch {
@@ -25,11 +26,50 @@ func plain(text string) string {
 			return '['
 		case c == '\u27e7' || c == '\u301b':
 			return ']'
+		case isUnseen(c):
+			return -1
 		case unicode.IsControl(c) && c != '\n' && c != '\t':
 			return ' '
 		}
 		return c
 	}, strings.ToValidUTF8(text, "\ufffd"))
+}
+
+// isUnseen is whether a sign takes no room where a text is shown. The soft hyphen is the first
+// of them in Unicode.
+func isUnseen(c rune) bool {
+	return c >= 0xad && unicode.In(c, unicode.Cf, unicode.Variation_Selector, unicode.Other_Default_Ignorable_Code_Point)
+}
+
+// unseenIn is how many signs of a text nobody sees, and what those say that are letters: a
+// model reads Unicode's tag letters, and no program shows them. What an emoji needs, or an
+// alphabet whose letters change where they touch, is not counted.
+func unseenIn(text string) (count int, said string) {
+	var letters strings.Builder
+	var before rune
+	for _, c := range text {
+		if isUnseen(c) && !isNeeded(before, c) {
+			count++
+			if letter := c - 0xe0000; ' ' <= letter && letter <= '~' {
+				letters.WriteRune(letter)
+			}
+		}
+		before = c
+	}
+	return count, letters.String()
+}
+
+// isNeeded is whether an unseen sign has a use behind another one: a joiner in an emoji or
+// between letters from Arabic on, and the sign for how to draw what stands before it behind a
+// symbol, or one of the few emoji that are none.
+func isNeeded(before, c rune) bool {
+	switch c {
+	case '\u200c', '\u200d':
+		return 0x0600 <= before && before < 0x2000 || unicode.IsSymbol(before) || before == '\ufe0f'
+	case '\ufe0e', '\ufe0f':
+		return unicode.IsSymbol(before) || strings.ContainsRune("0123456789#*\u203c\u2049\u2139\u3030", before)
+	}
+	return false
 }
 
 // escape is a character as JSON writes it. Many a program writes all of them so that are

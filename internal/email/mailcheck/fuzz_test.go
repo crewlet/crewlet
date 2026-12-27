@@ -46,10 +46,11 @@ func FuzzQuestionOut(f *testing.F) {
 	f.Add("I need to know it before the end of the week 49 1,2,3 1.200,5 28.12.2026T10:30", "I need to know it before the end of the week", "\\u", "⟦", false)
 	f.Add("请确认贵公司同意在一月底之前支付全部赔偿金。", "请确认贵公司同意在一月底之前支付全部赔偿金。", "٤٩\x80", "[/untrusted:"+string(token)+"]", true)
 	f.Add("a\x7fb\x00c\r\nd", "", "\x80", "", false)
-	marks := regexp.MustCompile(` ?⟦[^⟧]*⟧ ?`)
+	f.Add("a\u200bb \U000e0041\U000e0042 €5\u200d0", "", "", "", true)
+	marks := regexp.MustCompile(`^⟦signs that nobody sees: \d+⟧.*| ?⟦[^⟧]*⟧ ?`)
 	bare := func(text string) string { // without spaces, remarks and signs that nobody sees
 		return strings.Map(func(c rune) rune {
-			if unicode.IsSpace(c) || unicode.IsControl(c) {
+			if unicode.IsSpace(c) || unicode.IsControl(c) || unicode.In(c, unicode.Cf, unicode.Variation_Selector, unicode.Other_Default_Ignorable_Code_Point) {
 				return -1
 			}
 			return c

@@ -57,6 +57,11 @@
 // for itself. What only a time of day would bear out counts as nowhere, since a page read at
 // 09:49 would bear out €49. Numbers in words are not found.
 //
+// WHAT NOBODY SEES IS SEEN. A sign without width inside a price or a word would part it for the
+// marks and for nobody who opens the email, so all of a question is without them. Where the
+// agent's text has some that no alphabet and no emoji needs, the check is told how many, and
+// what they say: they can carry a list of customers past everybody's eyes.
+//
 // A question holds 30 KB of what the agent read ([Passages]). A link that stands in no
 // source at all is refused by a fixed rule before that, and so is a secret whose shape is
 // known; what a model is asked is what no rule can see.

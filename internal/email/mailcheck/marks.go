@@ -20,6 +20,7 @@ const (
 	markCopied  = markOpen + "copied from their email:" + markShut
 	markCopyEnd = markOpen + "end of the copy" + markShut
 	markLeftOut = markOpen + "their words" + markShut
+	markUnseen  = markOpen + "signs that nobody sees: %d" + markShut
 )
 
 // inARow is how many words in a row make a passage that one text has from another. arXiv takes
