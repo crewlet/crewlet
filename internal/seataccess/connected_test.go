@@ -3,6 +3,7 @@ package seataccess_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -265,4 +266,76 @@ type failingSession struct{ seataccess.Session }
 
 func (failingSession) Apply(context.Context, seataccess.ApplyInput) (seataccess.StepResult, error) {
 	return seataccess.StepResult{}, errors.New("the vendor timed out")
+}
+
+// levelledDesk is [atDesk] with levels, its agent on at the one level says.
+func levelledDesk(t *testing.T, level string, on bool) *config.Company {
+	t.Helper()
+	file := strings.Replace(moduletest.Desk, "    account: {id: id}\n", "    account: {id: id}\n    level: role\n", 1)
+	file = strings.Replace(file, "agent:\n", `agent:
+  access: {levels: [{value: read, label: Read}, {value: answer, label: Answer}, {value: run, label: Run it, administers: true}]}
+`, 1)
+	c, err := config.ParseCompanyDocument(fmt.Appendf(nil, "name: Acme\n%sintegrations: {desk: {}}\n"+
+		"roles: [{name: SRE, handle: sre, integrations: {desk: {enabled: %t, level: %q}}}]\n", moduletest.Installed, on, level))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := c.AttachModules(t.Context(), moduletest.Packages{moduletest.Digest: file}); err != nil {
+		t.Fatal(err)
+	}
+	return c
+}
+
+// AN UNSAID LEVEL IS THE FIRST wherever an agent's setting is read, and it is kept
+// as it is set.
+func TestAnAgentsLevelAtAConnection(t *testing.T) {
+	t.Parallel()
+	for level, want := range map[string]string{"": "read", "answer": "answer"} {
+		c := levelledDesk(t, level, true)
+		if d, _ := seataccess.DesiredOf(c, &c.Roles[0], desk); d.Level != want {
+			t.Errorf("at %q its level is %q, want %q", level, d.Level, want)
+		}
+	}
+	c := levelledDesk(t, "", true)
+	if err := seataccess.SetDesired(&c.Roles[0], desk, seataccess.Desired{Enabled: true, Level: "run"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := c.Roles[0].Integrations.Connections["desk"].Level; got != "run" {
+		t.Errorf("set to run, the document has %q", got)
+	}
+}
+
+// A MODULE'S LEVEL THAT ADMINISTERS ASKS FOR A FRESH SIGN-IN, as one of the
+// engine's own integrations does, and so does a level of an offer nobody read.
+func TestAModulesLevelThatAdministersAsksAStepUp(t *testing.T) {
+	t.Parallel()
+	offers := func(kind integration.Kind) map[seataccess.Lane]seataccess.Options {
+		if kind != "desk" {
+			t.Errorf("%s was asked what it offers", kind)
+		}
+		levels, _ := seataccess.KnownLevels(levelledDesk(t, "", true), kind, desk)
+		return map[seataccess.Lane]seataccess.Options{desk: {Lane: desk, Levels: levels}}
+	}
+	unread := func(kind integration.Kind) map[seataccess.Lane]seataccess.Options {
+		return seataccess.UnreadOffers(kind, false)
+	}
+	for _, c := range []struct {
+		was, is string
+		wasOn   bool
+		offers  seataccess.Offers
+		asks    bool
+	}{
+		{"answer", "run", true, offers, true},
+		{"run", "run", false, offers, true},
+		{"read", "answer", true, offers, false},
+		{"run", "answer", true, offers, false},
+		{"run", "run", true, offers, false},
+		{"read", "answer", true, unread, true},
+		{"run", "read", true, unread, false},
+	} {
+		got := seataccess.RaisesBetween(levelledDesk(t, c.was, c.wasOn), levelledDesk(t, c.is, true), false, c.offers)
+		if (len(got) == 1 && got[0] == seataccess.Raise{Kind: "desk", Handle: "sre", Lane: desk}) != c.asks || !c.asks && len(got) > 0 {
+			t.Errorf("from %q (on: %v) to %q asks for %+v", c.was, c.wasOn, c.is, got)
+		}
+	}
 }

@@ -865,3 +865,77 @@ func TestNothingIsMadeForAnAgentWhileTheStoreIsSilent(t *testing.T) {
 	}
 	s.want("bob", "ok as U2 ")
 }
+
+// deskLevels gives the desk's agents levels, which it calls roles.
+func deskLevels(t *testing.T) string {
+	t.Helper()
+	return desk(t, "    account: {id: id, name: name, also: [login, email]}\n",
+		"    account: {id: id, name: name, also: [login, email]}\n    level: roles\n",
+		"\nauth:\n", `
+  access:
+    levels:
+      - {value: read, label: Read, is: viewer}
+      - {value: answer, label: Answer, is: [agent, lead]}
+      - {value: run, label: Run the desk, is: OWNER, administers: true}
+auth:
+`)
+}
+
+const (
+	adaAnswers = "Ada, integrations: {desk: {enabled: true, level: answer}}"
+	noLevel    = `waiting: Its account has no level that Crewlet knows at Acme Desk, and you chose Answer. Change it there, or choose its level here.`
+)
+
+// AN AGENT'S LEVEL IS WHAT THE VENDOR SAYS ITS ACCOUNT HAS, never what somebody
+// chose: more than that waits for a person as less does, and so does one that
+// nobody here knows.
+func TestAnAgentsLevelIsWhatItsAccountHas(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct{ role, roles, want, level string }{
+		"what was chosen":        {adaAnswers, `["agent"]`, "ok as U1 ", "answer"},
+		"the most it has":        {adaAnswers, `["viewer", "lead"]`, "ok as U1 ", "answer"},
+		"the first where unsaid": {ada, `["viewer"]`, "ok as U1 ", "read"},
+		"more than chosen": {adaAnswers, `["OWNER"]`,
+			"waiting: Its account has the level Run the desk at Acme Desk, and you chose Answer. Change it there, or choose its level here. as U1 ", "run"},
+		"less than chosen": {adaAnswers, `["viewer"]`,
+			"waiting: Its account has the level Read at Acme Desk, and you chose Answer. Change it there, or choose its level here. as U1 ", "read"},
+		"more than the first": {ada, `["agent"]`,
+			"waiting: Its account has the level Answer at Acme Desk, and you chose Read. Change it there, or choose its level here. as U1 ", "answer"},
+		"one nobody knows": {adaAnswers, `["auditor"]`, noLevel + " as U1 ", ""},
+		"none at all":      {adaAnswers, `[]`, noLevel + " as U1 ", ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			s := newStaff(t)
+			s.definition = deskLevels(t)
+			s.user("pat-1", "U1", `, "roles": `+c.roles)
+			s.seal(adasToken, "pat-1")
+			s.sync(c.role)
+			s.want("ada", c.want)
+			if rec, _ := s.ledger.Record("desk", "ada"); rec.Lanes["desk"].Observed.Level != c.level {
+				t.Errorf("the ledger has it at %q, want %q", rec.Lanes["desk"].Observed.Level, c.level)
+			}
+		})
+	}
+}
+
+// A CREDENTIAL THE VENDOR REFUSES SAYS NOTHING OF THE LEVEL: the person is asked
+// for a new one, and not to change a level nobody read.
+func TestARefusedCredentialSaysNoLevel(t *testing.T) {
+	t.Parallel()
+	s := newStaff(t)
+	s.definition = deskLevels(t)
+	s.user("pat-1", "U1", `, "roles": ["agent"]`)
+	s.seal(adasToken, "pat-1")
+	s.sync(adaAnswers)
+	s.mu.Lock()
+	s.users = map[string]http.HandlerFunc{}
+	s.mu.Unlock()
+	s.sync(adaAnswers)
+	if got := s.is("ada"); !strings.Contains(got, `no longer takes its "Personal token"`) || strings.Contains(got, "level") {
+		t.Errorf("Ada is %q", got)
+	}
+	if rec, _ := s.ledger.Record("desk", "ada"); rec.Lanes["desk"].Observed.Level != "answer" {
+		t.Errorf("the ledger has it at %q, want what it was", rec.Lanes["desk"].Observed.Level)
+	}
+}
