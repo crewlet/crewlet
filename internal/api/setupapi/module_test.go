@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/api/httpjson"
 	"github.com/crewlet/crewlet/internal/api/setupapi"
 	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/module/moduletest"
@@ -338,14 +339,33 @@ func TestCheckNowLeavesAConnectionsRow(t *testing.T) {
 // there or off, as lead says.
 func staffed(t *testing.T, lead string) *surface {
 	t.Helper()
+	return staffedBy(t, moduletest.Digest, lead)
+}
+
+// staffedBy is staffed with the package of this digest as the desk's.
+func staffedBy(t *testing.T, digest, lead string) *surface {
+	t.Helper()
 	s := newSurface(t)
 	s.seedDocument(t, strings.NewReplacer(`"name": "Acme",`, `"name": "Acme",
 	"integrations": {"desk": {"settings": {"url": "https://desk.example.com", "key": "${MODULE_DESK__KEY}"}}},
-	"modules": {"desk": {"source": "ghcr.io/acme/crewlet-desk", "version": "1.0.0", "digest": "`+moduletest.Digest+`"}},`,
+	"modules": {"desk": {"source": "ghcr.io/acme/crewlet-desk", "version": "1.0.0", "digest": "`+digest+`"}},`,
 		`"handle": "sre-lead",`, `"handle": "sre-lead", "integrations": {"desk": {"enabled": `+lead+`}},`).Replace(companyDoc))
 	s.vault.values = map[string]string{"MODULE_DESK__KEY": "sk-1"}
 	return s
 }
+
+// posted is the desk with an address of its own for each agent's events, steps
+// to make its account, and a secret the engine makes for it.
+var posted = strings.NewReplacer(
+	"agent:\n", "agent:\n  steps:\n    - Create an account for {agent.name}.\n  keeps:\n    hook: {secret: true, make: token}\n",
+	"    signing_secret: {secret: true, make: token}\n", "",
+	"{company.signing_secret}", "{agent.hook}",
+	"webhook:\n", "webhook:\n  address: agent\n",
+	"add the address with the signing secret.", "add the address of {agent.name}.",
+).Replace(moduletest.Desk)
+
+// postedDigest is what a document pins its package by.
+var postedDigest = strings.ReplaceAll(moduletest.Digest, "1", "3")
 
 // seat is one agent's part of a state.
 func seat(t *testing.T, state map[string]any, handle string) map[string]any {
@@ -420,6 +440,12 @@ func TestAnAgentWaitsForItsOwnForm(t *testing.T) {
 	if got := seat(t, state, "sre-lead")["detail"]; got != `Fill in its "Personal token"` {
 		t.Errorf("the agent's row says %v", got)
 	}
+	mustSaveStatus(t, s.status, integration.State{Kind: "desk", Module: "desk",
+		Report:   integration.Report{Phase: integration.PhaseDegraded, Actor: integration.ActorOperator},
+		Findings: []integration.Finding{{Kind: integration.FindingCredentialRejected, Subject: "cto", Detail: "Its token was refused."}}})
+	if got := s.state(t, "desk"); fmt.Sprint(got["agents_waiting"]) != "[sre-lead cto]" {
+		t.Errorf("once the loop found something about another, %v wait", got["agents_waiting"])
+	}
 
 	s = staffed(t, "true")
 	res := s.do(t, http.MethodPost, "/setup/integrations/desk/inputs", `{"seat": "sre-lead", "values": {"connection.enabled": "false"}}`, nil)
@@ -452,6 +478,83 @@ func TestAnAgentsTestAsksItsVendor(t *testing.T) {
 	}
 	if res := s.do(t, http.MethodPost, "/setup/integrations/desk/verify", `{"field": "token", "value": "pat-typed"}`, nil); res.Code != http.StatusBadRequest {
 		t.Errorf("a test of an agent's token on the company's form answered %d: %s", res.Code, res.Body)
+	}
+}
+
+// WHERE EVERY AGENT'S EVENTS ARRIVE AT AN ADDRESS OF ITS OWN, a person is told
+// each one's, with what to do there before and after, and which secret the engine
+// made for it.
+func TestAnAgentsOwnAddressIsOnItsForm(t *testing.T) {
+	t.Parallel()
+	s := staffedBy(t, postedDigest, "true")
+	s.vault.values["MODULE_DESK__HOOK__SRE_LEAD"] = "made-by-the-engine"
+	lead := seat(t, s.state(t, "desk"), "sre-lead")
+	const path = "/webhooks/desk/sre-lead"
+	if lead["inbound_path"] != path || lead["public_url"] != fixtureWebhookBase+path {
+		t.Errorf("its address is %v, at %v", lead["inbound_path"], lead["public_url"])
+	}
+	own, _ := lead["module"].(map[string]any)
+	for part, want := range map[string]string{
+		"steps":    "Create an account for SRE Lead.",
+		"announce": "add the address of SRE Lead.",
+		"kept":     "MODULE_DESK__HOOK__SRE_LEAD",
+	} {
+		if got := fmt.Sprint(own[part]); !strings.Contains(got, want) || strings.Contains(got, "made-by") {
+			t.Errorf("its %s are %s, want %q", part, got, want)
+		}
+	}
+
+	res := s.do(t, http.MethodDelete, "/setup/integrations/desk", `{"force": true}`, nil)
+	if got, _ := json.Marshal(decode(t, res)["orphaned_secrets"]); !strings.Contains(string(got), `"MODULE_DESK__HOOK__SRE_LEAD"`) {
+		t.Errorf("a forced disconnect answered %d and names %s", res.Code, got)
+	}
+}
+
+// AN AGENT IS TURNED ON AT A MODULE ON THE AGENTS TAB, as at every integration.
+// It is on or off there and no more: the document has no place for a level, so a
+// save that took one would lose it.
+func TestAnAgentIsOnlyOnOrOffAtAModule(t *testing.T) {
+	t.Parallel()
+	s := staffed(t, "false")
+	const route = "/setup/integrations/desk/access"
+	before := s.active(t).ID
+	for field, set := range map[string]string{
+		"level": `"admin"`, "permissions": `{"tickets": "read"}`, "scope": `["ACME"]`,
+		"grants": `[{"permission": "Close tickets", "reason": "To tidy up"}]`,
+	} {
+		res := s.do(t, http.MethodPut, route, `{"seats": {"sre-lead": {"desk": {"enabled": true, "`+field+`": `+set+`}}}}`, nil)
+		if body := decode(t, res); res.Code != http.StatusBadRequest || body["error"] != string(httpjson.CodeAccessNotOffered) || body["field"] != field {
+			t.Errorf("a save with its %s answered %d: %s", field, res.Code, res.Body)
+		}
+	}
+	if now := s.active(t).ID; now != before {
+		t.Errorf("a refused save moved the fleet to %s", now)
+	}
+
+	if res := s.do(t, http.MethodPut, route, `{"seats": {"sre-lead": {"desk": {"enabled": true}}}}`, nil); res.Code != http.StatusOK {
+		t.Fatalf("turning it on answered %d: %s", res.Code, res.Body)
+	}
+	if lead := seat(t, s.state(t, "desk"), "sre-lead"); lead["enrolled"] != true {
+		t.Errorf("turned on, it is %v", lead)
+	}
+	if sync := s.access.lastSync(t); sync.Kind != "desk" || sync.Revision != s.active(t).ID {
+		t.Errorf("turning it on starts the sync %+v", sync)
+	}
+}
+
+// THE AGENTS TAB OF A NAME NOBODY CONNECTED is not there, and that of a module
+// this node has not read is there again shortly.
+func TestTheAgentsOfAModuleThatIsNotConnected(t *testing.T) {
+	t.Parallel()
+	s := installed(t, "")
+	if res := s.do(t, http.MethodGet, "/setup/integrations/desk/access", "", nil); res.Code != http.StatusNotFound ||
+		decode(t, res)["error"] != string(httpjson.CodeNoSeatAccess) {
+		t.Errorf("of an installed module it answered %d: %s", res.Code, res.Body)
+	}
+	s = staffedBy(t, strings.ReplaceAll(moduletest.Digest, "1", "2"), "true")
+	if res := s.do(t, http.MethodGet, "/setup/integrations/desk/access", "", nil); res.Code != http.StatusServiceUnavailable ||
+		res.Header().Get("Retry-After") == "" {
+		t.Errorf("of a module this node has not read it answered %d: %s", res.Code, res.Body)
 	}
 }
 
