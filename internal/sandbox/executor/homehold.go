@@ -194,9 +194,10 @@ const homeTaken = `hours() { [ -z "${hln-}" ] || [ "$(cat "$k.lock" 2> /dev/null
 	`hdrop() { if [ -d "$hqk" ] && [ ! -L "$hqk" ] && ! rmdir "$hqk" 2> /dev/null; then hname "$1"; else rm -f "$hqk" "${haw:-$hqk}"; fi; return 0; }; `
 
 // movedLeft is the shell naming what a put-back killed as it moved a file aside left of it
-// ([heldMoved]), or removing the name it had only taken.
+// ([heldMoved]), or removing the name it had only taken. So does the hold of a link leading nowhere,
+// whose link this put-back makes again by its record: the one moved goes unsaid.
 const movedLeft = `if [ -f "$haw" ] && [ ! -L "$haw" ]; then hwo= hqk=; { IFS= read -r hwo; IFS= read -r hqk; } < "$haw" || :; ` +
-	`case $hqk in "$hwo` + heldAside + `"*) if hhas "$hwo" && [ -f "$hqk" ] && [ ! -L "$hqk" ] && [ ! -s "$hqk" ]; then rm -f "$hqk"; ` +
+	`case $hqk in "$hwo` + heldAside + `"*) if hhas "$hwo" && [ -f "$hqk" ] && [ ! -L "$hqk" ] && [ ! -s "$hqk" ] || { hwas "$crn" && hleads "$hqk"; }; then rm -f "$hqk"; ` +
 	`elif hhas "$hqk"; then echo "crewlet: what stood at $hwo as a put-back was cut short is $hqk" >&2; fi;; esac; rm -f "$haw"; fi; `
 
 // homeMade is the shell functions for those records: `hmerge FROM TO STAGE` gives FROM's directory
@@ -730,16 +731,16 @@ func holdHomeWith(live, held string, terms holdTerms) string {
 // ([holdHomeWith]), where another run holds it too: a link there goes, and one that run's mark
 // doesn't say was put there since, so it is not the person's as it was before them, and is said.
 const linkUnderAnother = `if [ -L "$t" ]; then ` +
-	`{ hours && mv -f "$t" "$k.lockn.$o" && { { [ -L "$k.lockn.$o" ] && hours; } || { hhas "$t" || mv -f "$k.lockn.$o" "$t"; false; }; } && ` +
-	`{ { hwas "$hNONE" && hleads "$k.lockn.$o"; } || echo "crewlet: $l led to $(readlink "$k.lockn.$o"), put there while another run holds it. That link is not kept" >&2; } && rm -f "$k.lockn.$o"; } || ` +
+	`{ haway "$t" && { [ -L "$hqk" ] || { hgive "$t"; false; }; } && ` +
+	`{ { hwas "$hNONE" && hleads "$hqk"; } || echo "crewlet: $l led to $(readlink "$hqk"), put there while another run holds it. That link is not kept" >&2; } && hdrop "$t"; } || ` +
 	`{ echo "crewlet: $l was not held: the link there could not be moved aside" >&2; false; }; fi`
 
 // linkLast is that step where nobody else holds the path. THE LINK GOES LAST, the mark that says it
 // standing, and what is moved is the link looked at, with nothing there after it: anything else was
 // put there since, by nobody's run. It then stands, or is named beside what does, what the hold
 // recorded goes by gone, and the hold begins again.
-const linkLast = `{ hcl=; if [ -L "$t" ] && hours && mv -f "$t" "$k.lockn.$o" 2> /dev/null; then if hwas "$hNONE" && hleads "$k.lockn.$o" && hours; then rm -f "$k.lockn.$o"; hhas "$t" || hcl=1; ` +
-	`else hhas "$t" || mv -f "$k.lockn.$o" "$t"; ! hhas "$k.lockn.$o" || { hkept "$t"; mv -f "$k.lockn.$o" "$hqk" && hname "$t"; }; fi; fi; ` +
+const linkLast = `{ hcl=; if [ -L "$t" ] && haway "$t"; then if hwas "$hNONE" && hleads "$hqk"; then hdrop "$t"; hhas "$t" || hcl=1; ` +
+	`else hgive "$t"; fi; fi; ` +
 	`[ -n "$hcl" ] || { OURS; hbn=$((hbn+1)); rm -f "$h" "$hNONE" "$k.d/$o"; KGONE; rmdir "$k.d" 2> /dev/null; hlfree; ` +
 	`[ "$hbn" -lt 5 ] || { echo "crewlet: $l was not held: where it leads kept changing" >&2; exit 1; }; continue; }; }`
 

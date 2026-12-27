@@ -2,10 +2,69 @@ package executor
 
 import (
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/crewlet/crewlet/internal/shellword"
 )
+
+// WHAT A HOLD MOVES OUT OF ITS PATH IS THERE AFTER A KILL, at the path or beside it by a name that
+// is said: a link somebody put there at any step of the hold, which was killed before it had
+// looked at what it moved.
+//
+// Mutation, red: move it to a name the next take of the lock sweeps.
+func TestALinkAHoldMovedAsideOutlastsAKill(t *testing.T) {
+	t.Parallel()
+	for _, shell := range []string{"dash", "mksh"} {
+		t.Run(shell, func(t *testing.T) {
+			t.Parallel()
+			moved := 0
+			for n := 1; ; n++ {
+				h := newPlacedHome(t, []string{shell}, "a link leading nowhere")
+				since := h.theirs + "/gone.json"
+				h.over(true)
+				steps := h.stepsPast(holdHomeShell(h.live, h.held, "box", ""), n,
+					"ln -s "+shellword.Quote(since)+" "+h.live+".new && mv -fT "+h.live+".new "+h.live)
+				if len(steps) == 0 {
+					break
+				}
+				for _, step := range steps {
+					if to, _ := os.Readlink(step.tree + strings.TrimPrefix(h.live, h.root)); step.n == n || to == since {
+						continue
+					}
+					moved++
+					h.do(os.RemoveAll(h.root))
+					h.do(os.Rename(step.tree, h.root))
+					said := step.said + h.over(true)
+					if !strings.Contains(said, since) && len(h.linksTo(since)) == 0 {
+						t.Errorf("put there as program %d started and killed as program %d, %s, did: the link is gone and nothing says so: %q",
+							n, step.n, step.program, said)
+					}
+					break // a kill later finds it as this one does
+				}
+			}
+			if moved == 0 {
+				t.Error("no step had the link moved away")
+			}
+		})
+	}
+}
+
+// linksTo is every link below the home's root that says to.
+func (h *placedHome) linksTo(to string) (at []string) {
+	h.t.Helper()
+	h.do(filepath.WalkDir(h.root, func(path string, d os.DirEntry, err error) error {
+		if err == nil && d.Type()&os.ModeSymlink != 0 {
+			if got, _ := os.Readlink(path); got == to {
+				at = append(at, path)
+			}
+		}
+		return err
+	}))
+	return at
+}
 
 // A FILE SAVED JUST AS A PUT-BACK HAS WRITTEN IT KEEPS ITS MODE AND ITS TIME, one written where it
 // stood and one made where the file system takes no hard link: what the put-back gives it past
