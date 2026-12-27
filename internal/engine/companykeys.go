@@ -15,9 +15,9 @@ import (
 )
 
 // COMPANY KEYS: secrets the engine mints once per company and every node reads,
-// the identity estate's blind-index key and the key push messages are signed
-// under. A node holding ANOTHER fails silently: its blinds match nobody else's,
-// and no browser's push service takes a message it signed.
+// the directory's blind-index key and what push messages and agents' emails are
+// signed with. A node holding ANOTHER fails silently: its blinds match nobody
+// else's, and no push service or mail server takes what it signed.
 //
 // Every mint is behind a guard ([Engine.companyKey] requires one): a missing
 // key may be a DELETED one, and only the caller's estate can tell.
@@ -31,8 +31,9 @@ import (
 // other node from minting.
 //
 // ONE SEAT HEARTBEAT (15 s at the shipped 45 s lease): a mint is three
-// coordination round trips, so this backstops a dead holder rather than timing
-// the work, and the hold is released as soon as the work ends.
+// coordination round trips and the second or so that an RSA key takes to find,
+// so this backstops a dead holder rather than timing the work, and the hold is
+// released as soon as the work ends.
 const companyKeyHoldTTL = seat.SeatLeaseTTL / seat.HeartbeatRatio
 
 // companyKeyPoll is how often a node that found another minting looks again.
@@ -61,11 +62,13 @@ func (g *ctxGate) enter(ctx context.Context) (func(), error) {
 	}
 }
 
-// companyKey reads a company key, minting it first if no node ever has.
+// companyKey reads a company key, having mint make it first if no node ever has.
 //
 // may is asked under the hold before a mint, and its error refuses it. It is
 // REQUIRED (the file's header).
-func (e *Engine) companyKey(ctx context.Context, name string, may func(context.Context) error) (string, error) {
+func (e *Engine) companyKey(ctx context.Context, name string, mint func() (string, error),
+	may func(context.Context) error) (string, error) {
+
 	if may == nil {
 		return "", fmt.Errorf("engine: %s has no mint guard, and a company key "+
 			"minted with none is minted over a deleted one the day somebody "+
@@ -99,7 +102,7 @@ func (e *Engine) companyKey(ctx context.Context, name string, may func(context.C
 			}
 		}
 		if held {
-			value, err := e.mintKey(ctx, store, name, may)
+			value, err := e.mintKey(ctx, store, name, mint, may)
 			release()
 			return value, err
 		}
@@ -115,7 +118,7 @@ func (e *Engine) companyKey(ctx context.Context, name string, may func(context.C
 
 // mintKey mints a company key under the hold, unless it has appeared since.
 func (e *Engine) mintKey(ctx context.Context, store *fleetsecrets.Estate, name string,
-	may func(context.Context) error) (string, error) {
+	mint func() (string, error), may func(context.Context) error) (string, error) {
 
 	// AGAIN UNDER THE HOLD: a peer that held it a moment ago may have
 	// written the key between this node's last read and its claim.
@@ -125,13 +128,13 @@ func (e *Engine) mintKey(ctx context.Context, store *fleetsecrets.Estate, name s
 	if err := may(ctx); err != nil {
 		return "", err
 	}
-	minted, err := secrets.GenerateKey()
+	minted, err := mint()
 	if err != nil {
 		return "", fmt.Errorf("engine: mint %s: %w", name, err)
 	}
 	// A CREATE (the file's header). Authored by the node as the engine: no
 	// credential asked for this key.
-	if _, err = store.Create(ctx, name, secrets.EncodeKey(minted), secrets.Author{
+	if _, err = store.Create(ctx, name, minted, secrets.Author{
 		Name: e.id, Kind: string(iam.ActorSystem),
 	}, secrets.SourceIAM, time.Now().UTC()); err != nil {
 		return "", fmt.Errorf("engine: store %s: %w", name, err)
@@ -144,10 +147,20 @@ func (e *Engine) mintKey(ctx context.Context, store *fleetsecrets.Estate, name s
 	if err != nil {
 		return "", fmt.Errorf("engine: read back %s: %w", name, err)
 	}
-	if value == secrets.EncodeKey(minted) {
+	if value == minted {
 		log.Info("company_key_minted", "name", name)
 	}
 	return value, nil
+}
+
+// randomKey mints a key that is nothing but random bytes, for whatever derives
+// from it.
+func randomKey() (string, error) {
+	key, err := secrets.GenerateKey()
+	if err != nil {
+		return "", err
+	}
+	return secrets.EncodeKey(key), nil
 }
 
 // presentKey reads a company key, answering "" and no error for one nobody has
@@ -190,7 +203,7 @@ func (s personBlindSource) Blinder(ctx context.Context) (*iamdomain.Blinder, err
 	if held != nil {
 		return held, nil
 	}
-	value, err := s.e.companyKey(ctx, iamdomain.BlindKeyName, s.e.mayMintPersonBlindKey)
+	value, err := s.e.companyKey(ctx, iamdomain.BlindKeyName, randomKey, s.e.mayMintPersonBlindKey)
 	if err != nil {
 		return nil, err
 	}
