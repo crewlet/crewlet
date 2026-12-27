@@ -201,7 +201,7 @@ func (w *trioWalk) befalls() {
 		w.is(func() { n.list = true })
 		w.notes(n, "its list stops")
 	case p < 17 && runs && !n.aside && stopped < 2:
-		w.is(func() { n.copies[stream] = true })
+		w.is(func() { w.stops(n, stream) })
 		w.notes(n, "its copy of "+stream+" stops")
 	case p < 30 && n.writes(stream):
 		w.is(func() {
