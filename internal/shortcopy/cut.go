@@ -1,0 +1,155 @@
+package shortcopy
+
+import (
+	"maps"
+	"slices"
+	"time"
+)
+
+// cut is a copy that counted as whole until its member's server started anew, which may have cut it down
+// ([record.doubts]).
+type cut struct {
+	// held is what it held as that member was last heard before, of no group where nobody saw that. told is whether it was
+	// looked at since, caught up, and showed fewer: no wait tells more then.
+	held streamCopy
+	told bool
+}
+
+// startedAnew forgets what was seen of member's copies before its server started, where that was after
+// a crash: they come back whole or short, and are looked at from the beginning.
+func (r *record) startedAnew(member peerID) {
+	maps.DeleteFunc(r.proofs, func(of versus, _ proof) bool { return of.member == member })
+	maps.DeleteFunc(r.closer, func(of versus, _ closeLook) bool { return of.member == member || of.against == member })
+	maps.DeleteFunc(r.rest, func(of versus, _ time.Time) bool { return of.member == member || of.against == member })
+	r.doubts(member, r.runs[member].crashed)
+}
+
+// doubts takes member's whole copies for ones that may have been cut down while it wasn't heard: by a crash, or by the leader
+// it came back to. WHOLE IS A WORD ON ONE COPY, AND A CLEAN START CAN CUT THAT DOWN TOO: what was written without it the member
+// takes on from whoever leads by then, and with that the gaps of a short leader's. So for [record.lastWhole] it counts as
+// whole again by a look since. NOT WHERE EVERY OTHER COPY COUNTS AS WHOLE: then there is none to be cut down to.
+//
+// It may have come back short itself. So whatever started after it was last heard may have been cut down to that.
+func (r *record) doubts(member peerID, crashed bool) {
+	said, heard := r.said[member]
+	for stream, copies := range r.full {
+		p := pair{stream, member}
+		if copies[member] != copyWhole || heard && !crashed && r.noneShort(stream, member) {
+			continue
+		}
+		if _, is := r.cut[p]; !is {
+			r.cut[p] = cut{held: said.copies[stream]}
+		}
+		if crashed {
+			copies[member] = copyUnseen
+		}
+		for other := range copies {
+			if o := (pair{stream, other}); heard && other != member && r.countsWhole(o) && r.said[other].came.After(said.at) {
+				r.cut[o] = cut{held: r.said[other].before[stream]}
+			}
+		}
+	}
+}
+
+// countsWhole is whether the copy p names was found whole, and no start since may have cut it down.
+func (r *record) countsWhole(p pair) bool {
+	_, doubt := r.cut[p]
+	return !doubt && r.told(p) == copyWhole
+}
+
+// noneShort is whether every copy of stream counts as whole that may lead it, but's aside. This member's own can't once it
+// stands still.
+func (r *record) noneShort(stream string, but peerID) bool {
+	_, short := r.fullest(stream)
+	if _, stands := r.still[stream]; short && !stands {
+		return false
+	}
+	members := slices.Concat(r.groups[stream], r.said[but].copies[stream].members)
+	return len(members) > 0 && !slices.ContainsFunc(members, func(m peerID) bool {
+		return m != r.self && m != but && !r.countsWhole(pair{stream, m})
+	})
+}
+
+// standsStill notes since when each of own is written no more, all of them where off is that the server has switched its
+// streams off.
+func (r *record) standsStill(own map[string]streamCopy, off bool, now time.Time) {
+	maps.DeleteFunc(r.still, func(stream string, _ time.Time) bool {
+		mine, held := own[stream]
+		return !held || !off && mine.writes == writingOn
+	})
+	for stream, mine := range own {
+		if _, stands := r.still[stream]; !stands && (off || mine.writes == writingStopped) {
+			r.still[stream] = now
+		}
+	}
+}
+
+// remains looks at the copies among theirs that may have been cut down, where this member's own stands still and is compared
+// with none. ONE THAT HOLDS AS MANY AS IT DID BEFORE, and all that was written since, lost nothing: no start gives back what
+// a copy had dropped, so nothing makes up for a loss. One of a log or a bucket that ends where another does that is known to
+// lack messages, and holds no more, lacks them too. OF ANY OTHER IT CAN'T BE TOLD, for what is gone may have been read,
+// written over, or have expired.
+func (r *record) remains(theirs map[string]streamCopy, now time.Time) {
+	for stream, c := range theirs {
+		p := pair{stream, c.member}
+		is, doubt := r.cut[p]
+		if _, stands := r.still[stream]; !stands || !doubt || c.writes != writingOn || !r.caughtUp(stream, c) {
+			continue
+		}
+		v := verdict{compared: true, open: c.group != is.held.group || !c.holdsAll(is.held)}
+		if r.proves(p, r.self, v, now) {
+			r.weighed(p, copyWhole, lack{})
+			delete(r.cut, p)
+		} else if lacks, short := r.asShort(stream, c); short {
+			r.weighed(p, copyLacking, lacks)
+			delete(r.cut, p)
+		} else {
+			is.told = is.told || v.open
+			r.cut[p] = is
+		}
+	}
+}
+
+// caughtUp is whether c goes as far as this member's own copy does, and as every other was last heard to. UNTIL THEN IT SHOWS
+// WHAT ITS MEMBER HAD ON ITS DISK, and what it still takes on can cut it down.
+func (r *record) caughtUp(stream string, c streamCopy) bool {
+	if own := r.own[stream]; own.group != c.group || c.last < own.last {
+		return false
+	}
+	for member, said := range r.said {
+		if other := said.copies[stream]; member != c.member && other.group == c.group && c.last < other.last {
+			return false
+		}
+	}
+	return true
+}
+
+// asShort is what c lacks where it ends as another copy does that is known to lack messages, and holds no more than that.
+// Each one that the other dropped since that was seen may be one it lacked ([lack.left]).
+func (r *record) asShort(stream string, c streamCopy) (lack, bool) {
+	for member, said := range r.said {
+		other, p := said.copies[stream], pair{stream, member}
+		if member == c.member || c.dropsOnAcks || other.group != c.group || other.last != c.last || c.msgs > other.msgs || r.told(p) != copyLacking {
+			continue
+		}
+		was := r.lacked[p]
+		was.Messages -= min(was.Messages, was.Missing) // What it held itself.
+		if left := was.left(other); left > 0 {
+			return lack{Missing: left + other.msgs - c.msgs, Messages: other.msgs + left, Last: c.last}, true
+		}
+	}
+	return lack{}, false
+}
+
+// startTells is whether a start of the member p names, which is down, can show that its copy holds as much as this member's,
+// and doesn't cut it down before that. WHAT WAS WRITTEN WITHOUT IT, IT TAKES ON from a leader that may be short. That is
+// nothing where it was still heard once this copy stood still, for of the group's members then no majority is left without
+// it, as in any group of three. Measured there: 0 of 40 writes were taken while it was down.
+func (r *record) startTells(p pair, members int) bool {
+	doubt, is := r.cut[p]
+	if r.noneShort(p.stream, p.member) {
+		return is && !doubt.told || r.countsWhole(p)
+	}
+	since, stands := r.still[p.stream]
+	return r.countsWhole(p) && stands && r.said[p.member].at.After(since) && 2*(members-2) <= members
+}

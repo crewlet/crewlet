@@ -3,6 +3,7 @@ package jetstreamtest
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"os"
 	"path/filepath"
 	"slices"
@@ -115,6 +116,89 @@ func TestTheLastWholeCopyIsKnownAndReadFromItsStore(t *testing.T) {
 		if m, err := read.GetMsg(t.Context(), uint64(i+1)); err != nil || !bytes.Equal(m.Data, letter(i)) {
 			t.Errorf("letter %d is read from the copy of its store with %v, want it as it was written", i, err)
 		}
+	}
+}
+
+// A WHOLE COPY WHOSE MEMBER WAS AWAY COUNTS FOR NOTHING ONCE IT IS BACK, where a short one leads by then: it took on what was
+// written without it, and with that the leader's gaps. So the copy that stands still goes on being the last whole one, and
+// nobody is told to have the other member started first, which would cost that one what it still holds.
+//
+// NOT PARALLEL, as TestAMemberWhoseCopyIsShortGivesUpTheLead.
+//
+// Mutation: go on counting a copy as whole after its member's clean start; or name that member for its start.
+func TestAWholeCopyCutDownByItsStartLeavesAnotherTheLast(t *testing.T) {
+	const stream, whole, short, away = "CUT", 0, 1, 2
+	for name, tc := range map[string]struct {
+		retention jetstream.RetentionPolicy
+		known     bool // The short copy was seen to lack messages, as is the one cut down to it.
+	}{
+		"a log, whose short copy is known":                {retention: jetstream.LimitsPolicy, known: true},
+		"a mailbox, of whose short copy it can't be told": {retention: jetstream.WorkQueuePolicy},
+	} {
+		t.Run(name, func(t *testing.T) {
+			c := StartCluster(t, 3, js.Config{SyncAlways: true})
+			_, api := memberAPI(t, c, whole)
+			names := []string{c.Configs[short].ServerName, c.Configs[away].ServerName}
+			// Blocks of 8 MiB: sixteen letters each.
+			if _, err := api.CreateStream(t.Context(), jetstream.StreamConfig{Name: stream, Subjects: []string{stream}, Replicas: 3,
+				MaxBytes: 64 << 20, Retention: tc.retention}); err != nil {
+				t.Fatal(err)
+			}
+			letters := func(through jetstream.JetStream, n int) {
+				t.Helper()
+				for range n {
+					letter := make([]byte, 500<<10)
+					_, _ = rand.Read(letter) // Nothing that a log could keep in less.
+					if _, err := through.Publish(t.Context(), stream, letter, jetstream.WithRetryAttempts(50)); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			letters(api, 20)
+			broker := c.Client(t, whole)
+			eventually(t, time.Minute, "both others found whole", func() bool {
+				got, err := broker.OthersLack(t.Context())
+				return err == nil && len(got.Heard) == 2 && len(got.Lacking)+len(got.Uncompared) == 0
+			})
+			restartShort(t, c, api, short, stream)
+			c.StopMember(away)
+			_, left := memberAPI(t, c, short)
+			letters(left, 20) // More than 8 MiB, past which the others' logs no longer hold what the one away missed.
+			if tc.known {
+				eventually(t, time.Minute, "the short copy found", func() bool {
+					got, err := broker.OthersLack(t.Context())
+					return err == nil && slices.Equal(got.Lacking[stream], names[:1])
+				})
+			}
+			brokertest.Unopenable(t, c.Configs[whole].StoreDir, stream)
+			eventually(t, time.Minute, "the member saying that it no longer writes its copy", func() bool {
+				ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+				defer cancel()
+				_, _ = left.Publish(ctx, stream, make([]byte, 500<<10))
+				return len(broker.StoppedWrites()) == 1
+			})
+			eventually(t, time.Minute, "its copy to be one of the last", func() bool { return len(broker.LastCopies()) == 1 })
+			said := func() shortcopy.Last {
+				t.Helper()
+				last := broker.LastCopies()
+				if len(last) != 1 || last[0].Stream != stream {
+					t.Fatalf("it says %+v, want its copy of %s to be the last whole one, or that it may be, if member %d's was cut down", last, stream, away)
+				}
+				return last[0]
+			}
+			if last := said(); len(last.Down) > 0 || !slices.Contains(last.Untold, names[1]) {
+				t.Errorf("while member %d is down it says %+v, want that of its copy it can't be told, and its start not to be asked for", away, last)
+			}
+			c.RestartMember(t, away)
+			settle(t, c, left, away, stream)
+			eventually(t, time.Minute, "what the member's start made of its copy", func() bool {
+				last := said()
+				if tc.known {
+					return slices.Equal(last.Lacking, names)
+				}
+				return slices.Equal(last.Untold, names) && len(last.New) == 0
+			})
+		})
 	}
 }
 

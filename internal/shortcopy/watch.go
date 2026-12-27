@@ -574,6 +574,10 @@ func (w *Watch) answered(m *nats.Msg) {
 	}
 	w.record.hears(member, resp.Server.ID, theirs, now)
 	if unread != nil {
+		if errors.Is(unread, errSwitchedOff) { // Its own stand still as they were last seen.
+			w.record.standsStill(w.record.own, true, now)
+			w.record.remains(theirs, now)
+		}
 		w.mu.Unlock()
 		return
 	}

@@ -47,7 +47,7 @@ func TestAStoppedCopyIsTheLastWholeOneUntilAnotherHoldsAsMuch(t *testing.T) {
 		"one was whole, and its streams are off": {b: other{is: copyLacking, last: last, up: long}, c: other{is: copyWhole, last: last, up: long, off: true},
 			want: []Last{{Stream: "S", Lacking: []string{"b"}, Untold: []string{"c"}}}},
 		"nobody was ever compared, and both are down": {b: other{silent: long, foreign: true}, c: other{silent: long, foreign: true},
-			want: []Last{{Stream: "S", Untold: []string{"b", "c"}, Down: []string{"b", "c"}}}},
+			want: []Last{{Stream: "S", Untold: []string{"b", "c"}}}},
 		"one is whole, up, and goes as far":            {b: other{is: copyLacking, last: last, up: long}, c: other{is: copyWhole, last: last, up: time.Second}},
 		"one is whole, and has taken on for long":      {b: other{silent: long}, c: other{is: copyWhole, last: last - 9, up: long}},
 		"this one is written":                          {mine: held("a", last, 1, last), b: other{is: copyLacking, last: last}, c: other{is: copyLacking, last: last}},
@@ -60,7 +60,8 @@ func TestAStoppedCopyIsTheLastWholeOneUntilAnotherHoldsAsMuch(t *testing.T) {
 			if tc.mine.group == "" {
 				tc.mine = stopped(held("a", last, 1, last))
 			}
-			r.full["S"] = map[peerID]fullness{}
+			// Both were there once this one stood still.
+			r.full["S"], r.groups["S"], r.still["S"] = map[peerID]fullness{}, ids("a", "b", "c"), now.Add(-time.Hour)
 			for member, o := range map[string]other{"b": tc.b, "c": tc.c} {
 				at := now.Add(-o.silent)
 				said := report{at: at, since: at.Add(-o.up), came: at.Add(-o.up), off: o.off, stood: map[string]time.Time{"S": at}}

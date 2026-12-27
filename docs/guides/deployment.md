@@ -864,9 +864,9 @@ What to do: look at the volume under `stream.store_dir`, and once it is well, re
 
 ##### Where the stopped copies may be the last whole ones
 
-A start writes the copies again, and can cut them down to what the others hold. So where another member that is up holds as much, the restart above goes. Where none is known to, nothing starts the node again by itself:
+A start writes the copies again, and can cut them down to what the others hold. So where another member that is up holds as much, the restart above goes. **A member that was away since counts for that only once its copy shows as many messages as before**, unless every other copy was whole: its start can have cut that one down too, to what a short leader holds. Where no member is known to hold as much, nothing starts the node again by itself:
 
-- **`crewlet fleet restart` and `crewlet fleet set` are refused**, and nothing is changed. The refusal says that these copies are the last whole ones, where every other member's was found to lack messages, or that they may be, where another one couldn't be compared or its node is down. If a node that is down could still tell, it says to start that one first.
+- **`crewlet fleet restart` and `crewlet fleet set` are refused**, and nothing is changed. The refusal says that these copies are the last whole ones, where every other member's was found to lack messages, or that they may be, where another one couldn't be compared or its node is down. If the start of a node that is down can still tell, it says to start that one first.
 - **A node that was told to restart, and whose copy stops while it finishes its work, stays**, and is listed with the same words as what it waits for.
 - **A node that would [go back to its settings from before](node-settings.md#changing-a-setting) stays on the changed ones**: for good where its copies are known to be the last whole ones, and for ten minutes where that can't be told. `/health` and the `stream_writes_stopped` alarm say so meanwhile, and when it goes.
 

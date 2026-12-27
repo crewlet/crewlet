@@ -16,9 +16,10 @@ type Last struct {
 	// which was before this one stood still. Untold is those of whose it can't be told whether they hold
 	// as much: where there is none of them, this copy is known to be the last whole one.
 	Lacking, Untold []string
-	// Down is those of Untold that don't answer, and New those that were seen whole and haven't been up
-	// for settledFor again: past that such a one counts, if it goes as far. NO OTHER WAIT TELLS MORE: a
-	// copy that stands still is compared with none, and a server that switched its streams off shows none.
+	// Down is those of Untold that don't answer and whose start can tell, without cutting their copy down
+	// first ([record.startTells]), and New those that were seen whole, haven't been up for settledFor again
+	// and may show it until then. NO OTHER WAIT TELLS MORE: a copy that stands still is compared with none,
+	// and a server that switched its streams off shows none.
 	Down, New []string
 }
 
@@ -52,24 +53,28 @@ func (r *record) lastOnes(own map[string]streamCopy, off bool, now time.Time) (o
 }
 
 // lastWhole is mine, this member's copy of stream, as a [Last], and false where it is none: a whole
-// one is up elsewhere that holds as much, or nobody else has any, so that no start cuts it.
+// one is up elsewhere that holds as much, or nobody else has any, so that no start cuts it. ONE WHOSE
+// MEMBER WAS AWAY SINCE IT WAS SEEN WHOLE is none of those until it shows it again ([record.doubts]).
 func (r *record) lastWhole(stream string, mine streamCopy, now time.Time) (Last, bool) {
 	var lacking, untold, down, fresh []peerID
 	for _, member := range mine.members {
 		if member == r.self {
 			continue
 		}
-		is := r.told(pair{stream, member})
-		if is == copyLacking {
+		p := pair{stream, member}
+		if r.told(p) == copyLacking {
 			lacking = append(lacking, member)
 			continue
 		}
-		switch {
+		doubt, cut := r.cut[p]
+		switch whole := r.countsWhole(p); {
 		case r.away(member, now):
-			down = append(down, member)
-		case is == copyWhole && r.goesAsFar(stream, member, mine.last, now):
+			if r.startTells(p, len(mine.members)) {
+				down = append(down, member)
+			}
+		case whole && r.goesAsFar(stream, member, mine.last, now):
 			return Last{}, false
-		case is == copyWhole && now.Sub(r.said[member].since) < r.settled:
+		case (whole || cut && !doubt.told) && now.Sub(r.said[member].since) < r.settled:
 			fresh = append(fresh, member)
 		}
 		untold = append(untold, member)

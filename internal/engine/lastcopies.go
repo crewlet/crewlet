@@ -25,7 +25,7 @@ type LastCopies struct {
 	Streams int `json:"streams"`
 	// Lacking is the members whose copies of them are known to lack messages, and Untold those of whose
 	// it can't be told: none where the node's own are known to be the last ones. Down and New are those of
-	// Untold that would have to be up, and for longer, to be told of.
+	// Untold that can still be told of: once they are started, and once they have been up for longer.
 	Lacking []string `json:"lacking,omitempty"`
 	Untold  []string `json:"untold,omitempty"`
 	Down    []string `json:"down,omitempty"`
@@ -121,8 +121,9 @@ func (l *LastCopies) Risk() string {
 
 // Hint is what to do about it.
 //
-// WHERE A MEMBER IS DOWN ITS START IS THE WHOLE OF IT, for that may show that nothing is lost. The store is
-// copied where no wait tells more, and for reading alone (docs/guides/deployment.md, The old blocks).
+// WHERE THE START OF A MEMBER THAT IS DOWN CAN TELL, THAT IS THE WHOLE OF IT, for it may show that nothing is
+// lost. One whose own copy that start may cut down isn't named. The store is copied where no wait tells more,
+// and for reading alone (docs/guides/deployment.md, The old blocks).
 func (l *LastCopies) Hint() string {
 	if waits := l.Waits(); waits != "" {
 		return waits
