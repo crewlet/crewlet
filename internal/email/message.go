@@ -186,13 +186,14 @@ type Party struct {
 	Proof string
 }
 
-// Target is whom an address of the company's stands for. One of its fields is set.
+// Target is whom an address of the company's stands for: an agent, or an email of ours.
 type Target struct {
-	// Agent is the handle of the agent whose address it is.
+	// Agent is the handle of the agent who gets what is written to the address.
 	Agent string
-	// Postmaster is set for the names that reach whoever looks after the domain.
+	// Postmaster is set for the names that reach whoever looks after the domain, which is
+	// the Agent that the company named for them.
 	Postmaster bool
-	// Returned is the email of ours whose return address it is.
+	// Returned is the email of ours whose return address it is. No agent is named then.
 	Returned uuid.UUID
 }
 
@@ -310,8 +311,11 @@ type Message struct {
 	Tries, Rewrites int
 	// At is when it came or was written. Due is when somebody has to look at it again,
 	// and zero for one that is at rest. AnswerBy is when whoever wrote it has to have
-	// heard something.
+	// heard something, and zero once nobody waits for that.
 	At, Due, AnswerBy time.Time
+	// Late is one whose AnswerBy has passed, by the clock of the book. What is to be done
+	// for it is the fixed sentence, and no longer a wake.
+	Late bool
 }
 
 // Source is something an agent read before it wrote an email.
@@ -348,7 +352,7 @@ type Draft struct {
 	Agent   string
 	Subject string
 	// To is whom it goes to where it answers nobody.
-	To   mailtext.Address
+	To   Party
 	Body Body
 }
 
@@ -409,6 +413,10 @@ type Used struct {
 	Used, Held, Ceiling int
 	Until               time.Time
 }
+
+// MessageID is the Message-ID of the email of ours with this id, without its brackets. An
+// answer names it, and that is how the answer finds the thread it belongs to.
+func MessageID(id uuid.UUID, domain string) string { return id.String() + "@" + domain }
 
 // refSigns are Crockford's 32: digits and capitals without I, L, O and U, so that a sign
 // read out on the phone is not taken for another.

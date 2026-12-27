@@ -77,3 +77,17 @@ func TestARefusalsSignsCanBeReadOut(t *testing.T) {
 		refs[ref] = id
 	}
 }
+
+// AN ANSWER FINDS ITS THREAD BY THE ID IT NAMES, so the same email has the same one each
+// time it is composed, and it is one that a header line takes as it stands.
+func TestAnEmailOfOursHasOneMessageID(t *testing.T) {
+	t.Parallel()
+	id := uuid.MustParse("019b5f7e-6c00-7abc-8def-0123456789ab")
+	got := email.MessageID(id, "agents.example.com")
+	if got != "019b5f7e-6c00-7abc-8def-0123456789ab@agents.example.com" || got != email.MessageID(id, "agents.example.com") {
+		t.Errorf("the id is %q", got)
+	}
+	if other := email.MessageID(uuid.MustParse("019b5f7e-6c00-7abc-8def-0123456789ac"), "agents.example.com"); other == got {
+		t.Error("two emails have one id")
+	}
+}
