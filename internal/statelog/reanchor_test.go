@@ -581,6 +581,22 @@ func TestAReanchorThatWouldSplitTheFleetIsRefused(t *testing.T) {
 		strings.Contains(said, " -force`") {
 		t.Errorf("where each is past the other on deleted logs the refusal says %q, want one emptied", said)
 	}
+	// AN EVICTION THAT NOBODY CAN TELL ABOUT, that log's floor being unread, is named with that doubt.
+	doubt := func(streams string) string {
+		return "The floor that the trim published of " + streams + " couldn't be read"
+	}
+	unread := statelog.ReanchoredElsewhere{Stream: "OTHER", Peer: "node-2", Needs: true, FloorUnread: true}
+	blind := restored(unread, statelog.ReanchoredElsewhere{Stream: "THIRD", Peer: "node-2", Needs: true})
+	if said := says(blind); !strings.Contains(said, doubt("OTHER")) || !strings.Contains(said, "Ask again in a minute") {
+		t.Errorf("with the other log's floor unread the refusal says %q, want that said", said)
+	}
+	blind.Diverged, blind.LastSeq, blind.FloorUnread, blind.Abandoned = false, blind.Position+5, true, 2
+	if said := says(blind); !strings.Contains(said, doubt(probeStream+" and OTHER")) {
+		t.Errorf("with both floors unread the refusal says %q, want both logs named", said)
+	}
+	if strings.Contains(needs, "couldn't be read") {
+		t.Errorf("with every floor read the refusal says %q", needs)
+	}
 	// WHERE THIS NODE CAN EVICT NOBODY on either log the force flag goes on, never where it can on one.
 	stuck := statelog.ReanchoredElsewhere{Stream: "OTHER", Peer: "node-2", Needs: true, OffLog: true}
 	if _, err := statelog.PermitReanchor(restored(stuck), force); err != nil {

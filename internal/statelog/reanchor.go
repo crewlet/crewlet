@@ -405,18 +405,28 @@ func (in ReanchorInputs) belowFloor() bool {
 }
 
 // unfloored is refusal, which sends the operator to evict a peer, saying that nobody can tell whether a node can:
-// the trim's floor couldn't be read, and an eviction is refused until it can.
+// the trim's floor of this log, or of another that the peer re-anchored, couldn't be read, and an eviction is refused
+// there until it can.
 func (in ReanchorInputs) unfloored(refusal error) error {
 	var told *Telling
+	var logs []words.Said
+	for _, e := range in.Elsewhere {
+		if log := words.Said(e.Stream); e.FloorUnread && !slices.Contains(logs, log) {
+			logs = append(logs, log)
+		}
+	}
 	// Of those that the log still holds a word on, an eviction asks for no floor ([ReanchorInputs.evicts]).
 	known := in.Out == "" && len(in.ReanchoredPeers) > 0 && !slices.ContainsFunc(in.ReanchoredPeers,
 		func(node string) bool { return !slices.Contains(in.Gated, node) })
-	if !in.FloorUnread || in.evictsNobody() || known || !errors.As(refusal, &told) {
+	if in.FloorUnread && !in.evictsNobody() && !known {
+		logs = append([]words.Said{words.Said(in.Stream)}, logs...)
+	}
+	if len(logs) == 0 || !errors.As(refusal, &told) {
 		return refusal
 	}
-	return &Telling{Say: fmt.Sprintf("%s. The floor that the trim published couldn't be read, so nothing says which node "+
-		"can still write an eviction there. Ask again in a minute, before you evict one", strings.TrimSuffix(told.Say, ".")),
-		Err: told.Err}
+	return &Telling{Say: fmt.Sprintf("%s. The floor that the trim published of %s couldn't be read, so nothing says which "+
+		"node can still write an eviction there. Ask again in a minute, before you evict one",
+		strings.TrimSuffix(told.Say, "."), words.And(logs)), Err: told.Err}
 }
 
 // Next is the generation a reanchor opens: the one after every one this domain has used, an
@@ -518,6 +528,10 @@ type ReanchoredElsewhere struct {
 	// may take what they would read next and it holds no word on Peer. OffLog is whether a restore left it
 	// behind them ([ReanchorInputs.offLog]).
 	Trimmed, OffLog bool
+
+	// FloorUnread is that the trim's floor of that log couldn't be read, so that nothing says whether an eviction
+	// of Peer would be taken there. Not set where the log holds a word on Peer, or where Trimmed or OffLog is.
+	FloorUnread bool
 }
 
 // Splitting is the refusal no flag waives but where [ReanchorInputs.goesOn], nil where
@@ -528,6 +542,22 @@ type ReanchoredElsewhere struct {
 // WHERE THERE IS NOTHING TO RE-ANCHOR the first is left to [ReanchorInputs.Case], whose
 // refusal names those peers itself.
 func (in ReanchorInputs) Splitting() error {
+	if splitting := in.splitting(); splitting != nil {
+		return in.unfloored(in.withCameBack(splitting))
+	}
+	return nil
+}
+
+// Refused is refused, [ReanchorInputs.Case]'s, with what isn't known of the peers whose eviction it names.
+func (in ReanchorInputs) Refused(refused error) error {
+	if len(in.ReanchoredPeers) == 0 {
+		return refused
+	}
+	return in.unfloored(in.withCameBack(refused))
+}
+
+// splitting is [ReanchorInputs.Splitting] without what isn't known of the evictions it names.
+func (in ReanchorInputs) splitting() error {
 	if !in.ClaimsIdentity {
 		return nil
 	}
@@ -1428,10 +1458,7 @@ func (in ReanchorInputs) permit(guard ReanchorGuard) (ReanchorPlan, error) {
 		return ReanchorPlan{}, refusal // the rest would send each to the other
 	}
 	if err != nil {
-		if refusal := in.withCameBack(err); len(in.ReanchoredPeers) > 0 {
-			return ReanchorPlan{}, in.unfloored(refusal) // it names their eviction
-		}
-		return ReanchorPlan{}, err
+		return ReanchorPlan{}, in.Refused(err)
 	}
 	if guard.Force {
 		// BEFORE ANY QUESTION ABOUT RECORDS: no answer to one lets it go on.
@@ -1447,7 +1474,7 @@ func (in ReanchorInputs) permit(guard ReanchorGuard) (ReanchorPlan, error) {
 		return ReanchorPlan{}, in.losing(discards)
 	}
 	if refusal := in.Splitting(); refusal != nil && (!guard.Force || !in.goesOn()) {
-		return ReanchorPlan{}, in.unfloored(in.withCameBack(refusal))
+		return ReanchorPlan{}, refusal
 	}
 	if which == ReanchorReplaced {
 		return in.permitFollowing(guard)

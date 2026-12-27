@@ -62,7 +62,7 @@ func (e *Engine) reanchoredElsewhere(ctx context.Context, on *runningLog) ([]sta
 			continue
 		}
 		stats, stance := live[other.domain.Name()], other.runner.Stance()
-		shut, but, err := c.log.shutBelow(ctx, other, stats, stance)
+		shut, unfloored, but, err := c.log.shutBelow(ctx, other, stats, stance)
 		if err != nil {
 			return nil, unread(err, other)
 		}
@@ -72,10 +72,12 @@ func (e *Engine) reanchoredElsewhere(ctx context.Context, on *runningLog) ([]sta
 			if err != nil {
 				return nil, reanchorUnread(err, "whether %s holds records %s lost couldn't be read", peer, on.spec.Name)
 			}
-			out = append(out, statelog.ReanchoredElsewhere{Stream: other.spec.Name, Peer: peer, Needs: holds,
+			elsewhere := statelog.ReanchoredElsewhere{Stream: other.spec.Name, Peer: peer, Needs: holds,
 				Behind: c.log.aheadOf(rows, peer, created), Level: stands.level, Deleted: stands.deleted,
 				Trimmed: rebuilt.Trimmed || shut && (rebuilt.Out != "" || !slices.Contains(but, peer)),
-				OffLog:  leftBehindBy(stats, stance, other.runner.Diverged())})
+				OffLog:  leftBehindBy(stats, stance, other.runner.Diverged())}
+			elsewhere.FloorUnread = unfloored && !slices.Contains(but, peer) && !elsewhere.Trimmed && !elsewhere.OffLog
+			out = append(out, elsewhere)
 		}
 	}
 	return out, nil
@@ -212,25 +214,25 @@ func peerHoldsPast(ctx context.Context, on *runningLog, rows []coord.NodePositio
 
 // shutBelow is whether running's log, as log has it, takes no eviction from the rows at stance, an empty database's
 // among them: it begins past the next record they would read, or a trim may take that one. There it does take one of
-// the nodes in but, of whom it still holds a word ([statelog.ReanchorInputs]). A floor that can't be read says neither.
+// the nodes in but, of whom it still holds a word ([statelog.ReanchorInputs]). A floor that can't be read says neither,
+// which is unfloored: -force isn't offered then, and what the other logs say is still told.
 func (s *stateLog) shutBelow(ctx context.Context, running *runningLog, log jetstream.LogStats,
-	stance statelog.Stance) (shut bool, but []string, err error) {
+	stance statelog.Stance) (shut, unfloored bool, but []string, err error) {
 
 	if !stance.KeyedTo.IsZero() && !sameStream(stance.KeyedTo, log.CreatedAt) {
-		return false, nil, nil
+		return false, false, nil, nil
 	}
 	if !statelog.Replayable(stance.At.Seq, log.FirstSeq) {
-		return true, nil, nil
+		return true, false, nil, nil
 	}
 	name := running.domain.Name()
 	floor, published, floorErr := readFloorsOf(ctx, s.fleet, []string{name}).row(name)
-	if floorErr != nil || !published ||
-		trimOf(floor, log, s.nodeID).Evicts(stance.At.Generation, stance.At.Seq, log.FirstSeq) {
-		//nolint:nilerr // Unread, -force isn't offered here, and what the other logs say is still told.
-		return false, nil, nil
+	if floorErr == nil && (!published ||
+		trimOf(floor, log, s.nodeID).Evicts(stance.At.Generation, stance.At.Seq, log.FirstSeq)) {
+		return false, false, nil, nil
 	}
 	but, err = s.gatedOn(ctx, running)
-	return true, but, err
+	return floorErr == nil, floorErr != nil, but, err
 }
 
 // leftBehindBy is whether a restore left the log behind the rows at stance

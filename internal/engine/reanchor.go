@@ -1022,7 +1022,7 @@ func (e *Engine) ReanchorStatusWithin(ctx context.Context, stream string, within
 		return view, nil
 	}
 	if view.Case, view.Cursor, err = in.Case(); err != nil {
-		view.Refusal = toldOrError(err)
+		view.Refusal = toldOrError(in.Refused(err))
 	}
 	if discarding := in.Discarding(); discarding != nil {
 		view.Discards, view.Gone, view.Discarding = in.Unheld, in.Gone(), toldOrError(discarding)
