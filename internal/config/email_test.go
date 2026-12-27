@@ -3,6 +3,8 @@ package config_test
 import (
 	"encoding/json"
 	"fmt"
+	"os"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"strconv"
@@ -13,6 +15,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/email"
+	"github.com/crewlet/crewlet/internal/sourcetree"
 )
 
 // emailCompany is a company with email on and everything it runs with, and nothing else.
@@ -181,9 +184,9 @@ func TestEmailOnAsksForEverythingItRunsWith(t *testing.T) {
 }
 
 // THIS VERSION REFUSES EMAIL ITSELF, AND NOTHING ELSE OF A COMPANY THAT HAS ALL OF IT,
-// and says so wherever an administrator reads about the switch: the refusal, its words
-// for a person, the setting's own. A revision that holds it all the same (a peer of
-// another version wrote it) runs without email.
+// and says so wherever somebody reads about the switch: the refusal's words for a person,
+// the setting's own, the docs and the package's doc. A revision that holds it all the
+// same (a peer of another version wrote it) runs without email.
 //
 // Mutation: turn config's emailRuns on, and what still says that email can't run is
 // named here.
@@ -204,11 +207,22 @@ func TestThisVersionRefusesToTurnEmailOn(t *testing.T) {
 		said += p.Said
 	}
 	field, _ := reflect.TypeFor[config.Email]().FieldByName("Enabled")
-	for where, text := range map[string]string{
+	texts := map[string]string{
 		"the refusal's words for a person": said, "the setting's description": field.Tag.Get("desc"),
+	}
+	for _, page := range []string{
+		"docs/concepts/email.md", "docs/getting-started/configuration.md", "docs/index.md", "internal/email/email.go",
 	} {
+		raw, err := os.ReadFile(filepath.Join(sourcetree.Root(t), filepath.FromSlash(page)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		// One line, since a sentence wraps where its page does, in Go behind slashes.
+		texts[page] = strings.Join(strings.Fields(strings.ReplaceAll(string(raw), "\n//", "\n")), " ")
+	}
+	for where, text := range texts {
 		if says := strings.Contains(text, "his version of Crewlet can't run email yet"); says == config.EmailRuns {
-			t.Errorf("%s: %q says that email can't run: %t, and it can: %t", where, text, says, config.EmailRuns)
+			t.Errorf("%s says that email can't run: %t, and it can: %t", where, says, config.EmailRuns)
 		}
 	}
 	if parsed(t, "name: Acme").EmailOn() {
