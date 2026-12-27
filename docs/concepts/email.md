@@ -36,6 +36,29 @@ Some names have a meaning of their own at a mail domain, so while email is on no
 
 `contact` is where somebody turns when their email went wrong. It is a page on the web, or an address some other mail server takes mail for, since the agents' own is what didn't work.
 
+## What is turned away
+
+Fixed rules judge an email that comes in before any model reads it. The other mail server waits meanwhile, so whoever is turned away gets the reason from their own mail program, with your `contact`.
+
+| | Refused |
+|---|---|
+| Address | one that doesn't exist. The fifth ends the connection |
+| Proof | an email whose `From` domain neither SPF nor DKIM proves |
+| Your own domains | one of theirs without both proofs |
+| The agents' domain | every email that says it is from there: no agent's email comes in from outside |
+| Form | a broken email, one without exactly one writer, one over 25 MB |
+| Files | a program, a script, an Office file with macros, an archive with a password |
+| Bulk | a newsletter, mass mail or an automatic notice, unless it answers an agent's email |
+| Repeat | a writer of whom the checks stopped three emails in 30 days, for seven days |
+
+**What nobody can tell is never a no.** Where a DNS server is silent, a model can't be asked or a limit is reached, the other server is told to try again later, and keeps the email until then. So it is when an email has no answer after 25 seconds. A check that takes longer goes on, and the next try finds its word.
+
+An automatic reply wakes no agent. Neither does the notice of a mail server that an agent's email did not arrive. Such a notice needs no proof, since each email an agent sends has a return address of its own that nobody can guess.
+
+One mail server takes 200 connections at once, 10 of them from one network (256 addresses of IPv4, a /64 of IPv6), and 30 new ones a minute from it. It checks 12 emails at once, two of one network. A writer no agent has answered yet never gets the last free place.
+
+What is only odd turns nobody away. The checks are told of it: hidden text, a link that opens another site than it names, a domain that looks like yours, a mail server without a proper name.
+
 ## The checks
 
 `checks.model` reads every email, in and out, before it goes any further. An email is refused only where `checks.second_model` agrees, so one model alone turns nobody away. Each is an entry or a [fleet](llm-fleets.md) on a harness that runs with [no tool of its own](../getting-started/configuration.md#ask-crewlet), and the two share no entry. What tricks one model often tricks others from the same maker, so two of one maker's bring a warning.
