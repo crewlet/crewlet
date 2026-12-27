@@ -130,10 +130,10 @@ func reapSource(t *testing.T, e *Engine, fleet trashreap.Reports, at time.Time,
 	// Every retention-bound store is a Termed source of this one reaper.
 	if !slices.Equal(names, []string{"pages", artifactsdomain.Domain{}.Name(),
 		assistantdomain.Domain{}.Name(), executordomain.Domain{}.Name(),
-		accessdomain.Domain{}.Name(), atlasdomain.Domain{}.Name()}) {
+		accessdomain.Domain{}.Name(), atlasdomain.Domain{}.Name(), "email", "email-stopped"}) {
 		t.Fatalf("the node arms the sources %v, want the knowledge base's, the "+
-			"artifacts', the assistant's, the executor sessions', the access log's "+
-			"and the atlas's", names)
+			"artifacts', the assistant's, the executor sessions', the access log's, "+
+			"the atlas's and the emails' two", names)
 	}
 	for _, got := range report.Sources {
 		if got.Source == source {

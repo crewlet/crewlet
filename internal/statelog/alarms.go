@@ -114,6 +114,12 @@ const (
 	// inside a maintenance window. A full bucket refuses only uploads.
 	ObjectsHeadroomAlarmFraction = 2 * HeadroomAlarmFraction
 
+	// EmailSpaceAlarmFraction is how much of the room for the files of agents'
+	// emails may be used, or of the half that new writers have, before an operator
+	// is told: four fifths, as of the bucket ([ObjectsHeadroomAlarmFraction]),
+	// since what makes room is the same.
+	EmailSpaceAlarmFraction = 1 - ObjectsHeadroomAlarmFraction
+
 	// HarnessMemoryAlarmFraction is how much of either bound on the harness
 	// memory that waits may be used before an operator is told. Past the bound a
 	// run's memory is dropped, and a seat uses up the fifth left over in about
@@ -339,6 +345,7 @@ const (
 
 	KindObjectsBucketNearCeiling  Kind = "objects_bucket_near_ceiling"
 	KindObjectsBucketRaiseRefused Kind = "objects_bucket_raise_refused"
+	KindEmailSpaceNearLimit       Kind = "email_space_near_limit"
 	KindHarnessMemoryHeldUp       Kind = "harness_memory_held_up"
 	KindObjectiveBurn             Kind = "objective_burn"
 	KindClockSkew                 Kind = "clock_skew"
@@ -634,6 +641,13 @@ type Reading struct {
 	// fleet on S3, which reserves nothing. A zero MaxBytes is "not measured",
 	// never "full".
 	ObjectsBucketBytes, ObjectsBucketMaxBytes int64
+
+	// EmailSpaceBytes is how many bytes the files of all emails take,
+	// EmailSpaceNewBytes those of new writers among them, and EmailSpaceMaxBytes
+	// what all may, new writers half of it: as the collector's duty holder last
+	// read them, zero on every other node and while the company's agents have no
+	// email.
+	EmailSpaceBytes, EmailSpaceNewBytes, EmailSpaceMaxBytes int64
 
 	// HarnessMemoryWaits is how many captures of harness memory wait for a node
 	// to apply them, HarnessMemoryBytes what they store, HarnessMemoryMaxBytes
@@ -1993,6 +2007,27 @@ var table = []rule{
 			"where it cannot. Or move the files to an S3-compatible bucket with `crewlet " +
 			"objects migrate -to s3` (see docs/concepts/object-store.md), or let the collector " +
 			"remove the files nothing names any more (Settings, File storage, shows what it holds).",
+	},
+	{
+		kind:  KindEmailSpaceNearLimit,
+		title: "Space for emails is almost full",
+		person: "Once it is full, whoever writes to an agent has to try again later. " +
+			"Give file storage more room.",
+		fires: func(r Reading) (string, bool) {
+			used := EmailSpaceAlarmFraction * float64(r.EmailSpaceMaxBytes)
+			return fmt.Sprintf("the files of agents' emails take %s of the %s they may, and those of new "+
+					"writers %s of their half", bytesHuman(r.EmailSpaceBytes), bytesHuman(r.EmailSpaceMaxBytes),
+					bytesHuman(r.EmailSpaceNewBytes)),
+				r.EmailSpaceMaxBytes > 0 &&
+					(float64(r.EmailSpaceBytes) >= used || float64(r.EmailSpaceNewBytes) >= used/2)
+		},
+		remedy: "Once the room is full every new email is answered with \"try again later\", and an agent " +
+			"cannot save an answer; past their half, new writers are. The room is a fifth of the file " +
+			"store. Raise `store.objects.nats_max_bytes` and restart a data node, or have whatever runs " +
+			"the engine raise the company's `max_storage_bytes` where that is less. On an S3-compatible " +
+			"bucket without that limit the room is 10 GiB, and a limit sets it (see docs/concepts/email.md). " +
+			"Nothing is deleted to make room: an email goes a year after it came, and one that reached " +
+			"nobody after thirty days.",
 	},
 	{
 		// A day old, either bound at four fifths (a seat's own is what one seat

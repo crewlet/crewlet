@@ -231,6 +231,9 @@ var alarmMeaning = map[Kind]string{
 	KindObjectsBucketNearCeiling: "The fleet's own object bucket on the broker holds " +
 		"more than four fifths of the bytes it reserves. A full bucket refuses every " +
 		"upload, though nothing else on the broker is affected.",
+	KindEmailSpaceNearLimit: "The files of agents' emails take four fifths of the room they " +
+		"have, or those of new writers four fifths of their half. Raised by the node that holds " +
+		"the object collector's duty, while the company's agents have email.",
 	KindHarnessMemoryHeldUp: "What seats' harnesses remembered waits because it cannot be " +
 		"applied, and has for a day, or uses four fifths of what may wait: 32 jobs or 8 MiB " +
 		"of one seat and harness, or the company's bound, 64 MiB to 251 MiB by its agent " +

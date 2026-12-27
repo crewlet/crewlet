@@ -381,6 +381,11 @@ func TestEveryAlarmFiresOnItsConditionAndOnNothingElse(t *testing.T) {
 			statelog.Reading{ObjectsBucketBytes: 9 << 30, ObjectsBucketMaxBytes: 10 << 30},
 			"holds 9.0 GiB of its 10.0 GiB reservation",
 		},
+		"the files of emails near the room they have": {
+			statelog.KindEmailSpaceNearLimit,
+			statelog.Reading{EmailSpaceBytes: 9 << 28, EmailSpaceNewBytes: 1 << 28, EmailSpaceMaxBytes: 10 << 28},
+			"take 2.2 GiB of the 2.5 GiB they may, and those of new writers 256.0 MiB of their half",
+		},
 		"harness memory that waits near its bound": {
 			statelog.KindHarnessMemoryHeldUp,
 			statelog.Reading{HarnessMemoryWaits: 27, HarnessMemoryBytes: 2 << 20, HarnessMemoryMaxBytes: 64 << 20,
@@ -1900,6 +1905,26 @@ func TestTheBucketAlarmFiresAtTwiceALogsHeadroom(t *testing.T) {
 		}), statelog.KindObjectsBucketNearCeiling)
 		if fired != c.fires {
 			t.Errorf("%d MiB of %d MiB: fired %v, want %v", c.bytes, c.max, fired, c.fires)
+		}
+	}
+}
+
+// THE EMAILS' ALARM FIRES AT FOUR FIFTHS OF THE ROOM, OR OF NEW WRITERS' HALF, which is full
+// first where strangers write the most; and not where nobody has email.
+//
+// Mutation: judge one of the two alone, or new writers against the whole room.
+func TestTheEmailSpaceAlarmFiresBeforeEitherRoomIsFull(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		all, ofNew, may int64
+		fires           bool
+	}{
+		{79, 39, 100, false}, {80, 0, 100, true}, {41, 40, 100, true}, {100, 0, 100, true}, {5, 5, 0, false}, {0, 0, 0, false},
+	} {
+		_, fired := find(statelog.Evaluate(statelog.Reading{EmailSpaceBytes: c.all << 20, EmailSpaceNewBytes: c.ofNew << 20,
+			EmailSpaceMaxBytes: c.may << 20}), statelog.KindEmailSpaceNearLimit)
+		if fired != c.fires {
+			t.Errorf("%d MiB, %d of new writers, of %d MiB: fired %v, want %v", c.all, c.ofNew, c.may, fired, c.fires)
 		}
 	}
 }

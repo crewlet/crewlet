@@ -308,6 +308,34 @@ func (r *workRetirements) fail(err error) {
 	r.failure = err
 }
 
+// emailErasures is the book of all emails as a retirement reaches it: how many each seat has,
+// and what the retirement had done when it was asked to delete them. It can be made to fail.
+type emailErasures struct {
+	mu      sync.Mutex
+	kept    map[uuid.UUID]int
+	calls   []runRetirement
+	runs    []int
+	failure error
+	h       *mailboxHarness
+}
+
+func (e *emailErasures) erase(_ context.Context, seat uuid.UUID, _ string) error {
+	seen, ended := e.h.observeRetirement(seat), len(e.h.runs.recorded())
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.calls, e.runs = append(e.calls, seen), append(e.runs, ended)
+	if e.failure == nil {
+		delete(e.kept, seat)
+	}
+	return e.failure
+}
+
+func (e *emailErasures) of(handle string) int {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.kept[seatID(handle)]
+}
+
 type mailboxHarness struct {
 	t       *testing.T
 	records *coordmem.Fleet
@@ -320,6 +348,7 @@ type mailboxHarness struct {
 	work     *workRetirements
 	runs     *runRetirements
 	sessions *sessionRetirements
+	emails   *emailErasures
 	m        *maintenance.Mailboxes
 	// builds numbers every Mailboxes this harness makes, so each claims
 	// seat leases under an owner of its own, as each process does.
@@ -343,7 +372,9 @@ func newMailboxHarness(t *testing.T, tune func(*maintenance.MailboxOptions)) *ma
 		t: t, records: coordmem.NewFleet(), queue: &gatedQueue{Queue: q},
 		leases: &coordmem.Backend{}, roster: &roster{}, runs: runs,
 		work: &workRetirements{runs: runs}, sessions: &sessionRetirements{runs: runs},
+		emails: &emailErasures{kept: map[uuid.UUID]int{seatID("swe"): 3, seatID("qa"): 2}},
 	}
+	h.emails.h = h
 	h.records.Clock = h.registryNow
 	h.setRegistry(base)
 	h.m = h.build(tune)
@@ -368,6 +399,7 @@ func (h *mailboxHarness) build(tune func(*maintenance.MailboxOptions)) *maintena
 		Work:         h.work.retire,
 		Runs:         h.runs.retire,
 		Sessions:     h.sessions.retire,
+		Emails:       h.emails.erase,
 		Owner:        fmt.Sprintf("retirement-%d", h.builds.Add(1)),
 		LeaseTTL:     harnessLeaseTTL,
 		RegisterPoll: 5 * time.Millisecond,
@@ -1578,6 +1610,38 @@ func TestARetirementThatCannotRemoveTheSeatsSessionsIsRetried(t *testing.T) {
 	}
 }
 
+// A SEAT'S EMAILS GO WITH ITS MAILBOX: once its runs are ended, so that none writes another,
+// and before anything that a retry could not find again. So whoever is given the address later
+// finds both or neither. Where they can't be deleted, the mailbox stays as well.
+//
+// Mutation: delete the emails after the subscriptions, or go on where they could not be.
+func TestASeatsEmailsGoWithItsMailbox(t *testing.T) {
+	h := newMailboxHarness(t, nil)
+	h.removed()
+	h.mustTick(base.Add(grace - time.Minute))
+	if h.emails.of("swe") != 3 || len(h.emails.calls) != 0 {
+		t.Fatalf("inside the grace period the seat has %d emails left", h.emails.of("swe"))
+	}
+	away := errors.New("the log of emails takes no write")
+	h.emails.failure = away
+	if _, err := h.tick(h.m, base.Add(grace+time.Minute)); !errors.Is(err, away) {
+		t.Fatalf("tick = %v, want why the emails are still there", err)
+	}
+	if rec, found := h.record("swe"); !found || rec.Retiring || !h.exists(inbox("swe"), inboxGroup("swe")) {
+		t.Fatalf("the seat's mailbox went without its emails: %+v (found %v)", rec, found)
+	}
+	h.emails.failure = nil
+	if n := h.mustTick(base.Add(grace + time.Hour)); n != 1 || h.emails.of("swe") != 0 || h.emails.of("qa") != 2 {
+		t.Errorf("the retry retired %d mailboxes and left the seat %d emails, and another %d", n, h.emails.of("swe"), h.emails.of("qa"))
+	}
+	for i, seen := range h.emails.calls {
+		if !seen.inboxThere || seen.claimable || h.emails.runs[i] != i+1 {
+			t.Errorf("emails were deleted with the seat's mailbox there %v, the seat free to claim %v and %d runs ended",
+				seen.inboxThere, seen.claimable, h.emails.runs[i])
+		}
+	}
+}
+
 // observeRetirement is what a run retirement can see of the seat it is ending
 // the runs of: whether the seat's inbox and control subscription are still
 // there, and whether another node could claim the seat — all asked by the
@@ -1911,7 +1975,7 @@ func TestNewMailboxesNamesEveryMissingDependency(t *testing.T) {
 		t.Fatal("NewMailboxes accepted no dependencies")
 	}
 	for _, field := range []string{"Records", "Queue", "Leases", "Owner", "LeaseTTL", "Roster", "Work",
-		"Runs", "Sessions"} {
+		"Runs", "Sessions", "Emails"} {
 		if !strings.Contains(err.Error(), "MailboxOptions."+field) {
 			t.Errorf("the error does not name %s: %v", field, err)
 		}
