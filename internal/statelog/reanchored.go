@@ -163,14 +163,14 @@ func EarlierOpeners(ctx context.Context, db ReadEstate, cp Checkpoint) ([]Opener
 // LostWith is which of earlier, cp's [EarlierOpeners], a log that ends at last lost along
 // with cp's own, the newest first. A copy that kept one kept all before it.
 func LostWith(ctx context.Context, log CheckpointLog, cp Checkpoint, earlier []Opener, last uint64,
-	removed RemovedOf) ([]Opener, error) {
+	trim TrimWord) ([]Opener, error) {
 
 	for i, opener := range earlier {
 		if pastEnd(opener.Seq, last) {
 			continue
 		}
 		cp.Opener = opener
-		if _, another, err := CheckpointDiverged(ctx, log, cp, removed); err != nil || !another {
+		if _, another, err := CheckpointDiverged(ctx, log, cp, trim); err != nil || !another {
 			return earlier[:i], err
 		}
 	}

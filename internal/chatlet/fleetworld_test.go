@@ -379,11 +379,17 @@ type fleetWorld struct {
 	// register no more: their rows there stay as they were.
 	floor fleetStands
 	quiet map[string]bool
-	// floorBy published it, floors is every one before, floorUnread that a verb can't read it, and
+	// floorBy published it, floors is every one before, floorUnread why a verb can't read it, and
 	// floorStays that a restore of the log leaves it: a whole broker's brings back that of the copy.
-	floorBy                 string
-	floors                  []fleetFloor
-	floorUnread, floorStays bool
+	floorBy     string
+	floors      []fleetFloor
+	floorUnread error
+	floorStays  bool
+	// floorSilent is a trim whose row doesn't say which record it removed last, and floorDown a store
+	// that can't be asked.
+	floorSilent, floorDown bool
+	// floorAsked is told each time that such a store is asked.
+	floorAsked func()
 	// runs is every node a re-anchor finds running beside it, and seenUnread that it can't tell.
 	runs       map[string]bool
 	seenUnread bool
@@ -482,6 +488,7 @@ func (n *fleetNode) build() {
 		Fetch: &fleetFetch{l: w.log}, Log: w.log, Node: n.db, DB: n.estate, Checkpoint: cp.At,
 		CheckpointKeyedTo: cp.KeyedTo, CheckpointStoredAt: cp.StoredAt, NewestStoredAt: cp.NewestAt,
 		CheckpointOpener: cp.Opener, StreamCreatedAt: created, NodeID: n.id,
+		Removed: w.removed,
 		OnDrained: func() {
 			select {
 			case n.drained <- struct{}{}:
@@ -995,7 +1002,7 @@ func (n *fleetNode) inputs(ctx context.Context) (statelog.ReanchorInputs, error)
 	cp, _ := n.checkpoint(ctx)
 	in := statelog.ReanchorInputs{Node: n.id, Stream: spec.Name, StreamCreatedAt: created, KeyedTo: cp.KeyedTo,
 		FirstSeq: first, LastSeq: last, Generation: cp.At.Generation, Position: cp.At.Seq, ClaimsIdentity: true, RegisterReadable: !w.unread}
-	if _, in.Diverged, err = statelog.CheckpointDiverged(ctx, w.log, cp, nil); err != nil {
+	if _, in.Diverged, err = statelog.CheckpointDiverged(ctx, w.log, cp, w.trimWord()); err != nil {
 		return in, err
 	}
 	onLog := !in.Diverged
@@ -1003,7 +1010,7 @@ func (n *fleetNode) inputs(ctx context.Context) (statelog.ReanchorInputs, error)
 	if in.Opener = cp.Opener.Seq; in.Opener > 0 {
 		stands := cp
 		stands.Opener = statelog.Opener{}
-		_, another, err := statelog.CheckpointDiverged(ctx, w.log, stands, nil)
+		_, another, err := statelog.CheckpointDiverged(ctx, w.log, stands, w.trimWord())
 		if err != nil {
 			return in, err
 		}
@@ -1012,7 +1019,7 @@ func (n *fleetNode) inputs(ctx context.Context) (statelog.ReanchorInputs, error)
 		if err != nil {
 			return in, err
 		}
-		with, err := statelog.LostWith(ctx, w.log, cp, earlier, last, nil)
+		with, err := statelog.LostWith(ctx, w.log, cp, earlier, last, w.trimWord())
 		if err != nil {
 			return in, err
 		}
@@ -1026,11 +1033,11 @@ func (n *fleetNode) inputs(ctx context.Context) (statelog.ReanchorInputs, error)
 		}
 	}
 	in.FloorUnread = w.floorUnread
-	if w.floorBy != "" && !w.floorUnread && sameLog(w.floor.created, created) && w.floor.seq+1 >= first {
+	if w.floorBy != "" && w.floorUnread == nil && sameLog(w.floor.created, created) && w.floor.seq+1 >= first {
 		in.Trim = statelog.TrimmedAt{Known: true, Generation: w.floor.gen, Own: w.floorBy == n.id,
 			Before: w.floor.seq > last, Floor: w.floor.seq}
 	}
-	floorPast := w.floorBy != "" && !w.floorUnread && past.passed(w.floor)
+	floorPast := w.floorBy != "" && w.floorUnread == nil && past.passed(w.floor)
 	if floorPast && w.floorBy != n.id {
 		candidates = append(candidates, w.floorBy)
 	}
@@ -1606,7 +1613,30 @@ func (w *fleetWorld) trims(first uint64) {
 		return
 	}
 	w.floor, w.floorBy = by.stands().floor(created, first-1), by.id
+	if first > 1 && first-1 <= uint64(len(w.log.recs)) && !w.floorSilent {
+		w.floor.stored = w.log.recs[first-2].at
+	}
 	w.floors = append(w.floors, fleetFloor{w.floor, by.id, len(w.log.recs)})
+}
+
+// removed is what the last trim's row says it removed, as a node reads it ([statelog.RemovedOf]).
+func (w *fleetWorld) removed(_ context.Context, created time.Time, last uint64) (statelog.Removed, error) {
+	switch {
+	case w.floorDown:
+		if w.floorAsked != nil {
+			w.floorAsked()
+		}
+		return statelog.Removed{}, errUnread
+	case w.floorBy == "" || !sameLog(w.floor.created, created):
+		return statelog.Removed{}, nil
+	case w.floor.seq > last:
+		return statelog.Removed{Unstated: true}, nil
+	}
+	return statelog.Removed{Below: w.floor.seq + 1, LastAt: w.floor.stored}, nil
+}
+
+func (w *fleetWorld) trimWord() statelog.TrimWord {
+	return statelog.TrimWord{Of: w.removed, Exact: true}
 }
 
 // floor is what a trim of the log created then publishes from rows that stand at a.

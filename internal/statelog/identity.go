@@ -311,7 +311,7 @@ type Truncation struct {
 func (t Truncation) err(stream string) error {
 	what := fmt.Sprintf("stands at sequence %d of %s, which ends at %d", t.Seq, stream, t.Last)
 	if t.Diverged {
-		what = fmt.Sprintf("applied another record at %d than %s now holds there", t.Seq, stream)
+		what = fmt.Sprintf("applied another record at %d than %s holds there, or held until it was trimmed", t.Seq, stream)
 	}
 	return fmt.Errorf("%w: peer %s %s — the broker was restored from a copy older "+
 		"than that node's rows, which hold records the log lost; a write from here "+

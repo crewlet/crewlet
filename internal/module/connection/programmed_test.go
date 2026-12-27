@@ -554,6 +554,29 @@ func TestAWholeQuestionMayBeRefused(t *testing.T) {
 	w.did("bob", "ok", "bob create 1/2", "bob create 2/2")
 }
 
+// AN AGENT READS A MISSING PERMISSION IN THE VENDOR'S WORDS where the file has them, and
+// in general ones where it doesn't, never in none.
+func TestAModuleSaysHowAPermissionIsAskedFor(t *testing.T) {
+	t.Parallel()
+	const own = "      permission: a permission of the robot's, such as logs.read\n      refusal: 403 and the name of the permission\n"
+	if strings.Count(moduletest.Robots, own) != 1 {
+		t.Fatal("the definition no longer says how a permission is asked for")
+	}
+	for name, c := range map[string]struct{ without, permission, refusal string }{
+		"in its own words": {"", "a permission of the robot's, such as logs.read", "403 and the name of the permission"},
+		"in the engine's":  {own, "what Acme Robots calls it", "an answer that the account may not"},
+	} {
+		w := newWorks(t)
+		w.definition = strings.Replace(w.definition, c.without, "", 1)
+		got := w.input(w.company()).Vendor.Catalog().Lanes[0].GrantTerms
+		want := seataccess.GrantTerms{Permission: c.permission, Refusal: c.refusal, Scope: "each project by its name, else every project it reaches",
+			Whole: "every project it reaches", Account: "the whole account"}
+		if got != want {
+			t.Errorf("%s: %+v, want %+v", name, got, want)
+		}
+	}
+}
+
 // WHAT AN AGENT CAN BE GIVEN IS WHAT THE PROGRAM SAYS NOW, beside what the file fixes.
 func TestAProgramSaysWhatCanBeGiven(t *testing.T) {
 	t.Parallel()

@@ -76,7 +76,7 @@ func TestWhatTheRowsHoldThatTheLogLost(t *testing.T) {
 				t.Fatalf("read the log's ends: %v", err)
 			}
 			got, err := statelog.RowsTheLogLost(t.Context(), h.fetch, h.db, created,
-				statelog.LogEnds{First: first, Last: last}, cp)
+				statelog.LogEnds{First: first, Last: last}, cp, statelog.TrimWord{})
 			if err != nil {
 				t.Fatalf("RowsTheLogLost: %v", err)
 			}
