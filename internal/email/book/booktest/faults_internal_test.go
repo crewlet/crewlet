@@ -81,11 +81,19 @@ func TestABookThatCantBeReadDecidesNothing(t *testing.T) {
 	coming := answers(w.mail(tom, "maya", "ben"), first)
 	postmaster := says(w.mail(eve, "ben"), email.WordSpam)
 	postmaster.Postmaster = true
+	judged := w.mail(outsider("new@fresh.example"), "ben") // of a new writer, and its word is in the book
+	left := fine(judged)
+	left.Gone = true
+	w.take(left)
 
 	var change book.Change
 	var stands email.Standing
 	for name, verb := range map[string]func(v book.View, l book.Limits) error{
 		"look": func(v book.View, l book.Limits) (err error) { stands, err = book.Look(v, l, coming); return err },
+		"look at what has its word": func(v book.View, l book.Limits) (err error) {
+			stands, err = book.Look(v, l, again(judged))
+			return err
+		},
 		"take": func(v book.View, l book.Limits) (err error) {
 			change, stands, err = book.Take(v, l, fine(coming))
 			return err
