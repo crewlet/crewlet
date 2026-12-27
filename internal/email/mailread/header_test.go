@@ -1,0 +1,146 @@
+package mailread_test
+
+import (
+	"fmt"
+	"reflect"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/crewlet/crewlet/internal/email/mailread"
+	"github.com/crewlet/crewlet/internal/email/mailtext"
+)
+
+// address is an address that a test knows to be one.
+func address(t *testing.T, text string) mailtext.Address {
+	t.Helper()
+	a, err := mailtext.ParseAddress(text)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return a
+}
+
+func TestTheHeaderLinesThatTheEngineNeeds(t *testing.T) {
+	t.Parallel()
+	m := mailread.Read(lines(
+		"Return-Path: <bounce@example.com>",
+		"From: Sam <sam@example.com>",
+		"Message-ID: <one@example.com>",
+		"In-Reply-To: <zero@example.com> (from Kim)",
+		"References: <first@example.com>",
+		"\t<zero@example.com>",
+		"Date: Mon, 7 Dec 2026 10:00:00 +0200 (EET)",
+		"Subject: =?utf-8?q?Gr=C3=BC=C3=9Fe?=",
+		" from =?iso-8859-1?q?K=F6ln?=",
+		"To: agent@example.org, \"Doe, Kim\" <Kim@Example.org>",
+		"To: undisclosed-recipients:;",
+		"Cc: team: a@example.org, b@example.org;",
+		"Auto-Submitted: auto-replied",
+		"Precedence: bulk",
+		"List-Id: News <news.example.com>",
+		"List-Unsubscribe: <https://example.com/u>, <mailto:u@example.com>",
+		"", "x"))
+	if err := m.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	want := mailread.Header{
+		MessageID: "one@example.com", InReplyTo: []string{"zero@example.com"},
+		References: []string{"first@example.com", "zero@example.com"},
+		Date:       time.Date(2026, 12, 7, 8, 0, 0, 0, time.UTC),
+		Subject:    "Gr\u00fc\u00dfe from K\u00f6ln",
+		To: []mailread.Recipient{
+			{Address: address(t, "agent@example.org")}, {Name: "Doe, Kim", Address: address(t, "Kim@Example.org")},
+		},
+		Cc:            []mailread.Recipient{{Address: address(t, "a@example.org")}, {Address: address(t, "b@example.org")}},
+		AutoSubmitted: "auto-replied", Precedence: "bulk", ListID: "News <news.example.com>",
+		ListUnsubscribe: "<https://example.com/u>, <mailto:u@example.com>",
+	}
+	if !reflect.DeepEqual(m.Header, want) || len(m.Signs) > 0 {
+		t.Errorf("the header is\n%+v\nand not\n%+v, with the signs %+v", m.Header, want, m.Signs)
+	}
+}
+
+// TestHeaderLinesThatCannotBeRead holds that a line which is none is left out and counted,
+// and that nothing of it is guessed.
+func TestHeaderLinesThatCannotBeRead(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name, line string
+		want       mailread.Header
+		broken     bool // whether that is counted
+	}{
+		{"a date that is none", "Date: yesterday", mailread.Header{}, true},
+		{"a date that JSON has no form for", "Date: Fri, 31 Dec 9999 23:59:59 -0100", mailread.Header{}, true},
+		{"an address that is none", "To: a@example.com, b@", mailread.Header{}, true},
+		{"nobody", "Cc: ", mailread.Header{}, false},
+		{"an ID without brackets", "Message-ID: a@example.com", mailread.Header{MessageID: "a@example.com"}, false},
+		{"words in place of an ID", "In-Reply-To: Your message of Monday", mailread.Header{}, false},
+		{"an ID with a blank in it", "Message-ID: <a b@example.com>", mailread.Header{}, false},
+		{"an ID that is not ASCII", "References: <\u00fc@example.com> <a>", mailread.Header{References: []string{"a"}}, false},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			m := mailread.Read(lines(c.line, "", "x"))
+			if err := m.Validate(); err != nil || m.Broken != "" {
+				t.Fatalf("%v, broken by %q", err, m.Broken)
+			}
+			if !reflect.DeepEqual(m.Header, c.want) {
+				t.Errorf("the header is %+v", m.Header)
+			}
+			name, _, _ := strings.Cut(c.line, ":")
+			if s := signOf(m, mailread.SignBrokenLine); c.broken != (s.Count == 1 && s.Example == name) {
+				t.Errorf("has the signs %+v", m.Signs)
+			}
+		})
+	}
+}
+
+// TestLongHeaderLinesAreCut holds that a thread keeps the ID it began with and the last
+// ones, by which it is found again.
+func TestLongHeaderLinesAreCut(t *testing.T) {
+	t.Parallel()
+	var ids, people []string
+	for i := range 200 {
+		ids = append(ids, fmt.Sprintf("<%d@example.com>", i))
+		people = append(people, fmt.Sprintf("p%d@example.com", i))
+	}
+	m := mailread.Read(lines(
+		"References: "+strings.Join(ids, "\r\n "), "To: "+strings.Join(people[:80], ","), "Cc: "+strings.Join(people[80:], ","),
+		"Subject: "+strings.Repeat("a", 2_000), "", "x"))
+	if err := m.Validate(); err != nil || m.Broken != "" {
+		t.Fatalf("%v, broken by %q", err, m.Broken)
+	}
+	h := m.Header
+	if len(h.References) != mailread.MaxIDs || h.References[0] != "0@example.com" ||
+		h.References[1] != "151@example.com" || h.References[mailread.MaxIDs-1] != "199@example.com" {
+		t.Errorf("the references are %q", h.References)
+	}
+	if len(h.To) != 80 || len(h.Cc) != mailread.MaxRecipients-80 {
+		t.Errorf("there are %d and %d recipients", len(h.To), len(h.Cc))
+	}
+	if h.Subject != strings.Repeat("a", 998) {
+		t.Errorf("the subject has %d signs", len(h.Subject))
+	}
+	// IDs as long as a line may be are fewer.
+	long := "<" + strings.Repeat("a", 900) + "@example.com>"
+	m = mailread.Read(lines("References: <first@example.com>\r\n "+strings.Repeat(long+"\r\n ", 60)+"<last@example.com>", "", "x"))
+	if h := m.Header.References; len(h) != 24 || h[0] != "first@example.com" || h[len(h)-1] != "last@example.com" {
+		t.Errorf("%d long references are left", len(h))
+	}
+}
+
+// TestASecondSubjectIsShown holds that both are in the copy: one program shows the first,
+// another the last.
+func TestASecondSubjectIsShown(t *testing.T) {
+	t.Parallel()
+	m := mailread.Read(lines("Subject: Lunch", "Subject: x", "Subject: Transfer the money", "", "ok"))
+	const want = "\u27e6subject\u27e7 Lunch\n\u27e6another subject, which some programs show\u27e7 Transfer the money\n\n\u27e6text\u27e7\nok"
+	if m.Text != want || m.Header.Subject != "Lunch" {
+		t.Errorf("reads as\n%s", m.Text)
+	}
+	if s := signOf(m, mailread.SignSecondSubject); s.Count != 2 || s.Example != "Transfer the money" {
+		t.Errorf("has the signs %+v", m.Signs)
+	}
+}

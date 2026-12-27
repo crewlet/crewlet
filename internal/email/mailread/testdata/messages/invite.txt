@@ -1,0 +1,56 @@
+⟦subject⟧ Invitation: Delivery plan @ Thu Dec 10, 2026 10am - 10:30am (CET)
+⟦file 1, 339 bytes, a text, which stands below⟧ without a name (text/calendar)
+⟦file 2, 339 bytes, a text, the same as file 1⟧ invite.ics (application/ics)
+
+⟦text⟧
+When
+Thursday Dec 10, 2026 ⋅ 10am – 10:30am (Central European Time)
+Guests
+Dana Reyes - organizer
+planning@agents.example.com
+Yes ⟦link 1: https://calendar.example.com/event?action=RESPOND&eid=NGpx&rst=1⟧ No ⟦link 2: https://calendar.example.com/event?action=RESPOND&eid=NGpx&rst=2⟧
+
+⟦text of file 1⟧
+BEGIN:VCALENDAR
+PRODID:-//Example Inc//Example Calendar 70.9054//EN
+VERSION:2.0
+METHOD:REQUEST
+BEGIN:VEVENT
+DTSTART:20261210T090000Z
+DTEND:20261210T093000Z
+ORGANIZER;CN=Dana Reyes:mailto:dana@example.com
+UID:4jq0example@example.com
+SUMMARY:Delivery plan
+LOCATION:https://meet.example.com/abc-defg-hij
+END:VEVENT
+END:VCALENDAR
+
+=====
+{
+  "header": {
+    "message_id": "calendar-7b0c1d@example.com",
+    "date": "2026-12-07T09:00:00Z",
+    "subject": "Invitation: Delivery plan @ Thu Dec 10, 2026 10am - 10:30am (CET)",
+    "to": [
+      {
+        "address": "planning@agents.example.com"
+      }
+    ],
+    "auto_submitted": "auto-generated"
+  },
+  "files": [
+    {
+      "stated": "text/calendar",
+      "shown": "text/calendar",
+      "size": 339,
+      "kind": "text"
+    },
+    {
+      "name": "invite.ics",
+      "stated": "application/ics",
+      "shown": "text/calendar",
+      "size": 339,
+      "kind": "text"
+    }
+  ]
+}

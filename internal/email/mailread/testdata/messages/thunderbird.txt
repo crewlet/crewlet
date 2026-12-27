@@ -1,0 +1,47 @@
+⟦subject⟧ Re: Two questions about the export
+
+⟦text⟧
+Hello,
+
+my answers are below. I have also looked at the numbers of last year, and they are the ones that the finance team uses, so please take those.
+
+On 12/2/26 17:03, Data Desk wrote:
+> Which format do you need?
+
+CSV, with a semicolon between the fields.
+
+> > The old export had a column "région".
+> Do you still use it?
+
+No, you can leave it out.
+From the new one I only need these:
+
+id      name        amount
+1       Alpha         12.50
+2       Béta           7.00
+
+--
+Ines Moreau
+https://example.org
+
+=====
+{
+  "header": {
+    "message_id": "0b8a5c1e-3f57-4f0b-9a35-c0d1e2f3a4b5@example.org",
+    "in_reply_to": [
+      "c31d@agents.example.com"
+    ],
+    "references": [
+      "77aa@example.org",
+      "c31d@agents.example.com"
+    ],
+    "date": "2026-12-03T10:20:45Z",
+    "subject": "Re: Two questions about the export",
+    "to": [
+      {
+        "name": "Data Desk",
+        "address": "data@agents.example.com"
+      }
+    ]
+  }
+}

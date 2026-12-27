@@ -1,0 +1,290 @@
+package mailread
+
+import (
+	"bytes"
+	"slices"
+	"strings"
+
+	"github.com/crewlet/crewlet/internal/email/mailtext"
+)
+
+// part is one part of a message: what its header lines say of it, and what stands in it.
+type part struct {
+	header   mailtext.Header
+	kind     string // its type, such as text/html, in lower case
+	set      string // its character set, as it is written
+	flowed   bool   // whether its lines are to be joined again (RFC 3676)
+	delsp    bool   // and the space at their ends is to go
+	bound    string // of a multipart: what stands on the lines between its parts
+	start    string // of a multipart/related: the ID of the part that is the page
+	attached bool   // whether it says that it is a file, and not to be shown
+	names    []string
+	id       string
+	encoding string
+
+	raw   []byte // as it was sent, where it holds no other parts
+	read  bool   // whether it was decoded and counted already
+	size  int    // of a nested message, in bytes
+	parts []*part
+}
+
+func (p *part) multipart() bool { return strings.HasPrefix(p.kind, "multipart/") }
+
+// nested is whether the part is a message.
+func (p *part) nested() bool { return p.kind == "message/rfc822" || p.kind == "message/global" }
+
+// stream is a run of lines with parts in it: a message, or one that was sent encoded in
+// another. It is read once from its beginning to its end, whatever stands in it.
+type stream struct {
+	r    *reader
+	text []byte
+	at   int // how far it is read
+	end  int // where the part that was read last ends
+	// bounds are the boundaries of the multiparts that are open, the outermost first.
+	bounds []string
+}
+
+var crlf = []byte("\r\n")
+
+// message reads text as a message that stands levels deep in others.
+func (r *reader) message(text []byte, levels int) *part {
+	if len(text) > MaxMessage {
+		r.fail(BrokenTooLong)
+		return &part{}
+	}
+	// A line ends in CRLF. What is around a lone one of the two is one line to one
+	// program and two to the next, and a boundary is what stands at a line's beginning.
+	if n := bytes.Count(text, crlf); bytes.Count(text, crlf[:1]) != n || bytes.Count(text, crlf[1:]) != n {
+		r.fail(BrokenAmbiguous)
+		return &part{}
+	}
+	p, _, _ := (&stream{r: r, text: text}).part(levels, "text/plain")
+	return p
+}
+
+// part reads the part that begins here, levels deep in others. kind is what it is where it
+// does not say. It returns which line ended it, as the place in bounds of the multipart
+// that the line belongs to, or -1 at the end of the text, and whether it is its last one.
+func (s *stream) part(levels int, kind string) (p *part, level int, last bool) {
+	p = &part{}
+	if levels > MaxLevels {
+		s.r.fail(BrokenTooDeep)
+	}
+	if s.r.parts++; s.r.parts > MaxParts {
+		s.r.fail(BrokenTooManyParts)
+	}
+	if s.r.broken != "" || !s.header(p, levels) || !s.r.describe(p, kind) {
+		return p, -1, false
+	}
+	if levels > 0 { // a part can have thirty thousand lines, and a message a thousand parts
+		p.header = slices.DeleteFunc(p.header, func(f mailtext.Field) bool {
+			return !slices.ContainsFunc(claims, func(name string) bool { return strings.EqualFold(name, f.Name) })
+		})
+		p.header = slices.Clone(p.header)
+	}
+	switch from := s.at; {
+	case p.multipart():
+		level, last = s.multipart(p, levels)
+	case p.nested() && !p.encoded():
+		var child *part
+		child, level, last = s.part(levels+1, "text/plain")
+		p.parts, p.size = []*part{child}, s.end-from
+	default:
+		p.raw, level, last = s.next()
+		if p.nested() || slices.ContainsFunc(p.names, func(n string) bool { return ending(n) == "eml" }) {
+			s.r.unpackMessage(p, levels)
+		}
+	}
+	return p, level, last
+}
+
+// multipart reads the parts of p. It returns what [stream.part] does.
+func (s *stream) multipart(p *part, levels int) (level int, last bool) {
+	if slices.ContainsFunc(s.bounds, func(b string) bool {
+		return b == p.bound || b+"--" == p.bound || b == p.bound+"--"
+	}) {
+		s.r.fail(BrokenAmbiguous) // one line would end two parts
+		return -1, false
+	}
+	here, inner := len(s.bounds), "text/plain"
+	if p.kind == "multipart/digest" {
+		inner = "message/rfc822"
+	}
+	s.bounds = append(s.bounds, p.bound)
+	// What stands before the first part is for programs that know no parts, and what
+	// stands behind the last one is for nobody.
+	before, level, last := s.next()
+	for level == here && !last && s.r.broken == "" {
+		var child *part
+		child, level, last = s.part(levels+1, inner)
+		p.parts = append(p.parts, child)
+	}
+	s.bounds = s.bounds[:here]
+	if len(p.parts) == 0 {
+		p.kind, p.raw = "text/plain", before
+	}
+	if level != here || len(p.parts) == 0 {
+		s.r.sign(SignBrokenPart, 1, "a multipart whose boundaries are missing")
+	}
+	if level == here {
+		_, level, last = s.next()
+	}
+	return level, last
+}
+
+// header reads the header lines of the part that begins here. They end with an empty line,
+// or where the next part begins.
+func (s *stream) header(p *part, levels int) (ok bool) {
+	from, end := s.at, len(s.text)
+	for at := from; ; {
+		n := bytes.Index(s.text[at:min(end, from+mailtext.MaxHeader)], crlf)
+		if n < 0 {
+			break
+		}
+		if n == 0 {
+			end = at + 2
+			break
+		}
+		if _, _, ok := s.bound(s.text[at : at+n]); ok {
+			end = at
+			break
+		}
+		at += n + 2
+	}
+	h, n, err := mailtext.ReadHeader(s.text[from:end])
+	if err != nil && levels > 0 {
+		// Some scripts forget the empty line before a text without header lines. There
+		// is one way to read that. Lines that are half a header have several.
+		first, _, _ := bytes.Cut(s.text[from:end], crlf)
+		if _, _, none := mailtext.ReadHeader(slices.Concat(first, crlf)); none != nil {
+			s.r.sign(SignBrokenPart, 1, "a part without an empty line before its text")
+			return true
+		}
+	}
+	if err != nil {
+		s.r.fail(BrokenHeader)
+		return false
+	}
+	p.header, s.at = h, from+n
+	return true
+}
+
+// next reads on to the line that ends the part, and returns what stands before it. The
+// line end before that line belongs to it. The rest is what [stream.part] returns.
+func (s *stream) next() (content []byte, level int, last bool) {
+	from := s.at
+	for at := from; ; {
+		if bytes.HasPrefix(s.text[at:], []byte("--")) {
+			line, _, _ := bytes.Cut(s.text[at:], crlf)
+			if l, end, ok := s.bound(line); ok {
+				s.end, s.at = max(from, at-2), min(at+len(line)+2, len(s.text))
+				return s.text[from:s.end], l, end
+			}
+		}
+		n := bytes.Index(s.text[at:], []byte("\r\n--"))
+		if n < 0 || s.r.broken != "" {
+			s.end, s.at = len(s.text), len(s.text)
+			return s.text[from:], -1, false
+		}
+		at += n + 2
+	}
+}
+
+// bound says which of the open multiparts a line belongs to, and whether it is its last.
+//
+// A line that begins with a boundary and goes on is one by RFC 2046, section 5.1.1, and to
+// Dovecot, and none to most programs. So it breaks the message, unless it is the line of a
+// multipart further in, which all of them ask first: "b" may stand around "b1".
+func (s *stream) bound(line []byte) (level int, last, ok bool) {
+	line, found := bytes.CutPrefix(line, []byte("--"))
+	if !found {
+		return 0, false, false
+	}
+	for i := len(s.bounds) - 1; i >= 0; i-- {
+		rest, found := bytes.CutPrefix(line, []byte(s.bounds[i]))
+		if !found {
+			continue
+		}
+		switch string(bytes.TrimRight(rest, " \t")) {
+		case "":
+			return i, false, true
+		case "--":
+			return i, true, true
+		}
+		s.r.fail(BrokenAmbiguous)
+		break
+	}
+	return 0, false, false
+}
+
+// maxUnwrapped is what the messages may come to that were sent encoded in the message and
+// in one another. One of 18 MB, the longest that fits in base64, can hold a second of 14.
+const maxUnwrapped = 2 * MaxMessage
+
+// unpackMessage reads the message that p holds encoded, or as a file whose name says that
+// it is one. Where it has no header lines it is none, and p stays the file that it is.
+func (r *reader) unpackMessage(p *part, levels int) {
+	text, _ := p.decoded()
+	size := len(text)
+	if r.unwrapped += size; r.unwrapped > maxUnwrapped {
+		r.fail(BrokenTooLong)
+		return
+	}
+	text = bytes.ReplaceAll(bytes.ReplaceAll(text, crlf, crlf[1:]), crlf[1:], crlf)
+	if h, _, err := mailtext.ReadHeader(text); err != nil || len(h) == 0 {
+		if p.nested() {
+			p.kind = "application/octet-stream"
+		}
+		return
+	}
+	p.kind, p.raw, p.size = "message/rfc822", nil, size
+	p.parts = []*part{r.message(text, levels+1)}
+}
+
+// describe reads what the header lines of p say of it. A line that is there twice and says
+// two things makes it two parts.
+func (r *reader) describe(p *part, kind string) bool {
+	line := func(name string) (first string, ps params) {
+		for i, l := range p.header.All(name) {
+			if again, more := parameters(l); i == 0 {
+				first, ps = again, more
+			} else if again != first || !slices.Equal(more, ps) {
+				r.fail(BrokenAmbiguous)
+			}
+		}
+		return first, ps
+	}
+	stated, params := line("Content-Type")
+	disposition, more := line("Content-Disposition")
+	encoding, _ := line("Content-Transfer-Encoding")
+	id, _ := p.header.First("Content-ID")
+
+	p.kind, p.encoding, p.id = stated, encoding, strings.Trim(id, "<> \t")
+	if major, minor, ok := strings.Cut(stated, "/"); !ok || major == "" || minor == "" {
+		p.kind = "text/plain" // RFC 2045, section 5.2
+		if stated == "" {
+			p.kind = kind
+		}
+	}
+	p.set, _, _ = strings.Cut(params.first("charset"), " ") // a comment may follow
+	p.start = strings.Trim(params.first("start"), "<> \t")
+	p.flowed = strings.EqualFold(params.first("format"), "flowed")
+	p.delsp = strings.EqualFold(params.first("delsp"), "yes")
+	// A disposition that nobody knows is a file (RFC 2183, section 2.8).
+	p.attached = disposition != "" && disposition != "inline"
+	p.names = slices.Concat(more.names("filename"), params.names("name"))
+	if p.multipart() {
+		// Not every program reads a boundary that is written in pieces, as RFC 2231
+		// has it, and where there is none each looks for the parts in a way of its own.
+		bounds := params.all("boundary")
+		if len(bounds) != 1 || params.pieces("boundary") || strings.TrimRight(bounds[0], " \t") == "" {
+			r.fail(BrokenAmbiguous)
+			return false
+		}
+		p.bound = strings.TrimRight(bounds[0], " \t")
+		if p.encoded() { // which every program passes over, since RFC 2045 forbids it
+			r.sign(SignBrokenPart, 1, "a multipart that says it is encoded")
+		}
+	}
+	return r.broken == ""
+}
