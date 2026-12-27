@@ -14,15 +14,13 @@ jobs:
       fail-fast: false
       matrix:
         what:
-          - 'look ./internal/engine Reanchor|Parted|Restored|BehindATrimmed 200'
           - 'lint ./internal/engine ./internal/statelog ./internal/chatlet'
           - 'suite ./internal/statelog ./internal/chatlet'
-          - 'brkset v7-missed-uncut v25-ended-row-says-no-missed v28-held-still-lacking v29-written-anew-unread v30-ends-without-the-older v31-trimmed-one-ends-with-them'
-          - 'brkset v33-by-the-instants-alone v34-by-the-generations-alone v35-regained-by-no-generation v36-since-unasked v37-since-called-back zm-by-the-sequence-alone'
+          - 'brkset v38-called-back-by-an-uncut-list v36-since-unasked v37-since-called-back zm-by-the-sequence-alone'
           - 'seeds 11000000-11000250'
           - 'seeds 11000250-11000500'
           - 'seeds 12000000-12000250'
-          - 'vets 739c225929ffd6997ecd2fcf2b5604612e1a2f07 86a1cb94475ab03a7d622b5a523cb069f702ce31'
+          - 'vets 6a51f20b9979d0f1dd844f330bca64074a510d79 a868eac394f5696c70cf3ebf1a9afacedb8ff62b'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -31,7 +29,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: tree
-          ref: d37343c69b53f9389dc34e2313b64d37641b50c3
+          ref: 6fbce4dbe3fb13b10874bc8a0d4b41249eff658d
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
