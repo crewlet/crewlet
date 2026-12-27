@@ -10,7 +10,7 @@
 import { act, cleanup, render } from "@testing-library/react";
 import { afterEach, beforeAll, expect, test, vi } from "vitest";
 
-import { EventGrid, eventDayBands } from "./EventGrid.tsx";
+import { EventGrid } from "./EventGrid.tsx";
 import { Router } from "~/app/router.tsx";
 import { useNow } from "~/lib/clock.ts";
 import { fmtTime } from "~/lib/format.ts";
@@ -82,16 +82,6 @@ test("a source that is the actor is not drawn again", () => {
   cleanup();
   const other = grid([row({ source: "webhook" })]);
   expect(other.container.textContent).toContain("webhook");
-});
-
-// A DATE IS A PROPERTY OF THE ROWS UNDER IT: one band per day, in the rows' order.
-test("rows are cut into one band per day, in the order given", () => {
-  const bands = eventDayBands([
-    row({ id: "a", timestamp: "2026-09-28T10:00:00Z" }),
-    row({ id: "b", timestamp: "2026-09-28T09:00:00Z" }),
-    row({ id: "c", timestamp: "2026-09-27T09:00:00Z" }),
-  ]);
-  expect(bands.map((b) => b.rows.map((r) => r.id))).toEqual([["a", "b"], ["c"]]);
 });
 
 // THE ACTOR IS SAID ONCE, in its column: the engine opens its sentences with

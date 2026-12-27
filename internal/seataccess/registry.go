@@ -162,7 +162,7 @@ type FixedLevels interface {
 func ModuleLevels(d *module.Definition) []Level {
 	var out []Level
 	for _, l := range d.Levels() {
-		out = append(out, Level{ID: l.Value, Name: l.Label, Note: l.Note, Administers: l.Administers})
+		out = append(out, Level{ID: l.Value, Name: l.Label, Note: l.Note, Administers: l.Administers, Grants: l.Permissions})
 	}
 	return out
 }

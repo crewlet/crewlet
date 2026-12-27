@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/programtest"
+	"github.com/crewlet/crewlet/internal/providers/llm/harness/childrun"
 )
 
 // codexEntry is a codex entry whose binary is a stand-in exiting probe for
@@ -141,10 +142,10 @@ func TestAProbeThatDidNotFinishFailed(t *testing.T) {
 		want string
 	}{
 		"ended well":             {rawResult{}, ""},
-		"refused":                {rawResult{exitCode: 2}, "exited 2"},
+		"refused":                {rawResult{Result: childrun.Result{ExitCode: 2}}, "exited 2"},
 		"out of time":            {rawResult{timedOut: true}, "did not finish within 7s"},
-		"out of time and killed": {rawResult{timedOut: true, exitCode: -1}, "did not finish within 7s"},
-		"cut inside a line":      {rawResult{cutLine: true}, "did not finish: its stdout ended inside a line"},
+		"out of time and killed": {rawResult{timedOut: true, Result: childrun.Result{ExitCode: -1}}, "did not finish within 7s"},
+		"cut inside a line":      {rawResult{Result: childrun.Result{CutLine: true}}, "did not finish: its stdout ended inside a line"},
 	} {
 		if got := probeFailed(&tc.res, 7*time.Second); (tc.want == "") != (got == "") || !strings.HasPrefix(got, tc.want) {
 			t.Errorf("%s: the probe failed as %q, want %q", name, got, tc.want)

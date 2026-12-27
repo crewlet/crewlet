@@ -20,7 +20,7 @@ func meter(t *testing.T, replace ...string) []byte {
 // engine, and that a program takes nothing else off the file.
 func TestADefinitionSaysWhatItsProgramDoes(t *testing.T) {
 	d := mustParse(t, meter(t))
-	if d.Program == nil || d.Program.Protocol != 1 || len(d.Program.Reads) != 3 {
+	if d.Program == nil || d.Program.Protocol != 1 || len(d.Program.Reads) != 4 {
 		t.Fatalf("the program is %+v", d.Program)
 	}
 	usage, _ := d.Tool("usage")
@@ -96,6 +96,7 @@ func TestAWrongProgramIsRefusedWithItsLine(t *testing.T) {
 		"a test of the body's root":  {[]string{"json.operationName", "operationName"}, "operationName, which is no place in a request"},
 		"a test of all of the body":  {[]string{"{json.operationName: [Usage, Members]}", "{json: a}"}, "json, which is no place in a request"},
 		"a test that passes no word": {[]string{"[Usage, Members]", "{not: Delete}"}, "json.operationName to something else than its values"},
+		"a body and a part of it":    {[]string{`body: "{}"`, `body: "{}", when: {json.a: b}`}, "has both body, all that is sent, and when, a part of it"},
 		"a test of what is there":    {[]string{"[Usage, Members]", "{present: false}"}, "json.operationName to something else than its values"},
 
 		"a tool of no program":     {[]string{program, ""}, "tools.usage is done by the module's program, and the file has none"},
@@ -228,6 +229,10 @@ func TestARequestNobodyListedMayChangeSomething(t *testing.T) {
 		"with the query twice":          {"PUT", api + "/v1/preview?dry_run=true&dry_run=false", "mode=plan", true},
 		"with the form's field twice":   {"PUT", api + "/v1/preview?dry_run=true", "mode=plan&mode=apply", true},
 		"with another form":             {"PUT", api + "/v1/preview?dry_run=true", "mode=apply", true},
+		"the body to the letter":        {"DELETE", api + "/v1/projects/0", `{}`, false},
+		"another body":                  {"DELETE", api + "/v1/projects/0", `{"force":true}`, true},
+		"no body":                       {"DELETE", api + "/v1/projects/0", "", true},
+		"that body elsewhere":           {"DELETE", api + "/v1/projects/7", `{}`, true},
 		"with the form's field in JSON": {"PUT", api + "/v1/preview?dry_run=true", `{"mode":"plan"}`, true},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -309,6 +314,13 @@ func TestPartsShareAKind(t *testing.T) {
 		}
 		if got != want {
 			t.Errorf("%s is part %q's, want %q", key, got, want)
+		}
+	}
+	// A server that only its address names has no vendor in its key.
+	a = mustParse(t, meter(t, "{kind: domain}]", "{kind: domain}, {kind: host, under: vm}]", "{kind: monitor}", "{kind: monitor}, {kind: host, under: addr}")).Atlas
+	for key, want := range map[string]string{"meter/vm/7": "projects", "addr/192.0.2.7": "alerts"} {
+		if p := a.PartOf(atlas.Claim{Subject: atlas.MustRef(atlas.KindHost, key)}); p == nil || p.Name != want {
+			t.Errorf("%s is part %v's, want %q", key, p, want)
 		}
 	}
 }

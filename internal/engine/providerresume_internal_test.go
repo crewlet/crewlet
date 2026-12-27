@@ -43,16 +43,19 @@ type spentEntry struct {
 	limited atomic.Bool
 	retry   time.Time
 	calls   atomic.Int32
+
+	// lifted is what it answers with once the limit is lifted.
+	lifted countingReviewer
 }
 
 func (*spentEntry) Model() string { return "opus" }
 
-func (m *spentEntry) Complete(ctx context.Context, _ llm.Request) (*llm.Completion, error) {
+func (m *spentEntry) Complete(ctx context.Context, req llm.Request) (*llm.Completion, error) {
 	m.calls.Add(1)
 	if err := m.Unready(ctx); err != nil {
 		return nil, err
 	}
-	return &llm.Completion{Content: "done", Model: "opus"}, nil
+	return m.lifted.Complete(ctx, req)
 }
 
 func (m *spentEntry) Unready(context.Context) error {
@@ -257,23 +260,14 @@ func TestACompletionDuringALimitIsNeverHandedBackAndResumesOnce(t *testing.T) {
 
 	// THE LIMIT LIFTS: the probe finds the model answering, and the park's
 	// release re-fires the job, which is collected again to be resumed, once.
-	// The waiters are stopped first, so nothing but that signal brings the job
-	// back, and every admission counted is the release's.
+	// The waiter is stopped first and what it announced answered, so nothing
+	// but that signal brings the job back.
 	stopWaiter(e)
-	settled = admitted.Load()
+	announcementsAnswered(t, e)
+	collected := r.collected.Load()
 	entry.limited.Store(false)
 	alarms.live()[0].fire()
-	eventually(t, "the run to leave running once the limit lifted", func() bool {
-		return r.run(t, e, "t1").Status != sandbox.StatusRunning
-	})
-	time.Sleep(500 * time.Millisecond)
-	if got := admitted.Load() - settled; got != 1 {
-		t.Fatalf("the held job was admitted %d times once the limit lifted, want once", got)
-	}
-	if n := r.collected.Load(); n != 2 {
-		t.Fatalf("the box was collected %d times, want once while the limit held and once "+
-			"to resume", n)
-	}
+	r.settledOnce(t, e, &entry.lifted, collected)
 }
 
 // midTurnLimit is a model whose entry has reported nothing yet, so the turn
@@ -283,16 +277,19 @@ type midTurnLimit struct {
 	limited atomic.Bool
 	retry   time.Time
 	calls   atomic.Int32
+
+	// lifted is what it answers with once the limit is lifted.
+	lifted countingReviewer
 }
 
 func (*midTurnLimit) Model() string { return "opus" }
 
-func (m *midTurnLimit) Complete(context.Context, llm.Request) (*llm.Completion, error) {
+func (m *midTurnLimit) Complete(ctx context.Context, req llm.Request) (*llm.Completion, error) {
 	call := m.calls.Add(1)
 	if m.limited.Load() {
 		return nil, m.limitedErr(call)
 	}
-	return &llm.Completion{Content: "done", Model: "opus"}, nil
+	return m.lifted.Complete(ctx, req)
 }
 
 // limitedErr is the refusal the model makes while it is limited: the first
@@ -330,9 +327,8 @@ type limitedResume struct {
 // newLimitedResume is a [limitedResume] whose model is limited until retryIn
 // from now: the instant its refusal names, which the resume's own hold waits
 // for.
-func newLimitedResume(t *testing.T, retryIn time.Duration) *limitedResume {
+func newLimitedResume(t *testing.T, r *drainRig, retryIn time.Duration) *limitedResume {
 	t.Helper()
-	r := newDrainRig(t)
 	var admitted atomic.Int32
 	r.gate = func(next sandbox.TurnGate) sandbox.TurnGate {
 		return func(ctx context.Context, handle, conversation string, route sandbox.ResumeRoute) (context.Context, func(), error) {
@@ -382,6 +378,7 @@ func newLimitedResume(t *testing.T, retryIn time.Duration) *limitedResume {
 	if deferred(t, e) {
 		t.Fatal("a completion refused for a limit quiesced the seat's control topic")
 	}
+	announcementsAnswered(t, e)
 	return lr
 }
 
@@ -406,29 +403,80 @@ func (lr *limitedResume) probe(t *testing.T) {
 // next announcement would, and returns what the coordinator answered.
 func (lr *limitedResume) announce(t *testing.T) error {
 	t.Helper()
-	run := lr.r.run(t, lr.e, "t1")
-	payload := types.ExecutorFinished{Agent: run.AgentID, AgentHandle: run.AgentHandle,
-		RoleName: run.Role, TurnID: run.TurnID, WorkKey: run.WorkKey, LaunchID: run.LaunchID,
-		SandboxID: run.SandboxID, Harness: run.Harness}
+	payload := lr.completion(t)
 	return lr.e.sandbox.Load().coordinator.OnCompleted(t.Context(), payload,
 		events.New(payload, events.TraceContext{}))
+}
+
+// completion is the run's completion as its waiter announces it.
+func (lr *limitedResume) completion(t *testing.T) types.ExecutorFinished {
+	t.Helper()
+	run := lr.r.run(t, lr.e, "t1")
+	return types.ExecutorFinished{Agent: run.AgentID, AgentHandle: run.AgentHandle,
+		RoleName: run.Role, TurnID: run.TurnID, WorkKey: run.WorkKey, LaunchID: run.LaunchID,
+		SandboxID: run.SandboxID, Harness: run.Harness}
 }
 
 // resumedOnce lifts the limit with lift, which must signal the wait itself,
 // and holds the kept completion to one resume.
 func (lr *limitedResume) resumedOnce(t *testing.T, lift func()) {
 	t.Helper()
+	collected := lr.r.collected.Load()
 	lr.model.limited.Store(false)
 	lift()
-	eventually(t, "the kept completion to resume once the limit lifted", func() bool {
-		return lr.admitted.Load() > lr.settled
-	})
-	eventually(t, "the run to leave running", func() bool {
-		return lr.r.run(t, lr.e, "t1").Status != sandbox.StatusRunning
-	})
-	time.Sleep(time.Second)
-	if got := lr.admitted.Load() - lr.settled; got != 1 {
-		t.Fatalf("the kept completion resumed %d times after the limit lifted, want once", got)
+	lr.r.settledOnce(t, lr.e, &lr.model.lifted, collected)
+}
+
+// AN ANNOUNCEMENT THAT LANDS WHILE THE KEPT COMPLETION RESUMES BRINGS NO SECOND
+// TURN. The waiter's last announcement can still be on its way when the limit
+// lifts. A seat of one turn refuses it, keeps it and lets it in once the
+// resume's turn is over; a seat of two lets it in beside the resume. Either way
+// it passes the gate and loses the claim: one collection, one review.
+//
+// Mutation: let a completion claim a run another claim holds (ClaimForResume),
+// and the seat of two collects and reviews the job twice; signal no turn the
+// seat gives back (waitSeatTurns), and the seat of one never lets it in.
+func TestAnAnnouncementDuringAKeptCompletionsResumeBringsNoSecondTurn(t *testing.T) {
+	t.Parallel()
+	for name, seat := range map[string]struct {
+		turns string
+		letIn int32 // announcements the seat lets in while the resume works
+	}{
+		"kept until the turn is over": {turns: "1"},
+		"let in beside it":            {turns: "2", letIn: 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			r := newDrainRig(t)
+			r.doc = strings.Replace(companyWithoutSandboxDoc, "max_concurrent_runs: 1",
+				"max_concurrent_runs: "+seat.turns, 1)
+			lr := newLimitedResume(t, r, time.Hour)
+			asked, collected := &lr.model.lifted.asked, r.collected.Load()
+			lr.model.lifted.hold = make(chan struct{})
+			lr.model.limited.Store(false)
+			lr.probe(t)
+			eventually(t, "the kept completion's review to be out", func() bool { return asked.Load() == 1 })
+
+			mark := r.control(lr.e).mark()
+			agentID, _ := org.DeriveAgentID("Nimbus", "swe")
+			if err := lr.e.backends.Queue.Publish(t.Context(), topics.AgentControl(agentID),
+				events.New(lr.completion(t), events.TraceContext{})); err != nil {
+				t.Fatalf("announce the completion: %v", err)
+			}
+			// ANSWERED while the review is out, or asking for a review of its own.
+			eventually(t, "the announcement to be answered while the resume works", func() bool {
+				answered, _ := r.control(lr.e).returned(mark, 1)
+				return answered || asked.Load() > 1
+			})
+			if got := lr.admitted.Load() - lr.settled - 1; got != seat.letIn {
+				t.Errorf("%d announcements were let in while the resume worked, want %d", got, seat.letIn)
+			}
+			close(lr.model.lifted.hold)
+			eventually(t, "the announcement to be let in and its turn given back", func() bool {
+				return lr.admitted.Load() >= lr.settled+2 && lr.e.node.InFlightTurns() == 0
+			})
+			r.settledOnce(t, lr.e, &lr.model.lifted, collected)
+		})
 	}
 }
 
@@ -446,7 +494,7 @@ func (lr *limitedResume) resumedOnce(t *testing.T, lift func()) {
 // completion back.
 func TestAResumeThatMeetsALimitMidTurnWaitsForTheParksRelease(t *testing.T) {
 	t.Parallel()
-	lr := newLimitedResume(t, time.Hour)
+	lr := newLimitedResume(t, newDrainRig(t), time.Hour)
 	parks := lr.parks()
 	if len(parks) != 1 || parks[0].AgentHandle != "swe" ||
 		!slices.Equal(parks[0].ProviderKeys, []string{"default"}) || !parks[0].RetryAt.Equal(lr.model.retry) {
@@ -470,7 +518,7 @@ func TestAResumeThatMeetsALimitMidTurnWaitsForTheParksRelease(t *testing.T) {
 // announcement past the instant is admitted and reviewed into the limit.
 func TestACompletionAtALimitWaitsForItsParkNotItsInstant(t *testing.T) {
 	t.Parallel()
-	lr := newLimitedResume(t, 3*time.Second)
+	lr := newLimitedResume(t, newDrainRig(t), 3*time.Second)
 	lr.probe(t)
 	if parks := lr.parks(); len(parks) != 2 {
 		t.Fatalf("%d parks published, want the resume's and the probe's renewal", len(parks))
@@ -506,7 +554,7 @@ func TestAPublishedCompanyResumesACompletionKeptForALimit(t *testing.T) {
 	t.Parallel()
 	t.Run("met by its resume", func(t *testing.T) {
 		t.Parallel()
-		lr := newLimitedResume(t, time.Hour)
+		lr := newLimitedResume(t, newDrainRig(t), time.Hour)
 		lr.resumedOnce(t, func() {
 			withModels(t, lr.e, lr.model)
 			lr.e.followCompany(t.Context(), lr.e.Company())
@@ -515,16 +563,6 @@ func TestAPublishedCompanyResumesACompletionKeptForALimit(t *testing.T) {
 	t.Run("known once collected", func(t *testing.T) {
 		t.Parallel()
 		r := newDrainRig(t)
-		var admitted atomic.Int32
-		r.gate = func(next sandbox.TurnGate) sandbox.TurnGate {
-			return func(ctx context.Context, handle, conversation string, route sandbox.ResumeRoute) (context.Context, func(), error) {
-				ctx, release, err := next(ctx, handle, conversation, route)
-				if err == nil {
-					admitted.Add(1)
-				}
-				return ctx, release, err
-			}
-		}
 		e := r.start(t)
 		e.providerParks.after = (&fakeAlarms{}).after
 		entry := &spentEntry{retry: time.Now().Add(time.Hour)}
@@ -540,17 +578,13 @@ func TestAPublishedCompanyResumesACompletionKeptForALimit(t *testing.T) {
 			return run.Status == sandbox.StatusRunning && run.Launch.Collected
 		})
 		stopWaiter(e)
-		time.Sleep(time.Second)
-		settled := admitted.Load()
+		announcementsAnswered(t, e)
+		collected := r.collected.Load()
 
-		withModels(t, e, answers{})
+		published := &countingReviewer{}
+		withModels(t, e, published)
 		e.followCompany(t.Context(), e.Company())
-		eventually(t, "the kept completion to resume under the published company", func() bool {
-			return r.run(t, e, "t1").Status != sandbox.StatusRunning
-		})
-		if got := admitted.Load() - settled; got != 1 {
-			t.Fatalf("the kept completion was admitted %d times under the new company, want once", got)
-		}
+		r.settledOnce(t, e, published, collected)
 	})
 }
 
@@ -580,8 +614,8 @@ func (m *countedLimit) Complete(ctx context.Context, req llm.Request) (*llm.Comp
 // after the apply.
 func TestAnApplyThatCarriesTheSitOutParksTheSeatAgain(t *testing.T) {
 	t.Parallel()
-	lr := newLimitedResume(t, time.Hour)
-	swe := seatIn(t, lr.e, "swe")
+	lr := newLimitedResume(t, newDrainRig(t), time.Hour)
+	swe, collected := seatIn(t, lr.e, "swe"), lr.r.collected.Load()
 	if lr.e.providerParks.parking(swe) == nil {
 		t.Fatal("the premise: the resume parked the seat")
 	}
@@ -607,13 +641,19 @@ func TestAnApplyThatCarriesTheSitOutParksTheSeatAgain(t *testing.T) {
 		run := lr.r.run(t, lr.e, "t1")
 		return run.Status == sandbox.StatusRunning && run.Launch.Collected
 	})
-	time.Sleep(500 * time.Millisecond)
+	// HELD AGAIN: once an announcement is refused on the carried limit, not on
+	// the seat's one turn, every later one is until that limit lifts, so the
+	// counts are final.
+	eventually(t, "an announcement to be refused on the carried limit", func() bool {
+		var refused *sandbox.TurnRefused
+		return errors.As(lr.announce(t), &refused) && refused.Condition == waitProvider
+	})
 	if got := carried.calls.Load(); got != 0 {
 		t.Errorf("the published company's model was asked %d times, want none: the review "+
 			"ran into the carried limit", got)
 	}
-	if got := lr.admitted.Load() - lr.settled; got != 1 {
-		t.Errorf("the job was admitted %d times after the apply, want once: the collection "+
+	if got := lr.r.collected.Load() - collected; got != 1 {
+		t.Errorf("the job was collected %d times after the apply, want once: the collection "+
 			"that found the carried limit", got)
 	}
 }
@@ -630,8 +670,8 @@ func TestAnApplyThatCarriesTheSitOutParksTheSeatAgain(t *testing.T) {
 // (seatCannotRun), and the run waits for the park while the stop stands.
 func TestAStopReachesACompletionWaitingForALimit(t *testing.T) {
 	t.Parallel()
-	lr := newLimitedResume(t, time.Hour)
-	calls := lr.model.calls.Load()
+	lr := newLimitedResume(t, newDrainRig(t), time.Hour)
+	calls, collected := lr.model.calls.Load(), lr.r.collected.Load()
 	swe := seatIn(t, lr.e, "swe")
 	lr.e.applySeatPause(t.Context(), coord.SeatPauseUpdate{Seat: swe,
 		Pause: &coord.SeatPause{Seat: swe, By: "ana", StopRunning: true}})
@@ -640,8 +680,8 @@ func TestAStopReachesACompletionWaitingForALimit(t *testing.T) {
 		_, found, err := store.Get(t.Context(), "t1")
 		return err == nil && !found
 	})
-	if got := lr.admitted.Load() - lr.settled; got != 1 {
-		t.Errorf("the stopped seat's completion was admitted %d times, want once", got)
+	if got := lr.r.collected.Load() - collected; got != 1 {
+		t.Errorf("the stopped seat's completion was collected %d times, want once", got)
 	}
 	if got := lr.model.calls.Load(); got != calls {
 		t.Errorf("the stopped turn asked the model %d more times, want none", got-calls)
