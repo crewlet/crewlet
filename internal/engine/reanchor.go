@@ -417,6 +417,18 @@ func (e *Engine) reanchorFacts(ctx context.Context, running *runningLog, by time
 	if floorErr == nil && published {
 		in.Trim = trimOf(floor, stats, self)
 	}
+	err = walkUntil(ctx, by, func(ctx context.Context) (walkErr error) {
+		in.Reanchors, walkErr = statelog.JudgeReanchors(ctx, running.domain, running.spec, c.log.estate().Reader(),
+			running.standing(), in)
+		return walkErr
+	})
+	if errors.Is(err, errTimeUp) {
+		return in, err
+	}
+	if err != nil {
+		return statelog.ReanchorInputs{}, reanchorUnread(err, "whether %s still is the log that the reanchors of this node's "+
+			"rows were written on couldn't be read. %s", stream, statelog.WalkRemedy(err))
+	}
 	past := pastOf(in.Generation, in.KeyedTo, in.StreamCreatedAt)
 	var candidates []string
 	if readErr == nil {
@@ -823,13 +835,11 @@ func (e *Engine) restoredTail(ctx context.Context, running *runningLog, in *stat
 	// decided names none, since the transition refuses it in its own words.
 	which, _, _ := in.Case()
 	stream := running.spec.Name
-	if in.Regained, in.Relost, err = statelog.Regained(ctx, running.domain, running.spec, enc, c.log.estate().Reader(),
-		running.standing(), *in); err != nil {
+	if in.Regained, in.Relost, err = statelog.Regained(ctx, running.domain, running.spec, enc, running.standing(), *in); err != nil {
 		return reanchorUnread(err, "what %s holds again that this node's rows went on without couldn't be read, "+
 			"so what a reanchor would lose is unknown", stream)
 	}
-	if in.Behind, err = statelog.Behind(ctx, running.domain, running.spec, enc, c.log.estate().Reader(), running.standing(),
-		*in); err != nil {
+	if in.Behind, err = statelog.Behind(ctx, running.domain, running.spec, enc, running.standing(), *in); err != nil {
 		return reanchorUnread(err, "what %s holds behind an earlier reanchor's record that a trim took couldn't be read, "+
 			"so what a reanchor would lose is unknown", stream)
 	}

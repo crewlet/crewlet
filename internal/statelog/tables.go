@@ -329,14 +329,18 @@ func (t tables) reanchorCursor(ctx context.Context, tx *sql.Tx, cp Checkpoint, r
 	return t.writeReanchor(ctx, tx, row, keeps)
 }
 
-// endReanchors writes where each of rows ended, which row's own reanchor says ([RowEnd]).
+// endReanchors writes what each of rows says of where it ends ([rowEnds]).
 func (t tables) endReanchors(ctx context.Context, tx *sql.Tx, rows reanchorRows) error {
 	for _, r := range rows {
-		if r.ended.From == 0 {
+		if len(r.ended) == 0 {
 			continue
 		}
-		if _, err := tx.ExecContext(ctx, `UPDATE statelog_reanchored SET ended_from = ?, ended_by = ?
-			WHERE stream = ? AND generation = ?`, int64(r.ended.From), int64(r.ended.By), t.stream, int64(r.opened)); err != nil {
+		ended, err := json.Marshal(r.ended)
+		if err != nil {
+			return fmt.Errorf("statelog: encode where the reanchor of %s into generation %d ends: %w", t.stream, r.opened, err)
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE statelog_reanchored SET ended = ?
+			WHERE stream = ? AND generation = ?`, string(ended), t.stream, int64(r.opened)); err != nil {
 			return fmt.Errorf("statelog: end the reanchor of %s into generation %d: %w", t.stream, r.opened, err)
 		}
 	}

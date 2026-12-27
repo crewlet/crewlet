@@ -98,9 +98,10 @@ type ReanchoredRows struct {
 	Seq      uint64    `json:"seq,omitempty"`
 	StoredAt time.Time `json:"stored_at,omitzero"`
 
-	// Ended is where it stopped judging by sequence, once a longer copy had brought the log from before it back.
-	// Then Missed is what this one said and the newest doesn't: the numbers it can't name on a shorter log.
-	Ended RowEnd `json:"ended,omitzero"`
+	// Ended is where it stopped judging by sequence, once a longer copy had brought the log from before it back, and
+	// what each later one says of that ([rowEnds]). While it is over, Missed is what this one said and the newest
+	// doesn't: the numbers it can't name on a shorter log.
+	Ended []RowEnd `json:"ended,omitempty"`
 }
 
 // trimmed is whether s is one whose record a trim took before anybody could name it ([trimmedOpener]), and
@@ -128,7 +129,7 @@ func (r reanchorRow) said() ReanchoredRows {
 // row is s as the rows that stand after it keep it.
 func (s ReanchoredRows) row() reanchorRow {
 	row := reanchorRow{opened: s.Opened, from: s.From, held: s.Held, lacked: s.Lacked, missed: s.Missed, openerSeq: s.Seq,
-		openerAt: s.StoredAt, ended: s.Ended}
+		openerAt: s.StoredAt, ended: s.Ended, end: rowEnds(s.Ended).as(math.MaxUint32)}
 	if s.Restored {
 		row.staleAfter = s.Seq
 	}
@@ -143,7 +144,7 @@ func saysRows(cp Checkpoint, before reanchorRows, in ReanchorInputs, plan Reanch
 		Held: heldBy(cp, in.StreamCreatedAt), Lacked: lacked, Missed: missed}}
 	for _, r := range before {
 		if r.opened <= plan.keeps() {
-			if r.ended.From == 0 {
+			if r.end == 0 {
 				r.missed = nil // the first says it, but for what a better copy than theirs holds
 			} else if r.missed = r.missed.less(missed); plan.Opens {
 				r.missed = r.missed.past(plan.Cursor)
@@ -433,10 +434,11 @@ func (f FollowFacts) belongs(gates foldedGates, subject string, gen uint32) bool
 func FollowOf(ctx context.Context, d Domain, spec StreamSpec, enc GenerationEncoder, log StandingLog, db ReadEstate,
 	in ReanchorInputs, facts FollowFacts) (*Followed, error) {
 
-	cp, own, held, err := reanchoredCheckpoint(ctx, db, spec.Name)
-	if err == nil {
-		own, err = own.standOn(ctx, d, spec, db, log, LogEnds{First: in.FirstSeq, Last: in.LastSeq})
+	_, own, err := in.Reanchors.rows()
+	if err != nil {
+		return nil, err
 	}
+	cp, held, err := CheckpointOf(ctx, db, spec.Name)
 	if err != nil {
 		return nil, err
 	}

@@ -36,6 +36,7 @@ type fleetRecord struct {
 
 type fleetLog struct {
 	mu      sync.Mutex
+	reads   int // how many records were asked for by their number
 	created time.Time
 	first   uint64
 	recs    []fleetRecord
@@ -209,6 +210,7 @@ func (l *fleetLog) CreatedAt(ctx context.Context) (time.Time, error) {
 func (l *fleetLog) At(_ context.Context, seq uint64) (string, []byte, time.Time, bool, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	l.reads++
 	if l.gone(false) {
 		return "", nil, time.Time{}, false, errUnread
 	}
@@ -362,8 +364,9 @@ type fleetWorld struct {
 	nodes    []*fleetNode
 	copies   []*fleetNode // [fleetNode.copied]
 	register map[string]fleetStands
-	unread   bool // the register can't be read, by a verb
-	older    bool // rows are written by a build that doesn't say where a node stood
+	unread   bool                    // the register can't be read, by a verb
+	older    bool                    // rows are written by a build that doesn't say where a node stood
+	facts    statelog.ReanchorInputs // what the last verb was decided from
 	signer   *recordseal.Signer
 	verifier *recordseal.Verifier
 	said     []string
@@ -1042,6 +1045,9 @@ func (n *fleetNode) inputs(ctx context.Context) (statelog.ReanchorInputs, error)
 			Before: w.floor.seq > last, Floor: w.floor.seq, Left: w.floor.seq + 1, LeftAt: w.floor.left,
 			Opened: w.floor.opened}
 	}
+	if in.Reanchors, err = statelog.JudgeReanchors(ctx, d, spec, db, w.standing(), in); err != nil {
+		return in, err
+	}
 	floorPast := w.floorBy != "" && w.floorUnread == nil && past.passed(w.floor)
 	if floorPast && w.floorBy != n.id {
 		candidates = append(candidates, w.floorBy)
@@ -1257,10 +1263,10 @@ func (n *fleetNode) inputs(ctx context.Context) (statelog.ReanchorInputs, error)
 	if in.Through, err = statelog.WentThrough(ctx, db, d, spec, enc, w.standing(), in.Generation); err != nil {
 		return in, err
 	}
-	if in.Regained, in.Relost, err = statelog.Regained(ctx, d, spec, enc, db, w.standing(), in); err != nil {
+	if in.Regained, in.Relost, err = statelog.Regained(ctx, d, spec, enc, w.standing(), in); err != nil {
 		return in, err
 	}
-	if in.Behind, err = statelog.Behind(ctx, d, spec, enc, db, w.standing(), in); err != nil {
+	if in.Behind, err = statelog.Behind(ctx, d, spec, enc, w.standing(), in); err != nil {
 		return in, err
 	}
 	which, _, _ := in.Case()
@@ -1374,6 +1380,7 @@ func (n *fleetNode) reanchorsAs(force, dies, discard bool) (statelog.ReanchorPla
 	}
 	w.must(err)
 	w.sees(&in)
+	w.facts = in
 	landed := len(w.log.recs)
 	guard := fleetGuard(in, force)
 	guard.Discard = discard

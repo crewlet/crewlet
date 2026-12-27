@@ -53,7 +53,7 @@ func TestAMissedRecordIsVoidOnlyWhereItsReanchorJudges(t *testing.T) {
 	first := reanchorRow{opened: 1, openerSeq: 7, missed: missedRecords{{From: 1, To: 4}, {From: 9, To: 9}}}
 	unsure := reanchorRow{opened: 2, from: 1, openerSeq: 7, missed: missedRecords{{From: 1, To: 4, May: true}}}
 	restored := reanchorRow{opened: 2, from: 1, staleAfter: 3, openerSeq: 3}
-	over := reanchorRow{opened: 3, from: 1, staleAfter: 3, openerSeq: 4, ended: RowEnd{From: 6, By: 4}}
+	over := reanchorRow{opened: 3, from: 1, staleAfter: 3, openerSeq: 4, end: 6}
 	for name, tc := range map[string]struct {
 		rows reanchorRows
 		gen  uint32
@@ -79,22 +79,21 @@ func TestAMissedRecordIsVoidOnlyWhereItsReanchorJudges(t *testing.T) {
 	}
 }
 
-// A ROW ENDS WHERE A LOG WITHOUT ITS RECORD ENDS, and one that a generation record ended before stays so, also once a trim
-// took what showed it. Of a row that names no record nothing is known.
+// A ROW ENDS WHERE A LOG WITHOUT ITS RECORD ENDS, whatever a generation record said of it: that one's log may be gone. Of a
+// row that names no record nothing is known, and a hole in its place leaves it as it was.
 //
 // ONE THAT WAS CUT AND WRITTEN TO AGAIN ends it at the first record that says so, by its generation or by when it was
 // stored, as far down as rows say what they lack.
 //
-// Mutations: judge an ended row anew by what the trim left; end a row past the log's end; end one that names no record;
-// end one at its own number where the log was written to again below that; go by the generation alone, or the instants;
-// keep an end past the row's record once another one is there.
+// Mutations: go by the last word on a row; end a row past the log's end; end one that names no record; end one at its own
+// number where the log was written to again below that; go by the generation alone, or the instants; let a hole revive one.
 func TestARowEndsWhereTheLogDoes(t *testing.T) {
 	t.Parallel()
 	at := time.Unix(1, 0)
 	past := reanchorRow{opened: 2, staleAfter: 11, openerSeq: 12, openerAt: at}
 	within := reanchorRow{opened: 2, staleAfter: 7, openerSeq: 8, openerAt: at}
 	ended := func(r reanchorRow, from uint64) reanchorRow {
-		r.ended = RowEnd{From: from, By: 3}
+		r.ended = rowEnds{{From: from, By: 3}}
 		return r
 	}
 	for name, tc := range map[string]struct {
@@ -103,22 +102,26 @@ func TestARowEndsWhereTheLogDoes(t *testing.T) {
 		opened uint64 // the one of the row's generation, 0 for none
 		low    uint64
 		want   uint64
+		hole   bool // the log holds nothing at 8
 	}{
-		"its record is past the end":           {past, 0, 0, 5, 10},
-		"right past it":                        {reanchorRow{opened: 2, staleAfter: 9, openerSeq: 10, openerAt: at}, 0, 0, 5, 10},
-		"past it, and written to again":        {past, 8, 0, 5, 8},
-		"by a clock that is behind":            {past, 0, 7, 5, 7},
-		"by one that went back since":          {past, 9, 7, 5, 7},
-		"another record in its place":          {within, 8, 0, 5, 8},
-		"and one below, written since":         {within, 6, 0, 5, 6},
-		"all that the trim left is":            {past, 5, 0, 5, 5},
-		"nothing is lacked down there":         {past, 6, 6, 8, 8},
-		"nor anywhere":                         {past, 6, 6, 0, 10},
-		"ended before, and trimmed":            {ended(reanchorRow{opened: 2, staleAfter: 3, openerSeq: 4, openerAt: at}, 6), 5, 5, 5, 6},
-		"ended before, and past the end":       {ended(past, 6), 0, 0, 5, 6},
-		"ended past its record, now another's": {ended(within, 9), 0, 0, 5, 8},
-		"trimmed, of no restored log":          {reanchorRow{opened: 2, openerSeq: 4, openerAt: at}, 0, 0, 5, 0},
-		"it names no record":                   {reanchorRow{opened: 2, staleAfter: 11}, 0, 0, 5, 0},
+		"its record is past the end":           {past, 0, 0, 5, 10, false},
+		"right past it":                        {reanchorRow{opened: 2, staleAfter: 9, openerSeq: 10, openerAt: at}, 0, 0, 5, 10, false},
+		"past it, and written to again":        {past, 8, 0, 5, 8, false},
+		"by a clock that is behind":            {past, 0, 7, 5, 7, false},
+		"by one that went back since":          {past, 9, 7, 5, 7, false},
+		"another record in its place":          {within, 8, 0, 5, 8, false},
+		"and one below, written since":         {within, 6, 0, 5, 6, false},
+		"all that the trim left is":            {past, 5, 0, 5, 5, false},
+		"nothing is lacked down there":         {past, 6, 6, 8, 8, false},
+		"nor anywhere":                         {past, 6, 6, 0, 10, false},
+		"ended before, and trimmed":            {ended(reanchorRow{opened: 2, openerSeq: 4, openerAt: at}, 6), 5, 5, 5, 0, false},
+		"ended before, and past the end":       {ended(past, 6), 0, 0, 5, 10, false},
+		"ended before, and its record is back": {ended(reanchorRow{opened: 2, staleAfter: 7, openerSeq: 8, openerAt: at.Add(-time.Minute)}, 6), 0, 0, 5, 0, false},
+		"ended past its record, now another's": {ended(within, 9), 0, 0, 5, 8, false},
+		"trimmed, of no restored log":          {reanchorRow{opened: 2, openerSeq: 4, openerAt: at}, 0, 0, 5, 0, false},
+		"it names no record":                   {reanchorRow{opened: 2, staleAfter: 11}, 0, 0, 5, 0, false},
+		"nothing in its place":                 {within, 0, 0, 5, 0, true},
+		"nor once it had ended":                {ended(within, 6), 0, 0, 5, 6, true},
 	} {
 		log := generationsLog{}
 		for seq := uint64(5); seq <= 9; seq++ {
@@ -126,13 +129,16 @@ func TestARowEndsWhereTheLogDoes(t *testing.T) {
 				log[seq] = HeldRecord{StoredAt: at.Add(time.Minute)}
 			}
 		}
+		if tc.hole {
+			delete(log, 8)
+		}
 		if held, ok := log[tc.opened]; ok {
 			held.Generation = 2
 			log[tc.opened] = held
 		}
-		got, err := tc.row.overFrom(t.Context(), generationsDomain{}, StreamSpec{}, nil, log, LogEnds{First: 5, Last: 9}, 2, tc.low)
-		if err != nil || got != tc.want {
-			t.Errorf("%s: it ends at %d (%v), want %d", name, got, err, tc.want)
+		got, err := tc.row.standsAt(t.Context(), generationsDomain{}, StreamSpec{}, nil, log, ReanchorInputs{FirstSeq: 5, LastSeq: 9}, 2, tc.low)
+		if err != nil || got.over != tc.want || got.stands != strings.HasSuffix(name, "its record is back") {
+			t.Errorf("%s: it ends at %d, or stands: %v (%v), want %d", name, got.over, got.stands, err, tc.want)
 		}
 	}
 }
@@ -151,6 +157,41 @@ type generationsDomain struct{ Domain }
 
 func (generationsDomain) Envelope(body []byte) (Envelope, error) {
 	return Envelope{Gen: uint32(body[0])}, nil
+}
+
+// countedLog is how often it was read.
+type countedLog struct {
+	generationsLog
+	reads *int
+}
+
+func (l countedLog) At(ctx context.Context, seq uint64) (string, []byte, time.Time, bool, error) {
+	*l.reads++
+	return l.generationsLog.At(ctx, seq)
+}
+
+// ROWS THAT LACK NOTHING ARE JUDGED BY A FEW READS, however long the log is: every look at a reanchor's facts does it.
+//
+// Mutation: look down to the record of a reanchor that lacked nothing.
+func TestRowsThatLackNothingAreJudgedByAFewReads(t *testing.T) {
+	t.Parallel()
+	at, reads := time.Unix(1, 0), 0
+	log := countedLog{generationsLog{}, &reads}
+	for seq := uint64(1); seq <= 2000; seq++ {
+		log.generationsLog[seq] = HeldRecord{StoredAt: at.Add(-time.Minute)}
+	}
+	rows := reanchorRows{{opened: 2, from: 1, staleAfter: 1900, lacked: 1900, openerSeq: 1900, openerAt: at},
+		{opened: 1, staleAfter: 3, lacked: 3, openerSeq: 3, openerAt: at}}
+	if low := rows.lackedLow(); low != 0 {
+		t.Fatalf("they say that they lack records from %d on, want none", low)
+	}
+	got, err := rows.standOn(t.Context(), generationsDomain{}, StreamSpec{}, nil, log, ReanchorInputs{FirstSeq: 1, LastSeq: 2000})
+	if err != nil || got[0].end != 3 || got[1].end != 3 {
+		t.Fatalf("the rows end at %+v (%v), want both at 3", got, err)
+	}
+	if reads > 10 {
+		t.Errorf("the log was read %d times for two rows", reads)
+	}
 }
 
 // WHAT ONE SIDE ALONE WENT ON WITHOUT is told apart, range by range, from what the others lacked as well: a trim's by
@@ -177,7 +218,7 @@ func TestWhatOneSideWentOnWithoutIsToldApart(t *testing.T) {
 		"the others less":               {reanchorRows{{opened: 1, missed: missedRecords{{From: 1, To: 5}}}}, ReanchoredRows{Missed: missedRecords{{From: 1, To: 3}}}, "4 to 5", false},
 		"the others a middle":           {reanchorRows{{opened: 1, missed: missedRecords{{From: 1, To: 9}}}}, ReanchoredRows{Missed: missedRecords{{From: 3, To: 4}}}, "1 to 2, 5 to 9", false},
 		"a restored log's":              {cut(at(1, 12, 12)), ReanchoredRows{Held: at(1, 8, 60)}, "6 to 8", false},
-		"one that is over since":        {reanchorRows{{opened: 2, held: at(1, 12, 12), lacked: 6, openerSeq: 9, ended: RowEnd{From: 8, By: 3}}}, ReanchoredRows{Held: at(1, 8, 60)}, "6 to 7", false},
+		"one that is over since":        {reanchorRows{{opened: 2, held: at(1, 12, 12), lacked: 6, openerSeq: 9, end: 8}}, ReanchoredRows{Held: at(1, 8, 60)}, "6 to 7", false},
 		"both read what a restore took": {cut(at(1, 12, 12)), ReanchoredRows{Held: at(1, 8, 8)}, "", false},
 		"the others further along that": {cut(at(1, 8, 8)), ReanchoredRows{Held: at(1, 12, 12)}, "", false},
 		"further, or on what landed":    {cut(at(1, 7, 7)), ReanchoredRows{Held: at(1, 8, 60)}, "6 to 8", true},

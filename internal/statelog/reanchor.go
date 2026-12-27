@@ -172,7 +172,7 @@ type ReanchorInputs struct {
 	Regained RegainedRecords
 	Relost   *GoneRecords
 
-	// Behind is what a PASSED reanchor leaves out behind an earlier one's record that a trim took ([Behind]). It takes
+	// Behind is what a reanchor leaves out behind an earlier one's record that a trim took ([Behind]). It takes
 	// that flag unless the log shows that those writes were refused.
 	Behind VoidBehind
 
@@ -243,6 +243,9 @@ type ReanchorInputs struct {
 	// Trim is what the trim published before it removed what lies below FirstSeq.
 	Trim   TrimmedAt
 	Passed []GivenUp
+
+	// Reanchors is the reanchors these rows stand after, judged by this log ([JudgeReanchors]).
+	Reanchors JudgedReanchors
 
 	// Ahead is every peer Highest was chosen from, whose rows a forced reanchor gives
 	// up ([ReanchorPlan.GivenUp]) unless these went through its record.
@@ -1022,7 +1025,7 @@ type ReanchorPlan struct {
 	// NewestVoid is the newest of those, also where they weren't counted to the end.
 	NewestVoid *TailRecord
 
-	// Refused is the refused writes that a PASSED one leaves out behind an earlier reanchor's record that a trim took,
+	// Refused is the refused writes that it leaves out behind an earlier reanchor's record that a trim took,
 	// nil for none ([VoidBehind.Refused]). Nobody was asked, so the answer is what says it.
 	Refused *RefusedWrites
 
@@ -2063,15 +2066,14 @@ func Reanchor(ctx context.Context, d ReanchorDeps, in ReanchorInputs,
 	// OVER WHICH ROWS, read before the record that says it.
 	stood, before, _, err := reanchoredCheckpoint(ctx, d.DB, spec.Name)
 	if err == nil && in.ClaimsIdentity && plan.keeps() > 0 {
-		before, err = before.standOn(ctx, d.Domain, spec, d.DB, d.Stream, LogEnds{First: in.FirstSeq, Last: in.LastSeq})
+		before, err = before.standOn(ctx, d.Domain, spec, d.DB, d.Stream, in)
 	}
 	if err != nil {
 		return ReanchorPlan{}, err
 	}
 	missed := missing(before, in, plan)
 	if plan.Opens {
-		if before, err = in.Followed.stands().standOn(ctx, d.Domain, spec, d.DB, d.Stream,
-			LogEnds{First: in.FirstSeq, Last: in.LastSeq}); err != nil {
+		if before, err = in.Followed.stands().standOn(ctx, d.Domain, spec, d.DB, d.Stream, in); err != nil {
 			return ReanchorPlan{}, err
 		}
 	}

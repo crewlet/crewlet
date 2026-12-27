@@ -8,11 +8,12 @@
 --
 -- # The shape
 --
--- ended_from is the sequence from which the row's rules by sequence judge nothing any more, and ended_by the generation
--- whose record says so. 0 is a row that stands. What the row abandoned stays void: that is said of generations.
+-- ended is a list, the oldest first, of what each later reanchor said of where the row stops judging by sequence: "from"
+-- is that sequence, 0 where the row stands again, and "by" the generation whose record says so. A restore can bring back a
+-- log that an earlier one of them was of, and then its word counts again. An empty list is a row that stands. What the row
+-- abandoned stays void: that is said of generations.
 --
--- WHAT BOUNDS IT: two numbers a reanchor.
+-- WHAT BOUNDS IT: an entry for each later reanchor that moved the end, which takes a restore.
 --
 -- A snapshot copies this table with the checkpoint it belongs to.
-ALTER TABLE statelog_reanchored ADD COLUMN ended_from INTEGER NOT NULL DEFAULT 0;
-ALTER TABLE statelog_reanchored ADD COLUMN ended_by INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE statelog_reanchored ADD COLUMN ended TEXT NOT NULL DEFAULT '[]';

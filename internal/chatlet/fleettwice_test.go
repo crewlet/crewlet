@@ -38,6 +38,9 @@ func (w *fleetWorld) comesBack(c fleetLogCopy, seq int, first uint64) {
 	w.log.clock = w.log.clock.Add(time.Second)
 	if !w.floorStays {
 		w.floors = slices.Clone(c.floors)
+		if last := len(c.floors) - 1; last >= 0 {
+			w.floor, w.floorBy = c.floors[last].fleetStands, c.floors[last].by
+		}
 	}
 	ids := maps.Clone(c.ids)
 	maps.DeleteFunc(ids, func(_ string, at uint64) bool { return at > uint64(seq) })

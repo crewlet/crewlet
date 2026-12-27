@@ -721,7 +721,7 @@ func TestWhatLiesBehindATrimmedReanchorIsNamed(t *testing.T) {
 				}
 				return
 			}
-			if err == nil || view.Discards.Seq != refused || !strings.Contains(err.Error(), "that it ever held the record at") {
+			if err == nil || view.Discards.Seq != refused || !strings.Contains(err.Error(), "that it ever held that record") {
 				t.Fatalf("by force = %v over %v, want it to ask about the record at %d", err, view.Discards, refused)
 			}
 			ask.Discard = true

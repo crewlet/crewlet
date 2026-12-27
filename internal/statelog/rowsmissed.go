@@ -182,8 +182,8 @@ func (rows reanchorRows) without(r ReanchoredRows) missedRecords {
 		}
 		// PAST WHERE THESE HAD READ, r's stood further along that tail or on what landed since: nothing says which.
 		to := own.openerSeq - 1
-		if own.ended.From > 0 {
-			to = min(to, own.ended.From-1)
+		if own.end > 0 {
+			to = min(to, own.end-1)
 		}
 		out = out.with(math.MaxUint64, MissedRecords{From: own.lacked, To: to, May: r.Held.Seq > own.held.Seq})
 	}
@@ -254,10 +254,10 @@ func (in ReanchorInputs) BroughtBack() SkippedRecords {
 	return in.Regained.Back.with(since)
 }
 
-// Regained is what the log holds again of the records that db's rows went on without, and that a reanchor from
+// Regained is what the log holds again of the records that a node's rows went on without, and that a reanchor from
 // them makes void with nobody asked, and [ReanchorInputs.Relost]. NONE WHERE A GENERATION RECORD THAT SAYS SO still
 // stands on the log: it was decided then, for every node.
-func Regained(ctx context.Context, d Domain, spec StreamSpec, enc GenerationEncoder, db ReadEstate, log VerifiedReader,
+func Regained(ctx context.Context, d Domain, spec StreamSpec, enc GenerationEncoder, log VerifiedReader,
 	in ReanchorInputs) (RegainedRecords, *GoneRecords, error) {
 
 	if in.Followed != nil {
@@ -266,11 +266,7 @@ func Regained(ctx context.Context, d Domain, spec StreamSpec, enc GenerationEnco
 	if !in.ClaimsIdentity || IdentityOf(in.KeyedTo, in.StreamCreatedAt, !in.KeyedTo.IsZero()) != StreamSame {
 		return RegainedRecords{}, nil, nil
 	}
-	_, stood, _, err := reanchoredCheckpoint(ctx, db, spec.Name)
-	if err != nil {
-		return RegainedRecords{}, nil, err
-	}
-	own, err := stood.standOn(ctx, d, spec, db, log, LogEnds{First: in.FirstSeq, Last: in.LastSeq})
+	stood, own, err := in.Reanchors.rows()
 	if err != nil {
 		return RegainedRecords{}, nil, err
 	}
