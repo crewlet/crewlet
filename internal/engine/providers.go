@@ -343,20 +343,20 @@
 //
 // While a seat's executor run holds it, the seat's node reads the held inbox
 // with the queue's backlog read and files to the run as a wake item every
-// comment on its work, whoever wrote it, by exact identity: in a conversation
-// it works, on its work item or on a record its calls wrote ([routeOf],
+// comment on its work, whoever wrote it, by identity: in a conversation it
+// works, on its work item or on a record its calls wrote ([routeOf],
 // [sandbox.BridgeLog.Wrote]). A lead's message put to the seat joins wherever
 // it was written: the run whose chat room it is in, else the seat's only run,
-// else none ([leadRun]). An outsider's, who wrote an email, joins only a run
-// for them ([mayJoinFor]). No model is asked and the agent decides (ADR-3065):
-// each item states, by identity and outside its fence, who wrote it, their
-// relation ([wakeRelation]) and whose permissions the run holds
-// ([Engine.stamped]), and the agent keeps it or hands it back to its writer.
-// Only the record's caps and a held inbox ([Engine.mailHeld]) keep others from
-// it, and the counter names which. One router per busy seat
-// ([Engine.seatRunsMoved]), nudged by the inbox's and lane's streams, an idle
-// dispatch, a lifted pause and a backstop ([routeBackstop]); each wake
-// decided once per job, and filed to one run at a time. A claimed wake's
+// else none ([leadRun]). An emailing outsider's joins only theirs
+// ([mayJoinFor]). No model is asked and the agent decides (ADR-3065,
+// superseding ADR-0167 and ADR-0168): each item states, by identity and outside
+// its fence, who wrote it, their relation ([wakeRelation]) and whose
+// permissions the run holds ([Engine.stamped]), and the agent keeps it or hands
+// it back to its writer. Else the record's caps and a held inbox
+// ([Engine.mailHeld]) keep one from it, and the counter names which. One router
+// per busy seat ([Engine.seatRunsMoved]), nudged by the inbox's and lane's
+// streams, an idle dispatch, a lifted pause and a backstop ([routeBackstop]);
+// each wake decided once per job, filed to one run at a time. A claimed wake's
 // delivery is skipped `joined`, naming its turn, its seen-through mark moved
 // at the claim and its owed answer the resumed turn's
 // ([runSteers.turnReply]); an unread one runs on its own. A waiting person is
