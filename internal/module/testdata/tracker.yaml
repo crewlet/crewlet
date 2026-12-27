@@ -76,6 +76,7 @@ agent:
     env: {TRACKER_TOKEN: "{agent.session}", TRACKER_CONFIG: "{box.folder}/config.json"}
     files:
       config.json: '{{"token": "{agent.session}", "user": "{agent.handle}"}}'
+    git: {host: "git.{company.region.files}.example.com", user: x-token, password: "{agent.session}", name: "{agent.nickname}", email: "{agent.handle}@bots.example.com"}
   servers:
     tracker: {url: https://mcp.tracker.example.com/v1}
     regional: {url: "https://{company.region.mcp}.example.com/v1"}
