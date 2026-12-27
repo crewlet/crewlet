@@ -1,6 +1,7 @@
 package toolloop_test
 
 import (
+	"context"
 	"slices"
 	"strings"
 	"testing"
@@ -142,32 +143,74 @@ func TestARunsEndWaitsForTheHarnesssOwnCommand(t *testing.T) {
 }
 
 // A COMMAND THAT ITS RUN'S END CUT OFF IS SAID TO BE UNFINISHED, neither left out nor
-// taken to have worked: whoever goes on with the phase must look what it left. A
-// parked phase leaves one call unanswered, and it is not this one.
+// taken to have worked, nor to have failed by itself where the harness, told to go, ends it
+// and records that: whoever goes on with the phase must look what it left. A parked phase
+// leaves one call unanswered, and it is not this one.
 //
-// Mutation: leave a call without an answer out of the record, or unanswered.
+// Mutations: leave a call without an answer out of the record, or unanswered; take what the
+// harness records of its end, parked or stopped, for the command's; drop an answer that
+// still came.
 func TestACommandItsRunsEndCutOffIsUnfinished(t *testing.T) {
 	t.Parallel()
-	surf := newSurface("propose_change")
-	surf.detached["propose_change"] = true
-	surf.results["propose_change"] = toolloop.ToolResult{Output: "proposed", Suspend: true}
-	command := aBuild()
-	command.Answer = nil
-	prov := script(runOf(llmtest.Response{Calls: []llmtest.Call{command, {ID: "p", Name: "propose_change"}}}))
-	prov.RecordsAnswers = true
-	res, err := run(t, toolloop.Config{Provider: prov, Surface: surf, AllowSuspend: true})
-	if err != nil {
-		t.Fatalf("Run: %v", err)
-	}
-	if d := dangling(res.Messages); !res.Suspended || !slices.Equal(d, []string{"p"}) {
-		t.Errorf("suspended %v with %v unanswered, want the proposal alone", res.Suspended, d)
-	}
-	if answer := toolResults(res.Messages)["b"]; !answer.Failed || !strings.Contains(answer.Content, "Bash did not finish") {
-		t.Errorf("the command is answered %+v", answer)
-	}
-	got, ok := executionOf(res, "b")
-	if !ok || !got.Failed || got.Source != toolloop.OriginHarness || got.Origin != "" || !got.StartedAt.IsZero() || got.Duration != 0 {
-		t.Errorf("the command is on the record as %+v, want one nobody answered and nothing timed", got)
+	killed := &llm.CallAnswer{Text: "Exit code 143", Failed: true}
+	for name, tc := range map[string]struct {
+		answer  *llm.CallAnswer
+		stopped bool
+	}{
+		"parked":                   {},
+		"parked, its end told":     {answer: killed},
+		"stopped, its end told":    {answer: killed, stopped: true},
+		"parked, answered by then": {answer: &llm.CallAnswer{Text: "built"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			ctx, stop := context.WithCancel(t.Context())
+			defer stop()
+			surf, fr := newSurface("propose_change"), &frames{}
+			surf.detached["propose_change"] = true
+			surf.results["propose_change"] = toolloop.ToolResult{Output: "proposed", Suspend: true}
+			calls := []llmtest.Call{{ID: "b", Name: "Bash", Native: true, Answer: tc.answer}, {ID: "p", Name: "propose_change"}}
+			if tc.stopped {
+				calls = calls[:1]
+			}
+			prov := hosted{Script: script(runOf(llmtest.Response{Parallel: true, Calls: calls})), host: make(chan llm.ToolHost, 1)}
+			prov.RecordsAnswers = true
+			prov.Before = func(name string) {
+				switch {
+				case name != "Bash":
+				case tc.stopped:
+					stop()
+				default:
+					<-(<-prov.host).Done()
+				}
+			}
+			res, err := toolloop.Run(ctx, toolloop.Config{Provider: prov, Surface: surf, Host: host(t), Messages: opening(),
+				MaxRounds: 8, AllowSuspend: true, OnProgress: fr.on})
+			if (err != nil) != tc.stopped {
+				t.Fatalf("Run: %v", err)
+			}
+			last := fr.last()
+			got, ok := executionOf(&last, "b")
+			if tc.answer != nil && !tc.answer.Failed {
+				if got.Output != tc.answer.Text || got.Failed || got.Origin != toolloop.OriginHarness {
+					t.Errorf("the command that was answered is on the record as %+v", got)
+				}
+				return
+			}
+			if !ok || !got.Failed || !strings.Contains(got.Output, "Bash did not finish") || got.Source != toolloop.OriginHarness ||
+				got.Origin != "" || !got.StartedAt.IsZero() || got.Duration != 0 {
+				t.Errorf("the command is on the record as %+v, want one nobody answered and nothing timed", got)
+			}
+			if tc.stopped {
+				return
+			}
+			if d := dangling(res.Messages); !res.Suspended || !slices.Equal(d, []string{"p"}) {
+				t.Errorf("suspended %v with %v unanswered, want the proposal alone", res.Suspended, d)
+			}
+			if answer := toolResults(res.Messages)["b"]; !answer.Failed || answer.Content != got.Output {
+				t.Errorf("the command is answered %+v", answer)
+			}
+		})
 	}
 }
 

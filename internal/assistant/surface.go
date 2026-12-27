@@ -67,7 +67,14 @@ type surface struct {
 	// SEGMENT. A model that asks again is handed what it was told, and the
 	// person is not shown the same card a second time. A segment is one run
 	// of the loop, so a turn resumed after an approval reads afresh.
-	reads map[string]string
+	reads map[string]earlierRead
+}
+
+// earlierRead is what a read was answered, and the box that holds the file it names
+// ([turnBox.run]), 0 where it names none.
+type earlierRead struct {
+	model string
+	box   int64
 }
 
 var (
@@ -78,7 +85,7 @@ var (
 
 // newSurface offers tools in the catalogue's order.
 func newSurface(t *turn, tools []catalog.Tool) *surface {
-	s := &surface{t: t, byName: map[string]catalog.Tool{}, reads: map[string]string{},
+	s := &surface{t: t, byName: map[string]catalog.Tool{}, reads: map[string]earlierRead{},
 		names: catalog.NewResolver(func(ctx context.Context, r exec.Request) (exec.Response, error) {
 			// A DIRECTORY is decoded for its names and never handed on.
 			r.ReadLimit = exec.PreviewMaxResponseBytes
@@ -238,6 +245,10 @@ func (s *surface) read(ctx context.Context, tool catalog.Tool, args map[string]a
 	if tool.Name == catalog.SearchWebToolName {
 		req.Spend = s.t.searchSpend()
 	}
+	o := s.cardOptions(ctx)
+	if o.Whole = s.t.box.taking(ctx); o.Whole != nil {
+		req.ReadLimit = exec.PreviewMaxResponseBytes
+	}
 	resp, err := s.t.svc.dispatcher.Do(ctx, s.t.read, req)
 	if err != nil {
 		return s.unsent(ctx, step, tool, route, err)
@@ -247,7 +258,7 @@ func (s *surface) read(ctx context.Context, tool catalog.Tool, args map[string]a
 		return toolloop.ToolResult{}, errGrantEnded
 	}
 	apps := tool.AppsFor(args)
-	shaped, err := catalog.Shape(tool, args, resp, s.t.boundary, s.t.svc.now(), s.cardOptions(ctx))
+	shaped, err := catalog.Shape(tool, args, resp, s.t.boundary, s.t.svc.now(), o)
 	if err != nil {
 		s.t.stepEnd(ctx, step, wire.StepFailed, "Could not be read", nil, resp.Status, len(resp.Body))
 		s.t.svc.log.ErrorContext(ctx, "assistant_step_unreadable", "turn", s.t.id,
@@ -288,7 +299,7 @@ func (s *surface) read(ctx context.Context, tool catalog.Tool, args map[string]a
 	if briefing {
 		s.t.readForBrief(shaped.Model)
 	}
-	s.remember(key, shaped.Model)
+	s.remember(key, shaped)
 	return toolloop.ToolResult{Output: shaped.Model}, nil
 }
 
@@ -304,20 +315,24 @@ func readKey(tool catalog.Tool, req exec.Request) string {
 }
 
 // answered is what an earlier read with key answered, and whether there was
-// one.
+// one: not one that names a file of a box that is gone.
 func (s *surface) answered(key string) (string, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	model, ok := s.reads[key]
-	return model, ok
+	earlier, ok := s.reads[key]
+	return earlier.model, ok && (earlier.box == 0 || earlier.box == s.t.box.run.Load())
 }
 
 // remember keeps a read's answer for the rest of the segment. Only an
 // answer: a refusal or a failure may be asked again.
-func (s *surface) remember(key, model string) {
+func (s *surface) remember(key string, answer catalog.Result) {
+	of := earlierRead{model: answer.Model}
+	if answer.Whole != "" {
+		of.box = s.t.box.run.Load()
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.reads[key] = model
+	s.reads[key] = of
 }
 
 // cardOptions are what a read's card and a step's label are told beyond the

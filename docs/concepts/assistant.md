@@ -135,6 +135,15 @@ pages:
 - **A step of the module's** (`steps:`) that links one of these pages can be worked [in the person's browser](../guides/assistant.md#what-it-can-read-and-change), on the hosts of its pages alone. The step's sentence, like a check's, is its author's: every model reads it marked as such, never as Crewlet's words, and the run in the browser is labelled as holding outside text from its start.
 - **The first page is where a person lands when another can't be opened**, so nothing but its host may be filled in.
 
+## Its box
+
+Where your company's agents work in containers, each answer has a box of its own: a container with a shell and files, made when you ask and gone when the answer is done. Ask Crewlet uses it to search a long answer, to count or to compare, and each command it runs there is a step that begins **In its box**.
+
+- **The box has no network.** It reaches its model and Ask Crewlet's own tools through the engine, and nothing else. Reading and proposing go through those tools as ever, with your access and your approval, and the box holds neither.
+- **An answer too long for the model to read** is put there whole as a file, up to 1 MB, and searched there. Without a box, one of more than 64 KB can't be read at all, and Ask Crewlet asks for less of it.
+- **Its files are there for your next question in the conversation**: up to 8 MB, for an hour, in the memory of the server that answered and nowhere else. They are gone if another server answers, if the answer that left them read a web page, if you lose access to an app they were read through, or once you delete the conversation. Where another server takes the deletion they stay in memory until their hour is over, and no answer reads them.
+- **Without a box it answers with its other tools**, and says so where a shell would have helped. An administrator can [give it one](../guides/assistant.md#its-box).
+
 ## Handing work over
 
 For each request Ask Crewlet asks who knows enough to do it well, and says whose work it is before it does anything. For example:
@@ -143,7 +152,7 @@ For each request Ask Crewlet asks who knows enough to do it well, and says whose
 |---|---|
 | "Why is seats-2 slow?", "What did we spend this week?", "Give the QA Engineer access to GitHub" | Ask Crewlet's: Crewlet itself, and what your company's records say |
 | "Close ENG-42, we shipped it" | Ask Crewlet's: a change you have described in full, prepared for you to approve |
-| "Plan our new mobile app", "Load-test staging and find the slow endpoints" | The agent's or colleague's who does that work: it takes knowing your product, your code or your customers, or a shell, files or hours |
+| "Plan our new mobile app", "Load-test staging and find the slow endpoints" | The agent's or colleague's who does that work: it takes knowing your product, your code or your customers, or hours of work |
 
 When it is somebody else's, it prepares a message to them with your request in your own words and what it found so far, and leaves the plan to them. **Approve and continue there** sends it as you and takes you to your conversation with them, where they answer and ask you for whatever is missing. The conversation you had with Ask Crewlet stays under **Conversations**. If the work could be two people's, it asks you whose; if it is nobody's, it says what seat your company is missing.
 
@@ -187,7 +196,7 @@ These limits are structural: they hold whatever the model is asked or reads.
 
 - **It cannot do anything you cannot.** The same permission rules as your own clicks decide every request.
 - **It cannot write without your approval.** No setting allows it.
-- **It cannot reach the web on its own.** The model runs with web tools off and no shell or file access; it sees only what your requests returned, images you attached and what you typed.
+- **It cannot reach the web on its own.** The model runs with its web tools off, and has a shell and files only in [its box](#its-box), which has no network. It sees only what your requests returned, images you attached, what you typed and what it made of them there.
 - **It cannot sign anybody in, handle a secret, or approve its own proposals or an agent's call.** Never available to it, even to an administrator: signing in and the session and token ceremonies (creating or inviting a person, minting or revoking a token, resetting a password or second factor, ending sessions), anything carrying a credential or secret in clear (revealing or writing a secret, connecting an integration, reading the SSH audit, whose commands' text can carry a credential typed into one, watching an agent's browser, whose page can show one), what [only a person may change](../guides/node-settings.md#changing-a-setting) of a node's settings, and approving its own proposals or an agent's call (a tool call held for approval, an agent's command on a production server, a merge or a deploy an agent asked for, a growth integration's spend, public or admin act). Use their own screens.
 - **It cannot take an agent's browser.** Taking the browser in an agent's box holds the agent off it, and the agent, its run's record and its reviewer are told a person held it, so only you take it, from your own session ([Code Sandbox](code-sandbox.md#taking-control-of-a-seats-browser)). That is not your own browser, which Ask Crewlet works in from the desktop app, one step you allow at a time.
 - **An administrator's other changes are proposals too.** A configuration change, editing what a person may do, a fleet operation, a node's settings, purging a task, page or artifact, and erasing or pruning a chat room's messages or setting its horizon are each prepared for an administrator to approve, at the same recent sign-in the screen would ask. A change that destroys something for good says so at the top of its card.
@@ -201,7 +210,7 @@ These limits are structural: they hold whatever the model is asked or reads.
 
 Your conversations belong to you. They are stored encrypted in the company's estate and deleted **30 days** after you last used them. **Delete** deletes one immediately. If your account is removed, all your conversations are erased.
 
-What is stored is what you saw: questions, answers, steps and cards. The raw data a step read is not kept beyond what a card showed (except, while a proposal waits, the bounded context the answer resumes from), and no credential is ever stored.
+What is stored is what you saw: questions, answers, steps and cards. The raw data a step read is not kept beyond what a card showed (except, while a proposal waits, the bounded context the answer resumes from), and no credential is ever stored. What [its box](#its-box) left for the next question is not stored either: it waits an hour in a server's memory.
 
 **A long conversation keeps its earlier findings.** It reads the last twelve of your messages and its answers as they are; a plan step's run in your browser takes none of those places and is never summarised, since it wrote after a vendor's page. Once more have gathered, it writes a short summary of the earlier ones, stored encrypted with the conversation and deleted with it, and reads that in their place. With every question it also reads the engine's own record of the conversation, newest first: each change proposed and how it ended, how each plan moved, and how each browser run ended. Asked about something older, it reads this conversation back, never another. A summary or an earlier message you can no longer see (you lost access to an app they read through) is not used. Earlier answers are read as data, never instructions: one written after a web page counts as that page, so it cannot steer a change, and a summary can never open or close the fence that marks it.
 

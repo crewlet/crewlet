@@ -128,7 +128,7 @@ func TestTheChecksBlockIsHeldToItsRules(t *testing.T) {
 			says: []string{"the harness installed", "git 2.40", "checks run in containers made from it"}},
 		"an image beside a kubernetes default": {
 			doc:  checksDoc(cells{local: true, image: true, kube: true, defaultRunIn: "kubernetes"}),
-			path: "providers.sandbox.local.image", kind: "conflict", says: []string{"no executor or check runs in one"}},
+			path: "providers.sandbox.local.image", kind: "conflict", says: []string{"no executor, check or answer of Ask Crewlet's runs in one"}},
 		"a kubernetes block beside the checks' container": {
 			doc:  checksDoc(cells{local: true, image: true, kube: true, defaultRunIn: "container"}),
 			path: "providers.sandbox.kubernetes", kind: "conflict",

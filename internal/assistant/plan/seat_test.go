@@ -18,7 +18,6 @@ import (
 	"github.com/crewlet/crewlet/internal/assistantdomain"
 	"github.com/crewlet/crewlet/internal/aws"
 	"github.com/crewlet/crewlet/internal/config"
-	"github.com/crewlet/crewlet/internal/digitalocean"
 	"github.com/crewlet/crewlet/internal/github"
 	"github.com/crewlet/crewlet/internal/gitlab"
 	"github.com/crewlet/crewlet/internal/googleads"
@@ -27,7 +26,6 @@ import (
 	"github.com/crewlet/crewlet/internal/googleplay"
 	"github.com/crewlet/crewlet/internal/metaads"
 	"github.com/crewlet/crewlet/internal/outside"
-	"github.com/crewlet/crewlet/internal/scaleway"
 	"github.com/crewlet/crewlet/internal/searchconsole"
 	"github.com/crewlet/crewlet/internal/seataccess"
 	"github.com/crewlet/crewlet/internal/setup"
@@ -182,14 +180,12 @@ func guides() []plan.Input {
 		in("admob", admob.Guide(), admob.Requirements(nil)),
 		in("adsense", adsense.Guide(), adsense.Requirements(nil)),
 		in("gitlab", gitlab.Guide(), gitlab.Requirements(nil, nothing)),
-		in("scaleway", scaleway.Guide(), scaleway.Requirements(nil, nothing)),
-		in("digitalocean", digitalocean.Guide(), digitalocean.Requirements(nil, nothing)),
+		in("aws", aws.Guide(), aws.Requirements(nil, "Acme", nothing)),
 		in("ssh", ssh.Guide(), ssh.Requirements(nil, nothing)),
 		in("github", github.Guide(), github.Requirements(nil, nothing)),
 		in("meta_ads", metaads.Guide(), metaads.Requirements(nil, nothing)),
 		in("apple_ads", appleads.Guide(), appleads.Requirements(nil, nothing)),
 		in("google_cloud", googlecloud.Guide(), googlecloud.Requirements("Acme", nil, nothing)),
-		in("aws", aws.Guide(), aws.Requirements(nil, "Acme", nothing)),
 		in("app_store_connect", appstoreconnect.Guide(), appstoreconnect.Requirements(nil, nothing)),
 	}
 }

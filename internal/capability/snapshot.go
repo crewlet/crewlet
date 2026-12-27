@@ -302,7 +302,7 @@ func Take(in Input) Snapshot {
 			words = WordsOf(c, kind, lane)
 		}
 		s.Integrations = append(s.Integrations,
-			integrationOf(c, in.Handle, lane, want, in.Observed[lane], words))
+			integrationOf(c, lane, want, in.Observed[lane], words))
 	}
 	s.MCP = in.Tools
 	s.Policies = policiesOf(c.Policies)
@@ -338,13 +338,13 @@ func laneConnected(c *config.Company, lane seataccess.Lane) bool {
 }
 
 // integrationOf is one granted lane.
-func integrationOf(c *config.Company, handle string, lane seataccess.Lane, want seataccess.Desired,
+func integrationOf(c *config.Company, lane seataccess.Lane, want seataccess.Desired,
 	have seataccess.Observed, words Words) Integration {
 
 	out := Integration{
 		Kind: string(lane.Kind()), Lane: string(lane), On: have.Exists && have.Enabled,
 		Level: want.Level, Scope: want.Scope,
-		Tool: string(seataccess.ToolStateOf(c, handle, lane, want, have)),
+		Tool: string(seataccess.ToolStateOf(c, lane, want, have)),
 	}
 	if v, ok := seataccess.VendorOf(c, lane.Kind()); ok {
 		spec, _ := v.Catalog().Lane(lane)

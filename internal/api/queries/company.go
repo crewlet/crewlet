@@ -349,27 +349,6 @@ func (s Sources) integrations(ctx context.Context, _ Params) (any, error) {
 				"cloud_path": "/webhooks/confluence/{event}",
 			})
 	}
-	if in.Scaleway != nil {
-		// PROVISIONING ALONE, like the organization below: nothing arrives
-		// from Scaleway, so there is no delivery secret. The organization is
-		// what the row names.
-		var org string
-		if in.Scaleway.Provisioning != nil {
-			org = in.Scaleway.Provisioning.OrganizationID
-		}
-		add("scaleway", in.Scaleway.Enabled, nil, map[string]any{"organization_id": org})
-	}
-	if in.DigitalOcean != nil {
-		// PROVISIONING ONLY, like atlassian below: a person pastes each agent's
-		// token, which the engine checks and seals, and no delivery arrives,
-		// so there is no delivery secret to report. The team is what the row
-		// names, as written in the document.
-		var team string
-		if in.DigitalOcean.Provisioning != nil {
-			team = in.DigitalOcean.Provisioning.Team
-		}
-		add("digitalocean", in.DigitalOcean.Enabled, nil, map[string]any{"team": team})
-	}
 	if in.AWS != nil {
 		// NOTHING INBOUND: the row names the stack, by its short name and
 		// home Region, which every name in the account carries.
@@ -380,7 +359,7 @@ func (s Sources) integrations(ctx context.Context, _ Params) (any, error) {
 		add("aws", in.AWS.Enabled, nil, map[string]any{"slug": slug, "home_region": region})
 	}
 	if in.GoogleCloud.Started() {
-		// PROVISIONING ALONE, like Scaleway's: nothing arrives from Google, so
+		// PROVISIONING ALONE, like AWS's: nothing arrives from Google, so
 		// there is no delivery secret. The identity project, which holds
 		// every agent's account, is what the row names.
 		var project string

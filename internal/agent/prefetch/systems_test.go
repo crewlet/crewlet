@@ -110,7 +110,7 @@ func TestTheSystemsBlockIsFencedAtTheLeastTrustItsWritersEarn(t *testing.T) {
 		t.Errorf("the block reports %d entries listed, want 2", blocks.SystemsNamed)
 	}
 
-	listed := &systemsOf{view: fold(t, append(claims, exists(host, atlas.IntegrationSource("scaleway")))...),
+	listed := &systemsOf{view: fold(t, append(claims, exists(host, atlas.IntegrationSource("aws")))...),
 		readable: true}
 	external := fetch(t, prefetch.Sources{Systems: listed}, r).Systems
 	if !strings.Contains(external, "trust="+string(provenance.TrustExternal)) {

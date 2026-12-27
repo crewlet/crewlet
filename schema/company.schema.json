@@ -1813,69 +1813,6 @@
         "null"
       ]
     },
-    "DigitalOcean": {
-      "additionalProperties": false,
-      "properties": {
-        "atlas": {
-          "$ref": "#/$defs/DigitalOceanAtlas",
-          "description": "Optional. The read-only token the atlas reads the team's resources with. Without it the atlas shows the DigitalOcean account alone."
-        },
-        "enabled": {
-          "description": "Turn the integration on.",
-          "pattern": "^(?:y|Y|yes|Yes|YES|n|N|no|No|NO|on|On|ON|off|Off|OFF)$",
-          "type": [
-            "boolean",
-            "string",
-            "null"
-          ]
-        },
-        "provisioning": {
-          "$ref": "#/$defs/DigitalOceanProvisioning",
-          "description": "The DigitalOcean team the agents' tokens act in. Required when enabled."
-        }
-      },
-      "type": [
-        "object",
-        "null"
-      ]
-    },
-    "DigitalOceanAtlas": {
-      "additionalProperties": false,
-      "properties": {
-        "token": {
-          "description": "Reference to the sealed personal access token made for the atlas, with these Custom Scopes and no other: account:read, droplet:read, kubernetes:read, database:read, load_balancer:read, domain:read, app:read and project:read. A token that can change anything is refused.",
-          "type": [
-            "string",
-            "number",
-            "boolean",
-            "null"
-          ],
-          "x-crewlet-secret": true
-        }
-      },
-      "type": [
-        "object",
-        "null"
-      ]
-    },
-    "DigitalOceanProvisioning": {
-      "additionalProperties": false,
-      "properties": {
-        "team": {
-          "description": "The DigitalOcean team the agents' tokens act in, by its name as the control panel's team menu shows it. The first agent's token proves it.",
-          "type": [
-            "string",
-            "number",
-            "boolean",
-            "null"
-          ]
-        }
-      },
-      "type": [
-        "object",
-        "null"
-      ]
-    },
     "Email": {
       "additionalProperties": false,
       "properties": {
@@ -2899,10 +2836,6 @@
           "$ref": "#/$defs/Confluence",
           "description": "Confluence instance or Cloud site, org read account and webhook secret. Absent = disabled."
         },
-        "digitalocean": {
-          "$ref": "#/$defs/DigitalOcean",
-          "description": "DigitalOcean team the agents' tokens act in: a person creates each agent's personal access token and pastes it. Absent = disabled."
-        },
         "forge_app_id": {
           "description": "Forge app id, verified against a relayed Cloud event's invocation token. Required for Jira or Confluence Cloud.",
           "type": [
@@ -2943,10 +2876,6 @@
         "meta_ads": {
           "$ref": "#/$defs/MetaAds",
           "description": "The company's Meta app and one system user's tokens, through which the engine makes every Marketing API call for the agents. Absent = disabled."
-        },
-        "scaleway": {
-          "$ref": "#/$defs/Scaleway",
-          "description": "Scaleway Organization and provisioner key, used to make one IAM application, policy and API key per agent. Absent = disabled."
         },
         "search_console": {
           "$ref": "#/$defs/SearchConsole",
@@ -3394,7 +3323,7 @@
           ]
         },
         "run_in": {
-          "description": "Where a seat's executor run on this entry happens. Empty = providers.sandbox.default_run_in.",
+          "description": "Where a seat's executor run on this entry happens. Where it is container, Ask Crewlet answers on the entry from a container of its own, with a shell and files; anywhere else it has neither. Empty = providers.sandbox.default_run_in.",
           "enum": [
             "direct",
             "container",
@@ -5043,34 +4972,6 @@
         "null"
       ]
     },
-    "RoleDigitalOcean": {
-      "additionalProperties": false,
-      "properties": {
-        "enabled": {
-          "description": "Whether this agent has its own DigitalOcean personal access token, which a person creates in the control panel and pastes. Off revokes the token at DigitalOcean and clears its sealed copy.",
-          "pattern": "^(?:y|Y|yes|Yes|YES|n|N|no|No|NO|on|On|ON|off|Off|OFF)$",
-          "type": [
-            "boolean",
-            "string",
-            "null"
-          ]
-        },
-        "level": {
-          "description": "The token's DigitalOcean scopes. read (the default): reads Droplets, volumes, networking, DNS, databases, Kubernetes, apps and monitoring. operate: read plus creating, changing and deleting them. administer: operate plus cluster credentials, database passwords and consoles, which can outlive the token.",
-          "enum": [
-            "read",
-            "operate",
-            "administer",
-            "",
-            null
-          ]
-        }
-      },
-      "type": [
-        "object",
-        "null"
-      ]
-    },
     "RoleGitHub": {
       "additionalProperties": false,
       "properties": {
@@ -5428,10 +5329,6 @@
           "$ref": "#/$defs/RoleConfluence",
           "description": "This seat's Confluence access: whether it is on, its space role and its spaces."
         },
-        "digitalocean": {
-          "$ref": "#/$defs/RoleDigitalOcean",
-          "description": "This seat's own DigitalOcean personal access token: whether it is on and its level."
-        },
         "github": {
           "$ref": "#/$defs/RoleGitHub",
           "description": "This seat's own GitHub App: whether it is on, its permissions, and where."
@@ -5463,10 +5360,6 @@
         "meta_ads": {
           "$ref": "#/$defs/RoleMetaAds",
           "description": "This seat's Meta Ads access: whether it is on, its level, its ad accounts and whether it reaches what no ad account owns."
-        },
-        "scaleway": {
-          "$ref": "#/$defs/RoleScaleway",
-          "description": "This seat's own Scaleway IAM application: whether it is on, its level and its projects."
         },
         "search_console": {
           "$ref": "#/$defs/RoleSearchConsole",
@@ -5782,59 +5675,6 @@
       "properties": {
         "servers": {
           "description": "MCP servers that run in this seat's executor box; its tool bridge serves every other.",
-          "items": {
-            "type": [
-              "string",
-              "number",
-              "boolean",
-              "null"
-            ]
-          },
-          "type": [
-            "array",
-            "null"
-          ]
-        }
-      },
-      "type": [
-        "object",
-        "null"
-      ]
-    },
-    "RoleScaleway": {
-      "additionalProperties": false,
-      "properties": {
-        "enabled": {
-          "description": "Whether this agent has its own Scaleway IAM application, policy and API key. Off deletes all three.",
-          "pattern": "^(?:y|Y|yes|Yes|YES|n|N|no|No|NO|on|On|ON|off|Off|OFF)$",
-          "type": [
-            "boolean",
-            "string",
-            "null"
-          ]
-        },
-        "grants": {
-          "description": "Scaleway permission sets this agent's policy holds beside its level, each on some projects (its own projects where it names none) or the Organization, added on the Agents tab or by approving the agent's request.",
-          "items": {
-            "$ref": "#/$defs/SeatGrant"
-          },
-          "type": [
-            "array",
-            "null"
-          ]
-        },
-        "level": {
-          "description": "read (the default): servers, storage, networks, DNS and databases in its projects, plus the audit trail. operate: read plus restarting servers and changing firewalls, IPs, load balancers and private networks. administer: operate plus creating and changing servers, disks, databases, Kubernetes and the registry, which can leave access behind; granting it needs a fresh sign-in.",
-          "enum": [
-            "read",
-            "operate",
-            "administer",
-            "",
-            null
-          ]
-        },
-        "projects": {
-          "description": "Scaleway project IDs this agent's policy grants its level on. Required when enabled: an agent in no project can reach nothing.",
           "items": {
             "type": [
               "string",
@@ -6395,74 +6235,6 @@
         "null"
       ]
     },
-    "Scaleway": {
-      "additionalProperties": false,
-      "properties": {
-        "atlas": {
-          "description": "See more in Atlas: the engine makes a read-only IAM application named for Atlas, with its own policy and API key, and reads the Organization's servers, clusters, databases, load balancers, bucket names, DNS zones, containers and functions under it. Off deletes the application, its policy and its key.",
-          "pattern": "^(?:y|Y|yes|Yes|YES|n|N|no|No|NO|on|On|ON|off|Off|OFF)$",
-          "type": [
-            "boolean",
-            "string",
-            "null"
-          ]
-        },
-        "enabled": {
-          "description": "Turn the integration on.",
-          "pattern": "^(?:y|Y|yes|Yes|YES|n|N|no|No|NO|on|On|ON|off|Off|OFF)$",
-          "type": [
-            "boolean",
-            "string",
-            "null"
-          ]
-        },
-        "provisioning": {
-          "$ref": "#/$defs/ScalewayProvisioning",
-          "description": "The Scaleway Organization and the provisioner key the engine makes each agent's IAM application, policy and API key with. Required when enabled."
-        }
-      },
-      "type": [
-        "object",
-        "null"
-      ]
-    },
-    "ScalewayProvisioning": {
-      "additionalProperties": false,
-      "properties": {
-        "access_key": {
-          "description": "Access key of the provisioner application's API key: SCW followed by 17 capital letters or digits.",
-          "type": [
-            "string",
-            "number",
-            "boolean",
-            "null"
-          ]
-        },
-        "organization_id": {
-          "description": "Scaleway Organization ID (a UUID) the agents' IAM applications are created in.",
-          "type": [
-            "string",
-            "number",
-            "boolean",
-            "null"
-          ]
-        },
-        "secret_key": {
-          "description": "Secret key of the provisioner API key, whose application holds IAMApplicationManager, IAMPolicyManager and ProjectReadOnly on the Organization. It can mint keys for, and grant anything to, any application in the Organization: give it a short expiry and rotate it.",
-          "type": [
-            "string",
-            "number",
-            "boolean",
-            "null"
-          ],
-          "x-crewlet-secret": true
-        }
-      },
-      "type": [
-        "object",
-        "null"
-      ]
-    },
     "Schedule": {
       "additionalProperties": false,
       "properties": {
@@ -6670,11 +6442,9 @@
           "description": "Integration whose per-seat credential this server reads.",
           "enum": [
             "atlassian",
-            "digitalocean",
             "github",
             "gitlab",
             "google_cloud",
-            "scaleway",
             "slack",
             "",
             null
@@ -6810,7 +6580,7 @@
               "const": ""
             }
           ],
-          "description": "What the change the agent asked the grant for changes, as the integration names it (a Scaleway bucket), which the engine copies from the request; absent for one a person added.",
+          "description": "What the change the agent asked the grant for changes, as the integration names it (a bucket), which the engine copies from the request; absent for one a person added.",
           "type": [
             "string",
             "number",

@@ -4752,7 +4752,7 @@ The directory is **every integration by category**, Crewlet's own services first
 | Work tracking | Worklet, Jira |
 | Docs and knowledge | Doclet, Confluence |
 | Code | Gitlet, GitHub, GitLab |
-| Cloud and Infrastructure | AWS, DigitalOcean, Google Cloud, Scaleway, SSH |
+| Cloud and Infrastructure | AWS, Google Cloud, SSH |
 | Mobile apps | App Store Connect, Google Play |
 | Advertising | Google Ads, Meta Ads, Apple Ads |
 | Analytics | Google Analytics, Search Console |

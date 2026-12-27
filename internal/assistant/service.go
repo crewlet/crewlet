@@ -163,8 +163,10 @@ type Service struct {
 	// streaming counts each person's open streams ([StreamsPerPerson]).
 	streaming map[uuid.UUID]int
 	closed    bool
-	titlesWG  sync.WaitGroup
-	reaperWG  sync.WaitGroup
+	// boxFiles is what the boxes of the conversations here left (box.go).
+	boxFiles boxFiles
+	titlesWG sync.WaitGroup
+	reaperWG sync.WaitGroup
 	// admissions counts the starts and resumes admitted and not yet either
 	// running or given up: what Close waits for before it gathers the
 	// runners, so a start that passed its admission just before Close is
@@ -631,7 +633,12 @@ func (s *Service) start(ctx context.Context, ts TurnStart) (wire.TurnAccepted, e
 		purpose = types.AuxAssistantBrief
 	}
 	use := auxspend.Use{Stage: types.AuxStageOperator, Purpose: purpose, TurnID: id.String()}
-	provider, key, err := s.models.Model(ctx, ts.Person, use)
+	// A BRIEF NEEDS NO BOX: a few reads and one card.
+	var box *turnBox
+	if !briefing {
+		box = newTurnBox(&s.boxFiles)
+	}
+	provider, key, err := s.models.Model(ctx, ts.Person, use, box.offered())
 	if err != nil {
 		return wire.TurnAccepted{}, &Unavailable{Cause: err}
 	}
@@ -642,6 +649,7 @@ func (s *Service) start(ctx context.Context, ts TurnStart) (wire.TurnAccepted, e
 		}
 	}
 	t := s.newTurn(ts.Person, ts.Conversation, id, ts.Key, ts.Read, ts.Page, acts)
+	t.in(box)
 	t.decidedBy(provider)
 	t.subjects = subjectsOf(ts.Input, ts.Page)
 	if browser != nil {

@@ -13,7 +13,6 @@ import (
 	"github.com/crewlet/crewlet/internal/googleauth"
 	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/jira"
-	"github.com/crewlet/crewlet/internal/scaleway"
 )
 
 // EVERY VENDOR READS A REFUSAL THE SAME WAY.
@@ -36,7 +35,6 @@ func TestEveryVendorReportsARefusalStatus(t *testing.T) {
 		// Atlassian is where an agent's account is CREATED: neither
 		// a tracker nor a code host, and held to the rule all the same.
 		"atlassian":  atlassian.Status,
-		"scaleway":   scaleway.Status,
 		"aws":        aws.Status,
 		"googleauth": googleauth.Status,
 	}
@@ -71,7 +69,6 @@ func TestEveryVendorReadsItsOwnRefusal(t *testing.T) {
 		"github":     {github.Status, &github.APIError{Status: 401}},
 		"gitlab":     {gitlab.Status, &gitlab.APIError{Status: 401}},
 		"atlassian":  {atlassian.Status, &atlassian.APIError{Status: 401}},
-		"scaleway":   {scaleway.Status, &scaleway.APIError{Status: 401}},
 		"aws":        {aws.Status, &aws.APIError{Status: 401}},
 		"googleauth": {googleauth.Status, &googleauth.APIError{Status: 401}},
 	}
