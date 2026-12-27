@@ -148,7 +148,7 @@ import type { PlacedProblem } from "./model/problems.ts";
 import { recordIntent } from "./model/reducer.ts";
 import { lanesOn, outsideScope, scopeLimit } from "./model/scope.ts";
 import { CONTACT_IDENTITIES } from "./model/templates.ts";
-import { datadogEnabled, datadogFallback } from "./chartModel.ts";
+import { settingsNaming, settingSubject } from "./model/seatSettings.ts";
 import {
   PHASE_MODEL_FIELDS,
   TOOL_NAMES,
@@ -1749,7 +1749,7 @@ function HandleFact({
       {open && (
         <EditorSection
           title={`Replace ${handleLabel(handle)}`}
-          hint={`This is a new seat: a new mailbox, new memory and a new agent id. ${seat.data.name || "This seat"}'s work, memory and history stay with ${handleLabel(handle)}, which stops running once the change is saved. The new seat takes its place and fields, and every lead, manages entry and Datadog fallback naming ${handleLabel(handle)} moves to it.`}
+          hint={`This is a new seat: a new mailbox, new memory and a new agent id. ${seat.data.name || "This seat"}'s work, memory and history stay with ${handleLabel(handle)}, which stops running once the change is saved. The new seat takes its place and fields, and every lead, manages entry and integration setting naming ${handleLabel(handle)} moves to it.`}
         >
           <Refusal message={refusal} />
           {uncarried.length > 0 && (
@@ -2515,7 +2515,6 @@ function RuntimeSection({
  */
 function DocumentFacts({ data, handle }: { data: ConfigRole; handle: string }) {
   const { state } = useBuilder();
-  const company = state.draft.company;
   const facts: FactListItem[] = [];
 
   if (isRecord(data.sandbox) && Object.keys(data.sandbox).some((key) => !BOX_KEYS.has(key))) {
@@ -2532,20 +2531,12 @@ function DocumentFacts({ data, handle }: { data: ConfigRole; handle: string }) {
   }
   const credentials = toolCredentialNames(data);
   if (credentials.length > 0) facts.push(toolCredentialItem(credentials));
-  if (isConnected(company, "datadog")) {
-    // A block that is switched off wakes nobody, whatever its route_to says,
-    // which is how the engine reads it and how the chart draws it.
-    const on = datadogEnabled(company);
-    const fallback = datadogFallback(company) === handle;
+  for (const { setting, holder } of settingsNaming(state.draft, handle)) {
+    const owner = locate(state.draft, holder);
     facts.push({
-      key: "datadog",
-      label: (
-        <span className="field-mark">
-          <VendorMark vendor="datadog" size="sm" />
-          Datadog fallback
-        </span>
-      ),
-      value: !on ? "Datadog is off" : fallback ? "This seat" : "Another seat",
+      key: `${holder} ${setting.path.join(".")}`,
+      label: settingSubject(setting),
+      value: owner?.kind === "seat" ? `This seat, for ${owner.node.data.name}` : "This seat",
       reason: "Set it in Integrations.",
     });
   }
