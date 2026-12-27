@@ -116,13 +116,9 @@ func TestTheSettingsDeclareWhatTheCompanyRunsOn(t *testing.T) {
 			t.Errorf("%s is %s, %s: what the settings declare is confirmed", e.Ref, e.State, e.Word)
 		}
 	}
-	if accounts != 10 {
-		t.Errorf("%d accounts, want one for each of the 9 integrations that name one (Jira and Confluence "+
+	if accounts != 8 {
+		t.Errorf("%d accounts, want one for each of the 7 integrations that name one (Jira and Confluence "+
 			"share a site) and Gitlet's, and none for the sandbox", accounts)
-	}
-	scw := find(t, v, atlas.KindAccount, "scaleway/a1b2c3d4-0000-4000-8000-000000000001")
-	if got := factOf(scw, atlas.FactCapability); !slices.Equal(got, []string{"compute"}) {
-		t.Errorf("Scaleway's capabilities: %v", got)
 	}
 	host := find(t, v, atlas.KindHostname, "crewlet.acme.example")
 	if got := factOf(host, atlas.FactURL); len(got) != 1 {
@@ -170,23 +166,6 @@ func TestANamedRepositoryIsKeyedByItsForgesAddress(t *testing.T) {
 		if got := related(v, find(t, v, atlas.KindRepository, key), atlas.RelationBelongsTo); !slices.Equal(got, []string{account.Ref.Key}) {
 			t.Errorf("%s belongs to %v", key, got)
 		}
-	}
-}
-
-// A DIGITALOCEAN TEAM IS KEYED BY ITS NAME'S SLUG: a team's name may hold a
-// space, which an account's key may not, and the read of the team keys it
-// the same way, so the two name one entry.
-//
-// Mutation: key the account by the name lowercased, and a team named with a
-// space is withheld, so the company's DigitalOcean account is no entry.
-func TestADigitalOceanTeamWithASpaceIsAnAccount(t *testing.T) {
-	t.Parallel()
-	c := derive.AcmeCompany()
-	c.Integrations.DigitalOcean.Provisioning.Team = "Acme Labs"
-	v := read(c)
-	account := find(t, v, atlas.KindAccount, "digitalocean/acme-labs")
-	if account.Name != "DigitalOcean" {
-		t.Errorf("the team's account is named %q", account.Name)
 	}
 }
 

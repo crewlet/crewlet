@@ -70,7 +70,6 @@ import { Clocked } from "../Clocked.tsx";
 import "~/styles/access.css";
 import {
   accessApi,
-  refusalParts,
   refusalWords,
   type AccessDraft,
   type PlacedRefusal,
@@ -88,7 +87,6 @@ import {
   RotateDialog,
   ScopeDialog,
 } from "./Dialogs.tsx";
-import { HandoffSheet } from "./HandoffSheet.tsx";
 import { saveIdentity, settleHanded } from "~/lib/seatAccess/identitySave.ts";
 import {
   fileFilled,
@@ -109,7 +107,6 @@ import {
   credentialNote,
   emptyScopeHint,
   FORGETS,
-  handoffOf,
   joinLevels,
   lanesOf,
   levelIds,
@@ -127,7 +124,6 @@ import {
   providedExternally,
   refusedLevel,
   refusedScope,
-  rotateHandoffOf,
   sameDesired,
   scopeApplies,
   scopeLabel,
@@ -144,12 +140,11 @@ import {
   withScope,
   withGrant,
   withoutGrant,
-  type Handoff,
   type Lane,
   type SeatAction,
   type Status,
 } from "./logic.ts";
-import { laneWords, RETIRED_GENERIC } from "./words.ts";
+import { laneWords, RETIRED } from "./words.ts";
 import { AddGrantDialog, GrantsCell } from "./Grants.tsx";
 import { ago } from "~/lib/ago.ts";
 
@@ -293,13 +288,6 @@ export const AgentsAccess = memo(function AgentsAccess({
   const [scoping, setScoping] = useState<{ seat: AccessSeat; lane: Lane } | null>(null);
   const [rotating, setRotating] = useState<{ seat: AccessSeat; lane: Lane } | null>(null);
   const [granting, setGranting] = useState<{ seat: AccessSeat; lane: Lane } | null>(null);
-  // THE HANDOFF IS HELD AS IT WAS OPENED, so the sheet keeps its name and
-  // level while the answer behind it moves on to In sync.
-  const [handing, setHanding] = useState<{
-    seat: AccessSeat;
-    lane: Lane;
-    handoff: Handoff;
-  } | null>(null);
   // THE IDENTITY SHEET IS HELD AS IT WAS OPENED, so its steps stay put while
   // the answer behind it moves on; `checking` is the rows whose check runs.
   const [identifying, setIdentifying] = useState<{
@@ -598,11 +586,7 @@ export const AgentsAccess = memo(function AgentsAccess({
     return `${row.seat.name}'s ${SHEET_WORDS[action]} could not be opened. ${asSentence(reason)}`;
   };
   const onAction = (row: AccessRow, a: SeatAction) => {
-    // A NEW TOKEN A PERSON MAKES AT THE VENDOR opens its sheet at the paste;
-    // every other lane rotates by itself.
-    const handoff = a === "rotate" ? rotateHandoffOf(row.lane, row.saved) : undefined;
-    if (handoff) setHanding({ seat: row.seat, lane: row.lane, handoff });
-    else if (a === "rotate") setRotating({ seat: row.seat, lane: row.lane });
+    if (a === "rotate") setRotating({ seat: row.seat, lane: row.lane });
     else setRemoving({ seat: row.seat, lane: row.lane });
   };
   /** Open the sheet of one of the row's own actions; `linked` is a link's arrival (a plan step's). */
@@ -684,9 +668,7 @@ export const AgentsAccess = memo(function AgentsAccess({
     }
   });
   // A SHEET A LINK OPENED takes its `do=` off the address once it closes.
-  const sheetOpen = Boolean(
-    identifying || granting || editing || scoping || rotating || handing || removing,
-  );
+  const sheetOpen = Boolean(identifying || granting || editing || scoping || rotating || removing);
   useEffect(() => {
     if (sheetOpen || !linkedSheet.current) return;
     linkedSheet.current = false;
@@ -1062,7 +1044,6 @@ export const AgentsAccess = memo(function AgentsAccess({
                 link: links[row.key],
                 onAct: (a) => void act(row.seat, row.lane, a),
                 onInstall: () => void install(row.seat, row.lane),
-                onHandoff: (handoff) => setHanding({ seat: row.seat, lane: row.lane, handoff }),
                 onRemove: () => setRemoving({ seat: row.seat, lane: row.lane }),
               });
           const hint = emptyScopeHint(row.lane, row.want) ?? productOnlyNote(row.lane, row.want);
@@ -1198,25 +1179,6 @@ export const AgentsAccess = memo(function AgentsAccess({
           }}
         />
       )}
-      {handing && (
-        <HandoffSheet
-          seat={handing.seat}
-          lane={handing.lane}
-          handoff={handing.handoff}
-          onClose={() => setHanding(null)}
-          onPaste={async (token) => {
-            const { verdict, access } = await accessApi.credential(
-              kind,
-              handing.seat.handle,
-              handing.lane.key,
-              token,
-            );
-            adopt(access);
-            return verdict;
-          }}
-          refusal={refusalParts}
-        />
-      )}
       {identifying && identifying.identity.guide && (
         <IdentitySheet
           seat={identifying.seat}
@@ -1274,7 +1236,6 @@ function laneMessage({
   onAct,
   onInstall,
   onRemove,
-  onHandoff,
 }: {
   lane: Lane;
   seat: AccessSeat;
@@ -1292,8 +1253,6 @@ function laneMessage({
   onAct: (action: "retry" | "keep" | "restore" | "done") => void;
   onInstall: () => void;
   onRemove: () => void;
-  /** Opens the Set up sheet, where only a person can make the seat's token at the vendor. */
-  onHandoff: (handoff: Handoff) => void;
 }): ReactNode {
   if (syncing && saved.plan.length > 0) return null;
   const busy = held !== undefined;
@@ -1442,7 +1401,7 @@ function laneMessage({
     // in place of the wait that repeats it every pass, and cleared on its own
     // once the vendor shows it gone.
     const retired = o.retired!;
-    const words = laneWords(lane).retired ?? RETIRED_GENERIC;
+    const words = RETIRED;
     const one = retired.length === 1;
     body = (
       <Callout
@@ -1483,14 +1442,7 @@ function laneMessage({
     const todo = error?.said || waiting?.text;
     if (!todo) return null;
     const install = laneWords(lane).install;
-    // A HANDOFF IS ONE BUTTON THAT OPENS ITS SHEET, which holds the vendor's
-    // page, the token to make and the paste; nothing to check again here.
-    const handoff = busy ? undefined : handoffOf(lane, saved);
-    const control = handoff ? (
-      <HandoffButton handoff={handoff} onOpen={() => onHandoff(handoff)} />
-    ) : (
-      (setup ?? step)
-    );
+    const control = setup ?? step;
     const where = at(error?.action_url ?? waiting?.action_url);
     body = (
       <Callout
@@ -1525,20 +1477,6 @@ function laneMessage({
     );
   }
   return body;
-}
-
-/** What the Set up sheet opens on, as the button that opens it. */
-function handoffLabel(handoff: Handoff): string {
-  if (handoff.step === "create") return "Set up";
-  return handoff.renew ? "Paste a new token" : "Paste its token";
-}
-
-function HandoffButton({ handoff, onOpen }: { handoff: Handoff; onOpen: () => void }) {
-  return (
-    <Button size="small" variant="primary" onClick={onOpen}>
-      {handoffLabel(handoff)}
-    </Button>
-  );
 }
 
 const ACTION_WORDS: Record<SeatAction, string> = {

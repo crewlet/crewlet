@@ -13,7 +13,7 @@ import (
 // [seataccess.BoxDefaulter] supplies reaches the box of every seat with any of
 // its lanes on, its credentials over every layer a person writes, so which
 // vendors supply one is held here, each with why: a vendor that starts to
-// fails this test until it is named. Scaleway, AWS, Google Cloud, GitHub and
+// fails this test until it is named. AWS, Google Cloud, GitHub and
 // GitLab do in this build. Every vendor is registered here
 // (scoperequired_test.go), so the list is checked against all of them.
 func TestAVendorGainsBoxDefaultsOnlyByAReviewedChange(t *testing.T) {
@@ -23,10 +23,6 @@ func TestAVendorGainsBoxDefaultsOnlyByAReviewedChange(t *testing.T) {
 		// rewrites: no variable and nothing a person writes, and an agent
 		// on at AWS reaches its role through nothing else.
 		integration.KindAWS: "the crewlet profile and its rewritten session file",
-		integration.KindScaleway: "the scw CLI reads the Organization and the seat's default project from " +
-			"SCW_DEFAULT_ORGANIZATION_ID and SCW_DEFAULT_PROJECT_ID, which the company's connection and the " +
-			"seat's projects decide, and SCW_DISABLE_CHECK_VERSION keeps its update notice out of the " +
-			"agent's output; none is a secret, and a line the person writes wins",
 		integration.KindGoogleCloud: "gcloud reads the agent's own token from a file the poll keeps " +
 			"current, and its first project as the default; neither signs a harness in",
 		integration.KindGitHub: "git's credential helper and gh read the agent's own app token as " +

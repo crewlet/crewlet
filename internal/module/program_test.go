@@ -341,7 +341,7 @@ func TestAModuleTellsOfItsOwnAlone(t *testing.T) {
 		{atlas.KindDatastore, "meter/db/eu/main", true, "eu/main"},
 		{atlas.KindMonitor, "datadog/monitor/17", false, ""},
 		{atlas.KindAccount, "aws/123456789012", false, ""},
-		{atlas.KindCertificate, "scaleway/c1", false, ""},
+		{atlas.KindCertificate, "aws/c1", false, ""},
 		{atlas.KindService, "shop", true, "shop"},
 		{atlas.KindDomain, "example.com", true, "example.com"},
 		{atlas.KindRepository, "github.com/acme/shop", true, "acme/shop"},

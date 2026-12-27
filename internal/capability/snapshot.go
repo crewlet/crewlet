@@ -344,7 +344,7 @@ func integrationOf(c *config.Company, handle string, lane seataccess.Lane, want 
 	out := Integration{
 		Kind: string(lane.Kind()), Lane: string(lane), On: have.Exists && have.Enabled,
 		Level: want.Level, Scope: want.Scope,
-		Tool: string(seataccess.ToolStateOf(c, handle, lane, want, have)),
+		Tool: string(seataccess.ToolStateOf(c, lane, want, have)),
 	}
 	if v, ok := seataccess.VendorOf(c, lane.Kind()); ok {
 		spec, _ := v.Catalog().Lane(lane)

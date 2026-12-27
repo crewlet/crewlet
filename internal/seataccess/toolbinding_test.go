@@ -6,14 +6,12 @@ import (
 
 	_ "github.com/crewlet/crewlet/internal/aws"
 	"github.com/crewlet/crewlet/internal/config"
-	"github.com/crewlet/crewlet/internal/digitalocean"
 	"github.com/crewlet/crewlet/internal/github"
 	"github.com/crewlet/crewlet/internal/gitlab"
 	"github.com/crewlet/crewlet/internal/googlecloud"
 	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/mcp/catalogue"
 	"github.com/crewlet/crewlet/internal/org"
-	"github.com/crewlet/crewlet/internal/scaleway"
 	"github.com/crewlet/crewlet/internal/seataccess"
 )
 
@@ -83,7 +81,7 @@ func TestTheToolStateComesFromTheResolvedBinding(t *testing.T) {
 			seataccess.LaneSlack, seataccess.ToolLive},
 	}
 	for _, tc := range cases {
-		if got := seataccess.ToolStateOf(tc.c, "sre", tc.lane, on("a"), live); got != tc.want {
+		if got := seataccess.ToolStateOf(tc.c, tc.lane, on("a"), live); got != tc.want {
 			t.Errorf("%s: %q, want %q", tc.name, got, tc.want)
 		}
 	}
@@ -98,8 +96,6 @@ func TestRecognisedKeysAreTheVendorsCredentialKeys(t *testing.T) {
 	vendors := map[string][]string{
 		"gitlab":       gitlab.CredentialKeys,
 		"github":       github.CredentialKeys,
-		"scaleway":     scaleway.CredentialKeys,
-		"digitalocean": digitalocean.CredentialKeys,
 		"google_cloud": googlecloud.CredentialKeys,
 	}
 	for _, b := range catalogue.Bindings() {
@@ -118,51 +114,13 @@ func TestRecognisedKeysAreTheVendorsCredentialKeys(t *testing.T) {
 	}
 }
 
-// AN ON SEAT'S OWN BOX IS ITS TOOL WITH NO LINE IN THE DOCUMENT: Crewlet sets
-// doctl's DIGITALOCEAN_ACCESS_TOKEN there to the seat's own token, so the tool is
-// live once the token is sealed and waiting before, whatever the seat's sandbox
-// settings say. A company that hands its agents' DigitalOcean credentials in from
-// outside Crewlet has no token the engine sets, so it has no box tool. Mutation: go back to reading
-// the seat's sandbox env, and the seats with none read no_server.
-func TestAnOnSeatsBoxIsItsToolWithNoLine(t *testing.T) {
+// A LANE IS UNMOVED by a box naming its credential: what a person hands a box
+// is no tool of the lane's.
+func TestABoxNamingACredentialIsNoTool(t *testing.T) {
 	t.Parallel()
-	company := func(provisioned bool, sandbox *config.RoleSandbox) *config.Company {
-		c := &config.Company{
-			Integrations: config.Integrations{DigitalOcean: &config.DigitalOcean{Enabled: true}},
-			Roles:        []config.Role{{Name: "QA", Handle: "qa", Sandbox: sandbox}},
-		}
-		if provisioned {
-			c.Integrations.DigitalOcean.Provisioning = &config.DigitalOceanProvisioning{Team: "acme"}
-		}
-		enabled := true
-		c.Roles[0].Integrations.DigitalOcean = &config.RoleDigitalOcean{Enabled: &enabled, Level: "read"}
-		return c
-	}
-	live := seataccess.Observed{Exists: true, Enabled: true, Level: "read",
-		Credential: &seataccess.Credential{Variable: "DIGITALOCEAN_TOKEN_QA"}}
-	waiting := live
-	waiting.Credential = nil
-	for _, tc := range []struct {
-		name string
-		c    *config.Company
-		have seataccess.Observed
-		want seataccess.ToolState
-	}{
-		{"no box settings", company(true, nil), live, seataccess.ToolLive},
-		{"not sealed yet", company(true, nil), waiting, seataccess.ToolWaiting},
-		{"a line pointing elsewhere, which is ignored", company(true, &config.RoleSandbox{
-			Env: map[string]string{"DIGITALOCEAN_ACCESS_TOKEN": "${SHARED_DO}"}}), live, seataccess.ToolLive},
-		{"handed in from outside Crewlet", company(false, nil), live, seataccess.ToolNoServer},
-	} {
-		got := seataccess.ToolStateOf(tc.c, "qa", seataccess.LaneDigitalOcean, on("read"), tc.have)
-		if got != tc.want {
-			t.Errorf("%s: %q, want %q", tc.name, got, tc.want)
-		}
-	}
-	// A LANE WITH NO BOX VARIABLE IS UNMOVED by a box naming its credential.
 	boxed := &config.Company{Roles: []config.Role{{Name: "QA", Handle: "qa",
 		Sandbox: &config.RoleSandbox{Env: map[string]string{"GITLAB_KEY": "${GITLAB_TOKEN_QA}"}}}}}
-	if got := seataccess.ToolStateOf(boxed, "qa", seataccess.LaneGitLab, on("a"), held("a")); got != seataccess.ToolNoServer {
+	if got := seataccess.ToolStateOf(boxed, seataccess.LaneGitLab, on("a"), held("a")); got != seataccess.ToolNoServer {
 		t.Errorf("GitLab with its key in the box = %q, want no_server", got)
 	}
 }
@@ -177,7 +135,7 @@ func TestEveryLaneAServerReadsNamesItsEntry(t *testing.T) {
 		seataccess.LaneGitLab: "gitlab",
 		seataccess.LaneSlack:  "slack",
 		seataccess.LaneJira:   "atlassian", seataccess.LaneConfluence: "atlassian",
-		seataccess.LaneScaleway: "scaleway", seataccess.LaneSSH: "", seataccess.LaneGoogleCloud: "google-cloud-monitoring",
+		seataccess.LaneAWS: "aws", seataccess.LaneSSH: "", seataccess.LaneGoogleCloud: "google-cloud-monitoring",
 	} {
 		if got := seataccess.ToolServerOf(&config.Company{}, lane); got != want {
 			t.Errorf("%s: %q, want %q", lane, got, want)

@@ -83,7 +83,7 @@ const answer: IntegrationsAnswer = {
       label: "Connected",
       reason: "",
     },
-    ...["slack", "github", "digitalocean", "scaleway", "google_cloud", "ssh"].map((key) => ({
+    ...["slack", "github", "google_cloud", "ssh"].map((key) => ({
       key,
       surfaces: [key],
       state: "not_in_use" as const,
@@ -122,16 +122,7 @@ const listing = {
     { ...tool("gitlab", true), can_provision: true },
     tool("aws", true),
     tool("confluence", true),
-    ...[
-      "slack",
-      "atlassian",
-      "jira",
-      "github",
-      "digitalocean",
-      "scaleway",
-      "google_cloud",
-      "ssh",
-    ].map((k) => tool(k)),
+    ...["slack", "atlassian", "jira", "github", "google_cloud", "ssh"].map((k) => tool(k)),
   ],
   external_url: { value: "https://engine.example.com", config_path: "api.external_url" },
 } as unknown as SetupListing;
@@ -310,10 +301,7 @@ test("the directory groups by need, with Crewlet's own service first in each", a
     ["Work tracking", ["Worklet (Crewlet)", "Jira (Atlassian)"]],
     ["Docs and knowledge", ["Doclet (Crewlet)", "Confluence (Atlassian)"]],
     ["Code", ["Gitlet (Crewlet)", "GitHub", "GitLab"]],
-    [
-      "Cloud and Infrastructure",
-      ["AWS", "DigitalOcean", "Google", "Google Cloud", "Scaleway", "SSH"],
-    ],
+    ["Cloud and Infrastructure", ["AWS", "Google", "Google Cloud", "SSH"]],
     ["Mobile apps", ["App Store Connect", "Google Play"]],
     ["Advertising", ["Google Ads", "Meta Ads Manager", "Apple Ads"]],
     ["Analytics", ["Google Analytics", "Search Console"]],
