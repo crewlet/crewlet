@@ -26,7 +26,8 @@ export function ModuleLogo({ logo, size }: { logo: string; size: number }) {
   return (
     <img
       className="int-module-logo"
-      src={`data:image/svg+xml,${encodeURIComponent(logo)}`}
+      // A `#` would end the picture and start a fragment, and encodeURI leaves it.
+      src={`data:image/svg+xml,${encodeURI(logo).replaceAll("#", "%23")}`}
       width={size}
       height={size}
       alt=""
@@ -70,7 +71,7 @@ export function Asks({ asks, also = false }: { asks: ModuleAsks; also?: boolean 
         <Row glyph={<ServerGlyph size="sm" aria-hidden />} title={title("Connects agents to")}>
           {asks.servers.map((name) => (
             <p key={name}>
-              <InlineCode>{name}</InlineCode>, whose tools its maker can change
+              <InlineCode close=",">{name}</InlineCode> whose tools its maker can change
             </p>
           ))}
         </Row>
