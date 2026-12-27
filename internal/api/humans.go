@@ -712,7 +712,7 @@ func NativeToolDeps(e *engine.Engine) (builtin.WorkDeps, builtin.PageDeps) {
 		work = builtin.WorkDeps{
 			Reader:       reader,
 			ArtifactLink: e.ArtifactLink,
-			ChangeRef:    e.ChangeRef,
+			ChangeRef:    e.CodeHosts().ChangeRef,
 			// A PERSON'S ANSWER THAT APPROVES AN ACT is decided as that
 			// act's approval, at its proof (ADR-0125).
 			ApprovesAct: e.ApprovesAct,

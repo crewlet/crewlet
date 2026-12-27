@@ -971,7 +971,7 @@ func New(opts Options) (*App, error) {
 	// (ADR-0125).
 	if d, ok := opts.Runtime.(delegatedRuntime); ok {
 		sources.Delegated = d.DelegatedReads()
-		sources.DelegatedGitHub = d.DelegatedGitHub()
+		sources.DelegatedCode = d.DelegatedCode()
 	}
 	// And what agents changed on the growth accounts (ADR-0171).
 	if g, ok := opts.Runtime.(growthRuntime); ok {

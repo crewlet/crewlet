@@ -103,11 +103,11 @@ type Deps struct {
 	// Delegated is what a delegate's verdict tool acts through (ADR-0125);
 	// a nil desk omits review_delegated.
 	Delegated DelegatedDeps
-	// Pulls are the company's GitHub pull requests, which ask_to_merge and
-	// ask_to_deploy read and merge as the seat's own app; nil serves Gitlet's
-	// changes alone, and with no Gitlet writes either omits both. See
-	// release.go.
-	Pulls PullRequests
+	// CodeHosts are the company's code hosts beside Gitlet, whose changes
+	// ask_to_merge and ask_to_deploy read and merge as the seat's own account;
+	// nil serves Gitlet's changes alone, and with no Gitlet writes either omits
+	// both. See release.go.
+	CodeHosts CodeHosts
 
 	// Sessions are the seat's own executor sessions, which its executor
 	// lists and reads back: its rows, the objects they name and the switch
@@ -275,7 +275,7 @@ func Register(reg *tools.Registry, deps Deps) ([]string, error) {
 	// the writes only where Gitlet's are wired (each a delivery, the switch
 	// below); the health tools the same way ([HealthTools]). The release
 	// requests and the verdict tool read Gitlet through the code tools' deps.
-	release := ReleaseDeps{Code: deps.Code, Pulls: deps.Pulls}
+	release := ReleaseDeps{Code: deps.Code, Hosts: deps.CodeHosts}
 	delegatedDeps := deps.Delegated
 	delegatedDeps.Release = release
 	candidates = slices.Concat(candidates, artifactCandidates(deps), artifactDataCandidates(deps),

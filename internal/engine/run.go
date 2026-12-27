@@ -37,6 +37,7 @@ import (
 	"github.com/crewlet/crewlet/internal/backupschedule"
 	"github.com/crewlet/crewlet/internal/browser/control"
 	"github.com/crewlet/crewlet/internal/browser/screen"
+	"github.com/crewlet/crewlet/internal/codehost"
 	"github.com/crewlet/crewlet/internal/codesearch"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
@@ -139,10 +140,9 @@ type Engine struct {
 	// boxSupply replaces what the vendors put in a seat's box, for a test;
 	// nil is theirs ([Engine.boxDefaults]).
 	boxSupply func(c *config.Company, handle string) []seataccess.BoxDefault
-	// githubPulls reads a pull request for a chat link's preview through the
-	// agents' apps the participant lookup uses, rebuilt with it and emptied
-	// when GitHub is retired. See githubpulls.go.
-	githubPulls githubPullReader
+	// codeHosts are the company's code hosts, each wired with the agents'
+	// accounts there as its integration is, and gone with it.
+	codeHosts codehost.Hosts
 	// changePoll is where the poll of open changes stopped (ADR-0121).
 	changePoll changePoll
 	// tokenWaits is what this node's polls have said of running jobs whose

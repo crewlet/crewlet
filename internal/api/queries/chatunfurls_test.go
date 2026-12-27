@@ -3,12 +3,15 @@ package queries_test
 import (
 	"context"
 	"errors"
+	"maps"
+	"slices"
+	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/crewlet/crewlet/internal/api/queries"
 	"github.com/crewlet/crewlet/internal/artifacts"
-	"github.com/crewlet/crewlet/internal/config"
-	"github.com/crewlet/crewlet/internal/github"
+	"github.com/crewlet/crewlet/internal/codehost"
 )
 
 // unfurlSources is chat's sources on a deployment reached at
@@ -113,92 +116,80 @@ func TestALinkIsPreviewedAsTheRecordItOpens(t *testing.T) {
 	}
 }
 
-// pulls is a pull request reader that answers what it holds and says what it
-// was asked.
-type pulls struct {
-	held  map[github.PullRef]github.PullRequest
-	asked []github.PullRef
+// changes is the company's code host, which covers acme/web, answers the changes it
+// holds by their numbers, and says which it was asked for.
+type changes struct {
+	held  map[int]codehost.Facts
+	asked []int
 }
 
-func (p *pulls) PullRequestPreview(_ context.Context, ref github.PullRef) (github.PullRequest, error) {
-	p.asked = append(p.asked, ref)
-	pr, ok := p.held[ref]
+func (c *changes) Change(address string) (codehost.Change, bool) {
+	page, ok := strings.CutPrefix(address, "https://github.com/acme/web/pull/")
+	number, _, _ := strings.Cut(page, "/")
+	n, err := strconv.Atoi(number)
+	return codehost.Change{Number: n, Name: "acme/web#" + number, Address: "https://github.com/acme/web/pull/" + number},
+		ok && err == nil
+}
+
+func (c *changes) Preview(_ context.Context, change codehost.Change) (codehost.Facts, error) {
+	c.asked = append(c.asked, change.Number)
+	f, ok := c.held[change.Number]
 	if !ok {
-		return github.PullRequest{}, errors.New("not found")
+		return codehost.Facts{}, errors.New("not found")
 	}
-	return pr, nil
+	return f, nil
 }
 
-// A PULL REQUEST IS PREVIEWED ONLY ON THE COMPANY'S GITHUB AND ONLY UNDER AN OWNER
-// ITS GITHUB CONFIGURATION NAMES, with its repository, number, title,
-// state and size and nothing else; any other address, and a pull request that
-// cannot be read, is drawn as a plain link. Nothing is fetched for a link the
-// rules leave out.
-//
-// Mutation: drop the owner check and the stranger's pull request is read.
-func TestAPullRequestIsPreviewedOnlyUnderTheCompanysOwners(t *testing.T) {
-	t.Parallel()
-	cfg := company(t)
-	cfg.Integrations.GitHub = &config.GitHub{Enabled: true, WebhookSecret: "hook",
-		Provisioning: &config.GitHubProvisioning{Org: "acme"}}
-	reader := &pulls{held: map[github.PullRef]github.PullRequest{
-		{Owner: "acme", Repo: "web", Number: 41}: {Number: 41, Title: "Add a per-IP ceiling",
-			State: "open", Draft: true, Additions: 120, Deletions: 14},
-	}}
+// unfurled is what chat_unfurls answers for links at the company's code host, c.
+func unfurled(t *testing.T, c *changes, links ...any) []map[string]any {
+	t.Helper()
 	s := chatSources(t, newStubChat(), &stubChatSearch{}, nil)
-	s.Company, s.PullRequests = companySource(t, cfg), reader
-	got, err := askChat(t, s, "chat_unfurls", map[string]any{"urls": []any{
-		"https://github.com/acme/web/pull/41/files",
-		"https://github.com/stranger/web/pull/7",
-		"https://github.com/acme/web/pull/42",
-		"https://github.example.com/acme/web/pull/41",
-	}})
-	body := chatJSON(t, got, err)
-	unfurls, _ := body["unfurls"].([]any)
-	if len(unfurls) != 1 {
-		t.Fatalf("previewed %v, want the one readable pull request under acme", unfurls)
+	s.CodeChanges = c
+	got, err := askChat(t, s, "chat_unfurls", map[string]any{"urls": links})
+	return rowsOf(t, chatJSON(t, got, err)["unfurls"])
+}
+
+// A CHANGE IS PREVIEWED ONLY WHERE THE COMPANY'S CODE HOST SAYS IT IS THE COMPANY'S,
+// with its repository, number, title, state and size and nothing else; any other
+// address, and a change that cannot be read, is drawn as a plain link. Nothing is
+// fetched for a link that is left out.
+//
+// Mutation: answer the author too, and everybody in the room reads what the company's
+// credential was given for its agents.
+func TestAChangeIsPreviewedOnlyWhereItIsTheCompanys(t *testing.T) {
+	t.Parallel()
+	c := &changes{held: map[int]codehost.Facts{41: {Title: "Add a per-IP ceiling", State: codehost.Open, Draft: true,
+		Added: 120, Removed: 14, Author: "dev"}}}
+	got := unfurled(t, c, "https://github.com/acme/web/pull/41/files", "https://github.com/stranger/web/pull/7",
+		"https://github.com/acme/web/pull/42", "https://github.example.com/acme/web/pull/41")
+	if len(got) != 1 {
+		t.Fatalf("previewed %v, want the one readable change of the company's", got)
 	}
-	pr, _ := unfurls[0].(map[string]any)
-	want := map[string]any{"kind": "pull_request", "code": "acme/web#41",
-		"title": "Add a per-IP ceiling", "status": "Draft", "tone": "neutral",
+	want := map[string]any{"url": "https://github.com/acme/web/pull/41/files", "kind": "pull_request",
+		"code": "acme/web#41", "title": "Add a per-IP ceiling", "status": "Draft", "tone": "neutral",
 		"meta": "+120 -14", "href": "https://github.com/acme/web/pull/41"}
-	for k, v := range want {
-		if pr[k] != v {
-			t.Errorf("the preview's %s is %v, want %v", k, pr[k], v)
-		}
+	if !maps.Equal(got[0], want) {
+		t.Errorf("the preview is %v, want %v", got[0], want)
 	}
-	if _, has := pr["owner"]; has {
-		t.Errorf("the preview names its author: %v", pr)
-	}
-	for _, ref := range reader.asked {
-		if ref.Owner != "acme" {
-			t.Errorf("a pull request under %s was read", ref.Owner)
-		}
+	if !slices.Equal(c.asked, []int{41, 42}) {
+		t.Errorf("the code host was asked for %v, want the two of the company's", c.asked)
 	}
 }
 
-// A COMPANY'S OWN GITHUB SERVER IS ITS GITHUB: a pull request there is previewed, and
-// one under the same owner at github.com, which is somebody else, is not.
-//
-// Mutation: read addresses at github.com whatever the company's own is.
-func TestAPullRequestOnTheCompanysOwnServerIsPreviewed(t *testing.T) {
+// A CHANGE'S STATE IS SAID IN ITS OWN PAGE'S WORDS, a draft one only while it is open.
+func TestAChangesStateIsSaidInItsPagesWords(t *testing.T) {
 	t.Parallel()
-	cfg := company(t)
-	cfg.Integrations.GitHub = &config.GitHub{Enabled: true, URL: "https://github.example.com", WebhookSecret: "hook",
-		Provisioning: &config.GitHubProvisioning{Org: "acme"}}
-	reader := &pulls{held: map[github.PullRef]github.PullRequest{
-		{Owner: "acme", Repo: "web", Number: 41}: {Number: 41, Title: "Add a per-IP ceiling", State: "open"},
-	}}
-	s := chatSources(t, newStubChat(), &stubChatSearch{}, nil)
-	s.Company, s.PullRequests = companySource(t, cfg), reader
-	got, err := askChat(t, s, "chat_unfurls", map[string]any{"urls": []any{
-		"https://github.example.com/acme/web/pull/41", "https://github.com/acme/web/pull/41",
-	}})
-	unfurls, _ := chatJSON(t, got, err)["unfurls"].([]any)
-	if len(unfurls) != 1 || len(reader.asked) != 1 {
-		t.Fatalf("previewed %v after %d reads, want the one on the company's server", unfurls, len(reader.asked))
+	c := &changes{held: map[int]codehost.Facts{1: {State: codehost.Open}, 2: {State: codehost.Open, Draft: true},
+		3: {State: codehost.Merged}, 4: {State: codehost.Closed, Draft: true}}}
+	got := unfurled(t, c, "https://github.com/acme/web/pull/1", "https://github.com/acme/web/pull/2",
+		"https://github.com/acme/web/pull/3", "https://github.com/acme/web/pull/4")
+	want := [][2]any{{"Open", "success"}, {"Draft", "neutral"}, {"Merged", "info"}, {"Closed", "neutral"}}
+	if len(got) != len(want) {
+		t.Fatalf("previewed %v", got)
 	}
-	if pr, _ := unfurls[0].(map[string]any); pr["href"] != "https://github.example.com/acme/web/pull/41" {
-		t.Errorf("the preview opens %v", pr["href"])
+	for i, u := range got {
+		if said := [2]any{u["status"], u["tone"]}; said != want[i] {
+			t.Errorf("change %d is said to be %v, want %v", i+1, said, want[i])
+		}
 	}
 }
