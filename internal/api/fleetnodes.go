@@ -17,6 +17,7 @@ import (
 	"github.com/crewlet/crewlet/internal/engine"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/iam"
+	"github.com/crewlet/crewlet/internal/nodelog"
 	"github.com/crewlet/crewlet/internal/settingsfile"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/words"
@@ -35,8 +36,9 @@ import (
 // the fleet needs it or it wouldn't start again. Each answers 202 with what the node says of itself
 // as soon as it has judged the order; GET /fleet's `away` says how far it is.
 
-// FleetNodeControl tells the fleet's nodes what to do, and says which take no work and what each one's
-// settings file holds — see [engine.FleetNodes]. Every engine has one, so it is required like the broker's seam.
+// FleetNodeControl tells the fleet's nodes what to do, and says which take no work, what each one's settings
+// file holds and what it logged — see [engine.FleetNodes]. Every engine has one, so it is required like the
+// broker's seam.
 type FleetNodeControl interface {
 	Order(ctx context.Context, node string, order engine.NodeOrder) (engine.AwayNode, error)
 	Away(ctx context.Context) ([]engine.AwayNode, error)
@@ -45,6 +47,8 @@ type FleetNodeControl interface {
 	Settings(ctx context.Context, node string) (engine.NodeSettings, error)
 	Change(ctx context.Context, node string, c engine.SettingsChange) (engine.SettingsChanged, error)
 	KeepSettings(ctx context.Context, node string, keep engine.SettingsKeep) (*settingsfile.Change, error)
+	// Log is what node logged, by the copy it keeps itself.
+	Log(ctx context.Context, node string, q nodelog.Query) (nodelog.Answer, error)
 }
 
 // mountFleetNodes registers the orders, and a node's settings, through the mount

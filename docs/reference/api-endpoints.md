@@ -142,6 +142,7 @@ A node told to stop before it serves (a signal during the boot) answers a drain'
 | `POST /fleet/start/{node}` for this node, on `api.port` where that serves the API | [Starts the engine at once](#restarting-and-draining-a-node), for a token of the node's own that holds `admin`: `202`, and from then on every answer is a starting node's |
 | `POST /fleet/stop/{node}` for this node, likewise | The engine is tried no more: the node [is stopped](#while-a-node-is-stopped) |
 | `GET /fleet/settings/{node}` for this node, likewise | [The node's settings](#a-nodes-settings) |
+| `GET /fleet/log/{node}` for this node, likewise | [What the node logged](#what-a-node-logged), its failed engine's last lines among it |
 | `PATCH /fleet/settings/{node}` for this node, likewise | [Changes them](#changing-a-nodes-settings) and starts the engine at once, as `POST /fleet/start/{node}` does |
 | Anything else | What [a starting node](#while-a-node-is-starting) answers |
 
@@ -299,6 +300,7 @@ The CLI and dashboard rely on it. A non-2xx answer with no code was written by s
 | `POST` | `/fleet/broker/remove-peer/{peer}` | The same removal by the raft peer id `GET /fleet/broker` shows, for a voter whose name no member has heard. `?confirm=` repeats the peer id. **Takes `admin`** and a recent proof |
 | `GET` | `/fleet/history` | Every node whose [machine has a history](#what-each-nodes-machine-did), the last heard of first, a node that is gone included, each with from when until when it is kept. **Takes `admin`** |
 | `GET` | `/fleet/history/{node}` | What one node's machine did over `window=` `hour`, `day` (the default), `week` or `month`, ending at `until=` or where its history ends, in at most `points=` steps (30 to 400, 180 by default). `404 machine_history` where nothing is kept of the node. **Takes `admin`** (see [What each node's machine did](#what-each-nodes-machine-did)) |
+| `GET` | `/fleet/log/{node}` | What one node logged from `since=` until `until=`, the last hour by default: how many lines have each name, and the newest `limit=` of those at least at `level=` that hold every word of `q=`. **Takes `admin`** (see [What a node logged](#what-a-node-logged)) |
 | `GET` | `/fleet/time` | An instant on the fleet's time, which a command installing a harness login on this host stamps it with. Waits up to 20 s for this node's clock to be measured. **Takes `admin`** (see [The fleet's time](#the-fleets-time)) |
 | `GET` | `/feeds/dead-letters` | Every wake feed's dead letters (records no node could read in the hour each was handed back), by feed, each entry by the id a discard names and what its feed kept of the record, never its frame; a feed that could not be listed is named with its error. **Takes `admin`** (see [The wake feeds' dead letters](#the-wake-feeds-dead-letters)) |
 | `POST` | `/feeds/dead-letters/{id}/discard` | Give one entry's wake up for good, whichever feed's subject holds it. `?confirm=` repeats the id; an id no wake feed holds is `404 no_dead_letter`. **Takes `admin`** and a [recent proof](#some-gestures-ask-how-recently-you-proved-who-you-are) |
@@ -4486,6 +4488,7 @@ REST route calls, so the two surfaces cannot diverge:
 | `fleet_broker` | `{}` | `GET /fleet/broker`: what every live node advertises about its broker, the metadata group as a member reports it, and where the two disagree. **Takes `admin`**. See [below](#the-brokers-membership) |
 | `machine_histories` | `{}` | `GET /fleet/history`: which nodes' machines have a history, a node that is gone included. **Takes `admin`**. See [below](#what-each-nodes-machine-did) |
 | `machine_history` | `{node, window, until, points}` | `GET /fleet/history/{node}`: what one node's machine did over a window. **Takes `admin`**. See [below](#what-each-nodes-machine-did) |
+| `node_log` | `{node, level, since, until, q, limit}` | `GET /fleet/log/{node}`: what one node logged in a window. **Takes `admin`**. See [below](#what-a-node-logged) |
 | `delegated_decisions` | `{day}` | `GET /delegated-decisions`: the rules, the limits, a day's digest, the week's spot-checks and flagged denials. **Takes `admin`, or a person a rule names in `escalate_to`** |
 | `delegated_repositories` | `{}` | `GET /delegated-decisions/repositories`: the company's GitHub repositories a rule's required checks can name. **Takes `admin`** |
 | `delegated_branches` | `{repo}` | `GET /delegated-decisions/branches`: one repository's branches. **Takes `admin`** |
@@ -9724,6 +9727,55 @@ half, until another takes over.
 
 The questions are `machine_histories` and `machine_history`, so the [socket's query
 channel](#ws-wsstream) answers them too. A log that cannot be read answers `503`.
+
+### What a node logged
+
+```
+GET /fleet/log/{node}?level=warn&since=2026-04-01T09:00:00Z&until=2026-04-01T10:00:00Z&q=eng.alice&limit=100
+```
+
+What one node logged, by [the copy each keeps itself](../guides/fleet.md#what-a-node-logged), whichever node is asked. While the node's engine is down, what stands in for it answers, at [the node's own address](#while-a-nodes-engine-cant-run) as well. `crewlet fleet log` is a client.
+
+| Parameter | |
+|---|---|
+| `level` | The least level of a line: `info` (the default), `warn` or `error` |
+| `since`, `until` | The window: from `since` up to `until`, on the node's clock. Without `until` it ends now, and without `since` it begins an hour before it ends |
+| `q` | Words that each line holds, all of them, anywhere in it |
+| `limit` | The most lines to list, 1 to 500 (100 by default). Lines of one instant are never parted, so there can be a few more, and fewer where they come to 256 KB |
+
+```json
+{
+  "node": "node-b",
+  "since": "2026-04-01T09:00:00Z", "until": "2026-04-01T10:00:00Z",
+  "kept_since": "2026-03-29T22:14:07.120931Z",
+  "names": [
+    {"name": "turn_failed", "component": "seat", "level": "error", "lines": 212,
+     "first": "2026-04-01T09:41:12.004Z", "last": "2026-04-01T09:59:58.771Z"}
+  ],
+  "names_total": 1, "total": 212,
+  "lines": [
+    {"at": "2026-04-01T09:59:58.771Z", "level": "error", "component": "seat", "name": "turn_failed",
+     "error": "no route to host", "said": "seat=eng.alice"}
+  ],
+  "next": "2026-04-01T09:59:58.771Z"
+}
+```
+
+| Field | What it is |
+|---|---|
+| `kept_since` | The oldest line the node still has, left out where it has none. What it logged before that isn't known |
+| `names`, `names_total` | How many lines of the window have each name, the worst level first and then the most lines: at most 25 names, of `names_total` |
+| `total` | How many lines the window holds, listed or not |
+| `lines` | The newest of them, the newest first. `error` is what a line failed with, `detail` what the engine says of that, and `said` all else, as `key=value`: each up to 16 KB, and left out where there is none |
+| `next` | The `until` that goes on with the lines before these, left out where there are none |
+
+**Takes `admin`.** The question is `node_log`, so the [socket's query channel](#ws-wsstream) answers it too. Where the log can't be read, the answer says why, and is never an empty one:
+
+| Status | `error` | When |
+|---|---|---|
+| `404` | `not_found`, with `reason` | `node_not_running`: no process answers for the node. `no_log`: it keeps no copy, because its store is in memory |
+| `503` | What [an order to the node](#restarting-and-draining-a-node) is refused with, and a `Retry-After` | The node couldn't be asked, or gave no answer |
+| `503` | `node_log_unread` | The node couldn't read its own copy, and `detail` says why |
 
 ### Restarting and draining a node
 

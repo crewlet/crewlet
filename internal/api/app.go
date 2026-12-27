@@ -923,9 +923,12 @@ func New(opts Options) (*App, error) {
 	if sources.FleetBroker == nil {
 		sources.FleetBroker = opts.FleetBroker
 	}
-	// WHO IS AWAY, likewise, through the seam a node is told to go through.
+	// WHO IS AWAY, likewise, through the seam a node is told to go through, and what each logged.
 	if sources.FleetNodes == nil {
 		sources.FleetNodes = opts.FleetNodes
+	}
+	if sources.NodeLogs == nil && opts.FleetNodes != nil {
+		sources.NodeLogs = nodeLogs{opts.FleetNodes}
 	}
 	// ONE CLOCK PER APP. The questions read [queries.Sources.Now] while the
 	// stream service and the webhook edge read [Options.Now], so a caller

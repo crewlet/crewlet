@@ -1222,6 +1222,20 @@ box needs more than is left of it waits until one ends. What they use now needs 
 metrics server in the cluster. What the cluster's machines do isn't shown, since the
 engine may only read its boxes' namespace.
 
+### What a node logged
+
+Every node keeps a copy of its own log, and any node tells you what another logged, so reading it takes no account on that machine:
+
+```
+crewlet fleet log node-b -level error -since 3h
+```
+
+It prints the newest lines, of the last hour where you don't say otherwise. Where the window holds more, it lists how many of each name there are, and how to ask for the ones before. `-words` keeps the lines that hold all of some words, such as an agent's handle and a turn's id. Ask Crewlet reads the same log, and so does the Advisor's model when it [looks into a finding](advisor.md#looking-into-a-finding) ([the route](../reference/api-endpoints.md#what-a-node-logged)). Reading it takes `admin`.
+
+- **It holds every line at `info` and above**, whatever [`logging.level`](deployment.md#logging) is, so it says what happened and holds [no company content](deployment.md#what-a-line-at-info-carries). An error in it can quote what a vendor or a tool server answered.
+- **It is 64 MB at most**, beside the node's store (`<store.path>.log` and seven older parts), and the oldest lines go first. The answer says since when there are any. A node whose store is in memory keeps none.
+- **A node [whose engine can't run](#a-node-whose-engine-cant-run) still answers**, with what the engine said as it failed. One whose process or machine is gone doesn't, since the log is on its own disk. [What the machine did](#what-each-machine-is-doing) is kept on the other nodes.
+
 ### The health tools
 
 Two read-only tools give an assistant or agent the same view:

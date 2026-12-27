@@ -207,13 +207,16 @@ func standIn(ctx context.Context, flags *nodeFlags, down engineparent.Waiting, b
 		log.Warn("node_unkept", "error", unkept.Error(),
 			"detail", "what stands in for this node's engine does so without the lock beside its store")
 	}
+	// THE ENGINE'S LINES ARE IN IT, up to what it failed at, for whoever asks this process.
+	nodeLog, endNodeLog := keepLog(boot)
+	c.ends = append(c.ends, endNodeLog)
 	// ITS OWN FLAGS ARE THE NEXT ENGINE'S as they are, with the company that one is still to import.
-	settings := flags.settingsFile(c.file.at, engineparent.NextProgram(), false)
+	files := engine.DownNodeFiles{Settings: flags.settingsFile(c.file.at, engineparent.NextProgram(), false), Log: nodeLog}
 	if by := down.Stopped; by != nil {
-		c.node = engine.NewStoppedNode(boot, nodeID, *by, settings)
+		c.node = engine.NewStoppedNode(boot, nodeID, *by, files)
 	} else {
 		c.node = engine.NewFailedNode(boot, nodeID, down.Process, coord.NodeFailure{Error: down.Error,
-			Version: down.Version, Tries: down.Tries, Since: down.Since.UTC(), NextTry: down.Next.UTC()}, settings)
+			Version: down.Version, Tries: down.Tries, Since: down.Since.UTC(), NextTry: down.Next.UTC()}, files)
 	}
 	if boot.API.Port != 0 {
 		var surface *api.Boot

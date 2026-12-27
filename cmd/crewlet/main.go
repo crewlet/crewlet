@@ -344,6 +344,8 @@ Usage:
                               only what would change), or once somebody who got in
                               says so (-keep), where it moves who gets in and no
                               other node takes requests
+  crewlet fleet log <node>    What a node logged, the last hour unless -since says
+                              otherwise, for whoever has no account on its machine
   crewlet fleet broker <cmd>  The fleet broker's members, as the nodes advertise them
                               and as its metadata group counts them: list, and
                               remove a member that is gone for good
@@ -1074,10 +1076,15 @@ func runBesideEngine() error {
 // test already holds ([bindFunc]).
 func runEngine(args []string, stderr io.Writer, bind bindFunc, parent engineparent.Parent) (err error) {
 	log, installed := logging.Get("cli"), engineparent.Installed()
-	// THE LOG FILE CLOSES LAST: under LIFO the trace flush and the drain log before it,
-	// and what this engine tells its parent, or the file would lose the end it is for.
-	detachLogFile := func() {}
-	defer func() { detachLogFile() }()
+	// THE LOG FILE AND THE NODE'S OWN COPY CLOSE LAST: under LIFO the trace flush and the
+	// drain log before them, and what this engine tells its parent, or both would lose the
+	// end they are for. The node is let go of between the two, once nothing writes its copy.
+	var ends []func()
+	defer func() {
+		for _, end := range slices.Backward(ends) {
+			end()
+		}
+	}()
 	start := &engineStart{parent: parent}
 	defer func() { start.over(err, log); start.file.end() }()
 
@@ -1119,9 +1126,11 @@ func runEngine(args []string, stderr io.Writer, bind bindFunc, parent enginepare
 	// The log file opens as soon as the document naming it is read: what can
 	// still fail below (keyring, store, company activation) is what an
 	// operator reads there afterwards.
-	if detachLogFile, err = flags.logAsConfigured(boot); err != nil {
+	detachLogFile, err := flags.logAsConfigured(boot)
+	if err != nil {
 		return err
 	}
+	ends = append(ends, detachLogFile)
 	start.file.say()
 	// The failure ending this function is recorded before the file closes:
 	// main prints the error after return, when the file is shut, so a boot
@@ -1154,8 +1163,9 @@ func runEngine(args []string, stderr io.Writer, bind bindFunc, parent enginepare
 	if err != nil {
 		return err
 	}
-	defer release()
 	start.kept = true
+	nodeLog, endNodeLog := keepLog(boot)
+	ends = append(ends, release, endNodeLog)
 	// But for the one start a restart was asked to be in another ([nodestart]).
 	asked, err := start.node.AskedMode()
 	switch {
@@ -1246,7 +1256,7 @@ func runEngine(args []string, stderr io.Writer, bind bindFunc, parent enginepare
 			opts.Metrics, opts.NextStart, opts.Mode, opts.AskedMode = recorder, nextStart, nodeMode, asked
 			opts.Process, opts.HasParent, opts.GoesDown = start.process, parent.Beside(), start.goesDown
 			opts.Closes, opts.SettingsFile = start.file.closes, flags.settingsFile(read.file, installed, true)
-			opts.SettingsFile.Keep = start.keep
+			opts.SettingsFile.Keep, opts.Log = start.keep, nodeLog
 			// When /health turns 200: [engine.Options.Recovered].
 			opts.Recovered = listeners.recovered
 			// Where a direct box dials the bridge and telemetry receiver:

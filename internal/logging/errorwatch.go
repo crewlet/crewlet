@@ -15,7 +15,7 @@ type ErrorLine struct {
 	// of a line that hold no data of a caller's.
 	Component, Event string
 	// Text is its `error` attribute ([isErrorKey]) as the destinations write it, redacted,
-	// or its `detail` where it has none, as nats-server's lines do. It can quote whoever
+	// or its [detailKey] where it has none, as nats-server's lines do. It can quote whoever
 	// answered: a vendor, a harness, a person's own server.
 	Text string
 }
@@ -62,7 +62,7 @@ func tellErrorWatches(component string, r slog.Record) {
 	}
 	line := ErrorLine{At: r.Time, Component: component, Event: r.Message}
 	r.Attrs(func(a slog.Attr) bool {
-		if isError := isErrorKey(a.Key); isError || a.Key == "detail" {
+		if isError := isErrorKey(a.Key); isError || a.Key == detailKey {
 			line.Text = a.Value.String()
 			return !isError
 		}

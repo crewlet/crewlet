@@ -14,6 +14,7 @@ import (
 	"github.com/crewlet/crewlet/internal/engine"
 	"github.com/crewlet/crewlet/internal/engineparent"
 	"github.com/crewlet/crewlet/internal/iam"
+	"github.com/crewlet/crewlet/internal/nodelog"
 	"github.com/crewlet/crewlet/internal/version"
 	"github.com/crewlet/crewlet/internal/words"
 )
@@ -40,6 +41,8 @@ type DownNode interface {
 	// Settings is what the node's settings file says, and Change has the node change that.
 	Settings() (engine.NodeSettings, error)
 	Change(ctx context.Context, change engine.SettingsChange) (engine.SettingsChanged, error)
+	// Log is what the node logged.
+	Log(ctx context.Context, q nodelog.Query) (nodelog.Answer, error)
 	// Asked is closed once it was told to start its engine, or to start none any more, whoever
 	// told it, and Stays is who has it start none.
 	Asked() <-chan struct{}
@@ -106,8 +109,10 @@ func (b *Boot) down() whyDown {
 	return failed
 }
 
-// mountOrders has the node take the orders of [App.mountFleetNodes] for itself, and say its settings and change them.
+// mountOrders has the node take the orders of [App.mountFleetNodes] for itself, say its settings and change them,
+// and say what it logged.
 func (b *Boot) mountOrders(mux *http.ServeMux) {
+	mux.HandleFunc("GET "+nodeLogPath, b.serveNodeLog)
 	mux.HandleFunc("GET "+nodeSettingsPath, b.serveNodeSettings)
 	mux.HandleFunc("PATCH "+nodeSettingsPath, b.changeNodeSettings)
 	for _, op := range engine.NodeOps {
