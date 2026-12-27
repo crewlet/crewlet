@@ -19,7 +19,8 @@ import (
 )
 
 // A NODE THAT ASKS NOBODY SAYS SO WHERE NOBODY ELSE DOES: how many sign-ins wait, and
-// what has to run. Mutation: answer on the duty's holder alone.
+// what has to run. Within the grace the open connections stay. Mutation: answer on the
+// duty's holder alone.
 func TestHealthSaysThatNoNodeAsksTheIssuer(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
@@ -27,6 +28,7 @@ func TestHealthSaysThatNoNodeAsksTheIssuer(t *testing.T) {
 			Check: session.IssuerCheck{ID: "sign-in", Since: fleettime.New(nil, nil).Proved()}}
 		watch, err := issuercheck.NewWatch(issuercheck.WatchOptions{Passes: coordmemory.NewFleet(),
 			Fleet: fleettime.New(nil, nil), Grace: func() time.Duration { return 4 * time.Hour },
+			Recheck: func() { t.Error("the open connections were decided again within the grace") },
 			Sessions: func(context.Context) ([]iamdomain.IssuerCheckedSession, bool, error) {
 				return []iamdomain.IssuerCheckedSession{old}, true, nil
 			}})
@@ -37,9 +39,11 @@ func TestHealthSaysThatNoNodeAsksTheIssuer(t *testing.T) {
 		if got := a.issuerChecksHealth(); got != nil {
 			t.Errorf("with nothing waiting: %+v, want nothing", got)
 		}
-		time.Sleep(2 * time.Hour)
-		if err := watch.Step(t.Context()); err != nil {
-			t.Fatal(err)
+		for range 2 * time.Hour / issuercheck.Tick {
+			time.Sleep(issuercheck.Tick)
+			if err := watch.Step(t.Context()); err != nil {
+				t.Fatal(err)
+			}
 		}
 		if got := a.issuerChecksHealth(); got == nil || got.Waiting != 1 || got.SignIns != 1 ||
 			got.Detail != issuerWaitingDetail {
