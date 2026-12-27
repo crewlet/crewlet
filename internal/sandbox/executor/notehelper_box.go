@@ -62,6 +62,16 @@ func noteHelperPlatform(uname string) (helperbuild.Platform, error) {
 	return p, nil
 }
 
+// BoxHelper is the note helper's build for a container that answers `uname -sm` with
+// uname: the engine's program at the box's end of a run (package boxrun).
+func BoxHelper(uname string) ([]byte, error) {
+	p, err := noteHelperPlatform(uname)
+	if err != nil {
+		return nil, err
+	}
+	return noteHelperBinary(p)
+}
+
 // noHelperBuildFix is where a run refused for want of a note helper build can
 // run instead: a box of [helperbuild.Platforms], Linux on x86_64 or aarch64
 // for any box, and macOS on either for a direct box alone ([helperbuild.ForHost]).

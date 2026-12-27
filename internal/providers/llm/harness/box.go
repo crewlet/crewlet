@@ -50,10 +50,13 @@ const boxCarried = 32 << 20
 // relaySocket is where the engine's tools answer in a box.
 const relaySocket = "/tmp/crewlet-tools.sock"
 
-// ErrNoBox is a run in a box of which nothing ran: the box was not made, or did not start
-// the harness. IT SAYS NOTHING OF THE ENTRY, whose runs on this machine are what they were,
-// so it is never taken for [llm.ErrNotRunnable].
-var ErrNoBox = errors.New("no box ran the model's harness")
+// NoBoxError is a run in a box of which nothing ran, for Cause: the box was not made, or
+// did not start the harness. IT SAYS NOTHING OF THE ENTRY, whose runs on this machine are
+// what they were, so it is never taken for [llm.ErrNotRunnable].
+type NoBoxError struct{ Cause error }
+
+func (e *NoBoxError) Error() string { return "no box ran the model's harness: " + e.Cause.Error() }
+func (e *NoBoxError) Unwrap() error { return e.Cause }
 
 // Boxed is p with its runs made in box, where the harness has tools of its own
 // ([harnessprofile.Boxed]): the same entry, with its login, its sit-outs and its slots.

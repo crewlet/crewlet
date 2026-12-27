@@ -893,7 +893,7 @@ func TestAGenericReadIsHandedToTheModelWhole(t *testing.T) {
 		}) {
 		t.Errorf("the person was shown %+v", shaped.Cards)
 	}
-	big := `{"text":"` + strings.Repeat("a", 64<<10) + `"}`
+	big := `{"text":"` + strings.Repeat("a", 32<<10) + `"}`
 	shaped, err = catalog.Shape(read, args, exec.Response{Status: 200, Body: []byte(big)}, b,
 		wednesday, cards.Options{})
 	if err != nil || len(shaped.Model) > 16<<10 || !strings.Contains(shaped.Model, "cut here") {

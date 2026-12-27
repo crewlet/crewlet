@@ -28,19 +28,23 @@ import (
 // each down without standing up a store, a broker or a model.
 
 // Models resolves the assistant's model off the company the node runs now, for
-// one turn: the entry `assistant.model` names, run as a helper's run with no
-// tool of its own. Every completion through it is RECORDED on the
-// auxiliary-spend ledger under use (the operator stage, a person's spend). A
-// round is charged by the turn's [Budget] meter as the loop makes it; a call
-// beside the rounds carries that meter on use ([seamBudget]), charged by the
-// seam at its record's instant. An error names why there is no model.
-//
-// Unready is the failure a turn's first round would meet as far as the node
-// knows WITHOUT CALLING A MODEL, or nil when it may answer: its plan spent,
-// its harness signed out or unable to start. It is what `/viewer` tells a
-// person before they ask and what refuses a question before any round.
+// one turn: the entry `assistant.model` names, run as a helper's run is.
 type Models interface {
-	Model(ctx context.Context, person iam.Principal, use auxspend.Use) (llm.Provider, string, error)
+	// Model is that model, every completion through which is RECORDED on the
+	// auxiliary-spend ledger under use (the operator stage, a person's spend).
+	// A round is charged by the turn's [Budget] meter as the loop makes it; a
+	// call beside the rounds carries that meter on use ([seamBudget]), charged
+	// by the seam at its record's instant. An error names why there is none.
+	//
+	// Each run goes into box where the node has one for it, and is told of it
+	// (box.go). A nil box is a call that needs none: a title, a summary, a
+	// page's brief.
+	Model(ctx context.Context, person iam.Principal, use auxspend.Use, box *Box) (llm.Provider, string, error)
+	// Unready is the failure a turn's first round would meet as far as the
+	// node knows WITHOUT CALLING A MODEL, or nil when it may answer: its plan
+	// spent, its harness signed out or unable to start. It is what `/viewer`
+	// tells a person before they ask and what refuses a question before any
+	// round.
 	Unready(ctx context.Context) error
 	// ReadsImages is whether the model's run takes images beside its
 	// prompt, false where no model resolves.
