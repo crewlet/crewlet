@@ -57,6 +57,14 @@ The checks make it rare that words in an email trick an agent. They can't rule i
 
 `checks.token_budget` is a [token budget](../getting-started/configuration.md#token-budgets) for the two checks together. The company's own budget holds as well.
 
+## How an email leaves
+
+Two fixed rules come before the check, since text alone decides them. No password, key or token leaves, known by its shape or because Crewlet keeps it in its [secret store](secret-store.md). And a link leaves only where the agent has read it, letter for letter: one it made up leads nowhere or to somebody else, and one it built could carry what it knows. The agent is told what to change.
+
+Every email is signed (DKIM), by which a receiver takes it for the company's own. Crewlet makes the key once for all its servers, as soon as `domain` is written and whatever the switch says, and keeps it among [its own keys](secret-store.md#the-engines-own-keys-share-the-bucket-and-never-the-namespace). The domain publishes the key's other half in a DNS entry whose name is made of the key, such as `crewlet-1a2b3c4d._domainkey.agents.example.com`. A signature holds for two days.
+
+Then it goes straight to the mail server that the receiver's domain names, over IPv4 and [only to a public address](https://github.com/crewlet/crewlet/blob/main/adr/0072-a-url-a-remote-party-names-is-dialled-only-through-the-public-address-guard.md), encrypted where that server can. One receiving domain gets one email at a time.
+
 ## Email budgets
 
 An email budget counts emails, not tokens, in the calendar windows of a token budget. An email that comes in counts once it has passed the spam rules, so spam uses up nobody's share. One that goes out counts once, however often its delivery is tried.
