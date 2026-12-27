@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"fmt"
+	"sync"
 
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
@@ -142,11 +143,7 @@ func (e *Engine) emailOffs() []EmailOff {
 		off = append(off, EmailOff{EmailOffSwitch, "Email is off in the company's settings.",
 			"An administrator turns it on there, with `email.enabled: true`."})
 	default:
-		// ASKED AGAIN of the settings a node runs: these are rules a write is refused for,
-		// and a stored revision that breaks one is applied all the same.
-		for _, p := range config.Problems(c.emailFaults()) {
-			off = append(off, EmailOff{EmailOffSettings, p.Message, ""})
-		}
+		off = append(off, c.emailRules()...)
 	}
 	switch stop, known := e.emailStopped(); {
 	case !known:
@@ -167,13 +164,26 @@ func (e *Engine) emailOffs() []EmailOff {
 	return off
 }
 
-// emailFaults is what the rules of email say against the settings of c, asked once of an
-// epoch ([Engine.installEpoch]), which never changes.
-func (c *Company) emailFaults() error {
-	if c.emailRules == nil {
-		return c.Config.ValidateEmail()
-	}
-	return c.emailRules()
+// emailRulesOf is each rule of email that one epoch's settings break, as rules reports
+// them, asked once and at the first question.
+//
+// ASKED AGAIN of the settings a node runs, since a write is refused for breaking one and an
+// apply isn't. And CONTAINED for the same reason: a defect in a rule shows here first, where
+// it would end every node that runs the revision, at each start again. One that breaks off
+// is a no like the rest.
+func (e *Engine) emailRulesOf(ctx context.Context, rules func() error) func() []EmailOff {
+	return sync.OnceValue(func() (off []EmailOff) {
+		if err := e.emailStep(ctx, "rules", func(context.Context) error {
+			for _, p := range config.Problems(rules()) {
+				off = append(off, EmailOff{EmailOffSettings, p.Message, ""})
+			}
+			return nil
+		}); err != nil {
+			off = append(off, EmailOff{EmailOffSettings, "Crewlet can't tell whether these settings keep the " +
+				"rules of email, for a defect of its own that the server's log names.", ""})
+		}
+		return off
+	})
 }
 
 // EmailState is what a node knows of the company's email.

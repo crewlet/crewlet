@@ -5,7 +5,6 @@ import (
 	"errors"
 	"slices"
 	"strings"
-	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -50,7 +49,7 @@ func emailCompany(t *testing.T, doc string) *Company {
 	if err != nil {
 		t.Fatalf("parse the company: %v", err)
 	}
-	return &Company{Config: cfg, emailRules: sync.OnceValue(cfg.ValidateEmail)}
+	return &Company{Config: cfg, emailRules: (&Engine{}).emailRulesOf(t.Context(), cfg.ValidateEmail)}
 }
 
 // emailNode is the node called id of a fleet, holding its data and running c. It has read
@@ -242,6 +241,21 @@ func TestARevisionThatBreaksARuleOfEmailRunsWithoutIt(t *testing.T) {
 	}
 }
 
+// A RULE OF EMAIL THAT BREAKS OFF IS A NO, WITH ITS REASON, and ends nothing: no apply asks
+// the rules, so a defect in one meets a stored revision here first, and would end every
+// node that runs it at each start again.
+//
+// Mutation: ask the rules outside emailStep.
+func TestARuleOfEmailThatBreaksOffIsANo(t *testing.T) {
+	t.Parallel()
+	c := emailCompany(t, emailDoc)
+	c.emailRules = (&Engine{}).emailRulesOf(t.Context(), func() error { panic("a defect in a rule") })
+	e := emailNode(coordmem.NewFleet(), "node-a", c)
+	e.adoptEmailStop(t.Context(), nil)
+	e.adoptCompanyHold(t.Context(), nil)
+	offBecause(t, e, "with a rule that breaks off", EmailOffSettings)
+}
+
 // ran is what a worker did, by the moment it was called, from the start of its bubble.
 type ran struct {
 	at    []time.Duration
@@ -362,9 +376,9 @@ func TestAWorkerFollowsTheSwitchTheStopAndTheHold(t *testing.T) {
 }
 
 // AN APPLIED REVISION TELLS WHAT RUNS BECAUSE OF EMAIL, and has the rules of email asked of
-// it again.
+// it.
 //
-// Mutation: drop the kick from installEpoch.
+// Mutation: drop the kick or the rules from installEpoch.
 func TestAnAppliedRevisionTurnsEmailOnAtOnce(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
@@ -386,9 +400,6 @@ func TestAnAppliedRevisionTurnsEmailOnAtOnce(t *testing.T) {
 		synctest.Wait()
 		if len(r.at) != 1 {
 			t.Errorf("an applied revision that turns email on ran the lane %d times at once, want once", len(r.at))
-		}
-		if next.emailRules == nil {
-			t.Error("the rules of email are worked out anew at every step instead of once for the revision")
 		}
 	})
 }
