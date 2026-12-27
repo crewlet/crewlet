@@ -100,3 +100,25 @@ func (f *FleetStore) DeleteSeatAccessRecord(ctx context.Context, kind, handle st
 	}
 	return nil
 }
+
+// WatchSeatAccess streams every record, the marker, then every change: see
+// [watchRecords]. A change may come late by a replica's lag: for that moment an
+// event naming an agent only just connected reads as naming nobody.
+func (f *FleetStore) WatchSeatAccess(ctx context.Context) (<-chan coord.SeatAccessUpdate, error) {
+	return watchRecords(ctx, f, f.positions, coord.SeatAccessClassFilter(), recordWatch[coord.SeatAccessUpdate]{
+		what: "the seat access ledger",
+		ours: func(key string) bool {
+			_, _, ok := coord.SeatAccessKindHandle(key)
+			return ok
+		},
+		update: func(kve jetstream.KeyValueEntry) (coord.SeatAccessUpdate, error) {
+			var u coord.SeatAccessUpdate
+			u.Kind, u.Handle, _ = coord.SeatAccessKindHandle(kve.Key())
+			if !removed(kve) {
+				u.Value = bytes.Clone(kve.Value())
+			}
+			return u, nil
+		},
+		current: coord.SeatAccessUpdate{Current: true},
+	})
+}
