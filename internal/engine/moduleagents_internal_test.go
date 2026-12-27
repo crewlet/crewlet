@@ -61,7 +61,8 @@ func adaAtDesk(t *testing.T, e *Engine) seataccess.LaneAnswer {
 
 // AN AGENT HAS ITS OWN ACCOUNT AT AN INSTALLED MODULE from the moment its form is
 // saved: this node reads at once what the form sealed, signs in with it and says
-// who that is. Turned off, nothing of it is left here.
+// who that is, in what the agent's turns are told as well. Turned off, nothing of
+// it is left here.
 func TestAnAgentSignsInAtAModuleOnceItsFormIsSaved(t *testing.T) {
 	t.Parallel()
 	url := deskServer(t)
@@ -79,6 +80,9 @@ func TestAnAgentSignsInAtAModuleOnceItsFormIsSaved(t *testing.T) {
 	}
 	if got := adaAtDesk(t, e); got.Status != seataccess.StatusInSync || got.Observed.AccountID != "U-ada" {
 		t.Errorf("signed in it is %s: %+v", got.Status, got.Observed)
+	}
+	if told, err := e.capabilityInput(t.Context(), e.Company(), "ada"); err != nil || told.Observed[desk].AccountID != "U-ada" {
+		t.Errorf("signed in, its turns are told of %+v there, %v", told.Observed, err)
 	}
 
 	runs(t, e, atDesk(url, "false"), moduletest.Desk)
