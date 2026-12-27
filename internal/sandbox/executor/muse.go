@@ -14,6 +14,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/crewlet/crewlet/internal/homesettings"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/shellword"
 )
@@ -985,6 +986,7 @@ func (m Muse) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandbox.
 	if req.Steer.Set() {
 		system = withNoteInstruction(system, m.NoteInstruction())
 	}
+	system = homesettings.Instructions(system)
 	if n := len(system); n > museSystemMax {
 		return "", fmt.Errorf("executor: this run's standing instructions are %d bytes, and Muse Code takes "+
 			"at most %d (run.system_prompt_append): shorten the seat's system prompt or its policies", n,

@@ -92,7 +92,7 @@ func museLoads(t *testing.T) {
 		t.Fatalf("the home's settings as muse exec started: %v", err)
 	}
 	_ = json.Unmarshal([]byte(settings), &want)
-	if run, _ := got["run"].(map[string]any); run == nil || !strings.HasPrefix(fmt.Sprint(run["system_prompt_append"]), "SEAT") {
+	if run, _ := got["run"].(map[string]any); run == nil || !strings.HasPrefix(fmt.Sprint(run["system_prompt_append"]), "<crewlet-seat-instructions>\nSEAT") {
 		t.Errorf("the home's settings held %v as muse exec started, want the run's standing instructions", got)
 	}
 	// BESIDE THE HOME'S OWN stand the run's server and its plugin's approval, as Muse saves it.
@@ -176,7 +176,7 @@ func TestAMuseRunKeepsTheHomesOwnStandingInstructions(t *testing.T) {
 	if err := json.Unmarshal([]byte(boxFile(t, box, box.Home()+"/observed.settings")), &got); err != nil {
 		t.Fatalf("the home's settings as muse exec started: %v", err)
 	}
-	if !strings.HasPrefix(got.Run.Append, "HOME\n\nSEAT\n") {
+	if !strings.HasPrefix(got.Run.Append, "HOME\n\n<crewlet-seat-instructions>\nSEAT\n") {
 		t.Errorf("muse exec started with run.system_prompt_append %q, want the home's own and the run's after it",
 			got.Run.Append)
 	}

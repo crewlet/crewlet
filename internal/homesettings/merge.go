@@ -152,8 +152,11 @@ func (e entry) isTable() bool {
 // the address of one of the run's servers, whatever that one's name, or a longer text of its own, as a
 // header's token is, which neither the home's of that name nor h has. A COMMAND LINE SAYS NOTHING but
 // where it names a directory of the run's: `npx` is nobody's, and somebody may add a server the
-// company runs too.
+// company runs too. The address of ANY run's tool bridge does, recorded or not.
 func (r *merging) leads(n, h any) bool {
+	if formed(n) {
+		return true
+	}
 	own := slices.Collect(maps.Values(texts(h)))
 	for _, server := range r.servers {
 		had := texts(server.had)
@@ -241,9 +244,25 @@ func texts(v any) map[string]string {
 	return all
 }
 
-// withoutTexts is the text setting n at path less each launch's own ([merging.withoutText]).
+// withoutTexts is the text setting n at path less any run's between its two lines ([unmarked]), named where
+// it reads otherwise than a launch wrote it, and less each launch's own ([merging.withoutText]).
 func (r *merging) withoutTexts(path []string, h, n entry) (entry, bool) {
 	some := false
+	if text, ok := n.value.(string); ok {
+		rest, parts := unmarked(text)
+		if some = len(parts) > 0; some {
+			n = entry{rest, true}
+		}
+		if slices.ContainsFunc(parts, func(part string) bool { return !r.launched(path, part) }) {
+			r.dropped = append(r.dropped, strings.Join(path, "."))
+		}
+		switch f := find(r.all[0].f, path); {
+		case some && (n.equal(h) || n.equal(f)):
+			return h, true
+		case some && strings.TrimSpace(rest) == "":
+			return entry{}, true
+		}
+	}
 	for i, one := range r.all {
 		if f, l := find(one.f, path), find(one.l, path); l.set && !l.equal(f) {
 			if e, ok := r.withoutText(path, h, f, l, n, i > 0); ok {
@@ -255,6 +274,11 @@ func (r *merging) withoutTexts(path []string, h, n entry) (entry, bool) {
 		}
 	}
 	return n, some
+}
+
+// launched reports whether a launch wrote text into the setting at path.
+func (r *merging) launched(path []string, text string) bool {
+	return slices.ContainsFunc(r.all, func(one laid) bool { return strings.Contains(added(find(one.f, path), find(one.l, path)), text) })
 }
 
 // withoutText is the text setting n at path less the run's own, which the launch put
@@ -294,10 +318,10 @@ func (r *merging) withoutText(path []string, h, f, l, n entry, another bool) (en
 }
 
 // partly reports whether text holds a line of own that known doesn't, and whether own has one long
-// enough to tell.
+// enough to tell: neither of the two around it does.
 func partly(text, own, known string) (part, told bool) {
 	for line := range strings.Lines(own) {
-		if line = strings.TrimSpace(line); len(line) >= blanked && !strings.Contains(known, line) {
+		if line = strings.TrimSpace(line); len(line) >= blanked && line != opening && line != closing && !strings.Contains(known, line) {
 			told = true
 			if strings.Contains(text, line) {
 				return true, true
@@ -308,7 +332,8 @@ func partly(text, own, known string) (part, told bool) {
 }
 
 // withoutEntries is the list n at path less the entries a launch added to the home's
-// own, and less one changed that still names a directory of the run's, which is named;
+// own, and less one changed that still names a directory of the run's, or any that names a file of the
+// engine's ([engines]), which is named;
 // false where one of the texts has no list there.
 func (r *merging) withoutEntries(path []string, h, f, l, n entry) (entry, bool) {
 	hl, hok := list(h)
@@ -324,14 +349,14 @@ func (r *merging) withoutEntries(path []string, h, f, l, n entry) (entry, bool) 
 		launched, _ := list(find(one.l, path))
 		own = append(own, without(without(launched, had), own)...)
 	}
-	if len(own) == 0 {
-		return n, true
-	}
 	rest := without(nl, own)
 	kept := slices.DeleteFunc(slices.Clone(rest), func(v any) bool {
-		return r.within(v) && !slices.ContainsFunc(hl, func(t any) bool { return same(t, v) })
+		return (len(own) > 0 && r.within(v) || engines(v)) && !slices.ContainsFunc(hl, func(t any) bool { return same(t, v) })
 	})
-	if len(kept) < len(rest) {
+	switch {
+	case len(own) == 0 && len(kept) == len(rest):
+		return n, true
+	case len(kept) < len(rest):
 		r.dropped = append(r.dropped, strings.Join(path, "."))
 	}
 	switch {

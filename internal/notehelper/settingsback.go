@@ -33,7 +33,7 @@ const (
 // in it settingsFirst, the copy as that launch left it, or settingsNoFirst, that there was none,
 // once a look has changed it, settingsLast, the file as that look read it where it told something, and by settingsOver a
 // directory for each file saved over a link to it: its text, its path, and what the last launch
-// through that link wrote; and settingsRuns, the homes of the runs that held it, a line each.
+// through that link wrote, or, marked by settingsSeen, what an earlier look had taken up there; and settingsRuns, the homes of the runs that held it, a line each.
 //
 // settingsWrites is every launch's since the hold began, a directory for each by its number: what it
 // wrote and the copy it wrote that over, by the names settingsRan has, or a mark that there was none.
@@ -45,6 +45,7 @@ const (
 	settingsNoFirst = "nofirst"
 	settingsLast    = "last"
 	settingsOver    = "over."
+	settingsSeen    = "seen"
 	settingsRuns    = ".runs"
 )
 
@@ -78,7 +79,8 @@ func runSettingsBack(_ context.Context, f flags, _ io.Reader, _, stderr io.Write
 // runSettingsKept is the settings-kept adapter, for a settings file a put-back set aside: it writes -now
 // to -out without what was the run's ([homesettings.Kept]), -base being the file as the run's launch wrote it,
 // -wrote every launch's ([settingsWrites]) and -kept the home's own. It answers [exitDone] where nothing of the run's is in it, [exitSettingsOut] with
-// -out written, and [exitSettingsStood] where that can't be told or done for sure.
+// -out written, and [exitSettingsStood] where that can't be told or done for sure. WITH NO RECORDS AT -wrote another
+// run's may be in it too: a server nobody can place then makes it [exitSettingsStood], or [exitSettingsOver] with -out written.
 func runSettingsKept(_ context.Context, f flags, _ io.Reader, _, stderr io.Writer, _ func(string) string) int {
 	run, ok := homesettings.For(f.harness, f.home)
 	if !ok || f.home == "" || f.base == "" || f.kept == "" || f.now == "" || f.out == "" {
@@ -86,7 +88,7 @@ func runSettingsKept(_ context.Context, f flags, _ io.Reader, _, stderr io.Write
 		return exitUsage
 	}
 	launched, err := settingsText(f.base)
-	wrote, wroteErr := readWrites(f.wrote)
+	wrote, wroteErr := launchesOf(f)
 	home, homeErr := settingsText(f.kept)
 	now, nowErr := settingsText(f.now)
 	if err = errors.Join(err, wroteErr, homeErr, nowErr); err != nil {
@@ -97,17 +99,80 @@ func runSettingsKept(_ context.Context, f flags, _ io.Reader, _, stderr io.Write
 		return exitSettingsStood
 	}
 	text, sure := homesettings.Kept(homesettings.Texts{Home: home, Launched: launched, Now: now, Launches: wrote}, run)
-	switch {
-	case !sure:
+	if !sure {
 		return exitSettingsStood
-	case bytes.Equal(text, now.Bytes):
-		return exitDone
+	}
+	stood, out := exitDone, exitSettingsOut
+	if _, statErr := os.Stat(f.wrote); statErr != nil {
+		left, leftErr := run.Leave(now, home, append([]homesettings.Launch{{From: home, Launched: launched}}, wrote...))
+		if leftErr == nil && len(left.Strange) > 0 {
+			stood, out = exitSettingsStood, exitSettingsOver
+		}
+	}
+	if bytes.Equal(text, now.Bytes) {
+		return stood
 	}
 	if err = os.WriteFile(f.out, text, 0o600); err != nil {
 		fmt.Fprintf(stderr, "notehelper: taking the run's own out of a %s settings file: %v\n", f.harness, err)
 		return exitError
 	}
-	return exitSettingsOut
+	return out
+}
+
+// runSettingsLeft is the settings-left adapter, for a settings file no run holds: it writes -now to -out
+// without what a run that is over left in it ([homesettings.Run.Leave]), going by what -mine and -wrote record
+// ([launchesOf]) and by its form, and says of the file, called -say, what went but what reads as its launch
+// wrote it; nothing where that is empty. It answers [exitDone] where nothing had to go and [exitSettingsOut] with -out written; and
+// [exitSettingsStood], or [exitSettingsOver] with -out written, where it still holds what neither the person's own at -kept nor
+// a launch's home has.
+func runSettingsLeft(_ context.Context, f flags, _ io.Reader, _, stderr io.Writer, _ func(string) string) int {
+	run, ok := homesettings.For(f.harness, f.home)
+	if !ok || f.home == "" || f.now == "" || f.out == "" {
+		fmt.Fprintln(stderr, "notehelper: it takes -harness, -home, -now and -out")
+		return exitUsage
+	}
+	var home homesettings.Text
+	var homeErr error
+	if f.kept != "" {
+		home, homeErr = settingsText(f.kept)
+	}
+	launches, launchesErr := launchesOf(f)
+	now, nowErr := settingsText(f.now)
+	err := errors.Join(homeErr, launchesErr, nowErr)
+	var left homesettings.Left
+	if err == nil {
+		left, err = run.Leave(now, home, launches)
+	}
+	written := err == nil && !bytes.Equal(left.Bytes, now.Bytes)
+	if written {
+		err = os.WriteFile(f.out, left.Bytes, 0o600)
+	}
+	if err != nil {
+		if errors.Is(err, homesettings.ErrUnread) { // its reader's words may quote the file
+			err = homesettings.ErrUnread
+		}
+		fmt.Fprintf(stderr, "notehelper: looking for what a run left in a %s settings file: %v\n", f.harness, err)
+		return exitError
+	}
+	if f.say != "" && len(left.Dropped) > 0 {
+		fmt.Fprintf(stderr, "crewlet: %s held what a run that is over had written there, which is taken out: %s\n", f.say, entriesNamed(left.Dropped))
+	}
+	switch {
+	case len(left.Strange) > 0 && written:
+		return exitSettingsOver
+	case len(left.Strange) > 0:
+		return exitSettingsStood
+	case written:
+		return exitSettingsOut
+	}
+	return exitDone
+}
+
+// launchesOf is what every launch recorded at -mine, the box's own, and -wrote, the file's, wrote there.
+func launchesOf(f flags) ([]homesettings.Launch, error) {
+	mine, err := readWrites(f.mine)
+	wrote, wroteErr := readWrites(f.wrote)
+	return append(mine, wrote...), errors.Join(err, wroteErr)
 }
 
 // ranTexts is the record of a run's launch: the file as it wrote it, the home's own it wrote it
@@ -176,7 +241,8 @@ func settingsBack(f flags) (code int, said []string, err error) {
 	}
 	ran, ranErr := readRan(f.base + settingsRan)
 	overs, oversErr := readOvers(f.base + settingsRan)
-	wrote, wroteErr := readWrites(f.base + settingsWrites)
+	f.wrote = f.base + settingsWrites
+	wrote, wroteErr := launchesOf(f)
 	if err = errors.Join(ranErr, oversErr, wroteErr); err != nil {
 		return held(err)
 	}
@@ -244,7 +310,7 @@ func settingsBack(f flags) (code int, said []string, err error) {
 		}
 		return stood, said, nil
 	}
-	if len(back.Dropped) > 0 {
+	if len(back.Dropped) > 0 && ran.there { // the hold has said what went before any launch (settings-left)
 		said = append(said, fmt.Sprintf("%s was changed during the run where the run had its own entries, and there it is as it was before the run: %s",
 			f.say, entriesNamed(back.Dropped)))
 	}
@@ -324,6 +390,8 @@ func readOvers(dir string) ([]overText, error) {
 		if err != nil {
 			return nil, err
 		}
+		_, seenErr := os.Stat(filepath.Join(at, settingsSeen))
+		o.texts.Seen = seenErr == nil
 		overs = append(overs, o)
 	}
 	return overs, nil

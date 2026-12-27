@@ -13,6 +13,7 @@ import (
 
 	"github.com/BurntSushi/toml"
 
+	"github.com/crewlet/crewlet/internal/homesettings"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/shellword"
 )
@@ -278,6 +279,7 @@ func (c Codex) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandbox
 	if req.Steer.Set() {
 		system = withNoteInstruction(system, c.NoteInstruction())
 	}
+	system = homesettings.Instructions(system)
 	config, err := codexConfigOver(home, codexConfigTOML(req.MCPServers, system), guarded.layers, handed)
 	if err != nil {
 		return "", err

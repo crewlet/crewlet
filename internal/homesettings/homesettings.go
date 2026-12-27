@@ -92,9 +92,13 @@ type Run struct {
 //
 // Launches is every launch there was, that one among them, the oldest first: what stands in Now
 // may be an earlier one's, or was read before the last ([Run.wrote]).
+//
+// Seen says that Launched is no launch's but Now as an earlier look took it up, which Now is held to, unless
+// it was made from another launch's text since.
 type Texts struct {
 	Home, From, Launched, Now Text
 	Launches                  []Launch
+	Seen                      bool
 }
 
 // Result is what [Back] answers: the file as it is to stand, whether the
@@ -165,7 +169,9 @@ func (r Run) Changed(t Texts) (Change, error) {
 		return Change{}, lerr
 	}
 	n, err := r.Form.values(t.Now.Bytes)
-	all = r.wrote(all, t.Now, n, err == nil)
+	if made := r.wrote(all, t.Now, n, err == nil); !t.Seen || !r.wrote(all, t.Launched, all[0].l, true)[0].same(made[0].Launch) {
+		all = made
+	}
 	t.From, t.Launched = all[0].From, all[0].Launched
 	cut := !t.Now.blank() && bytes.HasPrefix(t.Launched.Bytes, t.Now.Bytes)
 	if err != nil && !cut {

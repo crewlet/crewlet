@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/crewlet/crewlet/internal/homesettings"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/shellword"
 )
@@ -114,6 +115,7 @@ var standingRoutes = map[string]standingProbe{
 			if answer == "" {
 				want += "\n\n" + h.(Codex).checkoutHome(p).start.sentence(p.CodexRepoAgents())
 			}
+			want = homesettings.Instructions(want)
 			var c struct{ Instructions string }
 			if err := json.Unmarshal([]byte(standingFile(t, box, p.CodexRenew())), &c); err != nil || c.Instructions != want {
 				t.Errorf("in a box that %s the renew config holds %q (%v), want this launch's text, %q", asked, c.Instructions, err, want)
@@ -163,7 +165,7 @@ var standingRoutes = map[string]standingProbe{
 			} `json:"run"`
 		}
 		if err := json.Unmarshal([]byte(standingFile(t, box, p.LaunchedSettings())), &s); err != nil ||
-			s.Run == nil || s.Run.SystemPromptAppend != req.System {
+			s.Run == nil || s.Run.SystemPromptAppend != homesettings.Instructions(req.System) {
 			t.Errorf("a continued run's settings append %+v (%v), want this launch's text", s.Run, err)
 		}
 	}},

@@ -3,6 +3,7 @@ package homesettings
 import (
 	"bytes"
 	"maps"
+	"regexp"
 	"strings"
 )
 
@@ -14,7 +15,8 @@ const blanked = 12
 // Kept is now, a file that no longer reads, without what is the run's in it, for
 // somebody to look at: every text of a launch's ([Texts.Launches], and Launched) that home doesn't
 // have is blanked, any twelve bytes in a row of it, so that a token a save cut short goes too; one
-// the home had as an earlier launch wrote is nobody's but the person's. False where that
+// the home had as an earlier launch wrote is nobody's but the person's. What has the form of a run's goes
+// recorded or not. False where that
 // can't be done for sure: a launch's text doesn't read, or a secret of the run's servers is
 // shorter than that or is written with an escape.
 func Kept(t Texts, run Run) ([]byte, bool) {
@@ -27,6 +29,7 @@ func Kept(t Texts, run Run) ([]byte, bool) {
 		had[text] = true
 	}
 	out := bytes.Clone(t.Now.Bytes)
+	blankFormed(out)
 	l, err := run.Form.values(t.Launched.Bytes)
 	if err != nil {
 		return nil, false
@@ -45,6 +48,21 @@ func Kept(t Texts, run Run) ([]byte, bool) {
 		}
 	}
 	return out, true
+}
+
+// formedText is what has the form of a run's in a file however it reads: a bridge's address from its route
+// on, and instructions between their two lines, a line's end written as it is or escaped.
+var formedText = regexp.MustCompile(`/mcp/crewlet_rt[0-9]+\.[^\s"'\\]*|(?s:crewlet-seat-instructions.*?/crewlet-seat-instructions)`)
+
+// blankFormed overwrites each such piece of out.
+func blankFormed(out []byte) {
+	for _, at := range formedText.FindAllIndex(out, -1) {
+		for i := at[0]; i < at[1]; i++ {
+			if out[i] != '\n' {
+				out[i] = '*'
+			}
+		}
+	}
 }
 
 // blankOwn overwrites in out each of wrote, a launch's texts by their paths, that stands in now and

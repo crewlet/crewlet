@@ -12,6 +12,8 @@ import (
 // Launch is what one launch over the settings file wrote there, and the home's own it wrote it over.
 type Launch struct{ From, Launched Text }
 
+func (l Launch) same(o Launch) bool { return l.From.equal(o.From) && l.Launched.equal(o.Launched) }
+
 // ErrRecord is a launch's record that does not read, so that nobody can tell what in the file is a
 // run's. IT SAYS NO MORE, since what a launch wrote holds its run's token.
 var ErrRecord = errors.New("what a run's launch wrote there does not read")
@@ -26,7 +28,7 @@ type laid struct {
 func (r Run) launches(t Texts) ([]laid, error) {
 	all := make([]laid, 0, 1+len(t.Launches))
 	for _, one := range append([]Launch{{t.From, t.Launched}}, t.Launches...) {
-		if slices.ContainsFunc(all, func(o laid) bool { return o.From.equal(one.From) && o.Launched.equal(one.Launched) }) {
+		if slices.ContainsFunc(all, func(o laid) bool { return o.same(one) }) {
 			continue
 		}
 		f, ferr := r.once(one.From.Bytes)

@@ -231,16 +231,20 @@ func readSettings(at string) string {
 // A SETTINGS FILE SET ASIDE KEEPS NOTHING OF THE RUN'S, or it is told that this could not be done.
 //
 // Mutations, each red: answer that nothing of the run's is in it; write it as it stands; take a launch no
-// record tells of for one that wrote nothing.
+// record tells of for one that wrote nothing; ask nobody about a server of another run's, its records gone.
 func TestASettingsFileSetAsideKeepsNothingOfTheRuns(t *testing.T) {
+	const other = "[mcp_servers.tracker]\nurl = \"https://tracker.example.com/mcp\"\n"
 	const none, home, server = "-", "a = \"the person's own words\"\n", "[mcp_servers.crewlet]\nurl = \"http://127.0.0.1/b/run-token\"\n"
 	for name, tc := range map[string]struct {
 		launched, now, out string
 		code               int
 	}{
-		"with the run's":        {home + server, "b = 1\n" + home + server, "b = 1\n" + home + strings.Replace(server, "http://127.0.0.1/b/run-token", strings.Repeat("*", 28), 1), exitSettingsOut},
-		"without the run's":     {home + server, "b = 1\n" + home, none, exitDone},
-		"no record of a launch": {none, "b = 1\n" + home + server, none, exitSettingsStood},
+		"with the run's":    {home + server, "b = 1\n" + home + server, "b = 1\n" + home + strings.Replace(server, "http://127.0.0.1/b/run-token", strings.Repeat("*", 28), 1), exitSettingsOut},
+		"without the run's": {home + server, "b = 1\n" + home, none, exitDone},
+		"with another run's": {home + server, "b = 1\n" + home + server + other,
+			"b = 1\n" + home + strings.Replace(server, "http://127.0.0.1/b/run-token", strings.Repeat("*", 28), 1) + other, exitSettingsOver},
+		"with another run's alone": {home + server, "b = 1\n" + home + other, none, exitSettingsStood},
+		"no record of a launch":    {none, "b = 1\n" + home + server, none, exitSettingsStood},
 	} {
 		t.Run(name, func(t *testing.T) {
 			dir := t.TempDir()
@@ -336,5 +340,47 @@ func TestALaunchsRecordThatCannotBeReadChangesNothing(t *testing.T) {
 	}
 	if err != nil || len(all) != 11 {
 		t.Errorf("%d launches (%v), want 11", len(all), err)
+	}
+}
+
+// WHAT A RUN THAT IS OVER LEFT IN A FILE GOES, by what is recorded or by its form, and each outcome has an answer of its own:
+// the scripts write, or say, by that alone. Nothing it wrote is ever said, nor any word of a file that doesn't read.
+//
+// Mutations, each red: leave out the box's own launches; answer a file that doesn't read as one with nothing in it; say
+// the entry's value; say it where nobody asked.
+func TestASettingsFileLeftBehindIsAnsweredFor(t *testing.T) {
+	const home, own, token = "a = 1\n", "b = 2\n", "0123456789abcdef"
+	const old = "[mcp_servers.crewlet]\nurl = \"http://127.0.0.1/b/" + token + "\"\n"
+	const formed = "[mcp_servers.crewlet]\nurl = \"http://127.0.0.1/mcp/crewlet_rt1." + token + "\"\n"
+	const other = "[mcp_servers.tracker]\nurl = \"https://example.com/" + token + "\"\n"
+	for name, c := range map[string]struct {
+		now, records, say, out string
+		code                   int
+		said                   string
+	}{
+		"nothing of a run's":        {home + own, "wrote", "FILE", "-", exitDone, ""},
+		"by the file's records":     {home + own + old, "wrote", "FILE", home + own, exitSettingsOut, ""}, // as its launch wrote it
+		"by the box's own":          {home + own + old, "mine", "FILE", home + own, exitSettingsOut, ""},
+		"by its form":               {home + own + formed, "", "FILE", home + own, exitSettingsOut, "crewlet: FILE held what a run that is over had written there, which is taken out: mcp_servers.crewlet\n"},
+		"nobody asked":              {home + own + formed, "", "", home + own, exitSettingsOut, ""},
+		"a server nobody can place": {home + own + other, "wrote", "FILE", "-", exitSettingsStood, ""},
+		"that beside a run's":       {home + other + formed, "wrote", "", home + other, exitSettingsOver, ""},
+		"it does not read":          {home + "x = " + token + " {", "wrote", "FILE", "-", exitError, "notehelper: looking for what a run left in a codex settings file: does not read\n"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			writeSettings(t, dir+"/own", home)
+			writeSettings(t, dir+"/now", c.now)
+			if c.records != "" {
+				writeSettings(t, dir+"/"+c.records+"/1/from", home)
+				writeSettings(t, dir+"/"+c.records+"/1/launched", home+old)
+			}
+			var stderr bytes.Buffer
+			code, once := runOnce(t.Context(), []string{"-adapter", "settings-left", "-harness", "codex", "-home", dir, "-now", dir + "/now", "-out", dir + "/out",
+				"-kept", dir + "/own", "-say", c.say, "-mine", dir + "/mine", "-wrote", dir + "/wrote"}, nil, nil, nil, &stderr)
+			if out := readSettings(dir + "/out"); !once || code != c.code || out != c.out || stderr.String() != c.said {
+				t.Errorf("settings-left = %d (%v), want %d, -out %q, want %q, saying %q, want %q", code, once, c.code, out, c.out, stderr.String(), c.said)
+			}
+		})
 	}
 }

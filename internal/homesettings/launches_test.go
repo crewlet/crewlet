@@ -234,3 +234,53 @@ func TestAFileKeptToLookAtHoldsNothingOfAnEarlierRuns(t *testing.T) {
 		}
 	}
 }
+
+// A VALUE CHANGED BEFORE A LAUNCH AND CHANGED BACK AFTER IT IS BACK, whichever launch the file's place names: the
+// text holds that later launch's own, and against what that one wrote the value is a change, though an earlier
+// one wrote it so.
+//
+// Mutation, red: hold a text to the launch its place names.
+func TestAValueChangedBackPastALaterLaunchIsAChange(t *testing.T) {
+	for harness, home := range launchHomes {
+		later := strings.Replace(home, "light", "dark", 1)
+		first, second := laidOver(harness, home, 1), laidOver(harness, later, 2)
+		all := []Launch{launched(home, first), launched(later, second)}
+		for place, where := range all {
+			now := strings.Replace(second, "dark", "light", 1)
+			got, err := Back(Texts{Home: text(later), From: where.From, Launched: where.Launched, Now: text(now), Launches: all}, known(harness))
+			if err != nil || shown(got.Text) != home || len(got.Dropped) != 0 {
+				t.Errorf("%s, at launch %d's place: it gives back\n%s\n%v, naming %q, want\n%s", harness, place+1, shown(got.Text), err, got.Dropped, home)
+			}
+		}
+	}
+}
+
+// WHAT A LOOK TOOK UP IS WHAT A FILE CHANGED SINCE IS HELD TO, so that a change taken back there is gone, though the
+// launch the text was made from never had it; but for a text of another launch's put there since.
+//
+// Mutations, each red: hold it to that launch all the same; hold every text to what was taken up.
+func TestAChangeTakenBackOnceItWasTakenUpIsGone(t *testing.T) {
+	for harness, home := range launchHomes {
+		taken := strings.Replace(home, "light", "dark", 1)
+		first, second := laidOver(harness, home, 1), laidOver(harness, taken, 2)
+		seen := strings.Replace(first, "light", "dark", 1)
+		all := []Launch{launched(home, first), launched(taken, second)}
+		for name, c := range map[string]struct{ now, want string }{
+			"taken back":         {first, home},
+			"the other's, since": {strings.Replace(second, "dark", "blue", 1), strings.Replace(home, "light", "blue", 1)},
+			"as it was":          {seen, taken},
+		} {
+			got, err := Back(Texts{Home: text(taken), From: text(seen), Launched: text(seen), Now: text(c.now), Launches: all, Seen: true}, known(harness))
+			if err != nil || shown(got.Text) != c.want {
+				t.Errorf("%s, %s: it gives back\n%s\n%v, want\n%s", harness, name, shown(got.Text), err, c.want)
+			}
+		}
+		// The other's text as it wrote it, over an older home than the one by now.
+		between, now := strings.Replace(home, "light", "green", 1), strings.Replace(home, "light", "blue", 1)
+		other := launched(between, laidOver(harness, between, 2))
+		got, err := Back(Texts{Home: text(now), From: text(seen), Launched: text(seen), Now: other.Launched, Launches: []Launch{all[0], other}, Seen: true}, known(harness))
+		if err != nil || shown(got.Text) != now {
+			t.Errorf("%s, the other's as it wrote it: it gives back\n%s\n%v, want\n%s", harness, shown(got.Text), err, now)
+		}
+	}
+}

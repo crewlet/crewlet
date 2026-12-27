@@ -24,6 +24,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/browser/boxhelper"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/homesettings"
 	"github.com/crewlet/crewlet/internal/prereqtest"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/shellword"
@@ -441,7 +442,7 @@ func TestMuseWriteConfigWritesItsSettingsAndServers(t *testing.T) {
 		return got
 	}
 	if got := read(box, p.LaunchedSettings()); !jsonEqual(got, map[string]any{"schema_version": 1.0,
-		"run":        map[string]any{"toolset": []any{"shell"}, "system_prompt_append": "HOME\n\nSEAT <a & b>"},
+		"run":        map[string]any{"toolset": []any{"shell"}, "system_prompt_append": "HOME\n\n" + homesettings.Instructions("SEAT <a & b>")},
 		"mcpServers": map[string]any{"home": map[string]any{"type": "stdio", "command": "h"}}}) {
 		t.Errorf("settings = %v", got)
 	}
@@ -462,7 +463,7 @@ func TestMuseWriteConfigWritesItsSettingsAndServers(t *testing.T) {
 		t.Fatal(err)
 	}
 	if got := read(bare, p.LaunchedSettings()); !jsonEqual(got, map[string]any{"schema_version": 1.0,
-		"run": map[string]any{"system_prompt_append": "SEAT"}}) {
+		"run": map[string]any{"system_prompt_append": homesettings.Instructions("SEAT")}}) {
 		t.Errorf("a home with no settings got %v", got)
 	}
 	untouched := sandbox.NewFakeSandbox("d")
@@ -507,15 +508,16 @@ func jsonEqual(a, b any) bool {
 func TestAMuseRunPastItsSystemLimitIsRefused(t *testing.T) {
 	box := sandbox.NewFakeSandbox("b")
 	p := PathsFor(box)
-	if _, err := (Muse{}).WriteConfig(t.Context(), box, sandbox.RunRequest{System: strings.Repeat("x", 65536)}, Session{ID: "s"}, p); err != nil {
-		t.Fatalf("65,536 bytes refused: %v", err)
+	most := 65536 + 1 - len(homesettings.Instructions("x"))
+	if _, err := (Muse{}).WriteConfig(t.Context(), box, sandbox.RunRequest{System: strings.Repeat("x", most)}, Session{ID: "s"}, p); err != nil {
+		t.Fatalf("65,536 bytes, the two lines around them among them, refused: %v", err)
 	}
-	_, err := (Muse{}).WriteConfig(t.Context(), box, sandbox.RunRequest{System: strings.Repeat("x", 65537)}, Session{ID: "s"}, p)
+	_, err := (Muse{}).WriteConfig(t.Context(), box, sandbox.RunRequest{System: strings.Repeat("x", most+1)}, Session{ID: "s"}, p)
 	if err == nil || !strings.Contains(err.Error(), "run.system_prompt_append") {
 		t.Fatalf("65,537 bytes: %v, want the limit named", err)
 	}
 	// THE HOME'S OWN APPEND COUNTS: Muse reads the two as one setting.
-	home := `{"run":{"system_prompt_append":"` + strings.Repeat("h", 65530) + `"}}`
+	home := `{"run":{"system_prompt_append":"` + strings.Repeat("h", most-6) + `"}}`
 	for system, refused := range map[string]bool{"xxxx": false, "xxxxx": true} {
 		held := sandbox.NewFakeSandbox("h")
 		answersHolds(held, [2]string{p.MuseSettings(), p.MuseHeldSettings()})
@@ -524,7 +526,7 @@ func TestAMuseRunPastItsSystemLimitIsRefused(t *testing.T) {
 		}
 		_, err = (Muse{}).WriteConfig(t.Context(), held, sandbox.RunRequest{System: system}, Session{ID: "s"}, p)
 		if got := err != nil && strings.Contains(err.Error(), "the box home's run.system_prompt_append"); got != refused {
-			t.Errorf("the home's 65,530 bytes and %d of the run's: %v, want refused %v", len(system), err, refused)
+			t.Errorf("the home's own and %d of the run's: %v, want refused %v", len(system), err, refused)
 		}
 	}
 }
