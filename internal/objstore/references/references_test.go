@@ -270,6 +270,8 @@ var standings = map[string]standing{
 		"a session's newest compaction summary, the harness's own account a run that cannot continue the session starts from, which nothing builds again once its box is gone"},
 	"executor_harness_files": {objstore.Required,
 		"a seat's harness memory, skill or instruction file, what the seat learned across its turns, which nothing builds again"},
+	"email_messages": {objstore.Required,
+		"what an email of an agent's says, as it came or as it left, which nothing builds again: the other side was told that it was taken, or has it"},
 	"executor_box_archives": {objstore.Expendable,
 		"a box sealed for its conversation's next turn: the environment a session ran in, which that turn goes on without in a new box, told why"},
 }

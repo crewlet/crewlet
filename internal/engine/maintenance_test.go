@@ -103,6 +103,10 @@ func TestTheEngineSweepsEveryShortHorizonTable(t *testing.T) {
 		// every removal's marker, and every listing reads each again from
 		// the stream leader, so a listing's cost grows with every removal.
 		"coordination_markers",
+		"email_consumed",
+		// The email log's operation ledger (see pages_ops). Its emails are
+		// Replicated: they go by a record every node applies.
+		"email_ops",
 		"events",
 		"executor_consumed",
 		// The executor log's operation ledger. Its sessions are Replicated

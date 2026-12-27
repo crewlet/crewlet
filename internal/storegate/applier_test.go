@@ -631,6 +631,13 @@ var allowedReplicatedWriter = []allowance{
 			"and deletes by the instants the rows and the record hold, never a node's clock.",
 	},
 	{
+		Prefix: "internal/emaildomain/apply", Kind: mechanism,
+		Why: "The email domain's applier: a decision's emails, counts and blocked " +
+			"addresses, and the emails it deleted by id, are each what a committed " +
+			"record says, whole; it reads no row, no key and no clock, and judges " +
+			"nothing, since the writer decided on the very rows the record finds.",
+	},
+	{
 		Prefix: "internal/atlasdomain/apply", Kind: mechanism,
 		Why: "The atlas domain's applier: a person's claim, a purge and its " +
 			"marker, a return the marker blocked, and an hour's expiry are each a " +
