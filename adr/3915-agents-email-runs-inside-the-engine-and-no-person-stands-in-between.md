@@ -11,6 +11,8 @@
   - `internal/config.TestNoAgentIsCalledWhatAMailDomainMeansOtherwise`
   - `internal/config.TestACheckOfEmailRunsOnWhatAHelperCanRunOn`
   - `internal/config.TestTheSecondCheckSharesNoEntryWithTheFirst`
+  - `internal/email/mailserver.TestNobodyElseOpensAnEmail`
+  - `internal/email/mailserver.TestNothingBehindTheWallsHoldsAKey`
 - **Tag-status:** unreleased
 
 ## The decision

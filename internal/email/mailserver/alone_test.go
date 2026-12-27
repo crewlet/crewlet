@@ -1,0 +1,76 @@
+package mailserver
+
+import (
+	"bytes"
+	"go/ast"
+	"go/parser"
+	"go/token"
+	"io/fs"
+	"maps"
+	"os"
+	"path"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"testing"
+
+	"github.com/crewlet/crewlet/internal/sourcetree"
+)
+
+// THE ENGINE OPENS NO EMAIL ITSELF (ADR-3915). What reads one is called by the processes of
+// this package, behind their walls, and nowhere else in the module.
+func TestNobodyElseOpensAnEmail(t *testing.T) {
+	opens := map[string]string{"internal/email/mailproof": "Check", "internal/email/mailread": "Read"}
+	want := []string{"internal/email/mailserver/proof.go calls mailproof.Check", "internal/email/mailserver/reading.go calls mailread.Read"}
+
+	root := sourcetree.Root(t)
+	calls := map[string]bool{}
+	err := sourcetree.Walk(root, func(file string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() || !strings.HasSuffix(file, ".go") || strings.HasSuffix(file, "_test.go") {
+			return err
+		}
+		text, err := os.ReadFile(file)
+		if err != nil || !bytes.Contains(text, []byte("internal/email/mail")) {
+			return err
+		}
+		tree, err := parser.ParseFile(token.NewFileSet(), file, text, parser.SkipObjectResolution)
+		if err != nil {
+			return err
+		}
+		as := map[string]string{} // what opens an email, by what this file calls its package
+		for _, i := range tree.Imports {
+			of, err := strconv.Unquote(i.Path.Value)
+			if err != nil {
+				return err
+			}
+			does, is := opens[strings.TrimPrefix(of, "github.com/crewlet/crewlet/")]
+			switch {
+			case !is:
+			case i.Name != nil:
+				as[i.Name.Name] = does
+			default:
+				as[path.Base(of)] = does
+			}
+		}
+		ast.Inspect(tree, func(n ast.Node) bool {
+			if s, is := n.(*ast.SelectorExpr); is {
+				if of, is := s.X.(*ast.Ident); is && as[of.Name] == s.Sel.Name {
+					in, err := filepath.Rel(root, file)
+					if err != nil {
+						t.Error(err)
+					}
+					calls[filepath.ToSlash(in)+" calls "+of.Name+"."+s.Sel.Name] = true
+				}
+			}
+			return true
+		})
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := slices.Sorted(maps.Keys(calls)); !slices.Equal(got, want) {
+		t.Errorf("emails are opened where\n%s\nand should be where\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+}
