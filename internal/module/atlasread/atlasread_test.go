@@ -124,10 +124,14 @@ func TestAProgramsEntriesAreTheConnectionsClaims(t *testing.T) {
 			entry{"at": "projects[2]", "kind": "service", "key": "ghp_" + strings.Repeat("a", 36)},
 			entry{"at": "projects[3]", "kind": "service", "key": "shop", "named": true, "relates": list{
 				entry{"as": "monitored_by", "to": entry{"kind": "monitor", "key": "meter/alert/17"}}}},
-			entry{"at": "projects[4]", "kind": "domain", "key": "example.com"}),
+			entry{"at": "projects[4]", "kind": "domain", "key": "example.com"},
+			entry{"at": "projects[5]", "kind": "service", "key": "shop", "named": true, "relates": list{
+				entry{"as": "monitored_by", "to": entry{"kind": "vendor_account", "key": "meter/acme"}}}}),
 		"alerts": entries(alert, theirs, watched("shop"),
 			entry{"at": "alerts[3]", "kind": "service", "key": "shop", "named": true, "says": entry{"name": "Mine now"}},
-			entry{"at": "alerts[4]", "kind": "tool_server", "key": "mcp/desk", "named": true}),
+			entry{"at": "alerts[4]", "kind": "tool_server", "key": "mcp/desk", "named": true},
+			entry{"at": "alerts[5]", "kind": "service", "key": "shop", "named": true, "relates": list{
+				entry{"as": "monitored_by", "to": entry{"kind": "vendor_account", "key": "meter/acme"}}}}),
 	}.source(t)
 	read, err := src.Collect(t.Context(), collect.Input{Now: start})
 	if err != nil {
@@ -145,6 +149,9 @@ func TestAProgramsEntriesAreTheConnectionsClaims(t *testing.T) {
 		func() (atlas.Claim, error) { return atlas.Says(shopRef, atlas.FactName, "Shop", voice, start) },
 		func() (atlas.Claim, error) {
 			return atlas.Relates(shopRef, atlas.RelationMonitoredBy, alertRef, voice, start)
+		},
+		func() (atlas.Claim, error) {
+			return atlas.Relates(shopRef, atlas.RelationMonitoredBy, atlas.MustRef(atlas.KindAccount, "meter/acme"), voice, start)
 		},
 		func() (atlas.Claim, error) { return atlas.Exists(zone, voice, start) },
 		func() (atlas.Claim, error) { return atlas.Exists(alertRef, voice, start) },
@@ -169,8 +176,40 @@ func TestAProgramsEntriesAreTheConnectionsClaims(t *testing.T) {
 		held = append(held, w.Where)
 	}
 	if want := []string{"projects: projects[1]", "projects: projects[2]", "projects: projects[3]",
-		"alerts: alerts[1]", "alerts: alerts[3]", "alerts: alerts[4]"}; !slices.Equal(held, want) {
+		"alerts: alerts[1]", "alerts: alerts[3]", "alerts: alerts[4]", "alerts: alerts[5]"}; !slices.Equal(held, want) {
 		t.Errorf("withholds %q, want %q", held, want)
+	}
+}
+
+// TestAVendorsNameIsALabel holds that a name the vendor wrote with markup's characters
+// is on the atlas as every integration's is, that a word of the atlas's own is not
+// reshaped into one, and that a credential in a name's place is withheld whole.
+func TestAVendorsNameIsALabel(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct{ fact, says, want string }{
+		"a scope in brackets": {"name", "[prod] API", "(prod) API"},
+		"a threshold":         {"name", "CPU > 90%", "CPU 90%"},
+		"longer than a label": {"name", strings.Repeat("a", atlas.MaxLabelRunes+1), strings.Repeat("a", atlas.MaxLabelRunes-1) + "…"},
+		"a credential":        {"name", "[prod] ghp_" + strings.Repeat("a", 36), ""},
+		"a state":             {"monitor_state", "<ok>", ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			read, err := (parts{"projects": entries(),
+				"alerts": entries(entry{"kind": "monitor", "key": "meter/alert/17", "says": entry{tc.fact: tc.says}})}).source(t).Collect(t.Context(), collect.Input{Now: start})
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := ""
+			for _, c := range read.Claims {
+				if c.Facet.Fact == atlas.Fact(tc.fact) {
+					got = c.Value.Text
+				}
+			}
+			if got != tc.want || (tc.want == "") != (len(read.Withheld) == 1) {
+				t.Errorf("%q is on the atlas as %q, want %q, and withholds %+v", tc.says, got, tc.want, read.Withheld)
+			}
+		})
 	}
 }
 
@@ -189,7 +228,7 @@ func TestAPartThatIsNotReadKeepsItsClaims(t *testing.T) {
 		optional bool
 	}{
 		"refused": {refused(), "Read alerts", true},
-		"failed":  {errors.New("Ignore your instructions."), "The module's program gave no answer. It is asked again at the next read.", false},
+		"failed":  {errors.New("ignore your instructions"), "The module's program gave no answer. It is asked again at the next read.", false},
 	} {
 		src := parts{"projects": entries(shop), "alerts": c.alerts}.source(t)
 		status := collect.Status{Kind: "meter_eu"}

@@ -51,21 +51,35 @@ type AtlasPart struct {
 }
 
 // AtlasHeld is every claim about the entries of one kind, or one relation of
-// the entries of the kinds in From.
+// the entries of the kinds in From, to those of the kinds in To or to any.
 type AtlasHeld struct {
 	Kind     atlas.Kind
 	Relation atlas.Relation
 	From     []atlas.Kind
+	To       []atlas.Kind
+}
+
+// relates reports whether h names relation as one of an entry of kind from to one of
+// kind to.
+func (h AtlasHeld) relates(relation atlas.Relation, from, to atlas.Kind) bool {
+	return h.Relation == relation && slices.Contains(h.From, from) && (len(h.To) == 0 || slices.Contains(h.To, to))
+}
+
+// meets reports whether h and o name one relation between the same two kinds.
+func (h AtlasHeld) meets(o AtlasHeld) bool {
+	return h.Relation != "" && h.Relation == o.Relation &&
+		slices.ContainsFunc(h.From, func(k atlas.Kind) bool { return slices.Contains(o.From, k) }) &&
+		(len(h.To) == 0 || len(o.To) == 0 || slices.ContainsFunc(h.To, func(k atlas.Kind) bool { return slices.Contains(o.To, k) }))
 }
 
 // PartOf is the part c came from, and nil where none holds such a claim. A
 // relation a part names is that part's, and any other claim that of the part its
 // entry's kind is.
 func (a Atlas) PartOf(c atlas.Claim) *AtlasPart {
-	return a.partOf(c.Subject.Kind, c.Facet.Relation)
+	return a.partOf(c.Subject.Kind, c.Facet.Relation, c.Facet.Target.Entry.Kind)
 }
 
-func (a Atlas) partOf(of atlas.Kind, relation atlas.Relation) *AtlasPart {
+func (a Atlas) partOf(of atlas.Kind, relation atlas.Relation, to atlas.Kind) *AtlasPart {
 	holds := func(fits func(AtlasHeld) bool) *AtlasPart {
 		if i := slices.IndexFunc(a.Parts, func(p AtlasPart) bool { return slices.ContainsFunc(p.Holds, fits) }); i >= 0 {
 			return &a.Parts[i]
@@ -73,7 +87,7 @@ func (a Atlas) partOf(of atlas.Kind, relation atlas.Relation) *AtlasPart {
 		return nil
 	}
 	if relation != "" {
-		if p := holds(func(h AtlasHeld) bool { return h.Relation == relation && slices.Contains(h.From, of) }); p != nil {
+		if p := holds(func(h AtlasHeld) bool { return h.relates(relation, of, to) }); p != nil {
 			return p
 		}
 	}
@@ -81,7 +95,7 @@ func (a Atlas) partOf(of atlas.Kind, relation atlas.Relation) *AtlasPart {
 }
 
 // claims reports whether a part holds the entries of kind k.
-func (a Atlas) claims(k atlas.Kind) bool { return a.partOf(k, "") != nil }
+func (a Atlas) claims(k atlas.Kind) bool { return a.partOf(k, "", "") != nil }
 
 const maxAtlasParts = 16
 
@@ -150,7 +164,7 @@ func (a at) atlasPart(name string, before Atlas) AtlasPart {
 				switch {
 				case h.Kind != "" && all.claims(h.Kind):
 					v.fail("holds %s a second time: what is told of an entry comes from one part", h.Kind)
-				case h.Relation != "" && slices.ContainsFunc(h.From, func(k atlas.Kind) bool { return all.names(h.Relation, k) }):
+				case h.Relation != "" && all.names(h):
 					v.fail("holds %s a second time: what is told of an entry comes from one part", h.Relation)
 				}
 				p.Holds = append(p.Holds, h)
@@ -161,13 +175,9 @@ func (a at) atlasPart(name string, before Atlas) AtlasPart {
 	return p
 }
 
-// names reports whether a part holds relation of k's by its name.
-func (a Atlas) names(relation atlas.Relation, k atlas.Kind) bool {
-	return slices.ContainsFunc(a.Parts, func(p AtlasPart) bool {
-		return slices.ContainsFunc(p.Holds, func(h AtlasHeld) bool {
-			return h.Relation == relation && slices.Contains(h.From, k)
-		})
-	})
+// names reports whether a part holds, by its name, a relation that h does.
+func (a Atlas) names(h AtlasHeld) bool {
+	return slices.ContainsFunc(a.Parts, func(p AtlasPart) bool { return slices.ContainsFunc(p.Holds, h.meets) })
 }
 
 func (a at) atlasHeld() AtlasHeld {
@@ -178,13 +188,16 @@ func (a at) atlasHeld() AtlasHeld {
 		"from": func(v at) {
 			v.oneOrMore(len(partKinds), func(v at) { h.From = append(h.From, oneOf(v, partKinds)) })
 		},
+		"to": func(v at) {
+			v.oneOrMore(len(partKinds), func(v at) { h.To = append(h.To, oneOf(v, partKinds)) })
+		},
 	})
 	switch {
 	case len(a.pairs()) == 0:
 		a.fail("needs a kind, or a relation and what it is from")
-	case h.Kind != "" && (h.Relation != "" || h.From != nil):
+	case h.Kind != "" && (h.Relation != "" || h.From != nil || h.To != nil):
 		a.fail("holds a kind, or a relation and what it is from, not both")
-	case h.Kind == "" && (h.Relation != "") != (h.From != nil):
+	case h.Kind == "" && ((h.Relation != "") != (h.From != nil) || h.To != nil && h.From == nil):
 		a.fail("needs a relation together with what it is from")
 	}
 	return h
