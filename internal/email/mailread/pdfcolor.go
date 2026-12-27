@@ -163,6 +163,7 @@ func (f *pdfFile) isOff(v any) bool {
 	if !ok {
 		refs = []any{d["OCGs"]}
 	}
+	f.r.spend(len(refs))
 	on, off := 0, 0
 	for _, v := range refs {
 		if ref, ok := v.(pdfRef); ok && f.off[ref] {

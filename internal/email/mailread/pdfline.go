@@ -40,6 +40,9 @@ func (p *pdfPage) lines() []*pdfLine {
 	var line *pdfLine
 	seen := map[string][]int{}
 	for i := range p.runs {
+		if !p.f.r.spend(20) {
+			return nil
+		}
 		run := &p.runs[i]
 		if p.isCopy(run, seen[run.text]) {
 			continue
@@ -99,7 +102,7 @@ func (p *pdfPage) add(l *pdfLine, i int) bool {
 			return false // it stands on another
 		}
 	}
-	p.f.r.work -= (len(l.runs) - at) / 8
+	p.f.r.spend((len(l.runs) - at) / 8)
 	l.runs = slices.Insert(l.runs, at, i)
 	l.last = at
 	l.start, l.end, l.size = min(l.start, start), max(l.end, end), size
@@ -201,7 +204,9 @@ func (l *pdfLine) isBelow(other *pdfLine) bool {
 func (p *pdfPage) partner(l *pdfLine, byLevel []*pdfLine, at int, gone map[*pdfLine]bool) (first *pdfLine) {
 	look := func(i int) bool {
 		o := byLevel[i]
-		p.f.r.work--
+		if !p.f.r.spend(1) {
+			return false
+		}
 		if math.Abs(o.level-l.level) > 0.3*min(l.size, o.size) {
 			return math.Abs(o.level-l.level) <= l.size
 		}

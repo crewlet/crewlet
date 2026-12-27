@@ -20,6 +20,7 @@ type pdfFile struct {
 	off     map[pdfRef]bool // for each of its layers whether it is not shown
 	key     *pdfKey         // of an encrypted one
 	values  int             // how many more it may have
+	deep    int             // how many objects are being read, each for the one before it
 }
 
 // pdfPlace is where an object stands: at a place in the file, or as one of those in an
@@ -122,7 +123,7 @@ func (f *pdfFile) table(at int) pdfDict {
 		}
 		return nil
 	}
-	defer func() { f.r.work -= l.at - at }()
+	defer func() { f.r.spend(l.at - at) }()
 	for {
 		first, _ := l.next()
 		if first == pdfWord("trailer") {
@@ -208,9 +209,9 @@ func (f *pdfFile) lookThrough() {
 		return
 	}
 	f.found = map[int]pdfPlace{}
-	f.r.work -= len(f.data)
+	f.r.spend(len(f.data))
 	var packs, firsts []int
-	for at := 0; f.values > 0; {
+	for at := 0; f.values > 0 && f.r.spend(100); { // which is what one turn takes
 		n := bytes.Index(f.data[at:], []byte("obj"))
 		if n < 0 {
 			break
@@ -221,7 +222,6 @@ func (f *pdfFile) lookThrough() {
 			continue
 		}
 		f.values--
-		f.r.work -= 100 // which is what the rest of this takes
 		f.found[number] = pdfPlace{at: from}
 		// What packs others, or is the first of them, says so near its beginning.
 		about, _, _ := bytes.Cut(f.data[at:min(len(f.data), at+1<<10)], []byte("endobj"))
@@ -237,7 +237,7 @@ func (f *pdfFile) lookThrough() {
 			f.endsWith(trailer)
 		}
 	}
-	for at := 0; ; {
+	for at := 0; f.r.spend(100); {
 		n := bytes.Index(f.data[at:], []byte("trailer"))
 		if n < 0 {
 			break
@@ -278,13 +278,10 @@ func (f *pdfFile) endsWith(trailer pdfDict) {
 	if trailer["Root"] == nil {
 		return
 	}
-	all := maps.Clone(trailer)
-	for name, v := range f.trailer {
-		if _, ok := all[name]; !ok {
-			all[name] = v
-		}
+	if f.trailer == nil {
+		f.trailer = pdfDict{}
 	}
-	f.trailer = all
+	maps.Copy(f.trailer, trailer)
 }
 
 // headBefore reads the number of an object from the end of what stands before the word
@@ -313,9 +310,11 @@ func headBefore(data []byte) (number, from int) {
 // object is the value of an object, or nil where there is none.
 func (f *pdfFile) object(number int) any {
 	v, ok := f.objects[number]
-	if ok || f.r.work < 0 {
+	if ok || f.r.work < 0 || f.deep == maxPDFDepth {
 		return v
 	}
+	f.deep++
+	defer func() { f.deep-- }()
 	f.objects[number] = nil // what asks for itself while it is read gets nothing
 	place, ok := f.places[number]
 	if ok && place.at >= 0 {
@@ -356,7 +355,7 @@ func (f *pdfFile) objectAt(at int) (id pdfID, v any, ok bool) {
 		return id, nil, false
 	}
 	l := pdfLexer{f.data, at, &f.values}
-	defer func() { f.r.work -= l.at - at }()
+	defer func() { f.r.spend(l.at - at) }()
 	first, _ := l.next()
 	second, _ := l.next()
 	word, _ := l.next()
@@ -403,7 +402,7 @@ func (f *pdfFile) streamAt(at int, d pdfDict) []byte {
 	if end < 0 {
 		end = len(data)
 	}
-	f.r.work -= end / 32 // looking for a word is that much faster than reading
+	f.r.spend(end / 32) // looking for a word is that much faster than reading
 	return bytes.TrimSuffix(bytes.TrimSuffix(data[:end], []byte("\n")), []byte("\r"))
 }
 
@@ -434,7 +433,7 @@ func (f *pdfFile) packed(p *pdfPack, index int) any {
 	at := p.first + int(min(max(p.heads[2*index+1], 0), float64(len(p.data))))
 	l := pdfLexer{p.data, min(at, len(p.data)), &f.values}
 	v, _ := l.next()
-	f.r.work -= l.at - at
+	f.r.spend(l.at - at)
 	if _, ok := v.(pdfWord); ok {
 		return nil
 	}
@@ -473,7 +472,9 @@ func (f *pdfFile) stream(v any) *pdfStream {
 // list is the array that v stands for, with what its own values stand for, or an empty one.
 func (f *pdfFile) list(v any) []any {
 	named, _ := f.get(v).([]any)
-	f.r.work -= len(named)
+	if !f.r.spend(3 * len(named)) { // the garbage it makes included
+		return nil
+	}
 	list := make([]any, len(named))
 	for i, v := range named {
 		list[i] = f.get(v)

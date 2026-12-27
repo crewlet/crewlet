@@ -19,11 +19,10 @@ type pdfFont struct {
 	sense   *pdfCodes // what its codes say (ToUnicode)
 	cut     *pdfCodes // how long its codes are, for one whose codes take more than a byte
 	set     string    // the character set that its codes are of, where that is one
-	first   int       // of a font of single bytes: the first code that widths has
-	widths  []float64
-	unit    float64 // how large one of the widths is, in letters of size 1
-	usual   float64 // the width of those that widths leaves out, or -1
-	upright bool    // whether its lines go down the page
+	widths  *pdfCodes // how wide its letters are
+	unit    float64   // how large one of the widths is, in letters of size 1
+	usual   float64   // the width of those that widths leaves out, or -1
+	upright bool      // whether its lines go down the page
 	letters map[uint32]pdfLetter
 }
 
@@ -44,11 +43,20 @@ type pdfRange struct {
 	low, high uint32
 	size      int       // of each, in bytes
 	text      pdfString // what the first one says. The last sign counts up from one to the next
-	each      []any     // or what each of them says
+	width     float64   // or how wide each is
+	each      []any     // or what each of them says, or how wide it is
 }
 
-// maxPDFFonts is how many fonts of a file are read. A long report has some thirty.
-const maxPDFFonts = 1_000
+const (
+	// maxPDFFonts is how many fonts of a file are read. A long report has some thirty.
+	maxPDFFonts = 1_000
+	// maxPDFSpaces is how many ranges there are of a font by the length of its codes. The
+	// tables that PDF has names for have at most six.
+	maxPDFSpaces = 100
+	// maxPDFLetters is how many letters of a font are remembered. Unicode has as many in
+	// its first plane.
+	maxPDFLetters = 1 << 16
+)
 
 // fontNamed is the font that v stands for, or nil. Each is read once.
 func (f *pdfFile) fontNamed(v any) *pdfFont {
@@ -80,8 +88,10 @@ func (f *pdfFile) font(d pdfDict) *pdfFont {
 		return t
 	}
 	about := f.dict(d["FontDescriptor"])
-	t.first = int(f.number(d["FirstChar"]))
-	t.widths = f.widths(d["Widths"])
+	if first, ok := integer(f.get(d["FirstChar"])); ok || d["FirstChar"] == nil {
+		widths := f.list(d["Widths"])
+		t.widths = &pdfCodes{ranges: widthsFrom(first, slices.Clone(widths[:min(len(widths), len(t.names))]))}
+	}
 	if n, ok := f.get(about["MissingWidth"]).(float64); ok {
 		t.usual = n
 	}
@@ -131,14 +141,13 @@ func letterCounted(name string, code int) string {
 	return standardSet()[code]
 }
 
-// widths are the numbers of a list, 0 for whatever is none.
-func (f *pdfFile) widths(v any) []float64 {
-	list := f.list(v)
-	widths := make([]float64, len(list))
-	for i, v := range list {
-		widths[i], _ = v.(float64)
+// widthsFrom are the widths of the codes from one on, each by itself, or nothing where the
+// file has none.
+func widthsFrom(first int, each []any) []pdfRange {
+	if len(each) == 0 {
+		return nil
 	}
-	return widths
+	return []pdfRange{{low: uint32(first), high: uint32(first + len(each) - 1), each: each}}
 }
 
 // ownNames reads what the letters of an old font are called from the font itself, which
@@ -198,46 +207,25 @@ func (f *pdfFile) wideFont(t *pdfFont, d pdfDict) {
 	if n, ok := f.get(inner["DW"]).(float64); ok {
 		t.usual = n
 	}
-	t.wideWidths(f, inner)
-}
-
-// wideWidths reads the list of widths of such a font: a code and the widths from there on,
-// or two codes and the width of all between them (section 9.7.4.3).
-func (t *pdfFont) wideWidths(f *pdfFile, inner pdfDict) {
-	list := f.list(inner["W"])
-	for len(list) >= 2 {
+	// A code and the widths from there on, or two codes and the width of all between them
+	// (section 9.7.4.3).
+	t.widths = &pdfCodes{}
+	for list := f.list(inner["W"]); len(list) >= 2 && f.values > 0; f.values -= 2 {
 		first, ok := integer(list[0])
-		if !ok {
-			return
-		}
-		if each, ok := list[1].([]any); ok {
-			for i, v := range each {
-				t.width(first+i, f.number(v))
-			}
+		if each, all := list[1].([]any); ok && all {
+			t.widths.ranges = append(t.widths.ranges, widthsFrom(first, each)...)
 			list = list[2:]
 			continue
 		}
-		last, ok := integer(list[1])
-		if !ok || len(list) < 3 {
-			return
+		last, whole := integer(list[1])
+		if !ok || !whole || len(list) < 3 {
+			break
 		}
 		width, _ := list[2].(float64)
-		for code := first; code <= min(last, 0xffff); code++ {
-			t.width(code, width)
-		}
+		t.widths.ranges = append(t.widths.ranges, pdfRange{low: uint32(first), high: uint32(last), width: width})
 		list = list[3:]
 	}
-}
-
-// width notes how wide one code is.
-func (t *pdfFont) width(code int, width float64) {
-	if code > 0xffff {
-		return
-	}
-	for len(t.widths) <= code {
-		t.widths = append(t.widths, t.usual)
-	}
-	t.widths[code] = width
+	t.widths.sort()
 }
 
 // codesNamed is how long the codes are of one of the tables that PDF has names for, and
@@ -274,7 +262,7 @@ func (f *pdfFile) codes(v any) *pdfCodes {
 	if err != nil {
 		return nil
 	}
-	f.r.work -= 4 * len(data)
+	f.r.spend(4 * len(data))
 	c := &pdfCodes{}
 	l := pdfLexer{data: data, values: &f.values}
 	var list []any
@@ -291,6 +279,7 @@ func (f *pdfFile) codes(v any) *pdfCodes {
 		switch word {
 		case "endcodespacerange":
 			c.spaces = append(c.spaces, rangesOf(list, 2)...)
+			c.spaces = c.spaces[:min(len(c.spaces), maxPDFSpaces)]
 		case "endbfchar":
 			c.ranges = append(c.ranges, rangesOf(list, 1)...)
 		case "endbfrange":
@@ -298,8 +287,12 @@ func (f *pdfFile) codes(v any) *pdfCodes {
 		}
 		list = list[:0]
 	}
-	slices.SortStableFunc(c.ranges, func(a, b pdfRange) int { return cmp.Compare(a.low, b.low) })
+	c.sort()
 	return c
+}
+
+func (c *pdfCodes) sort() {
+	slices.SortStableFunc(c.ranges, func(a, b pdfRange) int { return cmp.Compare(a.low, b.low) })
 }
 
 // rangesOf are the ranges of codes that values say: each by one code and what that says, by
@@ -338,8 +331,12 @@ func codeOf(s pdfString) (code uint32) {
 	return code
 }
 
-// find is what the table says of a code, and whether it says anything.
-func (c *pdfCodes) find(code uint32) (string, bool) {
+// find is the range that a code is in and what it says of that code alone, or false where
+// it is in none.
+func (c *pdfCodes) find(code uint32) (r pdfRange, own any, ok bool) {
+	if c == nil {
+		return r, nil, false
+	}
 	at, _ := slices.BinarySearchFunc(c.ranges, code, func(r pdfRange, code uint32) int {
 		if r.low <= code {
 			return -1
@@ -347,26 +344,29 @@ func (c *pdfCodes) find(code uint32) (string, bool) {
 		return 1
 	})
 	for i := at - 1; i >= max(0, at-4); i-- { // of ranges that hold one another the last one counts
-		r := c.ranges[i]
-		if code > r.high {
-			continue
-		}
-		up := code - r.low
-		if r.each != nil {
-			if int(up) >= len(r.each) {
-				return "", true
+		if r = c.ranges[i]; code <= r.high {
+			if up := int(code - r.low); up < len(r.each) {
+				own = r.each[up]
 			}
-			switch v := r.each[up].(type) {
-			case pdfString:
-				return v.letters(0), true
-			case pdfName:
-				return letterNamed(string(v)), true
-			}
-			return "", true
+			return r, own, true
 		}
-		return r.text.letters(up), true
 	}
-	return "", false
+	return pdfRange{}, nil, false
+}
+
+// says is what the table says that a code stands for, and whether it says anything of it.
+func (c *pdfCodes) says(code uint32) (string, bool) {
+	r, own, ok := c.find(code)
+	if !ok || r.each == nil {
+		return r.text.letters(code - r.low), ok
+	}
+	switch own := own.(type) {
+	case pdfString:
+		return own.letters(0), true
+	case pdfName:
+		return letterNamed(string(own)), true
+	}
+	return "", true
 }
 
 // letters is what a table says that a code stands for: text in UTF-16, whose last sign is
@@ -395,8 +395,10 @@ func (t *pdfFont) next(text pdfString) (letter pdfLetter, code uint32, size int)
 	if ok {
 		return letter, code, size
 	}
-	letter = pdfLetter{text: t.says(code, text[:size]), width: t.widthOf(code, size)}
-	t.letters[code] = letter
+	letter = pdfLetter{text: t.says(code, text[:size]), width: t.widthOf(code)}
+	if len(t.letters) < maxPDFLetters {
+		t.letters[code] = letter
+	}
 	return letter, code, size
 }
 
@@ -418,10 +420,7 @@ func (c *pdfCodes) sizeOf(text pdfString) int {
 
 // says is what a code stands for, or nothing where the file does not say it.
 func (t *pdfFont) says(code uint32, bytes pdfString) (text string) {
-	ok := false
-	if t.sense != nil {
-		text, ok = t.sense.find(code)
-	}
+	text, ok := t.sense.says(code)
 	switch {
 	case ok:
 	case t.set != "":
@@ -438,9 +437,12 @@ func (t *pdfFont) says(code uint32, bytes pdfString) (text string) {
 }
 
 // widthOf is how wide a code is, in letters of size 1.
-func (t *pdfFont) widthOf(code uint32, size int) float64 {
-	if at := int(code) - t.first; at >= 0 && at < len(t.widths) {
-		return t.widths[at] * t.unit
+func (t *pdfFont) widthOf(code uint32) float64 {
+	if r, own, ok := t.widths.find(code); ok {
+		if r.each != nil {
+			r.width, _ = own.(float64)
+		}
+		return r.width * t.unit
 	}
 	if t.usual >= 0 {
 		return t.usual * t.unit

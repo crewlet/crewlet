@@ -10,9 +10,9 @@ import (
 // maxPDFPages is how many pages are read of one PDF. A book has as many.
 const maxPDFPages = 1_000
 
-// showPDF writes what the pages of a PDF show, and says what it is. It fails where none of
-// them says anything that can be read.
-func (s *sheet) showPDF(data []byte) (about string, err error) {
+// showPDF writes what the pages of a PDF show, and says how many of them that are. It fails
+// where none of them says anything that can be read.
+func (s *sheet) showPDF(data []byte) (end string, err error) {
 	f, err := s.r.openPDF(data)
 	if err != nil {
 		return "", err
@@ -20,42 +20,45 @@ func (s *sheet) showPDF(data []byte) (about string, err error) {
 	f.readLayers()
 	pages, read, said, unnamed := 0, 0, 0, 0
 	f.eachPage(f.pages(), nil, 0, func(page pdfDict) {
-		if pages++; f.r.work < 0 || f.r.page < 0 || read == maxPDFPages {
+		if pages++; read < pages-1 || read == maxPDFPages || s.isFull() {
 			return
 		}
-		read++
 		p := f.readPage(page)
-		text := s.showPDFPage(p, read)
-		if f.r.page -= text; text > 0 {
+		p.judge()
+		lines := p.lines()
+		if f.r.work < 0 || p.long {
+			return // nobody can tell what of it is hidden, so none of it is shown
+		}
+		read++
+		switch shown := s.showPDFPage(p, lines, read); {
+		case shown > 0:
 			said++
-		} else if len(p.runs) > 0 {
+		case len(p.runs) > 0:
 			unnamed++
 		}
 	})
-	s.end()
 	if all, ok := integer(f.get(f.pages()["Count"])); ok && f.r.work < 0 {
 		pages = max(pages, all) // the rest of them was not even counted
 	}
 	switch {
-	case read == 0:
+	case pages == 0:
 		return "", unreadBroken
+	case read == 0:
+		return "", unreadLong
 	case said == 0 && unnamed > 0:
 		return "", unreadLetters
 	case said == 0:
 		return "", unreadPictures
 	case read < pages:
-		return "a document of " + strconv.Itoa(pages) + " pages, the first " + strconv.Itoa(read) + " of which stand below", nil
-	case pages == 1:
-		return "a document of one page, whose text stands below", nil
+		return "the first " + strconv.Itoa(read) + " of whose " + strconv.Itoa(pages) + " pages stand below", nil
 	}
-	return "a document of " + strconv.Itoa(pages) + " pages, whose text stands below", nil
+	return whose(pages, "page"), nil
 }
 
 // eachPage goes through the tree of pages, in which a page has from the nodes above it what
 // it does not say itself.
 func (f *pdfFile) eachPage(node, above pdfDict, depth int, do func(page pdfDict)) {
-	f.r.work -= 100
-	if node == nil || depth > maxPDFDepth || f.r.work < 0 {
+	if node == nil || depth > maxPDFDepth || !f.r.spend(100) {
 		return
 	}
 	page := pdfDict{}
@@ -96,7 +99,6 @@ func (f *pdfFile) readPage(page pdfDict) *pdfPage {
 		}
 	}
 	p.run(data, f.dict(page["Resources"]), firstPDFLook(unmoved, p.box))
-	p.late = len(p.runs)
 	p.readNotes(f.list(page["Annots"]))
 	return p
 }
@@ -120,7 +122,7 @@ func (p *pdfPage) readNotes(notes []any) {
 	for _, v := range notes {
 		note, _ := v.(pdfDict)
 		box := numbers(f.list(note["Rect"]), 4)
-		if box == nil {
+		if box == nil || !f.r.spend(100) {
 			continue
 		}
 		flags, _ := integer(f.get(note["F"]))
@@ -130,7 +132,7 @@ func (p *pdfPage) readNotes(notes []any) {
 		}
 		switch kind := f.name(note["Subtype"]); kind {
 		case "Link":
-			if to := f.opens(note); to.address != "" && !unseen {
+			if to := f.opens(note); to.address != "" && !unseen && f.r.spend(2_500) { // names of hosts are dear
 				p.links = append(p.links, pdfLink{rect: rectOf(box), to: f.r.linkTo(to)})
 			}
 		case "Popup":
@@ -248,65 +250,55 @@ func (p *pdfPage) write(text string, box rect) {
 			run.way = SignNotShown
 		}
 		if letters > 0 {
-			p.runs = append(p.runs, run)
+			p.put(run)
 		}
 		at.y -= high
 	}
 }
 
-// showPDFPage writes a page, and returns how much text of it a person sees and can be read.
-func (s *sheet) showPDFPage(p *pdfPage, number int) (text int) {
-	p.judge()
+// showPDFPage writes a page whose runs stand on these lines, and returns how much text it
+// has that can be read.
+func (s *sheet) showPDFPage(p *pdfPage, lines []*pdfLine, number int) (text int) {
 	name := "page " + strconv.Itoa(number)
 	seen, unseen, unnamed := 0, 0, 0
-	for i := range p.runs {
-		run := &p.runs[i]
-		if run.way == "" {
+	for _, run := range p.runs {
+		switch run.way {
+		case "":
 			seen += run.letters
 			unnamed += run.unknown
-		} else if run.way == SignTransparent || run.way == SignCovered {
+		case SignTransparent, SignCovered:
 			unseen += run.letters
 		}
-		p.f.r.work -= len(p.links)
-		for at := range p.links {
-			if p.links[at].has(run.middle()) {
-				run.link = at + 1
-			}
-		}
 	}
-	lines := p.lines()
 	switch {
 	case p.picture > 0.5 && 10*seen < unseen:
 		// A page that was scanned, whose text a program read from the picture.
 		s.r.sign(SignCovered, 1, "a page that is a picture with a text behind it")
-		name += ", which is a picture. Below stands the text that was put behind it, which nobody sees"
+		name += ", which is a picture with a text behind it that nobody sees"
 		for i := range p.runs {
 			if way := &p.runs[i].way; *way == SignTransparent || *way == SignCovered {
 				*way = ""
 			}
 		}
 	case 2*unnamed > seen:
-		s.mark(name + ", which can't be read: the file does not say what its letters are")
-		s.newline()
-		return 0
+		name += ", which does not say what its letters are"
+		lines = nil
 	case seen == 0 && p.picture > 0:
-		name += ", which has no text, only a picture"
+		name += ", which shows only a picture"
 	case seen == 0:
-		name += ", which has no text"
+		name += ", which shows no text"
 	}
 	s.gap = true
 	s.mark(name)
 	s.newline()
-	before := len(s.lines)
+	from := s.length
 	s.showPDFLines(p, lines)
-	for _, remark := range p.remarks {
-		s.mark("remark: " + s.r.name(remark, maxAlt))
+	for _, words := range p.remarks {
+		s.comment(words)
 		s.newline()
 	}
-	for _, l := range s.lines[before:] {
-		text += len(l.text)
-	}
-	return text
+	s.end()
+	return s.length - from
 }
 
 // middle is the middle of a run, a little above its line.

@@ -107,7 +107,7 @@ type pdfPage struct {
 	f       *pdfFile
 	box     rect // what shows of it
 	runs    []pdfRun
-	late    int // how many of them are its own. The others are of what was put on it later, as in a form
+	long    bool // whether it has more of them than are read
 	areas   []pdfArea
 	links   []pdfLink
 	remarks []string // what people wrote beside its text
@@ -144,6 +144,9 @@ const (
 	maxPDFForms = 20
 	// maxPDFSaved is how many looks may be kept at a time. Some writers forget to go back.
 	maxPDFSaved = 1_000
+	// maxPDFRuns is how many pieces of text a page may have. A plan as large as a door whose
+	// writer placed each letter by itself has some 50,000.
+	maxPDFRuns = 100_000
 	// maxPDFAreas is how many rectangles of a page are remembered. A table of a thousand
 	// cells has as many.
 	maxPDFAreas = 20_000
@@ -169,12 +172,11 @@ type pdfPainter struct {
 
 // run paints what data says.
 func (p *pdfPage) run(data []byte, named pdfDict, l pdfLook) {
-	work := &p.f.r.work
-	*work -= len(data)
+	p.f.r.spend(len(data))
 	x := &pdfPainter{p: p, named: named, l: l, text: unmoved, line: unmoved}
 	values := maxOperands
 	lexer := &pdfLexer{data: data, values: &values}
-	for *work >= 0 {
+	for p.f.r.work >= 0 && !p.long {
 		v, ok := lexer.next()
 		if !ok {
 			break
@@ -503,12 +505,12 @@ func (x *pdfPainter) show(s pdfString) {
 	end := func() {
 		if run.letters > 0 {
 			run.text = b.String()
-			p.runs = append(p.runs, run)
+			p.put(run)
 		}
 		b.Reset()
 	}
-	p.f.r.work -= 4 * len(s)
-	for len(s) > 0 {
+	p.f.r.spend(6 * len(s))
+	for len(s) > 0 && !p.long {
 		letter, code, size := l.font.next(s)
 		s = s[size:]
 		// Where it goes: along its line as far as it is wide, and up from there as its size.
@@ -540,6 +542,13 @@ func (x *pdfPainter) show(s pdfString) {
 		}
 	}
 	end()
+}
+
+// put adds a run to those of the page, unless it has too many.
+func (p *pdfPage) put(run pdfRun) {
+	if p.long = len(p.runs) == maxPDFRuns; !p.long {
+		p.runs = append(p.runs, run)
+	}
 }
 
 // newRun is a run in the look of now that begins at a place.
@@ -603,12 +612,21 @@ func (p *pdfPage) hides(middle point, m matrix, l *pdfLook) SignKind {
 	return ""
 }
 
-// judge finds what is hidden by what a page painted: over a text, or below it in its own
-// color.
+// judge finds what is hidden by what a page painted, over a text or below it in its own
+// color, and which link a text is of.
 func (p *pdfPage) judge() {
 	for i := range p.runs {
-		if run := &p.runs[i]; run.way == "" {
+		run := &p.runs[i]
+		if !p.f.r.spend(len(p.links)) {
+			return
+		}
+		if run.way == "" {
 			run.way = p.ground(run)
+		}
+		for at := range p.links {
+			if p.links[at].has(run.middle()) {
+				run.link = at + 1
+			}
 		}
 	}
 }
@@ -623,8 +641,7 @@ func (p *pdfPage) ground(run *pdfRun) SignKind {
 	}
 	first, middle, last := at(0.1), at(0.5), at(0.9)
 	below := white
-	for i := len(p.areas) - 1; i >= 0; i-- {
-		p.f.r.work--
+	for i := len(p.areas) - 1; i >= 0 && p.f.r.spend(1); i-- {
 		a := &p.areas[i]
 		if i >= run.painted {
 			if a.covers && a.has(first) && a.has(last) {

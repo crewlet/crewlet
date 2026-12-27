@@ -18,6 +18,9 @@ const (
 // unpack is what stands in a stream, read through its filters. It fails for one that holds
 // a picture, and for one with more in it than may still be unpacked of the message.
 func (f *pdfFile) unpack(s *pdfStream) ([]byte, error) {
+	if f.key != nil && !f.r.spend(len(s.raw)) {
+		return nil, unreadLong
+	}
 	data := f.key.stream(s)
 	filters, settings := f.list(s.dict["Filter"]), f.list(s.dict["DecodeParms"])
 	if name := f.name(s.dict["Filter"]); name != "" {
@@ -62,7 +65,7 @@ func (f *pdfFile) unpack(s *pdfStream) ([]byte, error) {
 		limit := min(maxPDFStream, maxUnpacked-f.r.unpacked)
 		data, _ = io.ReadAll(io.LimitReader(in, int64(max(limit, 0))+1))
 		f.r.unpacked += len(data)
-		if f.r.work -= len(data); len(data) > limit {
+		if !f.r.spend(len(data)) || len(data) > limit {
 			return nil, unreadLong
 		}
 		data = f.predicted(data, set)
@@ -82,7 +85,7 @@ func (f *pdfFile) predicted(data []byte, set pdfDict) []byte {
 	way := setting("Predictor", 1)
 	bits := setting("Colors", 1) * setting("BitsPerComponent", 8)
 	pixel, row := (bits+7)/8, (bits*setting("Columns", 1)+7)/8
-	if way < 10 { // way 2 is for pictures alone
+	if way < 10 || row > len(data) { // way 2 is for pictures alone
 		return data
 	}
 	out := make([]byte, 0, len(data))
