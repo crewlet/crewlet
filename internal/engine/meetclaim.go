@@ -341,9 +341,9 @@ func sayRoomUnasked(ctx context.Context, seat string, err error) {
 
 // joined is seat's answer where one of its runs is on the caller's work, by what the
 // engine finds or by the seat's own word, given the turn it named: joined in that run
-// where it takes a message now, a run in the meet's conversation first; busy on the
-// work where none does, since a second run of the seat on the same work would
-// duplicate it. found is false where no run is on it.
+// where it takes a message of the caller's now ([mayJoinFor]), a run in the meet's
+// conversation first; busy on the work where none does, since a second run of the seat
+// on the same work would duplicate it. found is false where no run is on it.
 func (h meetHolder) joined(ctx context.Context, seat, given string) (answer meetSeatAnswer, found bool) {
 	runs, err := h.rt.pending.ListActiveForSeat(ctx, seat)
 	if err != nil {
@@ -358,8 +358,8 @@ func (h meetHolder) joined(ctx context.Context, seat, given string) (answer meet
 		onWork = append(onWork, run)
 		// WHOMEVER IT WORKS FOR, AND UNDER WHICH PERMISSIONS, as a comment on
 		// that work joins it (ADR-3065): the message's header says both, and
-		// the run keeps its own.
-		if desk.takesMessages(run) {
+		// the run keeps its own. But an outsider's is met only for them.
+		if desk.takesMessages(run) && mayJoinFor(runsFor(h.caller), runsFor(run)) {
 			takes = append(takes, run)
 		}
 	}

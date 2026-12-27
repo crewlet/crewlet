@@ -170,6 +170,7 @@ const (
 	stayScheduled = "scheduled"  // a schedule's fire, its own instance
 	stayWorked    = "worked"     // the completion ledger records it worked
 	stayOtherWork = "other_work" // about no run's work, nor a lead's message to the seat
+	stayOtherWhom = "other_whom" // about the work of a run it may not join ([mayJoinFor])
 	stayNoWords   = "no_words"   // carries none of its writer's words to hand over
 	stayHeld      = "mail_held"  // the seat, or its company, is paused
 	stayMoot      = "moot"       // a state notice whose item asks nothing of the seat any more
@@ -228,7 +229,8 @@ func (e *Engine) originOf(handle string, ev *events.Event) wakeOrigin {
 // (a first-party writer's seat, or a vendor actor the registry resolves to it:
 // [notify.SelfAction]), as its own action's outcome is, and whether the engine
 // wrote it as no actor ([iam.ActorSystem]), as it writes a meet's message naming no
-// seat, and hands a seat its next item or a schedule's fire, whoever that is for.
+// seat, and hands a seat its next item or a schedule's fire, whoever that is for. AN
+// EMAIL IS NEITHER: no actor of the company wrote it, and its words are the sender's.
 func recordActor(registry *notify.Registry, handle string, ev *events.Event) (self, engine bool) {
 	if ev.Type == types.WorkPickupType || ev.Type == (types.TaskAssigned{}).EventType() {
 		return false, true
@@ -243,7 +245,7 @@ func recordActor(registry *notify.Registry, handle string, ev *events.Event) (se
 	if w := n.Writer; w != nil {
 		switch w.Kind {
 		case iam.ActorSystem:
-			return false, true
+			return false, n.NotificationSource != types.EmailSource
 		case iam.ActorAgent, iam.ActorHuman:
 			return strings.TrimSpace(w.Seat) == handle, false
 		}
@@ -300,7 +302,8 @@ type runWork struct {
 // told what happened. runs is EVERY RUN THE SEAT HAS LISTED, one that
 // takes no message now among them, so a comment about that one's work is never
 // read as being about none ([aboutRuns]). worked says the completion ledger
-// records one of ev's keys worked, and capped that the seat is at its cap.
+// records one of ev's keys worked, and capped that the seat is at its cap. An
+// outsider's joins none but their own, and theirs none but them ([mayJoinFor]).
 //
 // WHAT A RUN GAVE ANOTHER IS THAT RUN'S BEFORE ANY OF IT, whatever it is
 // ([takerOf]), and never worked: the keys recorded are those of the run that gave it.
@@ -329,6 +332,9 @@ func routeOf(runs []sandbox.PendingRun, ev *events.Event, o wakeOrigin, worked, 
 	}
 	if out := aboutRuns(runs, ev, o, capped, work, lead); len(out) > 0 {
 		return out, ""
+	}
+	if len(heldApart(runs, ev, o, work)) > 0 {
+		return nil, stayOtherWhom
 	}
 	return nil, stayOtherWork
 }
@@ -376,8 +382,8 @@ func happeningOf(ev *events.Event) *types.NotificationEvent {
 	return nil
 }
 
-// aboutRuns is the runs of runs whose work ev, from o, is about ([aboutRun]) and
-// which are closest to it ([routed.farther]), in their order: WHOSE CONVERSATION
+// aboutRuns is the runs of runs that ev, from o, may join ([joins]), whose work it is
+// about ([aboutRun]) and which are closest to it ([routed.farther]), in their order: WHOSE CONVERSATION
 // IT IS COMES BEFORE WHICH RUN IS OLDER, or a reply written to one run would go to
 // another that once wrote there. For a comment about none, it is the one a lead's
 // message to the seat is for ([addressesSeat], [leadRun], lead asked of that run).
@@ -390,7 +396,8 @@ func aboutRuns(runs []sandbox.PendingRun, ev *events.Event, o wakeOrigin, capped
 	for _, run := range runs {
 		at := routed{run, aboutRun(run, o, work[run.TurnID])}
 		switch {
-		case at.rule == ruleNone || len(out) > 0 && at.farther(capped) > out[0].farther(capped):
+		case at.rule == ruleNone || !joins(ev, o, run) ||
+			len(out) > 0 && at.farther(capped) > out[0].farther(capped):
 			continue
 		case len(out) > 0 && at.farther(capped) < out[0].farther(capped):
 			out = nil
@@ -403,7 +410,8 @@ func aboutRuns(runs []sandbox.PendingRun, ev *events.Event, o wakeOrigin, capped
 	if len(out) > 0 || !comments(ev) || !addressesSeat(ev) {
 		return out
 	}
-	if run, ok := leadRun(runs, o); ok && !slices.Contains(work[run.TurnID].returned, ev.ID.String()) && lead(run) {
+	if run, ok := leadRun(runs, o); ok && joins(ev, o, run) &&
+		!slices.Contains(work[run.TurnID].returned, ev.ID.String()) && lead(run) {
 		return []routed{{run, ruleLead}}
 	}
 	return nil
@@ -569,11 +577,15 @@ func runAs(run sandbox.PendingRun) types.ActsAs {
 	return types.ActingAs(run.AgentHandle, run.Requester, run.RequesterLogin, nil, run.WorkingFor)
 }
 
-// somebody reports an identity a relation can name: a seat or a credential,
-// never nobody or a stranger.
-func somebody(as types.ActsAs) bool {
+// ofCompany reports an identity of the company: a seat or a credential, never an
+// outsider, nobody or a stranger.
+func ofCompany(as types.ActsAs) bool {
 	return as.Kind == types.ActsAsSeat || as.Kind == types.ActsAsCredential
 }
+
+// somebody reports an identity a run can work for by name: one of the company
+// ([ofCompany]), or an outsider by their email thread; never nobody or a stranger.
+func somebody(as types.ActsAs) bool { return ofCompany(as) || as.Kind == types.ActsAsOutsider }
 
 // wakeRelation is o's relation to run ([steer.Relation]) by identity alone, the
 // first that holds: another run of its seat ([wakeOrigin.ownRun]), WHOMEVER IT
@@ -612,7 +624,7 @@ func wakeRelation(run sandbox.PendingRun, o wakeOrigin, lead func(wakeOrigin) bo
 // a colleague quoted by an account the company does not hold, and it fences the
 // words, never this.
 func (o wakeOrigin) outside(seat string) bool {
-	return !o.self && !o.engine && !o.ownRun && !somebody(o.as(seat)) && o.login == "" &&
+	return !o.self && !o.engine && !o.ownRun && !ofCompany(o.as(seat)) && o.login == "" &&
 		o.sender.Handle == "" && o.sender.Login == ""
 }
 
@@ -643,7 +655,8 @@ func runPrincipal(parties notify.Parties, run sandbox.PendingRun) steer.Principa
 
 // principalOf is as named as a wake's header names them: a seat by the
 // chart's label ([notify.Party.Label]), never a name a payload carried, and a
-// credential by its login; each by its identity too ([steer.Principal.ID]).
+// credential by its login; each by its identity too ([steer.Principal.ID]), as
+// an outsider is by theirs alone.
 func principalOf(parties notify.Parties, as types.ActsAs) steer.Principal {
 	p := steer.Principal{Kind: as.Kind}
 	switch as.Kind {
@@ -657,6 +670,8 @@ func principalOf(parties notify.Parties, as types.ActsAs) steer.Principal {
 		}
 	case types.ActsAsCredential:
 		p.ID, p.Name = as.Login, as.Login
+	case types.ActsAsOutsider:
+		p.ID = as.Login
 	}
 	return p
 }

@@ -637,9 +637,10 @@ func TestAWriteWakesATurnWorkingForWhoeverItWasWrittenFor(t *testing.T) {
 }
 
 // A TURN A WRITE WOKE IS STILL ITS REQUESTER'S WHEN IT RESUMES (ADR-0109), for
-// every family: whom cto's write was made for reaches swe's dispatched turn, the
-// run's row the launch records, and the turn a resumed segment rebuilds from it,
-// so every call after the executor parks is held to ada, never cto.
+// every family: whom cto's write was made for, a person or an outsider, reaches
+// swe's dispatched turn, the run's row the launch records, and the turn a resumed
+// segment rebuilds from it, so every call after the executor parks is held to
+// them, never cto.
 //
 // Mutation: leave WorkingFor off the run's row (sandboxTurnRef), and the
 // resumed turn works for cto.
@@ -651,37 +652,48 @@ func TestATurnAWriteWokeIsStillItsRequestersWhenItResumes(t *testing.T) {
 	reg := partyRegistry(o, nil)
 	ada := &types.WorkingFor{Kind: types.WorkingForSeat, Seat: "ada"}
 	for _, family := range writeFamilies() {
-		wake := deliveredTo(t, o, reg, "swe", family.wake(t, "cto", "swe", ada))
-		tel, err := e.describeTurn(t.Context(), company, Request{
-			RunID: "run-1", Handle: "swe", Events: []*events.Event{wake},
-		})
-		if err != nil {
-			t.Fatalf("%s: describeTurn: %v", family.name, err)
+		// ADA, or bob, who wrote an email from outside the company.
+		for _, whom := range []*types.WorkingFor{ada, bob} {
+			resumesFor(t, e, company, family.name, deliveredTo(t, o, reg, "swe", family.wake(t, "cto", "swe", whom)), whom)
 		}
-		dispatched := tel.runnerTurn(company, 0, nil, "task", turn.Reply{}, nil).Context
-		if !reflect.DeepEqual(dispatched.WorkingFor, ada) {
-			t.Errorf("%s: the dispatched turn works for %+v, want ada", family.name, dispatched.WorkingFor)
-			continue
-		}
-		ref := sandboxTurnRef(t.Context(), dispatched, "SWE")
-		if !reflect.DeepEqual(ref.WorkingFor, ada) {
-			t.Errorf("%s: the launch records the run working for %+v, want ada", family.name, ref.WorkingFor)
-		}
-		run := sandbox.PendingRun{TurnID: "run-1", AgentHandle: "swe", Requester: ref.Requester,
-			WorkingFor: ref.WorkingFor}
-		resumed, err := e.describeResume(t.Context(), company, resumeInput{
-			Run: run,
-			Turn: resumedTurn(run, company.Org.AgentSeatByHandle("swe"), company.Org,
-				turnctx.NewHolds(run.CodeHolds)),
-		})
-		if err != nil {
-			t.Fatalf("%s: describeResume: %v", family.name, err)
-		}
-		if again := resumed.runnerTurn(company, 0, nil, "task", turn.Reply{}, nil).Context; !reflect.DeepEqual(
-			again.WorkingFor, ada) {
-			t.Errorf("%s: the resumed turn works for %+v, want the requester its row recorded", family.name,
-				again.WorkingFor)
-		}
+	}
+}
+
+// resumesFor holds that the turn wake starts, written for whom, works for them as it is
+// dispatched, on its run's row and as it resumes from that.
+func resumesFor(t *testing.T, e *Engine, company *Company, family string, wake *events.Event,
+	whom *types.WorkingFor) {
+
+	t.Helper()
+	tel, err := e.describeTurn(t.Context(), company, Request{
+		RunID: "run-1", Handle: "swe", Events: []*events.Event{wake},
+	})
+	if err != nil {
+		t.Fatalf("%s: describeTurn: %v", family, err)
+	}
+	dispatched := tel.runnerTurn(company, 0, nil, "task", turn.Reply{}, nil).Context
+	if !reflect.DeepEqual(dispatched.WorkingFor, whom) {
+		t.Errorf("%s: the dispatched turn works for %+v, want %+v", family, dispatched.WorkingFor, whom)
+		return
+	}
+	ref := sandboxTurnRef(t.Context(), dispatched, "SWE")
+	if !reflect.DeepEqual(ref.WorkingFor, whom) {
+		t.Errorf("%s: the launch records the run working for %+v, want %+v", family, ref.WorkingFor, whom)
+	}
+	run := sandbox.PendingRun{TurnID: "run-1", AgentHandle: "swe", Requester: ref.Requester,
+		WorkingFor: ref.WorkingFor}
+	resumed, err := e.describeResume(t.Context(), company, resumeInput{
+		Run: run,
+		Turn: resumedTurn(run, company.Org.AgentSeatByHandle("swe"), company.Org,
+			turnctx.NewHolds(run.CodeHolds)),
+	})
+	if err != nil {
+		t.Fatalf("%s: describeResume: %v", family, err)
+	}
+	if again := resumed.runnerTurn(company, 0, nil, "task", turn.Reply{}, nil).Context; !reflect.DeepEqual(
+		again.WorkingFor, whom) {
+		t.Errorf("%s: the resumed turn works for %+v, want the requester its row recorded", family,
+			again.WorkingFor)
 	}
 }
 

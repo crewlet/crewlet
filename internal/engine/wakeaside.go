@@ -244,9 +244,9 @@ func (e *Engine) beside(ctx context.Context, handle string, evs []*events.Event)
 
 // relatedRuns is the runs of runs, every one the seat has listed, ev relates to
 // ([aboutRuns]), or the one a run gave it to ([takerOf]), WHETHER OR NOT IT CAN JOIN
-// THEM: an event its source does not state, or about a run that takes no message now,
-// still never starts a second turn on work a run is on. work is what each run worked
-// on, by turn ([Engine.workOf]).
+// THEM: an event its source does not state, about a run that takes no message now, or
+// only about ones it may not join ([heldApart]), still never starts a second turn on
+// work a run is on. work is what each run worked on, by turn ([Engine.workOf]).
 func (e *Engine) relatedRuns(ctx context.Context, handle string, runs []sandbox.PendingRun,
 	ev *events.Event, work map[string]runWork) []routed {
 
@@ -257,8 +257,12 @@ func (e *Engine) relatedRuns(ctx context.Context, handle string, runs []sandbox.
 	if !relates(ev, o) {
 		return nil
 	}
-	return aboutRuns(runs, ev, o, false, work,
+	about := aboutRuns(runs, ev, o, false, work,
 		func(run sandbox.PendingRun) bool { return e.writesAsLead(ctx, handle, run, o) })
+	if len(about) > 0 {
+		return about
+	}
+	return heldApart(runs, ev, o, work)
 }
 
 // waitingIn reports whether a run of runs parked on what the engine answers (a

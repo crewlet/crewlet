@@ -198,13 +198,16 @@ func refusedWithin(whom, enqueuer string, d authz.Decision) string {
 }
 
 // requesterNamed is how a sentence names whom a write was made for: a seat by
-// its handle, a credential by its login, and anybody else by their kind.
+// its handle, a credential by its login, an outsider as one, and anybody else by
+// their kind.
 func requesterNamed(w types.WorkingFor) string {
 	switch {
 	case w.Kind == types.WorkingForSeat && w.Seat != "":
 		return w.Seat
 	case w.Kind == types.WorkingForCredential && w.Login != "":
 		return w.Login
+	case w.Kind == types.WorkingForOutsider:
+		return types.OutsiderSaid
 	}
 	return "a " + string(w.Kind)
 }

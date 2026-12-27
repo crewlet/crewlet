@@ -52,7 +52,8 @@ func (e *Engine) hearInMeet(ctx context.Context, handle string, run sandbox.Pend
 // ended and being collected to park, and is not yet carried on, on with the mail
 // evs (never one whose job still works, which reads its mail itself): each run whose conversation evs are of, or
 // which one of evs relates to ([Engine.relatedRuns], over work, what each of
-// listed worked on). Other mail ends a wait in a meet, held or parked; the mail
+// listed worked on), and which they may join ([Engine.mayJoin]): a wait is never
+// ended for mail the run is not handed. Other mail ends a wait in a meet, held or parked; the mail
 // itself waits aside for the job that carries the run on, whose router files it
 // as a note. It answers the parked run it carried on that the mail waits behind,
 // if there is one.
@@ -67,7 +68,7 @@ func (e *Engine) mailCarriesOn(ctx context.Context, handle string, listed []sand
 	}
 	var carried []sandbox.PendingRun
 	for _, run := range parked {
-		if conversation != "" && run.ConversationKey == conversation {
+		if conversation != "" && run.ConversationKey == conversation && e.mayJoin(handle, run, evs...) {
 			carried = append(carried, run)
 		}
 	}
@@ -78,7 +79,8 @@ func (e *Engine) mailCarriesOn(ctx context.Context, handle string, listed []sand
 		// OVER THE WHOLE LISTING, so mail about another run's work is not
 		// read as a lead's word to the one parked here.
 		for _, at := range e.relatedRuns(ctx, handle, listed, ev, work) {
-			if slices.ContainsFunc(parked, is(at.run.TurnID)) && !slices.ContainsFunc(carried, is(at.run.TurnID)) {
+			if slices.ContainsFunc(parked, is(at.run.TurnID)) && !slices.ContainsFunc(carried, is(at.run.TurnID)) &&
+				e.mayJoin(handle, at.run, ev) {
 				carried = append(carried, at.run)
 			}
 		}

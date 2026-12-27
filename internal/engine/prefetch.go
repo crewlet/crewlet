@@ -430,15 +430,20 @@ func subjectOf(registry *notify.Registry, source, sender string, metadata map[st
 // A SEAT'S WRITE (an agent's, or a person's as their seat) is that seat by
 // handle while the chart holds it, so the turn's reads are decided for it
 // (builtin.ceilingOf) and it is the person chat names. THE ENGINE'S OWN
-// names nobody: a repair is no one's errand, like a schedule's fire. ANY OTHER
-// (a credential acting as no seat, a seat the chart dropped, an unknown kind)
-// keeps its platform identity: the closed end, a stranger's turn that may
-// read nothing for them.
+// names nobody: a repair is no one's errand, like a schedule's fire. AN
+// OUTSIDER'S EMAIL, which the engine states for them, is from its sender: the
+// turn's carrier says whom it works for, and its sender whose words it read.
+// ANY OTHER (a credential acting as no seat, a seat the chart dropped, an
+// unknown kind) keeps its platform identity: the closed end, a stranger's turn
+// that may read nothing for them.
 func writerSubject(registry *notify.Registry, source, sender, external string,
 	w types.NotificationWriter) prefetch.Subject {
 
 	switch w.Kind {
 	case iam.ActorSystem:
+		if source == types.EmailSource && w.WorkingFor.IsOutsiders() {
+			break
+		}
 		return prefetch.Subject{}
 	case iam.ActorAgent, iam.ActorHuman:
 		if seat := strings.TrimSpace(w.Seat); registry != nil && seat != "" {
