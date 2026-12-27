@@ -344,7 +344,7 @@ func TestACopyThatStandsStillMeasuresNobody(t *testing.T) {
 	// Whoever holds it doesn't measure the others by it either.
 	r = recordOf("b")
 	r.look(map[string]streamCopy{"S": still}, map[string]streamCopy{"S": on}, noon)
-	r.weigh(map[string]streamCopy{"S": on}, noon)
+	r.weigh(map[string]streamCopy{"S": on}, r.before, noon)
 	if got := r.full["S"][idOf("a")]; got != copyUnseen || len(r.heard) > 0 {
 		t.Errorf("held against a copy that stands still, a is %q, and compared: %v", got, r.heard)
 	}
@@ -358,7 +358,7 @@ func TestACopyThatStandsStillMeasuresNobody(t *testing.T) {
 		now := noon.Add(time.Duration(i+1) * time.Hour) // b answers no more
 		r.said[idOf("c")] = report{at: now, copies: map[string]streamCopy{"S": want.c}, since: noon}
 		r.own = own
-		r.weigh(r.said[idOf("c")].copies, now)
+		r.weigh(r.said[idOf("c")].copies, r.before, now)
 		if got := r.full["S"][idOf("c")]; got != want.full {
 			t.Errorf("with the fullest away, %+v is %q, want %q", want.c, got, want.full)
 		}
@@ -422,7 +422,7 @@ func TestWhatAnUntoldCopyShowsCountsOnlyAgainstThisOne(t *testing.T) {
 	r := recordOf("a")
 	r.differs[p] = difference{since: noon.Add(-2 * lookEvery), last: noon.Add(-time.Second), missing: 69}
 	r.look(at(leader(held("a", 266, 1, 266))), at(untold(full)), noon)
-	r.weigh(at(untold(full)), noon)
+	r.weigh(at(untold(full)), r.before, noon)
 	if _, short := r.differs[p]; !short || r.heard[p] || r.judged[p] || r.full["S"][p.member] == copyWhole {
 		t.Errorf("a copy that may stand still ended the alarm (%t), or counts as compared (%t, %t) or whole (%q)",
 			!short, r.heard[p], r.judged[p], r.full["S"][p.member])

@@ -12,6 +12,7 @@ import (
 	"github.com/crewlet/crewlet/internal/nodebudget"
 	"github.com/crewlet/crewlet/internal/providers/llm"
 	"github.com/crewlet/crewlet/internal/providers/llm/harness"
+	"github.com/crewlet/crewlet/internal/providers/llm/harness/boxrun"
 	"github.com/crewlet/crewlet/internal/redact"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/sandbox/executor"
@@ -37,6 +38,11 @@ const (
 	// A container runtime that hangs is given up after ten seconds, which one question a
 	// minute may spend and not every one.
 	questionBoxRest = time.Minute
+
+	// questionBoxOpens is how long a container has to start, take the engine's program and
+	// find that it is closed. All of it is a fraction of a second, and a runtime that hangs
+	// is not worth a longer wait to whoever asked.
+	questionBoxOpens = 30 * time.Second
 
 	// questionBoxWhy bounds what a model is told of why there is none.
 	questionBoxWhy = 300
@@ -109,18 +115,31 @@ func (r questionRun) inBox() (run llm.Provider, cell *sandbox.Local, why string)
 	if why = r.c.questionBoxes.resting(r.key); why != "" {
 		return nil, nil, why
 	}
-	run, err := r.boxed(r.plain, harness.Box{Start: r.e.startQuestionBox(cell), Helper: executor.BoxHelper, Files: r.box.Files})
+	run, err := r.boxed(r.plain, harness.Box{Open: r.e.openQuestionBox(cell), Files: r.box.Files})
 	if err != nil {
 		return nil, nil, err.Error()
 	}
 	return run, cell, ""
 }
 
-// startQuestionBox starts a run's box on cell, its memory held for as long as there is a
-// box and no longer.
-func (e *Engine) startQuestionBox(cell *sandbox.Local) func(ctx context.Context, dirs, argv []string,
-	stdin io.Reader, stdout, stderr io.Writer) error {
-	return func(ctx context.Context, dirs, argv []string, stdin io.Reader, stdout, stderr io.Writer) error {
+// openQuestionBox opens a run's box on cell. A CONTAINER HAS NO NETWORK AT ALL, so there is
+// no address to try from in it.
+func (e *Engine) openQuestionBox(cell *sandbox.Local) func(context.Context, harness.BoxNeeds) (harness.OpenBox, error) {
+	return func(ctx context.Context, needs harness.BoxNeeds) (harness.OpenBox, error) {
+		ctx, cancel := context.WithTimeout(ctx, questionBoxOpens)
+		defer cancel()
+		box, err := boxrun.Open(ctx, e.startQuestionBox(cell, needs.Dirs), executor.BoxHelper, nil)
+		if err != nil {
+			return nil, err
+		}
+		return box, nil
+	}
+}
+
+// startQuestionBox runs a command in a box on cell that has dirs, its memory held for as
+// long as there is a box and no longer.
+func (e *Engine) startQuestionBox(cell *sandbox.Local, dirs []string) boxrun.Exec {
+	return func(ctx context.Context, argv []string, stdin io.Reader, stdout, stderr io.Writer) error {
 		release, ok := e.roomForQuestion()
 		if !ok {
 			return errNoQuestionRoom

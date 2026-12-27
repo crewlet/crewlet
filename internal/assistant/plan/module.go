@@ -158,6 +158,14 @@ func (s Setup) announced(step string) bool {
 	return s.Module != nil && slices.ContainsFunc(s.Module.Announce, func(g setup.Step) bool { return g.ID == step })
 }
 
+// authored reports whether step of the guide is one a module's file words. BY WHERE THE
+// STEP CAME FROM, never by the place it names: that is the module's title, which its
+// author chose too.
+func (s Setup) authored(step string) bool {
+	return s.announced(step) ||
+		s.Module != nil && slices.ContainsFunc(s.Prepare, func(g setup.Step) bool { return g.ID == step })
+}
+
 // address is the address of Crewlet's own a person gives the vendor, to copy;
 // none where this deployment has no public one.
 func address(url string) []wire.PlanCopy {
@@ -185,7 +193,7 @@ func ownSteps(in Input) (before, after []step) {
 	}
 	for _, g := range atVendorOf(in.Setup.Module, own.Module.Steps) {
 		before = append(before, step{PlanStep: wire.PlanStep{ID: ownStepID(*in.Seat, g.ID), Title: titleOf(g),
-			Where: g.Where, Kind: wire.PlanOutside, Open: &form}, required: true, guided: true})
+			Authored: true, Where: g.Where, Kind: wire.PlanOutside, Open: &form}, required: true, guided: true})
 	}
 	for _, r := range own.Requirements {
 		if !toFill(r, own.Requirements) {
@@ -197,7 +205,7 @@ func ownSteps(in Input) (before, after []step) {
 	}
 	for _, g := range atVendorOf(in.Setup.Module, own.Module.Announce) {
 		after = append(after, step{PlanStep: wire.PlanStep{ID: ownStepID(*in.Seat, g.ID), Title: titleOf(g),
-			Where: g.Where, Kind: wire.PlanOutside, Copy: address(own.PublicURL), Open: &row}, required: true})
+			Authored: true, Where: g.Where, Kind: wire.PlanOutside, Copy: address(own.PublicURL), Open: &row}, required: true})
 	}
 	return before, after
 }

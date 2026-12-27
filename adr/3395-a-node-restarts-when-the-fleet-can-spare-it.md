@@ -93,9 +93,16 @@ writes the list, waits until it has found that the other's copy holds more. Meas
 three members, that took 13 seconds at most, with 1 or 3 messages lost and up to some 500
 written a second, or 9 lost and up to 3,737. With 9 lost and some 10,000 written a second
 without a pause, it wasn't found in 60 seconds: that lasts until the writing pauses or a
-person forces the node. In the tests' model a copy can also be one that nobody can ever
-compare, and such a pair waits for good. No broker was seen in that state, and whether one
-can be is not known.
+person forces the node.
+
+Where copies can't be compared at all, that wait has no end of its own. The short node never
+learns that the other holds what it lacks, and the other is held by the short copy. Not
+knowing isn't a yes, so a person ends it: they start a node whose copy can be compared, or
+force the short one, which its refusal offers. Where two others each lack what the other
+holds, forcing is offered for neither, and may lose messages if the copy that can't be
+compared lacks them too. A broker that no longer writes the list doesn't step aside either
+while the others' copies can't be compared. No broker was seen whose copies never can, and
+whether one can be is not known.
 
 The cluster's list of streams counts as a stream does. A node whose broker no longer
 writes it still writes its streams' copies, and may hold the only whole one of some.
@@ -110,6 +117,32 @@ A copy that lacks what a third member still writes and holds whole keeps neither
 two: a node with a copy that is no longer written, or one that only its own start fills.
 Two that are short crosswise, or three in a ring, would wait for each other. It keeps
 every other node.
+
+A member that comes back after a crash can show a whole copy which its broker cuts seconds
+later. So each says how the run before ended, and after any end but a clean stop its copy
+counts as whole once looks half a minute apart found it so and none between found it short.
+Until then no other node goes, two minutes at most after each such start: a copy that no
+look could tell of by then is one that can't be compared. A member that keeps crashing has
+the others wait anew each time, since any of its crashes may have cost it messages. Where a
+start comes within ten minutes of the last the refusal says so and offers to force. **While
+any member is on its first such start no refusal offers that**, whatever it is for: within
+two minutes its copies are told of, or it has started again.
+
+One found to lack messages holds the others until it is proven whole in that way, a filled
+one too, however long it takes. A clean stop mends nothing: it ends a crash only for copies that were
+proven whole beside every other member's by then. After any other the next start counts as
+one after a crash, for all of that node's copies.
+
+Of a mailbox no single look is sure. Its members drop what was acknowledged at different
+moments: under steady load a whole copy looked short in up to a fifth of the looks, and a
+short one whole in up to a third (measured). So one in doubt is looked at for ten seconds,
+four times a second. It lacks messages where fewer than a quarter of the looks that could tell
+showed it whole. It is whole only where six more that showed it short wouldn't change that,
+since of slow answers a handful can tell. In between nothing is told. So 2 of 292 such spans
+over whole copies were wrong, and none of 421 over copies that lacked four messages. A copy can
+stay short for days, so the next look comes a minute after one that found it so, and at once
+only while a member has just come back from a crash. So a refusal for a mailbox alone offers
+to force, unless a member is on its first start. One for a log or a bucket never does.
 
 Until that broker restarts, no node that starts gets up, since it is refused what a
 start asks for. So the node with the stopped list waits only for what can finish

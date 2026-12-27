@@ -9,6 +9,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -24,19 +25,32 @@ import (
 // errStopped ends a child whose engine asked for it, or left.
 var errStopped = errors.New("the run was ended")
 
-// Do is the box's end, which [Command] becomes: it asks for its run over stdin and
-// stdout, does it and says how it ended. An error is a run nobody was told the end
-// of.
+// Do is the box's end, which [Command] becomes: over stdin and stdout it says whether the
+// box is closed, waits for its run, does it and says how it ended. An error is a run nobody
+// was told the end of, or a box that was given none.
 func Do(ctx context.Context, stdin io.Reader, stdout io.Writer) error {
-	return do(ctx, stdin, stdout, openNetwork)
+	return do(ctx, stdin, stdout, watchNetwork)
 }
 
-// do is [Do] with what says which of the box's network is open.
-func do(ctx context.Context, stdin io.Reader, stdout io.Writer, open func() string) error {
+// do is [Do] with what watches the box's network.
+func do(ctx context.Context, stdin io.Reader, stdout io.Writer, network watch) error {
 	b := newBoxEnd(stdin, stdout)
 	defer b.client.CloseIdleConnections()
-	job, err := b.job(ctx, open())
-	if err != nil {
+	var unreached []netip.AddrPort
+	if err := b.read(ctx, pathNetwork, &unreached); err != nil {
+		return fmt.Errorf("asking what its network must not reach: %w", err)
+	}
+	standing, leaves := context.WithCancel(ctx)
+	var watching sync.WaitGroup
+	watching.Go(func() {
+		network(standing, unreached, func(open string) error {
+			return b.send(standing, pathNetwork+"?"+url.Values{openParam: {open}}.Encode(), nil)
+		})
+	})
+	defer watching.Wait()
+	defer leaves()
+	job := &jobMessage{}
+	if err := b.read(ctx, pathJob, job); err != nil {
 		return fmt.Errorf("asking for the run: %w", err)
 	}
 	end, err := json.Marshal(b.run(ctx, job))
@@ -109,19 +123,14 @@ func (b *boxEnd) send(ctx context.Context, path string, body io.Reader) error {
 	return answer.Close()
 }
 
-// job asks for the run, saying what of the network is open.
-func (b *boxEnd) job(ctx context.Context, open string) (*jobMessage, error) {
-	path := pathJob
-	if open != "" {
-		path += "?" + url.Values{openParam: {open}}.Encode()
-	}
+// read asks for what the engine has at path, into to.
+func (b *boxEnd) read(ctx context.Context, path string, to any) error {
 	body, err := b.ask(ctx, http.MethodGet, path, nil)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	defer func() { _ = body.Close() }()
-	job := &jobMessage{}
-	return job, json.NewDecoder(body).Decode(job)
+	return json.NewDecoder(body).Decode(to)
 }
 
 // run is the whole of a run but the word of its end.
@@ -324,28 +333,4 @@ func stdinOf(job *jobMessage) io.Reader {
 		return nil
 	}
 	return bytes.NewReader(job.Stdin)
-}
-
-// openNetwork is what this box still has of a network, "" for none.
-func openNetwork() string {
-	interfaces, err := net.Interfaces()
-	if err != nil {
-		return "its interfaces could not be read: " + err.Error()
-	}
-	return openOf(interfaces)
-}
-
-// openOf names each interface that is up beside the loopback. One that is down
-// carries nothing, and a kernel puts a few of those into every new network.
-func openOf(interfaces []net.Interface) string {
-	var up []string
-	for _, i := range interfaces {
-		if i.Flags&net.FlagUp != 0 && i.Flags&net.FlagLoopback == 0 {
-			up = append(up, i.Name)
-		}
-	}
-	if len(up) == 0 {
-		return ""
-	}
-	return "up in it beside the loopback: " + strings.Join(up, ", ")
 }

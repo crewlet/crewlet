@@ -1,0 +1,91 @@
+Content-Type: multipart/alternative;
+	boundary="Apple-Mail=_9B1F6C2A-0D53-4B7E-9C71-1F0A5E2D7C44"
+Subject: Fwd: Invoice INV-2231
+Mime-Version: 1.0 (Mac OS X Mail 16.0 \(3864.100.1.1.3\))
+From: Lee Tan <lee@example.org>
+In-Reply-To: <inv-2231@billing.example.com>
+Date: Wed, 2 Dec 2026 18:30:12 +0800
+References: <inv-2231@billing.example.com>
+To: accounts@agents.example.com
+Message-Id: <4F2D1E77-6B1C-4C0E-8D0F-2A5B7E9C1D33@example.org>
+X-Mailer: Apple Mail (2.3864.100.1.1.3)
+
+--Apple-Mail=_9B1F6C2A-0D53-4B7E-9C71-1F0A5E2D7C44
+Content-Transfer-Encoding: quoted-printable
+Content-Type: text/plain;
+	charset=utf-8
+
+Hi,
+
+can you pay this one? The list of items is attached.
+
+
+Lee
+
+> Begin forwarded message:
+>=20
+> From: Billing <billing@example.com>
+> Subject: Invoice INV-2231
+> Date: 1 December 2026 at 09:00:00 GMT+8
+> To: Lee Tan <lee@example.org>
+>=20
+> Your invoice over =E2=82=AC 1,250.00 is due on 15 December.
+> Pay it here <https://pay.example.com/inv/2231>.
+
+
+--Apple-Mail=_9B1F6C2A-0D53-4B7E-9C71-1F0A5E2D7C44
+Content-Type: multipart/mixed;
+	boundary="Apple-Mail=_2C7E9D10-5A44-4F8B-B1C5-77C0D3A1E9F2"
+
+--Apple-Mail=_2C7E9D10-5A44-4F8B-B1C5-77C0D3A1E9F2
+Content-Transfer-Encoding: quoted-printable
+Content-Type: text/html;
+	charset=utf-8
+
+<html><head><meta http-equiv=3D"content-type" content=3D"text/html; charset=
+=3Dutf-8"></head><body style=3D"overflow-wrap: break-word; -webkit-nbsp-mod=
+e: space; line-break: after-white-space;">Hi,<div><br></div><div>can you pa=
+y this one? The list of items is attached.</div><div><br></div><div></div><=
+/body></html>
+--Apple-Mail=_2C7E9D10-5A44-4F8B-B1C5-77C0D3A1E9F2
+Content-Disposition: attachment;
+	filename*=utf-8''items%20%E2%82%AC.csv
+Content-Type: text/csv;
+	x-unix-mode=0644;
+	name="=?utf-8?Q?items_=E2=82=AC=2Ecsv?="
+Content-Transfer-Encoding: quoted-printable
+
+item,pieces,price
+"Desk, oak",2,500.00
+Lamp,5,50.00
+
+--Apple-Mail=_2C7E9D10-5A44-4F8B-B1C5-77C0D3A1E9F2
+Content-Transfer-Encoding: quoted-printable
+Content-Type: text/html;
+	charset=utf-8
+
+<html><head><meta http-equiv=3D"content-type" content=3D"text/html; charset=
+=3Dutf-8"></head><body style=3D"overflow-wrap: break-word; -webkit-nbsp-mod=
+e: space; line-break: after-white-space;"><div></div><div><br></div><div>Le=
+e<br><div><br><blockquote type=3D"cite"><div>Begin forwarded message:</div>=
+<br class=3D"Apple-interchange-newline"><div style=3D"margin-top: 0px; marg=
+in-right: 0px; margin-bottom: 0px; margin-left: 0px;"><span style=3D"font-f=
+amily: -webkit-system-font, Helvetica Neue, Helvetica, sans-serif; color:rg=
+ba(0, 0, 0, 1.0);"><b>From: </b></span><span style=3D"font-family: -webkit-=
+system-font, Helvetica Neue, Helvetica, sans-serif;">Billing &lt;<a href=3D=
+"mailto:billing@example.com">billing@example.com</a>&gt;<br></span></div><d=
+iv style=3D"margin-top: 0px; margin-right: 0px; margin-bottom: 0px; margin-=
+left: 0px;"><span style=3D"color:rgba(0, 0, 0, 1.0);"><b>Subject: </b></spa=
+n><span><b>Invoice INV-2231</b><br></span></div><div style=3D"margin-top: 0=
+px; margin-right: 0px; margin-bottom: 0px; margin-left: 0px;"><span style=
+=3D"color:rgba(0, 0, 0, 1.0);"><b>Date: </b></span><span>1 December 2026 at=
+ 09:00:00 GMT+8<br></span></div><div style=3D"margin-top: 0px; margin-right=
+: 0px; margin-bottom: 0px; margin-left: 0px;"><span style=3D"color:rgba(0, =
+0, 0, 1.0);"><b>To: </b></span><span>Lee Tan &lt;<a href=3D"mailto:lee@exam=
+ple.org">lee@example.org</a>&gt;<br></span></div><br><div><div>Your invoice=
+ over =E2=82=AC 1,250.00 is due on 15 December.<br><a href=3D"https://pay.e=
+xample.com/inv/2231">Pay it here</a>.</div></div></blockquote></div><br></d=
+iv></body></html>
+--Apple-Mail=_2C7E9D10-5A44-4F8B-B1C5-77C0D3A1E9F2--
+
+--Apple-Mail=_9B1F6C2A-0D53-4B7E-9C71-1F0A5E2D7C44--
