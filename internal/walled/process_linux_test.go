@@ -190,14 +190,37 @@ func init() {
 // begun starts a process of this package's, which ends with its case.
 func begun(t *testing.T, name string, with Command) *Process {
 	t.Helper()
-	with.Name, with.Memory = name, cmp.Or(with.Memory, 256<<20)
-	p, err := here.start(t.Context(), with)
+	with.Name = name
+	return begunUnder(t, here, with)
+}
+
+// begunUnder is [begun] under terms of the case's own.
+func begunUnder(t *testing.T, on terms, c Command) *Process {
+	t.Helper()
+	c.Memory = cmp.Or(c.Memory, 256<<20)
+	p, err := on.start(t.Context(), c)
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = p.Close() })
+	endsWith(t, p)
 	return p
 }
+
+// endsWith has a process end with its case, which fails for a data race on the process's side
+// as for one on its own.
+func endsWith(t *testing.T, p *Process) {
+	t.Helper()
+	t.Cleanup(func() {
+		_ = p.Close()
+		if raced(p) {
+			t.Errorf("behind its walls:\n%s", p.said.String())
+		}
+	})
+}
+
+// raced is whether the race detector found one in a process. It says so there alone, on the
+// standard error that the engine keeps to itself.
+func raced(p *Process) bool { return strings.Contains(p.said.String(), "DATA RACE") }
 
 // set has a process do what, and returns once it has begun to.
 func set(ctx context.Context, p *Process, what string, conn *net.TCPConn) (*Channel, error) {
@@ -403,11 +426,7 @@ func TestAProcessThatLiesIsEnded(t *testing.T) {
 			if what == "goodbye to its engine" {
 				on.settling = 500 * time.Millisecond // which it takes
 			}
-			p, err := on.start(t.Context(), Command{Name: "many", Memory: 256 << 20})
-			if err != nil {
-				t.Fatal(err)
-			}
-			t.Cleanup(func() { _ = p.Close() })
+			p := begunUnder(t, on, Command{Name: "many"})
 			beside := doing(t, p, "nothing", nil)
 			besides := make(chan error, 1)
 			go func() { besides <- message(t.Context(), beside) }()
@@ -419,7 +438,7 @@ func TestAProcessThatLiesIsEnded(t *testing.T) {
 					return err
 				}
 			}
-			err = ask(t.Context(), doing(t, p, what, nil))
+			err := ask(t.Context(), doing(t, p, what, nil))
 			var end *EndError
 			if !errors.As(err, &end) || end.Reason != BrokeRules || end.Why != rule || !end.Reason.Valid() {
 				t.Fatalf("it came to %v, want %q", err, rule)
@@ -505,11 +524,7 @@ func TestAProcessThatWritesDownTooMuch(t *testing.T) {
 func TestAChannelThatClosesInALivingProcess(t *testing.T) {
 	on := here
 	on.settling = 50 * time.Millisecond
-	p, err := on.start(t.Context(), Command{Name: "many", Memory: 256 << 20})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = p.Close() })
+	p := begunUnder(t, on, Command{Name: "many"})
 	ch := doing(t, p, "nothing any more", nil)
 	if err := ch.Receive(t.Context(), &note{}); !errors.Is(err, io.ErrUnexpectedEOF) {
 		t.Errorf("it came to %v, want %v", err, io.ErrUnexpectedEOF)
@@ -533,11 +548,7 @@ func TestAProcessWithoutADescriptorLeft(t *testing.T) {
 	for _, left := range []uint64{0, 1, 2} {
 		on := here
 		on.settling = 50 * time.Millisecond
-		p, err := on.start(t.Context(), Command{Name: "echo", Memory: 256 << 20})
-		if err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(func() { _ = p.Close() })
+		p := begunUnder(t, on, Command{Name: "echo"})
 		before, err := p.Open(t.Context(), nil)
 		if err != nil {
 			t.Fatal(err)
@@ -655,6 +666,7 @@ func TestTheContextOfAProcess(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	endsWith(t, p)
 	ch := doing(t, p, "stay", nil)
 	cancel()
 	if err := ch.Receive(t.Context(), &note{}); !errors.Is(err, ErrStopped) {
@@ -693,11 +705,7 @@ func TestAProcessIsToldToEnd(t *testing.T) {
 		// Nobody has to say how long: what was taken over would be waited for for ever.
 		context.DeadlineExceeded: t.Context(),
 	} {
-		p, err := hurried.start(t.Context(), Command{Name: "hurried", Memory: 256 << 20})
-		if err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(func() { _ = p.Close() })
+		p := begunUnder(t, hurried, Command{Name: "hurried"})
 		doing(t, p, "stay", nil)
 		if err := p.Stop(ctx); !errors.Is(err, want) {
 			t.Errorf("stopping one that stays came to %v, want %v", err, want)
