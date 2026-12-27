@@ -146,6 +146,9 @@ const (
 	// maxSubject and maxName are bytes: more than a mail program shows of either.
 	maxSubject = 255
 	maxName    = 255
+	// maxReason is for why an email did not arrive: a whole line of another mail server's
+	// answer, which may have 512 bytes (RFC 5321 section 4.5.3.1.5).
+	maxReason = 512
 	// maxRefers is what the ids of the thread before an email may come to together: what
 	// one header line may hold (RFC 5322 section 2.1.1). An answer names the email itself
 	// behind them, so whoever writes its line cuts it to its length once more.

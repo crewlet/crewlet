@@ -14,7 +14,6 @@ import (
 	"github.com/crewlet/crewlet/internal/email/mailtext"
 	"github.com/crewlet/crewlet/internal/objstore"
 	"github.com/crewlet/crewlet/internal/store"
-	"github.com/crewlet/crewlet/internal/textcut"
 )
 
 // Change is one decision of the book: everything it touched, as it is afterwards.
@@ -183,10 +182,6 @@ func (k *Keys) opened(row Row) (p private, err error) {
 	return p, nil
 }
 
-// maxReason is how much is kept of why an email is where it is: a whole line of another
-// mail server's answer, which may have 512 bytes (RFC 5321, section 4.5.3.1.5).
-const maxReason = 512
-
 // split is a book's row as the table holds it, but for its file, and what of it is sealed.
 func split(r book.Row) (Row, private) {
 	return Row{
@@ -204,7 +199,7 @@ func split(r book.Row) (Row, private) {
 		Size: r.Size,
 	}, private{Address: r.Party.Address, Name: r.Party.Name, Seat: r.Party.Seat, Proof: r.Party.Proof,
 		Return: r.Return, Subject: r.Subject, MessageID: r.MessageID, Refers: r.Refers,
-		Reason: textcut.Within(r.Reason, maxReason)}
+		Reason: r.Reason}
 }
 
 // joined is the inverse of [split].

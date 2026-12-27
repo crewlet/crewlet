@@ -518,12 +518,20 @@ func nobodyIsToldOfTheSentence(w *world) {
 	}
 }
 
-// Whoever writes chooses how long his name and his subject are.
+// Whoever writes chooses how long his name and his subject are, and his mail server how long
+// it says no.
 func aLineOfTheirsIsKept(w *world) {
 	long := w.mail(eve, "maya")
 	long.Subject, long.Writer.Name = strings.Repeat("s", 2000), strings.Repeat("n", 2000)
 	if m := w.accepted(w.take(fine(long))); len(m.Subject) != 255 || len(m.Party.Name) != 255 {
 		w.Errorf("of a subject and a name of 2,000 bytes %d and %d are kept", len(m.Subject), len(m.Party.Name))
+	}
+	id := w.written(w.draft(w.taken(eve, "maya")))
+	w.check(id, email.WordSend)
+	_, by := w.claim(id)
+	w.end(id, by, email.Outcome{State: email.StateUndelivered, Reason: strings.Repeat("no ", 1000)})
+	if m := w.message(id); !strings.HasPrefix(m.Reason, "no no ") || len(m.Reason) != 512 {
+		w.Errorf("of why an email did not arrive %d bytes are kept", len(m.Reason))
 	}
 }
 

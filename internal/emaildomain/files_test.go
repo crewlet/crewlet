@@ -217,7 +217,7 @@ func TestTheLargestRecordFitsWhatTheLogAdmits(t *testing.T) {
 			for range to - from {
 				r := letter(t, v.Key)
 				r.Keys.Agent, r.State, r.Out, r.Kind = "leaver", email.StateWaiting, true, email.KindAnswer
-				r.Reason, r.By, r.Word = strings.Repeat("r", 600), strings.Repeat("c", 100), email.WordRewriteSecret
+				r.Reason, r.By, r.Word = strings.Repeat("r", 512), strings.Repeat("c", 100), email.WordRewriteSecret
 				c.Rows = append(c.Rows, r)
 			}
 			return c, nil

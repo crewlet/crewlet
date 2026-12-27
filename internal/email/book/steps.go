@@ -11,6 +11,7 @@ import (
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/email"
 	"github.com/crewlet/crewlet/internal/period"
+	"github.com/crewlet/crewlet/internal/textcut"
 )
 
 // Why an email of ours went no further, beside the words of its check and whatever the
@@ -697,7 +698,7 @@ func (d *decision) endTry(r *Row, by string, o email.Outcome) error {
 	if r.Leaving && !o.Unsure {
 		r.Copies-- // they answered, so this one did not arrive
 	}
-	r.By, r.Leaving, r.Reason = "", false, o.Reason
+	r.By, r.Leaving, r.Reason = "", false, textcut.Within(o.Reason, maxReason)
 	switch {
 	case o.State == email.StateUndelivered:
 		if o.Dead {
