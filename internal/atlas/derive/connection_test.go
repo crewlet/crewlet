@@ -74,6 +74,9 @@ func TestAConnectionIsAnAccount(t *testing.T) {
 	if got := s.VendorTitles(); len(got) != 1 || got["desk"] != "Acme Desk" {
 		t.Errorf("the vendors are called %v", got)
 	}
+	if got := s.SourceTitles(); len(got) != 2 || got["desk"] != "Acme Desk" || got["desk_eu"] != "Acme Desk (desk_eu)" {
+		t.Errorf("the connections are called %v", got)
+	}
 
 	// THE ENGINE'S RECORDS about a connection land on its account.
 	_, joined := s.Records(derive.Records{Integrations: []derive.IntegrationStatus{{Kind: integration.Kind("desk_eu"), Blocked: true, Since: now}}}, now)

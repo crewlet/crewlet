@@ -13,6 +13,7 @@ import (
 	"github.com/crewlet/crewlet/internal/atlas"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/integration"
+	"github.com/crewlet/crewlet/internal/module"
 	"github.com/crewlet/crewlet/internal/module/connection"
 )
 
@@ -229,6 +230,16 @@ func (s Settings) VendorTitles() map[atlas.Vendor]string {
 		if v := of.account.Vendor; !v.Known() && string(v) == of.module {
 			out[v] = of.title
 		}
+	}
+	return out
+}
+
+// SourceTitles is how people call each connection to an installed module, by the
+// name a claim its program made is in.
+func (s Settings) SourceTitles() map[string]string {
+	out := map[string]string{}
+	for _, of := range s.connected {
+		out[of.name] = module.ConnectionName(of.title, of.module, of.name)
 	}
 	return out
 }

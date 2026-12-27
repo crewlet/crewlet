@@ -1,6 +1,7 @@
 package collect_test
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"slices"
@@ -21,13 +22,14 @@ import (
 
 // fakeSource is a source whose world the test sets.
 type fakeSource struct {
+	kind   integration.Kind // Cloudflare's, where it is not said
 	mu     sync.Mutex
 	claims []atlas.Claim
 	err    error
 	reads  int
 }
 
-func (*fakeSource) Kind() integration.Kind { return integration.KindCloudflare }
+func (s *fakeSource) Kind() integration.Kind { return cmp.Or(s.kind, integration.KindCloudflare) }
 
 func (s *fakeSource) Collect(_ context.Context, in collect.Input) (collect.Read, error) {
 	s.mu.Lock()
@@ -127,7 +129,7 @@ type harness struct {
 	claims int
 }
 
-func newHarness(t *testing.T) *harness {
+func newHarness(t *testing.T, more ...func(*collect.Options)) *harness {
 	t.Helper()
 	store, err := collect.NewCoordStore(memory.NewFleet())
 	if err != nil {
@@ -137,7 +139,7 @@ func newHarness(t *testing.T) *harness {
 	company := &config.Company{Name: "acme"}
 	company.Integrations.Cloudflare = &config.Cloudflare{Enabled: true, Provisioning: &config.CloudflareProvisioning{
 		AccountID: "0123456789abcdef0123456789abcdef", APIToken: "${CF_TOKEN}"}}
-	h.worker, err = collect.New(collect.Options{
+	opts := collect.Options{
 		Sources:  []collect.Source{h.source},
 		Store:    store,
 		Log:      h.log,
@@ -148,7 +150,11 @@ func newHarness(t *testing.T) *harness {
 			return h.held, nil
 		},
 		Now: func() time.Time { return h.clock },
-	})
+	}
+	for _, with := range more {
+		with(&opts)
+	}
+	h.worker, err = collect.New(opts)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -295,6 +301,34 @@ func TestOnlyTheDutysHolderReadsAndADisconnectedSourceIsForgotten(t *testing.T) 
 	}
 	if h.log.recorded() != 4 {
 		t.Error("a disconnect touched the log")
+	}
+}
+
+// A SOURCE THE COMPANY'S DOCUMENT BRINGS IS READ FROM THE TICK IT IS THERE, and
+// forgotten from the one it is not: a module is connected while the worker runs.
+//
+// Mutation: ask for them once, as the worker is made, and it is never read.
+func TestASourceTheDocumentBringsComesAndGoes(t *testing.T) {
+	t.Parallel()
+	const desk = integration.Kind("desk")
+	brought := &fakeSource{kind: desk}
+	brought.set(world(t, t0, originA), nil)
+	var there []collect.Source
+	h := newHarness(t, func(o *collect.Options) { o.More = func() []collect.Source { return there } })
+	h.source.set(nil, integration.ErrNotConfigured)
+	h.tick(0)
+	if brought.reads != 0 {
+		t.Fatal("premise: it is read before it is there")
+	}
+	there = []collect.Source{brought}
+	h.tick(time.Minute)
+	if _, kept := mustLoad(t, h)[desk]; brought.reads != 1 || !kept {
+		t.Errorf("read %d times once there, its standing kept: %v", brought.reads, kept)
+	}
+	there = nil
+	h.tick(time.Hour)
+	if _, kept := mustLoad(t, h)[desk]; brought.reads != 1 || kept {
+		t.Errorf("read %d times once gone, its standing kept: %v", brought.reads, kept)
 	}
 }
 

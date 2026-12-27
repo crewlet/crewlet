@@ -23,6 +23,8 @@ export const DESK: ModuleRow = {
     events: [],
     tools: [],
     checks: [],
+    atlas: [],
+    owns: [],
     servers: [],
     program: false,
   },

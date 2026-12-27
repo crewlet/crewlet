@@ -7,6 +7,7 @@ import (
 	"slices"
 	"sync"
 
+	"github.com/crewlet/crewlet/internal/atlas"
 	"github.com/crewlet/crewlet/internal/check"
 	"github.com/crewlet/crewlet/internal/module"
 	"github.com/crewlet/crewlet/internal/module/ask"
@@ -23,9 +24,14 @@ type Checks struct {
 	Values map[string][]string
 }
 
-// Checks is what the module's definition lets a plan or a watch look at, sent
-// by sender as the company. asker is nil for a module without a program.
-func (c *Connection) Checks(sender *call.Caller, asker *ask.Asker, read Lookup) Checks {
+// OnAtlas are the connection's own entries on the atlas, by kind and each by what the
+// vendor calls it ([module.Definition.Called]).
+type OnAtlas map[atlas.Kind][]string
+
+// Checks is what the module's definition lets a plan or a watch look at, asked as the
+// company by sender, or by asker where the module's program answers. asker is nil for a
+// module without a program.
+func (c *Connection) Checks(sender *call.Caller, asker *ask.Asker, read Lookup, on OnAtlas) Checks {
 	out := Checks{Prober: &prober{of: c, sender: sender, asker: asker, read: read}, Values: map[string][]string{}}
 	for _, p := range c.Module.Checks {
 		declared := check.Probe{
@@ -36,13 +42,15 @@ func (c *Connection) Checks(sender *call.Caller, asker *ask.Asker, read Lookup) 
 			declared.Fields = append(declared.Fields, f.Name)
 		}
 		for _, g := range p.Args {
-			param := check.ProbeParam{Name: g.Name, Bound: g.Setting != "", Optional: g.Optional}
+			param := check.ProbeParam{Name: g.Name, Bound: g.Bound(), Optional: g.Optional}
 			if g.Shape != nil {
 				param.Pattern, param.Says = g.Shape.Pattern, g.Shape.Says
 			}
 			declared.Params = append(declared.Params, param)
-			if named := c.named(read, g.Setting); len(named) > 0 {
-				out.Values[g.Name] = named
+			held := slices.Concat(c.named(read, g.Setting), on[g.Atlas])
+			slices.Sort(held)
+			if held = slices.Compact(held); len(held) > 0 {
+				out.Values[g.Name] = held
 			}
 		}
 		out.Probes = append(out.Probes, declared)
@@ -50,7 +58,7 @@ func (c *Connection) Checks(sender *call.Caller, asker *ask.Asker, read Lookup) 
 	return out
 }
 
-// named is every value the company gave a setting, sorted. An item of a list
+// named is every value the company gave a setting. An item of a list
 // that names a variable nobody set is none, and the others still count: a
 // request can't be sent with a hole in its list, and here nothing is sent.
 func (c *Connection) named(read Lookup, setting string) []string {
@@ -83,8 +91,7 @@ func (c *Connection) named(read Lookup, setting string) []string {
 			out = append(out, s)
 		}
 	}
-	slices.Sort(out)
-	return slices.Compact(out)
+	return out
 }
 
 // prober makes the checks a definition writes down.
@@ -119,7 +126,10 @@ func (p *prober) Holds(ctx context.Context, name string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	if c.Holds != nil {
+	switch {
+	case c.HoldsBy == module.ByProgram:
+		return p.asker.Holds(ctx, c)
+	case c.Holds != nil:
 		return p.yes(ctx, c.Holds)
 	}
 	p.company.once.Do(func() { p.company.ok, p.company.err = p.works(ctx) })
@@ -162,22 +172,51 @@ func (p *prober) Run(ctx context.Context, name string, target map[string]string)
 	if err != nil {
 		return check.Observation{}, err
 	}
+	if c.By == module.ByProgram {
+		return p.ask(ctx, c, target)
+	}
 	args := map[string]any{}
 	for arg, v := range target {
 		args[arg] = v
 	}
 	answer, err := p.sender.Send(ctx, &c.Request, call.For{Args: args})
 	if no, ok := errors.AsType[*call.Error](err); ok && no.Outcome == module.Gone {
-		// NOT THERE is a reading: what a plan waits for may not exist yet.
-		return check.Observation{Values: map[string]string{}, Said: p.of.Module.Title + " has nothing there."}, nil
+		return p.nothing(), nil
 	}
 	if err != nil {
 		return check.Observation{}, err
 	}
-	out := check.Observation{Values: map[string]string{}, Pending: len(c.Pending) > 0 && c.Pending.Holds(answer.Doc)}
+	return observed(c, target, len(c.Pending) > 0 && c.Pending.Holds(answer.Doc),
+		func(f module.Kept) (string, bool) { return f.From.First(answer.Doc) }), nil
+}
+
+// ask has the module's program make the check once.
+func (p *prober) ask(ctx context.Context, c *module.Probe, target map[string]string) (check.Observation, error) {
+	answer, err := p.asker.Check(ctx, c, target)
+	if err != nil {
+		return check.Observation{}, err
+	}
+	if len(answer.Values) == 0 && !answer.Pending {
+		return p.nothing(), nil
+	}
+	return observed(c, target, answer.Pending, func(f module.Kept) (string, bool) {
+		v, ok := answer.Values[f.Name]
+		return v, ok
+	}), nil
+}
+
+// nothing is that what was asked about is not there. IT IS A READING: what a plan
+// waits for may not exist yet.
+func (p *prober) nothing() check.Observation {
+	return check.Observation{Values: map[string]string{}, Said: p.of.Module.Title + " has nothing there."}
+}
+
+// observed is a reading of c, whose fields read has.
+func observed(c *module.Probe, target map[string]string, pending bool, read func(module.Kept) (string, bool)) check.Observation {
+	out := check.Observation{Values: map[string]string{}, Pending: pending}
 	shown := map[string]string{}
 	for _, f := range c.Fields {
-		v, ok := f.From.First(answer.Doc)
+		v, ok := read(f)
 		if !ok || redact.Secrets(v) != v {
 			continue
 		}
@@ -189,5 +228,5 @@ func (p *prober) Run(ctx context.Context, name string, target map[string]string)
 		}
 	}
 	out.Said = c.Say(target, shown)
-	return out, nil
+	return out
 }

@@ -276,6 +276,7 @@
 | `module/call` | Sends the requests a module's definition writes down, and those its program makes, for one connection: fills and signs each, waits and tries again as its vendor asks, and keeps what it signed with out of what comes back. |
 | `module/ask` | Asks a module's program a question for one connection: what the program is told, what its run may do, and what its answer may say. |
 | `module/ask/asktest` | TEST-ONLY: a module's program written as Go functions, one for each question. |
+| `module/atlasread` | Reads what a connection has at its vendor for the atlas, a part at a time, by asking the module's program. |
 | `module/deliver` | Reads one webhook delivery by a module's definition: the proof over its raw bytes, the handshake, the event it is, and the agents it wakes. Pure. |
 | `module/host` | Runs the programs modules bring: each in a process of its own started from the engine's binary, WebAssembly behind Landlock and system call filters, held to a node's line of memory (ADR-3795). |
 | `module/host/protocol` | What a module's program and the engine say to each other over the program's standard input and output: one question, the calls it makes, its answer. |

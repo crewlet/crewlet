@@ -1,0 +1,112 @@
+// Package atlasread reads what a connection has at its vendor for the company's atlas,
+// where the module's program tells it.
+//
+// THE PROGRAM SAYS WHAT IS THERE, AND THE ENGINE WHAT IS RECORDED: every line goes
+// through the builder a built-in integration's does ([collect.Builder]), in the
+// connection's own voice, about an entry the module may tell of
+// ([module.Definition.Tells]) and the part holds.
+package atlasread
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"maps"
+	"slices"
+
+	"github.com/crewlet/crewlet/internal/atlas"
+	"github.com/crewlet/crewlet/internal/atlas/collect"
+	"github.com/crewlet/crewlet/internal/integration"
+	"github.com/crewlet/crewlet/internal/logging"
+	"github.com/crewlet/crewlet/internal/module"
+	"github.com/crewlet/crewlet/internal/module/ask"
+	"github.com/crewlet/crewlet/internal/module/connection"
+)
+
+var log = logging.Get("module.atlasread")
+
+// Source is what the program of c's module reads for the atlas.
+func Source(c *connection.Connection, asker *ask.Asker) collect.Source {
+	return &source{of: c, asker: asker}
+}
+
+type source struct {
+	of    *connection.Connection
+	asker *ask.Asker
+}
+
+func (s *source) Kind() integration.Kind { return integration.Kind(s.of.Name) }
+
+// Collect asks for each part. One that fails is left as it was, as one the vendor
+// refuses is, and the others count; where every part fails nothing was read.
+func (s *source) Collect(ctx context.Context, in collect.Input) (collect.Read, error) {
+	b := collect.NewBuilder(s.Kind(), in.Now)
+	parts := s.of.Module.Atlas.Parts
+	var failed []error
+	for i := range parts {
+		p := &parts[i]
+		answer, err := s.asker.Atlas(ctx, p)
+		if ctx.Err() != nil {
+			return collect.Read{}, ctx.Err()
+		}
+		if err != nil {
+			// THE FILE'S WORDS, NEVER THE PROGRAM'S, which an agent may read here:
+			// what the program said is for the log.
+			left := collect.Unread{Part: p.Label, Detail: p.Needs, Optional: p.Optional,
+				Holds: func(c atlas.Claim) bool { return s.of.Module.Atlas.PartOf(c) == p }}
+			if _, refused := errors.AsType[*ask.Refused](err); !refused {
+				failed = append(failed, fmt.Errorf("%s: %w", p.Label, err))
+				left.Detail, left.Optional = "The module's program gave no answer. It is asked again at the next read.", false
+			}
+			log.WarnContext(ctx, "module_atlas_part_unread", "connection", s.of.Name, "part", p.Name, "error", err.Error())
+			b.Unread(left)
+			continue
+		}
+		b.Calls(answer.Calls)
+		for n, e := range answer.Entries {
+			if e.At == "" {
+				e.At = fmt.Sprintf("entries[%d]", n)
+			}
+			s.tell(b, p, e)
+		}
+	}
+	if len(failed) == len(parts) {
+		return collect.Read{}, errors.Join(failed...)
+	}
+	return b.Read(), nil
+}
+
+// tell puts what e says before the builder.
+func (s *source) tell(b *collect.Builder, p *module.AtlasPart, e ask.AtlasEntry) {
+	where := p.Name + ": " + e.At
+	subject, ok := b.Names(where, e.Kind, e.Key)
+	if !ok {
+		return
+	}
+	if err := s.of.Module.Tells(subject); err != nil {
+		b.Withhold(where, err)
+		return
+	}
+	holds := func(relation atlas.Relation) bool {
+		if s.of.Module.Atlas.PartOf(atlas.Claim{Subject: subject, Facet: atlas.Facet{Relation: relation}}) == p {
+			return true
+		}
+		// ELSE A REFUSAL OF THIS PART WOULD NOT KEEP IT, and one of another would.
+		b.Withhold(where, fmt.Errorf("holds has no such claim about a %s in this part", e.Kind))
+		return false
+	}
+	if (!e.Named || len(e.Says) > 0) && !holds("") {
+		return
+	}
+	if !e.Named {
+		b.Ref(where, e.Kind, e.Key)
+	}
+	for _, f := range slices.Sorted(maps.Keys(e.Says)) {
+		b.Says(where, subject, atlas.Fact(f), e.Says[f])
+	}
+	for _, r := range e.Relates {
+		if to, ok := b.Names(where, r.To.Kind, r.To.Key); ok && holds(r.As) {
+			b.Relates(where, subject, r.As, to)
+		}
+	}
+}

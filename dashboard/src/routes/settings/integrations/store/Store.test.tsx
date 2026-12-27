@@ -40,6 +40,8 @@ const NOTHING: ModuleAsks = {
   events: [],
   tools: [],
   checks: [],
+  atlas: [],
+  owns: [],
   servers: [],
   program: false,
 };
@@ -54,6 +56,8 @@ const ASKS: ModuleAsks = {
     { name: "find", about: "Look a customer up.", writes: false },
   ],
   checks: [{ name: "payout", about: "Where a payout has got to.", said: "" }],
+  atlas: [{ name: "domains", label: "Checkout domains", as: "stripe" }],
+  owns: ["domain"],
   servers: ["stripe-docs"],
   program: true,
 };
@@ -247,6 +251,8 @@ test("an install says all it asks for, then writes the one entry", async () => {
     "Give a payment back. Makes changes.",
     "Look a customer up.",
     "Where a payout has got to.",
+    "Checkout domains, as stripe",
+    "It says which domains are yours. A check can open their public addresses.",
     "“A payment failed” “Find out why.”",
     "Runs a program of its own",
   ]) {
