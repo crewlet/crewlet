@@ -746,3 +746,73 @@ func TestATextOfAnEarlierLaunchLeavesNothingOfItsRun(t *testing.T) {
 		}
 	}
 }
+
+// A CHANGE MADE BETWEEN TWO LAUNCHES OUTLASTS BOTH RUNS, made in the file or saved over the first's link to it,
+// whichever ends first: with the file moved over the second's link since, and with a text of the first
+// launch's, which never held it, saved over what the second wrote.
+//
+// Mutations, each red: hold a text to its place's launch alone; leave the records behind as the file is
+// moved over a link.
+func TestAChangeBetweenTwoLaunchesOutlastsBothRuns(t *testing.T) {
+	t.Parallel()
+	for name, h := range settingsHarnesses {
+		for _, title := range []string{"a value changed", "a value changed, saved over a link"} {
+			c := settingsCases[title]
+			for _, since := range []string{"nothing", "moved over the second's link", "the first's text saved"} {
+				for _, order := range [][]int{{0, 1}, {1, 0}} {
+					if name != "kimi-code" && (since == "nothing" || order[0] != 0) {
+						continue
+					}
+					t.Run(fmt.Sprintf("%s/%s/%s since/ending %v", name, title, since, order), func(t *testing.T) {
+						t.Parallel()
+						target := filepath.Join(t.TempDir(), "dotfiles", "settings")
+						plantFile(t, target, h.own)
+						var runners [2]*executor.Runner
+						var boxes [2]sandbox.Sandbox
+						var handles [2]sandbox.RunHandle
+						var files, wrote [2]string
+						for i := range boxes {
+							runners[i], boxes[i] = h.box(t)
+							files[i] = h.file(executor.PathsFor(boxes[i]))
+							if err := errors.Join(os.MkdirAll(filepath.Dir(files[i]), 0o700), os.Symlink(target, files[i])); err != nil {
+								t.Fatal(err)
+							}
+							if i == 1 {
+								h.apply(t, c, files[0], "")
+							}
+							var err error
+							if handles[i], err = runners[i].Start(t.Context(), boxes[i], settingsRequest(settingsServer+strconv.Itoa(i))); err != nil {
+								t.Fatalf("run %d's launch: %v", i+1, err)
+							}
+							boxFileAppears(t, boxes[i], boxes[i].Home()+"/pid", "the stand-in to be at work")
+							wrote[i] = hostFile(t, target)
+						}
+						at := target
+						switch since {
+						case "the first's text saved":
+							plantFile(t, target, wrote[0])
+						case "moved over the second's link":
+							at = files[1]
+							if err := os.Rename(target, at); err != nil {
+								t.Fatal(err)
+							}
+						}
+						for _, i := range order {
+							plantFile(t, boxes[i].Home()+"/go", "x")
+							awaitOver(t, runners[i], boxes[i], handles[i], time.Minute, "it ends at once")
+						}
+						h.isAfter(t, c, h.own, "", at)
+						for _, file := range append(files[:], target) {
+							if text, err := os.ReadFile(file); err == nil && strings.Contains(string(text), settingsServer) {
+								t.Errorf("%s still holds a run's server: %q", file, text)
+							}
+							if left, err := filepath.Glob(file + "?*"); err != nil || len(left) != 0 {
+								t.Errorf("beside the file are left %q (%v)", left, err)
+							}
+						}
+					})
+				}
+			}
+		}
+	}
+}

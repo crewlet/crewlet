@@ -224,10 +224,12 @@ func TestAFileKeptToLookAtHoldsNothingOfAnEarlierRuns(t *testing.T) {
 	for harness, home := range launchHomes {
 		home = strings.Replace(home, "light", "a long name of a theme", 1)
 		later := strings.Replace(home, "a long name", "another long name", 1)
-		texts := one(later, laidOver(harness, later, 2), laidOver(harness, home, 1)+"= {")
-		texts.Launches = []Launch{launched(home, laidOver(harness, home, 1)), launched(later, laidOver(harness, later, 2))}
+		// Its token shares no piece with the last launch's.
+		first := strings.Replace(laidOver(harness, home, 1), "0123456789abcdef", "zyxwvutsrqponmlk", 1)
+		texts := one(later, laidOver(harness, later, 2), first+"= {")
+		texts.Launches = []Launch{launched(home, first), launched(later, laidOver(harness, later, 2))}
 		kept, ok := Kept(texts, known(harness))
-		if got := string(kept); !ok || strings.Contains(got, "127.0.0.1") || strings.Contains(got, "0123456789") || !strings.Contains(got, "\"a long name of a theme\"") {
+		if got := string(kept); !ok || strings.Contains(got, "127.0.0.1") || strings.Contains(got, "zyxw") || strings.Contains(got, "nmlk") || !strings.Contains(got, "\"a long name of a theme\"") {
 			t.Errorf("%s: Kept = %v\n%s", harness, ok, got)
 		}
 	}

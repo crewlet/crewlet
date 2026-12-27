@@ -19,11 +19,12 @@ const runsLine = "run\n"
 // linesHelper stands in for the note helper: a settings file is its lines, the run's among them, and
 // the copy as the launch left it is what each look starts at. A line of its own is kept where every text
 // has it, the file's and one saved over a link to it, and one somebody added where any has. With no
-// record of a launch, the copy is what the file held. A launch's record that lacks what it wrote is no answer.
+// record of a launch, the copy is what the file held. A launch's record that lacks what it wrote is no answer,
+// nor is a file set aside asked about without the launches' records.
 const linesHelper = `#!/bin/sh
 umask 077
-while [ $# -gt 0 ]; do case $1 in -adapter) a=$2;; -base) c=$2;; esac; case $1 in -now) n=$2;; -out) o=$2;; -kept) k=$2;; -none) x=$2;; -base) r=$2.ran;; esac; shift; done
-if [ "$a" = settings-kept ]; then grep -q "^run" "$n" || exit 0; grep -v "^run" "$n" > "$o"; exit 10; fi
+while [ $# -gt 0 ]; do case $1 in -adapter) a=$2;; -base) c=$2;; esac; case $1 in -now) n=$2;; -out) o=$2;; -kept) k=$2;; -none) x=$2;; -base) r=$2.ran;; -wrote) q=$2;; esac; shift; done
+if [ "$a" = settings-kept ]; then [ -n "$q" ] || exit 1; grep -q "^run" "$n" || exit 0; grep -v "^run" "$n" > "$o"; exit 10; fi
 for v in "$c".wrote/[0-9]*; do [ ! -d "$v" ] || [ -f "$v/launched" ] || [ -f "$v/launched.none" ] || exit 14; done
 l=$r/launched b=$k; [ ! -e "$x" ] || b=
 if [ -e "$r/first" ]; then b=$r/first; elif [ -e "$r/nofirst" ]; then b=; fi
