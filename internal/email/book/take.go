@@ -1,0 +1,719 @@
+package book
+
+import (
+	"crypto/sha256"
+	"encoding/binary"
+	"errors"
+	"fmt"
+	"slices"
+	"time"
+
+	"github.com/google/uuid"
+
+	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/email"
+	"github.com/crewlet/crewlet/internal/textcut"
+)
+
+// Why a row is where it is, beside the name of a rule and the words of the check.
+const (
+	// ReasonCopy is an email that another agent answers.
+	ReasonCopy = "copy"
+	// ReasonSystem is a system's email, whose agent was woken: nobody waits for an answer.
+	ReasonSystem = "system"
+	// ReasonNoAnswer is an email whose agent said that it needs no answer.
+	ReasonNoAnswer = "no_answer"
+	// ReasonSentence is an email that got the fixed sentence, or a draft that came after it.
+	ReasonSentence = "sentence"
+)
+
+// Prints are the two digests an email is known again by.
+//
+// same tells it from every other email: the writer, the Message-ID, the date and the text.
+// Whom it was written to is not in it, so the copies of one email have one print.
+//
+// word tells what the check was asked: who wrote and how that is proven, everything that a
+// model is shown, and which models with which prompt. A word is about exactly that. Neither
+// the agent nor the address that brought it is in it, nor its Message-ID and date, so the
+// same words sent twice cost one check.
+func Prints(a email.Arrival) (same, word [32]byte) {
+	text := sha256.Sum256([]byte(a.Copy))
+	address := a.Writer.Address.Key()
+	same = digest(address, a.MessageID, a.Date.UTC().Format(time.RFC3339Nano), string(text[:]))
+	// The name and the subject are shown to the agent beside the text, so a word is about
+	// them too: nobody changes them once an email with other ones was found fine.
+	asked := []string{address, string(a.Writer.Who), a.Writer.Seat, a.Writer.Name, a.Writer.Proof, a.Subject, string(text[:]),
+		a.With, fmt.Sprint(a.Postmaster)}
+	for _, f := range a.Facts {
+		asked = append(asked, f.Name, f.Value)
+	}
+	return same, digest(asked...)
+}
+
+// digest is of the parts and of where each ends, so that none can take a letter from the
+// next one.
+func digest(parts ...string) [32]byte {
+	h := sha256.New()
+	for _, p := range parts {
+		var length [8]byte
+		binary.BigEndian.PutUint64(length[:], uint64(len(p)))
+		h.Write(length[:])
+		h.Write([]byte(p))
+	}
+	return [32]byte(h.Sum(nil))
+}
+
+// Look is how an email that is coming stands, before any model is asked: whether it is in
+// the book already, whether it answers an email of ours, whether its writer is new or shut
+// out, and whether there is room for it. It changes nothing.
+//
+// A State other than none and checked is final, and whoever brought the email hears it
+// again. Where there is a Word, no model is asked: [Take] has it.
+func Look(v View, l Limits, a email.Arrival) (email.Standing, error) {
+	a.Word, a.Rule, a.Looks, a.Gone = "", "", nil, false
+	t, err := arrive(v, l, a)
+	if err != nil {
+		return email.Standing{}, err
+	}
+	agent, open := t.undecided()
+	if !open || a.Kind != email.KindMail {
+		return t.stands(), nil
+	}
+	said, err := t.said()
+	if err != nil {
+		return email.Standing{}, err
+	}
+	s := t.standing(t.known[agent])
+	s.Word, s.Rest = said.word, said.rest(l)
+	s.Room, err = t.room(agent, said.word)
+	return s, err
+}
+
+// Take decides what becomes of an email that came in, once a rule or the check has spoken
+// or was asked in vain. Whoever brought it may be told yes only when the change is written
+// and the Standing says accepted, held, handed, answered or closed.
+//
+// The first word about an email stands: where the book has one, the arrival's is not
+// looked at. An arrival without a word is kept only where its Looks say that a model was
+// asked, and one of them without a word is a model that works and gave none.
+func Take(v View, l Limits, a email.Arrival) (Change, email.Standing, error) {
+	t, err := arrive(v, l, a)
+	if err != nil {
+		return Change{}, email.Standing{}, err
+	}
+	s, err := t.take()
+	if err != nil {
+		return Change{}, email.Standing{}, err
+	}
+	return t.change(), s, nil
+}
+
+// arriving is one email that comes in, as it is judged.
+type arriving struct {
+	*decision
+	a          email.Arrival
+	same       [32]byte
+	sameKey    string
+	wordKey    string
+	agents     []string       // whom it was written to, each once
+	about      map[string]Row // of an agent, the email of ours that this is a notice about
+	known      map[string]Row // of an agent, the row this email has
+	others     []Row          // the rows it has for agents it was not written to this time
+	named      []Row          // the emails it names, the last one first
+	isNew      bool
+	isOurs     bool
+	strangers  bool // nobody of the company knows anybody at the writer's domain
+	wasCounted bool
+}
+
+func arrive(v View, l Limits, a email.Arrival) (*arriving, error) {
+	d, err := decide(v, l, VerbTake)
+	if err != nil {
+		return nil, err
+	}
+	switch {
+	case len(a.To) == 0:
+		return nil, errors.New("book: the email was written to nobody")
+	case !slices.Contains([]email.Kind{email.KindMail, email.KindAutomatic, email.KindReturned}, a.Kind):
+		return nil, errors.New("book: this is no kind of email that comes in")
+	case a.Word != "" && !slices.Contains(email.WordsIn, a.Word):
+		return nil, errors.New("book: this is no word about an email that came in")
+	case a.Kind == email.KindMail && a.Rule == "" && (!a.Writer.Who.Valid() || a.Writer.Address.IsZero()):
+		return nil, errors.New("book: the email has no writer, and no rule refused it for that")
+	case a.Kind == email.KindMail && a.Rule == "" && a.With == "":
+		return nil, errors.New("book: Arrival.With is not set: a word holds only for the prompt and the models it is from")
+	}
+	t := &arriving{decision: d, a: a, about: map[string]Row{}, known: map[string]Row{}}
+	same, word := Prints(a)
+	t.same, t.sameKey, t.wordKey = same, d.key(ColumnSame, string(same[:])), d.key(ColumnWord, string(word[:]))
+	if err := t.targets(); err != nil {
+		return nil, err
+	}
+	rows, err := t.pick(Pick{Column: ColumnSame, Key: t.sameKey})
+	if err != nil {
+		return nil, err
+	}
+	for _, r := range rows {
+		t.wasCounted = t.wasCounted || !r.Counted.IsZero()
+		if slices.Contains(t.agents, r.Keys.Agent) {
+			t.known[r.Keys.Agent] = r
+		} else {
+			t.others = append(t.others, r)
+		}
+	}
+	return t, t.context()
+}
+
+// targets finds the agents that the email was written to.
+func (t *arriving) targets() error {
+	for _, to := range t.a.To {
+		agent := to.Agent
+		if to.Returned != uuid.Nil {
+			if t.a.Kind == email.KindMail && t.a.Rule == "" {
+				return errors.New("book: a return address takes notices, and this is none")
+			}
+			r, found, err := t.row(to.Returned)
+			if err != nil {
+				return err
+			}
+			if !found || r.Keys.Agent == "" {
+				continue // erased, or its agent has gone: nobody is left who could be told
+			}
+			agent = r.Keys.Agent
+			t.about[agent] = r
+		} else if agent == "" {
+			return errors.New("book: Target.Agent is not set: the address stands for no agent")
+		}
+		if !slices.Contains(t.agents, agent) {
+			t.agents = append(t.agents, agent)
+		}
+	}
+	return nil
+}
+
+// context finds out what the book knows of the writer and of the emails that this one
+// names.
+func (t *arriving) context() error {
+	if t.a.Writer.Address.IsZero() || t.a.Rule != "" {
+		return nil
+	}
+	writer, address := t.key(ColumnWriter, writer(t.a.Writer)), t.key(ColumnAddress, t.a.Writer.Address.Key())
+	refers := t.a.Refers[max(0, len(t.a.Refers)-maxNamed):]
+	for _, id := range slices.Backward(refers) {
+		rows, err := t.pick(Pick{Column: ColumnMessage, Key: t.key(ColumnMessage, id)})
+		if err != nil {
+			return err
+		}
+		for _, r := range rows {
+			// Whoever names an email of somebody else's has seen it, and is no part of it.
+			t.isOurs = t.isOurs || r.Out && !r.Sent.IsZero() && r.Keys.Writer == writer
+			if r.Keys.Address == address && r.Party.Who == t.a.Writer.Who && r.Party.Seat == t.a.Writer.Seat {
+				t.named = append(t.named, r)
+			}
+		}
+	}
+	if t.a.Writer.Who != email.WhoOutsider {
+		return nil
+	}
+	answered, err := t.pick(Pick{Column: ColumnWriter, Key: writer, States: []email.State{email.StateAnswered}, Most: 1})
+	if err != nil {
+		return err
+	}
+	t.isNew = len(answered) == 0
+	known, err := t.knowsDomain()
+	t.strangers = !known
+	return err
+}
+
+// knowsDomain is whether anybody at the writer's domain is a person of the company, a
+// listed system or somebody an agent has answered. At a mail service nobody is known by
+// the domain, which belongs to all its customers, so it never counts for one of them.
+func (t *arriving) knowsDomain() (bool, error) {
+	domain := registered(t.a.Writer.Address.Domain())
+	if MailService(domain) {
+		return true, nil
+	}
+	key := t.key(ColumnDomain, domain)
+	for _, p := range []Pick{
+		{Column: ColumnDomain, Key: key, States: []email.State{email.StateAnswered}, Most: 1},
+		{Column: ColumnDomain, Key: key, Whos: []email.Who{email.WhoPerson, email.WhoSystem}, Most: 1},
+	} {
+		if rows, err := t.pick(p); err != nil || len(rows) > 0 {
+			return true, err
+		}
+	}
+	return false, nil
+}
+
+// undecided is the first agent for whom nobody has decided about the email yet.
+func (t *arriving) undecided() (agent string, open bool) {
+	for _, agent := range t.agents {
+		if r, known := t.known[agent]; !known || r.State == email.StateChecked {
+			return agent, true
+		}
+	}
+	return "", false
+}
+
+// stands is the standing of an email about which everything is decided.
+func (t *arriving) stands() email.Standing {
+	if len(t.agents) == 0 {
+		return t.standing(Row{Message: email.Message{State: email.StateClosed}})
+	}
+	return t.standing(t.known[t.agents[0]])
+}
+
+func (t *arriving) standing(r Row) email.Standing {
+	return email.Standing{ID: r.ID, State: r.State, Reason: r.Reason, Word: r.Word, New: t.isNew, Ours: t.isOurs, Room: roomy}
+}
+
+// asked is what the check has said to the same question before.
+type asked struct {
+	word   email.Word
+	at     time.Time
+	silent int
+}
+
+// rest is until when nobody asks it again, because it has given no word too often.
+func (s asked) rest(l Limits) time.Time {
+	if until := s.at.Add(silentRest); s.word == "" && s.silent >= maxSilent && l.fresh(s.at, silentRest) {
+		return until
+	}
+	return time.Time{}
+}
+
+// said finds the first word that was given to the same question, or how often none was.
+func (t *arriving) said() (asked, error) {
+	rows, err := t.pick(Pick{Column: ColumnWord, Key: t.wordKey, Since: t.l.Now.Add(-wordKept)})
+	if err != nil {
+		return asked{}, err
+	}
+	var none asked
+	for _, r := range rows {
+		switch {
+		case r.Word != "" && t.l.fresh(r.Asked, wordKept):
+			return asked{word: r.Word, at: r.Asked}, nil
+		case r.Word == "" && r.Silent > none.silent:
+			none = asked{at: r.Asked, silent: r.Silent}
+		}
+	}
+	return none, nil
+}
+
+// take judges the email for whoever of its receivers has not been decided about.
+func (t *arriving) take() (email.Standing, error) {
+	agent, open := t.undecided()
+	switch {
+	case !open:
+		return t.stands(), nil
+	case t.a.Rule != "":
+		return t.line(email.StateRefused, t.a.Rule)
+	case t.a.Kind != email.KindMail:
+		return t.line(email.StateClosed, "")
+	}
+	said, err := t.said()
+	if err != nil {
+		return email.Standing{}, err
+	}
+	if said.word == "" && t.a.Word != "" {
+		said = asked{word: t.a.Word, at: t.l.Now}
+	}
+	r := t.of(agent)
+	if said.word == "" {
+		return t.unsaid(r, said)
+	}
+	r.Word, r.Asked, r.Silent = said.word, said.at, 0
+	if said.word == email.WordFine {
+		return t.accept(r, email.StateAccepted)
+	}
+	if err := t.stop(&r); err != nil {
+		return email.Standing{}, err
+	}
+	if t.a.Postmaster || t.a.Writer.Who == email.WhoSystem {
+		r.Reason = string(said.word)
+		return t.accept(r, email.StateHeld)
+	}
+	if t.a.Gone {
+		return t.leave(r, roomy)
+	}
+	if err := t.count(&r); err != nil {
+		return email.Standing{}, err
+	}
+	r.Reason, r.Keys.Ref = string(said.word), email.Ref(r.ID)
+	err = t.step(&r, email.StateRefused)
+	return t.standing(r), err
+}
+
+// of is the email's row for one agent: the one it has, or a new one, with what this
+// arrival says of it.
+func (t *arriving) of(agent string) Row {
+	r, known := t.known[agent]
+	if !known {
+		r.ID = arrivalID(t.l.Now, t.same, agent)
+	}
+	r.Agent, r.Kind, r.At = agent, t.a.Kind, t.l.Now
+	r.Subject = textcut.Within(t.a.Subject, maxSubject)
+	r.New, r.SPF = t.isNew, t.a.SPF
+	r.Keys.Agent, r.Keys.Same, r.Keys.Word = agent, t.sameKey, t.wordKey
+	p := t.a.Writer
+	p.Name = textcut.Within(p.Name, maxName)
+	t.party(&r, p, true)
+	return r
+}
+
+// unsaid keeps that a model was asked in vain.
+func (t *arriving) unsaid(r Row, before asked) (email.Standing, error) {
+	if len(t.a.Looks) == 0 {
+		// Nobody was asked. The email comes again, and there is nothing to know about it.
+		s := t.standing(t.known[r.Agent])
+		s.Rest = before.rest(t.l)
+		s.Room = later(LimitWord, s.Rest)
+		return s, nil
+	}
+	r.Word, r.Asked, r.Silent = "", before.at, before.silent
+	if slices.ContainsFunc(t.a.Looks, func(k email.Look) bool { return k.Word == "" }) {
+		r.Asked, r.Silent = t.l.Now, before.silent+1
+	}
+	rest := asked{at: r.Asked, silent: r.Silent}.rest(t.l)
+	s, err := t.leave(r, later(LimitWord, rest))
+	s.Rest = rest
+	return s, err
+}
+
+// leave keeps what is known about an email that is not taken, for when it is brought
+// again.
+func (t *arriving) leave(r Row, room email.Room) (email.Standing, error) {
+	if err := t.count(&r); err != nil {
+		return email.Standing{}, err
+	}
+	old, known := t.known[r.Agent]
+	if !known || old.Word != r.Word || old.Silent != r.Silent || old.Counted != r.Counted || old.Shuts != r.Shuts ||
+		old.Keys != r.Keys {
+		if err := t.step(&r, email.StateChecked); err != nil {
+			return email.Standing{}, err
+		}
+	}
+	s := t.standing(r)
+	s.Room = room
+	return s, nil
+}
+
+// count counts the email as received, once however often it is brought. Where the budget
+// is used up it is not counted, so that a budget is never passed: it is then not taken
+// either, and counts when it is.
+func (t *arriving) count(r *Row) error {
+	if t.wasCounted || t.answered() {
+		return nil
+	}
+	room, err := t.toReceive(r.Agent, t.isNew)
+	if err != nil || room.May != email.MayYes {
+		return err
+	}
+	t.wasCounted, r.Counted = true, t.l.Now
+	return t.received(r.Agent, t.isNew)
+}
+
+// answered is whether another agent has the email already and answers it.
+func (t *arriving) answered() bool {
+	has := func(r Row) bool {
+		return r.Reason != ReasonCopy && r.State != email.StateChecked && r.State != email.StateRefused
+	}
+	return slices.ContainsFunc(t.others, has) || slices.ContainsFunc(t.agents, func(a string) bool {
+		r, known := t.known[a]
+		return known && has(r)
+	})
+}
+
+// owes is whether somebody waits for an answer to it. Nobody reads what a system is sent.
+func (t *arriving) owes() bool { return t.a.Writer.Who != email.WhoSystem }
+
+// size is what the file of the email takes, for each agent that gets one.
+func (t *arriving) size() int64 { return t.a.Size + int64(len(t.a.Copy)) }
+
+// accept takes the email for the agent of r, or holds it, and gives the other agents a
+// copy. It takes a place for the answer, which nobody else can then use up.
+func (t *arriving) accept(r Row, to email.State) (email.Standing, error) {
+	room, err := t.room(r.Agent, r.Word)
+	if err != nil {
+		return email.Standing{}, err
+	}
+	if room.May != email.MayYes || t.a.Gone {
+		return t.leave(r, room)
+	}
+	copied := t.answered()
+	if err := t.count(&r); err != nil {
+		return email.Standing{}, err
+	}
+	first := r
+	for _, agent := range t.agents {
+		if old, known := t.known[agent]; known && old.State != email.StateChecked {
+			continue
+		}
+		c := r
+		if agent != r.Agent {
+			c = t.of(agent)
+			c.Word, c.Asked, c.Reason, c.Shuts, copied = r.Word, r.Asked, r.Reason, r.Shuts, true
+		}
+		state := to
+		if copied && to == email.StateAccepted {
+			state, c.Reason = email.StateClosed, ReasonCopy
+		}
+		if err := t.keep(&c, state, copied); err != nil {
+			return email.Standing{}, err
+		}
+		if agent == r.Agent {
+			first = c
+		}
+	}
+	return t.standing(first), nil
+}
+
+// keep puts a row with its file into the book: one that its agent will be woken with, one
+// that is held, or a copy.
+func (t *arriving) keep(r *Row, to email.State, copied bool) error {
+	if err := t.file(r, t.size()); err != nil {
+		return err
+	}
+	r.Thread = r.ID
+	if i := slices.IndexFunc(t.named, func(n Row) bool { return n.Keys.Agent == r.Agent }); i >= 0 {
+		r.Thread = t.named[i].Thread
+	}
+	if t.a.MessageID != "" && to != email.StateHeld {
+		r.Keys.Message = t.key(ColumnMessage, t.a.MessageID)
+	}
+	if copied {
+		return t.step(r, to)
+	}
+	// Nobody answers a copy, so only this one says what an answer has to name.
+	r.MessageID, r.Refers = t.a.MessageID, thread(t.a.Refers)
+	if to == email.StateHeld {
+		if err := t.step(r, to); err != nil || !t.owes() {
+			return err
+		}
+		return t.sentence(*r)
+	}
+	r.Due = t.l.Now
+	if t.owes() {
+		r.AnswerBy = t.l.Now.Add(AnswerWithin)
+	}
+	return t.step(r, to)
+}
+
+// thread is what is kept of the ids of a thread: the first one, which began it, and the
+// last ones, as many as go on one line of an answer.
+func thread(ids []string) []string {
+	if len(ids) == 0 {
+		return nil
+	}
+	from, room := len(ids), maxRefers-len(ids[0])
+	for from > 1 && room >= len(ids[from-1])+len(" <>") {
+		from--
+		room -= len(ids[from]) + len(" <>")
+	}
+	return append([]string{ids[0]}, ids[from:]...)
+}
+
+// line keeps an email that no model has read: one that a rule refused, an automatic reply,
+// or a notice that an email of ours did not arrive. The last two are kept without a word of
+// theirs, so nobody can be shown one. After too many in a day nothing is kept: whoever
+// brought it hears the same.
+func (t *arriving) line(to email.State, reason string) (email.Standing, error) {
+	var first *email.Standing
+	for _, agent := range t.agents {
+		r, known := t.known[agent]
+		if !known || r.State == email.StateChecked {
+			r = t.of(agent)
+			r.Reason = reason
+			if t.a.Kind != email.KindMail {
+				r = t.note(r)
+			} else if r.Counted.IsZero() {
+				r.Keys.Word, r.Keys.Writer, r.Keys.Domain = "", "", ""
+			}
+			kept, err := t.lined(known)
+			if err != nil {
+				return email.Standing{}, err
+			}
+			if kept {
+				if err := t.step(&r, to); err != nil {
+					return email.Standing{}, err
+				}
+			}
+			r.State = to
+		}
+		if first == nil {
+			s := t.standing(r)
+			first = &s
+		}
+	}
+	return *first, nil
+}
+
+// note is the row of an automatic reply or of a notice: its kind, its time and its thread.
+func (t *arriving) note(r Row) Row {
+	n := Row{Message: email.Message{ID: r.ID, Thread: r.ID, Agent: r.Agent, Kind: r.Kind, At: r.At,
+		Party: email.Party{Who: t.a.Writer.Who}}, Keys: Keys{Agent: r.Keys.Agent, Same: r.Keys.Same}}
+	if about, ok := t.about[r.Agent]; ok {
+		n.Thread = about.Thread
+	} else if i := slices.IndexFunc(t.named, func(o Row) bool { return o.Keys.Agent == r.Agent }); i >= 0 {
+		n.Thread = t.named[i].Thread
+	}
+	return n
+}
+
+// lined counts a row that no model has read, and is whether there is room for it. One that
+// the book has already takes no more.
+func (t *arriving) lined(known bool) (bool, error) {
+	if known {
+		return true, nil
+	}
+	c := counter{coord.OrgScope, CounterLines}
+	lines, err := t.tally(c)
+	if err != nil || len(lines.Refusing(1, aDay(maxLines))) > 0 {
+		return false, err
+	}
+	return true, t.add(c)
+}
+
+// ---- limits ---- //
+
+// room is whether the email may be taken for an agent, and asked about first where there is
+// no word yet.
+func (t *arriving) room(agent string, word email.Word) (email.Room, error) {
+	files := 0
+	for _, a := range t.agents {
+		if r, known := t.known[a]; !known || r.State == email.StateChecked {
+			files++
+		}
+	}
+	judges := []func() (email.Room, error){
+		func() (email.Room, error) { return t.toStore(int64(files)*t.size(), t.isNew) },
+	}
+	if word == "" {
+		judges = append(judges, t.shutOut)
+	}
+	if !t.answered() {
+		if !t.wasCounted {
+			judges = append(judges, func() (email.Room, error) { return t.toReceive(agent, t.isNew) }, t.perDay)
+		}
+		if t.owes() {
+			judges = append(judges, func() (email.Room, error) { return t.toSend(agent) },
+				func() (email.Room, error) { return t.inThread(agent) })
+		}
+	}
+	rooms := make([]email.Room, len(judges))
+	for i, judge := range judges {
+		var err error
+		if rooms[i], err = judge(); err != nil {
+			return email.Room{}, err
+		}
+	}
+	return worst(rooms...), nil
+}
+
+// inThread is whether the thread that the email joins has room for one more answer.
+func (t *arriving) inThread(agent string) (email.Room, error) {
+	i := slices.IndexFunc(t.named, func(n Row) bool { return n.Keys.Agent == agent })
+	if i < 0 {
+		return roomy, nil
+	}
+	return t.threadRoom(t.named[i].Thread, t.a.Writer.Who)
+}
+
+// perDay is whether the writer, and everybody at a domain that nobody knows, has room for
+// one more email today.
+func (t *arriving) perDay() (email.Room, error) {
+	counted := func(c Column, text string) (int, error) {
+		rows, err := t.pick(Pick{Column: c, Key: t.key(c, text), Since: t.l.Windows[0].Start})
+		n := 0
+		for _, r := range rows {
+			if t.l.today(r.Counted) {
+				n++
+			}
+		}
+		return n, err
+	}
+	most := fromKnown
+	if t.a.Writer.Who == email.WhoOutsider {
+		most = fromOutsider
+	}
+	n, err := counted(ColumnWriter, writer(t.a.Writer))
+	if err != nil {
+		return email.Room{}, err
+	}
+	if n >= most {
+		return later(LimitWriter, t.l.Windows[0].End), nil
+	}
+	if !t.strangers {
+		return roomy, nil
+	}
+	if n, err = counted(ColumnDomain, registered(t.a.Writer.Address.Domain())); err != nil {
+		return email.Room{}, err
+	}
+	if n >= fromUnknownDomain {
+		return later(LimitDomain, t.l.Windows[0].End), nil
+	}
+	return roomy, nil
+}
+
+// stoppedStates are those in which an email may be that the check stopped.
+var stoppedStates = []email.State{email.StateChecked, email.StateRefused, email.StateHeld}
+
+func stops(w email.Word) bool { return w == email.WordSpam || w == email.WordAttack }
+
+// stop notes on an email that the check stopped whether it shuts its writer out: whether it
+// is the last of too many. At a domain that nobody knows all emails count together, and
+// all of it is shut out, since whoever has it can make a new address for each. Nobody of
+// the company's own and no listed system is ever shut out.
+func (t *arriving) stop(r *Row) error {
+	if r.Shuts != ShutsNobody || t.a.Writer.Who != email.WhoOutsider {
+		return nil
+	}
+	p, shuts := Pick{Column: ColumnWriter, Key: r.Keys.Writer}, ShutsWriter
+	if t.strangers {
+		p, shuts = Pick{Column: ColumnDomain, Key: r.Keys.Domain}, ShutsDomain
+	}
+	p.Since, p.States = t.l.Now.Add(-stoppedWithin), stoppedStates
+	rows, err := t.pick(p)
+	if err != nil {
+		return err
+	}
+	different := map[string]bool{t.sameKey: true}
+	for _, o := range rows {
+		if stops(o.Word) && o.Party.Who == email.WhoOutsider && t.l.fresh(o.Asked, stoppedWithin) {
+			different[o.Keys.Same] = true
+		}
+	}
+	if len(different) >= stoppedEmails {
+		r.Shuts = shuts
+	}
+	return nil
+}
+
+// shutOut is a no where the writer is shut out. Not for an email to postmaster: a domain
+// has to take those (RFC 5321 section 4.5.1), and nobody can say there that he was shut
+// out by mistake if that is shut too.
+func (t *arriving) shutOut() (email.Room, error) {
+	if t.a.Writer.Who != email.WhoOutsider || t.a.Postmaster {
+		return roomy, nil
+	}
+	since := t.l.Now.Add(-ShutOutFor)
+	rows, err := t.pick(Pick{Column: ColumnWriter, Key: t.key(ColumnWriter, writer(t.a.Writer)), Since: since, States: stoppedStates})
+	if err != nil {
+		return email.Room{}, err
+	}
+	if t.strangers {
+		all, err := t.pick(Pick{Column: ColumnDomain, Key: t.key(ColumnDomain, registered(t.a.Writer.Address.Domain())),
+			Since: since, States: stoppedStates})
+		if err != nil {
+			return email.Room{}, err
+		}
+		rows = append(rows, slices.DeleteFunc(all, func(r Row) bool { return r.Shuts != ShutsDomain })...)
+	}
+	room := roomy
+	for _, r := range rows {
+		if r.Shuts != ShutsNobody && t.l.fresh(r.Asked, ShutOutFor) {
+			room = worst(room, email.Room{May: email.MayNo, Limit: LimitShutOut, Until: r.Asked.Add(ShutOutFor)})
+		}
+	}
+	return room, nil
+}

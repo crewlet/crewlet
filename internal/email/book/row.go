@@ -56,6 +56,12 @@ type Row struct {
 // emails that may be sent is kept.
 func (r Row) Holds() bool { return !r.AnswerBy.IsZero() }
 
+// Show is what others are shown of a row.
+func Show(l Limits, r Row) email.Message {
+	r.Late = l.late(r)
+	return r.Message
+}
+
 // AtRest is whether nobody has to look at it again.
 func (r Row) AtRest() bool { return r.Due.IsZero() }
 
