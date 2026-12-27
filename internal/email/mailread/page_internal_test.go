@@ -187,6 +187,15 @@ func nodes(n *html.Node) (count, depth int) {
 // parser opens anew in it.
 func TestATreeStaysSmall(t *testing.T) {
 	t.Parallel()
+	// Nearly as many elements as may stand in one another, none of them ended.
+	var open strings.Builder
+	for i := range 450 {
+		fmt.Fprintf(&open, "<b id=n%d>", i)
+	}
+	p, tree := pageOf(t, "<p>"+open.String()+strings.Repeat("<p>x", 8_000))
+	if count, _ := nodes(tree); count > maxNodes || p.broken == "" {
+		t.Errorf("450 open elements and 8,000 paragraphs make %d nodes, and are said to be %q", count, p.broken)
+	}
 	random := rand.New(rand.NewPCG(3, 4))
 	grown := 0
 	for i := range 300 {

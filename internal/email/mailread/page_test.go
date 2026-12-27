@@ -149,6 +149,17 @@ func TestAPageThatIsTooMuchSaysSo(t *testing.T) {
 	if m := readPage(t, long); !strings.Contains(m.Text, "before") || strings.Contains(m.Text, "behind") || !strings.Contains(m.Text, cut) {
 		t.Errorf("a page with too many tags reads as\n%s", m.Text)
 	}
+	// A tag counts for more where many elements are open, since the parser looks through them.
+	for open, whole := range map[int]bool{0: true, 500: false} {
+		m := readPage(t, strings.Repeat("<div>", open)+strings.Repeat("<i></i>", 10_000)+"<p>behind</p>")
+		if strings.Contains(m.Text, "behind") != whole || strings.Contains(m.Text, cut) == whole {
+			t.Errorf("a page with 20,000 tags in %d others reads as\n%s", open, m.Text)
+		}
+	}
+	// Of the source of a page 8 MB are looked at, whatever stands in them.
+	if m := readPage(t, "<p>before</p><!--"+strings.Repeat("x ", 4<<20)+"--><p>behind</p>"); strings.Contains(m.Text, "behind") || !strings.Contains(m.Text, cut) {
+		t.Errorf("a page with a long remark reads as\n%s", m.Text)
+	}
 	rules := "<style>" + strings.Repeat("*{color:red}", 10_000) + "</style><p>before</p>" + strings.Repeat("<i>x</i>", 1_000)
 	if m := readPage(t, rules); !strings.Contains(m.Text, "before") || !strings.Contains(m.Text, cut) {
 		t.Errorf("a page with too many comparisons reads as\n%s", m.Text)

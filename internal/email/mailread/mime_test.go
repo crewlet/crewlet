@@ -342,14 +342,19 @@ func TestMailThatTwoProgramsReadApartIsBroken(t *testing.T) {
 func TestTextsShareWhatIsRead(t *testing.T) {
 	t.Parallel()
 	of := func(head, text string) mailread.Message {
-		part := "--b\r\n" + head + "\r\n\r\n" + strings.Repeat(text+"\r\n", 200_000/(len(text)+2)) + "\r\n"
+		part := "--b\r\n" + head + "\r\n\r\n\u200b" + strings.Repeat(text+"\r\n", 200_000/(len(text)+2)) + "\r\n"
 		return mailread.Read([]byte("Content-Type: multipart/mixed; boundary=b\r\n\r\n" + strings.Repeat(part, 100) + "--b--\r\n"))
 	}
 	for name, m := range map[string]mailread.Message{
-		"texts": of("Content-Type: text/plain", "some words"), "pages": of("Content-Type: text/html", "<p>some words"),
+		"texts": of("Content-Type: text/plain", "some words"), "pages": of("Content-Type: text/html", "<p>some words and some more, so that it is not the tags that end first"),
 		"files": of("Content-Type: text/csv; name=a.csv", "some,words"),
 	} {
-		// Of 100 times 200 KB two megabytes are read, and all but what the copy has is missing.
+		// Of 100 times 200 KB two megabytes are read, so eleven are begun. The character that each
+		// begins with is counted where it is read.
+		if n := signOf(m, mailread.SignNoWidth).Count; n != 11 {
+			t.Errorf("%d of the %s are read", n, name)
+		}
+		// All but what the copy has is missing.
 		if got := missing(t, m); got < 13_000 || got > 19_500 {
 			t.Errorf("of the %s %d KiB are missing", name, got)
 		}

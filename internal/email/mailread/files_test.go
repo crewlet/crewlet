@@ -79,6 +79,8 @@ func TestWhatAFileIs(t *testing.T) {
 		{"a page", "a.html", "<p>button = 1; once=2</p>", mailread.File{Kind: mailread.KindDocument, Shown: "text/html"}},
 		{"a page with a script", "a.htm", "<html><SCRIPT src=x>", mailread.File{Kind: mailread.KindScript, Shown: "text/html"}},
 		{"a page with a script in an address", "a.html", `<a href="JavaScript:x()">`, mailread.File{Kind: mailread.KindScript, Shown: "text/html"}},
+		{"a page with a script in an address of its own kind", "a.html", `<a href="VBScript:x">`, mailread.File{Kind: mailread.KindScript, Shown: "text/html"}},
+		{"a page with a page in XML in an address", "a.html", `<a href="data:application/xhtml+xml,x">`, mailread.File{Kind: mailread.KindScript, Shown: "text/html"}},
 		{"a page with a script in an attribute", "a.html", `<img src=x onError = "x()">`, mailread.File{Kind: mailread.KindScript, Shown: "text/html"}},
 		{"a page with a script that is written in other signs", "a.html", `<iframe srcdoc="&lt;script&gt;">`, mailread.File{Kind: mailread.KindScript, Shown: "text/html"}},
 		{
