@@ -11,6 +11,8 @@ import (
 type Agent struct {
 	Party
 
+	// Access is nil for a module whose agents are on or off and no more.
+	Access  *Access
 	Box     Box
 	Servers []Server
 }
@@ -56,6 +58,7 @@ const (
 func (a at) agent() *Agent {
 	var g Agent
 	known := a.partyKeys(&g.Party, agentHalf)
+	known["access"] = func(v at) { v.r.access = v; g.Access = v.access() }
 	known["box"] = func(v at) { g.Box = v.box() }
 	known["servers"] = func(v at) {
 		v.named(maxServers, func(name string, v at) { g.Servers = append(g.Servers, v.server(name)) })
