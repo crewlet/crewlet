@@ -49,7 +49,7 @@ interface HealthIssuerChecks {
   unasked: number;
   /** How many of its answers the coordination store hasn't taken, for which nobody else is asked about. */
   unkept: number;
-  /** How many no node has asked about again for over an hour. */
+  /** How many haven't been confirmed for over an hour, while no node has got through them for as long. */
   waiting: number;
   /** What to do where some wait, or can't be asked about; absent where none is so. */
   detail?: string;

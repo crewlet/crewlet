@@ -40,7 +40,7 @@ func (r *rig) watchFor(d *Duty, long time.Duration, watches ...*Watch) {
 			}
 		}
 		for _, w := range watches {
-			if err := w.Step(r.t.Context()); err != nil && r.readErr == nil {
+			if err := w.Step(r.t.Context()); err != nil && r.readErr == nil && r.listErr == nil {
 				r.t.Fatalf("the watch: %v", err)
 			}
 		}
@@ -138,6 +138,95 @@ func TestANodeThatStartsWaitsForTheFirstPass(t *testing.T) {
 	})
 }
 
+// WHOM THE ISSUER CONFIRMS IS SERVED THOUGH NO PASS FINISHES, as where hundreds of others
+// are silent: neither unknown nor told of as waiting. Mutation: judge by the pass alone.
+func TestSomebodyTheIssuerConfirmsIsServedWhileNoPassFinishes(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		r := newRig(t)
+		id := r.signIn("jane", "rt")
+		r.signIn("ann", "rt")
+		jane, ann := r.sessions["jane"].Check, r.sessions["ann"].Check
+		w := r.watch()
+		r.watchFor(r.duty, time.Hour, w)
+		for range 12 {
+			r.watchFor(nil, 50*time.Minute, w)
+			r.confirm(id)
+			if w.Unknown(jane) {
+				t.Fatal("jane is unknown, whom the issuer confirmed within the hour")
+			}
+		}
+		r.watchFor(nil, Tick, w)
+		if !w.Unknown(ann) || w.Waiting() != 1 {
+			t.Errorf("ann, whom nobody confirms: unknown %v, %d waiting, want her alone", w.Unknown(ann), w.Waiting())
+		}
+	})
+}
+
+// confirm is the issuer's yes about one sign-in, kept as the duty keeps it.
+func (r *rig) confirm(id uuid.UUID) {
+	r.t.Helper()
+	c, _, err := r.fleet.IssuerCheck(r.t.Context(), id)
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	c.Answered = fleettime.New(nil, nil).Proved()
+	if _, kept, err := r.fleet.UpdateIssuerCheck(r.t.Context(), c); err != nil || !kept {
+		r.t.Fatalf("keep the issuer's yes: %v, %v", kept, err)
+	}
+}
+
+// WHOM THE ISSUER CONFIRMED IS KNOWN BEFORE THE HOUR IS OVER, so a store that goes away
+// just then takes nobody's session. Mutation: read the answers once the pass is an hour old.
+func TestTheAnswersAreReadBeforeTheyDecide(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		r := newRig(t)
+		r.grace = 0
+		id := r.signIn("jane", "rt")
+		jane := r.sessions["jane"].Check
+		w := r.watch()
+		r.watchFor(r.duty, 3*time.Hour, w)
+		r.watchFor(nil, 40*time.Minute, w)
+		r.confirm(id)
+		r.watchFor(nil, 5*time.Minute, w)
+		r.readErr = errors.New("the store can't be reached")
+		r.watchFor(nil, 40*time.Minute, w)
+		if w.Unknown(jane) {
+			t.Error("jane is unknown, whom the issuer confirmed 45 minutes ago")
+		}
+		r.watchFor(nil, 20*time.Minute, w)
+		if !w.Unknown(jane) {
+			t.Error("jane is served, whom nobody has confirmed for over an hour")
+		}
+	})
+}
+
+// ANSWERS THAT CAN'T BE READ ARE A FAILED READ: a node that knows the pass alone, and so
+// not whom the issuer has confirmed since, doesn't judge by it. Mutation: take the pass over
+// where the answers failed.
+func TestAPassReadWithoutTheAnswersJudgesNobody(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		r := newRig(t)
+		r.signIn("jane", "rt")
+		jane := r.sessions["jane"].Check
+		r.watchFor(r.duty, time.Hour)
+		r.watchFor(nil, 6*time.Hour)
+		r.listErr = errors.New("the store can't be reached")
+		w := r.watch()
+		r.watchFor(nil, time.Hour, w)
+		if w.Unknown(jane) || w.Waiting() != 0 {
+			t.Error("a node that can't read the answers judges")
+		}
+		r.listErr = nil
+		r.watchFor(nil, Tick, w)
+		if !w.Unknown(jane) {
+			t.Error("jane is served, whom nobody has confirmed for six hours")
+		}
+	})
+}
+
 // A PASS IS WRITTEN DOWN ONLY WHERE IT LEFT NOTHING OPEN: not on a list that may lack a
 // session, not where an end failed or somebody past their time hasn't had their chance,
 // not where nobody signed in through the issuer, and it carries when it began. A session
@@ -169,7 +258,6 @@ func TestOnlyAFinishedPassIsWrittenDown(t *testing.T) {
 				}
 				return down()
 			}
-			time.Sleep(time.Minute)
 			r.signInAll(3 * asksAtOnce)
 		}, false},
 		"a record the list missed": {func(r *rig) {

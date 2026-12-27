@@ -783,8 +783,8 @@ type Reading struct {
 	IssuerRefusal    string
 	IssuerOffline    bool
 
-	// IssuerWaiting is how many sign-ins through the issuer no node has gone through for
-	// over an hour, on every node that serves the API. Zero while one does.
+	// IssuerWaiting is how many sign-ins the issuer hasn't confirmed for over an hour,
+	// while no node has got through them for as long, on every node that serves the API.
 	IssuerWaiting int
 
 	// SpendUnread is how many launch records this node's event log keeps from
@@ -2366,8 +2366,8 @@ var table = []rule{
 					"and nobody else is asked about until it does", r.IssuerUnkept)
 			}
 			if r.IssuerWaiting > 0 {
-				said = append(said, fmt.Sprintf("no node has asked the issuer again about %d sign-in(s) for over "+
-					"an hour, so their sessions will be answered 503%s", r.IssuerWaiting, unkept))
+				said = append(said, fmt.Sprintf("no node has got through the sign-ins for over an hour, and %d "+
+					"went unconfirmed as long, so their sessions will be answered 503%s", r.IssuerWaiting, unkept))
 				unkept = ""
 			}
 			if r.IssuerUnanswered > 0 {

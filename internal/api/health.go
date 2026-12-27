@@ -252,8 +252,9 @@ type HealthIssuerChecks struct {
 	// Unkept is how many of its answers the coordination store hasn't taken, for which
 	// nobody else is asked about.
 	Unkept int `json:"unkept"`
-	// Waiting is how many no node has asked about again for over an hour: their
-	// sessions are answered `503` once the grace is over too.
+	// Waiting is how many haven't been confirmed for over an hour, while no node has got
+	// through the sign-ins for as long: their sessions are answered `503` once the grace
+	// is over too.
 	Waiting int `json:"waiting"`
 	// Detail says what to do where some wait, or can't be asked about.
 	Detail string `json:"detail,omitempty"`
@@ -266,8 +267,9 @@ const issuerUnaskedDetail = "There is no refresh token to ask the issuer with fo
 	"before it are such ones"
 
 // issuerWaitingDetail is that where no node asks the issuer again.
-const issuerWaitingDetail = "No node has asked the issuer again for over an hour. One that writes, serves the API with " +
-	"api.auth.oidc set and holds sound identity data has to run, and the coordination store has to take its writes"
+const issuerWaitingDetail = "No node has got through the sign-ins for over an hour. One that writes, serves the API " +
+	"with api.auth.oidc set and holds sound identity data has to run, the coordination store has to take its writes, " +
+	"and the issuer has to answer"
 
 // issuerChecksHealth is that on the node holding the duty, on one with answers the store
 // hasn't taken, and on every node while sign-ins wait for one to hold it.

@@ -156,7 +156,8 @@ returning to the issuer.
   issuer sessions fail closed. The grace counts from the issuer's last yes, a
   stop of the company's own nodes included. Where no node asks any more, nothing
   ends them either, so each node reads when the last pass over the sign-ins
-  finished and answers an issuer's session `503` once that is as long ago.
+  finished and, once that is as long ago, answers `503` to an issuer's session
+  whose sign-in the issuer hasn't confirmed since then either.
   Machine tokens are not issuer sessions and keep
   working, so a pipeline survives an issuer outage.
 

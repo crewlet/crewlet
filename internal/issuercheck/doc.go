@@ -40,9 +40,10 @@
 //
 // The ends stop with the duty, so the holder writes down when it began the last pass
 // that left nothing past its time open ([coord.IssuerPass]), and every node that checks
-// cookies reads it ([Watch]). Once it is older than the hour and the grace, a sign-in as
-// old is UNKNOWN there: 503, never a sign-out. A session can so go unconfirmed for
-// twice that time: up to one before the last pass, and one after it.
+// cookies reads it ([Watch]). Once it is older than the hour and the grace, a sign-in the
+// issuer hasn't confirmed for as long is UNKNOWN there: 503, never a sign-out. A session
+// can so go unconfirmed for twice that time: up to one before the last pass, and one
+// after it.
 //
 // ONE PERSON'S TROUBLE HOLDS NO PASS UP, nor does one session this build can't read, or
 // every sign-in would be answered 503 for it: a pass counts where the issuer has

@@ -555,7 +555,7 @@ func Standing(b Bearer, identity Identity, err error) Validation {
 	}
 	if identity.Unasked {
 		return Validation{Row: RowStalled, Bearer: b, Err: ErrIssuerUnasked,
-			Detail: "no node has asked the issuer again for longer than the hour and the grace"}
+			Detail: "the issuer hasn't confirmed the sign-in for longer than the hour and the grace, and no node can say it did"}
 	}
 	return Validation{Row: RowValid, Bearer: b}
 }

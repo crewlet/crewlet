@@ -17,9 +17,15 @@ import (
 // run out, a tick, and the rest for asking about every sign-in that fell due meanwhile.
 const firstPassWithin = 15 * time.Minute
 
-// Passes is where the last finished pass is read ([coord.IssuerChecks]).
+// answersFrom is how old the last pass is when a node starts to read whom the issuer has
+// confirmed since: half of the hour, so it knows before the first session is judged.
+const answersFrom = coord.IssuerCheckEvery / 2
+
+// Passes is where the last finished pass is read, and the answers since
+// ([coord.IssuerChecks]).
 type Passes interface {
 	IssuerPass(ctx context.Context) (coord.IssuerPass, bool, error)
+	ListIssuerChecks(ctx context.Context) ([]coord.IssuerCheck, error)
 }
 
 // WatchOptions builds a [Watch]. All but Now are required.
@@ -39,7 +45,8 @@ type WatchOptions struct {
 
 // Watch is one node's view of whether anybody still asks the issuer again: where the
 // duty stops, its ends stop too, so every node judges the sessions by the last pass that
-// finished. [Watch.Serve] is one caller's, the rest anybody's.
+// finished, and by what the issuer has answered since. [Watch.Serve] is one caller's, the
+// rest anybody's.
 type Watch struct {
 	o     WatchOptions
 	began time.Time
@@ -50,6 +57,8 @@ type Watch struct {
 	// judges is whether an old pass counts: once one was read that was recent, or that
 	// was old past [firstPassWithin].
 	judges bool
+	// answered is [Watch.answers] as read beside last, nil where last is recent.
+	answered map[string]fleettime.Proved
 	// waiting is [Watch.Waiting].
 	waiting int
 }
@@ -82,14 +91,19 @@ func (w *Watch) Serve(ctx context.Context) {
 	}
 }
 
-// Step is one tick: read the last pass, and count who waits for one that is late.
+// Step is one tick: read the last pass and, where it is late, whom the issuer has
+// confirmed since, and count who waits.
 //
 // A READ THAT FAILS LEAVES THE LAST ONE COUNTING, and never makes this node judge.
 func (w *Watch) Step(ctx context.Context) error {
 	pass, _, err := w.o.Passes.IssuerPass(ctx)
+	var answered map[string]fleettime.Proved
+	if err == nil && !pass.Finished.Fresh(w.o.Fleet, answersFrom) {
+		answered, err = w.answers(ctx)
+	}
 	w.mu.Lock()
 	if err == nil {
-		w.last = pass.Finished
+		w.last, w.answered = pass.Finished, answered
 		w.judges = w.judges || pass.Finished.Fresh(w.o.Fleet, coord.IssuerCheckEvery) ||
 			w.o.Now().Sub(w.began) >= firstPassWithin
 	}
@@ -105,14 +119,14 @@ func (w *Watch) Step(ctx context.Context) error {
 	if listed != nil {
 		return errors.Join(err, listed)
 	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
 	signIns := map[string]bool{}
 	for _, s := range sessions {
-		if s.Check.ID != "" && !s.Check.Since.Fresh(w.o.Fleet, coord.IssuerCheckEvery) {
+		if s.Check.ID != "" && !w.confirmed(s.Check, coord.IssuerCheckEvery) {
 			signIns[s.Check.ID] = true
 		}
 	}
-	w.mu.Lock()
-	defer w.mu.Unlock()
 	w.waiting = len(signIns)
 	return err
 }
@@ -123,24 +137,41 @@ func (w *Watch) late(within time.Duration) bool {
 	return w.judges && !w.last.Fresh(w.o.Fleet, within)
 }
 
-// Unknown is whether nobody can say that the sign-in c names stands: it is older than
-// the hour and the grace, and no pass has finished for as long. False for a session no
-// issuer's sign-in opened.
+// answers is when the issuer last confirmed each sign-in, by its id.
+func (w *Watch) answers(ctx context.Context) (map[string]fleettime.Proved, error) {
+	checks, err := w.o.Passes.ListIssuerChecks(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[string]fleettime.Proved, len(checks))
+	for _, c := range checks {
+		out[c.ID.String()] = c.Answered
+	}
+	return out, nil
+}
+
+// confirmed is whether the sign-in c names is younger than within, or the issuer has
+// confirmed it since then. Under the lock.
+func (w *Watch) confirmed(c session.IssuerCheck, within time.Duration) bool {
+	return c.Since.Fresh(w.o.Fleet, within) || w.answered[c.ID].Fresh(w.o.Fleet, within)
+}
+
+// Unknown is whether nobody can say that the sign-in c names stands: no pass has
+// finished for the hour and the grace, and the issuer hasn't confirmed it for as long.
+// THE ANSWER COUNTS BESIDE THE PASS, which a silent issuer can hold open for hours over
+// others. False for a session no issuer's sign-in opened.
 func (w *Watch) Unknown(c session.IssuerCheck) bool {
 	if c.IsZero() {
 		return false
 	}
 	left := w.o.Grace() + coord.IssuerCheckEvery
-	if c.Since.Fresh(w.o.Fleet, left) {
-		return false
-	}
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	return w.late(left)
+	return w.late(left) && !w.confirmed(c, left)
 }
 
-// Waiting is how many sign-ins no pass has gone through for over an hour, for `/health`
-// and the alarm: zero while the passes come.
+// Waiting is how many sign-ins the issuer hasn't confirmed for over an hour, while no
+// pass has finished for as long: zero while the passes come. For `/health` and the alarm.
 func (w *Watch) Waiting() int {
 	w.mu.Lock()
 	defer w.mu.Unlock()

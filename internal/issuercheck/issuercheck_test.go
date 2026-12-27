@@ -121,9 +121,10 @@ type rig struct {
 	sessions map[string]iamdomain.IssuerCheckedSession
 	ended    map[string]Why
 
-	// readErr is what a check's read fails with, and noWritesUntil until when its writes
-	// do.
+	// readErr is what a check's read fails with, listErr the list of them, and
+	// noWritesUntil until when a check's writes do.
 	readErr       error
+	listErr       error
 	noWritesUntil time.Time
 }
 
@@ -184,6 +185,9 @@ func (r *rig) IssuerCheck(ctx context.Context, id uuid.UUID) (coord.IssuerCheck,
 }
 
 func (r *rig) ListIssuerChecks(ctx context.Context) ([]coord.IssuerCheck, error) {
+	if r.listErr != nil {
+		return nil, r.listErr
+	}
 	return r.fleet.ListIssuerChecks(ctx)
 }
 
