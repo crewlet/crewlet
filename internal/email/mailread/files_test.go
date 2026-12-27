@@ -79,10 +79,12 @@ func TestWhatAFileIs(t *testing.T) {
 		{"a page", "a.html", "<p>button = 1; once=2</p>", mailread.File{Kind: mailread.KindDocument, Shown: "text/html"}},
 		{"a page with a script", "a.htm", "<html><SCRIPT src=x>", mailread.File{Kind: mailread.KindScript, Shown: "text/html"}},
 		{"a page with a script in an address", "a.html", `<a href="JavaScript:x()">`, mailread.File{Kind: mailread.KindScript, Shown: "text/html"}},
+		{"a page with a script in an address of its own kind", "a.html", `<a href="VBScript:x">`, mailread.File{Kind: mailread.KindScript, Shown: "text/html"}},
+		{"a page with a page in XML in an address", "a.html", `<a href="data:application/xhtml+xml,x">`, mailread.File{Kind: mailread.KindScript, Shown: "text/html"}},
 		{"a page with a script in an attribute", "a.html", `<img src=x onError = "x()">`, mailread.File{Kind: mailread.KindScript, Shown: "text/html"}},
-		{"a page with a script that is written in other signs", "a.html", `<iframe srcdoc="&lt;script&gt;">`, mailread.File{Kind: mailread.KindScript, Shown: "text/html"}},
+		{"a page with a script that is written in another way", "a.html", `<iframe srcdoc="&lt;script&gt;">`, mailread.File{Kind: mailread.KindScript, Shown: "text/html"}},
 		{
-			"a page with a script in an address in other signs", "a.html", `<a href="java&#0115;c&#x72ipt&Tab;` + "\t\r\n" + `&colon;x()">`,
+			"a page with a script in an address written in another way", "a.html", `<a href="java&#0115;c&#x72ipt&Tab;` + "\t\r\n" + `&colon;x()">`,
 			mailread.File{Kind: mailread.KindScript, Shown: "text/html"},
 		},
 		{"a page with a page in an address", "a.html", `<iframe src="data:text&sol;html,x">`, mailread.File{Kind: mailread.KindScript, Shown: "text/html"}},
@@ -104,10 +106,10 @@ func TestWhatAFileIs(t *testing.T) {
 			mailread.File{Kind: mailread.KindDocument, Shown: "text/html"},
 		},
 		{"a page in UTF-16 that does not say so, with a script", "a.html", "<\x00s\x00c\x00r\x00i\x00p\x00t\x00>\x00", mailread.File{Kind: mailread.KindScript, Shown: "text/html"}},
-		{"a page with signs that begin nothing", "a.html", `<p>&#; &#x; &#xz; &lt;b> &amp; on = javascript`, mailread.File{Kind: mailread.KindDocument, Shown: "text/html"}},
+		{"a page with characters that begin nothing", "a.html", `<p>&#; &#x; &#xz; &lt;b> &amp; on = javascript`, mailread.File{Kind: mailread.KindDocument, Shown: "text/html"}},
 		{"a page with an event that is new", "a.html", `<p onsomethingnew='x()'>`, mailread.File{Kind: mailread.KindScript, Shown: "text/html"}},
 		{"a drawing that declares a script", "a.svg", `<!DOCTYPE svg [<!ENTITY x "&#60;script>x&#60;/script>">]><svg>&x;</svg>`, mailread.File{Kind: mailread.KindScript, Shown: "image/svg+xml"}},
-		{"a page with a script and a sign that no text has", "a.html", "<p>\x00<script>", mailread.File{Kind: mailread.KindScript, Shown: "text/html"}},
+		{"a page with a script and a character that no text has", "a.html", "<p>\x00<script>", mailread.File{Kind: mailread.KindScript, Shown: "text/html"}},
 		{"a page in UTF-16 with a script", "a.html", "\xff\xfe<\x00s\x00c\x00r\x00i\x00p\x00t\x00>\x00", mailread.File{Kind: mailread.KindScript, Shown: "text/html"}},
 		{"a page by its content", "a.txt", "\xef\xbb\xbf \r\n<Script>x", mailread.File{Kind: mailread.KindScript, Shown: "text/html"}},
 		{"a drawing by its content", "a.xml", "<?xml?><svg onload=x>", mailread.File{Kind: mailread.KindScript, Shown: "image/svg+xml"}},
@@ -172,13 +174,13 @@ func TestWhatAFileIs(t *testing.T) {
 			mailread.File{Kind: mailread.KindUnknown, Shown: "application/pkcs7-signature"},
 		},
 		{"Outlook's own archive", "winmail.dat", "\x78\x9f\x3e\x22\x00", mailread.File{Kind: mailread.KindArchive, Shown: "application/ms-tnef", Closed: true}},
-		{"an archive that is no zip", "a.rar", "Rar!\x1a\x07\x01\x00", mailread.File{Kind: mailread.KindArchive, Shown: "application/vnd.rar", Closed: true}},
-		{"a disk", "a.iso", "\x00\x00", mailread.File{Kind: mailread.KindArchive, Closed: true}},
+		{"an archive that is no zip", "a.rar", "Rar!\x1a\x07\x01\x00", mailread.File{Kind: mailread.KindArchive, Shown: "application/vnd.rar", Closed: true, Sealed: true}},
+		{"a disk", "a.iso", "\x00\x00", mailread.File{Kind: mailread.KindArchive, Closed: true, Sealed: true}},
 		{
 			"a disk that begins with a text", "a.txt", strings.Repeat("hello ", 0x8001/6) + "hel" + "CD001",
 			mailread.File{Kind: mailread.KindArchive, Shown: "application/x-iso9660-image", Closed: true},
 		},
-		{"an archive that begins with a text", "a.rar", strings.Repeat("hello ", 1_000) + "Rar!\x1a\x07", mailread.File{Kind: mailread.KindArchive, Shown: "text/plain", Closed: true}},
+		{"an archive that begins with a text", "a.rar", strings.Repeat("hello ", 1_000) + "Rar!\x1a\x07", mailread.File{Kind: mailread.KindArchive, Shown: "text/plain", Closed: true, Sealed: true}},
 		{"a sound", "a.mp3", "ID3\x03\x00", mailread.File{Kind: mailread.KindUnknown, Shown: "audio/mpeg"}},
 		{"bytes that say nothing", "a", "\x00\x01\x02", mailread.File{Kind: mailread.KindUnknown}},
 
@@ -208,7 +210,7 @@ func TestWhatAFileIs(t *testing.T) {
 			mailread.File{Kind: mailread.KindScript, Shown: "application/zip", Holds: "a.txt"},
 		},
 		{
-			"a page with a script and a sign that no text has in a zip", "a.zip", zipped("a.html", "\x00"+strings.Repeat(" ", 10_000)+"<script>"),
+			"a page with a script and a character that no text has in a zip", "a.zip", zipped("a.html", "\x00"+strings.Repeat(" ", 10_000)+"<script>"),
 			mailread.File{Kind: mailread.KindScript, Shown: "application/zip", Holds: "a.html"},
 		},
 		{
@@ -220,8 +222,16 @@ func TestWhatAFileIs(t *testing.T) {
 			mailread.File{Kind: mailread.KindLockedDocument, Shown: "application/zip", Holds: "a.pdf"},
 		},
 		{
-			"another archive in a zip", "a.zip", zipped("a.7z", "7z\xbc\xaf\x27\x1c"),
+			"another archive in a zip", "a.zip", zipped("a.gz", "\x1f\x8b\x08"),
 			mailread.File{Kind: mailread.KindArchive, Shown: "application/zip", Closed: true},
+		},
+		{
+			"one that may have a password in a zip in a zip", "a.zip", zipped("a.zip", zipped("a.txt", "7z\xbc\xaf\x27\x1c")),
+			mailread.File{Kind: mailread.KindArchive, Shown: "application/zip", Closed: true, Sealed: true},
+		},
+		{
+			"one by its name alone in a zip behind a picture", "a.png", "\x89PNG\r\n\x1a\n" + zipped("a.rar", "x"),
+			mailread.File{Kind: mailread.KindPicture, Shown: "image/png", Sealed: true},
 		},
 		{
 			"a zip behind a picture", "a.png", "\x89PNG\r\n\x1a\n" + zipped("a.exe", "x"),
@@ -287,6 +297,7 @@ func TestWhatAFileIs(t *testing.T) {
 func TestEveryBeginningIsKnown(t *testing.T) {
 	t.Parallel()
 	at := func(place int, bytes string) string { return strings.Repeat("\x00", place) + bytes }
+	const locking = "application/x-7z-compressed application/vnd.rar application/x-arj application/x-ace-compressed application/x-vhdx"
 	for _, c := range []struct {
 		data, shown string
 		kind        mailread.Kind
@@ -357,6 +368,9 @@ func TestEveryBeginningIsKnown(t *testing.T) {
 		if f.Shown != c.shown || f.Kind != c.kind || f.Closed != c.closed {
 			t.Errorf("%q is %+v, and not a file of the type %s and the kind %s", c.data[:min(len(c.data), 20)], f, c.shown, c.kind)
 		}
+		if f.Sealed != slices.Contains(strings.Fields(locking), c.shown) {
+			t.Errorf("that a %s may have a password is %t", c.shown, f.Sealed)
+		}
 	}
 }
 
@@ -402,12 +416,19 @@ func TestAZipWithAPasswordSaysWhatItHides(t *testing.T) {
 	locked := func(name string) string {
 		data := zipOf(t, map[string]string{name: "x"})
 		for _, head := range []struct {
-			sign  string
+			begin string
 			flags int
 		}{{"PK\x03\x04", 6}, {"PK\x01\x02", 8}} {
-			data[bytes.Index(data, []byte(head.sign))+head.flags] |= 1
+			data[bytes.Index(data, []byte(head.begin))+head.flags] |= 1
 		}
 		return string(data)
+	}
+	// Some programs open one whose directory is gone, by what stands before each file.
+	bare, _, _ := strings.Cut(locked("a.pdf"), "PK\x01\x02")
+	for what, data := range map[string]string{"alone": bare, "in another": string(zipOf(t, map[string]string{"b.zip": bare}))} {
+		if f, _ := readFile(t, "a.zip", data); f.Kind != mailread.KindLockedArchive || f.Holds != "a.pdf" || !f.Closed {
+			t.Errorf("a locked zip without its directory, %s, is %+v", what, f)
+		}
 	}
 	if f, m := readFile(t, "a.zip", locked("a.pdf")); f.Kind != mailread.KindLockedArchive || f.Holds != "a.pdf" || f.Closed ||
 		!strings.Contains(m.Text, " bytes, an archive with a password, by its content application/zip, not read\u27e7 a.zip (application/octet-stream), in it a.pdf") {

@@ -21,6 +21,7 @@ const (
 	maxBrief  = 2100
 	maxAround = 320
 	maxScope  = 660
+	maxBox    = 660
 )
 
 // THE STANDING TEXTS STAY SHORT: the rules, the brief's, and each block beside
@@ -38,6 +39,8 @@ func TestTheStandingTextsStayShort(t *testing.T) {
 		"whose work it is, in chat":        {scopeBlock(catalog.HandOverTool), maxScope},
 		"whose work it is, on the tracker": {scopeBlock(catalog.CreateTaskTool), maxScope},
 		"whose work it is, in words":       {scopeBlock(""), maxScope},
+		"what a box is for":                {boxWords, maxBox},
+		"why there is none":                {noBoxWords(strings.Repeat("w", 160)), maxAround},
 	} {
 		if n := utf8.RuneCountInString(text.said); n > text.most {
 			t.Errorf("%s are %d characters, over %d", name, n, text.most)
@@ -69,7 +72,7 @@ func TestTheStandingTextsNameOnlyToolsThatExist(t *testing.T) {
 	}
 	named := 0
 	for _, text := range []string{identityRules, scopeBlock(catalog.HandOverTool),
-		scopeBlock(catalog.CreateTaskTool), briefRules()} {
+		scopeBlock(catalog.CreateTaskTool), briefRules(), boxWords, noBoxWords("")} {
 		for _, name := range regexp.MustCompile(`[a-z]+(?:_[a-z]+)+`).FindAllString(text, -1) {
 			named++
 			if !slices.Contains(known, name) && !slices.Contains(briefFields, name) {

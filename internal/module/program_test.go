@@ -74,6 +74,7 @@ func TestAWrongProgramIsRefusedWithItsLine(t *testing.T) {
 		hook    = "  register: {by: program}\n"
 
 		looks     = "  protocol: 1\n  looks_as: agents\n"
+		token     = "    token: {kind: secret, label: Token}\n"
 		ownAuth   = "  agent:\n    headers: {Authorization: \"Bearer {agent.token}\"}\n"
 		byProgram = "    by: program\n" + fields
 	)
@@ -163,7 +164,8 @@ func TestAWrongProgramIsRefusedWithItsLine(t *testing.T) {
 
 		"looking as nobody known":     {[]string{"  protocol: 1\n", "  protocol: 1\n  looks_as: company\n"}, "program.looks_as is \"company\": choose"},
 		"looking as agents of nobody": {[]string{"  protocol: 1\n", looks, "\nagent:\n  settings:\n    token: {kind: secret, label: Token}\n", "", ownAuth, ""}, "program.looks_as is with accounts that nobody has"},
-		"looking at nothing":          {[]string{"  protocol: 1\n", looks, reading, ""}, "program.looks_as is how it looks at things for the atlas and for a check, and it does neither"},
+		"looking at nothing":          {[]string{"  protocol: 1\n", looks, reading, ""}, "program.looks_as is how it looks at things for the atlas, for a check and for what an agent can be given, and it does none of these"},
+		"looking for the levels too":  {[]string{"  protocol: 1\n", looks, token, token + "  access: {levels: program}\n"}, "program.looks_as can't be agents where the program lists the levels"},
 		"a yes of the company's":      {[]string{"  protocol: 1\n", looks, "    holds: {by: program}\n", ""}, "checks.project is made by the program or has its holds by it, and the other is a request of the company's"},
 		"a yes to the company's":      {[]string{"  protocol: 1\n", looks, byProgram, "    get: https://api.meter.example.com/v1/projects/{args.project}\n    fields: {state: state, used: used}\n"}, "checks.project is made by the program or has its holds by it"},
 	} {

@@ -425,18 +425,19 @@ func TestAModulesProgramIsReadyBeforeItIsAsked(t *testing.T) {
 	(&Engine{}).stopPrograms() // one a failed boot left without a host
 }
 
-// WHAT A NODE KEEPS FOR ITS COMPANY'S PROGRAMS REFUSES THAT COMPANY NOTHING. It is told
-// apart as the node is sized, beside what its runs take, so a later revision and a move
-// of the files are judged without it, as a node that has no room for it starts.
-func TestWhatANodeKeepsForProgramsRefusesNothing(t *testing.T) {
+// WHAT A NODE KEEPS FOR ITS COMPANY'S PROGRAMS, OR FOR ASK CREWLET'S BOX, REFUSES THAT
+// COMPANY NOTHING. Each is told apart as the node is sized, beside what its runs take, so
+// a later revision and a move of the files are judged without it, as a node that has no
+// room for it starts.
+func TestWhatANodeKeepsForItsCompanysOwnRefusesNothing(t *testing.T) {
 	t.Parallel()
 	boot, cfg := testBootstrap(t), parseCompany(t, boxCompanyDoc("direct", ""))
 	e := &Engine{boot: &boot, profile: boot.Profile("node-a"), cores: 4, gitCores: 2}
-	e.companyWork.Store(&companyWork{runs: cfg.HostRuns(), programs: true})
+	e.companyWork.Store(&companyWork{runs: cfg.HostRuns(), programs: true, assistant: true})
 	n := e.budgetNode(&boot)
 	run, _ := n.BoxFloor()
-	if !n.Programs || run == 0 {
-		t.Fatalf("a node whose company makes runs on it and brings programs is sized for %+v", n)
+	if !n.Programs || !n.Assistant || run == 0 {
+		t.Fatalf("a node whose company makes runs on it, brings programs and asks questions is sized for %+v", n)
 	}
 	lines, git, err := e.linesOn(&boot, n, nodememory.Memory{Bytes: 64 << 30}, true)
 	if err != nil {
@@ -446,21 +447,21 @@ func TestWhatANodeKeepsForProgramsRefusesNothing(t *testing.T) {
 		t.Fatal(err)
 	}
 	kept := *e.boxMemory.Load()
-	if lines.Programs == 0 || kept.programs != lines.Programs {
-		t.Fatalf("of a line of %d for them the node says %d", lines.Programs, kept.programs)
+	if lines.Programs == 0 || kept.programs != lines.Programs || lines.Assistant == 0 || kept.assistant != lines.Assistant {
+		t.Fatalf("of lines of %d and %d for them the node says %d and %d", lines.Programs, lines.Assistant, kept.programs, kept.assistant)
 	}
 
 	// Each on the least memory it does with where no line is kept for them.
 	revised := kept
-	revised.memory = kept.engine - kept.programs + run
+	revised.memory = kept.engine - kept.programs - kept.assistant + run
 	e.boxMemory.Store(&revised)
 	if err := e.boxesWanted(t.Context(), cfg); err != nil {
 		t.Errorf("a revision is refused for it: %v", err)
 	}
 	nats := config.StoreObjects{Backend: config.ObjectBackendNATS}
 	without := e.migrationBudget(nats)
-	without.Programs = false
-	e.boxMemory.Store(&boxMemory{memory: nodeFloor(t, without), programs: kept.programs})
+	without.Programs, without.Assistant = false, false
+	e.boxMemory.Store(&boxMemory{memory: nodeFloor(t, without), programs: kept.programs, assistant: kept.assistant})
 	if err := e.objectsFit(nats); err != nil {
 		t.Errorf("a move of the files is refused for it: %v", err)
 	}

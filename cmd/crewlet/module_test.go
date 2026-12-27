@@ -72,8 +72,8 @@ func moduleCmd(t *testing.T, n *moduleNode, typed string, args ...string) (strin
 const trackerDigest = "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 
 func offeredTracker() modulesapi.Offer {
-	a := moduleasks.Asks{Hosts: []string{"api.example.com"}, Secrets: []moduleasks.Secret{{Name: "key", Label: "API key"}, {Name: "token", Label: "Token", Agents: true}},
-		Box: []string{"TRACKER_TOKEN"}, Events: []moduleasks.Event{{Did: "Somebody commented", Told: []string{"Answer the comment."}, Wakes: []string{"a"}}}, Servers: []string{"tracker"},
+	a := moduleasks.Asks{Hosts: []string{"api.example.com"}, Links: []string{"app.example.com"}, Secrets: []moduleasks.Secret{{Name: "key", Label: "API key"}, {Name: "token", Label: "Token", Agents: true}},
+		Box: []string{"TRACKER_TOKEN"}, Git: []string{"git.example.com"}, Events: []moduleasks.Event{{Did: "Somebody commented", Told: []string{"Answer the comment."}, Wakes: []string{"a"}}}, Servers: []string{"tracker"},
 		Program: true, Accounts: true, Ends: true, Jobs: moduleasks.AllJobs, People: &moduleasks.People{Label: "Tracker user ID", Mention: "@[{id}]"},
 		Tools: []moduleasks.Tool{{Name: "comment", About: "Comment on an issue.", Writes: true}, {Name: "find", About: "Search."},
 			{Name: "drop", About: "Delete a space.", Writes: true, Asks: moduleasks.AsksEach, From: "Admin"}},
@@ -92,7 +92,9 @@ func TestAModuleIsInstalledOnlyOnAYes(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), "nothing was changed") || n.patched != "" {
 			t.Errorf("answering %q says %v and sends %q", typed, err, n.patched)
 		}
-		for _, want := range []string{"api.example.com", "API key, the company's", "Token, each agent's own", "TRACKER_TOKEN",
+		for _, want := range []string{"api.example.com", "Links people to pages at\n  app.example.com\n  Ask Crewlet may work on these sites in a person's browser",
+			"API key, the company's", "Token, each agent's own", "TRACKER_TOKEN",
+			"Signs git in, in each agent's box and as that agent, to", "git.example.com",
 			"comment: Comment on an issue.\n", "find: Search.\n",
 			"drop: Delete a space. An administrator allows each call. Only from the access Admin up.\n",
 			"issue_state: The state of an issue.", "Sites, as acme", "the deploy and dependency files of your repositories",

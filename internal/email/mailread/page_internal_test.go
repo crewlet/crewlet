@@ -16,12 +16,12 @@ var (
 	plain = pieces{
 		names: "a b blockquote button center div em font form h1 h2 i li marquee nobr object ol option p pre select small span " +
 			"table tbody td td th tr tr u ul x-y details noscript template",
-		whole: "<br>|<hr>|<img id=x>|<input id=y>|</br>|<g/>|<title>t</title>|<style>t</style>|<textarea><b>t</textarea>|<iframe><b>t</iframe>",
+		whole: "<br>|<hr>|<img id=x>|<input id=y>|<embed id=z>|</br>|<g/>|<title>t</title>|<style>t</style>|<textarea><b>t</textarea>|<iframe><b>t</iframe>",
 	}
 	drawn = pieces{
 		names: "a b blockquote div em font h1 li marquee nobr object p select small span table tbody td tr ul x-y " +
 			"desc foreignObject g g math mi svg svg svg template",
-		whole: "<br>|<hr>|<img id=x>|</br>|</p>|<svg/>|<g/>|<font color=red>|<![CDATA[t]]>",
+		whole: "<br>|<hr>|<img id=x>|<embed id=z>|</br>|</p>|<svg/>|<g/>|<font color=red>|<![CDATA[t]]>",
 	}
 )
 
@@ -187,6 +187,15 @@ func nodes(n *html.Node) (count, depth int) {
 // parser opens anew in it.
 func TestATreeStaysSmall(t *testing.T) {
 	t.Parallel()
+	// Nearly as many elements as may stand in one another, none of them ended.
+	var open strings.Builder
+	for i := range 450 {
+		fmt.Fprintf(&open, "<b id=n%d>", i)
+	}
+	p, tree := pageOf(t, "<p>"+open.String()+strings.Repeat("<p>x", 8_000))
+	if count, _ := nodes(tree); count > maxNodes || p.broken == "" {
+		t.Errorf("450 open elements and 8,000 paragraphs make %d nodes, and are said to be %q", count, p.broken)
+	}
 	random := rand.New(rand.NewPCG(3, 4))
 	grown := 0
 	for i := range 300 {

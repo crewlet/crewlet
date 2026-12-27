@@ -928,11 +928,14 @@ func reanchor(ctx context.Context, client *nodeClient, ask reanchorAsk, stdout i
 		Evicted    int                   `json:"void_of_evicted"`
 		NewestVoid *statelog.TailRecord  `json:"newest_void"`
 		ReadBefore *statelog.HeldRecord  `json:"read_before"`
-		Then       uint32                `json:"then"`
-		Over       uint32                `json:"over"`
-		Holders    []string              `json:"holders"`
-		HoldsMore  bool                  `json:"holds_more"`
-		Lost       statelog.HeldRecords  `json:"lost"`
+
+		Refused *statelog.RefusedWrites `json:"refused_behind"`
+
+		Then      uint32               `json:"then"`
+		Over      uint32               `json:"over"`
+		Holders   []string             `json:"holders"`
+		HoldsMore bool                 `json:"holds_more"`
+		Lost      statelog.HeldRecords `json:"lost"`
 
 		KeptOut []statelog.EvictedThere `json:"evicted"`
 	}
@@ -978,8 +981,11 @@ func reanchor(ctx context.Context, client *nodeClient, ask reanchorAsk, stdout i
 	case answer.Case == statelog.ReanchorReplaced && answer.Over == 0:
 		fmt.Fprintf(stdout, "The records that landed there and that no node of that generation applies are given up, "+
 			"as you accepted; the newest was %s.\n", *answer.Discarded)
+	case answer.Case == statelog.ReanchorPassed:
+		fmt.Fprintf(stdout, "The records it leaves out are applied on no node, as you accepted; the newest was %s.\n",
+			*answer.Discarded)
 	case answer.Case == statelog.ReanchorRecreated, answer.Case == statelog.ReanchorAbandoned,
-		answer.Case == statelog.ReanchorPassed, answer.Case == statelog.ReanchorReplaced:
+		answer.Case == statelog.ReanchorReplaced:
 		fmt.Fprintf(stdout, "The records in the generations it skips are applied on no node, as you "+
 			"accepted; the newest was %s.\n", *answer.Discarded)
 	default:
@@ -1003,6 +1009,15 @@ func reanchor(ctx context.Context, client *nodeClient, ask reanchorAsk, stdout i
 		}
 		fmt.Fprintf(stdout, "It also skips %s by evicted nodes, which evicting them gave up; the newest was %s.\n",
 			skips, *answer.NewestVoid)
+	}
+	if gone := answer.Refused; gone != nil {
+		least := ""
+		if gone.AtLeast {
+			least = "at least "
+		}
+		fmt.Fprintf(stdout, "It also leaves out %s%s by %s, written after generation %d was opened by nodes that hadn't "+
+			"read of it. Those writes were refused, so nobody loses them; the newest was %s.\n", least,
+			words.Count(gone.Records, "record", "records"), words.And(gone.Writers), gone.Opened, gone.Newest)
 	}
 	if answer.ReadBefore != nil {
 		fmt.Fprintf(stdout, "This node had read up to %s before its database was replaced. Its rows don't "+

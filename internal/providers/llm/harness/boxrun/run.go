@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	stdlog "log"
 	"net"
 	"net/http"
 	"strconv"
@@ -19,18 +18,19 @@ import (
 	"github.com/crewlet/crewlet/internal/providers/llm/harness/childrun"
 )
 
-// Run runs job's child in the box that start runs a command in, helper its end
-// there, and says what became of it, as [childrun.Run] does on this machine.
+// Run runs job's child in the box, its one run, and says what became of it, as
+// [childrun.Run] does on this machine. The box is gone once it returns.
 //
-// AN ERROR MEANS NO CHILD RAN: a box's end that never came up, a network found
-// open ([ErrOpen]), a harness that could not start. Whatever happened to a child
-// that did, a box lost under it too, is in the outcome, since by then the run may
-// have done something. Nothing of job's is called or read once Run has returned.
+// AN ERROR MEANS NO CHILD RAN: a box that was gone or found open by then ([ErrOpen]), a
+// harness that could not start. Whatever happened to a child that did, a box lost under it
+// too, is in the outcome, since by then the run may have done something. Nothing of job's
+// is called or read once Run has returned.
 //
 // ITS CONTEXT'S END ENDS THE CHILD, as there: the box's end is told, gives it the
 // grace, and answers with what it printed. One that says nothing within the grace
 // and [stopMargin] is given up.
-func Run(ctx context.Context, start Exec, helper Helper, job Job) (*Outcome, error) {
+func (b *Box) Run(ctx context.Context, job Job) (*Outcome, error) {
+	defer b.Close()
 	if err := job.check(); err != nil {
 		return nil, fmt.Errorf("%s was not started in a box: %w", job.Child.Binary, err)
 	}
@@ -47,67 +47,25 @@ func Run(ctx context.Context, start Exec, helper Helper, job Job) (*Outcome, err
 		}
 	}
 	defer endPuts()
-
-	inR, inW := io.Pipe()
-	outR, outW := io.Pipe()
-	out := bufio.NewReader(outR)
-	gone := make(chan struct{})
-	link := &streams{Reader: out, Writer: inW, close: sync.OnceValue(func() error {
-		close(gone)
-		return errors.Join(outR.Close(), inW.Close())
-	})}
-	// NOT THE RUN'S OWN CONTEXT: a run that is stopped is told so over the exec,
-	// which outlives it to bring back what the child printed.
-	execCtx, kill := context.WithCancel(context.WithoutCancel(ctx))
-	defer kill()
-	said, over := &tail{}, make(chan struct{})
-	var execErr error
-	go func() {
-		defer close(over)
-		execErr = start(execCtx, Command(Program), inR, outW, said)
-		_ = inR.Close()
-		_ = outW.Close()
-	}()
-	srv := &http.Server{
-		Handler: e.routes(), Protocols: plainHTTP2(), ErrorLog: stdlog.New(io.Discard, "", 0),
-		HTTP2: &http.HTTP2Config{MaxConcurrentStreams: maxAtOnce, MaxReceiveBufferPerStream: streamWindow,
-			MaxReceiveBufferPerConnection: linkWindow, SendPingTimeout: pingAfter, PingTimeout: pingWithin},
+	if err := b.give(e); err != nil {
+		return nil, fmt.Errorf("%s was not started in a box: %w", job.Child.Binary, err)
 	}
-	served := make(chan struct{})
-	var unhanded error
-	go func() {
-		defer close(served)
-		if unhanded = handHelper(out, inW, helper); unhanded != nil {
-			_ = link.Close()
-			return
-		}
-		_ = srv.Serve(newOneConn(link))
-	}()
-
-	lost := e.wait(over, gone)
+	lost := e.wait(b.over)
 	if !lost {
 		// IT LEAVES BY ITSELF: cut off before it heard that its last word was
 		// taken, it would say that it could not give it.
 		select {
-		case <-over:
+		case <-b.over:
 		case <-time.After(leaveWithin):
 		}
 	}
-	_ = srv.Close()
-	_ = link.Close()
-	kill()
-	<-over
-	<-served
+	b.Close()
 	endPuts()
 	e.leave()
-	if words := said.String(); words != "" && !lost {
+	if words := b.said.String(); words != "" && !lost {
 		log.WarnContext(ctx, "harness_box_said", "binary", job.Child.Binary, "said", words)
 	}
-	if unhanded != nil && !errors.Is(unhanded, io.EOF) && !errors.Is(unhanded, io.ErrClosedPipe) {
-		// Not merely that the box was gone, which its own error explains.
-		execErr = unhanded
-	}
-	return e.outcome(lost, execErr, said.String())
+	return e.outcome(lost, b.ended())
 }
 
 // handed is what the box's first command says once it has the helper.
@@ -154,6 +112,7 @@ func saidLine(from *bufio.Reader) (string, error) {
 func newEngineEnd(ctx context.Context, job Job, message jobMessage) *engineEnd {
 	e := &engineEnd{job: job, message: message, handed: make(chan struct{}), ended: make(chan struct{})}
 	e.ctx, e.giveUp = context.WithCancelCause(ctx)
+	e.answers = e.routes()
 	for range job.Copies {
 		e.copies = append(e.copies, map[string]int64{})
 	}
@@ -167,6 +126,8 @@ type engineEnd struct {
 	giveUp  context.CancelCauseFunc
 	job     Job
 	message jobMessage
+	// answers is every question of the box's end about this run.
+	answers http.Handler
 
 	// handed is closed as the job is given away, from when on a child may have
 	// run, and ended once the box said how the run ended.
@@ -186,7 +147,6 @@ type engineEnd struct {
 	putting atomic.Bool
 
 	mu             sync.Mutex
-	open           string
 	stdout, stderr []byte
 	kept           []byte
 	end            *endMessage
@@ -199,14 +159,12 @@ type engineEnd struct {
 	running sync.WaitGroup
 }
 
-// wait is until the box said how the run ended, or is lost: its exec ended or its
-// link was given up before it did, or it did not ask for the run, or say how a
-// stopped one ended, in time.
-func (e *engineEnd) wait(over, gone <-chan struct{}) (lost bool) {
+// wait is until the box said how the run ended, or is lost: it was over before it did, or
+// it did not ask for the run, or say how a stopped one ended, in time.
+func (e *engineEnd) wait(over <-chan struct{}) (lost bool) {
 	select {
 	case <-e.handed:
 	case <-over:
-	case <-gone:
 	case <-e.ctx.Done():
 	case <-time.After(askWithin):
 	}
@@ -216,12 +174,10 @@ func (e *engineEnd) wait(over, gone <-chan struct{}) (lost bool) {
 	select {
 	case <-e.ended:
 	case <-over:
-	case <-gone:
 	case <-e.ctx.Done():
 		select {
 		case <-e.ended:
 		case <-over:
-		case <-gone:
 		case <-time.After(e.job.Child.Grace + stopMargin):
 		}
 	}
@@ -255,12 +211,8 @@ func (e *engineEnd) leave() {
 	e.running.Wait()
 }
 
-// outcome is what became of the run. lost is a box that went before it said, exec
-// how its exec ended, and said its last words.
-func (e *engineEnd) outcome(lost bool, exec error, said string) (*Outcome, error) {
-	if e.open != "" {
-		return nil, fmt.Errorf("%w: %s", ErrOpen, e.open)
-	}
+// outcome is what became of the run. lost is a box that went before it said, for why.
+func (e *engineEnd) outcome(lost bool, why error) (*Outcome, error) {
 	stopped := context.Cause(e.ctx)
 	neverRan := lost && !closed(e.handed) || !lost && e.end.NotStarted != ""
 	if neverRan && stopped != nil {
@@ -269,24 +221,12 @@ func (e *engineEnd) outcome(lost bool, exec error, said string) (*Outcome, error
 	if neverRan && !lost {
 		return nil, errors.New(e.end.NotStarted)
 	}
-	if lost {
-		switch {
-		case exec == nil:
-			exec = errors.New("its command ended")
-		case errors.Is(exec, context.Canceled):
-			// [Run]'s own, which gave it up.
-			exec = errors.New("nothing was heard of it in time")
-		}
-		if said != "" {
-			exec = fmt.Errorf("%w (it said: %s)", exec, said)
-		}
-	}
 	if neverRan {
-		return nil, fmt.Errorf("the box did not ask for its run of %s: %w", e.job.Child.Binary, exec)
+		return nil, fmt.Errorf("the box did not ask for its run of %s: %w", e.job.Child.Binary, why)
 	}
 	out := &Outcome{}
 	if lost {
-		out.Result = childrun.Result{ExitCode: -1, Grace: e.job.Child.Grace, WaitErr: fmt.Errorf("its box was lost: %w", exec)}
+		out.Result = childrun.Result{ExitCode: -1, Grace: e.job.Child.Grace, WaitErr: fmt.Errorf("its box was lost: %w", why)}
 		if e.job.Keep != "" {
 			out.Unkept = out.WaitErr.Error()
 		}
@@ -337,15 +277,8 @@ func refuseTwice(w http.ResponseWriter) {
 	http.Error(w, "it was said already", http.StatusConflict)
 }
 
-// handJob gives the box its run, once, and only where its network is closed.
-func (e *engineEnd) handJob(w http.ResponseWriter, r *http.Request) {
-	if open := r.FormValue(openParam); open != "" {
-		e.mu.Lock()
-		e.open = open
-		e.mu.Unlock()
-		http.Error(w, ErrOpen.Error(), http.StatusForbidden)
-		return
-	}
+// handJob gives the box its run, once.
+func (e *engineEnd) handJob(w http.ResponseWriter, _ *http.Request) {
 	if !e.asked.CompareAndSwap(false, true) {
 		refuseTwice(w)
 		return

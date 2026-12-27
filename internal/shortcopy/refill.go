@@ -58,6 +58,12 @@ const (
 	// whose copy is short): one who only goes too fast never meets a refill.
 	settledFor = 2 * time.Minute
 
+	// inARow is how soon after the last one a start after a crash counts as in a row with it, from start to start: whoever
+	// is refused for such a node is offered a way past it. TWICE THE FIVE MINUTES that what starts a node again waits at
+	// most between two tries (internal/engineparent, and Kubernetes), so one that crashes within five each time counts on. BY
+	// LESS, two that crash every few minutes out of step would each be on a first one for hours.
+	inARow = 10 * time.Minute
+
 	// unledFor is how long a stream has nobody that leads it, with every member there,
 	// before that is said. An election takes 9 s at most, nats-server's longest timeout,
 	// and one that nobody wins is followed by the next.

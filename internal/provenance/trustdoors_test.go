@@ -152,6 +152,11 @@ var trustDoors = map[string]trustDoor{
 		"internal/assistant/catalog.TestBrowserOpenOpensOnlyAPublicSite",
 		"internal/assistant.TestASiteAskedAfterAPagesTextIsMarkedUntrusted",
 	}},
+	// The sentences of an installed module's file (ADR-0186).
+	"internal/assistant/plan/words.go:authoredTrust": {vendor, []string{
+		"internal/assistant/plan.TestAModulesSentencesAreFencedWhereverAPlanIsTold",
+		"internal/assistant.TestAModulesWordsReachTheModelOnlyAsItsAuthors",
+	}},
 	"internal/assistant/browserlook.go:earlierActsTrust": {vendor, []string{
 		"internal/assistant.TestAnActAfterACancelledActWaitsForARead",
 	}},

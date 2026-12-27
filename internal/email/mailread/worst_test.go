@@ -10,7 +10,10 @@ import (
 	"hash/crc32"
 	"io"
 	"maps"
+	"os"
+	"runtime/debug"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -111,19 +114,25 @@ func worst(t testing.TB, length int) map[string]func() []byte {
 	page := func(source func(length int) string) func() []byte { return letter("text/html; charset=utf-8", source) }
 	parts := func(body func(length int) string) func() []byte { return letter("multipart/mixed; boundary=b", body) }
 	return map[string]func() []byte{
-		"one line":                 letter("text/plain", func(n int) string { return strings.Repeat("a", n) }),
-		"one line in an old set":   letter("text/plain; charset=windows-1252", func(n int) string { return strings.Repeat("\x80", n) }),
-		"letters without width":    letter("text/plain; charset=utf-8", func(n int) string { return fill("a\u200b\U000e0041", n) }),
-		"quotes":                   letter("text/plain", func(n int) string { return fill("From: a\r\n> b\r\n", n) }),
-		"quote signs":              letter("text/plain", func(n int) string { return strings.Repeat(">", n) }),
-		"hosts":                    letter("text/plain; charset=utf-8", func(n int) string { return fill("p\u0430y.com ", n) }),
-		"signs that are no base64": letter("text/plain\r\nContent-Transfer-Encoding: base64", func(n int) string { return fill("!A", n) }),
-		"nothing but =":            letter("text/plain\r\nContent-Transfer-Encoding: quoted-printable", func(n int) string { return fill("= ", n) }),
-		"empty parts":              parts(func(n int) string { return fill("--b\r\n\r\n", n) }),
-		"empty files":              parts(func(n int) string { return fill("--b\r\nContent-Type: a/b\r\n\r\n", n) }),
-		"header lines":             parts(func(n int) string { return fill("--b\r\n"+strings.Repeat("a:\r\n", 20_000)+"\r\n", n) }),
+		"one line":               letter("text/plain", func(n int) string { return strings.Repeat("a", n) }),
+		"one line in an old set": letter("text/plain; charset=windows-1252", func(n int) string { return strings.Repeat("\x80", n) }),
+		"letters without width":  letter("text/plain; charset=utf-8", func(n int) string { return fill("a\u200b\U000e0041", n) }),
+		"quotes":                 letter("text/plain", func(n int) string { return fill("From: a\r\n> b\r\n", n) }),
+		"lines, every other one quoted": letter("text/plain\r\nContent-Transfer-Encoding: base64", func(n int) string {
+			return encoded([]byte(fill("a\n>\n", n*18/25)))
+		}),
+		"quote signs":                   letter("text/plain", func(n int) string { return strings.Repeat(">", n) }),
+		"hosts":                         letter("text/plain; charset=utf-8", func(n int) string { return fill("p\u0430y.com ", n) }),
+		"characters that are no base64": letter("text/plain\r\nContent-Transfer-Encoding: base64", func(n int) string { return fill("!A", n) }),
+		"nothing but =":                 letter("text/plain\r\nContent-Transfer-Encoding: quoted-printable", func(n int) string { return fill("= ", n) }),
+		"empty parts":                   parts(func(n int) string { return fill("--b\r\n\r\n", n) }),
+		"empty files":                   parts(func(n int) string { return fill("--b\r\nContent-Type: a/b\r\n\r\n", n) }),
+		"header lines":                  parts(func(n int) string { return fill("--b\r\n"+strings.Repeat("a:\r\n", 20_000)+"\r\n", n) }),
 		"names of files": parts(func(n int) string {
 			return fill("--b\r\nContent-Type: a/b"+strings.Repeat(";name=\u00e4", 11_000)+"\r\n\r\n", n)
+		}),
+		"a long name of a file beside many": parts(func(n int) string {
+			return fill("--b\r\nContent-Type: a/b;name="+strings.Repeat("a", 50_000)+strings.Repeat(";name=b", 7_000)+"\r\n\r\n", n)
 		}),
 		"boundaries of a hundred levels": func() []byte {
 			var b strings.Builder
@@ -215,7 +224,7 @@ func worst(t testing.TB, length int) map[string]func() []byte {
 		}),
 		"links behind a long base": page(func(n int) string {
 			var b strings.Builder
-			b.WriteString("<base href='https://example.com/" + strings.Repeat("a", min(1_000_000, n/4)) + "/'>")
+			b.WriteString("<base href='https://example.com/" + fill("a/", min(1_000_000, n/4)) + "'>")
 			for i := range 32_000 {
 				fmt.Fprintf(&b, "<a href=%d>x</a>", i)
 			}
@@ -280,6 +289,34 @@ func worst(t testing.TB, length int) map[string]func() []byte {
 			}
 			return "<style>" + b.String()
 		}),
+		"layers in layers": page(func(n int) string {
+			var b strings.Builder
+			for i := 0; b.Len() < n-5_000; i++ {
+				b.WriteString("@layer x" + strconv.Itoa(i) + strings.Repeat(".a", 2_000) + ";")
+			}
+			return "<style>" + b.String()
+		}),
+		"rules in a long list of selectors": page(func(n int) string {
+			return "<style>" + strings.Repeat("a,", 9_999) + "a{" + fill("b{}", n-25_000)
+		}),
+		"variables of many tokens": page(func(n int) string {
+			var b strings.Builder
+			for i := 0; b.Len() < n-2_000; i++ {
+				fmt.Fprintf(&b, "--a%d:%s;", i, strings.Repeat(",", 990))
+			}
+			return "<style>:root{" + b.String()
+		}),
+		"rules of many lines": page(func(n int) string {
+			one := "a{top:1px;left:1px;right:1px;bottom:1px;width:1px;height:1px;color:red;zoom:1;clip:auto;scale:1;filter:none;margin:1px;padding:1px;inset:1px}"
+			return "<style>" + fill(one, n-7)
+		}),
+		"colors of a gradient": page(func(n int) string {
+			return "<style>" + fill("a{background:linear-gradient("+strings.Repeat("red,", 490)+"red)}", n-7)
+		}),
+		"words that a style writes in pieces": page(func(n int) string {
+			one := "p::before{content:" + strings.Repeat("'"+strings.Repeat("a", 1_000)+"' ", 490) + "}"
+			return "<style>" + fill(one, n-10)
+		}),
 		"variables that name each other": page(func(n int) string {
 			var b strings.Builder
 			for i := range 9 {
@@ -290,9 +327,12 @@ func worst(t testing.TB, length int) map[string]func() []byte {
 		"words that a style writes": page(func(n int) string {
 			return "<style>p::before{content:'" + strings.Repeat("a ", 50_000) + "'}</style>" + fill("<p>x", n-100_100)
 		}),
-		"braces":    page(func(n int) string { return "<style>" + fill("@media screen{", n-7) }),
-		"comments":  page(func(n int) string { return fill("<!--", n) }),
-		"drawings":  page(func(n int) string { return fill("<svg><style>x</style><p>x", n) }),
+		"braces":   page(func(n int) string { return "<style>" + fill("@media screen{", n-7) }),
+		"comments": page(func(n int) string { return fill("<!--", n) }),
+		"drawings": page(func(n int) string { return fill("<svg><style>x</style><p>x", n) }),
+		"a style in a drawing, in pieces": page(func(n int) string {
+			return "<svg><style>" + fill(strings.Repeat("a", 30)+"<g/>", n-12)
+		}),
 		"templates": page(func(n int) string { return fill("<template><td>x", n) }),
 		"choices":   page(func(n int) string { return fill("<select><option label=x>x</select>", n) }),
 		"pictures":  page(func(n int) string { return fill("<img>", n) }),
@@ -312,7 +352,10 @@ func worst(t testing.TB, length int) map[string]func() []byte {
 		},
 		"a zip with too many files": func() []byte { return withFile("a.zip", bomb(t, length/440, "%d", "", 1)) },
 		"a zip with a long page": func() []byte {
-			return withFile("a.zip", zipOf(t, map[string]string{"a.html": fill("&amp; on\t<p>", 2*length-1<<20)}))
+			return withFile("a.zip", zipOf(t, map[string]string{"a.html": fill("&amp; on\t<p>", length-1<<20)}))
+		},
+		"a long page as a file, in UTF-16": func() []byte {
+			return withFile("a.html", []byte("\xff\xfe"+fill("\x00\x4e", length*2/3)))
 		},
 		"a long page as a file": func() []byte { return withFile("a.html", []byte(fill("&amp; on\t<p>", length*2/3))) },
 	}
@@ -342,7 +385,7 @@ func TestWorstMessages(t *testing.T) {
 // first, in full length.
 func TestAMillionOfOneThing(t *testing.T) {
 	t.Parallel()
-	t.Run("signs in a line", func(t *testing.T) {
+	t.Run("letters in a line", func(t *testing.T) {
 		t.Parallel()
 		m := mailread.Read(letterOf(mailread.MaxMessage, "text/plain", func(n int) string { return strings.Repeat("a", n) }))
 		if !strings.HasSuffix(m.Text, "a\n\n\u27e6cut, about 24.9 MiB more\u27e7") || m.Validate() != nil {
@@ -365,15 +408,34 @@ func TestAMillionOfOneThing(t *testing.T) {
 	})
 }
 
-// BenchmarkWorstMessages is where the package doc has its numbers from.
+// BenchmarkWorstMessages is where the package doc has its numbers from: how long each takes, and
+// the most memory that a process has which reads it once (with -benchtime=1x), the message in it.
 func BenchmarkWorstMessages(b *testing.B) {
-	for name, build := range worst(b, mailread.MaxMessage) {
+	all := worst(b, mailread.MaxMessage)
+	for _, name := range slices.Sorted(maps.Keys(all)) {
 		b.Run(strings.ReplaceAll(name, " ", "-"), func(b *testing.B) {
-			message := build()
-			b.ReportAllocs()
+			message := all[name]()
+			debug.FreeOSMemory()
+			peak()
 			for b.Loop() {
 				mailread.Read(message)
 			}
+			b.ReportMetric(peak(), "MB")
 		})
 	}
+}
+
+// peak is the most memory that this process had since it was asked last, in MB, or 0 where the
+// system does not say (VmHWM and clear_refs, proc_pid_status(5) and proc_pid_clear_refs(5)).
+func peak() (mb float64) {
+	status, err := os.ReadFile("/proc/self/status")
+	if err != nil || os.WriteFile("/proc/self/clear_refs", []byte("5"), 0) != nil {
+		return 0
+	}
+	if _, most, ok := strings.Cut(string(status), "VmHWM:"); ok {
+		if _, err := fmt.Sscan(most, &mb); err != nil {
+			return 0
+		}
+	}
+	return mb / 1024
 }

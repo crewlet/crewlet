@@ -160,6 +160,16 @@
 // boxes then wait for what they take (internal/sandbox's BoxBudget counts what others
 // hold), and where the memory runs out, the kernel ends one of them before the engine.
 //
+// # Ask Crewlet's box
+//
+// Ask Crewlet answers from a container of its own beside the engine (internal/sandbox's
+// RunClosed), and somebody is waiting for the answer, so its memory is not the agents':
+// their runs would fill it, and a question that waited behind one would wait for as long
+// as an agent works. The line is ONE box's, whichever model answers: two questions at the
+// same moment are rare, and the second takes room that the agents leave free or is
+// answered without a box. It is kept as the programs' is, by a node whose first company
+// answers in a box there, and given up where the node is too small for it.
+//
 // # The answers in flight
 //
 // Every payload answer the node builds for a peer, and every collection of a
@@ -183,6 +193,11 @@ import (
 	"github.com/crewlet/crewlet/internal/sandbox/executor"
 	"github.com/crewlet/crewlet/internal/store"
 )
+
+// AssistantBox is what the box that Ask Crewlet answers one question from may hold: its
+// harness, some 150 MiB at one turn, the files that its model works on, which are the box's
+// memory too, and what the commands of its model take.
+const AssistantBox int64 = 512 << 20
 
 // Lines is what a node keeps of its memory beside Gitlet's transfers, serving
 // share and background budget, each line in bytes.
@@ -224,6 +239,9 @@ type Lines struct {
 	// Programs is the processes that run its modules' programs
 	// ([modulehost.MemoryOf]), outside the runtime. Zero on a node that runs none.
 	Programs int64
+	// Assistant is the box that Ask Crewlet answers a question from ([AssistantBox]),
+	// outside the runtime. Zero on a node that makes none.
+	Assistant int64
 	// ReadingBudget is the most bytes the readings of its runs hold at once,
 	// inside Runtime: the readings' floor and a typical reading for each of
 	// Readings past its one, of what is past the floors ([Node.WithSets]);
@@ -306,6 +324,9 @@ type Node struct {
 	// Programs is whether its company's modules bring programs
 	// (config.Company.RunsPrograms).
 	Programs bool
+	// Assistant is whether it answers its company's questions from a box of its own
+	// making (config.Company.AssistantBoxes).
+	Assistant bool
 	// LiveAdvancesAtMost is the most reads of its live readings may redact at
 	// once, and LiveAdvancesAtMostBy what bounds it
 	// (executor.LiveAdvancesAtMost); [Node.WithSets] keeps as many as its
@@ -599,6 +620,9 @@ func (n Node) at(memory int64, readSlots, advances, restores int) Lines {
 	if n.Programs {
 		l.Programs = modulehost.MemoryOf(memory)
 	}
+	if n.Assistant {
+		l.Assistant = AssistantBox
+	}
 	l.Boxes = n.boxes(memory, l.Kept(), readSlots)
 	return l
 }
@@ -609,15 +633,15 @@ const AnswersLine = queue.AnswerBudgetBytes * 10 / 9
 // Kept is what the node keeps beside Gitlet before sizing its lanes and its
 // background budget: every line.
 func (l Lines) Kept() int64 {
-	return l.Runtime + l.Answers + l.PageCache + l.ReadLane + l.Serving + l.Rebuild + l.Parent + l.Programs + l.Boxes
+	return l.Runtime + l.Answers + l.Serving + l.Outside()
 }
 
 // Outside is what of the lines the node holds outside the Go runtime: the
 // page cache, the read lane, the stores' rebuilds, the engine's parent process,
-// its modules' programs and the boxes' harness runs, which the limit takes out
-// beside git's transfers and background budget.
+// its modules' programs, Ask Crewlet's box and the boxes' harness runs, which the
+// limit takes out beside git's transfers and background budget.
 func (l Lines) Outside() int64 {
-	return l.PageCache + l.ReadLane + l.Rebuild + l.Parent + l.Programs + l.Boxes
+	return l.PageCache + l.ReadLane + l.Rebuild + l.Parent + l.Programs + l.Assistant + l.Boxes
 }
 
 // Limit is the Go runtime's memory limit on a node of memory bytes of which

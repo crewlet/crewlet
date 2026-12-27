@@ -237,8 +237,10 @@ type Provider struct {
 	// ([Provider.openGate]): the entry's, whichever of its runs met it.
 	toldUnread *sync.Map
 
-	// box is where the provider's runs go, nil for this machine ([Provider.Boxed]).
-	box *Box
+	// box is where the provider's runs go, nil for this machine ([Provider.Boxed]), and
+	// boxNeeds what it has to have for them.
+	box      *Box
+	boxNeeds BoxNeeds
 
 	// now is the clock the bench is read against — time.Now, and a fixed
 	// clock in the suite, which has to watch a window end without waiting
@@ -553,7 +555,7 @@ func (p *Provider) complete(ctx context.Context, req llm.Request) (*llm.Completi
 	if p.box != nil {
 		dir = p.box.Files.Dir
 		if boxed, err = p.inBox(checkout, gate, given); err != nil {
-			return nil, p.fail(llm.KindFatal, fmt.Errorf("%w: %w", ErrNoBox, err))
+			return nil, p.fail(llm.KindFatal, &NoBoxError{Cause: err})
 		}
 	}
 	in := invocation{
@@ -754,11 +756,10 @@ func (p *Provider) complete(ctx context.Context, req llm.Request) (*llm.Completi
 		// the next member is no answer to, so it is fatal. A harness that DID run
 		// comes back as a result whatever happened to it, and [completion]
 		// classifies it by what that was.
-		nothingRan := llm.ErrNotRunnable
 		if boxed != nil {
-			nothingRan = ErrNoBox
+			return nil, p.fail(llm.KindFatal, &NoBoxError{Cause: err})
 		}
-		return nil, p.fail(llm.KindFatal, fmt.Errorf("%w: %w", nothingRan, err))
+		return nil, p.fail(llm.KindFatal, fmt.Errorf("%w: %w", llm.ErrNotRunnable, err))
 	}
 	log.DebugContext(ctx, "harness_call", "provider", p.key, "agent", p.harness, "model", p.model,
 		"seat", seat, "exit", res.ExitCode, "elapsed_ms", time.Since(started).Milliseconds())

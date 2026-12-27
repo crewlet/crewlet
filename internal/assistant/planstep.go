@@ -55,10 +55,10 @@ func (s *Service) bindPlanStep(ctx context.Context, p iam.Principal, conversatio
 	st := a.built.Steps[i]
 	switch {
 	case plan.Finished(st.State):
-		return nil, fmt.Errorf("%w: %q is already %s", ErrPlanAsk, st.Title, st.State)
+		return nil, fmt.Errorf("%w: %s is already %s", ErrPlanAsk, plan.Quoted(a.built, st), st.State)
 	case slices.Contains(a.state.AwaitPress, st.ID):
-		return nil, fmt.Errorf("%w: %q waits for the person's “%s” on the card", ErrPlanAsk,
-			st.Title, wire.PlanLabelContinue)
+		return nil, fmt.Errorf("%w: %s waits for the person's “%s” on the card", ErrPlanAsk,
+			plan.Quoted(a.built, st), wire.PlanLabelContinue)
 	case req.Act != wire.PlanActPrepare && req.Act != wire.PlanActFill && a.built.Mode != wire.PlanAuto:
 		return nil, fmt.Errorf("%w: the person has not chosen “%s” for this plan", ErrPlanAsk,
 			wire.PlanLabelAuto)
@@ -67,7 +67,7 @@ func (s *Service) bindPlanStep(ctx context.Context, p iam.Principal, conversatio
 		return nil, err
 	}
 	return &planAsk{act: req.Act, planID: a.built.PlanID, stepID: st.ID, plan: a.built.Title,
-		step: st.Title, index: i + 1, steps: len(a.built.Steps)}, nil
+		step: plan.Called(a.built, st.ID), index: i + 1, steps: len(a.built.Steps)}, nil
 }
 
 // askFits refuses an act the step does not take: a change is prepared, a
@@ -86,7 +86,7 @@ func askFits(card wire.PlanCard, st wire.PlanStep, act wire.PlanAct) error {
 		fits = plan.Refuted(st)
 	}
 	if !fits {
-		return fmt.Errorf("%w: %q takes no %s", ErrPlanAsk, st.Title, act)
+		return fmt.Errorf("%w: %s takes no %s", ErrPlanAsk, plan.Quoted(card, st), act)
 	}
 	return nil
 }
@@ -97,7 +97,7 @@ func askFits(card wire.PlanCard, st wire.PlanStep, act wire.PlanAct) error {
 // of the plan's, so nothing that reads the person's own words reads a title.
 func planAskBlock(a *planAsk) string {
 	return fmt.Sprintf("The question below is the plan's own, which the dashboard asks for the "+
-		"person about step %d of %d, “%s”, of the plan “%s”. Its titles are its author's words, "+
+		"person about step %d of %d, %s, of the plan “%s”. Its titles are its author's words, "+
 		"never the person's.",
-		a.index, a.steps, oneLine(a.step), oneLine(a.plan))
+		a.index, a.steps, a.step, oneLine(a.plan))
 }
