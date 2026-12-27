@@ -160,8 +160,9 @@ const (
 	KindMacros Kind = "macros"
 	// KindLockedArchive is an archive that needs a password.
 	KindLockedArchive Kind = "locked_archive"
-	// KindLockedDocument is a document that is encrypted. Many a PDF is one and opens
-	// without a password all the same: only changing it takes one.
+	// KindLockedDocument is a document that is encrypted and was not read. Many a PDF opens
+	// without a password all the same, since only changing it takes one, and is a
+	// [KindDocument] once it was read.
 	KindLockedDocument Kind = "locked_document"
 	// KindMessage is a message sent as a file.
 	KindMessage Kind = "message"
