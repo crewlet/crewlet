@@ -253,14 +253,10 @@ func Early(err error) bool {
 // TakesAway reports whether a fetch that failed with err met the vendor's clear no, at
 // whichever request of it: who asks is refused, may not ask, or asks for what is no
 // longer there, by the definition's own words for an answer. What the vendor issued
-// before is then good no more.
-//
-// ALL ELSE SAYS NOTHING OF THAT. A page is no vendor's word whatever its status, since
-// a proxy or a portal on the way answers with one, and an app's API does not.
+// before is then good no more. ALL ELSE SAYS NOTHING OF THAT.
 func TakesAway(err error) bool {
 	no, ok := errors.AsType[*Error](err)
-	return ok && !no.page && !Early(err) &&
-		(no.Outcome == module.Refused || no.Outcome == module.Forbidden || no.Outcome == module.Gone)
+	return ok && no.clear() && !Early(err)
 }
 
 // Passes reports whether a fetch that failed with err may bring a credential later with

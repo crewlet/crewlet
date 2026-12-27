@@ -55,7 +55,8 @@ func unsent(format string, args ...any) error { return &Unsent{Why: fmt.Sprintf(
 //
 // IT ANSWERS WHATEVER THE VENDOR SAID, a no included: what a no means to the
 // question is the program's to say. An error is a request that got no answer, a
-// [module.Missing], or an [Unsent].
+// [module.Missing], an [Unsent], or the vendor's no to the credential that it was to be
+// signed with ([Unissued]).
 func (c *Caller) Pass(ctx context.Context, r Passed) (*Answer, error) {
 	answer, err := c.pass(ctx, r, true)
 	if answer != nil {

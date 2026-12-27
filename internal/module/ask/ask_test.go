@@ -42,6 +42,9 @@ type bench struct {
 	got    []string // each request the vendor got: method, address, who signed it
 	answer http.HandlerFunc
 	cut    error // what the line says once a request is on it, where it breaks
+
+	// settling says that a change of the agents is still being applied there.
+	settling bool
 }
 
 // line is the way to the bench's vendor.
@@ -98,7 +101,8 @@ func benchOf(t *testing.T, file []byte) *bench {
 		return v, ok, nil
 	}
 	sender, err := call.New(call.Options{Definition: d, Connection: "meter_eu", Stored: read,
-		HTTP: &http.Client{Transport: line{bench: b, to: httpxtest.InProcess(t, b).Transport}}})
+		NotYet: func(context.Context, string) (bool, error) { return b.settling, nil },
+		HTTP:   &http.Client{Transport: line{bench: b, to: httpxtest.InProcess(t, b).Transport}}})
 	if err != nil {
 		t.Fatal(err)
 	}
