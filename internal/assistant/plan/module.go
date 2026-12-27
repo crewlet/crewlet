@@ -113,7 +113,10 @@ func filled(text vendortext.Text, form []setup.Requirement) vendortext.Text {
 // the vendor needs of Crewlet, which there is once the connection is made, and
 // the agents last.
 func moduleGuide(s Setup) []setup.Step {
-	guide := atVendorOf(s.Module, s.Prepare)
+	guide := s.Module.atVendor(vendorStep, "Prepare the connection", s.Prepare)
+	if len(guide) > 0 {
+		guide[0].Yields = TakesFile(s.Requirements)
+	}
 	form := setup.Step{ID: "form"}
 	for _, r := range s.Requirements {
 		if toFill(r, s.Requirements) {
@@ -131,7 +134,7 @@ func moduleGuide(s Setup) []setup.Step {
 		}
 	}
 	guide = append(guide, form)
-	guide = append(guide, atVendorOf(s.Module, s.Module.Announce)...)
+	guide = append(guide, s.Module.atVendor(eventsStep, "Let its events reach Crewlet", s.Module.Announce)...)
 	return append(guide, setup.Step{ID: AgentsOnStep, Title: "Turn agents on", Where: setup.Here, PerAgent: true,
 		Text: vendortext.Plain("Choose on the Agents tab who uses it."), Optional: len(s.Seats) == 0})
 }
@@ -142,28 +145,73 @@ func toFill(r setup.Requirement, all []setup.Requirement) bool {
 	return r.Required && asked(r, all)
 }
 
-// atVendorOf are steps of a module's file, each at the vendor: the file has no
-// other place to send anybody.
-func atVendorOf(m *Module, steps []setup.Step) []setup.Step {
-	out := slices.Clone(steps)
-	for i := range out {
-		out[i].Where = m.Title
+// A module's own steps in a guide: what its file has done at the vendor before a
+// form is filled, and once there is something for the vendor to send events to.
+const (
+	vendorStep = "setup"
+	eventsStep = "events"
+)
+
+// atVendor is what a module's file has done at its vendor in one go, called title, or
+// none where the file has nothing done there. ONE STEP, HOWEVER MANY SENTENCES: they
+// are said of one page after the other, so whoever takes them, a run in the person's
+// browser included, goes on where the last one left off.
+func (m *Module) atVendor(id, title string, words []setup.Step) []setup.Step {
+	if len(words) == 0 {
+		return nil
+	}
+	return []setup.Step{{ID: id, Title: title, Where: m.Title}}
+}
+
+// words are the steps of a module's file that the guide's step takes, none for a
+// step of the engine's own.
+func (s Setup) words(step string) []setup.Step {
+	switch {
+	case s.Module == nil:
+		return nil
+	case step == vendorStep:
+		return s.Prepare
+	case step == eventsStep:
+		return s.Module.Announce
+	}
+	return nil
+}
+
+// announced reports whether step is the one the vendor's events wait for: nothing
+// the setup answers says whether it was taken, a later step done included.
+func (s Setup) announced(step string) bool { return s.Module != nil && step == eventsStep }
+
+// sentences are what words say, and linksOf the pages they link.
+func sentences(words []setup.Step) []string {
+	var out []string
+	for _, w := range words {
+		out = append(out, w.Text.String())
 	}
 	return out
 }
 
-// announced reports whether step is one the vendor's events wait for: nothing
-// the setup answers says whether it was taken, a later step done included.
-func (s Setup) announced(step string) bool {
-	return s.Module != nil && slices.ContainsFunc(s.Module.Announce, func(g setup.Step) bool { return g.ID == step })
+func linksOf(words []setup.Step) []string {
+	var out []string
+	for _, w := range words {
+		out = append(out, w.Text.URLs()...)
+	}
+	return out
 }
 
-// authored reports whether step of the guide is one a module's file words. BY WHERE THE
-// STEP CAME FROM, never by the place it names: that is the module's title, which its
-// author chose too.
-func (s Setup) authored(step string) bool {
-	return s.announced(step) ||
-		s.Module != nil && slices.ContainsFunc(s.Prepare, func(g setup.Step) bool { return g.ID == step })
+// TakesFile is the box of form that a file made at the vendor goes to: the one
+// secret somebody has to fill that comes as a file, "" for none or several, where
+// nothing says which one a download is.
+func TakesFile(form []setup.Requirement) string {
+	field := ""
+	for _, r := range form {
+		if toFill(r, form) && r.Kind == setup.KindSecret && r.Shape.Accept() != "" {
+			if field != "" {
+				return ""
+			}
+			field = r.Field
+		}
+	}
+	return field
 }
 
 // address is the address of Crewlet's own a person gives the vendor, to copy;
@@ -191,21 +239,40 @@ func ownSteps(in Input) (before, after []step) {
 	if in.Agent != nil {
 		row = in.Agent(own.Handle, in.Seat.Name)
 	}
-	for _, g := range atVendorOf(in.Setup.Module, own.Module.Steps) {
-		before = append(before, step{PlanStep: wire.PlanStep{ID: ownStepID(*in.Seat, g.ID), Title: titleOf(g),
-			Authored: true, Where: g.Where, Kind: wire.PlanOutside, Open: &form}, required: true, guided: true})
+	who := in.Seat.Name
+	for _, g := range in.Setup.Module.atVendor(vendorStep, "Prepare "+who, own.Module.Steps) {
+		s := ownStep(in, g, own.Module.Steps, &form)
+		if field := TakesFile(own.Requirements); field != "" && s.Browser != nil {
+			s.Browser.Upload, s.Browser.Field, s.Browser.Seat = ownStepID(*in.Seat, field), field, own.Handle
+		}
+		s.guided = true
+		before = append(before, s)
 	}
 	for _, r := range own.Requirements {
 		if !toFill(r, own.Requirements) {
 			continue
 		}
 		s := fieldStep(in, r, in.Setup.Name())
-		s.ID, s.Title, s.Open = ownStepID(*in.Seat, r.Field), r.Label+" for "+in.Seat.Name, &form
+		s.ID, s.Title, s.Open = ownStepID(*in.Seat, r.Field), r.Label+" for "+who, &form
 		before = append(before, s)
 	}
-	for _, g := range atVendorOf(in.Setup.Module, own.Module.Announce) {
-		after = append(after, step{PlanStep: wire.PlanStep{ID: ownStepID(*in.Seat, g.ID), Title: titleOf(g),
-			Authored: true, Where: g.Where, Kind: wire.PlanOutside, Copy: address(own.PublicURL), Open: &row}, required: true})
+	for _, g := range in.Setup.Module.atVendor(eventsStep, "Let "+who+"'s events reach Crewlet", own.Module.Announce) {
+		s := ownStep(in, g, own.Module.Announce, &row)
+		s.Open, s.Copy = &row, address(own.PublicURL)
+		after = append(after, s)
 	}
 	return before, after
+}
+
+// ownStep is g as the goal's agent takes it: worked at the page its words link, with
+// the page of Crewlet's that shows them all where that one is not enough.
+func ownStep(in Input, g setup.Step, words []setup.Step, shown *wire.Link) step {
+	links := linksOf(words)
+	s := step{PlanStep: wire.PlanStep{ID: ownStepID(*in.Seat, g.ID), Title: g.Title, Says: sentences(words),
+		Where: g.Where, Kind: wire.PlanOutside, Outside: pageOf(in, in.Setup.Kind, links)}, required: true}
+	s.Browser = BrowserOf(in.Vendors, s.Outside, "")
+	if s.Outside == nil || len(links) > 1 {
+		s.Open = shown
+	}
+	return s
 }

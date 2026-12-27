@@ -155,13 +155,18 @@ type Binder interface {
 	// targets and what the person may read, in its canonical form.
 	Check(ctx context.Context, spec map[string]any) (map[string]any, error)
 	// Upload reports whether step's page takes a file integration's vendor
-	// gives, as the engine reads that page's setup: an agent's identity
-	// sheet that takes one file (identity, field ""), or the setup form's
-	// file field.
-	Upload(ctx context.Context, integration string, step wire.PlanStep) (field string,
-		identity *wire.PlanBrowserIdentity, ok bool)
+	// gives, and where it does, as the engine reads that page's setup.
+	Upload(ctx context.Context, integration string, step wire.PlanStep) (FileTarget, bool)
 	// Available refuses a kind this build cannot bind yet.
 	Available(kind wire.PlanStepKind) error
+}
+
+// FileTarget is where a page takes a file: Field of the setup form, or of the form
+// Seat, an agent's handle, has at an installed module; or an agent's Identity on its
+// own sheet, which takes one file.
+type FileTarget struct {
+	Field, Seat string
+	Identity    *wire.PlanBrowserIdentity
 }
 
 // Goal is what a goal plan's card is composed from.
@@ -338,7 +343,7 @@ func ChangedSince(then, now wire.PlanCard) []string {
 
 // fingerprint is a bound step's identity for a revision: what it does,
 // never where it stands. A browser step does where its file goes too (the
-// step, form field and identity [uploads] binds by the steps' order), so a
+// step, form field, agent and identity [uploads] binds by the steps' order), so a
 // reorder that re-points a key is a change that waits for the person's
 // press, and one to a step that happened is refused.
 func fingerprint(s wire.PlanStep) string {
@@ -360,7 +365,7 @@ func fingerprint(s wire.PlanStep) string {
 		p.Tool, p.Args = s.Change.Tool, s.Change.Args
 	}
 	if b := s.Browser; b != nil {
-		p.Upload, p.Field = b.Upload, b.Field
+		p.Upload, p.Field, p.Seat = b.Upload, b.Field, b.Seat
 		if b.Identity != nil {
 			p.Seat, p.Lane = b.Identity.Seat, b.Identity.Lane
 		}
@@ -449,14 +454,15 @@ func uploads(ctx context.Context, b Binder, steps []wire.PlanStep, kept map[stri
 		}
 		// ITS OWN BINDING, never one a carried step shares with its card.
 		fresh := *s.Browser
-		fresh.Upload, fresh.Field, fresh.Identity = "", "", nil
+		fresh.Upload, fresh.Field, fresh.Seat, fresh.Identity = "", "", "", nil
 		s.Browser = &fresh
 		for _, later := range steps[i+1:] {
 			if claimed[later.ID] {
 				continue
 			}
-			if field, identity, ok := b.Upload(ctx, s.Outside.Integration, later); ok {
-				s.Browser.Upload, s.Browser.Field, s.Browser.Identity = later.ID, field, identity
+			if to, ok := b.Upload(ctx, s.Outside.Integration, later); ok {
+				s.Browser.Upload, s.Browser.Field = later.ID, to.Field
+				s.Browser.Seat, s.Browser.Identity = to.Seat, to.Identity
 				claimed[later.ID] = true
 				break
 			}
