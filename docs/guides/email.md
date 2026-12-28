@@ -28,7 +28,8 @@ An administrator can do most of this on a page of the dashboard, **Company › I
 | Stop it at once, and let it go on | **Stop email**, **Let email go on** | `crewlet email stop`, `crewlet email resume` |
 | See what came and went, and change the budgets | the page itself, and **Edit** beside **Budgets** | `crewlet email status`, `crewlet config import company.yaml` |
 | List systems and sign-ups, or give one agent a budget of its own | **Settings › Configuration** | `crewlet config import company.yaml` |
-| Try the two models, read emails and erase them | not there | `crewlet email eval`, `crewlet email list`, `crewlet email erase` |
+| Read an agent's emails, and erase them | the tab **Mail** on the agent's page | `crewlet email list`, `crewlet email show`, `crewlet email erase` |
+| Try the two models | not there | `crewlet email eval` |
 
 Where [another system writes the settings](../concepts/configuration.md#managed-configuration), the page shows them and can't change them. **Stop email** works there too.
 

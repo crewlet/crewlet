@@ -435,12 +435,12 @@ A fifth of the file store: of what the fleet's own bucket [reserves](object-stor
 
 ## Who can read it
 
-An agent's email is read by the people who read [what it did](identity-and-access.md): whoever leads it, and administrators. [`crewlet email list`](../reference/cli.md#crewlet-email) and [`GET /email/messages`](../reference/api-endpoints.md#agents-email) show what an agent got and sent, and every agent's together to an administrator:
+An agent's email is read by the people who read [what it did](identity-and-access.md): whoever leads it, and administrators. They have a tab **Mail** on the agent's page of the dashboard, which nobody else sees: the agent's address to copy, and its conversations, the newest first. While email is off the tab is gone, but for an administrator where emails of the agent are still kept. [`crewlet email list`](../reference/cli.md#crewlet-email) and [`GET /email/messages`](../reference/api-endpoints.md#agents-email) show the same, and every agent's together to an administrator. You see
 
 - whom Crewlet took the other side for, one of your people, a system, a site or an outsider, and what proves it;
 - how far each email got, and why. Of a refused one that is the rule that refused it, or the word of the checks. Beside that there are its writer, its subject and when it came: what it says is never kept.
 
-Whoever was refused by the checks has a few signs from their own mail program, such as `Ref 7K2F-9XQ1`. By those you find the email (`-ref`), who wrote it and what the checks said. To look for an address you don't put it in a URL, which every proxy on the way writes down: the command and the API send it in a body.
+Whoever was refused by the checks has a few signs from their own mail program, such as `Ref 7K2F-9XQ1`. By those you find the email (`-ref`), who wrote it and what the checks said. To look for an address you don't put it in a URL, which every proxy on the way writes down: the dashboard asks over its socket, and the command and the API send it in a body.
 
 One email is shown as plain text, in the very words that the agent got or wrote. The email as it came is a download, for people only: it is a stranger's file, so Crewlet never shows it as a page, and you open it only with a program that such a file can't harm.
 
@@ -448,7 +448,7 @@ One email is shown as plain text, in the very words that the agent got or wrote.
 
 ## Erasing
 
-An administrator erases emails for good with [`crewlet email erase`](../reference/cli.md#crewlet-email) or [`POST /email/erase`](../reference/api-endpoints.md#agents-email), with a recent proof, as with messages of the [chat](chatlet.md):
+An administrator erases emails for good, with a recent proof, as with messages of the [chat](chatlet.md). The first three are on the **Mail** tab of any agent, and all of them go with [`crewlet email erase`](../reference/cli.md#crewlet-email) and [`POST /email/erase`](../reference/api-endpoints.md#agents-email):
 
 | What | When |
 |---|---|
