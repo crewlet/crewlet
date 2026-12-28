@@ -605,11 +605,11 @@ Each server with [the role](#the-role) can be a mail server. It opens its door, 
 
 So an older Crewlet that joins the fleet shuts email everywhere until it is upgraded: it doesn't know whom such work is for, and would let it join somebody else's. A node that has only just started and said nothing yet shuts nothing.
 
-A checking model is asked **one real question**, about an invented email, after a start and after a change of the model or of what signs it in, and within a minute after it broke off, or was too late, as it checked an email. One that gave no answer is asked again every hour, or as soon as what kept it from answering is over, and an email that it has checked since answers for it. Any other time these two tests cost nothing, however long a door waits for something else.
+A checking model is asked **one real question**, about an invented email, after a start and after a change of the model or of what signs it in, and within a minute after it broke off, or was too late, as it checked an email. One that gave no answer is asked again every hour, behind an open door every three minutes, or as soon as what kept it from answering is over, and an email that it has checked since answers for it. Any other time these two tests cost nothing, however long a door waits for something else.
 
-**While one of the two says no, no email comes in,** though the door is open. `crewlet email status` says so within a minute, and the alarm [`email_not_taken`](../reference/alarms.md) after five.
+**While a checking model's test or `room` says no, no email comes in,** though the door is open. `crewlet email status` says so within a minute, and the alarm [`email_not_taken`](../reference/alarms.md) after five. A model that is well again checks the next email at once, and its test says so a few minutes later at most.
 
-**Two of them don't wait until they are asked.** A port that can't be opened after all shuts the door in that moment, and so does a process that gets past its lock while it works on an email. On a machine that has no such lock, macOS among them, `lock` says so, and beside it only `address` and `boxes_25` are asked.
+**Two of the tests don't wait until they are asked.** A port that can't be opened after all shuts the door in that moment, and so does a process that gets past its lock while it works on an email. On a machine that has no such lock, macOS among them, `lock` says so, and beside it only `address` and `boxes_25` are asked.
 
 A test whose no holds back sending is asked every minute again, so sending goes on soon after somebody has mended it, and after a DNS entry as soon as [it can be seen](#the-dns-entries). What a second mail server lacks holds back nothing of the first. A server that `server_name` doesn't point to takes no email, and is asked for no more than `address` and `boxes_25`.
 

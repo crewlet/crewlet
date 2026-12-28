@@ -181,6 +181,7 @@ func (a checkAsker) ask(ctx context.Context, q mailcheck.Question) (mailcheck.An
 	if unread := meter.read(ctx); unread != nil {
 		return none, unread
 	}
+	of := m.identity() // as it is asked, since its sign-in can change while it reads
 	provider, err := m.run.from(place.entry).called(func(key string, inner llm.Provider) llm.Provider {
 		member := checkMember{key: key, place: place, trial: a.trial, Provider: recordedProvider{inner: inner, key: key,
 			use:    m.use,
@@ -200,21 +201,21 @@ func (a checkAsker) ask(ctx context.Context, q mailcheck.Question) (mailcheck.An
 		no := noWordOf(ctx, cmp.Or(got.Look.Entry, m.ref), err)
 		if no.Why == noWordLate || no.Why == noWordFailed {
 			got.Look.Entry, got.Look.Broke = no.Of, true
-			a.hears(q.Second, false)
+			a.hears(q.Second, emailHeard{of, false})
 		}
 		if a.trial {
 			no.said = err
 		}
 		return got, no
 	}
-	a.hears(q.Second, true)
+	a.hears(q.Second, emailHeard{of, true})
 	return got, nil
 }
 
-// hears tells the test of a model whether it answered an email. A trial's answer that test has itself.
-func (a checkAsker) hears(second, answered bool) {
+// hears tells the test of a model how it did at an email. What came of a trial that test has itself.
+func (a checkAsker) hears(second bool, how emailHeard) {
 	if !a.trial {
-		a.e.email.checks.hears(second).Store(&answered)
+		a.e.email.checks.hears(second).Store(&how)
 	}
 }
 
