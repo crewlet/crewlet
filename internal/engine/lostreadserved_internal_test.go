@@ -1,7 +1,9 @@
 package engine
 
 import (
+	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
@@ -24,6 +26,7 @@ import (
 	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
 	"github.com/crewlet/crewlet/internal/queue/jetstream/externaltest"
 	"github.com/crewlet/crewlet/internal/statelog"
+	"github.com/crewlet/crewlet/internal/store"
 	"github.com/crewlet/crewlet/internal/worklet"
 )
 
@@ -32,12 +35,35 @@ func (n *lostRead) together(t *testing.T) {
 	t.Helper()
 	dir := n.node.Stream.StoreDir
 	srv := externaltest.Start(t, queue.MaxPayloadBytes, func(o *server.Options) {
-		o.StoreDir, o.JetStreamMaxStore = dir, brokertest.StoreMaxBytes
+		o.StoreDir, o.JetStreamMaxStore = dir, 3*brokertest.StoreMaxBytes // the account's limit beside the streams that lie there
 	})
 	for _, b := range []*config.Bootstrap{&n.node, &n.aged} {
 		b.Stream.Type, b.Stream.URL, b.Stream.Token = config.StreamNATS, srv.URL(), externaltest.Token
 		b.Stream.StoreDir, b.Stream.StoreMaxBytes = "", 0
-		b.Coordination.Type = config.CoordinationEmbeddedKV
+		b.Coordination.Type, b.Coordination.LeaseTTLSeconds = config.CoordinationEmbeddedKV, time.Hour.Seconds()
+	}
+}
+
+// bootPresent is [bootNodeWith] of a node that holds its presence and watches the others', as only a whole start does.
+func bootPresent(t *testing.T, b *config.Bootstrap, cfg *config.Company) (*Engine, *Backends) {
+	t.Helper()
+	e, back := bootNodeWith(t, b, cfg, func(back *Backends) {
+		claimPresences(t, back.Coord, map[string][]string{b.Node.ID: {"data"}})
+	})
+	e.startDataView(t.Context())
+	return e, back
+}
+
+// leaves takes back what [bootPresent] claimed, as a node that stops does.
+func leaves(t *testing.T, back *Backends, node string) {
+	t.Helper()
+	lease := askStore(t, "read "+node+"'s presence", func(ctx context.Context) (*coord.Lease, error) {
+		lease, _, err := back.Coord.TryAcquire(ctx, coord.NodeResource(node), coord.AcquireOptions{Owner: node + ":1", TTL: time.Hour,
+			Meta: map[string]any{"roles": []string{"data"}}})
+		return lease, err
+	})
+	if gone, err := back.Coord.Release(t.Context(), lease.Resource, lease.Owner, lease.Epoch); err != nil || !gone {
+		t.Fatalf("%s's presence goes: %v, %v", node, gone, err)
 	}
 }
 
@@ -57,6 +83,51 @@ func answersNothing(t *testing.T, e *Engine) map[string]statelog.ReadRefusal {
 		}
 	}
 	return out
+}
+
+// readEarlier has the stopped node have read domain's log up to the same record, but by than it did: in its own database,
+// in its snapshots' manifests, and in the register that runs, where the restore left it no row. The log lacks that record,
+// so nothing else says when it was written.
+func (n *lostRead) readEarlier(t *testing.T, runs *Engine, domain statelog.Domain, by time.Duration) {
+	t.Helper()
+	ctx, stream := t.Context(), domain.Stream().Name
+	db, err := store.OpenNode(ctx, n.node.Store.Path, storeOptions(&n.node, 0))
+	if err != nil {
+		t.Fatal(err)
+	}
+	known, err := statelog.ReadTo(ctx, db)
+	own := known[stream]
+	if err != nil || own.Stood.Seq == 0 {
+		t.Fatalf("the node's own database says %+v of %s (%v)", own, stream, err)
+	}
+	read := own.Stood.StoredAt
+	own.Stood.StoredAt = read.Add(-by)
+	if err := errors.Join(statelog.WriteReadTo(ctx, db, map[string]statelog.KnownRead{stream: own}), db.Close()); err != nil {
+		t.Fatal(err)
+	}
+	for _, file := range n.manifests(t) {
+		m, err := statelog.ReadManifest(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if at := m.Domains[stream]; statelog.SameRecord(at.Holds.StoredAt, read) {
+			at.Holds.StoredAt = own.Stood.StoredAt
+			m.Domains[stream] = at
+		}
+		body, err := json.Marshal(m)
+		if err == nil {
+			err = os.WriteFile(file, body, 0o600)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := runs.backends.Fleet.PutPositions(ctx, coord.NodePositions{NodeID: n.node.Node.ID, At: own.Stood.StoredAt,
+		Domains: map[string]coord.DomainPosition{domain.Name(): {StreamCreatedAt: own.Stood.StreamCreatedAt,
+			Generation: own.Stood.Generation, Seq: own.Stood.Seq, CheckpointStoredAt: own.Stood.StoredAt,
+			Stood: own.Stood}}}); err != nil {
+		t.Fatal(err)
+	}
 }
 
 // servesEveryLog waits until e does.
@@ -95,8 +166,18 @@ func answersBeside(t *testing.T, e *Engine, other, stream string) {
 			running = one
 		}
 	}
-	lost := running.runner.LostRead()
-	if lost == nil || len(lost.ServedBy) != 1 || lost.ServedBy[0] != other {
+	var lost *statelog.LostRead
+	defer func() {
+		if t.Failed() {
+			t.Logf("on %s the node asks %+v", stream, lost)
+		}
+	}()
+	waitUntil(t, 20*time.Second, "the question to name who serves the log", func() bool {
+		e.core.Load().log.publishPositions(t.Context())
+		lost = running.runner.LostRead()
+		return lost == nil || len(lost.ServedBy) > 0
+	})
+	if lost == nil || !slices.Equal(lost.ServedBy, []string{other}) {
 		t.Fatalf("on %s the node asks %+v, want a question that names %s as serving it", stream, lost, other)
 	}
 	halt, stands := running.runner.Halted(time.Now())
@@ -170,7 +251,7 @@ func TestANodeWhoseRowsWereMovedAsideGoesOnBesideTheOthers(t *testing.T) {
 	n.brokerBack(t)
 	n.together(t)
 
-	a, _ := bootNode(t, &n.aged, n.cfg)
+	a, _ := bootPresent(t, &n.aged, n.cfg)
 	quietRetention(t, a)
 	waitUntil(t, 20*time.Second, "the other node to admit seats", hydrated(t, a))
 	for i := range 12 {
@@ -178,7 +259,7 @@ func TestANodeWhoseRowsWereMovedAsideGoesOnBesideTheOthers(t *testing.T) {
 	}
 	a.core.Load().log.publishPositions(t.Context())
 
-	b, back := bootNode(t, &n.node, n.cfg)
+	b, back := bootPresent(t, &n.node, n.cfg)
 	runner := b.core.Load().log.Domain(tracker).runner
 	waitUntil(t, 20*time.Second, "the node to find another record at its checkpoint", func() bool {
 		b.core.Load().log.publishPositions(t.Context())
@@ -192,7 +273,7 @@ func TestANodeWhoseRowsWereMovedAsideGoesOnBesideTheOthers(t *testing.T) {
 
 	n.drops(t, false)
 	a.core.Load().log.publishPositions(t.Context())
-	b, back = bootNode(t, &n.node, n.cfg)
+	b, back = bootPresent(t, &n.node, n.cfg)
 	quietRetention(t, b)
 	for _, running := range b.core.Load().log.running() {
 		if running.runner.LostRead() != nil {
@@ -215,7 +296,7 @@ func TestANodeWhoseRowsWereMovedAsideGoesOnBesideTheOthers(t *testing.T) {
 
 	// THE NODE'S OWN SNAPSHOT STILL NAMES THE RECORD, and it was given up for good.
 	n.manifests(t)
-	b, _ = bootNode(t, &n.node, n.cfg)
+	b, _ = bootPresent(t, &n.node, n.cfg)
 	asksNothing(t, b)
 	servesEveryLog(t, "the node, started again,", b)
 }
@@ -229,10 +310,10 @@ func TestOneNodeChosenForARestoreIsNeverStoppedByTheOther(t *testing.T) {
 	t.Parallel()
 	identity := iamdomain.Domain{}.Stream().Name
 	n, a, chosen := oneChosen(t)
-	s, offered := a.core.Load().log, snapshotOf(t, a, n.aged.Node.ID)
+	s := a.core.Load().log
 
 	n.drops(t, false)
-	b, _ := bootNodeWith(t, &n.node, n.cfg, offered)
+	b, _ := bootPresent(t, &n.node, n.cfg)
 	quietRetention(t, b)
 	takesTheRowsOf(t, b, a)
 	failsToAnswer(t, b, identity)
@@ -303,11 +384,11 @@ email:
 	n.brokerBack(t)
 	n.together(t)
 
-	a, _ = bootNode(t, &n.aged, n.cfg)
+	a, _ = bootPresent(t, &n.aged, n.cfg)
 	quietRetention(t, a)
 	servesEveryLog(t, "the other node", a)
 	n.drops(t, false)
-	b, _ := bootNode(t, &n.node, n.cfg)
+	b, _ := bootPresent(t, &n.node, n.cfg)
 	quietRetention(t, b)
 	stands := func() coord.EmailStop {
 		t.Helper()
@@ -355,10 +436,7 @@ func TestANodeThatWasEvictedComesBackAndAsksNothing(t *testing.T) {
 	t.Parallel()
 	identity := iamdomain.Domain{}.Stream().Name
 	n, a, chosen := oneChosen(t)
-	read := time.Now() // all that either node had read is older
-	offered := snapshotOf(t, a, n.aged.Node.ID)
-	waitUntil(t, 2*statelog.EvictionRoom, "the eviction to be later than what the node had read by more than a clock goes back",
-		func() bool { return time.Since(read) > statelog.EvictionRoom })
+	n.readEarlier(t, a, iamdomain.Domain{}, time.Minute)
 	res, err := a.core.Load().gate.Evict(t.Context(), GateRequest{Node: n.node.Node.ID, Force: true,
 		OpID: statelog.NewOpID(time.Now(), "evict"), By: gateOperator})
 	if err != nil || !res.Complete() {
@@ -366,7 +444,7 @@ func TestANodeThatWasEvictedComesBackAndAsksNothing(t *testing.T) {
 	}
 	givesUpWhatIsGone(t, a, n.node.Node.ID, res)
 
-	b, back := bootNodeWith(t, &n.node, n.cfg, offered)
+	b, back := bootPresent(t, &n.node, n.cfg)
 	quietRetention(t, b)
 	takesTheRowsOf(t, b, a)
 	asksNothing(t, b)
@@ -384,7 +462,7 @@ func TestANodeThatWasEvictedComesBackAndAsksNothing(t *testing.T) {
 		t.Fatalf("the chosen node stands at %v, want %v as before", now, chosen)
 	}
 	stopNode(b, back)
-	b, _ = bootNode(t, &n.node, n.cfg)
+	b, _ = bootPresent(t, &n.node, n.cfg)
 	asksNothing(t, b)
 	servesEveryLog(t, "the node, started again,", b)
 }
@@ -516,13 +594,14 @@ func TestAHealthyNodeThatIsStoppedIsStartedFirst(t *testing.T) {
 	other := n.aged.Node.ID
 	n.brokerBack(t)
 	n.together(t)
-	a, back := bootNode(t, &n.aged, n.cfg)
+	a, back := bootPresent(t, &n.aged, n.cfg)
 	servesEveryLog(t, "the other node", a)
 	stood := generations(a)
+	leaves(t, back, other)
 	stopNode(a, back)
 
 	n.drops(t, false)
-	b, _ := bootNode(t, &n.node, n.cfg)
+	b, _ := bootPresent(t, &n.node, n.cfg)
 	quietRetention(t, b)
 	view, err := b.ReanchorStatus(t.Context(), stream)
 	if err != nil || view.Case != statelog.ReanchorLost || !strings.Contains(view.ReadElsewhere, other) {
@@ -534,7 +613,7 @@ func TestAHealthyNodeThatIsStoppedIsStartedFirst(t *testing.T) {
 		t.Fatalf("with the flag it says %q (%v), want %s started first", said, err, other)
 	}
 
-	a, _ = bootNode(t, &n.aged, n.cfg)
+	a, _ = bootPresent(t, &n.aged, n.cfg)
 	quietRetention(t, a)
 	servesEveryLog(t, "the other node, back,", a)
 	for _, running := range b.core.Load().log.running() {
@@ -568,11 +647,11 @@ func TestANodeFromBeforeTheRestoreStopsTheWritesUntilItsRowsAreMovedAside(t *tes
 	n.together(t)
 	away.node.Stream, away.node.Coordination = n.node.Stream, n.node.Coordination
 
-	a, _ := bootNode(t, &n.aged, n.cfg)
+	a, _ := bootPresent(t, &n.aged, n.cfg)
 	quietRetention(t, a)
 	servesEveryLog(t, "the other node", a)
 	n.drops(t, false)
-	b, _ := bootNode(t, &n.node, n.cfg)
+	b, _ := bootPresent(t, &n.node, n.cfg)
 	quietRetention(t, b)
 	for _, running := range b.core.Load().log.running() {
 		if running.runner.LostRead() != nil {
@@ -581,7 +660,7 @@ func TestANodeFromBeforeTheRestoreStopsTheWritesUntilItsRowsAreMovedAside(t *tes
 	}
 	servesEveryLog(t, "the node that answered", b)
 
-	c, back := bootNode(t, &away.node, n.cfg)
+	c, back := bootPresent(t, &away.node, n.cfg)
 	quietRetention(t, c)
 	if why := answersNothing(t, c); why[stream] == "" || c.StateLogHydrated(t.Context()) {
 		t.Fatalf("the node that was away refuses %v, want the tracker's log, whose history isn't its rows'", why)
@@ -607,7 +686,7 @@ func TestANodeFromBeforeTheRestoreStopsTheWritesUntilItsRowsAreMovedAside(t *tes
 	stopNode(c, back)
 
 	away.drops(t, false)
-	c, _ = bootNode(t, &away.node, n.cfg)
+	c, _ = bootPresent(t, &away.node, n.cfg)
 	quietRetention(t, c)
 	lost := c.core.Load().log.Domain(tracker).runner.LostRead()
 	if lost == nil || !slices.Equal(lost.ServedBy, []string{n.aged.Node.ID, n.node.Node.ID}) {
@@ -627,7 +706,7 @@ func TestANodeFromBeforeTheRestoreStopsTheWritesUntilItsRowsAreMovedAside(t *tes
 	}
 }
 
-// takesTheRowsOf waits until b stands where a does, by a's snapshot.
+// takesTheRowsOf waits until b stands where a does, by the snapshot that a itself takes and offers.
 func takesTheRowsOf(t *testing.T, b, a *Engine) {
 	t.Helper()
 	s, bs, want := a.core.Load().log, b.core.Load().log, generations(a)
@@ -660,7 +739,7 @@ func oneChosen(t *testing.T) (*lostRead, *Engine, map[string]uint32) {
 	n.brokerBack(t)
 	n.together(t)
 
-	a, _ = bootNode(t, &n.aged, n.cfg)
+	a, _ = bootPresent(t, &n.aged, n.cfg)
 	quietRetention(t, a)
 	s := a.core.Load().log
 	waitUntil(t, 20*time.Second, "the chosen node to find its tracker past the log", func() bool {

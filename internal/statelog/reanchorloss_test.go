@@ -100,6 +100,7 @@ func TestWhatALossNeedsIsDoneBeforeTheReanchorIsWritten(t *testing.T) {
 		if done != tc.done || errors.Is(err, stops) != tc.done {
 			t.Errorf("%s: done=%v, and the reanchor answers %v; want done=%v", name, done, err, tc.done)
 		}
+		f.order = slices.DeleteFunc(f.order, func(step string) bool { return step == "identity" }) // a read
 		if tc.done && len(f.order) > 0 {
 			t.Errorf("%s: it couldn't be done, and the reanchor went on to %v", name, f.order)
 		}
