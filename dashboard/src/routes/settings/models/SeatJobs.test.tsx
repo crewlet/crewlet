@@ -789,3 +789,42 @@ test("a part the company's fallback runs names it in its not-known and waiting w
     screen.getByLabelText("Waiting: the company's fallback model is at its limit"),
   ).toBeTruthy();
 });
+
+// THE ENGINE HAS MORE HELPERS THAN THIS PAGE CHOOSES FOR: with agents' email on, its two checks. Each is a
+// row by the name in the answer, says what it runs on and how that stands, and offers no picker, since a
+// pick here writes the setting of another helper.
+test("a helper this page doesn't choose for reads by the answer's name, with no picker", () => {
+  const check = (subject: string, name: string, target: FleetAssignment["target"], now: string) =>
+    ({ subject, kind: "helper", name, target, now, waiting_until: null }) as FleetAssignment;
+  const serving: Fleet = {
+    ...OPUS,
+    members: [member("claude-max", { serving: ["email_check"] }), ...OPUS.members.slice(1)],
+  };
+  mount(
+    company({
+      fleets: [DEFAULT_FLEET_EMPTY, serving],
+      assignments: [
+        ...ASSIGNMENTS,
+        check("email_check", "Email check", { fleet: "claude-opus" }, "claude-max"),
+        check(
+          "email_second_check",
+          "Second email check",
+          { pinned: "codex-review" },
+          "codex-review",
+        ),
+      ],
+    }),
+  );
+  const names = rows(whoTable(), "1").map((r) => r.textContent ?? "");
+  expect(names).toHaveLength(ASSIGNMENTS.length + 2);
+  const first = rowOf(whoTable(), "Email check");
+  expect(first.textContent).toContain("Fleet · Claude Opus");
+  expect(first.textContent).toContain("Idle");
+  const second = rowOf(whoTable(), "Second email check");
+  expect(second.textContent).toContain("codex-review");
+  for (const row of [first, second]) expect(within(row).queryByRole("combobox")).toBeNull();
+  expect(within(rowOf(whoTable(), "Advisor")).getByRole("combobox")).toBeTruthy();
+  expect(
+    within(rowOf(fleetsTable(), "claude-max", "2")).getByLabelText("Serving Email check"),
+  ).toBeDefined();
+});

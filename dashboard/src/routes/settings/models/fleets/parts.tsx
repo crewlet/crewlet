@@ -69,7 +69,10 @@ export function ServingFaces({
     const helper = HELPERS[h];
     if (helper) return { id: h, name: helper.name, kind: "agent", src: helper.mark };
     const s = data.seats.find((x) => x.handle === h);
-    return s ? { id: h, ...seatBadge(s.name || h, s.kind, s.avatar) } : { id: h, name: h };
+    if (s) return { id: h, ...seatBadge(s.name || h, s.kind, s.avatar) };
+    // ANOTHER HELPER, such as a check of agents' email, by the name in the engine's answer.
+    const other = data.fleets?.assignments.find((a) => a.kind === "helper" && a.subject === h);
+    return { id: h, name: other?.name ?? h };
   });
   const names = listed(members.map((m) => m.name));
   const said = unlisted > 0 ? `${names}, and ${unnamed(unlisted)}` : names;
