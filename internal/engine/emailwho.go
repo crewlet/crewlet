@@ -48,9 +48,9 @@ func newEmailWho(e *Engine) *emailWho {
 // stranger who hangs up would else fail it for everybody. Each waits no longer than their ctx.
 func emailRead[T any](ctx context.Context, m *memo[T], read func(context.Context) (T, error)) (T, error) {
 	return m.serve(ctx, m.fresh, func(T) bool { return true }, func(context.Context) (T, error) {
-		ctx, done := context.WithTimeout(context.WithoutCancel(ctx), servingRead)
+		own, done := context.WithTimeout(context.WithoutCancel(ctx), servingRead)
 		defer done()
-		return read(ctx)
+		return read(own)
 	})
 }
 
@@ -203,7 +203,7 @@ type emailAccounts struct{ engine *Engine }
 // In implements [emailPeople] through the router, since a turn also starts on a node that has
 // no accounts of its own.
 func (a emailAccounts) In(ctx context.Context, seat string) (string, error) {
-	person, err := turnRequesters{engine: a.engine}.Requester(ctx, seat)
+	person, err := turnRequesters(a).Requester(ctx, seat)
 	switch {
 	case errors.Is(err, errNoSuchSeat):
 		return "", nil
