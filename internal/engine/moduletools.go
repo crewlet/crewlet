@@ -136,7 +136,7 @@ func (e *Engine) moduleCard(ctx context.Context, agent string, held *sandbox.Hel
 	if !has || t.Asks == nil {
 		return nil, nil
 	}
-	to := call.For{Agent: agent, Args: args}
+	to := call.For{Agent: agent, Args: t.Given(args)}
 	p := plan.Of(c.Module, c.Name, t, to)
 	err = moduleTools{e}.Plan(ctx, p, t, to)
 	no, declined := errors.AsType[*ask.Refused](err)

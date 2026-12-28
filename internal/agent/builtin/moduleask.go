@@ -99,6 +99,7 @@ func (c planned) record(p *plan.Plan, done ...plan.Done) growth.Record {
 // log once it is held. A CALL THAT NOBODY HAS TO ALLOW, a pause for one, is made now: a
 // brake never waits for somebody to sign in.
 func (t *ModuleTool) PrepareHold(ctx context.Context, turn *turnctx.Turn, args map[string]any) (HeldPrep, *tools.Result) {
+	args = t.def.Given(args)
 	p, err := t.plan(ctx, turn, args)
 	if err != nil {
 		r := t.unplanned(ctx, turn, err)

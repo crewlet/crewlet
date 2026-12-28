@@ -1,10 +1,14 @@
 package module
 
 import (
+	"encoding/json"
+	"maps"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/crewlet/crewlet/internal/growth"
+	"github.com/crewlet/crewlet/internal/tools/argval"
 )
 
 // Tool is one thing an agent can do at the app itself: a request the engine sends
@@ -107,6 +111,49 @@ func ToolName(connection, tool string) string { return connection + "_" + tool }
 // is one to ask about.
 func (t *Tool) TakesFile() bool {
 	return slices.ContainsFunc(t.Args, func(g Arg) bool { return g.Kind == ArgFile })
+}
+
+// Given is what an agent gave t, each argument as its kind has it: a number that was written
+// as a text is a number, and one text in place of a list is a list. THE CHECK OF A CALL TAKES
+// THOSE (internal/tools.CheckArgs, ADR-0059), so its own readers read them here, and neither a
+// request nor a program gets anything but what the definition says. What no reader takes
+// stays as it is, for that check to refuse.
+func (t *Tool) Given(args map[string]any) map[string]any {
+	out := maps.Clone(args)
+	for _, g := range t.Args {
+		if v := args[g.Name]; v != nil {
+			out[g.Name] = g.Kind.read(v)
+		}
+	}
+	return out
+}
+
+// read is v as an argument of k. A toggle is true or false, and nothing else is read as
+// either.
+func (k ArgKind) read(v any) any {
+	switch k {
+	case ArgText, ArgFile:
+		if text, ok := argval.String(v); ok {
+			return text
+		}
+	case ArgNumber:
+		text, written := v.(string) // Any other stays as it is, to its last digit.
+		if n, whole := argval.Whole(text); written && whole {
+			return json.Number(strconv.Itoa(n))
+		}
+		if n, ok := argval.Number(text); written && ok {
+			return n
+		}
+	case ArgList:
+		if items, ok := argval.StringItems(v); ok {
+			out := make([]any, len(items))
+			for i, one := range items {
+				out[i] = ArgText.read(one)
+			}
+			return out
+		}
+	}
+	return v
 }
 
 // Tool is the definition's tool of that name.

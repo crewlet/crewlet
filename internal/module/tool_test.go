@@ -1,7 +1,9 @@
 package module_test
 
 import (
+	"encoding/json"
 	"errors"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -128,6 +130,36 @@ func TestAProgramsToolMayAsk(t *testing.T) {
 	} {
 		if _, err := module.Parse([]byte(strings.Replace(file, change[0], change[1], 1))); err == nil || !strings.Contains(err.Error(), says) {
 			t.Errorf("it is taken with %q, or not told that it %s: %v", change[1], says, err)
+		}
+	}
+}
+
+// AN ARGUMENT IS WHAT ITS KIND SAYS, however the agent spelled it, and one that is no
+// spelling of its kind stays as it is, for the check of the call to refuse.
+//
+// Mutation: hand each on as it came, and a program reads a text where its module has a list.
+func TestAnArgumentIsReadAsItsKind(t *testing.T) {
+	t.Parallel()
+	none := map[string]any{}
+	for kind, c := range map[module.ArgKind][][2]any{
+		module.ArgText: {{"12", "12"}, {json.Number("12.50"), "12.50"}, {12.0, "12"}, {true, "true"}, {"", ""}, {none, none}},
+		module.ArgNumber: {{"90", json.Number("90")}, {" +5 ", json.Number("5")}, {"0.5", 0.5}, {"9007199254740993", json.Number("9007199254740993")},
+			{json.Number("9007199254740993"), json.Number("9007199254740993")}, {json.Number("1.50"), json.Number("1.50")}, {2.0, 2.0},
+			{"soon", "soon"}, {"", ""}, {true, true}},
+		module.ArgToggle: {{true, true}, {false, false}, {"true", "true"}},
+		module.ArgList: {{"eu", []any{"eu"}}, {"eu, urgent", []any{"eu", "urgent"}}, {[]any{"b, c", 7.0, "b, c", ""}, []any{"b, c", "7", "b, c", ""}},
+			{"", []any{}}, {none, none}},
+		module.ArgFile: {{"artifact:7f3a/shots/phone.png", "artifact:7f3a/shots/phone.png"}},
+	} {
+		tool := module.Tool{Args: []module.Arg{{Name: "a", Kind: kind}, {Name: "left_out", Kind: kind}}}
+		for _, v := range c {
+			args := map[string]any{"a": v[0], module.AskReason: 7.0}
+			if got := tool.Given(args); !reflect.DeepEqual(got, map[string]any{"a": v[1], module.AskReason: 7.0}) {
+				t.Errorf("%#v for a %s is read as %#v, want %#v", v[0], kind, got["a"], v[1])
+			}
+			if !reflect.DeepEqual(args["a"], v[0]) {
+				t.Errorf("what the agent gave for a %s has become %#v", kind, args["a"])
+			}
 		}
 	}
 }

@@ -201,6 +201,7 @@ func (t *ModuleTool) Call(ctx context.Context, args map[string]any) (tools.Resul
 // CallForTurn sends the tool's request for the agent whose turn it is, or asks the
 // module's program, and hands the answer back in a fence.
 func (t *ModuleTool) CallForTurn(ctx context.Context, turn *turnctx.Turn, args map[string]any) (tools.Result, error) {
+	args = t.def.Given(args)
 	if t.Asks() {
 		return t.allowed(ctx, turn, args), nil
 	}
