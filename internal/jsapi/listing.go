@@ -334,6 +334,8 @@ type Index struct {
 	// It can't see a member taken OUT of the group while it hangs, which no answer names any
 	// more. The engine refuses to remove one that holds a live presence, unless it is forced.
 	Settled bool
+	// Direct is a stream that lets any member answer a read from its own copy (allow_direct).
+	Direct bool
 }
 
 // Index is [Leader.SubjectsSince] with what the leader said of itself.
@@ -366,7 +368,7 @@ func (l *Leader) Index(ctx context.Context, filter string, visit func(map[string
 		term = jsprovision.ReadTerm + took
 		l.paged.Store(int64(took))
 		if first {
-			index, first = Index{Last: info.State.LastSeq, Settled: settled(info.Cluster)}, false
+			index, first = Index{Last: info.State.LastSeq, Settled: settled(info.Cluster), Direct: info.Config.AllowDirect}, false
 		}
 		return info.State.Subjects, info.Total, nil
 	}, visit)

@@ -88,6 +88,28 @@
 // crosses a leaf's link, which the far server closes whole ([ReplyBytes]), so
 // such a message is read raw from a consumer instead ([Leader.Leading]).
 //
+// # A read that a leader which was replaced can't answer
+//
+// Such a leader answers from its own copy as if it led: for up to twenty seconds where it was
+// cut off, for as long as its disk hangs where that is why. No answer to a read of one message
+// says so. [Leader.Proven] reads the newest message on a subject so that it isn't taken, by
+// what a leader says of the others as it names the subject ([Leader.Index]):
+//
+//   - IT HEARD FROM EVERY ONE lately ([Index.Settled]), and one that answers it leads no more.
+//     So nobody else led when it was asked, and what it reads holds all that was stored by
+//     then. The word is kept for half a second, for every read of the stream ([Proof]): reads
+//     that follow one another cost one question, and an answer is at most that old. A subject
+//     it then finds nothing on is asked about anew.
+//   - ONE IS AWAY, and it may be the leader's successor that is. Then the copy that answers
+//     has to show that it reaches the sequence the index ended at: by a direct read, which any
+//     member answers and which states where its copy ends (`multi_last`, though it names one
+//     subject), else by a pass over the leader's copy ([Pass.Prove]).
+//
+// A CALLER'S OWN WRITE needs neither: a copy that holds it holds all before it ([Reading.From]).
+//
+// WHAT IS LEFT is what [heardWithin] leaves: a leader cut off from its successor alone, or
+// whose machine was paused, is believed for about two seconds.
+//
 // # A window across a link
 //
 // [WindowCrossing] sizes what a node's bulk transfers hold out across a link

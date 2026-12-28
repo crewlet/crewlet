@@ -217,6 +217,11 @@ func (r *Read) OwnCopy() error {
 // Unled answers a [StreamInfo] read as a member does whose stream's group has no leader and
 // whose copy holds all there is: the true info, naming nobody as the leader.
 func (r *Read) Unled() error {
+	return r.Changed(func(info *server.StreamInfo) { info.Cluster = &server.ClusterInfo{Name: "jsapitest"} })
+}
+
+// Changed answers a [StreamInfo] read with the true info as change leaves it.
+func (r *Read) Changed(change func(*server.StreamInfo)) error {
 	reply, err := r.h.nc.RequestWithContext(r.h.done, r.past, r.msg.Data)
 	if err != nil {
 		return fmt.Errorf("jsapitest: read the true info: %w", err)
@@ -225,7 +230,7 @@ func (r *Read) Unled() error {
 	if err = json.Unmarshal(reply.Data, &resp); err != nil || resp.StreamInfo == nil {
 		return fmt.Errorf("jsapitest: decode the true info %q: %w", reply.Data, err)
 	}
-	resp.Cluster = &server.ClusterInfo{Name: "jsapitest"}
+	change(resp.StreamInfo)
 	body, err := json.Marshal(resp)
 	if err != nil {
 		return fmt.Errorf("jsapitest: encode the info: %w", err)

@@ -35,8 +35,7 @@ func (b settledBucket) passUnder(ctx context.Context, keys []string, headers boo
 	pass.UpTo, pass.Prove = index.Last, !index.Settled
 	err = leader.Newest(ctx, pass, func(d jsapi.Delivery) {
 		key := strings.TrimPrefix(d.Subject, pre)
-		latest[key] = leaderEntry{bucket: b.Bucket(), key: key, value: d.Data, revision: d.Sequence,
-			created: d.Time, op: operationOfHeader(d.Header), header: d.Header}
+		latest[key] = entryOf(b.Bucket(), key, d)
 	})
 	return latest, err
 }

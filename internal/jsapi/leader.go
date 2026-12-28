@@ -54,11 +54,13 @@ func Of(js jetstream.JetStream) (API, error) {
 // second question agrees ([Leader.Confirm], [Leader.At]).
 var ErrNoMessage = errors.New("jsapi: the stream leader holds no such message")
 
-// ErrUnread is a stream leader that holds a message where one was asked for and
-// could not read it: out of file handles, or its disk or mount failing it. NOT AN
-// ANSWER about the message, so a caller takes it as a store it could not reach.
-var ErrUnread = errors.New("jsapi: the stream leader holds a message there that it could not read; " +
-	"see that server's log for the file it could not open")
+// ErrUnread is a stream leader that names a message where one was asked for and
+// answers that it finds none: it could not read it, out of file handles or its disk or
+// mount failing it, or a leader that was just replaced answered one of the two
+// questions. NOT AN ANSWER about the message, so a caller takes it as a store it could
+// not reach.
+var ErrUnread = errors.New("jsapi: the stream leader names a message there and finds none; it could not read " +
+	"it, and then its server's log has the file, or it was just replaced as the leader, and then the next read finds it")
 
 // Message is one stored message as a stream's leader answered it.
 type Message struct {
@@ -516,20 +518,6 @@ func (l *Leader) newest(ctx context.Context, subject string) (*Message, error) {
 		return nil, err
 	}
 	return &msg, nil
-}
-
-// LastIfNamed is [Leader.Last] for a subject expected to hold nothing: the index is
-// asked first, so that answer costs one request, and a message there two.
-func (l *Leader) LastIfNamed(ctx context.Context, subject string) (Message, error) {
-	ctx, cancel := l.within(ctx)
-	defer cancel()
-	switch named, err := l.Names(ctx, subject); {
-	case err != nil:
-		return Message{}, err
-	case !named:
-		return Message{}, ErrNoMessage
-	}
-	return l.Last(ctx, subject)
 }
 
 // within is ctx for one read, however many requests it takes: held to one

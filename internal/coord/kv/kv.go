@@ -219,11 +219,11 @@
 // leader is asked again: an election that outlasts the read's bound is the
 // third answer, never a short listing.
 //
-// # The batched direct read, and why it is not here
+// # The batched direct read, and why no listing is one
 //
 // `$JS.API.DIRECT.GET` with `multi_last` asks for the last message on every
 // matching subject in ONE request with no consumer. Two independent reasons
-// rule it out, either one enough:
+// rule it out for a key class, either one enough:
 //
 //   - ANY REPLICA ANSWERS IT, so it can miss a record the quorum holds
 //     (internal/queue/jetstream/stream.go sets allowDirect false for the same
@@ -241,10 +241,10 @@
 //
 // Every lease read (read-back, renew, release, epoch, hint), Get, every record
 // the fleet store reads by key (fleet.go) and a listing's certifying read
-// ([certify]) go through ONE read: `$JS.API.STREAM.MSG.GET` with `last_by_subj`,
-// which only the stream leader answers ([leaderReader], [getLatest]). NONE is the
-// bucket handle's own Get, and none may be: TestNothingReadsAKeyThroughADirectGet
-// reads this package's source for one.
+// ([certify]) go through ONE read, [jsapi.Leader.Proven] by [leaderReader]:
+// `$JS.API.STREAM.MSG.GET` with `last_by_subj`, which only the stream leader
+// answers. NONE is the bucket handle's own Get, and none may be:
+// TestNothingReadsAKeyThroughADirectGet reads this package's source for one.
 //
 // A direct get is answered by whichever replica the broker picks, from its own
 // copy, which can be behind a write the quorum has acknowledged. A backend serves
@@ -257,15 +257,15 @@
 // A read the leader cannot answer is [coord.ErrUnavailable], never "absent", as
 // is one that finds nothing where its index names the key ([jsapi.ErrUnread]).
 //
-// THE ONE COPY THAT IS BEHIND AND STILL ANSWERS such a read is that of a leader
-// replaced without its knowing. Cut off from its peers it steps down on lost quorum
-// (ten to twenty seconds, nats-server's lostQuorumInterval at a check every
-// lostQuorumCheck); while its disk hangs it doesn't. Through it a record changed since
-// reads as it was, and one removed before and written again as absent, by its old marker.
-// A key it holds nothing of is unavailable: that absence is held to the index. Nothing
-// written through it lands and a tenure is fenced by its epoch; what such a read cannot
-// be trusted with is a decision that writes nothing. Closing the window takes a barrier
-// append per read, which would make every heartbeat's read a write.
+// A LEADER THAT WAS REPLACED IS NOT TAKEN FOR ONE here either. Its word that every member
+// follows it is good for half a second ([jsapi.Proof]), so an answer can be that old and no
+// older; and while a member is away the copy that answers has to reach the index's end,
+// a direct read of one key the index names among them ([jsapi.Leader.Proven]). A caller that
+// just wrote the key needs no word, and takes nothing from before its write
+// ([leaderReader.since]); a lost comparison ends the word kept. Only on a cluster of
+// somebody else's, where nothing says whose copy a pass reads, is the leader's word taken
+// as it is while a member is away (`coordination_key_read_unproven`). A barrier append per
+// read would close the half second, and make every heartbeat's read a write.
 //
 // # A fleet record's writes are coalesced per key
 //
@@ -603,7 +603,7 @@ func Open(ctx context.Context, hold, js jetstream.JetStream, cfg Config) (*Store
 	}
 	for i, bucket := range []jetstream.KeyValue{leases, duties} {
 		lanes[i].list = settled(js, bucket, cfg.Reach, cfg.Clustered, leaseHolding)
-		if lanes[i].look, err = newLeaderReader(js, bucket); err != nil {
+		if lanes[i].look, err = newLeaderReader(js, lanes[i].list); err != nil {
 			return nil, fmt.Errorf("coord/kv: address %s's leader: %w", bucket.Bucket(), err)
 		}
 		if lanes[i].kv, lanes[i].read, err = bindHold(ctx, hold, bucket, cfg.Reach, cfg.Clustered, leaseHolding); err != nil {
@@ -998,14 +998,15 @@ func (s *Store) tryAcquire(ctx context.Context, resource string, opts coord.Acqu
 			}
 			// Update at the read revision is the fencing CAS: it fails if
 			// anything at all wrote the record since we read it.
-			if _, err := l.kv.Update(ctx, key, data, mine.revision); err != nil {
+			renewed, err := l.kv.Update(ctx, key, data, mine.revision)
+			if err != nil {
 				s.known.forgetAt(resource, mine.revision)
 				if errors.Is(err, jetstream.ErrKeyRevisionMismatch) {
 					continue
 				}
 				return claimed{}, unavailable("renew lease "+resource, err)
 			}
-			return s.settle(ctx, l, resource, value, opts, protocol, false)
+			return s.settle(ctx, l, resource, value, renewed, opts, protocol, false)
 		}
 
 		// Takeover, or this owner re-claiming after its lease lapsed: both mint a
@@ -1087,7 +1088,8 @@ func (s *Store) tryAcquire(ctx context.Context, resource string, opts coord.Acqu
 			s.abandon(ctx, l, resource, claiming, mine, mark, err)
 			return claimed{}, err
 		}
-		if _, err := l.kv.Update(ctx, key, data, rev); err != nil {
+		committed, err := l.kv.Update(ctx, key, data, rev)
+		if err != nil {
 			// Our claiming record lapsed and was taken; the minted token is a
 			// harmless gap.
 			if errors.Is(err, jetstream.ErrKeyRevisionMismatch) {
@@ -1100,7 +1102,7 @@ func (s *Store) tryAcquire(ctx context.Context, resource string, opts coord.Acqu
 			s.abandon(ctx, l, resource, claiming, mine, mark, err)
 			return claimed{}, err
 		}
-		return s.settle(ctx, l, resource, value, opts, protocol, true)
+		return s.settle(ctx, l, resource, value, committed, opts, protocol, true)
 	}
 	if sibling {
 		// THE LAST ROUND MET THIS OWNER'S OWN CLAIM STILL MINTING: the
@@ -1111,11 +1113,12 @@ func (s *Store) tryAcquire(ctx context.Context, resource string, opts coord.Acqu
 }
 
 // claimedAt is the store's timestamp on revision rev of resource's record,
-// which this caller just wrote. taken reports the revision is gone (the
-// record lapsed and was taken), so the claim goes round as after a lost CAS.
+// which this caller just wrote. taken reports that the record is another one or
+// none (it lapsed, and may have been taken), so the claim goes round as after a
+// lost CAS. An OLDER one is no answer: rev was stored ([leaderReader.since]).
 func (s *Store) claimedAt(ctx context.Context, l *lane, resource string, rev uint64) (time.Time, bool, error) {
-	kve, err := l.read.at(ctx, encodeResource(resource), rev)
-	if errors.Is(err, jetstream.ErrKeyNotFound) {
+	kve, err := l.read.since(ctx, encodeResource(resource), rev)
+	if errors.Is(err, jetstream.ErrKeyNotFound) || err == nil && kve.Revision() != rev {
 		return time.Time{}, true, nil
 	}
 	if err != nil {
@@ -1136,11 +1139,12 @@ func (s *Store) settle(
 	l *lane,
 	resource string,
 	want leaseValue,
+	revision uint64,
 	opts coord.AcquireOptions,
 	protocol int,
 	fresh bool,
 ) (claimed, error) {
-	snap, err := s.readForClaim(ctx, l, resource)
+	snap, err := s.readForClaim(ctx, l, resource, revision)
 	if err != nil {
 		return claimed{}, err
 	}
@@ -1181,7 +1185,7 @@ func (s *Store) claimSnapshot(ctx context.Context, l *lane, resource, owner stri
 			return snapshot{mine: &mine, clock: s.newClock()}, nil
 		}
 	}
-	return s.readForClaim(ctx, l, resource)
+	return s.readForClaim(ctx, l, resource, 0)
 }
 
 // yield gives back a NEW claim the gate's re-check refused. A re-claim of a
@@ -1615,8 +1619,8 @@ type snapshot struct {
 // must be the quorum's newest: a copy one write behind shows settle the
 // record this call replaced, refusing a lease this owner holds. The gate is
 // not in it: the gate's view answers that (gate.go).
-func (s *Store) readForClaim(ctx context.Context, l *lane, resource string) (snapshot, error) {
-	mine, err := s.readOne(ctx, l, resource)
+func (s *Store) readForClaim(ctx context.Context, l *lane, resource string, since uint64) (snapshot, error) {
+	mine, err := readWith(ctx, l.read, l, resource, since)
 	if err != nil {
 		return snapshot{}, err
 	}
@@ -1627,18 +1631,19 @@ func (s *Store) readForClaim(ctx context.Context, l *lane, resource string) (sna
 // it, over the hold client: a hold's own read. A missing key is (nil, nil); a
 // read the leader did not answer is unknown, never missing.
 func (s *Store) readOne(ctx context.Context, l *lane, resource string) (*entry, error) {
-	return readWith(ctx, l.read, l, resource)
+	return readWith(ctx, l.read, l, resource, 0)
 }
 
 // lookOne is [Store.readOne] over the read client, for a reader holding
 // nothing ([Store.Get]).
 func (s *Store) lookOne(ctx context.Context, l *lane, resource string) (*entry, error) {
-	return readWith(ctx, l.look, l, resource)
+	return readWith(ctx, l.look, l, resource, 0)
 }
 
-// readWith is [Store.readOne] through r, one of l's leader reads.
-func readWith(ctx context.Context, r *leaderReader, l *lane, resource string) (*entry, error) {
-	kve, err := r.live(ctx, encodeResource(resource))
+// readWith is [Store.readOne] through r, one of l's leader reads, by a caller that wrote
+// the revision since, or none (0).
+func readWith(ctx context.Context, r *leaderReader, l *lane, resource string, since uint64) (*entry, error) {
+	kve, err := liveOf(r.since(ctx, encodeResource(resource), since))
 	if errors.Is(err, jetstream.ErrKeyNotFound) {
 		return nil, nil
 	}

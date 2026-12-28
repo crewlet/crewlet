@@ -1009,8 +1009,8 @@ func TestASettledWriteIsHeldToItsClassBound(t *testing.T) {
 // sessionStartRecordBudget and the steer's pull mark). A member behind a lost
 // leader drops a read silently and the new leader answers the re-ask two
 // seconds later, so a nine-second term (read term plus a reply's handling)
-// would ask once and refuse the change. Unanswered here, it asks at none, two
-// and four ([jsapitest.Held.Fence] counts them). Exact, in a bubble.
+// would ask once and refuse the change. Unanswered here, the leader's word and
+// its message are asked at none, two and four each. Exact, in a bubble.
 //
 // Mutation: give the runs reads a reply's handling in process; it asks once.
 func TestAMembersChangeOfARunsValueAsksItsReadAgainInsideItsReason(t *testing.T) {
@@ -1018,7 +1018,8 @@ func TestAMembersChangeOfARunsValueAsksItsReadAgainInsideItsReason(t *testing.T)
 	const reason = 5 * time.Second
 	ns, nc := embeddedServer(t)
 	store := openFleetVia(t, jsOf(nc), InProcess, fmt.Sprintf("x%d", bucketSeq.Add(1)))
-	held := jsapitest.Hold(t, ns, jsapitest.MsgGet(bucketStream(store.runs)))
+	words := jsapitest.Hold(t, ns, jsapitest.StreamInfo(bucketStream(store.runs)))
+	messages := jsapitest.Hold(t, ns, jsapitest.MsgGet(bucketStream(store.runs)))
 	synctest.Test(t, func(t *testing.T) {
 		ctx, cancel := context.WithTimeout(t.Context(), reason)
 		defer cancel()
@@ -1029,15 +1030,28 @@ func TestAMembersChangeOfARunsValueAsksItsReadAgainInsideItsReason(t *testing.T)
 			t.Errorf("a change whose read nobody answered ended with %v, want the store unavailable", err)
 		}
 	})
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(t.Context(), reason)
+		defer cancel()
+		read, err := newLeaderReader(store.js, store.runs)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if kve, err := read.led(ctx, encodeKey("t1")); !errors.Is(err, context.DeadlineExceeded) {
+			t.Errorf("a message nobody answered for = %v, %v; want the caller's own end", kve, err)
+		}
+	})
 	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 	defer cancel()
-	asked, err := held.Fence(ctx, nc)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if asked != 3 {
-		t.Errorf("a change of a run's value bounded by %v asked its read %d times, want 3: at none, "+
-			"two and four seconds", reason, asked)
+	for what, held := range map[string]*jsapitest.Held{"the leader's word": words, "the message": messages} {
+		asked, err := held.Fence(ctx, nc)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if asked != 3 {
+			t.Errorf("a change of a run's value bounded by %v asked for %s %d times, want 3: at none, "+
+				"two and four seconds", reason, what, asked)
+		}
 	}
 }
 

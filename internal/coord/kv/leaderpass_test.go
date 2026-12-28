@@ -159,7 +159,7 @@ func TestAPassThatDidNotComeToItsEndIsMadeAgain(t *testing.T) {
 				t.Errorf("the listing read %d keys by themselves, want %d", n, tc.reads)
 			}
 			said := true
-			read.wholly.Do(func() { said = false })
+			read.of.said.wholly.Do(func() { said = false })
 			if want := tc.reads > 0; said != want {
 				t.Errorf("the log says that every key was read by itself: %t, want %t", said, want)
 			}
@@ -239,7 +239,7 @@ func TestAListingAsksItsLeaderForSoManyKeysAtATime(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 			defer cancel()
 			go func() {
-				found, err := read.each(ctx, keys)
+				found, err := read.each(ctx, keys, read.led)
 				done <- answer{found, err}
 			}()
 			// ONE ASKED AGAIN, held for longer than a read waits, is the key it was.
@@ -301,7 +301,7 @@ func TestARunIsAskedForByItselfAcrossALink(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 	defer cancel()
 	go func() {
-		found, err := read.each(ctx, keys)
+		found, err := read.each(ctx, keys, read.led)
 		if err == nil && len(found) != len(keys) {
 			err = fmt.Errorf("%d of %d keys were read", len(found), len(keys))
 		}
@@ -403,5 +403,62 @@ func TestWhatAWatchAlreadyKnowsIsNoNews(t *testing.T) {
 	}
 	if on.news(nil) {
 		t.Error("the end of a watcher's first answer is news")
+	}
+}
+
+// A READ-BACK TAKES NOTHING OLDER WHERE NOTHING CAN PROVE IT, on a broker of somebody else's with a
+// member away: the record was just stored, so whoever takes itself for the leader and holds the one
+// before it is not to be believed. Any other read there has no better word, and takes it.
+//
+// Mutation: in [leaderReader.proven] fall back on [leaderReader.led] for every read.
+func TestAReadBackThatNothingProvesTakesNothingOlder(t *testing.T) {
+	t.Parallel()
+	ns, nc := embeddedServer(t)
+	f := openFleetForTest(t, nc, "others")
+	before, err := f.budgets.Put(t.Context(), "k", []byte("before"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	revision, err := f.budgets.Put(t.Context(), "k", []byte("stored"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	stream, subject := bucketStream(f.budgets), bucketSubjects(f.budgets)+"k"
+	old, err := json.Marshal(server.JSApiMsgGetResponse{
+		Message: &server.StoredMsg{Subject: subject, Sequence: before, Data: []byte("before")}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for question, answer := range map[string]func(*jsapitest.Read) error{
+		jsapitest.StreamInfo(stream): func(asked *jsapitest.Read) error {
+			return asked.Changed(func(info *server.StreamInfo) {
+				info.Cluster = &server.ClusterInfo{Name: "theirs", Leader: "a", Replicas: []*server.PeerInfo{
+					{Name: "b", Current: true, Active: time.Millisecond}, {Name: "c", Offline: true, Active: time.Hour}}}
+			})
+		},
+		jsapitest.MsgGet(stream):         func(asked *jsapitest.Read) error { return nc.Publish(asked.Reply(), old) },
+		"$JS.API.DIRECT.GET." + stream:   func(asked *jsapitest.Read) error { return asked.Refuse(server.NewJSNoMessageFoundError()) },
+		jsapitest.ConsumerCreate(stream): func(asked *jsapitest.Read) error { return nc.Publish(asked.Reply(), []byte(`{"config":{}}`)) },
+	} {
+		held := jsapitest.Hold(t, ns, question)
+		go func() {
+			for {
+				asked, err := held.Next(t.Context())
+				if err != nil {
+					return
+				}
+				_ = answer(asked)
+			}
+		}()
+	}
+	read, err := newLeaderReader(f.js, f.budgets)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if kve, err := read.since(t.Context(), "k", revision); !errors.Is(err, jsapi.ErrOtherCopy) {
+		t.Errorf("read back at %d = %v, %v; want it said that another copy may have answered", revision, kve, err)
+	}
+	if kve, err := read.last(t.Context(), "k"); err != nil || kve.Revision() != before {
+		t.Errorf("any other read = %v, %v; want what whoever leads there says", kve, err)
 	}
 }

@@ -61,10 +61,19 @@ type settledBucket struct {
 	// for as one its maker alone reads ([settledBucket.watch]).
 	timing jsprovision.Timing
 
-	// wholly is the bucket's one log line for the listings that read every
-	// key by itself ([answerUnder]).
-	wholly *sync.Once
+	// said is what the log is told of the bucket once.
+	said *said
+
+	// proof is its leader's last word that nobody leads beside it, which
+	// every read by key goes by for a moment ([leaderReader.last]). A write
+	// refused on its comparison ends it, so a loop that lost one reads anew.
+	proof *jsapi.Proof
 }
+
+// said is one log line each for a bucket's listings that read every key by
+// itself ([answerUnder]) and its reads that nothing proves
+// ([leaderReader.proven]).
+type said struct{ wholly, unproven sync.Once }
 
 // reply is how long a class's leader reads wait for a reply beyond the read
 // term (internal/jsapi's Leader).
@@ -555,7 +564,8 @@ func settled(js jetstream.JetStream, kv jetstream.KeyValue, reach Reach, cluster
 	if reach == AcrossLink {
 		timing = jsapi.Across(timing)
 	}
-	return settledBucket{KeyValue: kv, js: js, pace: reach.pace(), holding: h, timing: timing, wholly: new(sync.Once)}
+	return settledBucket{KeyValue: kv, js: js, pace: reach.pace(), holding: h, timing: timing,
+		said: new(said), proof: new(jsapi.Proof)}
 }
 
 // budget is the budget of a write of key and size bytes, a header's counted
@@ -712,6 +722,9 @@ func (b settledBucket) settle(ctx context.Context, op, key string, size int,
 	var undecided *jsinflight.Undecided
 	if errors.As(err, &undecided) {
 		return fmt.Errorf("coord/kv: %s %s in %s: %w", op, key, b.Bucket(), err)
+	}
+	if isWrongLastSequence(err) {
+		b.proof.End()
 	}
 	return err
 }

@@ -225,9 +225,9 @@ func (s *Store) endedAt(ctx context.Context, launch uuid.UUID, revision uint64) 
 
 	resource := coord.BrowserControlResource(launch)
 	l := s.laneFor(resource)
-	kve, err := l.read.at(ctx, encodeResource(resource), revision)
+	kve, err := l.read.since(ctx, encodeResource(resource), revision)
 	switch {
-	case errors.Is(err, jetstream.ErrKeyNotFound):
+	case errors.Is(err, jetstream.ErrKeyNotFound) || err == nil && kve.Revision() != revision:
 		// A later take replaced the tombstone already, carrying its end.
 		control, _, readErr := s.BrowserControl(ctx, launch)
 		return control, readErr == nil, readErr

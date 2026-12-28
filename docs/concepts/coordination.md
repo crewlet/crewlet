@@ -163,26 +163,26 @@ members hold it. Until then a key of that file is **unavailable**, even with the
 file put back: restart that member. A reanchor of a restored state log refuses over
 either, since such a log has no gaps of its own.
 
-One copy that is behind still answers a read by key as the leader, and the bound on it is
-stated rather than removed. A member cut off from its peers while it leads a
-stream goes on answering that stream's leader reads from its own copy until it
-notices it has lost them — **ten to twenty seconds**, the broker's lost-quorum
-interval and its check — while the majority elects a leader of its own and moves on. So
-through a node on the minority side of a partition, a bucket its member led
-reads up to that far behind: a record the majority changed reads as it was, and one that had
-been removed before reads as absent though they wrote it again. A key this copy holds nothing
-of is **unavailable** there, since that absence is held to the key index, and a member cut
-off from the rest is not believed about that.
-Nothing written through that node lands, since a write needs its quorum, and a
-lease is fenced by its epoch, so what the window can mislead is a decision that
-writes nothing. Closing it would take a read that proves a quorum — a barrier
-append per read, as the state log's linearizable read is — which would turn
-every lease heartbeat's read into a write.
+**A leader that was replaced goes on answering as one, and is not believed.** One cut off from
+its peers does so for ten to twenty seconds, until the broker's lost-quorum check tells it, and
+one whose disk hangs for as long as it hangs, through any node. So a key is read with a word that
+nobody else leads. In its answer to the key index a leader says when it last heard from each
+copy: while it hears from **every** one, no other can lead, and its answer to the read stands.
+That word is kept for half a second for all reads of the bucket, so reads that follow one another
+ask for it once. **An answer can be up to half a second old where a leader was replaced within it and
+doesn't know.** A read after the node's own write needs no word, since a copy that holds the
+write holds all that was stored before it, and nothing older is taken. A compare-and-set that
+lost ends the word, so its next read asks anew.
 
-That bound is a leader's that was cut off. **One whose disk hangs**, so that a write neither
-succeeds nor fails, notices nothing until the disk answers again. Replaced by the others, it
-goes on answering reads by key from its old copy until then, and through nodes whose own
-broker works, too. A listing is held to more, as above, and is not affected.
+While a member is away, the leader's word doesn't carry that far, and the copy that answers has
+to show that it is current: the node asks for the index, then for the key from any member, whose
+answer says where its copy ends, and takes one that reaches as far as the index did. Where none
+does, it makes a pass over the leader's copy, as a listing does. That is two or three requests in
+place of one. A bucket of an external cluster on servers that make no such pass has its keys read
+from whoever answers as the leader while a member is away, and the log says so once a bucket
+(`coordination_key_read_unproven`).
+
+The moment that is left for a listing (above) is left here too.
 
 A leader read **nobody answers is asked again**, never waited out. Only the
 leader answers one — a key's last message, the key index, a lease bucket's
@@ -447,8 +447,9 @@ needed. So:
   change writes all the settings back. It ends without one, and its error names
   the bucket.
 
-No other answer a caller gets is a replica's alone, even where a stale one
-looked harmless.
+No other answer a caller gets is taken on a replica's word alone, even where a
+stale one looked harmless: where one answers a read, the leader's index says how
+far its copy has to reach.
 
 **The buckets' own `allow_direct` setting is left as it is.** Turning it off
 is an outage on a running fleet: a bucket keeps the configuration it was
@@ -488,35 +489,30 @@ record and the store's clock first.
 
 ### What a leader read does not promise
 
-A leader cut off from its quorum does not know it at once. Until nats-server's
-lost-quorum check notices (ten seconds without a quorum, checked every ten
-seconds) it goes on answering reads by key from its own copy, while the other members
-have elected a successor. One whose disk hangs does so for as long as it hangs. A listing is
-held to more ([The three-valued answer](#the-three-valued-answer)), which leaves the
-moment named there.
-Every **write** through a leader cut off fails for that whole time, since it has
-nothing to commit against. This is the isolated former
-leader the state logs' `linearizable` level is built around
+A leader cut off from its quorum does not know it at once, and one whose disk hangs doesn't for as
+long as it hangs. Its answers are not taken ([The three-valued answer](#the-three-valued-answer)),
+but for one moment: **an answer can be up to half a second old where a leader was replaced within
+it and doesn't know**, and about two seconds old where only its link to its successor is cut.
+Every **write** through such a leader fails, since it has nothing to commit against. This is the
+isolated former leader the state logs' `linearizable` level is built around
 ([Read consistency](../guides/consistency.md#how-linearizable-actually-works)).
-The coordination store pays no barrier append per read to rule it out, because
+The coordination store pays no barrier append per read to close that moment, because
 the decisions that cannot be taken back already carry one: each is a write to
 the **same bucket** the read came from (a compare-and-set at the revision it
 read, a mailbox retired at the version the sweep judged, the trim's floor,
 published before the purge it licenses and licensing nothing when it cannot
 be), and a former leader cannot commit that write. The reads that decide
 nothing on their own (a follow check, the completion ledger, which fails open
-by design) are wrong for at most that window, on a side of
-the partition that can write nothing to that bucket. That is the bound of a leader that was
-cut off: what one answers whose disk hangs is as old as the hang, through any node.
+by design) are wrong for at most that moment.
 
 On a fleet whose buckets share their members (three nodes at three replicas,
 the usual shape) a member without a quorum for one bucket has none for any,
-so it cannot claim a duty either, and nothing it reads in that window leads
+so it cannot claim a duty either, and nothing it reads in that moment leads
 anywhere. On a larger fleet the buckets are placed independently, and the
 integration reconcile acts outside the store before it writes: its vendor call
 comes before the status it records. A reconcile that read a former leader's
 status may repeat a provisioning step the fleet already took, once, inside
-that window.
+that moment.
 
 ### What one key holds
 

@@ -2455,7 +2455,7 @@ func (f *FleetStore) ClaimCustody(ctx context.Context, batch, node string) (stri
 		case err == nil:
 			keeper = node
 			return true, nil
-		case errors.Is(err, errUndecodableHeaders):
+		case errors.Is(err, jsapi.ErrHeaders):
 			// The create reads the newest message back to tell a marker
 			// from a value, and its headers say neither.
 			return false, f.undecidable(batch, err)
@@ -2468,7 +2468,7 @@ func (f *FleetStore) ClaimCustody(ctx context.Context, batch, node string) (stri
 			// GONE between the refusal and the read (only the month-long
 			// age removes it): not settled, so the loop creates it again.
 			return false, nil
-		case errors.Is(read, errUndecodableHeaders):
+		case errors.Is(read, jsapi.ErrHeaders):
 			return false, f.undecidable(batch, read)
 		case read != nil:
 			return false, unavailable("read the keeper of batch "+batch, read)
