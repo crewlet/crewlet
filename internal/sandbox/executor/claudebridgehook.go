@@ -73,7 +73,7 @@ func claudeGuardScript(bridges []string, marker string) (string, error) {
 
 // claudeGuardMatcher is the PreToolUse entry that runs the guard on a call.
 type claudeGuardMatcher struct {
-	Matcher string              `json:"matcher"`
+	Matcher string              `json:"matcher,omitempty"`
 	Hooks   []claudeCommandHook `json:"hooks"`
 }
 

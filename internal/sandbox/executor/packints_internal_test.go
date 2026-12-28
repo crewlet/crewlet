@@ -96,6 +96,11 @@ func TestEveryBoxScriptHoldsItsNumbersInAShellOf32BitIntegers(t *testing.T) {
 	scripts["Claude Code's continued run that asks"] = asks.Script(asking, Session{ID: id, Continues: true, Fresh: fresh, Replaces: true}, p, "")
 	asking.Resume = ""
 	scripts["a Hermes Agent run that asks"] = Hermes{}.Script(asking, Hermes{}.Session(asking), p, "")
+	asking.AutoMode = &sandbox.AutoMode{}
+	scripts["Claude Code's run in auto mode"] = asks.Script(asking, asks.Session(asking), p, "")
+	if scripts["the hook of a run in auto mode"], err = claudeReviewScript(p); err != nil {
+		t.Fatal(err)
+	}
 	for _, which := range slices.Sorted(maps.Keys(scripts)) {
 		for _, unheld := range boxscripttest.Unheld(scripts[which]) {
 			t.Errorf("%s %s", which, unheld)
@@ -104,7 +109,7 @@ func TestEveryBoxScriptHoldsItsNumbersInAShellOf32BitIntegers(t *testing.T) {
 	// The files whose scripts the case reads: a new one whose scripts read a
 	// number joins them, its scripts above.
 	read := map[string]bool{"boxread.go": true, "carry.go": true, "chatcarry.go": true, "checkoutcopies.go": true, "checkouthome.go": true,
-		"chattrim.go": true, "claudecode.go": true, "claudehold.go": true, "claudememoryselected.go": true, "claudeguard.go": true, "codex.go": true, "codexcarry.go": true, "codexpasses.go": true, "codexsubagents.go": true,
+		"chattrim.go": true, "claudeauto.go": true, "claudecode.go": true, "claudehold.go": true, "claudememoryselected.go": true, "claudeguard.go": true, "codex.go": true, "codexcarry.go": true, "codexpasses.go": true, "codexsubagents.go": true,
 		"codexguard.go": true, "copilot.go": true, "copilotpoint.go": true, "copilotrepo.go": true, "end.go": true,
 		"grok.go": true, "grokside.go": true, "harnesscarry.go": true, "hermes.go": true, "hermeshold.go": true, "hermeswait.go": true, "homehold.go": true, "hookhold.go": true,
 		"hermesrepo.go": true, "kimi.go": true,
