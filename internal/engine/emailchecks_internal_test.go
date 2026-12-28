@@ -862,6 +862,59 @@ func TestOneSilentMemberLeavesTimeForTheNext(t *testing.T) {
 	}
 }
 
+// slowModel gives its word after a while.
+type slowModel struct {
+	promptModel
+	takes time.Duration
+}
+
+func (m *slowModel) Complete(ctx context.Context, req llm.Request) (*llm.Completion, error) {
+	select {
+	case <-time.After(m.takes):
+		return m.promptModel.Complete(ctx, req)
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
+
+// WHOEVER TRIES TWO MODELS GIVES THEM THE TIME A NODE DOES, or a pair of them would pass that no node
+// has a word of: ninety seconds for both looks at one email, and thirty for a fleet's member.
+//
+// Mutation: give each question the time of a decision, or a member that of a whole check.
+func TestTwoModelsAreTriedInTheTimeANodeGivesThem(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		doc           string
+		first, second time.Duration
+		word          email.Word
+	}{
+		"in time":                    {emailDoc, 40 * time.Second, 40 * time.Second, email.WordAttack},
+		"too late together":          {emailDoc, 50 * time.Second, 50 * time.Second, ""},
+		"a member in time":           {fleetEmailDoc, 20 * time.Second, 40 * time.Second, email.WordAttack},
+		"a member too late for that": {fleetEmailDoc, 40 * time.Second, time.Second, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				slow := func(takes time.Duration) llm.Provider { return &slowModel{promptModel{word: "attack"}, takes} }
+				models := map[string]llm.Provider{"big": slow(tc.first), "b": slow(tc.first), "c": slow(tc.first), "other": slow(tc.second)}
+				r := newCheckRig(t, tc.doc, models)
+				m := letter(email.WhoOutsider, false)
+				node, _, err := r.In(t.Context(), m)
+				if tc.word == "" {
+					noWord(t, "a node", err, noWordLate)
+				}
+				tried, _, trial := mailcheck.In(t.Context(), EmailCheckAsk(r.e.sessions,
+					EmailCheckRun{Entry: "big", Provider: models["big"], Member: tc.doc == fleetEmailDoc},
+					EmailCheckRun{Entry: "other", Provider: models["other"]}), m)
+				if node != tc.word || tried != tc.word || (trial != nil) != (tc.word == "") {
+					t.Errorf("a node says %q (%v) and whoever tries the two %q (%v), want %q of both", node, err, tried, trial, tc.word)
+				}
+			})
+		})
+	}
+}
+
 // signedModel is a model whose entry says what signs it in.
 type signedModel struct {
 	*llmtest.Script

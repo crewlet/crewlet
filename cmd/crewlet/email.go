@@ -27,7 +27,7 @@ import (
 // the default topology is inside the engine's own process, and how email stands is what the
 // nodes say. `status` is a client of `GET /email/status`, `stop` and `resume` of
 // `/email/stop`. The switch itself is a change of the settings like any other. `eval` alone
-// asks no node (emaileval.go).
+// needs no running node, and asks one only for values it stores (emaileval.go).
 
 const emailUsage = `crewlet email: your agents' email
 
@@ -36,7 +36,7 @@ Usage:
   crewlet email stop       Stop it on every server at once, whatever the settings say
   crewlet email resume     Lift the stop, which turns nothing on
   crewlet email eval       Try the two checking models on invented emails, with email on or
-                           off. Asks no node, but paid models
+                           off. Asks paid models from here, and a node for stored values alone
 
 Flags:
   -config PATH   Tier A config of the node to ask (default ./crewlet.yaml)

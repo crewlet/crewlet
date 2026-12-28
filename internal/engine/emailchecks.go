@@ -222,27 +222,37 @@ func askCheck(ctx context.Context, d decisionDeps, q mailcheck.Question) (mailch
 	return mailcheck.Answer{Look: email.Look{Entry: got.entry, Model: got.model, Word: got.answer}, Quote: got.words}, err
 }
 
-// EmailCheckRun is one entry that a check can be asked on: its key, and a helper's run of it
-// ([BuildHelper]).
+// EmailCheckRun is one entry that a check can be asked on: its key, a helper's run of it
+// ([BuildHelper]), and whether it is one of several members of a fleet.
 type EmailCheckRun struct {
 	Entry    string
 	Provider llm.Provider
+	Member   bool
 }
 
-// EmailCheckAsk puts the questions of a check to two runs as a node puts them to the company's
-// models, for whoever tries two models without a node: with no line in front of them, on no
-// budget, and whether or not there is email. ITS ERRORS HOLD WHAT THE MODELS' PROGRAMS SAID, so
-// it is for invented emails alone.
+// EmailCheckAsk puts the questions of one check to two runs as a node puts them to the company's
+// models, for whoever tries two models without a node: in the same time, which begins with this
+// call, but with no line in front of them, on no budget, and whether or not there is email. ITS
+// ERRORS HOLD WHAT THE MODELS' PROGRAMS SAID, so it is for invented emails alone.
 func EmailCheckAsk(host *toolsession.Host, first, second EmailCheckRun) mailcheck.Ask {
+	over := time.Now().Add(emailCheckTime)
 	return func(ctx context.Context, q mailcheck.Question) (mailcheck.Answer, error) {
-		run := first
+		run, until := first, over
 		if q.Second {
 			run = second
 		}
+		if own := time.Now().Add(emailCheckMember); run.Member && own.Before(until) {
+			until = own
+		}
+		ctx, cancel := context.WithDeadline(ctx, until)
+		defer cancel()
 		got, err := askCheck(llm.WithSeat(ctx, emailTryHome), decisionDeps{provider: run.Provider, key: run.Entry,
 			host: host, now: time.Now}, q)
-		if errors.Is(err, errUndecided) {
+		switch {
+		case errors.Is(err, errUndecided):
 			err = mailcheck.ErrNoWord
+		case err != nil && errors.Is(ctx.Err(), context.DeadlineExceeded):
+			err = errTooLate
 		}
 		return got, err
 	}
