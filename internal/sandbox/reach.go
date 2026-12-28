@@ -122,7 +122,7 @@ const (
 func reachOf(res ExecResult) (Reach, error) {
 	said := res.Stderr
 	switch {
-	case strings.Contains(said, "git-upload-pack"): // its request, which it says once it has a connection
+	case strings.Contains(said, "ls-remote> "): // its request goes out, which takes a connection
 		return Reached, nil
 	case strings.Contains(said, notConnected) && strings.Contains(said, "Connection refused"):
 		return TurnedAway, nil
