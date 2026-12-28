@@ -204,7 +204,7 @@ func (e *Engine) emailMeets(need emailNeed) bool {
 	case emailNeedsOn:
 		return e.emailOn() == nil
 	case emailNeedsOpen:
-		// BOTH, since the door shuts only once its tests have ended, a moment after a stop.
+		// BOTH, since the door's own state follows a stop only as a worker hears of it.
 		return e.emailOn() == nil && e.emailDoorOpen()
 	}
 	return false

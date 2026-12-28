@@ -108,6 +108,11 @@ type ModuleOptions struct {
 	// event names.
 	Org *org.Organization
 
+	// Skills is the key of the space that the company's tool skills are in, where this is
+	// its wiki: NO PAGE THERE WAKES ANYBODY, since it is written for the engine. Empty for
+	// none.
+	Skills string
+
 	// Now is the clock, time.Now where it is nil.
 	Now func() time.Time
 }
@@ -195,9 +200,13 @@ func (p *moduleParser) Parse(ctx context.Context, w types.RawWebhook, r *Registr
 		}
 	}
 	reading, _ := deliver.Read(hook, doc)
+	if reading.In(p.Skills) {
+		return nil, nil
+	}
 	var unread error
 	company := deliver.Company{
 		Agents:      agents,
+		People:      r.PeopleOn(p.Connection),
 		Account:     func(id string) string { return r.account(p.Connection, id) },
 		ProjectLead: p.projects,
 		SpaceLead:   p.spaces,

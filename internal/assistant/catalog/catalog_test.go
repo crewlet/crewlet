@@ -298,17 +298,17 @@ func TestAnOpenInAppCardNamesOnlyWhatItOpens(t *testing.T) {
 	t.Parallel()
 	open := assistanttest.Tool(t, "open_in_app")
 	if err := open.Check(map[string]any{"screen": "integrations",
-		"label": "Open Google Cloud setup"}); err == nil {
+		"label": "Open SSH setup"}); err == nil {
 		t.Error("open_in_app took a label for its link")
 	}
 	link, _, _ := catalog.Open(catalog.Args{"screen": "integrations",
-		"label": "Open Google Cloud setup"})
+		"label": "Open SSH setup"})
 	if link.Label != "Integrations" {
 		t.Errorf("the list's link reads %q, want the screen's own name", link.Label)
 	}
-	link, probe, err := catalog.Open(catalog.Args{"screen": "integration-setup", "kind": "google_cloud"})
-	if err != nil || probe != nil || link.Label != "Google Cloud setup" ||
-		link.Href != "#/company/integrations/google_cloud?edit=settings" {
+	link, probe, err := catalog.Open(catalog.Args{"screen": "integration-setup", "kind": "ssh"})
+	if err != nil || probe != nil || link.Label != "SSH setup" ||
+		link.Href != "#/company/integrations/ssh?edit=settings" {
 		t.Errorf("an integration's link = %+v, probe %+v, %v", link, probe, err)
 	}
 	if _, _, err := catalog.Open(catalog.Args{"screen": "integration", "kind": "../secrets"}); !errors.Is(err,
@@ -382,7 +382,7 @@ func TestALinkAsksOnlyWhatItsToolLists(t *testing.T) {
 	}
 	asked := map[string]bool{}
 	for _, screen := range cards.Screens() {
-		for _, kind := range []string{"google_cloud", "stripe"} {
+		for _, kind := range []string{"ssh", "stripe"} {
 			_, probe, err := catalog.Open(catalog.Args{"screen": screen, "kind": kind, "handle": "ada", "key": "ENG",
 				"id": uuid.NewString(), "action": "identity", "direction": "up"})
 			if err != nil || probe == nil {

@@ -3,16 +3,13 @@ package config
 import (
 	"fmt"
 	"maps"
-	"path"
 	"reflect"
-	"regexp"
 	"slices"
 	"strings"
 	"sync"
 
 	"github.com/crewlet/crewlet/internal/envref"
 	"github.com/crewlet/crewlet/internal/growth"
-	"github.com/crewlet/crewlet/internal/mcp/catalogue"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/secrets"
 	"github.com/crewlet/crewlet/internal/spendguard"
@@ -102,9 +99,6 @@ func (r RoleIntegrations) holdsGrowthSeat() bool {
 type GrowthSeatAccess struct {
 	On    *bool
 	Level string
-	// Role is the product role the level runs at where the product offers
-	// a choice (Google Analytics' operate as Marketer); "" for the level's own.
-	Role  string
 	Scope []string
 
 	// Identity is who signs the seat's calls ([SeatIdentityOwn] or
@@ -384,28 +378,9 @@ func (s *GrowthSpend) validate(p *problems, here Path) {
 // atField is a field below a path.
 func atField(parent Path, name string) Path { return at(parent, name) }
 
-// growthConnectionID is a connection's name in its block.
-var growthConnectionID = sync.OnceValue(func() *regexp.Regexp {
-	return regexp.MustCompile(`^[a-z][a-z0-9-]{0,31}$`)
-})
-
-// checkGrowthConnections holds a block's connection ids, the keys of its
-// connections, to their shape: a block may hold several connections to its
-// vendor (several teams, organizations or business portfolios), each under its
-// id, a map key so a setup form's merge patch can address one.
-func checkGrowthConnections(p *problems, here Path, ids []string) {
-	for _, id := range ids {
-		if !growthConnectionID().MatchString(id) {
-			p.add(entry(here, id), ErrUnknownValue, "%q is not a connection id: lowercase letters, digits and "+
-				"hyphens, starting with a letter, at most 32", id)
-		}
-	}
-}
-
 // validateGrowth holds every growth block to the framework's rules: its
-// approvers are people, as a module's connection's are, its caps are amounts, its
-// credential variables are named at its own fields alone, and no vendor's own MCP
-// server runs beside it.
+// approvers are people, as a module's connection's are, its caps are amounts, and its
+// credential variables are named at its own fields alone.
 func (c *Company) validateGrowth() error {
 	var p problems
 	humans := map[string]bool{}
@@ -438,31 +413,22 @@ func (c *Company) validateGrowth() error {
 		connection.Spend.validate(&p, at(path, "spend"))
 	}
 	c.checkGrowthCredentials(&p)
-	c.checkRefusedServers(&p)
 	return p.err()
 }
 
-// growthSecret is one ${VAR} a growth block's credential field names.
-type growthSecret struct {
-	path  Path
-	share string
-}
-
 // collectGrowthSecrets gathers every variable a growth block's secret field
-// names, with the fields that name it. A field tagged `growthshare:"<group>"`
-// may name the same variable as another field of the same group: one OAuth
-// client's secret, shared by the consent products that sign in with it.
-func collectGrowthSecrets(v reflect.Value, here Path, secret bool, share string, out map[string][]growthSecret) {
+// names, with the fields that name it.
+func collectGrowthSecrets(v reflect.Value, here Path, secret bool, out map[string][]Path) {
 	switch v.Kind() {
 	case reflect.String:
 		if secret {
 			for _, name := range envref.Names(v.String()) {
-				out[name] = append(out[name], growthSecret{path: here, share: share})
+				out[name] = append(out[name], here)
 			}
 		}
 	case reflect.Pointer, reflect.Interface:
 		if !v.IsNil() {
-			collectGrowthSecrets(v.Elem(), here, secret, share, out)
+			collectGrowthSecrets(v.Elem(), here, secret, out)
 		}
 	case reflect.Struct:
 		for i := range v.NumField() {
@@ -470,25 +436,17 @@ func collectGrowthSecrets(v reflect.Value, here Path, secret bool, share string,
 			if !f.IsExported() {
 				continue
 			}
-			collectGrowthSecrets(v.Field(i), at(here, jsonName(f)), secret || secrets.Field(f),
-				cmpOr(f.Tag.Get("growthshare"), share), out)
+			collectGrowthSecrets(v.Field(i), at(here, jsonName(f)), secret || secrets.Field(f), out)
 		}
 	case reflect.Slice, reflect.Array:
 		for i := range v.Len() {
-			collectGrowthSecrets(v.Index(i), idx(here, i), secret, share, out)
+			collectGrowthSecrets(v.Index(i), idx(here, i), secret, out)
 		}
 	case reflect.Map:
 		for _, k := range v.MapKeys() {
-			collectGrowthSecrets(v.MapIndex(k), entry(here, k.String()), secret, share, out)
+			collectGrowthSecrets(v.MapIndex(k), entry(here, k.String()), secret, out)
 		}
 	}
-}
-
-func cmpOr(a, b string) string {
-	if a != "" {
-		return a
-	}
-	return b
 }
 
 // checkGrowthCredentials refuses a growth credential's variable named
@@ -503,9 +461,9 @@ func (c *Company) checkGrowthCredentials(p *problems) {
 // checkGrowthSecrets is [Company.checkGrowthCredentials] over blocks, found in
 // the document root.
 func checkGrowthSecrets(p *problems, blocks []growthAt, root any) {
-	owned := map[string][]growthSecret{}
+	owned := map[string][]Path{}
 	for _, b := range blocks {
-		collectGrowthSecrets(reflect.ValueOf(b.block), b.path, false, "", owned)
+		collectGrowthSecrets(reflect.ValueOf(b.block), b.path, false, owned)
 	}
 	if len(owned) == 0 {
 		return
@@ -514,106 +472,19 @@ func checkGrowthSecrets(p *problems, blocks []growthAt, root any) {
 	for _, name := range names {
 		at := owned[name]
 		for _, other := range at[1:] {
-			if other.share == "" || other.share != at[0].share {
-				p.add(other.path, ErrConflict, "${%s} is the growth credential of %s, which no other "+
-					"field may name", name, at[0].path)
-			}
+			p.add(other, ErrConflict, "${%s} is the growth credential of %s, which no other field may name", name, at[0])
 		}
 	}
-	walkStrings(reflect.ValueOf(root), nil, func(here Path, s string) {
+	walkStrings(reflect.ValueOf(root), func(here Path, s string) {
 		for _, name := range envref.Names(s) {
 			at, ok := owned[name]
-			if !ok || slices.ContainsFunc(at, func(g growthSecret) bool { return g.path.String() == here.String() }) {
+			if !ok || slices.ContainsFunc(at, func(p Path) bool { return p.String() == here.String() }) {
 				continue
 			}
 			p.add(here, ErrConflict, "${%s} is the growth credential of %s, which only that field may "+
-				"name: agents reach the vendor through the engine's tools alone", name, at[0].path)
+				"name: agents reach the vendor through the engine's tools alone", name, at[0])
 		}
 	})
-}
-
-// refusedServer is a vendor's own MCP server for a growth product, refused in
-// mcp_servers while the product's block is on (ADR-0170): a second path to the
-// same accounts around the caps, the decisions and the seat's scope.
-type refusedServer struct {
-	kind string
-	// commands match a word of a local server's command or arguments.
-	commands []string
-	// addresses match a remote server's host and the start of its path.
-	addresses []string
-	name      string
-}
-
-// refusedServers is every vendor server refused beside its product.
-var refusedServers = []refusedServer{
-	{kind: "google_ads", commands: []string{"google-ads-mcp"}, name: "Google's Google Ads MCP server"},
-	{kind: "google_analytics", commands: []string{"analytics-mcp", "google-analytics-mcp"},
-		name: "Google's Analytics MCP server"},
-	{kind: "meta_ads", addresses: []string{"mcp.facebook.com/ads"}, name: "Meta's Ads MCP server"},
-}
-
-// refused is the row l matches, false for none.
-func refusedFor(l catalogue.Launch) (refusedServer, bool) {
-	for _, r := range refusedServers {
-		if l.Transport == catalogue.TransportStdio {
-			for _, word := range append([]string{l.Command}, l.Args...) {
-				if slices.Contains(r.commands, packageName(word)) {
-					return r, true
-				}
-			}
-		}
-		if l.Transport == catalogue.TransportHTTP {
-			for _, a := range r.addresses {
-				host, prefix, _ := strings.Cut(a, "/")
-				if catalogue.HostOf(l.URL) == host && strings.HasPrefix(urlPath(l.URL), "/"+prefix) {
-					return r, true
-				}
-			}
-		}
-	}
-	return refusedServer{}, false
-}
-
-// packageName is the package a launch word names, as its runner reads it:
-// the path's last element, without a scope, a version pin, extras or a .git
-// suffix, so `@vendor/analytics-mcp@1.2`, `analytics-mcp==0.3` and a git
-// address of it all name analytics-mcp, and `my-analytics-mcp` does not.
-func packageName(word string) string {
-	name := strings.TrimSuffix(path.Base(strings.TrimSpace(word)), ".git")
-	if i := strings.IndexAny(name, "@=<>~![ "); i > 0 {
-		name = name[:i]
-	}
-	return name
-}
-
-func urlPath(raw string) string {
-	_, rest, ok := strings.Cut(strings.TrimSpace(raw), "://")
-	if !ok {
-		return ""
-	}
-	if i := strings.IndexByte(rest, '/'); i >= 0 {
-		return rest[i:]
-	}
-	return "/"
-}
-
-// checkRefusedServers refuses a vendor's own MCP server while its growth
-// product is on.
-func (c *Company) checkRefusedServers(p *problems) {
-	checkRefused(p, c.MCPServers, c.Integrations.GrowthEnabled)
-}
-
-// checkRefused refuses each server of servers whose product is enabled.
-func checkRefused(p *problems, servers []MCPServer, enabled func(kind string) bool) {
-	for i, m := range servers {
-		r, ok := refusedFor(m.Launch())
-		if !ok || !enabled(r.kind) {
-			continue
-		}
-		p.add(idx(field("mcp_servers"), i), ErrConflict, "%s reaches the same accounts as integrations.%s "+
-			"around its spending caps, decisions and seat scopes; agents use the integration's tools instead",
-			r.name, r.kind)
-	}
 }
 
 // growthLevelProblem is the refusal of a seat level no growth lane offers, ""

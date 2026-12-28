@@ -94,7 +94,7 @@ The engine checks the executor's account against its own record three times (`in
 
 **What counts as a delivery, and where it lands** is one rule. A tool delivers (`turn.Deliverable`) when it is **MCP-served and not positively annotated read-only**, or a **first-party tool the engine registered as one that reaches somebody**: Worklet's writes and Doclet's, Chatlet's three posting tools (`post_message`, `reply_in_thread`, `send_dm`) and `send_email` do; `publish_artifact` does not. `close_email` counts too, though it reaches nobody: it is how an agent says that an [email](email.md#how-an-agent-answers) needs no answer, so its turn may end. The flag is set at registration, not derived from annotations, because publishing an artifact and a work-item comment are annotated identically. Each is **scoped to its own source** (below), so a chat post does not discharge an obligation the tracker raised. A **reaction is not a delivery**, deliberately: it wakes nobody and obliges nothing, so if an emoji counted every addressed turn could close itself with a thumb. "Not a known read" is POSITIVE: an unannotated MCP tool counts as a possible delivery (fail-closed; the alternative exempts every tool a server forgot to [annotate](tool-capabilities.md)). Only SUCCESSFUL calls count: a failed post did not post, and counting it would close the check on the turn that needs to iterate.
 
-Each delivering tool also declares **which surface it reaches**: an MCP tool's is its own server (`slack`, `github`), an engine builtin's is the change feed's own source: `work` for Worklet, `page` for Doclet, `chat` for Chatlet, `email` for an agent's email. These are the names an inbound notification reports its source under, and the gate compares the two, because "did this turn reach anybody" and "did the person waiting get told" differ, and only the second matters to the asker (asking the first let a row in the tracker close out a founder's Slack DM).
+Each delivering tool also declares **which surface it reaches**: an MCP tool's is its own server (`github`), a module's tool's its connection's name, an engine builtin's is the change feed's own source: `work` for Worklet, `page` for Doclet, `chat` for Chatlet, `email` for an agent's email. These are the names an inbound notification reports its source under, and the gate compares the two, because "did this turn reach anybody" and "did the person waiting get told" differ, and only the second matters to the asker (asking the first let a row in the tracker close out a founder's direct message in the chat).
 
 **A notification may owe a surface other than its own source.** The answer to a [decision](../guides/worklet.md#asking-for-a-decision) whose asker promised to report the outcome in a chat channel arrives from Worklet (`work`), and on its source alone a comment on the item would close the turn. So the asker's copy carries `owes` (the company's chat, which the engine recorded on the decision's `inform`), and the obligation is raised there instead: the turn is sent back until a tool on that chat has run, whether or not Worklet read the wake as addressed. Only the asker's copy owes it, a merge of wakes carries it through, and Worklet partitions an owing wake apart from the rest of the item's conversation, so one turn never owes two surfaces.
 
@@ -173,7 +173,7 @@ A mark never touches the decision ([ADR-2982](../../adr/2982-a-reviews-marks-are
 
 When a turn cannot finish without a manager or peer (a capability gap needing someone else's identity or credentials, or a decision above the agent's authority), the reviewer asks **whether they have been told**. The tool log settles that, not the agent's prose:
 
-- **Not asked yet** → `self_iterate`, naming who to reach in `notes`. The next round reaches them with its own colleague-surface tools (a Slack mention, a Jira comment), as it would a [human seat](humans-in-the-org.md).
+- **Not asked yet** → `self_iterate`, naming who to reach in `notes`. The next round reaches them with its own colleague-surface tools (a mention in the chat, a Jira comment), as it would a [human seat](humans-in-the-org.md).
 - **Already asked** → `done`. The colleague replies asynchronously and that reply re-triggers the agent, so no further round of *this* turn can produce it; another round would burn iterations and repost the question.
 - **Nothing anyone replies would finish it** → `failed`.
 
@@ -185,7 +185,7 @@ There is **no** engine-side handoff dispatcher, **no** `ask_colleague` decision,
 
 ### Prior-work ledger across `self_iterate` rounds
 
-Every phase on the engine host rebuilds its LLM conversation from scratch each round, and so does an executor whose relaunch starts a harness session of its own: it starts from `[system, user]`. Without a record kept *outside* that conversation, a `self_iterate` round cannot tell that round 1 already posted to Slack, and the side effect fires twice. (A relaunch that [continues the turn's session](code-sandbox.md#a-relaunch-continues-the-turns-session) holds earlier rounds' calls in that session, so it gets the same rules without the list, and only a call of theirs that a told call could be mistaken for is listed again; where it may hold earlier rounds only in a summary, it is told it may show calls no list holds one by one.)
+Every phase on the engine host rebuilds its LLM conversation from scratch each round, and so does an executor whose relaunch starts a harness session of its own: it starts from `[system, user]`. Without a record kept *outside* that conversation, a `self_iterate` round cannot tell that round 1 already posted in the chat, and the side effect fires twice. (A relaunch that [continues the turn's session](code-sandbox.md#a-relaunch-continues-the-turns-session) holds earlier rounds' calls in that session, so it gets the same rules without the list, and only a call of theirs that a told call could be mistaken for is listed again; where it may hold earlier rounds only in a summary, it is told it may show calls no list holds one by one.)
 
 The engine appends one `ledger.Iteration` (`internal/agent/ledger/iteration.go`) immediately before each loop-back and renders the accumulated records into two places:
 
@@ -237,7 +237,7 @@ The **task description** is not mutated by a `self_iterate` round: the correctio
 
 ### One scope wider: how the conversation's earlier turns ended
 
-The seat's next turn on *this Slack thread / issue / pull request*, or a schedule's next fire (a schedule being a conversation of each seat that runs it, [Scheduling](scheduling.md#each-fire-continues-the-last-fires-session)), continues the session its last turn left ([Code Sandbox](code-sandbox.md#a-conversations-next-turn-continues-its-last-turns-session)), which holds what that turn did and said. What no transcript holds (whether its reply reached the party waiting, its reviewer's last word, what landed, what blocked it, who stopped it) is told from each turn's end on the executor log ([below](#how-a-turn-ends-on-the-executor-log)). That account rides the same user message, immediately above `## Task`, under its own heading: read once at the turn's dispatch, rendered under the turn's token and frozen on every park, so every brief of the turn carries the same bytes; bounded by leaving whole turns out (newest kept, the rest counted), never by cutting or rewriting one. The executor receives it; the reviewer does not, because it judges *this* turn's work and the ledger already carries its duplicate-delivery rule.
+The seat's next turn on *this chat thread / issue / pull request*, or a schedule's next fire (a schedule being a conversation of each seat that runs it, [Scheduling](scheduling.md#each-fire-continues-the-last-fires-session)), continues the session its last turn left ([Code Sandbox](code-sandbox.md#a-conversations-next-turn-continues-its-last-turns-session)), which holds what that turn did and said. What no transcript holds (whether its reply reached the party waiting, its reviewer's last word, what landed, what blocked it, who stopped it) is told from each turn's end on the executor log ([below](#how-a-turn-ends-on-the-executor-log)). That account rides the same user message, immediately above `## Task`, under its own heading: read once at the turn's dispatch, rendered under the turn's token and frozen on every park, so every brief of the turn carries the same bytes; bounded by leaving whole turns out (newest kept, the rest counted), never by cutting or rewriting one. The executor receives it; the reviewer does not, because it judges *this* turn's work and the ledger already carries its duplicate-delivery rule.
 
 ### Engine-driven `failed` outcome
 
@@ -279,13 +279,13 @@ A seat that wants separable work done side by side (several independent reads, a
 
 ## Colleague-surface tools
 
-Agents collaborate per surface through the upstream MCP tools directly, not a generic `ask_colleague` tool or engine-side wrappers (thin `slack_message` / `jira_comment`-style 1:1 forwards would only accumulate maintenance debt). Each tool description encodes when to use that surface; workplace manners live in tool descriptions, not a routing layer. Agents call these tools during Execute for every kind of collaboration: questions, status updates, handoffs, and manager escalation.
+Agents collaborate per surface through the upstream MCP tools directly, not a generic `ask_colleague` tool or engine-side wrappers (thin `jira_comment`-style 1:1 forwards would only accumulate maintenance debt). Each tool description encodes when to use that surface; workplace manners live in tool descriptions, not a routing layer. Agents call these tools during Execute for every kind of collaboration: questions, status updates, handoffs, and manager escalation.
 
-The engine prompts never name these tools (see [Tool Capabilities](tool-capabilities.md)); they describe the *capability* ("the reply tool for the channel the trigger arrived on") and the LLM picks the matching tool. The table is an example for a Slack + Atlassian + GitHub stack; a deployment on Linear / Teams / GitLab behaves the same with its own tools.
+The engine prompts never name these tools (see [Tool Capabilities](tool-capabilities.md)); they describe the *capability* ("the reply tool for the channel the trigger arrived on") and the LLM picks the matching tool. The table is an example for a company on Jira, Confluence, GitHub and Slack's [module](https://github.com/crewlet/integrations/tree/main/modules/slack); one on Linear, Teams or GitLab behaves the same with its own tools.
 
 | Tool (example) | Surface | Purpose |
 |------|---------|---------|
-| `slack_conversations_add_message` | Slack | DM or channel post; conversational updates, questions, handoffs |
+| `slack_send_message` | Slack | DM or channel post; conversational updates, questions, handoffs |
 | `jira_add_comment` / `jira_update_issue` | Jira | In-ticket collaboration and reassignment |
 | `confluence_add_comment` / `confluence_reply_to_comment` | Confluence | Page discussion; an `@mention` is Atlassian user markup in the comment's body (see [Confluence](../integrations/confluence.md#mentioning-other-agents-in-confluence-comments)) |
 | `request_copilot_review` | GitHub | Request an automated review on an existing PR (an un-promoted lightweight option; code authoring goes through the [code sandbox](code-sandbox.md), not here) |
@@ -728,7 +728,7 @@ turn engine owns the lifecycle, the same on every chat backend:
 | Point in the turn | Effect |
 |---|---|
 | Turn start, before the turn assembles anything | Indicator raised, so the thread read, knowledge search and runner build happen with the agent visibly on it. Not while the trigger is queued behind a busy agent: nothing is running yet |
-| Each phase opening | Next line from that phase's pool — *is getting crewleted in…* → *is crewleting…* → *is marking its own homework…* (see [Slack § Behaviour](../integrations/slack.md#behaviour)) |
+| Each phase opening | Next line from that phase's pool — *is getting crewleted in…* → *is crewleting…* → *is marking its own homework…* (see [the working indicator](../getting-started/configuration.md#the-working-indicator)) |
 | Turn end (a reply, a skipped turn, a failure, a guard breach, budget exhaustion, a runner that could not be built) | Indicator cleared |
 | The executor launched its run — every turn's — and the run's row landed | Indicator **held**: the agent has neither replied nor given up, and the same `turn_id` resumes when the run completes |
 | A suspension the engine could not record | Indicator cleared: the run is settled and its box reclaimed, so nothing is coming back. A store that could not say whether the write landed keeps it, because a run it moved to running is one the completion poll resumes |
@@ -746,12 +746,8 @@ A trigger that is not a chat message raises nothing: a schedule tick, a meet's
 start, a work-item assignment and a sandbox completion carry no channel or
 thread, so there is no composer to show an indicator under.
 
-The mechanism is Slack's
-[`assistant.threads.setStatus`](https://docs.slack.dev/reference/methods/assistant.threads.setStatus/)
-(there is no public typing API for bots —
-[slackapi/bolt-js#885](https://github.com/slackapi/bolt-js/issues/885)),
-driven by `internal/notify` and posted with the agent's own bot token. Sessions
-are keyed by `(handle, channel, thread_ts)` and reference-counted by `turn_id`,
+The mechanism is the chat's own, driven by `internal/notify` and posted as the
+agent. Sessions are keyed by `(handle, channel, thread)` and reference-counted by `turn_id`,
 so two *different* turns for one agent in one thread (a queued follow-up
 among them) share one heartbeat and the indicator comes
 down when the last finishes. A suspend/resume pair is one `turn_id`, so the
@@ -760,7 +756,7 @@ resumed half takes that single hold back instead of counting it twice.
 Every call is best-effort: the indicator is cosmetic, can never fail a turn and
 never delays one (a raise and a phase change write the session's state and wake
 its own goroutine). An indicator whose turn never came back is bounded by the
-backend's own expiry (about two minutes on Slack) plus the points above where
+backend's own expiry plus the points above where
 this node takes its own down. A process killed outright leaves the last one to
 lapse.
 
@@ -777,9 +773,7 @@ Whether it appears, and in what words, is the company's
 [working indicator setting](../getting-started/configuration.md#the-working-indicator)
 (`chat.typing_status`, `chat.status_phrases`), one for whichever chat it is on.
 The decision is the backend driver's: the turn says who it is and what woke it,
-and each chat answers for its own conversations. What Slack shows is in
-[Slack § Working Status](../integrations/slack.md#working-status-is-thinking).
-On [a chat from a module](../getting-started/configuration.md#a-chat-from-a-module)
+and each chat answers for its own conversations. On [a chat from a module](../getting-started/configuration.md#a-chat-from-a-module)
 it is the request the module's file names, sent as the agent and again as often as
 the file says. One that names no request to take it down leaves that to the app.
 On the engine's [own chat](chatlet.md) the indicator shows in the dashboard
@@ -1095,7 +1089,7 @@ Every one of these is **additive and optional**: a figure nothing measured is ab
 
 ### Turn source (the triggering event)
 
-Every per-phase telemetry event (`AgentPhaseStarted`, `AgentPhaseCompleted`, `AgentTurnProgress`) and the `AgentTurnCompleted` aggregate carries a compact `trigger` descriptor, built by `types.DescribeTrigger` from the turn's trigger event. It records the `{id, type, summary, actor, timestamp}` of the event that *caused* the turn (a task assignment, notification, meet's start, schedule tick, or [work pickup](scheduling.md#the-work-pickup), whose `work_pickup` names the work item under the origin reason `pickup`, so the turn is filed on the item). An external notification additionally carries the originating `integration` (slack, jira, a connection's name and so on), the human `sender`, and the `source_event_type`, so the dashboard shows a branded badge with the sender instead of a generic "external notification". **Turns** renders this as the turn's header line and the seat's transcript carries the same, linking to the full event when the trigger was persisted (`#/live/events/{id}`). The descriptor is empty for engine-internal turns with no trigger.
+Every per-phase telemetry event (`AgentPhaseStarted`, `AgentPhaseCompleted`, `AgentTurnProgress`) and the `AgentTurnCompleted` aggregate carries a compact `trigger` descriptor, built by `types.DescribeTrigger` from the turn's trigger event. It records the `{id, type, summary, actor, timestamp}` of the event that *caused* the turn (a task assignment, notification, meet's start, schedule tick, or [work pickup](scheduling.md#the-work-pickup), whose `work_pickup` names the work item under the origin reason `pickup`, so the turn is filed on the item). An external notification additionally carries the originating `integration` (jira, a connection's name and so on), the human `sender`, and the `source_event_type`, so the dashboard shows a branded badge with the sender instead of a generic "external notification". **Turns** renders this as the turn's header line and the seat's transcript carries the same, linking to the full event when the trigger was persisted (`#/live/events/{id}`). The descriptor is empty for engine-internal turns with no trigger.
 
 Each phase row leads with its **phase word** on the neutral pill (execute / review / auxiliary): the dashboard spends colour only on state, so a FAILED row alone carries a hue (the danger rail). The standalone per-phase detail card is drawn the same way. Inside a chart a phase takes the series of the band the engine counts it in (see the [dashboard design](../reference/dashboard-design.md#the-one-rule)).
 

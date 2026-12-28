@@ -21,3 +21,6 @@ tools:
     about: What the ads cost in a month.
     args: {month: {about: "The month, such as 2026-11"}}
     get: https://ads.suite.example.com/v1/costs/{args.month}
+
+replaces:
+  - {title: Acme's own Ads MCP server, package: acme-ads-mcp}

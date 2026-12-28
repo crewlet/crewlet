@@ -126,8 +126,8 @@ type Audience struct {
 	// other an answer for ever.
 	Waits bool
 
-	// Otherwise makes the entry count only where none before it named an
-	// agent of this company.
+	// Otherwise makes the entry count only where none before it named anybody
+	// of this company: an agent, or a person by the account they wrote down.
 	Otherwise bool
 }
 
@@ -136,6 +136,10 @@ type Tells struct {
 	// Change is a change at the code host that was merged or closed: what waits for
 	// it goes on now, and not when the engine looks next.
 	Change *Settled
+
+	// Page is a page of the wiki that is another than it was: the engine reads it back
+	// where it may hold a tool skill.
+	Page *Written
 }
 
 // Settled is a change by the address of its page, how it ended, and when ([Moment]): the
@@ -306,18 +310,24 @@ func (a at) work() WorkItem {
 
 func (a at) tells() Tells {
 	var t Tells
-	a.object(keys{"change": func(v at) {
-		t.Change = &Settled{}
-		v.object(keys{
-			"address": func(v at) { t.Change.Address = v.value() },
-			"state":   func(v at) { t.Change.State = oneOf(v, SettledStates) },
-			"at":      func(v at) { t.Change.At = v.value() },
-		}, "address", "state")
-		a.r.told = append(a.r.told, v)
-		if t.Change.At.IsZero() {
-			a.r.timeless = append(a.r.timeless, v)
-		}
-	}}, "change")
+	a.object(keys{
+		"change": func(v at) {
+			t.Change = &Settled{}
+			v.object(keys{
+				"address": func(v at) { t.Change.Address = v.value() },
+				"state":   func(v at) { t.Change.State = oneOf(v, SettledStates) },
+				"at":      func(v at) { t.Change.At = v.value() },
+			}, "address", "state")
+			a.r.told = append(a.r.told, v)
+			if t.Change.At.IsZero() {
+				a.r.timeless = append(a.r.timeless, v)
+			}
+		},
+		"page": func(v at) { t.Page = v.written() },
+	})
+	if t == (Tells{}) {
+		a.fail("tells nothing: write change or page, or leave it out")
+	}
 	return t
 }
 

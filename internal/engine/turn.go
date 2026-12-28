@@ -2441,7 +2441,7 @@ func joinedReason(turnID string) string {
 // notificationSourceOf is the third-party app a partition came from.
 //
 // OFF THE TYPED PAYLOAD, not the envelope's Source. internal/notify stamps the
-// envelope "notify.slack" — it names the PRODUCER of the wake, which is the
+// envelope "notify.jira" — it names the PRODUCER of the wake, which is the
 // notification service — so reading it here filed every coalescing record
 // under a source string no other notification event uses and no dashboard
 // filter matches, leaving every integration's coalesced count permanently
@@ -2531,8 +2531,8 @@ func ReplyFor(evs []*events.Event) turn.Reply {
 			// there, so a bag read answered false for EVERY notification.
 			//
 			// AND WHERE THEY ARE WAITING: the source is the vendor's name
-			// (`slack`, `jira`), the vocabulary a delivering tool reports;
-			// without it any tool satisfies the obligation, and a Slack DM
+			// (`lounge`, `jira`), the vocabulary a delivering tool reports;
+			// without it any tool satisfies the obligation, and a direct message
 			// would be closed out by a tracker row. UNLESS THE WAKE
 			// OWES ANOTHER SURFACE: [types.ExternalNotification.Owes] names
 			// the chat a tracker-arriving decision promised its outcome to,

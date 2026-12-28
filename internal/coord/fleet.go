@@ -98,14 +98,13 @@ const (
 	// costs only unread records.
 	MaxClaimTTL = 30 * time.Minute
 
-	// SetupOnceRetention is how long a setup-callback state stays valid:
-	// internal/api/setupapi's manifestTTL IS this constant, and a Slack
-	// install link lives as long. It only sizes the state's life; its spent
-	// claim is a [SpendClaims] one, held for [MaxSpendClaimTTL].
+	// SetupOnceRetention is the longest a setup state is honoured: a person's
+	// trip to an app (internal/api/trips) lasts ten minutes of it. It only
+	// sizes the state's life; its spent claim is a [SpendClaims] one, held for
+	// [MaxSpendClaimTTL].
 	//
-	// Fifteen minutes spans the task (a GitHub round trip and two clicks); the
-	// vendor bounds it above: GitHub expires a manifest conversion's one-time
-	// code at an hour.
+	// Fifteen minutes spans a round trip to an app and two clicks; what bounds
+	// it above is the one-time code the app sends back, dead within an hour.
 	SetupOnceRetention = 15 * time.Minute
 
 	// MaxSpendClaimTTL is the longest TTL a [SpendClaims] claim may ask for,
@@ -217,9 +216,10 @@ const (
 	// collective address, the seat posting) rewrites the record, so the age is
 	// a last-activity stamp.
 	//
-	// Ninety days: Slack surfaces a quarter-old thread only through search.
-	// Dropping a stale follow costs at most one missed non-mention reply, healed by the next mention, while keeping every follow
-	// grows without bound on a record read for every inbound chat message.
+	// Ninety days: a chat surfaces a quarter-old thread only through search.
+	// Dropping a stale follow costs at most one missed non-mention reply,
+	// healed by the next mention, while keeping every follow grows without
+	// bound on a record read for every inbound chat message.
 	FollowRetention = 90 * 24 * time.Hour
 
 	// StatusFreshness bounds how old a node's apply status may be and
@@ -305,9 +305,8 @@ type Claims interface {
 	Release(ctx context.Context, key string) error
 }
 
-// SpendClaims records that a one-time setup state was issued and spent: a
-// GitHub App manifest's state, a Slack install link's nonce, the state of a
-// person's trip to an app (internal/api/trips). A [Claims] claim
+// SpendClaims records that a one-time setup state was issued and spent: the
+// state of a person's trip to an app (internal/api/trips). A [Claims] claim
 // in a bucket of its own, aged [MaxSpendClaimTTL], so a spent marker outlives
 // its state on any bucket leader. FAILS CLOSED, unlike [Claims]: a caller
 // that cannot learn whether a state was spent refuses it.
@@ -1759,7 +1758,6 @@ type Fleet interface {
 	CompanyExports
 	OAuthGrants
 	OAuthSignIns
-	GoogleIdentities
 	OperatorLimitsRecords
 	OperatorLimitsWatch
 	EmailStops

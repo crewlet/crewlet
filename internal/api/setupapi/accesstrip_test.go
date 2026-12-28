@@ -48,7 +48,7 @@ const leadsTrip = "/setup/integrations/robots/access/seats/sre-lead/robots/trip"
 func (s *surface) setsOut(t *testing.T, who iam.Principal) string {
 	t.Helper()
 	res := s.doAs(t, who, http.MethodPost, leadsTrip, `{"trip": "create"}`, nil)
-	var link seataccess.InstallLink
+	var link seataccess.TripLink
 	if err := json.Unmarshal(res.Body.Bytes(), &link); err != nil {
 		t.Fatal(err)
 	}

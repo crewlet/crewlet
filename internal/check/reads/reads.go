@@ -1,17 +1,9 @@
 // Package reads is what a check reads with, built in this one place for both
-// of its callers: a plan's step, read as the person ([Person]), and a watch,
-// read as its seat. It holds the vendor probes the engine's credentials hold,
-// the probers that run them, and the company's values and public hosts a
-// check is bound to (internal/check's Bounds). The caller hands in what only
-// the engine holds (its HTTP client, its Google Play product, what its atlas
+// of its callers: a plan's step and a watch. It holds the vendor probes the
+// engine's credentials hold, the probers that run them, and the company's
+// values and public hosts a check is bound to (internal/check's Bounds). The
+// caller hands in what only the engine holds (its HTTP client, what its atlas
 // read), so this package imports no store and no engine package.
-//
-// # The authority is a parameter
-//
-// A seat reads Google Play with its own identity and binds the apps its own
-// block names besides the company's. A person ([Person]) reads Google Play as
-// the company reader and binds no seat's apps. Everything else is the same
-// for both.
 //
 // # Two reads
 //
@@ -42,7 +34,6 @@ import (
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/envref"
 	"github.com/crewlet/crewlet/internal/googlecloud"
-	"github.com/crewlet/crewlet/internal/googleplay"
 	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/logging"
 	"github.com/crewlet/crewlet/internal/module/connection"
@@ -54,8 +45,6 @@ var log = logging.Get("check.reads")
 type Deps struct {
 	// HTTP reaches the vendors; nil takes each client's own.
 	HTTP *http.Client
-	// GooglePlay is the engine's Google Play product, nil where it runs none.
-	GooglePlay *googleplay.Product
 	// Atlas reads the company's targets the engine's atlas holds; nil reads
 	// none.
 	Atlas func(ctx context.Context) (AtlasValues, error)
@@ -77,10 +66,7 @@ type AtlasValues struct {
 	Domains []string
 }
 
-// Person is the authority of a person's plan: the company's credentials only.
-const Person = ""
-
-// Reads are what one authority's checks read with.
+// Reads are what a check reads with.
 type Reads struct {
 	// Probes are the declared probes offered, Probers what runs each
 	// integration's, by its kind.
@@ -90,11 +76,10 @@ type Reads struct {
 	Bounds check.Bounds
 }
 
-// For is seat's reads ([Person] for a person) for binding a check: every
-// probe offered is one its prober's credential holds. An error is the atlas
-// read failing.
-func For(ctx context.Context, c *config.Company, env *config.Resolver, seat string, d Deps) (Reads, error) {
-	r, all, err := open(ctx, c, env, seat, d)
+// For is the reads for binding a check: every probe offered is one its
+// prober's credential holds. An error is the atlas read failing.
+func For(ctx context.Context, c *config.Company, env *config.Resolver, d Deps) (Reads, error) {
+	r, all, err := open(ctx, c, env, d)
 	if err != nil {
 		return Reads{}, err
 	}
@@ -103,11 +88,10 @@ func For(ctx context.Context, c *config.Company, env *config.Resolver, seat stri
 	return r, nil
 }
 
-// ForRuns is seat's reads ([Person] for a person) for running a bound check:
-// every probe of an integration with a prober, asking none whether it holds
-// the read.
-func ForRuns(ctx context.Context, c *config.Company, env *config.Resolver, seat string, d Deps) (Reads, error) {
-	r, all, err := open(ctx, c, env, seat, d)
+// ForRuns is the reads for running a bound check: every probe of an
+// integration with a prober, asking none whether it holds the read.
+func ForRuns(ctx context.Context, c *config.Company, env *config.Resolver, d Deps) (Reads, error) {
+	r, all, err := open(ctx, c, env, d)
 	if err != nil {
 		return Reads{}, err
 	}
@@ -122,7 +106,7 @@ func ForRuns(ctx context.Context, c *config.Company, env *config.Resolver, seat 
 
 // open builds the probers and the bounds but the probes, and beside them every probe
 // that is declared.
-func open(ctx context.Context, c *config.Company, env *config.Resolver, seat string, d Deps) (Reads, check.Probes, error) {
+func open(ctx context.Context, c *config.Company, env *config.Resolver, d Deps) (Reads, check.Probes, error) {
 	if c == nil {
 		c = &config.Company{}
 	}
@@ -137,8 +121,8 @@ func open(ctx context.Context, c *config.Company, env *config.Resolver, seat str
 	if d.Connections != nil {
 		connected = d.Connections(held.Connections)
 	}
-	values := valuesOf(c, env, seat)
-	probers := probersOf(ctx, c, env, seat, d)
+	values := valuesOf(c, env)
+	probers := probersOf(ctx, c, env, d)
 	for name, of := range connected {
 		values[name], probers[name] = of.Values, of.Prober
 	}
@@ -155,9 +139,7 @@ func open(ctx context.Context, c *config.Company, env *config.Resolver, seat str
 // integration's together.
 func declared(connected map[string]connection.Checks) check.Probes {
 	var out check.Probes
-	for _, ps := range []check.Probes{googleplay.Probes(), googlecloud.Probes()} {
-		out = append(out, ps...)
-	}
+	out = append(out, googlecloud.Probes()...)
 	for _, name := range slices.Sorted(maps.Keys(connected)) {
 		out = append(out, connected[name].Probes...)
 	}
@@ -202,9 +184,7 @@ func held(ctx context.Context, probers map[string]check.Prober, declared check.P
 
 // probersOf is each integration's prober the company connects. One that
 // cannot be built is left out and logged; one not connected is left out.
-func probersOf(ctx context.Context, c *config.Company, env *config.Resolver, seat string,
-	d Deps) map[string]check.Prober {
-
+func probersOf(ctx context.Context, c *config.Company, env *config.Resolver, d Deps) map[string]check.Prober {
 	out := map[string]check.Prober{}
 	add := func(kind integration.Kind, build func() (check.Prober, error)) {
 		pr, err := build()
@@ -223,59 +203,16 @@ func probersOf(ctx context.Context, c *config.Company, env *config.Resolver, sea
 		}
 		return googlecloud.NewProber(client, preparedProjects(c, env)), nil
 	})
-	if d.GooglePlay != nil {
-		as := googleplay.AsSeat(seat)
-		if seat == Person {
-			as = googleplay.AsReader()
-		}
-		out[string(integration.KindGooglePlay)] = googleplay.NewProber(d.GooglePlay, as)
-	}
 	return out
 }
 
 // valuesOf is the company's value of each bound parameter, by integration.
-func valuesOf(c *config.Company, env *config.Resolver, seat string) map[string]map[string][]string {
+func valuesOf(c *config.Company, env *config.Resolver) map[string]map[string][]string {
 	out := map[string]map[string][]string{}
-	put := func(kind integration.Kind, param string, lists ...[]string) {
-		var all []string
-		for _, list := range lists {
-			for _, v := range list {
-				if v = deref(env, v); v != "" {
-					all = append(all, v)
-				}
-			}
-		}
-		if len(all) == 0 {
-			return
-		}
-		slices.Sort(all)
-		if out[string(kind)] == nil {
-			out[string(kind)] = map[string][]string{}
-		}
-		out[string(kind)][param] = slices.Compact(all)
+	if projects := preparedProjects(c, env); len(projects) > 0 {
+		out[string(integration.KindGoogleCloud)] = map[string][]string{"project": projects}
 	}
-	in := c.Integrations
-	var apps []string
-	if in.GooglePlay != nil {
-		apps = in.GooglePlay.Apps
-	}
-	put(integration.KindGooglePlay, "app", apps, seatApps(c, seat))
-	put(integration.KindGoogleCloud, "project", preparedProjects(c, env))
 	return out
-}
-
-// seatApps are the Google Play apps seat's own block names, within the
-// company's list where it sets one.
-func seatApps(c *config.Company, seat string) []string {
-	if seat == Person {
-		return nil
-	}
-	for role := range c.EachRole() {
-		if role.Integrations.GooglePlay != nil && role.IdentityKey() == seat {
-			return role.Integrations.GooglePlay.Apps
-		}
-	}
-	return nil
 }
 
 // preparedProjects are the Google Cloud projects the company prepared for

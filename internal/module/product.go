@@ -47,7 +47,7 @@ func ParseAll(file []byte, products map[string][]byte) (*Definition, error) {
 			continue
 		case !there:
 			p.at.fail("is a product, and the package holds no %s", ProductFile(p.name))
-			own.askedToo = true // for all that is known
+			own.askedToo, own.peopleToo = true, true // for all that is known
 			continue
 		}
 		r, err := open(body)
@@ -60,6 +60,7 @@ func ParseAll(file []byte, products map[string][]byte) (*Definition, error) {
 		r.settle(of)
 		r.settleIdle(of)
 		own.askedToo = own.askedToo || len(r.asked) > 0
+		own.peopleToo = own.peopleToo || of.People == nil && r.namesPeople(of)
 		d.Products = append(d.Products, of)
 		all = append(all, r)
 	}

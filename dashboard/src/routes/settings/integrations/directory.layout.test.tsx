@@ -1,19 +1,17 @@
 // THE DIRECTORY'S GROUPS, LAID OUT at 1440, 768 and 390px in light and dark,
-// drawn as the page draws them (`directoryGroups`): with every growth product
-// served, and with this build's own catalogue, where the growth groups whose
-// products have not landed are not drawn. Each group's heading stands over its
-// lines, each name is whole on one line beside its mark and the widest state a
-// line draws, in the page's own 17rem list column, and nothing runs out sideways.
+// drawn as the page draws them (`directoryGroups`). Each group's heading stands
+// over its lines, each name is whole on one line beside its mark and the widest
+// state a line draws, in the page's own 17rem list column, and nothing runs out
+// sideways.
 import { afterEach, describe, expect, test } from "vitest";
 import { page } from "vitest/browser";
 import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
 import { DirectoryList } from "@crewlethq/ui";
-import type { Vendor } from "@crewlethq/icons";
 import { overflowing } from "~/test/layout.tsx";
 import { Router } from "~/app/router.tsx";
-import { CATALOG, type Entry } from "./entries.ts";
-import { shownDirectory } from "./categories.ts";
+import { CATALOG } from "./entries.ts";
+import { DIRECTORY, entryOf } from "./categories.ts";
 import { directoryGroups } from "./Directory.tsx";
 import type { BuiltInService, Model } from "./model.ts";
 
@@ -28,30 +26,17 @@ const SERVICES: BuiltInService[] = (["chat", "worklet", "doclet", "gitlet"] as c
   }),
 );
 
-/** The growth products as each will register, served beside this build's catalogue. */
-const GROWTH: [key: string, name: string, vendor: Vendor][] = [
-  ["google_play", "Google Play", "google-play"],
-  ["google_ads", "Google Ads", "google-ads"],
-  ["meta_ads", "Meta Ads Manager", "meta-ads"],
-  ["apple_ads", "Apple Ads", "apple-ads"],
-  ["google_analytics", "Google Analytics", "google-analytics"],
-  ["search_console", "Search Console", "google-search-console"],
-  ["adsense", "AdSense", "google-adsense"],
-  ["admob", "AdMob", "google-admob"],
-];
-const base = CATALOG.find((e) => e.key === "google_ads")!;
-const EVERY: Entry[] = [
-  ...CATALOG,
-  ...GROWTH.map(([key, name, vendor]) => ({ ...base, key, name, vendor })),
-];
-
-/**
- * Every growth app connected and needing attention: the widest state a line
- * draws ("Needs attention") beside the longest names.
- */
+/** Every app connected and needing attention: the widest state a line draws ("Needs attention"). */
 const ATTENTION = {
   byKey: new Map(
-    GROWTH.map(([key]) => [key, { configured: true, bucket: "attention", sections: [] }]),
+    CATALOG.map((e) => [
+      e.key,
+      {
+        configured: true,
+        bucket: "attention",
+        sections: e.surfaces.map((x) => ({ tool: { key: x.key, configured: true } })),
+      },
+    ]),
   ),
 } as unknown as Model;
 
@@ -65,12 +50,7 @@ afterEach(() => {
   host = null;
 });
 
-async function mount(
-  width: number,
-  theme: "light" | "dark",
-  catalog: readonly Entry[],
-  model: Model | null = null,
-) {
+async function mount(width: number, theme: "light" | "dark") {
   await page.viewport(width, 1400);
   document.documentElement.setAttribute("data-theme", theme);
   host = document.createElement("div");
@@ -79,11 +59,10 @@ async function mount(
   host.style.cssText = `width: ${width <= 390 ? `${width}px` : "17rem"};`;
   document.body.append(host);
   root = createRoot(host);
-  const groups = directoryGroups(shownDirectory(catalog), {
-    kind: "google_ads",
-    model,
+  const groups = directoryGroups(DIRECTORY, {
+    kind: "meta_ads",
+    model: ATTENTION,
     services: SERVICES,
-    catalog,
   });
   flushSync(() =>
     root!.render(
@@ -109,15 +88,18 @@ function drawn(): [string, string[]][] {
 
 describe.each(["light", "dark"] as const)("on a %s document", (theme) => {
   test.each([1440, 768, 390])(
-    "every growth group under its heading at %ipx, each name whole beside its mark and its state",
+    "every group under its heading at %ipx, each name whole beside its mark and its state",
     async (width) => {
-      await mount(width, theme, EVERY, ATTENTION);
-      expect(drawn().slice(-4)).toEqual([
-        ["Mobile apps", ["Google Play"]],
-        ["Advertising", ["Google Ads", "Meta Ads Manager", "Apple Ads"]],
-        ["Analytics", ["Google Analytics", "Search Console"]],
-        ["Ad revenue", ["AdSense", "AdMob"]],
+      await mount(width, theme);
+      expect(drawn().slice(-2)).toEqual([
+        ["Cloud and Infrastructure", ["Google Cloud", "SSH"]],
+        ["Advertising", ["Meta Ads Manager"]],
       ]);
+      const apps = new Set(
+        DIRECTORY.flatMap((g) => g.lines)
+          .filter((line) => line.kind !== "service")
+          .map((line) => (line.kind === "product" ? line.name : entryOf(line)!.name)),
+      );
       expect(overflowing(host!)).toEqual([]);
       for (const label of host!.querySelectorAll<HTMLElement>(".crewlet-directory__label")) {
         // Whole on one line: never cut, never wrapped.
@@ -125,8 +107,8 @@ describe.each(["light", "dark"] as const)("on a %s document", (theme) => {
           label.clientWidth + 1,
         );
         expect(label.getClientRects().length, label.textContent ?? "").toBe(1);
-        // A growth line draws its state beside its whole name; the mark is centred on the name's line.
-        if (GROWTH.some(([, name]) => name === label.textContent))
+        // An app's line draws its state beside its whole name; the mark is centred on the name's line.
+        if (apps.has(label.textContent ?? ""))
           expect(label.closest("a")!.textContent, label.textContent ?? "").toContain(
             "Needs attention",
           );
@@ -138,20 +120,6 @@ describe.each(["light", "dark"] as const)("on a %s document", (theme) => {
           label.textContent ?? "",
         ).toBeLessThan(3);
       }
-    },
-  );
-
-  test.each([1440, 390])(
-    "with this build's catalogue only the groups with a served product are drawn at %ipx",
-    async (width) => {
-      await mount(width, theme, CATALOG);
-      expect(drawn().slice(-4)).toEqual([
-        ["Mobile apps", ["Google Play"]],
-        ["Advertising", ["Google Ads", "Meta Ads Manager", "Apple Ads"]],
-        ["Analytics", ["Google Analytics", "Search Console"]],
-        ["Ad revenue", ["AdSense", "AdMob"]],
-      ]);
-      expect(overflowing(host!)).toEqual([]);
     },
   );
 });

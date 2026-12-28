@@ -3,7 +3,6 @@ package setup
 import (
 	"encoding/pem"
 	"fmt"
-	"net/url"
 	"regexp"
 	"strconv"
 	"strings"
@@ -63,19 +62,6 @@ const (
 	// never minted.
 	ShapeMetaToken Shape = "meta_token"
 
-	// ShapeAppleAdsKey is an Apple Ads API user's private key, the P-256 key
-	// whose public half the person uploaded: one PEM block, SEC 1 as
-	// `openssl ecparam` writes it or PKCS #8, pasted whole, never minted.
-	ShapeAppleAdsKey Shape = "apple_ads_key"
-
-	// ShapeAppleAdsID is an Apple Ads API user's client or team ID:
-	// SEARCHADS. and an identifier.
-	ShapeAppleAdsID Shape = "apple_ads_id"
-
-	// ShapePlayConsoleApp is an app's package name, then its Play Console
-	// address; only the address's two numbers are kept ([Shape.Value]).
-	ShapePlayConsoleApp Shape = "play_console_app"
-
 	// ShapeLines is several values, one a line, which the document holds as a
 	// list ([Lines]).
 	ShapeLines Shape = "lines"
@@ -101,7 +87,6 @@ func Lines(value string) []string {
 // binary, and pays every package's init (cmd/crewlet's hookinit_test.go);
 // their bounded repeats compile to programs holding every count, about 25 KB.
 var (
-	consoleNumber  = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^[0-9]{1,25}$`) })
 	metaTokenShape = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^EAA[A-Za-z0-9]{30,}$`) })
 )
 
@@ -109,14 +94,14 @@ var (
 // judges whole ([Shape.Problem]) in place of a credential's one-line rule.
 func (s Shape) Multiline() bool {
 	return s == ShapeES256Key || s == ShapeCertificateAuthority || s == ShapeSSHCertificateAuthority ||
-		s == ShapeAppleAdsKey || s == ShapeLines || s == ShapePEM
+		s == ShapeLines || s == ShapePEM
 }
 
 // Accept is the file types a pasted value of this shape comes in, as a file
 // picker's accept list takes them, "" for a value that is never a file.
 func (s Shape) Accept() string {
 	switch s {
-	case ShapeAppleAdsKey, ShapeES256Key:
+	case ShapeES256Key:
 		return ".pem,.key"
 	case ShapePEM:
 		return ".pem,.key,.p8"
@@ -131,7 +116,7 @@ func (s Shape) Accept() string {
 // other shape keeps value as it came.
 func (s Shape) Canonical(value string) string {
 	switch s {
-	case ShapeES256Key, ShapeAppleAdsKey, ShapePEM:
+	case ShapeES256Key, ShapePEM:
 		return es256.NormalisePEM(value)
 	default:
 		return value
@@ -139,45 +124,12 @@ func (s Shape) Canonical(value string) string {
 }
 
 // Value is what a submitted value writes at its field's config path: the
-// value as it came, except lines, which write a list, and a Play Console app,
-// which writes one key of a map so a merge patch adds that app and keeps the rest.
+// value as it came, except lines, which write a list.
 func (s Shape) Value(value string) any {
 	if s == ShapeLines {
 		return Lines(value)
 	}
-	if s == ShapePlayConsoleApp {
-		if pkg, ids, ok := playConsoleApp(value); ok {
-			return map[string]any{pkg: ids}
-		}
-	}
 	return value
-}
-
-// playConsoleApp is a pasted "<package> <Play Console app address>" as the
-// package and "<developer account>/<app id>".
-func playConsoleApp(value string) (pkg, ids string, ok bool) {
-	parts := strings.Fields(value)
-	if len(parts) != 2 || !config.GooglePlayPackage(parts[0]) {
-		return "", "", false
-	}
-	u, err := url.Parse(parts[1])
-	if err != nil || u.Scheme != "https" || u.Host != "play.google.com" || u.User != nil {
-		return "", "", false
-	}
-	segs := strings.Split(strings.Trim(u.Path, "/"), "/")
-	var dev, app string
-	for i := 0; i+1 < len(segs); i++ {
-		switch {
-		case segs[i] == "developers" && dev == "":
-			dev = segs[i+1]
-		case segs[i] == "app" && dev != "" && app == "":
-			app = segs[i+1]
-		}
-	}
-	if !consoleNumber().MatchString(dev) || !consoleNumber().MatchString(app) {
-		return "", "", false
-	}
-	return parts[0], dev + "/" + app, true
 }
 
 // Problem is the sentence for a pasted value this shape refuses, "" for one it
@@ -213,25 +165,6 @@ func (s Shape) Problem(noun, value string) string {
 				"line.", noun)
 		}
 		return ""
-	case ShapeAppleAdsKey:
-		if _, err := es256.ParseKey(value); err != nil {
-			return fmt.Sprintf("This %s is not a P-256 private key: paste the whole file openssl wrote, from "+
-				"BEGIN EC PRIVATE KEY to END EC PRIVATE KEY.", noun)
-		}
-		return ""
-	case ShapeAppleAdsID:
-		if config.AppleAdsID(value) {
-			return ""
-		}
-		return fmt.Sprintf("This %s is not an Apple Ads ID: it is SEARCHADS. followed by an identifier, as "+
-			"Account Settings, API shows it.", noun)
-	case ShapePlayConsoleApp:
-		if _, _, ok := playConsoleApp(value); ok {
-			return ""
-		}
-		return fmt.Sprintf("This %s is not an app's package name and its Play Console address: paste the "+
-			"package, a space, then the address of the app's page in Play Console, which holds "+
-			"/developers/<number>/app/<number>/.", noun)
 	case ShapeMetaToken:
 		if metaTokenShape().MatchString(value) {
 			return ""
@@ -285,9 +218,8 @@ func opaqueTokenRune(r rune) bool {
 // bits of entropy, URL-safe and safe to paste into a third-party app's header
 // field, which is where a shared token ends up.
 //
-// A VENDOR-ISSUED IDENTIFIER IS NEVER MINTED: a value of
-// [ShapeGoogleProject], [ShapeGoogleProvider], [ShapeAppleAdsKey] or
-// [ShapeAppleAdsID] names something the vendor or the person made, and one Crewlet made up would name nothing.
+// A VENDOR-ISSUED IDENTIFIER IS NEVER MINTED: a value of [ShapeGoogleProject] or
+// [ShapeGoogleProvider] names something the vendor made, and one Crewlet made up would name nothing.
 func (s Shape) Mint(token func() string) (string, error) {
 	switch s {
 	case ShapeCertificateAuthority:
@@ -299,8 +231,7 @@ func (s Shape) Mint(token func() string) (string, error) {
 	case ShapeMetaToken:
 		// MINTED BY META ALONE: one Crewlet made up would sign nothing in.
 		return "", fmt.Errorf("setup: a %s value is issued by the vendor and cannot be minted", s)
-	case ShapeGoogleProject, ShapeGoogleProvider,
-		ShapeAppleAdsKey, ShapeAppleAdsID:
+	case ShapeGoogleProject, ShapeGoogleProvider:
 		return "", fmt.Errorf("setup: a %s value is issued by the vendor and cannot be minted", s)
 	default:
 		return token(), nil

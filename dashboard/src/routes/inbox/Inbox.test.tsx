@@ -2806,17 +2806,16 @@ describe("the pane", () => {
         question: "Raise the daily budget of Spring sale?",
         card: {
           act: "spend",
-          product: "google_ads",
-          app: "Google Ads",
-          tool: "google_ads_raise_budget",
+          product: "meta_ads",
+          app: "Meta Ads",
+          tool: "meta_ads_raise_budget",
           does: "",
           account: {
-            product: "google_ads",
+            product: "meta_ads",
             account: "123-456-7890",
             account_name: "Nimbus Ads",
             currency: "EUR",
             time_zone: "Europe/Berlin",
-            state: "serving",
           },
           acts: [
             {
@@ -2847,7 +2846,7 @@ describe("the pane", () => {
       location.hash = "#/inbox/run/turn-9";
       const run = heldRun({
         server: "crewlet",
-        tool: "google_ads_raise_budget",
+        tool: "meta_ads_raise_budget",
         fixed: true,
         approvers: "admin",
         act: "spend",
@@ -5456,13 +5455,10 @@ describe("the OAuth clients a moved address left behind", () => {
           uri,
           clients: [
             {
-              vendor: "google",
-              id: "123456789012-abcdefghij.apps.googleusercontent.com",
-              label: "123456789012-abcdefgh…",
-              uses: [
-                { name: "adsense", title: "AdSense" },
-                { name: "admob", title: "AdMob" },
-              ],
+              vendor: "module",
+              id: "acme-app",
+              label: "acme-app",
+              uses: [{ name: "acme_club", title: "Acme Club" }],
               redirect: "https://old-tunnel.example.com/webhooks/mcp-oauth",
               at: "2026-01-01T09:00:00Z",
             },
@@ -5493,12 +5489,12 @@ describe("the OAuth clients a moved address left behind", () => {
     const clients = within(pane).getByRole("list", {
       name: "OAuth clients to add the new redirect URI to",
     });
-    expect(clients.textContent).toContain("123456789012-abcdefgh…");
-    expect(clients.textContent).toContain("Google client of AdSense and AdMob");
+    expect(clients.textContent).toContain("acme-app");
+    expect(clients.textContent).toContain("The app Acme Club signs in as");
     expect(clients.textContent).toContain("last signed in through old-tunnel.example.com");
-    expect(
-      within(clients).getByRole("link", { name: "Open Google sign-in" }).getAttribute("href"),
-    ).toBe("#/company/integrations/google?tab=settings&product=adsense");
+    expect(within(clients).getByRole("link", { name: "Open Acme Club" }).getAttribute("href")).toBe(
+      "#/company/integrations/acme_club",
+    );
     expect(within(clients).getByRole("link", { name: "Open search" }).getAttribute("href")).toBe(
       "#/settings/mcp-tools/servers/search?tab=connection",
     );

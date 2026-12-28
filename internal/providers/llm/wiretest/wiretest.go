@@ -50,6 +50,8 @@ type Request struct {
 	// Prompts, Answers and Results are what the person's side said, what the
 	// model answered in words, and what its calls brought back, each in order.
 	Prompts, Answers, Results []string
+	// Failed is how many of Results are marked an error, as only Messages marks one.
+	Failed int
 	// Tools is what the request offers.
 	Tools []Tool
 	// Body is the request as sent.

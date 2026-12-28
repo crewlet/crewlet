@@ -62,7 +62,8 @@ type LinkApp struct {
 // one, of the same names: `{owner}` and `{name}` are one part of the path each,
 // `{repository}` two or more, or both of those where Address has them;
 // `{number}` is an issue's or a change's and `{commit}` a commit's whole id. An item of an
-// app that keeps work is `{key}` in both, one part of the path.
+// app that keeps work is `{key}` in both, one part of the path, and so are a page's
+// `{space}` and `{id}` of one that keeps pages.
 type LinkForm struct {
 	Address string `json:"address"`
 	Shown   string `json:"shown"`

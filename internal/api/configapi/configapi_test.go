@@ -66,11 +66,9 @@ providers:
         token: sk-literal
         credential_bundle: "${ROTATED}"
 integrations:
-  google_cloud:
-    enabled: true
-    provisioning:
-      identity_project: acme-crewlet-id
-      federation_key: ` + signingSecret + `
+  jira:
+    url: https://acme.atlassian.net
+    token: ` + signingSecret + `
 `
 
 // surface is the service plus everything a test needs to look at.
@@ -770,7 +768,7 @@ func TestAMaskedDocumentCanBeSentBack(t *testing.T) {
 	if got := stored.Providers.LLM["zulu"].Auth.Token; got != "sk-literal" {
 		t.Errorf("token = %q, want the one the previous revision held", got)
 	}
-	if got := stored.Integrations.GoogleCloud.Provisioning.FederationKey; got != signingSecret {
+	if got := stored.Integrations.Jira.Token; got != signingSecret {
 		t.Errorf("signing secret = %q", got)
 	}
 }

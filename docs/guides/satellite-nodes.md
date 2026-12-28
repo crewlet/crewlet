@@ -42,7 +42,7 @@ be there.
 
 Work reaches it normally. A trigger is published to the seat's inbox topic and
 the node holding the seat's lease consumes it, so publishers need not know
-where the agent is, and a Slack message routed to that agent works as before.
+where the agent is, and a chat message routed to that agent works as before.
 
 Whether a satellite is also a **replica** is the `data` role's answer alone. A
 satellite that holds data applies every shared state log of the company
@@ -363,7 +363,7 @@ question its seats ask about the estate, the identity directory's included, is
 a request to a data node. What an email says it seals and opens itself, in the
 object store, so it is in no such request; who wrote to whom and the subject
 are, signed and [not encrypted](deployment.md#the-fleets-broker-admits-only-its-own-nodes).
-Whose Slack member or Jira account counts as a colleague depends on who holds
+Whose account at Jira or at a connected app counts as a colleague depends on who holds
 each human seat and whether they are suspended, so it asks a data node that,
 floored on the identity log, and rereads every thirty seconds. Until it has
 read the directory once it withholds its human seats from routing, because the

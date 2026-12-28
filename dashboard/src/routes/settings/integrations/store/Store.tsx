@@ -8,7 +8,6 @@
 
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Callout, Skeleton } from "@crewlethq/ui";
-import { VendorMark } from "@crewlethq/icons";
 import { href, useNavigator } from "~/app/router.tsx";
 import { ModuleLogo } from "~/components/AppMark.tsx";
 import type { ModuleOffer, ModuleRow, ModulesAnswer, StoreModule } from "~/contract/modules.ts";
@@ -19,9 +18,7 @@ import { useSettingWrite } from "~/lib/useSettingWrite.ts";
 import { managedBlock, useConfigWriteAccess } from "~/lib/useWriteAccess.ts";
 import type { ActivatedRevision } from "~/lib/nodeStanding.ts";
 import { isAbort } from "~/protocol/rest.ts";
-import { SHOWN, entryOf, type Line } from "../categories.ts";
-import { googlePlace } from "../google.ts";
-import { googleWords } from "../GooglePane.tsx";
+import { DIRECTORY, entryOf, type Line } from "../categories.ts";
 import { BUCKET_WORDS, type BuiltInService, type Model } from "../model.ts";
 import { active } from "../Landing.tsx";
 import { ServiceMark, serviceStatus } from "../parts.tsx";
@@ -51,16 +48,6 @@ function builtIn(
       status: s.on ? serviceStatus(s) : undefined,
     };
   }
-  if (line.kind === "google") {
-    const words = googleWords(googlePlace(model));
-    return {
-      ...at,
-      mark: <VendorMark vendor="google" size={MARK} />,
-      title: "Google",
-      summary: "One connection for every Google product your agents use.",
-      status: words ? { tone: words.tone, label: words.label } : undefined,
-    };
-  }
   const entry = entryOf(line)!;
   return {
     ...at,
@@ -79,7 +66,7 @@ export function offersOf(
   installed: readonly ModuleRow[],
 ): Offer[] {
   return [
-    ...SHOWN.flatMap((g) => g.lines.map((line) => builtIn(g.key, line, model, services))),
+    ...DIRECTORY.flatMap((g) => g.lines.map((line) => builtIn(g.key, line, model, services))),
     ...listed.map((m): Offer => ({
       key: `module:${m.name}`,
       category: m.category,

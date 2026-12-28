@@ -77,7 +77,7 @@ func harnessLeftText(result Result) []string {
 	var lines []string
 	review := result.Review
 	if review.Unreviewed != "" {
-		lines = append(lines, "Its entry sets auto_mode, but not every step it took was reviewed first: "+
+		lines = append(lines, "Its entry has auto mode on, but not every step it took was reviewed first: "+
 			review.Unreviewed+".")
 	}
 	if len(review.Refused) > 0 {

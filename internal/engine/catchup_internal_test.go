@@ -3,14 +3,12 @@ package engine
 import (
 	"context"
 	"errors"
-	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
 
-	"github.com/crewlet/crewlet/internal/api/webhooks"
 	"github.com/crewlet/crewlet/internal/coord"
 	coordmemory "github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/integration"
@@ -47,51 +45,6 @@ func TestTheWebhookEdgeStopsWhenToldAndADrainingNodeStartsNone(t *testing.T) {
 			t.Fatalf("a draining node reported its edge serving at %v", rec.StoredAt)
 		}
 	})
-}
-
-// onDeliveryClock is a fleet whose delivery memory stamps on a clock the case
-// sets with the func it returns.
-func onDeliveryClock(at time.Time) (*coordmemory.Fleet, func(time.Time)) {
-	var registry atomic.Int64
-	registry.Store(at.UnixNano())
-	fleet := coordmemory.NewFleet()
-	fleet.Clock = func() time.Time { return time.Unix(0, registry.Load()).UTC() }
-	return fleet, func(at time.Time) { registry.Store(at.UnixNano()) }
-}
-
-// A SLACK APP QUIET SINCE THE EDGE CAME BACK IS REPORTED, as events Slack may
-// have switched off; an app that took an event since is not.
-func TestASlackAppQuietSinceTheEdgeWasAwayIsReported(t *testing.T) {
-	t.Parallel()
-	ctx := t.Context()
-	away := time.Date(2026, 3, 14, 0, 0, 0, 0, time.UTC)
-	back := away.Add(2 * time.Hour)
-	fleet, set := onDeliveryClock(back)
-	company := &Company{}
-	e := &Engine{backends: &Backends{Fleet: fleet}}
-	e.epoch.current.Store(company)
-	e.hooks.built = company
-	e.hooks.material = webhooks.Secrets{Slack: map[string]string{"ceo": "s1", "sre": "s2"}}
-
-	if got := e.slackDeliveriesMissed(ctx); got != nil {
-		t.Fatalf("with no absence recorded, reported %+v", got)
-	}
-	for _, at := range []time.Time{away, back} {
-		set(at)
-		if err := redeliver.Beat(ctx, fleet); err != nil {
-			t.Fatal(err)
-		}
-	}
-	set(back.Add(time.Minute))
-	if err := fleet.RememberDelivery(ctx, redeliver.AppKey("slack", "sre")); err != nil {
-		t.Fatal(err)
-	}
-	set(back.Add(time.Hour))
-	got := e.slackDeliveriesMissed(ctx)
-	if len(got) != 1 || got[0].Kind != integration.FindingDeliveriesMissed ||
-		!slices.Equal(got[0].Subjects, []string{"ceo"}) {
-		t.Fatalf("reported %+v, want one deliveries_missed naming ceo", got)
-	}
 }
 
 // edgeFleet is embedded under a name of its own, since a fleet has a method Fleet.

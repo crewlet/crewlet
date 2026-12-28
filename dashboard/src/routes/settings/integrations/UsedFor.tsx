@@ -3,8 +3,9 @@
  * the Crewlet service whose place it takes: one row for each job, the engine's
  * (`settings`), which writes the company document's setting in place.
  *
- * WHICH APPS HAVE THE ROW IS THE ENGINE'S ANSWER: the row's choices are the
- * connections whose app does the job, so an app that keeps no work has none.
+ * WHICH APPS HAVE A ROW IS THE ENGINE'S ANSWER: the row's choices are the
+ * connections whose app does the job, so an app that keeps no work has none for
+ * the tracker.
  */
 
 import { EmptyValue, SettingsTable } from "@crewlethq/ui";
@@ -13,25 +14,41 @@ import { TextSetting } from "~/components/TextSetting.tsx";
 import { useQuery } from "~/lib/useQuery.ts";
 import { useViewer } from "~/lib/viewer.ts";
 
-const TRACKER = "tracker.backend";
+/** Each job as its row: the setting's key, what it is called, and what a change leaves alone. */
+const JOBS = {
+  tracker: {
+    key: "tracker.backend",
+    label: "Work tracker",
+    hint: "Tasks already filed stay where they are.",
+  },
+  knowledge: {
+    key: "knowledge.backend",
+    label: "Knowledge base",
+    hint: "Pages already written stay where they are.",
+  },
+} as const;
 
-/** The engine's row for the tracker, asked for by an administrator alone. */
-function useTrackerRow() {
+type Job = keyof typeof JOBS;
+
+/** The engine's rows, asked for by an administrator alone. */
+function useJobRows() {
   const viewer = useViewer();
   const settings = useQuery("settings", undefined, { enabled: viewer.admin });
   return {
     admin: viewer.admin,
-    row: settings.data?.settings.find((r) => r.key === TRACKER),
+    rowOf: (job: Job) => settings.data?.settings.find((r) => r.key === JOBS[job].key),
     refetch: settings.refetch,
   };
 }
 
-/** Where the company keeps its work, as a row of a page's own settings. */
-export function TrackerSetting({ area }: { area: string }) {
-  const { admin, row, refetch } = useTrackerRow();
+/** Which app does a job for the company, as a row of a page's own settings. */
+export function JobSetting({ job, area }: { job: Job; area: string }) {
+  const { admin, rowOf, refetch } = useJobRows();
+  const { key, label, hint } = JOBS[job];
+  const row = rowOf(job);
   if (!row) {
     return (
-      <UnreadSetting label="Work tracker" settingKey={TRACKER}>
+      <UnreadSetting label={label} settingKey={key}>
         {admin ? <EmptyValue /> : <EmptyValue label="Admins see this" />}
       </UnreadSetting>
     );
@@ -39,21 +56,26 @@ export function TrackerSetting({ area }: { area: string }) {
   return (
     <TextSetting
       row={row}
-      label="Work tracker"
+      label={label}
       area={area}
       reread="Reload to see the settings as they are now."
       onApplied={refetch}
-      hint="Tasks already filed stay where they are."
+      hint={hint}
     />
   );
 }
 
 export function UsedFor({ connection, name }: { connection: string; name: string }) {
-  const { row } = useTrackerRow();
-  if (!row?.choices?.some((c) => c.value === connection)) return null;
+  const { rowOf } = useJobRows();
+  const jobs = (Object.keys(JOBS) as Job[]).filter((job) =>
+    rowOf(job)?.choices?.some((c) => c.value === connection),
+  );
+  if (jobs.length === 0) return null;
   return (
     <SettingsTable aria-label={`What your company uses ${name} for`}>
-      <TrackerSetting area={name} />
+      {jobs.map((job) => (
+        <JobSetting key={job} job={job} area={name} />
+      ))}
     </SettingsTable>
   );
 }

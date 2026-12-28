@@ -15,6 +15,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"net/url"
 	"slices"
 	"strings"
 
@@ -27,7 +28,7 @@ type Asks struct {
 	// Hosts are the hosts its requests go to, with <region> where a program chooses a part
 	// of the name by a pattern ([module.Host]). One a choice completes is
 	// listed once for each answer, and what somebody types stands there by
-	// its label (`<Workspace>.example.com`).
+	// its label (`<Workspace>.example.com`), beside the host of an address's default.
 	Hosts []string `json:"hosts"`
 
 	// Links are the hosts of the vendor's pages people are sent to, written as
@@ -141,8 +142,13 @@ const JobCodeFiles Job = "code_files"
 // the company names the connection for that.
 const JobTracker Job = "tracker"
 
+// JobKnowledge is the company's pages: its agents search them, and read its tool skills
+// there, as the module's program hands them over, where the company names the connection for
+// that.
+const JobKnowledge Job = "knowledge"
+
 // AllJobs is every one.
-var AllJobs = []Job{JobChat, JobChatThread, JobCodeHost, JobCodeFiles, JobTracker}
+var AllJobs = []Job{JobChat, JobChatThread, JobCodeHost, JobCodeFiles, JobTracker, JobKnowledge}
 
 // Valid reports whether j is one this build knows.
 func (j Job) Valid() bool { return slices.Contains(AllJobs, j) }
@@ -387,6 +393,9 @@ func Of(d *module.Definition) Asks {
 	}
 	if d.Jobs.Tracker != nil {
 		a.Jobs = append(a.Jobs, JobTracker)
+	}
+	if d.Jobs.Knowledge != nil {
+		a.Jobs = append(a.Jobs, JobKnowledge)
 	}
 	for _, l := range d.Levels() {
 		a.levels = append(a.levels, l.Value)
@@ -650,6 +659,13 @@ func answer(d *module.Definition, place string, answers []map[string]string) []m
 		for _, o := range setting.Options {
 			options = append(options, o.Value)
 		}
+	case module.SettingURL:
+		// THE DEFAULT IS THE AUTHOR'S CHOICE, so its host is named as one written out is:
+		// an update that moves it takes the company's key along.
+		if setting.Default == "" {
+			return answers
+		}
+		options = []string{setting.Default, typed(setting)}
 	default:
 		return answers
 	}
@@ -685,7 +701,7 @@ func stands(d *module.Definition, place string, given map[string]string) (string
 			return o, true, nil
 		}
 		if setting, _ := d.Find(name); setting != nil {
-			return "<" + setting.Label + ">", true, nil
+			return typed(setting), true, nil
 		}
 		return "<" + name + ">", true, nil
 	})
@@ -695,5 +711,12 @@ func stands(d *module.Definition, place string, given map[string]string) (string
 	if !ok {
 		return "", errNothing
 	}
-	return fmt.Sprint(v), nil
+	text := fmt.Sprint(v)
+	if u, err := url.Parse(text); err == nil && u.Host != "" {
+		text = strings.ToLower(u.Host)
+	}
+	return text, nil
 }
+
+// typed is how an answer that somebody types is written.
+func typed(s *module.Setting) string { return "<" + s.Label + ">" }

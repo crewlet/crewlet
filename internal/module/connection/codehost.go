@@ -107,19 +107,25 @@ func (h *CodeHost) ChangeOf(r codehost.Repository, number int) codehost.Change {
 
 // Settled is the change that a delivery says was merged or closed.
 func (h *CodeHost) Settled(w types.RawWebhook) (codehost.Settled, bool) {
-	hook := h.of.Module.Webhook
-	if hook == nil {
-		return codehost.Settled{}, false
-	}
-	doc, err := deliver.Kept(w).Doc(hook.Proof)
-	if err != nil {
-		return codehost.Settled{}, false // Whoever routes the delivery says so.
-	}
-	reading, ok := deliver.Read(hook, doc)
+	reading, ok := h.of.reading(w)
 	if !ok {
 		return codehost.Settled{}, false
 	}
 	return reading.Settled()
+}
+
+// reading is what a delivery to the connection says, and false for one that is no event of
+// its module's, or that can't be read, which whoever routes it says.
+func (c *Connection) reading(w types.RawWebhook) (deliver.Reading, bool) {
+	hook := c.Module.Webhook
+	if hook == nil {
+		return deliver.Reading{}, false
+	}
+	doc, err := deliver.Kept(w).Doc(hook.Proof)
+	if err != nil {
+		return deliver.Reading{}, false
+	}
+	return deliver.Read(hook, doc)
 }
 
 // Read is change as agent sees it, or where none is named the first who can.

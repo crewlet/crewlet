@@ -1,6 +1,7 @@
 package seataccess
 
 import (
+	"cmp"
 	"fmt"
 	"maps"
 	"strings"
@@ -81,12 +82,6 @@ func DesiredOf(c *config.Company, role *config.Role, lane Lane) (Desired, bool) 
 			return Desired{}, false
 		}
 		d = Desired{Enabled: config.SeatAccessOn(b.Enabled), Level: confluenceLevel(b)}
-	case LaneSlack:
-		b := in.Slack
-		if b == nil {
-			return Desired{}, false
-		}
-		d = Desired{Enabled: config.SeatAccessOn(b.Enabled)}
 	case LaneGoogleCloud:
 		b := in.GoogleCloud
 		if b == nil {
@@ -101,7 +96,8 @@ func DesiredOf(c *config.Company, role *config.Role, lane Lane) (Desired, bool) 
 		d = Desired{Enabled: config.SeatAccessOn(b.Enabled), Level: b.LevelOrDefault()}
 	default:
 		if part, ok := in.Connections[string(lane)]; ok {
-			d = Desired{Enabled: config.SeatAccessOn(part.Enabled), Level: strings.TrimSpace(part.Level), Scope: part.Scope, Grants: part.Grants}
+			d = Desired{Enabled: config.SeatAccessOn(part.Enabled), Level: strings.TrimSpace(part.Level), Scope: part.Scope, Grants: part.Grants,
+				Identity: IdentityMode(part.Identity)}
 			if len(part.Permissions) > 0 {
 				d.Permissions = Permissions(part.Permissions)
 			}
@@ -115,8 +111,7 @@ func DesiredOf(c *config.Company, role *config.Role, lane Lane) (Desired, bool) 
 		if !ok {
 			return Desired{}, false
 		}
-		d = Desired{Enabled: config.SeatAccessOn(a.On), Level: GrowthLevelID(a.Level, a.Role),
-			Identity: IdentityMode(a.Identity)}
+		d = Desired{Enabled: config.SeatAccessOn(a.On), Level: a.Level, Identity: IdentityMode(a.Identity)}
 	}
 	_, d.Scope = role.SeatScope(string(lane))
 	return d.NormalizedFor(lane), true
@@ -148,11 +143,6 @@ func SetDesired(role *config.Role, lane Lane, d Desired) error {
 		} else {
 			in.Confluence.SpaceRole, in.Confluence.Operations = d.Level, nil
 		}
-	case LaneSlack:
-		if in.Slack == nil {
-			in.Slack = &config.RoleSlack{}
-		}
-		in.Slack.Enabled = &on
 	case LaneGoogleCloud:
 		if in.GoogleCloud == nil {
 			in.GoogleCloud = &config.RoleGoogleCloud{}
@@ -173,6 +163,9 @@ func SetDesired(role *config.Role, lane Lane, d Desired) error {
 			}
 			part := parts[string(lane)]
 			part.Enabled, part.Level, part.Scope, part.Grants = &on, d.Level, d.Scope, d.Grants
+			// A DRAFT THAT NAMES NO IDENTITY KEEPS THE ONE WRITTEN, and none stays none: what
+			// the module says of an agent nobody chose for is its next version's to change.
+			part.Identity = cmp.Or(string(d.Identity), part.Identity)
 			part.Permissions = nil
 			if len(d.Permissions) > 0 {
 				part.Permissions = map[string]config.PermissionLevel(d.Permissions)
@@ -187,30 +180,12 @@ func SetDesired(role *config.Role, lane Lane, d Desired) error {
 		if prior, ok := role.GrowthSeatAccess(string(lane)); ok && identity == "" {
 			identity = prior.Identity
 		}
-		level, productRole := CutGrowthLevel(d.Level)
-		if !role.SetGrowthSeatAccess(string(lane), config.GrowthSeatAccess{On: &on, Level: level, Role: productRole,
+		if !role.SetGrowthSeatAccess(string(lane), config.GrowthSeatAccess{On: &on, Level: d.Level,
 			Scope: d.Scope, Identity: identity}) {
 			return fmt.Errorf("seataccess: %q is not a lane this build manages", lane)
 		}
 	}
 	return nil
-}
-
-// GrowthLevelID is a growth level and the product role it runs at as one
-// level ID, `operate:marketer`, as the product's levels offer it; the level
-// alone where it runs at its own.
-func GrowthLevelID(level, role string) string {
-	if role = strings.TrimSpace(role); role == "" {
-		return level
-	}
-	return level + ":" + role
-}
-
-// CutGrowthLevel is a growth level ID's level and product role, "" where it
-// names none ([GrowthLevelID]).
-func CutGrowthLevel(id string) (level, role string) {
-	level, role, _ = strings.Cut(id, ":")
-	return level, role
 }
 
 // confluenceLevel is a Confluence block's level: its space role, or its space

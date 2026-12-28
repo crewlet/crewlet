@@ -656,12 +656,12 @@ test("a brief's open whose address is not this dashboard's draws no press", () =
   expect(screen.queryByRole("button", { name: "Open ENG-1" })).toBeNull();
 });
 
-/** Draws Google Cloud's open in app card on the page `at`, pressed or not. */
+/** Draws SSH's open in app card on the page `at`, pressed or not. */
 function drawOpen(
   at: string,
   opened: boolean,
   handlers: CardHandlers = on,
-  href = "#/company/integrations/google_cloud",
+  href = "#/company/integrations/ssh",
 ) {
   window.location.hash = at;
   return render(
@@ -674,7 +674,7 @@ function drawOpen(
             type: "open_in_app",
             open_in_app: {
               link: {
-                label: "Google Cloud setup",
+                label: "SSH setup",
                 screen: "integration",
                 href,
               },
@@ -697,10 +697,10 @@ function drawOpen(
 test("Open here on another page goes there, naming the card it was pressed on", () => {
   const openHere = vi.fn();
   drawOpen("#/company/integrations", false, { ...on, openHere });
-  expect(screen.getByText("Integrations › Google Cloud")).toBeDefined();
+  expect(screen.getByText("Integrations › SSH")).toBeDefined();
   fireEvent.click(screen.getByRole("button", { name: "Open here" }));
   expect(openHere).toHaveBeenCalledWith(
-    { path: ["company", "integrations", "google_cloud"], query: {} },
+    { path: ["company", "integrations", "ssh"], query: {} },
     "open-1",
   );
 });
@@ -708,16 +708,16 @@ test("Open here on another page goes there, naming the card it was pressed on", 
 // A CARD WHOSE PAGE IS ALREADY SHOWING is not drawn: it could only say so, and
 // no button on it would change anything. Mutation: draw it, and this fails.
 test("a card whose page is already showing is not drawn: it would offer nothing", () => {
-  drawOpen("#/company/integrations/google_cloud", false);
+  drawOpen("#/company/integrations/ssh", false);
   expect(screen.queryByRole("button", { name: "Open here" })).toBeNull();
   expect(screen.queryByText(/beside this conversation/)).toBeNull();
-  expect(screen.queryByText(/Google Cloud/)).toBeNull();
+  expect(screen.queryByText(/SSH/)).toBeNull();
 });
 
 // A PRESSED CARD READS OPENED WHILE ITS PAGE SHOWS, and offers Open here again
 // once the reader has moved on.
 test("a pressed card reads Opened on its page and is ready again elsewhere", async () => {
-  drawOpen("#/company/integrations/google_cloud", true);
+  drawOpen("#/company/integrations/ssh", true);
   expect(screen.getByText("Opened beside this conversation.")).toBeDefined();
   await act(async () => {
     window.location.hash = "#/inbox";
@@ -730,10 +730,10 @@ test("a pressed card reads Opened on its page and is ready again elsewhere", asy
 // setup link's `edit=settings` is gone once its form is saved or cancelled, and the pressed card
 // still reads Opened; unpressed, the address without it is another place.
 test("a pressed card stays Opened once its page takes the arrival off the address", () => {
-  const setup = "#/company/integrations/google_cloud?edit=settings";
-  drawOpen("#/company/integrations/google_cloud", true, on, setup);
+  const setup = "#/company/integrations/ssh?edit=settings";
+  drawOpen("#/company/integrations/ssh", true, on, setup);
   expect(screen.getByText("Opened beside this conversation.")).toBeDefined();
   cleanup();
-  drawOpen("#/company/integrations/google_cloud", false, on, setup);
+  drawOpen("#/company/integrations/ssh", false, on, setup);
   expect(screen.getByRole("button", { name: "Open here" })).toBeDefined();
 });

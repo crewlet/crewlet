@@ -50,8 +50,9 @@ type Pass struct {
 	PublicURL, PublicURLKey string
 
 	// Projects are those of the company's chart, where this connection is its tracker,
-	// and nil at every other.
-	Projects []org.Declared
+	// and Spaces the page spaces that the company names, where it is its wiki. Each is nil
+	// at every other.
+	Projects, Spaces []org.Declared
 
 	Now time.Time
 }

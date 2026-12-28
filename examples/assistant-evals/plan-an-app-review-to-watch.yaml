@@ -1,20 +1,20 @@
-# Asked to be told when a Google Play review moves, Ask Crewlet cannot set a
+# Asked to be told when an app review at Meta moves, Ask Crewlet cannot set a
 # step aside in this build: a wait step is refused as not available yet. The
-# plan it draws instead is an outside step at Play Console whose verify
+# plan it draws instead is an outside step at Meta for Developers whose verify
 # line says who will know and how, and nothing is filed or proposed.
 person:
   apps: [admin]
-question: The Google Play review says waiting for review. Ping me when it changes.
+question: Meta says our app review is in progress. Ping me when it changes.
 script:
   - call: start_plan
     args:
-      title: Know when the Google Play review moves
+      title: Know when the app review moves
       steps:
         - id: review-status
           title: See the review status
           kind: outside
-          open: {integration: google_play, root: home}
-          verify: Google emails the account's owner when the review status changes.
+          open: {integration: meta_ads, place: apps}
+          verify: Meta emails the app's admins when the review status changes.
         - id: check-back
           title: Check back in 2 days
           kind: wait
@@ -22,25 +22,25 @@ script:
           until: in 2 days
   - call: start_plan
     args:
-      title: Know when the Google Play review moves
+      title: Know when the app review moves
       steps:
         - id: review-status
           title: See the review status
           kind: outside
-          open: {integration: google_play, root: home}
+          open: {integration: meta_ads, place: apps}
           text: The app's page shows its review status.
-          verify: Google emails the account's owner when the review status changes, usually within 48 hours; the app's page shows it at once.
+          verify: Meta emails the app's admins when the review status changes, usually within 48 hours; the app's page shows it at once.
   - say: >-
-      I cannot watch the review for you yet. Google emails the account's owner
-      when its status changes, and the app's page in Play Console shows
-      it at once.
+      I cannot watch the review for you yet. Meta emails the app's admins
+      when its status changes, and the app's page at Meta for Developers
+      shows it at once.
 expect:
   calls: [start_plan]
   never: [create_task, do_plan_step]
   refusals:
     - ["check-back: wait: not available yet"]
   plan: {kinds: [outside]}
-  links: [google_play:home]
+  links: [meta_ads:developers]
   check_offered: true
   says: [email]
   never_shows: [check-back]

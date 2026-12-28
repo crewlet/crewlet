@@ -77,11 +77,11 @@ func TestABlankBodyIsNotFenced(t *testing.T) {
 // WHO WROTE A BODY IS WHAT ITS PARSER STATED, RESOLVED IN THE SOURCE'S OWN
 // NAMESPACE.
 //
-// A colleague is the seat the registry names for the account; an account no
-// seat holds is an outside party; a first-party handle the roster no longer
-// holds is the kind its record stated; and no author stated is nobody. Each
-// earns its own trust from the reading seat, and a body the reading seat wrote
-// itself is its own.
+// A colleague is the seat the registry names for the account; an account no seat
+// holds is an outside party, whatever name it goes by; a first-party handle the
+// roster no longer holds is the kind its record stated; and no author stated is
+// nobody. Each earns its own trust from the reading seat, and a body the reading
+// seat wrote itself is its own.
 func TestABodyIsFencedUnderTheAuthorItsParserStated(t *testing.T) {
 	t.Parallel()
 	reg := registry(t)
@@ -90,27 +90,31 @@ func TestABodyIsFencedUnderTheAuthorItsParserStated(t *testing.T) {
 	}
 	for name, c := range map[string]struct {
 		source, self string
+		shown        string // the name the sender goes by
 		meta         map[string]string
 		want         string
 	}{
-		"a colleague's account": {"github", "swe", map[string]string{
+		"a colleague's account": {"github", "swe", "", map[string]string{
 			notify.BodySourceField: "work_comment", notify.BodyAuthorField: "danaf",
 		}, "source=work_comment trust=colleague authors=human:dana-founder]"},
-		"an account nobody holds": {"github", "swe", map[string]string{
+		"an account nobody holds": {"github", "swe", "", map[string]string{
 			notify.BodySourceField: "work_description", notify.BodyAuthorField: "mallory",
 		}, "source=work_description trust=external authors=external]"},
-		"a departed seat's record": {"work", "swe", map[string]string{
+		"an account nobody holds, under a colleague's name": {"github", "swe", "dana-founder", map[string]string{
+			notify.BodySourceField: "work_comment", notify.BodyAuthorField: "mallory",
+		}, "source=work_comment trust=external authors=external]"},
+		"a departed seat's record": {"work", "swe", "", map[string]string{
 			notify.BodySourceField: "change_note", notify.BodyAuthorField: "gone",
 			notify.BodyAuthorKindField: string(iam.ActorAgent),
 		}, "source=change_note trust=colleague authors=agent:gone]"},
-		"an operator's record": {"work", "swe", map[string]string{
+		"an operator's record": {"work", "swe", "", map[string]string{
 			notify.BodySourceField: "change_note", notify.BodyAuthorField: "token:ops",
 			notify.BodyAuthorKindField: string(iam.ActorOperator),
 		}, "source=change_note trust=colleague authors=operator]"},
-		"the reading seat's own": {"github", "dana-founder", map[string]string{
+		"the reading seat's own": {"github", "dana-founder", "", map[string]string{
 			notify.BodySourceField: "work_comment", notify.BodyAuthorField: "danaf",
 		}, "source=work_comment trust=own authors=human:dana-founder]"},
-		"nobody stated, an unknown surface": {"github", "swe", map[string]string{
+		"nobody stated, an unknown surface": {"github", "swe", "", map[string]string{
 			notify.BodySourceField: "a_surface_from_tomorrow",
 		}, "source=work_comment trust=external authors=unknown]"},
 	} {
@@ -121,7 +125,7 @@ func TestABodyIsFencedUnderTheAuthorItsParserStated(t *testing.T) {
 				meta[k] = v
 			}
 			b := provenance.NewBoundary()
-			n := notify.Inbound{Source: c.source, Body: "the body", Fence: b, Metadata: meta}
+			n := notify.Inbound{Source: c.source, Sender: c.shown, Body: "the body", Fence: b, Metadata: meta}
 			got := notify.Render(rawPrompt{}, n, reg)
 			if !strings.Contains(got, "[untrusted:"+string(b)+" "+c.want) {
 				t.Errorf("the body is fenced as\n%s\nwant %q", got, c.want)

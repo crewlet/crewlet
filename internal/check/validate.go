@@ -25,8 +25,7 @@ type Bounds struct {
 	// Probes are the declared probes whose credential holds their read.
 	Probes Probes
 	// Values are the company's values of each bound probe parameter, by
-	// integration then parameter ("google_play" → "app" → ["com.acme.web"]). A
-	// Google Play listing reads "google_play" → "app".
+	// integration then parameter ("google_cloud" → "project" → ["acme-web"]).
 	Values map[string]map[string][]string
 	// Hosts are the company's public hosts ([PublicHosts]).
 	Hosts PublicHosts
@@ -222,16 +221,9 @@ func (s Spec) checkURL(b Bounds) []error {
 	u := s.URL
 	switch {
 	case u == nil:
-		fault(ErrInvalid, "url names a company host and path, or a listing")
-	case (u.Host == "") == (u.Listing == ""):
-		fault(ErrInvalid, "url names a host or a listing, exactly one")
-	case u.Listing != "":
-		if u.Path != "" {
-			fault(ErrInvalid, "a listing takes no path")
-		}
-		if !slices.Contains(b.Values["google_play"]["app"], u.Listing) {
-			fault(ErrNotBound, "url.listing %q is not one of the company's Google Play apps", u.Listing)
-		}
+		fault(ErrInvalid, "url names a company host and path")
+	case u.Host == "":
+		fault(ErrInvalid, "url names no host")
 	default:
 		if !b.Hosts.Holds(u.Host) {
 			fault(ErrNotBound, "url.host %q is not one of the company's public hosts", u.Host)

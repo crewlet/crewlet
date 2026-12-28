@@ -135,10 +135,10 @@ func claudeScript(req sandbox.RunRequest, session Session, paths Paths, configPa
 		// object at the end and nothing before it, leaving a failed run no
 		// transcript; print mode refuses it without --verbose.
 		"--output-format", "stream-json", "--verbose",
-		// Permissions are bypassed in every cell, deliberately: what the agent may
-		// reach is its box's cell's to bound (`container` keeps it off the engine
-		// host, `direct` does not) beside the run env's credentials. Unless its entry
-		// has each step reviewed, and the harness says it can ([claudeAutoAsk]).
+		// Reviewed by the harness's own auto mode where its entry has that on and the
+		// harness says it can ([claudeAutoAsk]); else bypassed in every cell, deliberately:
+		// what the agent may reach is its box's cell's to bound (`container` keeps it off
+		// the engine host, `direct` does not) beside the run env's credentials.
 		"--permission-mode",
 	}
 	if req.AutoMode != nil {
@@ -253,20 +253,24 @@ func claudeScript(req sandbox.RunRequest, session Session, paths Paths, configPa
 	// approved outside imports. Behind the gate, a home's first run would read none. The
 	// totals below read the directory's transcripts.
 	b.WriteString(claudeHome(paths, true))
+	// WHERE THE RUN SIGNS IN, for whichever harness of the script's asks: the one its mode is
+	// asked of ([claudeAutoAsk]), then its own ([claudeAddressPin]).
+	b.WriteString(claudeAddresses(paths.ClaudeConfigDir(), req.SeededLogin))
+	// AND THE MODE IT WORKS IN, by which the gate below chooses where it starts.
+	if req.AutoMode != nil {
+		b.WriteString(claudeAutoAsk(req, paths))
+	}
 	// THE CHECKOUTS' INSTRUCTIONS AND SKILLS, and the hook that hands a later
 	// checkout's skills ([claudeCheckoutsGate]), started only where hooks run
 	// or another hook of the engine's has the run refused.
 	b.WriteString(claudeCheckoutsGate(paths))
+	if req.AutoMode != nil {
+		b.WriteString(claudeAutoAgain)
+	}
 	// AND WHAT SAVES THE RUN'S NOTES AS IT WORKS, by the helper that gate readied.
 	b.WriteString(claudeMemorySavesGate(req, paths))
 	// AND THE HOOK THAT ASKS as its main agent rests, by the same helper.
 	b.WriteString(claudeHoldGate(req, paths))
-	// WHERE THE RUN SIGNS IN, for whichever harness of the script's asks: the one its mode is
-	// asked of ([claudeAutoAsk]), then its own ([claudeAddressPin]).
-	b.WriteString(claudeAddresses(paths.ClaudeConfigDir(), req.SeededLogin))
-	if req.AutoMode != nil {
-		b.WriteString(claudeAutoAsk(req, paths))
-	}
 	// NO HOOK OF THE ENGINE'S STARTED SWITCHED OFF: refused, naming the file
 	// and key, where the box's settings would run none ([claudeHooksOffGate]).
 	// After every gate that starts one; the launch found nothing where the run

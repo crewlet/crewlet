@@ -1,5 +1,5 @@
 /**
- * A setup whose last field a block prints, run at the app: Google Cloud's
+ * A setup whose last field a block prints, run at the app: Acme Cloud's
  * provider. The earlier answers save on their own, the
  * block follows what is saved, and the printed field is needed to finish only.
  */
@@ -29,8 +29,8 @@ const PROVIDER =
 const blockFor = (provisioner: string) =>
   `(\nPROV=${provisioner}\ngcloud iam workload-identity-pools ...\n)\n`;
 
-/** Google Cloud's form as the engine answers it, for one saved state. */
-function gcp(saved: {
+/** Acme Cloud's form as the engine answers it, for one saved state. */
+function cloud(saved: {
   provisioner?: string;
   provider?: string;
   satisfied?: boolean;
@@ -38,11 +38,10 @@ function gcp(saved: {
 }): SetupToolState {
   const held = saved.provisioner !== undefined;
   return {
-    key: "google_cloud",
+    key: "cloud",
     configured: held,
     enabled: held,
     satisfied: saved.satisfied ?? false,
-    form_complete: false,
     agents_waiting: [],
     can_provision: true,
     requirements: [
@@ -50,7 +49,7 @@ function gcp(saved: {
         field: "provisioner",
         label: "Provisioner service account",
         kind: "id",
-        config_path: "integrations.google_cloud.provisioning.provisioner",
+        config_path: "integrations.cloud.settings.provisioner",
         required: true,
         connect: true,
         value: saved.provisioner ?? "",
@@ -61,12 +60,12 @@ function gcp(saved: {
         field: "federation_key",
         label: "Federation key",
         kind: "secret",
-        config_path: "integrations.google_cloud.provisioning.federation_key",
+        config_path: "integrations.cloud.settings.federation_key",
         required: true,
         connect: true,
         mintable: true,
         check_note: "It is tested with the provider.",
-        value: held ? "${GOOGLE_CLOUD_FEDERATION_KEY}" : "",
+        value: held ? "${CLOUD_FEDERATION_KEY}" : "",
         present: held,
         resolved: held,
         ...(held
@@ -83,7 +82,7 @@ function gcp(saved: {
         field: "provider",
         label: "Workload identity provider",
         kind: "id",
-        config_path: "integrations.google_cloud.provisioning.provider",
+        config_path: "integrations.cloud.settings.provider",
         required: true,
         connect: true,
         printed_by: "federation_key",
@@ -97,7 +96,7 @@ function gcp(saved: {
         field: "atlas_read",
         label: "See more in Atlas",
         kind: "toggle",
-        config_path: "integrations.google_cloud.provisioning.atlas_read",
+        config_path: "integrations.cloud.settings.atlas_read",
         required: false,
         default: "false",
         value: saved.atlas ?? "false",
@@ -132,8 +131,8 @@ function Page({ first, onClose }: { first: SetupToolState; onClose: () => void }
   const [tool, setTool] = useState(first);
   return (
     <SetupForm
-      sections={[{ name: "Google Cloud", tool }]}
-      title="Google Cloud"
+      sections={[{ name: "Acme Cloud", tool }]}
+      title="Acme Cloud"
       onClose={onClose}
       onDone={() => {
         if (latest.current) setTool(latest.current);
@@ -167,14 +166,14 @@ const save = () => fireEvent.click(screen.getByRole("button", { name: /^(Save|Co
 // form cannot draw. Mutation: hold a save for a printed field (holdsSave as
 // neededField) and the form refuses with "Fill this in to continue."
 test("a half set up form saves a new provisioner while the provider is empty", async () => {
-  const { bodies, onClose } = open(gcp({ provisioner: OLD }), (v) =>
-    gcp({ provisioner: v.provisioner }),
+  const { bodies, onClose } = open(cloud({ provisioner: OLD }), (v) =>
+    cloud({ provisioner: v.provisioner }),
   );
   fireEvent.change(provisionerBox(), { target: { value: NEW } });
   save();
   await eventually(() => expect(bodies).toHaveLength(1));
   expect(bodies[0]).toEqual({
-    path: "/setup/integrations/google_cloud/inputs",
+    path: "/setup/integrations/cloud/inputs",
     body: { values: { provisioner: NEW }, generate: [] },
   });
   expect(screen.queryByText("Fill this in to continue.")).toBeNull();
@@ -187,7 +186,7 @@ test("a half set up form saves a new provisioner while the provider is empty", a
 // holds an unsaved change it is put away with why, and back once the change is.
 // Mutation: drop the staleness check and the old project's block stays on show.
 test("the block is put away while a field it is drawn from has an unsaved change", () => {
-  open(gcp({ provisioner: OLD, provider: PROVIDER, satisfied: true }), () => gcp({}));
+  open(cloud({ provisioner: OLD, provider: PROVIDER, satisfied: true }), () => cloud({}));
   expect(screen.getByText(new RegExp(`PROV=${OLD}`))).toBeDefined();
   fireEvent.change(provisionerBox(), { target: { value: NEW } });
   expect(screen.queryByText(new RegExp(`PROV=${OLD}`))).toBeNull();
@@ -206,8 +205,8 @@ test("the block is put away while a field it is drawn from has an unsaved change
 // again and paste its new last line, until a new value is pasted. Mutation:
 // close the form on save, or never flag the changed block, and this fails.
 test("a save that changes the block under a pasted provider says to run it again", async () => {
-  const { onClose } = open(gcp({ provisioner: OLD, provider: PROVIDER, satisfied: true }), (v) =>
-    gcp({ provisioner: v.provisioner ?? OLD, provider: v.provider ?? PROVIDER, satisfied: true }),
+  const { onClose } = open(cloud({ provisioner: OLD, provider: PROVIDER, satisfied: true }), (v) =>
+    cloud({ provisioner: v.provisioner ?? OLD, provider: v.provider ?? PROVIDER, satisfied: true }),
   );
   fireEvent.change(provisionerBox(), { target: { value: NEW } });
   save();
@@ -230,25 +229,25 @@ test("a save that changes the block under a pasted provider says to run it again
 // keep the old "connected on connect" toast and this fails.
 test("the first save draws the block in place and does not say connected", async () => {
   // The engine stores what the first save sent, the toggles a new form opens On included.
-  const { onClose, bodies } = open(gcp({}), (v) =>
-    gcp({ provisioner: v.provisioner, atlas: v.atlas_read }),
+  const { onClose, bodies } = open(cloud({}), (v) =>
+    cloud({ provisioner: v.provisioner, atlas: v.atlas_read }),
   );
   fireEvent.change(provisionerBox(), { target: { value: NEW } });
   save();
   await eventually(() => expect(screen.getByText(new RegExp(`PROV=${NEW}`))).toBeDefined());
   expect((bodies[0] as { body: { generate: string[] } }).body.generate).toEqual(["federation_key"]);
   await eventually(() =>
-    expect(screen.getAllByText(/Google Cloud settings saved/).length).toBeGreaterThan(0),
+    expect(screen.getAllByText(/Acme Cloud settings saved/).length).toBeGreaterThan(0),
   );
-  expect(screen.queryAllByText(/Google Cloud connected/)).toHaveLength(0);
+  expect(screen.queryAllByText(/Acme Cloud connected/)).toHaveLength(0);
   expect(onClose).not.toHaveBeenCalled();
 });
 
 // FINISHING: the pasted provider completes the setup, so the form closes and
 // says connected. Mutation: keep the form open whenever a block exists.
 test("pasting the provider and saving finishes, closes and says connected", async () => {
-  const { onClose } = open(gcp({ provisioner: NEW }), (v) =>
-    gcp({ provisioner: NEW, provider: v.provider, satisfied: true }),
+  const { onClose } = open(cloud({ provisioner: NEW }), (v) =>
+    cloud({ provisioner: NEW, provider: v.provider, satisfied: true }),
   );
   fireEvent.change(screen.getByLabelText("Workload identity provider"), {
     target: { value: PROVIDER },
@@ -256,7 +255,7 @@ test("pasting the provider and saving finishes, closes and says connected", asyn
   save();
   await eventually(() => expect(onClose).toHaveBeenCalled());
   await eventually(() =>
-    expect(screen.getAllByText(/Google Cloud connected/).length).toBeGreaterThan(0),
+    expect(screen.getAllByText(/Acme Cloud connected/).length).toBeGreaterThan(0),
   );
 });
 
@@ -287,8 +286,8 @@ test("the provider's test is named Test connection and runs with the held key", 
   });
   rtlRender(
     <SetupForm
-      sections={[{ name: "Google Cloud", tool: gcp({ provisioner: NEW }) }]}
-      title="Google Cloud"
+      sections={[{ name: "Acme Cloud", tool: cloud({ provisioner: NEW }) }]}
+      title="Acme Cloud"
       onClose={() => {}}
       onDone={() => {}}
     />,
@@ -305,7 +304,7 @@ test("the provider's test is named Test connection and runs with the held key", 
   expect(screen.getByText("Federation")).toBeDefined();
   expect(checks).toHaveLength(1);
   expect(checks[0]).toMatchObject({
-    path: "/setup/integrations/google_cloud/verify",
+    path: "/setup/integrations/cloud/verify",
     body: { field: "provider", value: PROVIDER, values: { provisioner: NEW } },
   });
 });
@@ -367,15 +366,14 @@ test("a save leaves a block to run where the printed value is missing or its blo
 // or on any save, and this fails.
 test("a file a browser step downloaded lands in its field's box, and the app hears of it only once it is saved", async () => {
   const app = installDesktop(["file.taken", "file.get"]);
-  routeFile(
-    { kind: "google_cloud", field: "provisioner", name: "account.txt", step: "provisioner" },
-    NEW,
-  );
-  const first = open(gcp({ provisioner: OLD }), (v) => gcp({ provisioner: v.provisioner }));
+  routeFile({ kind: "cloud", field: "provisioner", name: "account.txt", step: "provisioner" }, NEW);
+  const first = open(cloud({ provisioner: OLD }), (v) => cloud({ provisioner: v.provisioner }));
   await eventually(() => expect((provisionerBox() as HTMLInputElement).value).toBe(OLD));
   cleanup();
-  armFile("google_cloud", "provisioner", "p1", "provisioner");
-  const { bodies } = open(gcp({ provisioner: OLD }), (v) => gcp({ provisioner: v.provisioner }));
+  armFile("cloud", "provisioner", "p1", "provisioner");
+  const { bodies } = open(cloud({ provisioner: OLD }), (v) =>
+    cloud({ provisioner: v.provisioner }),
+  );
   await eventually(() => expect((provisionerBox() as HTMLInputElement).value).toBe(NEW));
   expect(app.invoke).not.toHaveBeenCalledWith("file.taken", expect.anything());
   expect(bodies).toHaveLength(0);
@@ -431,32 +429,28 @@ test("a file downloaded for one agent fills that agent's own form and no other",
 // this fails.
 test("a handed file the person replaced before saving stays the app's, and never fills again", async () => {
   const app = installDesktop(["file.taken", "file.get"]);
-  routeFile(
-    { kind: "google_cloud", field: "provisioner", name: "account.txt", step: "provisioner" },
-    NEW,
+  routeFile({ kind: "cloud", field: "provisioner", name: "account.txt", step: "provisioner" }, NEW);
+  armFile("cloud", "provisioner", "p1", "provisioner");
+  const { bodies } = open(cloud({ provisioner: OLD }), (v) =>
+    cloud({ provisioner: v.provisioner }),
   );
-  armFile("google_cloud", "provisioner", "p1", "provisioner");
-  const { bodies } = open(gcp({ provisioner: OLD }), (v) => gcp({ provisioner: v.provisioner }));
   await eventually(() => expect((provisionerBox() as HTMLInputElement).value).toBe(NEW));
   fireEvent.change(provisionerBox(), { target: { value: `${NEW} edited` } });
   save();
   await eventually(() => expect(bodies).toHaveLength(1));
   await eventually(() =>
-    expect(waitingFile("google_cloud", "provisioner", "p1", "provisioner")).toBeNull(),
+    expect(waitingFile("cloud", "provisioner", "p1", "provisioner")).toBeNull(),
   );
   expect(app.invoke).not.toHaveBeenCalledWith("file.taken", expect.anything());
   removeDesktop();
 });
 
 test("a handed file a form filled once is not filled again on another visit", async () => {
-  routeFile(
-    { kind: "google_cloud", field: "provisioner", name: "account.txt", step: "provisioner" },
-    NEW,
-  );
-  armFile("google_cloud", "provisioner", "p1", "provisioner");
-  open(gcp({ provisioner: OLD }), (v) => gcp({ provisioner: v.provisioner }));
+  routeFile({ kind: "cloud", field: "provisioner", name: "account.txt", step: "provisioner" }, NEW);
+  armFile("cloud", "provisioner", "p1", "provisioner");
+  open(cloud({ provisioner: OLD }), (v) => cloud({ provisioner: v.provisioner }));
   await eventually(() => expect((provisionerBox() as HTMLInputElement).value).toBe(NEW));
   cleanup();
-  open(gcp({ provisioner: OLD }), (v) => gcp({ provisioner: v.provisioner }));
+  open(cloud({ provisioner: OLD }), (v) => cloud({ provisioner: v.provisioner }));
   await eventually(() => expect((provisionerBox() as HTMLInputElement).value).toBe(OLD));
 });

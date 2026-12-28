@@ -36,15 +36,15 @@ func TestAConnectionIsTheTrackerOnlyWhereTheCompanySaysSo(t *testing.T) {
 			t.Errorf("%s: the tracker is %q, and a connection %v (%q); want %q, %v",
 				name, company.TrackerBackendFor(), named, tracker, c.backend, c.named)
 		}
-		var holds []string
+		var holds []config.Use
 		if c.named {
-			holds = []string{"tracker.backend"}
+			holds = []config.Use{{As: "work tracker", Setting: "tracker.backend"}}
 		}
-		if got := company.NamedBy(string(c.backend)); !slices.Equal(got, holds) {
-			t.Errorf("%s: %q is named by %q, want %q", name, c.backend, got, holds)
+		if got := company.UsesOf(string(c.backend)); !slices.Equal(got, holds) {
+			t.Errorf("%s: %q is used as %q, want %q", name, c.backend, got, holds)
 		}
-		if got := company.NamedBy("lounge"); c.backend != "lounge" && len(got) > 0 {
-			t.Errorf("%s: a connection that is not the tracker is named by %q", name, got)
+		if got := company.UsesOf("lounge"); c.backend != "lounge" && len(got) > 0 {
+			t.Errorf("%s: a connection that is not the tracker is used as %q", name, got)
 		}
 	}
 }

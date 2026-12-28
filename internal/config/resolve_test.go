@@ -216,7 +216,7 @@ func TestAShadowIsToldOnceAcrossTheChainsLaidOverIt(t *testing.T) {
 	t.Setenv("NPM_TOKEN", "exported")
 	base := WithStore(MapSource{"NPM_TOKEN": "stored"})
 	base.log = testLogger(&buf)
-	seat := MapSource{"GOOGLE_CLOUD_ACCESS_TOKEN_ENG": "ya29_issued"}
+	seat := MapSource{"CLOUD_ACCESS_TOKEN_ENG": "ya29_issued"}
 
 	for range 3 {
 		base.Ahead(seat).Value("${NPM_TOKEN}")
@@ -236,17 +236,17 @@ func TestAShadowIsToldOnceAcrossTheChainsLaidOverIt(t *testing.T) {
 // remove. The two stories under one name are told once each.
 func TestAShadowNamesTheSourceThatAnswered(t *testing.T) {
 	var buf strings.Builder
-	t.Setenv("GOOGLE_CLOUD_ACCESS_TOKEN_ENG", "ya29_exported")
-	base := WithStore(MapSource{"GOOGLE_CLOUD_ACCESS_TOKEN_ENG": "ya29_stored"})
+	t.Setenv("CLOUD_ACCESS_TOKEN_ENG", "ya29_exported")
+	base := WithStore(MapSource{"CLOUD_ACCESS_TOKEN_ENG": "ya29_stored"})
 	base.log = testLogger(&buf)
-	seat := base.Ahead(issuedSource{"GOOGLE_CLOUD_ACCESS_TOKEN_ENG": "ya29_issued"})
+	seat := base.Ahead(issuedSource{"CLOUD_ACCESS_TOKEN_ENG": "ya29_issued"})
 
-	seat.Value("${GOOGLE_CLOUD_ACCESS_TOKEN_ENG}")
+	seat.Value("${CLOUD_ACCESS_TOKEN_ENG}")
 	out := buf.String()
 	for _, want := range []string{
 		`answered_by="the seat's issued token"`,
 		`shadowed="the secret store"`,
-		"crewlet secrets unset GOOGLE_CLOUD_ACCESS_TOKEN_ENG",
+		"crewlet secrets unset CLOUD_ACCESS_TOKEN_ENG",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("the warning for an issued token hiding a stored one lacks %s:\n%s", want, out)
@@ -257,7 +257,7 @@ func TestAShadowNamesTheSourceThatAnswered(t *testing.T) {
 	}
 
 	buf.Reset()
-	base.Value("${GOOGLE_CLOUD_ACCESS_TOKEN_ENG}")
+	base.Value("${CLOUD_ACCESS_TOKEN_ENG}")
 	out = buf.String()
 	if !strings.Contains(out, `answered_by="the secret store"`) ||
 		!strings.Contains(out, `shadowed="the environment"`) ||

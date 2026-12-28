@@ -128,9 +128,9 @@ func kimiLoads(t *testing.T) {
 			!slices.Equal(settings.Servers, []string{"crewlet"}) || settings.MCPConfig != p.KimiMCPConfig() {
 			t.Errorf("the driver's settings are %s, want the run's servers held to the home's MCP file", raw)
 		}
-		if got := boxFile(t, box, home+"/seen/profile"); !strings.Contains(got, `  - "mcp__*"`) ||
-			!strings.Contains(got, "Work well.") {
-			t.Errorf("the run's profile is %q, want every server's tools and the run's instructions", got)
+		if got := boxFile(t, box, home+"/seen/profile"); !strings.Contains(got, "\ndisallowedTools:\n") ||
+			strings.Contains(got, "\ntools:") || strings.Contains(got, "mcp__") || !strings.Contains(got, "Work well.") {
+			t.Errorf("the run's profile is %q, want every server's tools, no list of its own, and the run's instructions", got)
 		}
 	})
 	t.Run("the workspace trusted", func(t *testing.T) {

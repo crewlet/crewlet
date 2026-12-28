@@ -95,15 +95,6 @@ const MaxGrantWords = 1 << 10
 // for at most this many (internal/config's MaxMCPOAuthScopes).
 const MaxGrantScopes = 50
 
-// MaxGrantAccounts bounds the vendor accounts a grant record names, and
-// MaxGrantAccount each one. REASONED: a person's consent reaches the few
-// publisher accounts they hold, an agency's a few dozen; a vendor's account
-// ID is a short token.
-const (
-	MaxGrantAccounts = 100
-	MaxGrantAccount  = 128
-)
-
 // OAuthGrant is the public half of one OAuth grant.
 type OAuthGrant struct {
 	// Name is the grant's name in its family (an MCP server's, an
@@ -132,10 +123,6 @@ type OAuthGrant struct {
 	// client a person registered at its vendor lists. Empty on a grant
 	// recorded before it was kept.
 	Redirect string `json:"redirect,omitempty"`
-
-	// Accounts are the vendor accounts the grant reached when its product
-	// last looked, nil before it has.
-	Accounts []string `json:"accounts,omitempty"`
 
 	// By, ByKind and OperatorID are who signed in on Crewlet, as
 	// [SeatPause] records them, and At when.
@@ -193,11 +180,6 @@ func (g OAuthGrant) Validate(f GrantFamily) error {
 	case len(g.Scopes) > MaxGrantScopes:
 		return fmt.Errorf("coord: an OAuth grant names %d scopes, more than the %d a record holds",
 			len(g.Scopes), MaxGrantScopes)
-	case len(g.Accounts) > MaxGrantAccounts:
-		return fmt.Errorf("coord: an OAuth grant names %d accounts, more than the %d a record holds",
-			len(g.Accounts), MaxGrantAccounts)
-	case slices.ContainsFunc(g.Accounts, func(a string) bool { return a == "" || len(a) > MaxGrantAccount }):
-		return fmt.Errorf("coord: an OAuth grant names an empty account, or one over %d bytes", MaxGrantAccount)
 	case len(g.Failure) > MaxGrantWords:
 		return fmt.Errorf("coord: an OAuth grant's failure is over %d bytes", MaxGrantWords)
 	case (g.Failure == "") != (g.FailedAt == nil):
@@ -237,10 +219,10 @@ const MaxGrantScopeBytes = 256
 
 // MaxOAuthGrantBytes bounds a grant's record as stored: every field at its
 // bound and every byte JSON may escape six-fold (four addresses, fifty
-// scopes, a hundred accounts and a failure), about 205 KiB. Every read of it
-// decides a renewal or a sign-in a person waits on, so it crosses a leaf's
-// link at the slowest pace in 8.2 s (ADR-0175).
-const MaxOAuthGrantBytes = 208 << 10
+// scopes and a failure), about 130 KiB. Every read of it decides a renewal or
+// a sign-in a person waits on, so it crosses a leaf's link at the slowest pace
+// in 5.2 s (ADR-0175).
+const MaxOAuthGrantBytes = 132 << 10
 
 // Failed reports whether the grant's last renewal was refused for good.
 func (g OAuthGrant) Failed() bool { return g.Failure != "" }

@@ -142,3 +142,24 @@ func TestTheIntegrationsNotGrantedAreBounded(t *testing.T) {
 		t.Errorf("the engine's own %d integrations are not all named", own)
 	}
 }
+
+// AN AGENT THAT WORKS AS THE COMPANY READS THAT IT DOES, and that it has its access: its own
+// account there, turned off, is no access it waits for.
+func TestAnAgentReadsWhoseAccountItWorksWith(t *testing.T) {
+	t.Parallel()
+	for _, identity := range []string{"own", "company"} {
+		c, err := config.ParseCompanyDocument([]byte("name: Acme\n" + moduletest.Installed +
+			"integrations: {desk: {}}\nroles: [{name: SRE, handle: sre, integrations: {desk: {enabled: true, identity: " + identity + "}}}]\n"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := c.AttachModules(t.Context(), moduletest.Packages{moduletest.Digest: moduletest.Shared("allowed")}); err != nil {
+			t.Fatal(err)
+		}
+		in := capability.Take(capability.Input{Company: c, Handle: "sre", Observed: map[seataccess.Lane]seataccess.Observed{
+			"desk": {Exists: true}}}).Integrations[0]
+		if in.On != (identity == "company") || in.Shared != (identity == "company") {
+			t.Errorf("as %s it reads %+v", identity, in)
+		}
+	}
+}

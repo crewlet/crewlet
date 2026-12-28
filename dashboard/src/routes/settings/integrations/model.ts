@@ -19,10 +19,11 @@ import { useQuery } from "~/lib/useQuery.ts";
 import { useOrg } from "~/lib/store-hooks.ts";
 import { indexOrg } from "~/lib/seats.ts";
 import { useManagedConfig } from "~/lib/useWriteAccess.ts";
-import { useViewer } from "~/lib/viewer.ts";
+import { useViewer, type ViewerState } from "~/lib/viewer.ts";
 import {
   SERVICE_NAMES,
   chatVendorName,
+  knowledgeVendorName,
   trackerVendorName,
   useBackends,
   type OrgServices,
@@ -33,12 +34,7 @@ import type { AgentAvatar } from "~/lib/avatar.ts";
 import { pathSegment, rest, RestError } from "~/protocol/index.ts";
 import type { IntegrationRow, IntegrationTool, ReconcileFinding } from "~/contract/integrations.ts";
 import type { VendorTextPart } from "~/contract/vendortext.ts";
-import type {
-  ServiceVendor,
-  SetupRequirement,
-  SetupSeatState,
-  SetupToolState,
-} from "~/protocol/types.ts";
+import type { SetupRequirement, SetupSeatState, SetupToolState } from "~/protocol/types.ts";
 import {
   IN_FLIGHT,
   ROTATE_FINDINGS,
@@ -52,7 +48,6 @@ import {
   sectionsFor,
   stuckDisconnecting,
   stuckOn,
-  toolsOf,
   total,
   useSetup,
   type TileAction,
@@ -105,33 +100,6 @@ export const STORIES: Record<string, ToolStory> = {
       { text: " system user, assign it the ad accounts, generate its tokens and paste them here." },
     ],
   },
-  apple_ads: {
-    does: [
-      "Read campaigns, keywords, search terms and performance in the ad accounts you choose",
-      "Pause, lower bids and budgets, and add negative keywords where you allow it",
-      "Ask you before any change that can raise spending, every time",
-    ],
-    identity:
-      "Agents never hold Apple Ads access. Crewlet keeps the company's API users and makes every call for them.",
-    byHand: [
-      {
-        text: "Invite an API user in Apple Ads, make its key pair with OpenSSL, upload the public key under that user's ",
-      },
-      { ui: ["Account Settings", "API"] },
-      {
-        text: ", and paste the private key and the IDs Apple shows here. Apple has no API that creates users or keys.",
-      },
-    ],
-  },
-  slack: {
-    does: [
-      "Answer mentions and direct messages",
-      "Reply in the thread they were asked in",
-      "Show they are working before they answer",
-    ],
-    identity: "Each agent posts as its own Slack app.",
-    byHand: [{ text: "Create one Slack app per agent from the manifest Crewlet writes." }],
-  },
   atlassian: {
     does: [
       "Work Jira issues they are assigned",
@@ -150,7 +118,7 @@ export const STORIES: Record<string, ToolStory> = {
       "Crewlet makes a Google Cloud service account for each agent, in a project that holds only Crewlet's accounts.",
     byHand: [
       {
-        text: "Connect Google once, on the Google page: one block in Cloud Shell, run once. Then, on each project agents may use, run the project block from the docs, which creates Crewlet's Operator role and its limited grants.",
+        text: "Connect Crewlet once, with one block in Cloud Shell. Then, on each project agents may use, run the project block from the docs, which creates Crewlet's Operator role and its limited grants.",
       },
     ],
   },
@@ -166,98 +134,6 @@ export const STORIES: Record<string, ToolStory> = {
       {
         text: "Save to create Crewlet's certificate authority, then add each server, compare its host key with the server's console, and run the server setup Crewlet gives you as root.",
       },
-    ],
-  },
-  google_analytics: {
-    does: [
-      "Read traffic, engagement, key events and revenue reports for the properties you choose",
-      "Change settings, key events, custom definitions and audiences where you allow operate",
-      "Ask you before any account, access, link or irreversible change, every time",
-    ],
-    identity:
-      "Each agent has its own Google identity in your Google identity project; you add it to the property at the role it may act with. Its tokens never leave Crewlet.",
-    byHand: [
-      {
-        text: "Turn it on in Google, where Crewlet turns on its APIs and makes the company reader, then add the reader and each agent's email in ",
-      },
-      { ui: ["Admin", "Property access management"] },
-      { text: "." },
-    ],
-  },
-  admob: {
-    does: [
-      "Read network, mediation and campaign reports for the publisher accounts you choose",
-      "Create apps, ad units and mappings, and tune mediation groups and A/B experiments where you allow operate",
-      "Ask you before linking an app to its store or removing a mediation line, every time",
-    ],
-    identity:
-      "A person who manages your AdMob account signs in with Google once, as your own OAuth client; every agent reaches AdMob through that sign-in, which never leaves Crewlet.",
-    byHand: [
-      {
-        text: "Set the company's Google sign-in client once on the Google page, turn on the AdMob API in its project, then turn it on and sign in with Google there.",
-      },
-    ],
-  },
-  adsense: {
-    does: [
-      "Read earnings reports, sites, alerts, policy issues and payments for the publisher accounts you choose",
-      "Create and rename ad units and custom channels where you allow operate",
-      "Ask you before a live ad unit's size changes, a channel is deleted or a platform's sub-account changes, every time",
-    ],
-    identity:
-      "A person who manages your AdSense account signs in with Google once, as your own OAuth client; every agent reaches AdSense through that sign-in, which never leaves Crewlet.",
-    byHand: [
-      {
-        text: "Set the company's Google sign-in client once on the Google page, turn on the AdSense Management API in its project, then turn it on and sign in with Google there.",
-      },
-    ],
-  },
-  google_ads: {
-    does: [
-      "Read campaign, ad, keyword and search term reports for the accounts you choose",
-      "Pause campaigns and ads, lower budgets and bids, and add negatives where you allow operate",
-      "Ask you before any change that can raise spend, publishes ad text or removes, held to your caps",
-    ],
-    identity:
-      "Each agent has its own Google identity in your Google identity project; you add it to the account at the access level it may act with. Its tokens never leave Crewlet.",
-    byHand: [
-      {
-        text: "Turn it on in Google and apply once for Explorer access to the Google Ads API in the identity project, then add the reader and each agent's email in ",
-      },
-      { ui: ["Admin", "Access and security"] },
-      { text: ", and set each account's spending caps." },
-    ],
-  },
-  search_console: {
-    does: [
-      "Read search performance, sitemaps and URL inspection for the sites you choose",
-      "Submit sitemaps, and notify Google of job posting and livestream pages, where you allow operate",
-      "Ask you before adding or removing a property, verifying a site or changing its owners, every time",
-    ],
-    identity:
-      "Each agent has its own Google identity in your Google identity project; you add it to each property at the permission it may act with. Its tokens never leave Crewlet.",
-    byHand: [
-      {
-        text: "Turn it on in Google, where Crewlet turns on its APIs and makes the company reader, then add the reader and each agent's email in ",
-      },
-      { ui: ["Settings", "Users and permissions"] },
-      { text: "." },
-    ],
-  },
-  google_play: {
-    does: [
-      "Read reviews, listings, releases, products, vitals and the monthly reports for the apps you choose",
-      "Draft releases, halt rollouts and manage testers and draft products where you allow operate",
-      "Ask you before any reply, listing, image, release, price or refund: building and uploading stay with your own pipeline",
-    ],
-    identity:
-      "Each agent has its own Google identity in your Google identity project; you invite it in Play Console with the app permissions it may act with. Its tokens never leave Crewlet.",
-    byHand: [
-      {
-        text: "Turn it on in Google, where Crewlet turns on its APIs and makes the company reader, then invite the reader and each agent's email in Play Console, ",
-      },
-      { ui: ["Users and permissions"] },
-      { text: "." },
     ],
   },
 };
@@ -365,33 +241,21 @@ function aboutOf(f: ReconcileFinding, seatOf: SeatOf): About {
  * vendor, a value to paste). Its agents cannot be given access through it yet.
  */
 export function connectionUnfinished(tool: Tool): boolean {
-  return tool.sections.some((s) => !s.seat && s.tool.configured && !s.tool.satisfied);
+  return tool.sections.some((s) => s.tool.configured && !s.tool.satisfied);
 }
 
 /** An agent with a step of its own left before it can act on a tool. */
 export interface WaitingAgent {
   handle: string;
   name: string;
-  /** Its step is a box on the settings form (a pasted token), not a control on its row. */
-  inForm: boolean;
 }
 
 /** The agents the engine says are waiting (`agents_waiting`), once each across the tool's surfaces. */
 export function agentsWaiting(tool: Tool): WaitingAgent[] {
   const out = new Map<string, WaitingAgent>();
-  for (const t of toolsOf(tool.sections)) {
+  for (const { tool: t } of tool.sections) {
     for (const handle of t.agents_waiting) {
-      const seat = t.seats?.find((s) => s.handle === handle);
-      // AN AGENT'S FORM AT A MODULE IS ITS ROW'S, never the settings form.
-      const inForm =
-        !seat?.module &&
-        (seat?.requirements ?? []).some((r) => r.required && !(r.present && r.resolved !== false));
-      const was = out.get(handle);
-      out.set(handle, {
-        handle,
-        name: seat?.name || handle,
-        inForm: (was?.inForm ?? false) || inForm,
-      });
+      out.set(handle, { handle, name: t.seats?.find((s) => s.handle === handle)?.name || handle });
     }
   }
   return [...out.values()];
@@ -405,7 +269,7 @@ export interface Tool {
   action: TileAction;
   bucket: Bucket;
   /** The settings form's sections, for the connect flow. */
-  sections: { name: string; tool: SetupToolState; seat?: string }[];
+  sections: { name: string; tool: SetupToolState }[];
   roster?: SetupToolState | undefined;
   seats: SeatRow[];
   issues: Issue[];
@@ -488,8 +352,6 @@ export interface DropPlan {
   stuck: string;
   /** What holds it ([stuckOn]), "" where nothing does. */
   stuckOn: "vendor" | "settings" | "";
-  apps: { handle: string; name: string; url: string }[];
-  appPath?: string | undefined;
   /** Set for a connection to an installed module (`DisconnectDialog`'s `module`). */
   module?: { address: boolean; agents: boolean } | undefined;
 }
@@ -549,7 +411,7 @@ function issuesOf(
 ): Issue[] {
   const out: Issue[] = [];
   for (const p of present) {
-    out.push(...surfaceIssues(entry, p));
+    out.push(...surfaceIssues(p));
     for (const f of p.row.reconcile?.findings ?? []) {
       if (advisory(f)) continue;
       const owner = ownerOf(f.actor ?? p.row.reconcile?.actor);
@@ -606,7 +468,7 @@ function issuesOf(
  * say". A finding the loop raised about the same edge says it in the loop's
  * own words, so the row's fact is not said twice.
  */
-function surfaceIssues(entry: Entry, p: ReturnType<typeof presentSurfaces>[number]): Issue[] {
+function surfaceIssues(p: ReturnType<typeof presentSurfaces>[number]): Issue[] {
   const { row, surface } = p;
   const kinds = new Set((row.reconcile?.findings ?? []).map((f) => f.kind));
   const ingress = [...kinds].some((k) => k.startsWith("ingress_"));
@@ -631,7 +493,7 @@ function surfaceIssues(entry: Entry, p: ReturnType<typeof presentSurfaces>[numbe
     add("endpoint", {
       tone: "warning",
       problem: `${surface.name} delivers to an old address, so its deliveries are lost.`,
-      remedy: `Set the address at ${entry.name} to the engine's, at the foot of the list.`,
+      remedy: `Set the address at ${surface.name} to the engine's, at the foot of the list.`,
       owner: "you",
     });
   }
@@ -708,15 +570,15 @@ function seatRowsOf(
 
 /**
  * The built-in services, from the engine's projection (everybody's), with the
- * vendor's chat named by the `viewer` answer, which tells it to a reader
- * holding Chatlet.
+ * vendor's app in one's place named by the `viewer` answer, which tells it to a
+ * reader holding that service.
  */
 export function useBuiltIns(): BuiltInService[] {
   const backends = useBackends();
-  const { chatVendor, trackerVendor } = useViewer();
+  const { chatVendor, trackerVendor, knowledgeVendor } = useViewer();
   return useMemo(
-    () => builtIns(backends, chatVendor, trackerVendor),
-    [backends, chatVendor, trackerVendor],
+    () => builtIns(backends, { chatVendor, trackerVendor, knowledgeVendor }),
+    [backends, chatVendor, trackerVendor, knowledgeVendor],
   );
 }
 
@@ -730,8 +592,11 @@ const NO_COMPANY = "This node runs no company yet.";
  */
 export function builtIns(
   backends: OrgServices | null,
-  chatVendor: ServiceVendor | null,
-  trackerVendor: ServiceVendor | null,
+  {
+    chatVendor,
+    trackerVendor,
+    knowledgeVendor,
+  }: Pick<ViewerState, "chatVendor" | "trackerVendor" | "knowledgeVendor">,
 ): BuiltInService[] {
   const tracker = backends?.tracker;
   const knowledge = backends?.knowledge;
@@ -767,6 +632,17 @@ export function builtIns(
       sentence: knowledge === undefined ? NO_COMPANY : "Spaces and pages and agent skills.",
       ...(knowledge === "confluence"
         ? { replacedBy: { name: "Confluence", line: "confluence", connection: "atlassian" } }
+        : {}),
+      ...(knowledge === "vendor"
+        ? {
+            replacedBy: {
+              name: knowledgeVendorName(knowledgeVendor),
+              ...(knowledgeVendor && {
+                line: knowledgeVendor.name,
+                connection: knowledgeVendor.name,
+              }),
+            },
+          }
         : {}),
       ...(knowledge === "doclet" ? { open: openService("doclet", "Open Doclet") } : {}),
     },
@@ -847,7 +723,7 @@ export function deriveTool(entry: Entry, what: ToolInputs): Tool {
   const configured = present.length > 0;
   const sections = sectionsFor(entry, what.setup);
   const held = heldProducts(entry, sections);
-  const setupTools = toolsOf(sections);
+  const setupTools = sections.map((s) => s.tool);
   const state = entryState(entry, what.rows, what.rollups);
   const credentials = credentialFindings(present);
   const action = actionFor(state, setupTools, configured, credentials, what.guarded);
@@ -855,9 +731,7 @@ export function deriveTool(entry: Entry, what: ToolInputs): Tool {
   const roster = rosterOf(setupTools);
   const findings = seatFindingsOf(present.flatMap((p) => p.row.reconcile?.findings ?? []));
   const haveReady = haveReadyOf(
-    sections
-      .filter((s) => s.seat === undefined)
-      .flatMap((s) => splitFields(s.tool.requirements, () => "").connect),
+    sections.flatMap((s) => splitFields(s.tool.requirements, () => "").connect),
   );
   return {
     entry,
@@ -949,7 +823,7 @@ export function useIntegrations(): Model {
   const check = useCallback(
     async (tool: Tool): Promise<string> => {
       // ONLY A SURFACE THAT RUNS A PASS: the route answers 409 for one that
-      // does not (Slack's apps are made by hand), which is no answer to "look".
+      // does not, which is no answer to "look".
       const kinds = tool.entry.surfaces
         .filter((s) => setup.byKey.get(s.key)?.can_provision)
         .map((s) => s.key);
@@ -974,15 +848,6 @@ export function useIntegrations(): Model {
       kinds: disconnectOrder(tool.entry, rows, tool.sections),
       stuck: stuckDisconnecting(tool.entry, rows),
       stuckOn: stuckOn(tool.entry, rows),
-      apps: toolsOf(tool.sections)
-        .flatMap((t) => t.seats ?? [])
-        .filter((seat) => seat.manage_url)
-        .map((seat) => ({
-          handle: seat.handle,
-          name: seat.name || seat.handle,
-          url: seat.manage_url as string,
-        })),
-      appPath: tool.sections.find((s) => s.tool.manage_path)?.tool.manage_path,
       module: tool.entry.module && {
         address: tool.sections.some(
           (s) => !!s.tool.public_url || s.tool.seats?.some((a) => a.enrolled && !!a.public_url),

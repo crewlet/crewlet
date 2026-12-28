@@ -20,7 +20,7 @@ interface HarnessFacts {
   login?: "command" | "adopt";
   /** The engine can run it with no web tools (`overrides.web_tools: denied`). */
   webDeniable?: boolean;
-  /** The engine turns on its own auto mode in a coding run (`auto_mode`). */
+  /** The engine turns on its own auto mode in a coding run, unless the model says `auto_mode: false`. */
   autoMode?: boolean;
   /** Ask Crewlet can run on it: web denied, it keeps no tool of its own. */
   assistant?: boolean;

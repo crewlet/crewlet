@@ -76,10 +76,11 @@ func TestAnAgentsIdentityIsWrittenThenChecked(t *testing.T) {
 	}
 
 	for name, c := range map[string]struct{ body, field string }{
-		"no way":            {`{"value": "x"}`, "way"},
-		"an empty hand-in":  {`{"way": "handed_in"}`, "value"},
-		"a reference":       {`{"way": "handed_in", "value": "${KEY}"}`, "value"},
-		"a value to invite": {`{"way": "invited", "value": "x"}`, "value"},
+		"no way":           {`{"value": "x"}`, "way"},
+		"an unknown way":   {`{"way": "invited", "value": "x"}`, "way"},
+		"a value to make":  {`{"way": "made", "value": "x"}`, "value"},
+		"an empty hand-in": {`{"way": "handed_in"}`, "value"},
+		"a reference":      {`{"way": "handed_in", "value": "${KEY}"}`, "value"},
 	} {
 		res := s.do(t, http.MethodPost, identityPath, c.body, nil)
 		if body := decode(t, res); res.Code != http.StatusBadRequest || body["field"] != c.field {
@@ -138,8 +139,6 @@ func TestAnAgentsIdentityAnswersTheEnginesRefusals(t *testing.T) {
 		code int
 		said string
 	}{
-		{&setupapi.AccessRefusal{Status: http.StatusBadRequest, Reason: "not a key", Remedy: "choose the file"},
-			http.StatusBadRequest, "not a key"},
 		{setupapi.ErrAgentOff, http.StatusConflict, ""},
 		{setupapi.ErrAccessSyncInFlight, http.StatusConflict, ""},
 		{setupapi.ErrNoIdentity, http.StatusNotFound, ""},
@@ -158,44 +157,6 @@ func TestAnAgentsIdentityAnswersTheEnginesRefusals(t *testing.T) {
 		if res.Code != c.code || !strings.Contains(strings.ToLower(res.Body.String()), strings.ToLower(c.said)) {
 			t.Errorf("%v = %d %s, want %d saying %q", c.err, res.Code, res.Body, c.code, c.said)
 		}
-	}
-}
-
-// playIdentityCompany is a company with Google Play connected through Google
-// Cloud's identity and its mobile agent on at it.
-const playIdentityCompany = `{
-  "name": "Acme",
-  "providers": {"sandbox": {"fake": true}, "llm": {"zulu": {"model": "claude-sonnet-5"}}},
-  "integrations": {
-    "google_cloud": {"enabled": true, "provisioning": {
-      "identity_project": "acme-crewlet-id",
-      "provider": "projects/123456789012/locations/global/workloadIdentityPools/crewlet/providers/crewlet-engine",
-      "federation_key": "${GOOGLE_CLOUD_FEDERATION_KEY}"}},
-    "google_play": {"enabled": true}},
-  "roles": [
-    {"name": "Mobile", "handle": "mobile", "llm": "zulu",
-     "integrations": {"google_play": {"enabled": true, "level": "read", "apps": ["com.acme.app"]}}}
-  ]
-}`
-
-// AN IDENTITY OF ITS OWN BY CONSTRUCTION HAS NO COMPANY'S TO GO BACK TO: a
-// drop on a Google Play agent is refused before the engine is asked, naming
-// turning the agent off as the way to give it up.
-//
-// Mutation: let the drop through, and the route writes an identity setting
-// the Google Play block does not take.
-func TestAnOwnByConstructionIdentityCannotGoBackToTheCompanys(t *testing.T) {
-	t.Parallel()
-	s := newSurface(t)
-	s.access.identityOffered = map[seataccess.Lane]bool{seataccess.LaneGooglePlay: true}
-	s.seedDocument(t, playIdentityCompany)
-	res := s.do(t, http.MethodDelete, "/setup/integrations/google_play/access/seats/mobile/google_play/identity",
-		"", nil)
-	if res.Code != http.StatusConflict || !strings.Contains(res.Body.String(), "urn the agent off") {
-		t.Fatalf("drop = %d %s", res.Code, res.Body)
-	}
-	if len(s.access.identities) != 0 {
-		t.Errorf("the engine was asked %+v", s.access.identities)
 	}
 }
 

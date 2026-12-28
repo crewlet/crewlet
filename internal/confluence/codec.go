@@ -5,6 +5,9 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+
+	"github.com/crewlet/crewlet/internal/agent/skills"
+	"github.com/crewlet/crewlet/internal/knowledge"
 )
 
 // The skill-page wire format.
@@ -39,6 +42,9 @@ var (
 	})
 )
 
+// splitEnd is how `]]>` stands in a CDATA section, which it would end: over two of them.
+const splitEnd = "]]]]><![CDATA[>"
+
 // DecodeSkillPage turns a page's storage format into the authored skill
 // text: the frontmatter, then the flattened body.
 //
@@ -68,7 +74,8 @@ func DecodeSkillPage(storage string) string {
 func leadingCode(storage string) (string, string) {
 	for _, pattern := range []*regexp.Regexp{codeMacro(), preCode()} {
 		if loc := pattern.FindStringSubmatchIndex(storage); loc != nil {
-			block := strings.TrimSpace(html.UnescapeString(storage[loc[2]:loc[3]]))
+			block := strings.ReplaceAll(storage[loc[2]:loc[3]], splitEnd, "]]>")
+			block = strings.TrimSpace(html.UnescapeString(block))
 			if block == "" {
 				continue
 			}
@@ -78,24 +85,24 @@ func leadingCode(storage string) (string, string) {
 	return "", storage
 }
 
-// EncodeSkillPage renders authored skill text as storage format.
+// StorageOf renders a page's Markdown as storage format.
 //
-// The INVERSE of the decode, and it has to be: a published skill is read back
-// by the registry, and a round trip that changed what the page means would
-// change what every seat is told. The frontmatter goes into the macro form,
-// because that is what the editor produces — a page written in the plain
-// form and saved by a person comes back in the macro form anyway.
-func EncodeSkillPage(frontmatter, body string) string {
-	var b strings.Builder
-	b.WriteString(`<ac:structured-macro ac:name="code">`)
-	b.WriteString(`<ac:parameter ac:name="language">yaml</ac:parameter>`)
-	b.WriteString(`<ac:plain-text-body><![CDATA[`)
-	b.WriteString(strings.TrimSpace(frontmatter))
-	b.WriteString(`]]></ac:plain-text-body></ac:structured-macro>`)
-	for paragraph := range strings.SplitSeq(strings.TrimSpace(body), "\n\n") {
-		if paragraph = strings.TrimSpace(paragraph); paragraph != "" {
-			b.WriteString("<p>" + html.EscapeString(paragraph) + "</p>")
-		}
+// A TOOL SKILL'S HEAD goes into the macro form, whether it stands in a code
+// block or bare: that is what the editor produces, so a page saved by a person
+// comes back the same, and [DecodeSkillPage] reads it back. What follows it is
+// rendered as any page's text is.
+func StorageOf(markdown string) (string, error) {
+	authored := skills.FromMarkdown(markdown)
+	if !skills.IsSkill(authored) {
+		return knowledge.RenderMarkdown(markdown)
 	}
-	return b.String()
+	parts := knowledge.FrontmatterPattern.FindStringSubmatch(authored)
+	body, err := knowledge.RenderMarkdown(parts[2])
+	if err != nil {
+		return "", err
+	}
+	return `<ac:structured-macro ac:name="code">` +
+		`<ac:parameter ac:name="language">yaml</ac:parameter>` +
+		`<ac:plain-text-body><![CDATA[` + strings.ReplaceAll(strings.TrimSpace(parts[1]), "]]>", splitEnd) +
+		`]]></ac:plain-text-body></ac:structured-macro>` + body, nil
 }

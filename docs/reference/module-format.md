@@ -91,6 +91,7 @@ Where a table says *words*, the text may name what is on the vendor's screen as 
 | `category` | *needed* | One of `chat`, `work`, `docs`, `code`, `alerts`, `cloud`, `mobile`, `design`, `support`, `sales`, `payments`, `advertising`, `analytics`, `ad_revenue`, `other` |
 | `products` | | Names of the [products](#products) in the package, at most 12 |
 | `hosts` | | Where requests go: [Hosts](#hosts) |
+| `replaces` | | The vendor's own MCP servers that the module takes the place of: [Replaced servers](#replaced-servers) |
 | `company`, `agent` | | What is asked, made and kept: [The two halves](#the-two-halves), [The agent](#the-agent) |
 | `people` | | How the vendor knows a person: [People](#people) |
 | `auth` | | How requests are signed: [Auth](#auth) |
@@ -102,6 +103,7 @@ Where a table says *words*, the text may name what is on the vendor's screen as 
 | `pages` | | Pages of the vendor's a person can be shown: [Pages](#pages) |
 | `atlas` | | What the connection is on the [atlas](../concepts/atlas.md): [Atlas](#atlas) |
 | `jobs` | | The parts of the engine the app takes: [Jobs](#jobs) |
+| `retires` | | What this version calls that the vendor takes away on a day: [Retirements](#retirements) |
 | `program` | | The program in the package: [Program](#program) |
 
 ### Hosts
@@ -109,7 +111,7 @@ Where a table says *words*, the text may name what is on the vendor's screen as 
 `hosts` is a list of at most 32. A request goes nowhere else, and whoever installs the module is shown the list. An entry is one of:
 
 - a host: `api.example.com`, with a port where it needs one;
-- a setting of the kind `url`, alone: `"{company.url}"`. Only such an address may lie in the company's own network;
+- a setting of the kind `url`, alone: `"{company.url}"`. Only such an address may lie in the company's own network, and only one that the company gave: its `default` is shown with the hosts, and reached on the public internet;
 - a host with a part that is a choice, or a text with a shape: `"{company.region}.example.com"`;
 - a mapping, for a host of which the program chooses a part:
 
@@ -120,12 +122,33 @@ Where a table says *words*, the text may name what is on the vendor's screen as 
 
 An entry comes to at most 64 hosts by what is chosen in it.
 
+### Replaced servers
+
+`replaces` is a list of at most 8 MCP servers of the vendor's own that reach the same accounts. An agent with one of them gets around what the module asks an administrator for, and around its own level and scope. So a change that leaves both the connection and such a server in the company's `mcp_servers` is refused, with the server's title.
+
+| Key | | What it holds |
+|---|---|---|
+| `title` | *needed* | What the refusal calls the server, at most 60: `Acme's Tracker MCP server` |
+| `package` | | For a server that is launched: the name of its package alone, `tracker-mcp`, without its scope or version |
+| `url` | | For a remote server: its host and the start of its path, `mcp.example.com/tracker`, without a scheme |
+
+Each has one of `package` and `url`.
+
 ### Products
 
 A module may hold several products that share one connection to the vendor. Each has a file of its own, `products/<name>.yaml`, with every key above but `format`, `name`, `version` and `products`. A company connects the module first, which is then the product's *base*, and each product it wants by itself.
 
 - `{base.<name>}` reads the company's half of the module's own file. A product has its own `hosts` and `auth`, and keeps nothing in its base.
 - `program` holds only `reads` and `looks_as` in a product's file.
+
+### Retirements
+
+`retires` is one entry, or a list of at most 4. From 90 days before the first of the days, a company's administrators have [a notice](../guides/advisor.md#platform-notices) that says to update the module. The version that calls something else leaves the entry out.
+
+| Key | | What it holds |
+|---|---|---|
+| `what` | *needed* | What goes, in the vendor's words: `Google Ads API v26`. At most 60 |
+| `day` | *needed* | The day, `2027-11-01` |
 
 ## The two halves
 
@@ -147,7 +170,7 @@ A module may hold several products that share one connection to the vendor. Each
 | `hint` | | *Words* under the field, at most 160 |
 | `more` | | *Words* behind "Learn more", at most 600 |
 | `example` | | A made-up answer. Not for a secret |
-| `default` | | The answer where nobody gives one. Not for a secret |
+| `default` | | The answer where nobody gives one. Not for a secret. A `url`'s begins with `https://` |
 | `optional` | | `true` where nobody has to answer. Such a setting is folded away. Not beside a `default`, except for a toggle |
 | `none` | | For the kind `agent` alone: the answer "nobody" in words, which the form offers first |
 | `only` | | Another setting of the same half and the answer (one or a list) under which this one is asked: `{plan: team}` |
@@ -261,6 +284,7 @@ An **account** is what the engine knows an agent's own acts by, so a module that
 | Key | | What it holds |
 |---|---|---|
 | `by` | | `program`, where it makes and changes the accounts. Left out, a person does |
+| `company` | | Where an agent may also [work as the company](#working-as-the-company): `default`, where it does until somebody gives it an account of its own, or `allowed`, where it has its own until somebody chooses the company's. Needs `by: program` |
 | `levels` | | At most 12, least first: an agent without one has the first. `program` for the vendor's own, which it lists |
 | `permissions` | | In place of levels: what an agent is given one by one. Needs `by: program` |
 | `always` | | What the vendor puts into every credential beside those: `{metadata: read}` |
@@ -317,6 +341,15 @@ A **scope**:
 
 A **trip**, by its name, has `by: program` and the `label` of its button. Both are *needed*.
 
+#### Working as the company
+
+With `access.company`, an administrator chooses for each agent whether it works with an account of its own or with the company's. The company document keeps the choice as the agent's `identity`, `own` or `company`. An agent for which nobody chose follows the file, so a version that turns `default` into `allowed`, or the other way round, moves every such agent.
+
+- **On the company's**, an account the agent had is turned off and kept, as when the agent is turned off. Whatever names something of the agent's own, a setting or a kept value, is left out: a variable or file of its box, a server, and its git. So is a tool whose auth or request does, and a call of one is refused. `{agent.handle}`, `{agent.name}` and `{agent.short}` may stand anywhere. A program is told the agent's settings, and nothing that is kept for it. The engine holds the agent to its level as before. Its scope the program has to hold, since the company's account may reach more.
+- **On its own**, the engine refuses each of the agent's calls until its account is there, and says what that waits for. It never makes them as the company meanwhile.
+- **Not in every module**: `company` is refused beside `permissions`, `grants` or `levels: program`, which are an account's, in a module that is the company's chat or hosts its code, and beside `looks_as`.
+- **The program** reads in `agent.as`, `own` or `company`, whom a call is for. Where it can't make accounts yet, it says why under `own` in its answer to `options`, and nobody can then choose one.
+
 ### Box
 
 | Key | | What it holds |
@@ -342,7 +375,7 @@ By name, at most 12. Their tools reach an agent as `<connection>_<tool>`.
 
 ## People
 
-Each of the company's people may say once who they are at the vendor. From then on the engine knows who acted and who wrote.
+Each of the company's people may say once who they are at the vendor. From then on the engine knows who acted and who wrote. A [product](#products) that leaves `people` out goes by its module's, so a person's one account is for the module and for each such product.
 
 | Key | | What it holds |
 |---|---|---|
@@ -474,7 +507,7 @@ A **handshake** is answered and never read as an event:
 | `answer` | | The module's tool that answers here: `with`, its name (*needed*), and `args`, *values* by name |
 | `tell_author` | | `true` where it is news to the agent that acted too |
 | `follows` | | For how long the agent that acted hears what else happens there: `1h` to `2160h`, which is what it is left out, or `false` |
-| `tells` | | What it says to the engine. `change`, for a code host: `address` and `state` (`merged` or `closed`), both *needed*, and `at` |
+| `tells` | | What it says to the engine, at least one of the two. `change`, for a [code host](#jobs): `address` and `state` (`merged` or `closed`), both *needed*, and `at`. `page`, for a [wiki](#jobs) whose page was written, moved or removed: `id` (*needed*) and `space`, its key |
 | `fetch` | | `{by: program}`, which looks up what the delivery leaves out. The event reads it as `fetched.<name>`, but not in `when`, `by` or `tells` |
 
 An entry of **`for`** is a *value* that holds an account, or names agents in one of these ways:
@@ -495,7 +528,7 @@ Beside one of them may stand:
 | `except` | A path to who was named before, with `account` or `mention` |
 | `because` | Why it reaches them, said to them |
 | `waits` | `true` where somebody waits for this agent's answer |
-| `otherwise` | `true` for an entry that counts only where none before it named anybody |
+| `otherwise` | `true` for an entry that counts only where none before it named anybody of the company: an agent, or a [person](#people) by their account. A person is not woken, and counts all the same |
 
 ## Tools
 
@@ -529,6 +562,8 @@ An **argument**:
 | `final` | | `true` where nobody can undo it |
 
 With `by: program` the program says of each call what it does and what would be sent. The engine adds an argument `reason` to a tool that asks.
+
+Once a module has a tool that asks, the credentials of a connection to it stay under `integrations` in the company document: a change that names the variable of one anywhere else is refused ([Connecting an installed module](../getting-started/configuration.md#connecting-an-installed-module)).
 
 ### Spend
 
@@ -597,6 +632,7 @@ At least one of:
 | `chat` | The app is the company's [chat](../getting-started/configuration.md#a-chat-from-a-module). `{}` is enough. `status` shows that an agent is at work: `every`, how often it is sent again, `3s` to `5m`, and `set`, a [request](#requests), both *needed*, and `clear`, one that takes it away. They may name `{args.channel}` and `{args.thread}`, and `set` also `{args.text}`. `thread: {by: program}` reads what stands before a message |
 | `code_host` | The app keeps the company's code |
 | `tracker` | The app can be where the company keeps its [work](../getting-started/configuration.md#tracker), if one of its [events](#events) says which item it is about (`work`) |
+| `knowledge` | The app can be where the company keeps its [pages](../getting-started/configuration.md#knowledge) |
 
 **`code_host`**:
 
@@ -616,6 +652,13 @@ At least one of:
 |---|---|---|
 | `by` | | `program`, which says which projects there are |
 | `items` | | The address of an item's page, so that links to it are drawn: `"{company.site}/browse/{key}"`. `{key}` stands alone between two slashes, a setting before it holds the company's own site or workspace, and there is no query |
+
+**`knowledge`**:
+
+| Key | | What it holds |
+|---|---|---|
+| `by` | *needed* | `program`, which searches the pages, reads and lists them |
+| `pages` | | The address of a page, so that links to it are drawn: `"{company.site}/wiki/spaces/{space}/pages/{id}"`. As `items` above, with `{id}` in place of `{key}`, and `{space}` where the address has it |
 
 ## Program
 

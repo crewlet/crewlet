@@ -342,10 +342,13 @@ func TestASignInIsMadeOfTheSetup(t *testing.T) {
 		t.Fatal(err)
 	}
 	if in.Name != "session" || in.Token != "https://club.example.com/oauth/token" || in.Revoke != "" || in.ClientID != "crewlet" ||
-		in.ClientSecret != "sh-1" || !in.InForm || !in.Given || in.Separator != "," || !slices.Equal(in.Scopes, []string{"orders.read", "stock.read"}) {
+		in.ClientSecret != "sh-1" || !in.InForm || in.Given || in.Separator != "," || !slices.Equal(in.Scopes, []string{"orders.read", "stock.read"}) {
 		t.Errorf("at the shop a person signs in with %+v", in)
 	}
 	// ONLY AN ADDRESS OF THE COMPANY'S OWN may be one that the internet does not reach.
+	if in, err = clubOf(t, "club_shop", moduletest.Clubs(), own).SignIn(read); err != nil || !in.Given {
+		t.Errorf("at the company's own address a person signs in at the shop with %+v (%v)", in, err)
+	}
 	elsewhere := strings.NewReplacer("category: sales\nhosts: [\"{base.url}\"]", "category: sales\nhosts: [\"{base.url}\", shop.example.com]",
 		"{base.url}/oauth/", "https://shop.example.com/oauth/").Replace(moduletest.Clubs())
 	if in, err = clubOf(t, "club_shop", elsewhere, theClub).SignIn(appsSecret.read); err != nil {

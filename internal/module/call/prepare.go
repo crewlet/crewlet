@@ -55,6 +55,10 @@ type prepared struct {
 	account string
 	spends  string // [For.spends]
 
+	// timed says that what signs it holds this server's time, which its vendor compares
+	// with its own ([Caller.compare]).
+	timed bool
+
 	// ofBase says that all of what proves who asks is the credential of the connection
 	// that this one rests on, so a no to that is one to theirs ([Error.OfBase]).
 	ofBase bool
@@ -175,7 +179,6 @@ func (c *Caller) prepare(ctx context.Context, r *module.Request, to For) (*prepa
 func (c *Caller) fill(ctx context.Context, r *module.Request, to For, as *module.Auth) (*prepared, error) {
 	p := &prepared{
 		method: r.Method, writes: r.Writes, account: c.account(r.As, to.Agent), spends: to.spends, header: http.Header{},
-		given: !strings.HasPrefix(r.URL.String(), "https://"),
 	}
 	values := c.values(ctx, p, to)
 	address, err := r.URL.Address(values)
@@ -184,6 +187,9 @@ func (c *Caller) fill(ctx context.Context, r *module.Request, to For, as *module
 	}
 	if p.to, err = url.Parse(address); err != nil {
 		return nil, fmt.Errorf("the address: %w", bare(err))
+	}
+	if p.given, err = c.def.Theirs(r.URL, values); err != nil {
+		return nil, fmt.Errorf("the address: %w", err)
 	}
 
 	query, form := url.Values{}, url.Values{}
@@ -541,6 +547,7 @@ func (c *Caller) hash(h *module.HMAC, p *prepared, values module.Values) (string
 
 // token signs one request's own token.
 func (c *Caller) token(j *module.JWT, p *prepared, values module.Values) (string, error) {
+	p.timed = true
 	from := c.now().Add(-min(backdate, j.Lasts/4))
 	claims := jwt.MapClaims{"iat": from.Unix(), "exp": from.Add(j.Lasts).Unix()}
 	kid := ""

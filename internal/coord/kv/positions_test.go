@@ -61,7 +61,7 @@ func TestALaterBuildsRecordOfWhatItReadsIsReadPastThisBuildsBounds(t *testing.T)
 	store := openFleet(t, embeddedNATS(t))
 	later := coord.RecordReads{Log: "tracker", NodeID: "node-1",
 		Fields: []string{"z", strings.Repeat("a", coord.MaxReadFieldBytes+1)}}
-	for i := range coord.MaxReadFields {
+	for i := 0; coord.ReadFieldsBytes(later.Fields) <= coord.MaxReadFieldsBytes; i++ {
 		later.Fields = append(later.Fields, fmt.Sprintf("Later.Field%d", i))
 	}
 	if err := store.PutRecordReads(ctx, later); err == nil {

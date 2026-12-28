@@ -64,6 +64,7 @@ function mount(
     acts: [],
     chat_vendor: service === "chat" ? vendor : null,
     tracker_vendor: service === "tracker" ? vendor : null,
+    knowledge_vendor: service === "knowledge" ? vendor : null,
   };
   (socket as unknown as { query: (what: string) => Promise<unknown> }).query = (what) =>
     what === "viewer" ? Promise.resolve(viewer) : new Promise(() => {});
@@ -107,7 +108,7 @@ test("a hidden knowledge base offers Doclet's page", async () => {
 
 // EACH SERVICE OPENS ITS OWN LINE. Mutation: send every service but the
 // tracker to Doclet's line, as the link did before chat was a service,
-// and a company talking on Slack is shown Doclet.
+// and a company talking on a vendor's chat is shown Doclet.
 test("a chat run elsewhere offers Chatlet's page", async () => {
   mount(
     "chat",
@@ -182,7 +183,7 @@ test("each hidden place says why it is not here", () => {
       chat: "chatlet",
       code: "gitlet",
     }),
-  ).toBe("Confluence holds this company's knowledge");
+  ).toBe("This company keeps its pages in Confluence");
   expect(
     noticeTitle("code", { tracker: "jira", knowledge: "confluence", chat: "none", code: "none" }),
   ).toBe("Crewlet is not hosting git repositories for this company");
@@ -207,23 +208,40 @@ test("an address under Worklet names the app that keeps the company's work", asy
   expect(noticeTitle("tracker", moved)).toBe("This company keeps its work in another app");
 });
 
+// THE SAME FOR AN APP THAT KEEPS THE PAGES, named to a reader holding Doclet.
+test("an address under Doclet names the app that keeps the company's pages", async () => {
+  const moved: OrgServices = {
+    tracker: "worklet",
+    knowledge: "vendor",
+    chat: "chatlet",
+    code: "none",
+  };
+  mount("knowledge", ["doclet"], moved, ["doclet"], { name: "acme_shelf", title: "Acme Shelf" });
+  expect(await screen.findByText("This company keeps its pages in Acme Shelf")).toBeTruthy();
+  expect(screen.getByText("Doclet is not in use here.")).toBeTruthy();
+  expect(noticeTitle("knowledge", moved)).toBe("This company keeps its pages in another app");
+  expect(noticeTitle("knowledge", { ...moved, knowledge: "none" })).toBe(
+    "This company runs no knowledge base",
+  );
+});
+
 // CHATLET IS A CREWLET SERVICE LIKE THE OTHER TWO: an address under it, on a
 // company talking on a vendor's chat or on none, says where the company talks.
 // The vendor is named to a reader the viewer answer names it to, one holding
 // Chatlet, and called a vendor's to anybody else. Mutation: drop the chat arm of
 // `noticeTitle` and every case here fails.
 test("an address under Chatlet names where the company talks instead", async () => {
-  const slack: OrgServices = {
+  const elsewhere: OrgServices = {
     tracker: "worklet",
     knowledge: "doclet",
     chat: "vendor",
     code: "gitlet",
   };
-  mount("chat", ["chatlet"], slack, ["chatlet"], { name: "slack", title: "Slack" });
-  expect(await screen.findByText("This company talks on Slack")).toBeTruthy();
+  mount("chat", ["chatlet"], elsewhere, ["chatlet"], { name: "lounge", title: "Acme Lounge" });
+  expect(await screen.findByText("This company talks on Acme Lounge")).toBeTruthy();
   expect(screen.getByText("Chatlet is not in use here.")).toBeTruthy();
-  expect(noticeTitle("chat", slack)).toBe("This company talks on a vendor's chat");
-  expect(noticeTitle("chat", { ...slack, chat: "none" })).toBe("This company runs no chat");
+  expect(noticeTitle("chat", elsewhere)).toBe("This company talks on a vendor's chat");
+  expect(noticeTitle("chat", { ...elsewhere, chat: "none" })).toBe("This company runs no chat");
 });
 
 // A SERVICE THE COMPANY RUNS AND THIS NODE HAS NOT STARTED says so: the company

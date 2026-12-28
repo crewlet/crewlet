@@ -184,6 +184,12 @@ func TestThePartsAModuleAnswersForAreAgreedTo(t *testing.T) {
 	if deaf := version(strings.Replace(moduletest.Lounge, "    thread: {by: program}\n", "", 1)); !slices.Equal(deaf.Jobs, []asks.Job{asks.JobChat}) {
 		t.Errorf("a chat that reads no thread answers for %q", deaf.Jobs)
 	}
+	if work := version(moduletest.Backlog()); !slices.Equal(work.Jobs, []asks.Job{asks.JobTracker}) {
+		t.Errorf("a tracker answers for %q", work.Jobs)
+	}
+	if wiki := version(moduletest.Shelf); !slices.Equal(wiki.Jobs, []asks.Job{asks.JobKnowledge}) {
+		t.Errorf("a wiki answers for %q", wiki.Jobs)
+	}
 	before := now
 	before.Jobs = nil
 	if got := now.Beyond(before); !slices.Equal(got.Jobs, now.Jobs) || got.None() {
@@ -568,6 +574,31 @@ func TestThePermissionsAnAgentCanBeGivenAreAgreedTo(t *testing.T) {
 	}
 	if got := version(issues, "      issues: {label: Tickets}\n").Beyond(now); !got.None() {
 		t.Errorf("an update with another word for one asks for %+v", got)
+	}
+}
+
+// AN ADDRESS'S DEFAULT IS A HOST THE AUTHOR CHOSE, so it is shown beside what somebody may
+// type in its place, and an update that moves it is asked about.
+func TestADefaultAddressIsAgreedTo(t *testing.T) {
+	t.Parallel()
+	const line = `default: "https://club.example.com"`
+	read := func(with string) asks.Asks {
+		t.Helper()
+		d, err := module.Parse([]byte(strings.Replace(moduletest.Club, line, with, 1)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return asks.Of(d)
+	}
+	now := read(line)
+	if want := []string{"club.example.com", "<Address>"}; !slices.Equal(now.Hosts, want) {
+		t.Fatalf("the hosts are %q, want %q", now.Hosts, want)
+	}
+	if got := read(`default: "https://Club.example.net:8443/api"`).Beyond(now); !slices.Equal(got.Hosts, []string{"club.example.net:8443"}) || got.None() {
+		t.Errorf("an update that moves the default asks for %q", got.Hosts)
+	}
+	if got := read("").Hosts; !slices.Equal(got, []string{"<Address>"}) {
+		t.Errorf("without a default the hosts are %q", got)
 	}
 }
 

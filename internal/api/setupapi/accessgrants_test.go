@@ -14,55 +14,49 @@ import (
 	"github.com/crewlet/crewlet/internal/api/httpjson"
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
-	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/seataccess"
 )
 
-// googleCloudCompany is a company on Google Cloud with its SRE on Administer.
-const googleCloudCompany = `{
+// grantsCompany is a company at the robots with its SRE on Admin.
+var grantsCompany = `{
   "name": "Acme",
   "providers": {"sandbox": {"fake": true}, "llm": {"zulu": {"model": "claude-sonnet-5"}}},
-  "integrations": {"google_cloud": {"enabled": true, "provisioning": {
-    "identity_project": "acme-crewlet-id",
-    "provider": "projects/123456789012/locations/global/workloadIdentityPools/crewlet/providers/crewlet-engine",
-    "federation_key": "${GOOGLE_CLOUD_FEDERATION_KEY}"}}},
+  "modules": {"robots": {"source": "ghcr.io/acme/crewlet-robots", "version": "1.0.0", "digest": "` + robotsDigest + `"}},
+  "integrations": {"robots": {"settings": {"key": "${MODULE_ROBOTS__KEY}"}}},
   "roles": [
     {"name": "SRE", "handle": "sre", "llm": "zulu",
-     "integrations": {"google_cloud": {"enabled": true, "level": "administer", "projects": ["acme-prod"]}}},
+     "integrations": {"robots": {"enabled": true, "level": "admin", "scope": ["acme-prod"]}}},
     {"name": "CTO", "handle": "cto", "llm": "zulu"},
     {"name": "Owner", "handle": "owner", "kind": "human"}
   ]
 }`
 
-// googleCloudOptions is Google Cloud's levels and a few groups of its live
-// catalogue: Pub/Sub's reader and editor, and the DNS administrator, which the provisioner does
-// not hold.
-var googleCloudOptions = []seataccess.Options{{Lane: seataccess.LaneGoogleCloud, Live: true,
-	Levels: []seataccess.Level{{ID: "viewer", Name: "Viewer"}, {ID: "operator", Name: "Operator"},
-		{ID: "administer", Name: "Administer", Administers: true}},
+// grantsOptions is the robots' levels and a few permissions of its live catalogue:
+// reading and writing logs, and writing members, which the company's key does not hold.
+var grantsOptions = []seataccess.Options{{Lane: robots, Live: true, Levels: robotsOptions[0].Levels,
 	Grants: []seataccess.GrantEntry{
-		{ID: "roles/pubsub.viewer", Name: "roles/pubsub.viewer", Group: "Projects", ScopeKind: "project"},
-		{ID: "roles/pubsub.editor", Name: "roles/pubsub.editor", Group: "Projects", ScopeKind: "project", Write: true},
-		{ID: "roles/dns.admin", Name: "roles/dns.admin", Group: "Projects", ScopeKind: "project", Write: true,
-			Unavailable: "The provisioner token does not hold roles/dns.admin", Missing: []string{"roles/dns.admin"}},
+		{ID: "logs.read", Name: "logs.read", Group: "Projects", ScopeKind: "project"},
+		{ID: "logs.write", Name: "logs.write", Group: "Projects", ScopeKind: "project", Write: true},
+		{ID: "members.write", Name: "members.write", Group: "Projects", ScopeKind: "project", Write: true,
+			Unavailable: "The provisioner token does not hold members.write", Missing: []string{"members.write"}},
 	},
 	GrantScope: []string{"acme-prod"},
 }}
 
-func newGoogleCloudSurface(t *testing.T) *surface {
+func newGrantsSurface(t *testing.T) *surface {
 	t.Helper()
 	s := newSurface(t)
-	s.access.options = googleCloudOptions
-	s.seedDocument(t, googleCloudCompany)
+	s.access.options = grantsOptions
+	s.seedDocument(t, grantsCompany)
 	return s
 }
 
-// sreGrants is the SRE's Google Cloud grants in the fleet's active revision.
+// sreGrants is the SRE's grants at the robots in the fleet's active revision.
 func (s *surface) sreGrants(t *testing.T) []seataccess.Grant {
 	t.Helper()
 	for r := range s.activeCompany(t).EachRole() {
 		if r.Seat().Handle() == "sre" {
-			return desiredOf(r, seataccess.LaneGoogleCloud).Grants
+			return desiredOf(r, robots).Grants
 		}
 	}
 	t.Fatal("no sre seat")
@@ -77,11 +71,11 @@ func (s *surface) sreGrants(t *testing.T) []seataccess.Grant {
 // granted_by and the stored author is whoever the body named.
 func TestAGrantIsStampedByTheEngineNeverByTheBody(t *testing.T) {
 	t.Parallel()
-	s := newGoogleCloudSurface(t)
-	body := `{"seats": {"sre": {"google_cloud": {"enabled": true, "level": "administer", "scope": ["acme-prod"], "grants": [
-	  {"id": "", "permission": "roles/pubsub.viewer", "scope": ["acme-prod"], "granted_by": "mallory",
-	   "granted_at": "2020-01-01T00:00:00Z", "reason": "read the order events"}]}}}}`
-	if res := s.do(t, http.MethodPut, "/setup/integrations/google_cloud/access", body, nil); res.Code != http.StatusOK {
+	s := newGrantsSurface(t)
+	body := `{"seats": {"sre": {"robots": {"enabled": true, "level": "admin", "scope": ["acme-prod"], "grants": [
+	  {"id": "", "permission": "logs.read", "scope": ["acme-prod"], "granted_by": "mallory",
+	   "granted_at": "2020-01-01T00:00:00Z", "reason": "read the build logs"}]}}}}`
+	if res := s.do(t, http.MethodPut, "/setup/integrations/robots/access", body, nil); res.Code != http.StatusOK {
 		t.Fatalf("PUT = %d: %s", res.Code, res.Body)
 	}
 	grants := s.sreGrants(t)
@@ -97,11 +91,11 @@ func TestAGrantIsStampedByTheEngineNeverByTheBody(t *testing.T) {
 		t.Errorf("recorded %+v, want the one grant added", s.access.grants)
 	}
 
-	edited := `{"seats": {"sre": {"google_cloud": {"enabled": true, "level": "administer", "scope": ["acme-prod"], "grants": [
-	  {"id": "` + g.ID + `", "permission": "roles/pubsub.viewer", "scope": ["acme-prod"],
+	edited := `{"seats": {"sre": {"robots": {"enabled": true, "level": "admin", "scope": ["acme-prod"], "grants": [
+	  {"id": "` + g.ID + `", "permission": "logs.read", "scope": ["acme-prod"],
 	   "granted_by": "` + g.GrantedBy + `", "granted_at": "` + g.GrantedAt.Format(time.RFC3339Nano) + `",
-	   "expires_at": "2099-01-01T00:00:00Z", "reason": "read the order events"}]}}}}`
-	res := s.do(t, http.MethodPut, "/setup/integrations/google_cloud/access", edited, nil)
+	   "expires_at": "2099-01-01T00:00:00Z", "reason": "read the build logs"}]}}}}`
+	res := s.do(t, http.MethodPut, "/setup/integrations/robots/access", edited, nil)
 	if res.Code != http.StatusBadRequest || decode(t, res)["field"] != string(seataccess.FieldGrants) {
 		t.Errorf("an edited grant = %d %s, want 400 on its grants", res.Code, res.Body)
 	}
@@ -113,14 +107,14 @@ func TestAGrantIsStampedByTheEngineNeverByTheBody(t *testing.T) {
 // each lands in the document.
 func TestAGrantTheCatalogueCannotGiveIsRefused(t *testing.T) {
 	t.Parallel()
-	s := newGoogleCloudSurface(t)
+	s := newGrantsSurface(t)
 	for name, grant := range map[string]string{
-		"unheld":   `{"permission": "roles/dns.admin", "reason": "edit a record"}`,
-		"unlisted": `{"permission": "IAMManager", "reason": "make keys"}`,
-		"outside":  `{"permission": "roles/pubsub.viewer", "scope": ["acme-lab"], "reason": "read"}`,
+		"unheld":   `{"permission": "members.write", "reason": "edit a member"}`,
+		"unlisted": `{"permission": "keys.write", "reason": "make keys"}`,
+		"outside":  `{"permission": "logs.read", "scope": ["acme-lab"], "reason": "read"}`,
 	} {
-		body := `{"seats": {"sre": {"google_cloud": {"enabled": true, "level": "administer", "scope": ["acme-prod"], "grants": [` + grant + `]}}}}`
-		res := s.do(t, http.MethodPut, "/setup/integrations/google_cloud/access", body, nil)
+		body := `{"seats": {"sre": {"robots": {"enabled": true, "level": "admin", "scope": ["acme-prod"], "grants": [` + grant + `]}}}}`
+		res := s.do(t, http.MethodPut, "/setup/integrations/robots/access", body, nil)
 		if res.Code != http.StatusBadRequest || decode(t, res)["field"] != string(seataccess.FieldGrants) {
 			t.Errorf("%s: PUT = %d %s, want 400 on the grants", name, res.Code, res.Body)
 		}
@@ -130,27 +124,27 @@ func TestAGrantTheCatalogueCannotGiveIsRefused(t *testing.T) {
 	}
 }
 
-// A WRITE GRANT ASKS WHAT ADMINISTER ASKS: an administrator's machine token adds a
+// A WRITE GRANT ASKS WHAT ADMIN ASKS: an administrator's machine token adds a
 // read grant, and is refused a write grant, which only a person present with
 // a fresh sign-in hands out. Mutation: drop RaisesGrant from NeedsStepUp and
-// the token grants roles/pubsub.editor.
+// the token grants logs.write.
 func TestAWriteGrantIsAskedOfAPerson(t *testing.T) {
 	t.Parallel()
-	s := newGoogleCloudSurface(t)
+	s := newGrantsSurface(t)
 	token := iam.Principal{ID: uuid.New(), Login: iam.TokenLogin("ci"), Kind: iam.KindPerson,
 		Stage: iam.StageActive, Grants: iam.AllGrants, ReauthAt: fleettime.New(nil, nil).LapseIn(time.Hour),
 		Via: iam.MachineTokenPrefix + "ci"}
-	read := `{"seats": {"sre": {"google_cloud": {"enabled": true, "level": "administer", "scope": ["acme-prod"], "grants": [
-	  {"permission": "roles/pubsub.viewer", "reason": "read the order events"}]}}}}`
-	if res := s.doAs(t, token, http.MethodPut, "/setup/integrations/google_cloud/access", read, nil); res.Code != http.StatusOK {
+	read := `{"seats": {"sre": {"robots": {"enabled": true, "level": "admin", "scope": ["acme-prod"], "grants": [
+	  {"permission": "logs.read", "reason": "read the build logs"}]}}}}`
+	if res := s.doAs(t, token, http.MethodPut, "/setup/integrations/robots/access", read, nil); res.Code != http.StatusOK {
 		t.Fatalf("a token adding a read grant = %d %s, want 200", res.Code, res.Body)
 	}
 	held := s.sreGrants(t)[0]
-	write := `{"seats": {"sre": {"google_cloud": {"enabled": true, "level": "administer", "scope": ["acme-prod"], "grants": [
-	  {"id": "` + held.ID + `", "permission": "roles/pubsub.viewer", "granted_by": "` + held.GrantedBy + `",
-	   "granted_at": "` + held.GrantedAt.Format(time.RFC3339Nano) + `", "reason": "read the order events"},
-	  {"permission": "roles/pubsub.editor", "scope": ["acme-prod"], "reason": "add an event"}]}}}}`
-	res := s.doAs(t, token, http.MethodPut, "/setup/integrations/google_cloud/access", write, nil)
+	write := `{"seats": {"sre": {"robots": {"enabled": true, "level": "admin", "scope": ["acme-prod"], "grants": [
+	  {"id": "` + held.ID + `", "permission": "logs.read", "granted_by": "` + held.GrantedBy + `",
+	   "granted_at": "` + held.GrantedAt.Format(time.RFC3339Nano) + `", "reason": "read the build logs"},
+	  {"permission": "logs.write", "scope": ["acme-prod"], "reason": "add a line"}]}}}}`
+	res := s.doAs(t, token, http.MethodPut, "/setup/integrations/robots/access", write, nil)
 	if res.Code != http.StatusForbidden {
 		t.Fatalf("a token adding a write grant = %d %s, want 403", res.Code, res.Body)
 	}
@@ -163,34 +157,34 @@ func TestAWriteGrantIsAskedOfAPerson(t *testing.T) {
 // expiry and a person's draft decides what the agent's request granted.
 func TestARequestsGrantIsBuiltFromTheRequest(t *testing.T) {
 	t.Parallel()
-	s := newGoogleCloudSurface(t)
+	s := newGrantsSurface(t)
 	s.access.requests = map[string]seataccess.GrantRequest{"abcdefghij": {
-		ID: "abcdefghij", Kind: integration.KindGoogleCloud, Lane: seataccess.LaneGoogleCloud, Handle: "sre",
-		Permission: "roles/pubsub.editor", Scope: []string{"acme-prod"}, Hours: 4,
-		Reason: "a topic for the new backend", Item: "OPS-1", Ask: "owner", AskedAt: time.Now(),
+		ID: "abcdefghij", Kind: robotsKind, Lane: robots, Handle: "sre",
+		Permission: "logs.write", Scope: []string{"acme-prod"}, Hours: 4,
+		Reason: "a line for the new backend", Item: "OPS-1", Ask: "owner", AskedAt: time.Now(),
 	}}
-	body := `{"seats": {"sre": {"google_cloud": {"enabled": true, "level": "administer", "scope": ["acme-prod"], "grants": [
-	  {"permission": "roles/pubsub.editor", "scope": ["acme-prod"], "expires_at": "2099-01-01T00:00:00Z",
+	body := `{"seats": {"sre": {"robots": {"enabled": true, "level": "admin", "scope": ["acme-prod"], "grants": [
+	  {"permission": "logs.write", "scope": ["acme-prod"], "expires_at": "2099-01-01T00:00:00Z",
 	   "reason": "something else", "request": "abcdefghij"}]}}}}`
-	if res := s.do(t, http.MethodPut, "/setup/integrations/google_cloud/access", body, nil); res.Code != http.StatusOK {
+	if res := s.do(t, http.MethodPut, "/setup/integrations/robots/access", body, nil); res.Code != http.StatusOK {
 		t.Fatalf("PUT = %d: %s", res.Code, res.Body)
 	}
 	g := s.sreGrants(t)[0]
-	if g.Reason != "a topic for the new backend" || g.ExpiresAt == nil || g.Request != "abcdefghij" ||
+	if g.Reason != "a line for the new backend" || g.ExpiresAt == nil || g.Request != "abcdefghij" ||
 		g.ExpiresAt.Shown().Sub(g.GrantedAt) != 4*time.Hour { //fixedwait:stated two instants the save stamped on one reading
 		t.Errorf("grant = %+v, want the request's reason, four hours and its id", g)
 	}
 
-	s.access.requests["bbbbbbbbbb"] = seataccess.GrantRequest{ID: "bbbbbbbbbb", Kind: integration.KindGoogleCloud,
-		Lane: seataccess.LaneGoogleCloud, Handle: "cto", Permission: "roles/pubsub.viewer", Hours: 4, Reason: "x"}
+	s.access.requests["bbbbbbbbbb"] = seataccess.GrantRequest{ID: "bbbbbbbbbb", Kind: robotsKind,
+		Lane: robots, Handle: "cto", Permission: "logs.read", Hours: 4, Reason: "x"}
 	for name, request := range map[string]string{"another agent's": "bbbbbbbbbb", "settled": "cccccccccc"} {
-		body := `{"seats": {"sre": {"google_cloud": {"enabled": true, "level": "administer", "scope": ["acme-prod"], "grants": [
-		  {"id": "` + g.ID + `", "permission": "roles/pubsub.editor", "scope": ["acme-prod"],
+		body := `{"seats": {"sre": {"robots": {"enabled": true, "level": "admin", "scope": ["acme-prod"], "grants": [
+		  {"id": "` + g.ID + `", "permission": "logs.write", "scope": ["acme-prod"],
 		   "expires_at": "` + g.ExpiresAt.Shown().Format(time.RFC3339Nano) + `", "granted_by": "` + g.GrantedBy + `",
 		   "granted_at": "` + g.GrantedAt.Format(time.RFC3339Nano) + `", "reason": "` + g.Reason + `",
 		   "request": "abcdefghij"},
-		  {"permission": "roles/pubsub.viewer", "reason": "x", "request": "` + request + `"}]}}}}`
-		res := s.do(t, http.MethodPut, "/setup/integrations/google_cloud/access", body, nil)
+		  {"permission": "logs.read", "reason": "x", "request": "` + request + `"}]}}}}`
+		res := s.do(t, http.MethodPut, "/setup/integrations/robots/access", body, nil)
 		if res.Code != http.StatusBadRequest || res.Body.Len() == 0 ||
 			decode(t, res)["error"] != string(httpjson.CodeAccessNotOffered) {
 			t.Errorf("%s request: PUT = %d %s, want it refused", name, res.Code, res.Body)
@@ -207,11 +201,11 @@ func founderAsking() context.Context {
 	})
 }
 
-// topicRequest is a stored request for roles/pubsub.editor on acme-prod.
-func topicRequest(id, handle string) seataccess.GrantRequest {
-	return seataccess.GrantRequest{ID: id, Kind: integration.KindGoogleCloud, Lane: seataccess.LaneGoogleCloud,
-		Handle: handle, Permission: "roles/pubsub.editor", Scope: []string{"acme-prod"}, Hours: 4,
-		Reason: "add the library route's topic", Item: "ENG-58", Ask: "owner",
+// logsRequest is a stored request for logs.write on acme-prod.
+func logsRequest(id, handle string) seataccess.GrantRequest {
+	return seataccess.GrantRequest{ID: id, Kind: robotsKind, Lane: robots,
+		Handle: handle, Permission: "logs.write", Scope: []string{"acme-prod"}, Hours: 4,
+		Reason: "add the library route's line", Item: "ENG-58", Ask: "owner",
 		AskedAt: time.Now().UTC()}
 }
 
@@ -219,8 +213,8 @@ func topicRequest(id, handle string) seataccess.GrantRequest {
 // asking admit before the write. Mutation: ask admit after the write and this fails.
 func TestChoosingARequestsGrantSavesTheGrantItAsked(t *testing.T) {
 	t.Parallel()
-	s := newGoogleCloudSurface(t)
-	s.access.requests = map[string]seataccess.GrantRequest{"abcde12345": topicRequest("abcde12345", "sre")}
+	s := newGrantsSurface(t)
+	s.access.requests = map[string]seataccess.GrantRequest{"abcde12345": logsRequest("abcde12345", "sre")}
 	var raised []bool
 	admit := func(raise bool) error {
 		raised = append(raised, raise)
@@ -237,8 +231,8 @@ func TestChoosingARequestsGrantSavesTheGrantItAsked(t *testing.T) {
 		t.Fatalf("grants = %+v, want the one the request asked for", grants)
 	}
 	g := grants[0]
-	if g.Permission != "roles/pubsub.editor" || !slices.Equal(g.Scope, []string{"acme-prod"}) ||
-		g.Request != "abcde12345" || g.Reason != "add the library route's topic" ||
+	if g.Permission != "logs.write" || !slices.Equal(g.Scope, []string{"acme-prod"}) ||
+		g.Request != "abcde12345" || g.Reason != "add the library route's line" ||
 		g.GrantedBy == "" || g.ExpiresAt == nil ||
 		g.ExpiresAt.Shown().Sub(g.GrantedAt) != 4*time.Hour { //fixedwait:stated two instants the save stamped on one reading
 		t.Errorf("grant = %+v, want the request's permission, scope, reason and four hours", g)
@@ -263,8 +257,8 @@ func TestChoosingARequestsGrantSavesTheGrantItAsked(t *testing.T) {
 func TestARequestsGrantThatCannotBeSavedWritesNothing(t *testing.T) {
 	t.Parallel()
 	refused := errors.New("refused: step up")
-	dns := topicRequest("dnsdnsdns1", "sre")
-	dns.Permission, dns.Scope = "roles/dns.admin", nil
+	members := logsRequest("members111", "sre")
+	members.Permission, members.Scope = "members.write", nil
 	for _, c := range []struct {
 		name  string
 		asker string
@@ -275,15 +269,15 @@ func TestARequestsGrantThatCannotBeSavedWritesNothing(t *testing.T) {
 		{"another agent's", "cto", "abcde12345", nil, isGrantRefused},
 		{"lapsed or settled", "sre", "zzzzz99999", nil,
 			func(err error) bool { return errors.Is(err, seataccess.ErrNoRequest) }},
-		{"one the connection lacks", "sre", "dnsdnsdns1", nil, isGrantRefused},
+		{"one the connection lacks", "sre", "members111", nil, isGrantRefused},
 		{"refused by admit", "sre", "abcde12345", refused,
 			func(err error) bool { return errors.Is(err, refused) }},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
-			s := newGoogleCloudSurface(t)
+			s := newGrantsSurface(t)
 			s.access.requests = map[string]seataccess.GrantRequest{
-				"abcde12345": topicRequest("abcde12345", "sre"), "dnsdnsdns1": dns}
+				"abcde12345": logsRequest("abcde12345", "sre"), "members111": members}
 			revision := s.active(t).ID
 			err := s.setup.SaveRequestedGrant(founderAsking(), c.asker, c.id, false,
 				func(bool) error { return c.admit })

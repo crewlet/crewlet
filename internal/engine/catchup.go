@@ -2,17 +2,11 @@ package engine
 
 import (
 	"context"
-	"fmt"
-	"maps"
-	"slices"
 	"sync"
 	"time"
 
-	"github.com/crewlet/crewlet/internal/coord"
-	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/module"
 	"github.com/crewlet/crewlet/internal/module/connection"
-	"github.com/crewlet/crewlet/internal/outside"
 	"github.com/crewlet/crewlet/internal/redeliver"
 )
 
@@ -125,37 +119,4 @@ func (e *Engine) moduleCatchUp(company *Company) []redeliver.Target {
 		out = append(out, conn.Missed(by.asker, e.LookupSecret, seal, func(agent string) string { return e.inboundAddress(conn, agent) })...)
 	}
 	return out
-}
-
-// slackDeliveriesMissed reports the agents' Slack apps that took no event
-// since the fleet's edge came back from an hour or more in which no node
-// served: Slack switches off the events of an app whose deliveries failed
-// for an hour, and only a person switches them back on (ADR-0193).
-func (e *Engine) slackDeliveriesMissed(ctx context.Context) []integration.Finding {
-	handles := slices.Sorted(maps.Keys(e.WebhookSecrets().Slack))
-	if len(handles) == 0 {
-		return nil
-	}
-	fleet := e.backends.Fleet
-	away, quiet, err := redeliver.QuietApps(ctx, fleet, fleet, "slack", coord.EdgeAwayThreshold, handles)
-	if err != nil {
-		// Advisory, so a store that cannot be read reports nothing this pass.
-		log.Warn("slack_quiet_apps_unreadable", "error", err)
-		return nil
-	}
-	if len(quiet) == 0 {
-		return nil
-	}
-	return []integration.Finding{{
-		Kind:     integration.FindingDeliveriesMissed,
-		Subjects: quiet,
-		Title:    "Slack may have switched events off",
-		Detail: fmt.Sprintf("No node took webhooks from %s to %s, and %s took no event since. "+
-			"Slack switches off the events of an app whose deliveries fail for an hour",
-			away.From.Shown().Format(time.RFC3339), away.Until.Shown().Format(time.RFC3339),
-			integration.Count(len(quiet), "agent app")),
-		Remedy: "Open each app's Event Subscriptions page in Slack and switch events back on " +
-			"where Slack shows them off",
-		ActionURL: outside.SlackAppsURL,
-	}}
 }

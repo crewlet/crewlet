@@ -65,8 +65,8 @@ func (t *ModuleTool) HeldWords(*turnctx.Turn, map[string]any) (string, string) {
 }
 
 // BeforeHold refuses a call nobody has to be asked about, since it would not be made.
-func (t *ModuleTool) BeforeHold(_ context.Context, turn *turnctx.Turn, args map[string]any) *tools.Result {
-	if refusal := t.refusal(turn.Handle(), args); refusal != nil {
+func (t *ModuleTool) BeforeHold(ctx context.Context, turn *turnctx.Turn, args map[string]any) *tools.Result {
+	if refusal := t.refusal(ctx, turn, args); refusal != nil {
 		return refusal
 	}
 	if strings.TrimSpace(argString(args, module.AskReason)) == "" {
@@ -180,7 +180,7 @@ func (t *ModuleTool) allowed(ctx context.Context, turn *turnctx.Turn, args map[s
 	}
 	c := planned{turn: turn, args: args, held: approval.HeldID, binding: approval.Binding}
 	agent := turn.Handle()
-	refusal := t.refusal(agent, args)
+	refusal := t.refusal(ctx, turn, args)
 	p, err := plan.Of(t.of, t.connection, t.def, call.For{Agent: agent, Args: args}), error(nil)
 	if refusal == nil {
 		p, err = t.plan(ctx, turn, args)

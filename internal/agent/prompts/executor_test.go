@@ -89,7 +89,7 @@ func TestExecutorPromptTellsWhoeverAskedWhereTheyAsked(t *testing.T) {
 		"Tell whoever asked, on the channel they asked on, even when the work lives elsewhere",
 		"it is done, what failed or what you still need",
 		"in one line who owns it instead")
-	excludes(t, ExecutorHeader, "no_action", "slack_conversations_add_message", "jira_add_comment")
+	excludes(t, ExecutorHeader, "no_action", "slack_send_message", "jira_add_comment")
 }
 
 // ANOTHER WRITER'S MESSAGE MAY BE A REQUEST, AND THE CONTRACT SAYS WHAT THE RUN
@@ -283,8 +283,7 @@ func TestTheReviewPromptIsSmallerThanTheExecutors(t *testing.T) {
 // forbiddenToolNames are vendor tool names: the contracts steer by capability,
 // never coupling the engine to one tool stack.
 var forbiddenToolNames = []string{
-	"slack_conversations_add_message",
-	"slack_conversations_postMessage",
+	"slack_send_message",
 	"jira_add_comment",
 	"jira_transition_issue",
 	"jira_update_issue",

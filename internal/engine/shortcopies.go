@@ -12,6 +12,8 @@ import (
 // and satisfied by the JetStream queue ([jetstream.Queue.ShortCopies]).
 type brokerCopies interface {
 	ShortCopies() []shortcopy.Short
+	CopiesSetAside() []shortcopy.SetAside
+	UncomparedCopies() []shortcopy.Uncompared
 	RefillShortCopies(ctx context.Context)
 }
 
@@ -35,6 +37,25 @@ func (e *Engine) shortCopiesReading(now time.Time, out *statelog.Reading) {
 	if b, ok := e.backends.Queue.(brokerCopies); ok {
 		shortCopies(b.ShortCopies(), now, out)
 	}
+}
+
+// brokerCopiesReport is what the retention report says of this node's embedded broker's copies beside its
+// alarm: the old blocks it keeps, and the copies nobody could compare.
+func (e *Engine) brokerCopiesReport() (kept []statelog.SetAsideReport, uncompared []statelog.UncomparedReport) {
+	if e.backends == nil {
+		return nil, nil
+	}
+	b, ok := e.backends.Queue.(brokerCopies)
+	if !ok {
+		return nil, nil
+	}
+	for _, s := range b.CopiesSetAside() {
+		kept = append(kept, statelog.SetAsideReport{Stream: s.Stream, Dir: s.Dir, KeptUntil: s.Goes.UTC()})
+	}
+	for _, u := range b.UncomparedCopies() {
+		uncompared = append(uncompared, statelog.UncomparedReport{Stream: u.Stream, Beside: u.Beside, Since: u.Since.UTC(), Why: u.Why})
+	}
+	return kept, uncompared
 }
 
 // shortCopies fills out with short at now, naming the stream that lacks the most, or

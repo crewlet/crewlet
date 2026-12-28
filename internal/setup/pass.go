@@ -48,8 +48,7 @@ type Pass interface {
 // Teardowner is a [Pass] that can also remove what it created.
 //
 // OPTIONAL: membership is whether this engine PUT something at the surface, so
-// a kind that gains a read-only pass gains one without a teardown (Slack, whose
-// apps are made from the command line, has no pass at all). A webhook is not
+// a kind that gains a read-only pass gains one without a teardown. A webhook is not
 // what decides it: GitLab's may withdraw none yet deletes the agents'
 // accounts, which is destructive too. A type assertion asks, keeping each app's
 // answer in its own package rather than in a list here.
@@ -90,8 +89,7 @@ type TeardownInput struct {
 	Operator string
 
 	// By is who asked for the teardown, which a step that writes the
-	// company's own document or store records the write under — Slack's,
-	// which clears each seat's sealed app credentials. A step that only
+	// company's own document or store records the write under. A step that only
 	// removes things at the third-party app has nothing here to record.
 	By iam.Actor
 }

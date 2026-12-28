@@ -1,4 +1,4 @@
-// A GROWTH DECISION, ITS CAPS AND A PRODUCT'S CONNECTIONS, LAID OUT at 1440, 768 and 390px in light
+// A GROWTH DECISION AND A PRODUCT'S PART OF ITS PAGE, LAID OUT at 1440, 768 and 390px in light
 // and dark: nothing runs out sideways, every name and published text is drawn
 // whole and wrapped (a person allows what they read), and the caps form's
 // fields stay inside its rows. Long names are the vendors' own limits: a
@@ -12,11 +12,9 @@ import { LayerHost } from "@crewlethq/ui";
 import "~/test/layout.tsx";
 import { Router } from "~/app/router.tsx";
 import type { GrowthCard, GrowthChangeRow } from "~/contract/growth.ts";
-import { AnalyticsAttribution, GOOGLE_ANALYTICS_HOME } from "./AnalyticsAttribution.tsx";
-import { GrowthConnections } from "./GrowthConnections.tsx";
+import { AccountList } from "./AccountList.tsx";
 import { GrowthDecisionCard } from "./GrowthDecisionCard.tsx";
 import { GrowthProductSection } from "./GrowthProduct.tsx";
-import type { IntegrationRow } from "~/contract/integrations.ts";
 import { RecentChanges } from "./RecentChanges.tsx";
 
 // The recent changes' read and the chart's names, as an engine would answer them.
@@ -57,17 +55,16 @@ const REPLY = "Thank you for the review. ".repeat(14).slice(0, 349) + ".";
 function spend(currency: string, micros: (units: number) => string): GrowthCard {
   return {
     act: "spend",
-    product: "google_ads",
-    app: "Google Ads",
-    tool: "google_ads_raise_budget",
+    product: "meta_ads",
+    app: "Meta Ads",
+    tool: "meta_ads_raise_budget",
     does: "",
     account: {
-      product: "google_ads",
+      product: "meta_ads",
       account: "123-456-7890",
       account_name: ACCOUNT,
       currency,
       time_zone: "America/Argentina/ComodRivadavia",
-      state: "serving",
     },
     acts: [
       {
@@ -111,8 +108,8 @@ function batch(): GrowthCard {
   return {
     ...spend("USD", (n) => String(n * 1_000_000)),
     act: "public_post",
-    product: "google_play",
-    app: "Google Play",
+    product: "acme_shop",
+    app: "Acme Shop",
     money: null,
     findings: [],
     acts: Array.from({ length: 10 }, (_, index) => ({
@@ -139,7 +136,7 @@ function asked(): GrowthCard {
     app: "Acme Desk",
     tool: "desk_eu_refund",
     does: "Refund ticket T-12",
-    account: { product: "desk_eu", account: "desk_eu", account_name: ACCOUNT, roles: [] },
+    account: { product: "desk_eu", account: "desk_eu", account_name: ACCOUNT },
     acts: [
       {
         target: ACCOUNT,
@@ -237,15 +234,6 @@ function overflowing(within: HTMLElement, width: number): string[] {
   return out;
 }
 
-/** The one logo file the stylesheet shows. */
-function shownLogo(): HTMLImageElement {
-  const shown = [...host!.querySelectorAll<HTMLImageElement>("img")].filter(
-    (img) => getComputedStyle(img).display !== "none",
-  );
-  expect(shown).toHaveLength(1);
-  return shown[0]!;
-}
-
 const card = (data: GrowthCard) => (
   <GrowthDecisionCard
     card={data}
@@ -258,42 +246,13 @@ const card = (data: GrowthCard) => (
   />
 );
 
-/** A product's connection with two accounts, and the roles reference. */
-const PRODUCT_ROW = {
-  key: "google_ads",
-  configured: true,
-  connections: [
-    {
-      id: "main",
-      name: "",
-      identity: "crewlet-reader@identity.example.com",
-      state: "",
-      roles_held: [],
-      accounts: [
-        { product: "google_ads", account: "6763222842", account_name: "Field Notes" },
-        { product: "google_ads", account: "1234567890", account_name: "Trail Maps" },
-      ],
-      open: true,
-    },
-  ],
-  roles: [
-    { id: "ADMIN", name: "Admin", note: "Everything.", classes: ["read"], levels: ["read"] },
-    { id: "MARKETING", name: "Marketing", note: "Listings.", classes: ["read"], levels: ["read"] },
-  ],
-} as unknown as IntegrationRow;
-
 describe.each(["light", "dark"] as const)("on a %s document", (theme) => {
   // EACH SECTION'S HEADING, SENTENCE AND CONTENT STAND APART: they stood as
-  // bare blocks with nothing between them, the roles table touching its
-  // sentence. Mutation: give the sections no gap and the first step is 0.
+  // bare blocks with nothing between them. Mutation: give the sections no gap and the first step is 0.
   test("a product's settings sections keep a step between heading, sentence and content", async () => {
-    await mount(
-      1440,
-      theme,
-      <GrowthProductSection kind="google_ads" product="Google Ads" row={PRODUCT_ROW} />,
-    );
+    await mount(1440, theme, <GrowthProductSection kind="meta_ads" product="Meta Ads" />);
     const sections = [...host!.querySelectorAll<HTMLElement>(".crewlet-section")];
-    expect(sections.length).toBeGreaterThanOrEqual(3);
+    expect(sections.length).toBeGreaterThanOrEqual(2);
     for (const section of sections) {
       const parts = [...section.children].map((c) => c.getBoundingClientRect());
       for (let i = 1; i < parts.length; i++) {
@@ -358,38 +317,17 @@ describe.each(["light", "dark"] as const)("on a %s document", (theme) => {
   });
 
   test.each([1440, 390])(
-    "a connection's accounts stay inside %ipx, a URL-long ID wrapped and a short one whole",
+    "a list of accounts stays inside %ipx, a URL-long ID wrapped and a short one whole",
     async (width) => {
       const site = "sc-domain:" + "regional-storefront.".repeat(6) + "example.com";
       await mount(
         width,
         theme,
-        <GrowthConnections
-          product="Search Console"
-          roles={[]}
-          connections={[
-            {
-              id: "main",
-              name: ACCOUNT,
-              identity: "crewlet-reader-for-the-whole-company@identity.example.com",
-              state: "connected",
-              roles_held: [],
-              accounts: [
-                {
-                  product: "search_console",
-                  account: site,
-                  account_name: ACCOUNT,
-                  state: "serving",
-                },
-                {
-                  product: "search_console",
-                  account: "123-456-7890",
-                  account_name: "Web",
-                  state: "serving",
-                },
-              ],
-              open: false,
-            },
+        <AccountList
+          label="Accounts"
+          rows={[
+            { key: site, name: ACCOUNT, id: site, facts: ["KWD", "Serving"] },
+            { key: "web", name: "Web", id: "123-456-7890", facts: ["EUR", "Serving"] },
           ]}
         />,
       );
@@ -410,12 +348,12 @@ describe.each(["light", "dark"] as const)("on a %s document", (theme) => {
         turn: "t",
         act: `h-${n}`,
         held: n % 2 === 0,
-        product: "google_ads",
+        product: "meta_ads",
         connection: "main",
         account: LONG_ID.slice(0, 64),
         // A vendor's ID has no space to wrap at: the longest the log keeps, beside a long name.
         target: n % 2 === 0 ? LONG_ID : CAMPAIGN,
-        tool: "google_ads_budget",
+        tool: "meta_ads_budget",
         class: "spend",
         step: n % 3 === 0 ? "failed" : n % 3 === 1 ? "allowed" : "applied",
         answered_by: "person",
@@ -450,7 +388,7 @@ describe.each(["light", "dark"] as const)("on a %s document", (theme) => {
         width,
         theme,
         <RecentChanges
-          product="google_ads"
+          product="meta_ads"
           accounts={
             new Map([
               [LONG_ID.slice(0, 64), { id: LONG_ID.slice(0, 64), name: "", currency: "KWD" }],
@@ -470,26 +408,6 @@ describe.each(["light", "dark"] as const)("on a %s document", (theme) => {
     },
   );
 
-  test.each([1440, 390])(
-    "the Google Analytics logo shows the file for the ground, at the policy's 154 by 50 floor, inside %ipx",
-    async (width) => {
-      await mount(width, theme, <AnalyticsAttribution />);
-      expect(overflowing(host!, width)).toEqual([]);
-      const logo = shownLogo();
-      await logo.decode();
-      // The white-text file on a dark ground, the colour one on a light ground.
-      expect(logo.currentSrc).toContain(theme === "dark" ? "_wht" : "_clr");
-      const box = logo.getBoundingClientRect();
-      expect(box.height).toBe(50);
-      expect(box.width).toBeGreaterThanOrEqual(154);
-      // Unaltered: drawn at the file's own aspect, 1519 by 402.
-      expect(
-        Math.abs(box.width / box.height - logo.naturalWidth / logo.naturalHeight),
-      ).toBeLessThan(0.02);
-      expect(logo.closest("a")!.href).toBe(GOOGLE_ANALYTICS_HOME);
-    },
-  );
-
   test("the stars of a review sit on the author's line", async () => {
     await mount(390, theme, card(batch()));
     const target = host!.querySelector<HTMLElement>(".growth-decision__target")!;
@@ -501,13 +419,4 @@ describe.each(["light", "dark"] as const)("on a %s document", (theme) => {
       4,
     );
   });
-});
-
-test("with no theme set, the Google Analytics logo follows the system as the tokens do", async () => {
-  await mount(1440, "light", <AnalyticsAttribution />);
-  document.documentElement.removeAttribute("data-theme");
-  const light = window.matchMedia("(prefers-color-scheme: light)").matches;
-  const logo = shownLogo();
-  await logo.decode();
-  expect(logo.currentSrc).toContain(light ? "_clr" : "_wht");
 });

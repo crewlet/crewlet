@@ -10,13 +10,12 @@
 //     (ADR-0149), under an identity made for the atlas.
 //   - Atlassian (ADR-0138): every site of the organization as an account, and
 //     each product as what its account does.
-//   - Slack (ADR-0139): the workspace's own id and name, with a bot token one
-//     of the agents already holds.
 //
 // A connection to an installed module is a source too, where the module's program
 // reads its vendor (internal/module/atlasread). The company's document brings those,
-// so the worker asks for them on every tick (Options.More). ADR-0144, ADR-0146 and ADR-0148
-// are how Scaleway, DigitalOcean and AWS were read before each became a module.
+// so the worker asks for them on every tick (Options.More). ADR-0139, ADR-0144,
+// ADR-0146 and ADR-0148 are how Slack, Scaleway, DigitalOcean and AWS were read
+// before each became a module.
 //
 // # A source may be the company's choice
 //

@@ -96,15 +96,6 @@ func ToMinor(micros int64, digits int) (int64, error) {
 	return floorDiv(micros, pow10(6-digits)), nil
 }
 
-// RoundDown is micros rounded down to a multiple of unit micros (a vendor's
-// least billable unit), so the person is asked about the amount that is sent.
-func RoundDown(micros, unit int64) int64 {
-	if unit <= 1 {
-		return micros
-	}
-	return floorDiv(micros, unit) * unit
-}
-
 func floorDiv(a, b int64) int64 {
 	q := a / b
 	if (a%b != 0) && ((a < 0) != (b < 0)) {

@@ -6,16 +6,7 @@ import { ModuleLogo } from "~/components/AppMark.tsx";
 import type { Entry } from "./entries.ts";
 
 /** Hidden from a screen reader: the app's name always stands beside it. */
-export function EntryMark({
-  entry,
-  size,
-  className,
-}: {
-  entry: Entry;
-  size: GlyphSize;
-  className?: string;
-}) {
-  if (entry.vendor)
-    return <VendorMark vendor={entry.vendor} size={size} aria-hidden className={className} />;
+export function EntryMark({ entry, size }: { entry: Entry; size: GlyphSize }) {
+  if (entry.vendor) return <VendorMark vendor={entry.vendor} size={size} aria-hidden />;
   return <ModuleLogo logo={entry.module?.logo ?? ""} size={size} />;
 }

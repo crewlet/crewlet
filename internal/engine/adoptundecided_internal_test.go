@@ -341,7 +341,7 @@ func TestANodeThatWasDownKeepsWhatTheReanchorDidNotKnowOf(t *testing.T) {
 	backB.Close(context.Background())
 
 	// WITH A'S IT TAKES A'S ROWS, and what only B can still say comes back.
-	eb, _ = bootNodeWith(t, &d.b, d.cfg, offered)
+	eb, _ = adoptsAtBoot(t, &d.b, d.cfg, offered)
 	if got := taskState(t, eb, "t-1"); got != d.before {
 		t.Errorf("evicted, B holds the task as %+v, want A's %+v", got, d.before)
 	}
@@ -753,7 +753,7 @@ func TestANodeAdoptsWhicheverOfTheTwoReanchoredItsUsageDays(t *testing.T) {
 			ea.Stop(context.Background())
 			backA.Close(context.Background())
 
-			eb, backB := bootNodeWith(t, &d.b, d.cfg, offered)
+			eb, backB := adoptsAtBoot(t, &d.b, d.cfg, offered)
 			b := eb.core.Load().log
 			want := map[string]uint32{tracker: 1, days: 0}
 			if donorDid {

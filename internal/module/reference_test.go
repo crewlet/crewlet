@@ -79,6 +79,7 @@ func TestTheReferenceHasEveryWord(t *testing.T) {
 		"names to own":      texts(ownable),
 		"signs of a client": {SignInHeader, SignInForm},
 		"who does it":       texts(Bys),
+		"company uses":      texts(CompanyUses),
 	} {
 		for _, word := range words {
 			if !strings.Contains(page, "`"+word+"`") {

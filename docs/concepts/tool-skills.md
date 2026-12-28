@@ -44,7 +44,7 @@ flowchart TD
 
 **No database row.** The registry is in-memory and belongs to the node, not to a configuration epoch, so an apply keeps it (an apply refreshes the `skill_variables` map, and re-points the sync when it moved the skills source). A restart walks the container again.
 
-**No code defaults.** The engine ships no skill prose; an empty container gives an empty registry and just the tool catalogue. Operators seed it by publishing markdown: with their own assistant over [`/operator/mcp`](../reference/api-endpoints.md#operatormcp--your-own-assistant) on Doclet, or `crewlet confluence import` on Confluence (see below).
+**No code defaults.** The engine ships no skill prose; an empty container gives an empty registry and just the tool catalogue. Operators seed it by publishing markdown: with their own assistant over [`/operator/mcp`](../reference/api-endpoints.md#operatormcp--your-own-assistant) on Doclet, or with `crewlet knowledge import` in any other app (see [below](#operator-workflow)).
 
 **On Doclet the container is a person's to write, never an agent's.** The skills container is one of the two [reserved containers](knowledge-system.md#who-may-write-where), and Doclet's store refuses a seat every write into it (creating, saving or renaming a page, adding, editing or removing a comment), whichever tool asked. A page a seat wrote would be excluded from every search and, declaring a `trigger:`, injected into every seat's phase as an instruction. A person publishing through their own assistant is not refused by that rule, but writing a skill is a configuration change, so it takes **`admin`**, not the `doclet` app: creating, saving, renaming, trashing, restoring or purging a skill page is decided as `pages.skill.write` ([who may write where](knowledge-system.md#who-may-write-where)). On Confluence the question is Confluence's own page permissions.
 
@@ -136,11 +136,11 @@ trigger:
     - tool: search_knowledge
     - tool: confluence_search
 
-# Composite: only when an agent has both atlassian AND slack
+# Composite: only when an agent has both atlassian AND github
 trigger:
   all_of:
     - mcp_server: atlassian
-    - mcp_server: slack
+    - mcp_server: github
 ```
 
 ### Body / summary caps
@@ -280,7 +280,7 @@ required: false
 
 Enforcement derives from the trigger, so an enforced skill's per-session cost has two knobs:
 
-- **Trigger width** decides *which calls wait*. Prefer **exact tool names**. The bundled `skill:platform_mentions` triggers on the write tools only (broken mention markup is visible to humans; *reads* never wait): its leaves name Chatlet's, Worklet's and Doclet's writes (`post_message`, `reply_in_thread`, `send_dm`, `comment_on_work_item`, `create_work_item`, `update_work_item`, `comment_on_page`, `write_page`, `save_page`, held to the domains' own lists by a test, so a new way to post fails the build until the skill names it), and the one posting tool of the pinned `slack-mcp-server@1.3.0` (`slack_conversations_add_message`, under the `slack_` prefix [Slack's entry](../integrations/slack.md#configure-in-yaml) gives it). That is why the Slack docs pin that server: an unpinned upgrade could rename a tool out from under the gate.
+- **Trigger width** decides *which calls wait*. Prefer **exact tool names**. The bundled `skill:platform_mentions` triggers on the write tools only (broken mention markup is visible to humans; *reads* never wait): its leaves name Chatlet's, Worklet's and Doclet's writes (`post_message`, `reply_in_thread`, `send_dm`, `comment_on_work_item`, `create_work_item`, `update_work_item`, `comment_on_page`, `write_page`, `save_page`, held to the domains' own lists by a test, so a new way to post fails the build until the skill names it), and the Slack module's `slack_send_message`, which a connection of the module's own name has.
 - **Body size** decides *what each wait costs*. An enforced `mcp_server` trigger gates every tool on that server, so its body must be a one-pager: the bundled `mcp:github` orientation is ~100 tokens, making the once-per-session load near-free. If a server-wide skill outgrows orientation size, keep the tiny server-wide overview and move detailed practices into a narrow tool-triggered skill.
 
 ### What a trigger covers
@@ -314,37 +314,25 @@ An enforced skill costs one extra tool round plus the body tokens, only in sessi
 
 ## Operator workflow
 
-`crewlet confluence import` is a **unified publisher**: it routes every `.md` file by frontmatter and publishes both tool-skill pages **and** general [knowledge docs](knowledge-system.md#publishing-knowledge-docs) in one pass. A file with `trigger:` is a Tool Skill (this page, into the Tool Skills container); **otherwise** it is a knowledge doc whose **container is its parent directory** and **title is its first `# H1`**. The two land in different containers with different encodings; everything below is the skill side.
-### One-time seed at install
+### Publish
+
+In Doclet your own assistant writes the pages ([Publishing knowledge docs](knowledge-system.md#on-doclet-your-own-assistant)). In Confluence or a module's app a running node does:
 
 ```
-crewlet confluence import company.yaml
+crewlet knowledge import ./skills
 ```
 
-The config is the **Tier B company YAML**; the importer reads credentials from its `confluence:` block (the Tier A bootstrap has none and is rejected). It walks every `.md` under `examples/` (or any path you pass, recursively) and creates a page per skill file in the Tool Skills container. Idempotent: pages match by their rename-stable `crewlet-skill-key-<key>` label and are skipped unless you pass `--update`.
+Every file with a `trigger:` in its head becomes a page of the skills container, named by its `title:` or else its `key:`, and every other file is a knowledge doc. The agents have the skills once the app's webhook, or the next walk, has told each node.
 
-Flags (full tables in the [CLI reference](../reference/cli.md)):
+- Run it again after an edit of a file: its page is found by the title and changed to what the file says. That replaces what was [edited in the app](#edit-at-runtime) since. Rename a skill in its file and `-prune` deletes the page of the old name.
+- `-prune` deletes a skill that no file is any more, and only where the import wrote it, which its label `crewlet-skill` says. One written in the app stays.
+- `-dry-run` says what either would do.
 
-- `--dry-run`: print what would be created/updated; no page writes.
-- `--update`: overwrite existing pages (Confluence page history keeps the prior version for rollback).
-- `--prune`: after publishing, delete import-managed skill pages whose source `.md` is gone. Touches only pages the importer published (the `crewlet-skill` marker plus a per-key label no local file claims), never user-authored pages or knowledge docs. Combine with `--dry-run` to preview.
-- `--space TS`: target a space other than the default `TS` (skill files only; knowledge docs take their container from their parent directory).
-- `--create-space`: create any missing target space (needs space-admin on the bot account). Without it a missing space fails the pre-flight rather than publishing half a tree.
-
-### Publishing before the engine starts
-
-Publish, then run:
-
-```bash
-crewlet confluence import company.yaml ./skills/   # publish the pages
-crewlet run -config crewlet.yaml -company company.yaml
-```
-
-The importer needs only the Tier B company YAML, so it works before a node is configured; the engine's boot-time sync then picks up the pages already there.
+The [CLI reference](../reference/cli.md#crewlet-knowledge-import) has the rest.
 
 ### Edit at runtime
 
-Edit and save the page. The Confluence webhook reaches one node, which reads the page into its registry and tells the fleet; each node reads it into its own. The next agent turn on any node sees the new body. No restart or deploy.
+Edit and save the page, and its file too if it has one, or the next import puts the old text back. The app's webhook reaches one node, which reads the page into its registry and tells the fleet; each node reads it into its own. The next agent turn on any node sees the new body. No restart or deploy.
 
 ### Who a skill reached
 
@@ -352,13 +340,13 @@ Every offer and load is a recorded `knowledge_read` (`skill_injected` and `skill
 
 ### Drift recovery
 
-If you suspect a webhook was missed during a long outage:
+If you suspect that a webhook was missed, ask a node what it reads now:
 
 ```
-crewlet confluence resync company.yaml
+crewlet knowledge resync
 ```
 
-Runs the engine's walk and admission test against a *throwaway* registry and prints the page count, the skills admitted and any page that declares a trigger and did not parse (which makes the command exit non-zero). `resync` is **skills-only** (knowledge docs are never loaded into a registry) and does not touch a running engine, which does not need it: every node walks its container every 10 minutes (give or take a fifth, to avoid lockstep), so a missed webhook is caught within 12 minutes.
+It prints the skills in the container and names each page that has a `trigger:` and can't be read as one, which makes it exit non-zero ([CLI reference](../reference/cli.md#crewlet-knowledge-resync)). It changes nothing, and no node needs it to: each walks its container every 10 minutes (give or take a fifth, to avoid lockstep), so a missed webhook is caught within 12 minutes.
 
 ---
 
@@ -366,11 +354,31 @@ Runs the engine's walk and admission test against a *throwaway* registry and pri
 
 A page is YAML frontmatter (edit to change `key`, `trigger`, `phases`, `title`) followed by the guidance body (edit to change prose). The skill sync parses the YAML and flattens the body HTML to plain text for the LLM; bullets and headings lose formatting. For exact source fidelity keep the `.md` files in version control and re-run the import; an existing page is updated in place.
 
-Each synced skill records its page in `skills.Skill.SourcePageID` (the registry's identity for the skill) and `SourcePageVersion` (provenance; Confluence's integer page version, 0 for a backend without one).
+Each synced skill records its page in `skills.Skill.SourcePageID` (the registry's identity for the skill) and `SourcePageVersion` (provenance; a text that an edit changes, Confluence's page version for one, and empty on a backend without one).
 
 ### Confluence
 
 A skill page is a leading YAML frontmatter `code` **macro** plus the markdown body as Confluence storage XHTML. A walk lists every page in the space (`Client.PagesIn`, which pages to exhaustion and refuses a space too large to be a skills container) and decodes the macro back into frontmatter (`confluence.DecodeSkillPage`); a single-page read does the same for one page id and reports the space the page lives in now. The auto-generated space home page and other non-skill content declare no trigger, so admission skips them. The `crewlet-skill` label is the importer's provenance marker, read only by `-prune`; a hand-written skill page loads without it.
+
+### A module's wiki
+
+Where the knowledge base is [a module's connection](../getting-started/configuration.md#knowledge), its program lists the pages of the space and hands their text over as Markdown. A skill's head stands first there, bare or in a code block, since most wikis make a line of a `---`:
+
+````markdown
+```yaml
+key: deploy
+title: Deploying
+summary: How this company deploys
+trigger:
+  tool: deploy
+```
+Tag the release, then wait for the checks.
+````
+
+- A walk lists the space and reads only the pages whose version is another than before. A space of more than 1,000 pages, or one that the program can't list, is a walk that failed.
+- A page longer than 64 KiB is not handed over, and is logged as `skill_page_too_long`.
+- Where the module's file has an event for a page that was written, moved or removed, the page is read back at once, as after a Confluence webhook. Without one the periodic walk finds it.
+- Events in that space wake nobody.
 
 ---
 
@@ -378,13 +386,9 @@ A skill page is a leading YAML frontmatter `code` **macro** plus the markdown bo
 
 | Setting | Default | Description |
 |---|---|---|
-| `knowledge.skills_container` | `TS` | Confluence space key the engine watches when Confluence is the knowledge backend; used by the skill sync, the searcher's result exclusion and the parser's routing exclusion. |
-| `-space <key>` (CLI flag) | the config field | Per-invocation space override for `crewlet confluence import` / `resync` (skill files only). |
-| `CREWLET_TOOL_SKILLS_SPACE` (env var) | — | The **flag default** for those two commands. Nothing else reads it. |
+| `knowledge.skills_container` | `TS` | Key of the space, or the Doclet container, that holds the tool skills; used by the skill sync, the searcher's result exclusion and the parser's routing exclusion. |
 
 **The field is three-valued, and the empty string is an answer.** Absent takes the reserved default `TS`; a named space takes that space; an explicit `skills_container: ""` turns tool skills **off**: no sync, no routing or search exclusion, and an import that meets a skill file refuses rather than filing it as prose. The off switch exists because the default reserves a real space key: a company whose work space is `TS` would otherwise lose it from every knowledge search and routing decision.
-
-**The engine reads the config field only.** The environment variables are operator-command flag defaults: nodes reading a container from their own shells would disagree about where skills live, and agents on one node would follow guidance the others never heard of.
 
 The container holds engine-managed scaffolding, not knowledge. Keep it out of the knowledge read scope (`knowledge.scope`) and skill pages won't surface in `search_knowledge`; the searcher also drops the skills space from results wholesale.
 
@@ -397,13 +401,13 @@ The container is also **excluded from notification routing**. Its webhooks still
 | What happens | Effect |
 |---|---|
 | Knowledge backend unreachable | A walk that cannot enumerate the container completely replaces nothing (a partial walk must not delete skills): the registry keeps what it holds (empty at boot) and the node logs `tool_skill_sync_failed` with the attempt number and retry time. Retries start at 5 seconds (a wiki's API may come up seconds after the engine; also covers rate limits) and double to the 10-minute walk interval. Applying the configuration again retries at once. |
-| Webhook lost, or a page moved or restored (events the engine does not subscribe to) | Every node's periodic walk catches up within 12 minutes. `crewlet confluence resync` is **a read-only diagnostic**; see [Drift recovery](#drift-recovery). |
+| Webhook lost, or a page moved or restored (events the engine does not subscribe to) | Every node's periodic walk catches up within 12 minutes. `crewlet knowledge resync` is **a read-only diagnostic**; see [Drift recovery](#drift-recovery). |
 | A node misses a peer's `tool_skill_page_changed` (a broker reconnect, or `tool_skill_nudge_unavailable` at boot) | It converges on its periodic walk; the nodes that heard the webhook or broadcast already have the change. |
 | This node cannot read the skills source | Logged as `tool_skill_source_unreadable` with the reason: no `integrations.confluence.token` (the skills space is read with the organization's credential), a Confluence integration that did not start, or a revision that moved the company onto Doclet after this node's native runtime started without it (the runtime starts at the node's first company, so the change needs a restart, which the activation said with [`native_backend_needs_restart`](control-plane.md#a-native-backend-changes-at-a-restart)). The node keeps serving what it last read (nothing, if never read) and walks nothing until an apply or restart fixes the reason; that apply walks at once. |
 | Skill body over the 32 KB cap | The page is skipped with `skill_page_undecodable`, naming the page and the cap; other skills load normally. |
 | Page is missing the leading YAML frontmatter block, or its frontmatter names no trigger | Not a skill: skipped without a warning as an ordinary page, and a page that was a skill is dropped from the registry. A page that declares a trigger and does not parse is logged as `skill_page_undecodable` and dropped the same way. |
 | Two pages declare the same key | The lower id (on Confluence, the older page) is served on every node, and `skill_key_duplicated` names both. Give the shadowed page its own key or remove it. |
-| Misauthored skill body | Degrades every agent on the matching tool/MCP surface on the next webhook tick. Roll back with Confluence page history, or re-push the source with `crewlet confluence import`. |
+| Misauthored skill body | Degrades every agent on the matching tool/MCP surface on the next webhook tick. Roll back with the app's page history, or publish the source again with `crewlet knowledge import`. |
 | Chronic `phase.tool_skill_blocked` events on one skill | The model keeps trying the tool before loading the required skill. Recovery works (the block message names the key) but each block wastes a round: rewrite the catalogue `summary` so the load happens proactively, or narrow the `trigger` if over-scoped. |
 | Required skill on a surface without `load_tool_skill` | The guard is not armed for that session, rather than soft-locking it. Execute always carries the loader, so this affects the reviewer (no domain tools to gate). |
 | An executor's harness never reports a load | Its covered tools stay refused, each refusal naming the skill to load. A Claude Code release older than 2.1.118 has no hook to report one, so a run with a required skill is refused on it before it starts ([A run's own skills](code-sandbox.md#a-runs-own-skills)); a harness that loaded a skill under a name nobody filled in logs `mcp_bridge_skill_unsubstituted` once. |
@@ -416,5 +420,4 @@ The container is also **excluded from notification routing**. Its webhooks still
 
 - [Agent Runtime](agent-runtime.md): per-phase prompt builders; how the registry is threaded into the turn engine.
 - [Turn Engine](turn-engine.md): phase contracts and each phase's tool surface.
-- [harness Reference](../reference/cli.md): flags of `crewlet confluence import` / `crewlet confluence resync`.
-- [Environment Variables](../reference/environment-variables.md): `CREWLET_TOOL_SKILLS_SPACE` (import/resync flag default; the engine reads `knowledge.skills_container`).
+- [CLI reference](../reference/cli.md#crewlet-knowledge): `crewlet knowledge import` and `crewlet knowledge resync`.
