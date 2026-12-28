@@ -316,6 +316,16 @@ const Installed = `modules:
   desk: {source: ghcr.io/acme/crewlet-desk, version: 1.0.0, digest: "` + Digest + `"}
 `
 
+// ConnectDesk installs the desk in c and connects c to it, for a company that a test makes
+// without a document.
+func ConnectDesk(c *config.Company) {
+	c.Modules = map[string]config.Module{"desk": {Source: "ghcr.io/acme/crewlet-desk", Version: "1.0.0", Digest: Digest}}
+	c.Integrations.Connections = map[string]config.Connection{"desk": {}}
+	if err := c.AttachModules(context.Background(), Packages{Digest: Desk}); err != nil {
+		panic(err)
+	}
+}
+
 // InstalledSuite is [Installed] for the suite in the desk's place.
 const InstalledSuite = `modules:
   suite: {source: ghcr.io/acme/crewlet-suite, version: 1.0.0, digest: "` + Digest + `"}
