@@ -503,7 +503,7 @@ func (a RecordedAnswer) answerer() answerer {
 		return answerer{}
 	}
 	return answerer{by: given.AnsweredBy, kind: given.AnsweredByKind, operatorID: given.OperatorID,
-		choice: given.Choice, delegatedRule: given.DelegatedRule}
+		choice: given.Choice, answers: chosenAlone(given.Answers), delegatedRule: given.DelegatedRule}
 }
 
 // declinedCopyNamespace derives the ids of the copies a declined answer hands

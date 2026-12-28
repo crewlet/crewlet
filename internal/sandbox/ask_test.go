@@ -218,17 +218,17 @@ func TestAnAnswerNamesTheOptionItChoseAsTheRunAskedIt(t *testing.T) {
 		"words on a decision":       {d, "", " none of these ", "none of these"},
 		"words on an open question": {nil, "", "use main", "use main"},
 	} {
-		got, err := AnswerText(tc.decision, tc.choice, tc.words)
+		got, err := PendingRun{Decision: tc.decision}.AnswerText(tc.choice, nil, tc.words)
 		if err != nil || got != tc.want {
 			t.Errorf("%s: AnswerText = %q, %v; want %q", name, got, err, tc.want)
 		}
 	}
 
-	if _, err := AnswerText(d, "develop", "use develop"); !errors.Is(err, decision.ErrInvalid) ||
+	if _, err := (PendingRun{Decision: d}).AnswerText("develop", nil, "use develop"); !errors.Is(err, decision.ErrInvalid) ||
 		!strings.Contains(err.Error(), `it offers "main" or "release-2"`) {
 		t.Errorf("a choice the decision does not offer = %v; want a refusal listing what it offers", err)
 	}
-	if _, err := AnswerText(nil, "main", ""); !errors.Is(err, decision.ErrInvalid) {
+	if _, err := (PendingRun{}).AnswerText("main", nil, ""); !errors.Is(err, decision.ErrInvalid) {
 		t.Errorf("a choice of an open question = %v; want a refusal", err)
 	}
 }
