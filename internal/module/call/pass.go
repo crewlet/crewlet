@@ -76,7 +76,8 @@ func (c *Caller) Pass(ctx context.Context, r Passed) (*Answer, error) {
 }
 
 // Make sends a program's request that somebody allowed. THE ENGINE READS ITS ANSWER, so a
-// no is an [Error], as [Caller.Send] has it.
+// no is an [Error], as [Caller.Send] has it. It is a write whatever program.reads says of its
+// like, so one that got no answer is never sent again.
 func (c *Caller) Make(ctx context.Context, r Passed) (*Answer, error) {
 	answer, err := c.pass(ctx, r, false)
 	if err != nil {
@@ -93,7 +94,7 @@ func (c *Caller) pass(ctx context.Context, r Passed, passed bool) (*Answer, erro
 	}
 	company := c.values(ctx, nil, For{Agent: r.Agent, brought: r.Brought})
 	// A FILE IS GIVEN TO THE VENDOR, whatever the definition says of such a request.
-	writes := len(r.Files) > 0 || c.def.Writes(module.Sent{Method: r.Method, URL: u, Body: r.Body}, company)
+	writes := !passed || len(r.Files) > 0 || c.def.Writes(module.Sent{Method: r.Method, URL: u, Body: r.Body}, company)
 	if writes && r.Writing != nil {
 		if err = r.Writing(); err != nil {
 			return nil, err
