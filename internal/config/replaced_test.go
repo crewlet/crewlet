@@ -38,8 +38,8 @@ func TestAVendorsOwnServerIsRefusedBesideAModule(t *testing.T) {
 		"under another name": {integrations: "integrations: {payments_eu: {module: stripe}}\n", want: []string{
 			"the same accounts as integrations.payments_eu,"}},
 		"a product": {integrations: "integrations: {stripe: {}, ads_eu: {base: stripe, product: stripe_ads}}\n", want: []string{
-			"mcp_servers[1]: conflicting settings: the server payments is ",
-			"mcp_servers[2]: conflicting settings: the server campaigns is Stripe's Ads MCP server, which reaches the same accounts as integrations.ads_eu,"}},
+			"mcp_servers[2]: conflicting settings: the server campaigns is Stripe's Ads MCP server, which reaches the same accounts as integrations.ads_eu,",
+			"mcp_servers[1]: conflicting settings: the server payments is "}},
 		"not read": {integrations: "integrations: {stripe: {}}\n", unread: true},
 	} {
 		c := withModules(t, stripe+tc.integrations+servers)
