@@ -563,6 +563,8 @@ An **argument**:
 
 With `by: program` the program says of each call what it does and what would be sent. The engine adds an argument `reason` to a tool that asks.
 
+Once a module has a tool that asks, the credentials of a connection to it stay under `integrations` in the company document: a change that names the variable of one anywhere else is refused ([Connecting an installed module](../getting-started/configuration.md#connecting-an-installed-module)).
+
 ### Spend
 
 | Key | | What it holds |
