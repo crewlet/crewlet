@@ -1,10 +1,10 @@
 package sandbox
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
-	"errors"
 	"fmt"
 	"net/netip"
 	"strconv"
@@ -31,8 +31,9 @@ const (
 	// [ContainerPrefix].
 	tryPrefix = "crewlet-try-"
 
-	// tryStarts is what the box of a try has beside the time for its connection, to be made
-	// and to go: a second or two, and as long as a closed box has on a busy machine.
+	// tryStarts is what a runtime has to make the box of a try, and again to start and end it,
+	// beside the time for its connection: a second or two each, and ten times that on a busy
+	// machine.
 	tryStarts = 20 * time.Second
 )
 
@@ -40,9 +41,11 @@ const (
 // its own for a connection, which the kernel gives up after two minutes.
 const tryScript = `git ls-remote "$1" & try=$!; { sleep "$2"; kill "$try"; } & wait "$try"`
 
-// tryEnv has git say what it does, in English, and heed no setting of the image's, which may
-// send it to another address or by another way.
-var tryEnv = []string{"GIT_TRACE_PACKET=1", "LC_ALL=C", "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=/dev/null"}
+// tryEnv has git say what it does, in English, and heed no setting of the image's or of run_args,
+// which may send it to another address or by another way: a file, a variable that holds
+// settings, or a program that it speaks through.
+var tryEnv = []string{"GIT_TRACE_PACKET=1", "LC_ALL=C", "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=/dev/null",
+	"GIT_CONFIG_COUNT=0", "GIT_CONFIG_PARAMETERS=", "GIT_PROXY_COMMAND="}
 
 // TryAddress is whether what an agent runs on this machine gets a connection to an address,
 // in a box of its own that is gone when this returns. The box has an agent's image, network
@@ -66,7 +69,18 @@ func (l *Local) TryAddress(ctx context.Context, to netip.AddrPort, within time.D
 	name := tryPrefix + hex.EncodeToString(id[:])
 	// It goes by itself, but not at the moment its caller leaves.
 	defer l.endClosed(context.WithoutCancel(ctx), name)
-	res, err := runHost(ctx, l.cli.command(within+tryStarts, l.tryArgv(ctx, name, to, within)...))
+	// MADE FIRST, ALSO FOR A CALLER WHO LEAVES MEANWHILE, and then started. A runtime whose client is
+	// killed while it makes a box makes it all the same, once a removal has found none.
+	made, err := runHost(context.WithoutCancel(ctx), l.cli.command(tryStarts, l.tryArgv(ctx, name, to, within)...))
+	switch {
+	case err != nil:
+		return "", err
+	case ctx.Err() != nil:
+		return "", ctx.Err()
+	case made.ExitCode != 0:
+		return "", tryFailed(made)
+	}
+	res, err := runHost(ctx, l.cli.command(within+tryStarts, "start", "--attach", name))
 	if err != nil {
 		return "", err
 	}
@@ -76,7 +90,7 @@ func (l *Local) TryAddress(ctx context.Context, to netip.AddrPort, within time.D
 // tryArgv is the runtime's command line for the box of a try, which is an agent's
 // ([Local.runArgv]) in all that has to do with its network.
 func (l *Local) tryArgv(ctx context.Context, name string, to netip.AddrPort, within time.Duration) []string {
-	argv := []string{"run", "--name", name, "--init", "--pull", "never"}
+	argv := []string{"create", "--name", name, "--init", "--pull", "never"}
 	argv = append(argv, containerUserArgs(ctx, l.cli)...)
 	argv = append(argv, l.cli.hostAliasArgs()...)
 	if l.opts.Network != "" {
@@ -96,8 +110,13 @@ func (l *Local) tryArgv(ctx context.Context, name string, to netip.AddrPort, wit
 		strconv.Itoa(max(1, int(within/time.Second))))
 }
 
-// killedByTry is what a shell says of a command that ended at SIGTERM, as [tryScript] ends git.
-const killedByTry = 128 + 15
+const (
+	// killedByTry is what a shell says of a command that ended at SIGTERM, as [tryScript] ends git.
+	killedByTry = 128 + 15
+
+	// notConnected is how git says it. A runtime has words like these for its own daemon.
+	notConnected = "fatal: unable to connect to "
+)
 
 // reachOf is what a try came to, by what git said of it.
 func reachOf(res ExecResult) (Reach, error) {
@@ -105,13 +124,16 @@ func reachOf(res ExecResult) (Reach, error) {
 	switch {
 	case strings.Contains(said, "git-upload-pack"): // its request, which it says once it has a connection
 		return Reached, nil
-	case strings.Contains(said, "unable to connect") && strings.Contains(said, "Connection refused"):
+	case strings.Contains(said, notConnected) && strings.Contains(said, "Connection refused"):
 		return TurnedAway, nil
-	case strings.Contains(said, "unable to connect"), res.ExitCode == killedByTry:
+	case strings.Contains(said, notConnected), res.ExitCode == killedByTry:
 		return Unanswered, nil
 	}
-	if said = strings.TrimSpace(said); said == "" {
-		said = "it said nothing"
-	}
-	return "", fmt.Errorf("sandbox: a box that was to try an address ended with exit status %d: %w", res.ExitCode, errors.New(said))
+	return "", tryFailed(res)
+}
+
+// tryFailed is that a try ended with res, which says nothing of the address.
+func tryFailed(res ExecResult) error {
+	return fmt.Errorf("sandbox: a box that was to try an address ended with exit status %d: %s", res.ExitCode,
+		cmp.Or(strings.TrimSpace(res.Stderr), "it said nothing"))
 }
