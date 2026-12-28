@@ -94,7 +94,8 @@ type Audience struct {
 
 	// Project is where the message names the project it is about, and Space the page
 	// space. Each names the lead of the unit, or the seat, that has it in the
-	// company, and nobody where two could be meant.
+	// company, and nobody where two could be meant. It hears of this event, and is no
+	// follower by it.
 	Project Value
 	Space   Value
 

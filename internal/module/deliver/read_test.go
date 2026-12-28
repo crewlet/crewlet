@@ -316,14 +316,14 @@ func TestALeadIsNamedByWhatTheirUnitHas(t *testing.T) {
 		want []deliver.Wake
 	}{
 		"a project an agent leads": {issue + `"project": {"key": "ENG"}}`,
-			[]deliver.Wake{{Handle: "ben", Because: "It is in your unit's project", Joins: true}}},
+			[]deliver.Wake{{Handle: "ben", Because: "It is in your unit's project"}}},
 		"one a person leads": {issue + `"project": {"key": "OPS"}}`, nil},
 		"one nobody has":     {issue + `"project": {"key": "WEB"}}`, nil},
 		"no project":         {issue + `"issue": {"title": "New"}}`, nil},
 		"one somebody is on": {issue + `"project": {"key": "ENG"}, "issue": {"assignees": [{"id": 101}]}}`,
 			[]deliver.Wake{{Handle: "ana", Because: "You were assigned", Waits: true, Joins: true}}},
 		"a page space, and not the project of its name": {`{"type": "page", "page": {"space": {"key": "ENG"}}}`,
-			[]deliver.Wake{{Handle: "cleo", Because: "It is in your unit's space", Joins: true}}},
+			[]deliver.Wake{{Handle: "cleo", Because: "It is in your unit's space"}}},
 	} {
 		if got := read(t, tracker(t).Webhook, c.body).Wakes(company); !reflect.DeepEqual(got, c.want) {
 			t.Errorf("%s: got %+v, want %+v", name, got, c.want)
