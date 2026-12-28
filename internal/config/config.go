@@ -335,7 +335,7 @@ func at(parent Path, fields string) Path {
 }
 
 // field is a path from the document root, for the rules that name a fixed
-// place (field("integrations.gitlab.url")).
+// place (field("integrations.github.url")).
 func field(fields string) Path { return at(nil, fields) }
 
 // entry extends a path with one MAP KEY, verbatim: a provider name, an MCP

@@ -48,13 +48,6 @@ func (m *missed) Credential() string {
 
 func (m *missed) Pace() time.Duration { return m.of.Module.Webhook.Missed.Pace }
 
-// Synchronous is false: of a vendor that waits for what it is answered, the program says it.
-func (m *missed) Synchronous() bool { return false }
-
-// Wake is the program's to do, which knows what switches a webhook on: at every pass, and
-// before it has a delivery sent again.
-func (m *missed) Wake(context.Context) (bool, error) { return false, nil }
-
 func (m *missed) Failed(ctx context.Context) ([]redeliver.Failure, error) {
 	since := time.Now().Add(-m.of.Module.Webhook.Missed.Horizon)
 	tries, err := m.asker.Missed(ctx, m.agent, m.address, since)
@@ -66,6 +59,8 @@ func (m *missed) Failed(ctx context.Context) ([]redeliver.Failure, error) {
 	return slices.DeleteFunc(owed, func(f redeliver.Failure) bool { return f.At.Before(since) }), nil
 }
 
+// Redeliver has the program send it again, which first switches a webhook on that its vendor
+// stopped calling, and says whether it was taken where the vendor tells.
 func (m *missed) Redeliver(ctx context.Context, f redeliver.Failure) error {
 	seal, err := m.seal()
 	if err != nil {

@@ -134,14 +134,6 @@ export const STORIES: Record<string, ToolStory> = {
     identity: "Each agent acts through its own GitHub App.",
     byHand: [{ text: "Create and install one app per agent. GitHub has no API for it." }],
   },
-  gitlab: {
-    does: [
-      "Open and review merge requests",
-      "Follow pipelines on their own work",
-      "Work in every project of your group",
-    ],
-    identity: "Crewlet makes a service account for each agent in your group.",
-  },
   atlassian: {
     does: [
       "Work Jira issues they are assigned",

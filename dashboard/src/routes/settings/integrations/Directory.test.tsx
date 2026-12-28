@@ -38,16 +38,16 @@ class InertWebSocket {
   close(): void {}
 }
 
-const expiring = "The GitLab admin token expires in 3 days.";
+const expiring = "The Meta Ads Manager key expires in 3 days.";
 
 /**
- * GitLab connected with its admin token about to lapse, AWS connected and
+ * Meta Ads Manager connected with its admin token about to lapse, AWS connected and
  * working, Confluence connected without Jira, and everything else not in use.
  */
 const answer: IntegrationsAnswer = {
   integrations: [
     {
-      key: "gitlab",
+      key: "meta_ads",
       configured: true,
       inbound: 4,
       reconcile: {
@@ -68,12 +68,12 @@ const answer: IntegrationsAnswer = {
   ],
   tools: [
     {
-      key: "gitlab",
-      surfaces: ["gitlab"],
+      key: "meta_ads",
+      surfaces: ["meta_ads"],
       state: "attention",
       label: "Credential expiring",
       reason: expiring,
-      surface: "gitlab",
+      surface: "meta_ads",
     },
     { key: "aws", surfaces: ["aws"], state: "connected", label: "Connected", reason: "" },
     {
@@ -119,7 +119,7 @@ function tool(key: string, configured = false): SetupToolState {
 
 const listing = {
   tools: [
-    { ...tool("gitlab", true), can_provision: true },
+    { ...tool("meta_ads", true), can_provision: true },
     tool("aws", true),
     tool("confluence", true),
     ...["slack", "atlassian", "jira", "github", "google_cloud", "ssh"].map((k) => tool(k)),
@@ -315,7 +315,7 @@ test("the directory groups by need, with Crewlet's own service first in each", a
     ["Chat", ["Chatlet (Crewlet)", "Slack"]],
     ["Work tracking", ["Worklet (Crewlet)", "Jira (Atlassian)"]],
     ["Docs and knowledge", ["Doclet (Crewlet)", "Confluence (Atlassian)"]],
-    ["Code", ["Gitlet (Crewlet)", "GitHub", "GitLab"]],
+    ["Code", ["Gitlet (Crewlet)", "GitHub"]],
     ["Cloud and Infrastructure", ["AWS", "Google", "Google Cloud", "SSH"]],
     ["Mobile apps", ["Google Play"]],
     ["Advertising", ["Google Ads", "Meta Ads Manager", "Apple Ads"]],
@@ -336,7 +336,7 @@ test("each line carries its own state, and a product only its own", async () => 
   expect(screen.getByRole("link", { name: "Add integration" }).getAttribute("href")).toBe(
     "#/company/integrations/store",
   );
-  expect((await line(/GitLab/)).textContent).toContain("Needs attention");
+  expect((await line(/Meta Ads Manager/)).textContent).toContain("Needs attention");
   expect((await line(/Worklet/)).textContent).toContain("In use");
   expect((await line(/Chatlet/)).textContent).toContain("In use");
 });
@@ -345,7 +345,7 @@ test("each line carries its own state, and a product only its own", async () => 
 // (the relay and Atlassian select Jira's line) or a service.
 test("an address selects its line, Atlassian and its relay on Jira's", async () => {
   for (const [kind, name] of [
-    ["gitlab", /GitLab/],
+    ["meta_ads", /Meta Ads Manager/],
     ["atlassian", /^Jira/],
     ["forge", /^Jira/],
     ["confluence", /Confluence/],
@@ -365,9 +365,9 @@ test("the summary lists what needs a look and links to each app", async () => {
   mount(ADMIN);
   expect(await screen.findByText(expiring)).toBeTruthy();
   const tile = screen.getByText(expiring).closest(".int-issue") as HTMLElement;
-  const open = within(tile).getByRole("link", { name: "Replace key GitLab" });
+  const open = within(tile).getByRole("link", { name: "Replace key Meta Ads Manager" });
   expect(open.textContent).toBe("Replace key");
-  expect(open.getAttribute("href")).toBe("#/company/integrations/gitlab?edit=key");
+  expect(open.getAttribute("href")).toBe("#/company/integrations/meta_ads?edit=key");
 });
 
 // ON A PHONE THE BARE ADDRESS LEADS WITH WHAT NEEDS A LOOK, then the
@@ -473,14 +473,24 @@ test("the home shows only what is in use, each a compact card with one action", 
   mount(ADMIN);
   const inUse = await screen.findByRole("region", { name: /^In use/ });
   const names = [...inUse.querySelectorAll(".int-tile-link")].map((a) => a.textContent);
-  expect(names).toEqual(["Chatlet", "Worklet", "Doclet", "Confluence", "Gitlet", "GitLab", "AWS"]);
+  expect(names).toEqual([
+    "Chatlet",
+    "Worklet",
+    "Doclet",
+    "Confluence",
+    "Gitlet",
+    "AWS",
+    "Meta Ads Manager",
+  ]);
   for (const card of inUse.querySelectorAll(".crewlet-catalog-tile")) {
     expect(card.className).toContain("crewlet-catalog-tile--compact");
   }
-  const gitlab = within(inUse).getByRole("link", { name: "GitLab" }).closest("li") as HTMLElement;
+  const ads = within(inUse)
+    .getByRole("link", { name: "Meta Ads Manager" })
+    .closest("li") as HTMLElement;
   expect(
-    within(gitlab).getByRole("link", { name: "Replace key GitLab" }).getAttribute("href"),
-  ).toBe("#/company/integrations/gitlab?edit=key");
+    within(ads).getByRole("link", { name: "Replace key Meta Ads Manager" }).getAttribute("href"),
+  ).toBe("#/company/integrations/meta_ads?edit=key");
   // THE COUNT BESIDE IN USE is of every card under it, the services included.
   expect(within(inUse).getAllByRole("heading")[0]!.textContent).toBe("In use 7");
 });
@@ -507,7 +517,7 @@ test("a service's state and an app's are drawn the same way, tile and row", asyn
 });
 
 // EVERY CARD'S ACTION NAMES ITS CARD: a reader listing the links in In use
-// meets "Open Worklet" and "Replace key GitLab", never a column of
+// meets "Open Worklet" and "Replace key Meta Ads Manager", never a column of
 // "Open". Mutation: drop the action's aria-label and the names repeat.
 test("each card's action is named for its app, and no two share a name", async () => {
   mount(ADMIN);
@@ -528,13 +538,15 @@ test("each card's action is named for its app, and no two share a name", async (
 // A FIX LANDS ON ITS FORM'S OWN ADDRESS, which stays: a reload or a copied
 // link opens the same form, inside the Settings tab under the page's header.
 test("an address naming a form opens it in place, and keeps it", async () => {
-  location.hash = "#/company/integrations/gitlab?edit=key";
+  location.hash = "#/company/integrations/meta_ads?edit=key";
   mount(ADMIN, ROUTED);
-  expect(await screen.findByRole("form", { name: "Replace the GitLab key" })).toBeTruthy();
-  expect(screen.getByRole("heading", { level: 2, name: "GitLab" })).toBeTruthy();
+  expect(
+    await screen.findByRole("form", { name: "Replace the Meta Ads Manager key" }),
+  ).toBeTruthy();
+  expect(screen.getByRole("heading", { level: 2, name: "Meta Ads Manager" })).toBeTruthy();
   expect(screen.getByRole("tab", { name: "Settings", selected: true })).toBeTruthy();
   await settled();
-  expect(location.hash).toBe("#/company/integrations/gitlab?edit=key");
+  expect(location.hash).toBe("#/company/integrations/meta_ads?edit=key");
 });
 
 // A FIX FOLLOWED FROM THE HOME OPENS ITS FORM: the page stays mounted while
@@ -542,38 +554,44 @@ test("an address naming a form opens it in place, and keeps it", async () => {
 test("a fix followed from the home opens its form on the app's page", async () => {
   mount(ADMIN, ROUTED);
   const inUse = await screen.findByRole("region", { name: /^In use/ });
-  const gitlab = within(inUse).getByRole("link", { name: "GitLab" }).closest("li") as HTMLElement;
-  location.hash = within(gitlab)
+  const ads = within(inUse)
+    .getByRole("link", { name: "Meta Ads Manager" })
+    .closest("li") as HTMLElement;
+  location.hash = within(ads)
     .getByRole("link", { name: /^Replace key/ })
     .getAttribute("href")!;
-  expect(await screen.findByRole("form", { name: "Replace the GitLab key" })).toBeTruthy();
+  expect(
+    await screen.findByRole("form", { name: "Replace the Meta Ads Manager key" }),
+  ).toBeTruthy();
 });
 
 // COMING BACK THROUGH THE LIST LANDS ON THE PAGE, not the form: the list links
 // the bare address, which for a working app is its Agents tab.
 test("coming back to an app through the list does not reopen its form", async () => {
-  location.hash = "#/company/integrations/gitlab?edit=key";
+  location.hash = "#/company/integrations/meta_ads?edit=key";
   mount(ADMIN, ROUTED);
-  expect(await screen.findByRole("form", { name: "Replace the GitLab key" })).toBeTruthy();
+  expect(
+    await screen.findByRole("form", { name: "Replace the Meta Ads Manager key" }),
+  ).toBeTruthy();
   location.hash = (await line(/AWS/)).getAttribute("href")!;
   expect(await screen.findByRole("heading", { level: 2, name: "AWS" })).toBeTruthy();
-  location.hash = (await line(/GitLab/)).getAttribute("href")!;
-  expect(await screen.findByRole("heading", { level: 2, name: "GitLab" })).toBeTruthy();
+  location.hash = (await line(/Meta Ads Manager/)).getAttribute("href")!;
+  expect(await screen.findByRole("heading", { level: 2, name: "Meta Ads Manager" })).toBeTruthy();
   expect(screen.getByRole("tab", { name: /Agents/, selected: true })).toBeTruthy();
-  expect(screen.queryByRole("form", { name: "Replace the GitLab key" })).toBeNull();
+  expect(screen.queryByRole("form", { name: "Replace the Meta Ads Manager key" })).toBeNull();
 });
 
 // EACH TAB IS AN ADDRESS: a tab pressed is written into the address (so Back,
 // a reload and a copied link land on it), and an address naming a tab opens
 // on it. Mutation: hold the tab in state again and the address never moves.
 test("each tab of an app's page has its own address", async () => {
-  location.hash = "#/company/integrations/gitlab?tab=activity";
+  location.hash = "#/company/integrations/meta_ads?tab=activity";
   mount(ADMIN, ROUTED);
   expect(await screen.findByRole("tab", { name: "Activity", selected: true })).toBeTruthy();
   fireEvent.click(screen.getByRole("tab", { name: "Settings" }));
-  await waitFor(() => expect(location.hash).toBe("#/company/integrations/gitlab?tab=settings"));
+  await waitFor(() => expect(location.hash).toBe("#/company/integrations/meta_ads?tab=settings"));
   expect(await screen.findByRole("tab", { name: "Settings", selected: true })).toBeTruthy();
-  location.hash = "#/company/integrations/gitlab?tab=agents";
+  location.hash = "#/company/integrations/meta_ads?tab=agents";
   expect(await screen.findByRole("tab", { name: /Agents/, selected: true })).toBeTruthy();
 });
 
@@ -582,25 +600,25 @@ test("each tab of an app's page has its own address", async () => {
 // the tab's read view. Mutation: draw the form in place of the page again and
 // the tabs are gone.
 test("Edit settings opens the form inside the Settings tab, and Cancel returns to it", async () => {
-  location.hash = "#/company/integrations/gitlab?tab=settings";
+  location.hash = "#/company/integrations/meta_ads?tab=settings";
   mount(ADMIN, ROUTED);
   fireEvent.click(await screen.findByRole("button", { name: "Edit settings" }));
-  expect(await screen.findByRole("form", { name: "GitLab settings" })).toBeTruthy();
-  expect(screen.getByRole("heading", { level: 2, name: "GitLab" })).toBeTruthy();
+  expect(await screen.findByRole("form", { name: "Meta Ads Manager settings" })).toBeTruthy();
+  expect(screen.getByRole("heading", { level: 2, name: "Meta Ads Manager" })).toBeTruthy();
   expect(screen.getByRole("tab", { name: "Settings", selected: true })).toBeTruthy();
   expect(screen.getByRole("tab", { name: /Agents/ })).toBeTruthy();
-  expect(location.hash).toBe("#/company/integrations/gitlab?edit=settings");
+  expect(location.hash).toBe("#/company/integrations/meta_ads?edit=settings");
   fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
-  await waitFor(() => expect(location.hash).toBe("#/company/integrations/gitlab?tab=settings"));
-  expect(screen.queryByRole("form", { name: "GitLab settings" })).toBeNull();
+  await waitFor(() => expect(location.hash).toBe("#/company/integrations/meta_ads?tab=settings"));
+  expect(screen.queryByRole("form", { name: "Meta Ads Manager settings" })).toBeNull();
   expect(await screen.findByRole("button", { name: "Edit settings" })).toBeTruthy();
 });
 
-/** The listing with GitLab's own connection set but not finished. */
+/** The listing with Meta Ads Manager's own connection set but not finished. */
 const unfinished = {
   ...listing,
   tools: listing.tools.map((t) =>
-    t.key === "gitlab" ? { ...t, satisfied: false, form_complete: false } : t,
+    t.key === "meta_ads" ? { ...t, satisfied: false, form_complete: false } : t,
   ),
 } as unknown as SetupListing;
 
@@ -609,7 +627,7 @@ const unfinished = {
 // Mutation: close the form at once on an unfinished connection and the page
 // lands back on the form.
 test("saving the last answer of an unfinished connection lands on Agents", async () => {
-  location.hash = "#/company/integrations/gitlab";
+  location.hash = "#/company/integrations/meta_ads";
   // THE READ AFTER THE SAVE STILL PREDATES IT, as an engine's may; the next has it.
   let after = -1;
   const setup = {
@@ -620,34 +638,34 @@ test("saving the last answer of an unfinished connection lands on Agents", async
     },
   };
   mount(ADMIN, ROUTED, BUILT_IN, setup);
-  const form = await screen.findByRole("form", { name: "GitLab settings" });
+  const form = await screen.findByRole("form", { name: "Meta Ads Manager settings" });
   fireEvent.change(within(form).getByLabelText(/Admin token/), { target: { value: "glpat-new" } });
   after = 0;
   fireEvent.click(within(form).getByRole("button", { name: "Save" }));
-  await waitFor(() => expect(location.hash).toBe("#/company/integrations/gitlab"));
+  await waitFor(() => expect(location.hash).toBe("#/company/integrations/meta_ads"));
   expect(await screen.findByRole("tab", { name: /Agents/, selected: true })).toBeTruthy();
-  expect(screen.queryByRole("form", { name: "GitLab settings" })).toBeNull();
+  expect(screen.queryByRole("form", { name: "Meta Ads Manager settings" })).toBeNull();
 });
 
 // AN UNFINISHED CONNECTION LEADS WITH ITS SETUP: the bare address opens the
 // form (written into the address), and its Agents tab says what is next
 // rather than offering agents it cannot give access to yet.
 test("an unfinished connection opens on its form, and its Agents tab leads with the next step", async () => {
-  location.hash = "#/company/integrations/gitlab";
+  location.hash = "#/company/integrations/meta_ads";
   mount(ADMIN, ROUTED, BUILT_IN, { status: 200, body: unfinished });
-  expect(await screen.findByRole("form", { name: "GitLab settings" })).toBeTruthy();
-  await waitFor(() => expect(location.hash).toBe("#/company/integrations/gitlab?edit=settings"));
-  location.hash = "#/company/integrations/gitlab?tab=agents";
-  expect(await screen.findByText("Finish setting up GitLab")).toBeTruthy();
-  expect(screen.queryByRole("form", { name: "GitLab settings" })).toBeNull();
+  expect(await screen.findByRole("form", { name: "Meta Ads Manager settings" })).toBeTruthy();
+  await waitFor(() => expect(location.hash).toBe("#/company/integrations/meta_ads?edit=settings"));
+  location.hash = "#/company/integrations/meta_ads?tab=agents";
+  expect(await screen.findByText("Finish setting up Meta Ads Manager")).toBeTruthy();
+  expect(screen.queryByRole("form", { name: "Meta Ads Manager settings" })).toBeNull();
   expect(screen.queryByRole("table")).toBeNull();
 });
 
-/** GitLab connected, with one agent turned on and waiting on a step of its own. */
+/** Meta Ads Manager connected, with one agent turned on and waiting on a step of its own. */
 const waitingAgent = {
   ...listing,
   tools: listing.tools.map((t) =>
-    t.key === "gitlab"
+    t.key === "meta_ads"
       ? {
           ...t,
           seats_required: true,
@@ -673,16 +691,16 @@ const waitingAgent = {
 // Mutation: read a waiting agent as an unfinished connection and the form
 // opens, the callout says "Finish setting up" and the table goes.
 test("a working connection with an agent waiting lists its agents and counts the one waiting", async () => {
-  location.hash = "#/company/integrations/gitlab";
+  location.hash = "#/company/integrations/meta_ads";
   mount(ADMIN, ROUTED, BUILT_IN, { status: 200, body: waitingAgent }, undefined, {
     access: () => awsAnswer(),
   });
-  expect(await screen.findByText("1 agent can't act on GitLab yet")).toBeTruthy();
+  expect(await screen.findByText("1 agent can't act on Meta Ads Manager yet")).toBeTruthy();
   expect(screen.getByText(/SRE Lead has a step left, on its row below/)).toBeTruthy();
   expect(await screen.findByRole("table")).toBeTruthy();
-  expect(screen.queryByText("Finish setting up GitLab")).toBeNull();
-  expect(screen.queryByRole("form", { name: "GitLab settings" })).toBeNull();
-  expect(location.hash).toBe("#/company/integrations/gitlab");
+  expect(screen.queryByText("Finish setting up Meta Ads Manager")).toBeNull();
+  expect(screen.queryByRole("form", { name: "Meta Ads Manager settings" })).toBeNull();
+  expect(location.hash).toBe("#/company/integrations/meta_ads");
 });
 
 // A HOME WITH NOTHING IN USE says so and points at the list.
@@ -696,28 +714,30 @@ test("a company with nothing in use is told to pick from the list", async () => 
 // asks for. Replace key opens the settings form in place inside the Settings
 // tab, saying why, with the header, the tabs and the directory still there.
 test("an app's page offers Replace key, which opens its form in the Settings tab", async () => {
-  location.hash = "#/company/integrations/gitlab";
+  location.hash = "#/company/integrations/meta_ads";
   mount(ADMIN, ROUTED);
-  expect(await screen.findByRole("heading", { level: 2, name: "GitLab" })).toBeTruthy();
+  expect(await screen.findByRole("heading", { level: 2, name: "Meta Ads Manager" })).toBeTruthy();
   expect(screen.getByRole("tab", { name: /Agents/, selected: true })).toBeTruthy();
-  fireEvent.click(await screen.findByRole("button", { name: "Replace key GitLab" }));
-  expect(await screen.findByRole("form", { name: "Replace the GitLab key" })).toBeTruthy();
+  fireEvent.click(await screen.findByRole("button", { name: "Replace key Meta Ads Manager" }));
+  expect(
+    await screen.findByRole("form", { name: "Replace the Meta Ads Manager key" }),
+  ).toBeTruthy();
   expect(screen.getByRole("tab", { name: "Settings", selected: true })).toBeTruthy();
-  expect(location.hash).toBe("#/company/integrations/gitlab?edit=key");
-  expect(await line(/GitLab/)).toBeTruthy();
+  expect(location.hash).toBe("#/company/integrations/meta_ads?edit=key");
+  expect(await line(/Meta Ads Manager/)).toBeTruthy();
 });
 
 // CHECK NOW SITS AT THE FAR END OF THE TAB ROW, beside the tabs and never
 // among them, on every tab of a connected app, and asks the loop to look.
 test("Check now sits beside the tabs on every tab, and asks the loop to look", async () => {
-  const { fetched } = mount(ADMIN, "gitlab");
-  const tabs = await screen.findByRole("tablist", { name: "GitLab sections" });
+  const { fetched } = mount(ADMIN, "meta_ads");
+  const tabs = await screen.findByRole("tablist", { name: "Meta Ads Manager sections" });
   const check = await screen.findByRole("button", { name: "Check now" });
   expect(tabs.contains(check)).toBe(false);
   fireEvent.click(screen.getByRole("tab", { name: /Activity/ }));
   expect(screen.getByRole("button", { name: "Check now" })).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Check now" }));
-  await waitFor(() => expect(fetched).toContain("POST /setup/integrations/gitlab/check"));
+  await waitFor(() => expect(fetched).toContain("POST /setup/integrations/meta_ads/check"));
   // THE BUTTON'S OWN BUSY STATE IS THE ANSWER: nothing is said beside it
   // unless the loop refused.
   await waitFor(() =>
@@ -744,7 +764,7 @@ test.each([
     "a pass is running",
   ],
 ])("Check now %s answer refused says who refused it", async (_whose, check, said) => {
-  mount(ADMIN, "gitlab", BUILT_IN, undefined, undefined, { check });
+  mount(ADMIN, "meta_ads", BUILT_IN, undefined, undefined, { check });
   fireEvent.click(await screen.findByRole("button", { name: "Check now" }));
   expect(await screen.findByText(said)).toBeTruthy();
   expect(screen.queryByText(/^Refused\.$|Service Unavailable/)).toBeNull();
@@ -762,11 +782,11 @@ test("the Agents tab counts the agents that are on", async () => {
   expect(within(tab).queryByText("3")).toBeNull();
 });
 
-// THE COUNT AND THE ATTENTION DOT ARE TWO FACTS: GitLab has an issue, so its
+// THE COUNT AND THE ATTENTION DOT ARE TWO FACTS: Meta Ads Manager has an issue, so its
 // tab carries the dot, and still counts the one agent that is on, before it.
 // Mutation: let the marker stand in for the count and the "1" goes.
 test("an Agents tab that needs attention still counts the agents that are on", async () => {
-  mount(ADMIN, "gitlab", BUILT_IN, undefined, undefined, { access: () => awsAnswer() });
+  mount(ADMIN, "meta_ads", BUILT_IN, undefined, undefined, { access: () => awsAnswer() });
   const tab = await screen.findByRole("tab", { name: /Agents/ });
   const count = await within(tab).findByText("1");
   const dot = tab.querySelector(".crewlet-tabs__marker--warning");
@@ -983,9 +1003,11 @@ test("a managed document holds Connect and keeps Replace key", async () => {
   expect(screen.queryByRole("form")).toBeNull();
   cleanup();
 
-  mount(managed, "gitlab");
-  fireEvent.click(await screen.findByRole("button", { name: "Replace key GitLab" }));
-  expect(await screen.findByRole("form", { name: "Replace the GitLab key" })).toBeTruthy();
+  mount(managed, "meta_ads");
+  fireEvent.click(await screen.findByRole("button", { name: "Replace key Meta Ads Manager" }));
+  expect(
+    await screen.findByRole("form", { name: "Replace the Meta Ads Manager key" }),
+  ).toBeTruthy();
 });
 
 // AN ADMIN THE ENGINE REFUSES `/setup` is told what it takes, and every form
@@ -1009,7 +1031,7 @@ test("a refused setup listing names the access it takes and holds every form act
 test("a reader without Admin is shown the services and asked nothing an Admin's", async () => {
   const { asked, fetched } = mount(MEMBER);
   expect((await line(/Worklet/)).textContent).toContain("In use");
-  expect((await line(/GitLab/)).textContent).toBe("GitLab");
+  expect((await line(/Meta Ads Manager/)).textContent).toBe("Meta Ads Manager");
   // NO HINT to connect what an Admin connects.
   expect(screen.queryByText(CONNECT_HINT)).toBeNull();
   expect(screen.getByText("Admins connect and manage apps")).toBeTruthy();
@@ -1087,7 +1109,7 @@ test("a service run elsewhere says what replaces it and asks nothing of it", asy
     "#/company/integrations/jira",
   );
   // The connections are known once the directory says how one of them is.
-  expect((await line(/GitLab/)).textContent).toContain("Needs attention");
+  expect((await line(/Meta Ads Manager/)).textContent).toContain("Needs attention");
   expect(screen.queryByText(/is not connected\.$/)).toBeNull();
   expect(asked).not.toContain("work_projects");
 });
@@ -1379,8 +1401,8 @@ test("an Admin is offered Gitlet's settings beside its way in", async () => {
   expect(screen.getByRole("link", { name: "Open Gitlet" })).toBeTruthy();
 });
 
-// NOTHING IS IN GITLET'S PLACE: GitHub and GitLab are integrations a seat
-// calls, never a host, so Gitlet off says Crewlet hosts none of the code
+// NOTHING IS IN GITLET'S PLACE: a code host outside is an integration a seat
+// calls, never a host the engine runs, so Gitlet off says Crewlet hosts none of the code
 // rather than "nothing does this" for a company that keeps it on GitHub.
 // Mutation: send Gitlet off through the replacement's sentences and the page
 // says "Nothing does this for your company".

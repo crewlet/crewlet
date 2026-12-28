@@ -53,9 +53,10 @@
 // # Credentials fetched while an agent works
 //
 // A kept value with a request of its own (`issued`) is fetched when something
-// first needs it, held in memory for as long as it serves, and never sealed or
-// logged. It is held for what it was fetched with, so a key a person replaced is
-// not outlived by what the old one fetched.
+// first needs it, held in memory for as long as it serves, never logged, and sealed
+// only where that request spends what it asks with (below). It is held for what it
+// was fetched with, so a key a person replaced is not outlived by what the old one
+// fetched.
 //
 // ONE IS HELD FOR ALL WHO USE IT on this node: these requests, a tool server and
 // an agent's box ([Caller.Issue]). Some vendors end the last credential as they
@@ -63,4 +64,19 @@
 // clear no to the next fetch ends one before its time ([TakesAway]): one that did
 // not answer said nothing of what it gave before, nor did one that says no to an
 // agent whose last change it is still applying ([Early]).
+//
+// # One that is fetched with a value that works once
+//
+// Some vendors trade a refresh token for a credential and the next refresh token, and end
+// the one they were asked with ([module.Issued.Next]). Two nodes that ask at once, or one
+// that loses the answer, then leave the company with neither. So ONE NODE ASKS AT A TIME,
+// as ADR-0075 has it for the engine's own grants, and what came is sealed as one text, the
+// credential and what to ask with next, before anything goes out with it ([Keeper]).
+// Whoever waited meanwhile reads it there and asks nobody.
+//
+// WHAT A PERSON PASTES ANEW IS A NEW BEGINNING, whatever is kept: the text says which
+// pasted value it began with. A refused request brings one renewal for the fleet, by the
+// first who finds that the credential it went out with is still the one that is kept. And
+// NO TEST USES A VALUE UP: a caller without a keeper, which looks at what nobody saved,
+// fetches nothing with one, and what proves it is the pass after the save ([Caller.Ready]).
 package call

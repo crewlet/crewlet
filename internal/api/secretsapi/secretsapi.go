@@ -639,7 +639,7 @@ type revealRequest struct {
 // revealMany serves POST /secrets/reveal — `values` for each name held,
 // `missing` for each nothing holds. IT IS THE BREAK-GLASS READ, AND NOTHING
 // LESS. A CLI run resolving a company document through a running node
-// (`crewlet gitlab provision`, `crewlet llm`) reads the variables its command
+// (`crewlet github provision`, `crewlet llm`) reads the variables its command
 // reads; one `GET /secrets/{name}?reveal=true` each would be a decision, a log
 // line and a round trip per credential. So it is mounted on `secrets.reveal`
 // itself (admin, a person present, a recent proof), decided before the body is

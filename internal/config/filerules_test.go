@@ -499,9 +499,9 @@ roles:
   - name: Dev
     handle: dev
     sandbox:
-      env: {GITLAB_TOKEN: "${DEV_GITLAB_TOKEN}"}
-      optional_keys: [DEV_GITLAB_TOKEN]
-`, "roles[0].sandbox.optional_keys[0]", "(GITLAB_TOKEN)"},
+      env: {GITHUB_TOKEN: "${DEV_GITHUB_TOKEN}"}
+      optional_keys: [DEV_GITHUB_TOKEN]
+`, "roles[0].sandbox.optional_keys[0]", "(GITHUB_TOKEN)"},
 		{"a provider-wide step naming no file of its own", head + `
     setup:
       - name: npm
@@ -598,7 +598,7 @@ func TestEveryBlockAVendorReadsIsInTheTable(t *testing.T) {
 	// key is one of these.
 	for _, block := range []string{
 		org.MCPEnvAtlassian, org.MCPEnvConfluence,
-		org.MCPEnvGitHub, org.MCPEnvGitLab, org.MCPEnvJira,
+		org.MCPEnvGitHub, org.MCPEnvJira,
 	} {
 		if !slices.Contains(table, block) {
 			t.Errorf("%q is read by a vendor package and is not in the table, "+
@@ -608,8 +608,8 @@ func TestEveryBlockAVendorReadsIsInTheTable(t *testing.T) {
 	}
 	// AND NOTHING ELSE IS IN IT. A block in the table that nothing reads is
 	// a hole in the rule: it admits a key that is as inert as any typo.
-	if len(table) != 5 {
-		t.Errorf("the table holds %d blocks, want the five the engine reads: %v",
+	if len(table) != 4 {
+		t.Errorf("the table holds %d blocks, want the four the engine reads: %v",
 			len(table), table)
 	}
 }

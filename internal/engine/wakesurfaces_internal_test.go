@@ -30,7 +30,6 @@ import (
 	"github.com/crewlet/crewlet/internal/emailwake"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/github"
-	"github.com/crewlet/crewlet/internal/gitlab"
 	"github.com/crewlet/crewlet/internal/gitlet"
 	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/jira"
@@ -164,11 +163,6 @@ func wakeSurfaces() map[string]wakeSurface {
 				"event_type": github.CommentMention, "repo": "acme/api", "issue_number": "3",
 				notify.BodySourceField: string(provenance.SourceWorkComment),
 				notify.BodyAuthorField: "mallory",
-			}), provenance.SourceWorkComment},
-		gitlab.Backend: {gitlabPrompt(), routedWake(gitlab.Backend, gitlabPrompt(),
-			gitlab.NoteMention, map[string]string{
-				"event_type": gitlab.NoteMention, "project": "nimbus/api", "mr_iid": "42",
-				notify.BodySourceField: string(provenance.SourceWorkComment),
 			}), provenance.SourceWorkComment},
 		jira.Backend: {jiraPrompt(), routedWake(jira.Backend, jiraPrompt(),
 			"comment_created", map[string]string{

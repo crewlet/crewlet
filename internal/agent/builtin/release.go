@@ -42,7 +42,7 @@ import (
 // handed back to the run, which deploys with its own tools (Crewlet has no deploy
 // path), bound to the digest of the commit, changes, environment and rollback. A
 // delegate's allow needs every condition [ReleaseDeps.unmet] reads. No host that
-// records no approval of one commit, as GitLab: nothing binds an allow to a head.
+// records no approval of one commit: nothing binds an allow to a head.
 
 // The release tools' names, each its authority row's action.
 const (

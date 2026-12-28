@@ -217,15 +217,11 @@ JetStream server) and its store is two local files it creates, so `crewlet run`
 in an empty directory is a working company, with no broker to operate and no DSN
 to set.
 
-The Docker stack is for the **self-hostable integration**, GitLab, behind its
-own compose profile with a bootstrap script that stands it up. `make gitlab-up`
-is the profile and its script in one step, and takes `COMPANY=` to provision
-that config's seats in the same run. The bundled example needs none of it: its
-chat, tracker, wiki and code are the engine's own, so it runs from the binary
-alone. To try a vendor, add its blocks to a copy of the example as its page
-shows; the GitLab profile needs a config that declares `integrations.gitlab`. Jira and Confluence have no
-profile, since a compose file cannot stand Atlassian up. See
-[docs/integrations/](docs/integrations/).
+The engine needs no Docker either: `docker-compose.yml` holds one S3-compatible
+object store, behind a profile, for running the engine's files on the `s3`
+backend. The bundled example's chat, tracker, wiki and code are the engine's
+own, so it runs from the binary alone. To try a vendor, add its blocks to a copy
+of the example as its page shows. See [docs/integrations/](docs/integrations/).
 
 ## Running tests and lint
 
@@ -2284,7 +2280,7 @@ Required, and drawn from this set:
 
 The scope names the **component** changed. For code that is the package
 directory under `internal/` (`agent`, `api`, `authz`, `coord`, `engine`,
-`gitlab`, `iam`, `knowledge`, `mcp`, `notify`, `queue`, `sandbox`,
+`github`, `iam`, `knowledge`, `mcp`, `notify`, `queue`, `sandbox`,
 `schedule`, `seat`, `secrets`, `store`, `tools`, and so on). Two scopes use the
 name people use: `dashboard` (its source in `dashboard/` and the build outputs
 under `static/`) and `cli` (`cmd/crewlet/`). Outside `internal/`, scope by

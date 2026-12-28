@@ -62,10 +62,10 @@ type OrgRaise struct {
 func (r OrgRaise) Field() string { return "integrations." + r.Lane + "." + r.Name }
 
 // seatLevelFields is every field of a seat block that says its level. A lane's
-// are read together: GitLab holds a default role or a custom one, Confluence a
+// are read together: Confluence holds a
 // space role or space permissions, Google Analytics narrows operate by `role`.
 var seatLevelFields = []string{
-	"level", "role", "access_level", "member_role_id", "project_role", "space_role", "operations",
+	"level", "role", "project_role", "space_role", "operations",
 }
 
 // absence is what an empty list of a seat block reaches.
@@ -84,7 +84,6 @@ const (
 var seatListAbsence = map[string]absence{
 	"github.permissions": reachesNothing,
 	"github.repos":       reachesEverything,
-	"gitlab.projects":    reachesEverything,
 	// Every project or space the company names, once a role is held there.
 	"jira.projects":     reachesEverything,
 	"confluence.spaces": reachesEverything,
@@ -341,18 +340,6 @@ func widens(lane string, empty absence, held, now []string) bool {
 // the one was holds, cannot be shown to be lower.
 func levelRaised(was, is *Role, lane string) bool {
 	switch lane {
-	case "gitlab":
-		w, i := orZero(was.Integrations.GitLab), orZero(is.Integrations.GitLab)
-		// A CUSTOM ROLE HAS NO PLACE among the default ones, and no level at
-		// all is not a lower one while the agent is on.
-		if w.MemberRoleID != 0 || i.MemberRoleID != 0 || i.AccessLevel == 0 {
-			return true
-		}
-		// PLANNER IS NUMBERED BELOW REPORTER AND HOLDS WHAT IT DOES NOT:
-		// creating, editing and deleting wiki pages
-		// (https://docs.gitlab.com/user/permissions/).
-		return i.AccessLevel > w.AccessLevel ||
-			w.AccessLevel == GitLabRoleReporter && i.AccessLevel == GitLabRolePlanner
 	case "jira":
 		// A PROJECT ROLE is what each project's permission scheme makes of it,
 		// so only holding none is less than holding another.

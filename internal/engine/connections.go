@@ -158,7 +158,7 @@ func (e *Engine) senderOf(c *connection.Connection) (sender, error) {
 	}
 	var err error
 	made.caller, err = call.New(call.Options{Definition: c.Module, Connection: c.Name, Stored: stored, Base: made.base,
-		NotYet: e.notYetAt(c.Name, c.Module), HTTP: e.connections.http})
+		NotYet: e.notYetAt(c.Name, c.Module), Keeper: moduleRenewals{engine: e, space: c.Space(c.Name)}, HTTP: e.connections.http})
 	if err != nil {
 		return sender{}, fmt.Errorf("engine: %s: %w", c.Name, err)
 	}
@@ -267,7 +267,8 @@ func (e *Engine) recordsAt(ctx context.Context, name string) (map[string]seatacc
 //
 // A CONNECTION THAT CHANGE ALTERS IS READ AS IT WILL BE, by a sender and an asker of its
 // own: what another version of the module offers, or another account of the company's,
-// says nothing of what this one would. The one that runs keeps what it signed in with.
+// says nothing of what this one would. The one that runs keeps what it signed in with, and
+// nothing that works once is used up for it ([call.Options.Keeper]).
 func (e *Engine) readsOf(name string, company *config.Company) (connection.Reads, error) {
 	c, err := connection.Of(company, name)
 	if err != nil {
@@ -295,9 +296,9 @@ func (e *Engine) readsOf(name string, company *config.Company) (connection.Reads
 }
 
 // Teardown takes back the webhook the module's program registered, and then deletes
-// what the engine keeps for the connection: what it made and found, and every agent's
-// own secret and record, one that has left the company included, which nothing names
-// once the connection is gone. The company's own secrets stay, and so does what a
+// what the engine keeps for the connection: what it made, found and renews, and every
+// agent's own secret and record, one that has left the company included, which nothing
+// names once the connection is gone. The company's own secrets stay, and so does what a
 // person set up at the vendor.
 func (p *modulePass) Teardown(ctx context.Context, in setup.TeardownInput) (provision.Removed, error) {
 	c, err := p.engine.connection(p.name)
@@ -331,6 +332,9 @@ func (p *modulePass) Teardown(ctx context.Context, in setup.TeardownInput) (prov
 	}
 	if err = seal.Forget(ctx, names...); err != nil {
 		return provision.Removed{}, err
+	}
+	if err = p.engine.dropRenewed(ctx, p.name); err != nil {
+		return provision.Removed{}, fmt.Errorf("engine: %s teardown: %w", p.name, err)
 	}
 	// LAST, once nothing is sealed for them: an agent's record is all that says
 	// there was an account to forget.

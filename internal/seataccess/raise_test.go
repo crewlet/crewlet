@@ -105,26 +105,25 @@ func TestAWriteRaisesOnlyWhereASeatMovesUp(t *testing.T) {
 // Mutation: judge a lowered level by the vendor's offer alone, and both fail.
 func TestLoweringAnAgentIsNoRaiseWhateverTheOffer(t *testing.T) {
 	t.Parallel()
-	at := func(level int) *config.Company {
+	at := func(level string) *config.Company {
 		on := true
 		return &config.Company{
-			Integrations: config.Integrations{GitLab: &config.GitLab{Enabled: true,
-				Provisioning: &config.GitLabProvisioning{Group: "acme"}}},
+			Integrations: config.Integrations{GooglePlay: &config.GooglePlay{Enabled: true}},
 			Roles: []config.Role{{Name: "SRE", Handle: "sre", Integrations: config.RoleIntegrations{
-				GitLab: &config.RoleGitLab{Enabled: &on, AccessLevel: level}}}},
+				GooglePlay: &config.RoleGooglePlay{Enabled: &on, Level: level,
+					Apps: []string{"com.example.app"}}}}},
 		}
 	}
 	unread := func(kind integration.Kind) map[seataccess.Lane]seataccess.Options {
 		return seataccess.UnreadOffers(nil, kind, false)
 	}
-	for _, to := range []int{config.GitLabRoleMaintainer, config.GitLabRoleReporter} {
-		if got := seataccess.RaisesBetween(at(config.GitLabRoleOwner), at(to), false, unread); len(got) != 0 {
-			t.Errorf("Owner to %d = %+v, want no raise", to, got)
+	for _, to := range []string{"operate", "read"} {
+		if got := seataccess.RaisesBetween(at("administer"), at(to), false, unread); len(got) != 0 {
+			t.Errorf("Administer to %s = %+v, want no raise", to, got)
 		}
 	}
-	if got := seataccess.RaisesBetween(at(config.GitLabRoleReporter), at(config.GitLabRoleMaintainer),
-		false, unread); len(got) != 1 {
-		t.Errorf("Reporter to Maintainer = %+v, want one raise", got)
+	if got := seataccess.RaisesBetween(at("read"), at("operate"), false, unread); len(got) != 1 {
+		t.Errorf("Read to Operate = %+v, want one raise", got)
 	}
 }
 

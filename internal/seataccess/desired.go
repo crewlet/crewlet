@@ -3,8 +3,6 @@ package seataccess
 import (
 	"fmt"
 	"maps"
-	"slices"
-	"strconv"
 	"strings"
 
 	"github.com/crewlet/crewlet/internal/config"
@@ -18,9 +16,6 @@ import (
 // [DesiredOf]; the access routes' save, the "Keep the vendor's setting" action
 // and the migration write it through [SetDesired]; so the lane a pass holds the
 // vendor to and the lane a save wrote cannot be two spellings of one setting.
-
-// memberRolePrefix marks a GitLab custom role in a level: `member_role:<id>`.
-const memberRolePrefix = "member_role:"
 
 // Seat is one agent seat of the document with its blocks.
 type Seat struct {
@@ -74,12 +69,6 @@ func DesiredOf(c *config.Company, role *config.Role, lane Lane) (Desired, bool) 
 	in := role.Integrations
 	var d Desired
 	switch lane {
-	case LaneGitLab:
-		b := in.GitLab
-		if b == nil {
-			return Desired{}, false
-		}
-		d = Desired{Enabled: config.SeatAccessOn(b.Enabled), Level: gitlabLevel(b)}
 	case LaneJira:
 		b := in.Jira
 		if b == nil {
@@ -160,16 +149,6 @@ func SetDesired(role *config.Role, lane Lane, d Desired) error {
 	on := d.Enabled
 	in := &role.Integrations
 	switch lane {
-	case LaneGitLab:
-		if in.GitLab == nil {
-			in.GitLab = &config.RoleGitLab{}
-		}
-		level, member, err := parseGitLabLevel(d.Level)
-		if err != nil {
-			return err
-		}
-		in.GitLab.Enabled, in.GitLab.AccessLevel, in.GitLab.MemberRoleID = &on, level, member
-		in.GitLab.Projects = d.Scope
 	case LaneJira:
 		if in.Jira == nil {
 			in.Jira = &config.RoleJira{}
@@ -262,48 +241,6 @@ func GrowthLevelID(level, role string) string {
 func CutGrowthLevel(id string) (level, role string) {
 	level, role, _ = strings.Cut(id, ":")
 	return level, role
-}
-
-// gitlabLevel is a GitLab block's level.
-func gitlabLevel(b *config.RoleGitLab) string { return GitLabLevelID(b.AccessLevel, b.MemberRoleID) }
-
-// GitLabLevelID is a GitLab level as one identifier: the custom role where
-// memberRoleID names one (`member_role:<id>`), the access level otherwise
-// (`30`), empty for neither. [GitLabLevel] reads it back.
-func GitLabLevelID(accessLevel int, memberRoleID int64) string {
-	switch {
-	case memberRoleID != 0:
-		return memberRolePrefix + strconv.FormatInt(memberRoleID, 10)
-	case accessLevel != 0:
-		return strconv.Itoa(accessLevel)
-	default:
-		return ""
-	}
-}
-
-// GitLabLevel reads a GitLab level back: the access level, or the custom
-// role's id. Exactly one is non-zero for a level that is set.
-func GitLabLevel(level string) (accessLevel int, memberRoleID int64, err error) {
-	return parseGitLabLevel(level)
-}
-
-func parseGitLabLevel(level string) (int, int64, error) {
-	level = strings.TrimSpace(level)
-	if level == "" {
-		return 0, 0, nil
-	}
-	if id, ok := strings.CutPrefix(level, memberRolePrefix); ok {
-		n, err := strconv.ParseInt(id, 10, 64)
-		if err != nil || n <= 0 {
-			return 0, 0, fmt.Errorf("seataccess: %q is not a GitLab custom role; give it as %s<id>", level, memberRolePrefix)
-		}
-		return 0, n, nil
-	}
-	n, err := strconv.Atoi(level)
-	if err != nil || !slices.Contains(config.GitLabRoles(), n) {
-		return 0, 0, fmt.Errorf("seataccess: %q is not a GitLab role; give one of 10, 15, 20, 30, 40, 50 or %s<id>", level, memberRolePrefix)
-	}
-	return n, 0, nil
 }
 
 // confluenceLevel is a Confluence block's level: its space role, or its space

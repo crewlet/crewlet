@@ -171,9 +171,20 @@ func (c *Connection) make(ctx context.Context, seal Sealer, agent string) error 
 	return seal.Flush(ctx)
 }
 
-// check makes the company's check, where the module has one and everything it
-// is made with is there, and keeps what its answer brings.
+// check has what the company signs in with fetched, where that uses something up, then
+// makes the company's check, where the module has one and everything it is made with is
+// there, and keeps what its answer brings.
 func (c *Connection) check(ctx context.Context, p Pass) ([]integration.Finding, error) {
+	for _, keep := range c.Module.Company.Keeps {
+		if !keep.Issued.Spends() {
+			continue
+		}
+		// NO TEST TRIED WHAT IT IS FETCHED WITH, so this does, whatever the check is made with.
+		err := p.Sender.Ready(ctx, keep.Name)
+		if _, missing := errors.AsType[*module.Missing](err); err != nil && !missing {
+			return c.refused(err)
+		}
+	}
 	check := c.Module.Company.Check
 	switch {
 	case check == nil:
@@ -232,6 +243,9 @@ func (c *Connection) refused(err error) ([]integration.Finding, error) {
 		return []integration.Finding{f}, nil
 	}
 	f := integration.Finding{Kind: integration.FindingCredentialRejected, Subject: "integrations." + c.Name}
+	if no.Spent != "" {
+		f.Subject = c.path("settings", no.Spent)
+	}
 	switch no.Outcome {
 	case module.Refused:
 		f.Title = "Credential refused"
