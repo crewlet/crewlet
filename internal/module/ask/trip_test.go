@@ -58,7 +58,7 @@ func (b *bench) back(t *testing.T, keep Keeper, do func(context.Context, asktest
 func TestATripIsAskedForWithItsWayBack(t *testing.T) {
 	const base = `"now":"2026-12-27T05:00:00Z","module":{"name":"robots","version":"1.0.0"},"connection":"meter_eu","company":{},
 		"back":"https://crewlet.example.com/trips/meter_eu","webhook":"https://crewlet.example.com/webhooks/meter_eu/ada"`
-	const isAda = `{"handle":"ada","name":"Ada","settings":{"token":true},"on":true,"level":"build","scope":["p1"],
+	const isAda = `{"handle":"ada","name":"Ada","short":"ada-fdee43","settings":{"token":true},"on":true,"level":"build","scope":["p1"],
 		"grants":[{"permission":"logs","scope":["p1"]}],"account":{"id":"r-1","name":"ada-bot","also":["7"]},
 		"credential":{"id":"t-1"},"applied":{"level":"view"}}`
 	b := visits(t)

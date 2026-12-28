@@ -221,7 +221,7 @@ func TestAQuestionSaysEveryAnswerAndNoSecret(t *testing.T) {
 		t.Fatal(err)
 	}
 	same(t, "a tool's question", asked, `{"do":"tool",`+minute+base+`,"tool":"usage","args":{"month":"2026-11"},
-		"agent":{"handle":"ada","name":"Ada","settings":{"token":true}}}`)
+		"agent":{"handle":"ada","name":"Ada","short":"ada-fdee43","settings":{"token":true}}}`)
 	if _, err := b.company(t, nil, note(CompanyAnswer{})); err != nil {
 		t.Fatal(err)
 	}
@@ -250,7 +250,47 @@ func TestAQuestionSaysEveryAnswerAndNoSecret(t *testing.T) {
 	}
 	same(t, "a question before anybody answered", asked, `{"do":"tool","now":"2026-12-27T05:00:00Z",`+minute+`
 		"module":{"name":"meter","version":"0.2.0"},"connection":"meter_eu","company":{"region":"eu","region.host":"eu"},
-		"tool":"usage","args":{"month":"2026-11"},"agent":{"handle":"ada","name":"Ada","settings":{}}}`)
+		"tool":"usage","args":{"month":"2026-11"},"agent":{"handle":"ada","name":"Ada","short":"ada-fdee43","settings":{}}}`)
+}
+
+// TestAProgramIsToldWhatAVendorIsToTrust holds that a key the engine made is told by what
+// it shows of itself, and the key only by that there is one.
+func TestAProgramIsToldWhatAVendorIsToTrust(t *testing.T) {
+	file, err := os.ReadFile("../testdata/cloud.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	b := benchOf(t, file)
+	b.stored = map[string]any{"agent.name of ada": "Ada", "company.slug": "acme", "company.region": "eu-1", "company.anchor": "acme:42:anchor/ab1"}
+	for place, m := range map[string]module.Make{"company.authority": module.MakeAuthority, "company.key": module.MakeES256} {
+		if b.stored[place], err = m.New(time.Now()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var raw json.RawMessage
+	if _, err := b.tool(t, "explain", func(_ context.Context, q asktest.Question) (any, error) { raw = q.Raw; return ToolAnswer{}, nil }); err != nil {
+		t.Fatal(err)
+	}
+	var asked struct{ Company map[string]any }
+	if err := json.Unmarshal(raw, &asked); err != nil {
+		t.Fatal(err)
+	}
+	certificate, err := module.MakeAuthority.Public(b.stored["company.authority"].(string), "certificate")
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := asked.Company
+	if c["authority"] != true || c["key"] != true || c["authority.certificate"] != certificate || c["anchor.account"] != "42" || strings.Contains(string(raw), "PRIVATE") {
+		t.Errorf("a program is told %v", c)
+	}
+	for _, name := range module.MakeES256.Publics() {
+		if text, _ := c["key."+name].(string); text == "" {
+			t.Errorf("a program is not told the key's %s", name)
+		}
+	}
+	if _, told := c["anchor.profile"]; told {
+		t.Error("a program is told a part that the text has not")
+	}
 }
 
 // TestAStoreThatIsAwayAsksNothing holds that a program is never told that something is
