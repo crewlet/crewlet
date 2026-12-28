@@ -305,6 +305,7 @@ func TestALauncherIsNobodys(t *testing.T) {
 	}{
 		"another program":              {"command = \"npx\"\nargs = [\"-y\", \"@mine/other-server\"]\n", true},
 		"the same, and more beside it": {"command = \"npx\"\nargs = [\"-y\", \"@seat/tool-server\"]\nenabled = false\n", false},
+		"the same, a page beside it":   {"command = \"npx\"\nargs = [\"-y\", \"@seat/tool-server\"]\nhomepage = \"https://example.com/tool\"\n", false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			got, err := Back(one("a = 1\n", "a = 1\n"+run, "a = 1\n[mcp_servers.tool]\n"+tc.server), codex())

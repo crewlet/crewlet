@@ -450,7 +450,7 @@ func TestAServerChangedInAnOlderTextIsNotMixedWithTheHomes(t *testing.T) {
 // whatever else the two have alike, and one they start another way since is as they wrote it.
 //
 // Mutations, each red: keep a changed server as it stands; take out by field where the launch put another in its place, or
-// where the two share a flag, a command or no more than their arguments; give one started another way what theirs had.
+// where the two share a flag, a command or no more than their arguments; take any text with an address in it for one; give one started another way what theirs had.
 func TestWhatALaunchWroteIntoAServerGoesAndAChangeInItStays(t *testing.T) {
 	const theirs = "command = \"home-mcp\"\nenabled = false\nrequired = true\n"
 	const laid = "command = \"home-mcp\"\nenabled = true\ntrust = \"run\"\n" // `required` dropped, as by encoding it anew
@@ -476,6 +476,9 @@ func TestWhatALaunchWroteIntoAServerGoesAndAChangeInItStays(t *testing.T) {
 			"url = \"https://home.example.com/mcp\"\nstartup_timeout_sec = 5\nhttp_headers = {A = \"1\", Run = \"r\"}\ntrust = \"run\"\n",
 			"url = \"https://home.example.com/mcp\"\nstartup_timeout_sec = 9\nhttp_headers = {A = \"2\", Run = \"r\"}\ntrust = \"run\"\n",
 			"url = \"https://home.example.com/mcp\"\nstartup_timeout_sec = 9\nhttp_headers = {A = \"2\"}\n"},
+		"theirs, an address in another field that the launch leaves out": {"url = \"https://home.example.com/mcp\"\noauth_resource = \"https://home.example.com\"\nhttp_headers = {A = \"1\"}\n",
+			"url = \"https://home.example.com/mcp\"\nenabled = true\n", "url = \"https://home.example.com/mcp\"\nenabled = false\n",
+			"url = \"https://home.example.com/mcp\"\noauth_resource = \"https://home.example.com\"\nhttp_headers = {A = \"1\"}\nenabled = false\n"},
 		"theirs, by an address since": {"env = {A = \"1\"}\n" + theirs, laid, "url = \"https://mine.example.com/mcp\"\nenabled = true\ntrust = \"run\"\n",
 			"url = \"https://mine.example.com/mcp\"\nenabled = false\n"},
 	} {

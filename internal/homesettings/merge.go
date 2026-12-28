@@ -189,7 +189,7 @@ func (r *merging) leads(n, h any) bool {
 				if !r.within(text) {
 					continue
 				}
-			case field == "omit_tools_from", field == "type", !address(key, text) && len(text) < blanked:
+			case field == "omit_tools_from", field == "type", !address(key) && len(text) < blanked:
 				continue
 			}
 			for _, now := range texts(n) {
@@ -216,18 +216,18 @@ func starts(v any) map[string]any {
 	by := map[string]any{}
 	t, _ := v.(map[string]any)
 	for field, value := range t {
-		text, _ := value.(string)
 		none, listed := list(entry{value, true})
-		if field == "command" || field == "args" && (!listed || len(none) > 0) || address(field, text) {
+		if field == "command" || field == "args" && (!listed || len(none) > 0) || address(field) {
 			by[field] = value
 		}
 	}
 	return by
 }
 
-// address reports whether text, in a server's own field, is where it is reached, whatever a harness calls that field.
-func address(field, text string) bool {
-	return field == "url" || !strings.Contains(field, "\x00") && strings.Contains(text, "://")
+// address reports whether field, one of a server's own, is where it is reached. A text that holds an address elsewhere is
+// none: a note may, and what a sign-in is asked for.
+func address(field string) bool {
+	return field == "url" || field == "httpUrl"
 }
 
 // server reports whether path is a server's, a profile's among them.
