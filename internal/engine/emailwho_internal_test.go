@@ -13,6 +13,7 @@ import (
 	"github.com/crewlet/crewlet/internal/coord"
 	coordmem "github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/email"
+	"github.com/crewlet/crewlet/internal/email/door"
 	"github.com/crewlet/crewlet/internal/email/mailproof"
 	"github.com/crewlet/crewlet/internal/email/mailtext"
 	"github.com/crewlet/crewlet/internal/iam"
@@ -25,6 +26,17 @@ const peopleAndAgentsDoc = twoAgentsDoc + `  - {name: Dana Founder, handle: dana
   - {name: Omar Ali, handle: omar, kind: human}
   - {name: Kim Lee, handle: kim, kind: human}
 `
+
+// emailWho IS WHO THE DOOR OF A MAIL SERVER ASKS, but for whether an email may come at this
+// moment, which its server knows by itself.
+var _ door.Company = struct {
+	*emailWho
+	mayCome
+}{}
+
+type mayCome interface {
+	Now(ctx context.Context) error
+}
 
 func mailAddress(t *testing.T, text string) mailtext.Address {
 	t.Helper()
@@ -265,13 +277,18 @@ func TestOnlySomebodyActiveWithBothProofsIsYourPerson(t *testing.T) {
 }
 
 // A MAIL SERVICE IS NEVER YOUR OWN DOMAIN, though half of the company has an address there:
-// whoever writes from it would need both proofs, as only your own people do. Your own are the
+// whoever writes from it would need both proofs, as only your own people do. Neither is a
+// domain where every customer of a service has a name, only your name there. Your own are the
 // domain somebody registered that your agents' is below, and those of your active people.
 //
-// Mutation: leave the services in, take the agents' domain as it stands, or count somebody
-// who was suspended.
+// Mutation: leave the services in, take the agents' domain as it stands, go by whoever
+// registered a domain, or count somebody who was suspended.
 func TestAMailServiceIsNeverYourOwnDomain(t *testing.T) {
 	t.Parallel()
+	if own := ownDomains([]string{"agents.acme.co.uk", "Gmail.com", "acme.co.uk", "mail.acme.onmicrosoft.com"}); !slices.Equal(own,
+		[]string{"acme.co.uk", "acme.onmicrosoft.com"}) {
+		t.Errorf("the company's own domains are %v, want the one its people registered and its name at the service", own)
+	}
 	e, ids := companyOfPeople(t, map[string]string{"dana": "dana@gmail.com", "omar": "omar@mail.acme.co.uk", "kim": "kim@client.example"})
 	owns := func(who *emailWho, want ...string) func() bool {
 		return func() bool {
