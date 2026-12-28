@@ -31,7 +31,8 @@ const many = 40_000
 // index with a condition that its statement does not repeat finds nothing.
 //
 // Mutation: leave the condition out of at, order picked rows by `at DESC, id`, drop an
-// index, or read the table in a statement that is not registered here.
+// index, read one state after another however many a list names, or read the table in a
+// statement that is not registered here.
 func TestEveryStatementOverTheEmailsSeeksItsIndex(t *testing.T) {
 	t.Parallel()
 	node, db := storetest.OpenEstate(t, filepath.Join(t.TempDir(), "node.db"), store.Options{}, 1)
@@ -135,6 +136,12 @@ func planFinds(t *testing.T, tx *sql.Tx, keys *Keys) error {
 		return len(rows), err
 	}, 64)
 	finds("the places held", func() (int, error) { company, _, err := v.Held("agent-7"); return company.All, err }, many/100)
+	// MOST STATES ARE READ BY TIME, so no more emails are read than are shown.
+	most := newView(t.Context(), tx, keys)
+	finds("the newest of most states", func() (int, error) {
+		_, err := most.named(email.Filter{States: email.States[1:]}, 500)
+		return len(most.read), err
+	}, 500)
 	// WHAT A DECISION ASKS TWICE IS READ ONCE: here there is nothing left to read it from.
 	v.tx = nil
 	finds("a question asked before", picked(book.Pick{Column: book.ColumnAgent, Key: "agent-7", Most: 50}), 50)

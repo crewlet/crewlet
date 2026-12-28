@@ -287,6 +287,7 @@ func TestTheHumanOnlyListIsExactlyTheIntendedSet(t *testing.T) {
 		// a credential or a secret in clear
 		authz.ActionSecretReveal, authz.ActionSecretWrite, authz.ActionSetupConnect,
 		authz.ActionArtifactTicket, authz.ActionSSHAuditRead, authz.ActionBrowserWatch,
+		authz.ActionEmailRead,
 		// Crewlet's own AI deciding about itself: the assistant's own verbs,
 		// what the Advisor may do with nobody asked, what a node trusts, and
 		// the stop of agents' email

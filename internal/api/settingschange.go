@@ -292,7 +292,7 @@ func renderChangeRefusal(node string, err error, patch map[string]any, trusted a
 		return conflict(httpjson.CodeNodeWouldNotStart, httpjson.Detail{"detail": fails.Why(),
 			"hint": "the file is as it was. Put that right and send the change again"})
 	}
-	if refusal, known := RenderNodeRefusal(node, err); known {
+	if refusal, known := renderNodeRefusal(node, err, true); known {
 		return refusal
 	}
 	return FleetRefusal{Status: http.StatusInternalServerError, Code: httpjson.CodeNodeSettingsFailed,

@@ -27,6 +27,11 @@ const (
 // whether there are more behind the last of them. The next ones begin there
 // ([email.Filter.BeforeID]).
 func (l *Log) List(ctx context.Context, f email.Filter) (shown []email.Message, more bool, err error) {
+	if f.UpToDate {
+		if err = l.catchUp(ctx); err != nil {
+			return nil, false, err
+		}
+	}
 	err = l.judge(ctx, func(v *view, limits book.Limits) error {
 		rows, unread := v.named(f, ListMost+1)
 		held := statelog.RowsOf(ctx)
@@ -112,11 +117,13 @@ func (v *view) named(f email.Filter, most int) ([]book.Row, error) {
 		return v.query(selectRows+at(column)+restOfFilter+largestFirst, rest(key)...)
 	case column != "":
 		return v.query(selectRows+at(column)+restOfFilter+newestFirst, rest(key)...)
-	case len(f.States) == 0:
+	case len(f.States) == 0, len(f.States) > len(email.States)/2:
+		// MOST STATES are nearly every email there is, so they are read by time and the few others
+		// passed over: 10,000 of 40,000 in ten states take a second that way, and ten by the next.
 		return v.query(selectRows+newestOfAll+restOfFilter+newestFirst, rest()...)
 	}
-	// SEVERAL STATES are read one after another, each in its order, and laid together:
-	// asked for at once, all of theirs would be sorted for the few that are shown.
+	// A FEW STATES are read one after another, each in its order, and laid together: asked for
+	// at once, all of theirs would be sorted for the few that are shown.
 	var rows []book.Row
 	for _, state := range f.States {
 		its, err := v.query(selectRows+newestInState+restOfFilter+newestFirst, rest(string(state))...)

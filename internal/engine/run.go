@@ -926,6 +926,7 @@ type Engine struct {
 	// envelopes such orders cross the fleet in, and stopNodeOrders withdraws the
 	// subject it takes them on.
 	orders         *nodeOrders
+	goingBack      atomic.Pointer[goesBackLater] // nil while nothing holds it ([Engine.GoBack])
 	nodeWire       *nodeOrderWire
 	stopNodeOrders queue.Unsubscribe
 

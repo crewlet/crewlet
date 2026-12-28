@@ -14,8 +14,10 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/crewlet/crewlet/internal/api/emailapi"
+	"github.com/crewlet/crewlet/internal/api/queries"
 	"github.com/crewlet/crewlet/internal/coord"
 	coordmemory "github.com/crewlet/crewlet/internal/coord/memory"
+	"github.com/crewlet/crewlet/internal/email/book/booktest"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/fleettime"
@@ -59,11 +61,11 @@ func (a *audits) last(t *testing.T, rows int) types.OperatorActed {
 	return a.rows[rows-1]
 }
 
-// surface serves the routes over store, auditing into audit.
+// surface serves the routes over store and an empty book, auditing into audit.
 func surface(t *testing.T, store emailapi.Store, audit *audits) http.Handler {
 	t.Helper()
-	svc, err := emailapi.New(emailapi.Options{Store: store, Audit: audit, Clock: fleettime.New(nil, nil),
-		Now: func() time.Time { return began }})
+	svc, err := emailapi.New(emailapi.Options{Store: store, Audit: audit, Clock: fleettime.New(nil, nil), Book: booktest.NewShelf(t),
+		Off: on, Readable: queries.Sources{}.ReadableEmail, Failed: failed, Now: func() time.Time { return began }})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -88,11 +90,17 @@ func call(t *testing.T, h http.Handler, as iam.Principal, method, body, ifMatch 
 	if ifMatch != "" {
 		req.Header.Set("If-Match", ifMatch)
 	}
+	return send(t, h, req)
+}
+
+// send makes one request, whose answer is JSON.
+func send(t *testing.T, h http.Handler, req *http.Request) answered {
+	t.Helper()
 	w := httptest.NewRecorder()
 	h.ServeHTTP(w, req)
 	out := answered{status: w.Code, etag: w.Header().Get("ETag")}
 	if err := json.Unmarshal(w.Body.Bytes(), &out.body); err != nil {
-		t.Fatalf("%s answered %d with %q", method, w.Code, w.Body.String())
+		t.Fatalf("%s %s answered %d with %q", req.Method, req.URL.Path, w.Code, w.Body.String())
 	}
 	return out
 }

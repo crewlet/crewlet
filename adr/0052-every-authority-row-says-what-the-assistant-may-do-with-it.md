@@ -65,8 +65,10 @@ verb and no other:
   where it would sit in a model's context, a transcript and a stored proposal:
   revealing a secret (`secrets.reveal`), writing one (`secrets.write`),
   entering an integration's vendor credentials (`setup.connect`), a frame's
-  view ticket (`artifacts.ticket`) and the SSH audit (`ssh.audit.read`), whose
-  commands' text can carry a credential typed into one.
+  view ticket (`artifacts.ticket`), the SSH audit (`ssh.audit.read`), whose
+  commands' text can carry a credential typed into one, and an agent's email
+  (`email.read`), which can carry a link that signs somebody in. What the checks
+  refused or held is in there too, and must reach no model at all.
 - **What Crewlet's own AI decides about itself:** every `assistant.*` verb, so the
   assistant can never approve, decline or read its own conversations (the request
   guard refuses a grant `/assistant/` besides), what the Advisor may do with
