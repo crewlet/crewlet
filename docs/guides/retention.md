@@ -1368,7 +1368,7 @@ A node's replicated database can be lost while the broker comes back from an old
 - its row in the positions register, which lies in the broker;
 - the manifest of its newest own [snapshot](#snapshots).
 
-Where neither the rows nor the log hold that record, the node logs `statelog_read_before` and answers nothing from that log: every read and write is refused as `wrong_stream`, `crewlet retention status` leads with `NOT READY <domain>: wrong_stream (read_before)`, and the `log_stopped` [alarm](../reference/alarms.md) names the ways on. It still reads what the log has. The question stays over a restart, and where a trim passes the record in the meantime. It goes away by itself only once the log or the rows hold that record again.
+Where neither the rows nor the log hold that record, the node logs `statelog_read_before` and answers nothing from that log: every read and write is refused as `wrong_stream`, `crewlet retention status` leads with `NOT READY <domain>: wrong_stream (read_before)`, and the `log_stopped` [alarm](../reference/alarms.md) names the ways on. It still reads what the log has. The question stays over a restart, and where a trim passes the record in the meantime. It goes away by itself only once the log or the rows hold that record again, or once this node has taken the rows of one whose reanchor gave it up.
 
 If all that's left is a manifest that can't be read, and both databases are empty, the node asks too, about each log that holds a record: nobody can say whether that snapshot holds more.
 
