@@ -50,6 +50,59 @@ func counted(given []email.Source) (shown []email.Source, more int) {
 	return given, 0
 }
 
+// WithMore are texts that an agent read, with a word behind them that it read some more, of which
+// nobody has anything any more.
+func WithMore(given []email.Source, more int) []email.Source {
+	if more == 0 {
+		return given
+	}
+	return append(given[:len(given):len(given)], email.Source{Text: fmt.Sprintf(leftOut, more), Seen: true})
+}
+
+// Besides are the passages in stored, which [Passages] gave of what an agent had read for an
+// earlier email, of whatever is not among given. more is how many texts it had read beside those.
+func Besides(given, stored []email.Source) (passages []email.Source, more int) {
+	stored, more = counted(stored)
+	for _, p := range stored {
+		if !slices.ContainsFunc(given, func(s email.Source) bool { return isOf(p, s) }) {
+			passages = append(passages, p)
+		}
+	}
+	return passages, more
+}
+
+// HasMore is whether something among given was not read yet when stored was put together: it
+// has nothing of more of them than it says it left out.
+func HasMore(given, stored []email.Source) bool {
+	stored, unread := counted(stored)
+	for _, s := range given {
+		if s.Text != "" && !slices.ContainsFunc(stored, func(p email.Source) bool { return isOf(p, s) }) {
+			unread--
+		}
+	}
+	return unread < 0
+}
+
+// isOf is whether p is what [Passages] gave of a text: all of it, or its pieces in their order.
+func isOf(p, of email.Source) bool {
+	parts, text := strings.Split(p.Text, gap), of.Text
+	if p.Tool != of.Tool || p.Seen != of.Seen || len(parts) == 1 {
+		return p == of
+	}
+	last := len(parts) - 1
+	if !strings.HasPrefix(text, parts[0]) || !strings.HasSuffix(text, parts[last]) {
+		return false
+	}
+	for _, part := range parts[:last] {
+		_, behind, ok := strings.Cut(text, part)
+		if !ok {
+			return false
+		}
+		text = behind
+	}
+	return true
+}
+
 func passages(text string, all []email.Source, room int) []email.Source {
 	size := 0
 	for _, s := range all {
@@ -108,10 +161,7 @@ func passages(text string, all []email.Source, room int) []email.Source {
 			more++
 		}
 	}
-	if more > 0 {
-		shown = append(shown, email.Source{Text: fmt.Sprintf(leftOut, more), Seen: true})
-	}
-	return shown
+	return WithMore(shown, more)
 }
 
 // shortened is an order as the check is shown it. A long one begins with who asked and for what,

@@ -327,7 +327,8 @@ func (m May) Valid() bool { return slices.Contains(Mays, m) }
 // Room is whether one more email fits into every limit.
 type Room struct {
 	May May
-	// Limit names the limit that says otherwise, and Until when it opens again.
+	// Limit names the limit that says otherwise, and Until when it opens again, which is zero
+	// where nobody knows.
 	Limit string
 	Until time.Time
 }
@@ -432,10 +433,12 @@ type Draft struct {
 	// Given are the emails that woke its run. Its agent has them, also where the book has not
 	// heard of that yet.
 	Given []uuid.UUID
-	// Another says that it is meant as one more, though an answer stands there.
-	Another bool
-	Agent   string
-	Subject string
+	// Another says that it is meant as one more, though an answer stands there. Again says that
+	// the same words rest on something that they didn't rest on before: where their check wanted
+	// other ones, it is to be asked about them once more.
+	Another, Again bool
+	Agent          string
+	Subject        string
 	// To is whom it goes to where it answers nobody.
 	To   Party
 	Body Body

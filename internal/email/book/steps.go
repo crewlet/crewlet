@@ -259,19 +259,13 @@ func (d *decision) claimTry(r *Row, by string) error {
 		return lost(d.step(r, email.StateChecking))
 	}
 	if r.Sent.IsZero() {
-		promises, err := d.promises(*r)
+		promises, room, err := d.mayGo(*r)
 		if err != nil {
 			return err
 		}
-		if len(promises) == 0 {
-			room, err := d.unpromised(*r)
-			if err != nil {
-				return err
-			}
-			if room.May != email.MayYes {
-				r.Due = d.l.again(room)
-				return lost(d.step(r, email.StateWaiting))
-			}
+		if room.May != email.MayYes {
+			r.Due = d.l.again(room)
+			return lost(d.step(r, email.StateWaiting))
 		}
 		if err := d.first(r, promises); err != nil {
 			return err
@@ -281,6 +275,16 @@ func (d *decision) claimTry(r *Row, by string) error {
 	r.By, r.Leaving = by, false
 	r.Due = d.l.Now.Add(max(tryClaim, wait(r.Tries)))
 	return d.step(r, email.StateWaiting)
+}
+
+// mayGo is whether there is room for r, which nobody has sent yet, and the emails that somebody
+// still waits for and that it is an answer to: their place is r's.
+func (d *decision) mayGo(r Row) (promises []Row, room email.Room, err error) {
+	if promises, err = d.promises(r); err != nil || len(promises) > 0 {
+		return promises, roomy, err
+	}
+	room, err = d.unpromised(r)
+	return nil, room, err
 }
 
 // spent is whether r is not tried again.
