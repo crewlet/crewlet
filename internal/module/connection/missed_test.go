@@ -136,8 +136,8 @@ func TestWhichAddressesAreCaughtUpOn(t *testing.T) {
 			if _, err := target.Failed(t.Context()); err != nil {
 				t.Error(err)
 			}
-			if _, err := target.Wake(t.Context()); err != nil || target.Synchronous() || target.Pace() != time.Second {
-				t.Errorf("%s has a pace of %s, waits for an answer: %t, %v", target.Name(), target.Pace(), target.Synchronous(), err)
+			if target.Pace() != time.Second {
+				t.Errorf("%s has a pace of %s", target.Name(), target.Pace())
 			}
 			credentials = append(credentials, target.Credential())
 		}

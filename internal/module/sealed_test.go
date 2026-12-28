@@ -35,7 +35,8 @@ func TestASealedValuesNameIsItsOwn(t *testing.T) {
 		// NEVER THE ENGINE'S OWN, whatever a module calls itself and its values.
 		{"crewlet", "crewlet", "", "master_key", "", "MODULE_CREWLET__MASTER_KEY"},
 	} {
-		got := module.Ref{Installed: tc.installed, Product: tc.product}.Space(tc.connection).SecretName(tc.value, tc.agent)
+		space := module.Ref{Installed: tc.installed, Product: tc.product}.Space(tc.connection)
+		got := space.SecretName(tc.value, tc.agent)
 		if got != tc.want {
 			t.Errorf("%+v is sealed as %q", tc, got)
 		}
@@ -47,12 +48,20 @@ func TestASealedValuesNameIsItsOwn(t *testing.T) {
 			if of := module.AgentSecret(connection, got); of != (tc.agent != "" && connection == tc.connection) {
 				t.Errorf("%s is one of an agent's at %s: %t", got, connection, of)
 			}
+			if of := module.RenewedAt(connection, space.Renewed(tc.value)); of != (connection == tc.connection) {
+				t.Errorf("%s is renewed at %s: %t", space.Renewed(tc.value), connection, of)
+			}
 		}
 	}
 	for _, name := range []string{"", "STRIPE__KEY__ADA", "MODULE_STRIPE", "CONNECTION_STRIPE", "CONNECTION_STRIPE__", "DESK_TOKEN_ADA",
 		"PRODUCT_STRIPE", "PRODUCT_STRIPE__ACME", "PRODUCT_STRIPE__ACME__ADS"} {
 		if module.AgentSecret("stripe", name) {
 			t.Errorf("%q is taken for an agent's at stripe", name)
+		}
+	}
+	for _, name := range []string{"", "module/", "module/stripe/key", "mcp/module_stripe/refresh", "module_stripe/key", "MODULE_STRIPE__KEY"} {
+		if module.RenewedAt("stripe", name) {
+			t.Errorf("%q is taken for what stripe renews", name)
 		}
 	}
 }

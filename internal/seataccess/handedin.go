@@ -12,8 +12,6 @@ import (
 // agent's own token from, and the servers they are read under, in the order a
 // seat's is looked for.
 var handedInKeys = map[integration.Kind]struct{ servers, keys []string }{
-	integration.KindGitLab: {[]string{"gitlab"},
-		[]string{"GITLAB_TOKEN", "GITLAB_PERSONAL_ACCESS_TOKEN", "Private-Token", "Authorization"}},
 	integration.KindAtlassian: {[]string{"atlassian", "jira", "confluence"},
 		[]string{"JIRA_API_TOKEN", "CONFLUENCE_API_TOKEN", "ATLASSIAN_API_TOKEN", "JIRA_PERSONAL_TOKEN",
 			"CONFLUENCE_PERSONAL_TOKEN", "JIRA_TOKEN", "CONFLUENCE_TOKEN", "Authorization"}},

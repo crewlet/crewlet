@@ -207,7 +207,6 @@ export function unitsLedBy(draft: Draft, handle: string): DraftUnit[] {
 export type Tool =
   | "github"
   | "slack"
-  | "gitlab"
   | "jira"
   | "confluence"
   | "atlassian"
@@ -225,7 +224,6 @@ export type Tool =
 export const TOOL_NAMES: Readonly<Record<Tool, string>> = {
   github: "GitHub",
   slack: "Slack",
-  gitlab: "GitLab",
   jira: "Jira",
   confluence: "Confluence",
   atlassian: "Atlassian",
@@ -285,35 +283,6 @@ export function backendFor(company: CompanyDocument, axis: "tracker" | "knowledg
  */
 export function readsCodeAccess(company: CompanyDocument): boolean {
   return getPath(company, ["code", "backend"]) === "gitlet";
-}
-
-/** Whether GitLab provisioning is connected: what makes each agent's account. */
-export function hasGitLabProvisioning(company: CompanyDocument): boolean {
-  return isRecord(getPath(company, ["integrations", "gitlab", "provisioning"]));
-}
-
-/** GitLab's own roles, by the number a seat's `access_level` holds (`config.GitLabRoles`). */
-export const GITLAB_ROLES: Readonly<Record<number, string>> = {
-  10: "Guest",
-  15: "Planner",
-  20: "Reporter",
-  30: "Developer",
-  40: "Maintainer",
-  50: "Owner",
-};
-
-/**
- * What an agent may do at GitLab, from its own `integrations.gitlab`. There is
- * no company default: an agent that is not on has no access, whatever role its
- * block keeps for when it is turned on.
- */
-export function gitLabAccess(data: ConfigRole): string {
-  const block = getPath(data, ["integrations", "gitlab"]);
-  if (!isRecord(block) || block.enabled !== true) return "No access";
-  const { access_level: level, member_role_id: custom } = block;
-  if (typeof level === "number" && level !== 0) return GITLAB_ROLES[level] ?? `Role ${level}`;
-  if (typeof custom === "number" && custom !== 0) return `Custom role ${custom}`;
-  return "On, with no role chosen";
 }
 
 // ---------------------------------------------------------------------------
@@ -427,15 +396,13 @@ export function toolServersOf(seat: ConfigRole, home: DraftUnit | undefined): Se
 
 /**
  * The seat blocks each provisioning vendor keeps an account for, by their key
- * under `roles[].integrations` (`config.SeatAccessLanes`): GitLab's,
- * AWS's and Google Cloud's own, and Atlassian's two products over its one
- * account. A seat is enrolled with a vendor by having one of them on. Its
+ * under `roles[].integrations` (`config.SeatAccessLanes`): AWS's and Google
+ * Cloud's own, and Atlassian's two products over its one account. A seat is enrolled with a vendor by having one of them on. Its
  * `mcp_env` says nothing about it: the engine seals each account's credential
  * under a name of its own and refuses one written there for a managed
  * integration.
  */
 const VENDOR_LANES = {
-  gitlab: ["gitlab"],
   atlassian: ["jira", "confluence"],
   aws: ["aws"],
   google_cloud: ["google_cloud"],
@@ -443,9 +410,9 @@ const VENDOR_LANES = {
 
 /**
  * What exists at the vendors for a seat, by name, never by value: its own
- * GitHub App and Slack app, and the GitLab, Atlassian, AWS and
- * Google Cloud accounts it is enrolled for. Each stays when the seat is
- * deleted or stops being an agent, until somebody decommissions it.
+ * GitHub App and Slack app, and the Atlassian, AWS and Google Cloud accounts it
+ * is enrolled for. Each stays when the seat is deleted or stops being an agent,
+ * until somebody decommissions it.
  *
  * NOTHING FOR A SEAT THIS DRAFT CREATED: it was never saved, so no engine
  * made anything for it anywhere. And an account is named only where the seat
@@ -476,9 +443,6 @@ export function vendorIdentities(state: BuilderState, seat: DraftSeat): string[]
     out.push(`the GitHub App ${github.app_slug}`);
   }
   if (isRecord(getPath(seat.data, ["integrations", "slack"]))) out.push("its Slack app");
-  if (hasGitLabProvisioning(company) && enrolled("gitlab")) {
-    out.push("its GitLab service account");
-  }
   if (isConnected(company, "atlassian") && enrolled("atlassian")) out.push("its Atlassian account");
   if (isConnected(company, "aws") && enrolled("aws")) out.push("its AWS IAM role");
   if (isConnected(company, "google_cloud") && enrolled("google_cloud")) {

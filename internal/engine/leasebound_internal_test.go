@@ -9,14 +9,16 @@ import (
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/incarnation"
+	"github.com/crewlet/crewlet/internal/module"
 	"github.com/crewlet/crewlet/internal/objstore/natsobj"
+	"github.com/crewlet/crewlet/internal/secrets"
 )
 
 // EVERY LEASE THIS BUILD TAKES NAMES ITSELF WITHIN WHAT A LEASE'S RECORD
 // HOLDS, at its widest: each writer's resource (a seat, a node's presence, a
 // taker, a browser control, a capacity window, every duty claimed and hold
-// taken, a surface's provisioning, an OAuth renewal, a growth act, the object
-// store's raise), owner (an incarnation, a node's hold, a person's control)
+// taken, a surface's provisioning, an OAuth renewal, a module's, a growth act, the
+// object store's raise), owner (an incarnation, a node's hold, a person's control)
 // and preferred node, each within coord.MaxLeaseNameBytes; worklet's claims
 // are held by its own TestAWalksClaimNamesItselfWithinALeasesRecord. The
 // widest are an OAuth renewal's resource, 90 bytes, and a person's control.
@@ -35,6 +37,7 @@ func TestEveryLeaseThisBuildTakesNamesItselfWithinItsRecord(t *testing.T) {
 		"a browser control":      coord.BrowserControlResource(widest),
 		"a capacity window":      coord.MaintenanceResource(strings.Repeat("S", coord.MaxStreamNameBytes)),
 		"a growth act":           growthActResource("write/search_console/" + strings.Repeat("p", 10<<10)),
+		"a module's renewal":     moduleRenewalResource(widestRenewed()),
 		"the object store raise": objectsRaiseClass.Resource(natsobj.Stream),
 		"an incarnation":         process,
 		"a node's hold":          node + "/" + widest.String(),
@@ -68,4 +71,26 @@ func TestEveryLeaseThisBuildTakesNamesItselfWithinItsRecord(t *testing.T) {
 		}
 	}
 	t.Logf("the widest name is %s's, %d bytes", longest, len(names[longest]))
+}
+
+// widestRenewed is the widest name that a value which a module's connection renews is kept
+// under: a product's, with every name in it at its longest.
+func widestRenewed() string {
+	name := strings.Repeat("m", module.MaxName)
+	return module.Ref{Installed: name, Product: name}.Space(name).Renewed(name)
+}
+
+// WHAT A MODULE'S CONNECTION RENEWS HAS A NAME OF THE ENGINE'S OWN, at its widest too, which
+// no operator surface reads and no ${NAME} reaches.
+func TestWhatAModuleRenewsIsNamedInTheEnginesPart(t *testing.T) {
+	t.Parallel()
+	for _, name := range []string{widestRenewed(), module.Ref{Installed: "depot"}.Space("depot").Renewed("access"),
+		module.Ref{Installed: "depot"}.Space("depot_eu").Renewed("access")} {
+		if err := secrets.CheckEstateName(name); err != nil || !secrets.Reserved(name) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	if got, most := len(widestRenewed()), 180; got != most {
+		t.Errorf("the widest is %d bytes; secrets.MaxNameBytes and the lease on it say %d", got, most)
+	}
 }

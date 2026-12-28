@@ -141,11 +141,6 @@ func launches(packages ...string) func(Launch) bool {
 	}
 }
 
-// glabServe recognises GitLab's own CLI serving MCP: `glab mcp serve`.
-func glabServe(l Launch) bool {
-	return l.Transport == TransportStdio && path.Base(l.Command) == "glab" && slices.Contains(l.Args, "mcp")
-}
-
 // scwServe recognises Scaleway's own CLI serving MCP: `scw mcp server serve`.
 func scwServe(l Launch) bool {
 	return l.Transport == TransportStdio && path.Base(l.Command) == "scw" && slices.Contains(l.Args, "mcp")

@@ -820,9 +820,9 @@ func TestASettlingGrantHoldsTheToolNotTheSync(t *testing.T) {
 	until := at.Add(10 * time.Minute)
 	h.v.Settle = map[seataccess.Op]*seataccess.StepSettling{seataccess.OpCreate: {Reason: why, Until: until}}
 	c := company(&config.RoleConnection{Enabled: yes(), Level: "a"})
-	c.MCPServers = []config.MCPServer{{Name: "gitlab", Transport: config.TransportHTTP,
-		URL: "https://mcp.gitlab.example.com/", Shared: org.Off(),
-		SeatCredentials: []config.SeatCredential{{Kind: "gitlab", Key: "PRIVATE-TOKEN"}}}}
+	c.MCPServers = []config.MCPServer{{Name: "slack", Transport: config.TransportHTTP,
+		URL: "https://mcp.slack.example.com/", Shared: org.Off(),
+		SeatCredentials: []config.SeatCredential{{Kind: "slack", Key: "Authorization"}}}}
 	if report := h.sync(t, c, nil); len(report.Findings) != 0 {
 		t.Fatalf("findings = %+v, want none: nobody owes a step", report.Findings)
 	}
@@ -840,8 +840,8 @@ func TestASettlingGrantHoldsTheToolNotTheSync(t *testing.T) {
 		"while it settles":    {at, seataccess.ToolWaiting, why},
 		"once it has settled": {until, seataccess.ToolLive, ""},
 	} {
-		// READ AS GITLAB'S, whose tool is a server's: a module's is always the engine's own.
-		tool, reason := seataccess.ToolOf(c, seataccess.LaneGitLab, want, lane.Observed, lane.Settling, fleetAt(tc.now))
+		// READ AS SLACK'S, whose tool is a server's: a module's is always the engine's own.
+		tool, reason := seataccess.ToolOf(c, seataccess.LaneSlack, want, lane.Observed, lane.Settling, fleetAt(tc.now))
 		if tool != tc.tool || reason != tc.reason {
 			t.Errorf("%s: tool %q (%q), want %q (%q)", name, tool, reason, tc.tool, tc.reason)
 		}
@@ -872,14 +872,14 @@ func TestASeatWhoseAccessOutgrowsItsLedgerRecordIsNotSynced(t *testing.T) {
 	t.Parallel()
 	projects := make([]string, 5000)
 	for i := range projects {
-		projects[i] = fmt.Sprintf("acme/%059d", i)
+		projects[i] = fmt.Sprintf("P%063d", i)
 	}
-	v := seataccesstest.NewVendor(integration.KindGitLab, "TOKEN")
-	v.Levels[seataccess.LaneGitLab] = []seataccess.Level{{ID: "30", Name: "Developer"}}
-	v.Scope[seataccess.LaneGitLab] = projects
+	v := seataccesstest.NewVendor(integration.KindAtlassian, "TOKEN", "EMAIL")
+	v.Levels[seataccess.LaneJira] = []seataccess.Level{{ID: "30", Name: "Developer"}}
+	v.Scope[seataccess.LaneJira] = projects
 	ledger := seataccesstest.NewLedger()
 	c := &config.Company{Name: "Acme", Roles: []config.Role{{Name: "SRE", Handle: "sre",
-		Integrations: config.RoleIntegrations{GitLab: &config.RoleGitLab{Enabled: yes(), AccessLevel: 30,
+		Integrations: config.RoleIntegrations{Jira: &config.RoleJira{Enabled: yes(), ProjectRole: "30",
 			Projects: projects}}}}}
 	report, err := seataccess.Sync(t.Context(), seataccess.SyncInput{
 		Fleet:  fleettime.New(func() time.Time { return at }, nil),
@@ -892,16 +892,16 @@ func TestASeatWhoseAccessOutgrowsItsLedgerRecordIsNotSynced(t *testing.T) {
 	if len(v.Applied) != 0 {
 		t.Fatalf("the vendor was asked %v for a seat whose record cannot be kept", v.Applied[:min(len(v.Applied), 3)])
 	}
-	rec, ok := ledger.Record(integration.KindGitLab, "sre")
+	rec, ok := ledger.Record(integration.KindAtlassian, "sre")
 	if !ok {
 		t.Fatal("the ledger holds no record for sre")
 	}
-	got := rec.Lanes[seataccess.LaneGitLab].Sync
+	got := rec.Lanes[seataccess.LaneJira].Sync
 	if got == nil || got.Outcome != seataccess.OutcomeFailed || got.Error == nil ||
 		got.Error.Step != seataccess.VerbScope || got.Error.Actor != seataccess.ByYou {
 		t.Fatalf("the seat's sync = %+v, want a scope failure for a person to narrow", got)
 	}
-	if len(report.Findings) != 1 || !strings.Contains(report.Findings[0].Detail, "GitLab") ||
+	if len(report.Findings) != 1 || !strings.Contains(report.Findings[0].Detail, "Jira") ||
 		!strings.Contains(report.Findings[0].Detail, "5000 scope entries") {
 		t.Fatalf("findings = %+v, want one naming the lane and its scope", report.Findings)
 	}

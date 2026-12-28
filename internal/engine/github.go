@@ -283,8 +283,7 @@ func githubAppsPending(c *Company) []string {
 func githubPrompt() notify.Prompt { return github.Prompt{} }
 
 // githubWirable reports whether this revision's code host can be wired at
-// all, shared by the wiring and the identity retry on [gitlabWirable]'s
-// terms: a retry that skipped it would report agents wired behind a route
+// all, shared by the wiring and the identity retry: a retry that skipped it would report agents wired behind a route
 // answering 503.
 func githubWirable(cfg *config.GitHub, env *config.Resolver) error {
 	if strings.TrimSpace(env.Value(cfg.WebhookSecret)) == "" {

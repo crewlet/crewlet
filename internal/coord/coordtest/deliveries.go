@@ -32,18 +32,18 @@ var deliveryCases = []fleetCase{{
 	// remembering again must move the record, or the memory lapses first.
 	name: "remembering a delivery again moves its record to the later stamp",
 	fn: func(h *fleetHarness) {
-		if err := h.f.RememberDelivery(h.ctx, "gitlab|id-1"); err != nil {
+		if err := h.f.RememberDelivery(h.ctx, "hub|id-1"); err != nil {
 			h.t.Fatalf("RememberDelivery: %v", err)
 		}
-		first, _, err := h.f.DeliveryTaken(h.ctx, "gitlab|id-1")
+		first, _, err := h.f.DeliveryTaken(h.ctx, "hub|id-1")
 		if err != nil {
 			h.t.Fatalf("DeliveryTaken: %v", err)
 		}
 		h.jump(72 * time.Hour)
-		if err = h.f.RememberDelivery(h.ctx, "gitlab|id-1"); err != nil {
+		if err = h.f.RememberDelivery(h.ctx, "hub|id-1"); err != nil {
 			h.t.Fatalf("RememberDelivery again: %v", err)
 		}
-		got, ok, err := h.f.DeliveryTaken(h.ctx, "gitlab|id-1")
+		got, ok, err := h.f.DeliveryTaken(h.ctx, "hub|id-1")
 		if err != nil || !ok || got.Since(first) <= 0 {
 			h.t.Fatalf("read (%v, %v, %v), want a stamp later than the first, %v", got, ok, err, first)
 		}

@@ -180,9 +180,9 @@ func Expiry(at, now time.Time) []Detail {
 // VerifyBudget bounds one check, end to end.
 //
 // TEN SECONDS, the same order as the vendor clients' own per-request
-// timeouts (GitHub, GitLab, Jira and Slack each take ten), because
+// timeouts (GitHub, Jira and Slack each take ten), because
 // a check is one such request and occasionally two (Slack's auth.test is
-// followed by bots.info, GitLab's /user by the token's own description). A
+// followed by bots.info). A
 // person is waiting on a button, so a vendor slower than this is reported as
 // not answering rather than waited out: nothing is stored either way, and
 // pressing the button again costs nothing.
@@ -323,7 +323,7 @@ func verdict(outcome VerifyOutcome, summary string, details []Detail) Verdict {
 // Failure is how a vendor call ended without an answer to act on, as the
 // vendor package can describe it.
 type Failure struct {
-	// App is the vendor's name as a person reads it: "GitLab".
+	// App is the vendor's name as a person reads it: "GitHub".
 	App string
 	// Err is what the client returned.
 	Err error

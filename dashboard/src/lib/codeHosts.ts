@@ -4,8 +4,8 @@
  *
  * ONE RULE FOR EVERY CODE HOST. All that differs between them is how their
  * pages are addressed and written, which is data ([LinkForm]): a module says
- * its app's (`link_hosts`, kind `module`), and GitHub's and GitLab's stand
- * here, since their rows are a base address alone.
+ * its app's (`link_hosts`, kind `module`), and GitHub's stand here, since its
+ * row is a base address alone.
  *
  * ONLY WHAT THE COMPANY OWNS IS LINKED: a page or a reference opens under an
  * owner its host names (`owners`), and nowhere where the host names none. The
@@ -42,51 +42,34 @@ export interface CodeHost {
 /** What stands between a repository and a number or a commit where people write one. */
 export type ReferenceSign = "#" | "!" | "@";
 
-type KnownHost = { app: LinkedApp; pages: readonly (readonly [path: string, shown: string])[] };
+const GITHUB_PAGES: readonly (readonly [path: string, shown: string])[] = [
+  // ISSUES FIRST: `#14` may be an issue or a pull request, and GitHub leads
+  // from the issue's address to the pull request.
+  ["{owner}/{name}/issues/{number}", "{repository}#{number}"],
+  ["{owner}/{name}/pull/{number}", "{repository}#{number}"],
+  ["{owner}/{name}/commit/{commit}", "{repository}@{commit}"],
+  ["{owner}/{name}", "{repository}"],
+];
 
-const KNOWN: Record<"github" | "gitlab", KnownHost> = {
-  github: {
-    app: { name: "GitHub", vendor: "github" },
-    pages: [
-      // ISSUES FIRST: `#14` may be an issue or a pull request, and GitHub leads
-      // from the issue's address to the pull request.
-      ["{owner}/{name}/issues/{number}", "{repository}#{number}"],
-      ["{owner}/{name}/pull/{number}", "{repository}#{number}"],
-      ["{owner}/{name}/commit/{commit}", "{repository}@{commit}"],
-      ["{owner}/{name}", "{repository}"],
-    ],
-  },
-  gitlab: {
-    app: { name: "GitLab", vendor: "gitlab" },
-    pages: [
-      ["{repository}/-/issues/{number}", "{repository}#{number}"],
-      ["{repository}/-/merge_requests/{number}", "{repository}!{number}"],
-      ["{repository}/-/commit/{commit}", "{repository}@{commit}"],
-      ["{repository}", "{repository}"],
-    ],
-  },
-};
-
-function knownAt(kind: keyof typeof KNOWN, url: string, owners: readonly string[]): CodeHost {
-  const { app, pages } = KNOWN[kind];
+function githubAt(url: string, owners: readonly string[]): CodeHost {
   return {
-    app,
+    app: { name: "GitHub", vendor: "github" },
     url,
     owners,
-    forms: pages.map(([path, shown]) => ({ address: `${url}/${path}`, shown })),
+    forms: GITHUB_PAGES.map(([path, shown]) => ({ address: `${url}/${path}`, shown })),
   };
 }
 
-const PUBLIC_GITHUB = knownAt("github", "https://github.com", []);
-const PUBLIC_GITLAB = knownAt("gitlab", "https://gitlab.com", []);
+/** The one everybody can use. A link there is read in a company that did not connect it, and nothing there is the company's. */
+const PUBLIC_GITHUB: CodeHost = githubAt("https://github.com", []);
 
-/** The code hosts everybody can use. A link there is read in a company that connected neither, and nothing there is the company's. */
-export const PUBLIC_HOSTS: readonly CodeHost[] = [PUBLIC_GITHUB, PUBLIC_GITLAB];
+/** The hosts anybody may read, which a company need not have connected. */
+export const PUBLIC_HOSTS: readonly CodeHost[] = [PUBLIC_GITHUB];
 
 /** The code hosts among the company's apps, in the answer's order. */
 export function codeHosts(hosts: readonly LinkHost[]): CodeHost[] {
   return hosts.flatMap(({ kind, url, owners = [], app }) => {
-    if (kind === "github" || kind === "gitlab") return [knownAt(kind, url, owners)];
+    if (kind === "github") return [githubAt(url, owners)];
     if (kind !== "module" || app === undefined) return [];
     return [
       { app: { name: app.title, vendor: null, logo: app.logo }, url, forms: app.forms, owners },
@@ -249,9 +232,8 @@ export interface ReferenceTarget {
  * owners hold the repository, and one that neither or both hold is no reference
  * (null) and stays text.
  *
- * WHERE NONE DOES, the spelling names the vendor, drawn with no link: `!` is
- * GitLab's merge request, and `#` reads as GitHub's in a company with no code
- * host at all. A commit names no vendor.
+ * WHERE NONE DOES, `#` reads as GitHub's in a company with no code host at all,
+ * drawn with no link. The other signs name no vendor.
  *
  * A path the host can't have is words: a repository on GitHub is exactly
  * `owner/repo`.
@@ -268,7 +250,6 @@ export function referenceTarget(
   let host: CodeHost | undefined;
   if (writing.length === 1) host = writing[0];
   else if (writing.length > 1) host = holding.length === 1 ? holding[0] : undefined;
-  else if (sign === "!") host = PUBLIC_GITLAB;
   else if (sign === "#" && company.length === 0) host = PUBLIC_GITHUB;
   const form = host && formWith(host, sign);
   if (!host || !form) return null;

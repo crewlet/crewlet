@@ -196,35 +196,6 @@ func SoleVar(value string) (string, bool) {
 	return envref.Whole(strings.TrimSpace(value))
 }
 
-// Verdict is what probing a recorded credential concluded.
-//
-// FOUR OUTCOMES, not two, because the two that are easy to merge are the
-// two that must not be: "the third-party app refused this credential" and "I
-// could not reach the third-party app" lead to opposite actions.
-type Verdict int
-
-const (
-	// VerdictUnknown means the probe could not reach a conclusion — a
-	// transport failure, a 5xx. The seat is LEFT ALONE and reported:
-	// re-minting on "cannot tell" destroys a credential that works, and
-	// the recovery for one that does not is one -rotate away.
-	VerdictUnknown Verdict = iota
-
-	// VerdictSelf means the value authenticates as this seat's own account.
-	// Nothing to do.
-	VerdictSelf
-
-	// VerdictRejected means the third-party app refused it. Whatever is in the
-	// variable is not a credential, so minting is unambiguously right.
-	VerdictRejected
-
-	// VerdictOther means it authenticates as a DIFFERENT account. This is a
-	// copy-pasted variable, and minting over it would hand this seat a
-	// second identity while the other seat keeps authenticating as one
-	// account from two places. It stops the run.
-	VerdictOther
-)
-
 // Seat is one agent seat a provisioner has work to do for.
 //
 // The integration-specific scan produces these; everything below is shared.
@@ -258,14 +229,6 @@ type Seat struct {
 	// and the address is not something anybody can write down in advance
 	// because Atlassian invents it at creation time.
 	AlsoVars []string
-
-	// AccessLevel is the membership level the company's settings give THIS
-	// seat at an app that grades its members — GitLab's `developer` or
-	// `maintainer` — and empty for the app's own default.
-	//
-	// RESOLVED BY THE SCAN, which is the one step holding the company's
-	// settings.
-	AccessLevel string
 }
 
 // Plan is what a provisioning run intends to do, before it does any of it.

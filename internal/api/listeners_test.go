@@ -147,7 +147,6 @@ func absent(t *testing.T, rec *httptest.ResponseRecorder) bool {
 var publishedRoutes = []string{
 	"POST /webhooks/github",
 	"POST /webhooks/github/{handle}",
-	"POST /webhooks/gitlab",
 	"POST /webhooks/jira",
 	"POST /webhooks/confluence",
 	"POST /webhooks/confluence/{event}",

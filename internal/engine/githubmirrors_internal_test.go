@@ -41,7 +41,7 @@ func TestALaunchNamesItsRepositoriesGitHubMirrors(t *testing.T) {
 	}
 	add("web", "Engineering", gitlet.VisibilityCompany, "https://github.com/acme/web")
 	add("own", "Engineering", gitlet.VisibilityUnit, "https://GitHub.com/acme/own.git")
-	add("elsewhere", "Engineering", gitlet.VisibilityCompany, "https://gitlab.example.com/acme/elsewhere.git")
+	add("elsewhere", "Engineering", gitlet.VisibilityCompany, "https://git.example.com/acme/elsewhere.git")
 	add("plain", "Engineering", gitlet.VisibilityCompany, "")
 	lab := scratchOf(rig.c.Org.AgentSeatByHandle("swe"), "lab")
 	rig.host.add(lab, map[string]string{})

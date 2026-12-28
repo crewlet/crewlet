@@ -19,7 +19,6 @@ import (
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/github"
-	"github.com/crewlet/crewlet/internal/gitlab"
 	"github.com/crewlet/crewlet/internal/gitlet"
 	"github.com/crewlet/crewlet/internal/jira"
 	"github.com/crewlet/crewlet/internal/notify"
@@ -271,12 +270,6 @@ func TestAVendorWakeNamesItsIssue(t *testing.T) {
 		"a github build on a branch": {github.Backend, map[string]string{
 			"repo": "acme/api", github.RepoIDField: "777",
 		}, nil},
-		"a gitlab merge request": {gitlab.Backend, map[string]string{
-			"project": "acme/api", gitlab.ProjectIDField: "31", "mr_iid": "4",
-		}, &types.WorkItem{Backend: types.WorkGitLab, ID: "31!4", Key: "acme/api!4", Project: "acme/api"}},
-		"a gitlab issue": {gitlab.Backend, map[string]string{
-			"project": "acme/api", gitlab.ProjectIDField: "31", "issue_iid": "4",
-		}, &types.WorkItem{Backend: types.WorkGitLab, ID: "31#4", Key: "acme/api#4", Project: "acme/api"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

@@ -30,7 +30,6 @@ import (
 	"github.com/crewlet/crewlet/internal/emailwake"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/github"
-	"github.com/crewlet/crewlet/internal/gitlab"
 	"github.com/crewlet/crewlet/internal/gitlet"
 	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/jira"
@@ -120,8 +119,12 @@ func emailDelivery(t *testing.T, party email.Party, from, said string) *events.E
 		t.Fatal(err)
 	}
 	id := uuid.Must(uuid.NewV7())
-	w, err := emailwake.Encode(emailwake.Of(email.Message{ID: id, Thread: id, Agent: "swe",
-		State: email.StateAccepted, Party: party, At: time.Now()}, said, ""))
+	r := emailwake.Of(email.Message{ID: id, Thread: id, Agent: "swe",
+		State: email.StateAccepted, Party: party, At: time.Now()}, said, "")
+	if party.Who == email.WhoPerson {
+		r.Account = "account of " + party.Seat
+	}
+	w, err := emailwake.Encode(r)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -160,11 +163,6 @@ func wakeSurfaces() map[string]wakeSurface {
 				"event_type": github.CommentMention, "repo": "acme/api", "issue_number": "3",
 				notify.BodySourceField: string(provenance.SourceWorkComment),
 				notify.BodyAuthorField: "mallory",
-			}), provenance.SourceWorkComment},
-		gitlab.Backend: {gitlabPrompt(), routedWake(gitlab.Backend, gitlabPrompt(),
-			gitlab.NoteMention, map[string]string{
-				"event_type": gitlab.NoteMention, "project": "nimbus/api", "mr_iid": "42",
-				notify.BodySourceField: string(provenance.SourceWorkComment),
 			}), provenance.SourceWorkComment},
 		jira.Backend: {jiraPrompt(), routedWake(jira.Backend, jiraPrompt(),
 			"comment_created", map[string]string{
