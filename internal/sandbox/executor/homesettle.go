@@ -181,7 +181,8 @@ const settleOver = `hzplace() { hzname "$1" || return 1; hze=$hzbRAN hzj=0; for 
 	`hzmoved() { hzlet || return "$?"; [ -n "$hwk" ] && [ -z "$hqa$hqt$hqu" ] && [ "$hwa" != "$hwt" ] && hzplain && ! hhas "$hwt" && [ -d "$hwtSHARED.d" ] && hlcan "$hwa" && hlcan "$hwt" || return 0; ` +
 	`hly=0; ( hlock "$hwt" "was not put back"; hly=0; ( ! hhas "$hwt" && hzplain && ! hheld "$hwa" || exit 0; o=; [ ! -f "$cro" ] || o=$(cat "$cro"); hzo=; ` +
 	`for hzf in "$k.d"/*; do hzentry "$hzf"; if [ "${hzf##*/}" = "$o" ] || { [ -n "$crb" ] && [ "$hzh3" = "$crb" ] && [ "$hzh2" = "$crh" ]; }; then hzo=$hzf; elif [ "$hze" = "$hwa" ]; then exit 0; fi; done; [ -n "$hzo" ] || exit 0; ` +
-	`hzb=$k hzr=$kRAN; hzwhole; hzs=$k; [ ! -e "$kNONE" ] || hzs=; [ ! -f "$hzr/first" ] || hzs=$hzr/first; [ ! -e "$hzr/nofirst" ] || hzs=; hzplace "$hwa" || exit 1; ` +
+	// NOTHING IS HELD THERE ANY MORE: the file was given back, and only the entry is left of that end.
+	`[ -f "$k" ] || [ -e "$kNONE" ] || exit 0; hzb=$k hzr=$kRAN; hzwhole; hzs=$k; [ ! -e "$kNONE" ] || hzs=; [ ! -f "$hzr/first" ] || hzs=$hzr/first; [ ! -e "$hzr/nofirst" ] || hzs=; hzplace "$hwa" || exit 1; ` +
 	`( umask 077; rm -rf "$crhRAN.new" "$crhRAN" "$crhWRITES"; [ ! -d "$kWRITES" ] || cp -R "$kWRITES" "$crhWRITES" || exit 1; if [ -d "$hze" ]; then mkdir "$crhRAN.new" && for hzf in launched from; do [ ! -f "$hze/$hzf" ] || cat < "$hze/$hzf" > "$crhRAN.new/$hzf" || exit 1; done && ` +
 	// WHAT WAS SAVED OVER ANOTHER LINK goes along: the copy it starts from is from before that.
 	`for hzf in "$hzr"/over.*; do [ ! -d "$hzf" ] || [ "$hzf" = "$hzr/over.$hzg" ] || cp -R "$hzf" "$crhRAN.new/" || exit 1; done && : > "$crhRAN.new/whole" && mv -f "$crhRAN.new" "$crhRAN" || exit 1; fi; ` +

@@ -331,6 +331,72 @@ func TestAFileMovedOverItsLinkIsThereWhereverTheEndIsKilled(t *testing.T) {
 	}
 }
 
+// WHATEVER A LAUNCH OR AN END KILLED AT ANY STEP LEFT, AND WHATEVER WAS DONE TO THE FILE SINCE, EVERY CLEAR AFTER IT
+// SUCCEEDS: the next one finishes it, nothing of the hold's left and the home's path reading what the
+// person has there, and two more find nothing to do.
+//
+// Mutation, red: take a moved file up from a copy that was dropped already.
+func TestEveryClearAfterAKillSucceeds(t *testing.T) {
+	t.Parallel()
+	const mine = "mine\n"
+	for name, c := range map[string]struct {
+		does    func(h *placedHome)
+		want    string // by the end, beside the person's own line
+		deleted bool   // the file may be gone by the end
+	}{
+		"nothing done":                 {does: func(*placedHome) {}},
+		"moved over the link":          {does: func(h *placedHome) { h.do(os.Rename(h.target, h.live)) }},
+		"saved over the link":          {does: func(h *placedHome) { h.savedOver(h.live, mine+readAt(h.target)) }, want: mine},
+		"the link's file deleted":      {does: func(h *placedHome) { h.do(os.Remove(h.target)) }, deleted: true},
+		"the link deleted":             {does: func(h *placedHome) { h.do(os.Remove(h.live)) }},
+		"both deleted":                 {does: func(h *placedHome) { h.do(os.Remove(h.live)); h.do(os.Remove(h.target)) }, deleted: true},
+		"the file's directory deleted": {does: func(h *placedHome) { h.do(os.RemoveAll(filepath.Dir(h.target))) }, deleted: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			underEveryShell(t, func(t *testing.T, argv []string) {
+				h, launch, back := launchedHome(t, argv, "a link")
+				launching := h.steps(launch)
+				h.do(os.RemoveAll(h.root))
+				h.do(os.Rename(launching[0].tree, h.root))
+				h.launches(launch)
+				for _, step := range append(h.steps(back), launching[1:]...) {
+					h.do(os.RemoveAll(h.root))
+					h.do(os.Rename(step.tree, h.root))
+					_, held := os.Lstat(h.held + heldTarget)
+					stood := readAt(h.target)
+					if stood == "" {
+						continue // killed as it wrote the file: no moment for a person to do it
+					}
+					c.does(h)
+					when, said := fmt.Sprintf("killed as program %d started, %s", step.n, step.program), ""
+					for n := range 3 {
+						for _, at := range []string{h.live, h.target} {
+							h.do(os.RemoveAll(at + heldShared + ".lock"))
+						}
+						code, heard := h.runs("che=1 chl=1; " + back)
+						if said += heard; code != 0 {
+							t.Errorf("%s: clear %d exited %d saying %q", when, n+1, code, heard)
+						}
+						for _, at := range []string{h.live + ".crewlet-*", h.target + ".crewlet-*", h.held + "*"} {
+							if left, _ := filepath.Glob(at); len(left) != 0 {
+								t.Errorf("%s: clear %d left %q", when, n+1, left)
+							}
+						}
+					}
+					got := strings.SplitAfter(readAt(h.live), "\n")
+					slices.Sort(got)
+					switch _, err := os.Stat(h.live); {
+					case c.deleted && err != nil, held != nil && name == "the link deleted": // once the file is given back, a link deleted stays so
+					case strings.Join(got, "") != c.want+h.own:
+						t.Errorf("%s: the path reads %q, want the lines %q; said %q", when, readAt(h.live), c.want+h.own, said)
+					}
+				}
+			})
+		})
+	}
+}
+
 // A LINK SOMEBODY DELETED IS THERE AGAIN AFTER THE RUN, WHICH SAYS SO, and says nothing of one that stood.
 //
 // Mutations, each red: say nothing; say it of every link.
