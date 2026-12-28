@@ -290,8 +290,11 @@ export function Integrations({
  * A reader without Admin never builds one.
  */
 function AdminPage({ kind, module }: { kind?: string | undefined; module?: string | undefined }) {
-  const model = { ...useIntegrations(), email: useEmail(kind === EMAIL) };
-  if (model.loading) return <Skeleton variant="text" rows={8} label="Loading integrations" />;
+  // EMAIL'S PAGE RESTS ON ANSWERS OF ITS OWN, so it and its stop stand while the apps' can't be read.
+  const alone = kind === EMAIL;
+  const model = { ...useIntegrations(), email: useEmail(alone) };
+  if (model.loading && !alone)
+    return <Skeleton variant="text" rows={8} label="Loading integrations" />;
   return (
     <>
       {model.managed !== null && <Callout variant="neutral">{model.managed}</Callout>}
@@ -300,7 +303,7 @@ function AdminPage({ kind, module }: { kind?: string | undefined; module?: strin
           {authorityWords("Reading the integrations' setup state", model.refused)}
         </Callout>
       )}
-      <QueryState error={model.error} refusal={model.refusal} loading={false}>
+      <QueryState error={model.error} refusal={model.refusal} loading={false} held={alone}>
         <Directory kind={kind} module={module} model={model} />
       </QueryState>
     </>

@@ -85,6 +85,7 @@ async function open(
   status: EmailStatusAnswer | (() => unknown),
   email: Record<string, unknown> | undefined = EMAIL_SETTINGS,
   viewer: Record<string, unknown> = ADMIN_VIEWER,
+  more: Record<string, unknown> = {},
 ) {
   const mounted = mountSettings(
     <Integrations kind="email" />,
@@ -95,6 +96,7 @@ async function open(
       fleet: { nodes: [] },
       llm_entries: MODELS,
       llm_fleets: { fleets: [], assignments: [] },
+      ...more,
     },
     { hash: "#/company/integrations/email", viewer, org: ORG },
   );
@@ -359,6 +361,14 @@ describe("the stop", () => {
       await screen.findByText("It is set up and turned on where the company is described."),
     ).toBeTruthy();
     expect(screen.queryByRole("button", { name: /Turn on|Edit|Stop/ })).toBeNull();
+  });
+
+  test("is there while what is known of the other integrations can't be read", async () => {
+    engine(EMAIL_SETTINGS, stopped);
+    const failing = () => Promise.reject(new QueryError("query_failed"));
+    await open(OPEN, EMAIL_SETTINGS, ADMIN_VIEWER, { integrations: failing });
+    expect(await screen.findByText(/^This didn’t load/)).toBeTruthy();
+    expect(await button("Stop email")).toBeTruthy();
   });
 
   test("is there where how email stands can't be read", async () => {
