@@ -301,7 +301,7 @@ An email is taken only while the budgets for sending, the company's and the agen
 
 Told to come again for weeks, the other server would try for some days and then give up, so whoever wrote would learn it late.
 
-[`crewlet email status`](../reference/cli.md#crewlet-email) prints what is left. Once nothing is left of a budget, or of the half for [writers no agent has answered yet](#limits-that-always-hold), every administrator finds [a notice](../guides/advisor.md#platform-notices) in the Inbox, once for each window, with what it stops and the setting that raises the limit.
+[`crewlet email status`](../reference/cli.md#crewlet-email) and [email's page](../guides/email.md#in-the-dashboard-or-on-the-command-line) say what is left. Once nothing is left of a budget, or of the half for [writers no agent has answered yet](#limits-that-always-hold), every administrator finds [a notice](../guides/advisor.md#platform-notices) in the Inbox, once for each window, with what it stops and the setting that raises the limit.
 
 ### Limits that always hold
 
@@ -609,7 +609,7 @@ So **Crewlet tries each pod itself**, from inside and before the agent's run is 
 
 ## Turning it on
 
-`crewlet email on` turns email on in the company's settings, and `crewlet email off` turns it off. Each is the change of `enabled` that a write of the settings would make. `on` first prints what is known to stand in the way, such as a missing DNS entry, and what to do about it, and turns email on all the same: each server opens its door by itself once all [its tests](#a-servers-tests) say yes. What the settings themselves ask for has to be there before, or nothing is changed.
+`crewlet email on` turns email on in the company's settings, and `crewlet email off` turns it off. So does email's page in the dashboard, **Company › Integrations › Email**: the guide has [what each of the two can do](../guides/email.md#in-the-dashboard-or-on-the-command-line). Each is the change of `enabled` that a write of the settings would make. Both say what is known to stand in the way, such as a missing DNS entry, and what to do about it, and turn email on all the same: each server opens its door by itself once all [its tests](#a-servers-tests) say yes. What the settings themselves ask for has to be there before, or nothing is changed.
 
 Only an [administrator](identity-and-access.md#what-admin-runs) changes these settings, a role's `email_budget` included, and no agent can. (An agent that [its lead](identity-and-access.md#a-lead-edits-their-own-team) removes and adds again is a new one, held to `seat_budget`.) [Ask Crewlet](assistant.md) can prepare the change for an administrator to approve.
 
@@ -624,7 +624,7 @@ The switch says what the company wants. Its agents have email only while all of 
 - whatever runs the company doesn't [hold it](../guides/operate.md#holding-the-company);
 - the node has read all of this. What it hasn't read yet is a no, as in the first moments after its start.
 
-[`crewlet email status`](../reference/cli.md#crewlet-email) and [`GET /email/status`](../reference/api-endpoints.md#agents-email) say which of them stands in the way and what to do about it.
+[`crewlet email status`](../reference/cli.md#crewlet-email), [email's page](../guides/email.md#in-the-dashboard-or-on-the-command-line) and [`GET /email/status`](../reference/api-endpoints.md#agents-email) say which of them stands in the way and what to do about it.
 
 ### A server's tests
 
@@ -675,7 +675,7 @@ No test can see whether port 25 is open inwards: a server that tries its own add
 
 ## Stopping it at once
 
-An administrator stops email with [`crewlet email stop`](../reference/cli.md#crewlet-email) or [`PUT /email/stop`](../reference/api-endpoints.md#agents-email), and says why. The stop is one record in the [coordination store](coordination.md) that every node watches, so it is in force everywhere a moment later. A change of the switch has to be written and applied instead, which a node can miss and which can't be made here at all where [another system writes the settings](configuration.md#managed-configuration).
+An administrator stops email with [`crewlet email stop`](../reference/cli.md#crewlet-email), with **Stop email** on [its page](../guides/email.md#in-the-dashboard-or-on-the-command-line) or with [`PUT /email/stop`](../reference/api-endpoints.md#agents-email), and says why. The stop is one record in the [coordination store](coordination.md) that every node watches, so it is in force everywhere a moment later. A change of the switch has to be written and applied instead, which a node can miss and which can't be made here at all where [another system writes the settings](configuration.md#managed-configuration).
 
 **A restore stops it too.** [`crewlet restore`](../guides/backup.md#restoring) stops email where the backup holds any, since the restored company knows nothing of what its emails did after the backup: an answer that arrived long ago would go out once more, whoever got one since would be told that there is none, and an email that was erased since is back. An administrator [looks at them](../guides/backup.md#before-email-goes-on), and lifts the stop.
 
