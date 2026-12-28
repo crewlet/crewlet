@@ -420,6 +420,8 @@ func writeMailServers(b *strings.Builder) {
 	fmt.Fprintf(b, "For a node serving no Gitlet, on up to %d cores, whose emails two models in Claude Code check, by how many "+
 		"each may check at once (`max_concurrent`, %d where it is unset). One with less starts all the same and takes no email:\n\n"+
 		"| Node | 1 at once | 2 at once | 4 at once |\n"+rule(4), store.MinReaderConns, (&config.LLMProvider{}).Concurrency())
+	everything := []string{"data", "ingress", "mail", "seats", "workers"}
+	inPod := shape{roles: everything, pod: true}
 	for _, row := range []struct {
 		says string
 		shape
@@ -427,8 +429,9 @@ func writeMailServers(b *strings.Builder) {
 		{"`data` and `mail`", shape{roles: []string{"data", "mail"}}},
 		// Never in `direct` ones, which email is refused beside ([config.Company.ValidateEmail]).
 		{"`data`, `ingress`, `mail`, `seats` and `workers`, Claude Code's runs in `container` boxes",
-			shape{roles: []string{"data", "ingress", "mail", "seats", "workers"},
-				runs: []config.HostRun{{Harness: "claude-code", Cell: config.PlacementContainer}}}},
+			shape{roles: everything, runs: []config.HostRun{{Harness: "claude-code", Cell: config.PlacementContainer}}}},
+		{"The same roles in a pod, with every run in a `kubernetes` box", inPod},
+		{"That one with its files on `s3`", inPod.on(config.ObjectBackendS3)},
 	} {
 		fmt.Fprintf(b, "| %s |", row.says)
 		for _, slots := range []int64{1, 2, 4} {
