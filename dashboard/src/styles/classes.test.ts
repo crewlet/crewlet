@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, test } from "vitest";
 
 import { sheetRules, splitSelectors } from "../test/sheets.ts";
-import { modules } from "../test/source.ts";
+import { importChain, modules, resolveSource, staticClosure } from "../test/source.ts";
 
 /**
  * The stylesheets and the tree agree about every class name, in BOTH
@@ -1129,4 +1129,42 @@ test("a screen's own sheet selects only that screen's classes", () => {
         "no class of its screen, would win ties on other screens once it loads",
     ).toEqual([]);
   }
+});
+
+/**
+ * A CHUNK BRINGS THE SHEET OF EVERY CLASS IT DRAWS. A screen's own sheet arrives with the modules
+ * that import it, so a part of that screen drawn out of another chunk (the model picker on an
+ * integration's page, an app's set-up on an agent's) has no style until the reader happens to
+ * have opened the screen itself. A class that more than one sheet declares is covered by any.
+ */
+test("every chunk brings the sheet of each screen's class it draws", () => {
+  const byPath = new Map(modules().map((m) => [m.path, m]));
+  const loaders = byPath.get("app/lazyScreen.ts")!;
+  const chunks = [...loaders.text.matchAll(/\(\) => import\("([^"]+)"\)/g)].map((m) =>
+    resolveSource(loaders.path, m[1]!)!,
+  );
+  expect(chunks, "lazyScreen.ts no longer spells its chunks as this reads them").toContain(
+    "routes/settings/index.ts",
+  );
+  const declared = sheets().map((s) => ({
+    sheet: `styles/${s.name}`,
+    lazy: s.name in LAZY_SHEETS,
+    names: declaredIn([s]),
+  }));
+  const drawn = new Map([...byPath].map(([path, m]) => [path, usesIn(path, m.text)]));
+  const bare = new Set<string>();
+  for (const chunk of chunks) {
+    const held = staticClosure(chunk, byPath);
+    for (const { name, where } of [...held.keys()].flatMap((path) => drawn.get(path) ?? [])) {
+      const by = declared.filter(({ names }) => names.has(name));
+      if (by.length === 0 || by.some(({ sheet, lazy }) => !lazy || held.has(sheet))) continue;
+      const path = where.slice(0, where.lastIndexOf(":"));
+      bare.add(`${path} needs ${by[0]!.sheet} (${importChain(held, path)})`);
+    }
+  }
+  expect(
+    [...bare].sort(),
+    "these modules draw a screen's classes out of a chunk that never brings the screen's sheet: " +
+      "import the sheet in the module",
+  ).toEqual([]);
 });

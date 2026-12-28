@@ -79,6 +79,7 @@ import { EntryMark } from "./EntryMark.tsx";
 import { useStableValue } from "~/lib/useStableValue.ts";
 import { heldSurface, type HeldSurface } from "../SetupForm.tsx";
 import { SUBJECT_NOUN } from "~/lib/listNouns.ts";
+import "~/styles/integrations.css";
 
 // THE TONE VOCABULARY IS uilet's NOW. This screen used to declare its own
 // five-value union beside the one the design system publishes, which is the

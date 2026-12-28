@@ -107,6 +107,7 @@ import { AddIdentity } from "~/components/growth/SetupSteps.tsx";
 import { useNarrowerThan } from "~/lib/useNarrowerThan.ts";
 import { useWaiting } from "~/lib/waiting.ts";
 import type { ConnectionTo } from "./integrations/address.ts";
+import "~/styles/integrations.css";
 
 /** What the engine answers a submission with. */
 interface Submitted {

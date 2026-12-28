@@ -351,8 +351,9 @@ the baseline must be what a component rule outranks). The dashboard's own sheets
 `components.css`, `frame.css`, `screens.css`) come last. The rest are screens'
 own, each imported by the modules that draw its classes so it arrives with
 their chunks. Each lands after every other sheet, so it selects only its own
-classes (`styles/classes.test.ts`, which lists every such sheet), and never a
-kit class (`TestNoLazyStylesheetCarriesTheDesignSystem`).
+classes (`styles/classes.test.ts`, which lists every such sheet and holds each
+chunk to the sheets of the classes it draws), and never a kit class
+(`TestNoLazyStylesheetCarriesTheDesignSystem`).
 
 **There is no alias layer.** Every stylesheet in `dashboard/src` reads the
 package's tokens under their own names (`--color-text-tertiary`,
