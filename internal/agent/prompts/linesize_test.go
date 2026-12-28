@@ -25,7 +25,7 @@ const lineBound = 400
 // is read where it is named prompt*.go or builds a notification's prompt.
 var speakers = []string{"internal/accessreview", "internal/advisor/modelpass", "internal/agent/prefetch",
 	"internal/agent/prompts", "internal/agent/runner", "internal/agent/turn", "internal/capability",
-	"internal/events/types", "internal/notify"}
+	"internal/events/types", "internal/harnessprompt", "internal/notify"}
 
 // wakePrompt is a notification source's prompt being built ([notify.Prompt]).
 var wakePrompt = regexp.MustCompile(`\) Build\(\w* ?(notify\.)?Inbound, \w* ?(notify\.)?Parties\) string`)

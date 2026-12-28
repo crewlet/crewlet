@@ -1796,6 +1796,16 @@
             "null"
           ]
         },
+        "footer": {
+          "description": "The company's details, which stand below every email an agent sends, over as many lines as you write: what the law asks of a business letter where you are, such as the registered name, the address and the register number, and a link to your privacy notice. At most 1000 characters. A credential is refused, and so is a ${VAR}, since nothing looks one up here.",
+          "maxLength": 1000,
+          "type": [
+            "string",
+            "number",
+            "boolean",
+            "null"
+          ]
+        },
         "postmaster": {
           "description": "The agent, by handle, who reads what is written to postmaster and to abuse at the domain.",
           "type": [
@@ -4682,6 +4692,21 @@
             "string",
             "number",
             "boolean",
+            "null"
+          ]
+        },
+        "permissions": {
+          "additionalProperties": {
+            "type": [
+              "string",
+              "number",
+              "boolean",
+              "null"
+            ]
+          },
+          "description": "What the agent holds of each of the app's permissions, where the module gives them one by one in place of levels: read or write, each under the name the vendor's API has for it. One left out is No access.",
+          "type": [
+            "object",
             "null"
           ]
         },

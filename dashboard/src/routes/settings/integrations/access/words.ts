@@ -419,8 +419,8 @@ export function laneWords(
   };
 }
 
-/** GitHub's own words for each access a permission can hold. */
-export const GITHUB_ACCESS_NAMES = {
+/** What each level of a permission is called. */
+export const PERMISSION_LEVEL_NAMES = {
   none: "No access",
   read: "Read-only",
   write: "Read and write",

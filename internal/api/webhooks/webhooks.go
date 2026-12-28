@@ -153,10 +153,10 @@ type Options struct {
 	// cannot answer fails open; see [Receiver.claim].
 	Claims coord.Claims
 
-	// Deliveries is the fleet's long memory of the GitHub
-	// deliveries it took, by the vendor's id ([redeliver.DeliveryKey]): a
-	// redelivery keeps its id for days, far past a claim. Nil keeps the
-	// claim alone (ADR-0193).
+	// Deliveries is the fleet's long memory of the deliveries it took of a
+	// vendor that is asked to send one again, by the vendor's id
+	// ([redeliver.DeliveryKey]): a redelivery keeps its id for days, far past
+	// a claim. Nil keeps the claim alone (ADR-0193).
 	Deliveries DeliveryMemory
 
 	// Configured reports whether a company revision is active here. An

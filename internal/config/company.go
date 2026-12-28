@@ -1207,7 +1207,7 @@ func (c *Company) EachRole() iter.Seq2[*Role, Path] {
 //
 // The DEFAULT IS ALWAYS REACHED when the catalogue is enabled: a run on an
 // entry naming no cell goes there. So is the cell a company's checks run in
-// ([Company.ChecksCell]), and the container that Ask Crewlet answers from
+// ([Company.ChecksCell]), and the one that Ask Crewlet's boxes are made in
 // ([Company.AssistantBoxes]).
 func (c *Company) SandboxPlacements() map[Placement]string {
 	reached := c.SeatPlacements()
@@ -1220,8 +1220,8 @@ func (c *Company) SandboxPlacements() map[Placement]string {
 		return reached
 	}
 	for _, key := range c.FleetMembers(c.Assistant.Model) {
-		if _, seen := reached[PlacementContainer]; !seen && c.assistantCellProblem(key) == "" {
-			reached[PlacementContainer] = at(entryPath(key), "run_in").String()
+		if _, seen := reached[c.EntryCell(key)]; !seen && c.AssistantBoxProblem(key) == "" {
+			reached[c.EntryCell(key)] = at(entryPath(key), "run_in").String()
 		}
 	}
 	return reached
@@ -1740,13 +1740,13 @@ func (c *Company) validateSandboxBackends(reached map[Placement]string) error {
 	if _, wanted := reached[PlacementKubernetes]; catalogue.serves(PlacementKubernetes) && !wanted {
 		// Only a company hosting code runs checks, and only the kubernetes
 		// cell takes them; its default naming the cell sends them there.
-		nothing, checks := "no executor", ""
+		nothing, checks := "no executor or answer of Ask Crewlet's", ""
 		if c.CodeBackendFor() == CodeGitlet {
-			nothing, checks = "no executor or check", ", which runs this company's checks there too"
+			nothing, checks = "no executor, check or answer of Ask Crewlet's", ", which runs this company's checks there too"
 		}
 		p.add(field(servingBlock(PlacementKubernetes)), ErrConflict,
 			"%s runs in the %s cell, so the block is never asked for a box. "+
-				"Give an entry a seat runs on `run_in: %s` (or make it providers.sandbox.default_run_in%s), "+
+				"Give an entry that a seat or Ask Crewlet runs on `run_in: %s` (or make it providers.sandbox.default_run_in%s), "+
 				"or remove the block", nothing, PlacementKubernetes, PlacementKubernetes, checks)
 	}
 	return p.err()
@@ -1791,22 +1791,22 @@ func (c *Company) validateOffHostSignIns() error {
 		return nil
 	}
 	for _, key := range c.executorKeys() {
-		cell := c.EntryCell(key)
-		if !cell.OffHost() {
-			continue
-		}
 		entry := c.Providers.LLM[key]
-		if entry.ResolvedAuthMode() != AuthSubscription {
-			continue
-		}
 		profile, err := harnessprofile.Load(entry.HarnessName(), entry.Overrides)
-		if err != nil || !profile.KeepsLogin() {
+		if err != nil || !c.keptLoginLeaves(key, &profile) {
 			continue
 		}
 		p.add(at(entryPath(key), "auth.mode"), ErrConflict,
 			"this entry runs in the %s cell and signs %s in with the login this host keeps, "+
 				"which never leaves this host: sign it in with a key (auth.mode: api-key "+
-				"with auth.api_key, or env), or run the entry in a cell on this host", cell, entry.HarnessName())
+				"with auth.api_key, or env), or run the entry in a cell on this host", c.EntryCell(key), entry.HarnessName())
 	}
 	return p.err()
+}
+
+// keptLoginLeaves reports whether a run of entry key, its harness as profile has it, would
+// take a login that this host keeps off it.
+func (c *Company) keptLoginLeaves(key string, profile *harnessprofile.Profile) bool {
+	entry := c.Providers.LLM[key]
+	return c.EntryCell(key).OffHost() && entry.ResolvedAuthMode() == AuthSubscription && profile.KeepsLogin()
 }

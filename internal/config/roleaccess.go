@@ -3,6 +3,8 @@ package config
 import (
 	"maps"
 	"slices"
+
+	"github.com/crewlet/crewlet/internal/module"
 )
 
 // PER-SEAT ACCESS, IN THE VENDOR'S OWN TERMS.
@@ -195,43 +197,15 @@ func (c *Company) TurnOffDisconnected(prior *Company) []string {
 	return off
 }
 
-// GitHubAccess is GitHub's grant on one App permission: read or write. Absent
-// is GitHub's "No access".
-type GitHubAccess string
+// PermissionLevel is how much of one of an app's permissions an agent holds. Absent
+// is no access.
+type PermissionLevel = module.PermissionLevel
 
-// GitHub's two grants.
+// The two there are.
 const (
-	GitHubRead  GitHubAccess = "read"
-	GitHubWrite GitHubAccess = "write"
+	PermissionRead  = module.PermissionRead
+	PermissionWrite = module.PermissionWrite
 )
-
-// Valid reports whether a is a grant GitHub knows.
-func (a GitHubAccess) Valid() bool { return a == GitHubRead || a == GitHubWrite }
-
-// Label is a grant as GitHub's settings page names it: "Read-only", "Read and
-// write", or "No access" for an absent grant.
-func (a GitHubAccess) Label() string {
-	switch a {
-	case GitHubRead:
-		return "Read-only"
-	case GitHubWrite:
-		return "Read and write"
-	default:
-		return "No access"
-	}
-}
-
-// Rank is a grant's place in GitHub's order: no access, read, write.
-func (a GitHubAccess) Rank() int {
-	switch a {
-	case GitHubRead:
-		return 1
-	case GitHubWrite:
-		return 2
-	default:
-		return 0
-	}
-}
 
 // The repository permissions a seat's GitHub App can hold, by GitHub's own
 // keys. Metadata is not here: GitHub grants every App read on it.

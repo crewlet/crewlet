@@ -36,7 +36,7 @@ const (
 	// RaiseScope is a wider reach: another entry, or the list emptied where an
 	// empty one is everything.
 	RaiseScope OrgRaiseKind = "scope"
-	// RaisePermission is a GitHub App permission added or raised to write.
+	// RaisePermission is one of an app's permissions added or raised to write.
 	RaisePermission OrgRaiseKind = "permission"
 	// RaiseGrant is a grant beside the level, added or altered.
 	RaiseGrant OrgRaiseKind = "grant"
@@ -209,7 +209,7 @@ func raisedPart(d *module.Definition, was, is RoleConnection) []OrgRaise {
 	if on && !SeatAccessOn(was.Enabled) {
 		return []OrgRaise{{Kind: RaiseOn, Name: "enabled"}}
 	}
-	if !on && len(is.Settings) == 0 && is.Level == "" && len(is.Scope) == 0 && len(is.Grants) == 0 {
+	if !on && len(is.Settings) == 0 && is.Level == "" && len(is.Permissions) == 0 && len(is.Scope) == 0 && len(is.Grants) == 0 {
 		return nil
 	}
 	var out []OrgRaise
@@ -220,6 +220,9 @@ func raisedPart(d *module.Definition, was, is RoleConnection) []OrgRaise {
 		if held, now := place(was.Level), place(is.Level); held < 0 || now < 0 || now > held {
 			out = append(out, OrgRaise{Kind: RaiseLevel, Name: "level"})
 		}
+	}
+	if permissionsMore(was.Permissions, is.Permissions) {
+		out = append(out, OrgRaise{Kind: RaisePermission, Name: "permissions"})
 	}
 	// WHAT AN EMPTY SCOPE REACHES is the module's to say, so of one that was not read
 	// every other scope is more.
@@ -268,14 +271,9 @@ func raisedField(was, is *Role, lane, name string, then, now reflect.Value) (Org
 		return RaiseScope, scopeRaised(lane, name, held, scope)
 	}
 	switch now := now.Interface().(type) {
-	case map[string]GitHubAccess:
-		held, _ := then.Interface().(map[string]GitHubAccess)
-		for permission, access := range now {
-			if access.Rank() > held[permission].Rank() {
-				return RaisePermission, true
-			}
-		}
-		return RaisePermission, false
+	case map[string]PermissionLevel:
+		held, _ := then.Interface().(map[string]PermissionLevel)
+		return RaisePermission, permissionsMore(held, now)
 	case []SeatGrant:
 		held, _ := then.Interface().([]SeatGrant)
 		return RaiseGrant, grantsMore(held, now)
@@ -286,6 +284,17 @@ func raisedField(was, is *Role, lane, name string, then, now reflect.Value) (Org
 		}
 	}
 	return RaiseSetting, true
+}
+
+// permissionsMore reports whether now has a permission that held has not, or has at a
+// lower level. One this build has no level of is a raise wherever it changed.
+func permissionsMore(held, now map[string]PermissionLevel) bool {
+	for permission, level := range now {
+		if level.Rank() > held[permission].Rank() || !level.Valid() && level != held[permission] {
+			return true
+		}
+	}
+	return false
 }
 
 // grantsMore reports whether now has a grant that held has not.

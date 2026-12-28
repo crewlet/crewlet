@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -28,6 +29,7 @@ import (
 	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/redeliver"
+	"github.com/crewlet/crewlet/internal/redeliver/redelivertest"
 )
 
 // THE EDGE'S WORK STOPS WHEN TOLD, and a draining node starts none: a
@@ -213,6 +215,82 @@ func TestOnlyAnAppHookThatDeliversHereIsATarget(t *testing.T) {
 	}
 	if !slices.Equal(read, []string{"7", "8"}) {
 		t.Fatalf("read the hooks of apps %v, want 7 and 8 only", read)
+	}
+}
+
+// GITHUB'S WEBHOOKS ARE HELD TO WHAT EVERY VENDOR'S ARE, an app's and an organization's.
+//
+// Not parallel: GitHub's client takes the process's shared pool.
+func TestGitHubsWebhooksAreCaughtUpOnAlike(t *testing.T) {
+	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	keyPEM := string(pem.EncodeToMemory(&pem.Block{Type: "RSA PRIVATE KEY", Bytes: x509.MarshalPKCS1PrivateKey(key)}))
+	// refused writes the vendor's no, where it is one.
+	refused := func(w http.ResponseWriter, no redelivertest.Answer) bool {
+		switch no {
+		case redelivertest.Limited:
+			w.Header().Set("Retry-After", strconv.Itoa(int(redelivertest.Wait.Seconds())))
+			w.WriteHeader(http.StatusTooManyRequests)
+		case redelivertest.Refused:
+			w.WriteHeader(http.StatusForbidden)
+		default:
+			return false
+		}
+		return true
+	}
+	number := func(t *testing.T, id string) int64 {
+		n, err := strconv.ParseInt(id, 10, 64)
+		if err != nil {
+			t.Error(err)
+		}
+		return n
+	}
+	hub := func(t *testing.T, log string, at *redelivertest.At) string {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			try, sent := strings.CutPrefix(r.URL.Path, log+"/")
+			switch {
+			case r.Method == http.MethodPost && sent && strings.HasSuffix(try, "/attempts"):
+				if no, _ := at.Resend(strings.TrimSuffix(try, "/attempts")); !refused(w, no) {
+					w.WriteHeader(http.StatusAccepted)
+					_, _ = w.Write([]byte("{}"))
+				}
+			case r.Method == http.MethodGet && r.URL.Path == log:
+				if refused(w, at.Look) {
+					return
+				}
+				out := []github.Delivery{}
+				for _, try := range at.Tries {
+					out = append(out, github.Delivery{ID: number(t, try.ID), GUID: try.Delivery, DeliveredAt: try.At, Redelivery: try.Again, StatusCode: try.Status})
+				}
+				_ = json.NewEncoder(w).Encode(out)
+			default:
+				// Where an app's hook leads.
+				_ = json.NewEncoder(w).Encode(map[string]string{"url": github.SeatHookTarget("https://engine.example", "sre")})
+			}
+		}))
+		t.Cleanup(srv.Close)
+		return srv.URL
+	}
+	for name, open := range map[string]redelivertest.Open{
+		"an app's": func(t *testing.T, at *redelivertest.At) redelivertest.Vendor {
+			got := githubAppHooks(t.Context(), []github.SeatApp{{Handle: "sre", AppID: 7, Key: keyPEM}},
+				hub(t, "/app/hook/deliveries", at), "https://engine.example")
+			if len(got) != 1 {
+				t.Fatalf("the app's webhook is %v", got)
+			}
+			return redelivertest.Vendor{Target: got[0], Source: "github"} // One GUID at every hook, so no agent's own.
+		},
+		"the organization's": func(t *testing.T, at *redelivertest.At) redelivertest.Vendor {
+			client, err := github.NewClient(github.ClientOptions{APIBase: hub(t, "/orgs/acme/hooks/1/deliveries", at), Token: "ghp_fake"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			return redelivertest.Vendor{Target: githubTokenHook(client, github.HookRef{Target: github.Target{Org: "acme"}, ID: 1}), Source: "github"}
+		},
+	} {
+		t.Run(name, func(t *testing.T) { redelivertest.Run(t, open) })
 	}
 }
 

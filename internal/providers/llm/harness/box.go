@@ -4,14 +4,17 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/crewlet/crewlet/internal/providers/llm"
 	"github.com/crewlet/crewlet/internal/providers/llm/harness/boxrun"
 	"github.com/crewlet/crewlet/internal/providers/llm/harness/childrun"
 	"github.com/crewlet/crewlet/internal/providers/llm/harness/harnessprofile"
+	"github.com/crewlet/crewlet/internal/providers/llm/harness/webgate"
 )
 
 // Box is where a run with the harness's own tools goes ([Provider.Boxed]): a box closed
@@ -28,6 +31,9 @@ type Box struct {
 type BoxNeeds struct {
 	// Dirs are the directories that a run may write, each empty as the box begins.
 	Dirs []string
+	// Apart is where the entry's calls go, and the proxies on their way, each host:port. A
+	// run reaches them through this machine alone, so none of them may answer in its box.
+	Apart []string
 }
 
 // OpenBox is a box that has been given no run yet, as a [boxrun.Box] is.
@@ -73,13 +79,27 @@ func (e *NoBoxError) Unwrap() error { return e.Cause }
 // THE ONE PLACE THAT GIVES A RUN THOSE TOOLS GIVES IT THE BOX, so none with them is ever
 // made on this machine.
 func (p *Provider) Boxed(box Box) (*Provider, error) {
-	profile, ok := p.profile.BoxedRun()
-	if !ok {
-		return nil, fmt.Errorf("the %s harness %s", p.harness, p.profile.BoxedProblem())
-	}
 	if box.Open == nil || !filepath.IsAbs(box.Files.Dir) || box.Files.Bytes <= 0 ||
 		box.Files.Laid == nil || box.Files.Left == nil {
 		return nil, errors.New("the box it would run in is not whole")
+	}
+	return p.boxed(box)
+}
+
+// BoxNeeds is what a box has to have for p's runs that work on files at dir, for whoever
+// makes one ahead of them. An error is [Provider.Boxed]'s.
+func (p *Provider) BoxNeeds(dir string) (BoxNeeds, error) {
+	b, err := p.boxed(Box{Files: BoxFiles{Dir: dir}})
+	if err != nil {
+		return BoxNeeds{}, err
+	}
+	return b.boxNeeds, nil
+}
+
+func (p *Provider) boxed(box Box) (*Provider, error) {
+	profile, ok := p.profile.BoxedRun()
+	if !ok {
+		return nil, fmt.Errorf("the %s harness %s", p.harness, p.profile.BoxedProblem())
 	}
 	homes := p.ws.boxRoot(p.boxEntry())
 	if within(homes, box.Files.Dir) || within(box.Files.Dir, homes) {
@@ -100,7 +120,26 @@ func (p *Provider) Boxed(box Box) (*Provider, error) {
 	case len(reach.Addresses)+len(reach.Hosts) == 0:
 		return nil, fmt.Errorf("nothing says which address the calls of providers.llm.%s go to, and a closed box lets out no others", p.key)
 	}
+	b.boxNeeds.Apart = apart(reach)
 	return b, nil
+}
+
+// apart is [BoxNeeds.Apart] of calls that go where reach says. A name that stands for many,
+// with a "*" in it, is no address.
+func apart(reach webgate.Config) []string {
+	var out []string
+	for _, host := range reach.Hosts {
+		if !strings.Contains(host, "*") {
+			out = append(out, net.JoinHostPort(host, "443"))
+		}
+	}
+	out = append(out, reach.Addresses...)
+	way := wayOut(reach.Env)
+	for _, address := range slices.Clone(out) {
+		out = append(out, webgate.Proxies(way, address)...)
+	}
+	slices.Sort(out)
+	return slices.Compact(out)
 }
 
 // checkOut is the place that a call runs from: its seat's home, its key home, or a

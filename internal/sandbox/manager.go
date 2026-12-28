@@ -291,6 +291,20 @@ func (m *Manager) ClosedBoxes() (*Local, bool) {
 	return l, ok
 }
 
+// ClosedPods is [Manager.ClosedBoxes] for the boxes that are pods.
+func (m *Manager) ClosedPods() (*KubeBoxes, bool) {
+	if m == nil {
+		return nil, false
+	}
+	switch cell := m.providers[Kubernetes].(type) {
+	case *KubeBoxes:
+		return cell, true
+	case *KubeHomes:
+		return cell.KubeBoxes, true
+	}
+	return nil, false
+}
+
 // EngineHost is the name the engine host answers to inside a box of placement
 // ([EngineHost]), from its backend, before any such box exists: the
 // environment a box is made with is written then, and an address of the
@@ -576,6 +590,9 @@ func (m *Manager) JobTerms(harness string) JobTerms {
 	}
 	if saver, ok := runner.(MemorySaver); ok {
 		terms.SavedMemoryDir, _ = saver.SavedMemoryDir()
+	}
+	if prompter, ok := runner.(Prompter); ok {
+		terms.Prompts = prompter.Prompts()
 	}
 	return terms
 }

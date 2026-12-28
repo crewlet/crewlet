@@ -240,7 +240,7 @@ func (c *Company) checkGitHubAccess(p *problems, path Path, b *RoleGitHub) {
 			p.add(here, ErrUnknownValue,
 				"%q is not a GitHub grant; give read or write, or leave the "+
 					"permission out for No access", access)
-		case key == GitHubPermWorkflows && access != GitHubWrite:
+		case key == GitHubPermWorkflows && access != PermissionWrite:
 			p.add(here, ErrUnknownValue,
 				"GitHub grants Workflows as write or not at all; give write, or "+
 					"leave it out")
