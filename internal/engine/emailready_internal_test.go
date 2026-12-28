@@ -213,7 +213,7 @@ func (o *mailWorld) greet(ctx context.Context, to netip.Addr, _ string) (met boo
 	select {
 	case <-ctx.Done():
 		return met, smtptalk.Result{}, ctx.Err()
-	case <-time.After(takes):
+	case <-time.After(takes): //fixedwait:simulated a mail server that takes its time over a hello, on the case's bubble clock
 		return met, said, err
 	}
 }
@@ -246,7 +246,7 @@ func (o *mailWorld) ask(ctx context.Context, kind, name string) ([]string, error
 	var comes <-chan time.Time
 	o.is(func(o *mailWorld) {
 		if o.drops != kind {
-			comes = time.After(o.answers)
+			comes = time.After(o.answers) //fixedwait:simulated a DNS server that takes its time to answer, on the case's bubble clock
 		}
 	})
 	select {
