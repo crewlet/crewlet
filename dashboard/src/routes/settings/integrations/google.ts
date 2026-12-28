@@ -63,9 +63,9 @@ const CLIENT_SUBJECT = "integrations.google_cloud.sign_in_client";
 /** Whether `issue` names a finding about `subject` (its key ends with it). */
 const about = (issue: Issue, subject: string) => issue.key.endsWith(`:${subject}`);
 
-/** The company section of a tool: its own block, never an agent's. */
+/** The company section of a tool: its own block. */
 function companySection(tool: Tool): SetupToolState | undefined {
-  return tool.sections.find((s) => s.seat === undefined)?.tool;
+  return tool.sections[0]?.tool;
 }
 
 /** The identity project an answer names: its own field, else the provisioner's address. */

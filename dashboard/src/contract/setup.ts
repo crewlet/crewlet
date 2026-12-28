@@ -286,15 +286,9 @@ export interface SetupToolState {
   satisfied: boolean;
   /** The agents with a step of their own left before they can act here, by handle. */
   agents_waiting: string[];
-  /** Every box the dialog draws is answered, the seats' included. */
-  form_complete: boolean;
   inbound_path?: string;
   public_url?: string;
   can_provision?: boolean;
-  /** An agent acts here only through its own app, so one turned on without it is waiting (Slack). */
-  seats_required?: boolean;
-  /** What a person clicks at the app to delete one agent's app. */
-  manage_path?: string;
   /** The Crewlet service the document declares in this surface's place, so its block cannot be written beside it. */
   held_by?: "doclet" | "worklet" | (string & {});
   needs_operator?: SetupRequirement | null;
@@ -318,13 +312,7 @@ export interface SetupSeatState {
   public_url?: string;
   /** The variables this seat's own credentials live in: names, never values. */
   secrets?: string[];
-  /** The app definition this agent's app is created from, ready to paste. */
-  manifest?: string;
-  /** Why there is no manifest, where there could have been one. */
-  manifest_note?: string;
   detail?: string;
-  /** Where a person deletes what the engine cannot (its Slack app). */
-  manage_url?: string;
   /** Its part of a connection to an installed module; absent for what this build has itself. */
   module?: SetupSeatModule;
 }

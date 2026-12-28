@@ -130,9 +130,9 @@ func TestLoweringAnAgentIsNoRaiseWhateverTheOffer(t *testing.T) {
 // KEEPING THE VENDOR'S SETTING WRITES EACH VENDOR'S OWN TERMS (D2, D3).
 //
 // An account turned off at the vendor is kept off with the role the document
-// names, so turning it back on restores that; an account at another role
-// keeps that role; Slack keeps on or off alone.
-// Mutation: keep the observed state wholesale, and a case here fails.
+// names, so turning it back on restores that; an account at another role keeps
+// that role. Mutation: keep the observed state wholesale, and a case here
+// fails.
 func TestKeepingTheVendorsSettingWritesItsOwnTerms(t *testing.T) {
 	t.Parallel()
 	want := seataccess.Desired{Enabled: true, Level: "role-std"}
@@ -145,11 +145,6 @@ func TestKeepingTheVendorsSettingWritesItsOwnTerms(t *testing.T) {
 		seataccess.Observed{Exists: true, Enabled: true, Level: "role-ro"})
 	if err != nil || !got.Enabled || got.Level != "role-ro" {
 		t.Errorf("kept the vendor's role = %+v, %v; want on at role-ro", got, err)
-	}
-	got, err = seataccess.KeptAccess(seataccess.LaneSlack, seataccess.Desired{Enabled: true},
-		seataccess.Observed{Exists: true, Enabled: true, Level: "bot", Scope: []string{"x"}})
-	if err != nil || !got.Enabled || got.Level != "" || len(got.Scope) != 0 {
-		t.Errorf("Slack kept = %+v, %v; want on and nothing else", got, err)
 	}
 }
 

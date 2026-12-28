@@ -17,7 +17,6 @@ var consoleNames = map[string][]string{
 	"google_ads":       {"Google Ads"},
 	"search_console":   {"Search Console"},
 	"google_play":      {"Play Console", "Google Play"},
-	"slack":            {"Slack"},
 	"atlassian":        {"Atlassian Administration", "Atlassian admin"},
 	"jira":             {"Jira"},
 	"confluence":       {"Confluence"},

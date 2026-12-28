@@ -66,7 +66,7 @@ func TestAPersonWhoOpensANodeThatServesNothingGetsAPage(t *testing.T) {
 		stopped := stoppedNode(t, threeListeners(), &fakeDownNode{})
 		stopping.Stopping()
 		ending.Stopping()
-		landing := "/webhooks/slack/oauth?code=c"
+		landing := "/webhooks/mcp-oauth?code=c"
 		page := func(listener http.Handler, path, says, asks, retry string) {
 			t.Helper()
 			rec := opened(listener, path, "secret")
@@ -377,7 +377,7 @@ func (d *driver) wants(js, want string) {
 // each press; ask the page's own address.
 func TestAPersonPutsAFailedNodeRightOnItsOwnPage(t *testing.T) {
 	chromiumtest.Each(t, func(t *testing.T, chrome string) {
-		const title, landing = `page.document.title`, "/webhooks/slack/oauth?code=c"
+		const title, landing = `page.document.title`, "/webhooks/mcp-oauth?code=c"
 		node := &fakeDownNode{asked: make(chan struct{}), refuse: engine.ErrNodeStopping}
 		at := newFront(standInTold(t, closedPosture(), node).Handler())
 		d := drive(t, chrome, at)
@@ -435,7 +435,7 @@ func TestAPersonPutsAFailedNodeRightOnItsOwnPage(t *testing.T) {
 
 		serving := http.NewServeMux()
 		serving.Handle("GET /{$}", http.RedirectHandler("/dashboard", http.StatusFound))
-		serving.HandleFunc("GET /webhooks/slack/oauth", func(w http.ResponseWriter, _ *http.Request) {
+		serving.HandleFunc("GET /webhooks/mcp-oauth", func(w http.ResponseWriter, _ *http.Request) {
 			w.Header().Set("Content-Type", "text/html; charset=utf-8")
 			_, _ = io.WriteString(w, "<title>landed</title>")
 		})
@@ -479,7 +479,7 @@ func TestAFailedNodesPageTellsTheNodeAlone(t *testing.T) {
 		boot.ServeHTTP(w, r)
 	})
 	d := drive(t, chromiumtest.Newest(t), host)
-	for i, address := range []string{"/crewlet", "/crewlet/", "/crewlet/dashboard", "/crewlet/webhooks/slack/oauth"} {
+	for i, address := range []string{"/crewlet", "/crewlet/", "/crewlet/dashboard", "/crewlet/webhooks/mcp-oauth"} {
 		d.does(`page = window.open("` + address + `")`)
 		d.wants(`page.location.pathname + " " + text("label")`, address+" API token")
 		d.does(`$("#bearer").value = "secret"; $("#token").requestSubmit()`)

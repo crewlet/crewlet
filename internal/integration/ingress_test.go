@@ -17,7 +17,6 @@ func TestEverySurfaceDeclaresWhoOwnsItsAddress(t *testing.T) {
 	want := map[integration.Kind]integration.Ingress{
 		integration.KindJira:            integration.IngressEngine,
 		integration.KindConfluence:      integration.IngressEngine,
-		integration.KindSlack:           integration.IngressOperator,
 		integration.KindAtlassian:       integration.IngressNone,
 		integration.KindGoogleCloud:     integration.IngressNone,
 		integration.KindSSH:             integration.IngressNone,
@@ -52,7 +51,7 @@ func TestEverySurfaceDeclaresWhoOwnsItsAddress(t *testing.T) {
 // on it at all.
 func TestAnAddressOnlyRowHasNotBeenObserved(t *testing.T) {
 	stamped := integration.State{
-		Kind:     integration.KindSlack,
+		Kind:     "lounge",
 		Endpoint: "https://example.com",
 	}
 	if stamped.Observed() {

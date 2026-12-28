@@ -514,7 +514,7 @@ func (e *Engine) seatAccessPlan(c *Company, kind integration.Kind) (*provision.P
 		// the credential ([provision.Seat.AlsoVars]), such as Atlassian's
 		// address; one issued at use (a Google access token) is sealed
 		// by nobody.
-		for _, field := range config.SeatToolFields(string(kind)) {
+		for _, field := range config.SeatFields(string(kind)) {
 			if name := sinks[field]; name != "" && field != cat.Credentials[0] {
 				s.AlsoVars = append(s.AlsoVars, name)
 			}

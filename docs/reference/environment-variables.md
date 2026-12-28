@@ -48,18 +48,6 @@ Read directly by the engine and the CLI. Each describes the **invocation**, not 
 
 ---
 
-## Slack
-
-| Variable | Description | Where to get it |
-|----------|-------------|-----------------|
-| `SLACK_BOT_TOKEN_<HANDLE>` | Bot User OAuth Token (`xoxb-...`) | Sealed by the engine when a person approves the agent's install from the Agents tab, or Slack app > OAuth & Permissions for an app created by hand |
-| `SLACK_SIGNING_SECRET_<HANDLE>` | Signing Secret | Sealed by the engine when it creates the agent's app, or Slack app > Basic Information for an app created by hand |
-| `SLACK_APP_CONFIG_TOKEN` | The app-configuration token pair the engine creates and keeps agents' apps with, as one sealed value. Enter the *refresh* token (`xoxe-1-...`) once on Slack's connect form; the engine rotates it before it expires and seals each new pair back under this name before using it, since Slack's refresh token works once. | [api.slack.com/apps](https://api.slack.com/apps) > Your App Configuration Tokens (once) |
-
-`<HANDLE>` is the seat's handle in uppercase, with every character a variable name refuses as `_` (e.g., `SLACK_BOT_TOKEN_SENIOR_ENGINEER`). The engine derives these names; a seat's block does not choose them.
-
----
-
 ## Jira
 
 | Variable | Description | Where to get it |
@@ -145,14 +133,14 @@ Four more `stream:` fields have no `${VAR}` convention because they are disk pat
 
 The keyring lives in Tier A (`crewlet.yaml`) and is the sole root of trust: the DB holds only the encrypted document, never the key, and the key is required for **every** config read. `crewlet validate` refuses a Tier A file without one, and a node refuses to start. The `${VAR}` references *inside* the config still resolve from the environment at construction time, behind the secret store below, which is consulted first. See [Configuration § Secrets](../concepts/configuration.md#secrets).
 
-A keyring lets you retire the per-secret env vars on this page (`ANTHROPIC_API_KEY`, `ATLASSIAN_TOKEN_<SEAT>`, `SLACK_BOT_TOKEN_<ROLE>`, `*_WEBHOOK_SECRET`, and the rest) two ways:
+A keyring lets you retire the per-secret env vars on this page (`ANTHROPIC_API_KEY`, `ATLASSIAN_TOKEN_<SEAT>`, `*_WEBHOOK_SECRET`, and the rest) two ways:
 
 - **[Secret store](../concepts/secret-store.md)** *(recommended)*: keep the `${VAR}` references in the config and store the values in the encrypted store (`crewlet secrets set`, or `-secret-store` on a provisioning CLI). The engine consults it **ahead of** the process environment, so a name it answers need not be exported. Rotation is a write of one record, and it reaches every node.
-- **Literal values in the encrypted config**: set them via `PUT /config` or import a `company.yaml` with literals. Simpler, but every rotation writes a new immutable revision that archives the superseded secret, and one credential referenced from two places (a Slack bot token is both `role.integrations.slack.bot_token` and `role.mcp_env.slack.SLACK_MCP_XOXB_TOKEN`) becomes two literals that must change together.
+- **Literal values in the encrypted config**: set them via `PUT /config` or import a `company.yaml` with literals. Simpler, but every rotation writes a new immutable revision that archives the superseded secret, and one credential referenced from two places (a Confluence token is both `integrations.confluence.token` and the `atlassian` server's `CONFLUENCE_API_TOKEN`) becomes two literals that must change together.
 
 Either way, `${VAR}` references the store does not answer still resolve from the environment.
 
-**Those are the only two sources. The engine does not read a `.env` file.** `crewlet … provision -env-file PATH` writes one for an operator to `source`, and the values reach the engine only once in the process environment, so an `-env-file` run that recorded something tells you to source it and restart: on its `Next:` line for Slack, and in the note naming the minted secret for Jira and Confluence. A dotenv loader would be a third source able to override the Tier A keyring that opens the store. `-secret-store` needs no file and no restart: the values land in the fleet's encrypted store, and `POST /config/reload` to a node that is up makes a running fleet re-read them; a stopped node reads them when it starts ([where a command reads the company's values](cli.md#where-a-command-reads-the-companys-values)). [`crewlet config activate`](cli.md#crewlet-config-activate) opens the node's own store, so it runs only while that engine is stopped, and a running fleet never needs it.
+**Those are the only two sources. The engine does not read a `.env` file.** `crewlet … provision -env-file PATH` writes one for an operator to `source`, and the values reach the engine only once in the process environment, so an `-env-file` run that recorded something tells you to source it and restart, in the note naming the minted secret. A dotenv loader would be a third source able to override the Tier A keyring that opens the store. `-secret-store` needs no file and no restart: the values land in the fleet's encrypted store, and `POST /config/reload` to a node that is up makes a running fleet re-read them; a stopped node reads them when it starts ([where a command reads the company's values](cli.md#where-a-command-reads-the-companys-values)). [`crewlet config activate`](cli.md#crewlet-config-activate) opens the node's own store, so it runs only while that engine is stopped, and a running fleet never needs it.
 
 **Nothing in Tier A can move into the store**, `CREWLET_SECRET_KEY_<ID>` above all. Tier A locates and decrypts the store, so it is always env- or file-sourced and resolves with the store switched off.
 

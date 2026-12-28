@@ -31,7 +31,6 @@ answers:
       configured: false
       enabled: false
       satisfied: false
-      form_complete: true
       can_provision: false
       requirements:
         - {field: project_id, label: Project ID, kind: text, config_path: integrations.gcp.project_id, required: true}

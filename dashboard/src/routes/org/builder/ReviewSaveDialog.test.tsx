@@ -748,7 +748,7 @@ describe("the review", () => {
 });
 
 // A SEAT WITH NO CONTACT IDENTITY IS THE ENGINE'S TO WARN ABOUT, and only
-// where it costs something: on a company talking on Slack the
+// where it costs something: at a connected app that tells people the
 // check warns at the seat's `contact`, and the review lists that with every
 // other warning. The review used to name every such seat itself, on every
 // company, as one "no agent can mention" — which the engine's own chat makes
@@ -771,7 +771,7 @@ describe("a human seat with no contact identity", () => {
   test("is listed in the engine's own words where the check warns about it", async () => {
     const engine = new Engine(withPerson());
     const advisory =
-      'the human seat "founder" has no account on Slack, so nothing addressed to it there reaches anybody.';
+      'the human seat "founder" has no account on Jira, so nothing addressed to it there reaches anybody.';
     engine.script = (r, e) =>
       r.query.get("dry_run") !== "true" ? null : withAdvisory(e.answer(r));
     const withAdvisory = async (answered: Response) => {

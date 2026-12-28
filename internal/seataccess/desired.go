@@ -81,12 +81,6 @@ func DesiredOf(c *config.Company, role *config.Role, lane Lane) (Desired, bool) 
 			return Desired{}, false
 		}
 		d = Desired{Enabled: config.SeatAccessOn(b.Enabled), Level: confluenceLevel(b)}
-	case LaneSlack:
-		b := in.Slack
-		if b == nil {
-			return Desired{}, false
-		}
-		d = Desired{Enabled: config.SeatAccessOn(b.Enabled)}
 	case LaneGoogleCloud:
 		b := in.GoogleCloud
 		if b == nil {
@@ -148,11 +142,6 @@ func SetDesired(role *config.Role, lane Lane, d Desired) error {
 		} else {
 			in.Confluence.SpaceRole, in.Confluence.Operations = d.Level, nil
 		}
-	case LaneSlack:
-		if in.Slack == nil {
-			in.Slack = &config.RoleSlack{}
-		}
-		in.Slack.Enabled = &on
 	case LaneGoogleCloud:
 		if in.GoogleCloud == nil {
 			in.GoogleCloud = &config.RoleGoogleCloud{}

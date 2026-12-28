@@ -18,9 +18,9 @@ import (
 // credential, under the key that server reads. The document names none, so no
 // writer can point a seat's tool at a variable anything else reads (D4).
 //
-// No fixed key fits every server (one server reads
-// SLACK_BOT_TOKEN, another SLACK_MCP_XOXB_TOKEN): an `mcp_servers` entry declares
-// it ([MCPServer.SeatCredentials]) or the catalogue does ([catalogue.SeatKeysFor]);
+// No fixed key fits every server (one reads JIRA_API_TOKEN, another
+// ATLASSIAN_API_TOKEN): an `mcp_servers` entry declares it
+// ([MCPServer.SeatCredentials]) or the catalogue does ([catalogue.SeatKeysFor]);
 // a per-seat server with neither is reported ([Company.UnboundSeatServers]).
 // BOUND WHERE THE ORG MODEL IS BUILT ([Company.organization]), the one source.
 
@@ -28,7 +28,7 @@ import (
 // `mcp_servers` entry declares it.
 type SeatCredential struct {
 	// Kind is the integration whose seat credential it is.
-	Kind string `yaml:"kind" json:"kind" js:"required;enum=atlassian|google_cloud|slack" desc:"Integration whose per-seat credential this server reads."`
+	Kind string `yaml:"kind" json:"kind" js:"required;enum=atlassian|google_cloud" desc:"Integration whose per-seat credential this server reads."`
 
 	// Field is which of the integration's seat credentials: TOKEN or EMAIL
 	// for Atlassian; empty is the integration's credential itself.
@@ -46,22 +46,10 @@ type SeatCredential struct {
 	Prefix string `yaml:"prefix,omitempty" json:"prefix,omitempty" desc:"Text before the value, e.g. \"Bearer \"."`
 }
 
-// SeatToolFields is each integration's per-seat fields a seat's tool server
-// may read, the credential itself first ([seatFields]).
-func SeatToolFields(kind string) []string {
-	var out []string
-	for _, f := range seatFields(kind) {
-		if f.tool {
-			out = append(out, f.name)
-		}
-	}
-	return out
-}
-
 // SeatCredentialKinds is every integration a server can read a seat
 // credential of.
 func SeatCredentialKinds() []string {
-	return []string{"atlassian", "google_cloud", "slack"}
+	return []string{"atlassian", "google_cloud"}
 }
 
 // SeatCredentialKind is the integration a seat block's lane belongs to:
@@ -119,7 +107,7 @@ func (m *MCPServer) SeatBindings() []BoundSeatKey {
 		for _, d := range m.SeatCredentials {
 			field := d.Field
 			if field == "" {
-				if fields := SeatToolFields(d.Kind); len(fields) > 0 {
+				if fields := SeatFields(d.Kind); len(fields) > 0 {
 					field = fields[0]
 				}
 			}
@@ -171,7 +159,7 @@ func (m *MCPServer) validateSeatCredentials(p *problems, base Path) {
 	}
 	for i, d := range m.SeatCredentials {
 		here := idx(base, i)
-		fields := SeatToolFields(d.Kind)
+		fields := SeatFields(d.Kind)
 		switch {
 		case fields == nil:
 			p.add(at(here, "kind"), ErrUnknownValue, "%q is not an integration with a per-seat "+
@@ -235,32 +223,10 @@ func (c *Company) UnboundSeatServers(kind string) []string {
 	return out
 }
 
-// boundRef is the value a seat's server is handed for one key it reads, or
-// false to leave whatever the seat wrote for that key (D4b).
-//
-//   - ENGINE-HELD (the engine provisions the integration): the name the
-//     engine seals the seat's credential under.
-//   - EXTERNAL (handed in from outside Crewlet): the seat's own position for
-//     it where the integration has one on the seat's block (a Slack bot
-//     token), and otherwise the value the seat already names
-//     for the server, which the engine does not touch.
-func (c *Company) boundRef(in *RoleIntegrations, handle string, k BoundSeatKey) (string, bool) {
-	if c.SeatCredentialMode(k.Kind) == SeatCredentialEngine {
-		return "${" + envref.SealedName(k.Kind, k.Field, handle) + "}", true
-	}
-	var external string
-	if k.Kind == "slack" && in.Slack != nil {
-		external = in.Slack.BotToken
-	}
-	external = strings.TrimSpace(external)
-	if _, whole := envref.Whole(external); whole {
-		return external, true
-	}
-	return "", false
-}
-
 // bindSeatTools adds each agent seat's own credential to its environment for
-// every per-seat server that reads an integration it is on at. It runs after
+// every per-seat server that reads an integration it is on at, by the name the
+// engine seals it under. Where the engine does not provision the integration
+// (D4b) the seat names the value itself, which is left as it wrote it. It runs after
 // normalization, so the engine's binding wins over a unit's value for the same
 // key, as a seat's own value always does.
 func (c *Company) bindSeatTools(o *org.Organization) {
@@ -282,11 +248,8 @@ func (c *Company) bindSeatTools(o *org.Organization) {
 			// key to value: what the server reads, and what it is handed.
 			bound := map[string]string{}
 			for _, k := range server.SeatBindings() {
-				if !role.seatOnAt(k.Kind) {
-					continue
-				}
-				if ref, ok := c.boundRef(&role.Integrations, seat.Handle(), k); ok {
-					bound[k.Key] = k.Prefix + ref
+				if role.seatOnAt(k.Kind) && c.SeatCredentialMode(k.Kind) == SeatCredentialEngine {
+					bound[k.Key] = k.Prefix + "${" + envref.SealedName(k.Kind, k.Field, seat.Handle()) + "}"
 				}
 			}
 			if len(bound) == 0 {

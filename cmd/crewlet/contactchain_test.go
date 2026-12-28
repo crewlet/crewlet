@@ -24,18 +24,18 @@ import (
 // Mutation: drop `Env` from the read surface's sources and the id names nobody.
 func TestAContactIDResolvesThroughTheNodesOwnChain(t *testing.T) {
 	t.Parallel()
-	const variable = "CREWLET_CLI_TEST_FOUNDER_SLACK_ID"
+	const variable = "CREWLET_CLI_TEST_FOUNDER_ACCOUNT_ID"
 	if _, set := os.LookupEnv(variable); set {
 		t.Fatalf("the premise: %s is set in no process", variable)
 	}
 	company, err := config.ParseCompany([]byte(peopleCompanyYAML + `    contact:
-      slack_user_id: ${` + variable + `}
+      atlassian_account_id: ${` + variable + `}
 `))
 	if err != nil {
 		t.Fatalf("parse: %v", err)
 	}
 	e := testEngineWith(t, engine.Options{Company: company,
-		Environment: config.MapSource{variable: "U0FOUNDER"}})
+		Environment: config.MapSource{variable: "acc-founder"}})
 
 	boot := bootstrapFor(t, reservePort(t))
 	surface, err := serveNode(t, boot, e)
@@ -45,7 +45,7 @@ func TestAContactIDResolvesThroughTheNodesOwnChain(t *testing.T) {
 	t.Cleanup(func() { surface.stop(context.Background(), logging.Get("test")) })
 
 	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet,
-		"/query/colleague?q=U0FOUNDER", nil)
+		"/query/colleague?q=acc-founder", nil)
 	req.Header.Set("Authorization", "Bearer "+cliFixtureToken)
 	rec := httptest.NewRecorder()
 	surface.app.ServeHTTP(rec, req)
@@ -61,7 +61,7 @@ func TestAContactIDResolvesThroughTheNodesOwnChain(t *testing.T) {
 		t.Fatalf("decode: %v (%s)", err, rec.Body)
 	}
 	if answer.Match == nil || answer.Match.Handle != "founder" {
-		t.Errorf("the founder's Slack id resolves to %s, want the founder the "+
+		t.Errorf("the founder's Atlassian account resolves to %s, want the founder the "+
 			"handed environment names", rec.Body)
 	}
 }

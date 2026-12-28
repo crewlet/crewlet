@@ -165,10 +165,6 @@ roles:
     manages: [ceo]              # BY HANDLE. A `manages:` entry names a seat by
                                 # its handle and a unit by its key — never by a
                                 # display name, which is prose you will edit
-    contact:
-      # Your identity on the vendor chat you connect later, so agents can
-      # @-mention you there: your Slack member ID (`U…`).
-      slack_user_id: "${SLACK_FOUNDER_USER_ID}"
 
   - name: CEO
     handle: ceo
@@ -319,7 +315,6 @@ crewlet secrets keygen -key-id 2026-01   # prints the export line below
 export CREWLET_SECRET_KEY_2026_01="<the base64 key it printed>"
 export CREWLET_API_TOKEN_FOUNDER="$(openssl rand -hex 32)"
 export ANTHROPIC_API_KEY="sk-ant-..."   # the `default` entry's key (auth.mode api-key)
-export SLACK_FOUNDER_USER_ID="U0FOUNDER" # your Slack member ID (the human seat)
 ```
 
 Validate the Tier B YAML first (this reads no environment: `${VAR}` references are checked as references, so it works before any secret is exported):
@@ -678,8 +673,8 @@ through it. See [Running One Agent Somewhere Else](../guides/satellite-nodes.md)
 for what a node without data can and cannot do.
 
 The data node exposes the same REST endpoints, webhook handlers
-(`/webhooks/jira`, `/webhooks/slack/{handle}`, `/webhooks/confluence`,
-`/webhooks/forge`), and the `/config/*` CRUD surface (see
+(`/webhooks/jira`, `/webhooks/confluence`, `/webhooks/forge`, and an
+installed module's), and the `/config/*` CRUD surface (see
 [API Endpoints](../reference/api-endpoints.md)).
 
 ## There is no programmatic setup
@@ -742,30 +737,20 @@ each), then wire them in:
   on](../concepts/humans-in-the-org.md#on-a-laptop-or-a-phone) there, which
   needs the engine at an https address. See
   [Chatlet](../concepts/chatlet.md).
-- Connect a **vendor** chat instead, [Slack](../integrations/slack.md), if
-  your people already live there or want an app on their phone:
+- Talk in a **vendor's** chat instead, if your people already live there or
+  want an app on their phone. It comes [from a
+  module](configuration.md#a-chat-from-a-module), such as
+  [Slack's](https://github.com/crewlet/integrations/tree/main/modules/slack):
   the agents land where the conversations already happen, under the
   workspace admin and compliance setup you already have. It is exclusive
   with the engine's own (one live chat home, or a person answers in the
-  place the agents are not reading). It needs a public URL for its Events
-  API, an app configuration token entered once on Slack's connect form under
-  Company › Integrations, and one **Allow** click per agent from the Slack
-  integration's Agents tab: the engine creates each agent's app and seals
-  its bot token when the click comes back. Add its block to `company.yaml`
-  (the page's *Configure in YAML* section) and run
-  `crewlet config import company.yaml`: the node took its company from the
-  file once, at step 3, so an edit to the file reaches it only through an
-  import, and an apply is when the engine reads its secret store.
-  That import makes the file the **whole** running
-  document, so it is the right last step only while `company.yaml` is what
-  the node runs. A company created in the dashboard's org builder, or changed
-  there since (a human seat added under **Company › Structure** included), is
-  replaced by the file, and the write is refused `409 seat_held` where the
-  file drops a human seat somebody holds or is invited to. Connect chat from
-  Company › Integrations then, as each page's *Setting it up from the
-  dashboard* section describes
-  ([Slack](../integrations/slack.md#setting-it-up-from-the-dashboard)):
-  it seals the credentials and re-activates the company as it stands.
+  place the agents are not reading), and it needs a public URL the vendor
+  can reach. Install the module and connect it under Company ›
+  Integrations. That seals the credentials and writes the connection into the
+  company as it stands, so add it to `company.yaml` too before you import that
+  file again: an import makes the file the **whole** running document, and is
+  refused `409 seat_held` where it drops a human seat somebody holds or is
+  invited to
 - Connect a work-item tracker: [Jira](../integrations/jira.md), or the issue
   tracker of the code host you already run
 - Connect a knowledge backend, [Confluence](../integrations/confluence.md),
@@ -792,7 +777,7 @@ each), then wire them in:
   than one running seats alone ([Memory lines](../reference/memory.md#every-line))
 - Fill in the [founder seat](../concepts/humans-in-the-org.md#the-founder-seat)
   you already have at the root: add the `contact` identities for each
-  surface you connect (`slack_user_id`, `atlassian_account_id`, an installed app's under
+  surface you connect (`atlassian_account_id`, an installed app's under
   `accounts`) so escalations land in your DMs and agents recognise
   your activity
 - Your config is already encrypted at rest: the keyring every node holds seals

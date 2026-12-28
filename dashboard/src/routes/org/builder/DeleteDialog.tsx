@@ -11,7 +11,7 @@
  *   because the engine refuses one that names no agent seat, and nowhere else
  *   in the builder could fix that refusal. So the dialog asks what each says
  *   instead and writes it with the removal.
- * - What exists for the seat at the vendors (a Slack app, the
+ * - What exists for the seat at the vendors (the
  *   Atlassian account it is enrolled for, an account a person made for an installed module) and the secret store entries it
  *   references stay until someone decommissions them, and the dialog lists
  *   them by name (`vendorIdentities`, `moduleAccounts`). An account a module's

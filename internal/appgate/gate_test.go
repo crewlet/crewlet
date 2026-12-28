@@ -29,7 +29,7 @@ var apps = []string{
 var own = []string{
 	"admob", "adsense", "appleads", "atlassian", "atlassianhost", "confluence",
 	"googleads", "googleanalytics", "googleauth", "googlecloud",
-	"googlegrowth", "googleplay", "jira", "metaads", "searchconsole", "slack",
+	"googlegrowth", "googleplay", "jira", "metaads", "searchconsole",
 }
 
 // elsewhere are the words that hold an app's name and mean something else.

@@ -144,45 +144,15 @@ function namesOf(agents: WaitingAgent[]): string {
   return andList([...names.slice(0, NAMED), `${names.length - NAMED} more`]);
 }
 
-/**
- * How many agents cannot act yet on a working connection, and where each
- * one's step is: its row below, or a box on the settings form.
- */
-function WaitingCallout({
-  app,
-  waiting,
-  held,
-  onSettings,
-}: {
-  app: string;
-  waiting: WaitingAgent[];
-  held: string | undefined;
-  onSettings: () => void;
-}) {
-  const onRows = waiting.filter((a) => !a.inForm);
-  const inForm = waiting.filter((a) => a.inForm);
+/** How many agents cannot act yet on a working connection, and where each one's step is: its row. */
+function WaitingCallout({ app, waiting }: { app: string; waiting: WaitingAgent[] }) {
   const one = waiting.length === 1;
   return (
     <Callout
       variant="warning"
       title={`${one ? "1 agent" : `${waiting.length} agents`} can't act on ${app} yet`}
-      action={
-        inForm.length > 0 ? (
-          <Button
-            size="small"
-            variant="primary"
-            disabledReason={held}
-            onClick={() => !held && onSettings()}
-          >
-            Open settings
-          </Button>
-        ) : undefined
-      }
     >
-      {onRows.length > 0 &&
-        `${namesOf(onRows)} ${onRows.length === 1 ? "has a step left, on its row" : "each have a step left, on their rows"} below. `}
-      {inForm.length > 0 &&
-        `${namesOf(inForm)} ${inForm.length === 1 ? "needs its" : "each need their"} ${app} credentials, in the settings.`}
+      {`${namesOf(waiting)} ${one ? "has a step left, on its row" : "each have a step left, on their rows"} below.`}
     </Callout>
   );
 }
@@ -602,14 +572,7 @@ export function AppPane({
                   Agents get access here once {tool.entry.name} is connected.
                 </Callout>
               )}
-              {waiting.length > 0 && (
-                <WaitingCallout
-                  app={tool.entry.name}
-                  waiting={waiting}
-                  held={holds("settings")}
-                  onSettings={() => setOpen("continue")}
-                />
-              )}
+              {waiting.length > 0 && <WaitingCallout app={tool.entry.name} waiting={waiting} />}
               {googleRow && place && <GoogleStepCallout row={googleRow} place={place} />}
               {wrong}
               {!unfinished && !waitsOnGoogle && (

@@ -12,8 +12,8 @@ type TrackerBackend = "worklet" | "jira" | "none";
 type KnowledgeBackend = "doclet" | "confluence" | "none";
 
 /**
- * The chat a company runs: Chatlet (`chatlet`), a vendor's (`vendor`,
- * the Slack it declares), or none. COPIES of
+ * The chat a company runs: Chatlet (`chatlet`), a vendor's (`vendor`, through
+ * a connection to a module that is a chat), or none. COPIES of
  * `config.ChatBackends`, held by the same gate. A POSTURE rather than a
  * product: which vendor's, a reader holding Chatlet is told on the `viewer`
  * answer (`chat_vendor`).

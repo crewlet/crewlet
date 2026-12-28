@@ -27,28 +27,28 @@ func TestASeatsRecordReadsPastAnotherSeatsUnreadableOne(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	mine, err := json.Marshal(seataccess.Record{Kind: integration.KindSlack, Handle: "ceo"})
+	mine, err := json.Marshal(seataccess.Record{Kind: integration.KindAtlassian, Handle: "ceo"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	ctx := t.Context()
-	if err := fleet.PutSeatAccessRecord(ctx, string(integration.KindSlack), "ceo", mine); err != nil {
+	if err := fleet.PutSeatAccessRecord(ctx, string(integration.KindAtlassian), "ceo", mine); err != nil {
 		t.Fatal(err)
 	}
-	if err := fleet.PutSeatAccessRecord(ctx, string(integration.KindSlack), "sre", []byte("{")); err != nil {
+	if err := fleet.PutSeatAccessRecord(ctx, string(integration.KindAtlassian), "sre", []byte("{")); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := ledger.Records(ctx, integration.KindSlack); err == nil {
+	if _, err := ledger.Records(ctx, integration.KindAtlassian); err == nil {
 		t.Fatal("the premise: the listing reads past an unreadable record")
 	}
-	rec, found, err := ledger.SeatRecord(ctx, integration.KindSlack, "ceo")
-	if err != nil || !found || rec.Handle != "ceo" || rec.Kind != integration.KindSlack {
+	rec, found, err := ledger.SeatRecord(ctx, integration.KindAtlassian, "ceo")
+	if err != nil || !found || rec.Handle != "ceo" || rec.Kind != integration.KindAtlassian {
 		t.Fatalf("the seat's own record reads %+v, %v, %v", rec, found, err)
 	}
-	if _, found, err := ledger.SeatRecord(ctx, integration.KindSlack, "nobody"); err != nil || found {
+	if _, found, err := ledger.SeatRecord(ctx, integration.KindAtlassian, "nobody"); err != nil || found {
 		t.Errorf("a seat with no record reads %v, %v", found, err)
 	}
-	if _, _, err := ledger.SeatRecord(ctx, integration.KindSlack, "sre"); err == nil {
+	if _, _, err := ledger.SeatRecord(ctx, integration.KindAtlassian, "sre"); err == nil {
 		t.Error("the unreadable record reads as a record")
 	}
 }
@@ -85,15 +85,15 @@ func TestASeatsRecordIsReadAlone(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, handle := range []string{"ceo", "sre"} {
-		value, err := json.Marshal(seataccess.Record{Kind: integration.KindSlack, Handle: handle})
+		value, err := json.Marshal(seataccess.Record{Kind: integration.KindAtlassian, Handle: handle})
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := fleet.PutSeatAccessRecord(t.Context(), string(integration.KindSlack), handle, value); err != nil {
+		if err := fleet.PutSeatAccessRecord(t.Context(), string(integration.KindAtlassian), handle, value); err != nil {
 			t.Fatal(err)
 		}
 	}
-	rec, found, err := ledger.SeatRecord(t.Context(), integration.KindSlack, "sre")
+	rec, found, err := ledger.SeatRecord(t.Context(), integration.KindAtlassian, "sre")
 	if err != nil || !found || rec.Handle != "sre" {
 		t.Fatalf("the seat's record reads %+v, %v, %v", rec, found, err)
 	}

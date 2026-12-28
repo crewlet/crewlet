@@ -38,7 +38,7 @@ func TestASessionIsIssuedTokensOnlyForWhatTheEngineHolds(t *testing.T) {
 		!seat.Made.Equal(rec.CreatedAt) {
 		t.Fatalf("a usable identity: %+v %v", seat, err)
 	}
-	if _, err := tokens.SeatToken(t.Context(), integration.KindSlack, "builder",
+	if _, err := tokens.SeatToken(t.Context(), integration.KindAtlassian, "builder",
 		[]string{analyticsReadonly}); !errors.Is(err, seataccess.ErrNotIssued) {
 		t.Errorf("a kind with no growth identity: %v", err)
 	}

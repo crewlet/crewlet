@@ -402,7 +402,7 @@ func TestAUnitWithNoIDIsRefusedAndWarnedAbout(t *testing.T) {
 // surface a human seat with no account there that nobody can be mentioned at.
 func founderSeat() config.Role {
 	return config.Role{Name: "Founder", Handle: "founder", Kind: org.KindHuman,
-		Contact: &org.HumanContact{SlackUserID: "U0FOUNDER"}}
+		Contact: &org.HumanContact{AtlassianAccountID: "acc-founder"}}
 }
 
 // AND A NESTED UNIT IS REPORTED WHERE IT WAS WRITTEN. The index is the half
@@ -604,13 +604,13 @@ func TestACompanyNobodyCanJoinIsAdvisedNotRefused(t *testing.T) {
 		"a human seat at the top": {
 			doc: agents + "roles:\n  - name: CEO\n    handle: ceo\n    llm: main\n" +
 				"  - name: Founder\n    handle: founder\n    kind: human\n" +
-				"    contact:\n      slack_user_id: U0FOUNDER\n",
+				"    contact:\n      atlassian_account_id: acc-founder\n",
 		},
 		"a human seat inside a unit": {
 			doc: agents + "roles:\n  - name: CEO\n    handle: ceo\n    llm: main\n" +
 				"units:\n  - name: Platform\n    id: platform\n    roles:\n" +
 				"      - name: Lead\n        handle: platform-lead\n        kind: human\n" +
-				"        contact:\n          slack_user_id: U0LEAD\n",
+				"        contact:\n          atlassian_account_id: acc-lead\n",
 		},
 	} {
 		t.Run(name, func(t *testing.T) {

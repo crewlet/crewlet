@@ -44,49 +44,6 @@ func quoted(s string) string {
 	return `"` + s + `"`
 }
 
-func slackSummary(handle string, body map[string]any) string {
-	event := object(body, "event")
-	kind := str(event, "type")
-	if kind == "" {
-		kind = str(body, "type")
-	}
-	user := str(event, "user")
-	channel := str(event, "channel")
-	text := str(event, "text")
-
-	lead := "Slack → " + handle
-	switch kind {
-	case "message":
-		who := user
-		if who == "" {
-			who = "someone"
-		}
-		what := who + " sent a message"
-		if text != "" {
-			what = who + ` said ` + quoted(text)
-		}
-		where := ""
-		if channel != "" {
-			where = "in #" + channel
-		}
-		return join(lead, what, where)
-	case "app_mention":
-		if user != "" {
-			return join(lead, "mentioned by "+user)
-		}
-		return join(lead, "app mentioned")
-	case "reaction_added":
-		if reaction := str(event, "reaction"); reaction != "" {
-			return join(lead, ":"+reaction+": by "+user)
-		}
-		return join(lead, "reaction added")
-	case "":
-		return lead
-	default:
-		return join(lead, strings.ReplaceAll(kind, "_", " "))
-	}
-}
-
 func jiraSummary(body map[string]any) string {
 	issue := object(body, "issue")
 	action := strings.ReplaceAll(

@@ -9,7 +9,6 @@
           "can_provision": false,
           "configured": false,
           "enabled": false,
-          "form_complete": false,
           "key": "google_cloud",
           "prepare": [
             {
@@ -679,7 +678,6 @@
           "can_provision": false,
           "configured": true,
           "enabled": true,
-          "form_complete": false,
           "key": "google_cloud",
           "prepare": [
             {
@@ -1360,7 +1358,6 @@
           "can_provision": false,
           "configured": true,
           "enabled": true,
-          "form_complete": true,
           "key": "google_cloud",
           "prepare": [
             {

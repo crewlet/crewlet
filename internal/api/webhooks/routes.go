@@ -3,8 +3,6 @@ package webhooks
 import (
 	"net/http"
 	"strings"
-
-	"github.com/crewlet/crewlet/internal/api/httpjson"
 )
 
 // The endpoints. Each is the same five steps — read, answer readiness,
@@ -17,8 +15,7 @@ import (
 // by MaxBodyBytes. Parsing first would hand an unauthenticated caller a JSON
 // unmarshal and a map several times the size of what they sent.
 //
-// Two parse first and must: Slack reads `type` for readiness and the
-// unsigned url_verification handshake, Forge reads `eventType` for readiness.
+// Forge parses first and must: it reads `eventType` for readiness.
 
 func (r *Receiver) jira(w http.ResponseWriter, req *http.Request) {
 	raw, ok := r.body(w, req)
@@ -51,7 +48,7 @@ func (r *Receiver) jira(w http.ResponseWriter, req *http.Request) {
 		// answers for its own deliveries.
 		key:     orElse(req.Header.Get("X-Atlassian-Webhook-Identifier"), bodyKey(raw)),
 		headers: safeHeaders(req.Header),
-	}, statusOK)
+	})
 }
 
 func (r *Receiver) confluence(w http.ResponseWriter, req *http.Request) {
@@ -88,98 +85,7 @@ func (r *Receiver) confluence(w http.ResponseWriter, req *http.Request) {
 		// which is what stays identical across a retry either way.
 		key:     orElse(req.Header.Get("X-Atlassian-Webhook-Identifier"), bodyKey(raw)),
 		headers: safeHeaders(req.Header),
-	}, statusOK)
-}
-
-// slackOK is Slack's own success shape. Slack reads the body of a 200, and
-// {"ok": true} is what its clients expect to find there.
-var slackOK = map[string]bool{"ok": true}
-
-func (r *Receiver) slack(w http.ResponseWriter, req *http.Request) {
-	handle := req.PathValue("handle")
-	raw, ok := r.body(w, req)
-	if !ok {
-		return
-	}
-	// PARSED BEFORE THE GATE, which the other routes deliberately no
-	// longer do, and for two reasons that are both in the body: the
-	// readiness answer is keyed on `type`, and the url_verification
-	// handshake below is answered without a signature at all. The cost is
-	// bounded by MaxBodyBytes and nothing is persisted by decoding it.
-	body, ok := parseBody(w, raw)
-	if !ok {
-		return
-	}
-	if !r.serving(w, "slack", str(body, "type")) {
-		return
-	}
-
-	// The URL-verification handshake, answered WITHOUT a signature check
-	// and deliberately.
-	//
-	// It is what Slack sends the moment an app's request URL is set, which
-	// for an app being created is before its signing secret is sealed
-	// anywhere, so a verified handshake cannot be completed and the app can
-	// never be installed. Answering it
-	// is safe because the response is a pure echo of the caller's own
-	// challenge: it persists nothing, publishes nothing, wakes nobody, and
-	// tells an unauthenticated caller only what they already sent.
-	if str(body, "type") == "url_verification" {
-		accepted(w, map[string]string{"challenge": str(body, "challenge")})
-		return
-	}
-
-	// PER SEAT, because Slack gives each agent its own app. An empty map is
-	// "cannot verify", not "nothing to verify". Getting that distinction
-	// wrong means a deployment with no Slack secret skips the check
-	// entirely and this route answers 200 to an unsigned POST addressed at
-	// any seat.
-	secrets := r.secrets().Slack
-	if len(secrets) == 0 {
-		noSecret(w, "slack")
-		return
-	}
-	timestamp := req.Header.Get("X-Slack-Request-Timestamp")
-	signature := req.Header.Get("X-Slack-Signature")
-	now := r.now()
-	check := signed(func(body []byte, key, presented string) bool {
-		return verifySlack(body, key, presented, timestamp, now)
 	})
-	secret, known := secrets[handle]
-	if !known || secret == "" {
-		// A SEAT WITH NO APP IS ANSWERED EXACTLY AS A SIGNATURE THAT DID
-		// NOT MATCH — the same 401, the same code, the same HMAC paid first.
-		// A code of its own, or a skipped HMAC showing in timing, would be a
-		// roster of which handles have a Slack app. So the decoy is checked
-		// as a known seat's key is (an empty signature pays nothing on
-		// either) and its answer DISCARDED: no delivery to a seat with no
-		// app is accepted. The log tells an operator which check failed.
-		_ = signature != "" && check.verify(raw, slackDecoy(), signature)
-		log.WarnContext(req.Context(), "slack_webhook_unknown_handle", "handle", handle,
-			"detail", "no seat by this handle has a Slack signing secret here; "+
-				"refused as an invalid signature so the answer does not say which "+
-				"handles have an app")
-		httpjson.Fail(w, http.StatusUnauthorized, httpjson.CodeInvalidSignature)
-		return
-	}
-	v, ok := r.authenticate(w, "slack", secret, signature, raw, check)
-	if !ok {
-		return
-	}
-	r.accept(w, req, v, delivery{
-		source:  "slack",
-		label:   "webhook:" + orElse(str(body, "type"), "unknown"),
-		summary: slackSummary(handle, body),
-		body:    body,
-		raw:     raw,
-		handle:  handle,
-		// Slack's envelope carries an event_id that is stable across its
-		// retries — a retry repeats it and sets X-Slack-Retry-Num — so
-		// the same message cannot wake the seat twice.
-		key:     str(body, "event_id"),
-		headers: safeHeaders(req.Header),
-		givesUp: true,
-	}, slackOK)
 }
 
 // confluenceCloud is the route Confluence CLOUD delivers to, the second whose
@@ -237,5 +143,5 @@ func (r *Receiver) confluenceCloud(w http.ResponseWriter, req *http.Request) {
 		// as the Data Center fallback already is.
 		key:     bodyKey(raw),
 		headers: safeHeaders(req.Header),
-	}, statusOK)
+	})
 }

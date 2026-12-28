@@ -23,10 +23,10 @@ func TestASetupWriteOnARevisionThisNodeCannotOpenSaysWhatFixesIt(t *testing.T) {
 	t.Parallel()
 	unreadable := &configapi.UnreadableRevisionError{ID: "the-fleets", Fleet: true,
 		Err: secrets.ErrDecrypt}
-	sealed := setup.Result{Secrets: []string{"SLACK_BOT_TOKEN"}}
+	sealed := setup.Result{Secrets: []string{"JIRA_TOKEN"}}
 	rec := httptest.NewRecorder()
 	(&Service{}).refuse(rec, httptest.NewRequest(http.MethodPost,
-		"/setup/integrations/slack/disconnect", nil), unreadable, sealed)
+		"/setup/integrations/jira/disconnect", nil), unreadable, sealed)
 	var body struct {
 		Error        string   `json:"error"`
 		RevisionID   string   `json:"revision_id"`

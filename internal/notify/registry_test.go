@@ -22,11 +22,13 @@ func company() *org.Organization {
 			{
 				Name: "Dana Founder", Kind: org.KindHuman,
 				Email:   "dana@example.com",
-				Contact: &org.HumanContact{SlackUserID: "U0FOUNDER", Accounts: map[string]string{"github": "DanaF"}},
+				Contact: &org.HumanContact{Accounts: map[string]string{"lounge": "U-Dana", "github": "DanaF"}},
 			},
 		},
-		// A connected app whose accounts are one whatever their case.
-		PeopleApps: map[string]org.PeopleApp{"github": {Title: "GitHub", IgnoreCase: true}},
+		// A connected app whose accounts are one whatever their case, and one
+		// whose are not.
+		PeopleApps: map[string]org.PeopleApp{
+			"github": {Title: "GitHub", IgnoreCase: true}, "lounge": {Title: "Acme Lounge"}},
 	}
 }
 
@@ -243,14 +245,14 @@ func TestAnEmptyRegistryAnswersNobody(t *testing.T) {
 	if _, ok := r.ByHandle("engineering-lead"); ok {
 		t.Fatal("an empty registry resolved a handle")
 	}
-	if _, ok := r.ByExternalID("slack", "U123"); ok {
+	if _, ok := r.ByExternalID("lounge", "U123"); ok {
 		t.Fatal("an empty registry resolved an external id")
 	}
 	if r.Len() != 0 || r.OrgName() != "" {
 		t.Fatalf("an empty registry has %d parties for %q", r.Len(), r.OrgName())
 	}
 	// And registering into it is refused, rather than accepted and inert.
-	if err := r.Register("slack", "U123", "engineering-lead"); err == nil {
+	if err := r.Register("lounge", "U123", "engineering-lead"); err == nil {
 		t.Fatal("registering against a company-less registry was accepted")
 	}
 }

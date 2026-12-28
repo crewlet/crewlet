@@ -25,7 +25,6 @@ import { keyedState, scopedState } from "./testState.ts";
 import { PEOPLED_DESK, withDesks } from "~/routes/settings/integrations/moduleFixtures.ts";
 import { engineAnswer, stubEngine } from "~/test/settingsScreen.tsx";
 import { ADMIN_VIEWER } from "~/test/viewer.ts";
-import { pick } from "~/testing.tsx";
 
 afterEach(() => {
   cleanup();
@@ -164,8 +163,9 @@ test("choosing another kind moves an untouched default name along, and a human s
   const view = open(keyedState(fixtureCompany()), "unit:engineering");
   fireEvent.click(screen.getByRole("radio", { name: "Human seat" }));
   expect(nameBox().value).toBe("New human seat");
-  pick(screen.getByLabelText("Contact"), "Slack member ID");
-  fireEvent.change(screen.getByLabelText("Slack member ID"), { target: { value: "U0PAT" } });
+  // ONE ACCOUNT TO GIVE IS NO CHOICE.
+  expect(screen.queryByLabelText("Contact")).toBeNull();
+  fireEvent.change(screen.getByLabelText("Atlassian account ID"), { target: { value: "acc-pat" } });
   fireEvent.click(screen.getByRole("button", { name: "Add human seat" }));
   expect(view.state().log.ops[0]).toMatchObject({
     type: "addSeat",
@@ -173,7 +173,7 @@ test("choosing another kind moves an untouched default name along, and a human s
       name: "New human seat",
       handle: "new-human-seat",
       kind: "human",
-      contact: { slack_user_id: "U0PAT" },
+      contact: { atlassian_account_id: "acc-pat" },
     },
   });
 });
@@ -189,7 +189,8 @@ test("a person's account at a connected app is offered, and written under its co
   const view = open(keyedState(withDesks(fixtureCompany())), "unit:engineering", "human", {
     viewer: ADMIN_VIEWER as unknown as NonNullable<HarnessOptions["viewer"]>,
   });
-  fireEvent.click(screen.getByLabelText("Contact"));
+  // A SECOND ACCOUNT TO GIVE makes it a choice, once the installed apps are read.
+  fireEvent.click(await screen.findByLabelText("Contact"));
   fireEvent.mouseDown(await screen.findByRole("option", { name: "Desk member ID (desk_eu)" }));
   expect(screen.getByText("Profile")).toBeDefined();
   fireEvent.change(screen.getByLabelText("Desk member ID (desk_eu)"), {
@@ -217,14 +218,14 @@ test("a human seat is added with no contact when none is typed", () => {
 // refuses a lead to set on any seat, one they add included.
 test("a lead adds a person with no contact identity, and is told why none is asked for", () => {
   const view = open(scopedState(fixtureCompany(), "engineering"), "unit:engineering", "human");
-  expect(screen.queryByLabelText("Contact")).toBeNull();
+  expect(screen.queryByLabelText("Atlassian account ID")).toBeNull();
   expect(screen.getByText(/adding one takes Admin access/)).toBeDefined();
   fireEvent.click(screen.getByRole("button", { name: "Add human seat" }));
   expect(view.state().log.ops[0]).toMatchObject({ type: "addSeat", data: { kind: "human" } });
   cleanup();
 
   open(keyedState(fixtureCompany()), "unit:engineering", "human");
-  expect(screen.getByLabelText("Contact")).toBeDefined();
+  expect(screen.getByLabelText("Atlassian account ID")).toBeDefined();
 });
 
 // A KEY COMES FROM THE BUILDER'S ONE SOURCE, the same that mints every write

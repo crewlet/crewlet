@@ -26,8 +26,6 @@ const (
 	AtlassianProfileURL   = "https://id.atlassian.com/manage-profile/profile-and-visibility"
 	AtlassianAPITokensURL = "https://id.atlassian.com/manage-profile/security/api-tokens"
 
-	SlackAppsURL = "https://api.slack.com/apps"
-
 	MetaSystemUsersURL = "https://business.facebook.com/settings/system-users"
 	MetaAppsURL        = "https://developers.facebook.com/apps"
 
@@ -281,10 +279,6 @@ var vendors = sync.OnceValue(func() Set {
 				}
 				return out
 			},
-		},
-		{
-			Kind: "slack", Hosts: []string{"api.slack.com"}, Values: none,
-			Roots: []Root{{ID: "home", Label: []string{"Slack API", "Your Apps"}, URL: SlackAppsURL}},
 		},
 		{
 			Kind: "atlassian", Hosts: []string{"admin.atlassian.com", "id.atlassian.com"},

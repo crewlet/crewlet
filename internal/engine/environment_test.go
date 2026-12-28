@@ -81,14 +81,14 @@ func TestAnEngineHandsItsOwnBoxesTheListenerItWasGiven(t *testing.T) {
 // environment holds, as notification routing (through the node's chain) does.
 func TestAColleagueIsFoundByAnIdTheHandedEnvironmentHolds(t *testing.T) {
 	t.Parallel()
-	const variable = "CREWLET_ENGINE_TEST_HANDED_FOUNDER_SLACK"
+	const variable = "CREWLET_ENGINE_TEST_HANDED_FOUNDER_ACCOUNT"
 	if _, set := os.LookupEnv(variable); set {
 		t.Fatalf("the premise: %s is set in no process", variable)
 	}
 	e := newEngine(t, engine.Options{
 		Company: parsedCompany(t, strings.Replace(companyDoc,
-			"slack_user_id: U0FOUNDER", "slack_user_id: ${"+variable+"}", 1)),
-		Environment: config.MapSource{variable: "U0HANDED"},
+			"atlassian_account_id: acc-founder", "atlassian_account_id: ${"+variable+"}", 1)),
+		Environment: config.MapSource{variable: "acc-handed"},
 	})
 	entry, ok := e.ToolsFor("ceo").Lookup(builtin.LookupColleagueTool)
 	if !ok {
@@ -101,7 +101,7 @@ func TestAColleagueIsFoundByAnIdTheHandedEnvironmentHolds(t *testing.T) {
 	o := e.Company().Org
 	res, err := seated.CallForTurn(t.Context(), &turnctx.Turn{RunID: "run-1",
 		WorkKey: "wk-1", Seat: o.AgentSeatByHandle("ceo"), Org: o},
-		map[string]any{"query": "U0HANDED"})
+		map[string]any{"query": "acc-handed"})
 	if err != nil {
 		t.Fatalf("lookup_colleague: %v", err)
 	}

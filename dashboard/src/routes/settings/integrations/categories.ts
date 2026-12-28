@@ -37,10 +37,7 @@ export const DIRECTORY: Group[] = [
   {
     key: "chat",
     label: "Chat",
-    lines: [
-      { kind: "service", key: "chat" },
-      { kind: "app", key: "slack" },
-    ],
+    lines: [{ kind: "service", key: "chat" }],
   },
   {
     key: "work",

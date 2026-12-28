@@ -313,14 +313,14 @@ var spendClaimCases = []fleetCase{{
 	// long as asked lets a spent link open again.
 	name: "a spend claim as long as the spends bucket's age is held, a longer one refused",
 	fn: func(h *fleetHarness) {
-		if won, err := h.f.ClaimSpend(h.ctx, "slack-install|spent", coord.MaxSpendClaimTTL); err != nil || !won {
+		if won, err := h.f.ClaimSpend(h.ctx, "trip|spent", coord.MaxSpendClaimTTL); err != nil || !won {
 			h.t.Fatalf("ClaimSpend(coord.MaxSpendClaimTTL) = (%v, %v), want a win", won, err)
 		}
 		h.jump(coord.MaxSpendClaimTTL - time.Minute)
-		if won, err := h.f.ClaimSpend(h.ctx, "slack-install|spent", coord.MaxSpendClaimTTL); err != nil || won {
+		if won, err := h.f.ClaimSpend(h.ctx, "trip|spent", coord.MaxSpendClaimTTL); err != nil || won {
 			h.t.Fatalf("a second ClaimSpend inside the spends bucket's age = (%v, %v), want it held", won, err)
 		}
-		won, err := h.f.ClaimSpend(h.ctx, "slack-install|forever", 1000*time.Hour)
+		won, err := h.f.ClaimSpend(h.ctx, "trip|forever", 1000*time.Hour)
 		if !errors.Is(err, coord.ErrTTLTooLong) || won {
 			h.t.Fatalf("ClaimSpend(1000h) = (%v, %v), want an error wrapping coord.ErrTTLTooLong", won, err)
 		}
@@ -340,13 +340,13 @@ var spendClaimCases = []fleetCase{{
 }, {
 	name: "a released spend claim can be made again, and an unnamed one is an error",
 	fn: func(h *fleetHarness) {
-		if won, err := h.f.ClaimSpend(h.ctx, "slack-install|issued", time.Minute); err != nil || !won {
+		if won, err := h.f.ClaimSpend(h.ctx, "trip|issued", time.Minute); err != nil || !won {
 			h.t.Fatalf("ClaimSpend = (%v, %v), want a win", won, err)
 		}
-		if err := h.f.ReleaseSpend(h.ctx, "slack-install|issued"); err != nil {
+		if err := h.f.ReleaseSpend(h.ctx, "trip|issued"); err != nil {
 			h.t.Fatalf("ReleaseSpend: %v", err)
 		}
-		if won, err := h.f.ClaimSpend(h.ctx, "slack-install|issued", time.Minute); err != nil || !won {
+		if won, err := h.f.ClaimSpend(h.ctx, "trip|issued", time.Minute); err != nil || !won {
 			h.t.Fatalf("ClaimSpend after ReleaseSpend = (%v, %v), want a win", won, err)
 		}
 		if won, err := h.f.ClaimSpend(h.ctx, "", time.Minute); err == nil {

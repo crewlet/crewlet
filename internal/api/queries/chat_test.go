@@ -37,6 +37,7 @@ import (
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/knowledge"
+	"github.com/crewlet/crewlet/internal/module/moduletest"
 	"github.com/crewlet/crewlet/internal/queue/topics"
 	"github.com/crewlet/crewlet/internal/search"
 	"github.com/crewlet/crewlet/internal/statelog"
@@ -1364,7 +1365,7 @@ func TestANodeBehindTheLogRefusesEveryChatQuestionRetryably(t *testing.T) {
 }
 
 // A QUESTION WITH NO SOURCE IS UNREGISTERED, not registered-and-empty: a
-// company talking on Slack has no Chatlet rooms for this node to have a copy
+// company talking in a vendor's chat has no Chatlet rooms for this node to have a copy
 // of, and a screen drawing "no conversations" would say the opposite of what
 // is true. Search is gated on its own half, because a node holding every room
 // and no index can rank no word.
@@ -1509,18 +1510,22 @@ func TestTheViewerNamesAVendorChatToAHolderOfChat(t *testing.T) {
 		want      any
 	}{
 		{"chatlet, to a holder of chatlet", "", []iam.Grant{iam.GrantChatlet}, nil},
-		{"none, to a holder of chat", "integrations:\n  slack: {}\nchat:\n  backend: none\n",
+		{"none, to a holder of chat", "integrations: {lounge: {}}\nchat: {backend: none}\n",
 			[]iam.Grant{iam.GrantChatlet}, nil},
-		{"a vendor, to a holder of chat", "integrations:\n  slack: {}\n",
-			[]iam.Grant{iam.GrantChatlet}, map[string]any{"name": "slack", "title": "Slack"}},
-		{"a vendor, to a seat without it", "integrations:\n  slack: {}\n",
+		{"a vendor, to a holder of chat", "integrations: {lounge: {}}\n",
+			[]iam.Grant{iam.GrantChatlet}, map[string]any{"name": "lounge", "title": "Acme Lounge"}},
+		{"a vendor, to a seat without it", "integrations: {lounge: {}}\n",
 			[]iam.Grant{iam.GrantWorklet}, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			cfg, err := config.ParseCompany([]byte(viewerCompany + tc.doc))
+			cfg, err := config.ParseCompanyDocument([]byte(viewerCompany +
+				strings.ReplaceAll(moduletest.Installed, "desk", "lounge") + tc.doc))
 			if err != nil {
 				t.Fatalf("parse: %v", err)
+			}
+			if err := cfg.AttachModules(t.Context(), moduletest.Packages{moduletest.Digest: moduletest.Lounge}); err != nil {
+				t.Fatalf("attach: %v", err)
 			}
 			s := viewerSources(t, &stubWork{})
 			s.Company = companySource(t, cfg)

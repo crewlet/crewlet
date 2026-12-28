@@ -283,7 +283,7 @@ func rosterHead(report *org.Role) string {
 // rosterProfile is the ladder's first rung: the head line plus what a lead
 // reasons over when choosing who gets work. Contact identities render
 // generically from the seat's resolved identities, unresolved ${VAR}s omitted
-// (a literal "${SLACK_ID}" is a mention that never matches an account). A seat
+// (a literal "${JANE_ID}" is a mention that never matches an account). A seat
 // whose identities the directory withholds renders none ([Seat.Withheld]); on
 // the engine's own chat a person is also reachable by handle ([Seat.Chatlet]).
 func rosterProfile(s Seat, report *org.Role) []string {

@@ -269,7 +269,12 @@ describe("what a lead's draft refuses", () => {
         type: "addSeat",
         key: "new:p",
         placement: { parent: top, after: null },
-        data: { name: "Pat", handle: "pat", kind: "human", contact: { slack_user_id: "U0PAT" } },
+        data: {
+          name: "Pat",
+          handle: "pat",
+          kind: "human",
+          contact: { atlassian_account_id: "acc-pat" },
+        },
       },
       {
         type: "addUnit",

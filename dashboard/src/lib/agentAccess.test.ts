@@ -39,7 +39,9 @@ test("a vendor is said with its level and the permissions it writes with", () =>
       level_name: "Operate",
     }),
   ).toBe("google_analytics (Operate)");
-  expect(integrationWords({ kind: "slack", lane: "slack", on: true, shared: false })).toBe("slack");
+  expect(integrationWords({ kind: "lounge", lane: "lounge", on: true, shared: false })).toBe(
+    "lounge",
+  );
 });
 
 // WHOSE ACCOUNT the vendor sees is part of what an agent may do there.
