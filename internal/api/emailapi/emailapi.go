@@ -17,12 +17,16 @@
 // Its body names one of four things: an address, everything older than a date, and while email
 // is off what waits to go out, or everything. `dry_run=true` answers how many emails that is
 // and whose, and `?confirm=` has to repeat the number, so a wrong date is seen and not learned
-// of. What an erase doesn't reach it says afterwards ([Stays]).
+// of. The count is of every email there is by now, also one that this node hasn't heard of, and
+// what comes after it stays. What an erase doesn't reach it says afterwards ([Stays]).
 //
-// EVERYTHING GOES ONLY WHILE EMAIL IS OFF, and off for sure: a node that hasn't read yet
-// whether somebody stopped email can't tell. While it is on, an email that arrives a moment
-// later would stay, and one whose writer was promised an answer would be gone without a word.
-// For that reason a date lies at least [youngest] back.
+// EVERYTHING GOES ONLY WHILE EMAIL IS OFF, and off for sure: by the stop, the hold and the
+// settings that the company has at this moment, not by a node's copy of them. While it is on, one
+// whose writer was promised an answer would be gone without a word to them.
+//
+// FOR THAT REASON A DATE TAKES ONLY WHAT RESTS. How old an email is says nothing of who waits:
+// after a stop of a week its writer still does, and so does the answer that was on its way. Both
+// go with their address, since whoever asks to be forgotten has a right to it.
 //
 // NO ADDRESS LEAVES THE BODY it came in: none is in a path, a log line, a refusal or an audit
 // record, which say what kind of erase it was and how many emails went.
@@ -135,16 +139,16 @@ type Options struct {
 	// answers both routes unavailable.
 	Store Store
 
-	// Book is the book of the company's emails. Nil, on a node that has none, answers the
-	// original and an erase unavailable.
+	// Book is the book of the company's emails. Required.
 	Book Book
 
-	// State says whether email is off, which an erase of everything asks. Required with Book.
-	State queries.EmailReader
+	// Off says whether no node of the company has email at this moment, which an erase of
+	// everything asks, and an error that nobody can tell ([engine.Engine.EmailIsOff]). Required.
+	Off func(ctx context.Context) (bool, error)
 
 	// Readable decides whether the caller may read an email, and answers it: the question's
 	// own decision ([queries.Sources.ReadableEmail]). Failed answers an error of it as the
-	// question does. Both are required with Book.
+	// question does. Both are required.
 	Readable func(ctx context.Context, id uuid.UUID) (email.Message, error)
 	Failed   func(w http.ResponseWriter, r *http.Request, what string, err error)
 
@@ -159,19 +163,21 @@ type Options struct {
 	// Clock is the fleet's time a route is decided on. Required.
 	Clock fleettime.Clock
 
-	// Now is the instant a stop is stamped with, and from which a date is long past; nil is the
-	// wall clock.
+	// Now is the instant a stop is stamped with; nil is the wall clock.
 	Now func() time.Time
 }
 
 // Service is the surface.
 type Service struct {
-	reading
-	store Store
-	audit operator.AuditPublisher
-	guard authz.Guard
-	clock fleettime.Clock
-	now   func() time.Time
+	store    Store
+	book     Book
+	off      func(ctx context.Context) (bool, error)
+	readable func(ctx context.Context, id uuid.UUID) (email.Message, error)
+	failed   func(w http.ResponseWriter, r *http.Request, what string, err error)
+	audit    operator.AuditPublisher
+	guard    authz.Guard
+	clock    fleettime.Clock
+	now      func() time.Time
 	// eraseFor is [eraseTime], but in a test.
 	eraseFor time.Duration
 }
@@ -184,12 +190,12 @@ func New(opts Options) (*Service, error) {
 	case opts.Clock.IsZero():
 		return nil, errors.New("emailapi: Options.Clock is required: a route is decided on the fleet's time; " +
 			"pass the engine's FleetTime()")
-	case opts.Book != nil && (opts.State == nil || opts.Readable == nil || opts.Failed == nil):
-		return nil, errors.New("emailapi: Options.State, Readable and Failed are required with Options.Book: they say " +
-			"whether email is off and who may read an email")
+	case opts.Book == nil || opts.Off == nil || opts.Readable == nil || opts.Failed == nil:
+		return nil, errors.New("emailapi: Options.Book, Off, Readable and Failed are required: they have the emails, and say " +
+			"whether email is off and who may read one")
 	}
-	s := &Service{reading: reading{book: opts.Book, state: opts.State, readable: opts.Readable, failed: opts.Failed},
-		store: opts.Store, audit: opts.Audit, guard: opts.Guard, clock: opts.Clock, now: opts.Now, eraseFor: eraseTime}
+	s := &Service{store: opts.Store, book: opts.Book, off: opts.Off, readable: opts.Readable, failed: opts.Failed,
+		audit: opts.Audit, guard: opts.Guard, clock: opts.Clock, now: opts.Now, eraseFor: eraseTime}
 	if s.guard == nil {
 		s.guard = authz.ContextGuard(authz.NoChart{}, opts.Clock)
 	}
@@ -393,6 +399,9 @@ func (s *Service) refusedAudited(verb string) authz.Refusal {
 	return func(w http.ResponseWriter, r *http.Request, p authz.Policy, d authz.Decision) {
 		watched := operator.RecordAnswer(w)
 		authz.EnvelopeRefusal(watched, r, p, d)
+		if authz.IsCheck(r, p) {
+			return // which asks and is no act, whoever may not ask
+		}
 		outcome, refusal := watched.Outcome()
 		s.record(r, verb, outcome, refusal, 0)
 	}

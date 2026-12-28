@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -25,25 +26,16 @@ import (
 	"github.com/crewlet/crewlet/internal/email"
 	"github.com/crewlet/crewlet/internal/email/book/booktest"
 	"github.com/crewlet/crewlet/internal/emaildomain"
-	"github.com/crewlet/crewlet/internal/engine"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/logging"
 )
 
-// state is how email stands on the node.
-type state struct {
-	is  engine.EmailState
-	err error
-}
-
-func (s state) EmailState(context.Context) (engine.EmailState, error) { return s.is, s.err }
-
-var (
-	on     = state{is: engine.EmailState{Enabled: true}}
-	halted = state{is: engine.EmailState{Enabled: true, Off: []engine.EmailOff{{Why: engine.EmailOffStopped}}}}
-)
+// How the company's email stands.
+func on(context.Context) (bool, error)     { return false, nil }
+func halted(context.Context) (bool, error) { return true, nil }
+func unsaid(context.Context) (bool, error) { return false, errAway }
 
 // chart is a company in which cto leads maya and nobody else.
 type chart struct{ authz.NoChart }
@@ -54,15 +46,22 @@ func (chart) Leads(_ context.Context, actor, subject string) (bool, error) {
 func (chart) LeadsAnyone(_ context.Context, actor string) (bool, error) { return actor == "cto", nil }
 
 // mails serves the routes over a book, in a company whose email stands so.
-func mails(t *testing.T, book emailapi.Book, stands state, audit *audits) http.Handler {
+func mails(t *testing.T, book emailapi.Book, stands func(context.Context) (bool, error), audit *audits) http.Handler {
+	t.Helper()
+	return within(t, book, stands, audit, time.Minute)
+}
+
+// within is [mails] with so much time for one erase.
+func within(t *testing.T, book emailapi.Book, stands func(context.Context) (bool, error), audit *audits, erase time.Duration) http.Handler {
 	t.Helper()
 	clock := fleettime.New(nil, nil)
 	sources := queries.Sources{EmailBook: book, Chart: chart{}, FleetTime: clock}
-	svc, err := emailapi.New(emailapi.Options{Audit: audit, Clock: clock, Book: book, State: stands,
-		Readable: sources.ReadableEmail, Failed: failed, Now: func() time.Time { return monday.Add(100 * 24 * time.Hour) }})
+	svc, err := emailapi.New(emailapi.Options{Audit: audit, Clock: clock, Book: book, Off: stands,
+		Readable: sources.ReadableEmail, Failed: failed})
 	if err != nil {
 		t.Fatal(err)
 	}
+	svc.EraseFor(erase)
 	mux := http.NewServeMux()
 	if err := svc.Routes(mux); err != nil {
 		t.Fatal(err)
@@ -169,79 +168,162 @@ func TestAnErasedAddressIsNowhere(t *testing.T) {
 	}
 }
 
-// WHAT IS OLDER THAN A DATE GOES, and nothing younger. A date less than a day back is refused, since
-// somebody may still wait for an answer to what came since.
+// stands is every email there is, and how far each of them got.
+func stands(t *testing.T, shelf *booktest.Shelf) map[uuid.UUID]email.State {
+	t.Helper()
+	shown, _, err := shelf.List(t.Context(), email.Filter{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	all := map[uuid.UUID]email.State{}
+	for _, m := range shown {
+		all[m.ID] = m.State
+	}
+	return all
+}
+
+// AN ERASE TAKES WHAT IT NAMES AND NOTHING ELSE. By a date, only what rests: how old an email is says
+// nothing of who waits, and after a stop of a week its writer still does, and the answer that was on
+// its way goes on. Of what waits to go out, every step before the last. And while email is on, a
+// writer who was promised an answer hears nothing if everything goes, so that and what waits go only
+// while it is off. Where nobody can tell, it isn't.
 //
-// Mutation: take any date.
-func TestAnEraseByDateLeavesWhatIsYounger(t *testing.T) {
+// Mutation: take any state by a date, or leave one of the three out of what waits; take an error for
+// a yes; or ask for nothing where everything goes.
+func TestAllEmailGoesOnlyWhileEmailIsOff(t *testing.T) {
 	t.Parallel()
-	shelf := booktest.NewShelf(t)
-	shelf.Bring(letter(tom, "maya"))
-	shelf.Pass(24 * time.Hour)
-	young := shelf.Bring(letter(eve, "maya"))
-	h := mails(t, shelf, on, &audits{})
-	older := func(than time.Time) string { return `{"older_than": "` + than.Format(time.RFC3339) + `"}` }
-	if got := erase(t, h, "?confirm=1", older(young.At)); got.status != http.StatusOK || got.body["erased"] != 1.0 {
-		t.Errorf("an erase of what is older is answered %+v", got)
-	}
-	if ids := left(t, shelf); !slices.Equal(ids, []uuid.UUID{young.ID}) {
-		t.Errorf("%d emails are left, want the younger one", len(ids))
-	}
-	now := monday.Add(100 * 24 * time.Hour) // the clock of the routes
-	for _, than := range []time.Time{now, now.Add(-23 * time.Hour), now.Add(365 * 24 * time.Hour)} {
-		if got := erase(t, h, "?confirm=1", older(than)); got.status != http.StatusBadRequest {
-			t.Errorf("an erase of what is older than %s is answered %+v at %s", than, got, now)
+	promised := []email.State{email.StateAccepted, email.StateHanded}
+	going := []email.State{email.StateChecking, email.StateRewrite, email.StateWaiting}
+	young := monday.Add(24 * time.Hour)
+	for what, tc := range map[string]struct {
+		body, verb string
+		onlyOff    bool
+		takes      func(m email.State, young bool) bool
+	}{
+		"what is old": {`{"older_than": "` + young.Format(time.RFC3339) + `"}`, emailapi.AuditEraseOlder, false,
+			func(s email.State, young bool) bool { return !young && !slices.Contains(append(promised, going...), s) }},
+		"what waits": {`{"waiting": true}`, emailapi.AuditEraseWaiting, true,
+			func(s email.State, _ bool) bool { return slices.Contains(going, s) }},
+		"everything": {`{"all": true}`, emailapi.AuditEraseAll, true, func(email.State, bool) bool { return true }},
+	} {
+		for name, company := range map[string]struct {
+			email  func(context.Context) (bool, error)
+			status int
+		}{"on": {on, http.StatusConflict}, "off": {halted, http.StatusOK}, "in a state nobody can say": {unsaid, http.StatusServiceUnavailable}} {
+			shelf, audit := booktest.NewShelf(t), &audits{}
+			reply := func(writer string) email.Message { // each to another one, whom nobody holds to a limit yet
+				return shelf.Reply(shelf.Bring(letter(booktest.Outsider(writer+"@"+writer+".example", writer), "maya")), "It left on Monday.")
+			}
+			spam := letter(eve, "maya")
+			spam.Word = email.WordSpam
+			shelf.Bring(letter(tom, "maya"))
+			shelf.Bring(spam)
+			reply("anna")
+			shelf.Checked(reply("bert"), email.WordRewriteSecret)
+			shelf.Checked(reply("cleo"), email.WordStop)
+			shelf.Checked(reply("dora"), email.WordSend)
+			shelf.Tried(shelf.Checked(reply("emil"), email.WordSend), email.Outcome{State: email.StateDelivered})
+			shelf.Pass(24 * time.Hour)
+			last := shelf.Bring(spam)
+			left, there := stands(t, shelf), map[email.State]bool{}
+			for _, s := range left {
+				there[s] = true
+			}
+			if len(there) != 10 {
+				t.Fatalf("the premise: there are emails in %d states: %v", len(there), there)
+			}
+			takes, status := 0, http.StatusOK
+			if tc.onlyOff {
+				status = company.status
+			}
+			for id, s := range left {
+				if tc.takes(s, id == last.ID) {
+					if takes++; status == http.StatusOK {
+						delete(left, id)
+					}
+				}
+			}
+			h := mails(t, shelf, company.email, audit)
+			if look := erase(t, h, "?dry_run=true", tc.body); look.status != status || status == http.StatusOK && look.body["emails"] != float64(takes) {
+				t.Errorf("with email %s, a look at %s is answered %+v, want %d emails", name, what, look, takes)
+			}
+			got := erase(t, h, "?confirm="+strconv.Itoa(takes), tc.body)
+			if after := stands(t, shelf); got.status != status || !maps.Equal(after, left) {
+				t.Errorf("with email %s, an erase of %s is answered %d and leaves %v, want %d and %v", name, what, got.status, after, status, left)
+			}
+			if acts := audit.last(t, 1); acts.Tool != tc.verb || status == http.StatusOK && acts.Count != takes {
+				t.Errorf("with email %s, an erase of %s is audited as %+v", name, what, acts)
+			}
 		}
 	}
 }
 
-// EVERYTHING GOES ONLY WHILE EMAIL IS OFF, and so does what waits to go out: while it is on, a
-// writer who was promised an answer would hear nothing. Off has to be sure: a node that hasn't
-// read whether somebody stopped email knows no more than one that is on.
-//
-// Mutation: take any reason why a node has no email for one, or none.
-func TestAllEmailGoesOnlyWhileEmailIsOff(t *testing.T) {
-	t.Parallel()
-	off := func(why ...engine.EmailOffWhy) state {
-		var s state
-		for _, w := range why {
-			s.is.Off = append(s.is.Off, engine.EmailOff{Why: w})
-		}
-		return s
+// meanwhile is a book in which something happens between the count and the deletion, which is asked
+// twice where the answer to the first was lost, and whose lists miss what a list has to ask for.
+type meanwhile struct {
+	*booktest.Shelf
+	happens func()
+	twice   bool
+	asked   *int
+}
+
+func (b meanwhile) List(ctx context.Context, f email.Filter) ([]email.Message, bool, error) {
+	if !f.UpToDate {
+		return nil, false, nil
 	}
-	for name, tc := range map[string]struct {
-		stands state
-		status int
-	}{
-		"on":                                    {on, http.StatusConflict},
-		"stopped":                               {halted, http.StatusOK},
-		"switched off":                          {off(engine.EmailOffSwitch), http.StatusOK},
-		"on hold":                               {off(engine.EmailOffHeld), http.StatusOK},
-		"off, with the stop unread":             {off(engine.EmailOffSwitch, engine.EmailOffStopUnread), http.StatusOK},
-		"perhaps stopped":                       {off(engine.EmailOffStopUnread), http.StatusConflict},
-		"perhaps on hold":                       {off(engine.EmailOffHoldUnread), http.StatusConflict},
-		"unknown to a node without a company":   {off(engine.EmailOffNoCompany), http.StatusConflict},
-		"unknown to a node without its answers": {state{err: errAway}, http.StatusServiceUnavailable},
-	} {
-		for _, what := range []struct {
-			body  string
-			takes int
-			verb  string
-		}{{`{"waiting": true}`, 1, emailapi.AuditEraseWaiting}, {`{"all": true}`, 3, emailapi.AuditEraseAll}} {
+	return b.Shelf.List(ctx, f)
+}
+
+func (b meanwhile) Delete(ctx context.Context, f email.Filter) (int, error) {
+	*b.asked++
+	b.happens()
+	n, err := b.Shelf.Delete(ctx, f)
+	if b.twice {
+		return b.Shelf.Delete(ctx, f)
+	}
+	return n, err
+}
+
+// AN ERASE COUNTS EVERY EMAIL THERE IS BY NOW, AND TAKES THOSE. On a server whose rows are behind
+// somebody who asks to be forgotten would hear that there is no email of his. What comes after the
+// count stays: nobody agreed to it, and its writer may have been promised an answer. And emails that
+// are gone were erased, though the book counts none of them once it is asked again: the audit says
+// how many that is.
+//
+// Mutation: count the rows as they stand, delete without a bound, or audit what the book counted.
+func TestAnEraseTakesWhatItCounted(t *testing.T) {
+	t.Parallel()
+	for _, twice := range []bool{false, true} {
+		for _, body := range []string{`{"address": "tom@customer.example"}`, `{"all": true}`} {
 			shelf, audit := booktest.NewShelf(t), &audits{}
-			shelf.Checked(shelf.Reply(shelf.Bring(letter(tom, "maya")), "It left on Monday."), email.WordSend)
-			shelf.Bring(letter(eve, "ben"))
-			h := mails(t, shelf, tc.stands, audit)
-			got := erase(t, h, "?confirm="+strconv.Itoa(what.takes), what.body)
-			took := 3 - len(left(t, shelf))
-			if want := map[bool]int{true: what.takes}[tc.status == http.StatusOK]; got.status != tc.status || took != want {
-				t.Errorf("with email %s, %s is answered %d and takes %d, want %d and %d", name, what.body, got.status, took, tc.status, want)
+			shelf.Bring(letter(tom, "maya"))
+			shelf.Pass(time.Second)
+			shelf.Bring(letter(tom, "maya", "ben"))
+			var since []uuid.UUID
+			over := meanwhile{Shelf: shelf, twice: twice, asked: new(int), happens: func() {
+				shelf.Pass(time.Second)
+				since = append(since, shelf.Bring(letter(tom, "maya")).ID)
+			}}
+			h := mails(t, over, halted, audit)
+			if look := erase(t, h, "?dry_run=true", body); look.body["emails"] != 3.0 {
+				t.Errorf("a look at %s answers %+v", body, look)
 			}
-			if acts := audit.last(t, 1); acts.Tool != what.verb || acts.Count != took {
-				t.Errorf("with email %s, %s is audited as %+v", name, what.body, acts)
+			got := erase(t, h, "?confirm=3", body)
+			if want := map[bool]float64{false: 3, true: 0}[twice]; got.status != http.StatusOK || got.body["erased"] != want || got.body["more"] != false {
+				t.Errorf("an erase of %s, asked twice %v, is answered %+v", body, twice, got)
 			}
-			if look := erase(t, h, "?dry_run=true", what.body); look.status != tc.status {
-				t.Errorf("with email %s, a look at %s is answered %d, want %d", name, what.body, look.status, tc.status)
+			if ids := left(t, shelf); !slices.Equal(ids, since) {
+				t.Errorf("after an erase of %s %d emails are left, want the one that came since", body, len(ids))
+			}
+			if acts := audit.last(t, 1); acts.Count != 3 || acts.Outcome != types.AuditApplied {
+				t.Errorf("an erase of %s, asked twice %v, is audited as %+v", body, twice, acts)
+			}
+			// Of nothing there is nothing to delete, and nothing to have counted.
+			if got := erase(t, h, "?confirm=0", `{"address": "nobody@customer.example"}`); got.status != http.StatusOK || got.body["erased"] != 0.0 || *over.asked != 1 {
+				t.Errorf("an erase of nothing is answered %+v, and the book was asked %d times to delete", got, *over.asked)
+			}
+			if acts := audit.last(t, 2); acts.Count != 0 {
+				t.Errorf("an erase of nothing is audited as %+v", acts)
 			}
 		}
 	}
@@ -264,6 +346,7 @@ func TestAnEraseNamesOneThing(t *testing.T) {
 	for _, body := range []string{"", "{}", `{"address": ""}`, `{"address": "tom"}`, `{"address": "tom@customer.example, eve@stranger.example"}`,
 		`{"address": "tom@customer.example", "all": true}`, `{"address": "tom@customer.example", ` + older + `}`,
 		`{"mail": "tom@customer.example", ` + older + `}`, `{"older_than": "yesterday"}`, `{"older_than": ""}`, `{"waiting": true, "all": true}`,
+		`{"older_than": "0001-01-01T00:00:00Z"}`, `{"older_than": "0001-01-01T00:00:00+01:00"}`,
 		`{"all": false}`, `{"all": "yes"}`, `{"all": true} {"all": true}`, `["all"]`} {
 		for _, query := range []string{"?confirm=1", "?dry_run=true"} {
 			got := erase(t, h, query, body)
@@ -281,9 +364,9 @@ func TestAnEraseNamesOneThing(t *testing.T) {
 // The agent's lead reads its email and erases none, and no agent does. Looking at what would go
 // asks for no fresh proof, since it changes nothing. Ask Crewlet may bring a request that a
 // person approved; what it checks before that has to be whole, or the person approves one that
-// is refused.
+// is refused. A look is no act, and leaves no record that says somebody tried to erase.
 //
-// Mutation: mount the route on the right to read.
+// Mutation: mount the route on the right to read, or record a look that is refused.
 func TestOnlyAdministratorsErase(t *testing.T) {
 	t.Parallel()
 	stale, lead := admin(), person("cora.lead")
@@ -307,9 +390,9 @@ func TestOnlyAdministratorsErase(t *testing.T) {
 		"Ask Crewlet with an approved request":    {assistant(iam.AssistScopeExec), http.StatusOK, http.StatusOK},
 		"Ask Crewlet while it reads for somebody": {assistant(iam.AssistScopeRead), http.StatusOK, http.StatusForbidden},
 	} {
-		shelf := booktest.NewShelf(t)
+		shelf, audit := booktest.NewShelf(t), &audits{}
 		shelf.Bring(letter(tom, "maya"))
-		h := mails(t, shelf, on, &audits{})
+		h := mails(t, shelf, on, audit)
 		if got := ask(t, h, tc.as, "?dry_run=true&confirm=1", toms); got.status != tc.look {
 			t.Errorf("%s looks and is answered %+v, want %d", name, got, tc.look)
 		}
@@ -326,6 +409,7 @@ func TestOnlyAdministratorsErase(t *testing.T) {
 		if got := ask(t, h, tc.as, "?confirm=1", toms); got.status != tc.erase {
 			t.Errorf("%s erases and is answered %+v, want %d", name, got, tc.erase)
 		}
+		audit.last(t, 1) // who only looks has done nothing, also where he isn't let
 		if gone := len(left(t, shelf)) == 0; gone != (tc.erase == http.StatusOK) {
 			t.Errorf("after %s the email is gone: %v", name, gone)
 		}
@@ -425,19 +509,13 @@ func TestAnEraseThatRunsOutOfTimeGoesOnInRounds(t *testing.T) {
 		"that got nowhere":     {slow{holds: 9000}, http.StatusServiceUnavailable, 9000, false},
 		"of more than counted": {slow{gone: 4000, holds: 12_000}, http.StatusOK, emailapi.Counted, true},
 	} {
-		clock := fleettime.New(nil, nil)
-		svc, err := emailapi.New(emailapi.Options{Audit: &audits{}, Clock: clock, Book: tc.over, State: halted, Readable: queries.Sources{}.ReadableEmail,
-			Failed: failed})
-		if err != nil {
-			t.Fatal(err)
-		}
-		svc.EraseFor(time.Millisecond)
-		h := http.NewServeMux()
-		if err := svc.Routes(h); err != nil {
-			t.Fatal(err)
-		}
+		h := within(t, tc.over, halted, &audits{}, time.Millisecond)
 		if look := erase(t, h, "?dry_run=true", `{"all": true}`); look.body["emails"] != float64(tc.emails) || look.body["more"] != tc.more {
 			t.Errorf("a look before a round %s answers %+v, want %d", name, look, tc.emails)
+		}
+		asked := erase(t, h, "", `{"all": true}`)
+		if said, _ := asked.body["detail"].(string); strings.Contains(said, "ore than "+strconv.Itoa(tc.emails)+" emails would go") != tc.more {
+			t.Errorf("a round %s that repeats no number is answered %q", name, said)
 		}
 		got := erase(t, h, "?confirm="+strconv.Itoa(tc.emails), `{"all": true}`)
 		if got.status != tc.status || got.body["erased"] != float64(tc.over.gone) || tc.status == http.StatusOK && got.body["more"] != true {
@@ -532,8 +610,10 @@ func TestTheOriginalOpensForPeopleOnly(t *testing.T) {
 			}
 		}
 	}
-	if got := original(t, h, admin(), uuid.NewString()); got.Code != http.StatusNotFound {
-		t.Errorf("an email that isn't there is answered %d", got.Code)
+	for _, id := range []uuid.UUID{uuid.New(), uuid.Nil} { // by the second a list would leave no email out
+		if got := original(t, h, admin(), id.String()); got.Code != http.StatusNotFound {
+			t.Errorf("the original of %s, which is no email, is answered %d", id, got.Code)
+		}
 	}
 	if got := original(t, h, admin(), "last"); got.Code != http.StatusBadRequest {
 		t.Errorf("an id that is none is answered %d", got.Code)
@@ -635,18 +715,25 @@ func TestAnOriginalThatBreaksOffIsNoWholeOne(t *testing.T) {
 	}
 }
 
-// A NODE WITHOUT THE BOOK SENDS ELSEWHERE, and one that has it is not built without saying who may
-// read an email and whether email is off.
-func TestANodeWithoutTheBookSaysSo(t *testing.T) {
+// A SURFACE IS BUILT WHOLE OR NOT AT ALL: one that can't say who may read an email, or whether email
+// is off, would find out at the first request.
+//
+// Mutation: ask for the book alone.
+func TestASurfaceThatLacksAnAnswerIsNotBuilt(t *testing.T) {
 	t.Parallel()
-	h := surface(t, nil, &audits{})
-	if got := erase(t, h, "?confirm=1", `{"address": "tom@customer.example"}`); got.status != http.StatusServiceUnavailable {
-		t.Errorf("an erase on it is answered %+v", got)
+	whole := emailapi.Options{Audit: &audits{}, Clock: fleettime.New(nil, nil), Book: booktest.NewShelf(t), Off: on,
+		Readable: queries.Sources{}.ReadableEmail, Failed: failed}
+	if _, err := emailapi.New(whole); err != nil {
+		t.Fatal(err)
 	}
-	if got := original(t, h, admin(), uuid.NewString()); got.Code != http.StatusServiceUnavailable {
-		t.Errorf("an original on it is answered %d", got.Code)
-	}
-	if _, err := emailapi.New(emailapi.Options{Audit: &audits{}, Clock: fleettime.New(nil, nil), Book: booktest.NewShelf(t)}); err == nil {
-		t.Error("a surface that can't say who may read an email is built")
+	for name, without := range map[string]func(o *emailapi.Options){
+		"the book": func(o *emailapi.Options) { o.Book = nil }, "whether email is off": func(o *emailapi.Options) { o.Off = nil },
+		"who may read": func(o *emailapi.Options) { o.Readable = nil }, "how a refusal is answered": func(o *emailapi.Options) { o.Failed = nil },
+	} {
+		o := whole
+		without(&o)
+		if _, err := emailapi.New(o); err == nil {
+			t.Errorf("a surface without %s is built", name)
+		}
 	}
 }

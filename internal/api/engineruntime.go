@@ -298,6 +298,9 @@ func (r engineRuntime) IssueReports() queries.IssueReportReader {
 // Email is the engine's own part in agents' email.
 func (r engineRuntime) Email() queries.EmailReader { return r.engine }
 
+// EmailIsOff is the engine's own answer ([engine.Engine.EmailIsOff]).
+func (r engineRuntime) EmailIsOff(ctx context.Context) (bool, error) { return r.engine.EmailIsOff(ctx) }
+
 // EmailBook is the engine's book of emails, asked for at each call: an API is built before
 // its engine has one.
 func (r engineRuntime) EmailBook() emailapi.Book { return engineEmails{r.engine} }

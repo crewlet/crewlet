@@ -10,14 +10,14 @@ import (
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/crewlet/crewlet/internal/api/auth"
 	"github.com/crewlet/crewlet/internal/api/httpjson"
 	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/email"
-	"github.com/crewlet/crewlet/internal/email/book"
 	"github.com/crewlet/crewlet/internal/email/mailtext"
 	"github.com/crewlet/crewlet/internal/emaildomain"
-	"github.com/crewlet/crewlet/internal/engine"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/words"
 )
@@ -34,17 +34,18 @@ const (
 	// eraseTime is how long one request erases: well within the 60 seconds that a proxy waits for
 	// an answer by default (nginx's proxy_read_timeout). What is left then the next one takes.
 	eraseTime = 30 * time.Second
-
-	// youngest is how far back a date has to lie. Whoever wrote was promised a word within that
-	// time, and by then has had it.
-	youngest = book.AnswerWithin
 )
 
-// endOfTime is later than any time an email can have, also of a clock that ran ahead.
-var endOfTime = time.Date(9999, 1, 1, 0, 0, 0, 0, time.UTC)
+var (
+	// waits are the states of an email that is still to go out.
+	waits = []email.State{email.StateChecking, email.StateRewrite, email.StateWaiting}
 
-// waits are the states of an email that is still to go out.
-var waits = []email.State{email.StateChecking, email.StateRewrite, email.StateWaiting}
+	// rests are those in which nobody waits for anything: neither whoever wrote it for a word nor
+	// an email of ours for its way.
+	rests = slices.DeleteFunc(slices.Clone(email.States), func(s email.State) bool {
+		return s == email.StateAccepted || s == email.StateHanded || slices.Contains(waits, s)
+	})
+)
 
 // EraseCheck is what an erase would take, which a check of it answers.
 type EraseCheck struct {
@@ -61,8 +62,10 @@ type EraseCheck struct {
 
 // EraseAnswer is what an erase did.
 type EraseAnswer struct {
-	// Erased is how many emails went. More is that its time was over before all of them did:
-	// asked once more, it takes the rest.
+	// Erased is how many emails went. It can be fewer than were confirmed, although none of them is
+	// left: another erase was quicker, or the write was asked twice where its first answer was
+	// lost, and the second one finds nothing. More is that its time was over before all of them
+	// went: asked once more, it takes the rest.
 	Erased int  `json:"erased"`
 	More   bool `json:"more"`
 	// Stays is what an erase doesn't reach, a sentence each ([Stays]).
@@ -74,6 +77,7 @@ var Stays = []string{
 	"Backups made before now still have these emails, until each backup is deleted.",
 	"The records of the runs that read or wrote them keep their words, until they are deleted at their own time.",
 	"What an agent took from them into its memory, a page, a task, a chat or a file is still there: delete it there.",
+	"Emails to and from others that quote them or name the same person are still there: each goes by its own address or date.",
 	"Their sealed files leave the store within a day or two, and their sealed records leave the email log " +
 		"after a week at the earliest.",
 	"That an address wants no email, or doesn't exist, stays known as a hash that nobody can read back, " +
@@ -98,9 +102,7 @@ func (s *Service) serveErase(w http.ResponseWriter, r *http.Request, c *call) {
 	if !ok {
 		return
 	}
-	if c.verb = what.verb; !s.hasBook(w) {
-		return
-	}
+	c.verb = what.verb
 	ctx := r.Context()
 	if what.off && !s.isOff(w, r) {
 		return
@@ -124,19 +126,36 @@ func (s *Service) serveErase(w http.ResponseWriter, r *http.Request, c *call) {
 		httpjson.Write(w, http.StatusOK, found)
 		return
 	}
-	bounded, stop := context.WithTimeout(ctx, s.eraseFor)
-	defer stop()
-	gone, err := s.book.Delete(bounded, what.filter)
-	c.count = gone
-	// ITS TIME WAS OVER, and it got somewhere. One that got nowhere has failed, or whoever goes on
-	// until nothing is left would never come to an end.
-	more := err != nil && gone > 0 && ctx.Err() == nil && bounded.Err() != nil
-	if err != nil && !more {
+	gone, more, err := s.erase(ctx, what.filter, found)
+	if c.count = gone; err != nil {
 		s.failedErase(w, r, c, gone, err)
 		return
 	}
-	log.InfoContext(ctx, "emails_erased", "what", what.verb, "emails", gone, "more", more, "actor", auth.AttributionOf(ctx).Name)
+	if !more {
+		c.count = max(gone, found.Emails) // none of which is left, whoever counted them as they went
+	}
+	log.InfoContext(ctx, "emails_erased", "what", what.verb, "found", found.Emails, "emails", gone, "more", more,
+		"actor", auth.AttributionOf(ctx).Name)
 	httpjson.Write(w, http.StatusOK, EraseAnswer{Erased: gone, More: more, Stays: Stays})
+}
+
+// erase deletes what was found, or as much of it as one request has time for, and says whether
+// there is more of it.
+func (s *Service) erase(ctx context.Context, f email.Filter, found EraseCheck) (gone int, more bool, err error) {
+	if found.Emails == 0 {
+		return 0, false, nil
+	}
+	// WHAT CAME SINCE STAYS: nobody was told of it, and its writer may have been promised an answer.
+	f.Before, f.BeforeID = found.Newest, uuid.Max
+	bounded, stop := context.WithTimeout(ctx, s.eraseFor)
+	defer stop()
+	gone, err = s.book.Delete(bounded, f)
+	// ITS TIME WAS OVER, and it got somewhere. One that got nowhere has failed, or whoever goes on
+	// until nothing is left would never come to an end.
+	if err != nil && gone > 0 && bounded.Err() != nil {
+		return gone, true, nil
+	}
+	return gone, false, err
 }
 
 // unconfirmed is why an erase of what was found is refused.
@@ -184,20 +203,16 @@ func (s *Service) readErase(w http.ResponseWriter, r *http.Request) (erasing, bo
 	}
 	if body.OlderThan != nil {
 		before, err := time.Parse(time.RFC3339, strings.TrimSpace(*body.OlderThan))
-		switch {
-		case err != nil:
+		if err != nil || !before.After(time.Time{}) { // the zero time would name every email
 			return refuse("`older_than` has to be a time such as 2026-01-31T00:00:00Z")
-		case before.After(s.now().Add(-youngest)):
-			return refuse("`older_than` has to be a day ago or longer, since somebody may still wait for an answer to " +
-				"what is younger: while email is off, {\"all\": true} erases everything")
 		}
-		named = append(named, erasing{AuditEraseOlder, email.Filter{Before: before.UTC()}, false})
+		named = append(named, erasing{AuditEraseOlder, email.Filter{Before: before.UTC(), States: rests}, false})
 	}
 	if body.Waiting {
 		named = append(named, erasing{AuditEraseWaiting, email.Filter{States: waits}, true})
 	}
 	if body.All {
-		named = append(named, erasing{AuditEraseAll, email.Filter{Before: endOfTime}, true})
+		named = append(named, erasing{AuditEraseAll, email.Filter{}, true})
 	}
 	if len(named) != 1 {
 		return refuse(one)
@@ -205,31 +220,28 @@ func (s *Service) readErase(w http.ResponseWriter, r *http.Request) (erasing, bo
 	return named[0], true
 }
 
-// unread are the reasons why a node has no email that say only that it can't tell.
-var unread = []engine.EmailOffWhy{engine.EmailOffNoCompany, engine.EmailOffStopUnread, engine.EmailOffHoldUnread}
-
-// isOff is whether the company has no email at this moment, for a reason that holds on every
-// node, answering the refusal where it has, or where nobody can tell.
+// isOff is whether the company has no email at this moment, answering the refusal where it has, or
+// where nobody can tell.
 func (s *Service) isOff(w http.ResponseWriter, r *http.Request) bool {
-	state, err := s.state.EmailState(r.Context())
-	if err != nil {
-		s.unanswered(w, r, err, "so nobody can say whether email is off, and nothing was erased: ask again")
-		return false
+	off, err := s.off(r.Context())
+	switch {
+	case err != nil:
+		log.WarnContext(r.Context(), "email_off_unknown", "error", err.Error())
+		httpjson.UnavailableWith(w, httpjson.CodeUnavailable, unavailableRetrySeconds, httpjson.Detail{
+			"detail": "nobody can say at the moment whether email is off, so nothing was erased: ask again, or stop email first " +
+				"(`crewlet email stop`)"})
+	case !off:
+		httpjson.FailWithFields(w, http.StatusConflict, httpjson.CodeConflict, httpjson.Detail{
+			"detail": "email is on, and what comes or goes at this moment would be lost without a word to whoever wrote it: stop email " +
+				"first (`crewlet email stop`), or erase one address or what is older than a date"})
 	}
-	if slices.ContainsFunc(state.Off, func(o engine.EmailOff) bool { return !slices.Contains(unread, o.Why) }) {
-		return true
-	}
-	detail := "email is on, and what comes or goes at this moment would be lost without a word to whoever wrote it: stop email " +
-		"first (`crewlet email stop`), or erase one address or what is older than a date"
-	if len(state.Off) > 0 {
-		detail = "this node can't tell yet whether email is off, so nothing was erased: ask again in a moment"
-	}
-	httpjson.FailWithFields(w, http.StatusConflict, httpjson.CodeConflict, httpjson.Detail{"detail": detail})
-	return false
+	return off && err == nil
 }
 
-// count says what f names, [counted] at most, so that every node answers the same number.
+// count says what f names, [counted] at most. IT COUNTS EVERY EMAIL THERE IS BY NOW: by the rows of
+// a node that is behind, somebody who asks to be forgotten would be told that there is none.
 func (s *Service) count(ctx context.Context, f email.Filter) (EraseCheck, error) {
+	f.UpToDate = true
 	found := EraseCheck{Agents: []string{}, More: true}
 	for found.More && found.Emails < counted {
 		shown, more, err := s.book.List(ctx, f)

@@ -53,7 +53,7 @@ func newEmailNode(t *testing.T) *emailNode {
 	questions := queries.NewRegistry()
 	queries.Register(questions, sources)
 	routes, err := emailapi.New(emailapi.Options{Store: n.store, Audit: noAudit{}, Clock: fleettime.New(nil, nil),
-		Book: n.shelf, State: n, Readable: sources.ReadableEmail, Failed: noQuestion,
+		Book: n.shelf, Off: n.isOff, Readable: sources.ReadableEmail, Failed: noQuestion,
 		Now: func() time.Time { return time.Date(2026, 12, 27, 9, 0, 0, 0, time.UTC) }})
 	if err != nil {
 		t.Fatal(err)
@@ -110,13 +110,10 @@ func newEmailNode(t *testing.T) *emailNode {
 	return n
 }
 
-// EmailState has email off once somebody stopped it.
-func (n *emailNode) EmailState(ctx context.Context) (state engine.EmailState, err error) {
+// isOff has email off once somebody stopped it.
+func (n *emailNode) isOff(ctx context.Context) (bool, error) {
 	_, stands, err := n.store.EmailStop(ctx)
-	if stands {
-		state.Off = []engine.EmailOff{{Why: engine.EmailOffStopped}}
-	}
-	return state, err
+	return stands, err
 }
 
 // noQuestion answers a question's error as the API does.

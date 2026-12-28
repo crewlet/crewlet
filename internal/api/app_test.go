@@ -216,6 +216,9 @@ func (s emailState) EmailState(context.Context) (engine.EmailState, error) {
 	return engine.EmailState(s), nil
 }
 
+// EmailIsOff is off where a case has a reason why.
+func (f *fakeRuntime) EmailIsOff(context.Context) (bool, error) { return len(f.email.Off) > 0, nil }
+
 // EmailBook is the book of emails a case has, an empty one where it says nothing.
 func (f *fakeRuntime) EmailBook() emailapi.Book {
 	if f.emailBook == nil {
