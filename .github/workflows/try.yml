@@ -14,12 +14,8 @@ jobs:
       fail-fast: false
       matrix:
         what:
-          - 'say ./internal/engine TestANodesRowSaysWhereItStoodAfterItsDatabaseWasReplaced|TestAReanchorAsksWhatAnotherNodeHadRead|TestAJoinWithNoSnapshot 1'
-          - 'say ./internal/engine TestEachLogsTrimWaitsOnItsOwnWakeFeed|TestWhatLiesBehindATrimmedReanchorIsNamed|TestAPeersDaysOutlive|TestAnAnswerEnds|TestOnlyTheLog 2'
-          - 'race ./internal/statelog TestAnOwnSnapshotFits|TestNoFlagTakes|TestRowsStandBack 1'
-          - 'brkset z07-past-peers-that-stand-unit z22-the-record-is-not-asked z23-trimmed-goes-to-the-start'
-          - 'brkset z27-placed-in-the-next-generation z06-asks-so-takes-none z12-word-never-gives-way z13-same-reading-asked-apart z14-later-rows-hold-nothing'
-          - 'lint ./internal/engine ./internal/statelog'
+          - 'say ./internal/engine TestAPeersDaysOutlive 2'
+          - 'say ./internal/engine TestAPeersDaysOutlive 2'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -28,7 +24,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: tree
-          ref: 56d314dd25b6c86d81026467a49fff1314aeae4c
+          ref: b2787011b0b7c5eaa3681904f633252e380e872a
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
