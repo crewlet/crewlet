@@ -136,14 +136,22 @@ func credentialFaultsIn(err error) []string {
 // warning. What a write adds is refused, and so is a connection made with a credential that
 // is elsewhere already.
 //
-// Mutation: judge the document alone, or compare paths with their positions.
+// Mutation: judge the document alone, compare paths with their positions, or leave an
+// agent's or a unit's key out of the place.
 func TestACredentialsPlaceThatStoodRefusesNoWrite(t *testing.T) {
 	t.Parallel()
 	const (
 		other  = "  - {name: other, transport: http, url: \"https://other.example.com/mcp\"}\n"
 		second = "  - {name: second, transport: http, url: \"https://second.example.com/mcp\", headers: {Authorization: \"Bearer ${STRIPE_KEY}\"}}\n"
 		box    = "roles:\n  - {name: Dev, sandbox: {env: {KEY: \"${STRIPE_KEY}\"}}}\n"
+
+		ada   = "  - {name: Ada, handle: ada, sandbox: {env: {KEY: \"${STRIPE_KEY}\"}}}\n"
+		bob   = "  - {name: Bob, handle: bob, sandbox: {env: {KEY: \"none\"}}}\n"
+		sales = "  - {name: Sales, id: sales, mcp_env: {ledger: {KEY: \"${STRIPE_KEY}\"}}}\n"
+		shop  = "  - {name: Shop, id: shop, mcp_env: {ledger: {KEY: \"none\"}}}\n"
 	)
+	bare := func(who string) string { return strings.Replace(who, "${STRIPE_KEY}", "none", 1) }
+	given := func(who string) string { return strings.Replace(who, "none", "${STRIPE_KEY}", 1) }
 	moved := "mcp_servers:\n" + other + strings.TrimPrefix(inServer, "mcp_servers:\n")
 	for name, tc := range map[string]struct {
 		before          bool // whether the module asked anybody before
@@ -159,6 +167,15 @@ func TestACredentialsPlaceThatStoodRefusesNoWrite(t *testing.T) {
 			[]string{atServer, "mcp_servers[1].headers.Authorization"}, []string{atServer, "mcp_servers[1].headers.Authorization"}},
 		"a place of another kind": {true, [2]string{stripeAlone, inServer}, [2]string{stripeAlone, box},
 			[]string{"roles[0].sandbox.env.KEY"}, []string{"roles[0].sandbox.env.KEY"}},
+		"another agent gets it": {true, [2]string{stripeAlone, "roles:\n" + ada + bob}, [2]string{stripeAlone, "roles:\n" + bare(ada) + given(bob)},
+			[]string{"roles[1].sandbox.env.KEY"}, []string{"roles[1].sandbox.env.KEY"}},
+		"its agent is in another place": {true, [2]string{stripeAlone, "roles:\n" + ada + bob}, [2]string{stripeAlone, "roles:\n" + bob + ada}, nil,
+			[]string{"roles[1].sandbox.env.KEY"}},
+		"its agent is in a unit now": {true, [2]string{stripeAlone, "roles:\n" + bob + ada}, [2]string{stripeAlone,
+			"roles:\n" + bob + "units:\n  - name: Sales\n    id: sales\n    roles:\n    " + ada}, nil,
+			[]string{"units[0].roles[0].sandbox.env.KEY"}},
+		"another unit gets it": {true, [2]string{stripeAlone, "units:\n" + sales + shop}, [2]string{stripeAlone, "units:\n" + bare(sales) + given(shop)},
+			[]string{"units[1].mcp_env.ledger.KEY"}, []string{"units[1].mcp_env.ledger.KEY"}},
 		"its module is connected": {true, [2]string{"", inServer}, [2]string{stripeAlone, inServer}, []string{atServer}, []string{atServer}},
 		"the connection takes it": {true, [2]string{strings.ReplaceAll(stripeAlone, "STRIPE_KEY", "OLD_KEY"), inServer},
 			[2]string{stripeAlone, inServer}, []string{atServer}, []string{atServer}},

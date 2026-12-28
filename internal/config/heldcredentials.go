@@ -17,8 +17,8 @@ import (
 // ONLY WHAT c BRINGS and was did not have, as for people's accounts ([Company.contactFaults]):
 // a module's next version can bring its first such tool, and a company that has the
 // credential elsewhere by then must still be able to take that version, and to write
-// anything else after it. Of a place that has more of them than before all are named, since
-// a list's order doesn't say which is new.
+// anything else after it. Of a place ([placeOf]) that has more of them than before all are
+// named, since a list's order doesn't say which is new.
 func (c *Company) credentialFaults(was *Company) error {
 	held := c.heldCredentials()
 	if len(held) == 0 {
@@ -135,24 +135,53 @@ func (c *Company) signedInWith(name, variable string, now *Company) bool {
 }
 
 // namedOutside is where each variable is named outside `integrations`: its paths, by the
-// place each is, which is the path without its lists' positions, so that a list in another
-// order holds what it held.
+// place each is at ([placeOf]).
 func (c *Company) namedOutside() map[string]map[string][]Path {
 	out := map[string]map[string][]Path{}
 	if c == nil {
 		return out
 	}
+	owners := c.placeOwners()
 	walkStrings(reflect.ValueOf(c), nil, func(here Path, text string) {
 		if len(here) == 0 || here[0] == "integrations" {
 			return
 		}
-		place := slices.DeleteFunc(slices.Clone(here), func(segment any) bool { _, is := segment.(int); return is })
 		for _, variable := range envref.Names(text) {
 			if out[variable] == nil {
 				out[variable] = map[string][]Path{}
 			}
-			out[variable][place.String()] = append(out[variable][place.String()], slices.Clone(here))
+			place := placeOf(here, owners)
+			out[variable][place] = append(out[variable][place], slices.Clone(here))
 		}
 	})
 	return out
+}
+
+// placeOwners is each agent and unit of the company by the path it is at.
+func (c *Company) placeOwners() map[string]string {
+	owners := map[string]string{}
+	for unit, at := range c.EachUnit() {
+		owners[at.String()] = "units " + unit.IdentityKey()
+	}
+	for role, at := range c.EachRole() {
+		owners[at.String()] = "roles " + role.IdentityKey()
+	}
+	return owners
+}
+
+// placeOf is the place a path is at, the same whatever order the document's lists are in.
+//
+// WHOSE IT IS COMES FIRST, for an agent or a unit: who has a credential is what the rule is
+// about, so one that goes from an agent to another is in a new place, and one whose agent
+// moves to another unit is not. An entry of any other list has no name that stays, so its
+// position is left out and the places of such a list count together.
+func placeOf(here Path, owners map[string]string) string {
+	place := ""
+	for i := len(here); i > 0; i-- {
+		if owner, is := owners[here[:i].String()]; is {
+			place, here = owner+" ", here[i:]
+			break
+		}
+	}
+	return place + slices.DeleteFunc(slices.Clone(here), func(segment any) bool { _, is := segment.(int); return is }).String()
 }
