@@ -51,11 +51,13 @@ const (
 	ActionFollowUpSchedule Action = "schedule_followup"
 	ActionFollowUpsList    Action = "list_followups"
 	// AN AGENT SEAT'S OWN EMAIL: its answer to whoever wrote to it, the conversation that
-	// is in, and its word that no answer is needed. An agent's alone (see [rule.seatOnly]):
-	// a person has a mail program of their own.
+	// is in, its word that no answer is needed, and its address for a site that the company
+	// lets it sign up at. An agent's alone (see [rule.seatOnly]): a person has a mail program
+	// of their own.
 	ActionEmailSend   Action = toolname.SendEmail
 	ActionEmailThread Action = toolname.ReadEmail
 	ActionEmailClose  Action = toolname.CloseEmail
+	ActionEmailSignUp Action = toolname.SignUpEmail
 	// A PERSON'S OWN FOLLOW-UPS: those agent seats keep working for them, every
 	// seat's in one read (the query registry's `followups_for_me`). DOTTED, as
 	// a read no tool takes is.
@@ -1590,6 +1592,7 @@ var rules = map[Action]rule{
 	ActionEmailSend:   {class: ClassSelf, seatOnly: true, recency: iam.RecencyAny, assist: AssistApprove},
 	ActionEmailThread: {class: ClassSelf, seatOnly: true, recency: iam.RecencyAny, assist: AssistRead},
 	ActionEmailClose:  {class: ClassSelf, seatOnly: true, recency: iam.RecencyAny, assist: AssistApprove},
+	ActionEmailSignUp: {class: ClassSelf, seatOnly: true, recency: iam.RecencyAny, assist: AssistApprove},
 	// THE FOLLOW-UPS WORKING FOR A PERSON, answered for their own seat alone: a
 	// person's, as the agents' work they started is theirs to see and cancel.
 	ActionFollowUpsForMe: {class: ClassSelf, humanOnly: true, seated: true, recency: iam.RecencyAny,
@@ -2363,6 +2366,8 @@ var assistantNever = sync.OnceValue(func() map[Action]neverEntry {
 			"about, which no conversation with the assistant is", tellSeat},
 		ActionEmailClose: {"an agent seat's own verb: whether an email to an agent needs an answer is said by " +
 			"the agent that got it", tellSeat},
+		ActionEmailSignUp: {"an agent seat's own verb: the address is that agent's for one site, and what comes " +
+			"there can be a code that signs in", tellSeat},
 		ActionCodeReportCheck: {"a check's result is reported by the CI that ran it, and an assistant runs " +
 			"no CI, so its report would be a result nobody ran", tellCheck},
 		ActionToolsApprove: {"a tool at Needs approval holds each call for a person's decision, " +
