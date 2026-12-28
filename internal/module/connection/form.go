@@ -435,15 +435,15 @@ func (c *Connection) Proven(read Lookup) []string {
 	return out
 }
 
-// Ingress is who keeps those addresses current at the vendor: the module's program, which
-// registers the company's anew at every pass, or a person. Nobody but a person moves an
-// agent's, also where it came with the account.
+// Ingress is who keeps those addresses current at the vendor: the module's program, where
+// it sees to each of them at every pass, or a person. Nobody else moves one that a person
+// pasted, or that came with an agent's account and is registered by nobody since.
 func (c *Connection) Ingress() integration.Ingress {
 	hook := c.Module.Webhook
 	switch {
 	case hook == nil:
 		return integration.IngressNone
-	case hook.Has(module.AddressAgent), c.Module.Pasted(module.AddressCompany):
+	case slices.ContainsFunc(hook.Addresses, func(a module.Address) bool { return !hook.Registers(a) }):
 		return integration.IngressOperator
 	}
 	return integration.IngressEngine

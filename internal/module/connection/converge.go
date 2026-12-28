@@ -106,7 +106,7 @@ func (c *Connection) Converge(ctx context.Context, p Pass) ([]integration.Findin
 	}
 	checked, err := c.check(ctx, p)
 	findings = append(findings, checked...)
-	if err != nil || len(left) > 0 || !c.Registers() || p.PublicURL == "" || refuses(checked) {
+	if err != nil || len(left) > 0 || !c.Module.Webhook.Registers(module.AddressCompany) || p.PublicURL == "" || refuses(checked) {
 		// The vendor would say no to the webhook for the same reason.
 		return findings, err
 	}
