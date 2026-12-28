@@ -226,23 +226,23 @@ func TestTheChatletIndicatorFollowsTheAppliedRevision(t *testing.T) {
 	e.SetChatLive(t.Context(), hub)
 	e.applyChatStatus(t.Context(), chatletCompany(config.StatusAddressed))
 	t.Cleanup(func() { e.stopNotifications(context.Background()) })
-	first := e.notify.chatletStatus
+	first := e.notify.chatStatus
 
 	e.applyChatStatus(t.Context(), chatletCompany(config.StatusAddressed))
-	if e.notify.chatletStatus != first {
+	if e.notify.chatStatus != first {
 		t.Error("an apply that changed nothing the indicator reads rebuilt its " +
 			"driver, which takes down every indicator a running turn holds")
 	}
 
 	e.applyChatStatus(t.Context(), chatletCompany(config.StatusAlways))
-	if got := e.notify.chatletStatus.Mode(); got != notify.StatusAlways {
+	if got := e.notify.chatStatus.Mode(); got != notify.StatusAlways {
 		t.Errorf("after a revision set `typing_status: always` the driver is %q", got)
 	}
 
 	vendor := chatletCompany("")
 	vendor.Config.Chat.Backend = config.ChatVendor
 	e.applyChatStatus(t.Context(), vendor)
-	if e.notify.chatletStatus != nil {
+	if e.notify.chatStatus != nil {
 		t.Error("a company that left Chatlet kept a Chatlet indicator driver")
 	}
 	if s := e.beginWorkingStatus(t.Context(), "swe", "turn-1",
@@ -258,7 +258,7 @@ func TestANodeWithNoHubBuildsNoChatletIndicator(t *testing.T) {
 	t.Parallel()
 	e := &Engine{}
 	e.applyChatStatus(t.Context(), chatletCompany(""))
-	if e.notify.chatletStatus != nil {
+	if e.notify.chatStatus != nil {
 		t.Error("an engine with no hub built a Chatlet indicator driver")
 	}
 }
@@ -278,14 +278,14 @@ func TestAttachingAHubBuildsTheBootCompanysIndicator(t *testing.T) {
 	e.epoch.current.Store(chatletCompany(""))
 	// THE BOOT: startNotifications' own call, with no hub yet.
 	e.applyChatStatus(t.Context(), e.Company())
-	if e.notify.chatletStatus != nil {
+	if e.notify.chatStatus != nil {
 		t.Fatal("an engine with no hub yet built a Chatlet indicator driver")
 	}
 	t.Cleanup(func() { e.stopNotifications(context.Background()) })
 
 	first := newRecordingHub()
 	e.SetChatLive(t.Context(), first)
-	if e.notify.chatletStatus == nil {
+	if e.notify.chatStatus == nil {
 		t.Fatal("attaching the hub after the boot built no indicator for the boot " +
 			"company, so its seats show nothing until its first apply")
 	}
@@ -298,9 +298,9 @@ func TestAttachingAHubBuildsTheBootCompanysIndicator(t *testing.T) {
 	endWorkingStatus(t.Context(), s, false)
 
 	second := newRecordingHub()
-	was := e.notify.chatletStatus
+	was := e.notify.chatStatus
 	e.SetChatLive(t.Context(), second)
-	if e.notify.chatletStatus == was {
+	if e.notify.chatStatus == was {
 		t.Fatal("a replaced hub kept the driver built over the old one")
 	}
 	s = e.beginWorkingStatus(t.Context(), "swe", "turn-2",
@@ -312,7 +312,7 @@ func TestAttachingAHubBuildsTheBootCompanysIndicator(t *testing.T) {
 	endWorkingStatus(t.Context(), s, false)
 
 	e.SetChatLive(t.Context(), nil)
-	if e.notify.chatletStatus != nil {
+	if e.notify.chatStatus != nil {
 		t.Error("a detached hub left its indicator driver behind")
 	}
 }

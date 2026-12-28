@@ -7548,7 +7548,7 @@ export interface Viewer {
 
 /** A vendor's chat, as the viewer's `chat_vendor` names it. */
 export interface ChatVendor {
-  /** Its line on Company › Integrations (`slack`). */
+  /** Its line on Company › Integrations: `slack`, or a connection's own name. */
   name: string;
   /** What a person calls it (Slack). */
   title: string;

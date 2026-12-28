@@ -67,6 +67,9 @@ const (
 	DoTrip     Do = "trip"
 	DoTripBack Do = "trip_back"
 
+	// DoChatThread is what was said in a thread of the company's chat ([Asker.ChatThread]).
+	DoChatThread Do = "chat_thread"
+
 	// The company's code, each as one agent: how a change stands ([Asker.CodeChange]), the
 	// checks of a commit ([Asker.CodeChecks]), whether one commit holds another
 	// ([Asker.CodeContains]), a merge ([Asker.CodeMerge]), and what there is to choose from
@@ -93,6 +96,7 @@ const (
 
 // Dos is every question.
 var Dos = []Do{DoCompany, DoWebhook, DoDraw, DoTool, DoPlan, DoCheck, DoHolds, DoAtlas, DoOptions, DoAccounts, DoChange, DoTrip, DoTripBack,
+	DoChatThread,
 	DoCodeChange, DoCodeChecks, DoCodeContains, DoCodeMerge, DoCodeRepositories, DoCodeBranches,
 	DoCodeCommit, DoCodeFiles, DoCodeFile, DoMissed, DoResend}
 

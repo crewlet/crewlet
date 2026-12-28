@@ -310,6 +310,14 @@ func printAsks(w io.Writer, now moduleasks.Asks) {
 		}
 		section(w, "Gives you something to run there", append(runs, "It runs with your own rights there. You see all of it first."))
 	}
+	if slices.Contains(now.Jobs, moduleasks.JobChat) {
+		section(w, "Becomes the company's chat", []string{"Your people and your agents talk with each other there, in place " +
+			"of Crewlet's own chat, and it can show there that an agent works."})
+	}
+	if slices.Contains(now.Jobs, moduleasks.JobChatThread) {
+		section(w, "Reads threads for your agents", []string{"An agent is shown what was said before in a thread it answers in. " +
+			"It takes the program's word for what that was, and who said it."})
+	}
 	if now.Spend != nil {
 		section(w, "Lets agents ask to spend money", []string{"An administrator allows each call that does, within the two caps " +
 			"you set for each account: for one change, and for a day. An account without them spends nothing."})

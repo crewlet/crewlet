@@ -31,15 +31,18 @@ type Event struct {
 	TellAuthor bool
 
 	// About is what it belongs to: events about one thing are handled
-	// together, and find the run already working on it.
+	// together, and find the run already working on it. Zero for a message in
+	// the company's chat, where Chat says it.
 	About Value
+	Chat  *ChatPlace
 
 	Title Value
 	Link  Value
 
 	// Text is what somebody wrote, and Writer who did, which is often not
-	// who acted. Whole says that Text is the thing's whole text again, so of
-	// several events only the newest copy is shown.
+	// who acted; of a message in the chat it is, so the file need not say it.
+	// Whole says that Text is the thing's whole text again, so of several
+	// events only the newest copy is shown.
 	Text   Value
 	Writer Value
 	Whole  bool
@@ -70,9 +73,9 @@ type Audience struct {
 	Account Value
 
 	// Mention is a text to look for mentions in, and As how one is written
-	// there. It names the agent by its account at the vendor (`@{account}`)
-	// or, where people write its name in the company instead, by its handle
-	// (`agent:{handle}`).
+	// there. It names the agent by its account at the vendor, which is its
+	// name there (`@{account}`) or its id (`<@{id}>`), or, where people write
+	// its name in the company instead, by its handle (`agent:{handle}`).
 	Mention Value
 	As      Template
 
@@ -177,6 +180,7 @@ func (a at) event() Event {
 		"by":          func(v at) { e.By = v.actor() },
 		"tell_author": func(v at) { e.TellAuthor = v.flag() },
 		"about":       func(v at) { e.About = v.value() },
+		"chat":        func(v at) { e.Chat = v.chatPlace() },
 		"title":       func(v at) { e.Title = v.value() },
 		"link":        func(v at) { e.Link = v.value() },
 		"text":        func(v at) { e.Text = v.value() },
@@ -195,16 +199,26 @@ func (a at) event() Event {
 		},
 		"answer": func(v at) { e.Answer = v.answer() },
 	}, "when", "did")
-	if has["for"] || !has["tells"] {
+	switch {
+	case has["chat"]:
+		a.needs(has, "for", "by")
+	case has["for"] || !has["tells"]:
 		a.needs(has, "for", "by", "about")
 	}
 	switch {
+	case has["chat"] && has["about"]:
+		a.fail("has an about beside its chat, which already says what the message belongs to: leave about out")
+	case has["chat"] && has["facts"]:
+		a.fail("has facts beside its chat, and a message there is told by its words alone: leave facts out")
 	case e.Text.IsZero() && (!e.Writer.IsZero() || e.Whole):
 		a.fail("has a writer, or is whole, of a text it does not have")
 	case e.TellAuthor && e.By.IsZero():
 		a.fail("tells its author, and says that nobody is named")
 	case len(e.For) > 0 && e.For[0].Otherwise:
 		a.fail("begins with an entry that counts only after another")
+	}
+	if e.Chat != nil && !e.Text.IsZero() && e.Writer.IsZero() {
+		e.Writer = e.By
 	}
 	return e
 }
@@ -265,9 +279,11 @@ func (a at) audience() Audience {
 		return u
 	}
 	a.object(keys{
-		"account":   func(v at) { u.Account = v.value(); a.r.accounts = append(a.r.accounts, v) },
-		"mention":   func(v at) { u.Mention = v.value() },
-		"as":        func(v at) { u.As = v.template(maxLabel, spot{half: companyHalf, own: []string{"account", "handle"}}) },
+		"account": func(v at) { u.Account = v.value(); a.r.accounts = append(a.r.accounts, v) },
+		"mention": func(v at) { u.Mention = v.value() },
+		"as": func(v at) {
+			u.As = v.template(maxLabel, spot{half: companyHalf, own: []string{"account", "id", "handle"}})
+		},
 		"except":    func(v at) { u.Except = v.pathInto() },
 		"project":   func(v at) { u.Project = v.value() },
 		"space":     func(v at) { u.Space = v.value() },
@@ -285,7 +301,7 @@ func (a at) audience() Audience {
 			ways++
 		}
 	}
-	byAccount := slices.Contains(u.As.Places(), "account")
+	byAccount := slices.ContainsFunc(u.As.Places(), func(place string) bool { return place == "account" || place == "id" })
 	if byAccount {
 		a.r.accounts = append(a.r.accounts, a)
 	}
@@ -295,7 +311,7 @@ func (a at) audience() Audience {
 	case u.Mention.IsZero() != u.As.IsZero():
 		a.fail("needs both mention, a text, and as, how a mention is written in it")
 	case !u.As.IsZero() && !byAccount && !slices.Contains(u.As.Places(), "handle"):
-		a.fail("has an as that names nobody: it needs {account} or {handle}")
+		a.fail("has an as that names nobody: it needs {account}, {id} or {handle}")
 	case !u.Except.IsZero() && u.Account.IsZero() && u.Mention.IsZero():
 		a.fail("has an except, which goes with account or mention")
 	}

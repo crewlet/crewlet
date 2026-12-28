@@ -198,7 +198,7 @@ func TestAValueOutOfItsFormIsRefused(t *testing.T) {
 		"a writer of nothing":       {[]string{"      about: audit.id\n", "      about: audit.id\n      writer: audit.by\n"}, "of a text it does not have"},
 		"an author nobody named":    {[]string{"      by: nobody\n", "      by: nobody\n      tell_author: true\n"}, "tells its author, and says that nobody is named"},
 		"otherwise than nothing":    {[]string{`for: {agent: "{company.triage}"}`, `for: {agent: "{company.triage}", otherwise: true}`}, "begins with an entry that counts only after another"},
-		"a mention of nobody":       {[]string{`as: "agent:{handle}"`, `as: "agent:all"`}, "it needs {account} or {handle}"},
+		"a mention of nobody":       {[]string{`as: "agent:{handle}"`, `as: "agent:all"`}, "it needs {account}, {id} or {handle}"},
 		"an exception of followers": {[]string{"- {followers: true}", "- {followers: true, except: was.body}"}, "which goes with account or mention"},
 		"an exception of a project": {[]string{"- {project: project.key,", "- {project: project.key, except: was.project,"}, "which goes with account or mention"},
 		"a value that is no text":   {[]string{"about: audit.id", `about: "{audit.id"`}, "webhook.events[3].about "},

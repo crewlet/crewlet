@@ -1,0 +1,65 @@
+# A made-up chat that a company's people and its agents talk in, each agent with a token of
+# its own, whose program reads what was said in a thread.
+format: 1
+name: lounge
+version: 1.0.0
+title: Acme Lounge
+summary: Channels, threads and direct messages in a chat nobody runs.
+category: chat
+hosts: [api.lounge.example.com]
+
+program:
+  protocol: 1
+
+people:
+  label: Lounge member ID
+  hint: Open your profile and copy the ID.
+  mention: "<@{id}>"
+
+company:
+  keeps:
+    hook_token: {secret: true, make: token}
+
+agent:
+  settings:
+    token: {kind: secret, label: Token}
+  check: {by: program}
+
+auth:
+  agent:
+    headers: {Authorization: "Bearer {agent.token}"}
+
+webhook:
+  steps:
+    - Add the address, with the token.
+  proof: {kind: token, header: X-Lounge-Token, secret: "{company.hook_token}"}
+  id: id
+  events:
+    - when: {direct: true}
+      did: Somebody wrote to you
+      do: Answer there.
+      for: {account: to, waits: true, because: It is a direct message}
+      by: from
+      text: text
+      chat: {channel: channel, message: message, thread: thread, direct: true}
+    - when: {type: message}
+      did: Somebody wrote in a channel
+      do: Answer in the thread, if you have something to say.
+      for:
+        - {account: "named[]", waits: true, because: You were named}
+        - {followers: true, because: You are in this thread}
+      by: from
+      text: text
+      chat: {channel: channel, message: message, thread: thread}
+
+jobs:
+  chat:
+    status:
+      every: 45s
+      set:
+        post: https://api.lounge.example.com/working
+        json: {channel: "{args.channel}", thread: "{args.thread}", says: "{args.text}"}
+      clear:
+        post: https://api.lounge.example.com/idle
+        json: {channel: "{args.channel}", thread: "{args.thread}"}
+    thread: {by: program}

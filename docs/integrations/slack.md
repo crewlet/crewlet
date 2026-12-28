@@ -4,7 +4,7 @@ Crewlet uses **one Slack app per agent**: each agent gets its own bot identity, 
 
 > **Prerequisites.** A Slack **workspace you administer**. The engine's API endpoint must be **reachable by Slack over public HTTPS**, for Events API webhooks and the OAuth install (locally, use a tunnel such as ngrok or cloudflared).
 
-> **One of three chat backends; the axis is exclusive.** A Slack app (the org-level `integrations.slack` block **or any seat's own**, since credentials are per seat) puts the company on `chat.backend: vendor`. The engine's own chat ([Chatlet](../concepts/chatlet.md)) is what a company gets with no vendor chat surface; naming `chat.backend: chatlet` beside a Slack app is **refused at validation**, because two live chat homes mean a person replies in one while the agents read the other.
+> **One of three chat backends; the axis is exclusive.** A Slack app (the org-level `integrations.slack` block **or any seat's own**, since credentials are per seat) puts the company on `chat.backend: vendor`. The engine's own chat ([Chatlet](../concepts/chatlet.md)) is what a company gets with no vendor chat surface; naming `chat.backend: chatlet` beside a Slack app is **refused at validation**, and so is a connection to [a module that is a chat](../getting-started/configuration.md#a-chat-from-a-module), because two live chat homes mean a person replies in one while the agents read the other.
 
 Two ways to create the apps:
 

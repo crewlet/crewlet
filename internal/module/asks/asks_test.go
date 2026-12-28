@@ -155,7 +155,8 @@ func TestAProgramThatMakesAccountsIsAgreedToForIt(t *testing.T) {
 
 // WHAT A MODULE'S WORD IS TAKEN FOR IS AGREED TO: one that hosts the company's code decides
 // what a merge waits on. What it tells the engine of there is part of that and wakes nobody,
-// so it stands under no event.
+// so it stands under no event. One that is the company's chat takes the place of another,
+// and what it says was said there an agent believes.
 func TestThePartsAModuleAnswersForAreAgreedTo(t *testing.T) {
 	t.Parallel()
 	version := func(text string) asks.Asks {
@@ -171,11 +172,17 @@ func TestThePartsAModuleAnswersForAreAgreedTo(t *testing.T) {
 	for _, e := range now.Events {
 		events = append(events, e.Did)
 	}
-	if !slices.Equal(now.Jobs, asks.AllJobs) || !slices.Equal(events, []string{"Somebody commented"}) {
+	if !slices.Equal(now.Jobs, []asks.Job{asks.JobCodeHost, asks.JobCodeFiles}) || !slices.Equal(events, []string{"Somebody commented"}) {
 		t.Errorf("it answers for %q and wakes agents when %q", now.Jobs, events)
 	}
 	if quiet := version(strings.Replace(moduletest.Forge, "    files: true\n", "", 1)); !slices.Equal(quiet.Jobs, []asks.Job{asks.JobCodeHost}) {
 		t.Errorf("without files it answers for %q", quiet.Jobs)
+	}
+	if chat := version(moduletest.Lounge); !slices.Equal(chat.Jobs, []asks.Job{asks.JobChat, asks.JobChatThread}) {
+		t.Errorf("a chat answers for %q", chat.Jobs)
+	}
+	if deaf := version(strings.Replace(moduletest.Lounge, "    thread: {by: program}\n", "", 1)); !slices.Equal(deaf.Jobs, []asks.Job{asks.JobChat}) {
+		t.Errorf("a chat that reads no thread answers for %q", deaf.Jobs)
 	}
 	before := now
 	before.Jobs = nil
