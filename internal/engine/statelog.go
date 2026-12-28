@@ -835,6 +835,8 @@ func (s *stateLog) startLog(ctx, consumerCtx context.Context, host domainHost,
 // and relaunches them on its way out ([Engine.rejoin]), so halting first let a
 // Stop mid-rejoin return with a relaunched set running against a store its
 // caller closes next. Cancelling the run ends the appliers too; the halt waits.
+//
+//nolint:contextcheck // what it writes last is on the log's own lifetime, never that of the call that stops it
 func (s *stateLog) Stop() {
 	if s == nil {
 		return

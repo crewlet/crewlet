@@ -84,13 +84,13 @@ func Cursors(ctx context.Context, db ReadEstate) (map[string]FileCursor, error) 
 		for rows.Next() {
 			var stream, applied string
 			var generation, seq, created, storedAt, newest int64
-			if err := rows.Scan(&stream, &generation, &seq, &created, &storedAt, &newest,
+			if err = rows.Scan(&stream, &generation, &seq, &created, &storedAt, &newest,
 				&applied); err != nil {
 				return err
 			}
-			fields, err := decodeFieldNames(applied)
-			if err != nil {
-				return err
+			fields, decodeErr := decodeFieldNames(applied)
+			if decodeErr != nil {
+				return decodeErr
 			}
 			out[stream] = FileCursor{
 				Position: Position{
