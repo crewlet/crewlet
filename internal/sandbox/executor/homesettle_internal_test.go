@@ -275,7 +275,7 @@ type savedEnd struct {
 // savesAt is how a save ends at each of the programs started. It saves at each that names one of files or
 // writes what the shell opened for it (a bare cat), at the one behind it, and at every [saveApart]th from
 // offset on. Where two of those next to each other end differently, it saves at all between them; what it passes
-// over is between two that end alike, and counts as they do.
+// over is between two that end alike, and counts as they do. With no files it saves at every one.
 func savesAt(started, files []string, offset int, save func(n int) savedEnd) []savedEnd {
 	ends, saved := make([]savedEnd, len(started)), make([]bool, len(started))
 	at := func(i int) {
@@ -285,7 +285,7 @@ func savesAt(started, files []string, offset int, save func(n int) savedEnd) []s
 	}
 	near := func(i int) bool {
 		args := strings.Fields(started[i])
-		return len(args) == 1 && args[0] == "cat" || slices.ContainsFunc(args, func(a string) bool { return slices.Contains(files, a) })
+		return len(files) == 0 || len(args) == 1 && args[0] == "cat" || slices.ContainsFunc(args, func(a string) bool { return slices.Contains(files, a) })
 	}
 	last := 0
 	for i := range started {
@@ -370,7 +370,11 @@ func TestASaveWithinALaunchOrItsEndStays(t *testing.T) {
 			anew := h.startsAnew()
 			started := h.programs(cmd)
 			offset, saves := len(within), 0 // each case its own
-			ends := savesAt(started, []string{h.live, h.target}, offset, func(n int) savedEnd {
+			files := []string{h.live, h.target}
+			if c.before == "gone" {
+				files = nil // the looks at a file that is gone are the shell's own, no program's
+			}
+			ends := savesAt(started, files, offset, func(n int) savedEnd {
 				anew()
 				saves++
 				h.argv = shells[n%len(shells)]
