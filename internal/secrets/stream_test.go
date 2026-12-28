@@ -2,8 +2,10 @@ package secrets
 
 import (
 	"bytes"
+	"context"
 	"crypto/rand"
 	"errors"
+	"fmt"
 	"io"
 	"testing"
 )
@@ -296,21 +298,32 @@ func TestWhatIsNotASealedStreamIsRefused(t *testing.T) {
 
 // A SOURCE THAT FAILS IS NOT A TAMPERED STREAM: its error comes back as it was,
 // so a caller can tell a network that went away (retry) from a stream that is
-// not what was sealed (give up).
+// not what was sealed (give up). So does one that wraps an early end, as a
+// bucket's read does where its provider ends a range short, wherever it breaks
+// off: in the header, inside a chunk or between two.
 //
-// Mutation: map every read error to ErrDecrypt and this fails.
+// Mutation: map every read error to ErrDecrypt, or ask errors.Is in ended or of
+// the byte after a whole chunk.
 func TestASourceFailureIsNotADecryptFailure(t *testing.T) {
 	t.Parallel()
 	s := smallSealer(t, streamRing(t, "k1"), 16)
 	stream := sealAll(t, s, random(t, 40), []byte("aad"))
-	broken := errors.New("the connection went away")
-	r, err := s.Open(io.MultiReader(bytes.NewReader(stream[:len(stream)/2]), failing{broken}),
-		[]byte("aad"))
-	if err != nil {
-		t.Fatalf("Open: %v", err)
-	}
-	if _, err := io.ReadAll(r); !errors.Is(err, broken) || errors.Is(err, ErrDecrypt) {
-		t.Fatalf("read through a failing source: %v, want the source's own error", err)
+	header := headerSize("k1")
+	for name, broken := range map[string]error{
+		"gone":            errors.New("the connection went away"),
+		"a range short":   fmt.Errorf("the range ended short: %w", io.ErrUnexpectedEOF),
+		"an early end":    fmt.Errorf("the body: %w", io.EOF),
+		"its own context": context.Canceled,
+	} {
+		for _, at := range []int{0, 3, header - 1, header, header + 10, header + 16 + streamTagBytes, len(stream) - 1} {
+			r, err := s.Open(io.MultiReader(bytes.NewReader(stream[:at]), failing{broken}), []byte("aad"))
+			if err == nil {
+				_, err = io.ReadAll(r)
+			}
+			if !errors.Is(err, broken) || errors.Is(err, ErrDecrypt) {
+				t.Errorf("%s, after %d bytes: %v, want the source's own error", name, at, err)
+			}
+		}
 	}
 }
 

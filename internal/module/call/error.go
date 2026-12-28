@@ -51,6 +51,10 @@ type Error struct {
 	// product's request was to be signed with and which is put right there.
 	OfBase bool
 
+	// Spent is the company's setting that the request uses up ([module.Issued.Next]), empty
+	// for any other: what a person pastes anew where the no is clear.
+	Spent string
+
 	// Unsure is a write that may have been done all the same: it went out,
 	// and no answer or only a gateway's came back.
 	Unsure bool

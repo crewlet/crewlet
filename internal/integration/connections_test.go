@@ -66,12 +66,12 @@ func TestAConnectionIsConvergedWhileItIsThere(t *testing.T) {
 // refuses that name, and two passes over one row would each undo the other.
 func TestAConnectionNeverTakesABuiltInsPlace(t *testing.T) {
 	now := time.Date(2026, 3, 1, 12, 0, 0, 0, time.UTC)
-	own, other := &fakeReconciler{kind: KindGitLab}, &fakeReconciler{kind: KindGitLab}
+	own, other := &fakeReconciler{kind: KindConfluence}, &fakeReconciler{kind: KindConfluence}
 	store := newStore()
 	connecting(t, now, store, func() []Registration {
-		return []Registration{{Reconciler: other, Module: "gitlab"}}
+		return []Registration{{Reconciler: other, Module: "confluence"}}
 	}, Registration{Reconciler: own}).Tick(context.Background())
-	if row := store.get(t, KindGitLab); own.count() != 1 || other.count() != 0 || row.Module != "" {
+	if row := store.get(t, KindConfluence); own.count() != 1 || other.count() != 0 || row.Module != "" {
 		t.Errorf("the build's own ran %d times and the module's %d, leaving %+v", own.count(), other.count(), row)
 	}
 }

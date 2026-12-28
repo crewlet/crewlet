@@ -104,7 +104,7 @@ export function split(detail: string): Problem[] {
  *
  * NOT [split]'s `path`, WHICH IS ONLY THE HEAD. A problem line sometimes opens
  * with `some.config.path: ` and sometimes carries the path inside its sentence
- * — `integrations.gitlab.url required value missing: …` is the engine's
+ * — `integrations.jira.url required value missing: …` is the engine's
  * commonest shape — and the head pattern sees only the first of those. The
  * renderer never cared, because [marked] picks a path out of the prose either
  * way; a caller that wants to ACT on one does.

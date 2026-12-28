@@ -137,16 +137,16 @@ func World() map[string]any {
 					"needs": "google_cloud", "connected": true, "done": true},
 				map[string]any{"id": "turn-google-play-on", "title": "Turn Google Play on", "where": "Crewlet", "asks": []any{"enabled"},
 					"text": []any{map[string]any{"text": "Press Connect here."}}, "done": false}}}),
-		// GITLAB'S AGENTS TAB: the QA engineer off, and the roles it
+		// AN INSTALLED APP'S AGENTS TAB: the QA engineer off, and the roles it
 		// offers, under the company revision's tag.
-		"/setup/integrations/gitlab/access": Entity(`"rev-4"`, map[string]any{
-			"kind": "gitlab", "revision": "rev-4", "syncing": false,
-			"options": []any{map[string]any{"lane": "gitlab", "live": true, "levels": []any{
+		"/setup/integrations/hub/access": Entity(`"rev-4"`, map[string]any{
+			"kind": "hub", "name": "Hub", "revision": "rev-4", "syncing": false,
+			"options": []any{map[string]any{"lane": "hub", "live": true, "levelled": true, "levels": []any{
 				map[string]any{"id": "20", "name": "Reporter"},
 				map[string]any{"id": "40", "name": "Maintainer",
 					"administers": true}}}},
 			"seats": []any{map[string]any{"handle": "qa", "name": "QA Engineer",
-				"lanes": map[string]any{"gitlab": map[string]any{
+				"lanes": map[string]any{"hub": map[string]any{
 					"desired": map[string]any{"enabled": false}, "observed": map[string]any{
 						"exists": false, "enabled": false}, "plan": []any{}, "tool": "off"}}}}}),
 	}
@@ -216,7 +216,7 @@ var ProposalArgs = map[string]map[string]any{
 		"removes": []any{"ada"}},
 	"leave_chat_room":  {"channel": RecordID},
 	"set_token_budget": {"seat": "qa", "window": "day", "tokens": float64(1500000)},
-	"set_seat_access": {"handle": "qa", "integration": "gitlab", "enabled": true,
+	"set_seat_access": {"handle": "qa", "integration": "hub", "enabled": true,
 		"access": "Reporter"},
 	"do_setup_step":          {"integration": "google_play", "step": "enabled"},
 	"add_atlas_entry":        {"kind": "service", "key": "billing", "name": "Billing"},

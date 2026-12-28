@@ -101,7 +101,7 @@ var atlasCodeScanCases = []fleetCase{
 		h.putAtlasCodeScan("repo-a", `{"tip":"g"}`)
 		h.putAtlasCodeScanOf("github", voice, `{"tip":"f"}`)
 		h.putAtlasCodeScanOf("github", "", `{"repositories":1}`)
-		h.putAtlasCodeScanOf("gitlab", voice, `{"tip":"l"}`)
+		h.putAtlasCodeScanOf("hub", voice, `{"tip":"l"}`)
 		if got := h.atlasCodeScanRepos(); !slices.Equal(got, []string{"repo-a"}) {
 			h.t.Fatalf("Gitlet's repositories listed %v, want repo-a alone", got)
 		}

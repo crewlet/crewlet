@@ -66,10 +66,11 @@
 // between.
 //
 // A row the engine itself replaces, such as an MCP server's OAuth grant
-// (`mcp/<server>/refresh`, rotated at each renewal) or an integration's
-// consent grant (`integration/<kind>/refresh`), is read with its version
-// ([Estate.Held]) and rewritten only at it ([Estate.Swap]); only the engine's
-// view deletes it ([Estate.Delete]).
+// (`mcp/<server>/refresh`, rotated at each renewal), an integration's consent
+// grant (`integration/<kind>/refresh`) or what a module's connection renews
+// (`module/<connection>/<value>`), is read with its version ([Estate.Held]) and
+// rewritten only at it ([Estate.Swap]); only the engine's view deletes it
+// ([Estate.Delete]).
 package fleetsecrets
 
 import (
@@ -881,4 +882,28 @@ func (e *Estate) Delete(ctx context.Context, name string) (bool, error) {
 		return false, fmt.Errorf("fleetsecrets: delete %s: %w", displayName(name), err)
 	}
 	return removed, nil
+}
+
+// Names is the name of each of the engine's own rows of one owner
+// ([secrets.CheckEstateName]), opened or not: for whoever deletes all that it
+// kept about something, which it knows by the names it gave.
+func (e *Estate) Names(ctx context.Context, owner string) ([]string, error) {
+	if e == nil {
+		return nil, secrets.ErrNoKeyring
+	}
+	under := owner + "/"
+	if !secrets.Reserved(under) {
+		return nil, fmt.Errorf("%w: %q is none of the engine's own owners", secrets.ErrInvalidName, owner)
+	}
+	rows, err := e.store.fleet.SecretValues(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("fleetsecrets: list the engine's own keys: %w", err)
+	}
+	var names []string
+	for _, row := range rows {
+		if strings.HasPrefix(row.Name, under) {
+			names = append(names, row.Name)
+		}
+	}
+	return names, nil
 }

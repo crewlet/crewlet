@@ -24,42 +24,16 @@ import (
 
 	"github.com/crewlet/crewlet/internal/api/webhooks"
 	"github.com/crewlet/crewlet/internal/config"
-	"github.com/crewlet/crewlet/internal/coord"
 	coordmemory "github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/github"
-	"github.com/crewlet/crewlet/internal/gitlab"
 	"github.com/crewlet/crewlet/internal/integration"
+	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/redeliver"
 	"github.com/crewlet/crewlet/internal/redeliver/redelivertest"
 )
 
-// A GITLAB RESEND IS AN ASK: GitLab logs it as a fresh event under the same
-// delivery id, so every event of an id but its oldest counts toward MaxAsks.
-func TestAGitLabResendCountsAsAnAskOfItsDelivery(t *testing.T) {
-	t.Parallel()
-	at := time.Date(2026, 3, 14, 0, 0, 0, 0, time.UTC)
-	event := func(id int64, delivery, status string, after time.Duration) gitlab.HookEvent {
-		return gitlab.HookEvent{ID: id, ResponseStatus: status, CreatedAt: at.Add(after),
-			RequestHeaders: map[string]string{"Webhook-Id": delivery}}
-	}
-	events := []gitlab.HookEvent{
-		event(4, "a", "internal error", 3*time.Hour),
-		event(3, "a", "503", 2*time.Hour),
-		event(2, "b", "502", time.Hour),
-		event(1, "a", "500", 0),
-	}
-	got := redeliver.Pending("gitlab", "", gitlabAttempts(events))
-	want := []redeliver.Failure{
-		{Key: redeliver.DeliveryKey("gitlab", "", "a"), Attempt: "4", At: at.Add(3 * time.Hour), Asked: 2},
-		{Key: redeliver.DeliveryKey("gitlab", "", "b"), Attempt: "2", At: at.Add(time.Hour), Asked: 0},
-	}
-	if !slices.Equal(got, want) {
-		t.Fatalf("pending = %+v, want %+v", got, want)
-	}
-}
-
 // THE EDGE'S WORK STOPS WHEN TOLD, and a draining node starts none: a
-// redelivery asked into a draining edge fails, and GitLab counts it toward
+// redelivery asked into a draining edge fails, and a vendor may count it toward
 // switching the hook off.
 func TestTheWebhookEdgeStopsWhenToldAndADrainingNodeStartsNone(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
@@ -133,35 +107,11 @@ func TestASlackAppQuietSinceTheEdgeWasAwayIsReported(t *testing.T) {
 	}
 }
 
-// A HOOK SWITCHED BACK ON IS REPORTED BY THE PASS, whoever woke it, for as
-// long as GitLab keeps the failures that switched it off, counted on the
-// delivery memory's clock: a catch-up wakes hooks outside any pass.
-func TestAHookAWakeSwitchedBackOnIsReportedForGitLabsWindow(t *testing.T) {
-	t.Parallel()
-	ctx := t.Context()
-	at := time.Date(2026, 3, 14, 0, 0, 0, 0, time.UTC)
-	fleet, set := onDeliveryClock(at)
-	e := &Engine{backends: &Backends{Fleet: fleet}}
-	woken := gitlab.HookRef{Group: 7, ID: 41}
-	quiet := gitlab.HookRef{Project: "acme/api", ID: 42}
-	e.noteHookWoken(ctx, woken)
-
-	set(at.Add(time.Hour))
-	got := e.gitlabWokenFindings(ctx, []gitlab.HookRef{woken, quiet})
-	if len(got) != 1 || got[0].Kind != integration.FindingDeliveriesMissed || got[0].Subject != woken.String() {
-		t.Fatalf("reported %+v, want one deliveries_missed for %s", got, woken)
-	}
-	set(at.Add(gitlab.EventHorizon))
-	if late := e.gitlabWokenFindings(ctx, []gitlab.HookRef{woken}); late != nil {
-		t.Fatalf("past GitLab's window, reported %+v", late)
-	}
-}
-
 func neverReady(context.Context) bool { return false }
 
 // THE CATCH-UP WAITS FOR THE NODE'S OWN READINESS VERDICT, while the
 // heartbeat starts with the listeners: a redelivery asked before the node is
-// routable fails, and GitLab counts it toward switching the hook off.
+// routable fails, and a vendor may count it toward switching the hook off.
 func TestTheCatchUpStartsOnceTheNodeIsReady(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		fleet := coordmemory.NewFleet()
@@ -189,116 +139,35 @@ func TestTheCatchUpStartsOnceTheNodeIsReady(t *testing.T) {
 	})
 }
 
-// fakeGitLab is a GitLab holding group 7 at acme, its hooks, the failed
-// events of hook 1, and what it was asked to resend.
-type fakeGitLab struct {
-	mu     sync.Mutex
-	hooks  []gitlab.Hook
-	failed []gitlab.HookEvent
-	resent []string
-	onSend func(eventID string)
-}
-
-func (f *fakeGitLab) serve(w http.ResponseWriter, r *http.Request) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	path := strings.TrimPrefix(r.URL.Path, "/api/v4")
-	switch {
-	case r.Method == http.MethodPost && strings.HasSuffix(path, "/resend"):
-		id := strings.TrimSuffix(strings.TrimPrefix(path, "/groups/7/hooks/1/events/"), "/resend")
-		f.resent = append(f.resent, id)
-		if f.onSend != nil {
-			f.onSend(id)
-		}
-		w.WriteHeader(http.StatusCreated)
-		_, _ = w.Write([]byte("{}"))
-	case path == "/groups/acme":
-		_, _ = w.Write([]byte(`{"id":7,"full_path":"acme"}`))
-	case path == "/groups/7/hooks":
-		_ = json.NewEncoder(w).Encode(f.hooks)
-	case path == "/groups/7/hooks/1":
-		_, _ = w.Write([]byte(`{"id":1,"alert_status":"executable"}`))
-	case path == "/groups/7/hooks/1/events" && r.URL.Query().Get("status") == "server_failure":
-		_ = json.NewEncoder(w).Encode(f.failed)
-	default:
-		w.WriteHeader(http.StatusNotFound)
-	}
-}
-
-func gitlabEvent(id int64, delivery string, at time.Time) gitlab.HookEvent {
-	return gitlab.HookEvent{ID: id, ResponseStatus: "503", CreatedAt: at,
-		RequestHeaders: map[string]string{"Webhook-Id": delivery}}
-}
-
-// A DELIVERY A PERSON RESENT BEFORE THE MEMORY BEGAN IS NOT RESENT AGAIN:
-// GitLab lists its failure and not the resend that succeeded, and the memory
-// never saw it, so only the instant the memory began can leave it.
-func TestAGitLabDeliveryResentBeforeTheMemoryBeganIsNotAskedAgain(t *testing.T) {
-	t.Parallel()
-	ctx := t.Context()
-	now := time.Now()
-	began := now.Add(-3 * 24 * time.Hour)
-	fleet := coordmemory.NewFleet()
-	fleet.Clock = func() time.Time { return began }
-	if err := redeliver.Beat(ctx, fleet); err != nil {
-		t.Fatal(err)
-	}
-	fleet.Clock = nil
-	f := &fakeGitLab{failed: []gitlab.HookEvent{
-		gitlabEvent(20, "after", now.Add(-time.Hour)),
-		gitlabEvent(10, "resent-by-a-person", now.Add(-4*24*time.Hour)),
-	}}
-	f.onSend = func(string) {
-		// The edge takes the resend, as the synchronous answer requires.
-		_ = fleet.RememberDelivery(ctx, redeliver.DeliveryKey("gitlab", "", "after"))
-	}
-	srv := httptest.NewServer(http.HandlerFunc(f.serve))
-	t.Cleanup(srv.Close)
-	client, err := gitlab.NewClient(gitlab.ClientOptions{URL: srv.URL, Token: "glpat-fake", HTTP: srv.Client()})
-	if err != nil {
-		t.Fatal(err)
-	}
-	rec, err := fleet.EdgeServing(ctx)
-	if err != nil || !rec.RememberedSince.Equal(coord.StoredOn[coord.InDeliveries](began)) {
-		t.Fatalf("the first beat recorded the memory beginning at %v (%v), want %v", rec.RememberedSince, err, began)
-	}
-	hook := &gitlabHook{client: client, hook: gitlab.HookRef{Group: 7, ID: 1},
-		woken: func(context.Context, gitlab.HookRef) {}}
-	c := redeliver.CatchUp{Memory: fleet, Claims: fleet, Edge: fleet}
-	outs := c.Drain(ctx, rec.RememberedSince.Shown(), hook)
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if !slices.Equal(f.resent, []string{"20"}) || len(outs) != 1 || outs[0].Older != 1 || outs[0].Stopped != nil {
-		t.Fatalf("resent %v (outcomes %+v), want only the failure after the memory began", f.resent, outs)
-	}
-}
-
 // THE CATCH-UP'S HOOKS ARE THE COMPANY'S AS IT IS NOW: none with no active
-// company or no public base, and of GitLab's only a hook of this engine's
-// name that delivers to its base, all spending the one GitLab token.
+// company or no public base, and of an organization's only a hook that
+// delivers to its base, all spending the one organization token.
 //
 // Not parallel: the vendor client here takes the process's shared pool.
 func TestCatchUpTargetsAreTheHooksThatDeliverHere(t *testing.T) {
 	base := "https://engine.example"
-	f := &fakeGitLab{hooks: []gitlab.Hook{
-		{ID: 1, URL: base + "/webhooks/gitlab", Name: "crewlet"},
-		{ID: 2, URL: "https://old.example/webhooks/gitlab", Name: "crewlet"},
-		{ID: 3, URL: base + "/webhooks/gitlab", Name: "someone-else"},
-	}}
-	srv := httptest.NewServer(http.HandlerFunc(f.serve))
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/v3/orgs/acme/hooks" {
+			http.NotFound(w, r)
+			return
+		}
+		_, _ = fmt.Fprintf(w, `[{"id":1,"active":true,"config":{"url":%q}},
+			{"id":2,"active":true,"config":{"url":"https://old.example/webhooks/github"}}]`,
+			base+"/webhooks/github")
+	}))
 	t.Cleanup(srv.Close)
 	e := &Engine{backends: &Backends{Fleet: coordmemory.NewFleet()}, webhookBase: base}
 	if got := e.catchUpTargets(t.Context()); got != nil {
 		t.Fatalf("with no active company, the targets were %v", got)
 	}
 	e.epoch.current.Store(&Company{Config: &config.Company{Integrations: config.Integrations{
-		GitLab: &config.GitLab{Enabled: true, URL: srv.URL, Provisioning: &config.GitLabProvisioning{
-			Group: "acme", AdminToken: "glpat-fake",
-		}},
-	}}})
+		GitHub: &config.GitHub{Enabled: true, URL: srv.URL, Token: "ghp-fake",
+			Provisioning: &config.GitHubProvisioning{Org: "acme"}},
+	}}, Org: &org.Organization{}})
 	got := e.catchUpTargets(t.Context())
-	if len(got) != 1 || got[0].Name() != "gitlab group 7 hook 1" || got[0].Credential() != gitlabTokenCredential {
-		t.Fatalf("the targets were %v, want group 7's hook 1 alone", got)
+	if len(got) != 1 || got[0].Name() != "github organization acme hook 1" ||
+		got[0].Credential() != githubTokenCredential {
+		t.Fatalf("the targets were %v, want the organization's hook 1 alone", got)
 	}
 	e.webhookBase = ""
 	if got := e.catchUpTargets(t.Context()); got != nil {
@@ -349,11 +218,10 @@ func TestOnlyAnAppHookThatDeliversHereIsATarget(t *testing.T) {
 	}
 }
 
-// EVERY VENDOR'S WEBHOOK IS HELD TO THE SAME: GitHub's of an app and of an organization,
-// and GitLab's, which lists its failures alone and answers a resend once this engine has.
+// GITHUB'S WEBHOOKS ARE HELD TO WHAT EVERY VENDOR'S ARE, an app's and an organization's.
 //
-// Not parallel: the vendors' clients take the process's shared pool.
-func TestTheVendorsWebhooksAreCaughtUpOnAlike(t *testing.T) {
+// Not parallel: GitHub's client takes the process's shared pool.
+func TestGitHubsWebhooksAreCaughtUpOnAlike(t *testing.T) {
 	key, err := rsa.GenerateKey(rand.Reader, 2048)
 	if err != nil {
 		t.Fatal(err)
@@ -379,38 +247,34 @@ func TestTheVendorsWebhooksAreCaughtUpOnAlike(t *testing.T) {
 		}
 		return n
 	}
-	serving := func(t *testing.T, log, again string, at *redelivertest.At, said func() any) string {
+	hub := func(t *testing.T, log string, at *redelivertest.At) string {
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			try, sent := strings.CutPrefix(r.URL.Path, log+"/")
 			switch {
-			case r.Method == http.MethodPost && sent && strings.HasSuffix(try, again):
-				if no, _ := at.Resend(strings.TrimSuffix(try, again)); !refused(w, no) {
-					w.WriteHeader(http.StatusCreated)
+			case r.Method == http.MethodPost && sent && strings.HasSuffix(try, "/attempts"):
+				if no, _ := at.Resend(strings.TrimSuffix(try, "/attempts")); !refused(w, no) {
+					w.WriteHeader(http.StatusAccepted)
 					_, _ = w.Write([]byte("{}"))
 				}
 			case r.Method == http.MethodGet && r.URL.Path == log:
-				if !refused(w, at.Look) {
-					_ = json.NewEncoder(w).Encode(said())
+				if refused(w, at.Look) {
+					return
 				}
+				out := []github.Delivery{}
+				for _, try := range at.Tries {
+					out = append(out, github.Delivery{ID: number(t, try.ID), GUID: try.Delivery, DeliveredAt: try.At, Redelivery: try.Again, StatusCode: try.Status})
+				}
+				_ = json.NewEncoder(w).Encode(out)
 			default:
-				// An app's hook and a hook that GitLab still calls, by what is asked for.
-				_ = json.NewEncoder(w).Encode(map[string]string{"url": github.SeatHookTarget("https://engine.example", "sre"), "alert_status": gitlab.HookExecutable})
+				// Where an app's hook leads.
+				_ = json.NewEncoder(w).Encode(map[string]string{"url": github.SeatHookTarget("https://engine.example", "sre")})
 			}
 		}))
 		t.Cleanup(srv.Close)
 		return srv.URL
 	}
-	hub := func(t *testing.T, log string, at *redelivertest.At) string {
-		return serving(t, log, "/attempts", at, func() any {
-			out := []github.Delivery{}
-			for _, try := range at.Tries {
-				out = append(out, github.Delivery{ID: number(t, try.ID), GUID: try.Delivery, DeliveredAt: try.At, Redelivery: try.Again, StatusCode: try.Status})
-			}
-			return out
-		})
-	}
 	for name, open := range map[string]redelivertest.Open{
-		"an app's at GitHub": func(t *testing.T, at *redelivertest.At) redelivertest.Vendor {
+		"an app's": func(t *testing.T, at *redelivertest.At) redelivertest.Vendor {
 			got := githubAppHooks(t.Context(), []github.SeatApp{{Handle: "sre", AppID: 7, Key: keyPEM}},
 				hub(t, "/app/hook/deliveries", at), "https://engine.example")
 			if len(got) != 1 {
@@ -418,32 +282,12 @@ func TestTheVendorsWebhooksAreCaughtUpOnAlike(t *testing.T) {
 			}
 			return redelivertest.Vendor{Target: got[0], Source: "github"} // One GUID at every hook, so no agent's own.
 		},
-		"the organization's at GitHub": func(t *testing.T, at *redelivertest.At) redelivertest.Vendor {
+		"the organization's": func(t *testing.T, at *redelivertest.At) redelivertest.Vendor {
 			client, err := github.NewClient(github.ClientOptions{APIBase: hub(t, "/orgs/acme/hooks/1/deliveries", at), Token: "ghp_fake"})
 			if err != nil {
 				t.Fatal(err)
 			}
 			return redelivertest.Vendor{Target: githubTokenHook(client, github.HookRef{Target: github.Target{Org: "acme"}, ID: 1}), Source: "github"}
-		},
-		"the group's at GitLab": func(t *testing.T, at *redelivertest.At) redelivertest.Vendor {
-			client, err := gitlab.NewClient(gitlab.ClientOptions{Token: "glpat-fake", URL: serving(t, "/api/v4/groups/7/hooks/1/events", "/resend", at, func() any {
-				out := []gitlab.HookEvent{}
-				for _, try := range at.Tries {
-					if redeliver.Retryable(try.Status) {
-						e := gitlabEvent(number(t, try.ID), try.Delivery, try.At)
-						if try.Status == 0 {
-							e.ResponseStatus = "internal error"
-						}
-						out = append(out, e)
-					}
-				}
-				return out
-			})})
-			if err != nil {
-				t.Fatal(err)
-			}
-			return redelivertest.Vendor{Source: "gitlab", Tells: true, Target: &gitlabHook{client: client,
-				hook: gitlab.HookRef{Group: 7, ID: 1}, woken: func(context.Context, gitlab.HookRef) {}}}
 		},
 	} {
 		t.Run(name, func(t *testing.T) { redelivertest.Run(t, open) })
@@ -459,8 +303,6 @@ func TestAVendorsRateLimitReadsAsARest(t *testing.T) {
 		want time.Duration
 	}{
 		"github's limit":   {&github.APIError{Status: 403, RateLimited: true, RetryAfter: 2 * time.Minute}, 2 * time.Minute},
-		"gitlab's limit":   {&gitlab.APIError{Status: 429, RetryAfter: 30 * time.Second}, 30 * time.Second},
-		"gitlab's refusal": {&gitlab.APIError{Status: 422}, -1},
 		"github's refusal": {&github.APIError{Status: 403}, -1},
 	} {
 		var limited *redeliver.RateLimited

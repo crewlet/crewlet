@@ -76,10 +76,14 @@
 // be silent in, spends them by waiting and earns them by sending, so one that stumbles is
 // not cut off, and one that sends a byte a second is after three minutes.
 //
+// TLS has no limit of its own that would do: it keeps what it made of a hello until the
+// handshake is over, and any message until that is whole. So it may bring 20 KiB and no more
+// before there is a word of the talk in them, whenever that is.
+//
 // A talk that hangs in the middle of a message holds some 24 kB, an encrypted one some 65
-// kB, or 120 where the client's TLS hello was the longest that Go takes, and a delivery
-// some 40 kB: measured with 200 of each on 27 December 2026 (linux/amd64, Go 1.27.5). What
-// the door keeps comes on top.
+// kB, or 90 behind a long hello, and a delivery some 45 kB. One that hangs in the middle of
+// a handshake holds up to 350. That is measured with 200 of each on 28 December 2026
+// (linux/amd64, Go 1.27.5), and what the door keeps comes on top.
 //
 // # What became of a message
 //

@@ -1,7 +1,8 @@
 // Package emaildomain is the state-log domain of agents' email: every email an agent gets
 // or sends, what is used up of the limits on them, and the addresses nobody writes to
 // first, on the `CREWLET_EMAIL_LOG` stream and applied into every data node's replicated
-// estate. [Book] is how the rest of the engine reads and changes them.
+// estate. [Log] decides on those rows and answers from them, and [Book] is how the rest of the
+// engine reads and changes emails, on any node: its rows, and what each email says.
 //
 // # Who has to agree on it
 //
@@ -26,7 +27,7 @@
 //     also when the log is replayed.
 //   - A LATE RECORD BRINGS NOTHING BACK. A step that was decided before somebody erased its
 //     email is no longer the next record, and decided again it finds no email.
-//   - A process decides ONE EMAIL AT A TIME ([Book]): two at once would only race each
+//   - A process decides ONE EMAIL AT A TIME ([Log]): two at once would only race each
 //     other at the broker, and each round of a race is a decision made in vain.
 //
 // An email and its answer are about eight records. A company at its default budgets writes a
@@ -66,15 +67,34 @@
 // wake would be thrown away, or an email that arrived sent once more. So before either is
 // said, the question is asked again of rows that hold the whole log. That costs one record.
 // What is asked all the time is answered without one: what strangers ask, an email that
-// comes ([Book.Look], [Book.Take]) and whose return address one is ([Book.Returned]); and a
-// claim, which every server but one loses ([Book.Claim]).
+// comes ([Log.Look], [Log.Take]) and whose return address one is ([Log.Returned]); and a
+// claim, which every server but one loses ([Log.Claim]).
 //
 // A node that holds a record it can't read, from a newer build, answers nothing and
 // decides nothing: its rows may lack an email, a count or a deletion.
 //
 // # Files
 //
-// What is too large for a row lies in the object store ([Files], [File]), one sealed file
-// for each email, stored before the record that names it. The rows are declared where the
-// store's collector looks ([ObjectReferences]), so a file goes when its last row has gone.
+// What an email says is too large for a row and not for everybody. It lies in the object store
+// ([Files], [SealedFiles]), ONE FILE FOR EACH EMAIL: of one that came in the text its agent reads
+// and the original as it arrived, of one that goes out the finished email, what its agent was
+// asked to do and what it had read. The node that writes a file seals it, and stores it before
+// the record that names it: once, however many connections bring the email at the same time, since
+// a file that no row names is counted by no limit ([Book.Take]). It opens in its own place alone,
+// each part whole or not at all, and the text is read without the original behind it. The rows are
+// declared where the store's collector looks ([ObjectReferences]), so a file goes when its last
+// row has gone.
+//
+// # On any node
+//
+// [Book] is one way through the code for every node, with company data or without: it asks
+// [Rows], which is a data node's [Log] or the estate router in front of one, and keeps the
+// files itself. A decision needs a digest of what the email says and its length, and never a word
+// of it, so no question holds one. Every call may be asked twice, since a router does.
+//
+// # For how long
+//
+// [KeptFor], and [UnreachedKeptFor] of what reached nobody; an agent's until a day after it has
+// left. The engine deletes them (internal/engine/emailkept.go). Its questions for that need no key
+// of the company's, since it asks them every hour, also in a company that never had an email.
 package emaildomain

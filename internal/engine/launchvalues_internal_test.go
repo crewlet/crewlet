@@ -438,7 +438,7 @@ func TestAnUnansweredVendorLeavesTheOthersTheirStory(t *testing.T) {
 	c := specCompany(t, provisioningDoc(true))
 	seat := c.Org.AgentSeatByHandle("swe")
 	seat.Sandbox = &org.RoleSandbox{Env: map[string]string{
-		"GITLAB_TOKEN": "${GITLAB_TOKEN_SWE}", "VENDOR_TOKEN": "${VENDOR}"}}
+		"JIRA_API_TOKEN": "${ATLASSIAN_TOKEN_SWE}", "VENDOR_TOKEN": "${VENDOR}"}}
 	agent := launchable(t, c, seat)
 	synctest.Test(t, func(t *testing.T) {
 		e := &Engine{backends: &Backends{Fleet: boundedFleet{coordmem.NewFleet()}},
@@ -448,16 +448,16 @@ func TestAnUnansweredVendorLeavesTheOthersTheirStory(t *testing.T) {
 		if err != nil {
 			t.Fatalf("store: %v", err)
 		}
-		if err := store.RecordPass(t.Context(), statedAs(integration.KindGitLab, integration.Finding{
-			Kind: integration.FindingCredentialMissing, Detail: "the GitLab admin token did not resolve"})); err != nil {
+		if err := store.RecordPass(t.Context(), statedAs(integration.KindAtlassian, integration.Finding{
+			Kind: integration.FindingCredentialMissing, Detail: "the Atlassian organization's API key did not resolve"})); err != nil {
 			t.Fatalf("record the pass: %v", err)
 		}
 		givenNow(t, e, c, seat, agent)
 	})
 	lines := logs.records("sandbox_env_unresolved", "swe")
-	if len(lines) != 1 || !strings.Contains(fmt.Sprint(lines[0]), "the gitlab integration will not mint") ||
+	if len(lines) != 1 || !strings.Contains(fmt.Sprint(lines[0]), "the atlassian integration will not mint") ||
 		!strings.Contains(fmt.Sprint(lines[0]), "no answer came in time") {
-		t.Errorf("the withheld credentials are told as %v, want the unanswered one and what gitlab needs of a person", lines)
+		t.Errorf("the withheld credentials are told as %v, want the unanswered one and what atlassian needs of a person", lines)
 	}
 }
 

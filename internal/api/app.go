@@ -1714,8 +1714,8 @@ type Inbound struct {
 	// [webhooks.Options.SettingsAt].
 	SettingsAt func() time.Time
 
-	// Deliveries remembers the GitHub and GitLab deliveries the edge took
-	// for as long as either can redeliver one. See [webhooks.Options.Deliveries].
+	// Deliveries remembers the GitHub deliveries the edge took
+	// for as long as GitHub can redeliver one. See [webhooks.Options.Deliveries].
 	Deliveries webhooks.DeliveryMemory
 
 	// AppFlow finishes a GitHub App creation begun on the setup surface.

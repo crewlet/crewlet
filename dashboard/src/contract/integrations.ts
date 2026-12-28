@@ -240,7 +240,6 @@ export const INTEGRATION_TOOLS = {
   slack: ["slack"],
   atlassian: ["atlassian", "confluence", "jira", "forge"],
   github: ["github"],
-  gitlab: ["gitlab"],
   aws: ["aws"],
   google_cloud: ["google_cloud"],
   ssh: ["ssh"],
@@ -263,7 +262,6 @@ export const INTEGRATION_TOOL_NAMES: Record<keyof typeof INTEGRATION_TOOLS, stri
   slack: "Slack",
   atlassian: "Atlassian",
   github: "GitHub",
-  gitlab: "GitLab",
   aws: "AWS",
   google_cloud: "Google Cloud",
   ssh: "SSH",
@@ -330,7 +328,7 @@ export interface IntegrationsAnswer {
  * (`queries.LinkHostKind`): the ones whose addresses the dashboard knows how to
  * read, and `module`, an app that a module connects, whose row says it.
  */
-export type LinkHostKind = "github" | "gitlab" | "jira" | "confluence" | "module";
+export type LinkHostKind = "github" | "jira" | "confluence" | "module";
 
 /**
  * One kind of page at an app that a module connects (`queries.LinkForm`).
@@ -367,7 +365,7 @@ interface LinkApp {
  */
 export interface LinkHost {
   kind: LinkHostKind;
-  /** Scheme, host, port and path, with no trailing slash: `https://gitlab.example.com/scm`. */
+  /** Scheme, host, port and path, with no trailing slash: `https://wiki.example.com/confluence`. */
   url: string;
   /**
    * A code host's organizations or groups, lower case and sorted: the owners

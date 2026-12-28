@@ -71,6 +71,10 @@ type Options struct {
 	// where nobody can tell, and a no is then a no.
 	NotYet func(ctx context.Context, agent string) (bool, error)
 
+	// Keeper keeps what is fetched with a value that works once ([module.Issued.Next]). Nil
+	// is for a caller that only looks, perhaps with what nobody saved: it uses none up.
+	Keeper Keeper
+
 	// HTTP takes the place of the engine's own clients, for a test that
 	// brings its vendor.
 	HTTP *http.Client
@@ -83,6 +87,7 @@ type Caller struct {
 	stored     func(ctx context.Context, agent, place string) (any, bool, error)
 	base       *Caller // nil for a module's own
 	notYet     func(ctx context.Context, agent string) (bool, error)
+	keeper     Keeper
 	auths      map[string]*module.Auth
 
 	// public reaches public addresses alone, for a host the definition
@@ -95,8 +100,9 @@ type Caller struct {
 
 	fetches fetches
 
-	mu   sync.Mutex
-	held map[string]time.Time // an account, and until when its vendor asked it to wait
+	mu     sync.Mutex
+	held   map[string]time.Time // an account, and until when its vendor asked it to wait
+	unkept map[string]*unkept   // by the name it is to be kept under
 }
 
 // New makes a caller.
@@ -108,7 +114,8 @@ func New(o Options) (*Caller, error) {
 		return nil, errors.New("call: a product's caller needs that of the connection it rests on, and no other has one")
 	}
 	c := &Caller{
-		def: o.Definition, connection: o.Connection, stored: o.Stored, base: o.Base, notYet: o.NotYet, auths: map[string]*module.Auth{},
+		def: o.Definition, connection: o.Connection, stored: o.Stored, base: o.Base, notYet: o.NotYet, keeper: o.Keeper,
+		auths:  map[string]*module.Auth{},
 		public: unfollowed(httpx.Guarded(Timeout)), given: unfollowed(httpx.Client(Timeout)),
 		limit: httpx.VendorRateLimit(), now: time.Now, pause: httpx.Sleep,
 		held: map[string]time.Time{},
@@ -142,13 +149,20 @@ type For struct {
 	// brought is what stands before the stored value in a place
 	// ([Passed.Brought]).
 	brought func(place string) (string, bool)
+
+	// spends is the company's setting that the request uses up ([Error.Spent]).
+	spends string
 }
 
 // Signing is f with values standing in their places (`agent.token`) before what is stored
 // there: what somebody signed in with before.
 func (f For) Signing(values map[string]string) For {
+	before := f.brought
 	f.brought = func(place string) (string, bool) {
 		v, there := values[place]
+		if !there && before != nil {
+			return before(place)
+		}
 		return v, there
 	}
 	return f
@@ -271,7 +285,7 @@ func (c *Caller) once(ctx context.Context, p *prepared) (*Answer, *Error) {
 }
 
 func (c *Caller) read(ctx context.Context, p *prepared) (*Answer, *Error) {
-	failed := &Error{Method: p.method, Address: p.shown, Outcome: module.Down}
+	failed := &Error{Method: p.method, Address: p.shown, Outcome: module.Down, Spent: p.spends}
 	resp, sent, err := c.deliver(ctx, p)
 	switch {
 	case errors.Is(err, errAstray), errors.Is(err, httpx.ErrNotPublic):

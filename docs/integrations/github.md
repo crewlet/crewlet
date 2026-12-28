@@ -3,7 +3,7 @@
 GitHub is a **served code host**: a delivery from github.com or a GitHub
 Enterprise Server wakes the seat it concerns, and `crewlet github provision`
 registers the webhooks that carry it. A company can run it beside
-[GitLab](gitlab.md), for a migration or an open-source presence.
+another code host, for a migration or an open-source presence.
 
 Three separate surfaces:
 
@@ -78,7 +78,7 @@ integrations:
   agents all hold apps still sets one, because enabling this block turns on the
   organization route. Every delivery to `POST /webhooks/github` is verified as
   HMAC-SHA256 over the raw body against `X-Hub-Signature-256`; a route with
-  nothing to verify with answers **503**. Unlike GitLab's, this secret has no
+  nothing to verify with answers **503**. This secret has no
   required shape: GitHub signs with any string verbatim.
 - **`POST /webhooks/github/{handle}`** is the same route addressed to one seat,
   and is what a [per-agent GitHub App](#one-github-app-per-agent) delivers to.

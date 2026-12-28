@@ -202,11 +202,11 @@ func TestAHelperOnAFleetRunsOnItsPick(t *testing.T) {
 	c := &Company{Models: reg, Helpers: map[string]llm.Provider{"a": entries[0].Provider, "b": entries[1].Provider}}
 	job := fleet.Job{Fleet: "opus", Subject: "assistant", Job: "assistant"}
 
-	read, err := helperPick(c, "assistant.model", "fleet:opus", "assistant", false)
+	read, err := helperPick(c, c.Helpers, "assistant.model", "fleet:opus", "assistant", false)
 	if err != nil || read.key != "b" || ledger.Home(job) != "" {
 		t.Fatalf("a read = %q, %v, home %q; want b, the least used, and nothing taken", read.key, err, ledger.Home(job))
 	}
-	run, err := helperPick(c, "assistant.model", "fleet:opus", "assistant", true)
+	run, err := helperPick(c, c.Helpers, "assistant.model", "fleet:opus", "assistant", true)
 	if err != nil || run.key != "b" || ledger.Home(job) != "b" {
 		t.Fatalf("a turn's pick = %q, %v, home %q; want b taken as the helper's home", run.key, err, ledger.Home(job))
 	}
@@ -214,12 +214,12 @@ func TestAHelperOnAFleetRunsOnItsPick(t *testing.T) {
 		run.fleet.ShareAtPick == nil || *run.fleet.ShareAtPick != 10 {
 		t.Errorf("decision = %+v, want opus, lowest share, at 10", run.fleet)
 	}
-	if pinned, err := helperPick(c, "assistant.model", "a", "assistant", true); err != nil ||
+	if pinned, err := helperPick(c, c.Helpers, "assistant.model", "a", "assistant", true); err != nil ||
 		pinned.key != "a" || pinned.fleet.Fleet != "" {
 		t.Errorf("a pinned helper = %+v, %v; want a with no decision", pinned, err)
 	}
 	var empty *phase.EmptyFleetError
-	if _, err := helperPick(c, "assistant.model", "fleet:empty", "assistant", true); !errors.As(err, &empty) {
+	if _, err := helperPick(c, c.Helpers, "assistant.model", "fleet:empty", "assistant", true); !errors.As(err, &empty) {
 		t.Errorf("a helper on an empty fleet = %v, want its EmptyFleetError", err)
 	}
 }

@@ -99,6 +99,10 @@ type spot struct {
 
 	// auth is the auth it stands in, empty elsewhere.
 	auth string
+
+	// spends is what is fetched with the request it stands in, whose own secret that uses
+	// up may stand here. Nil elsewhere.
+	spends *Issued
 }
 
 // use is one place in one template, held until every value is known. only
@@ -135,6 +139,12 @@ type fill struct {
 	secret bool
 }
 
+// successor is where a request says what it uses up ([Issued.Next]).
+type successor struct {
+	at     at
+	issued *Issued
+}
+
 // halves are those the value is kept in.
 func (f fill) halves(w *Webhook) []half {
 	if f.half != noHalf || w == nil {
@@ -160,6 +170,11 @@ type held struct {
 	keep    *Keep
 	used    bool
 	filled  int
+
+	// spentBy is what the setting is used up for, nil for one that works more than once,
+	// and spent says that the request for it is filled with it.
+	spentBy *Issued
+	spent   bool
 }
 
 func (h *held) secret() bool {
@@ -256,6 +271,7 @@ func (r *reader) settle(d *Definition) {
 	r.settleJobs(d)
 	r.settleAtlas(d)
 	r.settleIssued(values)
+	r.settleNext(values)
 	r.settleWebhook(d, values)
 	r.settlePeople(d)
 	r.settleFills(d, values)
@@ -313,6 +329,14 @@ func (r *reader) declare(h half, p *Party) map[string]*held {
 	}
 	for i := range p.Keeps {
 		add(p.Keeps[i].Name, held{keep: &p.Keeps[i]})
+	}
+	for _, k := range p.Keeps {
+		if !k.Issued.Spends() {
+			continue
+		}
+		if v := out[k.Issued.Next.Name]; v != nil && v.setting != nil && v.secret() && v.spentBy == nil {
+			v.spentBy = k.Issued
+		}
 	}
 	for i := range p.Settings {
 		only := p.Settings[i].Only
@@ -454,11 +478,13 @@ func (r *reader) settleUse(u use, values map[half]map[string]*held) {
 	switch {
 	case !isFurther && len(v.parts()) > 0:
 		u.at.fail("names {%s}, which is several values: name one, as {%s.%s}", u.place, u.place, v.parts()[0].Name)
+	case v.spentBy != nil && v.spentBy != u.spot.spends:
+		u.at.fail("holds {%s}, which works once: only the request that uses it up holds it, and not in its address", u.place)
 	case secret && v.pair() != u.spot.signer && (v.pair() != "" || u.spot.signer == MakeAuthority):
 		u.at.fail("%s", unlike(u, v))
 	case u.spot.identity && v.setting == nil:
 		u.at.fail(notWho, u.place)
-	case secret && !u.spot.secrets:
+	case secret && !u.spot.secrets && v.spentBy == nil:
 		u.at.fail("holds {%s}, a secret, where one may not stand: sign the request with an auth", u.place)
 	case u.spot.signs && !secret:
 		u.at.fail(noSecret, u.place)
@@ -471,6 +497,7 @@ func (r *reader) settleUse(u use, values map[half]map[string]*held) {
 	case u.spot.host:
 		r.settleHost(u, v)
 	default:
+		v.spent = v.spentBy != nil
 		u.settleAbsent(v.mayLack(further), v.setting != nil && v.setting.Kind == SettingList)
 	}
 }
@@ -794,7 +821,8 @@ func (r *reader) settleIssued(values map[half]map[string]*held) {
 				}
 				seen[auth] = true
 				if slices.Contains(needs[auth], self) {
-					v.at.fail("is fetched by a request that goes out as %q, which needs it already", v.keep.Issued.Request.As)
+					v.at.fail("is fetched by a request that goes out as %q, which needs it already: name another auth, or write as: %s",
+						v.keep.Issued.Request.As, Nobody)
 					break
 				}
 				for _, place := range needs[auth] {
@@ -806,6 +834,27 @@ func (r *reader) settleIssued(values map[half]map[string]*held) {
 					}
 				}
 			}
+		}
+	}
+}
+
+// settleNext holds what works once to the one request that is filled with it, which so
+// changes something. [reader.settleUse] keeps it out of everything else.
+func (r *reader) settleNext(values map[half]map[string]*held) {
+	for _, n := range r.successors {
+		name := n.issued.Next.Name
+		if name == "" {
+			continue // said where it was read
+		}
+		switch v := values[companyHalf][name]; {
+		case v == nil || v.setting == nil || !v.secret():
+			n.at.fail("names %q, which is no secret setting of the company's", name)
+		case v.spentBy != n.issued:
+			n.at.fail("names %q, which another request uses up", name)
+		case !v.spent:
+			n.at.fail("names %q, and the request is not filled with it: write {company.%s} where the app takes it", name, name)
+		case !n.issued.Request.Writes:
+			n.at.fail("uses up %q, and a request that only reads is sent again when it fails: write writes: true", name)
 		}
 	}
 }

@@ -45,7 +45,7 @@ func TestAWorkItemRefIsBackendQualified(t *testing.T) {
 // unknown source instead of dropping the turn.
 func TestAnUnknownWorkBackendIsAValueNotAPanic(t *testing.T) {
 	t.Parallel()
-	for _, own := range []WorkBackend{WorkWorklet, WorkJira, WorkGitHub, WorkGitLab} {
+	for _, own := range []WorkBackend{WorkWorklet, WorkJira, WorkGitHub} {
 		if !own.Valid() || !own.BuiltIn() {
 			t.Errorf("%q is no tracker of the engine's own", own)
 		}

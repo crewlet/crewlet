@@ -194,8 +194,7 @@ func TestNoSinkIsRefused(t *testing.T) {
 	}
 }
 
-// A MINT THAT FAILS SEALS NOTHING. The shape is the vendor's — gitlab's host
-// requires a whsec_ value over exactly 32 bytes — so producing one can fail,
+// A MINT THAT FAILS SEALS NOTHING. The shape is the vendor's, so producing one can fail,
 // and a half-written variable would be a value the engine resolves and no app
 // signs with.
 func TestAFailedMintSealsNothing(t *testing.T) {

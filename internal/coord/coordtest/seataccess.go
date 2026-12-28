@@ -47,7 +47,7 @@ var seatAccessCases = []fleetCase{
 		// integration's whole ledger.
 		h.putSeatAccess("desk", "sre", `{"n":1}`)
 		h.putSeatAccess("desk", "cto", `{"n":2}`)
-		h.putSeatAccess("gitlab", "sre", `{"n":3}`)
+		h.putSeatAccess("hub", "sre", `{"n":3}`)
 		got, found, err := h.f.SeatAccessRecord(h.ctx, "desk", "sre")
 		if err != nil || !found || string(got) != `{"n":1}` {
 			h.t.Fatalf("SeatAccessRecord(desk, sre) = %q (found %v, %v), want its own record", got, found, err)
@@ -70,13 +70,13 @@ var seatAccessCases = []fleetCase{
 		// created.
 		h.putSeatAccess("desk", "sre", `{}`)
 		h.putSeatAccess("desk", "cto", `{}`)
-		h.putSeatAccess("gitlab", "sre", `{}`)
+		h.putSeatAccess("hub", "sre", `{}`)
 		h.putIntegration("desk", `{}`)
 		if got, want := h.seatAccessHandles("desk"), []string{"cto", "sre"}; !slices.Equal(got, want) {
 			h.t.Fatalf("desk listed %v, want %v", got, want)
 		}
-		if got, want := h.seatAccessHandles("gitlab"), []string{"sre"}; !slices.Equal(got, want) {
-			h.t.Fatalf("gitlab listed %v, want %v", got, want)
+		if got, want := h.seatAccessHandles("hub"), []string{"sre"}; !slices.Equal(got, want) {
+			h.t.Fatalf("hub listed %v, want %v", got, want)
 		}
 		if got := h.seatAccessHandles("slack"); len(got) != 0 {
 			h.t.Fatalf("slack listed %v, want nothing", got)
@@ -90,14 +90,14 @@ var seatAccessCases = []fleetCase{
 		// where it was not.
 		h.putSeatAccess("desk", "sre", `{"n":1}`)
 		h.putSeatAccess("desk", "cto", `{"n":2}`)
-		h.putSeatAccess("gitlab", "sre", `{"n":3}`)
+		h.putSeatAccess("hub", "sre", `{"n":3}`)
 		h.putSeatAccess("slack", "nova.1", `{"n":4}`)
 		h.putIntegration("desk", `{}`)
 		all, err := h.f.AllSeatAccessRecords(h.ctx)
 		if err != nil {
 			h.t.Fatalf("AllSeatAccessRecords: %v", err)
 		}
-		if got, want := slices.Sorted(maps.Keys(all)), []string{"desk", "gitlab", "slack"}; !slices.Equal(got, want) {
+		if got, want := slices.Sorted(maps.Keys(all)), []string{"desk", "hub", "slack"}; !slices.Equal(got, want) {
 			h.t.Fatalf("the ledger listed integrations %v, want %v", got, want)
 		}
 		for kind, records := range all {
@@ -111,9 +111,9 @@ var seatAccessCases = []fleetCase{
 	{name: "the last write wins", fn: func(h *fleetHarness) {
 		// Safe because every writer holds the kind's provisioning lease;
 		// see coord.SeatAccess.
-		h.putSeatAccess("gitlab", "sre", `{"n":1}`)
-		h.putSeatAccess("gitlab", "sre", `{"n":2}`)
-		if got := string(h.seatAccess("gitlab")["sre"]); got != `{"n":2}` {
+		h.putSeatAccess("hub", "sre", `{"n":1}`)
+		h.putSeatAccess("hub", "sre", `{"n":2}`)
+		if got := string(h.seatAccess("hub")["sre"]); got != `{"n":2}` {
 			h.t.Fatalf("read back %q, want the second write", got)
 		}
 	}},
@@ -156,7 +156,7 @@ var seatAccessCases = []fleetCase{
 		// another integration or class filed under this one, or a removal
 		// missed, is an event handed to the wrong agent.
 		h.putSeatAccess("desk", "sre", `{"n":1}`)
-		h.putSeatAccess("gitlab", "nova.1", `{"n":2}`)
+		h.putSeatAccess("hub", "nova.1", `{"n":2}`)
 		h.putIntegration("desk", `{}`)
 		ctx, cancel := context.WithCancel(h.ctx)
 		defer cancel()
@@ -168,17 +168,17 @@ var seatAccessCases = []fleetCase{
 		for u := next(h, updates, "ledger"); !u.Current; u = next(h, updates, "ledger") {
 			there[u.Kind+"/"+u.Handle] = string(u.Value)
 		}
-		if want := map[string]string{"desk/sre": `{"n":1}`, "gitlab/nova.1": `{"n":2}`}; !maps.Equal(there, want) {
+		if want := map[string]string{"desk/sre": `{"n":1}`, "hub/nova.1": `{"n":2}`}; !maps.Equal(there, want) {
 			h.t.Fatalf("the watch began with %v, want %v", there, want)
 		}
-		h.putSeatAccess("gitlab", "nova.1", `{"n":3}`)
-		if u := next(h, updates, "ledger"); u.Kind != "gitlab" || u.Handle != "nova.1" || string(u.Value) != `{"n":3}` || u.Current {
+		h.putSeatAccess("hub", "nova.1", `{"n":3}`)
+		if u := next(h, updates, "ledger"); u.Kind != "hub" || u.Handle != "nova.1" || string(u.Value) != `{"n":3}` || u.Current {
 			h.t.Fatalf("after a write the watch told %+v", u)
 		}
-		if err := h.f.DeleteSeatAccessRecord(h.ctx, "gitlab", "nova.1"); err != nil {
+		if err := h.f.DeleteSeatAccessRecord(h.ctx, "hub", "nova.1"); err != nil {
 			h.t.Fatalf("DeleteSeatAccessRecord: %v", err)
 		}
-		if u := next(h, updates, "ledger"); u.Kind != "gitlab" || u.Handle != "nova.1" || u.Value != nil || u.Current {
+		if u := next(h, updates, "ledger"); u.Kind != "hub" || u.Handle != "nova.1" || u.Value != nil || u.Current {
 			h.t.Fatalf("after a removal the watch told %+v", u)
 		}
 

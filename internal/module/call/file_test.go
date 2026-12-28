@@ -16,14 +16,14 @@ import (
 	"github.com/crewlet/crewlet/internal/objstore"
 )
 
-// kept is a store of files that a test fills, and counts what is read of it.
-type kept struct {
+// shelf is a store of files that a test fills, and counts what is read of it.
+type shelf struct {
 	bytes  map[string][]byte
 	opened []string
 }
 
 // file keeps b under name, and is what a request has of it.
-func (k *kept) file(name, kind string, b []byte) File {
+func (k *shelf) file(name, kind string, b []byte) File {
 	if k.bytes == nil {
 		k.bytes = map[string][]byte{}
 	}
@@ -52,9 +52,9 @@ func TestAFileIsSentInItsPlace(t *testing.T) {
 		"on its own": {"", []Placed{{At: 0}}, string(png)},
 		"twice":      {"a,b", []Placed{{At: 0}, {At: 2}}, string(png) + "a," + string(png) + "b"},
 		"at the end": {"ab", []Placed{{At: 2}, {At: 2}}, "ab" + string(png) + string(png)},
-		"an empty":   {"ab", []Placed{{At: 1, File: (&kept{}).file("none.txt", "text/plain", empty)}}, "ab"},
+		"an empty":   {"ab", []Placed{{At: 1, File: (&shelf{}).file("none.txt", "text/plain", empty)}}, "ab"},
 	} {
-		b, k := newBench(t), &kept{}
+		b, k := newBench(t), &shelf{}
 		for i := range c.files {
 			if c.files[i].Open == nil {
 				c.files[i].File = k.file("shot.png", "image/png", png)
@@ -70,7 +70,7 @@ func TestAFileIsSentInItsPlace(t *testing.T) {
 
 	b, asked := signing(t), 0
 	if _, err := b.pass(t, Passed{Method: "POST", URL: bucket + "/a/search", As: "bucket", Body: []byte("ab"),
-		Files:   []Placed{{At: 1, File: (&kept{}).file("shot.png", "image/png", png)}},
+		Files:   []Placed{{At: 1, File: (&shelf{}).file("shot.png", "image/png", png)}},
 		Writing: func() error { asked++; return nil }}); err != nil {
 		t.Fatal(err)
 	}
@@ -84,7 +84,7 @@ func TestAFileIsSentInItsPlace(t *testing.T) {
 //
 // Mutation: read the files for each try.
 func TestAFileIsReadOnceForEveryTry(t *testing.T) {
-	b, k := newBench(t), &kept{}
+	b, k := newBench(t), &shelf{}
 	b.vendor.answer = func(w http.ResponseWriter, _ seen, n int) {
 		if n < 3 {
 			w.Header().Set("X-Left", "0")
@@ -107,13 +107,13 @@ func TestAFileIsReadOnceForEveryTry(t *testing.T) {
 // Mutation: send what is read, whatever its digest.
 func TestOtherBytesAreNotSentForAFile(t *testing.T) {
 	broken := errors.New("dial objects.internal: refused")
-	for name, change := range map[string]func(*kept, *File){
-		"others":         func(k *kept, _ *File) { k.bytes["shot.png"] = []byte("gnp") },
-		"fewer":          func(k *kept, _ *File) { k.bytes["shot.png"] = []byte("pn") },
-		"none":           func(k *kept, _ *File) { k.bytes["shot.png"] = nil },
-		"a broken store": func(_ *kept, f *File) { f.Open = func(context.Context) (io.ReadCloser, error) { return nil, broken } },
+	for name, change := range map[string]func(*shelf, *File){
+		"others":         func(k *shelf, _ *File) { k.bytes["shot.png"] = []byte("gnp") },
+		"fewer":          func(k *shelf, _ *File) { k.bytes["shot.png"] = []byte("pn") },
+		"none":           func(k *shelf, _ *File) { k.bytes["shot.png"] = nil },
+		"a broken store": func(_ *shelf, f *File) { f.Open = func(context.Context) (io.ReadCloser, error) { return nil, broken } },
 	} {
-		b, k := newBench(t), &kept{}
+		b, k := newBench(t), &shelf{}
 		f := k.file("shot.png", "image/png", []byte("png"))
 		change(k, &f)
 		_, err := b.Make(t.Context(), Passed{Method: "POST", URL: tickets, As: "company", Files: []Placed{{File: f}}})
@@ -133,7 +133,7 @@ func TestOtherBytesAreNotSentForAFile(t *testing.T) {
 //
 // Mutation: read files without waiting for room, or keep it once they are sent.
 func TestANodeHoldsSoMuchOfFilesAtOnce(t *testing.T) {
-	b, k := newBench(t), &kept{}
+	b, k := newBench(t), &shelf{}
 	f := k.file("shot.png", "image/png", []byte("png"))
 	send := Passed{Method: "POST", URL: tickets, As: "company", Files: []Placed{{File: f}, {File: f}}}
 	free := func(bytes int64) bool {
@@ -176,7 +176,7 @@ func TestANodeHoldsSoMuchOfFilesAtOnce(t *testing.T) {
 //
 // Mutation: hold each file to the limit by itself, and a request has more than a node may hold.
 func TestWhatNoRequestTakesOfFiles(t *testing.T) {
-	k := &kept{}
+	k := &shelf{}
 	half := k.file("half.bin", "application/octet-stream", []byte("a"))
 	half.Size = MaxFileBytes / 2
 	one := k.file("one.bin", "application/octet-stream", []byte("a"))
@@ -214,7 +214,7 @@ func TestWhatNoRequestTakesOfFiles(t *testing.T) {
 //
 // Mutation: leave the files out of what is drawn, and words pass for one.
 func TestAFileIsShownByWhatItIs(t *testing.T) {
-	b, k := newBench(t), &kept{}
+	b, k := newBench(t), &shelf{}
 	png := k.file("shot.png", "image/png", []byte("png"))
 	show := func(body string, files ...Placed) string {
 		t.Helper()

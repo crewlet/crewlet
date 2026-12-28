@@ -129,8 +129,7 @@ func run(args []string, stdout, stderr io.Writer) error {
 // the process ([runIn]).
 type invocation struct {
 	// environ is where a node-talking command reads its credential
-	// ([nodeTokenOrEmpty]) and a provisioning command the operator's
-	// ([operatorCredential]).
+	// ([nodeTokenOrEmpty]).
 	environ config.Source
 }
 
@@ -287,7 +286,7 @@ func runIn(inv invocation, args []string, stdout, stderr io.Writer) (err error) 
 	case "email-worker":
 		// The literal is mailserver.WorkerCommand, held together as mcp-relay's.
 		return mailserver.RunWorker(rest)
-	case "gitlab", "github", "jira", "slack", "confluence":
+	case "github", "jira", "slack", "confluence":
 		return runIntegration(inv, cmd, rest, stdout, stderr)
 	default:
 		usage(stderr)
@@ -374,7 +373,8 @@ Usage:
                               long a room keeps them
   crewlet email <cmd>         Your agents' email: status says whether there is any
                               and why not, stop stops it on every server at once,
-                              resume lifts that stop
+                              resume lifts that stop, eval tries the two models
+                              that check it on invented emails
   crewlet secrets <cmd>       Read and rotate the encrypted secret store
   crewlet config <cmd>        Import, inspect and activate company revisions
   crewlet module <cmd>        Install integrations from outside the engine, and
@@ -399,9 +399,8 @@ Usage:
                               runs as a child process
   crewlet module-worker       Not for people: the process the engine runs a module's
                               program in
-  crewlet email-worker        Not for people: the walled-off process that opens an
-                              email for the engine, or takes one to another mail server
-  crewlet gitlab <cmd>        Register a GitLab group's webhook and its signing secret
+  crewlet email-worker        Not for people: the walled-off process that takes emails in
+                              for the engine, opens one, or takes one to another mail server
   crewlet github <cmd>        Report a GitHub deployment's seat accounts and hook it
   crewlet jira <cmd>          Report a Jira instance's seat accounts and projects
   crewlet slack <cmd>         Retired: each agent's Slack app is the reconcile loop's

@@ -109,7 +109,6 @@
   - `internal/engine.TestAMessageACutWaitHasNoRoomForIsToldToItsWriter`
   - `internal/notify.TestAParsersDeclarationOfACommentReachesTheInbox`
   - `internal/github.TestACommentOnALineSaysWhichLine`
-  - `internal/gitlab.TestANoteOnALineSaysWhichLine`
   - `internal/engine.TestEveryPairOfRunsAMessageIsAbout`
   - `internal/engine.TestTheEnginesWordInAMeetWaitsForAFullRun`
   - `internal/engine.TestAWriterIsToldOnceTheMeetsRecordAnswers`
@@ -142,7 +141,6 @@
   - `internal/engine.TestAMootStateNoticeJoinsNoRun`
   - `internal/engine.TestAMessageLeftToTheDispatcherIsToldItWaitsOnlyAtTheCap`
   - `internal/github.TestSomebodyWhoOnlyTakesPartIsNotToldTheItemIsTheirs`
-  - `internal/gitlab.TestAParticipantIsNotToldTheClosedIssueWasTheirs`
   - `internal/events/types.TestAJoinedEventsRecordSaysWhatHappened`
   - `internal/engine.TestBelowTheCapARunHearsThatItsTaskEnded`
   - `internal/engine.TestTheNoticeOfAnEndIsNobodysAnswer`

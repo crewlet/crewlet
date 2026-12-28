@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/email/mailread"
+	"github.com/crewlet/crewlet/internal/email/smtptalk"
 	"github.com/crewlet/crewlet/internal/sourcetree"
 	"github.com/crewlet/crewlet/internal/walled"
 )
@@ -122,7 +123,7 @@ func TestAProofRestsWhileItWaits(t *testing.T) {
 
 // Only what is an email's own fault has the name of one.
 func TestTheSetsAreClosed(t *testing.T) {
-	for _, how := range []outcome{outcomeDone, outcomeStopped, outcomeKilled, outcomeNotStarted, outcomeNotHeld, outcomeFailed, outcomeUnfit, ""} {
+	for _, how := range []outcome{outcomeDone, outcomeStopped, outcomeKilled, outcomeNotStarted, outcomeNotHeld, outcomeFailed, outcomeUnfit, outcomeNoRoom, outcomeNotServed, ""} {
 		if Why(how).Valid() {
 			t.Errorf("%q is a fault of the email's", how)
 		}
@@ -149,10 +150,15 @@ func TestThePageHasTheLimits(t *testing.T) {
 		t.Fatal(err)
 	}
 	open, deliver := limits[JobProof], limits[JobDeliver]
-	want := fmt.Sprintf("| Emails worked on at the same time | %d |\n| Memory to open an email | %d MiB |\n| Memory to deliver one | %d MiB |\n| Processor time for either | %d seconds |\n",
-		atOnce, open.memory>>20, deliver.memory>>20, open.cpu/time.Second)
-	if !strings.Contains(string(page), want) {
-		t.Errorf("the page has another table than\n%s", want)
+	for _, want := range []string{
+		fmt.Sprintf("| Emails worked on at the same time | %d |\n| Memory to open an email | %d MiB |\n| Memory to deliver one | %d MiB |\n| Processor time for either | %d seconds |\n"+
+			"| Memory to take emails in, for all at once | %d MiB |\n", atOnce, open.memory>>20, deliver.memory>>20, open.cpu/time.Second, limits[JobTalk].memory>>20),
+		fmt.Sprintf("| One email | %d MB |\n| Emails of one [network](#what-is-turned-away) | %d MiB |\n| All of them | %d MiB |\n\nA server whose disk has less than %d GiB free takes no email",
+			smtptalk.MaxMessage>>20, textsOfNetwork>>20, mostTexts>>20, staysFree>>30),
+	} {
+		if !strings.Contains(string(page), want) {
+			t.Errorf("the page has another table than\n%s", want)
+		}
 	}
 	if limits[JobReading] != open || deliver.cpu != open.cpu {
 		t.Errorf("the page has one row for limits that differ: %+v", limits)
@@ -166,7 +172,8 @@ func TestWhatTheLogSaysOfAnEnd(t *testing.T) {
 		outcome(WhyLied): "level=ERROR msg=email_worker_lied", outcome(WhyCrashed): "level=ERROR msg=email_worker_lost", outcomeKilled: "level=ERROR msg=email_worker_lost",
 		outcome(WhyOutOfRoom): "level=WARN msg=email_worker_ended", outcome(WhyOutOfTime): "level=WARN msg=email_worker_ended",
 		outcomeNotStarted: "level=ERROR msg=email_worker_not_started", outcomeNotHeld: "level=ERROR msg=email_lock_open",
-		outcomeStopped: "", outcomeFailed: "", outcomeUnfit: "",
+		outcomeStopped: "", outcomeFailed: "", outcomeUnfit: "", outcomeNoRoom: "level=WARN msg=email_no_room",
+		outcomeNotServed: "level=ERROR msg=email_not_served",
 	} {
 		said := logged(t)
 		New(Options{}).tell(event{JobReading, how}, "io_uring worked")
@@ -174,7 +181,11 @@ func TestWhatTheLogSaysOfAnEnd(t *testing.T) {
 		if want == "" && got == "" {
 			continue
 		}
-		if !strings.Contains(got, want+" ") || !strings.HasSuffix(got, " job=reading why=\"io_uring worked\" untold=0\n") {
+		whose := " job=reading"
+		if how == outcomeNoRoom || how == outcomeNotServed { // which are no process's
+			whose = ""
+		}
+		if !strings.Contains(got, want+" ") || !strings.HasSuffix(got, " component=email.mailserver"+whose+" why=\"io_uring worked\" untold=0\n") {
 			t.Errorf("of %q the log says %q, want %s", how, got, want)
 		}
 	}

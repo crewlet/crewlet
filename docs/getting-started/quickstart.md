@@ -15,8 +15,6 @@ Crewlet is one binary. Its event stream is an embedded NATS JetStream server and
 
 It does need the **harness its model runs through**, driven as a process on this machine. This page uses Claude Code, so `claude --version` should answer before you go on; see [Installation § A harness](installation.md#a-harness) for it, Codex and OpenCode.
 
-The compose file in a repo checkout is for the *integration* loop (GitLab) further down, not for the engine.
-
 ## 1. Write the Tier A bootstrap (`crewlet.yaml`)
 
 ```yaml
@@ -681,8 +679,7 @@ for what a node without data can and cannot do.
 
 The data node exposes the same REST endpoints, webhook handlers
 (`/webhooks/jira`, `/webhooks/slack/{handle}`, `/webhooks/github`,
-`/webhooks/gitlab`, `/webhooks/confluence`,
-`/webhooks/forge`), and the `/config/*` CRUD surface (see
+`/webhooks/confluence`, `/webhooks/forge`), and the `/config/*` CRUD surface (see
 [API Endpoints](../reference/api-endpoints.md)).
 
 ## There is no programmatic setup
@@ -774,9 +771,8 @@ each), then wire them in:
 - Connect a knowledge backend, [Confluence](../integrations/confluence.md),
   so seats find shared procedures with `search_knowledge`; publish
   version-controlled docs with `crewlet confluence import`
-- Connect a code host, [GitLab](../integrations/gitlab.md) or
-  [GitHub](../integrations/github.md), and give each seat that pushes its
-  code-host token in `role.sandbox.env` plus the git-auth setup step
+- Connect a code host, [GitHub](../integrations/github.md), and give each
+  seat that pushes its code-host token in `role.sandbox.env` plus the git-auth setup step
   ([code sandbox](../concepts/code-sandbox.md#the-git-auth-recipe)), so its
   executor's run opens real merge requests under its own identity, in the
   container the first step above moved it into; the image needs `git` (and
@@ -790,13 +786,13 @@ each), then wire them in:
   `code: {backend: gitlet, repos: [...]}` to the company file and push to
   `<the API's address>/git/<name>.git` with a token of your own (`crewlet iam
   token -login` mints one) as git's password. [Hosting Code on Gitlet](../guides/gitlet.md)
-  walks through it, and it runs beside a GitLab or GitHub connection rather
+  walks through it, and it runs beside a GitHub or GitLab connection rather
   than in place of one. A node hosting it beside its seats needs more memory
   than one running seats alone ([Memory lines](../reference/memory.md#every-line))
 - Fill in the [founder seat](../concepts/humans-in-the-org.md#the-founder-seat)
   you already have at the root: add the `contact` identities for each
   surface you connect (`slack_user_id`, `atlassian_account_id`,
-  `gitlab_username`, …) so escalations land in your DMs and agents recognise
+  `github_login`, …) so escalations land in your DMs and agents recognise
   your activity
 - Your config is already encrypted at rest: the keyring every node holds seals
   the **entire** company document into the DB as one opaque blob on every
@@ -807,7 +803,7 @@ each), then wire them in:
   [secret store](../concepts/secret-store.md), which the engine consults ahead
   of the process environment when resolving the `${...}` references you already
   wrote, and when an `api-key` entry reads its harness's own key variable.
-  Provisioners can write there directly (`crewlet gitlab provision …
+  Provisioners can write there directly (`crewlet github provision …
   -secret-store`), so a minted credential reaches the engine with no file to
   source and no shell to be in
 - Explore the [Nimbus example](../../examples/), a seven-seat company with

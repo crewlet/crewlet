@@ -72,7 +72,9 @@ type Field struct {
 // Auth is one way a request is signed: what the engine adds to it on the way
 // out. It is the only place beside a webhook's proof and a box where a secret
 // may stand, so what a module does with one is read in one place, and a
-// request without it can be logged as it is.
+// request without it can be logged as it is. ONE THAT WORKS ONCE STANDS IN THE
+// REQUEST THAT USES IT UP ([Issued.Next]), and not here: a program may sign any
+// request as any auth, and would use it up with its first.
 //
 // WHERE IS WHAT A PROGRAM SAYS OF EACH REQUEST that the signature has to name, such as the
 // project whose files it lists ({request.project}). The file says what may stand there, as
@@ -420,6 +422,7 @@ var methods = []string{"get", "head", "post", "put", "patch", "delete"}
 func (a at) requestKeys(r *Request, s spot) keys {
 	several, whole, header := s, s, s
 	several.many, whole.alone, header.header = true, true, true
+	s.spends = nil // no secret stands in an address, which is logged
 	known := keys{
 		"as":      func(v at) { r.As = v.phrase(MaxName) },
 		"headers": func(v at) { r.Headers = v.fields(header) },

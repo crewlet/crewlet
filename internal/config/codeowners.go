@@ -102,7 +102,7 @@ func (c *Company) GitHubOwners(expand func(string) string) []string {
 	return CodeOwners(orgs, repos, expand)
 }
 
-// ownerName is a GitHub organization's or a GitLab group's path: letters,
+// ownerName is a GitHub organization's or account's name: letters,
 // digits, `.`, `_` and `-`, starting with a letter or a digit. Compiled at
 // first use, since Gitlet's push hook is this binary and pays every init.
 var ownerName = sync.OnceValue(func() *regexp.Regexp {
