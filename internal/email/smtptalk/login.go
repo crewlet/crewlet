@@ -76,8 +76,8 @@ const (
 	WhyLoginLater Why = "login_later"
 	// WhySender is that it took the login and wants no email from an address of the company's.
 	WhySender Why = "sender"
-	// WhyNoEmail is that it took the login and the addresses of an email, and then not that: mostly
-	// the account has sent all that it may for now. [Offer] never gets there.
+	// WhyNoEmail is that it took the login and an email's addresses, and then no email: mostly the
+	// account has sent all that it may for now. Only an email finds that, and [Offer] sends none.
 	WhyNoEmail Why = "no_email"
 )
 
