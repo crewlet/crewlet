@@ -167,7 +167,7 @@ Where one of these is missing, Ask Crewlet answers without a shell and is told w
 | Event | What happened |
 |---|---|
 | `assistant_box_not_made` | A box could not be made, and why. Answers on that entry, or every answer in a cluster, do without one for a minute |
-| `assistant_box_image_not_fetched` | The image could not be fetched. The next question tries again, once a minute has passed |
+| `assistant_box_image_not_fetched` | The image could not be fetched. The next question tries again, once a minute has passed, and so does a [mail server](../concepts/email.md#a-servers-tests), which tries from a box what your agents' containers reach |
 | `node_assistant_memory_unreserved` | The node keeps no memory for a box, because it is too small, or because it started before Ask Crewlet had one and has yet to restart. A box then takes what the agents' boxes leave |
 | `assistant_answer_not_in_box` | A long answer did not reach the box as a file, so the model read its beginning alone, or none of one over 64 KB |
 
