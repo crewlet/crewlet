@@ -421,13 +421,13 @@ func TestASilentDNSServerKeepsNobodyOut(t *testing.T) {
 				}
 			})
 		}
-		known, stranger := networkOf(tom), networkOf(netip.MustParseAddr("93.184.200.1"))
+		known, stranger := email.NetworkOf(tom), email.NetworkOf(netip.MustParseAddr("93.184.200.1"))
 		d.places.know(known)
-		rooms := map[network]int{}
+		rooms := map[email.Network]int{}
 		const tries = 600
 		for range tries {
 			time.Sleep(3 * time.Second)
-			for _, n := range []network{known, stranger} {
+			for _, n := range []email.Network{known, stranger} {
 				if d.places.room(n) {
 					rooms[n]++
 				}

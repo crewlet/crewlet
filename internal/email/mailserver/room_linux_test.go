@@ -1,8 +1,12 @@
 package mailserver
 
 import (
+	"bytes"
 	"context"
+	"crypto/tls"
+	"errors"
 	"fmt"
+	"io"
 	"maps"
 	"net"
 	"net/netip"
@@ -10,6 +14,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -120,6 +125,50 @@ func mebibytes(t testing.TB, pid int, name string) int64 {
 	return kib >> 10
 }
 
+// STRANGERS CANNOT FILL THE PROCESS OF ALL TALKS, or everybody else's would be cut. Here as many as
+// a server lets in each send it the heaviest that TLS has room for before there is a word of a
+// talk: a hello that knows 32,000 protocols, and most of a certificate that nobody asked for.
+func TestStrangersCannotFillTheProcessOfAllTalks(t *testing.T) {
+	said := logged(t)
+	s := opened(t, Options{Folder: t.TempDir()})
+	honest, over := speaks(t.Context(), t, s, here, &porter{})
+	honest.hears()
+	much := hello(32_000)
+	piece := append([]byte{22, 3, 3, 0x40, 0}, make([]byte, 1<<14)...) // a record of a handshake, as long as one is
+	copy(piece[5:], []byte{11, 4, 0, 0})                               // with the begin of a certificate of 256 KiB
+	much = append(much, piece...)
+	clear(piece[5:])
+	much = append(much, bytes.Repeat(piece, 14)...)
+
+	var all sync.WaitGroup
+	for range crowd - 1 {
+		all.Go(func() {
+			d, over := speaks(t.Context(), t, s, here, &porter{})
+			_ = d.conn.SetDeadline(time.Now().Add(time.Minute)) // else this would hang where all of it is taken
+			d.hears()
+			d.says("EHLO out.example.com")
+			d.says("STARTTLS")
+			_, _ = d.conn.Write(much)
+			if _, err := io.Copy(io.Discard, d.in); errors.Is(err, os.ErrDeadlineExceeded) {
+				t.Error("it is still there")
+			}
+			d.leaves()
+			<-over
+		})
+	}
+	all.Wait()
+	if heard := honest.says("NOOP"); !strings.HasPrefix(heard, "250 ") {
+		t.Errorf("whoever talks meanwhile hears %q", heard)
+	}
+	honest.leaves()
+	if err := <-over; err != nil {
+		t.Errorf("his talk is %v", err)
+	}
+	if left := processes(); len(left) != 1 || said.String() != "" {
+		t.Errorf("there are the processes %v, and the log says %q", left, said)
+	}
+}
+
 // taken is what a process took for its job.
 type taken struct {
 	room     int64 // of addresses, beside those it took to start, which is what [limit] counts
@@ -129,7 +178,7 @@ type taken struct {
 
 // measured has a process do a job, as [Server.start] does, and looks at it from outside
 // before it ends.
-func measured(t testing.TB, do order, conn *net.TCPConn, hear talk) taken {
+func measured(t testing.TB, do order, conn *net.TCPConn, hear hearing) taken {
 	t.Helper()
 	with := limits[do.Job]
 	p, err := walled.Start(t.Context(), walled.Command{Name: WorkerCommand, Memory: with.memory, CPU: with.cpu})
@@ -149,6 +198,13 @@ func measured(t testing.TB, do order, conn *net.TCPConn, hear talk) taken {
 	if err != nil {
 		t.Fatal(err)
 	}
+	return tookBy(t, pid, started)
+}
+
+// tookBy is what a process has taken by now that had started mebibytes of addresses once it had
+// started.
+func tookBy(t testing.TB, pid int, started int64) taken {
+	t.Helper()
 	// Behind its name, which can hold anything: its state, and the ticks it has computed
 	// for are the 12th and 13th from there (proc_pid_stat(5)).
 	_, stat, _ := strings.Cut(about(t, pid, "stat"), ") ")
@@ -181,7 +237,7 @@ func BenchmarkRoom(b *testing.B) {
 			email, records := h.email(b)
 			report(b, func() taken {
 				do := order{Job: h.job, Size: int64(len(email))}
-				var hear talk = new(reading).hear
+				var hear hearing = new(reading).hear
 				if h.job == JobProof {
 					do.Envelope = mailproof.Envelope{Client: netip.MustParseAddr(client), Helo: "mail.example.com", From: address(b, "ada@example.com")}
 					hear = (&proof{dns: asking(dns(records)), at: place{s: New(Options{})}}).hear
@@ -211,4 +267,104 @@ func BenchmarkRoom(b *testing.B) {
 			})
 		})
 	}
+	for _, stops := range []string{inHandshake, inEmail, "nowhere"} {
+		b.Run("two-hundred-talks-that-stop-"+strings.ReplaceAll(stops, " ", "-"), func(b *testing.B) {
+			report(b, func() taken { return throng(b, stops) })
+		})
+	}
+}
+
+// crowd is as many talks as a server has at once (internal/email/door).
+const crowd = 200
+
+// Where a talk may stop, and wait for nothing.
+const (
+	inHandshake = "in the handshake"
+	inEmail     = "in the email"
+)
+
+// hello is what a client says first that knows so many protocols, by the version of TLS at which
+// a server keeps all of that until the handshake is over.
+func hello(protocols int) []byte {
+	with := anyKey()
+	with.MaxVersion, with.NextProtos = tls.VersionTLS12, slices.Repeat([]string{"x"}, protocols)
+	var said deaf
+	_ = tls.Client(&said, with).Handshake() // which nobody answers
+	return said.Bytes()
+}
+
+// deaf is a connection at whose other end nobody is.
+type deaf struct {
+	net.Conn
+	bytes.Buffer
+}
+
+func (*deaf) Read([]byte) (int, error)      { return 0, io.EOF }
+func (d *deaf) Write(p []byte) (int, error) { return d.Buffer.Write(p) }
+func (*deaf) Close() error                  { return nil }
+
+// throng has a server talk with a crowd, each of whom says the longest hello that is taken and
+// brings a megabyte, or stops somewhere. It looks at the process of all of them.
+func throng(t testing.TB, stops string) taken {
+	t.Helper()
+	s := opened(t, Options{Folder: t.TempDir()})
+	defer func() { _ = s.Close() }() // so that the next one has the only process there is
+	if _, err := s.speaker(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	pid := processes()[0]
+	started := mebibytes(t, pid, "VmSize")
+	const size = 1 << 20
+	ctx, end := context.WithCancel(t.Context())
+	defer end()
+	var there, all sync.WaitGroup
+	for range crowd {
+		there.Add(1)
+		all.Go(func() {
+			d, over := speaks(ctx, t, s, here, &porter{reads: func(ctx context.Context, _ smtptalk.Envelope, message io.Reader) error {
+				if _, err := io.CopyN(io.Discard, message, size/4); err != nil {
+					t.Error(err)
+				}
+				if stops == inEmail {
+					there.Done()
+					<-ctx.Done()
+					return ctx.Err()
+				}
+				_, err := io.Copy(io.Discard, message)
+				there.Done()
+				return err
+			}})
+			d.hears()
+			d.says("EHLO out.example.com")
+			d.says("STARTTLS")
+			if stops == inHandshake {
+				_, err := d.conn.Write(hello(9000))
+				if err == nil {
+					_, err = d.in.Peek(1) // it has all of that by now, and waits for the rest
+				}
+				if err != nil {
+					t.Error(err)
+				}
+				there.Done()
+				<-over
+				return
+			}
+			with := anyKey()
+			with.NextProtos = slices.Repeat([]string{strings.Repeat("x", 255)}, 70)
+			if _, err := d.encrypts(with); err != nil {
+				t.Error(err)
+			}
+			for _, line := range []string{"EHLO out.example.com", "MAIL FROM:<ada@example.com>", "RCPT TO:<ann@example.org>", "DATA"} {
+				d.says(line)
+			}
+			d.says(strings.Repeat(strings.Repeat("x", 998)+"\r\n", size/1000) + ".")
+			d.leaves()
+			<-over
+		})
+	}
+	there.Wait()
+	is := tookBy(t, pid, started)
+	end()
+	all.Wait()
+	return is
 }

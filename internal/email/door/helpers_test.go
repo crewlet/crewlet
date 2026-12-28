@@ -492,7 +492,7 @@ func (c *checks) underWay() int {
 // fill takes all that is free for a network.
 func fill(c *crowd, client netip.Addr) {
 	for {
-		if p, _ := c.enter(networkOf(client)); p == nil {
+		if p, _ := c.enter(email.NetworkOf(client)); p == nil {
 			return
 		}
 	}
@@ -501,7 +501,7 @@ func fill(c *crowd, client netip.Addr) {
 // fillBut has known networks, none of them the client's, take all but so many places.
 func fillBut(c *crowd, client netip.Addr, free int) {
 	for i := byte(0); c.most-c.holds() > free; i++ {
-		if other := networkOf(netip.AddrFrom4([4]byte{94, 1, i, 1})); other != networkOf(client) {
+		if other := email.NetworkOf(netip.AddrFrom4([4]byte{94, 1, i, 1})); other != email.NetworkOf(client) {
 			c.know(other)
 			c.enter(other)
 		}
