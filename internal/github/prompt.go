@@ -92,6 +92,9 @@ func (Prompt) DigestBody(eventType, body string) string {
 	}
 }
 
+// DigestNote implements [notify.Prompt]: nothing, its lead says all there is.
+func (Prompt) DigestNote(map[string]string) string { return "" }
+
 // PartitionKey implements [notify.Prompt]: the item is the conversation.
 //
 // REPOSITORY-QUALIFIED, because a number is unique only within its

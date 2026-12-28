@@ -128,6 +128,12 @@ type Prompt interface {
 	// state, rendered in full below the digest, matters. A source whose
 	// every event IS a message keeps them all.
 	DigestBody(eventType, body string) string
+
+	// DigestNote is what the ENGINE says of one earlier constituent of a merged
+	// trigger beside its sender, on one line: what holds for that one alone, so
+	// that the latest one's own lines can't say it, such as until when whoever
+	// wrote it waits for an answer. "" for a source that has nothing of the kind.
+	DigestNote(metadata map[string]string) string
 }
 
 // Inbound is one notification as the spine sees it.

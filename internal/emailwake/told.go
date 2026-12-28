@@ -82,12 +82,14 @@ func checked(why Why) string {
 		return because
 	}
 	switch why {
+	case WhyStopped:
+		return "it was there for nothing but what must not leave, or did what somebody outside ordered against the company."
 	case WhySilent:
 		return "no check gave a word about it, and nothing leaves without one."
 	case WhyBroken:
 		return "it ended every server that was to check it."
 	}
-	return "it was there for nothing but what must not leave, or did what somebody outside ordered against the company."
+	return "it holds something that must not leave."
 }
 
 // Asks is what an email of an agent's says that must not leave, for a word of the check that
