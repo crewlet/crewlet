@@ -254,7 +254,8 @@ test("the limits say auto mode as the model's entry sets it, and nothing of it o
     return screen.queryByText("Auto mode", { selector: "dt" })?.nextElementSibling?.textContent;
   };
   expect(said("claude-code", { auto_mode: true })).toBe("On");
-  expect(said("claude-code", {})).toBe("Off");
+  expect(said("claude-code", {})).toBe("On");
+  expect(said("claude-code", { auto_mode: false })).toBe("Off");
   expect(said("codex", {})).toBeUndefined();
 });
 

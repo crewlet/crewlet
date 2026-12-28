@@ -36,8 +36,9 @@
 // What one harness alone does is its runner's suite's, but for ten things: what a run
 // goes by of its harness's own state, Claude Code's approval of imports from outside the
 // run's directory; what Claude Code loads of a checkout it starts in, a plugin of the
-// checkout's own among it, before and after that changed; how its auto mode goes on where
-// no server reviews a step, itself asking a model or nothing reviewing it; and, of Hermes, which values it
+// checkout's own among it, before and after that changed; how it works in its auto mode, as
+// every run of its here does, where no server reviews a step, itself asking a model or nothing
+// reviewing it, and with that mode off; and, of Hermes, which values it
 // takes for a key, of which this build has a list of its own, that it calls a provider at the
 // address beside its key, for a model by the name a person wrote, which provider it picks
 // by itself, that a session on an endpoint of a person's own goes on there, that a
