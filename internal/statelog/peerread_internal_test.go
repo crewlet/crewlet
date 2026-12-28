@@ -321,9 +321,11 @@ func TestAnEmptyLogIsServedOnlyWhereNobodyHoldsAnyOfIt(t *testing.T) {
 }
 
 // WHO WOULD SERVE A LOG THAT NEVER HELD A RECORD, but is stopped, is started first, by the same rule, and so
-// is one that hadn't read the log's first records yet.
+// is one that hadn't read the log's first records yet. Not one that would have to take a snapshot once started, since a
+// trim took what it would begin with.
 //
-// Mutations: name nobody at 0; name none on a log with records; name one while somebody's rows hold records of it.
+// Mutations: name nobody at 0; name none on a log with records, or one on a trimmed one; name one while somebody's rows
+// hold records of it.
 func TestAStoppedNodeIsStartedFirstOnAnEmptyLogToo(t *testing.T) {
 	t.Parallel()
 	own := HeldRecord{StreamCreatedAt: atHour(0), Seq: 1, StoredAt: atHour(1)}
@@ -331,6 +333,7 @@ func TestAStoppedNodeIsStartedFirstOnAnEmptyLogToo(t *testing.T) {
 	for name, c := range map[string]struct {
 		peer   PeerStanding
 		beside []PeerStanding
+		first  uint64 // 1 where it isn't said
 		last   uint64
 		named  bool
 	}{
@@ -342,11 +345,12 @@ func TestAStoppedNodeIsStartedFirstOnAnEmptyLogToo(t *testing.T) {
 		"a third one has rows":             {beside: []PeerStanding{rows}, named: true},
 		"one stands in a later generation": {beside: []PeerStanding{{GivenUp: GivenUp{Node: "node-c", Generation: 1}, Created: atHour(0)}}},
 		"the log holds a record":           {peer: PeerStanding{Live: true}, last: 1, named: true},
+		"a trim took the log's beginning":  {peer: PeerStanding{Live: true}, first: 4, last: 5},
 	} {
 		c.peer.Node, c.peer.Created = "node-b", atHour(0)
-		in := ReanchorInputs{Node: "node-a", Stream: "PROBE", ClaimsIdentity: true, StreamCreatedAt: atHour(0), FirstSeq: 1,
+		in := ReanchorInputs{Node: "node-a", Stream: "PROBE", ClaimsIdentity: true, StreamCreatedAt: atHour(0), FirstSeq: max(c.first, 1),
 			LastSeq: c.last, RegisterReadable: true, ReadBefore: &own}
-		if err := in.Weigh(t.Context(), stoodLog{1: atHour(5)}, append([]PeerStanding{c.peer}, c.beside...), nil, nil); err != nil {
+		if err := in.Weigh(t.Context(), stoodLog{max(c.first, 1): atHour(5), 5: atHour(6)}, append([]PeerStanding{c.peer}, c.beside...), nil, nil); err != nil {
 			t.Fatal(err)
 		}
 		_, err := PermitReanchor(in, ReanchorGuard{Confirm: ConfirmationOf(in.StreamCreatedAt), Discard: true})
