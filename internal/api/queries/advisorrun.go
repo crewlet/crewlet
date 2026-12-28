@@ -503,8 +503,8 @@ func (s Sources) platformNotices(ctx context.Context) (out AdvisorNotices, whole
 	for _, l := range listed {
 		findings = append(findings, l.Finding)
 	}
-	clocks, clocksKnown := s.clockNotices(ctx)
-	vendors := append(clocks, s.moduleNotices(now)...)
+	vendors, clocksKnown := s.clockNotices(ctx)
+	vendors = append(vendors, s.moduleNotices(now)...)
 	if !clocksKnown {
 		out.Unread = append(out.Unread, UnreadClocks)
 	}
