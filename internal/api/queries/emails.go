@@ -112,6 +112,8 @@ type EmailAnswer struct {
 	Text string `json:"text" untrusted:"fence"`
 	// Order is who asked for an email that goes out, and for what.
 	Order string `json:"order,omitempty" untrusted:"fence"`
+	// Turn is the turn of its agent in which an email that goes out was written, by the turn's id.
+	Turn string `json:"turn,omitempty"`
 	// Original is whether the email can be downloaded as it came, or as it was to leave.
 	Original bool `json:"original"`
 }
@@ -163,7 +165,7 @@ func (s Sources) emailMessage(ctx context.Context, p Params) (any, error) {
 	if err != nil {
 		return nil, emailFileFailure(err)
 	}
-	out.Text, out.Order, out.Original = body.Text, body.Order, !m.Out || len(body.Bytes) > 0
+	out.Text, out.Order, out.Turn, out.Original = body.Text, body.Order, body.Turn, !m.Out || len(body.Bytes) > 0
 	return out, nil
 }
 

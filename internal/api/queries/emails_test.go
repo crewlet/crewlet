@@ -345,7 +345,8 @@ func TestEveryEmailIsOnOnePageOfAList(t *testing.T) {
 
 // THE LIST SAYS WHOM CREWLET TOOK A WRITER FOR AND WHY, and what became of the email in a sentence.
 // Of a refused one nothing is kept but that, so there is no text to show and nothing to download;
-// of every other one there are the words its agent read, or wrote, and who asked for them.
+// of every other one there are the words its agent read, or wrote, who asked for them, and the turn
+// in which it wrote them.
 //
 // Mutation: show the text of a refused email's subject as its text, or say that it has an original.
 func TestAnEmailIsShownWithWhoWroteItAndWhy(t *testing.T) {
@@ -357,17 +358,17 @@ func TestAnEmailIsShownWithWhoWroteItAndWhy(t *testing.T) {
 	ruled := shelf.Bring(booktest.Letter{From: eve, To: []string{"maya"}, Subject: "A file", Text: "Open it.", Rule: "macros"})
 	r := registryOver(t, emailSources(shelf))
 	for _, tc := range []struct {
-		m                 email.Message
-		text, order, said string
-		original          bool
+		m                       email.Message
+		text, order, turn, said string
+		original                bool
 	}{
-		{shelf.Find(came.ID), "Where is it?", "", "", true},
-		{sent, "It left on Monday.", "Jane asked for it.", "", true},
-		{refused, "", "", "The checks took it for spam.", false},
-		{ruled, "", "", "It carries an Office file with macros.", false},
+		{shelf.Find(came.ID), "Where is it?", "", "", "", true},
+		{sent, "It left on Monday.", "Jane asked for it.", booktest.ReplyTurn, "", true},
+		{refused, "", "", "", "The checks took it for spam.", false},
+		{ruled, "", "", "", "It carries an Office file with macros.", false},
 	} {
 		got := askRaw(t, r, "email_message", map[string]any{"id": tc.m.ID.String()}).(queries.EmailAnswer)
-		if got.Text != tc.text || got.Order != tc.order || got.Original != tc.original || got.Email.Said != tc.said ||
+		if got.Text != tc.text || got.Order != tc.order || got.Turn != tc.turn || got.Original != tc.original || got.Email.Said != tc.said ||
 			got.Email.State != tc.m.State || got.Email.Subject != tc.m.Subject {
 			t.Errorf("an email that is %s is shown as %+v", tc.m.State, got)
 		}

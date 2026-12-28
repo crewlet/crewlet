@@ -496,6 +496,21 @@ describe("one conversation", () => {
     expect(screen.queryByRole("link", { name: /The turn it started/ })).toBeNull();
   });
 
+  // ONE THAT AN AGENT WROTE FIRST STARTED NOTHING, and whoever reads it wants to know what made the
+  // agent write it. Mutation: lead only to the turn that an email started.
+  test("an email that the agent wrote leads to the turn it was written in", async () => {
+    const turn = "0193f0c2-6a1e-7c55-9d1a-3b6f0e2a4c12";
+    const first = sent({ kind: "first" });
+    const mail = await opened([first], {
+      over: { email_message: whole(first, { text: "Hello Tom", turn }) },
+    });
+    await choose(/Invoice 2231/);
+    const link = await screen.findByRole("link", { name: /The turn it was written in/ });
+    expect(link.getAttribute("href")).toContain(turn);
+    expect(mail.of("turns")).toEqual([]);
+    expect(screen.queryByRole("link", { name: /The turn it started/ })).toBeNull();
+  });
+
   // EACH TEXT IS A QUESTION OF ITS OWN: a talk of a year doesn't ask for all of them at once.
   test("the newest three say what they say, and an older one at a press", async () => {
     const talk = Array.from({ length: 5 }, (_, n) =>

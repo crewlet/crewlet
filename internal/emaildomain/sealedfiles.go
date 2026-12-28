@@ -54,6 +54,8 @@ type contents struct {
 	Bytes     int64          `json:"bytes,omitempty"`
 	Sources   []sourceLength `json:"sources,omitempty"`
 	Original  int64          `json:"original,omitempty"`
+	// Turn is no length but the id itself ([email.Body.Turn]).
+	Turn string `json:"turn,omitempty"`
 }
 
 // sourceLength is one source of an email ([email.Source]) and how long its text is.
@@ -82,7 +84,7 @@ func (s *SealedFiles) Keep(ctx context.Context, f File) (objstore.Object, error)
 		return objstore.Object{}, fmt.Errorf("emaildomain: get the company's keys for email: %w", err)
 	}
 	c := contents{Text: int64(len(f.Body.Text)), Order: int64(len(f.Body.Order)), Forwarded: int64(len(f.Body.Forwarded)),
-		Proposed: int64(len(f.Body.Proposed)), Bytes: int64(len(f.Body.Bytes))}
+		Proposed: int64(len(f.Body.Proposed)), Bytes: int64(len(f.Body.Bytes)), Turn: f.Body.Turn}
 	parts := []io.Reader{strings.NewReader(f.Body.Text), strings.NewReader(f.Body.Order), strings.NewReader(f.Body.Forwarded),
 		strings.NewReader(f.Body.Proposed), bytes.NewReader(f.Body.Bytes)}
 	for _, source := range f.Body.Sources {
@@ -251,7 +253,7 @@ func (f *openFile) body() (b email.Body, err error) {
 	}
 	b.Text, b.Order = string(next(f.holds.Text)), string(next(f.holds.Order))
 	b.Forwarded, b.Proposed = string(next(f.holds.Forwarded)), string(next(f.holds.Proposed))
-	b.Bytes = next(f.holds.Bytes)
+	b.Bytes, b.Turn = next(f.holds.Bytes), f.holds.Turn
 	for _, source := range f.holds.Sources {
 		b.Sources = append(b.Sources, email.Source{Tool: source.Tool, Seen: source.Seen, Text: string(next(source.Text))})
 	}

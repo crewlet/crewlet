@@ -115,11 +115,15 @@ func (s *Shelf) Bring(l Letter) email.Message {
 	return s.Find(stands.ID)
 }
 
+// ReplyTurn is the turn in which every [Shelf.Reply] is written.
+const ReplyTurn = "019b5f7e-6c00-7abc-8def-0123456789ab"
+
 // Reply is the agent's answer to an email, which waits for its check.
 func (s *Shelf) Reply(to email.Message, text string) email.Message {
 	s.t.Helper()
 	stands, err := s.Write(context.Background(), email.Draft{ID: uuid.New(), Thread: to.Thread, Answers: to.ID, Agent: to.Agent,
-		Given: []uuid.UUID{to.ID}, Another: true, Body: email.Body{Text: text, Order: "Jane asked for it.", Bytes: []byte("Finished: " + text)}})
+		Given: []uuid.UUID{to.ID}, Another: true, Body: email.Body{Text: text, Order: "Jane asked for it.", Turn: ReplyTurn,
+			Bytes: []byte("Finished: " + text)}})
 	if err != nil || stands.State != email.StateChecking {
 		s.t.Fatalf("write an answer: %+v, %v", stands, err)
 	}

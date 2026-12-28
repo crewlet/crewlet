@@ -1082,7 +1082,9 @@ func TestTheBytesThatAreCheckedAreTheBytesThatLeave(t *testing.T) {
 		m := newMails(t)
 		in := m.comes(email.WhoOutsider, "Where is my order?")
 		m.checkSays(email.WordRewriteInternal, time.Second)
-		res := m.send(m.turnOf(in), "Our plan for January is secret. It is on its way.")
+		turn := m.turnOf(in)
+		turn.RunID = "the first turn"
+		res := m.send(turn, "Our plan for January is secret. It is on its way.")
 		if tools.RefusalOf(res) != tools.RefusalInvalid || !strings.Contains(res.Output, emailwake.Asks(email.WordRewriteInternal)) {
 			t.Fatalf("the call answers %+v, want to hear what must not leave", res)
 		}
@@ -1090,7 +1092,7 @@ func TestTheBytesThatAreCheckedAreTheBytesThatLeave(t *testing.T) {
 		m.checkSays(email.WordSend, time.Second)
 		// ITS OWN WORDS COME TO AN AGENT IN A FENCE, which stays here though it sends that along.
 		again := m.turnOf(in)
-		again.Boundary = provenance.NewBoundary()
+		again.RunID, again.Boundary = "the turn of the other words", provenance.NewBoundary()
 		fenced := provenance.Fence(again.Boundary, provenance.SourceEmailDraft, provenance.TrustExternal, nil, "It is on its way.")
 		if got := statusOf(t, m.send(again, fenced)); got != "on_its_way" {
 			t.Fatalf("the other words are %q, want them on their way", got)
@@ -1109,6 +1111,9 @@ func TestTheBytesThatAreCheckedAreTheBytesThatLeave(t *testing.T) {
 		}
 		if body.Text != "It is on its way." || bytes.Contains(body.Bytes, []byte("January")) || body.Order != mailcheck.OrderOfAnswer {
 			t.Errorf("the check gets the text %q for %q, of the bytes\n%s", body.Text, body.Order, body.Bytes)
+		}
+		if body.Turn != again.RunID { // where whoever reads the email finds the work behind it
+			t.Errorf("the words of %q are kept as those of %q", again.RunID, body.Turn)
 		}
 	})
 }

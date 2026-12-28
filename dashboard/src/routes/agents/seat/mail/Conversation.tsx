@@ -287,7 +287,7 @@ function Email({
   );
 }
 
-/** What an email says, who asked for it, and the ways on: its turn, and the email as it came. */
+/** What an email says, who asked for it, and the ways on: its turns, and the email as it came. */
 function Said({
   row,
   agent,
@@ -338,6 +338,11 @@ function Said({
         )}
       </QueryState>
       <div className="mail-ways">
+        {one.data?.turn && (
+          <a className="t-link" href={peekHref({ kind: "turn", id: one.data.turn })}>
+            The turn it was written in →
+          </a>
+        )}
         {mayHaveTurn(row) && <ItsTurn row={row} agent={agent.handle} />}
         {one.data?.original && (
           <span className="row gap-1 wrap">

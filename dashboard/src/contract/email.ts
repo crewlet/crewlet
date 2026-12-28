@@ -276,6 +276,8 @@ export interface EmailMessageAnswer {
   text: string;
   /** Who asked for an email that goes out, and for what. */
   order?: string;
+  /** The turn of its agent in which an email that goes out was written, by the turn's id. */
+  turn?: string;
   /** Whether there is one to download. */
   original: boolean;
 }

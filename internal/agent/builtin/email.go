@@ -359,7 +359,7 @@ func (t *sendEmail) CallForTurn(ctx context.Context, turn *turnctx.Turn, args ma
 	draft := email.Draft{ID: id, Thread: m.in.Thread, Answers: m.in.ID, Given: m.talk.woke, Another: argBool(args, "another"),
 		Again: read.again, Agent: m.talk.agent, Body: email.Body{Text: text, Order: mailcheck.Order(said, m.ask.Order),
 			Forwarded: mailcheck.Forwarded(said, m.ask.forwarded), Proposed: mailcheck.Order(said, m.ask.Proposed),
-			Sources: mailcheck.Passages(said, read.sources), Bytes: finished}}
+			Sources: mailcheck.Passages(said, read.sources), Bytes: finished, Turn: turn.RunID}}
 	if m.begins() {
 		draft.To, draft.Subject = m.to, m.subject
 	}

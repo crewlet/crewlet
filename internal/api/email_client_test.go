@@ -48,7 +48,7 @@ func TestTheDashboardReadsExactlyWhatEmailsAre(t *testing.T) {
 	heldBothWays(t, "EmailsAnswer", reflect.TypeFor[queries.EmailsAnswer](), 3)
 	heldBothWays(t, "EmailRow", reflect.TypeFor[queries.EmailRow](), 19)
 	heldBothWays(t, "EmailParty", reflect.TypeFor[queries.EmailParty](), 5)
-	heldBothWays(t, "EmailMessageAnswer", reflect.TypeFor[queries.EmailAnswer](), 4)
+	heldBothWays(t, "EmailMessageAnswer", reflect.TypeFor[queries.EmailAnswer](), 5)
 	heldBothWays(t, "EmailEraseCheck", reflect.TypeFor[emailapi.EraseCheck](), 6)
 	heldBothWays(t, "EmailEraseAnswer", reflect.TypeFor[emailapi.EraseAnswer](), 3)
 
