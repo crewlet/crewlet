@@ -523,6 +523,29 @@ func TestTheOperatorsProxyIsReadAsTheHarnessReadsIt(t *testing.T) {
 	}
 }
 
+// WHICH PROXIES AN ADDRESS'S CALLS GO THROUGH IS KNOWN WITHOUT A CALL, for whoever keeps a run
+// from them: each where it listens, on its scheme's own port where it names none and without
+// its credential, and none for an address that goes round them.
+//
+// Mutation: hand on a proxy as it is written, and one without a port is no address to dial.
+func TestTheProxiesOnTheWayAreKnown(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		env  map[string]string
+		want []string
+	}{
+		"none":              {},
+		"one for all":       {map[string]string{"HTTP_PROXY": "http://crew:hunter2@proxy.example.com:3128"}, []string{"proxy.example.com:3128"}},
+		"one for each":      {map[string]string{"HTTP_PROXY": "http://plain.example.com", "HTTPS_PROXY": "https://tls.example.com"}, []string{"plain.example.com:80", "tls.example.com:443"}},
+		"a socks proxy":     {map[string]string{"ALL_PROXY": "socks5://socks.example.com"}, []string{"socks.example.com:1080"}},
+		"not for this host": {map[string]string{"HTTP_PROXY": "http://proxy.example.com:3128", "NO_PROXY": "models.example.com"}, nil},
+	} {
+		if got := Proxies(tc.env, "models.example.com:8443"); !slices.Equal(got, tc.want) {
+			t.Errorf("%s: calls go through %q, want %q", name, got, tc.want)
+		}
+	}
+}
+
 // A FILE OF AUTHORITIES IS A REGULAR ONE WITHIN ITS BOUND: a pipe or a device
 // named by mistake adds none, as a missing file does, and never holds the call
 // or fills the engine's memory.
