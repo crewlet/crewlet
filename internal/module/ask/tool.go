@@ -3,6 +3,7 @@ package ask
 import (
 	"context"
 	"encoding/json"
+	"maps"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/module"
@@ -19,9 +20,12 @@ type ToolQuestion struct {
 	Tool string `json:"tool"`
 
 	// Args are held to the definition's list already. The reason for a call that asks
-	// is not among them: it is for whoever allows it.
+	// is not among them: it is for whoever allows it. Of a file there is what it is
+	// ([call.File]), and nothing of where it is kept.
 	Args  map[string]any `json:"args"`
 	Agent Caller         `json:"agent"`
+
+	files []PlanFile
 }
 
 // Caller is the agent that calls, and what the company gives it. THE VENDOR MAY HOLD IT TO
@@ -66,13 +70,17 @@ func (a *Asker) called(
 	if err != nil {
 		return nil, err
 	}
-	given := map[string]any{}
-	for name, v := range args {
-		if t.Asks == nil || name != module.AskReason {
-			given[name] = v
-		}
+	files, err := a.filesOf(ctx, agent, t, args)
+	if err != nil {
+		return nil, err
 	}
-	return &ToolQuestion{Question: asked, Tool: t.Name, Args: given, Agent: who}, nil
+	given := map[string]any{}
+	maps.Copy(given, args)
+	maps.Copy(given, heard(files))
+	if t.Asks != nil {
+		delete(given, module.AskReason)
+	}
+	return &ToolQuestion{Question: asked, Tool: t.Name, Args: given, Agent: who, files: files}, nil
 }
 
 func (a *Asker) caller(ctx context.Context, agent string) (Caller, error) {

@@ -6,9 +6,7 @@ import (
 	"testing"
 
 	"github.com/crewlet/crewlet/internal/atlassian"
-	"github.com/crewlet/crewlet/internal/aws"
 	"github.com/crewlet/crewlet/internal/confluence"
-	"github.com/crewlet/crewlet/internal/github"
 	"github.com/crewlet/crewlet/internal/googleauth"
 	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/jira"
@@ -29,11 +27,9 @@ func TestEveryVendorReportsARefusalStatus(t *testing.T) {
 	accessors := map[string]func(error) int{
 		"jira":       jira.Status,
 		"confluence": confluence.Status,
-		"github":     github.Status,
-		// Atlassian is where an agent's account is CREATED: neither
-		// a tracker nor a code host, and held to the rule all the same.
+		// Atlassian is where an agent's account is CREATED: no
+		// tracker, and held to the rule all the same.
 		"atlassian":  atlassian.Status,
-		"aws":        aws.Status,
 		"googleauth": googleauth.Status,
 	}
 	for name, status := range accessors {
@@ -64,9 +60,7 @@ func TestEveryVendorReadsItsOwnRefusal(t *testing.T) {
 	}{
 		"jira":       {jira.Status, &jira.APIError{Status: 401}},
 		"confluence": {confluence.Status, &confluence.APIError{Status: 401}},
-		"github":     {github.Status, &github.APIError{Status: 401}},
 		"atlassian":  {atlassian.Status, &atlassian.APIError{Status: 401}},
-		"aws":        {aws.Status, &aws.APIError{Status: 401}},
 		"googleauth": {googleauth.Status, &googleauth.APIError{Status: 401}},
 	}
 	for name, tc := range refusals {

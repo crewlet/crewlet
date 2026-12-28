@@ -2,13 +2,17 @@ package engine
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"maps"
 	"slices"
 
 	"github.com/crewlet/crewlet/internal/api/webhooks"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/module"
+	"github.com/crewlet/crewlet/internal/module/ask"
 	"github.com/crewlet/crewlet/internal/module/connection"
+	"github.com/crewlet/crewlet/internal/module/deliver"
 	"github.com/crewlet/crewlet/internal/notify"
 )
 
@@ -52,6 +56,9 @@ func (e *Engine) moduleParsers(ctx context.Context, c *Company) ([]notify.Parser
 		if fleet := e.backends.Fleet; fleet != nil {
 			o.Follows, o.Counter, o.Claims = fleet, fleet, fleet
 		}
+		if conn.Module.Webhook.Fetches() {
+			o.Fetch = e.fetches(conn)
+		}
 		parser, prompt, err := notify.NewModule(o)
 		if err != nil {
 			log.ErrorContext(ctx, "module_unrouted", "connection", conn.Name, "error", err,
@@ -61,6 +68,31 @@ func (e *Engine) moduleParsers(ctx context.Context, c *Company) ([]notify.Parser
 		parsers, prompts = append(parsers, parser), append(prompts, prompt)
 	}
 	return parsers, prompts
+}
+
+// fetches has the program of conn's module look up what an event of its leaves out, as the
+// company is connected when the event is routed.
+func (e *Engine) fetches(conn *connection.Connection) func(context.Context, int, deliver.Delivery) (any, string, error) {
+	return func(ctx context.Context, event int, d deliver.Delivery) (any, string, error) {
+		now, err := e.connection(conn.Name)
+		if err != nil {
+			return nil, "", err
+		}
+		if now.Module != conn.Module {
+			// ITS PLACE IN THE FILE IS THE EVENT'S NAME, and this file is not the one that
+			// the parser reads. The one that reads it is on its way.
+			return nil, "", fmt.Errorf("engine: %s: its module was changed just now", conn.Name)
+		}
+		by, err := e.moduleSender(now)
+		if err != nil {
+			return nil, "", err
+		}
+		fetched, err := by.asker.Fetch(ctx, event, d)
+		if no, refused := errors.AsType[*ask.Refused](err); refused {
+			return nil, no.Said, nil
+		}
+		return fetched, "", err
+	}
 }
 
 // reconcileModules routes the deliveries of c's connections and stops routing

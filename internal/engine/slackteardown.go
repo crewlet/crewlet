@@ -56,9 +56,9 @@ func (e *Engine) tearDownSlack(ctx context.Context, removeSeats bool, by iam.Act
 func (e *Engine) clearSlackSeat(ctx context.Context, handle string, by iam.Actor) error {
 	writer := e.configWriterOrNil()
 	if writer == nil {
-		// The sentinel, wrapped, for [Engine.editGitHubSeat]'s reason: the
-		// loop keys on errors.Is and leaves the row for a node with a
-		// config surface to finish.
+		// The sentinel, wrapped: the loop ([integration.Worker.tearDown]) keys
+		// on errors.Is and leaves the row for a node with a config surface to
+		// finish.
 		return fmt.Errorf(
 			"%w: no config surface is wired on this node, so %s's Slack "+
 				"block cannot be removed", integration.ErrDisconnectUnavailable, handle)

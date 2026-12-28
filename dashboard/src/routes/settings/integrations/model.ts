@@ -125,15 +125,6 @@ export const STORIES: Record<string, ToolStory> = {
     identity: "Each agent posts as its own Slack app.",
     byHand: [{ text: "Create one Slack app per agent from the manifest Crewlet writes." }],
   },
-  github: {
-    does: [
-      "Review pull requests and answer comments",
-      "Pick up issues they are assigned",
-      "Look into failed checks on their own work",
-    ],
-    identity: "Each agent acts through its own GitHub App.",
-    byHand: [{ text: "Create and install one app per agent. GitHub has no API for it." }],
-  },
   atlassian: {
     does: [
       "Work Jira issues they are assigned",
@@ -141,20 +132,6 @@ export const STORIES: Record<string, ToolStory> = {
       "Hear about changes as they happen",
     ],
     identity: "Crewlet makes an Atlassian account for each agent.",
-  },
-  aws: {
-    does: [
-      "Read EC2, ECS, EKS, Lambda, RDS, S3 and CloudWatch, log contents included, in the Regions you allow",
-      "Restart and scale instances and services, and manage alarms, where you allow it",
-      "Use the AWS MCP Server and the AWS CLI as themselves, with no access key to keep",
-    ],
-    identity:
-      "Crewlet makes an IAM role for each agent, limited by a permissions boundary, so CloudTrail names the agent for every call.",
-    byHand: [
-      {
-        text: "Run the setup block the form gives you in AWS CloudShell. It creates one CloudFormation stack with Crewlet's sign-in, its provisioner role, the boundary and the level policies, and prints the line you paste back.",
-      },
-    ],
   },
   google_cloud: {
     does: [
@@ -554,7 +531,7 @@ const KIND_WORDS: Record<string, string> = {
  * A FIX IS OFFERED ONLY WHERE ONE CONTROL HERE ANSWERS THE KIND: a key to
  * replace or add. A wait on a person has its control on the agent's own row
  * (the engine marks it `seat`), and one at the vendor its link; "Create app"
- * was offered for every GitHub wait, a permission to accept included, and
+ * was offered for every wait at a code host, a permission to accept included, and
  * opened the settings form.
  */
 function issuesOf(
@@ -704,7 +681,6 @@ function seatRowsOf(
     const finding = findings.get(seat.handle);
     let status: SeatStatus = seat.satisfied ? "ready" : "missing";
     if (finding) status = finding.actor === "engine" ? "pending" : "action";
-    if (seat.step === "create_app" || seat.step === "install_app") status = "action";
     return {
       handle: seat.handle,
       name: seat.name || seat.handle,

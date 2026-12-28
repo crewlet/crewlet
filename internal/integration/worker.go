@@ -427,16 +427,9 @@ type Worker struct {
 	// whatever its cadence says. See [Worker.MarkStale].
 	stale atomic.Bool
 
-	// refreshing holds the surfaces something has said to look at NOW,
-	// whatever their cadence. See [Worker.Refresh].
-	//
-	// A SET RATHER THAN A SECOND BOOL, because the reason it exists is that
-	// it is narrower than [Worker.stale]: a config apply changes the answer
-	// for every surface, while a person finishing something at ONE
-	// third-party app changes it for one. Sweeping all eight on a redirect
-	// from GitHub spends seven other vendors' rate limit on a click that
-	// said nothing about them.
-	refreshing sync.Map
+	// owed holds the surfaces whose sweep found another writer at work, looked at
+	// on the next tick whatever their cadence. See [Worker.takeOwed].
+	owed sync.Map
 
 	// shed remembers that the last tick was declined on posture, so the
 	// refusal is logged on the TRANSITION rather than every fifteen seconds
@@ -479,37 +472,10 @@ func (w *Worker) MarkStale() {
 	}
 }
 
-// Refresh says ONE surface's state AT THE THIRD-PARTY APP may have changed,
-// so the next tick asks it again rather than waiting out its cadence.
-//
-// The cadence is a BACKOFF ([Schedule.Next]: fifteen seconds to ten minutes)
-// from asking a person to act at their app, so the moment they DO act is when
-// it is longest and most wrong. Nothing about the caller is believed: this
-// says LOOK NOW, and the pass that follows is the ordinary verified one, so it
-// is safe from an unauthenticated redirect (a rate concern, not a trust one).
-// An unknown kind is kept, not refused: it is simply never taken out.
-func (w *Worker) Refresh(kind Kind) {
-	if w == nil {
-		return
-	}
-	w.refreshing.Store(kind, struct{}{})
-	// Same non-blocking wake as [Worker.MarkStale], for the same reason:
-	// the flag alone only promises that the NEXT tick reconsiders, and the
-	// next tick is the interval this exists to not wait for.
-	select {
-	case w.wake <- struct{}{}:
-	default:
-	}
-}
-
-// takeRefresh reports whether this surface was asked to look now, and clears
-// the ask.
-//
-// CLEARED AS IT IS READ, so one redirect costs one pass: left set, every
-// later tick would ignore the cadence for that surface for ever, which is
-// the cadence deleted rather than brought forward.
-func (w *Worker) takeRefresh(kind Kind) bool {
-	_, found := w.refreshing.LoadAndDelete(kind)
+// takeOwed reports whether this surface is owed a look, and clears it: left set,
+// every later tick would ignore its cadence for ever.
+func (w *Worker) takeOwed(kind Kind) bool {
+	_, found := w.owed.LoadAndDelete(kind)
 	return found
 }
 
@@ -761,7 +727,7 @@ func (w *Worker) Tick(ctx context.Context) {
 		// tick already sweeping for a config apply is spent rather than
 		// left to force a second one. `||` is short-circuit and this is
 		// its left operand for exactly that reason.
-		forced := w.takeRefresh(kind) || stale
+		forced := w.takeOwed(kind) || stale
 		// A CHEAP FILTER ON A ROW THAT MAY BE SECONDS OLD, which is all this
 		// has to be: it decides whether taking the guard is worth a round
 		// trip. The row the WORK is decided on is re-read inside — see
@@ -849,13 +815,12 @@ func (w *Worker) visit(ctx context.Context, reg Registration, forced bool, now t
 		// a teardown). Nothing is recorded: a fault written here would
 		// describe as broken a surface being provisioned successfully.
 		//
-		// A FORCED LOOK STAYS OWED. Its ask (a config apply's sweep, a
-		// refresh) was spent on the way here, so dropping it would leave the
-		// card describing the replaced setting for the settled cadence (a
-		// save starts an access sync that takes the lease first). Kept as a
-		// refresh, the next tick asks again.
+		// A FORCED LOOK STAYS OWED. Its ask (a config apply's sweep) was spent
+		// on the way here, so dropping it would leave the card describing the
+		// replaced setting for the settled cadence (a save starts an access
+		// sync that takes the lease first).
 		if forced {
-			w.refreshing.Store(kind, struct{}{})
+			w.owed.Store(kind, struct{}{})
 		}
 		log.InfoContext(ctx, "integration_reconcile_deferred",
 			"integration", kind.String(),

@@ -451,7 +451,7 @@ func TestADraftNamesOnlyWhatTheTabOffers(t *testing.T) {
 	for body, want := range map[string]httpjson.Code{
 		`{"seats": {"owner": {"robots": {"enabled": true}}}}`:                         httpjson.CodeNoSuchSeat,
 		`{"seats": {"nobody": {"robots": {"enabled": true}}}}`:                        httpjson.CodeNoSuchSeat,
-		`{"seats": {"cto": {"github": {"enabled": true}}}}`:                           httpjson.CodeNoSeatAccess,
+		`{"seats": {"cto": {"jira": {"enabled": true}}}}`:                             httpjson.CodeNoSeatAccess,
 		`{"seats": {"cto": {"robots": {"enabled": true, "level": "root"}}}}`:          httpjson.CodeAccessNotOffered,
 		`{"seats": {"cto": {"robots": {"enabled": true, "variable": "ROBOTS_KEY"}}}}`: httpjson.CodeInvalidBody,
 		`{"seats": {"cto": {"robots": {"enabled": true}}}, "sink": "${ROBOTS_KEY}"}`:  httpjson.CodeInvalidBody,
@@ -587,7 +587,7 @@ func TestTheSeatActions(t *testing.T) {
 			}
 		}
 	}
-	for _, path := range []string{"seats/cto/robots/explode", "seats/cto/github/retry"} {
+	for _, path := range []string{"seats/cto/robots/explode", "seats/cto/jira/retry"} {
 		res := s.do(t, http.MethodPost, "/setup/integrations/robots/access/"+path, "", nil)
 		if res.Code != http.StatusNotFound {
 			t.Errorf("POST %s = %d, want 404", path, res.Code)

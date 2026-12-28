@@ -29,6 +29,8 @@ import (
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/gitlet/host"
 	"github.com/crewlet/crewlet/internal/iam"
+	"github.com/crewlet/crewlet/internal/module"
+	"github.com/crewlet/crewlet/internal/module/moduletest"
 	"github.com/crewlet/crewlet/internal/queue/memory"
 	"github.com/crewlet/crewlet/internal/sandbox"
 )
@@ -54,12 +56,22 @@ func drainingAppOn(t *testing.T, rt api.NodeRuntime) *api.App {
 	t.Helper()
 	b := closedPosture()
 	b.API.Auth.AllowedOrigins = []string{"https://ops.example.com"}
+	desk, err := module.Parse([]byte(moduletest.Desk))
+	if err != nil {
+		t.Fatal(err)
+	}
 	a := newApp(t, api.Options{
 		Bootstrap: &b,
 		Runtime:   rt,
 		Inbound: api.Inbound{
-			Secrets:   func() webhooks.Secrets { return webhooks.Secrets{GitHub: "gh-secret"} },
+			Secrets:   func() webhooks.Secrets { return webhooks.Secrets{Jira: "jira-secret"} },
 			Publisher: memory.New(),
+			Modules: webhooks.Modules{
+				Definition: func(connection string) (*module.Definition, bool) { return desk, connection == "desk" },
+				Place:      func(context.Context, string, string, string) (string, bool, error) { return "", false, nil },
+				Keep:       func(context.Context, string, string, string, string) (bool, error) { return false, nil },
+				Address:    func(connection, _ string) string { return "https://crewlet.example.com/webhooks/" + connection },
+			},
 		},
 		// A FAKE OF GITLET WHOSE EVERY HANDLER ANSWERS `served`, on a node of
 		// every role: so a git request the gate lets through reaches a
@@ -113,9 +125,9 @@ var startsWork = []struct {
 	method, path string
 	mounted      bool
 }{
-	{http.MethodPost, "/webhooks/github", true},
+	{http.MethodPost, "/webhooks/desk", true},
 	{http.MethodPost, "/webhooks/slack/ceo", true},
-	{http.MethodGet, "/webhooks/github-app?code=c&state=s", true},
+	{http.MethodGet, "/webhooks/desk?challenge=c", true},
 	{http.MethodGet, "/webhooks/slack-oauth?code=c", true},
 	{http.MethodGet, "/trips/desk?code=c&state=s", false},
 	{http.MethodGet, "/trips/desk/go?state=s", false},

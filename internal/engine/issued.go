@@ -19,7 +19,7 @@ import (
 )
 
 // A seat's credential issued at use (package doc, "Seat credentials issued at
-// use"; ADR-0058): GitHub's installation token (githubtoken.go), what a connected
+// use"; ADR-0058): a Google account's access token (googlecloudtoken.go), what a connected
 // module's vendor issues (moduletoken.go) and the like, named as a `${VAR}`
 // in a seat's `role.mcp_env`, `role.sandbox.env` and setup steps, or
 // `role.sandbox.mcp`. ONE CONTRACT, [seatIssuer]: the shared paths ask the
@@ -33,7 +33,7 @@ import (
 
 // seatIssuer is an integration that issues each of its agents a credential at
 // the moment one of the seat's values names it, rather than sealing one. The
-// engine's wiring for the integration implements it (githubtoken.go), and
+// engine's wiring for the integration implements it (googlecloudtoken.go), and
 // [Engine.seatIssuers] lists every implementation.
 type seatIssuer interface {
 	// kind is the integration that issues: what a waiting value is told it
@@ -65,8 +65,7 @@ type seatIssuer interface {
 
 	// withdrawn reports whether an issue that failed with err is a clear no: an
 	// answer on the issuer's own list of what its vendor refuses a credential
-	// with, by status and the vendor's code (GitHub sends none, so the words of its
-	// message), the vendor's page beside it where it has one. ALL ELSE
+	// with, by status and the vendor's code, the vendor's page beside it where it has one. ALL ELSE
 	// IS NO ANSWER, whatever refusal makes of it: on a no a launch takes the
 	// credential it holds away for its whole job ([launchRenewal.read]).
 	withdrawn(err error) bool
@@ -77,7 +76,7 @@ type seatIssuer interface {
 
 // issuedLives is how long an issuer's credential lasts and how long before its
 // end the holder asks again. An issuer declares its own ([lifeDeclarer]); the
-// rest take [defaultLives], the hour GitHub's and Google's tokens last.
+// rest take [defaultLives], the hour Google's tokens last.
 type issuedLives struct {
 	lifetime, renewBefore time.Duration
 }
@@ -178,8 +177,6 @@ func (e *Engine) seatIssuers(c *Company) []seatIssuer {
 		return e.issuers
 	}
 	return append([]seatIssuer{
-		githubSeatIssuer{issuer: &e.githubIssuer},
-		awsSeatIssuer{issuer: &e.awsIssuer},
 		googleCloudSeatIssuer{engine: e, tokens: &e.googleIssuer},
 	}, e.moduleIssuers(c)...)
 }
@@ -393,7 +390,7 @@ func (e *Engine) seatResolver(
 // copy differs: asked of the box, never remembered. Each token is handed to record
 // BEFORE any file holds it and written nowhere when record refuses, so every
 // capture of the job's sessions is scrubbed of it; the next poll asks again,
-// inside the five minutes an AWS session's renewal leaves. NEVER LOGGED.
+// inside the minutes a credential's renewal leaves. NEVER LOGGED.
 func (e *Engine) refreshRunTokens(
 	ctx context.Context, manager *sandbox.Manager, run sandbox.PendingRun, box sandbox.Sandbox,
 	record sandbox.RecordHanded,

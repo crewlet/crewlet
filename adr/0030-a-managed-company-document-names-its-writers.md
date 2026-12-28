@@ -8,7 +8,6 @@
   - `internal/api/configapi.TestAReloadOfAManagedDocumentIsOpenToEveryCredential`
   - `internal/api/configapi.TestAManagedRefusalComesBeforeTheRequestIsRead`
   - `internal/api/setupapi.TestAManagedDocumentRefusesAConnectBeforeSealing`
-  - `internal/api/setupapi.TestAManagedDocumentRefusesAGitHubAppBeforeGitHubIsAsked`
   - `cmd/crewlet.TestAManagedDocumentRefusesTheOfflineWrites`
 - **Tag-status:** unreleased
 
@@ -42,8 +41,7 @@ document is managed; then the org-chart reach a lead's write is admitted on,
 and only then is the body read. A credential the list does not name is refused
 `403 config_managed`, naming the writers and what to do instead.
 `/setup` asks the same function earlier, before its side effects — a sealed
-credential, a queued vendor teardown, a GitHub App created with a key issued
-once — and the commands that write the store without the API (an offline
+credential, a queued vendor teardown — and the commands that write the store without the API (an offline
 `crewlet config import` or `activate`, `crewlet run -import-company`) present
 no credential at all and are refused by the Tier A that declares the document
 managed; a `-company` bootstrap seed is ignored, loudly. The one reading of the

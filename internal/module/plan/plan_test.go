@@ -342,6 +342,15 @@ func TestAProgramsPlanIsRecorded(t *testing.T) {
 	if text, _ := json.Marshal(kept); strings.Contains(string(text), "Ana") || strings.Contains(string(text), "Great app") {
 		t.Errorf("the log has the reviewer's words: %s", text)
 	}
+	// A LABEL THAT THE LOG DOESN'T TAKE IS LEFT OUT, and what changed is kept.
+	for _, label := range []string{strings.Repeat("a", 65), "Invite ana@example.com", key} {
+		r = planned(t, func(p *ask.Plan) { p.Changes[0].Fields[0].Label = label }).Record()
+		r.HeldCall, r.Turn = "h1", "run-1"
+		kept = accessdomain.GrowthOf(growth.StepAsked, r)
+		if err := kept.Validate(); err != nil || kept.Changes[0].Label != "" || kept.Changes[0].After != "Released" {
+			t.Errorf("under the label %q the log has %+v, %v", label, kept.Changes[0], err)
+		}
+	}
 	// A WORD THAT COULD BE A NAME IS STILL WHAT WAS PUBLISHED.
 	r = planned(t, func(p *ask.Plan) { p.Changes[1].Text = "Thanks" }).Record()
 	if c := accessdomain.GrowthOf(growth.StepAsked, r).Changes[2]; !c.Text || strings.Contains(c.After, "Thanks") {

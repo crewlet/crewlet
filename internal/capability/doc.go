@@ -25,7 +25,7 @@
 // on ([seataccess.GrantPlace]), and the section says how to ask for more, from
 // the tools the seat is offered rather than its snapshot: with request_access
 // where it holds that, else in a message ([YourAccess], ADR-0214), and not at
-// all in a turn that asks nobody ([YourAccessAskingNobody]). What GitHub's app
+// all in a turn that asks nobody ([YourAccessAskingNobody]). What an agent's app
 // holds outside the grant is said but is never a change: it moves with no
 // decision of the seat's.
 //

@@ -51,6 +51,11 @@
 // read as nothing. The program is not told the company's caps, which the engine holds
 // both figures to.
 //
+// A FILE IS NAMED AND NEVER HANDED OVER. Of each that an agent names, the program hears what
+// it is ([call.File]), and its plan says which request has it, by its place in the call
+// ([PlanFile.Place]). The engine finds it each time a call is planned, as the agent and
+// whoever it works for may open it, and reads it as the request leaves.
+//
 // NO ANSWER SHOWS IT A SECRET of the company's, or of an agent the question is about,
 // not even where the vendor sends one back: [call.Withheld] stands in its place. So a
 // program sees that a webhook still carries the secret of today, and never which that
@@ -79,6 +84,14 @@
 //
 // WHAT CHANGED AS ONE WAS SENT AGAIN IS KEPT value by value, each under a name of its own: a
 // pass may be keeping others on another node meanwhile, and neither undoes the other's.
+//
+// # What an event leaves out
+//
+// Some vendors tell that a comment was written, and not what it says. For an event whose file
+// says so, the program looks that up as the company ([Asker.Fetch]), and the event's own
+// entry reads it as `fetched.<path>`. It is asked where the event is routed, off the queue
+// and after the vendor has its answer (internal/notify), so a slow vendor holds up no
+// delivery at the edge. Nothing of it is stored: a delivery handled again asks again.
 //
 // # When it fails
 //

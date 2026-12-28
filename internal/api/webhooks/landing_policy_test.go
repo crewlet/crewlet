@@ -1,7 +1,6 @@
 package webhooks_test
 
 import (
-	"errors"
 	"maps"
 	"net/http/httptest"
 	"slices"
@@ -9,14 +8,13 @@ import (
 	"testing"
 
 	"github.com/crewlet/crewlet/internal/api/pagepolicy"
-	"github.com/crewlet/crewlet/internal/api/webhooks"
 )
 
-// THE TWO LANDING PAGES RUN ONLY THEIR OWN INLINE BLOCKS.
+// A LANDING PAGE RUNS ONLY ITS OWN INLINE BLOCKS.
 //
-// Both are unauthenticated, both render values an arriving browser supplies,
-// and both share an origin with the dashboard, whose operator token sits in
-// localStorage. Each is served under a policy that allows its own style and
+// It is unauthenticated, renders values an arriving browser supplies,
+// and shares an origin with the dashboard, whose operator token sits in
+// localStorage. It is served under a policy that allows its own style and
 // script by hash and nothing else, and nobody may frame it.
 //
 // What is checked is a REAL response against its REAL header: every inline
@@ -24,35 +22,16 @@ import (
 // policy holds no hash that no arrival renders. That is what fails when a block
 // changes without its hash, when a block starts depending on the request, or
 // when a policy is computed from something other than what is served.
-func TestTheLandingPagesAllowExactlyTheirOwnInlineBlocks(t *testing.T) {
+func TestALandingPageAllowsExactlyItsOwnInlineBlocks(t *testing.T) {
 	t.Parallel()
-	// A RECEIVER PER ARRIVAL, each with the flow it is about, and ONE STORE
-	// under all of them: a landing page writes nothing to the store and reads
-	// nothing from it, and a store per arrival was fifteen opens of a real
+	// A RECEIVER PER ARRIVAL and ONE STORE under all of them: a landing page writes nothing to the store and reads
+	// nothing from it, and a store per arrival was an open each of a real
 	// database for pages that never touch one.
 	db := edgeStore(t)
-	arrive := func(flow webhooks.AppCompleter, query string) *httptest.ResponseRecorder {
-		return landingOn(t, newEdgeOn(t, db, func(o *webhooks.Options) { o.AppFlow = flow }), query)
-	}
 	for _, page := range []struct {
 		name     string
 		arrivals map[string]*httptest.ResponseRecorder
 	}{
-		{"github-app", map[string]*httptest.ResponseRecorder{
-			"a created app with an install link": arrive(&stubFlow{
-				seat: "sre-lead", install: "https://github.com/apps/acme-sre-lead/installations/new",
-			}, "code=abc&state=xyz"),
-			"the install arrival": arrive(&stubFlow{}, "installed=sre-lead&installation_id=42"),
-			"a refused creation":  arrive(&stubFlow{seat: "sre-lead", err: errors.New("refused")}, "code=abc&state=xyz"),
-			"a link used again": arrive(&stubFlow{
-				seat: "sre-lead", install: "https://github.com/apps/acme-sre-lead/installations/new",
-				err: toldFlowError{told: "done", err: "used", status: 200, done: true},
-			}, "code=abc&state=xyz"),
-			"GitHub's own refusal":      arrive(&stubFlow{}, "error=access_denied&error_description=No"),
-			"a creation with no code":   arrive(&stubFlow{}, "state=xyz"),
-			"an engine with no flow":    landingOn(t, newEdgeOn(t, db), "code=abc&state=xyz"),
-			"hostile markup in a query": arrive(&stubFlow{}, "installed=<script>alert(1)</script>"),
-		}},
 		{"slack-oauth", map[string]*httptest.ResponseRecorder{
 			"the CLI flow":      getLanding(t, newEdgeOn(t, db), "code=abc&state=ceo"),
 			"the manual flow":   getLanding(t, newEdgeOn(t, db), "code=abc"),

@@ -19,9 +19,12 @@ import {
   repositoryTarget,
   type LinkedApp,
 } from "./codeHosts.ts";
+import { githubHost } from "~/test/codeHost.ts";
 
-const GITHUB: LinkHost = { kind: "github", url: "https://github.com", owners: ["acme"] };
-const ONGITHUB: LinkedApp = { name: "GitHub", vendor: "github" };
+const GITHUB: LinkHost = githubHost(["acme"]);
+const ONGITHUB: LinkedApp = { name: "GitHub", vendor: null, logo: '<svg id="GitHub"/>' };
+/** GitHub in a company that did not connect it. */
+const PUBLIC: LinkedApp = { name: "GitHub", vendor: "github" };
 
 /** A module's code host whose people write its pages so, under its own address. */
 function moduleHost(
@@ -138,7 +141,7 @@ describe("where a bare reference points", () => {
   // Mutation: let a host with no owners take any owner and the first case
   // links.
   test("a host that names no owners, or not this one, links no reference", () => {
-    const bare: LinkHost = { kind: "github", url: "https://github.com" };
+    const bare = githubHost();
     const unlinked = { app: ONGITHUB, href: null };
     expect(referenceTarget("acme/backend", "#", "14", [bare])).toEqual(unlinked);
     expect(referenceTarget("other/backend", "#", "14", [GITHUB])).toEqual(unlinked);
@@ -167,7 +170,7 @@ describe("where a bare reference points", () => {
   });
 
   test("with no code host, a number reads as GitHub's, no other sign names a vendor, and nothing links", () => {
-    expect(referenceTarget("a/b", "#", "1", [])).toEqual({ app: ONGITHUB, href: null });
+    expect(referenceTarget("a/b", "#", "1", [])).toEqual({ app: PUBLIC, href: null });
     expect(referenceTarget("a/b", "!", "1", [])).toBeNull();
     expect(referenceTarget("a/b", "@", "b5362d2", [])).toBeNull();
   });

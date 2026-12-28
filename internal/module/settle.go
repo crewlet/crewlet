@@ -275,7 +275,7 @@ func (r *reader) settle(d *Definition) {
 	r.settleWebhook(d, values)
 	r.settlePeople(d)
 	r.settleFills(d, values)
-	r.settleAccess(d.Agent)
+	r.settleAccess(d)
 	r.settleRevoke(d, values)
 	r.settleGit(d)
 }
@@ -906,6 +906,9 @@ func (r *reader) settleGit(d *Definition) {
 }
 
 func (r *reader) settleWebhook(d *Definition, values map[half]map[string]*held) {
+	for _, a := range r.fetched {
+		a.fail("reads what the program fetched, and only an event has that: write body.fetched for a key of the message's own")
+	}
 	if len(r.accounts) > 0 && !d.SaysWho() {
 		r.accounts[0].fail("names an account, and nothing says which one is an agent's: agent.check needs account")
 	}

@@ -429,7 +429,7 @@ func TestAModulesAddressAnswersATrial(t *testing.T) {
 func TestAModuleNeverTakesABuiltInAddress(t *testing.T) {
 	t.Parallel()
 	company := oneTracker(t)
-	for _, name := range []string{"github", "jira", "confluence", "forge"} {
+	for _, name := range []string{"jira", "confluence", "forge"} {
 		company.made[name] = company.made["tracker"]
 	}
 	e := newEdge(t, company.option)
@@ -445,14 +445,14 @@ func TestAModuleNeverTakesABuiltInAddress(t *testing.T) {
 	}
 
 	trial := oneTracker(t, trackerPing, "  handshakes: {when: {query.mode: subscribe}, echo: query.challenge, unsigned: true}\n")
-	for _, name := range []string{"github", "slack-oauth", "github-app"} {
+	for _, name := range []string{"jira", "slack-oauth", "mcp-oauth"} {
 		trial.made[name] = trial.made["tracker"]
 	}
 	e = newEdge(t, trial.option)
 	for _, c := range []struct{ method, path, allow string }{
-		{http.MethodGet, "/webhooks/github", http.MethodPost},
+		{http.MethodGet, "/webhooks/jira", http.MethodPost},
 		{http.MethodPost, "/webhooks/slack-oauth", "GET, HEAD"},
-		{http.MethodPost, "/webhooks/github-app", "GET, HEAD"},
+		{http.MethodPost, "/webhooks/mcp-oauth", "GET, HEAD"},
 	} {
 		res := httptest.NewRecorder()
 		e.mux.ServeHTTP(res, httptest.NewRequest(c.method, c.path+"?mode=subscribe&challenge=c-1", strings.NewReader("{}")))

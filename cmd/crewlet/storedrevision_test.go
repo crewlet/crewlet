@@ -703,7 +703,6 @@ func TestVendorCommandsReadACompanyFileWithADuplicateUnitKey(t *testing.T) {
 	noBootstrap := filepath.Join(dir, "absent.yaml")
 	for _, args := range [][]string{
 		{"jira", "provision", "-dry-run", "-config", noBootstrap, file},
-		{"github", "provision", "-dry-run", "-config", noBootstrap, file},
 		{"confluence", "provision", "-dry-run", "-config", noBootstrap, file},
 		{"confluence", "resync", "-config", noBootstrap, file},
 		{"confluence", "import", "-dry-run", "-config", noBootstrap, file, dir},

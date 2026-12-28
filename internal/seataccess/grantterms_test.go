@@ -5,7 +5,6 @@ import (
 
 	"github.com/crewlet/crewlet/internal/seataccess"
 
-	_ "github.com/crewlet/crewlet/internal/aws"
 	_ "github.com/crewlet/crewlet/internal/googlecloud"
 )
 
@@ -38,7 +37,7 @@ func TestEveryGrantLaneSaysHowAnAgentReadsItsGrants(t *testing.T) {
 			}
 		}
 	}
-	if grantLanes < 2 {
-		t.Fatalf("%d lanes take grants, want AWS and Google Cloud", grantLanes)
+	if grantLanes < 1 {
+		t.Fatalf("%d lanes take grants, want Google Cloud", grantLanes)
 	}
 }

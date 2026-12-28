@@ -3329,13 +3329,13 @@ test("a person with no contact identity is said to be reached through the dashbo
   });
   expect(
     await screen.findByText(
-      "Reached only through the dashboard: their Slack, GitHub or tracker activity is not attributed to them. Add a contact identity in Structure.",
+      "Reached only through the dashboard: their Slack or tracker activity is not attributed to them. Add a contact identity in Structure.",
     ),
   ).toBeTruthy();
 });
 
 test("a contact key is labelled by the table, and one a newer engine added in sentence case", () => {
-  expect(contactLabel("github_login")).toBe("GitHub login");
+  expect(contactLabel("slack_user_id")).toBe("Slack member id");
   expect(contactLabel("teams_user_id")).toBe("Teams user id");
 });
 

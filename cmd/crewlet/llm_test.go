@@ -788,7 +788,7 @@ func TestNothingIsMintedForAStoreThatWouldRefuseItsAuthor(t *testing.T) {
 	if err := fs.Parse([]string{"-secret-store", "-config", cfg}); err != nil {
 		t.Fatal(err)
 	}
-	companySecrets, err := openCompanyStore(noEnviron, sinks.store, "crewlet github provision")
+	companySecrets, err := openCompanyStore(noEnviron, sinks.store, "crewlet jira provision")
 	if err != nil {
 		t.Fatal(err)
 	}

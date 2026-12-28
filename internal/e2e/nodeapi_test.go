@@ -318,8 +318,6 @@ func wireAPI(
 			Publisher:  backends.Queue,
 			Claims:     backends.Fleet,
 			SettingsAt: e.SettingsAt,
-			AppFlow:    setupSurface.AppFlow(),
-			Recheck:    e,
 			CloudIDs:   e.AtlassianCloudIDs(),
 		},
 		// The shared tick, sped up. It owns the spend rollup (deliberately,

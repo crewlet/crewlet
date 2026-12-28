@@ -47,7 +47,6 @@ const (
 	TransportSlack      Transport = "slack"
 	TransportJira       Transport = "jira"
 	TransportConfluence Transport = "confluence"
-	TransportGitHub     Transport = "github"
 )
 
 // ValidHandle reports whether s is a registry-safe seat handle: lowercase
@@ -90,12 +89,6 @@ type HumanContact struct {
 	// written, as the opaque id Atlassian issues.
 	AtlassianAccountID string `yaml:"atlassian_account_id,omitempty" json:"atlassian_account_id,omitempty"`
 
-	// GitHubLogin is a GitHub username — review requests and sender
-	// attribution. Literal values are lowercased: webhook parsers and
-	// agent-side identity resolution both lowercase logins, so a mixed-case
-	// value here would never match.
-	GitHubLogin string `yaml:"github_login,omitempty" json:"github_login,omitempty"`
-
 	// Accounts are the person's accounts at the company's connected apps, by the
 	// connection's name. One at a connection that is gone, or whose module says
 	// nothing of people or was not read, stands for nobody and is kept.
@@ -128,24 +121,13 @@ func (a PeopleApp) Fold(account string) string {
 	return strings.ToLower(account)
 }
 
-// contactField describes one identity field: what an operator writes, how
-// its literal values are normalised, and where the value lives.
+// contactField describes one identity field: what an operator writes, and where
+// the value lives. Each holds an OPAQUE id (Slack member id, Atlassian account id):
+// nothing says two that differ in case are one account, so none is folded.
 type contactField struct {
 	// key is the config key, so an error names what the operator typed
 	// rather than a Go field name they have never seen.
 	key string
-
-	// lowercase marks a field whose LITERAL values are lowercased, because
-	// two spellings differing only in case are one account:
-	//
-	//   - github_login: GitHub compares logins without
-	//     case, and the engine's webhook parser and identity lookup lowercase,
-	//     so a mixed-case literal would never resolve.
-	//
-	// A ${VAR} reference is exempt and is lowercased after resolution. Unset
-	// for the OPAQUE ids (Slack member id, Atlassian account id): nothing says
-	// two that differ in case are one account.
-	lowercase bool
 
 	// value addresses the field, so normalisation and validation write
 	// through the same table they read through: adding a surface is one
@@ -158,7 +140,6 @@ type contactField struct {
 const (
 	fieldSlackUserID = iota
 	fieldAtlassianAccountID
-	fieldGitHubLogin
 )
 
 // contactFields is every identity a contact can carry, in config order.
@@ -166,7 +147,6 @@ const (
 var contactFields = []contactField{
 	{key: "slack_user_id", value: func(c *HumanContact) *string { return &c.SlackUserID }},
 	{key: "atlassian_account_id", value: func(c *HumanContact) *string { return &c.AtlassianAccountID }},
-	{key: "github_login", lowercase: true, value: func(c *HumanContact) *string { return &c.GitHubLogin }},
 }
 
 // contactTransports is THE transport-to-field table: which field carries a
@@ -184,7 +164,6 @@ var contactTransports = []struct {
 	{TransportSlack, fieldSlackUserID, "Slack"},
 	{TransportJira, fieldAtlassianAccountID, "Jira"},
 	{TransportConfluence, fieldAtlassianAccountID, "Confluence"},
-	{TransportGitHub, fieldGitHubLogin, "GitHub"},
 }
 
 // accountsKey begins the [Identity.Key] of an account at a connection.
@@ -199,7 +178,7 @@ type Identity struct {
 	Transport  Transport
 	ExternalID string
 
-	// Key is where the contact has the account: `github_login`, `accounts.<name>`.
+	// Key is where the contact has the account: `slack_user_id`, `accounts.<name>`.
 	// Two surfaces that know a person by one account share it, and two accounts
 	// that only read alike do not.
 	Key string
@@ -228,7 +207,8 @@ type contactAccount struct {
 	value string
 	set   func(value string)
 
-	// lowercase is [contactField.lowercase], or what the app says of its accounts.
+	// lowercase is [PeopleApp.IgnoreCase]: accounts there that differ in case alone
+	// are one. A ${VAR} reference is exempt, and is lowercased once resolved.
 	lowercase bool
 
 	// as are the identities the account stands for, each still without the
@@ -262,7 +242,7 @@ func (c *HumanContact) all() []contactAccount {
 		if *at == "" {
 			continue
 		}
-		a := contactAccount{key: f.key, path: []any{"contact", f.key}, lowercase: f.lowercase,
+		a := contactAccount{key: f.key, path: []any{"contact", f.key},
 			value: *at, set: func(v string) { *at = v }}
 		for _, t := range contactTransports {
 			if t.field == i {
@@ -435,61 +415,6 @@ type SlackIdentity struct {
 
 // IsZero reports an unconfigured Slack identity.
 func (s SlackIdentity) IsZero() bool { return s == SlackIdentity{} }
-
-// GitHubApp is a seat's own GitHub App, as the running company holds it.
-//
-// ONE APP PER AGENT: an app has exactly one bot identity, derived from its
-// slug, and nothing varies the author. Agents sharing one would act as one
-// account, and an @mention could no longer say which agent is meant.
-//
-// THE APP ITSELF IS WRITTEN BY THE ENGINE, what it may do by a person: GitHub
-// returns its id, slug, key and webhook secret exactly once, at manifest
-// conversion. Enabled, Permissions and Repos are the seat's settings.
-//
-// HOW MUCH IT MAY DO IS [GitHubApp.Permissions], in GitHub's terms, carried by
-// every token and narrowed to Repos. [Role.CodeAccess] is Gitlet's alone.
-type GitHubApp struct {
-	// Enabled is the seat's stored on or off. Off suspends the installation
-	// and keeps the app (D1), and an off seat is issued no token.
-	Enabled bool `yaml:"enabled,omitempty" json:"enabled,omitempty"`
-
-	// Permissions are the App permissions this seat's tokens carry, by
-	// GitHub's key, each `read` or `write`; a key left out is No access.
-	Permissions map[string]string `yaml:"permissions,omitempty" json:"permissions,omitempty"`
-
-	// Repos are the repositories this seat works in, as owner/name. Empty
-	// means every repository the installation covers, which is what the
-	// operator chose when they installed the app.
-	Repos []string `yaml:"repos,omitempty" json:"repos,omitempty"`
-
-	// AppID and AppSlug are the app GitHub created. The SLUG is what the
-	// bot's login derives from, so it is what an @mention resolves through.
-	AppID   int64  `yaml:"app_id,omitempty" json:"app_id,omitempty"`
-	AppSlug string `yaml:"app_slug,omitempty" json:"app_slug,omitempty"`
-
-	// InstallationID is the installation of that app on the organization.
-	// SEPARATE FROM THE APP, because creating one and installing it are two
-	// acts by a person and the second can be a day after the first.
-	InstallationID int64 `yaml:"installation_id,omitempty" json:"installation_id,omitempty"`
-
-	// PrivateKey and WebhookSecret are `${VAR}` POINTERS at the company's
-	// secret store, never values. GitHub returns each once and reissues neither.
-	//
-	// THE WEBHOOK SECRET IS THE APP'S OWN, which is why it is here rather
-	// than read off `integrations.github`: that one belongs to a different
-	// app, or to no app at all in a company that only ever created
-	// per-agent ones, and verifying against it refused every delivery from
-	// every agent while GitHub's own hook page showed the app healthy.
-	PrivateKey    string `yaml:"private_key,omitempty" json:"private_key,omitempty"`
-	WebhookSecret string `yaml:"webhook_secret,omitempty" json:"webhook_secret,omitempty"`
-}
-
-// Held reports a seat whose app exists and is installed, which is the only
-// state its credentials can be minted from.
-func (g *GitHubApp) Held() bool {
-	return g != nil && g.AppID != 0 && g.InstallationID != 0 &&
-		strings.TrimSpace(g.PrivateKey) != ""
-}
 
 // RoleSandboxMCP is which of the seat's MCP servers the harness gets.
 //
@@ -860,19 +785,6 @@ type Role struct {
 
 	Slack SlackIdentity `yaml:"slack,omitempty" json:"slack,omitzero"`
 
-	// GitHub is this seat's own GitHub App, beside its chat identity: an
-	// agent acts as ITSELF at the code host, and the app says which account.
-	//
-	// It lives on the runtime seat because the company DOCUMENT no longer
-	// carries seats: a fact about a seat kept elsewhere is invisible to the
-	// running company (the bot-login registry, missing-app report and webhook
-	// secret index would each see no apps).
-	//
-	// A POINTER, because an absent block and an empty one differ: nil is a
-	// seat with no app yet; a block whose app is not installed is a real,
-	// reportable half-built record. See [GitHubApp.Held].
-	GitHub *GitHubApp `yaml:"github,omitempty" json:"github,omitempty"`
-
 	// Project and Space are this seat's tracker and knowledge IDENTITY:
 	// where inbound activity with no better recipient routes, and where the
 	// seat files its work. Meaningful for a root-level seat; for a
@@ -890,7 +802,7 @@ type Role struct {
 	// review or full_access — or empty where the document says nothing.
 	//
 	// GITLET'S TIER ALONE: it caps what the seat may do on Gitlet and reaches
-	// nothing at a vendor; GitHub reads role.integrations.github.permissions.
+	// nothing at a vendor.
 	//
 	// WHAT WAS WRITTEN, never a default: Gitlet reads silence as read_only
 	// through its one reading (config.RoleCode.AccessOrDefault), so a default
@@ -1014,9 +926,9 @@ func (r *Role) ResolvedEmail(lookup EnvLookup) string {
 // refusal's field): chat apps under `integrations:`, `project` and `space`
 // top-level.
 //
-// [Role.CodeAccess] and [Role.GitHub] are refused on a human seat by the
+// [Role.CodeAccess] is refused on a human seat by the
 // config layer as an ADMISSION rule, not here: nothing running depends on
-// either, so a stored revision carrying one must still apply, and a later
+// it, so a stored revision carrying one must still apply, and a later
 // build may relax the rule without refusing what its newer peer admitted.
 func (r *Role) humanForbidden() []string {
 	fields := []struct {

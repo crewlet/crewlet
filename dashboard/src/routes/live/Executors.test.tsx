@@ -57,6 +57,7 @@ import type {
 } from "~/protocol/index.ts";
 import { DICTATION_OPEN } from "~/lib/dictation/source.ts";
 import { notRunningWords } from "./browser/words.ts";
+import { githubHost } from "~/test/codeHost.ts";
 import { healthFrame } from "~/test/health.ts";
 import { withDerived } from "~/test/org.ts";
 import { afterMicrotasks, settled } from "~/test/settle.ts";
@@ -819,7 +820,7 @@ test("a parked run's question heads the banner and its dialog reads the context 
         }),
       ],
     },
-    link_hosts: { hosts: [{ kind: "github", url: "https://github.com", owners: ["acme"] }] },
+    link_hosts: { hosts: [githubHost(["acme"])] },
     turn: { turn_id: "turn-1", events: [] },
   });
   await settle();
@@ -1119,7 +1120,7 @@ test("a parked run's question opens only what the dashboard built", async () => 
       ],
     },
     turn: { turn_id: "turn-1", events: [] },
-    link_hosts: { hosts: [{ kind: "github", url: "https://github.com", owners: ["acme"] }] },
+    link_hosts: { hosts: [githubHost(["acme"])] },
   });
   await settle();
   const banner = document.querySelector(".run-awaiting") as HTMLElement;

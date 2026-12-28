@@ -7,7 +7,7 @@ import (
 	"github.com/crewlet/crewlet/internal/api/httpjson"
 )
 
-// The six endpoints. Each is the same five steps — read, answer readiness,
+// The endpoints. Each is the same five steps — read, answer readiness,
 // AUTHENTICATE, parse, accept — differing in credential and event name. Written
 // out, not table-driven: what varies is the part worth reading.
 //
@@ -19,71 +19,6 @@ import (
 //
 // Two parse first and must: Slack reads `type` for readiness and the
 // unsigned url_verification handshake, Forge reads `eventType` for readiness.
-
-func (r *Receiver) github(w http.ResponseWriter, req *http.Request) {
-	// PER SEAT WHEN ADDRESSED TO ONE, whose app signs with a secret of its
-	// own. Empty for a single app serving a whole organisation, which names
-	// no seat and must still be accepted.
-	handle := req.PathValue("handle")
-
-	raw, ok := r.body(w, req)
-	if !ok {
-		return
-	}
-	event := headerOr(req, "X-GitHub-Event", "unknown")
-	if !r.serving(w, "github", event) {
-		return
-	}
-	v, ok := r.authenticate(w, "github", githubSecret(r.secrets(), handle),
-		req.Header.Get("X-Hub-Signature-256"), raw, signed(verifyGitHub))
-	if !ok {
-		return
-	}
-	body, ok := parseBody(w, raw)
-	if !ok {
-		return
-	}
-	r.accept(w, req, v, delivery{
-		source:  "github",
-		label:   "webhook:" + event,
-		summary: githubSummary(event, body),
-		body:    body,
-		raw:     raw,
-		// GitHub sends a uuid of the event, the same on every retry and
-		// on a redelivery an operator triggers from the provider UI.
-		// Without it every one of those woke the seat again.
-		//
-		// AND THE SAME AT EVERY HOOK it is sent to: a repository that five
-		// agents' apps are installed on makes five deliveries under one
-		// id, of which the first wakes everybody the event is for.
-		key:      req.Header.Get("X-GitHub-Delivery"),
-		shared:   true,
-		remember: true,
-		handle:   handle,
-		headers:  safeHeaders(req.Header),
-	}, statusOK)
-}
-
-// githubSecret is what a delivery to this path could have been signed with.
-//
-// THE SEAT'S OWN APP FIRST: an agent's app has its own signing secret.
-// Checking its deliveries against `integrations.github.webhook_secret` uses a
-// DIFFERENT app's key, or nothing in a company of per-agent apps: every
-// delivery 503s while GitHub's hook page shows the app healthy.
-//
-// THE ORGANIZATION'S OTHERWISE: an organization-wide app pointed at a seat has
-// only the organization's secret.
-//
-// Empty when neither is set: [Receiver.authenticate] answers 503, never
-// "nothing to verify".
-func githubSecret(s Secrets, handle string) string {
-	if handle != "" {
-		if secret := s.GitHubSeat[handle]; secret != "" {
-			return secret
-		}
-	}
-	return s.GitHub
-}
 
 func (r *Receiver) jira(w http.ResponseWriter, req *http.Request) {
 	raw, ok := r.body(w, req)

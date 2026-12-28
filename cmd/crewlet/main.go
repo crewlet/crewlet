@@ -286,7 +286,7 @@ func runIn(inv invocation, args []string, stdout, stderr io.Writer) (err error) 
 	case "email-worker":
 		// The literal is mailserver.WorkerCommand, held together as mcp-relay's.
 		return mailserver.RunWorker(rest)
-	case "github", "jira", "slack", "confluence":
+	case "jira", "slack", "confluence":
 		return runIntegration(inv, cmd, rest, stdout, stderr)
 	default:
 		usage(stderr)
@@ -404,7 +404,6 @@ Usage:
                               program in
   crewlet email-worker        Not for people: the walled-off process that takes emails in
                               for the engine, opens one, or takes one to another mail server
-  crewlet github <cmd>        Report a GitHub deployment's seat accounts and hook it
   crewlet jira <cmd>          Report a Jira instance's seat accounts and projects
   crewlet slack <cmd>         Retired: each agent's Slack app is the reconcile loop's
   crewlet confluence <cmd>    Register the inbound hooks; publish markdown and tool skills into spaces
@@ -2375,8 +2374,6 @@ func serveAPI(ctx context.Context, boot *config.Bootstrap, e *engine.Engine,
 			Claims:     e.Backends().Fleet,
 			SettingsAt: e.SettingsAt,
 			Deliveries: e.Backends().Fleet,
-			AppFlow:    setupSurface.AppFlow(),
-			Recheck:    e,
 			CloudIDs:   e.AtlassianCloudIDs(),
 			// Each agent's Slack install, finished here when Slack returns the
 			// browser; the object the setup surface mints links with.
@@ -3143,7 +3140,7 @@ func (w engineConfigWriter) Apply(ctx context.Context, patch []byte, summary str
 	by iam.Actor) error {
 
 	_, err := w.surface.Apply(ctx, configapi.ApplyRequest{
-		Patch: patch, Summary: summary, By: by, Engine: true,
+		Patch: patch, Summary: summary, By: by,
 	})
 	return err
 }
@@ -3154,7 +3151,7 @@ func (w engineConfigWriter) Disconnect(ctx context.Context, kind integration.Kin
 	by iam.Actor) ([]string, error) {
 
 	done, err := w.surface.Disconnect(ctx, configapi.DisconnectRequest{
-		Kind: string(kind), Summary: summary, By: by, Engine: true,
+		Kind: string(kind), Summary: summary, By: by,
 	})
 	return done.SeatsOff, err
 }
@@ -3185,7 +3182,7 @@ func (w engineConfigWriter) SetSeat(
 	ctx context.Context, handle string, body []byte, summary string, by iam.Actor,
 ) error {
 	_, err := w.surface.ApplyEntity(ctx, configapi.ApplyEntityRequest{
-		Kind: "roles", ID: handle, Body: body, Summary: summary, By: by, Engine: true,
+		Kind: "roles", ID: handle, Body: body, Summary: summary, By: by,
 	})
 	return err
 }

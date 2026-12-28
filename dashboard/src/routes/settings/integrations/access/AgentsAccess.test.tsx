@@ -44,7 +44,6 @@ import {
   metaAdsIdentityAnswer,
   storefrontAnswer,
   appleAdsAnswer,
-  awsAnswer,
   hubAnswer,
   robotsAnswer,
   robotsGrantsAnswer,
@@ -53,7 +52,7 @@ import {
   PAGER,
   pagerAnswer,
   depotAnswer,
-  githubAnswer,
+  harborAnswer,
   googleCloudAnswer,
   jiraAnswer,
   neutralAnswer,
@@ -660,10 +659,10 @@ test("a reader who may not change access gets the reading and no control", () =>
   expect(screen.queryByRole("button", { name: "Rotate credential" })).toBeNull();
 });
 
-test("GitHub's permissions are edited in GitHub's own words, in a dialog", async () => {
-  draw(githubAnswer());
-  fireEvent.click(screen.getByRole("button", { name: "Edit QA's GitHub permissions" }));
-  const dialog = await screen.findByRole("dialog", { name: "QA's GitHub permissions" });
+test("Harbor's permissions are edited in the vendor's own words, in a dialog", async () => {
+  draw(harborAnswer());
+  fireEvent.click(screen.getByRole("button", { name: "Edit QA's Harbor permissions" }));
+  const dialog = await screen.findByRole("dialog", { name: "QA's Harbor permissions" });
   const contents = within(dialog).getByRole("radiogroup", { name: "QA's Contents permission" });
   fireEvent.click(within(contents).getByRole("radio", { name: "Read and write" }));
   fireEvent.click(within(dialog).getByRole("button", { name: "Done" }));
@@ -695,9 +694,9 @@ test("a module's permissions are edited in the same dialog, and a closed one say
 // that is changed in place, so a reader sees they can be edited; a read-only
 // tab draws the count alone. Mutation: drop the pencil, or draw it read-only.
 test("an agent's permissions are a count beside a pencil that edits them, and read-only draws neither", () => {
-  draw(githubAnswer());
+  draw(harborAnswer());
   expect(screen.getByText("6 permissions")).toBeTruthy();
-  const edit = screen.getByRole("button", { name: "Edit QA's GitHub permissions" });
+  const edit = screen.getByRole("button", { name: "Edit QA's Harbor permissions" });
   expect(glyphIn(edit)).toBe(PENCIL);
   fireEvent.keyDown(document.body, { key: "Tab" });
   act(() => edit.focus());
@@ -707,22 +706,22 @@ test("an agent's permissions are a count beside a pencil that edits them, and re
   act(() => edit.blur());
   expect((edit as HTMLButtonElement).disabled).toBe(false);
   cleanup();
-  draw(githubAnswer(), { readOnly: OPERATOR_MANAGED });
+  draw(harborAnswer(), { readOnly: OPERATOR_MANAGED });
   expect(screen.getByText("6 permissions")).toBeTruthy();
   expect(screen.queryByRole("button", { name: /permissions$/ })).toBeNull();
-  const table = screen.getByRole("table", { name: "Agents on GitHub" });
+  const table = screen.getByRole("table", { name: "Agents on Harbor" });
   expect([...table.querySelectorAll("svg")].map((g) => g.innerHTML)).not.toContain(PENCIL);
 });
 
 // THE PENCIL IS HELD WHERE THE COUNT'S BUTTON WAS: an agent that has left and
 // a tab nobody here may change. An agent that is off holds no access to edit.
 test("the permissions pencil is held for an agent that is gone and on a held tab, and absent while off", () => {
-  const data = githubAnswer();
-  data.seats.push(seat("pm", "PM", { github: offLane() }));
+  const data = harborAnswer();
+  data.seats.push(seat("pm", "PM", { harbor: offLane() }));
   data.seats.push({
     ...seat("ops", "Ops", {
-      github: onLane({
-        variable: "GITHUB_APP_KEY_OPS",
+      harbor: onLane({
+        variable: "HARBOR_KEY_OPS",
         desired: { enabled: true, permissions: { contents: "read" } },
       }),
     }),
@@ -730,13 +729,13 @@ test("the permissions pencil is held for an agent that is gone and on a held tab
   });
   draw(data);
   const held = (who: string) =>
-    (screen.getByRole("button", { name: `Edit ${who}'s GitHub permissions` }) as HTMLButtonElement)
+    (screen.getByRole("button", { name: `Edit ${who}'s Harbor permissions` }) as HTMLButtonElement)
       .disabled;
   expect(held("QA")).toBe(false);
-  expect(screen.queryByRole("button", { name: "Edit PM's GitHub permissions" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Edit PM's Harbor permissions" })).toBeNull();
   expect(held("Ops")).toBe(true);
   cleanup();
-  draw(githubAnswer(), { held: "Admins change an agent's access." });
+  draw(harborAnswer(), { held: "Admins change an agent's access." });
   expect(held("QA")).toBe(true);
 });
 
@@ -803,8 +802,8 @@ test("an agent's details say when it was checked and when its access was last ap
 // THE APP'S PERMISSIONS ARE A CEILING TOKENS ARE NARROWED FROM, so one the
 // grant lacks is said under the row, and widening the draft quiets it.
 test("a permission the agent's app holds past its grant is said under the row", () => {
-  const data = githubAnswer();
-  const qa = data.seats[0]!.lanes.github!;
+  const data = harborAnswer();
+  const qa = data.seats[0]!.lanes.harbor!;
   qa.observed.ceiling = { ...qa.observed.ceiling, workflows: "write" };
   draw(data);
   expect(
@@ -1271,21 +1270,21 @@ test("several old credentials are counted, each with its date, and one is said b
 // lane's words for none, beside a pencil where entries are chosen and a plus
 // where none is. Mutation: draw the inline picker again, or swap the glyphs.
 test("an agent's repositories read as chips beside a pencil, or the lane's words beside a plus", () => {
-  const data = githubAnswer();
+  const data = harborAnswer();
   data.seats.push(
     seat("pm", "PM", {
-      github: onLane({
-        variable: "GITHUB_APP_KEY_PM",
+      harbor: onLane({
+        variable: "HARBOR_KEY_PM",
         desired: { enabled: true, permissions: { contents: "read" } },
       }),
     }),
   );
   draw(data);
-  const edit = screen.getByRole("button", { name: "Edit QA's GitHub repositories" });
+  const edit = screen.getByRole("button", { name: "Edit QA's Harbor repositories" });
   expect(within(cellWith("acme/backend")).getAllByRole("button")).toEqual([edit]);
   expect(glyphIn(edit)).toBe(PENCIL);
   expect(screen.getByText("All installed repositories")).toBeTruthy();
-  expect(glyphIn(screen.getByRole("button", { name: "Choose PM's GitHub repositories" }))).toBe(
+  expect(glyphIn(screen.getByRole("button", { name: "Choose PM's Harbor repositories" }))).toBe(
     PLUS,
   );
   expect(screen.queryByRole("combobox")).toBeNull();
@@ -1295,9 +1294,9 @@ test("an agent's repositories read as chips beside a pencil, or the lane's words
 // THE DIALOG TICKS FROM WHAT THE INSTALLATION REACHES, and what it changes
 // waits in the unsaved bar for the review like any other change.
 test("the repositories dialog lists what the installation reaches, and a choice waits for review", async () => {
-  draw(githubAnswer());
-  fireEvent.click(screen.getByRole("button", { name: "Edit QA's GitHub repositories" }));
-  const dialog = await screen.findByRole("dialog", { name: "QA's GitHub repositories" });
+  draw(harborAnswer());
+  fireEvent.click(screen.getByRole("button", { name: "Edit QA's Harbor repositories" }));
+  const dialog = await screen.findByRole("dialog", { name: "QA's Harbor repositories" });
   expect(within(dialog).getAllByRole("checkbox")).toHaveLength(3);
   const box = (name: string) => within(dialog).getByRole("checkbox", { name }) as HTMLInputElement;
   expect(box("acme/backend").checked).toBe(true);
@@ -1326,26 +1325,26 @@ test("the repositories dialog lists what the installation reaches, and a choice 
   fireEvent.click(screen.getByRole("button", { name: "Review changes" }));
   await waitFor(() => expect(calls.plan).toHaveLength(1));
   expect(calls.plan[0]).toMatchObject({
-    seats: { qa: { github: { scope: ["acme/backend", "acme/frontend"] } } },
+    seats: { qa: { harbor: { scope: ["acme/backend", "acme/frontend"] } } },
   });
 });
 
 // ALL INSTALLED REPOSITORIES IS A CHOICE OF ITS OWN, and choosing it clears
 // the picks: the row then reads it beside a plus, and the review sends none.
 test("choosing all installed repositories clears the picks", async () => {
-  draw(githubAnswer());
-  fireEvent.click(screen.getByRole("button", { name: "Edit QA's GitHub repositories" }));
-  const dialog = await screen.findByRole("dialog", { name: "QA's GitHub repositories" });
+  draw(harborAnswer());
+  fireEvent.click(screen.getByRole("button", { name: "Edit QA's Harbor repositories" }));
+  const dialog = await screen.findByRole("dialog", { name: "QA's Harbor repositories" });
   fireEvent.click(within(dialog).getByRole("radio", { name: "All installed repositories" }));
   expect(within(dialog).queryByRole("checkbox")).toBeNull();
   fireEvent.click(within(dialog).getByRole("button", { name: "Done" }));
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   expect(screen.getByText("All installed repositories")).toBeTruthy();
-  const choose = screen.getByRole("button", { name: "Choose QA's GitHub repositories" });
+  const choose = screen.getByRole("button", { name: "Choose QA's Harbor repositories" });
   expect(glyphIn(choose)).toBe(PLUS);
   // OPENED AGAIN, focus starts on the choice that holds, not the one under it.
   fireEvent.click(choose);
-  const again = await screen.findByRole("dialog", { name: "QA's GitHub repositories" });
+  const again = await screen.findByRole("dialog", { name: "QA's Harbor repositories" });
   const all = within(again).getByRole("radio", { name: "All installed repositories" });
   expect((all as HTMLInputElement).checked).toBe(true);
   await waitFor(() => expect(document.activeElement).toBe(all));
@@ -1353,19 +1352,19 @@ test("choosing all installed repositories clears the picks", async () => {
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   fireEvent.click(screen.getByRole("button", { name: "Review changes" }));
   await waitFor(() => expect(calls.plan).toHaveLength(1));
-  expect(calls.plan[0]).toMatchObject({ seats: { qa: { github: { scope: [] } } } });
+  expect(calls.plan[0]).toMatchObject({ seats: { qa: { harbor: { scope: [] } } } });
 });
 
 // A LONG LIST IS SEARCHED, and a connection that lists its reach offers
 // nothing outside it: a name it does not list matches nothing and cannot be
 // added. Mutation: offer the add on a closed lane and this goes red.
 test("a long repository list is searched, and offers only what the installation reaches", async () => {
-  const data = githubAnswer();
+  const data = harborAnswer();
   const many = Array.from({ length: 12 }, (_, i) => `example/service-${i + 1}`);
   data.options[0] = { ...data.options[0]!, scope: ["acme/backend", ...many] };
   draw(data);
-  fireEvent.click(screen.getByRole("button", { name: "Edit QA's GitHub repositories" }));
-  const dialog = await screen.findByRole("dialog", { name: "QA's GitHub repositories" });
+  fireEvent.click(screen.getByRole("button", { name: "Edit QA's Harbor repositories" }));
+  const dialog = await screen.findByRole("dialog", { name: "QA's Harbor repositories" });
   expect(within(dialog).getAllByRole("checkbox")).toHaveLength(13);
   const find = within(dialog).getByRole("searchbox", { name: "Find a repository" });
   await waitFor(() => expect(document.activeElement).toBe(find));
@@ -1380,12 +1379,12 @@ test("a long repository list is searched, and offers only what the installation 
 // THE CONTROL IS HELD WHERE THE INLINE FIELD WAS: an agent that is gone, and
 // a held tab; a read-only tab draws the choice alone, and an off agent none.
 test("the repositories control is held for an agent that is gone and on a held tab, and absent read-only or off", () => {
-  const data = githubAnswer();
-  data.seats.push(seat("pm", "PM", { github: offLane() }));
+  const data = harborAnswer();
+  data.seats.push(seat("pm", "PM", { harbor: offLane() }));
   data.seats.push({
     ...seat("ops", "Ops", {
-      github: onLane({
-        variable: "GITHUB_APP_KEY_OPS",
+      harbor: onLane({
+        variable: "HARBOR_KEY_OPS",
         desired: {
           enabled: true,
           permissions: { contents: "read" },
@@ -1398,16 +1397,16 @@ test("the repositories control is held for an agent that is gone and on a held t
   draw(data);
   const held = (name: string) =>
     (screen.getByRole("button", { name }) as HTMLButtonElement).disabled;
-  expect(held("Edit QA's GitHub repositories")).toBe(false);
-  expect(screen.queryByRole("button", { name: "Choose PM's GitHub repositories" })).toBeNull();
-  expect(held("Edit Ops's GitHub repositories")).toBe(true);
+  expect(held("Edit QA's Harbor repositories")).toBe(false);
+  expect(screen.queryByRole("button", { name: "Choose PM's Harbor repositories" })).toBeNull();
+  expect(held("Edit Ops's Harbor repositories")).toBe(true);
   cleanup();
-  draw(githubAnswer(), { held: "Admins change an agent's access." });
-  expect(held("Edit QA's GitHub repositories")).toBe(true);
+  draw(harborAnswer(), { held: "Admins change an agent's access." });
+  expect(held("Edit QA's Harbor repositories")).toBe(true);
   cleanup();
-  draw(githubAnswer(), { readOnly: OPERATOR_MANAGED });
+  draw(harborAnswer(), { readOnly: OPERATOR_MANAGED });
   expect(within(cellWith("acme/backend")).queryByRole("button")).toBeNull();
-  expect(screen.queryByRole("button", { name: /GitHub repositories$/ })).toBeNull();
+  expect(screen.queryByRole("button", { name: /Harbor repositories$/ })).toBeNull();
 });
 
 // WHERE NO ENTRY REACHES NOTHING the empty list is no choice to offer, so the
@@ -1534,22 +1533,22 @@ test("an app is chosen by its name, its IDs quiet beside it", async () => {
   });
 });
 
-// AN OPEN CONNECTION LISTS NOT ALL IT REACHES (a GitHub installation on every
+// AN OPEN CONNECTION LISTS NOT ALL IT REACHES (an app installed on every
 // repository, a module that lists no projects), so its picker takes a
 // typed entry. The tab once keyed its scope on the list alone and never read
 // scope_open, so neither drew a picker. Mutation: drop the open branch and
 // both go red.
 test.each([
   {
-    vendor: "GitHub",
+    vendor: "Harbor",
     answer: () => {
-      const data = githubAnswer();
+      const data = harborAnswer();
       data.options[0] = { ...data.options[0]!, scope: undefined, scope_open: true };
       return data;
     },
-    who: "QA's GitHub repositories",
+    who: "QA's Harbor repositories",
     typed: "acme/web",
-    sent: { qa: { github: { scope: ["acme/backend", "acme/web"] } } },
+    sent: { qa: { harbor: { scope: ["acme/backend", "acme/web"] } } },
   },
   {
     vendor: "Depot",
@@ -1578,12 +1577,12 @@ test.each([
 // A PICKER WITH NOTHING TO OFFER SAYS WHY in its place: the list could not be
 // read, which says nothing about what exists, or it was read and holds none.
 test("a scope list that could not be read, or holds nothing, says so in place of a picker", () => {
-  const data = githubAnswer();
-  data.seats[0]!.lanes.github!.desired.scope = [];
+  const data = harborAnswer();
+  data.seats[0]!.lanes.harbor!.desired.scope = [];
   data.options[0] = { ...data.options[0]!, scope: undefined, scope_live: false };
   const { redraw } = draw(data);
   expect(screen.getByText("Crewlet could not read your repositories")).toBeTruthy();
-  expect(screen.queryByRole("button", { name: /QA's GitHub repositories$/ })).toBeNull();
+  expect(screen.queryByRole("button", { name: /QA's Harbor repositories$/ })).toBeNull();
   redraw({ ...data, options: [{ ...data.options[0]!, scope_live: true }] });
   expect(screen.getByText("No repositories to choose from")).toBeTruthy();
 });
@@ -1591,11 +1590,11 @@ test("a scope list that could not be read, or holds nothing, says so in place of
 // A LANE WHERE AN EMPTY SCOPE REACHES NOTHING holds an agent turned on with
 // none at the review, and says under its row what to choose.
 test("an agent turned on with no scope where none reaches nothing is held at the review", () => {
-  const data = githubAnswer();
+  const data = harborAnswer();
   data.options[0] = { ...data.options[0]!, scope_required: true };
-  data.seats.push(seat("pm", "PM", { github: offLane() }));
+  data.seats.push(seat("pm", "PM", { harbor: offLane() }));
   draw(data);
-  fireEvent.click(screen.getByRole("switch", { name: "PM on GitHub" }));
+  fireEvent.click(screen.getByRole("switch", { name: "PM on Harbor" }));
   expect(
     screen.getByText(
       "Not in any repository yet, so it can reach nothing. Choose its repositories.",
@@ -1611,20 +1610,20 @@ test("an agent turned on with no scope where none reaches nothing is held at the
 // reaches nothing and the list was read just now, so it shows in the review
 // like any other change. A seat turned on anywhere else takes nothing.
 test("an agent turned on where one entry is all there is takes it", async () => {
-  const data = githubAnswer();
+  const data = harborAnswer();
   data.options[0] = { ...data.options[0]!, scope: ["acme/backend"], scope_required: true };
-  data.seats.push(seat("pm", "PM", { github: offLane() }));
+  data.seats.push(seat("pm", "PM", { harbor: offLane() }));
   draw(data);
-  fireEvent.click(screen.getByRole("switch", { name: "PM on GitHub" }));
+  fireEvent.click(screen.getByRole("switch", { name: "PM on Harbor" }));
   fireEvent.click(screen.getByRole("button", { name: "Review changes" }));
   await waitFor(() => expect(calls.plan).toHaveLength(1));
   expect(calls.plan[0]).toMatchObject({
-    seats: { pm: { github: { enabled: true, scope: ["acme/backend"] } } },
+    seats: { pm: { harbor: { enabled: true, scope: ["acme/backend"] } } },
   });
   cleanup();
   calls.plan = [];
   draw({ ...data, options: [{ ...data.options[0]!, scope: ["a/b", "a/c"] }] });
-  fireEvent.click(screen.getByRole("switch", { name: "PM on GitHub" }));
+  fireEvent.click(screen.getByRole("switch", { name: "PM on Harbor" }));
   expect(screen.getByRole("button", { name: "Review changes" }).getAttribute("aria-disabled")).toBe(
     "true",
   );
@@ -1732,48 +1731,18 @@ test("a cloud agent turned on with no project is held at the review", () => {
   expect(review.getAttribute("aria-disabled")).toBe("true");
 });
 
-// AN AWS SEAT IS AN IAM ROLE WITH CREDENTIALS NOBODY HOLDS: the details name
-// the role, the level, credentials issued for 15 minutes at use, and the two
-// files Crewlet puts in the box for the CLI's crewlet profile. Nothing rotates.
-test("an AWS seat's details name its role, 15-minute credentials and the CLI's crewlet profile", () => {
-  draw(awsAnswer());
-  details("SRE", "AWS");
-  const facts = within(document.querySelector<HTMLElement>('dl[aria-label="SRE on AWS"]')!);
-  expect(facts.getByText("crewlet/acme/seat/crewlet-sre-7c2e")).toBeTruthy();
-  expect(facts.getByText("Permissions policies")).toBeTruthy();
-  expect(facts.getByText("Operate")).toBeTruthy();
-  expect(facts.getByText("AWS_CREDENTIALS_SRE").parentElement!.textContent).toBe(
-    "AWS_CREDENTIALS_SRE, issued for 15 minutes at a time, at use",
-  );
-  expect(facts.getByText("Live, AWS MCP Server, one per agent")).toBeTruthy();
-  const box = facts.getByText(".aws/config and .aws/crewlet-credentials.json");
-  expect(box.parentElement!.textContent).toBe(
-    ".aws/config and .aws/crewlet-credentials.json. AWS CLI configuration provided in ~/.aws/config as the profile crewlet, so commands use --profile crewlet; the AWS CLI v2 must be in the box image",
-  );
-  expect(screen.queryByRole("button", { name: "Rotate credential" })).toBeNull();
-});
-
-// AWS APPLYING A NEW ROLE IS NOT A PERSON'S STEP: it reads as the tool
+// A VENDOR APPLYING A CHANGE IS NOT A PERSON'S STEP: it reads as the tool
 // waiting, in the engine's words, and never as Needs you.
-test("an AWS seat waiting on AWS says so in its tool, never Needs you", () => {
-  draw(awsAnswer({ tool: "waiting", tool_reason: "AWS is still applying the change" }));
+test("a seat waiting on its vendor says so in its tool, never Needs you", () => {
+  draw(googleCloudAnswer({ tool: "waiting", tool_reason: "Google is still applying the change" }));
   expect(screen.queryByText("Needs you")).toBeNull();
-  details("SRE", "AWS");
-  const facts = within(document.querySelector<HTMLElement>('dl[aria-label="SRE on AWS"]')!);
+  details("SRE", "Google Cloud");
+  const facts = within(
+    document.querySelector<HTMLElement>('dl[aria-label="SRE on Google Cloud"]')!,
+  );
   expect(
-    facts.getByText("Waiting: AWS is still applying the change, AWS MCP Server, one per agent"),
-  ).toBeTruthy();
-});
-
-// TURNING AN AWS SEAT OFF DENIES IT EVERYTHING AND KEEPS ITS ROLE, so it stops
-// within the time the live run measured and comes back as itself.
-test("turning an AWS seat off says it is denied everything within about 2 minutes, role kept", async () => {
-  draw(awsAnswer());
-  fireEvent.click(screen.getByRole("switch", { name: "SRE on AWS" }));
-  fireEvent.click(screen.getByRole("button", { name: "Review changes" }));
-  expect(
-    await screen.findByText(
-      /Crewlet attaches AWS's deny-all policy to the agent's role and detaches its level policies, so it stops within about 2 minutes of saving/,
+    facts.getByText(
+      "Waiting: Google is still applying the change, Google Cloud MCP servers, one set per agent",
     ),
   ).toBeTruthy();
 });
@@ -1936,15 +1905,15 @@ test("tells Ask Crewlet the tab's draft, the row not saved yet first, and nothin
 // other way than the update path the dialogs call, and the two differ.
 test("a change Ask Crewlet proposes reaches the review as the dialogs' own change", async () => {
   setFramePage(INTEGRATION_PAGE);
-  draw(githubAnswer());
-  fireEvent.click(screen.getByRole("button", { name: "Edit QA's GitHub permissions" }));
-  let dialog = await screen.findByRole("dialog", { name: "QA's GitHub permissions" });
+  draw(harborAnswer());
+  fireEvent.click(screen.getByRole("button", { name: "Edit QA's Harbor permissions" }));
+  let dialog = await screen.findByRole("dialog", { name: "QA's Harbor permissions" });
   const workflows = within(dialog).getByRole("radiogroup", { name: "QA's Workflows permission" });
   fireEvent.click(within(workflows).getByRole("radio", { name: "Read and write" }));
   fireEvent.click(within(dialog).getByRole("button", { name: "Done" }));
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-  fireEvent.click(screen.getByRole("button", { name: "Edit QA's GitHub repositories" }));
-  dialog = await screen.findByRole("dialog", { name: "QA's GitHub repositories" });
+  fireEvent.click(screen.getByRole("button", { name: "Edit QA's Harbor repositories" }));
+  dialog = await screen.findByRole("dialog", { name: "QA's Harbor repositories" });
   fireEvent.click(within(dialog).getByRole("checkbox", { name: "acme/frontend" }));
   fireEvent.click(within(dialog).getByRole("button", { name: "Done" }));
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
@@ -1952,11 +1921,11 @@ test("a change Ask Crewlet proposes reaches the review as the dialogs' own chang
   await waitFor(() => expect(calls.plan).toHaveLength(1));
   cleanup();
 
-  draw(githubAnswer());
+  draw(harborAnswer());
   expect(
     propose({
-      "agent_1.github.permission.workflows": "Read and write",
-      "agent_1.github.scope": ["acme/backend", "acme/frontend"],
+      "agent_1.harbor.permission.workflows": "Read and write",
+      "agent_1.harbor.scope": ["acme/backend", "acme/frontend"],
     }),
   ).toMatchObject({ outcome: "applied" });
   expect(screen.getByText("Not saved")).toBeTruthy();
@@ -1967,7 +1936,7 @@ test("a change Ask Crewlet proposes reaches the review as the dialogs' own chang
   expect(calls.plan[0]).toMatchObject({
     seats: {
       qa: {
-        github: {
+        harbor: {
           permissions: { workflows: "write" },
           scope: ["acme/backend", "acme/frontend"],
         },
@@ -2372,7 +2341,7 @@ test("past Meta's system user cap the box says the agent stays on the company's"
   expect(within(box).queryByRole("button", { name: /Set up identity/ })).toBeNull();
 });
 
-// THE LAST SETUP STEP NAMES ONLY WHAT THIS TAB DRAWS: Google Cloud's and AWS's
+// THE LAST SETUP STEP NAMES ONLY WHAT THIS TAB DRAWS: Google Cloud's
 // steps end by turning agents on here, and every control that step marks is a
 // column, switch or button of this tab (the engine's words, from
 // internal/api/setupapi/testdata/setup_steps.json; the tab itself is
@@ -2387,10 +2356,7 @@ test("the setup step that turns agents on names this tab's own controls", async 
     kind: string;
     states: { tool: { prepare?: { where?: string; text: { ui?: string[] }[] }[] } }[];
   }[];
-  for (const [kind, answer] of [
-    ["google_cloud", googleCloudAnswer()],
-    ["aws", awsAnswer()],
-  ] as const) {
+  for (const [kind, answer] of [["google_cloud", googleCloudAnswer()]] as const) {
     const steps = fixture.find((t) => t.kind === kind)!.states[0]!.tool.prepare ?? [];
     const last = steps[steps.length - 1]!;
     expect(last.where, kind).toBe("Crewlet");
@@ -2548,8 +2514,8 @@ test("an address naming an agent opens its row, marks it and focuses it", async 
 test.each([
   ["identity", () => metaAdsIdentityAnswer("company"), "growth", "Growth", "Meta Ads Manager"],
   ["grant", robotsGrantsAnswer, "sre", "SRE", "Acme Robots"],
-  ["permissions", githubAnswer, "qa", "QA", "GitHub"],
-  ["scope", githubAnswer, "qa", "QA", "GitHub"],
+  ["permissions", harborAnswer, "qa", "QA", "Harbor"],
+  ["scope", harborAnswer, "qa", "QA", "Harbor"],
   ["rotate", () => pagerAnswer(), "sre", "SRE", "Pager"],
 ] as const)(
   "do=%s opens that sheet on the agent's row",

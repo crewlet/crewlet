@@ -1,12 +1,22 @@
 package module
 
-import "slices"
+import (
+	"slices"
+
+	"gopkg.in/yaml.v3"
+)
 
 // Event is one thing the vendor tells of: which deliveries it is, whom it
 // wakes, and what that agent is told. The first event whose condition holds
 // is the one a delivery is; one that fits none is dropped.
 type Event struct {
 	When Condition
+
+	// Fetch is [ByProgram] where the program looks up more about the event, for a vendor
+	// that leaves the words out of what it sends: all that is said below may then read
+	// `fetched.<path>`, but for When, By and Tells. Those have to stand in the delivery,
+	// since what is fetched may not be there: the vendor can be away, or refuse.
+	Fetch By
 
 	// Did is what happened, as a sentence, and Do what to do about it. They
 	// are the definition's own words, shown when the module is installed. No
@@ -171,13 +181,28 @@ const (
 
 func (a at) event() Event {
 	var e Event
+	var fetch at
+	before := len(a.r.fetched)
 	has := a.object(keys{
-		"when":        func(v at) { e.When = v.condition() },
-		"did":         func(v at) { e.Did = v.sentence(maxSentence) },
-		"do":          func(v at) { e.Do = v.sentence(maxDo) },
-		"for":         func(v at) { v.oneOrMore(maxAudience, func(v at) { e.For = append(e.For, v.audience()) }) },
-		"tells":       func(v at) { e.Tells = v.tells() },
-		"by":          func(v at) { e.By = v.actor() },
+		"when": func(v at) {
+			v.unfetched("and it is asked only once the event is known: hold the delivery itself to something",
+				func() { e.When = v.condition() })
+		},
+		"fetch": func(v at) {
+			fetch = v
+			v.object(keys{"by": func(v at) { e.Fetch = oneOf(v, Bys) }}, "by")
+			v.asks()
+		},
+		"did": func(v at) { e.Did = v.sentence(maxSentence) },
+		"do":  func(v at) { e.Do = v.sentence(maxDo) },
+		"for": func(v at) { v.oneOrMore(maxAudience, func(v at) { e.For = append(e.For, v.audience()) }) },
+		"tells": func(v at) {
+			v.unfetched("and the engine takes this from the delivery before anything is fetched", func() { e.Tells = v.tells() })
+		},
+		"by": func(v at) {
+			v.unfetched("and who acted has to stand in the delivery: an agent whose own act nobody knows would wake itself",
+				func() { e.By = v.actor() })
+		},
 		"tell_author": func(v at) { e.TellAuthor = v.flag() },
 		"about":       func(v at) { e.About = v.value() },
 		"chat":        func(v at) { e.Chat = v.chatPlace() },
@@ -199,6 +224,18 @@ func (a at) event() Event {
 		},
 		"answer": func(v at) { e.Answer = v.answer() },
 	}, "when", "did")
+	reads := a.r.fetched[before:]
+	a.r.fetched = a.r.fetched[:before]
+	switch {
+	case e.Fetch == "":
+		for _, f := range reads {
+			f.fail("reads what the program fetched, and nothing is for this event: add fetch: {by: %s}", ByProgram)
+		}
+	case !has["for"]:
+		fetch.fail("is for an event that wakes nobody: leave it out")
+	case len(reads) == 0:
+		fetch.fail("is read by nothing: write fetched.<name> where the event says what was fetched")
+	}
 	switch {
 	case has["chat"]:
 		a.needs(has, "for", "by")
@@ -252,7 +289,7 @@ func (a at) tells() Tells {
 
 // actor reads who acted: a value, or the word for a vendor that names nobody.
 func (a at) actor() Value {
-	if s, ok := a.scalar(); !ok || s == Nobody {
+	if a.node.Kind == yaml.ScalarNode && a.node.Value == Nobody {
 		return Value{}
 	}
 	a.r.accounts = append(a.r.accounts, a)

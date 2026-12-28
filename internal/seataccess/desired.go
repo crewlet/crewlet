@@ -87,12 +87,6 @@ func DesiredOf(c *config.Company, role *config.Role, lane Lane) (Desired, bool) 
 			return Desired{}, false
 		}
 		d = Desired{Enabled: config.SeatAccessOn(b.Enabled)}
-	case LaneAWS:
-		b := in.AWS
-		if b == nil {
-			return Desired{}, false
-		}
-		d = Desired{Enabled: config.SeatAccessOn(b.Enabled), Level: b.LevelOrDefault(), Grants: b.Grants}
 	case LaneGoogleCloud:
 		b := in.GoogleCloud
 		if b == nil {
@@ -105,15 +99,6 @@ func DesiredOf(c *config.Company, role *config.Role, lane Lane) (Desired, bool) 
 			return Desired{}, false
 		}
 		d = Desired{Enabled: config.SeatAccessOn(b.Enabled), Level: b.LevelOrDefault()}
-	case LaneGitHub:
-		b := in.GitHub
-		if b == nil {
-			return Desired{}, false
-		}
-		d = Desired{Enabled: config.SeatAccessOn(b.Enabled)}
-		if len(b.Permissions) > 0 {
-			d.Permissions = Permissions(b.Permissions)
-		}
 	default:
 		if part, ok := in.Connections[string(lane)]; ok {
 			d = Desired{Enabled: config.SeatAccessOn(part.Enabled), Level: strings.TrimSpace(part.Level), Scope: part.Scope, Grants: part.Grants}
@@ -138,8 +123,7 @@ func DesiredOf(c *config.Company, role *config.Role, lane Lane) (Desired, bool) 
 }
 
 // SetDesired writes d into role's block for lane, creating the block where it
-// is absent, and leaves every field the setting does not cover as it was: the
-// engine-written GitHub app fields above all. The block's `enabled` is always
+// is absent, and leaves every field the setting does not cover as it was. The block's `enabled` is always
 // written, so the document states it.
 func SetDesired(role *config.Role, lane Lane, d Desired) error {
 	if role == nil {
@@ -169,11 +153,6 @@ func SetDesired(role *config.Role, lane Lane, d Desired) error {
 			in.Slack = &config.RoleSlack{}
 		}
 		in.Slack.Enabled = &on
-	case LaneAWS:
-		if in.AWS == nil {
-			in.AWS = &config.RoleAWS{}
-		}
-		in.AWS.Enabled, in.AWS.Level, in.AWS.Grants = &on, d.Level, d.Grants
 	case LaneGoogleCloud:
 		if in.GoogleCloud == nil {
 			in.GoogleCloud = &config.RoleGoogleCloud{}
@@ -185,15 +164,6 @@ func SetDesired(role *config.Role, lane Lane, d Desired) error {
 			in.SSH = &config.RoleSSH{}
 		}
 		in.SSH.Enabled, in.SSH.Level, in.SSH.Hosts = &on, d.Level, d.Scope
-	case LaneGitHub:
-		if in.GitHub == nil {
-			in.GitHub = &config.RoleGitHub{}
-		}
-		in.GitHub.Enabled, in.GitHub.Repos = &on, d.Scope
-		in.GitHub.Permissions = nil
-		if len(d.Permissions) > 0 {
-			in.GitHub.Permissions = map[string]config.PermissionLevel(d.Permissions)
-		}
 	default:
 		if !lane.Valid() {
 			// A connection's own answers are its form's to write.

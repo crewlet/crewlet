@@ -34,11 +34,8 @@ func CodeOwners(owners, paths []string, expand func(string) string) []string {
 }
 
 // HasCodeHost reports whether the company runs a code host whose changes the engine
-// reads (internal/codehost): GitHub, or a connection to a module that does that job.
+// reads (internal/codehost): a connection to a module that does that job.
 func (c *Company) HasCodeHost() bool {
-	if c.Integrations.GitHub != nil && c.Integrations.GitHub.Enabled {
-		return true
-	}
 	return slices.ContainsFunc(c.Connections(), func(name string) bool {
 		d, read := c.Connected(name)
 		return read && d.Jobs.CodeHost != nil
@@ -49,14 +46,7 @@ func (c *Company) HasCodeHost() bool {
 // all of them are known here: one behind a ${VAR}, or that a module's program finds, is
 // known only where it is read, and so is whether a module nobody has read hosts code.
 func (c *Company) writtenOwners() ([]string, bool) {
-	written := func(v string) string { return v }
 	var out []string
-	if gh := c.Integrations.GitHub; gh != nil && gh.Enabled {
-		if !c.namesGitHubOwners() {
-			return nil, false
-		}
-		out = c.GitHubOwners(written)
-	}
 	for _, name := range c.Connections() {
 		d, read := c.Connected(name)
 		switch {
@@ -82,27 +72,7 @@ func (c *Company) writtenOwners() ([]string, bool) {
 	return slices.Compact(out), true
 }
 
-// GitHubOwners is the owners the company's GitHub configuration names: its
-// organization and the owner of every repository a seat works in. The one
-// reading of which code on GitHub is the company's.
-func (c *Company) GitHubOwners(expand func(string) string) []string {
-	gh := c.Integrations.GitHub
-	if gh == nil {
-		return nil
-	}
-	var orgs, repos []string
-	if p := gh.Provisioning; p != nil {
-		orgs, repos = []string{p.Org}, p.Repos
-	}
-	for role := range c.EachRole() {
-		if rg := role.Integrations.GitHub; rg != nil {
-			repos = append(repos, rg.Repos...)
-		}
-	}
-	return CodeOwners(orgs, repos, expand)
-}
-
-// ownerName is a GitHub organization's or account's name: letters,
+// ownerName is an organization's or account's name at a code host: letters,
 // digits, `.`, `_` and `-`, starting with a letter or a digit. Compiled at
 // first use, since Gitlet's push hook is this binary and pays every init.
 var ownerName = sync.OnceValue(func() *regexp.Regexp {

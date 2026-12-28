@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -96,19 +97,29 @@ func TestTheLastWholeCopyIsKnownAndReadFromItsStore(t *testing.T) {
 	}
 
 	writing, stop := context.WithCancel(t.Context())
-	wrote := make(chan int)
+	defer stop()
+	var wrote atomic.Int64
+	ended := make(chan struct{})
 	go func() {
-		n := 0
-		for ; writing.Err() == nil; n++ {
-			_, _ = left.Publish(writing, beside, letter(n%26)) // Whose files come and go, for it holds 16 MiB.
+		defer close(ended)
+		for n := 0; writing.Err() == nil; n++ {
+			if _, err := left.Publish(writing, beside, letter(n%26)); err == nil { // Whose files come and go, for it holds 16 MiB.
+				wrote.Add(1)
+			}
 		}
-		wrote <- n
 	}()
 	kept := filepath.Join(brokertest.TempDir(t), "copy")
-	copied(t, c.Configs[whole].StoreDir, kept)
-	if stop(); <-wrote < 2 {
-		t.Error("nothing was written beside it as its store was copied")
-	}
+	// AGAIN WHERE NOTHING WAS KEPT MEANWHILE: a copy can be over before a busy machine has kept one letter.
+	eventually(t, time.Minute, "a copy of its store beside which something was written", func() bool {
+		if err := os.RemoveAll(kept); err != nil {
+			t.Fatal(err)
+		}
+		before := wrote.Load()
+		copied(t, c.Configs[whole].StoreDir, kept)
+		return wrote.Load() > before
+	})
+	stop()
+	<-ended
 	c.StopMember(whole)
 	again := c.RestartMember(t, whole)
 	settle(t, c, left, whole, stream)

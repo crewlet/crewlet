@@ -96,8 +96,6 @@ const SURFACE_NAMES: Record<string, string> = {
   confluence: "Confluence",
   jira: "Jira",
   forge: "Forge relay",
-  github: "GitHub",
-  aws: "AWS",
   google_cloud: "Google Cloud",
   ssh: "SSH",
   meta_ads: "Meta Ads Manager",
@@ -143,14 +141,6 @@ export const CATALOG: Entry[] = [
     doc: "jira",
   },
   {
-    key: "github",
-    name: "GitHub",
-    description: "Issues, pull requests and failed checks.",
-    vendor: INTEGRATION_VENDORS.github,
-    surfaces: surfacesOf("github"),
-    doc: "github",
-  },
-  {
     key: "meta_ads",
     name: "Meta Ads Manager",
     description:
@@ -175,14 +165,6 @@ export const CATALOG: Entry[] = [
     vendor: INTEGRATION_VENDORS.google_play,
     surfaces: surfacesOf("google_play"),
     doc: "google-play",
-  },
-  {
-    key: "aws",
-    name: "AWS",
-    description: "EC2, ECS, EKS, Lambda, RDS, S3 and CloudWatch.",
-    vendor: INTEGRATION_VENDORS.aws,
-    surfaces: surfacesOf("aws"),
-    doc: "aws",
   },
   {
     key: "google_cloud",
