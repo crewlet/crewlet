@@ -37,7 +37,7 @@ func TestASearchForOneAddressAnswersThatOneAlone(t *testing.T) {
 		{http.MethodPost, "/email/messages/search?agent=maya", `{}`, http.StatusBadRequest, 0},
 		{http.MethodPost, "/email/messages/search", `{"address": "tom@customer.example"`, http.StatusBadRequest, 0},
 		{http.MethodPost, "/email/messages/search", `["tom@customer.example"]`, http.StatusBadRequest, 0},
-		{http.MethodPost, "/email/messages/search", `{"adress": "tom@customer.example"}`, http.StatusBadRequest, 0},
+		{http.MethodPost, "/email/messages/search", `{"addr": "tom@customer.example"}`, http.StatusBadRequest, 0},
 	} {
 		req := httptest.NewRequest(tc.method, tc.path, strings.NewReader(tc.body))
 		req.Header.Set("Authorization", "Bearer secret")

@@ -75,7 +75,8 @@ type EraseAnswer struct {
 // Stays is where the words of an erased email may still be, and what is left of it on purpose.
 var Stays = []string{
 	"Backups made before now still have these emails, until each backup is deleted.",
-	"The records of the runs that read or wrote them keep their words, until they are deleted at their own time.",
+	"The records of the runs that read or wrote them, and the events that started those runs, keep their words " +
+		"until they are deleted at their own time.",
 	"What an agent took from them into its memory, a page, a task, a chat or a file is still there: delete it there.",
 	"Emails to and from others that quote them or name the same person are still there: each goes by its own address or date.",
 	"Their sealed files leave the store within a day or two, and their sealed records leave the email log " +

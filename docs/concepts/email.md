@@ -408,7 +408,7 @@ You are told first how many emails that is, whose, and from when to when, and no
 **What an erase doesn't reach:**
 
 - [backups made before it](../guides/backup.md#a-purge-and-the-backups-before-it), until each is deleted;
-- the records of the runs that read or wrote an email, which go at [their own time](../guides/retention.md);
+- the records of the runs that read or wrote an email and the events that started those runs, which go at [their own time](../guides/retention.md);
 - what an agent took from an email into its memory, a page, a task, a chat or a file. You delete it there;
 - emails to and from others that quote it or name the same person. Each goes by its own address or date;
 - the sealed file and the sealed records of an email, which go as those of [any email that is deleted](#for-how-long);

@@ -258,7 +258,7 @@ func TestAListIsAskedForInWordsItKnows(t *testing.T) {
 	came := shelf.Bring(booktest.Letter{From: tom, To: []string{"maya"}, Subject: "An order", Text: "Where is it?"})
 	r := registryOver(t, emailSources(shelf))
 	const toms = "tom@customer.example"
-	for _, params := range []map[string]any{{"adress": toms}, {toms: true}, {"address": []any{toms}}, {"address": map[string]any{"is": toms}},
+	for _, params := range []map[string]any{{"addr": toms}, {toms: true}, {"address": []any{toms}}, {"address": map[string]any{"is": toms}},
 		{"address": 5.0}, {"agent": []any{"maya"}}, {"agent": true}, {"ref": []any{"7K2F-9XQ1"}}, {"ref": toms}, {"thread": []any{came.Thread.String()}},
 		{"thread": toms}, {"older_than": []any{"2026-12-08T00:00:00Z"}}, {"older_than": "0001-01-01T00:00:00Z"}, {"state": 5.0},
 		{"state": []any{"refused", 5.0}}, {"before": []any{"x"}}, {"address": toms + ", " + toms}, {"state": toms}, {"older_than": toms},
