@@ -683,7 +683,11 @@ stream:
                                     #   BROKER's copies of its streams and
                                     #   buckets — the company's files among
                                     #   them under the default `nats` object
-                                    #   store (`store.objects`)
+                                    #   store (`store.objects`). What a new
+                                    #   company's are made with: later, change
+                                    #   it for the whole fleet, without a
+                                    #   restart (`crewlet fleet set
+                                    #   stream.replicas=3`)
   # cluster:                        # an EMBEDDED server joining its peers, which
   #   name: crewlet                 #   is the fleet topology: every node embeds
                                     #   one member of one cluster. REQUIRED once
@@ -1157,6 +1161,9 @@ stream:
                                     #   answer is a property of the operator's
                                     #   disks and network
   # event_retention_hours: 720      # 0 takes the queue's own default (30 days).
+                                    #   What a new company's streams are made
+                                    #   with: later, change it for the whole
+                                    #   fleet, as `replicas`. At most ten years.
                                     #   Unbounded is deliberately not expressible:
                                     #   an event log nothing sweeps grows for the
                                     #   life of the deployment. Otherwise at
