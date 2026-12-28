@@ -1,6 +1,10 @@
 package module
 
-import "slices"
+import (
+	"slices"
+
+	"gopkg.in/yaml.v3"
+)
 
 // Event is one thing the vendor tells of: which deliveries it is, whom it
 // wakes, and what that agent is told. The first event whose condition holds
@@ -252,7 +256,7 @@ func (a at) tells() Tells {
 
 // actor reads who acted: a value, or the word for a vendor that names nobody.
 func (a at) actor() Value {
-	if s, ok := a.scalar(); !ok || s == Nobody {
+	if a.node.Kind == yaml.ScalarNode && a.node.Value == Nobody {
 		return Value{}
 	}
 	a.r.accounts = append(a.r.accounts, a)
