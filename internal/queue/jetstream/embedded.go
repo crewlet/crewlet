@@ -406,7 +406,7 @@ func (e *embeddedServer) watchCopies(ctx context.Context) error {
 }
 
 // ShortCopies is the streams this node's embedded broker holds fewer messages
-// of than another member, for a minute or longer. None on a leaf, a single
+// of than another member ([shortcopy.Watch.Short]). None on a leaf, a single
 // node and an external cluster, whose copies are its operator's.
 func (q *Queue) ShortCopies() []shortcopy.Short {
 	if q.embedded == nil {
