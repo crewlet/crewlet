@@ -136,7 +136,7 @@ func emailsOf(known []string, orgName string, seats []placement.Seat, seat uuid.
 
 // sampleEmailSpace reads how much of their room the files of emails take, on every turn of the
 // object collector's holder: the `email_space_near_limit` alarm reads it. What can't be read
-// keeps the last reading, and the read of the room says why ([Engine.roomForEmail]).
+// keeps the last reading, and the log says why ([Engine.roomForEmail] of the room).
 func (e *Engine) sampleEmailSpace(ctx context.Context, duty *collectorDuty) {
 	now := emailSpaceTaken{}
 	if c := e.Company(); c != nil && c.Config.EmailOn() {
@@ -145,6 +145,10 @@ func (e *Engine) sampleEmailSpace(ctx context.Context, duty *collectorDuty) {
 			return
 		}
 		if now.Space, err = rows.Space(ctx); err != nil {
+			if ctx.Err() == nil {
+				log.WarnContext(ctx, "email_files_uncounted", "error", err,
+					"detail", "the alarm about the room of agents' emails keeps the last reading")
+			}
 			return
 		}
 		if now.may, err = e.roomForEmail(ctx); err != nil {

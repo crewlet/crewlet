@@ -20,6 +20,7 @@ import (
 	"github.com/crewlet/crewlet/internal/email/mailtext"
 	"github.com/crewlet/crewlet/internal/emaildomain"
 	"github.com/crewlet/crewlet/internal/period"
+	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/statelog/metrics"
 )
@@ -513,6 +514,22 @@ func TestEveryEmailIsOnOnePageOfAList(t *testing.T) {
 		if len(seen) != emails*agents || pages < 2 {
 			t.Errorf("%s: %d of %d emails on %d pages", name, len(seen), emails*agents, pages)
 		}
+	}
+}
+
+// WHAT IS USED UP IS SAID OF EVERY BUDGET OR OF NONE, also where one answer between two nodes
+// can't hold them all. Whoever reads the list takes an agent that it lacks for one that has no
+// budget.
+//
+// Mutation: say the budgets that fit, or all of them however much they are.
+func TestEveryBudgetIsSaidOrNone(t *testing.T) {
+	t.Parallel()
+	n, _ := open(t)
+	if used, err := n.Used(t.Context()); err != nil || len(used) < 2 {
+		t.Fatalf("Used: %+v, %v, want the company's two for its files at least", used, err)
+	}
+	if used, err := n.Used(statelog.WithAnswerBytes(t.Context(), 64)); !errors.Is(err, queue.ErrTooLarge) || used != nil {
+		t.Errorf("in an answer that holds one it is %+v, %v", used, err)
 	}
 }
 

@@ -12,6 +12,7 @@ import (
 	"github.com/crewlet/crewlet/internal/email/book"
 	"github.com/crewlet/crewlet/internal/email/mailtext"
 	"github.com/crewlet/crewlet/internal/objstore"
+	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/statelog"
 )
 
@@ -174,10 +175,19 @@ func (l *Log) File(ctx context.Context, id uuid.UUID) (objstore.Object, error) {
 	return row.object()
 }
 
-// Used is how much of each limit is used up.
+// Used is how much of each limit is used up. All of them or none: an agent that a cut list
+// lacks reads as one without a budget, so more than one answer between two nodes may hold is
+// refused.
 func (l *Log) Used(ctx context.Context) (used []email.Used, err error) {
 	err = l.judge(ctx, func(v *view, limits book.Limits) (err error) {
-		used, err = book.Used(v, limits)
+		all, err := book.Used(v, limits)
+		held := statelog.RowsOf(ctx)
+		for _, u := range all {
+			if !held.TakeEncoded(u) {
+				return fmt.Errorf("emaildomain: %d budgets are more than one answer holds: %w", len(all), queue.ErrTooLarge)
+			}
+		}
+		used = all
 		return err
 	})
 	return used, err
