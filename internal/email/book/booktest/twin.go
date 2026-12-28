@@ -300,6 +300,7 @@ func (b *twin) WayIn(context.Context) (last time.Time, err error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	for _, r := range b.rows {
+		//fixedwait:stated the clock of the book, which its caller sets
 		if r.SPF && r.At.After(last) {
 			last = r.At
 		}

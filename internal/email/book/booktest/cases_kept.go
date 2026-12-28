@@ -89,9 +89,6 @@ func theListFindsWhatAFilterNames(w *world) {
 	}
 }
 
-// One command erases somebody: every email to and from his address, with its text, and
-// nothing of anybody else's. That he wants no mail stays, which is what he asked for. The
-// budgets stay used up.
 // PORT 25 IS SEEN TO BE OPEN BY AN EMAIL THAT ITS WRITER'S OWN SERVER BROUGHT, also by one that a
 // rule refused. Another server can bring a signed one, and an email of an agent's shows nothing.
 func theWayInIsSeen(w *world) {
@@ -99,7 +96,7 @@ func theWayInIsSeen(w *world) {
 		w.Helper()
 		last, err := w.book.WayIn(w.Context())
 		w.must(err, "way in")
-		if !last.Equal(want) { //fixedwait:stated the clock of the book, which the case sets
+		if !last.Equal(want) {
 			w.Errorf("%s: a server outside was seen at %s, want %s", what, last, want)
 		}
 	}
@@ -130,6 +127,9 @@ func theWayInIsSeen(w *world) {
 	seen("that one is erased", first.At)
 }
 
+// One command erases somebody: every email to and from his address, with its text, and
+// nothing of anybody else's. That he wants no mail stays, which is what he asked for. The
+// budgets stay used up.
 func anErasedAddressIsNowhere(w *world) {
 	first := w.taken(tom, "maya")
 	w.answered(first)
