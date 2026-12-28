@@ -832,7 +832,7 @@ BREAKS+=[
 ('e15-stood-unsaid',RE,'return holds, already, nil','return holds, false, nil',EE,RT),
 ('e16-a-twin-forgets-the-version','internal/coord/memory/emailstop.go','stood != nil && version != 0 && stood.Version == version','stood != nil','./internal/coord/memory','.'),
 ('e17-api-already-unsaid','internal/api/retention.go','			answer["email_stopped_already"] = true\n','','./internal/api','TestAReanchorSaysThatEmailIsStopped'),
-('e18-api-failure-unsaid','internal/api/retention.go','		if plan.EmailStopped {\n			also','		if false {\n			also','./internal/api','TestAReanchorSaysThatEmailIsStopped'),
+('e18-api-failure-unsaid','internal/api/retention.go','		if plan.EmailStopped {\n			stopped','		if false {\n			stopped','./internal/api','TestAReanchorSaysThatEmailIsStopped'),
 ('e19-cli-already-unsaid','cmd/crewlet/capacity.go','case answer.EmailStoppedAlready:','case false:','./cmd/crewlet','Reanchor'),
 ]
 RR='internal/statelog/reanchorrunning.go'; ER='internal/engine/reanchor.go'; HA='internal/statelog/halt.go'
@@ -900,4 +900,5 @@ BREAKS+=[
 ('z30-served-stops-nothing-in-the-engine',A,'		if err = stillConfirmed(ctx, d.Stream, in); err == nil {\n			err = d.beforeLoss(ctx, in, plan, guard)\n		}\n','		err = stillConfirmed(ctx, d.Stream, in)\n',EG,'TestAnAnswerBesideTheOthersStopsEmail'),
 ('z31-stop-unsaid-beside-an-error','internal/engine/reanchor.go','			done.ReanchorPlan = statelog.ReanchorPlan{}\n			return done, err','			return Reanchored{}, err',EG,'TestAnAnswerBesideTheOthersStopsEmail'),
 ('z32-finished-stops-nothing',RL,'if d.BeforeLoss == nil ||','if d.BeforeLoss == nil || in.OwnHere && in.OwnOpened > in.Generation ||',CH,HW),
+('z33-cli-served-unsaid','cmd/crewlet/capacity.go','		sayEmailStopped(stdout, answer.EmailStopped, answer.EmailStoppedAlready)\n		return nil\n','		return nil\n','./cmd/crewlet','TestAReanchorBesideAServedLogSaysThatNothingIsOpened'),
 ]
