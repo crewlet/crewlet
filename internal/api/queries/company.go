@@ -400,11 +400,19 @@ func (s Sources) integrations(ctx context.Context, _ Params) (any, error) {
 	}
 	if a := in.AppleAds; a != nil {
 		// THE API USERS AND THE ROLES, never a key: each connection's client ID
-		// and organization, and what each Apple Ads role allows.
-		var users []map[string]any
+		// and what each Apple Ads role allows. The company's list of ad accounts
+		// names no connection, so only a lone one is said to reach it; any other
+		// is open, reaching what its sign-in reaches.
+		accounts := []growth.Account{}
+		if len(a.Connections) == 1 {
+			for _, id := range a.AdAccounts {
+				accounts = append(accounts, growth.Account{Kind: "apple_ads", ID: id})
+			}
+		}
+		users := make([]growth.Connection, 0, len(a.Connections))
 		for _, id := range a.ConnectionIDs() {
-			c := a.Connections[id]
-			users = append(users, map[string]any{"id": id, "identity": c.ClientID, "org_id": c.OrgID})
+			users = append(users, growth.Connection{ID: id, Identity: a.Connections[id].ClientID,
+				RolesHeld: []string{}, Accounts: accounts, Open: len(accounts) == 0})
 		}
 		add("apple_ads", a.Enabled, nil, map[string]any{"connections": users, "ad_accounts": len(a.AdAccounts),
 			"roles": appleads.Catalog().RoleOffers()})
