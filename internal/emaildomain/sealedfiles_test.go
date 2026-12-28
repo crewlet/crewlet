@@ -22,9 +22,15 @@ import (
 // of it.
 type bucket struct {
 	*memobj.Backend
-	t     testing.TB
-	read  int64
-	fails error // of the next reads
+	t      testing.TB
+	read   int64
+	served int   // how many reads were for whoever downloads at a pace of their own
+	fails  error // of the next reads
+}
+
+func (b *bucket) GetServed(ctx context.Context, name string, off, n int64) (io.ReadCloser, error) {
+	b.served++
+	return b.Get(ctx, name, off, n)
 }
 
 func (b *bucket) Get(ctx context.Context, name string, off, n int64) (io.ReadCloser, error) {
@@ -302,6 +308,30 @@ func TestReadingTheTextFetchesNoOriginal(t *testing.T) {
 	}
 	if b.read > 256<<10 { // four chunks of the seal
 		t.Errorf("%d bytes were read for a text of 50", b.read)
+	}
+}
+
+// A SLOW DOWNLOAD HOLDS UP NOBODY'S READING. Whoever takes an original does so at a pace of their
+// own, for hours if they like, so it is read as every download is, which the engine's own reads do
+// not wait for. A text that an agent reads is one of those.
+//
+// Mutation: open an original with Store.Open, or a text with Store.OpenServed.
+func TestAnOriginalIsReadAsADownload(t *testing.T) {
+	t.Parallel()
+	files, b := sealedFiles(t)
+	o, err := files.Keep(t.Context(), theirs("raw"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := files.Body(t.Context(), o); err != nil || b.served != 0 {
+		t.Errorf("a text is read as %d downloads, %v", b.served, err)
+	}
+	from, err := files.Original(t.Context(), o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if raw, err := readAll(t, from); err != nil || raw != "raw" || b.served != 1 {
+		t.Errorf("an original is read as %d downloads: %q, %v", b.served, raw, err)
 	}
 }
 

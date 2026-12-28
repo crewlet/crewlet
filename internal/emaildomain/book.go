@@ -5,11 +5,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
 
 	"github.com/crewlet/crewlet/internal/email"
+	"github.com/crewlet/crewlet/internal/email/book"
 	"github.com/crewlet/crewlet/internal/email/mailtext"
 	"github.com/crewlet/crewlet/internal/objstore"
 )
@@ -45,6 +47,8 @@ type Book struct {
 	rows  Rows
 	files Files
 	moves *Moves
+	// coming are the emails that are being taken, by what each is known again by.
+	coming turns
 }
 
 // NewBook builds the book over rows and files. moves tells of the rows that this node has, and
@@ -85,13 +89,57 @@ func (b *Book) Look(ctx context.Context, a email.Arrival) (email.Standing, error
 
 // Take decides what becomes of an email that came in. Its original is read once, and only
 // where the email is kept.
+//
+// ONE AFTER ANOTHER, WHERE SEVERAL CONNECTIONS BRING THE SAME ONE: they wait for one check, whose
+// end lets them go together, and each would store a file of up to 25 MB, of which the row names one
+// and no limit counts the others. The second finds the email in the rows.
 func (b *Book) Take(ctx context.Context, a email.Arrival) (email.Standing, error) {
 	f := File{Body: email.Body{Text: a.Copy}, Size: a.Size}
 	if a.Original != nil {
 		f.Original = &exactly{from: a.Original, left: a.Size}
 	}
 	a = a.Unread()
+	same, _ := book.Prints(a)
+	done, err := b.coming.wait(ctx, same)
+	if err != nil {
+		return email.Standing{}, err
+	}
+	defer done()
 	return b.keep(ctx, f, func(file *objstore.Object) (Decided, error) { return b.rows.Take(ctx, a, file) })
+}
+
+// turns let one at a time work on each thing. The zero value is ready.
+type turns struct {
+	mu    sync.Mutex
+	taken map[[32]byte]chan struct{} // closed when whoever has the turn is done
+}
+
+// wait waits for the turn of key, and answers what ends it.
+func (t *turns) wait(ctx context.Context, key [32]byte) (done func(), err error) {
+	for {
+		t.mu.Lock()
+		theirs, taken := t.taken[key]
+		if !taken {
+			ours := make(chan struct{})
+			if t.taken == nil {
+				t.taken = map[[32]byte]chan struct{}{}
+			}
+			t.taken[key] = ours
+			t.mu.Unlock()
+			return func() {
+				t.mu.Lock()
+				delete(t.taken, key)
+				t.mu.Unlock()
+				close(ours)
+			}, nil
+		}
+		t.mu.Unlock()
+		select {
+		case <-theirs:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
 }
 
 // exactly reads an original of a stated size, and fails where it is shorter or longer: what
@@ -136,16 +184,25 @@ const awaitEvery = 2 * time.Second
 //
 // EACH LOOK IS A QUESTION OF ITS OWN, which is answered at once. One that waited on the other
 // node would hold one of the few answers that node gives at a time (internal/estate), for as
-// long as a model thinks.
+// long as a model thinks. ONE THAT FAILS IS ASKED AGAIN: a data node that starts anew is back
+// before a slow check is over. What the last one failed with is told with the end of ctx.
 func (b *Book) Await(ctx context.Context, id uuid.UUID) (email.Standing, error) {
 	var standing email.Standing
-	if err := b.moves.until(ctx, awaitEvery, func() (said bool, err error) {
-		standing, said, err = b.rows.Said(ctx, id)
-		return said, err
-	}); err != nil {
-		return email.Standing{}, err
+	var failed error
+	err := b.moves.until(ctx, awaitEvery, func() (said bool, err error) {
+		standing, said, failed = b.rows.Said(ctx, id)
+		if errors.Is(failed, email.ErrLost) || errors.Is(failed, ErrUnreadable) {
+			return false, failed
+		}
+		return said, nil
+	})
+	switch {
+	case err == nil:
+		return standing, nil
+	case failed != nil && !errors.Is(err, failed):
+		err = fmt.Errorf("%w: %w", err, failed)
 	}
-	return standing, nil
+	return email.Standing{}, err
 }
 
 // Close ends the promise to answer an email.

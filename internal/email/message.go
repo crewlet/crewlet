@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/base32"
 	"errors"
+	"fmt"
 	"io"
 	"slices"
 	"time"
@@ -255,30 +256,35 @@ type Arrival struct {
 	// Gone is a sender that left before it was answered. Nothing is taken then, and only
 	// the word is kept, for when the email is brought again.
 	Gone bool
-	// Print is of the Copy where that is left out ([Arrival.Unread]).
+	// Print is of what [Arrival.Unread] leaves out.
 	Print Print
 }
 
-// Print is what has to be known of a text to know it again and to keep room for it, without a
-// word of it: its SHA-256 and how many bytes it has.
+// Print is what has to be known of what an email says to know it again and to keep room for it,
+// without a word of it.
 type Print struct {
+	// Sum is the SHA-256 of its Copy, and Size how many bytes that has.
 	Sum  [sha256.Size]byte
 	Size int64
+	// Facts is the SHA-256 of its Facts, which have words of the email's own as examples.
+	Facts [sha256.Size]byte
 }
 
-// Printed is the print of a's Copy, also where that is left out.
+// Printed is the print of a, also where what it says is left out.
 func (a Arrival) Printed() Print {
 	if a.Print != (Print{}) {
 		return a.Print
 	}
-	return Print{Sum: sha256.Sum256([]byte(a.Copy)), Size: int64(len(a.Copy))}
+	// IN HEXADECIMAL, where no name and no value holds a sign that stands between two of them.
+	facts := fmt.Appendf(nil, "%x", a.Facts)
+	return Print{Sum: sha256.Sum256([]byte(a.Copy)), Size: int64(len(a.Copy)), Facts: sha256.Sum256(facts)}
 }
 
 // Unread is a for whoever decides about it and keeps none of what it says: with the print of
-// its Copy, and without the Copy and the Original. So the server that has an email can ask
-// another one about it, and no text of it goes there.
+// its Copy and its Facts, and without those and the Original. So the server that has an email
+// can ask another one about it, and no text of it goes there.
 func (a Arrival) Unread() Arrival {
-	a.Print, a.Copy, a.Original = a.Printed(), "", nil
+	a.Print, a.Copy, a.Facts, a.Original = a.Printed(), "", nil, nil
 	return a
 }
 
