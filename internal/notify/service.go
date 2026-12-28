@@ -103,6 +103,12 @@ type Routed struct {
 	// (it counted, [ModuleWakesPerSubject]): recorded as the service's own
 	// refusals are. Empty for a copy that is delivered.
 	Refused SkipReason
+
+	// Bounded is a wake whose source is held to limits of its own, as agents' email is to
+	// its budgets. The valve neither refuses nor counts it: a stranger who writes many
+	// emails would else use up what lets a colleague's message through, and the one that
+	// was refused would be an email somebody waits for.
+	Bounded bool
 }
 
 // Recipient is an addressee, in any of the forms a third-party app can name one.
@@ -728,7 +734,10 @@ func (s *Service) deliver(ctx context.Context, prompts Prompts, reg *Registry, e
 	// acked, and the fail-open below — the documented behaviour of
 	// [Valve], and the reason a safety valve is allowed to exist on this
 	// path at all — was unreachable code the whole time.
-	allowed, err := s.allow(ctx, party, paced)
+	allowed, err := r.Bounded, error(nil)
+	if !allowed {
+		allowed, err = s.allow(ctx, party, paced)
+	}
 	if err == nil && !allowed && paced {
 		// A REPLAYED WAKE IS PACED, NOT DROPPED: the replays' wakes piled
 		// up over a roll and come in one burst, which the live path would
