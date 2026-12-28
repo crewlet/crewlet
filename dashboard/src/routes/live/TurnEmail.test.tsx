@@ -21,7 +21,12 @@ const TURN = "0193f0c2-6a1e-7c55-9d1a-3b6f0e2a4c11";
 const AT = "2026-12-28T10:02:00Z";
 
 /** Maya's turn, started by `origin` in the conversation `key`. */
-async function mount(viewer: Record<string, unknown>, origin: unknown, key: string) {
+async function mount(
+  viewer: Record<string, unknown>,
+  origin: unknown,
+  key: string,
+  domain = DOMAIN,
+) {
   const event = (type: string, payload: Record<string, unknown>) => ({
     id: `${type}-1`,
     type,
@@ -60,7 +65,7 @@ async function mount(viewer: Record<string, unknown>, origin: unknown, key: stri
         nodes: [],
       },
     },
-    { hash: `#/live/turns/${TURN}?tab=context`, viewer, org: orgWith(DOMAIN) },
+    { hash: `#/live/turns/${TURN}?tab=context`, viewer, org: orgWith(domain) },
   );
   await screen.findByRole("link", { name: "the trigger →" });
 }
@@ -81,6 +86,16 @@ test("a lead and an administrator are led to the conversation on the agent's Mai
 test("a colleague who doesn't lead the agent is offered no way", async () => {
   await mount(reader("bo"), FROM_TOM, `email:${id(1)}`);
   expect(way()).toBeNull();
+});
+
+// WHILE EMAIL IS OFF an agent's page has no Mail tab for its lead, so nothing leads there.
+// Mutation: ask only who may read, and the lead lands on another tab.
+test("while email is off only an administrator is led there", async () => {
+  await mount(reader("jane"), FROM_TOM, `email:${id(1)}`, "");
+  expect(way()).toBeNull();
+  cleanup();
+  await mount(ADMIN_VIEWER, FROM_TOM, `email:${id(1)}`, "");
+  expect(await screen.findByRole("link", { name: "the email →" })).toBeTruthy();
 });
 
 test("a turn that no email started has none", async () => {

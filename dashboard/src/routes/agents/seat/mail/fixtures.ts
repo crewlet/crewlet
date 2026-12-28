@@ -35,7 +35,7 @@ const JANE: EmailParty = {
   proof: "SPF and DKIM",
 };
 
-/** One email that Tom wrote and Maya's box took, with `over` laid on top. */
+/** One email that Tom wrote and that Maya was given, with `over` laid on top. */
 export const email = (over: Partial<EmailRow> = {}): EmailRow => ({
   id: id(1),
   thread: id(1),

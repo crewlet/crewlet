@@ -28,7 +28,9 @@ export function TurnEmail({
   const org = useOrg();
   const index = useMemo(() => indexOrg(org), [org]);
   const thread = trigger?.origin?.kind === "email" ? threadOfKey(conversation) : "";
-  if (!thread || !agent || !mayReadMail(viewer, index, agent)) return null;
+  // WHILE EMAIL IS OFF the tab is an administrator's alone (`useSeatMail`).
+  const there = viewer.admin || !!org?.services?.email;
+  if (!thread || !agent || !there || !mayReadMail(viewer, index, agent)) return null;
   return (
     <a
       className="t-link"
