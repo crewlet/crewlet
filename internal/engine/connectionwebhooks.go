@@ -92,6 +92,12 @@ func (e *Engine) ConnectionAddress(name, agent string) string {
 	if err != nil {
 		return ""
 	}
+	return e.inboundAddress(c, agent)
+}
+
+// inboundAddress is where agent's own events of c's arrive, or the company's where none is
+// named, empty where its module has no such address or no vendor could reach it.
+func (e *Engine) inboundAddress(c *connection.Connection, agent string) string {
 	path := c.Inbound(agent)
 	if path == "" || e.webhookBase == "" {
 		return ""

@@ -83,7 +83,7 @@ func TestABrowserCallIsClaimedOnceAndItsReportResumesTheTurn(t *testing.T) {
 		t.Errorf("a report without the browser's answer answered %v, want refused", err)
 	}
 	snapshot := uuid.New()
-	answer := &wire.BrowserReport{URL: "https://appstoreconnect.apple.com/access/integrations/api",
+	answer := &wire.BrowserReport{URL: "https://business.facebook.com/settings/system-users",
 		Title: "Integrations", SnapshotID: &snapshot, Outline: `button "Generate API Key" [ref=4]`}
 	if _, err := report(ctx, t, f, id, wire.ActionReport{State: wire.ActionApplied, Browser: answer}); err != nil {
 		t.Fatal(err)

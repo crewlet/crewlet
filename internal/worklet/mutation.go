@@ -696,11 +696,12 @@ type MutationRecord struct {
 	// WorkingFor is whom an [AuthorAgent] record a later turn reads was
 	// written for (ADR-0109): whoever the writing turn worked for, composed
 	// from its bound ceiling, on the records [MutationRecord.ActorApps] rides;
-	// absent on an agent's write made for nobody else, every other author's,
-	// and any no later turn reads (a gate always). The change feed reads it,
-	// and the turn the record wakes works for them (notify.FirstPartyWriter),
-	// never for the writing seat, which holds every app. KEPT ON THE HISTORY
-	// ROW (`tracker_history.working_for`) for the work pickup.
+	// and whom the item is for that an [AuthorSystem] one tells of ([toldFor]).
+	// Absent on an agent's write made for nobody else, a person's and a
+	// credential's, and any no later turn reads (a gate always). The turn the
+	// record wakes works for them (notify.FirstPartyWriter), never for the
+	// writing seat, which holds every app. KEPT ON THE HISTORY ROW
+	// (`tracker_history.working_for`), where the pickup believes an agent's alone.
 	WorkingFor *types.WorkingFor `json:"working_for,omitempty"`
 
 	TurnID string   `json:"turn_id,omitempty"`

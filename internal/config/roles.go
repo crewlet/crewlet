@@ -477,7 +477,6 @@ type RoleIntegrations struct {
 	GoogleCloud     *RoleGoogleCloud     `yaml:"google_cloud,omitempty" json:"google_cloud,omitempty" desc:"This seat's own Google Cloud service account: whether it is on, its level and its projects."`
 	SSH             *RoleSSH             `yaml:"ssh,omitempty" json:"ssh,omitempty" desc:"This seat's SSH access: whether it is on, its level and its servers."`
 	MetaAds         *RoleMetaAds         `yaml:"meta_ads,omitempty" json:"meta_ads,omitempty" desc:"This seat's Meta Ads access: whether it is on, its level, its ad accounts and whether it reaches what no ad account owns."`
-	AppStoreConnect *RoleAppStoreConnect `yaml:"app_store_connect,omitempty" json:"app_store_connect,omitempty" desc:"This seat's App Store Connect access: whether it is on, its level and its apps."`
 	AppleAds        *RoleAppleAds        `yaml:"apple_ads,omitempty" json:"apple_ads,omitempty" desc:"This seat's Apple Ads access: whether it is on, its level and its ad accounts."`
 	GoogleAnalytics *RoleGoogleAnalytics `yaml:"google_analytics,omitempty" json:"google_analytics,omitempty" desc:"This seat's Google Analytics access: whether it is on, its level and its properties."`
 	AdMob           *RoleAdMob           `yaml:"admob,omitempty" json:"admob,omitempty" desc:"This seat's AdMob access: whether it is on, its level and its publisher accounts."`
@@ -518,7 +517,7 @@ type RoleGitHub struct {
 	// terms, each read or write; a permission left out is No access. The
 	// app is registered at these (least privilege, D5), so a raise past
 	// them waits for an owner to accept it at GitHub.
-	Permissions map[string]GitHubAccess `yaml:"permissions,omitempty" json:"permissions,omitempty" desc:"GitHub App permissions (contents, issues, pull_requests, checks, actions, deployments, workflows), each read or write; absent is No access."`
+	Permissions map[string]PermissionLevel `yaml:"permissions,omitempty" json:"permissions,omitempty" desc:"GitHub App permissions (contents, issues, pull_requests, checks, actions, deployments, workflows), each read or write; absent is No access."`
 
 	// Repos are the repositories this seat works in, as owner/name. Empty
 	// means every repository the installation covers, which is what the

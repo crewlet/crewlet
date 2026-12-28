@@ -162,7 +162,6 @@ var integrationRows = map[integration.Kind]func(b *builder, c *config.Company){
 	integration.KindGoogleCloud:     googleCloud,
 	integration.KindSSH:             sshHosts,
 	integration.KindMetaAds:         metaAds,
-	integration.KindAppStoreConnect: appStoreConnect,
 	integration.KindAppleAds:        appleAds,
 	integration.KindGoogleAnalytics: googleAnalytics,
 	integration.KindAdMob:           adMob,
@@ -358,20 +357,6 @@ func metaAds(b *builder, c *config.Company) {
 		where, key = "integrations.meta_ads.app_id", strings.TrimSpace(m.AppID)
 	}
 	b.account(where, atlas.VendorMeta, key, key, "Meta Ads Manager", m.Enabled)
-}
-
-// appStoreConnect records each connected App Store Connect team, keyed by its
-// issuer ID, which is not a secret.
-func appStoreConnect(b *builder, c *config.Company) {
-	a := c.Integrations.AppStoreConnect
-	if a == nil {
-		return
-	}
-	for _, id := range a.ConnectionIDs() {
-		issuer := strings.ToLower(a.Connections[id].IssuerID)
-		b.account("integrations.app_store_connect.connections."+id+".issuer_id", atlas.VendorApple, issuer, issuer,
-			"App Store Connect", a.Enabled, atlas.CapabilityAppDelivery)
-	}
 }
 
 // appleAds records each connected Apple Ads organization, keyed by its ID

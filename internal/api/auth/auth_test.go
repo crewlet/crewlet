@@ -172,6 +172,9 @@ func TestTheProbesAndTheShellAreNeverGuarded(t *testing.T) {
 		// token, and giving it one would hand a box the credential that
 		// reads the whole company. Its per-run signed token IS the check.
 		"/mcp/tok",
+		// A trip's two pages: whoever is back from the app without a session
+		// is told so on one of them.
+		"/trips/desk", "/trips/desk/go",
 	} {
 		if !auth.Unguarded(path) {
 			t.Errorf("%s was guarded", path)

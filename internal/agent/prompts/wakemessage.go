@@ -226,7 +226,10 @@ func wakeStanding(w steer.Wake, b provenance.Boundary, writer string) []string {
 		said = append(said, writer+" is this same agent in a session of its own, and not whom this turn works for.")
 	default:
 		of := w.Relation.Said(writer)
-		if w.Relation == steer.RelationRequester && carried {
+		switch {
+		case ownOutsider(w):
+			of = writer + " is outside the company, and is whom this turn works for."
+		case w.Relation == steer.RelationRequester && carried:
 			of = writer + " wrote it for whom this turn works for, under this run's permissions."
 		}
 		if of != "" {
@@ -257,6 +260,8 @@ func writesFor(p steer.Principal, b provenance.Boundary) string {
 		return "for the credential " + wakeName(b, p.Name, "unnamed")
 	case types.ActsAsNobody:
 		return "as this seat's own work"
+	case types.ActsAsOutsider:
+		return "for " + types.OutsiderSaid
 	case types.ActsAsStranger:
 		return "for somebody outside the company"
 	}
@@ -275,6 +280,8 @@ func runsFor(p steer.Principal, b provenance.Boundary) string {
 			only
 	case types.ActsAsNobody:
 		return "This run is the seat's own work and holds the seat's own permissions" + only
+	case types.ActsAsOutsider:
+		return "This run works for " + types.OutsiderSaid + ", and holds the seat's own permissions" + only
 	case types.ActsAsStranger:
 		return "This run works for somebody outside the company and holds no app: acting on this message " +
 			"uses none."
@@ -307,7 +314,7 @@ func wakeActor(w steer.Wake, b provenance.Boundary) string {
 		return "the engine"
 	case w.Relation == steer.RelationOwnRun:
 		return ownRun(b, cmp.Or(w.Name, w.By))
-	case w.Relation != steer.RelationOutside:
+	case w.Relation != steer.RelationOutside && !ownOutsider(w):
 		return wakeName(b, cmp.Or(w.Name, w.By), "somebody")
 	}
 	writer := "somebody outside the company"
@@ -318,6 +325,13 @@ func wakeActor(w steer.Wake, b provenance.Boundary) string {
 		writer += " (shown as " + quotedName(b, w.Name) + ")"
 	}
 	return writer
+}
+
+// ownOutsider reports whether w is the words of the very outsider its run works for: no
+// seat, person or credential wrote it ([steer.Wake.By]), so its heading names them by
+// their account, as anybody's from outside.
+func ownOutsider(w steer.Wake) bool {
+	return w.Relation == steer.RelationRequester && w.By == "" && w.WritesFor.Kind == types.ActsAsOutsider
 }
 
 // ownRun is another run of the reader's own seat as a meet's lines name it, by

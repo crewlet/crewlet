@@ -557,7 +557,7 @@ func (t *codeReviewChange) CallForTurn(ctx context.Context, turn *turnctx.Turn,
 	for _, f := range review.Findings {
 		said = append(said, f.Title, f.Body)
 	}
-	if review.Mentions, refusal = t.deps.mentionsOf(tool, said...); refusal != nil {
+	if review.Mentions, refusal = t.deps.mentionsOf(turn, tool, said...); refusal != nil {
 		return *refusal, nil
 	}
 	cv, refusal := t.deps.conversation(ctx, turn, tool, c, args, name, number, false)
@@ -744,7 +744,7 @@ func (t *codeCommentOnChange) CallForTurn(ctx context.Context, turn *turnctx.Tur
 		return failed(fmt.Sprintf("%s: `anchor` places a thread's first comment on a line; a reply is about its "+
 			"thread, and carries none.", tool)), nil
 	}
-	mentions, refusal := t.deps.mentionsOf(tool, body)
+	mentions, refusal := t.deps.mentionsOf(turn, tool, body)
 	if refusal != nil {
 		return *refusal, nil
 	}

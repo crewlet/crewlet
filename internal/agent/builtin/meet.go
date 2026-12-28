@@ -834,8 +834,13 @@ func (t *speakInMeet) CallForTurn(ctx context.Context, turn *turnctx.Turn, args 
 			to = append(to, handle)
 		}
 	}
-	spoken, err := t.desk.Speak(ctx, turn, job, id, MeetSaid{Text: text, To: to,
-		AsksAnswer: argBool(args, "asks_answer")})
+	asks := argBool(args, "asks_answer")
+	if asks && personAmong(turn, to) {
+		if refusal = nobodyAskedInWords(SpeakInMeetTool, "asks_answer", turn); refusal != nil {
+			return *refusal, nil
+		}
+	}
+	spoken, err := t.desk.Speak(ctx, turn, job, id, MeetSaid{Text: text, To: to, AsksAnswer: asks})
 	if err != nil {
 		return meetRefusal(ctx, SpeakInMeetTool, err, saidMaybe(ctx)), nil
 	}
@@ -852,6 +857,17 @@ func (t *speakInMeet) CallForTurn(ctx context.Context, turn *turnctx.Turn, args 
 			ifOffers(ctx, WaitInMeetTool, ", or now with `"+WaitInMeetTool+"`") + "." + awaitsSaid(spoken.Awaits)
 	}
 	return answer.render(ctx, turn, SpeakInMeetTool)
+}
+
+// personAmong reports whether to, the keys a message is for, names somebody the chart does
+// not name an agent: a person who spoke in the meet ([MeetDesk.Speak]). Never of one for
+// everyone, which asks the meet's members, and those are agents.
+func personAmong(turn *turnctx.Turn, to []string) bool {
+	kindOf := kindIn(turn.Org)
+	return slices.ContainsFunc(to, func(key string) bool {
+		seat, _, _ := strings.Cut(key, "/")
+		return kindOf(seat) != iam.ActorAgent
+	})
 }
 
 // waited answers a with what a wait in meet id then hears, said being what the call

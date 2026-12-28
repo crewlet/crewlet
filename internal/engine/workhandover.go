@@ -144,11 +144,11 @@ func (e *Engine) takeOverCheck(handle, turnID string) func(ctx context.Context, 
 		}
 		giver := listed[at]
 		takers := slices.DeleteFunc(slices.Clone(listed), func(run sandbox.PendingRun) bool {
-			return run.TurnID == turnID || !takesOver(run)
+			return run.TurnID == turnID || !takesOver(run) || !mayJoinFor(runsFor(giver), runsFor(run))
 		})
 		at = slices.IndexFunc(takers, func(run sandbox.PendingRun) bool { return run.TurnID == to })
 		if at < 0 {
-			return cannotTake(to, turnID, listed, takers)
+			return cannotTake(to, giver, listed, takers)
 		}
 		return e.startFits(ctx, giver, takers[at])
 	}
@@ -162,16 +162,17 @@ func takesOver(run sandbox.PendingRun) bool {
 }
 
 // cannotTake is why the run to of listed, the seat's runs, takes over nothing from
-// turnID's run, and which of them, takers, can.
-func cannotTake(to, turnID string, listed, takers []sandbox.PendingRun) error {
+// giver, and which of them, takers, can.
+func cannotTake(to string, giver sandbox.PendingRun, listed, takers []sandbox.PendingRun) error {
 	why := "it is not a run of your seat at work now"
+	at := slices.IndexFunc(listed, func(run sandbox.PendingRun) bool { return run.TurnID == to && run.Ending == nil })
 	switch {
-	case to == turnID:
+	case to == giver.TurnID:
 		why = "it is this run"
-	case slices.ContainsFunc(listed, func(run sandbox.PendingRun) bool {
-		return run.TurnID == to && run.Ending == nil && leftToPerson(run)
-	}):
+	case at >= 0 && leftToPerson(listed[at]):
 		why = "it waits for a person's answer"
+	case at >= 0 && !mayJoinFor(runsFor(giver), runsFor(listed[at])):
+		why = apartLine
 	}
 	if len(takers) == 0 {
 		return fmt.Errorf("%s cannot take this work over: %s, and no other run of your seat can. It stays with "+

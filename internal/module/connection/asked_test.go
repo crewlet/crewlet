@@ -44,7 +44,8 @@ func (p program) asks(c *connection.Connection, sender *call.Caller, stored conn
 
 func askerOf(p asktest.Program, c *connection.Connection, sender *call.Caller, stored connection.Stored) (*ask.Asker, error) {
 	return ask.New(ask.Options{Definition: c.Module, Connection: c.Name, Program: host.Program{Module: c.Module.Name},
-		Runner: p, Sender: sender, Stored: stored})
+		Runner: p, Sender: sender, Stored: stored,
+		Agents: func() ([]string, bool, error) { return nil, true, nil }})
 }
 
 // lookWith is a look at the desk that p is asked in.

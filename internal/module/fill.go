@@ -9,7 +9,8 @@ import (
 )
 
 // Values gives what stands in a place: a string, a bool, a number ([json.Number]
-// or float64), or a list of them ([]any). False is a place with nothing in it.
+// or float64), a list of them ([]any), or what an agent was given (map[string]any).
+// False is a place with nothing in it.
 type Values func(place string) (any, bool, error)
 
 // Missing is a place that has to hold something and holds nothing: a setting

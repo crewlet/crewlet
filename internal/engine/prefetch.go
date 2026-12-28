@@ -439,6 +439,11 @@ func writerSubject(registry *notify.Registry, source, sender, external string,
 
 	switch w.Kind {
 	case iam.ActorSystem:
+		if source == types.EmailSource && w.WorkingFor.IsOutsiders() {
+			// STATED BY THE ENGINE FOR WHOEVER WROTE IT: its carrier says whom the turn
+			// works for, and its sender whose words the turn read.
+			break
+		}
 		return prefetch.Subject{}
 	case iam.ActorAgent, iam.ActorHuman:
 		if seat := strings.TrimSpace(w.Seat); registry != nil && seat != "" {

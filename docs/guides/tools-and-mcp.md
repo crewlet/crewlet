@@ -251,7 +251,8 @@ for](../concepts/identity-and-access.md#an-agent-uses-only-the-apps-of-the-perso
 The exception is an artifact the agent owns, which anybody who uses the app and
 can message the agent may ask it to edit; reading and sharing are never exempt.
 A turn woken by somebody the company
-does not know opens no artifact at all, and authors none. The bound is the
+does not know opens no artifact at all, and authors none; an outsider who wrote
+an [email](../concepts/email.md) bounds nothing. The bound is the
 turn's, not the agent's, and follows its work: a colleague it asks, the turn the
 answer wakes, and a colleague its writes on Worklet, Doclet, Chatlet or Gitlet
 wake all read for the same somebody, and what the agent already knows is no read
@@ -543,7 +544,7 @@ including work one of the two filed or wrote
 `same_conversation`, `linked_item`, `on_what_you_wrote` or `wrote_what_you_are_on`), `stage`,
 `work_item`, `same_requester`, `this_conversation` and `takes_messages`, and for
 a run of the seat itself or one working for the same requester its `works_for_kind`
-(`own`, `seat`, `credential` or `stranger`), `works_for`, `conversation` kind,
+(`own`, `seat`, `credential`, `outsider` or `stranger`), `works_for`, `conversation` kind,
 `branch`, `started` and `title`, the title fenced. `wait_for_run` takes a `turn_id`,
 a `reason` and the `branch` the run pushed, records the wait, and tells the run
 to end its turn.
@@ -659,7 +660,7 @@ to try again rather than that it may not read.
 
 **And again for whoever woke the turn.** Inside a turn somebody woke, each call
 is decided for them too, as the artifacts tools decide theirs: a turn a person
-holding the Gitlet permission woke reads what the seat may, a turn a colleague
+holding the Gitlet permission or an outsider's email woke reads what the seat may, a turn a colleague
 seat woke only what both seats may — every other repository absent from its
 listing, and a read of one refused naming the colleague — and a turn a
 stranger, a person who may not act in the company now or a person without the
@@ -728,7 +729,7 @@ bound to nobody writes nothing. In a turn somebody woke, the write is decided
 for them too, where it is decided: a colleague seat's turn changes only what
 both seats may, and the seat's own work (its own `seats/<handle>/` branches
 and the repositories it owns, never their name, visibility, owner or status);
-a person's who holds the permission what the seat may; and a stranger's, a
+a person's who holds the permission and an outsider's by email what the seat may; and a stranger's, a
 person's who may not act in the company now or one's without the permission,
 nothing at all, the seat's own work included. The change tools are held the
 same way: a colleague must hold the access the write needs on the repository
@@ -866,7 +867,8 @@ sets a threshold; the alarm table says what is wrong.
   lists, so cost and wait do not grow with the fleet; the fleet's first page
   alone asks every Gitlet node, for its hot list.
 
-In a turn somebody woke, a seat reads them only for somebody of the company who
+In a turn somebody woke, a seat reads them only for an outsider who wrote it an
+email or for somebody of the company who
 may act: a turn a stranger woke, or a person who may not act in the company now,
 is answered nothing by either. `code_status` also asks of them the Gitlet
 permission. The repositories it names are held to the seat's grant, and in a
@@ -1043,7 +1045,8 @@ A [module](../getting-started/configuration.md#connecting-an-installed-module) c
 
 - **Its name is `<connection>_<tool>`**: `find` of the connection `stripe` is `stripe_find`, and a second connection to the same app has `stripe_eu_find`. A connection whose name leaves a tool no room, or gives it the name another connection's tool has, is refused as it is made. A tool that would take a built-in's name is left out, and the connection's row in **Settings → Integrations** names it.
 - **An agent has them where it is turned on** at the connection, but for those the module gives only from a [level](../getting-started/configuration.md#connecting-an-installed-module) on. [`mcp_limits`](#setting-each-tools-level) takes the connection's name as it takes a server's, and the module's own name for a tool.
-- **Some ask an administrator before each call**: one that spends money, that customers read, or that manages the account ([ADR-0171](../../adr/0171-spend-public-and-admin-acts-are-held-for-an-administrator-never-a-delegate.md)). The agent says why, and the run [waits](#asking-a-person-before-a-tool-runs). The administrator reads every request as it would go out, without what signs it, and, where the module's program planned the call, what it changes: each value before and after, and any text whole. They answer **Allow once** or **Deny** within a day, after signing in again. What they allowed is sent once. If a setting, the module, the agent's level or anything the program says of the call but its notes is different by then, nothing is, and the agent has to ask again. No limit takes the question away, and no [delegate](delegated-decisions.md) answers it. The connection's **Settings** tab lists what was asked and what came of it, to an administrator.
+- **Some ask an administrator before each call**: one that spends money, that customers read, or that manages the account ([ADR-0171](../../adr/0171-spend-public-and-admin-acts-are-held-for-an-administrator-never-a-delegate.md)). The agent says why, and the run [waits](#asking-a-person-before-a-tool-runs). The administrator reads every request as it would go out, without what signs it, and, where the module's program planned the call, what it changes: each value before and after, and any text whole. They answer **Allow once** or **Deny** within a day, after signing in again. What they allowed is sent once. If a setting, the module, the agent's level or anything the program says of the call but its notes and its amounts is different by then, nothing is, and the agent has to ask again. No limit takes the question away, and no [delegate](delegated-decisions.md) answers it. The connection's **Settings** tab lists what was asked and what came of it, to an administrator.
+- **One that spends money stays within your caps**, which the connection's **Settings** tab sets for each ad account: the most one change may add to what the account can spend in a day, and the most it may spend in a day at all. The module's program says, in the account's own currency, what a call adds and what the account can spend already. A call past a cap, or for an account without both caps, is refused before anybody is asked, and the agent told why, with the figures. The administrator reads them beside the caps. Once they allowed it the engine holds it to the caps as they are by then, and it may add less than what they allowed, never more.
 - **A program may ask about some calls only.** It says of each what it comes to. One that needs nobody's yes, such as pausing what it may not start, is made at once, and the connection's **Settings** tab lists it as well. One that comes to more than the module's file names for the tool is refused, and the agent told which of its tools asks for that much.
 - **Each call goes out as the module's file says**: with the agent's own sign-in, or with the company's where the tool or the whole module has none for an agent.
 - **What comes back is somebody else's words**, so it stands in a [fence](../concepts/agent-runtime.md). Where the file names the parts of the answer that matter, the agent reads those alone. An answer over 64 KiB is refused, and the agent is told how to ask for less.
@@ -1471,6 +1474,10 @@ mcp_servers:
   written on a server a box lists is refused at that box's entry. The seat
   still reaches the tools over the bridge, each at its level. A stored revision
   breaking the rule runs, its boxes given no such server, and warns.
+- **A command an agent runs in its box is no server's tool**, so it has no level
+  here. To have a person allow one first, name it in the settings Claude Code
+  reads there
+  ([What the harness itself asks](../concepts/code-sandbox.md#what-the-harness-itself-asks)).
 - **A change of level restarts nothing**, nor does a change to `tool_prefix` or
   `tool_annotations`: the engine files the tools again from the listing it last
   answered, and instances run on. A call Always allow answers is made on the
@@ -1510,6 +1517,10 @@ A call to a tool at `approve` is never made until a person answers it
 - **From any other phase, the call is refused.** The reviewer and the side passes run in one turn on the
   engine host with no run to park, so the call is refused as `forbidden` and
   the model is told the seat's own run, its executor, may ask.
+- **In a turn that an email started, or that works for an outsider who wrote one, the
+  call is refused**, from any phase and at once: [nobody is asked
+  there](../concepts/agent-runtime.md#a-turn-that-asks-nobody).
+  A tool the company set to `allow` runs as ever.
 - **What the call would send stays sealed.** The arguments ride the run's
   record encrypted under the fleet keyring, never in the question, call log or
   ledger, and are shown only to an administrator (the MCP answer's

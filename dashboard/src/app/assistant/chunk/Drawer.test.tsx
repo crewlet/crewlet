@@ -408,7 +408,7 @@ test("a question past the length a turn takes is not sent", async () => {
   await act(async () => {
     fireEvent.keyDown(box, { key: "Enter" });
   });
-  expect(sent).toEqual([]);
+  expect(sent.map((r) => new URL(r.url).pathname)).toEqual(["/assistant/opened"]);
 });
 
 test("the page goes with a question until the reader removes it", async () => {
@@ -2043,6 +2043,47 @@ test("with no model, anybody else reads why in the panel, with no way to choose 
   expect(screen.getByText("An admin has not chosen the model Ask Crewlet runs on.")).toBeDefined();
   expect(screen.queryByRole("button", { name: "Model settings" })).toBeNull();
   expect(screen.queryByRole("combobox")).toBeNull();
+});
+
+// THE ENGINE HEARS THAT A QUESTION IS ON ITS WAY as the panel opens, and again as the reader
+// types once five minutes have passed, never with every key. Mutation: say it on opening
+// alone, or with each key.
+test("the engine is told as the panel opens and as one types after a pause, not with each key", async () => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  const sent = engine();
+  const told = () => sent.filter((r) => new URL(r.url).pathname === "/assistant/opened");
+  mount();
+  await waitFor(() => expect(told()).toHaveLength(1));
+  expect(told()[0]!.init.method).toBe("POST");
+  expect(JSON.parse(String(told()[0]!.init.body))).toEqual({
+    protocol_version: ASSISTANT_PROTOCOL_VERSION,
+  });
+
+  const type = (value: string) => fireEvent.change(box(), { target: { value } });
+  type("W");
+  vi.setSystemTime(Date.now() + 4 * 60_000);
+  type("Wh");
+  await afterMicrotasks();
+  expect(told()).toHaveLength(1);
+  vi.setSystemTime(Date.now() + 2 * 60_000);
+  type("Who");
+  type("Who ");
+  await waitFor(() => expect(told()).toHaveLength(2));
+  await afterMicrotasks();
+  expect(told()).toHaveLength(2);
+});
+
+// WHERE NOTHING CAN BE ASKED, NOTHING IS ON ITS WAY. Mutation: tell the engine whoever opens it.
+test.each([
+  ["no model is assigned", NO_MODEL_HERE, null],
+  ["the model is signed out", null, SIGNED_OUT],
+])("the engine is told nothing where %s", async (_, unavailable, model) => {
+  const sent = engine();
+  mount(unavailable, model);
+  await afterMicrotasks();
+  if (model !== null) fireEvent.change(box(), { target: { value: "Who works here?" } });
+  await afterMicrotasks();
+  expect(sent.map((r) => new URL(r.url).pathname)).not.toContain("/assistant/opened");
 });
 
 // A CARD'S OPEN HERE IS ACKNOWLEDGED ON THE CARD: the drawer records which card

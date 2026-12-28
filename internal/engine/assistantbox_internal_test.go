@@ -127,7 +127,7 @@ func TestAQuestionIsAnsweredWithABoxOrWithout(t *testing.T) {
 	}{
 		"in its box": {func(*questionRig) {}, "there", "in its box"},
 		"its entry runs on the engine's machine": {func(r *questionRig) { r.key = "aside" }, "here",
-			"without one: its box is a container, and providers.llm.aside runs on the engine's own machine"},
+			"without one: its box is a container or a pod, and providers.llm.aside runs on the engine's own machine"},
 		"this node makes no agent's box": {func(r *questionRig) {
 			boot := &config.Bootstrap{}
 			boot.Node.Roles = []string{"data", "ingress"}

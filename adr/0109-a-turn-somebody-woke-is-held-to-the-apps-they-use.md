@@ -136,6 +136,16 @@
   - `internal/agent/prompts.TestAWakeItemStatesItsWriterTheirRelationAndWhoseAppsTheRunHolds`
   - `internal/engine.TestEveryWakeAboutARunsWorkJoinsItWhoeverWroteIt`
   - `internal/engine.TestAnOutsidersWordsNeverChangeWhoTheEngineSaysWroteThem`
+  - `internal/events/types.TestAnOutsiderIsNamedByTheirThreadAlone`
+  - `internal/events/types.TestWhomATurnActsAsIsReadCarrierFirst`
+  - `internal/authz.TestAnOutsiderBoundsNothingOfWhatTheAgentHolds`
+  - `internal/agent/builtin.TestAnOutsidersTurnHoldsEveryAppOfItsAgent`
+  - `internal/agent/builtin.TestNoFamilyOfToolsHoldsAnOutsidersTurnBack`
+  - `internal/agent/builtin.TestWhatAnOutsidersTurnWritesIsTheirs`
+  - `internal/engine.TestTheOutsiderRidesEveryHandOn`
+  - `internal/agent/builtin.TestNobodyIsAskedInATurnAnEmailStarted`
+  - `internal/worklet.TestWhatTheEngineTellsOfAnItemIsForWhoeverTheItemIsFor`
+  - `internal/gitlet.TestAConflictAndReadinessWakeForWhomTheHeadWasPushed`
 - **Measured:** `iamdomain.BenchmarkRequester`: one seat's requester, its holder and the holder's grants, is about 75 µs a question at people=100 and at people=10000 alike (beside as many removal tombstones), against about 64 µs for the seat's holder alone before. The document's decode adds about a fifth to the seeks, which still dominate. So the grants are read from the document the row already carries, and no column holds them apart.
 - **Cost-when-tried:** the ceiling before this gave every person every app (`internal/engine/requesters.go`: "holding every app and never admin … and never the grants"). A person the company kept off Worklet, Doclet, Chatlet or authoring artifacts could message any agent and have it use the app for them. ADR-0034's "writes for them only what they could write" was false for the authoring app. Worklet, Doclet and Chatlet tools were never decided for the requester at all.
 - **Tag-status:** unreleased
@@ -157,6 +167,7 @@
   - A `token:` login resolves from that node's own Tier A and nothing else, and any other login from the identity directory and nothing else. A login it cannot place holds none, as a stranger does: one its Tier A does not declare, a service account removed, suspended or bound to a seat. So does a write that carries no apps, which an older build wrote. A credential acting as a person is that person.
   - Nobody is asked anything for a credential: a question its turn's executor puts to "the requester" goes to the seat's lead chain, as one in a turn nobody woke does.
 - **A human seat nobody holds in the directory** holds none: a permission is a person's (ADR-0033), and a seat the chart alone speaks for has no person. To have agents act for somebody, an administrator creates them on their seat with the apps they use. The create lands them active, and they need never sign in.
+- **An outsider who wrote an email** is none of the company's people, and bounds nothing: [an amendment](#amendment-a-turn-may-work-for-an-outsider-who-wrote-an-email) says why.
 - **Somebody the company does not know** holds none, as they open no artifact.
 - **A turn nobody woke** is bounded by nothing beyond the seat's own authority.
 
@@ -407,20 +418,20 @@ the carrier off the first constituent (internal/engine's `workingForIn`), which 
 every constituent's, and composes it again on its own node as an ask's carrier is. Whom it replies
 to stays the writing seat (`requesterOf`).
 
-**The writer rule's one exception: the engine's record about an agent's earlier enqueue.** A
-person, a credential and the engine write for nobody but themselves, and the stores refuse a
-carrier on their writes. But the merge queue's ejection and a close it could not make, settled
-`not_closed`, are records no principal's act made, which name no actor and tell the entry's
-enqueuer and its change's authors about that enqueue: worked for the told seat's own, the turn would
-fix the conflict and queue the change again, or close the item its requester could not, with every
-app the seat holds, one hop after the engine's own close was held to them. So each carries whom the
-enqueue was made for beside no actor, where its routing may wake a seat (internal/gitlet's
-`concerning.enqueuedFor`), Gitlet's parser hands it to the engine's writer for those two ops alone
-(`writerOf`), `notify.FirstPartyWriter` keeps it for the engine as for an agent, the partition keys
-it after the engine's own key (`system for seat:ada`), so the engine's records for two requesters
-are two turns, and the woken turn reads it as an agent's (internal/engine's `writtenForIn`). No
-other engine record carries one: a mergeability and a broken landing name no earlier act made for
-anybody.
+**The writer rule's exception: the engine's record about an agent's earlier act.** A person, a
+credential and the engine write for nobody but themselves, and the stores refuse a carrier on their
+writes. But the merge queue's ejection and a close it could not make, settled `not_closed`, are
+records no principal's act made, which name no actor and tell the entry's enqueuer and its change's
+authors about that enqueue: worked for the told seat's own, the turn would fix the conflict and
+queue the change again, or close the item its requester could not, with every app the seat holds,
+one hop after the engine's own close was held to them. So each carries whom the enqueue was made for
+beside no actor, where its routing may wake a seat (internal/gitlet's `concerning.madeFor`),
+Gitlet's parser hands it to the engine's writer (`writerOf`), `notify.FirstPartyWriter` keeps it for
+the engine as for an agent, the partition keys it after the engine's own key (`system for
+seat:ada`), so the engine's records for two requesters are two turns, and the woken turn reads it as
+an agent's (internal/engine's `writtenForIn`). What else the engine says of work carries whom that
+is for too: [the last
+amendment](#amendment-what-the-engine-says-of-work-is-for-whoever-the-work-is-for).
 
 **The roll windows**, accepted as the ask's was, with no protocol gating; each lasts the minutes of
 a roll:
@@ -507,29 +518,24 @@ a roll:
   build admits a newer run's box by its colleague's ceiling and ignores the carrier until it
   upgrades ([ADR-0093](0093-a-box-reaches-git-with-its-runs-credential.md)'s amendment).
 
-**The edges.** A vendor's surface (Slack, Jira, GitHub, GitLab, Confluence) carries no
-requester: the agent writes through the vendor's MCP server and the wake comes back by webhook with
-no field of the engine's, so the turn it wakes works for the writing seat. So does a GitHub pull
-request a task waits on reach the task (ADR-0121): internal/engine's `settleChange`, crewlet#921,
-settles it in a turnless write the node makes as the engine, which carries nobody because the
-vendor's event carries no requester, so the turn it wakes in the item's holder works for the
-holder's own seat. A company that wants the
-bound to hold keeps agent-to-agent work on the engine's own surfaces: Worklet, Doclet, Chatlet,
-Gitlet and `a2a_ask`. On Gitlet, what the engine records about no earlier write carries nobody: a
-mergeability and a broken landing wake their seats for themselves. What it records about an agent's
+**The edges.** A vendor's surface (Slack, Jira, GitHub, GitLab, Confluence) carries no requester:
+the agent writes through the vendor's MCP server and the wake comes back by webhook with no field of
+the engine's, so the turn it wakes works for the writing seat. A company that wants the bound to
+hold keeps agent-to-agent work on the engine's own surfaces: Worklet, Doclet, Chatlet, Gitlet and
+`a2a_ask`. On Gitlet, what the engine records about no agent's act carries nobody: a broken landing,
+which a person's override made, wakes its seats for themselves. What it records about an agent's
 earlier push carries whom that push was made for, as the push's rows keep it: a revision's facts, a
-failed check of a change's head and a landing its home found. What the merge queue records about an
-agent's enqueue carries whom the enqueue was made for, as the entry's row keeps it: its landing
-beside the enqueuer, and its ejection and a close it could not make beside no actor (the writer
-rule's one exception, above); and its close of a landed change's work item is written for them and
-decided within the apps they use, composed again on the closing node, so a requester who has left
-the organisation, or who does not use Worklet, has the close settled `not_closed`, naming them. A
-person's push, a repository's import and a pull mirror's sync carry nobody
-either, since a person writes for nobody but themselves and the other two wake nobody.
-The three reads that keyed
-on the writer alone take whom a write was made for too (the amendment "a later read takes whom a
-write was made for" below). ADR-0120's seen-through mark is not one of them: it stays keyed on the
-thread by design (the partition above).
+failed check of a change's head, a landing its home found, and that the head conflicts or may be
+merged. What the merge queue records about an agent's enqueue carries whom the enqueue was made for,
+as the entry's row keeps it: its landing beside the enqueuer, and its ejection and a close it could
+not make beside no actor (the writer rule's exception, above); and its close of a landed change's
+work item is written for them and decided within the apps they use, composed again on the closing
+node, so a requester who has left the organisation, or who does not use Worklet, has the close
+settled `not_closed`, naming them. A person's push, a repository's import and a pull mirror's sync
+carry nobody either, since a person writes for nobody but themselves and the other two wake nobody.
+The three reads that keyed on the writer alone take whom a write was made for too (the amendment "a
+later read takes whom a write was made for" below). ADR-0120's seen-through mark is not one of them:
+it stays keyed on the thread by design (the partition above).
 
 **An optional field was refused**: a site that forgot it would write for nobody in silence, the
 side entrance this record closes. **A carrier read from a tool's arguments** would let a model name
@@ -636,7 +642,7 @@ duplicate, the safe direction).
 
 ## Amendment: a meet's call carries the requester in place of an ask
 
-A colleague is reached only in a meet ([ADR-0216](0216-agents-meet-live.md)): the call carries whom the calling turn works for, its pin included (`types.WorkingFor` on the meet's messages), and the turn a call starts works for them. A run the colleague already has on that work joins as it is, whomever it works for and under whichever pin, as a message about its work joins it (the next amendment): it keeps its own ceiling, and the meet's words give it no other. There is no answer to carry it back: the caller hears its colleagues in the meet, in its own turn.
+A colleague is reached only in a meet ([ADR-0216](0216-agents-meet-live.md)): the call carries whom the calling turn works for, its pin included (`types.WorkingFor` on the meet's messages), and the turn a call starts works for them. A run the colleague already has on that work joins as it is, whomever it works for and under whichever pin, as a message about its work joins it (the next amendment), but for an outsider's ([ADR-3065](3065-every-message-about-a-running-runs-work-joins-it.md)): it keeps its own ceiling, and the meet's words give it no other. There is no answer to carry it back: the caller hears its colleagues in the meet, in its own turn.
 
 ## Amendment: a run reads every message about its work
 
@@ -649,3 +655,56 @@ relation to the run and whose permissions the run holds, beside the words and fr
 message never changes whom the turn works for. What a writer asks for with authority of their own is
 handed back, and runs as a turn worked for them. A turn nobody woke is joined the same way, and keeps
 the seat's own permissions.
+
+## Amendment: a turn may work for an outsider who wrote an email
+
+Whoever writes an agent an email and is none of the company's people is a requester of a kind of their
+own (`types.WorkingForOutsider`, `authz.CeilingOutsider`): neither a principal the company knows nor
+the stranger of a chat surface, for whom an agent uses no app. Their email has passed the company's
+fixed rules and its checks before it wakes anybody
+([ADR-3915](3915-agents-email-runs-inside-the-engine-and-no-person-stands-in-between.md)), and the
+agent that answers is the company's normal one. So **an outsider bounds nothing**: the turn is decided
+as one nobody woke, by the one predicate that says which kinds bound nothing
+(`authz.Ceiling.Unbounded`). It is wider than the turn of a colleague's email, which that colleague's
+apps still hold: they are known by what they may use, and an outsider only by having written.
+
+**They ride every hand-on, as a person does.** What the turn asks, writes, schedules and hands to a
+meet works for the same outsider, and so does each turn that wakes, by a colleague's word or by the
+engine's own (the next amendment). Read as nobody, as their bound is, the work would become the
+agent's own at the first hand-on, and nothing after it could tell whom an answer may go to.
+
+**The carrier names the email's thread and nothing of theirs** (`types.OutsiderOf`,
+`email:<thread>` in its login): neither an address nor a name. It is copied onto records and rows that
+deleting the email never reaches. A login kept in a field the carrier had needs no field of its own
+either, so a build that does not know the kind reads a stranger's, who holds nothing, rather than keep
+the record back. One of the kind that names no thread is a stranger's as well.
+
+**Nobody is asked anything in it.** Every question to a person is refused at once, with the reason, in
+all work for an outsider and in every turn an email started, whoever wrote that
+(`types.AsksNobody`): nothing an email says may have the company's people answer, and a parked run
+would hold its machine for somebody outside. Words are a question where their writer says that they
+ask, put to whom they name and to whom they answer, and to whoever reads them where that is nobody;
+and on a change every @-mention is one, since nothing there says otherwise. A message through a
+vendor's own tool says nothing of it either, so the engine cannot tell. What is handed to a person as
+work, an item or a review, is no question and stays allowed.
+
+**An outsider's work shares a run with nobody else's** ([ADR-3065](3065-every-message-about-a-running-runs-work-joins-it.md)):
+what a run does, records and hands on is the one's it works for, so an outsider's words in a colleague's
+run would be done in the colleague's name.
+
+The obvious alternatives are the two kinds there were. **Working for them as a stranger** gives the
+agent no app, so it could answer from what it knows and do nothing it is asked. **Working for nobody**
+loses whose work it is. An agent of few tools for email was refused with email itself (ADR-3915).
+
+## Amendment: what the engine says of work is for whoever the work is for
+
+The engine alone tells the holder of an item that its blocker ended, that another item waits on it, that
+the pull request it waits for merged or that it went quiet, and the authors of a change that its head
+conflicts or may be merged. The engine asks for nobody, but each of these starts a turn on work that is
+somebody's, and an outsider's item that had waited would come back from one that carried nobody as its
+holder's own. So **the engine's record about an item carries whom the item is for**, by the pickup's own
+rule and read in the snapshot the record is decided on (internal/worklet's `toldFor`), and a mergeability
+carries whom its head was pushed for, off the revision's row, as a failed check of that head does.
+
+Two carry nobody still. A removed seat's lead is told of everything it left unassigned in one record,
+and each of those items may be for another. A broken landing is a person's override.

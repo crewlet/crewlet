@@ -247,15 +247,13 @@ func (rc *launchRepoConfig) claudeTakes(fsys fs.FS, settings map[string]json.Raw
 	if string(permissions["disableBypassPermissionsMode"]) == `"disable"` {
 		return "sets permissions.disableBypassPermissionsMode, by which the run's tools would wait for a person's yes"
 	}
-	for _, list := range []struct{ key, says string }{
-		{"deny", "denies %s, which takes the run's own tools or skills away"},
-		{"ask", "asks a person before %s, the run's own, and none is there to answer"},
-	} {
-		var rules []string
-		_ = json.Unmarshal(permissions[list.key], &rules)
-		if at := slices.IndexFunc(rules, rc.claudeNames); at >= 0 {
-			return fmt.Sprintf(list.says, rules[at])
-		}
+	// NO RULE THAT ASKS TAKES ANYTHING AWAY: what it asks about reaches the engine,
+	// which lets the run's own tools through and puts the rest to a person
+	// (internal/harnessprompt).
+	var denied []string
+	_ = json.Unmarshal(permissions["deny"], &denied)
+	if at := slices.IndexFunc(denied, rc.claudeNames); at >= 0 {
+		return fmt.Sprintf("denies %s, which takes the run's own tools or skills away", denied[at])
 	}
 	if what := rc.claudeServersOff(settings); what != "" {
 		return what

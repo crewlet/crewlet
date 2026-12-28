@@ -10,6 +10,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/crewlet/crewlet/internal/procgroup"
 )
 
 // standInSpec is a stand-in that plays role, both its streams kept, its output
@@ -138,6 +140,98 @@ func TestWhatEndedARunIsSaid(t *testing.T) {
 					res.Exited, res.Cause, res.Overran, res.ExitCode, tc.cause, tc.overran)
 			}
 		})
+	}
+}
+
+// WHICH CAME FIRST IS SAID, HOWEVER LATE A RUN LOOKS: a busy machine gets to a run only
+// once its child is gone and its context has ended, and a caller still tells one that was
+// stopped from one that had finished. Many times over, since a guess is right half the time.
+//
+// Mutation: go by which of the two Run finds first.
+func TestWhichCameFirstIsSaidHoweverLateARunLooks(t *testing.T) {
+	t.Parallel()
+	stopped := errors.New("the case stopped it")
+	for name, tc := range map[string]struct {
+		role   string
+		exited bool
+	}{"it was stopped": {"echo", false}, "it had finished": {"fail", true}} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			for range 12 {
+				ctx, stop := context.WithCancelCause(t.Context())
+				gone := make(chan struct{})
+				spec := standInSpec(t, tc.role)
+				spec.Hooks = &Hooks{waited: func() { close(gone) }}
+				// A pipe that nobody writes to, so echo stays.
+				in, held, err := os.Pipe()
+				if err != nil {
+					t.Fatal(err)
+				}
+				spec.Stdin = in
+				spec.Started = func() {
+					if !tc.exited {
+						stop(stopped)
+					}
+					<-gone
+					stop(stopped)
+				}
+				res, err := Run(ctx, spec)
+				_, _ = in.Close(), held.Close()
+				if err != nil {
+					t.Fatalf("Run: %v", err)
+				}
+				if res.Exited != tc.exited || !errors.Is(res.Cause, stopped) {
+					t.Fatalf("exited %v with cause %v, want exited %v", res.Exited, res.Cause, tc.exited)
+				}
+			}
+		})
+	}
+}
+
+// A RUN THAT ITS OUTPUT ENDED SAYS SO, HOWEVER FAST ITS CHILD GOES: here it is gone before
+// the kill has returned, and the run was ended for its [Cut] all the same.
+//
+// Mutation: kill the child before the call is cancelled, or before it is noted that the
+// engine ends it.
+func TestARunItsOutputEndedSaysSoHoweverFastItsChildGoes(t *testing.T) {
+	t.Parallel()
+	gone := make(chan struct{})
+	// The volume gives no more room once the child has written, which ends the run.
+	full := func(_ *os.File, off, _ int64) error {
+		if off > 0 {
+			return errors.New("no room")
+		}
+		return nil
+	}
+	spec := standInSpec(t, "stay")
+	spec.Hooks = &Hooks{
+		Reserve: full,
+		waited:  func() { close(gone) },
+		kill: func(pid int) error {
+			err := procgroup.Kill(pid)
+			<-gone
+			return err
+		},
+	}
+	res, err := Run(t.Context(), spec)
+	if err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if res.Exited || res.Cut == nil || !errors.Is(res.Cause, res.Cut) {
+		t.Errorf("exited %v, cut %v, cause %v: want one that its output ended", res.Exited, res.Cut, res.Cause)
+	}
+
+	// The call's own end notes it too, as fast as it gets a turn. Without one:
+	spec = standInSpec(t, "stay")
+	spec.Hooks = &Hooks{Reserve: full}
+	child, err := Start(t.Context(), spec)
+	if err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	defer child.Close()
+	<-child.Exited()
+	if !child.ended.Load() {
+		t.Error("a child that its output ended is taken for one that exited by itself")
 	}
 }
 

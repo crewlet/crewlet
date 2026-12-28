@@ -8,17 +8,20 @@ import (
 	"maps"
 	"math"
 	"net/http"
+	"net/url"
 	"slices"
 	"strings"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/api/configapi"
 	"github.com/crewlet/crewlet/internal/api/httpjson"
+	"github.com/crewlet/crewlet/internal/api/trips"
 	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/integration"
+	"github.com/crewlet/crewlet/internal/module/connection"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/seataccess"
 	"github.com/crewlet/crewlet/internal/setup"
@@ -59,10 +62,10 @@ type Access interface {
 	Plan(ctx context.Context, q AccessQuery, draft seataccess.Draft) (seataccess.PlanAnswer, error)
 
 	// Sync starts a sync of one integration's seats, detached from the
-	// request, and returns once it has started. A sync with asks is refused
-	// [ErrAccessSyncInFlight] while another runs, since an ask is one
-	// person's request about one seat; one without asks is taken once the
-	// running one finishes, since a save must reach the vendor.
+	// request, and returns once it has started. One a person asked for is
+	// refused [ErrAccessSyncInFlight] while another runs, since they can ask
+	// again; one after a save ([AccessSync.AfterSave]) is taken once the
+	// running one finishes, since what it is for must reach the vendor.
 	Sync(ctx context.Context, req AccessSync) error
 
 	// InstallLink mints a fresh, single-use link a person follows to approve
@@ -72,6 +75,16 @@ type Access interface {
 	// is not waiting for its install, and an [*AccessRefusal] where the
 	// vendor's own rules refuse one.
 	InstallLink(ctx context.Context, q AccessQuery, handle string) (string, error)
+
+	// SetOut has the program of t's connection say where somebody goes who leaves
+	// on t, with state to come back with. That nobody can go now is an
+	// [*seataccess.Refusal].
+	SetOut(ctx context.Context, q AccessQuery, t trips.Trip, state string) (trips.Way, error)
+
+	// CameBack has it see to what somebody came back from t with, and seals what
+	// that brings, as by. That nothing came of it is an [*seataccess.Refusal],
+	// which changed nothing here; any other error may have left something sealed.
+	CameBack(ctx context.Context, q AccessQuery, t trips.Trip, query url.Values, by iam.Actor) (connection.Landed, error)
 
 	// GrantRequest is one agent's stored request for a grant, or
 	// [seataccess.ErrNoRequest] where it lapsed or was settled.
@@ -135,7 +148,8 @@ type AccessSync struct {
 	Revision string
 
 	// Asks are the one-offs a person asked for, by seat and lane: a rotate,
-	// a remove, a turn back on. Empty for a save or a retry.
+	// a remove, a turn back on, and that they are back from a trip. Empty for a
+	// save or a retry.
 	Asks []SeatAsk
 
 	// Handles are the seats the sync is for: the seats a save changed, or
@@ -144,7 +158,8 @@ type AccessSync struct {
 
 	// AfterSave is the sync a save starts: taken once this node runs the
 	// revision the save wrote, rather than at once, since the sync reads the
-	// company the node runs.
+	// company the node runs. So is the one after a trip, which nobody can ask
+	// for again.
 	AfterSave bool
 
 	// By is who asked, which the sync records against what it seals and
@@ -800,16 +815,16 @@ func offerOf(c *config.Company, answer seataccess.Answer, lane seataccess.Lane) 
 	return seataccess.UnreadOffers(c, answer.Kind, false)[lane]
 }
 
-// startSync asks the engine to sync after a save, and logs rather than refuses
-// when it cannot: the revision is the company's either way, and the reconcile
-// loop takes it on its next pass. The sync ends in the check, as every access
-// sync does ([AccessSync.Then]).
+// startSync asks the engine to sync after a save or a trip, and logs rather than
+// refuses when it cannot: what was saved or sealed stands either way, and the
+// reconcile loop takes it on its next pass. The sync ends in the check, as every
+// access sync does ([AccessSync.Then]).
 func (s *Service) startSync(ctx context.Context, req AccessSync) {
 	req.Then = s.recheckAfter(req.Kind)
 	if err := s.access.Sync(context.WithoutCancel(ctx), req); err != nil {
 		log.WarnContext(ctx, "setup_access_sync_deferred",
 			"kind", req.Kind, "revision", req.Revision, "error", err.Error(),
-			"detail", "the save landed; the reconcile loop syncs it on its next pass")
+			"detail", "what was saved or sealed stands; the reconcile loop takes it on its next pass")
 	}
 }
 
@@ -954,7 +969,7 @@ func notOffered(company *config.Company, lane seataccess.Lane, name string, o se
 			called   string
 		}{
 			{seataccess.FieldLevel, want.Level != "", spec.Levels, "levels"},
-			{seataccess.FieldPermissions, len(want.Permissions) > 0, false, "permissions to set by their name"},
+			{seataccess.FieldPermissions, len(want.Permissions) > 0, len(spec.Permissions) > 0, "permissions to set by their name"},
 			{seataccess.FieldScope, len(want.Scope) > 0, spec.Scoped, "scope to choose"},
 			{seataccess.FieldGrants, len(want.Grants) > 0, spec.Grants, "permissions to give beside a level"},
 		} {
@@ -998,10 +1013,10 @@ func notOffered(company *config.Company, lane seataccess.Lane, name string, o se
 			return r
 		case !grant.Valid():
 			return refuse(seataccess.FieldPermissions, fmt.Sprintf("permission %q is %q, and "+
-				"GitHub grants read or write", key, grant))
+				"%s grants read or write", key, grant, name))
 		case o.Permissions[i].WriteOnly && grant != seataccess.AccessWrite:
-			return refuse(seataccess.FieldPermissions, fmt.Sprintf("GitHub grants %s as write "+
-				"or not at all", o.Permissions[i].Name))
+			return refuse(seataccess.FieldPermissions, fmt.Sprintf("%s grants %s as write "+
+				"or not at all", name, o.Permissions[i].Name))
 		}
 	}
 	if o.ScopeRequired && want.Enabled && len(want.Scope) == 0 {

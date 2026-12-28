@@ -14,9 +14,11 @@
 // everything they share the dashboard's origin; with a public listener
 // (`api.public`) the landings are served on that socket instead, under an
 // address — and possibly a scheme — of its own, and get the same headers
-// there, [HSTS] decided by that address. A Content-Security-Policy is per
-// response, so a policy on the shell alone would leave exactly those pages as
-// the way in.
+// there, [HSTS] decided by that address. The pages of a trip to a module's app
+// (internal/api/trips) are always the dashboard's origin's, and one holds a form
+// for the app: [SendingTo] lets it go to that address alone. A
+// Content-Security-Policy is per response, so a policy on the shell alone would
+// leave exactly those pages as the way in.
 //
 // # One helper, set before the status
 //
@@ -64,15 +66,20 @@ package pagepolicy
 
 import (
 	"bytes"
+	"cmp"
 	"crypto/sha256"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"html/template"
 	"maps"
 	"net/http"
+	"net/url"
 	"regexp"
 	"slices"
 	"strings"
+
+	"golang.org/x/net/idna"
 )
 
 // Dashboard is the policy for the dashboard shell and every static asset.
@@ -239,6 +246,31 @@ func MustForTemplate(page *template.Template, views ...any) string {
 // AskingItsNode is policy, of [ForTemplate], for a page whose script asks the node it came from:
 // it may ask that one, and nobody else.
 func AskingItsNode(policy string) string { return policy + "; connect-src 'self'" }
+
+// SendingTo is policy, of [ForTemplate], for a page with a form for to: it may be sent there
+// alone. A policy says nothing of an address's query, and one that ends in a slash stands for
+// everything below it. No policy can name an IPv6 address or a host with other than letters,
+// digits and hyphens in it, so a page with a form for one would send nothing: that is an error.
+func SendingTo(policy string, to *url.URL) (string, error) {
+	host := to.Hostname()
+	if ascii, err := idna.Lookup.ToASCII(host); err == nil {
+		host = ascii
+	}
+	if to.Scheme == "" || strings.Contains("."+host+".", "..") || strings.ContainsFunc(host, notInHost) {
+		return "", errors.New("pagepolicy: no policy can name the host of the address that a form goes to")
+	}
+	if port := to.Port(); port != "" {
+		host += ":" + port
+	}
+	// What would end the source, or the directive.
+	path := strings.NewReplacer(";", "%3B", ",", "%2C").Replace(cmp.Or(to.EscapedPath(), "/"))
+	return strings.Replace(policy, "form-action 'none'", "form-action "+to.Scheme+"://"+host+path, 1), nil
+}
+
+// notInHost reports whether a policy's source has no such r in its host.
+func notInHost(r rune) bool {
+	return r != '-' && r != '.' && (r < '0' || r > '9') && (r < 'a' || r > 'z') && (r < 'A' || r > 'Z')
+}
 
 // Hash is the CSP source expression for one inline block's content.
 func Hash(content string) string {

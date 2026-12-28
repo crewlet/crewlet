@@ -331,6 +331,131 @@ func TestAnUpdateSaysWhatBecomesOfTheAnswers(t *testing.T) {
 	}
 }
 
+// spendingStripe is the module with a tool that spends, on an account the company limits.
+func spendingStripe() *module.Definition {
+	d := stripeDefinition()
+	d.Spend = &module.Spend{Account: module.SpendAccount{Label: "Ad account",
+		Shape: &module.Shape{Pattern: regexp.MustCompile(`^(?:act_[0-9]{1,20})$`), Says: "act_ and a number"}}}
+	return d
+}
+
+// WHAT A CONNECTION'S AGENTS MAY SPEND IS CAPPED PER ACCOUNT, as an integration of the engine's
+// own is, and the guard reads the caps by the connection's name.
+func TestAConnectionsSpendingIsCappedPerAccount(t *testing.T) {
+	t.Parallel()
+	const written = `integrations:
+  stripe:
+    settings: {account: acme}
+    spend:
+      accounts:
+        - {account: act_12, currency: EUR, per_change: "50.00", daily: "200.00"}
+        - {account: " act_13 ", currency: EUR, daily: "200.00"}
+  stripe_eu: {module: stripe}
+`
+	c := withModules(t, stripe+written)
+	if err := c.AttachModules(t.Context(), packages{stripeDigest: spendingStripe()}); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Validate(); err != nil {
+		t.Errorf("the company is refused: %v", err)
+	}
+	encoded, err := json.Marshal(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stored, err := config.DecodeCompany(encoded)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []*config.Company{c, stored} {
+		caps, named := c.Integrations.GrowthCaps("stripe", "act_12")
+		if !named || caps.Currency != "EUR" || caps.PerChangeMicros == nil || *caps.PerChangeMicros != 50_000_000 || caps.DailyMicros == nil ||
+			*caps.DailyMicros != 200_000_000 {
+			t.Errorf("act_12 has the caps %+v", caps)
+		}
+		if caps, named = c.Integrations.GrowthCaps("stripe", "act_13"); !named || caps.PerChangeMicros != nil || caps.DailyMicros == nil {
+			t.Errorf("act_13 has the caps %+v", caps)
+		}
+		for connection, account := range map[string]string{"stripe": "act_14", "stripe_eu": "act_12", "nowhere": "act_12"} {
+			if caps, named = c.Integrations.GrowthCaps(connection, account); named || caps.PerChangeMicros != nil || caps.DailyMicros != nil {
+				t.Errorf("%s has the caps %+v for %s, which nobody set", connection, caps, account)
+			}
+		}
+	}
+	if _, named := (*config.Integrations)(nil).GrowthCaps("stripe", "act_12"); named {
+		t.Error("a company without integrations has caps")
+	}
+}
+
+// ONLY WHAT CAN BE HELD TO THEM IS CAPPED: an account as the module has one, amounts that are
+// some, and nothing at a module that spends nothing.
+func TestAConnectionsCapsAreHeldToItsModule(t *testing.T) {
+	t.Parallel()
+	const written = `integrations:
+  stripe:
+    settings: {account: acme}
+    spend:
+      accounts:
+        - {account: "12", currency: EUR, per_change: "50.00", daily: "200.00"}
+        - {account: act_12, currency: euro, per_change: "5e1", daily: "200.00"}
+        - {account: act_12}
+        - {currency: EUR}
+        - {account: act_14, currency: EUR, per_change: "300", daily: "200"}
+`
+	at := "integrations.stripe.spend"
+	amounts := []string{at + ".accounts[1].currency", at + ".accounts[1].per_change", at + ".accounts[2].account", at + ".accounts[3].account",
+		at + ".accounts[4].per_change"}
+	for name, c := range map[string]struct {
+		of   *module.Definition
+		want []string
+		says string
+	}{
+		"one that spends":  {spendingStripe(), append([]string{at + ".accounts[0].account"}, amounts...), `"12" is no Ad account: act_ and a number`},
+		"one that doesn't": {stripeDefinition(), append([]string{at}, amounts...), "Stripe has no tool that spends, so leave spend out"},
+		"one nobody read":  {nil, append([]string{"modules.stripe"}, amounts...), "one change could never pass"},
+	} {
+		company := withModules(t, stripe+written)
+		if c.of != nil {
+			if err := company.AttachModules(t.Context(), packages{stripeDigest: c.of}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		err := company.Validate()
+		got := moduleFaults(err)
+		slices.Sort(got)
+		if slices.Sort(c.want); !slices.Equal(got, c.want) || !strings.Contains(fmt.Sprint(err), c.says) {
+			t.Errorf("%s: it is refused at\n %q\nwant\n %q\n%v", name, got, c.want, err)
+		}
+	}
+}
+
+// CAPS NOBODY IS HELD TO ANY MORE GO WITH THE UPDATE that has no tool that spends, and stay
+// with every other.
+func TestAnUpdateThatSpendsNothingTakesTheCapsOut(t *testing.T) {
+	t.Parallel()
+	const written = `integrations:
+  stripe: {settings: {account: acme}, spend: {accounts: [{account: act_12}]}}
+  stripe_eu: {module: stripe, settings: {account: acme-eu}}
+roles:
+  - name: Ada
+    integrations: {stripe: {enabled: true}}
+`
+	c := withModules(t, stripe+written)
+	if err := c.AttachModules(t.Context(), packages{stripeDigest: spendingStripe()}); err != nil {
+		t.Fatal(err)
+	}
+	stale, _ := c.Refit("stripe", stripeDefinition())
+	if len(stale) != 1 || stale[0].Path.String() != "integrations.stripe.spend" {
+		t.Fatalf("these answers go: %+v", stale)
+	}
+	if got := stale[0]; got.Connection != "stripe" || got.Label != "Spending caps" || got.Agent != "" || got.Setting != "" {
+		t.Errorf("the caps go as %+v", got)
+	}
+	if stale, _ = c.Refit("stripe", spendingStripe()); len(stale) != 0 {
+		t.Errorf("one that spends takes %+v out", stale)
+	}
+}
+
 // A MODULE'S SECRET IS MASKED, AND NOTHING ELSE OF ITS FORM, by its own
 // definition; with that unread nobody can say which answer is a key, so every
 // one is.
@@ -798,7 +923,7 @@ func TestAConnectionsNameIsNoOtherPages(t *testing.T) {
 	c := connected(t, "", true)
 	for name, want := range map[string]bool{"stripe": true, "stripe_eu": true, "slack": false, "google_cloud": false,
 		"check_interval_seconds": false, "google": false, "store": false, "stripe-eu": false, "Stripe": false, "../secrets": false, "": false,
-		"work": false, "native": false, "work_eu": true} {
+		"work": false, "native": false, "email": false, "work_eu": true, "email_eu": true} {
 		if got := config.IsConnectionName(name); got != want {
 			t.Errorf("%q is a connection's name: %v, want %v", name, got, want)
 		}
@@ -931,4 +1056,81 @@ func TestWhatIsIssuedForAnAgentIsItsOwn(t *testing.T) {
 	if err := c.Validate(); !slices.Equal(moduleFaults(err), []string{"roles[1]"}) || !strings.Contains(err.Error(), "seat ada's own credential") {
 		t.Errorf("with it in Bob's box the company is refused at %q: %v", moduleFaults(err), err)
 	}
+}
+
+// permitted is Stripe with permissions given one by one, and Ada on with those said.
+func permitted(t *testing.T, on bool, said string) *config.Company {
+	t.Helper()
+	c := withModules(t, stripe+fmt.Sprintf(`integrations: {stripe: {}}
+roles: [{name: Ada, integrations: {stripe: {enabled: %t, permissions: {%s}}}}]
+`, on, said))
+	d := stripeDefinition()
+	d.Agent.Access = &module.Access{By: module.ByProgram, Permissions: []module.Permission{
+		{Key: "contents", Label: "Contents", Administers: true}, {Key: "issues", Label: "Issues"},
+		{Key: "workflows", Label: "Workflows", WriteOnly: true, Because: "a changed workflow is a push",
+			Needs: []module.PermissionNeed{{Key: "contents", Level: module.PermissionWrite}}},
+	}}
+	if err := c.AttachModules(t.Context(), packages{stripeDigest: d}); err != nil {
+		t.Fatal(err)
+	}
+	return c
+}
+
+// A PERMISSION THAT IS NEW OR HIGHER IS MORE ACCESS, and nothing else about them is.
+func TestAPermissionOfAModuleIsARaise(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		was, is string
+		on      bool
+		raises  bool
+	}{
+		{"", "issues: read", true, true},
+		{"issues: read", "issues: write", true, true},
+		{"issues: write", "issues: read, contents: read", true, true},
+		{"issues: write", "issues: read", true, false},
+		{"issues: write, contents: read", "contents: read", true, false},
+		{"contents: read", "contents: read", true, false},
+		{"contents: read", "contents: admin", true, true},
+		{"", "issues: read", false, true},
+	} {
+		raised := config.DiffOrg(permitted(t, c.on, c.was), permitted(t, c.on, c.is)).Raised
+		if (len(raised) > 0) != c.raises {
+			t.Errorf("from {%s} to {%s} (on: %v) raises %+v", c.was, c.is, c.on, raised)
+		}
+		for _, r := range raised {
+			if r.Kind != config.RaisePermission || r.Field() != "integrations.stripe.permissions" {
+				t.Errorf("from {%s} to {%s} raises %+v", c.was, c.is, r)
+			}
+		}
+	}
+}
+
+// AN AGENT HOLDS PERMISSIONS ITS MODULE HAS, each at a level it has and with what it
+// needs, and none of a module that has none.
+func TestAnAgentsPermissionsAreItsModules(t *testing.T) {
+	t.Parallel()
+	refused := func(c *config.Company, want string) {
+		t.Helper()
+		err := c.ValidateAdmission()
+		if want == "" && err != nil || want != "" && (err == nil || !strings.Contains(err.Error(), want)) {
+			t.Errorf("admission says %v, want %q", err, want)
+		}
+	}
+	for said, want := range map[string]string{
+		"":                                  "",
+		"contents: write, workflows: write": "",
+		"pages: read":                       `"pages" is no permission of Stripe: write one of "contents", "issues" or "workflows"`,
+		"issues: admin":                     `"admin" is no level of a permission: write read or write`,
+		"contents: write, workflows: read":  "Stripe gives Workflows as write or not at all",
+		"contents: read, workflows: write":  "Workflows needs Contents at Read and write: a changed workflow is a push",
+	} {
+		refused(permitted(t, true, said), want)
+	}
+	plain := withModules(t, stripe+`integrations: {stripe: {}}
+roles: [{name: Ada, integrations: {stripe: {enabled: true, permissions: {issues: read}}}}]
+`)
+	if err := plain.AttachModules(t.Context(), packages{stripeDigest: stripeDefinition()}); err != nil {
+		t.Fatal(err)
+	}
+	refused(plain, "Stripe has no permissions to give one by one")
 }

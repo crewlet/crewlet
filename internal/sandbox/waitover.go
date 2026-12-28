@@ -106,8 +106,8 @@ func waitsForEngine(run PendingRun) bool {
 }
 
 // forgetOtherJobs drops what r holds of a job it no longer runs, its parked
-// calls ([CallWait.Job]), its wait's claim ([WaitOver.Job]) and its wait in a
-// meet ([MeetWait.Job]): a build
+// calls ([CallWait.Job]), its wait's claim ([WaitOver.Job]), its wait in a
+// meet ([MeetWait.Job]) and its harness's prompt ([HarnessPrompt.Job]): a build
 // without them carried them through its relaunch, unread. Every row this build
 // reads goes through it ([decodeRun]), and its next write drops them.
 func (r *PendingRun) forgetOtherJobs() {
@@ -120,6 +120,9 @@ func (r *PendingRun) forgetOtherJobs() {
 	}
 	if r.MeetWait != nil && r.MeetWait.Job != r.LaunchID {
 		r.MeetWait = nil
+	}
+	if r.HarnessPrompt != nil && r.HarnessPrompt.Job != r.LaunchID {
+		r.HarnessPrompt = nil
 	}
 }
 

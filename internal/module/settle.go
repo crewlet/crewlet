@@ -58,6 +58,10 @@ type spot struct {
 	// many says that such a template may be a list.
 	many bool
 
+	// body says that it is a value of a JSON body, where a template that is one place
+	// may be an object.
+	body bool
+
 	// header says that it stands in a request's headers.
 	header bool
 
@@ -103,12 +107,25 @@ type served struct {
 	only *Only
 }
 
-// fill is a kept value something brings.
+// fill is a kept value something brings. A handshake's has no half of its own: it is that of
+// each address the webhook has.
 type fill struct {
 	at     at
 	half   half
 	name   string
 	secret bool
+}
+
+// halves are those the value is kept in.
+func (f fill) halves(w *Webhook) []half {
+	if f.half != noHalf || w == nil {
+		return []half{f.half}
+	}
+	out := make([]half, len(w.Addresses))
+	for i, a := range w.Addresses {
+		out[i] = a.half()
+	}
+	return out
 }
 
 // answered is an event's answer, held until the tools are known.
@@ -177,6 +194,9 @@ var engineOwn = []string{"handle", "name"}
 // use every host and every way to sign there is, and is told each answer but the
 // secrets, so of a module with one only an idle secret is seen here.
 func (r *reader) settle(d *Definition) {
+	if d.Agent != nil {
+		r.given = d.Agent.Access
+	}
 	values := map[half]map[string]*held{
 		companyHalf: r.declare(companyHalf, &d.Company),
 		agentHalf:   {},
@@ -203,6 +223,7 @@ func (r *reader) settle(d *Definition) {
 	r.settleOutgoing(d, perAgent)
 	r.settleServed(values)
 	r.settleTools(d)
+	r.settleSpend(d)
 	r.settleProbes(d, values)
 	r.settlePages(d, values)
 	r.settleJobs(d)
@@ -238,6 +259,8 @@ func (r *reader) declare(h half, p *Party) map[string]*held {
 			v.at.fail("is a name the engine fills itself, with the agent's own")
 		case out[name] != nil:
 			v.at.fail("is the name of a setting already")
+		case h == agentHalf && r.given != nil && (name == givenPermissions && r.given.Permissions != nil || name == givenScope && r.given.Scope != nil):
+			v.at.fail("is a name the engine fills itself, with what the agent was given under access")
 		}
 		out[name] = &v
 	}
@@ -345,6 +368,9 @@ func (r *reader) settleUse(u use, values map[half]map[string]*held) {
 			v = of[name]
 		}
 	}
+	if v == nil && !u.spot.shown && u.spot.half == agentHalf && scope == agentHalf.String() && r.settleGiven(u, name, further) {
+		return
+	}
 	if v == nil && u.spot.shown && u.spot.half == agentHalf && scope == agentHalf.String() && slices.Contains(r.levelPlaces, name) {
 		return
 	}
@@ -371,6 +397,33 @@ func (r *reader) settleUse(u use, values map[half]map[string]*held) {
 	default:
 		u.settleAbsent(v.mayLack(), v.setting != nil && v.setting.Kind == SettingList)
 	}
+}
+
+// The places a request may name of what an agent was given: its permissions as an object
+// and its scope as a list. `agent.scope.<part>` is the group of that name in the scope's
+// pattern, of each entry.
+const (
+	givenPermissions = "permissions"
+	givenScope       = "scope"
+)
+
+// settleGiven holds a use of what an agent was given to where that can stand, and is
+// false for a place that names nothing of it.
+func (r *reader) settleGiven(u use, name, part string) bool {
+	acc := r.given
+	switch {
+	case acc == nil:
+		return false
+	case name == givenPermissions && part == "" && acc.Permissions != nil:
+		if !u.only || !u.spot.body {
+			u.at.fail("names {%s}, an object, where one value goes: only a JSON body takes one, and alone", u.place)
+		}
+	case name == givenScope && acc.Scope != nil && (part == "" || acc.Scope.hasPart(part)):
+		u.settleAbsent(!acc.Scope.Required, true)
+	default:
+		return false
+	}
+	return true
 }
 
 // settleAbsent refuses a value that may be absent, or be several, in a spot
@@ -687,47 +740,55 @@ func (r *reader) settleWebhook(d *Definition, values map[half]map[string]*held) 
 		return
 	}
 	for _, a := range r.addressed {
-		if d.Webhook.Address != AddressAgent {
+		if !d.Webhook.Has(AddressAgent) {
 			a.fail("needs an address per agent: write address: agent")
 		}
 	}
-	place, only := d.Webhook.Proof.Secret.Only()
-	if !only {
-		return
+	for _, whose := range d.Webhook.Addresses {
+		if place := d.Webhook.Proof.Secret[whose]; place != "" {
+			r.settleProof(d, whose, place, values)
+		}
 	}
+}
+
+// settleProof holds what proves the deliveries to such an address to a secret of its own.
+func (r *reader) settleProof(d *Definition, whose Address, place string, values map[half]map[string]*held) {
 	proof := at{r: r, node: &yaml.Node{Line: r.proof.node.Line}, path: r.proof.path}
 	scope, name, _ := strings.Cut(valuePlace(place), ".")
-	of := d.Webhook.Address.half()
+	of := whose.half()
 	v := values[of][name]
 	switch {
 	case scope != of.String():
 		proof.fail("is proven with {%s}, and an address per %s with a secret of the %s's own", place, of, of)
 	case v != nil && v.keep != nil && v.keep.Issued != nil:
 		proof.fail("is proven with {%s}, which ends and is fetched again: a webhook's secret is one that stays", place)
+	case v != nil && v.keep != nil && v.keep.Make != "" && whose == AddressAgent && !d.Pasted(whose):
+		// THE SECRET SAYS WHICH ACCOUNT CAME WITH A WEBHOOK (internal/module/connection),
+		// and the engine's own is there before the vendor heard of one.
+		proof.fail("is proven with {%s}, which the engine makes: where the program makes the account and its webhook, "+
+			"the program or a handshake brings the secret, and an account without it has no webhook", place)
 	}
 }
 
 // settleFills holds every kept value to exactly one thing that brings it.
 func (r *reader) settleFills(d *Definition, values map[half]map[string]*held) {
 	for _, f := range r.fills {
-		of := f.half
-		if of == noHalf && d.Webhook != nil {
-			of = d.Webhook.Address.half()
+		for _, of := range f.halves(d.Webhook) {
+			v := values[of][f.name]
+			switch {
+			case v == nil || v.keep == nil:
+				f.at.fail("fills %q, which %s.keeps does not have", f.name, of)
+				continue
+			case v.keep.Make != "" || v.keep.Issued != nil:
+				f.at.fail("fills %q, which is made or issued already", f.name)
+			case v.secret() != f.secret:
+				f.at.fail("%s", fmt.Sprintf(map[bool]string{
+					true:  "brings %q, a secret: write secret: true where it is kept",
+					false: "fills %q, a secret, from an answer anybody with the credential can read again",
+				}[f.secret], f.name))
+			}
+			v.filled++
 		}
-		v := values[of][f.name]
-		switch {
-		case v == nil || v.keep == nil:
-			f.at.fail("fills %q, which %s.keeps does not have", f.name, of)
-			continue
-		case v.keep.Make != "" || v.keep.Issued != nil:
-			f.at.fail("fills %q, which is made or issued already", f.name)
-		case v.secret() != f.secret:
-			f.at.fail("%s", fmt.Sprintf(map[bool]string{
-				true:  "brings %q, a secret: write secret: true where it is kept",
-				false: "fills %q, a secret, from an answer anybody with the credential can read again",
-			}[f.secret], f.name))
-		}
-		v.filled++
 	}
 	for h, of := range values {
 		for name, v := range of {

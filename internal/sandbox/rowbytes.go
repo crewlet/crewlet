@@ -72,7 +72,14 @@ const (
 	// The conversation's read ([PendingRun.Base]) is at [ConversationBaseMaxBytes].
 	ExtraRowBytes = 256<<10 - wakeRowBytes - wroteRowBytes - parkedRowBytes - mediaRowBytes -
 		browserHoldRowBytes - memoryRowBytes - holdRowBytes - homeLeftRowBytes - meetsRowBytes - frameStopRowBytes -
-		stepsRowBytes - passesRowBytes - keeperRowBytes
+		stepsRowBytes - passesRowBytes - keeperRowBytes - promptRowBytes
+
+	// promptRowBytes is the figure of the harness's prompt and the steps a
+	// person allowed ([PendingRun.HarnessPrompt], [PendingRun.AllowedSteps]),
+	// moved out of the room a later build adds keys in: [MaxAllowedSteps] steps,
+	// each taken by a call whose id is at [MaxBridgeCallIDBytes], which a KiB and
+	// a half leaves a little over (TestTheWholeRowFitsItsBudget weighs them).
+	promptRowBytes = 1<<10 + 512
 
 	// stepsRowBytes is the figure of the round's failed and repeated steps
 	// ([PendingRun.RoundSteps]), moved out of the room a later build adds keys

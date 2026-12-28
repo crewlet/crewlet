@@ -962,10 +962,13 @@ type Engine struct {
 	// modules is the packages of the company's modules ([Engine.Modules]), programs
 	// the host that runs the programs in them, made as it is first needed, and
 	// preparing what readies the company's next questions ahead of them: those
-	// programs, compiled (moduleprograms.go), and the image of Ask Crewlet's box.
+	// programs, compiled (moduleprograms.go), and Ask Crewlet's box: its image, and in the
+	// cluster the box itself (questionpods.go).
 	modules   *modulekeep.Packages
 	programs  func() programHost
 	preparing sync.WaitGroup
+	// questionPods keeps a box in the cluster ready for the next question to Ask Crewlet.
+	questionPods *questionPods
 
 	// uploads is this node's artifact upload and publish pipeline, built on
 	// first use (artifactupload.go).
@@ -2102,6 +2105,7 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 		// nil channel would block every send forever on the apply loop.
 		directoryNudge: make(chan struct{}, 1),
 	}
+	e.questionPods = newQuestionPods(e)
 	e.nextStart, e.hasParent = opts.NextStart, opts.HasParent
 	e.goesDown, e.closes = opts.GoesDown, opts.Closes
 	e.settingsFile, e.askedMode, e.nodeLog = opts.SettingsFile, opts.AskedMode, opts.Log
@@ -4112,7 +4116,8 @@ func (e *Engine) runTurn(ctx context.Context, req Request) (_ turn.Result, err e
 	// search (search_knowledge), on a query it writes once it knows what the
 	// task needs. The seat's access and what changed in it since last told,
 	// read once and frozen on the turn like the endings below (capability.go).
-	told := e.capabilityFor(ctx, company, req.Handle, req.RunID, tel.workKey, tel.workSince)
+	told := e.capabilityFor(ctx, company, req.Handle, req.RunID, tel.workKey, tel.workSince,
+		types.AsksNobody(req.ConversationKey, tel.workingFor))
 	blocks := e.prefetchFor(ctx, company, req, task, tel.askParts, tel.boundary,
 		tel.workingFor, e.turnReadsAtlas(ctx, company, req.Handle, tel), tel.workItem)
 
