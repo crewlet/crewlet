@@ -320,8 +320,7 @@ func failsToAnswer(t *testing.T, e *Engine, stream string) Reanchored {
 // A NODE TOLD TO MOVE ITS ROWS ASIDE GOES ON WITH ONE ANSWER, and the node that serves the log never stops: no
 // generation is opened that nobody needs. Here the other node wrote on past what this one had read, so the log diverged.
 //
-// Mutations: open the next generation all the same; count a node that asks itself as serving; keep the word in the row
-// or in the own database; let the older snapshot ask again.
+// Mutations: open the next generation all the same; count a node that asks itself as serving; keep the word in the row.
 func TestANodeWhoseRowsWereMovedAsideGoesOnBesideTheOthers(t *testing.T) {
 	t.Parallel()
 	stream, tracker := worklet.Domain{}.Stream().Name, worklet.Domain{}.Name()
@@ -384,7 +383,8 @@ func TestANodeWhoseRowsWereMovedAsideGoesOnBesideTheOthers(t *testing.T) {
 // chosen one had nothing to re-anchor on, and one answer there leaves the chosen one serving.
 //
 // Mutations: open the next generation all the same; refuse because another log was re-anchored elsewhere; go on where the
-// node's own database didn't take the answer; have a row say that nothing is asked before that is settled, or write none.
+// node's own database didn't take the answer; have a row say that nothing is asked before that is settled, or write none; keep
+// what was given up as read in the own database, or don't mark it there, so that the older snapshot asks again.
 func TestOneNodeChosenForARestoreIsNeverStoppedByTheOther(t *testing.T) {
 	t.Parallel()
 	identity := iamdomain.Domain{}.Stream().Name
@@ -1549,29 +1549,36 @@ func TestARowIsEvidenceOnlyOfANodeThatRunsAndSaysSo(t *testing.T) {
 	}
 }
 
-// AN EVICTION THAT ONLY THE LOG HOLDS gives up what the node had read as one in its rows does: a node judges what it had
-// read as it starts, before its rows have come to that eviction.
+// AN EVICTION THAT ONLY THE LOG HOLDS gives up what the node had read as one in its rows does: a node judges that as it
+// starts, before its loop has come to the eviction. Asked until then, its operator is told to re-anchor for nothing.
 //
 // Mutation: go by the evictions that the rows hold alone.
 func TestAnEvictionTheRowsHaveNotReadAsksNothing(t *testing.T) {
 	t.Parallel()
-	identity := iamdomain.Domain{}
-	n := readsPastACopy(t, "read-before-the-restore")
-	n.brokerBack(t)
-	n.together(t)
-	a, _ := bootPresent(t, &n.aged, n.cfg)
-	quietRetention(t, a)
-	servesEveryLog(t, "the other node", a)
-	n.readEarlier(t, a, identity, time.Minute)
-	if res, err := a.core.Load().gate.Evict(t.Context(), GateRequest{Node: n.node.Node.ID, Force: true,
-		OpID: statelog.NewOpID(time.Now(), "evict"), By: gateOperator}); err != nil || !res.Complete() {
-		t.Fatalf("the eviction = %+v (%v), want every log to hold it", res, err)
+	n := beforeACopy(t)
+	e, _ := bootNode(t, &n.node, n.cfg)
+	s, tracker := e.core.Load().log, e.core.Load().log.Domain(worklet.Domain{}.Name())
+	waitApplied(t, tracker)
+	s.haltAppliers()
+	at := tracker.runner.Committed().Seq
+	had := statelog.KnownRead{By: statelog.WitnessSnapshot, Stood: coord.StoodIn{StreamCreatedAt: tracker.runner.KeyedTo(),
+		Seq: at + 9, StoredAt: time.Now().Add(-time.Hour)}}
+	asks := func() *statelog.LostRead {
+		t.Helper()
+		if err := s.judgeRead(t.Context(), tracker.domain, tracker.runner, tracker.log, []statelog.KnownRead{had}); err != nil {
+			t.Fatal(err)
+		}
+		return tracker.runner.LostRead()
 	}
-	n.drops(t, false)
-	b, _ := bootPresent(t, &n.node, n.cfg)
-	quietRetention(t, b)
-	if lost := b.core.Load().log.Domain(identity.Name()).runner.LostRead(); lost != nil {
-		t.Fatalf("evicted since, it asks %+v", lost)
+	if asks() == nil {
+		t.Fatal("it asks nothing about a record that neither its rows nor the log hold, so nothing was staged")
+	}
+	evicted := appendEviction(t, tracker, "op-evict", n.node.Node.ID)
+	if lost := asks(); lost != nil {
+		t.Errorf("evicted since, it asks %+v", lost)
+	}
+	if now := tracker.runner.Committed().Seq; now >= evicted {
+		t.Fatalf("its rows reach %d and hold the eviction at %d, which isn't this case", now, evicted)
 	}
 }
 
