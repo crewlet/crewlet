@@ -493,49 +493,61 @@ func TestAPeerWithAnotherHistoryComesBeforeTheAnswer(t *testing.T) {
 	}
 }
 
-// NO EVICTION IS OFFERED TO A NODE WITHOUT ROWS ON A TRIMMED LOG, which can't evict there, neither by the status nor by the
-// refusal: whoever isn't running is started, or its rows are moved aside, and where it is gone for good the force flag goes
-// on. From a log's beginning it can.
+// NO EVICTION IS OFFERED TO A NODE THAT CAN'T EVICT, neither by the status nor by the refusal: one whose rows, or none, end
+// below a trimmed log's first record or below the floor that a trim published, which a restore leaves standing. Whoever
+// isn't running is started, or its rows are moved aside, and where it is gone for good the force flag goes on. A node whose
+// rows reach both is offered it, and so is one without rows on a log that no trim touched.
 //
-// Mutation: name the eviction wherever a node isn't running.
-func TestANodeWithoutRowsOnATrimmedLogIsOfferedNoEviction(t *testing.T) {
+// Mutations: name the eviction wherever a node isn't running; go by the log's first record alone; name it nowhere.
+func TestANodeThatCannotEvictIsOfferedNoEviction(t *testing.T) {
 	t.Parallel()
 	own := HeldRecord{StreamCreatedAt: atHour(0), Seq: 12, StoredAt: atHour(12)}
+	floor := func(gen uint32, at uint64) TrimmedAt { return TrimmedAt{Known: true, Generation: gen, Floor: at} }
 	for name, c := range map[string]struct {
 		first   uint64
-		parted  bool
+		seq     uint64 // where this node's rows end, 0 for none
+		trim    TrimmedAt
 		evicted bool
 	}{
-		"it may serve the log":                       {first: 4},
-		"it is from before the restore":              {first: 4, parted: true},
-		"it may, and the log begins at 1":            {first: 1, evicted: true},
-		"it is from before that, and it begins at 1": {first: 1, parted: true, evicted: true},
+		"no rows, on a trimmed log":              {first: 4},
+		"no rows, below the floor":               {first: 1, trim: floor(0, 9)},
+		"rows at the log's end, below the floor": {first: 1, seq: 5, trim: floor(0, 9)},
+		"no rows, on a log from its beginning":   {first: 1, evicted: true},
+		"rows that reach the floor":              {first: 1, seq: 4, trim: floor(0, 5), evicted: true},
+		"rows on a trimmed log":                  {first: 4, seq: 4, trim: floor(0, 4), evicted: true},
 	} {
-		log := stoodLog{4: atHour(4), 5: atHour(5)}
-		if c.first == 1 {
-			log[1], log[2], log[3] = atHour(1), atHour(2), atHour(3)
-		}
-		peer := PeerStanding{GivenUp: GivenUp{Node: "node-b", Seq: 5, StoredAt: atHour(5)}, Live: true, Created: atHour(0), Diverged: c.parted}
-		in := ReanchorInputs{Node: "node-a", Stream: "PROBE", ClaimsIdentity: true, StreamCreatedAt: atHour(0), FirstSeq: c.first,
-			LastSeq: 5, RegisterReadable: true, ReadBefore: &own, Trimmed: c.first > 1}
-		if err := in.Weigh(t.Context(), log, []PeerStanding{peer}, nil, nil); err != nil {
-			t.Fatal(err)
-		}
-		status, _ := Tell(in.ReadElsewhere())
-		if !strings.Contains(status, `"node-b" isn't running`) || !strings.Contains(status, "re-run with the force flag") ||
-			strings.Contains(status, "retention evict") != c.evicted {
-			t.Errorf("%s: the status says %q, want the force flag, and the eviction offered: %v", name, status, c.evicted)
-		}
-		answered := ReanchorGuard{Confirm: ConfirmationOf(in.StreamCreatedAt), Discard: true}
-		_, err := in.permit(answered)
-		said, _ := Tell(err)
-		if !errors.Is(err, ErrReanchorRefused) || !strings.Contains(said, "re-run with the force flag") ||
-			strings.Contains(said, "retention evict") != c.evicted {
-			t.Errorf("%s: it says %q (%v), want the force flag, and the eviction offered: %v", name, said, err, c.evicted)
-		}
-		answered.Force = true
-		if plan, err := in.permit(answered); err != nil || plan.Generation != 1 || plan.Cursor != c.first-1 {
-			t.Errorf("%s, forced: %+v (%v), want generation 1 opened from the log's first record", name, plan, err)
+		for which, parted := range map[string]bool{"may serve the log": false, "is from before the restore": true} {
+			log := stoodLog{4: atHour(4), 5: atHour(5)}
+			if c.first == 1 {
+				log[1], log[2], log[3] = atHour(1), atHour(2), atHour(3)
+			}
+			peer := PeerStanding{GivenUp: GivenUp{Node: "node-b", Seq: 5, StoredAt: atHour(5)}, Live: true, Created: atHour(0), Diverged: parted}
+			in := ReanchorInputs{Node: "node-a", Stream: "PROBE", ClaimsIdentity: true, StreamCreatedAt: atHour(0), FirstSeq: c.first,
+				LastSeq: 5, Position: c.seq, RegisterReadable: true, ReadBefore: &own, Trimmed: c.seq == 0 && c.first > 1, Trim: c.trim}
+			if c.seq > 0 {
+				in.KeyedTo = atHour(0)
+			}
+			if err := in.Weigh(t.Context(), log, []PeerStanding{peer}, nil, nil); err != nil {
+				t.Fatal(err)
+			}
+			status, _ := Tell(in.ReadElsewhere())
+			if !strings.Contains(status, `"node-b" isn't running`) || !strings.Contains(status, "re-run with the force flag") ||
+				strings.Contains(status, "retention evict") != c.evicted {
+				t.Errorf("%s, and the other %s: the status says %q, want the force flag, and the eviction offered: %v", name, which,
+					status, c.evicted)
+			}
+			answered := ReanchorGuard{Confirm: ConfirmationOf(in.StreamCreatedAt), Discard: true}
+			_, err := in.permit(answered)
+			said, _ := Tell(err)
+			if !errors.Is(err, ErrReanchorRefused) || !strings.Contains(said, "re-run with the force flag") ||
+				strings.Contains(said, "retention evict") != c.evicted {
+				t.Errorf("%s, and the other %s: it says %q (%v), want the force flag, and the eviction offered: %v", name, which, said,
+					err, c.evicted)
+			}
+			answered.Force = true
+			if plan, err := in.permit(answered); err != nil || plan.Generation != 1 || plan.Cursor != max(c.first-1, c.seq) {
+				t.Errorf("%s, and the other %s, forced: %+v (%v), want generation 1 opened from where the rows end", name, which, plan, err)
+			}
 		}
 	}
 }
