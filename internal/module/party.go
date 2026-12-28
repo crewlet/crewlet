@@ -31,13 +31,16 @@ type Party struct {
 
 // Setting is one question of a form, and a key of the module's block.
 type Setting struct {
-	Name     string
-	Kind     SettingKind
-	Label    string
-	Hint     vendortext.Text
-	More     vendortext.Text
-	Example  string
-	Default  string
+	Name    string
+	Kind    SettingKind
+	Label   string
+	Hint    vendortext.Text
+	More    vendortext.Text
+	Example string
+	Default string
+
+	// Optional says that nobody has to answer. A form folds such a setting away, which is
+	// all that it says of a switch: one is on or off whoever answers, by its Default.
 	Optional bool
 
 	// None is the answer [NoAgent] in words, for an agent somebody should choose and
@@ -448,7 +451,7 @@ func (a at) setting(name string, half half) Setting {
 		a.fail("has none, which only an agent has")
 	case s.None != "" && (s.Optional || s.Default != ""):
 		a.fail("has none, which is an answer and the one offered first: leave out optional and default")
-	case s.Default != "" && s.Optional:
+	case s.Default != "" && s.Optional && s.Kind != SettingToggle:
 		a.fail("has a default, so it is never without a value: leave out optional")
 	case s.Kind == SettingChoice && s.Default != "" && !s.has(s.Default):
 		a.fail("has the default %q, which is none of its options", s.Default)

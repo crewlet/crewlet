@@ -115,15 +115,18 @@ func TestTheFormKnowsWhatASecretIsFor(t *testing.T) {
 	}
 }
 
-// A SWITCH THE MODULE HAS ON stands on where nobody touched it, as it is read.
+// A SWITCH THE MODULE HAS ON stands on where nobody touched it, as it is read, also where it
+// is folded away with the optional settings.
 func TestASwitchOpensAsItIsRead(t *testing.T) {
 	t.Parallel()
-	c := connected(t, desk(t, "quiet: {kind: toggle, label: Quiet hours}", "quiet: {kind: toggle, label: Quiet hours, default: true}"), "")
-	if r := asked(t, c, nil)["quiet"]; r.Default != "true" || r.Stored != "true" {
-		t.Errorf("it opens as %q and shows %q", r.Default, r.Stored)
-	}
-	if got, ok, err := c.Text(variables{}.read, "", "company.quiet"); err != nil || !ok || got != "true" {
-		t.Errorf("a request reads it as %q (%v, %v)", got, ok, err)
+	for rest, front := range map[string]bool{"": true, ", optional: true": false} {
+		c := connected(t, desk(t, "quiet: {kind: toggle, label: Quiet hours}", "quiet: {kind: toggle, label: Quiet hours, default: true"+rest+"}"), "")
+		if r := asked(t, c, nil)["quiet"]; r.Default != "true" || r.Stored != "true" || r.Connect != front {
+			t.Errorf("with %q it opens as %q, shows %q and stands in front: %v", rest, r.Default, r.Stored, r.Connect)
+		}
+		if got, ok, err := c.Text(variables{}.read, "", "company.quiet"); err != nil || !ok || got != "true" {
+			t.Errorf("with %q a request reads it as %q (%v, %v)", rest, got, ok, err)
+		}
 	}
 }
 
