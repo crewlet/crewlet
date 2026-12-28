@@ -43,7 +43,10 @@
 // (internal/module/plan). So a plan can be made again, for whoever opens the call and
 // twice after the yes, and must come out the same while nothing has changed. A call that
 // comes to more than the file has its tool ask for is refused, whoever would allow it
-// ([Above]).
+// ([Above]). One that spends says what it adds to a day and what the day holds
+// ([PlanMoney]), in whole numbers, or it is no plan: a figure that is missing is never
+// read as nothing. The program is not told the company's caps, which the engine holds
+// both figures to.
 //
 // NO ANSWER SHOWS IT A SECRET of the company's, or of an agent the question is about,
 // not even where the vendor sends one back: [call.Withheld] stands in its place. So a

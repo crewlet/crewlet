@@ -34,6 +34,7 @@ export const DESK: ModuleRow = {
     accounts: false,
     ends: false,
     trips: [],
+    spend: null,
     jobs: [],
   },
   connections: [],
@@ -52,6 +53,21 @@ export const PEOPLED_DESK: ModuleRow = {
       label: "Desk member ID",
       hint: [{ text: "Copy it from " }, { ui: ["Profile"] }],
       mention: "@{id}",
+    },
+  },
+};
+
+/** The module as one whose agents may ask to spend, in accounts the company caps. */
+export const SPENDING_DESK: ModuleRow = {
+  ...DESK,
+  asks: {
+    ...DESK.asks,
+    tools: [{ name: "set_budget", about: "Set a budget.", writes: true, asks: "some", from: "" }],
+    spend: {
+      label: "Ad account",
+      hint: [{ text: "The number after " }, { ui: ["act_"] }],
+      example: "act_1234567890",
+      note: "Acme Desk may spend more than a daily budget on a single day.",
     },
   },
 };

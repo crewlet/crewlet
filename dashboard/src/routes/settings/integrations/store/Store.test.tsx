@@ -50,6 +50,7 @@ const NOTHING: ModuleAsks = {
   accounts: false,
   ends: false,
   trips: [],
+  spend: null,
   jobs: [],
 };
 
@@ -79,6 +80,12 @@ const ASKS: ModuleAsks = {
   accounts: true,
   ends: true,
   trips: [{ name: "install", label: "Install at Stripe" }],
+  spend: {
+    label: "Balance",
+    hint: [],
+    example: "",
+    note: "Stripe may pay out more on a Monday.",
+  },
   jobs: ["code_host", "code_files"],
 };
 
@@ -284,6 +291,9 @@ test("an install says all it asks for, then writes the one entry", async () => {
     "Ends what an agent signs in with",
     "Sends you there to approve",
     "Install at Stripe",
+    "Lets agents ask to spend money",
+    "within the two caps you set for each account",
+    "Stripe may pay out more on a Monday.",
     "Answers for your company's code",
   ]) {
     expect(asked.textContent, words).toContain(words);
@@ -368,7 +378,12 @@ test("an update names the answers it removes and those it needs, and removes the
       ...FRESH,
       installed: OLD,
       new: NOTHING,
-      stale: [answer, { ...answer, agent: "ana", setting: "nickname", label: "Nickname" }],
+      stale: [
+        answer,
+        { ...answer, setting: "", label: "Spending caps" },
+        { ...answer, connection: "stripe_eu", setting: "", label: "Spending caps" },
+        { ...answer, agent: "ana", setting: "nickname", label: "Nickname" },
+      ],
       needed: [{ ...answer, setting: "plan", label: "Plan" }],
     },
     document: {
@@ -395,14 +410,17 @@ test("an update names the answers it removes and those it needs, and removes the
   fireEvent.click(await screen.findByRole("button", { name: "Update to 2.1.0" }));
   const asked = await dialog();
   expect(asked.textContent).toContain(
-    "It no longer asks for Region and Nickname for ana. Those answers are removed.",
+    "It no longer asks for Region, Spending caps, and Nickname for ana. Those answers are removed.",
   );
   expect(asked.textContent).toContain("It needs Plan filled in. Until then, Stripe doesn't work.");
   fireEvent.click(within(asked).getByRole("button", { name: "Update" }));
   await waitFor(() => expect(saves(calls)).toHaveLength(1));
   const { integrations, units, roles } = saves(calls)[0]!.body as Record<string, unknown>;
   expect({ integrations, units, roles }).toEqual({
-    integrations: { stripe: { settings: { region: null } } },
+    integrations: {
+      stripe: { settings: { region: null }, spend: null },
+      stripe_eu: { spend: null },
+    },
     units: [
       {
         id: "eng",

@@ -297,9 +297,10 @@ type session struct {
 	now    time.Time
 
 	// offered is what the program said can be given, nil until it was asked, and
-	// unoffered why it won't say.
+	// unoffered why it won't say. nobody is that it looks as the agents, and none is on.
 	offered   *ask.OptionsAnswer
 	unoffered error
+	nobody    bool
 
 	// left is what an agent was found to still need, and said the vendor's
 	// words for refusing its credential: the step that waits says both.
