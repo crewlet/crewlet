@@ -1059,7 +1059,7 @@ test("a service run elsewhere says what replaces it and asks nothing of it", asy
     "#/company/integrations/jira",
   );
   // The connections are known once the directory says how one of them is.
-  expect((await line(/GitLab/)).textContent).toContain("Needs attention");
+  expect((await line(/Meta Ads Manager/)).textContent).toContain("Needs attention");
   expect(screen.queryByText(/is not connected\.$/)).toBeNull();
   expect(asked).not.toContain("work_projects");
 });
