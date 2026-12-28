@@ -414,11 +414,12 @@ func TestEveryBuiltinDeclaresWhetherItWritesWhereAHumanCanRead(t *testing.T) {
 		builtin.ScheduleFollowUpTool: false,
 		builtin.ListFollowUpsTool:    false,
 		builtin.CancelFollowUpTool:   false,
-		// AND ITS OWN EMAIL: an answer is read by whoever wrote, and that none comes
-		// by nobody.
-		builtin.SendEmailTool:  true,
-		builtin.ReadEmailTool:  false,
-		builtin.CloseEmailTool: false,
+		// AND ITS OWN EMAIL: an answer is read by whoever wrote, that none comes by
+		// nobody, and its address for a site by the agent alone.
+		builtin.SendEmailTool:   true,
+		builtin.ReadEmailTool:   false,
+		builtin.CloseEmailTool:  false,
+		builtin.SignUpEmailTool: false,
 		// A GROWTH PRODUCT'S: its reads are reads; every other class changes
 		// or asks to change the company's vendor account.
 		growthReadTool:    false,

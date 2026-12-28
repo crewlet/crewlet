@@ -33,14 +33,19 @@ func companyWithEmail(t *testing.T, on bool) *config.Company {
 }
 
 // AN AGENT HAS THE TOOLS OF ITS EMAIL WHILE ITS COMPANY HAS EMAIL, and its prompt the rules:
-// from the revision on that turns it on, and no more with the one that turns it off.
+// from the revision on that turns it on, and no more with the one that turns it off. The one to
+// sign up with it has where the company lists a site as well.
 //
 // Mutation: hand them over whatever the settings say, or leave them out of the register.
 func TestAnAgentHasItsEmailToolsWhileItsCompanyHasEmail(t *testing.T) {
 	t.Parallel()
 	e := newSandboxNodeWith(t, companyWithEmail(t, false), func(*Options) {})
-	for _, on := range []bool{false, true, false} {
-		if status, stages, err := e.Apply(t.Context(), companyWithEmail(t, on), time.Now()); err != nil || status != configplane.StatusOK {
+	for _, is := range []struct{ on, listed bool }{{false, true}, {true, false}, {true, true}, {false, false}} {
+		on, settings := is.on, companyWithEmail(t, is.on)
+		if is.listed {
+			settings.Email.Signups = []string{"tool.example.com"}
+		}
+		if status, stages, err := e.Apply(t.Context(), settings, time.Now()); err != nil || status != configplane.StatusOK {
 			t.Fatalf("Apply = (%s, %v, %v), want ok", status, stages, err)
 		}
 		c := e.Company()
@@ -49,6 +54,9 @@ func TestAnAgentHasItsEmailToolsWhileItsCompanyHasEmail(t *testing.T) {
 			if slices.Contains(shown, name) != on {
 				t.Errorf("with email on %t an agent is shown %s: %t", on, name, !on)
 			}
+		}
+		if want := on && is.listed; slices.Contains(shown, builtin.SignUpEmailTool) != want {
+			t.Errorf("with email on %t and a site listed %t an agent is shown %s: %t", on, is.listed, builtin.SignUpEmailTool, !want)
 		}
 		if strings.Contains(told, prompts.EmailRules) != on {
 			t.Errorf("with email on %t an agent's prompt has the rules of email: %t", on, !on)

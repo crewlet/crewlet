@@ -114,6 +114,11 @@ const (
 	// every file first. A full bucket refuses only uploads.
 	ObjectsHeadroomAlarmFraction = 2 * HeadroomAlarmFraction
 
+	// EmailSystemStoppedWindow is how long the alarm about a listed system's stopped
+	// email stands: a day, so that whoever looks once a day sees it. Nobody can tell the
+	// engine that they did, and the email itself is kept for a month.
+	EmailSystemStoppedWindow = 24 * time.Hour
+
 	// EmailSpaceAlarmFraction is how much of the room for the files of agents'
 	// emails may be used, or of the half that new writers have, before an operator
 	// is told: four fifths, as of the bucket ([ObjectsHeadroomAlarmFraction]),
@@ -351,6 +356,7 @@ const (
 	KindEmailNotTaken            Kind = "email_not_taken"
 	KindEmailLockOpen            Kind = "email_lock_open"
 	KindEmailNotSent             Kind = "email_not_sent"
+	KindEmailSystemStopped       Kind = "email_system_stopped"
 	KindHarnessMemoryHeldUp      Kind = "harness_memory_held_up"
 	KindObjectiveBurn            Kind = "objective_burn"
 	KindClockSkew                Kind = "clock_skew"
@@ -675,6 +681,13 @@ type Reading struct {
 	EmailLateStep, EmailLateWhy string
 	EmailLateFor                time.Duration
 	EmailLateCount              int
+
+	// EmailSystemsStopped is how many emails of the systems and the sites that the
+	// company listed were stopped within [EmailSystemStoppedWindow], and
+	// EmailSystemStopped whose the newest is, as the company calls it. As the
+	// collector's duty holder last read them, and zero on every other node.
+	EmailSystemsStopped int
+	EmailSystemStopped  string
 
 	// HarnessMemoryWaits is how many captures of harness memory wait for a node
 	// to apply them, HarnessMemoryBytes what they store, HarnessMemoryMaxBytes
@@ -2104,6 +2117,28 @@ var table = []rule{
 			"status` says what each test found and what to do. A checking model that can't be asked holds up " +
 			"every email that an agent wrote: `crewlet llm doctor` tries it, and `email.checks.model` names " +
 			"another one. For anything else the log has `email_worker_failing` (see docs/concepts/email.md).",
+	},
+	{
+		// ONE IS ENOUGH: nobody at a system reads a refusal, so whoever runs the company is the
+		// only one who can hear that its email did not get through.
+		kind:  KindEmailSystemStopped,
+		title: "An email of a listed system was stopped",
+		person: "It looked like an attack or broke a rule, so its agent never saw it. " +
+			"Read it, and do its job if it is real.",
+		fires: func(r Reading) (string, bool) {
+			return fmt.Sprintf("%d email(s) of systems or sites that the company listed were stopped in the last "+
+				"%s, the newest of %q", r.EmailSystemsStopped, spoken(EmailSystemStoppedWindow),
+				r.EmailSystemStopped), r.EmailSystemsStopped > 0
+		},
+		remedy: "`crewlet email list -state held` shows the email with the reason, and `crewlet email show` opens " +
+			"it, with its files. A stopped one starts no job, and whoever sent it was told that it had " +
+			"arrived, so it doesn't come again. If it is real, do the job yourself, and where a rule stopped " +
+			"it have the next ones sent so that they keep it. One of a system's own may carry words of a " +
+			"stranger, as a ticket does, and give an order in them: then nothing has to change. If a system " +
+			"never sent it, somebody knows its address: another `name` in `email.systems` gives the system " +
+			"another one, which you enter there. A site's address changes with nothing, so take the site out " +
+			"of `email.signups` then. The alarm ends by itself a day after the email came (see " +
+			"docs/concepts/email.md).",
 	},
 	{
 		// A day old, either bound at four fifths (a seat's own is what one seat

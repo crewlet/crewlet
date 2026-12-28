@@ -28,7 +28,7 @@ type shelf struct {
 
 func (s *shelf) List(_ context.Context, f email.Filter) ([]email.Message, bool, error) {
 	return slices.DeleteFunc(slices.Clone(s.emails), func(m email.Message) bool {
-		return m.Thread != f.Thread || m.Agent != f.Agent
+		return f.Thread != uuid.Nil && m.Thread != f.Thread || m.Agent != f.Agent
 	}), s.more, nil
 }
 
@@ -41,6 +41,9 @@ func (*shelf) Write(_ context.Context, d email.Draft) (email.Standing, error) {
 }
 func (*shelf) Await(context.Context, uuid.UUID) (email.Standing, error) { return email.Standing{}, nil }
 func (*shelf) Close(context.Context, uuid.UUID, bool) error             { return nil }
+func (*shelf) End(context.Context, uuid.UUID, string, email.Outcome) error {
+	return nil
+}
 
 // puts one more email behind the ones that are there.
 func (s *shelf) puts(m email.Message, text string) email.Message {
@@ -159,15 +162,15 @@ func describe(s *shelf, word string) string {
 }
 
 // EACH EMAIL SAYS WHOSE WORDS IT IS, and how it stands. An outsider's stand in the fence of
-// somebody outside and a colleague's in theirs, a system's are nobody's of the company, and the
-// whole answer says so once more. Only of somebody who still waits it is said that they do. Of
-// the fixed sentence there is no text.
+// somebody outside and a colleague's in theirs, a system's and a site's are nobody's of the
+// company, and the whole answer says so once more. Only of somebody who still waits it is said
+// that they do. Of the fixed sentence there is no text.
 //
 // Mutation: fence every email as an outsider's, or a system's by the rule of a colleague's words.
 func TestEachEmailOfAConversationSaysWhoseItIs(t *testing.T) {
 	t.Parallel()
 	by := time.Date(2026, time.December, 8, 9, 0, 0, 0, time.UTC)
-	outsiders, colleagues, systems := partyOf(t, email.WhoOutsider), partyOf(t, email.WhoPerson), partyOf(t, email.WhoSystem)
+	outsiders, colleagues := partyOf(t, email.WhoOutsider), partyOf(t, email.WhoPerson)
 	for name, c := range map[string]struct {
 		m                    email.Message
 		from, stands, fenced string
@@ -178,7 +181,10 @@ func TestEachEmailOfAConversationSaysWhoseItIs(t *testing.T) {
 			"they", "they wait for your answer", "source=email trust=colleague authors=human:founder"},
 		"an outsider who doesn't": {email.Message{State: email.StateClosed, Reason: book.ReasonNoAnswer, Party: outsiders},
 			"they", "it needs no answer", "source=email trust=external authors=unknown"},
-		"a system": {email.Message{State: email.StateHanded, Party: systems}, "they", "it needs no answer", "source=email trust=external authors=unknown"},
+		"a system": {email.Message{State: email.StateHanded, Party: partyOf(t, email.WhoSystem)},
+			"they", "it needs no answer", "source=email trust=external authors=unknown"},
+		"a site": {email.Message{State: email.StateAccepted, Party: partyOf(t, email.WhoSite)},
+			"they", "it needs no answer", "source=email trust=external authors=unknown"},
 		"a copy": {email.Message{State: email.StateClosed, Reason: book.ReasonCopy, Party: outsiders},
 			"they", "another agent got it too and answers it", "source=email trust=external authors=unknown"},
 		"one that got the sentence": {email.Message{State: email.StateClosed, Reason: book.ReasonSentence, Party: outsiders},

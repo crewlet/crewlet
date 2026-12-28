@@ -364,6 +364,7 @@ var filed = []struct {
 	{ReadEmailTool, GroupEmail, GateSelf, reachesNoVendor},
 	{SendEmailTool, GroupEmail, GateSelf, reachesNoVendor},
 	{CloseEmailTool, GroupEmail, GateSelf, reachesNoVendor},
+	{SignUpEmailTool, GroupEmail, GateSelf, reachesNoVendor},
 
 	{ListSessionsTool, GroupMemory, GateSelf, reachesNoVendor},
 	{ReadSessionTool, GroupMemory, GateSelf, reachesNoVendor},

@@ -206,6 +206,9 @@ type wake struct {
 	agent, about string
 	thread       uuid.UUID
 	email        uuid.UUID // of an email that came in; none for anything else
+	// row is the email that it is about, and state where that stood; none for work that came back.
+	row   uuid.UUID
+	state email.State
 }
 
 // run is a run of an agent's in one thread.
@@ -337,10 +340,17 @@ func (h *history) dies(server int) {
 // letter has somebody write.
 func (h *history) letter(a, b int) *letter {
 	from := []email.Party{tom, tom, tom, eve, person("ada"), system("bills")}[a%6]
+	if from.Who.Program() && b%2 == 1 {
+		from = site("shop.example")
+	}
 	to := [][]string{{"maya"}, {"maya"}, {"maya"}, {"ben"}, {"maya", "ben"}}[a/6%5]
 	l := &letter{n: len(h.letters) + 1, arrival: h.mail(from, to...), heard: map[string]string{}, refused: map[string]uuid.UUID{},
 		word: []email.Word{email.WordFine, email.WordFine, email.WordFine, email.WordFine, email.WordSpam, email.WordAttack, ""}[b%7]}
 	l.arrival.Postmaster = b/7%6 == 5
+	if from.Who.Program() { // which has the address of one agent, and none of the others
+		to = to[:1]
+		l.arrival.To, l.arrival.Postmaster = privately(from, to[0]), false
+	}
 	if a/30%4 != 3 { // it goes on where something of his is
 		for _, m := range h.list(email.Filter{Address: from.Address}) {
 			if m.MessageID != "" && (!m.Out || h.sentRow(m.ID).copies > 0) {
@@ -536,7 +546,10 @@ func (h *history) work(server int, m email.Message) *job {
 	case m.Late:
 		return end(email.Outcome{State: email.StateClosed})
 	case m.State == email.StateAccepted, m.State == email.StateHanded:
-		return &job{id: m.ID, run: func(int) *job {
+		return &job{id: m.ID, run: func(choice int) *job {
+			if m.Party.Who.Program() && choice%5 > 1 {
+				return h.endsUnwoken(m, choice%5)
+			}
 			h.wake(m)
 			return end(email.Outcome{State: email.StateHanded})
 		}}
@@ -546,9 +559,56 @@ func (h *history) work(server int, m email.Message) *job {
 		return orGiveUp(h.deliver(server, m))
 	}
 	return &job{id: m.ID, run: func(int) *job {
-		h.send(wake{agent: m.Agent, about: fmt.Sprintf("%s %s %d", m.ID, m.State, m.Rewrites), thread: m.Thread})
+		h.send(wake{agent: m.Agent, about: fmt.Sprintf("%s %s %d", m.ID, m.State, m.Rewrites), thread: m.Thread, row: m.ID, state: m.State})
 		return end(email.Outcome{State: m.State})
 	}}
+}
+
+// endsUnwoken has a program's email wake nobody: the run that signed up there took it, the company
+// took its writer off its list, or it is another agent's by now.
+func (h *history) endsUnwoken(m email.Message, how int) *job {
+	o, k := email.Outcome{State: email.StateClosed, Reason: book.ReasonTaken}, h.taken[m.ID]
+	switch other := map[string]string{"maya": "ben", "ben": "maya"}[m.Agent]; {
+	case how == 3:
+		o = email.Outcome{State: email.StateHeld, Reason: book.ReasonUnlisted}
+	case how == 4 && m.Party.Who == email.WhoSystem && h.removed[other].IsZero():
+		o = email.Outcome{State: email.StateAccepted, Agent: other}
+	}
+	h.call(book.VerbEnd, m.ID)
+	ends := h.mine(h.book.End(h.Context(), m.ID, "", o), "end")
+	h.tell("a %s ends as %q (%s%s): %v", kindOf(m), o.State, o.Reason, o.Agent, ends)
+	switch {
+	case !ends || k == nil:
+	case o.Agent != "":
+		k.agent = o.Agent
+	default:
+		k.closed = true
+	}
+	return nil
+}
+
+// letGo has an agent's inbox keep no more of what waits, so that the first wake in it goes before
+// its turn began. The book sends most of them once, and hears of each of those.
+func (h *history) letGo(name string) {
+	i := slices.IndexFunc(h.inbox, func(k wake) bool { return k.agent == name })
+	if i < 0 {
+		return
+	}
+	gone := h.inbox[i]
+	h.inbox = slices.Delete(slices.Clone(h.inbox), i, i+1)
+	h.tell("a wake of %s is let go", name)
+	k := h.taken[gone.email]
+	switch {
+	case k != nil && !k.letter.arrival.Writer.Who.Program(): // which the book sends again anyway
+		return
+	case k != nil:
+		k.woken = false
+	}
+	if gone.row == uuid.Nil {
+		return
+	}
+	h.call(book.VerbEnd, gone.row)
+	h.mine(h.book.End(h.Context(), gone.row, "", email.Outcome{State: gone.state, Again: true}), "let go")
 }
 
 // wake hands an email to its agent.
@@ -562,7 +622,7 @@ func (h *history) wake(m email.Message) {
 	case m.Party.Name == orders:
 		h.breaks("an agent is shown a name that no model has read")
 	}
-	h.send(wake{agent: m.Agent, about: m.ID.String(), thread: m.Thread, email: m.ID})
+	h.send(wake{agent: m.Agent, about: m.ID.String(), thread: m.Thread, email: m.ID, row: m.ID, state: email.StateAccepted})
 	k.woken = true
 }
 
@@ -728,6 +788,10 @@ func (h *history) today() string { return h.current().Windows[0].Label }
 // agent has an agent do the next thing, in the run it has or in a new one.
 func (h *history) agent(name string, a, b int) {
 	if _, gone := h.removed[name]; gone {
+		return
+	}
+	if a%16 == 15 {
+		h.letGo(name)
 		return
 	}
 	if h.runs[name] == nil && !h.paused[name] {

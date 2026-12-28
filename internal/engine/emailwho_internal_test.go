@@ -306,7 +306,7 @@ func (w *emailWho) is(t *testing.T, p mailproof.Result, want email.Party) {
 	var got email.Party
 	waitFor(t, "the accounts to be read", func() bool {
 		var err error
-		got, err = w.Writer(t.Context(), p)
+		got, err = w.Writer(t.Context(), email.Target{Agent: "maya"}, p)
 		return err == nil
 	})
 	if want.Address, want.Name = p.Writer, p.Name; got != want {
@@ -407,7 +407,7 @@ func TestOnlySomebodyActiveWithBothProofsIsYourPerson(t *testing.T) {
 	who.is(t, listed, outsider("SPF"))
 	unsure := from(t, "dana@example.com")
 	unsure.Both = mailproof.Unknown
-	if got, err := who.Writer(t.Context(), unsure); err == nil {
+	if got, err := who.Writer(t.Context(), email.Target{Agent: "maya"}, unsure); err == nil {
 		t.Errorf("where the second proof can't be told dana's email is from %+v, want that it comes again", got)
 	}
 	unsure = from(t, "carl@example.com")
@@ -429,7 +429,7 @@ func TestOnlySomebodyActiveWithBothProofsIsYourPerson(t *testing.T) {
 		e.epoch.current.Store(&old)
 		// A SERVER THAT IS BEHIND says no to nobody, since the newest settings may have the seat.
 		changed.ActivatedAt = activate(t, e.backends.Fleet, "rev of a seat that is "+name).At
-		if got, err := who.Writer(t.Context(), from(t, "kim@example.com")); !errors.As(err, new(*errBehindFleet)) {
+		if got, err := who.Writer(t.Context(), email.Target{Agent: "maya"}, from(t, "kim@example.com")); !errors.As(err, new(*errBehindFleet)) {
 			t.Errorf("on a server that is behind kim is %+v (%v), want that their email comes again", got, err)
 		}
 		if account, seat, err := e.emailPeople().At(t.Context(), mailAddress(t, "kim@example.com")); err == nil {
@@ -444,14 +444,14 @@ func TestOnlySomebodyActiveWithBothProofsIsYourPerson(t *testing.T) {
 	// WHAT CAN'T BE READ IS NO STRANGER.
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	if got, err := who.Writer(ctx, from(t, "dana@example.com")); err == nil {
+	if got, err := who.Writer(ctx, email.Target{Agent: "maya"}, from(t, "dana@example.com")); err == nil {
 		t.Errorf("where the accounts can't be read dana's email is from %+v, want that it comes again", got)
 	}
 	waitFor(t, "a wrong copy of the accounts to be asked nothing", func() bool {
 		e.local.mu.Lock()
 		e.local.slot.held = heldVerdict{at: e.local.now(), copyVerdict: wrongOn(iamdomain.Domain{}.Name())}
 		e.local.mu.Unlock()
-		_, err := who.Writer(t.Context(), from(t, "dana@example.com"))
+		_, err := who.Writer(t.Context(), email.Target{Agent: "maya"}, from(t, "dana@example.com"))
 		return err != nil
 	})
 }

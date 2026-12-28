@@ -28,7 +28,7 @@ func full(o Outcome) verdict {
 // taken from the lines: a no that became a "later" is brought again for days, and a "later"
 // that became a no is an email that is lost.
 var (
-	yeses  = []Outcome{Open, Accepted, Held, Automatic, Returned, Again}
+	yeses  = []Outcome{Open, Accepted, Held, Automatic, Returned, Again, Dropped}
 	laters = []Outcome{Closed, PrivateClient, Busy, NetworkBusy, Alone, LaterDirectory, LaterChecks, LaterBook, LaterServer,
 		LaterPlace, LaterRoom, LaterDNS, LaterClosed, LaterWord, LaterFault, Unfinished}
 	noes = []Outcome{NoSuchAddress, Broken, TooLong, NoWriter, FromHere, Unproven, OtherDomain, OwnDomain, Program, Script, Macros,

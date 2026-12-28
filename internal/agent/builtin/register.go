@@ -626,6 +626,10 @@ func annotationsFor(name string) tools.Annotations {
 		// Somebody outside the company reads it. Not idempotent, since a call with other
 		// words is another answer.
 		return tools.Annotations{ReadOnly: mcp.No, Destructive: mcp.No, OpenWorld: mcp.Yes}
+	case SignUpEmailTool:
+		// Nothing leaves, and a second call waits for one more email: it takes what came, so it
+		// is no read, and not idempotent. Closed-world: only the agent sees it.
+		return tools.Annotations{ReadOnly: mcp.No, Destructive: mcp.No, OpenWorld: mcp.No}
 	case CloseEmailTool:
 		// Nothing leaves, and a second call finds nothing to close. Closed-world: whoever
 		// wrote hears nothing of it.

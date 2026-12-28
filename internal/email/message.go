@@ -35,15 +35,21 @@ const (
 	WhoPerson Who = "person"
 	// WhoSystem: a system the company listed, at the address it was given.
 	WhoSystem Who = "system"
+	// WhoSite: a site the company listed, at the address an agent signed up there with.
+	WhoSite Who = "site"
 	// WhoOutsider: anybody else.
 	WhoOutsider Who = "outsider"
 )
 
 // Whos is every [Who].
-var Whos = []Who{WhoPerson, WhoSystem, WhoOutsider}
+var Whos = []Who{WhoPerson, WhoSystem, WhoSite, WhoOutsider}
 
 // Valid reports one of [Whos].
 func (w Who) Valid() bool { return slices.Contains(Whos, w) }
+
+// Program reports a system or a site, which the company listed itself. Nobody reads there, so
+// an email of theirs owes no answer, and none may go to them.
+func (w Who) Program() bool { return w == WhoSystem || w == WhoSite }
 
 // Kind is what an email is, which decides what may become of it.
 type Kind string
@@ -184,7 +190,7 @@ type Party struct {
 	Address mailtext.Address
 	// Name is what they call themselves. Nothing is proven by it.
 	Name string `untrusted:"name"`
-	// Seat is a person's seat, or the name the company gave a system.
+	// Seat is a person's seat, the name the company gave a system, or the site's domain.
 	Seat string
 	// Proof says in the engine's words what proves the address.
 	Proof string
@@ -199,7 +205,13 @@ type Target struct {
 	Postmaster bool
 	// Returned is the email of ours whose return address it is. No agent is named then.
 	Returned uuid.UUID
+	// System and Site are the one that may write to a private address, the only one of the
+	// two that is set: a listed system by its name, or a listed site by its domain.
+	System, Site string
 }
+
+// Private reports an address that one listed system or site alone was given.
+func (t Target) Private() bool { return t.System != "" || t.Site != "" }
 
 // Fact is something odd about an email, which its check is told.
 type Fact struct {
@@ -462,6 +474,9 @@ type Ripe struct {
 	Agents, Domains []string
 	// Known leaves out every domain that has not taken an email of ours before.
 	Known bool
+	// Systems is whom the company has set for each listed system by now. An email of one goes by
+	// that agent, and not by the one it came for ([Outcome].Agent).
+	Systems map[string]string
 	// Begun are the emails that whoever asks took a step on already. They hide nothing: each
 	// is left out as long as it stands as it did then, also one that has waited too long.
 	Begun []Begun
@@ -493,6 +508,12 @@ type Outcome struct {
 	Dead bool
 	// Due brings the next step forward. It never puts it off.
 	Due time.Time
+	// Agent is whom the company has set for a listed system since its email came. The email stays
+	// accepted, and is that agent's.
+	Agent string
+	// Again is a wake that was let go before its turn began. The book sends most of them once, and
+	// this one once more.
+	Again bool
 }
 
 // Filter picks emails of the book. What is not set picks nothing out.

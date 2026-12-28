@@ -29,6 +29,10 @@ const (
 	domain   = "agents.example.com"
 	contact  = "https://example.com/contact"
 	question = "What does it cost?" // the text of every email whose text does not matter
+
+	// bills and signup are the private addresses of a system and of a site, both at listed.
+	bills, signup = "system.k7f3q9m2ab", "maya.k7f3q9m2ab"
+	listed        = "billing.example.net"
 )
 
 // tom is the client of every test that does not care: his mail server is on the internet.
@@ -171,16 +175,30 @@ func (w *world) Target(ctx context.Context, to mailtext.Address) (email.Target, 
 		return email.Target{Agent: "maya", Postmaster: true}, err
 	case "r1":
 		return email.Target{Returned: w.returned}, err
+	case bills:
+		return email.Target{Agent: "maya", System: "Bills"}, err
+	case signup:
+		return email.Target{Agent: "maya", Site: listed}, err
 	case "empty": // which a company never says, and an error of ours could
 		return email.Target{}, err
 	}
 	return email.Target{}, email.ErrNobody
 }
 
-func (w *world) Writer(ctx context.Context, p mailproof.Result) (email.Party, error) {
+func (w *world) Writer(ctx context.Context, to email.Target, p mailproof.Result) (email.Party, error) {
 	err := w.ask(ctx, "writer")
 	if w.writer != nil {
 		err = errors.Join(err, w.writer(ctx))
+	}
+	if to.Private() {
+		party := email.Party{Who: email.WhoOutsider, Address: p.Writer, Name: p.Name}
+		if p.Proven == mailproof.Yes && p.Writer.Domain() == listed {
+			party.Who, party.Seat, party.Proof = email.WhoSystem, to.System, "DKIM"
+			if to.Site != "" {
+				party.Who, party.Seat = email.WhoSite, to.Site
+			}
+		}
+		return party, err
 	}
 	if w.person.Who != "" {
 		return w.person, err
@@ -270,6 +288,12 @@ func (w *world) Look(ctx context.Context, a email.Arrival) (email.Standing, erro
 		}
 	}
 	return s, errors.Join(err, no)
+}
+
+// isFrom has the email come from a domain, and be proven to.
+func (w *world) isFrom(domain string) {
+	w.proof.Writer, w.proof.Domain = address("noreply@"+domain), domain
+	w.proof.SPF.Domain = domain
 }
 
 // word has the models say this.

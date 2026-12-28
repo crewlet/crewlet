@@ -26,14 +26,15 @@ func emailInstruments() []Instrument {
 			Attributes: []string{"outcome"},
 			Shows: "Emails that other mail servers brought, and recipients of one that was turned away before " +
 				"its text, by what the other mail server heard. `accepted`, `held` (an agent does not " +
-				"get it), `automatic`, `returned` and `again` are a yes. `alone`, `unfinished` and what " +
-				"begins with `later_` are \"try again later\", by who had no answer: `later_dns`, " +
-				"`later_word` (no word from the check in time), `later_checks`, `later_book`, " +
-				"`later_directory`, `later_server`, `later_place`, `later_room`, `later_closed` (this " +
-				"server stopped taking email while it was brought) or `later_fault`, a fault " +
-				"in Crewlet. All others are a no for good, by the rule that said it: a run of `stopped` " +
-				"is the check at work, and one of `unproven` mostly senders that nobody knows. What agents " +
-				"send is in `crewlet.email.tries`.",
+				"get it), `dropped` (somebody else than the listed system or site wrote to its address, " +
+				"and nothing is kept), `automatic`, `returned` and `again` are a yes. `alone`, " +
+				"`unfinished` and what begins with `later_` are \"try again later\", by who had no " +
+				"answer: `later_dns`, `later_word` (no word from the check in time), `later_checks`, " +
+				"`later_book`, `later_directory`, `later_server`, `later_place`, `later_room`, " +
+				"`later_closed` (this server stopped taking email while it was brought) or " +
+				"`later_fault`, a fault in Crewlet. All others are a no for good, by the rule that said " +
+				"it: a run of `stopped` is the check at work, and one of `unproven` mostly senders that " +
+				"nobody knows. What agents send is in `crewlet.email.tries`.",
 		},
 		{
 			Name: EmailWorkerRuns, Kind: KindCounter, Unit: UnitCount,

@@ -382,6 +382,11 @@ func TestEveryAlarmFiresOnItsConditionAndOnNothingElse(t *testing.T) {
 			"take 2.2 GiB of the 2.5 GiB they may, and those of new writers 256.0 MiB of their half; " +
 				"the largest takes 24.0 MiB and is an email of swe",
 		},
+		"an email of a listed system that was stopped": {
+			statelog.KindEmailSystemStopped,
+			statelog.Reading{EmailSystemsStopped: 2, EmailSystemStopped: "Bills"},
+			`2 email(s) of systems or sites that the company listed were stopped in the last 24h, the newest of "Bills"`,
+		},
 		"a company whose mail server says no to itself": {
 			statelog.KindEmailNotTaken,
 			statelog.Reading{EmailShutFor: 7 * time.Minute, EmailShutWhy: "Another program has port 25 on this server."},

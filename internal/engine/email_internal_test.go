@@ -437,7 +437,7 @@ func TestACompanyWithoutEmailStartsNothingOfIt(t *testing.T) {
 		if runs, _, _ := always.since(); runs != 11 {
 			t.Errorf("what needs nothing ran %d times in ten minutes, want at the start and every minute", runs)
 		}
-		if got := statusRecordOf(t, e).Mail; got == nil || got.Carries != 1 || got.State != coord.MailOff ||
+		if got := statusRecordOf(t, e).Mail; got == nil || got.Carries != emailCarries() || got.State != coord.MailOff ||
 			!got.Since.IsZero() || len(got.Tests) > 0 {
 			t.Errorf("the node's record says %+v of email, want that it is off and what the build carries", got)
 		}
