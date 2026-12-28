@@ -46,6 +46,44 @@ program:
 //go:embed forge.yaml
 var Forge string
 
+// Apps is the robots' service where each robot is an app, with a webhook of its own whose
+// secret comes with the robot. Beside those the company has one, which the program registers.
+func Apps() string {
+	return strings.NewReplacer("  check: {by: program}\n", `  keeps:
+    hook: {secret: true, make: token}
+  check: {by: program}
+`, "secret: true, by: program}\n", `secret: true, by: program}
+    hook: {label: Webhook secret, secret: true, by: program}
+`, "\nauth:\n", `
+webhook:
+  address: [agent, company]
+  register: {by: program}
+  proof:
+    kind: hmac
+    header: X-Robots-Signature
+    hash: sha256
+    value: "sha256={hex}"
+    signs: "{body}"
+    secret: {agent: "{agent.hook}", company: "{company.hook}"}
+  id: header.X-Robots-Delivery
+  events:
+    - when: {type: comment}
+      did: Somebody named you
+      do: Answer the comment if it asks you something.
+      for: {mention: text, as: "@{account}", because: You were named, waits: true}
+      by: by
+      about: on
+      text: text
+    - when: {type: run}
+      did: A run failed
+      for: {account: "for[]", because: The run was yours}
+      by: nobody
+      about: on
+
+auth:
+`).Replace(Robots)
+}
+
 // Refunds is the desk whose agents have the levels read and operate, with a tool from
 // the second on, refund, whose every call an administrator allows.
 func Refunds() string {

@@ -16,7 +16,8 @@
 // # What a program is told
 //
 // Every answer the company gave and every value kept for it, by name, but A SECRET IS
-// ONLY EVER true ([Values]). What a request must carry of one, the engine adds.
+// ONLY EVER true ([Values]). What a request must carry of one, the engine adds. A
+// program that makes an agent's app is told where the app's events go too ([Addresses]).
 //
 // # What it may have done
 //

@@ -1,19 +1,16 @@
 package engine
 
 import (
-	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"net/url"
 	"slices"
 
-	"github.com/crewlet/crewlet/internal/api/auth"
 	"github.com/crewlet/crewlet/internal/api/setupapi"
 	"github.com/crewlet/crewlet/internal/api/trips"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/iam"
-	"github.com/crewlet/crewlet/internal/module/ask"
 	"github.com/crewlet/crewlet/internal/module/connection"
 	"github.com/crewlet/crewlet/internal/seataccess"
 )
@@ -21,24 +18,6 @@ import (
 // A PERSON'S TRIP to an app and back for an agent's account at a connected module: what
 // the module's program is asked as they leave and as they are back. Who may go, and that
 // nobody lands in another's place, is for package trips to see to.
-
-// tripAddresses are this deployment's for an agent of c's, nil where its module sends
-// nobody anywhere.
-func (e *Engine) tripAddresses(c *connection.Connection) func(agent string) ask.Addresses {
-	if len(c.Module.Trips()) == 0 {
-		return nil
-	}
-	return func(agent string) ask.Addresses {
-		var out ask.Addresses
-		if e.externalBase != "" {
-			out.Back = e.externalBase + auth.TripLanding(c.Name)
-		}
-		if path := cmp.Or(c.Inbound(agent), c.Inbound("")); path != "" && e.webhookBase != "" {
-			out.Webhook = e.webhookBase + path
-		}
-		return out
-	}
-}
 
 // tripOf is the connection in q's company that t is at, what its program is asked with,
 // and t as it is told of it.

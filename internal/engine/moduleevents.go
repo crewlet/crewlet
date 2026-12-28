@@ -9,9 +9,7 @@ import (
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/module"
 	"github.com/crewlet/crewlet/internal/module/connection"
-	"github.com/crewlet/crewlet/internal/module/deliver"
 	"github.com/crewlet/crewlet/internal/notify"
-	"github.com/crewlet/crewlet/internal/org"
 )
 
 // connectionsTo are the connections c has made to a module that is one of these,
@@ -52,7 +50,7 @@ func (e *Engine) moduleParsers(ctx context.Context, c *Company) ([]notify.Parser
 		// Assigned only where there is one: a nil store inside an interface is
 		// not nil, and would be refused by nobody.
 		if fleet := e.backends.Fleet; fleet != nil {
-			o.Follows, o.Counter = fleet, fleet
+			o.Follows, o.Counter, o.Claims = fleet, fleet, fleet
 		}
 		parser, prompt, err := notify.NewModule(o)
 		if err != nil {
@@ -116,23 +114,8 @@ func (e *Engine) routeModules(parsers []notify.Parser) []string {
 func (e *Engine) verifiableConnections(c *Company) []string {
 	var out []string
 	for _, conn := range eventConnections(c.Config) {
-		proof := conn.Module.Webhook.Proof
-		place, _ := proof.Secret.Only()
-		checks := func(agent string) bool {
-			secret, held, err := conn.Text(e.LookupSecret, agent, place)
-			return err == nil && held && deliver.Usable(proof, secret) == nil
-		}
-		if conn.Module.Webhook.Address != module.AddressAgent {
-			if checks("") {
-				out = append(out, conn.Name)
-			}
-			continue
-		}
-		for role := range c.Config.EachRole() {
-			if role.Kind != org.KindHuman && checks(role.IdentityKey()) {
-				out = append(out, conn.Name)
-				break
-			}
+		if len(conn.Proven(e.LookupSecret)) > 0 {
+			out = append(out, conn.Name)
 		}
 	}
 	return out
