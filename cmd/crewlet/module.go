@@ -284,6 +284,13 @@ func describe(w io.Writer, offer modulesapi.Offer, name string) {
 		trips = append(trips, t.Label)
 	}
 	section("Sends you there to approve", trips)
+	if len(now.Runs) > 0 {
+		var runs []string
+		for _, r := range now.Runs {
+			runs = append(runs, r.Label)
+		}
+		section("Gives you something to run there", append(runs, "It runs with your own rights there. You see all of it first."))
+	}
 	if now.Spend != nil {
 		section("Lets agents ask to spend money", []string{"An administrator allows each call that does, within the two caps " +
 			"you set for each account: for one change, and for a day. An account without them spends nothing."})
