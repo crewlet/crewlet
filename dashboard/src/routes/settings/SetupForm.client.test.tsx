@@ -46,6 +46,7 @@ function analytics(
       id: "step-1",
       text: [{ text: "Connect Google Cloud first; no project needs preparing." }],
       needs: "google_cloud",
+      needs_name: "Google Cloud",
       connected: over.connected ?? false,
       done: false,
     },

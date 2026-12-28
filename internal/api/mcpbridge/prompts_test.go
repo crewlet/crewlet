@@ -9,6 +9,8 @@ import (
 	"testing"
 	"testing/synctest"
 
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+
 	"github.com/crewlet/crewlet/internal/api/mcpbridge"
 	"github.com/crewlet/crewlet/internal/tools"
 )
@@ -76,6 +78,40 @@ func TestAHarnessHandsItsPromptsToTheEnginesOwnServer(t *testing.T) {
 	bare := openServers(t, serversSurface(t))
 	if own, _ := listed(t, bare.endpoint); !slices.Equal(own, []string{"read_page"}) {
 		t.Errorf("a session that answers no prompts lists %v", own)
+	}
+}
+
+// A HARNESS THAT REVIEWS EACH STEP ITSELF ASKS OF ONE FIRST BY A TOOL LISTED TO NOBODY, which
+// its session tells from a prompt: the one is answered whether the step is taken unreviewed, the
+// other puts it to a person. Like a prompt it is on no record of the run's calls, and only
+// where the session answers prompts at all.
+//
+// Mutation: list it, hand it over as a prompt, or serve it for every session, and this is red.
+func TestAHarnessAsksOfAStepByAToolListedToNobody(t *testing.T) {
+	t.Parallel()
+	p := &prompter{}
+	f := openServers(t, serversSurface(t), func(s *mcpbridge.Session) { s.Prompt = p.answer })
+	if own, _ := listed(t, f.endpoint); slices.Contains(own, mcpbridge.StepTool) {
+		t.Errorf("the engine's own server lists %v, want %s left out", own, mcpbridge.StepTool)
+	}
+	asks := map[string]any{"tool_name": "Bash", "input": `{"command":"npm publish"}`, "tool_use_id": "toolu_1"}
+	if res := callTool(t, dial(t, f.endpoint), mcpbridge.StepTool, asks); res.IsError || text(res) != "answered" {
+		t.Fatalf("the harness is answered %q (error %v), want the session's own answer", text(res), res.IsError)
+	}
+	if got := p.last(t); !got.Before || got.Decides == nil || !json.Valid(got.Args) {
+		t.Errorf("the session was handed %+v, want it asked before a review", got)
+	}
+	callTool(t, dial(t, f.endpoint), mcpbridge.PromptTool, asks)
+	if p.last(t).Before {
+		t.Error("a prompt was handed over as asked before a review")
+	}
+	if rows := f.ledger.rows(); len(rows) != 0 {
+		t.Errorf("what a harness asked is on the run's record of calls: %+v", rows)
+	}
+	bare := openServers(t, serversSurface(t))
+	res, err := dial(t, bare.endpoint).CallTool(t.Context(), &mcp.CallToolParams{Name: mcpbridge.StepTool, Arguments: asks})
+	if err == nil && !res.IsError {
+		t.Errorf("a session that answers no prompts answered %q", text(res))
 	}
 }
 

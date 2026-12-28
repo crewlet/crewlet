@@ -298,6 +298,10 @@ func TestTheHarnessOnPathDoesWhatThisBuildReads(t *testing.T) {
 		})
 	}
 
+	if c.rig.unreviewed != nil {
+		c.fact(t, "auto-mode", func(f *fact) { f.reviewsItsSteps(t) })
+	}
+
 	// WHAT A HARNESS SAYS OF A REQUEST IT LOST IS READ BY ITS WORDS OR ITS FORM, and one
 	// that says it anew would leave a run's spend looking whole.
 	c.fact(t, "lost", func(f *fact) {

@@ -13,9 +13,9 @@ import (
 	"github.com/crewlet/crewlet/internal/sandbox/executor"
 )
 
-// promptWiring is where a run's launch has its harness hand its prompts: the bridge's
-// server and its tool, as the engine names them.
-var promptWiring = sandbox.PromptWiring{Server: "crewlet", Tool: "permission_prompt"}
+// promptWiring is where a run's launch has its harness hand its prompts, and ask before its own
+// review of a step: the bridge's server and its tools, as the engine names them.
+var promptWiring = sandbox.PromptWiring{Server: "crewlet", Tool: "permission_prompt", Before: "step_allowed"}
 
 // claudePrompts reads and answers what Claude Code asks, as a launched job's do.
 func claudePrompts(t *testing.T) sandbox.Prompts {
