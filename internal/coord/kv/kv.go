@@ -173,15 +173,12 @@
 // newest revision read, and a failed listing hands over nothing. No state-log
 // read or seat write waits on a listing.
 //
-// The client's ListKeys creates and deletes an ordered consumer per call (two
-// metadata proposals on a clustered bucket) and could not report a short
-// answer: its lister ends on a nil entry, and a receive from the channel its
-// own subscription closes on failure yields exactly that nil, so a listing cut
-// off half way came back TRUNCATED WITH A NIL ERROR. That collapses "not held"
-// and "the store could not be reached" into one fact at every caller, and for
-// the trim's published floor it deletes records a node still needs. The pass
-// ends on one explicit marker and ONLY on it; anything else is
-// [coord.ErrUnavailable]. The marker is not proof of every key.
+// The client's ListKeys cannot report a short answer: its lister ends on a nil
+// entry, and a receive from the channel its own subscription closes on failure
+// yields exactly that nil, so a listing cut off half way came back TRUNCATED WITH A
+// NIL ERROR. That makes one fact of "not held" and "the store could not be reached"
+// at every caller, and for the trim's published floor it deletes records a node
+// still needs. A pass whose channel closes is [coord.ErrUnavailable].
 //
 // # A pass cannot tell that it is complete, so it is certified
 //
@@ -205,12 +202,21 @@
 // leader is asked again: an election that outlasts the read's bound is the
 // third answer, never a short listing.
 //
+// # A pass is read from any copy, a stopped one among them
+//
+// The broker puts a pass's consumer on any member. One whose volume failed writes
+// its copy no more and goes on delivering what held then, as live: a seat reads as
+// held by a node long gone. So the leader is asked what it holds PAST the newest
+// revision the pass delivered ([leaderReader.past]): a pass is in stream order, so
+// "nothing" proves its copy current. A copy far behind costs another pass
+// ([answerUnder]). NOT SEEN: a copy with a hole before its newest message
+// (internal/shortcopy), and a message the leader itself cannot open.
+//
 // # A tombstone the pass delivered is not an answer
 //
-// The pass reads one random member's copy. A stale value it delivers is only
-// lag; a MARKER is not: a key deleted and re-created before the listing began,
-// read on a member that has applied the delete alone, comes back a tombstone
-// although live throughout. So [certify] treats a delivered marker as an
+// A key deleted and re-created before the listing began, read on a member that
+// has applied the delete alone, comes back a tombstone although live
+// throughout. So [certify] treats a delivered marker as an
 // undelivered key: when the index names the key, the leader's answer is what
 // the listing holds; when it does not, absent is correct. A lease delivered
 // RELEASED is asked for too ([Store.listLive]). That read is paid once per
@@ -240,24 +246,20 @@
 //
 // # Every single-key read is the leader's
 //
-// Every lease read (read-back, renew, release, epoch, hint), Get, and every
-// record the fleet store reads by key (fleet.go) go through ONE read:
-// `$JS.API.STREAM.MSG.GET` with `last_by_subj`, which only the stream leader
-// answers ([leaderReader], [getLatest]). NONE is the bucket handle's own Get,
-// and none may be — TestNothingReadsAKeyThroughADirectGet reads this package's
-// source for one, because the partition case below holds only the call sites
-// it reads through. A listing's certifying read ([certify]) is this same read,
-// so a listing never takes a behind replica's "not found" for "deleted since
-// the index" (TestACertifyingReadIsNeverAnsweredByAReplicaThatIsBehind).
+// Every lease read (read-back, renew, release, epoch, hint), Get, every record
+// the fleet store reads by key (fleet.go) and a listing's certifying read
+// ([certify]) go through ONE read: `$JS.API.STREAM.MSG.GET` with `last_by_subj`,
+// which only the stream leader answers ([leaderReader], [getLatest]). NONE is the
+// bucket handle's own Get, and none may be: TestNothingReadsAKeyThroughADirectGet
+// reads this package's source for one.
 //
 // A direct get is answered by whichever replica the broker picks, from its own
-// copy, which can be behind a write the quorum has acknowledged. The contract
-// is that a backend serves its own writes per resource (coord.Backend): a
-// behind copy made TryAcquire's read-back refuse a claim that WON, a renew or a
-// release answer FALSE (which a seat host acts on by shedding the seat), and a
-// fleet record's read answer "absent". shared_cluster_test.go holds
-// both: handles on members holding no copy, and a member cut off from its
-// peers, whose reads must fail.
+// copy, which can be behind a write the quorum has acknowledged. A backend serves
+// its own writes per resource (coord.Backend): a behind copy made TryAcquire's
+// read-back refuse a claim that WON, a renew or a release answer FALSE (which a
+// seat host acts on by shedding the seat), and a fleet record's read answer
+// "absent" (shared_cluster_test.go;
+// TestACertifyingReadIsNeverAnsweredByAReplicaThatIsBehind).
 //
 // A read the leader cannot answer is [coord.ErrUnavailable], never "absent", as
 // is one that finds nothing where its index names the key ([jsapi.ErrUnread]).

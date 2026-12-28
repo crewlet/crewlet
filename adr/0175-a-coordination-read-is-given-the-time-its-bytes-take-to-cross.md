@@ -180,7 +180,9 @@ largest class under it, and a watch is the bucket's own consumer, whose
 heartbeat is that wait: the client's resets a delivery longer than two of its
 five-second beats and never lands it. The marker sweep's consumer carries
 headers alone and beats at five seconds. A pass reads its key index before its
-consumer opens, since the index's answer would cross behind its deliveries.
+consumer opens, since the index's answer would cross behind its deliveries, and
+asks the leader what follows the pass at that largest class, since the answer may
+be a value.
 Every crossing is counted for one value on the link at a time, as a write's is.
 
 The activation pointer is the first case of clause 3. It is at most 8 KiB

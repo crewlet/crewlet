@@ -87,7 +87,7 @@ func leaderReads(t *testing.T, across kvtest.Across, stream string) func() int {
 // ASK. A value at its class's bound, on a link at or above the slowest pace
 // allowed, crosses past a term read's re-ask or a pass's idle: a read given its
 // class's crossing asks the leader once, and a pass given its quiet delivers
-// the value, asking none. A class whose reply crosses inside the re-ask is held
+// the value, asking only what follows it. A class whose reply crosses inside the re-ask is held
 // a second behind a reply sent ahead of it. Requests are counted as they reach
 // the member. The two classes read at the term cross the floor inside it
 // (TestASmallClassCrossesTheFloorInsideTheReadTerm).
@@ -103,14 +103,15 @@ func TestEveryPositionsClassAtItsBoundIsReadAcrossALeafsLinkAtItsFirstAsk(t *tes
 		// begins: none, or a second past a term read's re-ask.
 		behind time.Duration
 		// asks is how many leader reads the read makes: one for a key's
-		// read, none for a pass that delivers its value.
+		// read, and for a pass that delivers its value the one of what
+		// follows it, where a value it lost would be a second.
 		asks int
 		// write puts a value at its class's bound through the member, and
 		// read reads it through the leaf.
 		write func(ctx context.Context, t *testing.T, member *kv.FleetStore)
 		read  func(ctx context.Context, leaf *kv.FleetStore) error
 	}{
-		{"an MCP listing", 64 << 10, 0, 0, putListing, func(ctx context.Context, leaf *kv.FleetStore) error {
+		{"an MCP listing", 64 << 10, 0, 1, putListing, func(ctx context.Context, leaf *kv.FleetStore) error {
 			updates, err := leaf.WatchMCPListings(ctx)
 			if err != nil {
 				return err
@@ -134,7 +135,7 @@ func TestEveryPositionsClassAtItsBoundIsReadAcrossALeafsLinkAtItsFirstAsk(t *tes
 			_, _, found, err := leaf.AccessReview(ctx, "sre")
 			return found1(found, err)
 		}},
-		{"the seat access records", 40 << 10, 0, 0, putSeatAccess, func(ctx context.Context, leaf *kv.FleetStore) error {
+		{"the seat access records", 40 << 10, 0, 1, putSeatAccess, func(ctx context.Context, leaf *kv.FleetStore) error {
 			records, err := leaf.SeatAccessRecords(ctx, "gitlab")
 			return found1(len(records) == 1, err)
 		}},

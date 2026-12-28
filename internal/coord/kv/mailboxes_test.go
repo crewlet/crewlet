@@ -67,10 +67,10 @@ func TestTheMailboxRegistryIsListedInOneCertifiedWalk(t *testing.T) {
 	if got := list(); !slices.Equal(got, handles) {
 		t.Fatalf("a quiet registry listed %v, want %v", got, handles)
 	}
-	if n := wire.leaderReads(t) + wire.directReads(t); n != 0 {
-		t.Fatalf("listing a registry nobody was writing made %d reads record by "+
-			"record, want 0: the walk carries every value, and a Get per handle "+
-			"is a round trip per seat on every sweep", n)
+	if n := wire.leaderReads(t) + wire.directReads(t); n != 1 {
+		t.Fatalf("listing a registry nobody was writing made %d reads, want only the "+
+			"one of what follows its pass: the walk carries every value, and a Get "+
+			"per handle is a round trip per seat on every sweep", n)
 	}
 
 	stop := churnFor(t, []string{"ceo", "eng", "pm"}, func(handle string) error {

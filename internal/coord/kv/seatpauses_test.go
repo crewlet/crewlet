@@ -95,9 +95,10 @@ func TestAPauseWatchWhosePassGoesQuietStillAnswersWhole(t *testing.T) {
 		t.Fatalf("the first answer paused %v, want %v: a pause missing from it is "+
 			"a hold the node lifts and a seat it lets take work", namesOf(answer), want)
 	}
-	if n := wire.leaderReads(t); n != 2 {
-		t.Errorf("the watch sent the leader %d reads, want 2 — one for each pause "+
-			"the pass did not deliver, and none for the one it did", n)
+	if n := wire.leaderReads(t); n != 3 {
+		t.Errorf("the watch sent the leader %d reads, want 3: one for each pause the "+
+			"pass did not deliver, one that finds nothing past them, and none for "+
+			"the pause it did deliver", n)
 	}
 }
 

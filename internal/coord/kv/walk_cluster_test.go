@@ -3,8 +3,11 @@ package kv
 import (
 	"context"
 	"errors"
+	"fmt"
 	"maps"
 	"slices"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -14,7 +17,9 @@ import (
 	"github.com/crewlet/crewlet/internal/jsapi"
 	"github.com/crewlet/crewlet/internal/jsprovision"
 	js "github.com/crewlet/crewlet/internal/queue/jetstream"
+	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
 	"github.com/crewlet/crewlet/internal/queue/jetstream/jetstreamtest"
+	"github.com/crewlet/crewlet/internal/stoppedwrites"
 )
 
 // A CERTIFYING READ IS NEVER ANSWERED BY A REPLICA THAT IS BEHIND: a key the
@@ -23,12 +28,11 @@ import (
 //
 // A member cut off from its peers is the deterministic "behind": the majority
 // commits the key and the cut member never receives it. The case first proves
-// that premise (the cut member's direct get answers "not found"), then holds
-// the certifying read through the cut member to FAIL, both while it believes
-// in the old leader and once it knows it has none, and the key index it
-// answers from its own copy while leaderless to be refused. Before the cut the
-// same read through the same member IS answered, by the leader over the
-// member's routes, so a read that never worked cannot pass.
+// that premise (the cut member's direct get answers "not found"), then holds the
+// certifying read and the one of what follows a pass to FAIL through the cut member,
+// both while it believes in the old leader and once it knows it has none, and the key
+// index it answers from its own copy while leaderless to be refused. Before the cut
+// the certifying read through it IS answered, by the leader over its routes.
 func TestACertifyingReadIsNeverAnsweredByAReplicaThatIsBehind(t *testing.T) {
 	t.Parallel()
 	c := jetstreamtest.StartPartitionableCluster(t, 3, js.Config{})
@@ -134,6 +138,14 @@ func TestACertifyingReadIsNeverAnsweredByAReplicaThatIsBehind(t *testing.T) {
 		if !errors.Is(err, coord.ErrUnavailable) {
 			t.Errorf("%s: err = %v, want it to carry coord.ErrUnavailable", when, err)
 		}
+		// NOR DOES ITS COPY SAY THAT NOTHING FOLLOWS A PASS.
+		asked, cancel := context.WithTimeout(ctx, 3*time.Second)
+		defer cancel()
+		latest = map[string]jetstream.KeyValueEntry{}
+		if past, err := read.past(asked, []string{jetstream.AllKeys}, "the bucket", latest, 0); !errors.Is(err, coord.ErrUnavailable) {
+			t.Errorf("%s: what follows a pass, asked through the cut member = %+v, %v and %v, want it unavailable",
+				when, past, latest, err)
+		}
 	}
 	assertRefused("while the cut member's own direct get answers \"not found\"")
 
@@ -144,7 +156,7 @@ func TestACertifyingReadIsNeverAnsweredByAReplicaThatIsBehind(t *testing.T) {
 	var last error
 	for {
 		ictx, cancel := context.WithTimeout(ctx, 3*time.Second)
-		names, err := keysUnder(ictx, cutClient, onCut, jetstream.AllKeys)
+		names, _, err := keysUnder(ictx, cutClient, onCut, jetstream.AllKeys)
 		cancel()
 		if errors.Is(err, jsapi.ErrLeaderless) {
 			// AND A CALLER THAT WAITS ELECTIONS OUT KNOWS IT FOR ONE.
@@ -254,6 +266,119 @@ func TestATombstoneAReplicaServedIsReadFromTheLeaderOnACluster(t *testing.T) {
 		t.Fatalf("listed %v, want %v: the re-created key is live throughout "+
 			"the listing, and a replica's tombstone for it is not its answer", listed, want)
 	}
+}
+
+// A LISTING IS NEVER ANSWERED FROM A COPY THAT STOPPED, through whichever member it is
+// asked, the stopped one among them: the broker goes on putting passes on that copy,
+// which delivers what held when it stopped. A third of the listings gave a node that was
+// gone, or a run that was deleted, for as long as the copy stood.
+//
+// WHERE THE STOPPED COPY LED, its member refuses for a stream without a leader for good,
+// so a listing may fail there, and may not answer with what is old.
+//
+// Mutation: skip [leaderReader.past], and both cases are red.
+func TestAListingIsNeverAnsweredFromACopyThatStopped(t *testing.T) {
+	for _, led := range []bool{false, true} {
+		t.Run(fmt.Sprintf("the stopped copy led %t", led), func(t *testing.T) {
+			c := jetstreamtest.StartCluster(t, 3, js.Config{SyncAlways: true})
+			stores := make([]*FleetStore, len(c.Servers))
+			for i := range c.Servers {
+				nc, err := c.Servers[i].Conn()
+				if err != nil {
+					t.Fatalf("member %d: connect: %v", i, err)
+				}
+				t.Cleanup(nc.Close)
+				client, err := jsapi.Embedded().Client(nc)
+				if err != nil {
+					t.Fatalf("member %d: client: %v", i, err)
+				}
+				stores[i] = openFleetOf(t, client, "stopped", func(cfg *FleetConfig) { cfg.Replicas, cfg.Clustered = 3, true })
+			}
+			stream := bucketStream(stores[0].budgets)
+			stopped := slices.IndexFunc(c.Servers, func(s *js.Server) bool { return s.LeadsStream(stream) == led })
+			if stopped < 0 {
+				t.Fatalf("premise: no member's copy of %s leads it %t", stream, led)
+			}
+			writer := stores[(stopped+1)%len(stores)]
+			for _, scope := range []string{"rewritten", "deleted", "kept"} {
+				putBudget(t.Context(), t, writer.budgets, scope, 1)
+			}
+			storedEverywhere(t, c, stream, 3)
+			standStill(t, c, stopped, stream, bucketSubjects(writer.budgets)+"filler")
+			putBudget(t.Context(), t, writer.budgets, "rewritten", 2)
+			putBudget(t.Context(), t, writer.budgets, "new", 1)
+			if err := writer.budgets.Delete(t.Context(), encodeKey("deleted")); err != nil {
+				t.Fatalf("delete: %v", err)
+			}
+			want := map[string]int{"rewritten": 2, "new": 1, "kept": 1}
+			// Not the filler, which is no counter.
+			var filters []string
+			for _, scope := range []string{"rewritten", "deleted", "kept", "new"} {
+				filters = append(filters, encodeKey(scope))
+			}
+
+			// ENOUGH THAT ONE LANDS ON THE STOPPED COPY: none of them does once in
+			// twenty-five million runs. Fewer where it led, each waiting out refusals.
+			each := 14
+			if led {
+				each = 4
+			}
+			var listings sync.WaitGroup
+			var answered atomic.Int32
+			for i, store := range stores {
+				listings.Go(func() {
+					for range each {
+						ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+						latest := map[string]jetstream.KeyValueEntry{}
+						err := eachEntryUnderAny(ctx, store.js, store.budgets, filters, "the budgets",
+							func(kve jetstream.KeyValueEntry) error { latest[kve.Key()] = kve; return nil })
+						cancel()
+						got := scopesOf(t, latest)
+						switch {
+						case err == nil && maps.Equal(got, want):
+							answered.Add(1)
+						case err == nil:
+							t.Errorf("listed through member %d: %v, want %v: member %d's copy stopped before",
+								i, got, want, stopped)
+							return
+						case !led || !errors.Is(err, coord.ErrUnavailable):
+							t.Errorf("list through member %d: %v", i, err)
+							return
+						}
+					}
+				})
+			}
+			listings.Wait()
+			if answered.Load() == 0 {
+				t.Error("no listing was answered, so none was held against the leader")
+			}
+		})
+	}
+}
+
+// standStill leaves member with a copy of stream that it no longer writes, as a volume
+// that failed once does, by writes to subject until its broker says so. The member goes
+// on reading, and answering for, what that copy held.
+func standStill(t *testing.T, c *jetstreamtest.Cluster, member int, stream, subject string) {
+	t.Helper()
+	broker := c.Client(t, member)
+	mend := brokertest.Unopenable(t, c.Configs[member].StoreDir, stream)
+	defer mend()
+	nc, err := c.Servers[(member+1)%len(c.Servers)].Conn()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer nc.Close()
+	client, err := jsapi.Embedded().Client(nc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pollUntil(t, fmt.Sprintf("member %d no longer to write its copy of %s", member, stream), func() bool {
+		ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+		defer cancel()
+		_, _ = client.Publish(ctx, subject, make([]byte, 256<<10)) // A new file is due every few MiB.
+		return slices.ContainsFunc(broker.StoppedWrites(), func(s stoppedwrites.Stop) bool { return s.Stream == stream })
+	})
 }
 
 // storedEverywhere waits until every member's own copy of stream holds seq,

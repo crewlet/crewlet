@@ -76,7 +76,7 @@ func TestAStreamInfoAMemberDropsIsAskedAgain(t *testing.T) {
 			t.Fatal(err)
 		}
 
-		names, err := keysUnder(context.Background(), f.js, f.meets, jetstream.AllKeys)
+		names, _, err := keysUnder(context.Background(), f.js, f.meets, jetstream.AllKeys)
 		if err != nil {
 			t.Fatalf("a key index the broker dropped once was not asked again: %v", err)
 		}
@@ -154,7 +154,7 @@ func TestAMembersOwnCopyIsAskedPast(t *testing.T) {
 		putBudget(t.Context(), t, f.meets, "org", 1)
 		held := jsapitest.OwnCopyFirst(t, ns, jsapitest.StreamInfo(bucketStream(f.meets)))
 
-		names, err := keysUnder(context.Background(), f.js, f.meets, jetstream.AllKeys)
+		names, _, err := keysUnder(context.Background(), f.js, f.meets, jetstream.AllKeys)
 		if err != nil || len(names) != 1 || names[0] != encodeKey("org") {
 			t.Errorf("the index named %q (%v), want [%s]", names, err, encodeKey("org"))
 		}

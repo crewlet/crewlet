@@ -83,8 +83,9 @@ func TestAHeldLeaseIsListedWhateverACopyThatIsBehindSaysOfIt(t *testing.T) {
 					"throughout it, and what a member that is behind delivers says nothing of that",
 					tc.class, got, want)
 			}
-			if n := wire.leaderReads(t); n != 1 {
-				t.Errorf("the listing sent the leader %d reads, want 1: the one lease its pass called nobody's", n)
+			if n := wire.leaderReads(t); n != 2 {
+				t.Errorf("the listing sent the leader %d reads, want 2: the one lease written past its pass, "+
+					"and that nothing follows it", n)
 			}
 			if n := wire.directReads(t); n != 0 {
 				t.Errorf("the listing sent %d direct gets, want 0: any member answers one, the one "+
@@ -131,8 +132,8 @@ func TestAListingAsksTheLeaderOnlyOfTheLeasesItsPassCallsNobodys(t *testing.T) {
 	if got := list(); len(got) != len(want)+1 {
 		t.Fatalf("ListLive(seat) = %v, want the four held seats", got)
 	}
-	if n := wire.leaderReads(t); n != 0 {
-		t.Errorf("a listing of four held seats sent the leader %d reads, want none", n)
+	if n := wire.leaderReads(t); n != 1 {
+		t.Errorf("a listing of four held seats sent the leader %d reads, want the one of what follows its pass", n)
 	}
 
 	if ok, err := s.Release(ctx, given.Resource, given.Owner, given.Epoch); err != nil || !ok {
@@ -142,8 +143,9 @@ func TestAListingAsksTheLeaderOnlyOfTheLeasesItsPassCallsNobodys(t *testing.T) {
 	if got := list(); !maps.Equal(got, want) {
 		t.Fatalf("ListLive(seat) = %v, want %v: nobody holds %s", got, want, given.Resource)
 	}
-	if n := wire.leaderReads(t); n != 1 {
-		t.Errorf("a listing of three held seats and one given up sent the leader %d reads, want 1", n)
+	if n := wire.leaderReads(t); n != 2 {
+		t.Errorf("a listing of three held seats and one given up sent the leader %d reads, want 2: what "+
+			"follows its pass, and the one given up", n)
 	}
 }
 

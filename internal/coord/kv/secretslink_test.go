@@ -25,7 +25,7 @@ const secretsLinkRate = 48 << 10
 // slowest pace allowed, is read by its name, decided on by a create over it
 // (refused, the round's read finding it live) and by a delete's existence
 // read, each with one leader read, and the pass the boot's snapshot makes
-// delivers it, asking none. Requests are counted as they reach the member.
+// delivers it, asking only what follows it. Requests are counted as they reach the member.
 // The pass cannot go red on a class read at the term: the raw record crosses
 // this link inside the pass's idle of 5 s, so its row holds the delivery
 // alone.
@@ -77,7 +77,7 @@ func TestEverySecretAtItsBoundIsReadAcrossALeafsLinkAtItsFirstAsk(t *testing.T) 
 				t.Fatalf("list the records across the link = %d rows, %v", len(rows), err)
 			}
 			return &rows[0]
-		}, 0},
+		}, 1},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()

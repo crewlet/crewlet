@@ -113,6 +113,21 @@ fewer keys than the quorum holds. It is asked for again, as every leader read
 is, so a listing waits an election out; where the election outlasts the read's
 bound, the listing is **unavailable** — the third answer — never short.
 
+**Nor can a pass tell that its copy is current.** The broker serves it from any member's
+copy, and a member that [no longer writes its copy of the
+stream](../guides/deployment.md#a-stream-that-is-no-longer-written) goes on handing out
+what held when it stopped, as live: with one copy of three stopped, the pass and the
+index alone would name a node gone for minutes in a third of the listings, and a healthy
+node would give its seats to it. So after the pass the stream leader is asked what it
+holds **past the newest record the pass delivered**. A pass is in the stream's order, so
+nothing there proves its copy current, and what there is is read, one record a key.
+Where the copy lacked something and the leader holds more still after sixteen of those
+reads, another pass is made, which the broker may put on another copy. After three of
+those every key is read from the leader by itself, and the log says so once a bucket
+(`coordination_listing_read_key_by_key`). A copy that lacks something before its newest
+record isn't seen here: [the comparison of the
+copies](../guides/deployment.md#a-member-whose-copy-is-short) finds it.
+
 **The record of the nodes away** has a second way to be read, because no node is told to
 restart without it. A member that [no longer writes its list of
 streams](../guides/deployment.md#a-stream-that-is-no-longer-written) refuses the reads of
@@ -403,10 +418,11 @@ needed. So:
   the third value only once the election outlasts it
   ([above](#the-three-valued-answer)).
 - **A listing is certified against the leader's key index.** The stream's
-  per-subject index is read from the leader beside the pass, and every key it
-  names that the pass did not deliver live (never delivered, or delivered as a
-  removal marker) is read again with that leader get, before any row is handed
-  to the caller (see [the listing](#the-three-valued-answer) above). An index
+  per-subject index is read from the leader before the pass, and what the leader
+  holds past the pass after it. Every key the index names that the pass did not
+  deliver live (never delivered, or delivered as a removal marker), and every
+  live one it does not name, is read again with that leader get, before any row is
+  handed to the caller (see [the listing](#the-three-valued-answer) above). An index
   a leaderless member answers from its own store names no leader, and is asked
   for again the same way: the third value once the election outlasts the bound,
   never a short list.
@@ -414,7 +430,8 @@ needed. So:
 
 No answer a caller gets is a replica's alone, even where a stale one looked
 harmless. A listing's pass is still served by whichever member hosts it, but
-nothing is handed over until the leader's index has certified it.
+nothing is handed over until the leader has said what follows it and the
+leader's index has certified it.
 
 **The buckets' own `allow_direct` setting is left as it is.** Turning it off
 is an outage on a running fleet: a bucket keeps the configuration it was

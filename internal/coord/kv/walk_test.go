@@ -478,9 +478,9 @@ func TestAKeyThePassNeverDeliveredIsReadBackIntoTheListing(t *testing.T) {
 			"stream, and a listing that answers without it reports a live "+
 			"record as absent", got, want)
 	}
-	if n := wire.leaderReads(t); n != 1 {
-		t.Errorf("the listing sent the leader %d reads key by key, want exactly "+
-			"1 — the one key the pass lost. More is a read per key, which is "+
+	if n := wire.leaderReads(t); n != 2 {
+		t.Errorf("the listing sent the leader %d reads, want exactly 2: what follows "+
+			"the pass, and the one key it lost. More is a read per key, which is "+
 			"the cost the one pass exists to avoid", n)
 	}
 	if n := wire.directReads(t); n != 0 {
@@ -528,9 +528,10 @@ func TestAKeyThePassLostThatIsGoneByItsReadIsAbsentRatherThanAnError(t *testing.
 				t.Fatalf("listed %v, want %v: the leader holds only a marker for "+
 					"the lost key, and a marker is not a record", got, want)
 			}
-			if n := wire.leaderReads(t); n != 1 {
-				t.Fatalf("made %d certifying reads, want 1: this case proves "+
-					"nothing unless the removed key reached the read it is about", n)
+			if n := wire.leaderReads(t); n != 2 {
+				t.Fatalf("made %d leader reads, want 2, the marker's and the one that "+
+					"finds nothing past it: this case proves nothing unless the removed "+
+					"key reached the read it is about", n)
 			}
 		})
 	}
@@ -632,9 +633,9 @@ func TestATombstoneAReplicaServedForALiveKeyIsReadFromTheLeader(t *testing.T) {
 			"listing began and is live throughout it, and the tombstone a "+
 			"replica that is behind served for it is not its answer", got, want)
 	}
-	if n := wire.leaderReads(t); n != 1 {
-		t.Errorf("the listing sent the leader %d reads, want exactly 1 — the one "+
-			"key the pass delivered as a marker", n)
+	if n := wire.leaderReads(t); n != 2 {
+		t.Errorf("the listing sent the leader %d reads, want exactly 2: the one key "+
+			"written past the pass, and that nothing follows it", n)
 	}
 	if n := wire.directReads(t); n != 0 {
 		t.Errorf("the listing sent %d direct gets, want 0: a direct get is "+
@@ -643,7 +644,7 @@ func TestATombstoneAReplicaServedForALiveKeyIsReadFromTheLeader(t *testing.T) {
 }
 
 // A TOMBSTONE COSTS ONE LEADER READ UNTIL IT IS SWEPT, and a quiet bucket with
-// none costs no read at all.
+// none costs the one of what follows the pass.
 //
 // Every kept marker is a leader read on every listing, and a bucket the broker
 // never ages keeps each one unless the sweep removes it: three markers are
@@ -677,9 +678,10 @@ func TestATombstoneCostsOneLeaderReadUntilItIsSwept(t *testing.T) {
 	if !maps.Equal(got, want) {
 		t.Fatalf("listed %v, want %v", got, want)
 	}
-	if n := wire.leaderReads(t); n != 3 {
-		t.Errorf("a listing over three markers made %d leader reads, want 3 — "+
-			"one per marker, each asked of the leader rather than trusted", n)
+	if n := wire.leaderReads(t); n != 4 {
+		t.Errorf("a listing over three markers made %d leader reads, want 4: one per "+
+			"marker, each asked of the leader rather than trusted, and what "+
+			"follows the pass", n)
 	}
 
 	swept, err := f.SweepMarkers(ctx, time.Now().Add(time.Hour))
@@ -698,9 +700,9 @@ func TestATombstoneCostsOneLeaderReadUntilItIsSwept(t *testing.T) {
 		t.Fatalf("listed %v after the sweep, want %v: removing the markers "+
 			"changed the answer", got, want)
 	}
-	if n := wire.leaderReads(t) + wire.directReads(t); n != 0 {
-		t.Errorf("a listing of a swept bucket nobody was writing made %d reads "+
-			"key by key, want 0", n)
+	if n := wire.leaderReads(t) + wire.directReads(t); n != 1 {
+		t.Errorf("a listing of a swept bucket nobody was writing made %d reads, "+
+			"want only the one of what follows its pass", n)
 	}
 }
 
@@ -787,11 +789,8 @@ func TestAListingThatCannotBeCertifiedIsUnavailable(t *testing.T) {
 	t.Run("a_certifying_read_fails", func(t *testing.T) {
 		t.Parallel()
 		f := openFleetForTest(t, nc, fmt.Sprintf("f%d", bucketSeq.Add(1)))
-		ctx := context.Background()
-		putBudget(ctx, t, f.budgets, "org", 1)
-		putBudget(ctx, t, f.budgets, "seat-a", 1)
-		// The index goes through the working client and the certifying read
-		// through one whose API no responder serves.
+		putBudget(t.Context(), t, f.budgets, "seat-a", 1)
+		// A reader whose API no responder serves.
 		blind, err := jsapi.Embedded().Client(nc)
 		if err != nil {
 			t.Fatalf("client: %v", err)
@@ -800,19 +799,14 @@ func TestAListingThatCannotBeCertifiedIsUnavailable(t *testing.T) {
 		if err != nil {
 			t.Fatalf("reader: %v", err)
 		}
-		var visited int
-		err = listUnder(ctx, f.js, read, probeKV{KeyValue: f.budgets, lose: encodeKey("seat-a")},
-			[]string{jetstream.AllKeys}, "the budgets", false,
-			func(jetstream.KeyValueEntry) error { visited++; return nil })
+		err = certify(t.Context(), read, "the budgets", map[string]jetstream.KeyValueEntry{},
+			[]string{encodeKey("seat-a")})
 		if !errors.Is(err, coord.ErrUnavailable) || !errors.Is(err, nats.ErrNoResponders) {
 			t.Fatalf("err = %v, want ErrUnavailable wrapping the read's own "+
 				"failure: the key it could not read may well be live", err)
 		}
 		if !strings.Contains(err.Error(), "the budgets") || !strings.Contains(err.Error(), encodeKey("seat-a")) {
 			t.Errorf("err = %q, want it to name the listing and the key it could not read", err)
-		}
-		if visited != 0 {
-			t.Errorf("visited %d entries of a listing that failed", visited)
 		}
 	})
 }

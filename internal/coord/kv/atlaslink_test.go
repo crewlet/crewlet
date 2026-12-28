@@ -23,7 +23,7 @@ const (
 // their bound are read by their key with one leader read, though their reply
 // takes seconds to cross; a listing of the standings, of the refresh asks or
 // of a host's code scans, each record at its class's bound, delivers it in
-// its pass, asking none; and a code scan standing at coord.SmallValueBytes is
+// its pass, asking only what follows it; and a code scan standing at coord.SmallValueBytes is
 // read by its key at the term, once. Requests are counted as they reach the
 // member.
 //
@@ -36,7 +36,8 @@ func TestEveryAtlasClassAtItsBoundIsReadAcrossALeafsLinkAtItsFirstAsk(t *testing
 		stream string
 		rate   int64
 		// asks is how many leader reads the read makes: one for a key's
-		// read, none for a pass that delivers its value.
+		// read, and for a pass that delivers its value the one of what
+		// follows it, where a value it lost would be a second.
 		asks  int
 		write func(ctx context.Context, member *kv.FleetStore, value []byte) error
 		bound int
@@ -49,21 +50,21 @@ func TestEveryAtlasClassAtItsBoundIsReadAcrossALeafsLinkAtItsFirstAsk(t *testing
 				value, found, err := leaf.AtlasSourceMisses(ctx, "aws")
 				return len(value), found1(found, err)
 			}},
-		{"the sources' standings", atlasSourcesStream, 36 << 10, 0,
+		{"the sources' standings", atlasSourcesStream, 36 << 10, 1,
 			func(ctx context.Context, member *kv.FleetStore, value []byte) error {
 				return member.PutAtlasSourceStatus(ctx, "aws", value)
 			}, coord.MaxAtlasSourceStandingBytes, func(ctx context.Context, leaf *kv.FleetStore) (int, error) {
 				all, err := leaf.AtlasSourceStatuses(ctx)
 				return len(all["aws"]), found1(len(all) == 1, err)
 			}},
-		{"the refresh asks", atlasRefreshStream, 36 << 10, 0,
+		{"the refresh asks", atlasRefreshStream, 36 << 10, 1,
 			func(ctx context.Context, member *kv.FleetStore, value []byte) error {
 				return member.PutAtlasSourceRefresh(ctx, "aws", value)
 			}, coord.SmallValueBytes, func(ctx context.Context, leaf *kv.FleetStore) (int, error) {
 				all, err := leaf.AtlasSourceRefreshes(ctx)
 				return len(all["aws"]), found1(len(all) == 1, err)
 			}},
-		{"a host's code scans", atlasCodeStream, 36 << 10, 0,
+		{"a host's code scans", atlasCodeStream, 36 << 10, 1,
 			func(ctx context.Context, member *kv.FleetStore, value []byte) error {
 				return member.PutAtlasCodeScan(ctx, "github", "github.com:acme:shop", value)
 			}, coord.SmallValueBytes, func(ctx context.Context, leaf *kv.FleetStore) (int, error) {

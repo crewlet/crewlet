@@ -24,7 +24,7 @@ const integrationsLinkRate = 36 << 10
 // FIRST ASK. A surface's status at coord.MaxIntegrationStatusBytes and its
 // findings at coord.MaxIntegrationFindingsBytes, on a link at or above the
 // slowest pace allowed: the status pass and the findings pass each deliver
-// their record asking the leader nothing, the status by its key asks once at
+// their record asking the leader only what follows it, the status by its key asks once at
 // the term, and the findings by their key, held a second behind a reply sent
 // ahead of them, ask once. Requests are counted as they reach the member.
 //
@@ -41,7 +41,7 @@ func TestEveryIntegrationsClassAtItsBoundIsReadAcrossALeafsLinkAtItsFirstAsk(t *
 		bound  int
 		read   func(ctx context.Context, across kvtest.Across) ([]byte, error)
 	}{
-		{"the status pass", 0, 0, coord.MaxIntegrationStatusBytes,
+		{"the status pass", 0, 1, coord.MaxIntegrationStatusBytes,
 			func(ctx context.Context, across kvtest.Across) ([]byte, error) {
 				all, err := across.Leaf.IntegrationStatuses(ctx)
 				return all["gitlab"], err
@@ -56,7 +56,7 @@ func TestEveryIntegrationsClassAtItsBoundIsReadAcrossALeafsLinkAtItsFirstAsk(t *
 				value, _, err := across.Leaf.IntegrationFindingsOf(ctx, "gitlab")
 				return value, err
 			}},
-		{"the findings pass", 0, 0, coord.MaxIntegrationFindingsBytes,
+		{"the findings pass", 0, 1, coord.MaxIntegrationFindingsBytes,
 			func(ctx context.Context, across kvtest.Across) ([]byte, error) {
 				all, err := across.Leaf.IntegrationFindings(ctx)
 				return all["gitlab"], err

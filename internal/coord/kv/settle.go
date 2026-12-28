@@ -21,6 +21,7 @@ import (
 	"math"
 	"slices"
 	"strconv"
+	"sync"
 	"time"
 
 	"github.com/nats-io/nats-server/v2/server"
@@ -59,6 +60,10 @@ type settledBucket struct {
 	// term a loaded member outlasts (#2468), and a watch's consumer is asked
 	// for as one its maker alone reads ([settledBucket.watch]).
 	timing jsprovision.Timing
+
+	// wholly is the bucket's one log line for the listings that read every
+	// key by itself ([answerUnder]).
+	wholly *sync.Once
 }
 
 // reply is how long a class's leader reads wait for a reply beyond the read
@@ -550,7 +555,7 @@ func settled(js jetstream.JetStream, kv jetstream.KeyValue, reach Reach, cluster
 	if reach == AcrossLink {
 		timing = jsapi.Across(timing)
 	}
-	return settledBucket{KeyValue: kv, js: js, pace: reach.pace(), holding: h, timing: timing}
+	return settledBucket{KeyValue: kv, js: js, pace: reach.pace(), holding: h, timing: timing, wholly: new(sync.Once)}
 }
 
 // budget is the budget of a write of key and size bytes, a header's counted

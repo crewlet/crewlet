@@ -1,15 +1,13 @@
 // How this package reads a whole bucket: ONE ORDERED PASS over the bucket's key
-// watcher, carrying each key with its value and filtered at the broker, then
-// CERTIFIED against the stream leader's per-subject key index. Never a key
-// listing plus a Get per key (a round trip per key on top of a consumer per
-// call), and never the batched direct read, which any replica answers. A pass
-// cannot tell that it is complete, so every key the index names that it did
-// not deliver LIVE is read by itself from the leader ([certify]). The argument
-// is the package doc's: "Every listing is ONE CERTIFIED PASS, and never the
-// client's ListKeys", "A pass cannot tell that it is complete, so it is
-// certified", "A tombstone the pass delivered is not an answer" and "The
-// batched direct read, and why it is not here", which a reintroduction of that
-// read must answer.
+// watcher, carrying each key with its value and filtered at the broker, then what the
+// stream's leader holds past it ([leaderReader.past]), CERTIFIED against the leader's
+// per-subject key index ([certify]). Never a key listing plus a Get per key (a round
+// trip per key on top of a consumer per call), and never the batched direct read,
+// which any replica answers. The argument is the package doc's: "Every listing is ONE
+// CERTIFIED PASS, and never the client's ListKeys", "A pass cannot tell that it is
+// complete, so it is certified", "A pass is read from any copy, a stopped one among
+// them", "A tombstone the pass delivered is not an answer" and "The batched direct
+// read, and why it is not here", which a reintroduction of that read must answer.
 
 package kv
 
@@ -17,8 +15,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/nats-io/nats-server/v2/server"
@@ -94,18 +94,8 @@ func listHeadersUnder(ctx context.Context, js jetstream.JetStream, kv jetstream.
 func listUnder(ctx context.Context, js jetstream.JetStream, read *leaderReader, kv jetstream.KeyValue,
 	keys []string, what string, headers bool, visit func(jetstream.KeyValueEntry) error) error {
 
-	p, err := beginPass(ctx, js, kv, keys, what, headers)
+	latest, _, err := answerUnder(ctx, js, read, kv, keys, what, headers, false)
 	if err != nil {
-		return err
-	}
-	latest, err := p.walk(ctx, what)
-	// STOPPED THE MOMENT THE PASS ENDS, before certifying: nothing reads what
-	// its consumer delivers from here on.
-	p.stop()
-	if err != nil {
-		return err
-	}
-	if err := certify(ctx, read, what, latest, p.index); err != nil {
 		return err
 	}
 	return visitLive(latest, visit)
@@ -130,28 +120,81 @@ func watchUnder(ctx context.Context, js jetstream.JetStream, kv jetstream.KeyVal
 	if err != nil {
 		return nil, nil, fmt.Errorf("coord/kv: read %s: %w", what, err)
 	}
-	p, err := beginPass(ctx, js, kv, []string{keys}, what, false)
-	if err != nil {
-		return nil, nil, err
-	}
-	latest, err := p.walk(ctx, what)
-	if err == nil {
-		err = certify(ctx, read, what, latest, p.index)
-	}
-	if err != nil {
-		p.stop()
-		return nil, nil, err
-	}
-	return latest, p.w, nil
+	return answerUnder(ctx, js, read, kv, []string{keys}, what, false, true)
 }
+
+// answerUnder is a listing's answer, or with watch a watch's first one beside
+// its open watcher: a pass, what the leader holds past it, and both certified.
+//
+// A PASS WHOSE COPY WAS FARTHER BEHIND THAN IS READ ON FOR IS THROWN AWAY and
+// another made, which the broker may put on another copy. After [passesMost] of them the
+// leader is read for every key by itself, within the caller's ctx and said once
+// in the log: slow, and never an old answer.
+func answerUnder(ctx context.Context, js jetstream.JetStream, read *leaderReader, kv jetstream.KeyValue,
+	keys []string, what string, headers, watch bool) (
+	map[string]jetstream.KeyValueEntry, jetstream.KeyWatcher, error) {
+
+	for made := 1; ; made++ {
+		p, err := beginPass(ctx, js, kv, keys, what, headers)
+		if err != nil {
+			return nil, nil, err
+		}
+		latest, err := p.walk(ctx, what)
+		if !watch {
+			// STOPPED THE MOMENT THE PASS ENDS, before certifying: nothing
+			// reads what its consumer delivers from here on.
+			p.stop()
+		}
+		var past pastPass
+		if err == nil {
+			past, err = read.past(ctx, keys, what, latest, p.index.last)
+		}
+		if err == nil && past.farther {
+			if made < passesMost {
+				p.stop()
+				continue
+			}
+			read.wholly.Do(func() {
+				slog.WarnContext(ctx, "coordination_listing_read_key_by_key", "bucket", kv.Bucket(), "listing", what,
+					"passes", made, "why", "the copies that served its passes are behind the stream's leader")
+			})
+			clear(latest)
+		}
+		if err == nil && past.lacked {
+			// NAMED AGAIN: a marker the copy lacked can have been removed since
+			// the index named its key, and what the copy holds there is no
+			// longer the key's.
+			p.index, err = indexUnder(ctx, js, kv, keys, what)
+		}
+		if err == nil {
+			err = certify(ctx, read, what, latest, p.index.names)
+		}
+		if err != nil {
+			p.stop()
+			return nil, nil, err
+		}
+		return latest, p.w, nil
+	}
+}
+
+// passesMost is how many passes an answer makes before it reads every key from the
+// leader. Three: with one copy of three stopped, all three land on it once in
+// twenty-seven, and only where the leader holds more past them than [pastMost].
+const passesMost = 3
 
 // pass is one certified pass under way: the key index it is certified
 // against, and the watcher it reads. Stopping the watcher is the caller's: a
 // listing stops it at the pass's end, and a watch reads on.
 type pass struct {
 	w     jetstream.KeyWatcher
-	index []string      // the keys the leader's index named before the pass began
+	index keyIndex
 	quiet time.Duration // how long it may go without a delivery ([passQuiet])
+}
+
+// keyIndex is what the stream's leader named before a pass began.
+type keyIndex struct {
+	names []string // every key under the pass's filters with a message
+	last  uint64   // the stream's last sequence, as the leader began naming them
 }
 
 // beginPass reads the key index under the filters keys, then opens the watcher
@@ -174,9 +217,9 @@ func beginPass(ctx context.Context, js jetstream.JetStream, kv jetstream.KeyValu
 		return nil, fmt.Errorf("coord/kv: read %s: %s is not a bucket settled where it was opened, "+
 			"so nothing watches its headers alone", what, kv.Bucket())
 	}
-	names, err := keysUnderAny(ctx, js, kv, keys)
+	index, err := indexUnder(ctx, js, kv, keys, what)
 	if err != nil {
-		return nil, unavailable("read "+what, fmt.Errorf("read its key index to certify the pass: %w", err))
+		return nil, err
 	}
 	// EITHER PASS KEEPS THE KEYS' QUIET, its consumer beating at it: a headers
 	// pass shares its connection, so its next delivery can wait behind another
@@ -201,7 +244,7 @@ func beginPass(ctx context.Context, js jetstream.JetStream, kv jetstream.KeyValu
 	if err != nil {
 		return nil, unavailable("read "+what, err)
 	}
-	return &pass{w: w, index: names, quiet: quiet}, nil
+	return &pass{w: w, index: index, quiet: quiet}, nil
 }
 
 // walk runs the pass to its end; [passOver] gives both of its ends.
@@ -307,45 +350,52 @@ func keep(latest map[string]jetstream.KeyValueEntry, kve jetstream.KeyValueEntry
 	latest[kve.Key()] = kve
 }
 
-// keysUnderAny is [keysUnder] of the keys under any of several filters, in ONE
+// indexUnder is the [keyIndex] of the keys under any of several filters, in ONE
 // index read: under the filter itself where there is one, else under every
 // key, keeping those a filter matches. The index carries names, never values,
 // so the wider read costs the other classes' names alone, where a read per
 // filter would cost a request each.
-func keysUnderAny(ctx context.Context, js jetstream.JetStream, kv jetstream.KeyValue, keys []string) ([]string, error) {
+func indexUnder(ctx context.Context, js jetstream.JetStream, kv jetstream.KeyValue,
+	keys []string, what string) (keyIndex, error) {
+
+	under := jetstream.AllKeys
 	if len(keys) == 1 {
-		return keysUnder(ctx, js, kv, keys[0])
+		under = keys[0]
 	}
-	names, err := keysUnder(ctx, js, kv, jetstream.AllKeys)
+	names, last, err := keysUnder(ctx, js, kv, under)
 	if err != nil {
-		return nil, err
+		return keyIndex{}, unavailable("read "+what, fmt.Errorf("read its key index to certify the pass: %w", err))
 	}
-	return slices.DeleteFunc(names, func(name string) bool {
-		return !slices.ContainsFunc(keys, func(filter string) bool {
-			return server.SubjectMatchesFilter(name, filter)
+	if len(keys) > 1 {
+		names = slices.DeleteFunc(names, func(name string) bool {
+			return !slices.ContainsFunc(keys, func(filter string) bool {
+				return server.SubjectMatchesFilter(name, filter)
+			})
 		})
-	}), nil
+	}
+	return keyIndex{names: names, last: last}, nil
 }
 
 // keysUnder reads the stream's per-subject index: every key under the filter
-// with a message at the instant the stream leader answers, one request a page,
-// each asked again while nobody answers it ([jsapi.Leader.Subjects]): a member
-// still believing in a lost leader drops the request without a word, so a page
-// rather than the whole index is what is retried.
+// with a message at the instant the stream leader answers, and the stream's last
+// sequence then, one request a page, each asked again while nobody answers it
+// ([jsapi.Leader.SubjectsSince]): a member still believing in a lost leader drops
+// the request without a word, so a page rather than the whole index is what is
+// retried.
 //
 // An answer naming NO LEADER is asked again too, and never taken: it is one
 // member's own copy while its group elects, and can name less than the quorum
 // committed. An election past the page's bound fails the listing
 // ([jsapi.ErrLeaderless]). A solo broker and an R1 stream name the server that
 // answered, so only a replicated group between leaders is waited for.
-func keysUnder(ctx context.Context, js jetstream.JetStream, kv jetstream.KeyValue, keys string) ([]string, error) {
+func keysUnder(ctx context.Context, js jetstream.JetStream, kv jetstream.KeyValue, keys string) ([]string, uint64, error) {
 	leader, err := jsapi.NewLeader(js, bucketStream(kv))
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	pre := bucketSubjects(kv)
 	var names []string
-	err = leader.Subjects(ctx, pre+keys, func(subjects map[string]uint64) error {
+	last, err := leader.SubjectsSince(ctx, pre+keys, func(subjects map[string]uint64) error {
 		for subject := range subjects {
 			key, ok := strings.CutPrefix(subject, pre)
 			if !ok {
@@ -359,9 +409,9 @@ func keysUnder(ctx context.Context, js jetstream.JetStream, kv jetstream.KeyValu
 		return nil
 	})
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
-	return names, nil
+	return names, last, nil
 }
 
 // leaderInfo is stream's info as its LEADER answered it (a lease bucket's last
@@ -406,11 +456,10 @@ func leaderInfo(ctx context.Context, js jetstream.JetStream, stream string) (*je
 // read as an outage it would stop every batch the keeper settles after it.
 var errUndecodableHeaders = errors.New("the leader holds a message whose headers do not decode")
 
-// certify reads, one at a time, every key the index named that the pass did
-// not deliver LIVE — never delivered, or delivered as a delete or purge marker,
-// which may be a replica's view between a delete and a re-creation (package
-// doc, "A tombstone the pass delivered is not an answer") — and records what
-// each read found.
+// certify reads from the leader, one at a time, and records every key the index
+// named that the pass did not deliver LIVE (never, or as a marker: package doc, "A
+// tombstone the pass delivered is not an answer"), and every live key of the pass the
+// index did not name: written since, or gone from the leader and still in the copy.
 //
 // ErrKeyNotFound is an answer: the leader no longer holds the key (aged out,
 // removed, or its marker swept since the index read), so it is rightly absent;
@@ -421,8 +470,10 @@ var errUndecodableHeaders = errors.New("the leader holds a message whose headers
 func certify(ctx context.Context, read *leaderReader, what string,
 	latest map[string]jetstream.KeyValueEntry, indexed []string) error {
 
+	named := make(map[string]bool, len(indexed))
 	for _, key := range indexed {
-		if kve, seen := latest[key]; seen && kve.Operation() == jetstream.KeyValuePut {
+		named[key] = true
+		if kve, seen := latest[key]; seen && (kve.Operation() == jetstream.KeyValuePut || ledBy(kve)) {
 			continue
 		}
 		kve, err := read.last(ctx, key)
@@ -434,8 +485,116 @@ func certify(ctx context.Context, read *leaderReader, what string,
 		}
 		keep(latest, kve)
 	}
+	for key, kve := range latest {
+		if named[key] || ledBy(kve) || kve.Operation() != jetstream.KeyValuePut {
+			continue
+		}
+		held, err := read.last(ctx, key)
+		switch {
+		case errors.Is(err, jetstream.ErrKeyNotFound):
+			delete(latest, key)
+		case err != nil:
+			return unavailable("read "+what, fmt.Errorf("read %q, which the pass delivered and the key index "+
+				"did not name: %w", key, err))
+		default:
+			latest[key] = held
+		}
+	}
 	return nil
 }
+
+// ledBy reports whether kve is the leader's own answer, not a pass's delivery.
+func ledBy(kve jetstream.KeyValueEntry) bool {
+	_, led := kve.(leaderEntry)
+	return led
+}
+
+// pastPass is what [leaderReader.past] found the copy that served a pass to have
+// lacked of what the leader held before the pass began.
+type pastPass struct {
+	lacked  bool // something
+	farther bool // and the leader holds more under a filter than was read
+}
+
+// past reads into latest what the leader holds under the filters keys past the
+// newest revision the pass delivered, one message a key. last is the stream's last
+// sequence before the pass began: what was written by then the copy LACKED.
+//
+// A PASS IS IN STREAM ORDER, so its copy had handed over everything it held up to
+// there, and every key whose newest message lies further on is one this reads. Each
+// filter is read by itself, at once: one after another they would cost a round trip
+// each.
+func (r *leaderReader) past(ctx context.Context, keys []string, what string,
+	latest map[string]jetstream.KeyValueEntry, last uint64) (pastPass, error) {
+
+	var newest uint64
+	for _, kve := range latest {
+		newest = max(newest, kve.Revision())
+	}
+	found := make([][]jetstream.KeyValueEntry, len(keys))
+	ended := make([]bool, len(keys))
+	errs := make([]error, len(keys))
+	var wg sync.WaitGroup
+	for i, filter := range keys {
+		wg.Go(func() { found[i], ended[i], errs[i] = r.pastUnder(ctx, filter, newest, last) })
+	}
+	wg.Wait()
+	if err := errors.Join(errs...); err != nil {
+		return pastPass{}, unavailable("read "+what, fmt.Errorf("read what its leader holds past the pass: %w", err))
+	}
+	var past pastPass
+	for i, under := range found {
+		lacked := false
+		for _, kve := range under {
+			keep(latest, kve)
+			lacked = lacked || kve.Revision() <= last
+		}
+		past.lacked = past.lacked || lacked
+		past.farther = past.farther || lacked && !ended[i]
+	}
+	return past, nil
+}
+
+// pastUnder is [leaderReader.past] under one filter, and whether it ended where the
+// leader holds nothing further: it stops before that at [pastMost] messages, and
+// at [writtenSince] where the copy lacked none of them.
+//
+// THE SECOND because a busy bucket across a link is written faster than it is asked:
+// waited for, "nothing further" never comes. A copy that lacked nothing by then is
+// taken as current: it can be behind only if EVERY key it lacked was written again
+// since the listing began, and behind that many others.
+func (r *leaderReader) pastUnder(ctx context.Context, filter string, from, last uint64) (
+	found []jetstream.KeyValueEntry, ended bool, err error) {
+
+	leader := r.timed(r.holding.most(filter))
+	for lacked := false; len(found) < pastMost && (lacked || len(found) < writtenSince); {
+		msg, err := leader.Past(ctx, r.pre+filter, from)
+		if errors.Is(err, jsapi.ErrNoMessage) {
+			return found, true, nil
+		}
+		if err != nil {
+			return nil, false, err
+		}
+		kve, err := r.entry(strings.TrimPrefix(msg.Subject, r.pre), msg)
+		if err != nil {
+			return nil, false, err
+		}
+		found, from = append(found, kve), msg.Sequence
+		lacked = lacked || from <= last
+	}
+	return found, false, nil
+}
+
+// pastMost is how many messages the leader is read for one by one, a round trip each,
+// past a pass whose copy lacked any. More, and another pass costs less; and a healthy
+// copy is a write or two behind, so few passes of a bucket written meanwhile are lost.
+const pastMost = 16
+
+// writtenSince is how many messages written since a listing began end its reading on
+// from the leader where the copy lacked none ([leaderReader.pastUnder]): the round
+// trips a listing of a busy bucket waits for, and the keys written without a pause
+// that it still reads.
+const writtenSince = 4
 
 // leaderReader reads a key's newest message from the stream LEADER, decoded as
 // the bucket handle decodes an entry: the bucket's half of [jsapi.Leader], the
@@ -455,6 +614,9 @@ type leaderReader struct {
 	// elsewhere declares none, and every read keeps the term.
 	holding holding
 	pace    time.Duration
+	// wholly says once a bucket that a listing read every key by itself
+	// ([answerUnder]).
+	wholly *sync.Once
 	// size is a value size the caller knows from a record naming it
 	// ([sizedReader]), in place of the class's bound; 0 reads by class.
 	size int
@@ -467,9 +629,9 @@ func newLeaderReader(js jetstream.JetStream, kv jetstream.KeyValue) (*leaderRead
 	if err != nil {
 		return nil, err
 	}
-	r := &leaderReader{leader: leader, bucket: kv.Bucket(), pre: bucketSubjects(kv)}
+	r := &leaderReader{leader: leader, bucket: kv.Bucket(), pre: bucketSubjects(kv), wholly: new(sync.Once)}
 	if b, ok := kv.(settledBucket); ok {
-		r.holding, r.pace = b.holding, b.pace
+		r.holding, r.pace, r.wholly = b.holding, b.pace, b.wholly
 	}
 	return r, nil
 }
@@ -489,7 +651,11 @@ func (r *leaderReader) leaderFor(key string) *jsapi.Leader {
 	if r.size > 0 {
 		return r.leader.Carrying(r.size+kvHeaderBytes, r.pace)
 	}
-	c := r.holding.of(key)
+	return r.timed(r.holding.of(key))
+}
+
+// timed is the leader a read of a value of class c asks ([leaderReader.leaderFor]).
+func (r *leaderReader) timed(c class) *jsapi.Leader {
 	switch c.reply {
 	case replyDeciding:
 		return r.leader.Deciding(c.bound+kvHeaderBytes, r.pace)

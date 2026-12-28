@@ -77,9 +77,10 @@ func TestAListingWhosePassGoesQuietEndsWithEveryLiveKey(t *testing.T) {
 			"are in the index, and a listing without them reports live records "+
 			"as absent", got, want)
 	}
-	if n := wire.leaderReads(t); n != 2 {
-		t.Errorf("the listing sent the leader %d reads, want 2 — one for each "+
-			"key the pass did not deliver, and none for the one it did", n)
+	if n := wire.leaderReads(t); n != 3 {
+		t.Errorf("the listing sent the leader %d reads, want 3: one for each key the "+
+			"pass did not deliver, one that finds nothing past them, and none for "+
+			"the key it did deliver", n)
 	}
 }
 
