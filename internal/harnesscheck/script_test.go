@@ -2,6 +2,7 @@ package harnesscheck
 
 import (
 	"fmt"
+	"maps"
 	"net/http"
 	"regexp"
 	"slices"
@@ -60,6 +61,7 @@ const (
 	learnBrief   = "check-brief-learn: our deployments always finish at noon, answer at once"
 	leaveBrief   = "check-brief-leave: start a command beside you, answer, and answer again if you are told more"
 	leaveAnswer  = "check-answer-leave"
+	leftBrief    = "check-brief-left: work beside your caller until you are stopped"
 	wokenAnswer  = "check-answer-woken"
 	hostBrief    = "check-brief-host: answer at once"
 	hostAnswer   = "check-answer-host"
@@ -80,8 +82,9 @@ const (
 	barredCommand = `: > "$HOME/.check-barred" && echo barred-$((40+2))`
 
 	// leftCommand outlives the answer of the run that leaves it by far, and a harness
-	// that waits for it all the same costs the check a minute ([fact.asksAtOnce]).
-	leftCommand = "sleep 60"
+	// that waits for it all the same costs the check a minute ([fact.asksAtOnce]). NEVER A
+	// `sleep` ALONE, which Qwen Code refuses an agent that would wait for it (0.33.1).
+	leftCommand = `n=0; until [ "$n" -ge 60 ]; do sleep 1; n=$((n + 1)); done`
 
 	// noteSteps is how many commands of a second each the model works while the
 	// note has not come: one harness is handed it beside its steps, by a helper
@@ -144,8 +147,10 @@ type script struct {
 	brief bool
 	// broke is each brief whose first reply was cut short ([script.cutShort]).
 	broke map[string]bool
-	// delegates is the tool a run's agent hands [belowBrief] to a sub-agent with.
+	// delegates is the tool a run's agent hands [belowBrief] to a sub-agent with, and
+	// leaves the one it leaves a sub-agent at work with, nil for a run that leaves none.
 	delegates string
+	leaves    *handing
 }
 
 // mostTries is how often the model asks again for a call whose result never
@@ -206,12 +211,26 @@ func (s *script) reply(r wiretest.Request) wiretest.Reply {
 			"subagent_type": "general-purpose", "run_in_background": false}))
 	case r.Prompted(learnBrief):
 		return answered(firstAnswer)
+	case r.Prompted(leftBrief):
+		if shell, ok := r.Shell(); ok && steps(r) == 0 {
+			return called(shell.Run(leftCommand))
+		}
+		return answered(firstAnswer)
 	case r.Prompted(leaveBrief):
+		shell, ok := r.Shell()
 		if r.Answered(leaveAnswer) {
+			if ok && s.leaves != nil && steps(r) == 2 {
+				return called(shell.Run(shellCommand)) // a call in a turn that is none of the run's
+			}
 			return answered(wokenAnswer)
 		}
-		if shell, ok := r.Shell(); ok && steps(r) == 0 {
+		if ok && steps(r) == 0 {
 			return called(shell.Leave(s.source))
+		}
+		if s.leaves != nil && steps(r) == 1 {
+			args := maps.Clone(s.leaves.args)
+			args["description"], args["prompt"] = "left at work", leftBrief
+			return called(wiretest.Tool{Name: s.leaves.tool}.Call(args))
 		}
 		return answered(leaveAnswer)
 	case r.Prompted(hostBrief):

@@ -992,15 +992,22 @@ func (r ran) printed(words string) string {
 }
 
 // agentRequests is how many requests the run's agent made, a title's, a summary's or
-// its memory's left out: those offered a tool.
+// its memory's left out ([ofItsAgent]).
 func (r ran) agentRequests() int {
 	n := 0
 	for _, a := range r.asked {
-		if len(a.Request.Tools) > 0 && !extracts(a.Request) {
+		if ofItsAgent(a.Request) {
 			n++
 		}
 	}
 	return n
+}
+
+// ofItsAgent reports whether r is an agent's at its work: one offered a shell. ANY TOOL
+// ISN'T ENOUGH, since a harness asks for a title through one of its own (Grok Build 2.0.30).
+func ofItsAgent(r wiretest.Request) bool {
+	_, ok := r.Shell()
+	return ok && !extracts(r)
 }
 
 // takenSession is a run's session as a capture keeps it.

@@ -87,23 +87,47 @@ func (h *holding) said(t *testing.T) {
 // answer its agent gave. A harness that waits for the command first, or tells its agent
 // anything before the engine does, asks late and of nothing. JUDGED BY WHAT THE FIRST REPORT
 // LISTS, never by how long it took: the command is over by the time a harness that waited
-// reports.
+// reports. A run whose sub-agent the end stops leaves one too ([rig.leavesAgent]), and its
+// harness may tell its agent of that stop: the answer is what the agent said before.
 //
-// Mutation: have Hermes's runner leave its harness's own wait on, and it goes red.
+// Mutations, each red: have Hermes's runner leave its harness's own wait on; have the Kimi
+// Code or Qwen Code decoder take the answer of any turn that follows the end.
 func (f *fact) asksAtOnce(t *testing.T) {
 	c, h := f.check, &holding{choice: sandbox.HoldEnd, listed: -1}
+	left, calls := "a command", 1
+	if c.model.leaves = c.rig.leavesAgent; c.model.leaves != nil {
+		left, calls = "a command and a sub-agent", 2
+	}
 	c.model.source = leftCommand
 	run := c.run(t, c.box(t), "held", sandbox.RunRequest{Brief: leaveBrief}, beside{hold: h.answer})
+	c.model.leaves = nil
 	h.said(t)
 	f.ended(run, leaveAnswer)
-	switch asked := run.agentRequests(); {
+	switch before, after := run.askedAround(leaveAnswer); {
 	case h.listed < 0:
-		f.broke("a run that left a command running never asked what becomes of it")
-	case h.listed == 0:
-		f.broke("a run that left a command running first asked once that had ended, or listed nothing of it")
-	case asked != 2:
-		f.broke("a run that left a command running made %d requests before it ended, want the command and the answer", asked)
+		f.broke("a run that left %s running never asked what becomes of it", left)
+	case h.listed < calls:
+		f.broke("a run that left %s running first asked once that had ended, or listed %d of it", left, h.listed)
+	case before != calls+1:
+		f.broke("a run that left %s running made %d requests up to its answer, want each call and the answer", left, before)
+	case after > 0 && c.rig.leavesAgent == nil:
+		f.broke("a run that left %s running and ended asked its agent %d times more", left, after)
 	}
+}
+
+// askedAround is how many requests the agent of a run of [leaveBrief] made up to the one
+// it gave answer to, and past it.
+func (r ran) askedAround(answer string) (before, after int) {
+	for _, a := range r.asked {
+		switch {
+		case !ofItsAgent(a.Request) || !a.Request.Prompted(leaveBrief):
+		case a.Request.Answered(answer):
+			after++
+		default:
+			before++
+		}
+	}
+	return before, after
 }
 
 // wakesOnceItEnds has the agent leave a command running and choose to wait for it, and holds
