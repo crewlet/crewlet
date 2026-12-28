@@ -130,6 +130,7 @@ Replay a few recorded deliveries of the app before you publish. Most mistakes ar
 - **`answer` what is needed next**, not the app's whole reply.
 - **`asks` for whatever reaches customers, spends money or administers the account**, and set `final` where nobody can undo it.
 - **Few tools, each for one thing.** An agent has to read about every one it has. An app's whole API comes as a [server](../reference/module-format.md#servers) or a command in the [box](../reference/module-format.md#box), if the app has one.
+- **Name the vendor's own MCP servers that reach the same accounts** under [`replaces`](../reference/module-format.md#replaced-servers). An agent that has one of them gets around `asks` and its own level.
 
 ## When it takes a program
 
