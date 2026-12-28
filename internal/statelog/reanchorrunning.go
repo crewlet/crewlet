@@ -120,7 +120,9 @@ func (in ReanchorInputs) servedBy() []string {
 // one that lost the same as this node ([ReanchorInputs.asWell]), nor once the record that opens it is on the log. parted is
 // those whose rows are from before a restore by the register: STARTED ON THEM, one stops the writes of whoever serves.
 func (in ReanchorInputs) away() (nodes, parted []string) {
-	if which, _, err := in.Case(); err != nil || which != ReanchorLost || in.OwnOpened > in.Generation {
+	which, _, err := in.Case()
+	unread := which == ReanchorRecreated && in.KeyedTo.IsZero() && in.lostRead() // its rows hold nothing of the log YET
+	if err != nil || which != ReanchorLost && !unread || in.OwnOpened > in.Generation {
 		return nil, nil
 	}
 	for _, peer := range in.Peers {

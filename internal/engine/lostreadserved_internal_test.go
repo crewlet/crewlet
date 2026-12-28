@@ -110,9 +110,9 @@ func (n *lostRead) readEarlier(t *testing.T, runs *Engine, domain statelog.Domai
 		if err != nil {
 			t.Fatal(err)
 		}
-		if at := m.Domains[stream]; statelog.SameRecord(at.Holds.StoredAt, read) {
+		if at := m.Domains[domain.Name()]; statelog.SameRecord(at.Holds.StoredAt, read) {
 			at.Holds.StoredAt = own.Stood.StoredAt
-			m.Domains[stream] = at
+			m.Domains[domain.Name()] = at
 		}
 		body, err := json.Marshal(m)
 		if err == nil {
@@ -595,7 +595,7 @@ func TestAnEvictionGivesUpOnlyWhatWasReadBeforeIt(t *testing.T) {
 // A HEALTHY NODE THAT IS ONLY STOPPED IS STARTED FIRST: opened past it, a new generation would keep it from its own log
 // once it is back. The verb names it, and beside it once it runs opens nothing.
 //
-// Mutation: open the generation where nobody runs who serves the log.
+// Mutations: open the generation where nobody runs who serves the log, or while this node's rows hold nothing of it yet.
 func TestAHealthyNodeThatIsStoppedIsStartedFirst(t *testing.T) {
 	t.Parallel()
 	stream := worklet.Domain{}.Stream().Name
@@ -612,15 +612,31 @@ func TestAHealthyNodeThatIsStoppedIsStartedFirst(t *testing.T) {
 	n.drops(t, false)
 	b, _ := bootPresent(t, &n.node, n.cfg)
 	quietRetention(t, b)
-	view, err := b.ReanchorStatus(t.Context(), stream)
-	if err != nil || view.Case != statelog.ReanchorLost || !strings.Contains(view.ReadElsewhere, other) {
-		t.Fatalf("the status says %+v (%v), want case %s and %s named", view, err, statelog.ReanchorLost, other)
+	tracker := b.core.Load().log.Domain(worklet.Domain{}.Name())
+	waitApplied(t, tracker)
+	goesOn := func() {}
+	for _, which := range []statelog.ReanchorCase{statelog.ReanchorLost, statelog.ReanchorRecreated} {
+		if which == statelog.ReanchorRecreated {
+			goesOn = beforeItsFirstRecord(t, b, tracker)
+		}
+		ends, err := tracker.log.Stats(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		view, err := b.ReanchorStatus(t.Context(), stream)
+		if err != nil || view.Case != which || !strings.Contains(view.ReadElsewhere, other) {
+			t.Fatalf("the status says %+v (%v), want case %s and %s named", view, err, which, other)
+		}
+		_, err = b.Reanchor(t.Context(), ReanchorRequest{Stream: stream, By: reanchorOperator, Discard: true,
+			Confirm: statelog.ConfirmationOf(view.CreatedAt)})
+		if said, _ := statelog.Tell(err); !errors.Is(err, statelog.ErrReanchorRefused) || !strings.Contains(said, other+"\" isn't running") {
+			t.Fatalf("with the flag it says %q (%v) in case %s, want %s started first", said, err, which, other)
+		}
+		if now, err := tracker.log.Stats(t.Context()); err != nil || now.LastSeq != ends.LastSeq {
+			t.Fatalf("a refused answer left the log ending at %d (%v), and before it at %d", now.LastSeq, err, ends.LastSeq)
+		}
 	}
-	_, err = b.Reanchor(t.Context(), ReanchorRequest{Stream: stream, By: reanchorOperator, Discard: true,
-		Confirm: statelog.ConfirmationOf(view.CreatedAt)})
-	if said, _ := statelog.Tell(err); !errors.Is(err, statelog.ErrReanchorRefused) || !strings.Contains(said, other+"\" isn't running") {
-		t.Fatalf("with the flag it says %q (%v), want %s started first", said, err, other)
-	}
+	goesOn()
 
 	a, _ = bootPresent(t, &n.aged, n.cfg)
 	quietRetention(t, a)
@@ -635,6 +651,29 @@ func TestAHealthyNodeThatIsStoppedIsStartedFirst(t *testing.T) {
 	servesEveryLog(t, "the other node, afterwards,", a)
 	if now := generations(a); !maps.Equal(now, stood) {
 		t.Fatalf("the other node stands at %v, want %v as before it stopped", now, stood)
+	}
+}
+
+// beforeItsFirstRecord takes the checkpoint of running's log off e's rows, as right after they were moved aside, and answers
+// what puts it back and lets them go on.
+func beforeItsFirstRecord(t *testing.T, e *Engine, running *runningLog) (goesOn func()) {
+	t.Helper()
+	s, stream := e.core.Load().log, running.spec.Name
+	names := func(from, to string) {
+		t.Helper()
+		if err := s.estate().Tx(t.Context(), func(tx *sql.Tx) error {
+			_, err := tx.ExecContext(t.Context(), "UPDATE statelog_cursor SET stream = ? WHERE stream = ?", to, from)
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s.haltApplier(running.domain.Name())
+	names(stream, stream+"_AWAY")
+	return func() {
+		t.Helper()
+		names(stream+"_AWAY", stream)
+		s.launchApplier(running.domain.Name())
 	}
 }
 
@@ -697,13 +736,7 @@ func TestAnAnswerBeforeTheFirstRecordOpensNothing(t *testing.T) {
 		lost := running.runner.LostRead()
 		return lost != nil && len(lost.ServedBy) > 0
 	})
-	s.haltApplier(tracker)
-	if err := s.estate().Tx(t.Context(), func(tx *sql.Tx) error {
-		_, err := tx.ExecContext(t.Context(), "DELETE FROM statelog_cursor WHERE stream = ?", stream)
-		return err
-	}); err != nil {
-		t.Fatal(err)
-	}
+	goesOn := beforeItsFirstRecord(t, b, running)
 	stood := generations(a)
 	before, err := running.log.Stats(t.Context())
 	if err != nil {
@@ -715,7 +748,6 @@ func TestAnAnswerBeforeTheFirstRecordOpensNothing(t *testing.T) {
 	}
 	plan, answered := b.Reanchor(t.Context(), ReanchorRequest{Stream: stream, By: reanchorOperator, Discard: true,
 		Confirm: statelog.ConfirmationOf(view.CreatedAt)})
-	s.publishPositions(t.Context())
 	a.core.Load().log.publishPositions(t.Context())
 	after, err := running.log.Stats(t.Context())
 	if err != nil {
@@ -727,6 +759,7 @@ func TestAnAnswerBeforeTheFirstRecordOpensNothing(t *testing.T) {
 			"the other node stands at %v, before it at %v, and refuses %v, want case %s and nothing changed there", view.Case, plan.Case,
 			plan.Generation, answered, after.LastSeq, before.LastSeq, generations(a), stood, why, statelog.ReanchorServed)
 	}
+	goesOn()
 	retitle(t, a, "op-goes-on", "t-1", "written on by the other node")
 	servesEveryLog(t, "the node that answered", b)
 }
@@ -816,8 +849,8 @@ func offersItsRows(t *testing.T, e *Engine) {
 	waitUntil(t, 30*time.Second, "a snapshot of the rows the node stands on", func() bool {
 		m, ok := newestSnapshot(s.snapshotDir)
 		for _, running := range s.running() {
-			name := running.spec.Name
-			ok = ok && (!running.domain.ClaimsIdentity() || m.Domains[name].Generation == want[name])
+			ok = ok && (!running.domain.ClaimsIdentity() ||
+				m.Domains[running.domain.Name()].Generation == want[running.spec.Name])
 		}
 		return ok
 	})
