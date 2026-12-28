@@ -231,20 +231,3 @@ func TestTheFirstOneNamedAnswers(t *testing.T) {
 		}
 	}
 }
-
-// TestAReportIsToldFromAReply: whoever takes a holiday reply for a report tells the agent
-// that its email never arrived.
-func TestAReportIsToldFromAReply(t *testing.T) {
-	t.Parallel()
-	for stated, want := range map[string]bool{
-		"message/delivery-status": true, "message/global-delivery-status": true,
-		"message/rfc822": false, "text/plain": false, "message/disposition-notification": false, "": false,
-	} {
-		if got := isReport([]mailread.File{{Stated: "text/plain"}, {Stated: stated}}); got != want {
-			t.Errorf("a message with a part of the type %q is a report: %v, want %v", stated, got, want)
-		}
-	}
-	if isReport(nil) {
-		t.Error("a message without any part of its own is a report")
-	}
-}

@@ -159,10 +159,10 @@ func (t *Talk) message(ctx context.Context, text io.Reader) verdict {
 	return t.letter(ctx, file, place)
 }
 
-// notice is what becomes of a message to a return address: a report that an email of the
-// company's did not arrive, or an automatic reply. NOBODY HAS TO PROVE WHO WROTE IT, since
-// many a report comes without a proof, and only who got that email knows the address. None
-// of its words goes any further.
+// notice is what becomes of a message to a return address: the notice that an email of the
+// company's did not arrive, or an automatic reply, which a report is too that it is still tried.
+// NOBODY HAS TO PROVE WHO WROTE IT, since many a notice comes without a proof, and only who got
+// that email knows the address. None of its words goes any further.
 func (t *Talk) notice(ctx context.Context, file *os.File) verdict {
 	d := t.door
 	a := email.Arrival{Case: email.Case{Writer: email.Party{Who: email.WhoOutsider}}, Kind: email.KindAutomatic}
@@ -171,11 +171,11 @@ func (t *Talk) notice(ctx context.Context, file *os.File) verdict {
 		return d.refuse(ctx, a, v)
 	}
 	a.Subject, a.Refers = "", nil // its thread is that of the email whose address it is
-	if isReport(m.Files) {
-		a.Kind = email.KindReturned
-		return d.take(ctx, a, Returned)
+	if m.Notice == nil {
+		return d.take(ctx, a, Automatic)
 	}
-	return d.take(ctx, a, Automatic)
+	a.Kind, a.Notice = email.KindReturned, email.Notice(*m.Notice)
+	return d.take(ctx, a, Returned)
 }
 
 // letter is what becomes of a message to agents. The package doc has the order of its

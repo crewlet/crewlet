@@ -922,10 +922,12 @@ func TestAnAutomaticReplyWakesNobody(t *testing.T) {
 // email never arrived.
 func TestAFailureNoticeCountsOnlyAtItsOwnAddress(t *testing.T) {
 	t.Parallel()
+	failed := &mailread.Notice{Why: mailtext.NoSuchAddress, To: address("tom@customer.example")}
 	report := func(to string) (*world, smtptalk.Answer) {
 		w := newWorld(t)
 		w.proof = proofs("mailer-daemon@customer.example", mailproof.No, mailproof.No, mailproof.ReasonUnproven)
 		w.message.Files = []mailread.File{{Stated: "message/delivery-status", Kind: mailread.KindText}, {Kind: mailread.KindProgram}}
+		w.message.Notice = failed
 		v := letterTo(to)
 		v.from = ""
 		return w, brings(w.door(), v)
@@ -933,7 +935,8 @@ func TestAFailureNoticeCountsOnlyAtItsOwnAddress(t *testing.T) {
 	w, said := report("r1")
 	w.hears(said, Returned)
 	got := w.taken()
-	if len(got) != 1 || got[0].Kind != email.KindReturned || !slices.Equal(got[0].To, []email.Target{{Returned: returned}}) {
+	if len(got) != 1 || got[0].Kind != email.KindReturned || !slices.Equal(got[0].To, []email.Target{{Returned: returned}}) ||
+		got[0].Notice != email.Notice(*failed) {
 		t.Errorf("the book has %+v", got)
 	}
 	if w.times("prove") != 0 || w.times("ready") != 0 || w.times("in") != 0 {
@@ -943,28 +946,49 @@ func TestAFailureNoticeCountsOnlyAtItsOwnAddress(t *testing.T) {
 	w, said = report("maya")
 	w.hears(said, Unproven)
 	w = newWorld(t) // a proven one is an automatic reply at most
-	w.message.Files = []mailread.File{{Stated: "message/delivery-status", Kind: mailread.KindText}}
+	w.message.Notice = failed
 	v := letterTo("maya")
 	v.from = ""
 	w.hears(brings(w.door(), v), Automatic)
+	if got := w.taken(); len(got) != 1 || got[0].Notice != (email.Notice{}) {
+		t.Errorf("a notice to an agent says of some email of the company's that it came back: %+v", got)
+	}
 }
 
 // TestNoticesAreToldApart: a mail server sends one when it has tried for a while, and
-// another when it gives up. It brings one again that had no answer, and the book has that
-// one once. One that can't be read is turned away like any email.
+// another when it gives up, and only that one ends the email. It brings one again that had no
+// answer, and the book has that one once. One that can't be read is turned away like any email.
 func TestNoticesAreToldApart(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
 	d := w.door()
 	w.hears(brings(d, letterTo("maya")), Accepted)
-	w.returned = w.answers().ID
-	w.message.Files = []mailread.File{{Stated: "message/delivery-status", Kind: mailread.KindText}}
-	for _, id := range []string{"delayed", "failed", "failed"} {
-		w.message.Header.MessageID = id + "@customer.example"
-		w.hears(brings(d, letterTo("r1")), Returned)
+	ours := w.answers()
+	w.returned = ours.ID
+	stands := func() (email.State, string) {
+		t.Helper()
+		i := slices.IndexFunc(w.has(), func(m email.Message) bool { return m.ID == ours.ID })
+		if i < 0 {
+			t.Fatal("the email that came back is gone")
+		}
+		return w.has()[i].State, w.has()[i].Reason
 	}
-	if has := slices.DeleteFunc(w.has(), func(m email.Message) bool { return m.Kind != email.KindReturned }); len(has) != 2 {
-		t.Errorf("the book has %+v, want two notices", has)
+	comes := func(id string, notice *mailread.Notice, want Outcome) {
+		t.Helper()
+		w.message.Header.MessageID, w.message.Notice = id+"@customer.example", notice
+		w.hears(brings(d, letterTo("r1")), want)
+	}
+	comes("delayed", nil, Automatic)
+	if state, _ := stands(); state != email.StateDelivered {
+		t.Errorf("an email that is still tried is %s", state)
+	}
+	comes("failed", &mailread.Notice{Why: mailtext.InboxFull}, Returned)
+	comes("failed", &mailread.Notice{Why: mailtext.InboxFull}, Returned)
+	if state, reason := stands(); state != email.StateUndelivered || reason != book.ReasonFull {
+		t.Errorf("an email that came back since the inbox is full is %s for %q", state, reason)
+	}
+	if has := slices.DeleteFunc(w.has(), func(m email.Message) bool { return m.Kind != email.KindReturned }); len(has) != 1 {
+		t.Errorf("the book has %+v, want one notice", has)
 	}
 	w.message = mailread.Message{Broken: mailread.BrokenHeader}
 	w.hears(brings(d, letterTo("r1")), Broken)

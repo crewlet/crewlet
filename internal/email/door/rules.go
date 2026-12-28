@@ -114,15 +114,6 @@ func refers(h mailread.Header) []string {
 	return list
 }
 
-// isReport is whether an email is a mail server's report about another one (RFC 3464). At a
-// return address an automatic reply may stand as well, and who takes that for a report
-// tells the agent that its email never arrived.
-func isReport(list []mailread.File) bool {
-	return slices.ContainsFunc(list, func(f mailread.File) bool {
-		return f.Stated == "message/delivery-status" || f.Stated == "message/global-delivery-status"
-	})
-}
-
 // recipient is an address the door took, and whom it stands for.
 type recipient struct {
 	address mailtext.Address

@@ -17,6 +17,7 @@ import (
 	"github.com/emersion/go-msgauth/dkim"
 
 	"github.com/crewlet/crewlet/internal/email"
+	"github.com/crewlet/crewlet/internal/email/book"
 	"github.com/crewlet/crewlet/internal/email/mailproof"
 	"github.com/crewlet/crewlet/internal/email/mailread"
 	"github.com/crewlet/crewlet/internal/email/smtptalk"
@@ -169,14 +170,32 @@ func TestOverTheWire(t *testing.T) {
 			}
 		})
 	}
-	t.Run("a notice that an email did not arrive", func(t *testing.T) {
-		t.Parallel()
-		w := real{newWorld(t), nil}
-		result := deliver(t, w.door(), eve, smtptalk.Delivery{
-			Name: "mx.example.org", To: address("r1@" + domain), Message: strings.NewReader(strings.ReplaceAll(string(bounce), "\n", "\r\n")),
+	// Its agent's answer to Tom comes back, by a server that nothing proves. It says why of the
+	// address that the answer went to, or of another one.
+	for about, want := range map[string]string{"tom@customer.example": book.ReasonGone, "nobody@example.org": book.ReasonUnsaid} {
+		t.Run("a notice about "+about, func(t *testing.T) {
+			t.Parallel()
+			w := realWorld(t)
+			w.word(email.WordFine)
+			d := w.door()
+			result := deliver(t, d, tom, smtptalk.Delivery{
+				Name: "mail.customer.example", From: address("tom@customer.example"), To: address("maya@" + domain), Message: strings.NewReader(letterText()),
+			})
+			w.hears(smtptalk.Answer{Code: result.Code}, Accepted)
+			ours := w.answers()
+			w.returned = ours.ID
+			result = deliver(t, d, eve, smtptalk.Delivery{
+				Name: "mx.example.org", To: address("r1@" + domain),
+				Message: strings.NewReader(strings.NewReplacer("\n", "\r\n", "nobody@example.org", about).Replace(string(bounce))),
+			})
+			w.hears(smtptalk.Answer{Code: result.Code}, Returned)
+			for _, m := range w.has() {
+				if m.ID == ours.ID && (m.State != email.StateUndelivered || m.Reason != want || m.Due.IsZero()) {
+					t.Errorf("it is %s for %q, and its agent is told at %s", m.State, m.Reason, m.Due)
+				}
+			}
 		})
-		w.hears(smtptalk.Answer{Code: result.Code}, Returned)
-	})
+	}
 }
 
 // TestCopiesThatAStrangerSendsOnHoldUpNobody: a signature holds on every copy. So Eve writes to

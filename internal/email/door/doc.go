@@ -97,9 +97,12 @@
 // # One message, one set of rules
 //
 // Each email of the company's has a return address of its own, which nobody knows but
-// whoever got that one. So what comes there needs no proof, which reports of failure often
-// don't have, and no check, since no agent reads a word of it: the book keeps that a report
-// or an automatic reply came. A report to any other address is an email like others.
+// whoever got that one. So what comes there needs no proof, which notices of failure often
+// don't have, and no check, since no agent reads a word of it: the book keeps that a notice
+// or an automatic reply came. Of a notice it is told the reason as well, one of a closed list,
+// and whom that is about ([mailread.Notice]), and says the email did not arrive. So a forged one
+// can end the one email whose address it came to, which its receiver could have refused as well.
+// A notice to any other address is an email like others.
 //
 // What comes to postmaster or abuse is not turned away by a check, nor because its writer is
 // shut out: whoever was turned away by mistake can say so there (RFC 5321, section 4.5.1).
