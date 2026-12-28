@@ -211,7 +211,6 @@ wire.PlanAct browser
 wire.PlanAct fill
 wire.PlanAct missing
 wire.PlanAct prepare
-wire.PlanAct save_key
 wire.PlanAct unconfirmed
 wire.ProposalScope page
 wire.ProposalScope server
