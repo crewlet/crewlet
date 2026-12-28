@@ -46,8 +46,10 @@
 // # Who is asked, and what they read
 //
 // Whoever the work is for ([sandbox.AskToRequester]), as at a terminal, or the
-// seat's leads where nobody asked for it. They read the step whole, field by field;
-// a value too long to show has its middle left out, and says so.
+// seat's leads where nobody asked for it. A STEP AND A PLAN ARE PUT TO PEOPLE ALONE,
+// the ones who lead the seat where an agent asked for the work, and no agent's reply
+// answers one. They read the step whole, field by field; a value too long to show has
+// its middle left out, and says so.
 package harnessprompt
 
 import (

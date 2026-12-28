@@ -10,15 +10,14 @@ import (
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/incarnation"
 	"github.com/crewlet/crewlet/internal/module"
-	"github.com/crewlet/crewlet/internal/objstore/natsobj"
 	"github.com/crewlet/crewlet/internal/secrets"
 )
 
 // EVERY LEASE THIS BUILD TAKES NAMES ITSELF WITHIN WHAT A LEASE'S RECORD
 // HOLDS, at its widest: each writer's resource (a seat, a node's presence, a
-// taker, a browser control, a capacity window, every duty claimed and hold
-// taken, a surface's provisioning, an OAuth renewal, a module's, a growth act, the
-// object store's raise), owner (an incarnation, a node's hold, a person's control)
+// taker, a browser control, every duty claimed and hold taken, a surface's
+// provisioning, an OAuth renewal, a module's, a growth act), owner (an
+// incarnation, a node's hold, a person's control)
 // and preferred node, each within coord.MaxLeaseNameBytes; worklet's claims
 // are held by its own TestAWalksClaimNamesItselfWithinALeasesRecord. The
 // widest are an OAuth renewal's resource, 90 bytes, and a person's control.
@@ -31,18 +30,16 @@ func TestEveryLeaseThisBuildTakesNamesItselfWithinItsRecord(t *testing.T) {
 	widest := uuid.MustParse("ffffffff-ffff-ffff-ffff-ffffffffffff")
 	process := incarnation.New(node)
 	names := map[string]string{
-		"a seat":                 coord.SeatResource(widest),
-		"a node's presence":      coord.NodeResource(node),
-		"a taker":                coord.TakerResource(process),
-		"a browser control":      coord.BrowserControlResource(widest),
-		"a capacity window":      coord.MaintenanceResource(strings.Repeat("S", coord.MaxStreamNameBytes)),
-		"a growth act":           growthActResource("write/search_console/" + strings.Repeat("p", 10<<10)),
-		"a module's renewal":     moduleRenewalResource(widestRenewed()),
-		"the object store raise": objectsRaiseClass.Resource(natsobj.Stream),
-		"an incarnation":         process,
-		"a node's hold":          node + "/" + widest.String(),
-		"a person's control":     coord.BrowserControlOwner{Person: widest, Credential: iam.SessionPrefix + widest.String(), Take: widest}.Key(),
-		"a preferred node":       node,
+		"a seat":             coord.SeatResource(widest),
+		"a node's presence":  coord.NodeResource(node),
+		"a taker":            coord.TakerResource(process),
+		"a browser control":  coord.BrowserControlResource(widest),
+		"a growth act":       growthActResource("write/search_console/" + strings.Repeat("p", 10<<10)),
+		"a module's renewal": moduleRenewalResource(widestRenewed()),
+		"an incarnation":     process,
+		"a node's hold":      node + "/" + widest.String(),
+		"a person's control": coord.BrowserControlOwner{Person: widest, Credential: iam.SessionPrefix + widest.String(), Take: widest}.Key(),
+		"a preferred node":   node,
 	}
 	// Every duty claimed (dutyNames, which TestEveryClaimedDutyIsInTheNameTable
 	// holds to every workerDuty and liveDuty call) and every hold taken

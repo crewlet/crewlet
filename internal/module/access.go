@@ -87,8 +87,9 @@ func (s *Scope) Part(entry, name string) string {
 
 // Given is what a request's place names of what an agent was given, and false for a
 // place that names none of it. A scope that names nothing is left out of what is sent,
-// where that reaches what the file says it does.
-func (d *Definition) Given(place string, held map[string]PermissionLevel, scope []string) (any, bool) {
+// where that reaches what the file says it does. named is the scope in the order that a person
+// wrote it, which alone says what the first of it is.
+func (d *Definition) Given(place string, held map[string]PermissionLevel, scope, named []string) (any, bool) {
 	if !d.IsGiven(place) {
 		return nil, false
 	}
@@ -99,6 +100,14 @@ func (d *Definition) Given(place string, held map[string]PermissionLevel, scope 
 			out[key] = string(level)
 		}
 		return out, true
+	}
+	if part == firstOfScope {
+		for _, entry := range slices.Concat(named, scope) {
+			if entry = strings.TrimSpace(entry); slices.Contains(scope, entry) {
+				return entry, true
+			}
+		}
+		return nil, false
 	}
 	reach, out := d.Reach(), make([]any, 0, len(scope))
 	for _, entry := range scope {
@@ -227,6 +236,11 @@ type Level struct {
 	// a person makes the account there. The file has what a level adds to the one before
 	// it, and here is all of it.
 	Permissions []string
+
+	// Scopes are what the company's sign-in has to be allowed for it, beside what every
+	// one is ([SignIn.Scopes]): all of it, for one that writes often takes the place of
+	// one that reads.
+	Scopes []string
 }
 
 // maxPermissions is more than any vendor's page of them has (DigitalOcean's has some 200),
@@ -456,6 +470,8 @@ func (a at) scope() *Scope {
 		a.fail("has words for an agent that names none, and every agent has to name one")
 	case !s.Required && s.Empty == "" && a.node.Kind == yaml.MappingNode:
 		a.fail("needs %q, what an agent that names none reaches, or required: true", "empty")
+	case s.hasPart(firstOfScope):
+		a.fail("has a group %q in its pattern, and {agent.scope.%s} is the first entry: name it otherwise", firstOfScope, firstOfScope)
 	}
 	return s
 }
@@ -499,6 +515,7 @@ func (a at) level() Level {
 		"note":        func(v at) { l.Note = v.phrase(maxHint) },
 		"administers": func(v at) { l.Administers = v.flag() },
 		"permissions": func(v at) { l.Permissions = v.permissions() },
+		"scopes":      func(v at) { l.Scopes = v.scopes(); a.r.levelScopes = append(a.r.levelScopes, v) },
 		"is": func(v at) {
 			a.r.levelWords = append(a.r.levelWords, v)
 			v.oneOrMore(maxOptions, func(v at) {

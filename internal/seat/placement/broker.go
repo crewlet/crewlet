@@ -8,12 +8,12 @@ import "slices"
 //
 // It rides the presence profile because holding data and holding a broker vote
 // are two facts (a data node may be a leaf, a member may hold no data), so
-// BROKER questions, such as the capacity seal's proof that every broker process
-// restarted, are asked of this and not the roles. DERIVED, NEVER DECLARED: it
+// BROKER questions, such as whether a node that runs may be taken out of the
+// broker's group, are asked of this and not the roles. DERIVED, NEVER DECLARED: it
 // is what the Tier A stream block makes it (config.Bootstrap.BrokerKind). The
 // zero value is [BrokerUnknown], NOT a leaf or a client: a reader counting
-// members counts it as one, since omitting a possible member can pass a seal
-// that should hold.
+// members counts it as one, since one taken for no member could be taken out
+// while it runs.
 type BrokerKind string
 
 const (

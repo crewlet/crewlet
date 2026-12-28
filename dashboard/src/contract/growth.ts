@@ -226,6 +226,8 @@ export interface GrowthCardRequest {
   /** The headers the module writes itself, by name. */
   header: Record<string, string>;
   body: string;
+  /** Whether it is sent only where the others stop early, to throw away what they began. */
+  undo: boolean;
 }
 
 /**

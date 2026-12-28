@@ -49,7 +49,10 @@ type Connection struct {
 	// is what connects an installed module nobody connected yet.
 	Made bool
 
-	answers map[string]any
+	// saved is what the document has for the company, and answers that with what its units
+	// name in each list that is left to them ([module.Setting.Units]).
+	saved, answers map[string]any
+	unitsName      func(module.Units) []string
 
 	// agents is worked out where it is first asked for: a connection is read
 	// per agent in places that want nothing of the others.
@@ -65,6 +68,7 @@ type part struct {
 	on      bool
 	answers map[string]any
 	want    seataccess.Desired
+	named   []string // its scope as the company wrote it, in that order, which want's is not
 }
 
 // Of is the company's connection of that name, or the one its installed module
@@ -109,7 +113,8 @@ func build(c *config.Company, name string, conn config.Connection, made bool) (*
 		}
 	}
 	return &Connection{
-		Name: name, Module: d, Ref: of, Package: pinned, Base: base, Made: made, answers: conn.Settings,
+		Name: name, Module: d, Ref: of, Package: pinned, Base: base, Made: made,
+		saved: conn.Settings, answers: d.Company.WithUnits(conn.Settings, c.UnitsName), unitsName: c.UnitsName,
 		agents: sync.OnceValue(func() map[string]part {
 			out := map[string]part{}
 			for role := range c.EachRole() {
@@ -117,7 +122,7 @@ func build(c *config.Company, name string, conn config.Connection, made bool) (*
 					own := role.Integrations.Connections[name]
 					want, _ := seataccess.DesiredOf(c, role, seataccess.Lane(name))
 					out[role.IdentityKey()] = part{
-						name: role.Name, on: config.SeatAccessOn(own.Enabled), answers: own.Settings, want: want,
+						name: role.Name, on: config.SeatAccessOn(own.Enabled), answers: own.Settings, want: want, named: own.Scope,
 					}
 				}
 			}
@@ -197,8 +202,8 @@ func (c *Connection) stored(read Lookup, agent, place string) (any, bool) {
 		agent = ""
 	}
 	if c.Module.IsGiven(place) {
-		want := c.agents()[agent].want
-		return c.Module.Given(place, want.Permissions, want.Scope)
+		own := c.agents()[agent]
+		return c.Module.Given(place, own.want.Permissions, own.want.Scope, own.named)
 	}
 	setting, _ := c.Module.Find(place)
 	if setting == nil || setting.Kind == module.SettingSecret && agent != "" {
@@ -213,10 +218,14 @@ func (c *Connection) stored(read Lookup, agent, place string) (any, bool) {
 
 // caller sends c's requests by stored and shares nothing it fetches, for a look at what is
 // typed or not saved yet. Whoever has the engine's own asks by that ([Reads.Sender]).
-func (c *Connection) caller(read Lookup, stored Stored) (*call.Caller, error) {
+// signedIn is as [Means] has it, and nil for nobody anywhere.
+func (c *Connection) caller(read Lookup, stored Stored, signedIn SignedIn) (*call.Caller, error) {
 	o := call.Options{Definition: c.Module, Connection: c.Name, Stored: stored}
+	if signedIn != nil {
+		o.SignIn = func(ctx context.Context) (*call.SignIn, error) { return signedIn(ctx, c.Name) }
+	}
 	if c.Base != nil {
-		base, err := c.Base.caller(read, c.Base.Stored(read))
+		base, err := c.Base.caller(read, c.Base.Stored(read), signedIn)
 		if err != nil {
 			return nil, err
 		}

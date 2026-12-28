@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -136,13 +137,13 @@ func (j settingsJudged) moved(path string) bool {
 	return slices.ContainsFunc(j.moves, func(m config.SettingMove) bool { return m.Path == path })
 }
 
-// judge is what c makes of the file that node goes by. runs is as in [SettingsFile.read].
+// judge is what c makes of the file that by goes by.
 //
 // WHAT IS WRONG WITH THE CHANGE COMES BEFORE WHAT KEEPS THE FILE from being changed, so that whoever has to write it into
 // the file by hand is given one that the node would start with.
-func (s *SettingsFile) judge(node string, runs bool, c SettingsChange) (settingsJudged, error) {
+func (s *SettingsFile) judge(by settingsReader, c SettingsChange) (settingsJudged, error) {
 	var none settingsJudged
-	is, err := s.read(node, runs)
+	is, err := s.read(by)
 	switch {
 	case err != nil:
 		return none, err
@@ -183,7 +184,7 @@ func (s *SettingsFile) judge(node string, runs bool, c SettingsChange) (settings
 	if held, unread := is.holds.Change(map[string]any{}, nil); unread == nil && s.Over(held.Is) == nil {
 		out.was = held.Is
 	}
-	proven, err := is.lies.Proven(node)
+	proven, err := is.lies.Proven(by.node)
 	if err != nil {
 		return none, err
 	}
@@ -193,19 +194,29 @@ func (s *SettingsFile) judge(node string, runs bool, c SettingsChange) (settings
 
 // patch is [SettingsChange.Patch] read, each number as it was written.
 func (c SettingsChange) patch() (map[string]any, error) {
-	numbers := json.NewDecoder(strings.NewReader(string(c.Patch)))
-	numbers.UseNumber()
-	var patch map[string]any
-	if err := numbers.Decode(&patch); err != nil || patch == nil {
+	patch, ok := patchFrom(c.Patch)
+	if !ok {
 		return nil, fmt.Errorf("%w: a change of its settings is a JSON object of them", ErrInvalidNodeOrder)
 	}
 	return patch, nil
+}
+
+// patchFrom is text, a JSON merge patch, each number as it was written. False is one that is no object.
+func patchFrom(text json.RawMessage) (map[string]any, bool) {
+	numbers := json.NewDecoder(bytes.NewReader(text))
+	numbers.UseNumber()
+	var patch map[string]any
+	err := numbers.Decode(&patch)
+	return patch, err == nil && patch != nil
 }
 
 // refusedSettings is err, by which a changed file was refused, as an answer that crosses to whoever asked.
 func refusedSettings(err error) error {
 	if steps, ok := errors.AsType[*config.ProcedureError](err); ok {
 		return steps
+	}
+	if fleet, ok := errors.AsType[*config.FleetSettingError](err); ok {
+		return fleet
 	}
 	return &SettingsInvalid{Problems: config.Problems(err)}
 }
@@ -273,7 +284,7 @@ func (e *Engine) changeSettings(ctx context.Context, c SettingsChange, from stri
 	case t.again:
 		t.order.Mode, t.entry.Mode = statelog.MaintenanceMode(t.before.Mode), t.before.Mode
 	}
-	judged, err := e.settingsFile.judge(e.id, true, c)
+	judged, err := e.settingsFile.judge(e.settingsReader(), c)
 	if err != nil || len(judged.moves) == 0 {
 		return none, err
 	}
@@ -372,8 +383,8 @@ func (e *Engine) brokerHolds(ctx context.Context, limit int64) error {
 	}
 	return &SettingsInvalid{Problems: config.Problems(&config.Fault{Path: config.Path{"stream", "store_max_bytes"},
 		Kind: config.ErrOutOfRange, Detail: fmt.Sprintf("the broker's streams have reserved %d bytes on this node, and "+
-			"it takes no less for them to be there again. Give it at least that, or lower a log's ceiling first "+
-			"(docs/guides/retention.md)", budget.Committed)})}
+			"it takes no less for them to be there again. Give it at least that, or set a log to a smaller size first "+
+			"(`crewlet fleet set`, docs/guides/retention.md)", budget.Committed)})}
 }
 
 // warnings is every advisory about the changed file of the node called id, with those it brings told apart from those the

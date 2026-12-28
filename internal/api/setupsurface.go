@@ -11,6 +11,7 @@ import (
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/engine"
 	"github.com/crewlet/crewlet/internal/fleetsecrets"
+	"github.com/crewlet/crewlet/internal/module/connection"
 	"github.com/crewlet/crewlet/internal/secrets"
 	"github.com/crewlet/crewlet/internal/slack"
 )
@@ -87,8 +88,9 @@ func NewSetupSurface(boot *config.Bootstrap, e *engine.Engine, configSurface *co
 		Status: status,
 		// AND THE CHECK A PERSON CAN MAKE BEFORE ANY OF THAT: one
 		// read-only identity call per vendor, with a credential typed and
-		// not yet stored.
-		Probes: engine.SetupProbes(), Drawers: engine.SetupDrawers(), Asks: e.ModuleAsker,
+		// not yet stored, and what an installed module asks for its own.
+		Probes: engine.SetupProbes(), Drawers: engine.SetupDrawers(),
+		Means: connection.Means{Asker: e.ModuleAsker, SignedIn: e.ModuleSignIn},
 		// WHICH SLACK APP EACH AGENT IS. Named nowhere in the company
 		// document, because the app is what issues the token; the
 		// running transport learned it from Slack when it wired the

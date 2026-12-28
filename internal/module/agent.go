@@ -100,8 +100,11 @@ type Server struct {
 }
 
 const (
-	maxBox      = 24
-	maxServers  = 4
+	maxBox = 24
+
+	// maxServers has room for a vendor that runs one for each of its services: Google Cloud
+	// has eight that agents work with.
+	maxServers  = 12
 	maxFileBody = 8000
 )
 

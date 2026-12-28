@@ -14,6 +14,7 @@ import (
 	"github.com/crewlet/crewlet/internal/module/deliver"
 	"github.com/crewlet/crewlet/internal/setup"
 	"github.com/crewlet/crewlet/internal/vendortext"
+	"github.com/crewlet/crewlet/internal/words"
 )
 
 // ModuleField is the hidden field that says which module a connection is of, and
@@ -25,6 +26,10 @@ const (
 	BaseField    = "connection.base"
 	ProductField = "connection.product"
 )
+
+// RedirectField is the row that says where the vendor sends people back to who signed in
+// there, which an app they sign in as has to know. Named as [ModuleField] is.
+const RedirectField = "connection.redirect"
 
 // kinds is the box each kind of setting is asked in.
 var kinds = map[module.SettingKind]setup.Kind{
@@ -43,7 +48,7 @@ const OnField = "connection.enabled"
 func (c *Connection) Requirements(agent string, read Lookup) []setup.Requirement {
 	out := c.hidden(agent)
 	party, half := c.party(agent)
-	answers := c.answers
+	answers := c.saved
 	if agent != "" {
 		answers = c.agents()[agent].answers
 	}
@@ -57,7 +62,7 @@ func (c *Connection) Requirements(agent string, read Lookup) []setup.Requirement
 		}
 		r := setup.Requirement{
 			Field: s.Name, Label: s.Label, Kind: kinds[s.Kind], ConfigPath: c.path("settings", s.Name),
-			Connect: !s.Optional || s.None != "", Required: !s.Optional && s.Default == "" && s.Kind != module.SettingToggle,
+			Connect: !s.Optional || s.None != "" || c.Module.RunsFrom(s), Required: !s.Optional && s.Default == "" && s.Kind != module.SettingToggle,
 			Default: s.Default, Example: s.Example, Hint: wording(s.Hint), More: wording(s.More),
 			Judge: func(value string) string { return c.judge(party, s, value) },
 		}
@@ -68,6 +73,10 @@ func (c *Connection) Requirements(agent string, read Lookup) []setup.Requirement
 		if s.None != "" {
 			// The company's agents follow it, as whoever serves the form knows them.
 			r.Default, r.Choices = module.NoAgent, []setup.Choice{{Value: module.NoAgent, Label: s.None}}
+		}
+		if s.Units != "" {
+			held, not := s.OfUnits(c.unitsName)
+			r.Hint, r.Required = unitsHint(s, held, not), r.Required && held == nil
 		}
 		if s.Shape != nil {
 			r.Format = s.Shape.Says
@@ -119,9 +128,48 @@ func (c *Connection) Requirements(agent string, read Lookup) []setup.Requirement
 		if party.Spent(s.Name) {
 			r.CheckNote = "It works once, so a test would use it up. Crewlet tries it when you save."
 		}
+		if agent == "" {
+			id, secret := c.asApp(s.Name)
+			if id {
+				out = append(out, setup.Requirement{
+					Field: RedirectField, Label: "Redirect URI", Kind: setup.KindRedirect, Connect: r.Connect,
+					Hint: vendortext.Plain("Add it to the app that you register at " + c.Module.Title + "."),
+				})
+			}
+			if secret && !r.Checkable {
+				r.CheckNote = "Signing in proves it."
+			}
+		}
 		out = append(out, r)
 	}
+	if k := c.Module.SignIn(); agent == "" && k != nil {
+		// THE ENGINE HOLDS IT, and no form does: whether somebody signed in is what a
+		// look finds, so it keeps nothing else here waiting ([setup.Kind.AtVendor]).
+		out = append(out, setup.Requirement{
+			Field: k.Name, Label: k.Label, Kind: setup.KindConsent, Connect: !k.SignIn.Optional,
+			Required: !k.SignIn.Optional, Hint: wording(k.SignIn.Hint),
+		})
+	}
 	return out
+}
+
+// unitsHint says what a list is while it is empty ([module.Setting.Units]): held, and which
+// of the units' names are not among it.
+func unitsHint(s *module.Setting, held []any, not []string) vendortext.Text {
+	says := "Left empty: the " + string(s.Units) + "s your units name"
+	if len(held) == 0 {
+		says += ". None names one yet."
+	} else {
+		all := make([]string, len(held))
+		for i := range held {
+			all[i], _ = held[i].(string)
+		}
+		says += " (" + words.AndMore(all, 5) + ")."
+	}
+	if len(not) > 0 {
+		says += " Without " + words.AndMore(not, 5) + ", since it has to be " + s.Shape.Says + "."
+	}
+	return vendortext.Text{{Text: says}}
 }
 
 // keyShapes is how the form's key of a text is made, for each key that may be in one.
@@ -240,10 +288,14 @@ func (c *Connection) judge(of *module.Party, s *module.Setting, value string) st
 	return ""
 }
 
-// checked is every setting on the form that its check is made with, in order.
+// checked is every setting on the form that its check is made with, in order. It is none
+// where the check goes out with whoever signs in, which nobody can before the form is saved.
 func (c *Connection) checked(agent string) []*module.Setting {
 	party, half := c.party(agent)
 	needs := c.needs(party.Check)
+	if k := c.needsSignIn(); agent == "" && k != nil && needs[half+k.Name] {
+		return nil
+	}
 	var out []*module.Setting
 	for i := range party.Settings {
 		if s := &party.Settings[i]; needs[half+s.Name] {
@@ -256,7 +308,7 @@ func (c *Connection) checked(agent string) []*module.Setting {
 // needs is every setting and kept value a check is made with, as a place names
 // it: what its request names, what signs it, and what decides whether one of
 // them is asked at all. A program is told every answer and may sign with any, so
-// that is all but what only proves a delivery.
+// that is all but what only proves a delivery, or who asks somebody to sign in.
 func (c *Connection) needs(check *module.Check) map[string]bool {
 	needs := map[string]bool{}
 	if check == nil {
@@ -268,7 +320,7 @@ func (c *Connection) needs(check *module.Check) map[string]bool {
 			half, party = "agent.", vendor{c}.forAgents()
 		}
 		for _, s := range party.Settings {
-			needs[half+s.Name] = !c.proves(half + s.Name)
+			needs[half+s.Name] = !c.proves(half+s.Name) && !c.onlyAsks(half+s.Name)
 		}
 		for _, k := range party.Keeps {
 			needs[half+k.Name] = true
@@ -526,11 +578,12 @@ type Kept struct {
 // where none is named: what it made, and what its checks brought. They go with the
 // connection, unlike what the company pasted. What the vendor issues is none of them: it
 // is held in memory, or in the engine's own part of the store ([module.Space.Renewed]).
+// Nor is a person's sign-in, which is given up as the connection goes.
 func (c *Connection) Sealed(agent string) []string {
 	party, _ := c.party(agent)
 	var names []string
 	for _, keep := range party.Keeps {
-		if keep.Issued == nil {
+		if keep.Stored() {
 			names = append(names, c.SecretName(keep.Name, agent))
 		}
 	}
@@ -543,7 +596,7 @@ func (c *Connection) Kept(agent string, read Lookup) []Kept {
 	party, half := c.party(agent)
 	var out []Kept
 	for _, keep := range party.Keeps {
-		if keep.Issued != nil || c.proves(half+keep.Name) && c.Pasted(agent) == "" {
+		if !keep.Stored() || c.proves(half+keep.Name) && c.Pasted(agent) == "" {
 			continue
 		}
 		k := Kept{Label: keep.Label, Made: keep.Make != "", SecretName: c.SecretName(keep.Name, agent)}

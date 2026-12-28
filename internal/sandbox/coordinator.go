@@ -362,12 +362,13 @@ type Accountant interface {
 type AudienceResolver interface {
 	ResolveAudience(run PendingRun, label string) Audience
 
-	// MayAnswer reports whether whoever holds seat may answer a parked question
-	// NOW, read when the reply arrives and never at the park: an agent seat the
-	// chart holds, or a human seat whose person may act. A suspended or removed
-	// person, or an unheld human seat, answers nothing and the reply runs as an
-	// ordinary message. An error is UNKNOWN, which keeps the reply's place.
-	MayAnswer(ctx context.Context, seat string) (bool, error)
+	// MayAnswer reports whether whoever holds seat may answer run's question NOW,
+	// read when the reply arrives and never at the park: a human seat whose person
+	// may act, or an agent seat the chart holds, except of a question that asks for
+	// an approval ([PendingRun.AsksApproval]), which no agent gives. Nobody else
+	// answers, and the reply runs as an ordinary message. An error is UNKNOWN, which
+	// keeps the reply's place.
+	MayAnswer(ctx context.Context, run PendingRun, seat string) (bool, error)
 }
 
 // CoordinatorOptions configures a [Coordinator].
@@ -3664,11 +3665,7 @@ func (c *Coordinator) TryResumeFromAnswer(ctx context.Context, handle string, re
 	// is spent.
 	c.clearLookupAttempts(handle)
 	// Bounded by the seat's runs: each lost race is a run another reply or
-	// transition took. mayAnswer is whether the writer's holder may act now,
-	// asked once and only after a run would take the reply
-	// ([AudienceResolver.MayAnswer]), so a chat message no question was put to
-	// its writer reads nothing of the identity directory.
-	mayAnswer := false
+	// transition took.
 	for range len(runs) + 1 {
 		if recorded, ok := reply.recordedOn(runs); ok && (!reply.heldOnly || recorded.AnsweredHeld()) {
 			// A COPY OF AN ANSWER ALREADY RECORDED: spent as the answer it is, and
@@ -3695,25 +3692,22 @@ func (c *Coordinator) TryResumeFromAnswer(ctx context.Context, handle string, re
 			// NOTHING MATCHED: an ordinary message.
 			return AnswerNotMine, nil
 		}
-		if !mayAnswer {
-			// THE WRITER'S HOLDER, NOW: a person suspended or removed since, or an
-			// unheld human seat, answers nothing. A directory that cannot say
-			// keeps the reply's place, bounded per run like every deferral, never
-			// spent on the run nor on an ordinary turn.
-			may, err := c.audience.MayAnswer(ctx, reply.Writer)
-			if err != nil {
-				return c.deferAnswer(ctx, run, trigger,
-					fmt.Errorf("sandbox: whether %s may answer %s now: %w", reply.Writer, run.TurnID, err))
-			}
-			if !may {
-				log.InfoContext(ctx, "sandbox_answer_writer_may_not_act", "turn_id", run.TurnID,
-					"agent", handle, "writer", reply.Writer,
-					"detail", "the question was put to this seat, and whoever holds it may not act in "+
-						"the company now, so the reply runs as the ordinary message it is and the "+
-						"run waits on its question")
-				return AnswerNotMine, nil
-			}
-			mayAnswer = true
+		// THE WRITER'S HOLDER, NOW: a person suspended or removed since, or an
+		// unheld human seat, answers nothing. ONLY ONCE A RUN WOULD TAKE THE REPLY, so
+		// a chat message no question was put to its writer reads nothing of the identity
+		// directory. A directory that cannot say keeps the reply's place, bounded per run
+		// like every deferral, never spent on the run nor on an ordinary turn.
+		may, err := c.audience.MayAnswer(ctx, run, reply.Writer)
+		if err != nil {
+			return c.deferAnswer(ctx, run, trigger,
+				fmt.Errorf("sandbox: whether %s may answer %s now: %w", reply.Writer, run.TurnID, err))
+		}
+		if !may {
+			log.InfoContext(ctx, "sandbox_answer_writer_may_not_act", "turn_id", run.TurnID,
+				"agent", handle, "writer", reply.Writer,
+				"detail", "the question was put to this seat, and whoever holds it may not answer it "+
+					"now, so the reply runs as the ordinary message it is and the run waits on its question")
+			return AnswerNotMine, nil
 		}
 		recorded, won, err := c.recordAnswer(ctx, run, reply)
 		refused := false

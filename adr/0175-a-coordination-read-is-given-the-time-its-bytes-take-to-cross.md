@@ -39,14 +39,9 @@
   - `internal/coord/kv.TestEveryPositionsFamilyIsDeclaredAtTheBoundItsWidestRecordFits`
   - `internal/coord/kv.TestFleetContract`
   - `internal/coord/kv.TestEveryPositionsClassPastASmallValueIsReadAcrossALeafsLinkAtItsFirstAsk`
-  - `internal/statelog.TestAJournalDropsItsOldestResolvedRecordsAndNeverAnUnresolvedOne`
-  - `internal/statelog.TestARetirementsEvidenceIsCutToItsRecordCeilingFirst`
-  - `internal/engine.TestAWindowPastWhatItsRecordHoldsIsBlockedForAPersonAndSendsNothing`
   - `internal/engine.TestEveryLogThisBuildRunsFitsWhatAPositionsRecordNames`
   - `internal/seataccess.TestARequestPastWhatItsRecordKeepsIsRefusedNamingWhatToNarrow`
-  - `internal/engine.TestAFleetScaledDownOpensItsWindowOnceItsGoneIDsAreRetired`
   - `internal/coord.TestARetirementStandsOnlyUntilItsNodeWritesAgain`
-  - `internal/statelog.TestTheSealLiftsABlockThatHeldARequestBack`
   - `internal/engine.TestAGrantTheFleetCouldNotKeepIsRefusedBeforeAnybodyConsents`
   - `internal/coord.TestAnEmptyFieldIsRefusedAsMissingNotAsPastItsBound`
   - `internal/engine.TestTheMCPBeatReadsDefinitionsOnTheLoopsContext`
@@ -236,27 +231,20 @@ one deciding none its arrival (the reply at the floor in brackets):
 | `nodes_away` | `coord.MaxNodesAwayBytes`, 32 KiB | deciding (1.3 s) |
 | `atlas_wake`, `llm_device_sign_in`, `grant_request` and every other family | `coord.SmallValueBytes` | the term |
 
-Every other family is a small value: a node's positions (`node`), a trim
-hold, floor and backup point, a capacity window (`maintenance`), its
-admissions and acknowledgements, a retired node id (`retired`), a node's
-capture stamp version (`capture_stamp`), the fields it reads on a log
-(`record_reads`), a feed mark, a seat's pause, the stop of email, a box reading,
-a conversation hold, a model retry, an MCP tool's acceptance and restart, an
-SSH test, an issue report, an insight record and a Google identity. Each
-record's widest is its fields' widest as stored, every byte of free text one
-JSON escapes six-fold: each field is bounded where its record is validated,
-an engine-written sentence cut to what it takes as stored (`coord.FitText`),
-a value a person or the configuration gives refused naming its field, and a
-grant request held whole to its class where it is filed. A capacity window,
-which every data node's boot reads at the term, names at most 16
-participants (`coord.MaxMaintenanceParticipants`), never counting a node id
-an operator retired for good that has not run since, records at most 32
-(`coord.MaxMaintenanceRecorded`), those retired included, and keeps its 8
-newest journal records, dropping the oldest resolved ones and never an
-unresolved one; a fleet past it opens no window, and a window whose fleet
-outgrew either bound, or whose ninth request would be unresolved, is blocked
-for a person and sends nothing. Every key the store writes to the register matches a declared
-class, so its rest holds none.
+Every other family is a small value: a node's positions (`node`), a trim hold,
+floor and backup point, a node's admission to publish, a retired node id
+(`retired`), a node's capture stamp version (`capture_stamp`), the fields it
+reads on a log (`record_reads`), a feed mark, a seat's pause, the stop of
+email, a box reading, a conversation hold, a model retry, an MCP tool's
+acceptance and restart, an SSH test, an issue report, an insight record, a
+Google identity, the settings of the whole fleet and how far it has come to
+them. Each record's widest is its fields' widest as stored, every byte of free
+text one JSON escapes six-fold: each field is bounded where its record is
+validated, an engine-written sentence cut to what it takes as stored
+(`coord.FitText`), a value a person or the configuration gives refused naming
+its field, and a grant request held whole to its class where it is filed.
+Every key the store writes to the register matches a declared class, so its
+rest holds none.
 
 Three writers cut to fit rather than refuse: an MCP check halves its
 sentences, then its server's identity, keeping every node and stage; a device
@@ -265,13 +253,14 @@ access record holds every sentence and name a vendor or a step writes to a
 kilobyte as encoded, and drops a link past two; a lane whose access would
 outgrow the record, in its vendor's names and whichever way its steps end,
 takes no step and is told to narrow it, while a lane going off is never held.
-Every class a boot reads (a node's positions, a floor, a capacity window, an
-admission) is small, read at the term, so no boot window moves. Two readers that cannot wait a crossing read less: the atlas
-lists the MCP listings from the node's watched copy, never the store, and one
-seat's access record (a turn's, a Google Cloud token's, a Slack install
-link's) is read by its key, never its integration's ledger. The MCP beat reads the definitions a moved
-catalogue names on its loop's context, each under its own read's crossing,
-since a few at their bound outlast the beat's 15 s.
+Every class a boot reads (a node's positions, a floor, an admission) is small,
+read at the term, so no boot window moves. Two readers that cannot wait a
+crossing read less: the atlas lists the MCP listings from the node's watched
+copy, never the store, and one seat's access record (a turn's, a Google Cloud
+token's, a Slack install link's) is read by its key, never its integration's
+ledger. The MCP beat reads the definitions a moved catalogue names on its
+loop's context, each under its own read's crossing, since a few at their bound
+outlast the beat's 15 s.
 
 **The uploads bucket declares its classes**, each at the bound its writer
 holds a record to. Every read of each decides a compare-and-set a caller

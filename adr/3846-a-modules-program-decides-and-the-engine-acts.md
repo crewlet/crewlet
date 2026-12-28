@@ -13,6 +13,8 @@
   - `internal/module/ask.TestWhatATripBringsIsSealedBeforeTheProgramReadsOn`
   - `internal/module/plan.TestWhatACallSpendsIsHeldToTheCompanysCaps`
   - `internal/module/plan.TestAFileIsAllowedByItsBytes`
+  - `internal/module/plan.TestAnIDIsTakenFromTheAnswer`
+  - `internal/module/plan.TestAStagedPlanIsDoneOrItIsNot`
   - `internal/module/call.TestWhatAProgramMayNotSendStaysHere`
   - `internal/module/host.TestAStandInIsAskedAsAProgramIs`
   - `internal/engine.TestAModuleWhoseProgramCannotRunIsNotInstalled`
@@ -48,6 +50,13 @@ answers what the call would change and the requests that change it. The engine s
 those, and sends them itself once they are allowed (ADR-0171), so what a person read is
 what is sent. The program works out what a change spends, and the engine whether the
 company's caps let it: no program is told what they are.
+
+**A planned request may use an id that an earlier one brings, and nothing else of its
+answer.** The program is not asked again between two of them, since it could then send what
+nobody allowed. It names the id in the plan, and the engine puts it in. An id reads the same
+in an address, in JSON and in a form, so it can't turn a request into another one. Where a
+plan fills a draft at the app and its last request publishes it, the plan names what throws
+the draft away too, and whoever allows it reads that as well.
 
 **A file is sent by its content, and never by the program.** An agent names one of the
 files it shares. The program hears what that is, and says where in a request it goes. The
