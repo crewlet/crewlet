@@ -110,8 +110,17 @@ type MailWorld struct {
 
 // asked is w as e asks it.
 func (w *MailWorld) asked(e *Engine) *emailWorld {
-	return &emailWorld{names: w.Names, dial: w.Dial, relay: w.Dial, greet: e.greetAt, box: tryFromBox, locks: walled.CanLock,
-		cards:  func() []netip.Addr { return []netip.Addr{w.Address} },
+	return &emailWorld{names: w.Names, dial: w.Dial, relay: w.Dial, greet: e.greetAt, box: tryFromBox, pod: tryFromPod,
+		pods: openPods, locks: walled.CanLock,
+		cards: func() []netip.Addr { return []netip.Addr{w.Address} },
+		connects: func(ctx context.Context, to netip.AddrPort) bool {
+			conn, err := w.Dial(ctx, to.String())
+			if err != nil {
+				return false
+			}
+			_ = conn.Close()
+			return true
+		},
 		listen: func(ctx context.Context, _ string) (*net.TCPListener, error) { return w.Listen(ctx) },
 		client: func(*net.TCPConn) netip.Addr { return w.Client }}
 }
