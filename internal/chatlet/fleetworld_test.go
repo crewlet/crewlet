@@ -283,6 +283,7 @@ type fleetStands struct {
 	stood   coord.StoodIn
 	left    time.Time       // on a trim's row, the record after it
 	opened  statelog.Opener // and what opened the trimming node's generation
+	silent  bool            // it says that it asks nothing of what it had read
 }
 
 // row is s as the register says it.
@@ -409,6 +410,8 @@ type fleetWorld struct {
 	// runs is every node a re-anchor finds running beside it, and seenUnread that it can't tell.
 	runs       map[string]bool
 	seenUnread bool
+	// asks is that the nodes ask what they had read, nil for a fleet whose nodes don't.
+	asks *fleetAsks
 }
 
 // fleetFloor is what a trim published while the log ended at seq at.
@@ -580,6 +583,12 @@ func (n *fleetNode) publish() {
 		n.w.must(err)
 		n.w.register[n.id] = fleetStands{gen: cp.At.Generation, seq: cp.At.Seq, stored: cp.StoredAt, created: cp.KeyedTo,
 			opener: cp.Opener, stood: statelog.StoodSince(n.w.register[n.id].stood, now, n.w.log.created)}
+		if at := n.w.register[n.id]; n.w.asks != nil {
+			if at.silent = !n.asking(); !at.silent {
+				at.stood = n.w.asks.known[n.id].Stood
+			}
+			n.w.register[n.id] = at
+		}
 		if at := n.w.register[n.id]; n.w.older {
 			at.stood = coord.StoodIn{}
 			n.w.register[n.id] = at
@@ -637,6 +646,7 @@ func (n *fleetNode) sync() {
 	for _, room := range w.rooms {
 		room.applied = room.applied || room.by == n.id && n.holdsOp(room.op)
 	}
+	n.judgeRead()
 	n.wentWithout(created)
 	n.publish()
 }
@@ -1006,7 +1016,7 @@ func (p fleetPast) overtakenBy(at fleetStands) bool {
 func (n *fleetNode) inputs(ctx context.Context) (statelog.ReanchorInputs, error) {
 	w, d, spec := n.w, chatlet.Domain{}, chatlet.Domain{}.Stream()
 	register := w.register
-	stood := register[n.id].stood // known since it started, whether or not the register answers now
+	stood := n.hadRead() // known since it started, whether or not the register answers now
 	if w.unread {
 		register = nil
 	}
@@ -1144,7 +1154,7 @@ func (n *fleetNode) inputs(ctx context.Context) (statelog.ReanchorInputs, error)
 		}}); err != nil {
 		return in, err
 	}
-	if in.ReadBefore, err = statelog.ReadBefore(ctx, db, w.log, in, stood, false); err != nil {
+	if in.ReadBefore, err = statelog.ReadBefore(ctx, db, w.log, in, stood, n.asking()); err != nil {
 		return in, err
 	}
 	if in.Followed != nil {
@@ -1276,9 +1286,8 @@ func (n *fleetNode) inputs(ctx context.Context) (statelog.ReanchorInputs, error)
 	var peers []statelog.PeerStanding
 	for _, id := range slices.Sorted(maps.Keys(w.register)) {
 		if at := w.register[id]; id != n.id && !evicted[id] {
-			// No node of this model says that it asks nothing, so none is evidence that a generation isn't needed.
 			peers = append(peers, statelog.PeerStanding{Live: sameLog(at.created, created), Created: created, Stood: at.stood,
-				Runs:    w.runs == nil || w.runs[id],
+				Runs: w.runs == nil || w.runs[id], Asks: w.asks != nil && w.asks.known[id].Asked, AsksNothing: at.silent,
 				GivenUp: statelog.GivenUp{Node: id, Generation: at.gen, Seq: at.seq, StoredAt: at.stored}})
 		}
 	}
@@ -1445,6 +1454,9 @@ func (n *fleetNode) reanchorsAs(force, dies, discard bool) (statelog.ReanchorPla
 		return plan, err
 	}
 	w.say("  %s re-anchors (%s) into %d from %d at %d", n.id, plan.Case, plan.Generation, plan.From, plan.Cursor)
+	if n.answered(plan, landed); plan.Case == statelog.ReanchorServed {
+		return plan, nil
+	}
 	if n.unsaid = nil; in.Followed != nil && in.Followed.Another && plan.Discarded == nil {
 		n.unsaid = &fleetUnsaid{in.StreamCreatedAt, int(in.Followed.Seq), landed, plan.VoidOfEvicted}
 	}
@@ -1607,7 +1619,7 @@ func (n *fleetNode) isReadmitted() []string {
 // up is whether n stands on the log and follows it.
 func (n *fleetNode) up() bool {
 	at := n.stands()
-	return at.live && !at.stopped && !n.pastEnd() && at.seq+1 >= n.w.log.first
+	return n.runner.LostRead() == nil && at.live && !at.stopped && !n.pastEnd() && at.seq+1 >= n.w.log.first
 }
 
 // goesOnAlone is [fleetNode.alone] of a node that counts, whose operator does what each refusal names
