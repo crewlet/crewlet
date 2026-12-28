@@ -380,6 +380,8 @@ _OPENS_SECONDS = 1.0
 _TELLS_OF_AN_END = r"(?! heartbeat #| matched watch pattern | — | \(shell\))"
 # Hermes's tool for a background command, whose answer says how the one it names stands.
 _READS_A_COMMAND = "process_manage"
+# That tool's statuses for a command that is over; the second answers a kill, or a write to its input.
+_SAYS_IT_ENDED = ("exited", "already_exited")
 # How long nothing was heard of a turn of Hermes's own before the gateway is asked whether it is over: an unsaid end
 # follows the last thing heard at once. Each ask after that waits twice as long, for a turn at work may be silent for
 # as long as a command runs and each ask carries the history; the longest wait is as late as an end can be told.
@@ -512,13 +514,13 @@ class _Held:
         """The agent read how shell stands: one that is over is told of. BY THE TOOL'S ANSWER, not by Hermes's own mark
         of a read, which the plugin set itself as the agent rested. That mark stays, or Hermes would tell of the end
         too. guard held."""
-        if shell not in self.unheard or not isinstance(result, str):
+        if not isinstance(result, str):
             return
         try:
             said, _ = json.JSONDecoder().raw_decode(result)
         except ValueError:
             return
-        if isinstance(said, dict) and said.get("status") == "exited":
+        if isinstance(said, dict) and said.get("status") in _SAYS_IT_ENDED:
             self.unheard = [s for s in self.unheard if s != shell]
 
     def ended(self, answer):
