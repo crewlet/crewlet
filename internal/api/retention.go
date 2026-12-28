@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/api/auth"
@@ -332,7 +333,7 @@ func (a *App) gate(evict bool) http.HandlerFunc {
 // Declared here, by the consumer: a route that could also reach the seat host
 // or the config surface would eventually be given a reason to.
 type capacityRunner interface {
-	Reanchor(ctx context.Context, req engine.ReanchorRequest) (statelog.ReanchorPlan, error)
+	Reanchor(ctx context.Context, req engine.ReanchorRequest) (engine.Reanchored, error)
 	ReanchorStatusWithin(ctx context.Context, stream string, within time.Duration) (engine.ReanchorView, error)
 	StreamGeneration(stream string) (uint32, error)
 	SetCapacity(ctx context.Context, req engine.CapacityRequest) (coord.MaintenanceOperation, error)
@@ -516,18 +517,26 @@ func (a *App) serveReanchor(w http.ResponseWriter, r *http.Request) {
 		log.WarnContext(r.Context(), "api_reanchor_refused", "stream", stream, "by", by.Name,
 			"operator", by.OperatorID, "error", err)
 		said, told := statelog.Tell(err)
+		stopped := ""
+		if plan.EmailStopped {
+			said, stopped = strings.TrimSuffix(said, "."), ". The agents' email is stopped since: `crewlet email status` says why"
+			if plan.EmailStoppedAlready {
+				stopped = ". The agents' email was stopped already, and has to be looked at anew before that stop is lifted: " +
+					"`crewlet email status` says why"
+			}
+		}
 		switch {
 		case errors.Is(err, engine.ErrUnknownStream):
 			unknownStream(w, stream, err)
 		case told:
 			httpjson.FailWith(w, http.StatusConflict, httpjson.CodeReanchorRefused,
-				map[string]string{"detail": said})
+				map[string]string{"detail": said + stopped})
 		default:
 			httpjson.FailWith(w, http.StatusInternalServerError, httpjson.CodeReanchorFailed,
 				map[string]string{"detail": fmt.Sprintf("the reanchor of %s stopped "+
 					"on an error, and this node's log says which. Read where it "+
 					"stands with `crewlet retention reanchor -stream %s` before "+
-					"running it again", stream, stream)})
+					"running it again", stream, stream) + stopped})
 		}
 		return
 	}
@@ -584,6 +593,12 @@ func (a *App) serveReanchor(w http.ResponseWriter, r *http.Request) {
 	if plan.Then > 0 {
 		// THE APPLIER STOPS THERE, so the operator hears of the second step from the first.
 		answer["then"] = plan.Then
+	}
+	if plan.EmailStopped {
+		answer["email_stopped"] = true
+		if plan.EmailStoppedAlready {
+			answer["email_stopped_already"] = true
+		}
 	}
 	if len(plan.GivenUp) > 0 {
 		// WHOM IT WENT PAST, as it stood when the reanchor ran: one can have come after the

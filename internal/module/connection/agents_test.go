@@ -727,6 +727,41 @@ func TestAModuleThatAsksAnAgentNothing(t *testing.T) {
 	}
 }
 
+// AN AGENT WITHOUT AN ACCOUNT THERE HAS THE LEVEL THAT WAS CHOSEN, at once and whichever it
+// had before: nobody is asked for it, and it waits for nobody.
+func TestAnAgentsLevelWhereItWorksAsTheCompany(t *testing.T) {
+	t.Parallel()
+	s := newStaff(t)
+	from, to := strings.Index(staffed, "\nagent:\n"), strings.Index(staffed, "\nauth:\n")
+	s.definition = desk(t, staffed[from:to], `
+agent:
+  access:
+    levels: [{value: read, label: Read}, {value: answer, label: Answer}]`,
+		"  agent: {headers: {Authorization: \"Bearer {agent.token}\"}}\n", "",
+		"    about: File a report.\n", "    about: File a report.\n    from: answer\n")
+	in := s.input(s.company(ada))
+	lane := in.Vendor.Catalog().Lanes[0]
+	if !lane.EngineHeld || !lane.Levels || !lane.Identity.Company || lane.Identity.Offered() {
+		t.Errorf("the page is told %+v of its agents", lane)
+	}
+	seen := seataccess.IdentityOf(in.Vendor, in.Open.Config, seataccess.SeatRef{Handle: "ada"}, "desk", seataccess.Desired{Enabled: true}, nil, time.Now())
+	if seen == nil || seen.Said != "Acme Desk sees the company's identity for every agent." {
+		t.Errorf("and says %+v", seen)
+	}
+	for _, c := range []struct{ role, level string }{{ada, "read"}, {adaAnswers, "answer"}, {ada, "read"}} {
+		if found := s.sync(c.role); len(found) != 0 {
+			t.Errorf("at %s it says %+v", c.level, found)
+		}
+		s.want("ada", "ok")
+		if rec, _ := s.ledger.Record("desk", "ada"); rec.Lanes["desk"].Observed.Level != c.level || len(rec.Lanes["desk"].Sync.Steps) != 0 {
+			t.Errorf("the ledger has it at %q, want %q, after %+v", rec.Lanes["desk"].Observed.Level, c.level, rec.Lanes["desk"].Sync)
+		}
+	}
+	if len(s.asked) != 0 {
+		t.Errorf("the desk was asked %d times", len(s.asked))
+	}
+}
+
 // ONLY WHAT IS CONNECTED HAS AGENTS: a module that is merely installed signs
 // nobody in.
 func TestAModuleNobodyConnectedHasNoAgents(t *testing.T) {
@@ -768,6 +803,7 @@ func TestTheStepsOfAnAgentTurnedOn(t *testing.T) {
 		"refused":             {ada, seataccess.OpMint, seataccess.Observed{CredentialGone: true}, `mint you: Paste a new "Personal token"`},
 		"nothing to renew":    {ada, seataccess.OpMint, seataccess.Observed{}, ""},
 		"turned off":          {ada, seataccess.OpDisable, seataccess.Observed{Exists: true}, "revoke crewlet: Forget what it signs in to Acme Desk with"},
+		"removed":             {ada, seataccess.OpRemove, seataccess.Observed{Exists: true}, "revoke crewlet: Forget what it signs in to Acme Desk with"},
 		"nothing at the desk": {ada, seataccess.OpRevoke, seataccess.Observed{Exists: true}, ""},
 		"a level":             {ada, seataccess.OpLevel, seataccess.Observed{Exists: true}, ""},
 	} {
@@ -789,7 +825,9 @@ func TestTurningAnAgentOffSaysWhatItLeaves(t *testing.T) {
 	const leaves = "Its account stays at Acme Desk until you delete it there."
 	s := newStaff(t)
 	s.definition = desk(t, "\nagent:\n", "\nagent:\n  leaves: "+leaves+"\n")
-	for op, want := range map[seataccess.Op]string{seataccess.OpDisable: leaves, seataccess.OpCreate: "", seataccess.OpEnable: ""} {
+	for op, want := range map[seataccess.Op]string{
+		seataccess.OpDisable: leaves, seataccess.OpRemove: leaves, seataccess.OpCreate: "", seataccess.OpEnable: "",
+	} {
 		steps := s.input(s.company(ada)).Vendor.Steps(
 			seataccess.SeatRef{Handle: "ada", Name: "Ada"}, "desk", op, seataccess.Desired{Enabled: true}, seataccess.Observed{Exists: true})
 		if len(steps) != 1 || steps[0].Note != want {

@@ -80,6 +80,8 @@ func (m listedEmail) with() string {
 		side += ", one of your people: " + printed(p.Seat)
 	case "system":
 		side += ", the system " + printed(p.Seat)
+	case "site":
+		side += ", the site " + printed(p.Seat) + " that the agent signed up at"
 	case "outsider":
 		side += ", an outsider"
 	}

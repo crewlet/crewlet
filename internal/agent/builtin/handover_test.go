@@ -98,6 +98,7 @@ var handsOverWords = map[string]string{
 	builtin.ReadArtifactDataTool:     "TestEveryDataToolResultIsFenced",
 	builtin.ReadChannelTool:          "TestEveryUntrustedReadIsFenced/read_channel",
 	builtin.ReadEmailTool:            "TestEachEmailOfAConversationSaysWhoseItIs",
+	builtin.SignUpEmailTool:          "TestWhatASiteSentIsNobodysOrder",
 	builtin.ReadMeetTool:             "TestAMeetsWordsReachAModelFencedAsTheirWritersWords/read_meet",
 	builtin.ReadSessionTool:          "TestEveryUntrustedReadIsFenced/read_session",
 	worklet.ReadProjectFileTool:      "TestEveryUntrustedReadIsFenced/read_project_file",
@@ -472,6 +473,10 @@ func newSweepRig(t *testing.T) *sweepRig {
 	came, emails := email.Message{Kind: email.KindMail, State: email.StateHanded, Party: partyOf(t, email.WhoOutsider)}, &shelf{}
 	poison(t, reflect.ValueOf(&came).Elem(), words)
 	came = emails.puts(came, words)
+	// AND ONE OF A SITE THAT THE AGENT SIGNS UP AT, which nobody has taken yet.
+	ofSite := email.Message{Kind: email.KindMail, State: email.StateAccepted, Party: partyOf(t, email.WhoSite)}
+	poison(t, reflect.ValueOf(&ofSite).Elem(), words)
+	emails.puts(ofSite, words)
 	mailed := *turn
 	mailed.ConversationKey, mailed.WakeIDs = types.EmailConversation(came.Thread), []string{came.ID.String()}
 
@@ -486,6 +491,7 @@ func newSweepRig(t *testing.T) *sweepRig {
 			ProjectWriter: func(builtin.Actor) builtin.ProjectWriter { return trk },
 			Merges:        trk.merges, Moves: trk.moves, Dependencies: trk.depends,
 			Files: files, FileWriter: files.as, Objects: objects,
+			Grants: &fakeGrantDesk{company: hubCompany(t, "")},
 		},
 		Pages:        builtin.PageDeps{Reader: kb, Writer: kb},
 		Artifacts:    artifactDeps(arts, artifactChart{}, requesters{}),
@@ -667,7 +673,7 @@ func sweepArgs(artifact string) map[string]map[string]any {
 		builtin.LoadToolSkillTool:        {"key": "deploys"},
 		builtin.LookupColleagueTool:      {"query": "agent-ceo"},
 		builtin.MoveArtifactTool:         {"artifacts": []any{artifact}, "folder": "Marketing"},
-		builtin.AtlasRefreshTool:         {"integration": "aws"},
+		builtin.AtlasRefreshTool:         {"integration": "jira"},
 		builtin.PauseSeatTool:            {"handle": "agent-ceo"},
 		builtin.PublishArtifactTool:      {"artifact": artifact, "base_version": 2, "content": "<p>plain</p>"},
 		builtin.QueryArtifactDataTool:    {"artifact": artifact, "collection": "notes"},
@@ -685,6 +691,7 @@ func sweepArgs(artifact string) map[string]map[string]any {
 		builtin.ScheduleFollowUpTool:    {"task": "plain", "after": "2h"},
 		builtin.SearchKnowledgeTool:     {"query": "deploy"},
 		builtin.SendEmailTool:           {"text": "plain"},
+		builtin.SignUpEmailTool:         {"site": "tool.example.com"},
 		builtin.SearchMessagesTool:      {"text": "backoff"},
 		builtin.SearchWorkItemsTool:     {"text": "checkout"},
 		builtin.SetArtifactSchemaTool:   {"artifact": artifact, "collections": []any{map[string]any{"name": "notes"}}},

@@ -28,7 +28,7 @@ type shelf struct {
 
 func (s *shelf) List(_ context.Context, f email.Filter) ([]email.Message, bool, error) {
 	return slices.DeleteFunc(slices.Clone(s.emails), func(m email.Message) bool {
-		return m.Thread != f.Thread || m.Agent != f.Agent
+		return f.Thread != uuid.Nil && m.Thread != f.Thread || m.Agent != f.Agent
 	}), s.more, nil
 }
 
@@ -41,6 +41,9 @@ func (*shelf) Write(_ context.Context, d email.Draft) (email.Standing, error) {
 }
 func (*shelf) Await(context.Context, uuid.UUID) (email.Standing, error) { return email.Standing{}, nil }
 func (*shelf) Close(context.Context, uuid.UUID, bool) error             { return nil }
+func (*shelf) End(context.Context, uuid.UUID, string, email.Outcome) error {
+	return nil
+}
 
 // puts one more email behind the ones that are there.
 func (s *shelf) puts(m email.Message, text string) email.Message {

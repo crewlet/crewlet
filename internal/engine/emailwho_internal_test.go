@@ -31,16 +31,8 @@ const peopleAndAgentsDoc = twoAgentsDoc + `  - {name: Dana Founder, handle: dana
   - {name: Kim Lee, handle: kim, kind: human}
 `
 
-// emailWho IS WHO THE DOOR OF A MAIL SERVER ASKS, but for whether an email may come at this
-// moment, which its server knows by itself.
-var _ door.Company = struct {
-	*emailWho
-	mayCome
-}{}
-
-type mayCome interface {
-	Now(ctx context.Context) error
-}
+// emailWho IS WHO THE DOOR OF A MAIL SERVER ASKS about the company.
+var _ door.Company = (*emailWho)(nil)
 
 func mailAddress(t *testing.T, text string) mailtext.Address {
 	t.Helper()
@@ -285,7 +277,7 @@ func (w *emailWho) is(t *testing.T, p mailproof.Result, want email.Party) {
 	var got email.Party
 	waitFor(t, "the accounts to be read", func() bool {
 		var err error
-		got, err = w.Writer(t.Context(), p)
+		got, err = w.Writer(t.Context(), email.Target{Agent: "maya"}, p)
 		return err == nil
 	})
 	if want.Address, want.Name = p.Writer, p.Name; got != want {
@@ -386,7 +378,7 @@ func TestOnlySomebodyActiveWithBothProofsIsYourPerson(t *testing.T) {
 	who.is(t, listed, outsider("SPF"))
 	unsure := from(t, "dana@example.com")
 	unsure.Both = mailproof.Unknown
-	if got, err := who.Writer(t.Context(), unsure); err == nil {
+	if got, err := who.Writer(t.Context(), email.Target{Agent: "maya"}, unsure); err == nil {
 		t.Errorf("where the second proof can't be told dana's email is from %+v, want that it comes again", got)
 	}
 	unsure = from(t, "carl@example.com")
@@ -413,14 +405,14 @@ func TestOnlySomebodyActiveWithBothProofsIsYourPerson(t *testing.T) {
 	// WHAT CAN'T BE READ IS NO STRANGER.
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	if got, err := who.Writer(ctx, from(t, "dana@example.com")); err == nil {
+	if got, err := who.Writer(ctx, email.Target{Agent: "maya"}, from(t, "dana@example.com")); err == nil {
 		t.Errorf("where the accounts can't be read dana's email is from %+v, want that it comes again", got)
 	}
 	waitFor(t, "a wrong copy of the accounts to be asked nothing", func() bool {
 		e.local.mu.Lock()
 		e.local.slot.held = heldVerdict{at: e.local.now(), copyVerdict: wrongOn(iamdomain.Domain{}.Name())}
 		e.local.mu.Unlock()
-		_, err := who.Writer(t.Context(), from(t, "dana@example.com"))
+		_, err := who.Writer(t.Context(), email.Target{Agent: "maya"}, from(t, "dana@example.com"))
 		return err != nil
 	})
 }

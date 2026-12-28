@@ -253,6 +253,9 @@ const (
 	ReadEmail = "read_email"
 	// CloseEmail says that an email needs no answer.
 	CloseEmail = "close_email"
+	// SignUpEmail gives the agent an address to sign up at a site with, and what the site
+	// sends there.
+	SignUpEmail = "sign_up_email"
 )
 
 // LookupColleague resolves a name to a seat. The roster and the human

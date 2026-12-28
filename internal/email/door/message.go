@@ -82,12 +82,16 @@ func ofItsDay(a *email.Arrival) {
 }
 
 // refuse is v, and keeps a line of the email where v is a no. The no is the rule's, and
-// stands whether or not that line could be kept.
+// stands whether or not that line could be kept. A listed system or site hears none, since
+// nobody reads it there: the book holds its email instead, and the company is told.
 func (d *Door) refuse(ctx context.Context, a email.Arrival, v verdict) verdict {
 	if !v.isNo() {
 		return v
 	}
 	a.Rule = string(v.Outcome)
+	if a.Writer.Who.Program() {
+		return d.take(ctx, a, Accepted)
+	}
 	d.enter(ctx, a, saveTime)
 	return v
 }
@@ -181,9 +185,9 @@ func (t *Talk) notice(ctx context.Context, file *os.File) verdict {
 // letter is what becomes of a message to agents. The package doc has the order of its
 // questions, and why it is that one.
 func (t *Talk) letter(ctx context.Context, file *os.File, place *place) verdict {
-	d := t.door
+	d, to := t.door, t.to[0].target
 	a := email.Arrival{
-		Case: email.Case{Writer: email.Party{Who: email.WhoOutsider}, Postmaster: t.to[0].target.Postmaster}, Kind: email.KindMail,
+		Case: email.Case{Writer: email.Party{Who: email.WhoOutsider}, Postmaster: to.Postmaster}, Kind: email.KindMail,
 	}
 
 	// What it says, which nobody has to be asked about, so that the book's line has a subject
@@ -196,7 +200,11 @@ func (t *Talk) letter(ctx context.Context, file *os.File, place *place) verdict 
 	// Who wrote it?
 	proof, err := d.asks.Mail.Prove(ctx, mailproof.Envelope{Client: t.client, Helo: t.helo, From: t.from}, file)
 	if err != nil {
-		return d.refuse(ctx, a, d.unread(ctx, err))
+		v := d.unread(ctx, err)
+		if v.isNo() && to.Private() { // nobody can prove that the one who may write there did
+			return verdict{Outcome: Dropped}
+		}
+		return d.refuse(ctx, a, v)
 	}
 	a.Writer.Address, a.Writer.Name = proof.Writer, proof.Name
 	a.SPF = isFromOwn(proof)
@@ -204,11 +212,16 @@ func (t *Talk) letter(ctx context.Context, file *os.File, place *place) verdict 
 	if err != nil {
 		return d.failed(ctx, LaterDirectory, err)
 	}
-	if o := writer(proof, t.domain, own); o != "" {
+	// A private address is one writer's alone, whom the company knows by the proof.
+	if o := writer(proof, t.domain, own); o != "" && !to.Private() {
 		return d.refuse(ctx, a, verdict{Outcome: o})
 	}
-	if a.Writer, err = d.asks.Company.Writer(ctx, proof); err != nil {
+	if a.Writer, err = d.asks.Company.Writer(ctx, to, proof); err != nil {
 		return d.failed(ctx, LaterDirectory, err)
+	}
+	isProgram := a.Writer.Who.Program() // which nobody lists but for its notices
+	if to.Private() && !isProgram {
+		return verdict{Outcome: Dropped}
 	}
 
 	// Is it one that somebody wrote to be read?
@@ -218,12 +231,11 @@ func (t *Talk) letter(ctx context.Context, file *os.File, place *place) verdict 
 	if o := files(m.Files); o != "" {
 		return d.refuse(ctx, a, verdict{Outcome: o})
 	}
-	isSystem := a.Writer.Who == email.WhoSystem // which nobody lists but for its notices
-	if !isSystem && isAutomatic(m.Header, t.from) {
+	if !isProgram && isAutomatic(m.Header, t.from) {
 		a.Kind, a.Subject, a.Writer.Name = email.KindAutomatic, "", "" // no check reads its words
 		return d.take(ctx, a, Automatic)
 	}
-	a.Facts = facts(proof, t.helo, m, own)
+	a.Facts = facts(proof, t.helo, m, own, isProgram)
 	// Whoever sends a signed email on could give it another ID or date each time, where it is not
 	// signed, and it would be a new email each time. So it is not known by that. An answer still
 	// names the ID, as the last of those that it goes on from.
@@ -247,15 +259,15 @@ func (t *Talk) letter(ctx context.Context, file *os.File, place *place) verdict 
 		return d.failed(ctx, LaterBook, err)
 	}
 	if standing.State != "" && standing.State != email.StateChecked {
-		return cameTo(standing, Again)
+		return cameTo(standing, Again, isProgram)
 	}
 	if room := standing.Room; room.May == email.MayNo && room.Limit == book.LimitShutOut {
 		return d.refuse(ctx, a, verdict{Outcome: ShutOut, until: room.Until})
 	}
-	if !isSystem && !standing.Ours && isBulk(m.Header) {
+	if !isProgram && !standing.Ours && isBulk(m.Header) {
 		return d.refuse(ctx, a, verdict{Outcome: Bulk})
 	}
-	if v := roomFor(standing); v.stands() {
+	if v := roomFor(standing, isProgram); v.stands() {
 		return v
 	}
 
@@ -288,12 +300,13 @@ func whole(file *os.File) (io.Reader, int64, error) {
 	return io.NewSectionReader(file, 0, info.Size()), info.Size(), nil
 }
 
-// roomFor is why there is no room for an email, or nothing where there is.
-func roomFor(s email.Standing) verdict {
-	switch s.Room.May {
-	case email.MayYes:
+// roomFor is why there is no room for an email, or nothing where there is. A program hears
+// "later" however long that lasts: nobody reads a no there, and some never write again after one.
+func roomFor(s email.Standing, isProgram bool) verdict {
+	switch {
+	case s.Room.May == email.MayYes:
 		return verdict{}
-	case email.MayNo:
+	case s.Room.May == email.MayNo && !isProgram:
 		return verdict{Outcome: NoRoom, until: s.Room.Until}
 	}
 	return verdict{Outcome: LaterRoom}
@@ -315,7 +328,7 @@ func (d *Door) take(ctx context.Context, a email.Arrival, as Outcome) verdict {
 	case failed.stands():
 		return failed
 	}
-	return cameTo(standing, as)
+	return cameTo(standing, as, a.Writer.Who.Program())
 }
 
 // tooLate is the outcome where there is no word for whoever waits for it, or nobody waits.
@@ -328,7 +341,7 @@ func tooLate(ctx context.Context) verdict {
 
 // cameTo is what the sender of an email hears that stands so in the book. ONLY THESE STATES
 // ARE A YES, which is counted as the outcome as.
-func cameTo(s email.Standing, as Outcome) verdict {
+func cameTo(s email.Standing, as Outcome, isProgram bool) verdict {
 	switch s.State {
 	case email.StateHeld:
 		if as == Accepted {
@@ -340,7 +353,7 @@ func cameTo(s email.Standing, as Outcome) verdict {
 	case email.StateRefused: // by the check, since no rule speaks for what a model is asked about
 		return verdict{Outcome: Stopped, ref: email.Ref(s.ID)}
 	}
-	if v := roomFor(s); v.stands() {
+	if v := roomFor(s, isProgram); v.stands() {
 		return v
 	}
 	return verdict{Outcome: LaterWord}

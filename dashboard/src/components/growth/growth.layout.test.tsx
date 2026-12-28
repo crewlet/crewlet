@@ -103,6 +103,7 @@ function spend(currency: string, micros: (units: number) => string): GrowthCard 
     moved: false,
     other_open_asks: 1,
     sends: [],
+    files: [],
   };
 }
 
@@ -174,6 +175,17 @@ function asked(): GrowthCard {
         where: { project: LONG_ID },
         header: { "Content-Type": "application/json", "Idempotency-Key": "9".repeat(120) },
         body: JSON.stringify({ note, lines }),
+      },
+    ],
+    files: [
+      {
+        label: "Picture of the broken parcel",
+        type: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        size: 48_123_456,
+        sha256: "9f2c".repeat(16),
+        artifact: LONG_ID,
+        path: `${LONG_ID}/${LONG_ID}.docx`,
+        version: 12,
       },
     ],
   };

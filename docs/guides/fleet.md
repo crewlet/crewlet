@@ -241,7 +241,7 @@ roles: in memory it loses all of them at its next restart.
 embedded fleet as a leaf; a node with `data` is a member (or a client of an
 external cluster). Three pairings are **refused**, each refusal naming both
 ways out: a data node on a leaf, a broker member that holds no data, and
-`ingress` or `workers` on a node without `data`. Every data node holds the
+`ingress`, `mail` or `workers` on a node without `data`. Every data node holds the
 whole estate as a broker member; a node without data reaches it through one.
 
 **The broker admits only the fleet's own nodes.** A member's route port and
@@ -318,14 +318,14 @@ by node id or peer id.
 
 ## Node roles
 
-Every process declares what it is willing to do. The default is all five, the
+Every process declares what it is willing to do. The default is all six, the
 single-node deployment.
 
 ```yaml
 # Tier A, per node
 node:
   id: "${CREWLET_NODE_ID}"
-  roles: [data, gitlet, ingress, seats, workers]   # the default; omit the key
+  roles: [data, gitlet, ingress, mail, seats, workers]   # the default; omit the key
 ```
 
 | Role | What it does |
@@ -333,6 +333,7 @@ node:
 | `data` | Keeps the company's durable state on this node's disk: a full copy of the replicated estate (the tracker, the knowledge base, chat, the identity directory, the usage days, the artifacts, their datastores, Ask Crewlet's conversations, the seats' executor sessions and access history, Gitlet's repositories, the atlas, the Advisor's findings and the agents' emails) and the event log. The company's files are not under it: they are in the [object store](../concepts/object-store.md), which on the default `nats` backend is a stream the broker's members keep. The one role that is a promise about the **disk** rather than about work — see [Nodes that hold no data](#nodes-that-hold-no-data). It says nothing about the broker, which is the node's [broker kind](#the-broker-members-and-leaves) |
 | `gitlet` | Serves the company's git repositories, where the company sets [`code.backend: gitlet`](../concepts/gitlet.md): a disposable [cache](../concepts/gitlet.md#the-cache-on-a-gitlet-node) of them on this node's disk, sized by its Tier A [`gitlet` block](../concepts/configuration.md#gitlet), and git itself run for their clones, fetches and pushes. Needs `ingress`, whose listener its routes are served on — and so, in this release, `data` too. Does nothing for a company that hosts no code |
 | `ingress` | Serves the HTTP API: webhooks from every integration, the dashboard, the REST endpoints, and the tool bridge (`/mcp/{token}`) every seat's executor reaches its tools through from its box, which relays each call to the node holding the run's seat — served where the node is given `CREWLET_MCP_BRIDGE_URL`, or, for its own `direct` boxes alone, where it runs `seats` too (see [What a fleet needs](#what-a-fleet-needs)). A node without it serves the network only its [probes](../reference/api-endpoints.md#probes-on-a-node-without-ingress) on `api.port` |
+| `mail` | Makes the node a [mail server](deployment.md#a-mail-server): it takes the [agents' email](../concepts/email.md) from other mail servers, on a port of its own, and sends what agents write. Needs `data`, since it says that it has taken an email only once its own copy holds it. Does nothing for a company without email |
 | `seats` | Claims seat leases, spawns the agents, consumes their inboxes, runs turns. Answers its own seats' executor runs' tool calls — relayed to it over the broker by whichever `ingress` node a box's call reached, or, for a `direct` box, taken on its own listener on loopback, which a node without `ingress` serves on `api.port` to its own host alone — because a bridged session lives in the process holding the seat |
 | `workers` | The company-wide [singleton duties](../concepts/seat-ownership.md#singleton-duties): the scheduler tick, the maintenance sweep (retention, removed-seat mailbox retirement, and forgetting the chat read state and Home board of a human seat the company no longer has), the state-log trim, the object store's collector, the storage count, the identity sweep, the trash reaper, Chatlet's message horizon, the code-retention duty, the box meter, the machine history, the delegated decisions sweep, the launch-node watch, the integration reconcile loop, the atlas collect duty, and the atlas wake duty on one lease |
 
@@ -387,10 +388,10 @@ members': no JetStream, no replica, no vote in any quorum. It suits a small,
 disposable agent host; [Running One Agent Somewhere Else](satellite-nodes.md)
 walks through one.
 
-It can run `seats` alone. `ingress` and `workers` read and write a node's own
-copy of the estate directly (the API's retention report, capacity, reanchor,
-eviction and backup surfaces, the scheduler, the trim), so Tier A refuses
-either without `data`, naming the field and why. The API's tracker,
+It can run `seats` alone. `ingress`, `mail` and `workers` read and write a node's
+own copy of the estate directly (the API's retention report, capacity, reanchor,
+eviction and backup surfaces, the emails a mail server takes, the scheduler, the
+trim), so Tier A refuses each without `data`, naming the field and why. The API's tracker,
 knowledge-base and chat routes and the operator's MCP do not need a local copy:
 they go through the router a seat's tools use, so a data node whose copy of
 those is out of service answers its operator from a peer's copy. A stateless

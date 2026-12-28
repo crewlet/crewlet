@@ -114,11 +114,22 @@ const (
 	// inside a maintenance window. A full bucket refuses only uploads.
 	ObjectsHeadroomAlarmFraction = 2 * HeadroomAlarmFraction
 
+	// EmailSystemStoppedWindow is how long the alarm about a listed system's stopped
+	// email stands: a day, so that whoever looks once a day sees it. Nobody can tell the
+	// engine that they did, and the email itself is kept for a month.
+	EmailSystemStoppedWindow = 24 * time.Hour
+
 	// EmailSpaceAlarmFraction is how much of the room for the files of agents'
 	// emails may be used, or of the half that new writers have, before an operator
 	// is told: four fifths, as of the bucket ([ObjectsHeadroomAlarmFraction]),
 	// since what makes room is the same.
 	EmailSpaceAlarmFraction = 1 - ObjectsHeadroomAlarmFraction
+
+	// EmailNotTakenAlarm is for how long nobody may reach the agents by email
+	// before an operator is told. FIVE MINUTES: the tests of a mail server are
+	// asked every minute and are over soon after a restart, and other mail servers
+	// that came meanwhile come again within half an hour.
+	EmailNotTakenAlarm = 5 * time.Minute
 
 	// EmailLateAlarm is for how long an email may wait for a step that a mail
 	// server could take before an operator is told: [DeferralGrace], which a
@@ -352,7 +363,10 @@ const (
 	KindObjectsBucketNearCeiling  Kind = "objects_bucket_near_ceiling"
 	KindObjectsBucketRaiseRefused Kind = "objects_bucket_raise_refused"
 	KindEmailSpaceNearLimit       Kind = "email_space_near_limit"
+	KindEmailNotTaken             Kind = "email_not_taken"
+	KindEmailLockOpen             Kind = "email_lock_open"
 	KindEmailNotSent              Kind = "email_not_sent"
+	KindEmailSystemStopped        Kind = "email_system_stopped"
 	KindHarnessMemoryHeldUp       Kind = "harness_memory_held_up"
 	KindObjectiveBurn             Kind = "objective_burn"
 	KindClockSkew                 Kind = "clock_skew"
@@ -659,6 +673,22 @@ type Reading struct {
 	EmailSpaceLargestBytes                                  int64
 	EmailSpaceLargestOf                                     string
 
+	// EmailLockOpen is what a process got past that opens emails on this mail
+	// server, and on which Linux, empty where every one is locked in.
+	EmailLockOpen string
+
+	// EmailShutFor is for how long none of the company's servers has taken email,
+	// though it is on, and EmailShutWhy what this one's tests say of that, in whole
+	// sentences. EmailHiddenFor is for how long everybody who connected to this
+	// server's port for email came from an address inside a network, whom it turns
+	// away, and EmailHidden how many did. All of them are zero on a node that is no
+	// mail server, and EmailShutFor on one that nobody meant to be one, while
+	// another is.
+	EmailShutFor   time.Duration
+	EmailShutWhy   string
+	EmailHiddenFor time.Duration
+	EmailHidden    int
+
 	// EmailHeldBack is why this mail server sends none of the agents' emails
 	// though it takes what comes in, in whole sentences, and empty where it
 	// sends. EmailLateStep is the step that an email has waited longest for of
@@ -670,6 +700,13 @@ type Reading struct {
 	EmailLateStep, EmailLateWhy string
 	EmailLateFor                time.Duration
 	EmailLateCount              int
+
+	// EmailSystemsStopped is how many emails of the systems and the sites that the
+	// company listed were stopped within [EmailSystemStoppedWindow], and
+	// EmailSystemStopped whose the newest is, as the company calls it. As the
+	// collector's duty holder last read them, and zero on every other node.
+	EmailSystemsStopped int
+	EmailSystemStopped  string
 
 	// HarnessMemoryWaits is how many captures of harness memory wait for a node
 	// to apply them, HarnessMemoryBytes what they store, HarnessMemoryMaxBytes
@@ -2064,6 +2101,48 @@ var table = []rule{
 			"`crewlet email erase` gives room back at once.",
 	},
 	{
+		// NOT WHERE THE LOCK IS OPEN: that shuts the door too, and says more.
+		kind:  KindEmailNotTaken,
+		title: "Your agents get no email",
+		person: "People who write to your agents get no answer, because no server takes their emails. " +
+			"Do what the details say.",
+		fires: func(r Reading) (string, bool) {
+			if r.EmailShutFor > EmailNotTakenAlarm {
+				return fmt.Sprintf("no server has taken an email for the agents for %s, though email is on. %s",
+					spoken(r.EmailShutFor), r.EmailShutWhy), r.EmailLockOpen == ""
+			}
+			return fmt.Sprintf("everybody who connected to this mail server for %s, %d in all, came from an address "+
+				"inside a network and was turned away: something in front of it hides who they are",
+				spoken(r.EmailHiddenFor), r.EmailHidden), r.EmailHiddenFor > EmailNotTakenAlarm
+		},
+		remedy: "Nobody has lost an email yet: other mail servers keep it and come again, for a day or more, " +
+			"before they tell its writer that it didn't arrive. `crewlet email status` says what each test of " +
+			"each server found and what to do about it. Where it is hidden who connects, have the load " +
+			"balancer or the router hand connections on with the address they came from: without that " +
+			"nobody can tell who sent an email, so none is taken. A program of your own that only looks " +
+			"whether the port is open counts too, until the first mail server comes, and needs nothing done " +
+			"(see docs/concepts/email.md).",
+	},
+	{
+		// What got past is the kernel's fault or somebody's who changed this machine, and
+		// the trial goes on asking whether it still does.
+		kind:  KindEmailLockOpen,
+		halts: true,
+		title: "Emails can't be opened safely on a server",
+		person: "A server can't lock in the program that opens emails, so it takes none. " +
+			"Upgrade its Linux, or let another server take them.",
+		fires: func(r Reading) (string, bool) {
+			return "this server takes and opens no email, since a process that does so got past its lock: " + r.EmailLockOpen,
+				r.EmailLockOpen != ""
+		},
+		remedy: "Each email is opened in a process that can reach no file, no other program and nobody on the " +
+			"network, and each such process tries first whether that is so. Here one got through, before it " +
+			"had an email. Upgrade this server's Linux, or take the role `mail` from it and give it to " +
+			"another one. It tries again every minute, and takes email again once the lock holds. The walls " +
+			"are Linux's own (Landlock and seccomp), so something that this machine's kernel or its provider " +
+			"changed is the first place to look (see docs/concepts/email.md).",
+	},
+	{
 		kind:  KindEmailNotSent,
 		title: "Agents' emails are held up",
 		person: "Emails to and from your agents are waiting, so people get no answer. " +
@@ -2091,6 +2170,25 @@ var table = []rule{
 			"status` says what each test found and what to do. A checking model that can't be asked holds up " +
 			"every email that an agent wrote: `crewlet llm doctor` tries it, and `email.checks.model` names " +
 			"another one. For anything else the log has `email_worker_failing` (see docs/concepts/email.md).",
+	},
+	{
+		// ONE IS ENOUGH: nobody at a system reads a refusal, so whoever runs the company is the
+		// only one who can hear that its email did not get through.
+		kind:  KindEmailSystemStopped,
+		title: "An email of a listed system was stopped",
+		person: "It looked like an attack or broke a rule, so its agent never saw it. " +
+			"Read it, and do its job if it is real.",
+		fires: func(r Reading) (string, bool) {
+			return fmt.Sprintf("%d email(s) of systems or sites that the company listed were stopped in the last "+
+				"%s, the newest of %q", r.EmailSystemsStopped, spoken(EmailSystemStoppedWindow),
+				r.EmailSystemStopped), r.EmailSystemsStopped > 0
+		},
+		remedy: "`crewlet email list -state held` shows the email with the reason, and `crewlet email show` opens " +
+			"it. A stopped one starts no job, and the system was told that it had arrived, so it sends no " +
+			"other one. If it is real, do the job yourself and have the system send emails that keep the " +
+			"rule. If it is not, somebody knows the system's address: give the system another name in " +
+			"`email.systems`, which gives it another address, and enter that at the system. The alarm ends by " +
+			"itself a day after the email came (see docs/concepts/email.md).",
 	},
 	{
 		// A day old, either bound at four fifths (a seat's own is what one seat

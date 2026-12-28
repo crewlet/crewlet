@@ -5,8 +5,11 @@ import (
 	"encoding/json"
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
 	"time"
+
+	"github.com/google/uuid"
 
 	"github.com/crewlet/crewlet/internal/api/queries"
 	"github.com/crewlet/crewlet/internal/coord"
@@ -96,8 +99,53 @@ func TestTheStatusOfEmailSaysWhyThereIsNoneAndHowEachServerStands(t *testing.T) 
 	}
 
 	got, wire = ask(emailOf{Enabled: true})
-	if !got.On || wire["stop"] != nil || !reflect.DeepEqual(wire["off"], []any{}) || !reflect.DeepEqual(wire["entries"], []any{}) {
-		t.Errorf("a company with email is answered on %t, stop %v, off %v and entries %v", got.On, wire["stop"], wire["off"], wire["entries"])
+	if !got.On || wire["stop"] != nil || !reflect.DeepEqual(wire["off"], []any{}) || !reflect.DeepEqual(wire["entries"], []any{}) ||
+		!reflect.DeepEqual(wire["systems"], []any{}) {
+		t.Errorf("a company with email is answered on %t, stop %v, off %v, entries %v and systems %v", got.On, wire["stop"], wire["off"],
+			wire["entries"], wire["systems"])
+	}
+}
+
+// AN ADMIN READS A SYSTEM'S ADDRESS, which they enter at the system, in person or with a token.
+// NOBODY ELSE does, though they may ask how email stands: what Crewlet's own AI reads stays in its
+// conversation and its reports, and an address is a credential. They are answered all the rest.
+//
+// Mutation: answer the systems as the engine has them, or leave a system out where its address is.
+func TestAnAdminReadsASystemsAddress(t *testing.T) {
+	t.Parallel()
+	const address = "system.k7f3q9m2ab@agents.example.com"
+	listed := []engine.EmailSystem{{Name: "Bills", From: "billing.example.net", Agent: "maya", Address: address}}
+	reg := registryOver(t, queries.Sources{Email: emailOf{Systems: listed}, Coord: coordmemory.New(),
+		NodeStatuses: coordmemory.NewFleet(), FleetTime: fleettime.New(nil, nil)})
+	person := iam.Principal{ID: uuid.New(), Kind: iam.KindPerson, Login: "jane.doe", Stage: iam.StageActive, Grants: iam.AllGrants}
+	assistant, token, advisor, seat := person, person, person, person
+	assistant.Via = iam.AssistPrefix + uuid.NewString()
+	token.Kind, advisor.Kind, seat.Kind = iam.KindMachine, iam.KindEngine, iam.KindSeat
+	for name, c := range map[string]struct {
+		p     iam.Principal
+		shown bool
+	}{
+		"a person": {person, true}, "a token": {token, true},
+		"their assistant": {assistant, false}, "the engine's own AI": {advisor, false}, "an agent": {seat, false},
+	} {
+		got, err := reg.Answer(iam.WithPrincipal(t.Context(), c.p), "email_status", nil)
+		if err != nil {
+			t.Logf("%s is not answered at all: %v", name, err)
+			if c.shown {
+				t.Errorf("%s can't read how email stands", name)
+			}
+			continue
+		}
+		systems := got.(queries.EmailStatus).Systems
+		if len(systems) != 1 || systems[0].Name != "Bills" || systems[0].From != "billing.example.net" || systems[0].Agent != "maya" {
+			t.Errorf("%s is answered the systems %+v", name, systems)
+		}
+		if raw := string(mustJSON(t, got)); strings.Contains(raw, address) != c.shown {
+			t.Errorf("%s is answered %s, want the address: %t", name, raw, c.shown)
+		}
+	}
+	if listed[0].Address != address {
+		t.Error("an answer without the address takes it from everybody after")
 	}
 }
 

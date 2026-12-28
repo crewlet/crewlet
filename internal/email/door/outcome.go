@@ -38,12 +38,17 @@ const (
 	Returned  Outcome = "returned"
 	// Again is one that was taken before, and whose sender did not hear it.
 	Again Outcome = "again"
+	// Dropped is one at a private address from anybody but the system or site that may write
+	// there. THIS COUNT IS ALL THAT IS KEPT OF IT. It is a yes, since some mailing services
+	// never write to an address again that refused them once.
+	Dropped Outcome = "dropped"
 )
 
 // "Later": the other server keeps the message, and tries again.
 const (
 	// Alone is a recipient whose messages are held to other rules than those of the first
-	// one: a return address, or postmaster beside an agent. It gets the message by itself.
+	// one: a return address, a private one, or postmaster beside an agent. It gets the message
+	// by itself.
 	Alone Outcome = "alone"
 	// LaterDirectory, LaterChecks, LaterBook and LaterServer are that [Company], [Checks],
 	// [Book] or [Mail] could not answer.
@@ -135,6 +140,7 @@ var words = []line{
 	{Automatic, 250, "2.0.0", "Message accepted."},
 	{Returned, 250, "2.0.0", "Message accepted."},
 	{Again, 250, "2.0.0", "Message accepted."},
+	{Dropped, 250, "2.0.0", "Message accepted."},
 
 	{Alone, 452, "4.5.3", "Send the message once more for this recipient alone."},
 	{LaterDirectory, 451, "4.3.0", notNow},
@@ -176,6 +182,17 @@ func Outcomes() []Outcome {
 		list[i] = w.outcome
 	}
 	return list
+}
+
+// OfConnection is whether o is what became of a whole connection, and not of one message or
+// recipient.
+func (o Outcome) OfConnection() bool {
+	switch o {
+	case Open, Closed, PrivateClient, Busy, NetworkBusy:
+		return true
+	default:
+		return false
+	}
 }
 
 // Valid reports one of [Outcomes].

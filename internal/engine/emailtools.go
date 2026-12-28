@@ -30,7 +30,11 @@ func (e *Engine) emailToolDeps(c *Company) builtin.EmailDeps {
 			"the agents it runs can't answer theirs; the error names what it lacks")
 		return builtin.EmailDeps{}
 	}
-	return builtin.EmailDeps{Book: book, On: e.emailOn, Finish: e.finishEmail}
+	deps := builtin.EmailDeps{Book: book, On: e.emailOn, Finish: e.finishEmail}
+	if len(c.Config.Email.Signups) > 0 {
+		deps.SignUp = e.signUpAddress
+	}
+	return deps
 }
 
 // finishEmail makes the email that leaves of what an agent wrote, or says what keeps the text

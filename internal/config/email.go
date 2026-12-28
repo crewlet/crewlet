@@ -32,6 +32,11 @@ type Email struct {
 	// Checks is the models that read every email. See [EmailChecks].
 	Checks EmailChecks `yaml:"checks,omitempty" json:"checks,omitzero" desc:"The models that read every email, in and out, before it goes any further: which ones, what they may spend, and what must never leave the company."`
 
+	// Systems are the programs whose emails start a job of one agent's, and Signups the sites
+	// that agents may sign up at. Each has an address of its own (emailsystems.go).
+	Systems []EmailSystem `yaml:"systems,omitempty" json:"systems,omitempty" desc:"The systems whose emails start a job: each writes to an address of its own that nobody can guess, which crewlet email status shows an administrator. At most 100. One that is taken out ends its address at once."`
+	Signups []string      `yaml:"signups,omitempty" json:"signups,omitempty" desc:"The sites an agent may sign up at with an email address: each by the domain its emails come from, such as tool.example.com. The agent has a tool that gives it an address for each, and only emails proven to come from that domain, or a name below it, reach the agent there. At most 100. One that is taken out ends its addresses at once."`
+
 	// Budget is how many emails the whole company may receive and send, and SeatBudget
 	// how many each agent may, unless its role's `email_budget` says. See [EmailBudget].
 	Budget     EmailBudget `yaml:"budget,omitempty" json:"budget,omitzero" desc:"How many emails the whole company may receive and send, per calendar window on the company clock. A direction with no figure keeps its default: 200 received and 1000 sent a day. One with a figure replaces its default whole."`
@@ -76,6 +81,8 @@ func (c *Company) validateEmail() error {
 	p.wrap(c.Email.validateContact(path))
 	p.wrap(c.Email.validateFooter(path))
 	p.wrap(c.validatePostmaster(path))
+	p.wrap(c.validateEmailSystems(path))
+	p.wrap(c.Email.validateSignups(path))
 	p.wrap(c.validateEmailChecks(path))
 	p.wrap(c.validateEmailBudgets(path))
 	p.wrap(c.Email.validateRelay(at(path, "relay")))
@@ -210,10 +217,16 @@ func webHost(text string) string {
 
 // validatePostmaster holds `email.postmaster` to naming an agent.
 func (c *Company) validatePostmaster(path Path) error {
-	name := c.Email.Postmaster
-	if name == "" {
+	if c.Email.Postmaster == "" {
 		return nil
 	}
+	return c.validateAgentNamed(at(path, "postmaster"), c.Email.Postmaster,
+		"who reads what is written to postmaster and abuse")
+}
+
+// validateAgentNamed holds a setting to naming an agent by its handle. does ends "name the
+// agent", with what the agent is there for.
+func (c *Company) validateAgentNamed(path Path, name, does string) error {
 	var agents []string
 	human := false
 	for role := range c.EachRole() {
@@ -237,8 +250,7 @@ func (c *Company) validatePostmaster(path Path) error {
 		what = "is a person, and people have no address here"
 	}
 	var p problems
-	p.add(at(path, "postmaster"), ErrUnknownValue, "%q %s: name the agent who reads what is "+
-		"written to postmaster and abuse, by its handle. %s", name, what, have)
+	p.add(path, ErrUnknownValue, "%q %s: name the agent %s, by its handle. %s", name, what, does, have)
 	return p.err()
 }
 

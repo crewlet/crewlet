@@ -11,6 +11,9 @@ import (
 
 	"github.com/crewlet/crewlet/internal/advisor"
 	"github.com/crewlet/crewlet/internal/email"
+	emailbook "github.com/crewlet/crewlet/internal/email/book"
+	"github.com/crewlet/crewlet/internal/email/door"
+	"github.com/crewlet/crewlet/internal/email/mailserver"
 	"github.com/crewlet/crewlet/internal/email/mailtext"
 	"github.com/crewlet/crewlet/internal/emailwake"
 	"github.com/crewlet/crewlet/internal/events"
@@ -53,9 +56,10 @@ type emailLane struct {
 	step func(ctx, work context.Context, m email.Message) error
 }
 
-// allEmails is what this node asks of the book of all emails to take one of them a step
-// further.
+// allEmails is what this node asks of the book of all emails, to take one in and to take one of
+// them a step further.
 type allEmails interface {
+	door.Book
 	Due(ctx context.Context, r email.Ripe) ([]email.Message, error)
 	Claim(ctx context.Context, id uuid.UUID, by string) (email.Message, error)
 	Ahead(ctx context.Context, id uuid.UUID, by string) error
@@ -88,7 +92,7 @@ func (e *Engine) emailLanes(book allEmails) []emailLane {
 			step: func(_, work context.Context, m email.Message) error { return e.tellOfEmail(work, book, m) }},
 		{name: "checks", states: []email.State{email.StateChecking}, most: e.emailChecksAtOnce, ripe: e.emailChecksShut, step: take},
 		{name: "deliveries", states: []email.State{email.StateWaiting},
-			most: func() int { return emailDeliveries }, ripe: e.emailDeliverable,
+			most: func() int { return mailserver.Deliveries }, ripe: e.emailDeliverable,
 			knows: func(ctx context.Context, r email.Ripe, m email.Message) (bool, error) {
 				return emailTakenBefore(ctx, book, r, m)
 			},
@@ -351,6 +355,18 @@ func (e *Engine) tellOfEmail(ctx context.Context, book allEmails, m email.Messag
 		log.InfoContext(ctx, "email_wake_over", "agent", m.Agent, "email", m.ID.String(), "detail", emailIsOver)
 		return book.End(ctx, m.ID, "", told)
 	}
+	task := ""
+	if !m.Out && m.Party.Who.Program() {
+		listed, err := e.listedNow(ctx, targetOf(m))
+		if err != nil {
+			return err
+		}
+		if listed == nil {
+			// TAKEN OUT OF THE SETTINGS SINCE IT CAME, so there is no work for it any more.
+			return book.End(ctx, m.ID, "", email.Outcome{State: email.StateClosed, Reason: emailbook.ReasonUnlisted})
+		}
+		task = listed.task
+	}
 	body, err := book.Body(ctx, m.ID)
 	if err != nil {
 		if !m.Out || errors.Is(err, email.ErrLost) || e.now().Sub(m.Due) < emailTextAwaited {
@@ -361,7 +377,7 @@ func (e *Engine) tellOfEmail(ctx context.Context, book allEmails, m email.Messag
 			"detail", "what the agent wrote can't be read, so it is told what became of its email without it")
 	}
 	r := emailwake.Of(m, body.Text, e.emailOriginal(m))
-	r.Account = account
+	r.Account, r.Task = account, task
 	w, err := emailwake.Encode(r)
 	if err != nil {
 		return err
@@ -376,6 +392,14 @@ func (e *Engine) tellOfEmail(ctx context.Context, book allEmails, m email.Messag
 		return fmt.Errorf("an email could not be handed to %s: %w", m.Agent, err)
 	}
 	return book.End(ctx, m.ID, "", told)
+}
+
+// targetOf is the listed system or site that sent m.
+func targetOf(m email.Message) email.Target {
+	if m.Party.Who == email.WhoSystem {
+		return email.Target{Agent: m.Agent, System: m.Party.Seat}
+	}
+	return email.Target{Agent: m.Agent, Site: m.Party.Seat}
 }
 
 // emailOriginal is where people open m as it came, and nothing on a node that knows no

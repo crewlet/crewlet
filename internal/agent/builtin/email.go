@@ -34,6 +34,8 @@ const (
 	SendEmailTool  = string(authz.ActionEmailSend)
 	ReadEmailTool  = string(authz.ActionEmailThread)
 	CloseEmailTool = string(authz.ActionEmailClose)
+	// SignUpEmailTool is the one that is about no conversation (emailsignup.go).
+	SignUpEmailTool = string(authz.ActionEmailSignUp)
 )
 
 // EmailBook is the company's emails as these tools use them, on any node and whether email is
@@ -44,6 +46,7 @@ type EmailBook interface {
 	Close(ctx context.Context, id uuid.UUID, noMail bool) error
 	Body(ctx context.Context, id uuid.UUID) (email.Body, error)
 	List(ctx context.Context, f email.Filter) (shown []email.Message, more bool, err error)
+	End(ctx context.Context, id uuid.UUID, by string, o email.Outcome) error
 }
 
 // EmailDeps are the dependencies of an agent's email tools. Without all three of them there
@@ -62,6 +65,11 @@ type EmailDeps struct {
 	// (internal/email/mailout). given is all that the agent has read.
 	Finish func(ctx context.Context, m email.Message, text string, given []email.Source) (
 		finished []byte, faults []string, err error)
+
+	// SignUp is the address that agent signs up at site with, and empty where the company's
+	// settings list no such site; sites are those they list. Nil where they list none, and then
+	// there is no [SignUpEmailTool].
+	SignUp func(ctx context.Context, agent, site string) (address string, sites []string, err error)
 }
 
 func (d EmailDeps) serves() bool { return d.Book != nil && d.On != nil && d.Finish != nil }
@@ -75,6 +83,7 @@ func emailCandidates(d EmailDeps) []candidate {
 		{&sendEmail{d}, d.serves()},
 		{&readEmail{d}, d.serves()},
 		{&closeEmail{d}, d.serves()},
+		{&signUpEmail{d}, d.serves() && d.SignUp != nil},
 	}
 }
 
@@ -270,7 +279,7 @@ func (t *sendEmail) CallForTurn(ctx context.Context, turn *turnctx.Turn, args ma
 	case !ok:
 		return refused(tools.RefusalConflict, sentence(tool+": nothing was sent. You haven't read the email that you would answer.",
 			ifOffers(ctx, ReadEmailTool, "Read the conversation with "+ReadEmailTool+" first."))), nil
-	case in.Party.Who == email.WhoSystem:
+	case in.Party.Who.Program():
 		return refused(tools.RefusalForbidden, tool+": nothing was sent. A system that the company listed sent this email, and "+
 			"nobody reads an answer to it."), nil
 	}
@@ -403,6 +412,7 @@ func (t *sendEmail) read(ctx context.Context, turn *turnctx.Turn, talk mailTalk,
 	for _, a := range slices.Backward(answers) { // in the order of the calls
 		switch a.Tool {
 		case SendEmailTool, CloseEmailTool: // the engine's words about an email
+		case SignUpEmailTool: // an address and a code, which are nobody's but the agent's
 		case ReadEmailTool:
 			own.Read(a.Output)
 			r.theirs = append(r.theirs, email.Source{Tool: a.Tool, Text: a.Output, Seen: true})
@@ -410,7 +420,7 @@ func (t *sendEmail) read(ctx context.Context, turn *turnctx.Turn, talk mailTalk,
 			r.sources = append(r.sources, email.Source{Tool: a.Tool, Text: own.Answer(a.Given(), !a.OnlyReads, a.Output), Seen: true})
 		}
 	}
-	for _, tool := range []string{SendEmailTool, CloseEmailTool, ReadEmailTool} {
+	for _, tool := range []string{SendEmailTool, CloseEmailTool, SignUpEmailTool, ReadEmailTool} {
 		_, none := turn.Answers().Of(tool)
 		lost -= none // which were no sources
 	}

@@ -26,6 +26,7 @@ import (
 	"github.com/crewlet/crewlet/internal/email"
 	"github.com/crewlet/crewlet/internal/email/book"
 	"github.com/crewlet/crewlet/internal/email/mailout"
+	"github.com/crewlet/crewlet/internal/email/mailserver"
 	"github.com/crewlet/crewlet/internal/email/mailtext"
 	"github.com/crewlet/crewlet/internal/email/smtptalk"
 	"github.com/crewlet/crewlet/internal/emaildomain"
@@ -337,8 +338,8 @@ type bookChanges struct {
 	ended  bool
 }
 
-func (c *bookChanges) rows() map[uuid.UUID]email.Message {
-	all, _, err := c.Book.List(context.Background(), email.Filter{})
+func (c *bookChanges) rows(ctx context.Context) map[uuid.UUID]email.Message {
+	all, _, err := c.Book.List(context.WithoutCancel(ctx), email.Filter{})
 	if err != nil {
 		panic(err)
 	}
@@ -404,7 +405,7 @@ func (m *mortal) write(ctx context.Context, verb book.Verb, id uuid.UUID, by str
 	case c.away:
 		return errors.New("the log is away")
 	}
-	before := c.rows()
+	before := c.rows(ctx)
 	was, there := before[id]
 	at := change{by: verb, of: "theirs", from: was.State}
 	switch {
@@ -432,7 +433,7 @@ func (m *mortal) write(ctx context.Context, verb book.Verb, id uuid.UUID, by str
 	case verb == book.VerbEnd:
 		delete(c.claims, id)
 	}
-	after := c.rows()
+	after := c.rows(ctx)
 	moved := err == nil
 	for id, is := range after {
 		if old := before[id]; old.State != is.State {
@@ -492,7 +493,7 @@ func (c *bookChanges) since() (made []change) {
 func (c *bookChanges) next() (due time.Time, moves int, atWork bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	for id, m := range c.rows() {
+	for id, m := range c.rows(context.Background()) {
 		if l := c.claims[id]; l != nil && l.lives() {
 			atWork = true
 		}
@@ -636,7 +637,7 @@ func (w *wayOut) turns() {
 		woken, _ := s.since()
 		for _, r := range woken {
 			id := emailwake.WakeID(r)
-			m, there := w.changes.rows()[r.Email]
+			m, there := w.changes.rows(w.Context())[r.Email]
 			if w.agents[id] || !there || !(emailwake.About{State: r.State, Rewrites: r.Rewrites}).Stands(m) {
 				continue
 			}
@@ -666,12 +667,12 @@ func (w *wayOut) comesToRest(each func()) {
 			each()
 			synctest.Wait()
 		}
-		if !slices.ContainsFunc(slices.Collect(maps.Values(w.changes.rows())), func(m email.Message) bool { return !m.Due.IsZero() }) {
+		if !slices.ContainsFunc(slices.Collect(maps.Values(w.changes.rows(w.Context()))), func(m email.Message) bool { return !m.Due.IsZero() }) {
 			return
 		}
 		w.minutePasses()
 	}
-	for _, m := range w.changes.rows() {
+	for _, m := range w.changes.rows(w.Context()) {
 		w.Errorf("an email (%s) never rests: it is %q for %q, after %d tries, due %s", m.Kind, m.State, m.Reason, m.Tries, m.Due)
 	}
 }
@@ -780,7 +781,7 @@ func (c deathCase) holds(w *wayOut, ends *change) {
 		w.Errorf("no server came to %+v, so this shows nothing", *ends)
 	}
 	state, mails := email.State(""), 0
-	for _, m := range w.changes.rows() {
+	for _, m := range w.changes.rows(w.Context()) {
 		if m.Out && m.Kind != email.KindSentence {
 			state, mails = m.State, mails+1
 		}
@@ -834,7 +835,7 @@ func bothOf(all ...func(w *wayOut)) func(w *wayOut) {
 // or else the agent's.
 func stands(sentence bool, state email.State) func(w *wayOut) bool {
 	return func(w *wayOut) bool {
-		for _, m := range w.changes.rows() {
+		for _, m := range w.changes.rows(w.Context()) {
 			if m.Out && (m.Kind == email.KindSentence) == sentence && m.State == state && m.Tries == 0 {
 				return true
 			}
@@ -1036,7 +1037,7 @@ func TestADraftThatEndsTheEngineIsStopped(t *testing.T) {
 					t.Errorf("the draft arrived %d times and the sentence %d times", ours, sentences)
 				}
 				for id := range w.wrote {
-					m, there := w.changes.rows()[id]
+					m, there := w.changes.rows(w.Context())[id]
 					if m.Party.Seat == "dana" {
 						continue
 					}
@@ -1193,7 +1194,7 @@ func TestASlowReceiverHoldsUpNobodyElse(t *testing.T) {
 			}
 			hangs(w, "known", 4, 6)
 			w.sleeps(emailEvery)
-			if busy := atWork(w); len(busy) != emailDeliveries || w.outside.most != emailDeliveries {
+			if busy := atWork(w); len(busy) != mailserver.Deliveries || w.outside.most != mailserver.Deliveries {
 				t.Errorf("%q are at work, and there were %d at once, want eight", busy, w.outside.most)
 			}
 			w.holds()

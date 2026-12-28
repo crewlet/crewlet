@@ -216,7 +216,7 @@ func asRead(m email.Message) emailRead {
 	case email.StateUnsure:
 		e.Stands = "it may have arrived, and nobody can tell"
 	case email.StateAccepted, email.StateHanded:
-		if e.Stands = "it needs no answer"; m.Party.Who != email.WhoSystem {
+		if e.Stands = "it needs no answer"; !m.Party.Who.Program() {
 			e.Stands, e.AnswerBy = "they wait for your answer", m.AnswerBy
 		}
 	case email.StateClosed:

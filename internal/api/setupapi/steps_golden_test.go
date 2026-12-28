@@ -30,13 +30,6 @@ type stepsTool struct {
 	States []stepsState `json:"states"`
 }
 
-// awsOutput is the stack output of the company acme in us-east-2.
-const awsOutput = "arn:aws:rolesanywhere:us-east-2:123456789012:trust-anchor/0f0e0d0c-0b0a-4908-8706-050403020100," +
-	"arn:aws:rolesanywhere:us-east-2:123456789012:profile/00010203-0405-4607-8809-0a0b0c0d0e0f," +
-	"arn:aws:iam::123456789012:role/crewlet/acme/crewlet-acme-provisioner," +
-	"arn:aws:rolesanywhere:us-east-2:123456789012:profile/10010203-0405-4607-8809-0a0b0c0d0e0f," +
-	"arn:aws:iam::123456789012:role/crewlet/acme/crewlet-acme-broker"
-
 // renderSteps walks each outside-step integration's steps through the route:
 // nothing saved, the first save that mints the key the block carries, and
 // the block's output pasted.
@@ -50,11 +43,6 @@ func renderSteps(t *testing.T) []byte {
 			{"the identity project saved", `{"values": {"enabled": "true", "identity_project": "acme-crewlet-id"},
 				"generate": ["federation_key"]}`},
 			{"the provider saved", `{"values": {"provider": "` + googlecloud.ProviderName("123456789012") + `"}}`},
-		}},
-		{"aws", []struct{ name, body string }{
-			{"the short name and Region saved", `{"values": {"enabled": "true", "slug": "acme",
-				"home_region": "us-east-2"}, "generate": ["certificate_authority"]}`},
-			{"the stack output saved", `{"values": {"connection": "` + awsOutput + `"}}`},
 		}},
 	}
 	var out []stepsTool

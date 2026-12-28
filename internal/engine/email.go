@@ -24,7 +24,11 @@ type emailPart struct {
 	signing emailSigning // its copy of the key emails are signed with (emailkeys.go)
 	judged  emailJudged  // what the DNS said of the company's entries (emailready.go)
 	port    emailPort    // its way out, at port 25 or by a relay, and its containers' (emailport.go, emailrelay.go)
-	backlog emailBacklog // what waits for its loop, as it was measured last (emailwaits.go)
+	// entrance is its own port, where other mail servers come in (emaildoor.go), and told what an
+	// operator hears of the email that doesn't come (emailtold.go).
+	entrance emailEntrance
+	told     emailTold
+	backlog  emailBacklog // what waits for its loop, as it was measured last (emailwaits.go)
 
 	// workers, tests, book, people, road and world stand in for the lists below, for the company's
 	// book ([Engine.EmailBook]) and its accounts ([Engine.emailPeople]), for the way straight to a
@@ -109,6 +113,7 @@ func (e *Engine) emailWorkers() []emailWorker {
 	}
 	workers := []emailWorker{
 		e.emailKeeper(),
+		e.emailDoorWorker(),
 		e.emailLoopWorker(e.emailLanes),
 		e.emailWaiter(),
 	}
@@ -135,6 +140,10 @@ func (e *Engine) emailTests() []emailTest {
 		{name: "out_25", always: true, sends: true, run: e.testEmailOut},
 		{name: emailBoxesTest, where: emailWhereNode, always: true, shuts: true, run: e.testEmailBoxes},
 		{name: emailOthersTest, always: true, shuts: true, run: e.testEmailOthers},
+		{name: emailPortTest, always: true, shuts: true, run: e.testEmailPort},
+		{name: emailLockTest, shuts: true, run: e.testEmailLock},
+		{name: "memory", run: e.testEmailMemory},
+		{name: "room", always: true, run: e.testEmailRoom},
 	}
 }
 
@@ -245,6 +254,8 @@ type EmailState struct {
 	// Entries is what the company's email needs in the DNS, and how it stands there: as soon as
 	// the settings name a mail domain, with email off too. None before this node has read the key.
 	Entries []EmailEntry
+	// Systems are the systems that the settings list, with the address of each.
+	Systems []EmailSystem
 }
 
 // EmailState is how the company's email stands: what this node goes by, which is in its
@@ -256,7 +267,8 @@ func (e *Engine) EmailState(ctx context.Context) (EmailState, error) {
 		return EmailState{}, fmt.Errorf("engine: read whether somebody stopped email: %w", err)
 	}
 	c := e.Company()
-	state := EmailState{Enabled: c != nil && c.Config != nil && c.Config.Email.Enabled, Off: e.emailOffs()}
+	state := EmailState{Enabled: c != nil && c.Config != nil && c.Config.Email.Enabled, Off: e.emailOffs(),
+		Systems: e.emailSystems(ctx, c)}
 	if stands {
 		state.Stop = &stop
 	}
@@ -292,15 +304,18 @@ func (e *Engine) EmailIsOff(ctx context.Context) (bool, error) {
 	return !company.Config.Email.Enabled, nil
 }
 
-// mailServer reports whether this node can be one of the company's mail servers, which
-// takes an email into the company's records itself and so has to hold them.
-func (e *Engine) mailServer() bool { return e.profile.HoldsData() }
+// mailServer reports whether this node can be one of the company's mail servers. It takes an
+// email into the company's records itself, so it holds them: its settings refuse the role
+// without `data`.
+func (e *Engine) mailServer() bool { return e.profile.RunsMail() }
 
 // emailCarries is what this build can do with the work an email starts
-// ([coord.MailStatus.Carries]): nothing in a version that can't run email.
+// ([coord.MailStatus.Carries]): nothing in a version that can't run email, and in this one all
+// there is, the private addresses of systems and sites with it. A server that carries less
+// leaves such an address to this one ([emailWho.Target]).
 func emailCarries() int {
 	if config.EmailRuns() {
-		return 1
+		return 2
 	}
 	return 0
 }

@@ -20,8 +20,15 @@ import (
 const (
 	// ReasonCopy is an email that another agent answers.
 	ReasonCopy = "copy"
-	// ReasonSystem is a system's email, whose agent was woken: nobody waits for an answer.
+	// ReasonSystem is a listed system's or site's email, whose agent was woken: nobody waits for
+	// an answer.
 	ReasonSystem = "system"
+	// ReasonTaken is a site's email that the run which signed up there took itself, so its agent
+	// is not woken with it.
+	ReasonTaken = "taken"
+	// ReasonUnlisted is one of a system or a site that the company had taken off its list before
+	// anybody was woken with it. Nobody is.
+	ReasonUnlisted = "unlisted"
 	// ReasonNoAnswer is an email whose agent said that it needs no answer.
 	ReasonNoAnswer = "no_answer"
 	// ReasonSentence is an email that got the fixed sentence, or a draft that came after it.
@@ -32,7 +39,7 @@ const (
 //
 // same tells it from every other email: its kind, the writer, the Message-ID, the date and
 // the text, or all of its bytes where nobody can read those. Whom it was written to is not in
-// it, so the copies of one email have one print.
+// it, so its copies have one print, but for a private address, which has work of its own for it.
 //
 // word tells what the check was asked: who wrote and how that is proven, what a model is
 // shown, and which models with which prompt. A word is about exactly that. Neither the agent
@@ -43,7 +50,11 @@ const (
 func Prints(a email.Arrival) (same, word [32]byte) {
 	says, address := a.Printed(), a.Writer.Address.Key()
 	text := string(says.Sum[:])
-	same = digest(string(a.Kind), address, a.MessageID, a.Date.UTC().Format(time.RFC3339Nano), text, string(a.Digest[:]))
+	tells := []string{string(a.Kind), address, a.MessageID, a.Date.UTC().Format(time.RFC3339Nano), text, string(a.Digest[:])}
+	if len(a.To) > 0 && a.To[0].Private() { // which gets its messages by itself
+		tells = append(tells, a.To[0].Agent, a.To[0].System, a.To[0].Site)
+	}
+	same = digest(tells...)
 	// The name and the subject are shown to the agent beside the text, so a word is about
 	// them too: nobody changes them once an email with other ones was found fine.
 	return same, digest(address, string(a.Writer.Who), a.Writer.Seat, a.Writer.Name, a.Writer.Proof, a.Subject, text,
@@ -263,8 +274,8 @@ func (t *arriving) context() error {
 	return err
 }
 
-// knowsDomain is whether anybody at the writer's domain is a person of the company, a
-// listed system or somebody an agent has answered. At a mail service nobody is known by
+// knowsDomain is whether anybody at the writer's domain is a person of the company, a listed
+// system or site, or somebody an agent has answered. At a mail service nobody is known by
 // the domain, which belongs to all its customers, so it never counts for one of them.
 func (t *arriving) knowsDomain() (bool, error) {
 	domain := Owner(t.a.Writer.Address.Domain())
@@ -274,7 +285,7 @@ func (t *arriving) knowsDomain() (bool, error) {
 	key := t.key(ColumnDomain, domain)
 	for _, p := range []Pick{
 		{Column: ColumnDomain, Key: key, States: []email.State{email.StateAnswered}, Most: 1},
-		{Column: ColumnDomain, Key: key, Whos: []email.Who{email.WhoPerson, email.WhoSystem}, Most: 1},
+		{Column: ColumnDomain, Key: key, Whos: []email.Who{email.WhoPerson, email.WhoSystem, email.WhoSite}, Most: 1},
 	} {
 		if rows, err := t.pick(p); err != nil || len(rows) > 0 {
 			return true, err
@@ -371,6 +382,8 @@ func (t *arriving) take() (email.Standing, error) {
 	switch {
 	case !open:
 		return t.stands(), nil
+	case t.a.Rule != "" && t.a.Writer.Who.Program():
+		return t.line(email.StateHeld, t.a.Rule) // nobody reads a no there, so the company is told
 	case t.a.Rule != "":
 		return t.line(email.StateRefused, t.a.Rule)
 	case t.early():
@@ -409,10 +422,8 @@ func (t *arriving) take() (email.Standing, error) {
 }
 
 // neverRefused is whether nobody hears a no from the check: whoever writes to postmaster, and
-// a system, where nobody reads it.
-func (t *arriving) neverRefused() bool {
-	return t.a.Postmaster || t.a.Writer.Who == email.WhoSystem
-}
+// a listed system or site, where nobody reads it.
+func (t *arriving) neverRefused() bool { return t.a.Postmaster || t.a.Writer.Who.Program() }
 
 // refuse keeps a line of an email that the check stopped for each agent it was written to,
 // so that whoever brings it again hears of the same one. One that no model had to be asked
@@ -556,8 +567,9 @@ func (t *arriving) answered() bool {
 	})
 }
 
-// owes is whether somebody waits for an answer to it. Nobody reads what a system is sent.
-func (t *arriving) owes() bool { return t.a.Writer.Who != email.WhoSystem }
+// owes is whether somebody waits for an answer to it. Nobody reads what a system or a site is
+// sent.
+func (t *arriving) owes() bool { return !t.a.Writer.Who.Program() }
 
 // size is what the file of the email takes, which is one for all agents that get a copy.
 func (t *arriving) size() int64 { return t.a.Size + t.a.Printed().Size }
@@ -620,6 +632,9 @@ func (t *arriving) keep(r *Row, part int64, to email.State, copied bool) error {
 		return t.sentence(*r)
 	}
 	r.Due = t.l.Now
+	if t.a.Writer.Who == email.WhoSite {
+		r.Due = t.l.Now.Add(TakenWithin)
+	}
 	if t.owes() {
 		r.AnswerBy = t.l.Now.Add(AnswerWithin)
 	}
@@ -688,7 +703,8 @@ func (t *arriving) why(r Row) string {
 // or a notice that an email of ours did not arrive. The last two are kept without a word of
 // theirs, so nobody can be shown one. A LINE IS A ROW OF ITS OWN, beside what a model has said
 // about the same email before, which nobody makes the book forget by bringing it another way.
-// After too many in a day nothing is kept: whoever brought it hears the same.
+// After too many in a day nothing is kept: whoever brought it hears the same. Only one that is
+// held comes again another day, or it would be lost and nobody told.
 func (t *arriving) line(to email.State, reason string) (email.Standing, error) {
 	for _, agent := range t.agents {
 		if _, known := t.known[agent]; known {
@@ -704,10 +720,13 @@ func (t *arriving) line(to email.State, reason string) (email.Standing, error) {
 		if err != nil {
 			return email.Standing{}, err
 		}
-		if kept {
+		switch {
+		case kept:
 			if err := t.step(&r, to); err != nil {
 				return email.Standing{}, err
 			}
+		case to == email.StateHeld:
+			return t.leave(r, later(LimitLines, t.l.Windows[0].End))
 		}
 		r.State = to
 		t.known[agent] = r

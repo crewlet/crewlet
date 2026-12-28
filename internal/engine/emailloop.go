@@ -113,8 +113,9 @@ func awaitEmail(ctx context.Context, left <-chan struct{}) {
 	}
 }
 
-// stopEmail ends the workers with what they still have in hand, and waits for them. The
-// processes that they had emails opened in end last.
+// stopEmail ends the workers with what they still have in hand, and waits for them. Then the port
+// for email shuts, which stands open while a node goes down ([Engine.leaveEmailPort]), and the
+// processes that all of them had emails opened in end last.
 func (e *Engine) stopEmail() {
 	left := e.leaveEmail()
 	e.email.loop.mu.Lock()
@@ -124,6 +125,7 @@ func (e *Engine) stopEmail() {
 		cut()
 	}
 	<-left
+	e.shutEmailPort()
 	e.closeEmailProcesses()
 }
 

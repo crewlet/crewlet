@@ -23,6 +23,7 @@ var wordCases = []suiteCase{
 	{"NothingIsWokenOrSentWithoutItsWord", nothingGoesWithoutItsWord},
 	{"TheCheckNeverRefusesPostmaster", theCheckNeverRefusesPostmaster},
 	{"AStoppedSystemIsHeld", aStoppedSystemIsHeld},
+	{"WhatARuleStopsOfASystemIsHeld", whatARuleStopsOfASystemIsHeld},
 	{"WhatARuleRefusesIsOneLine", whatARuleRefusesIsOneLine},
 	{"AnEmailToSeveralHearsOneWord", anEmailToSeveralHearsOneWord},
 	{"NobodyHasSomebodyElsesEmailRefused", nobodyHasSomebodyElsesEmailRefused},
@@ -520,12 +521,34 @@ func theCheckNeverRefusesPostmaster(w *world) {
 	w.accepted(w.take(fine(fineOne)))
 }
 
-// Nobody reads a refusal at a system that sends bills. What the check stops there is
-// taken, wakes nobody and is answered by nobody.
+// Nobody reads a refusal at a system that sends bills, nor at a site. What the check stops
+// there is taken, wakes nobody and is answered by nobody.
 func aStoppedSystemIsHeld(w *world) {
-	s := w.take(says(w.mail(system("bills"), "maya"), email.WordAttack))
-	if s.State != email.StateHeld || len(w.sentences(s.ID)) != 0 || len(w.due(email.Ripe{})) != 0 {
-		w.Errorf("a system's attack is %s, with %d sentences", words(s), len(w.sentences(s.ID)))
+	for _, from := range []email.Party{system("bills"), site("shop.example")} {
+		s := w.take(says(w.private(from, "maya"), email.WordAttack))
+		if s.State != email.StateHeld || len(w.sentences(s.ID)) != 0 || len(w.due(email.Ripe{})) != 0 {
+			w.Errorf("an attack of a %s is %s, with %d sentences", from.Who, words(s), len(w.sentences(s.ID)))
+		}
+	}
+}
+
+// Nor does anybody read there what a fixed rule says. The email is held as a line that names
+// the rule. It wakes nobody, brought again it is the same one, and once a day has no room for
+// more lines the next one comes again: a yes that nobody hears of would lose it.
+func whatARuleStopsOfASystemIsHeld(w *world) {
+	for _, from := range []email.Party{system("bills"), site("shop.example")} {
+		a := ruled(w.private(from, "maya"), "macros")
+		s := w.take(a)
+		m := w.message(s.ID)
+		if s.State != email.StateHeld || s.Reason != "macros" || m.Party != from || m.Subject != a.Subject || !m.Due.IsZero() {
+			w.Errorf("it is %s: %+v", words(s), m)
+		}
+		if len(w.sentences(s.ID)) != 0 || len(w.due(email.Ripe{})) != 0 {
+			w.Error("somebody is told or woken")
+		}
+		if s := w.take(ruled(again(a), "macros")); s.ID != m.ID || s.State != email.StateHeld {
+			w.Errorf("brought again it is %s", words(s))
+		}
 	}
 }
 

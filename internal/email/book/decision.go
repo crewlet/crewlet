@@ -139,6 +139,8 @@ func (l Limits) today(t time.Time) bool { return !t.Before(l.Windows[0].Start) &
 // longest is how long an email in a state waits for its next step at most.
 func longest(s email.State) time.Duration {
 	switch s {
+	case email.StateAccepted: // a site's, and any other is due at once
+		return TakenWithin
 	case email.StateHanded: // from the last of its wakes to the sentence
 		return AnswerWithin - wakesAgain[len(wakesAgain)-1]
 	case email.StateChecking:

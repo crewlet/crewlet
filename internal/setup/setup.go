@@ -59,7 +59,7 @@
 // # An outside step's output
 //
 // Some values are printed by a block a person runs at the vendor (Google
-// Cloud's provider, AWS's stack output), drawn from what is saved
+// Cloud's provider), drawn from what is saved
 // ([PublicView.DrawnFrom]) with a key the first save mints. Such a value
 // ([Requirement.PrintedBy]) is Required, so the setup stays unfinished until
 // it is pasted, and never holds a save of the answers before it: a form that

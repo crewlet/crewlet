@@ -231,3 +231,5 @@ alike, and refuses each in the person's words.
 ## Amendment: an agent's email is its own to answer
 
 `send_email`, `read_email` and `close_email` are an agent seat's own verbs too ([ADR-3915](3915-agents-email-runs-inside-the-engine-and-no-person-stands-in-between.md)). An answer goes out in the agent's name, in a turn about the email that it answers, and is checked against what that turn has read. A person has no such turn, and neither has their assistant: a person who wants to write to somebody does it from their own mail program.
+
+`sign_up_email` is one as well. The address that it gives and the code that comes there are the agent's alone, for its account at that site.

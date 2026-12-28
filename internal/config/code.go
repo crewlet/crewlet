@@ -469,18 +469,21 @@ func (k CodeChecks) validate(path Path) error {
 	return p.err()
 }
 
-// NeedsRole reports whether the company needs a node role: every role but gitlet
-// always, gitlet exactly where the company runs Gitlet. Nil-safe: no company
-// needs every role but gitlet.
+// NeedsRole reports whether the company needs a node role: gitlet exactly where it runs
+// Gitlet, mail exactly where its agents have email, and every other role always.
+// Nil-safe: no company needs every role but those two.
 //
 // THE ONE STATEMENT OF THE RULE, read by the unmanned-role check on every node
 // (seat.Config.RoleNeeded) and the fleet view's unmanned_roles, so a node's log
 // and the operator's screen cannot disagree about a missing role.
 func (c *Company) NeedsRole(role placement.NodeRole) bool {
-	if role != placement.RoleGitlet {
-		return true
+	switch role {
+	case placement.RoleGitlet:
+		return c != nil && c.CodeBackendFor() == CodeGitlet
+	case placement.RoleMail:
+		return c != nil && c.EmailOn()
 	}
-	return c != nil && c.CodeBackendFor() == CodeGitlet
+	return true
 }
 
 // DeletedRetention is code.deleted_retention_days as a duration, THE ONE PLACE

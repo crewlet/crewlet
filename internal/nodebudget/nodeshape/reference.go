@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/email/mailserver"
 	"github.com/crewlet/crewlet/internal/engineparent"
 	"github.com/crewlet/crewlet/internal/gitlet"
 	"github.com/crewlet/crewlet/internal/gitlet/cache"
@@ -121,6 +122,8 @@ func MemoryReference() string {
 	writeBesideBoxes(&b)
 	b.WriteString("\n### The least memory of a node running boxes\n\n")
 	writeLeast(&b)
+	b.WriteString("\n### The least memory of a mail server\n\n")
+	writeMailServers(&b)
 	b.WriteString("\n### The page cache by memory\n\n")
 	writePageCache(&b)
 	b.WriteString("\n### The readings by memory\n\n")
@@ -155,6 +158,11 @@ func writeLines(b *strings.Builder) {
 			"same moment takes room of the boxes' line that no run holds, or is answered without a container",
 			mib(nodebudget.AssistantBox), "running seats and serving ingress, whose company had Ask Crewlet answer from " +
 				"a container when it started, and room for this beside what it cannot do without"},
+		{"**Agents' email**", "The processes that [agents' email](../concepts/email.md) is opened in and carried by, as much as " +
+			"they may take, and the programs of the two models that check it",
+			fmt.Sprintf("%s, and one program at one turn for each check that the two models have a slot for, %s in Claude Code",
+				mib(mailserver.Memory()), mib(oneTurn("claude-code"))), "that can be a mail server, whose company had email on " +
+				"when it started, and room for this beside what it cannot do without. Without room it takes no email"},
 		{"**Read lane**", "Gitlet's git processes answering reads", mib(gitproc.ReadMemory) + " a read slot",
 			"serving Gitlet"},
 		{"**Transfers**", "Gitlet's clones, fetches and pushes", "a transfer's memory for each at once",
@@ -387,18 +395,55 @@ func writeLeast(b *strings.Builder) {
 // leastHolding is the least memory, to the mebibyte, that holds n's lines at
 // their floors, serving no Gitlet.
 func leastHolding(n nodebudget.Node) int64 {
+	return leastMemory(func(memory int64) bool { return n.Of(memory, 0).Kept() <= memory })
+}
+
+// leastMemory is the least memory, to the mebibyte, that is enough.
+func leastMemory(enough func(int64) bool) int64 {
 	lo, hi := int64(0), int64(1)
-	for n.Of(hi*mebi, 0).Kept() > hi*mebi {
+	for !enough(hi * mebi) {
 		lo, hi = hi, 2*hi
 	}
 	for hi-lo > 1 {
-		if mid := lo + (hi-lo)/2; n.Of(mid*mebi, 0).Kept() <= mid*mebi {
+		if mid := lo + (hi-lo)/2; enough(mid * mebi) {
 			hi = mid
 		} else {
 			lo = mid
 		}
 	}
 	return hi * mebi
+}
+
+// writeMailServers is the least memory with which a node takes its agents' email, alone and
+// beside everything else but Gitlet, at one, two and four checks of each model at once.
+func writeMailServers(b *strings.Builder) {
+	fmt.Fprintf(b, "For a node serving no Gitlet, on up to %d cores, whose emails two models in Claude Code check, by how many "+
+		"each may check at once (`max_concurrent`, %d where it is unset). One with less starts all the same and takes no email:\n\n"+
+		"| Node | 1 at once | 2 at once | 4 at once |\n"+rule(4), store.MinReaderConns, (&config.LLMProvider{}).Concurrency())
+	for _, row := range []struct {
+		says string
+		shape
+	}{
+		{"`data` and `mail`", shape{roles: []string{"data", "mail"}}},
+		// Never in `direct` ones, which email is refused beside ([config.Company.ValidateEmail]).
+		{"`data`, `ingress`, `mail`, `seats` and `workers`, Claude Code's runs in `container` boxes",
+			shape{roles: []string{"data", "ingress", "mail", "seats", "workers"},
+				runs: []config.HostRun{{Harness: "claude-code", Cell: config.PlacementContainer}}}},
+	} {
+		fmt.Fprintf(b, "| %s |", row.says)
+		for _, slots := range []int64{1, 2, 4} {
+			n := row.budget()
+			n.Email = mailserver.Memory() + 2*slots*oneTurn("claude-code")
+			fmt.Fprintf(b, " %s |", mib(leastMemory(n.Holds)))
+		}
+		b.WriteString("\n")
+	}
+}
+
+// oneTurn is what a run of harness holds at one turn, as measured.
+func oneTurn(harness string) int64 {
+	peak, _ := executor.ResidentPeakOf(harness)
+	return peak.Base()
 }
 
 // writePageCache is a data node's page cache at each size of memory.

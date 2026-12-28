@@ -128,6 +128,17 @@ const (
 	// these still runs its agents and never hears from the outside world.
 	RoleIngress NodeRole = "ingress"
 
+	// RoleMail makes the node a mail server: it takes the agents' email from the
+	// mail servers of others, on a port of its own, and sends what they write
+	// (internal/engine's emaildoor.go). It needs RoleData. It does nothing for a
+	// company without email, so the unmanned-role check asks whether it is NEEDED
+	// first (seat.Config.RoleNeeded).
+	//
+	// A NODE THAT DECLARES NO ROLES HAS IT, like every role, and still takes no
+	// email unless `email.server_name` points to it. One that LISTS its roles is a
+	// mail server only where the list names it.
+	RoleMail NodeRole = "mail"
+
 	// RoleSeats runs agents: claims seat leases, spawns the instances,
 	// consumes the inboxes, executes turns. It is the only role this
 	// package spreads anything over.
@@ -148,7 +159,7 @@ const (
 // allRoles is the vocabulary, in the order a profile is written to the wire.
 // Alphabetical, so two nodes describing the same role set produce byte-equal
 // meta.
-var allRoles = []NodeRole{RoleData, RoleGitlet, RoleIngress, RoleSeats, RoleWorkers}
+var allRoles = []NodeRole{RoleData, RoleGitlet, RoleIngress, RoleMail, RoleSeats, RoleWorkers}
 
 // Vocabulary is every role, in wire order — a fresh slice per call.
 //
@@ -437,6 +448,9 @@ func (n NodeProfile) RunsWorkers() bool { return n.Roles.Has(RoleWorkers) }
 
 // RunsIngress reports whether this node serves inbound traffic.
 func (n NodeProfile) RunsIngress() bool { return n.Roles.Has(RoleIngress) }
+
+// RunsMail reports whether this node can be one of the company's mail servers.
+func (n NodeProfile) RunsMail() bool { return n.Roles.Has(RoleMail) }
 
 // HoldsData reports whether this node holds the company's durable state —
 // a copy of the replicated estate on its own disk. A node that does not is

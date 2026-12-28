@@ -16,13 +16,13 @@ import (
 type Reach string
 
 const (
-	// Reached: something took the connection.
+	// Reached is a connection that something took.
 	Reached Reach = "reached"
-	// TurnedAway: the connection was refused, as by a firewall that rejects it. Nobody says so
-	// while a network is down.
+	// TurnedAway is a connection that was refused, as by a firewall that rejects it. Nobody
+	// says so while a network is down.
 	TurnedAway Reach = "turned_away"
-	// Unanswered: no connection came of it in the time there was, as where a firewall drops it,
-	// or where no way leads there.
+	// Unanswered is no connection in the time there was, as where a firewall drops it, or where
+	// no way leads there.
 	Unanswered Reach = "unanswered"
 )
 
@@ -122,7 +122,7 @@ const (
 func reachOf(res ExecResult) (Reach, error) {
 	said := res.Stderr
 	switch {
-	case strings.Contains(said, "git-upload-pack"): // its request, which it says once it has a connection
+	case strings.Contains(said, "ls-remote> "): // its request goes out, which takes a connection
 		return Reached, nil
 	case strings.Contains(said, notConnected) && strings.Contains(said, "Connection refused"):
 		return TurnedAway, nil

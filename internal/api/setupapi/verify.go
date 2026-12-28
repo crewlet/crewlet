@@ -152,7 +152,6 @@ func (s *Service) verify(w http.ResponseWriter, r *http.Request) {
 		// Nil-safe on a company with no Atlassian block, which declared
 		// nothing.
 		Declared: company.Integrations.Atlassian.Declared(),
-		Regions:  company.Integrations.AWS.RegionList(),
 		Company:  company.Name,
 	})
 	switch {

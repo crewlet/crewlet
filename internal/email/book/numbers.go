@@ -62,6 +62,8 @@ const (
 	LimitSpace   = "space"
 	// LimitSpaceNew is the half of the space that new writers may use.
 	LimitSpaceNew = LimitSpace + ofNew
+	// LimitLines is that of what no model read ([CounterLines]).
+	LimitLines = "lines_day"
 	// LimitWord is no room at all: the check gave no word.
 	LimitWord = "no_word"
 	// LimitLeaving is none either: the email that came back is leaving at this moment.

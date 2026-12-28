@@ -2,6 +2,7 @@ package emailwake
 
 import (
 	"context"
+	"slices"
 	"strconv"
 	"time"
 
@@ -36,6 +37,7 @@ const (
 	accountField  = "email_account"
 	proofField    = "email_proof"
 	originalField = "email_original"
+	taskField     = "email_task"
 )
 
 // Parser turns one request into the wake of the agent it names. Where the company has no
@@ -102,7 +104,7 @@ func (r Request) reason() string {
 // stateWriter says who wrote what the turn is given, and whom it works for.
 //
 // AN OUTSIDER IS NO WRITER OF THE COMPANY'S. So the engine states their email, for them, and
-// the sender says whose words it holds. A system has no sender, since nobody hears back. What
+// the sender says whose words it holds. A system or a site has no sender: nobody hears back. What
 // is told of the agent's own email the engine states too, for whoever is on the other side,
 // and names no author of it: an outsider's words may stand in what the agent wrote.
 func (r Request) stateWriter(in *notify.Inbound) {
@@ -123,8 +125,8 @@ func (r Request) stateWriter(in *notify.Inbound) {
 	}
 }
 
-// worksFor is the other side of the thread as somebody a turn works for, nil for a system,
-// whose turn is the agent's own.
+// worksFor is the other side of the thread as somebody a turn works for, nil for a system or a
+// site, whose turn is the agent's own.
 func (r Request) worksFor() *types.WorkingFor {
 	switch r.Who {
 	case email.WhoOutsider:
@@ -143,7 +145,7 @@ func (r Request) metadata() map[string]string {
 	}
 	for key, value := range map[string]string{
 		whyField: string(r.Why), addressField: r.Address, nameField: r.Name, seatField: r.Seat,
-		accountField: r.Account, proofField: r.Proof, originalField: r.Original,
+		accountField: r.Account, proofField: r.Proof, originalField: r.Original, taskField: r.Task,
 	} {
 		if value != "" {
 			out[key] = value
@@ -188,8 +190,9 @@ func AboutOf(n *types.ExternalNotification) (About, bool) {
 
 // Stands is whether a turn is still to start for the wake, m being the email as the book has
 // it now. There is none for an email whose writer has got the fixed sentence, which nothing
-// goes after, or has waited so long that it is what they get next. And there is none for one
-// whose other words were written meanwhile or are wanted no longer.
+// goes after, or has waited so long that it is what they get next. There is none for one of a
+// site that a run took while it signed up there, or that the company lists no more. And there is
+// none for one whose other words were written meanwhile or are wanted no longer.
 //
 // The rows that m was read from can be a moment behind the wake. They count fewer rewrites
 // then, and the turn starts: one that was thrown away here would be told nobody again.
@@ -197,5 +200,5 @@ func (a About) Stands(m email.Message) bool {
 	if a.State == email.StateRewrite {
 		return m.Rewrites < a.Rewrites || m.Rewrites == a.Rewrites && m.State == a.State
 	}
-	return !m.Late && m.Reason != book.ReasonSentence
+	return !m.Late && !slices.Contains([]string{book.ReasonSentence, book.ReasonTaken, book.ReasonUnlisted}, m.Reason)
 }
