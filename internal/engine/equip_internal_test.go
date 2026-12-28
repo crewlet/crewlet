@@ -95,11 +95,11 @@ func TestSearchKnowledgeIsGatedOnConfigAndResolvedPerCall(t *testing.T) {
 	}
 
 	wired := &Company{Config: &config.Company{
-		Integrations: config.Integrations{Confluence: &config.Confluence{}},
+		Knowledge: config.Knowledge{Backend: "desk"},
 	}}
 	got := knowledgeSearch(&Engine{}, wired)
 	if got == nil {
-		t.Fatal("a company with a knowledge block got no search tool")
+		t.Fatal("a company whose pages are in a connected wiki got no search tool")
 	}
 	// With nothing started it answers CLOSED rather than panicking.
 	if got.CanSearch(nil, nil) {

@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"net/http"
-	"net/http/httptest"
 	"slices"
 	"testing"
 	"time"
@@ -33,36 +32,31 @@ func TestAListeningAssistantIsToldWhenAnApplyChangesItsTools(t *testing.T) {
 	t.Parallel()
 	n := bootUnconfigured(t, "a-test-token-long-enough-for-tier-a")
 	n.reconcile()
-	if err := n.settle(n.put(companyYAML + noKnowledgeYAML)); err != nil {
+	if err := n.settle(n.put(companyYAML)); err != nil {
 		t.Fatalf("the company: %v", err)
 	}
 	sess, changed := n.listen(t)
 	if listed := toolNames(t, sess); !slices.Contains(listed, builtin.CreateWorkItemTool) ||
-		slices.Contains(listed, builtin.SearchKnowledgeTool) {
-		t.Fatalf("the premise: a company with a tracker and no knowledge base is offered %v", listed)
-	}
-
-	wiki := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"results":[],"size":0}`))
-	}))
-	t.Cleanup(wiki.Close)
-	if err := n.settle(n.put(companyYAML + confluenceKnowledgeYAML(wiki.URL))); err != nil {
-		t.Fatalf("the knowledge base: %v", err)
-	}
-	told(t, changed, "the revision that added a knowledge base")
-	if listed := toolNames(t, sess); !slices.Contains(listed, builtin.SearchKnowledgeTool) {
-		t.Errorf("after the revision that added a knowledge base the assistant is offered %v, "+
-			"want %s among it", listed, builtin.SearchKnowledgeTool)
+		!slices.Contains(listed, builtin.SearchKnowledgeTool) {
+		t.Fatalf("the premise: a company with a tracker and a knowledge base is offered %v", listed)
 	}
 
 	if err := n.settle(n.put(companyYAML + noKnowledgeYAML)); err != nil {
-		t.Fatalf("the knowledge base retired: %v", err)
+		t.Fatalf("the knowledge base switched off: %v", err)
 	}
-	told(t, changed, "the revision that retired the knowledge base")
+	told(t, changed, "the revision that switched the knowledge base off")
 	if listed := toolNames(t, sess); slices.Contains(listed, builtin.SearchKnowledgeTool) {
-		t.Errorf("after the revision that retired the knowledge base the assistant is offered "+
+		t.Errorf("after the revision that switched the knowledge base off the assistant is offered "+
 			"%v, still with %s", listed, builtin.SearchKnowledgeTool)
+	}
+
+	if err := n.settle(n.put(companyYAML)); err != nil {
+		t.Fatalf("the knowledge base back on: %v", err)
+	}
+	told(t, changed, "the revision that brought the knowledge base back")
+	if listed := toolNames(t, sess); !slices.Contains(listed, builtin.SearchKnowledgeTool) {
+		t.Errorf("after the revision that brought the knowledge base back the assistant is offered %v, "+
+			"want %s among it", listed, builtin.SearchKnowledgeTool)
 	}
 }
 
@@ -71,20 +65,6 @@ func TestAListeningAssistantIsToldWhenAnApplyChangesItsTools(t *testing.T) {
 const noKnowledgeYAML = `knowledge:
   backend: none
 `
-
-// confluenceKnowledgeYAML keeps the company's knowledge base on the
-// Confluence at url, appended to [companyYAML]: an address nothing outside
-// this test serves is Data Center, which signs its deliveries, and the
-// credentials are literals so the node's searcher is built from the document
-// alone.
-func confluenceKnowledgeYAML(url string) string {
-	return `integrations:
-  confluence:
-    url: ` + url + `
-    token: a-confluence-token-for-the-org
-    webhook_secret: a-confluence-webhook-secret-long-enough
-`
-}
 
 // A PEER'S REBUILD REACHES AN ASSISTANT LISTENING HERE, through the engine's
 // own queue. An assistant's listing may reach any ingress node, so a node that
