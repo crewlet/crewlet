@@ -38,6 +38,12 @@ test("the shell carries no inline script or style", () => {
   for (const tag of shell.match(/<script\b[^>]*>/g) ?? []) expect(tag).toMatch(/\ssrc=/);
 });
 
+// SAFARI ON A PHONE MAKES A LINK OF WHATEVER LOOKS LIKE A PHONE NUMBER, in a stranger's email too,
+// whose words are text and nothing else. Mutation: drop the tag.
+test("no number in anybody's words becomes a link by itself", () => {
+  expect(shell).toContain('<meta name="format-detection" content="telephone=no" />');
+});
+
 // ITS OWN SHEET MUST STAND ALONE: nothing of the app's has arrived when it paints.
 test("the boot sheet needs nothing of the app's, and paints the design system's grounds", () => {
   const sheet = read("src/app/boot.css").replace(/\/\*[\s\S]*?\*\//g, "");

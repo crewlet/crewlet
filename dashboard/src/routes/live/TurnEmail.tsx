@@ -10,7 +10,7 @@ import type { PhaseRecord } from "~/lib/phases.ts";
 import { indexOrg } from "~/lib/seats.ts";
 import { useOrg } from "~/lib/store-hooks.ts";
 import { useViewer } from "~/lib/viewer.ts";
-import { mayReadMail } from "~/routes/agents/seat/profile.ts";
+import { useSeatMail } from "~/routes/agents/seat/mail/useSeatMail.ts";
 import { threadOfKey } from "~/routes/agents/seat/mail/words.ts";
 
 export function TurnEmail({
@@ -28,9 +28,9 @@ export function TurnEmail({
   const org = useOrg();
   const index = useMemo(() => indexOrg(org), [org]);
   const thread = trigger?.origin?.kind === "email" ? threadOfKey(conversation) : "";
-  // WHILE EMAIL IS OFF the tab is an administrator's alone (`useSeatMail`).
-  const there = viewer.admin || !!org?.services?.email;
-  if (!thread || !agent || !there || !mayReadMail(viewer, index, agent)) return null;
+  // LED THERE BY THE TAB'S OWN ANSWER, which is asked for no other turn.
+  const mail = useSeatMail(thread ? (index.byHandle.get(agent) ?? null) : null, viewer, index);
+  if (!mail.shown) return null;
   return (
     <a
       className="t-link"
