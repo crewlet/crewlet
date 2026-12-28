@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"net/netip"
-	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -19,6 +18,7 @@ import (
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
 	coordmem "github.com/crewlet/crewlet/internal/coord/memory"
+	"github.com/crewlet/crewlet/internal/programtest"
 	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
 	"github.com/crewlet/crewlet/internal/queue/memory"
 	"github.com/crewlet/crewlet/internal/sandbox"
@@ -663,7 +663,7 @@ func TestTheEnginesOwnPodsAreAsked(t *testing.T) {
 	cluster := kubetest.New(t)
 	cluster.Bin = t.TempDir()
 	// A git that has a connection, and says its request on it.
-	if err := os.WriteFile(filepath.Join(cluster.Bin, "git"), []byte("#!/bin/sh\necho 'packet: ls-remote> git-upload-pack /x' >&2\nexit 128\n"), 0o700); err != nil { //nolint:gosec // a program, which has to be one that runs
+	if err := programtest.WriteFile(filepath.Join(cluster.Bin, "git"), []byte("#!/bin/sh\necho 'packet: ls-remote> git-upload-pack /x' >&2\nexit 128\n"), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	inCluster := kubeAPI
