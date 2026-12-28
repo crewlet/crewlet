@@ -1038,6 +1038,48 @@ func TestAServerBehindARouterLearnsItsAddress(t *testing.T) {
 	})
 }
 
+// A VISIT THAT SAYS NO ADDRESS TAKES NONE AWAY, at port 25 as where the customers of others come: a
+// server that is busy says less, and this machine may fail in the middle of one. What was said
+// before holds until the next visit.
+//
+// Mutation: forget the address with a visit that says none, or before the one behind it.
+func TestAVisitThatSaysNoAddressTakesNoneAway(t *testing.T) {
+	t.Parallel()
+	for where, open := range map[string]bool{"at port 25": true, "where customers come": false} {
+		for why, silent := range map[string]func(*mailWorld){
+			"it says none":        func(o *mailWorld) { o.from = netip.MustParseAddr("10.0.0.7") },
+			"this machine failed": func(o *mailWorld) { o.unable = errors.New("no memory") },
+		} {
+			t.Run(where+", "+why, func(t *testing.T) {
+				t.Parallel()
+				synctest.Test(t, func(t *testing.T) {
+					e, o := aMailServer(t, coordmem.NewFleet(), "node-a")
+					o.is(func(o *mailWorld) { o.cards, o.out, o.takes = nil, open, time.Second })
+					e.startEmail(t.Context())
+					defer e.stopEmail()
+					for minute := range 5 * 60 { // in which there is a visit at 0, 61, 122, 183 and 244
+						o.is(func(o *mailWorld) {
+							if o.from, o.unable = mailOne, nil; minute/60%2 == 1 {
+								silent(o)
+							}
+						})
+						time.Sleep(time.Minute)
+						synctest.Wait()
+						if got := e.mailStatus().Address; got != mailOne.String() {
+							t.Fatalf("in minute %d the server says that it sends from %q", minute, got)
+						}
+					}
+					o.is(func(o *mailWorld) {
+						if n := len(o.met[witnessed[0]]) + len(o.met[customers[0]]); n != 5 {
+							t.Errorf("premise: there were %d visits, want five, two of them silent", n)
+						}
+					})
+				})
+			})
+		}
+	}
+}
+
 // NO ADDRESS THAT NOBODY OUTSIDE FINDS COUNTS, and every machine has one of those.
 //
 // Mutation: take every address of the cards.
