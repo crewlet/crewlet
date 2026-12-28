@@ -14,7 +14,7 @@ How to give your agents an email address each, in the order you do it. [Agents' 
 | Memory | 5 GiB for a server that does nothing but email, 12 GiB for one where agents work as well, both with models that run in Claude Code ([Memory lines](../reference/memory.md#every-line) says what the least is) |
 | Port 25 | open in both directions. [Many hosts](../concepts/email.md#port-25) open it only once you ask, and some never do |
 | Two models | that check every email, best from two makers |
-| Agents in containers | email is refused while an agent's commands can run on the engine's own machine (`direct`), and no server opens its door where they run in pods on Kubernetes |
+| Agents in containers | email is refused while an agent's commands can run on the engine's own machine (`direct`) |
 
 ## 1. Write the settings
 
@@ -57,6 +57,8 @@ Do this on the server that will take the email, as the user the engine runs as. 
    It says which good ones they would hold up, which bad ones they would let through, and what asking cost. Take another pair if you don't like what you see.
 
 ## 3. Get a server ready
+
+**On Kubernetes** [another list](../concepts/email.md#on-kubernetes) takes the place of this step and the next: a load balancer, a name for the way out, and a network policy that keeps the agents' pods from port 25.
 
 1. **Upgrade every node of the fleet first.** Then make this one a mail server: it needs the role [`mail`](../concepts/email.md#the-role) beside `data`. A node that lists no roles has it already.
 2. **Open port 25 inwards**, in the firewall of your host and in the server's own. No test of Crewlet can see whether it is open: [your first email](#8-write-the-first-email) shows it.
