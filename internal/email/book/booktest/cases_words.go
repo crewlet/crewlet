@@ -368,8 +368,9 @@ func aModelThatWorksAgainIsAskedAgain(w *world) {
 
 // A STRANGER'S EMAIL COSTS A FEW QUESTIONS A DAY, HOWEVER OFTEN HE BRINGS IT, also where it breaks
 // a model off each time or the second one can't be reached. It is one of his day, as any other
-// that a model was asked about. An outage says nothing of the email all the same: a server
-// that waits twice as long each time, as Postfix does, has it asked again each time.
+// that a model was asked about. An outage says nothing of the email all the same: it costs
+// one no more than half the time it lasted, and a server that waits twice as long each time, as
+// Postfix does, has it asked again each time.
 //
 // Mutation: rest after silence alone, count a model that broke off as a silent one, or rest
 // for as long as it was asked in vain and not for half of it.
@@ -406,14 +407,16 @@ func whatIsAskedInVainIsAskedLessAndLess(w *world) {
 			w.Errorf("%s: one email counts %d times", name, u.Used)
 		}
 
-		b := w.mail(from, "maya")
+		b, began := w.mail(from, "maya"), w.time()
 		vain(b)
 		for waited := 5 * time.Minute; waited < 6*time.Hour; waited *= 2 {
 			w.pass(waited)
 			if s := w.look(again(b)); !s.Rest.IsZero() {
 				w.Errorf("%s: a server that comes back after %s more hears that nobody asks until %s", name, waited, s.Rest)
 			}
-			vain(b)
+			if s := vain(b); s.Rest.Sub(w.time()) > w.time().Sub(began)/2 {
+				w.Errorf("%s: an outage of %s costs an email %s more", name, w.time().Sub(began), s.Rest.Sub(w.time()))
+			}
 		}
 		for range 4 {
 			vain(w.mail(from, "maya"))

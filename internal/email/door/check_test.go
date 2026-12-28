@@ -277,18 +277,19 @@ func TestACheckHasAnEndOfItsOwn(t *testing.T) {
 
 // TestAModelThatSaidNothingIsCounted: the book learns that the models were asked in vain,
 // once for a check however many waited for it, and lets the email rest after the third. So
-// it is where that came as an error, but not where one broke off or none could be asked.
+// it is where that came as an error. One that broke off lets it rest too, for a while, and
+// one that nobody could ask doesn't.
 func TestAModelThatSaidNothingIsCounted(t *testing.T) {
 	for _, c := range []struct {
 		what  string
 		looks []email.Look
 		err   error
-		rests bool
+		asked int // of three times and then twice at once
 	}{
-		{"no word", []email.Look{{Entry: "strong"}}, nil, true},
-		{"no word, and an error", []email.Look{{Entry: "strong"}}, errSilent, true},
-		{"it broke off", []email.Look{{Entry: "strong", Broke: true}}, errSilent, false},
-		{"nobody could be asked", nil, errSilent, false},
+		{"no word", []email.Look{{Entry: "strong"}}, nil, 3},
+		{"no word, and an error", []email.Look{{Entry: "strong"}}, errSilent, 3},
+		{"it broke off", []email.Look{{Entry: "strong", Broke: true}}, errSilent, 4},
+		{"nobody could be asked", nil, errSilent, 5},
 	} {
 		t.Run(c.what, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
@@ -308,9 +309,12 @@ func TestAModelThatSaidNothingIsCounted(t *testing.T) {
 					}
 					time.Sleep(time.Minute << try) // as a server does that waits twice as long each time
 				}
-				w.hears((<-comes(d, letterTo("maya"))).Answer, LaterWord)
-				if n := w.times("in"); (n == 3) != c.rests {
-					t.Errorf("the fourth time the models were asked %d times", n)
+				for range 2 {
+					w.hears((<-comes(d, letterTo("maya"))).Answer, LaterWord)
+					synctest.Wait()
+				}
+				if n := w.times("in"); n != c.asked {
+					t.Errorf("with two more at once the models were asked %d times, want %d", n, c.asked)
 				}
 				time.Sleep(7 * time.Hour)
 				w.in = nil
