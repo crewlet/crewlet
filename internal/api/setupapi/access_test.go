@@ -488,9 +488,10 @@ func TestWhoAnAgentWorksAsIsSavedWhereNothingIsHandedIn(t *testing.T) {
 	if res := put(jane, as("company")); res.Code != http.StatusBadRequest || !strings.Contains(res.Body.String(), "is not set by a save") {
 		t.Errorf("where a person hands an identity in, a save of one = %d %s", res.Code, res.Body)
 	}
+	s.seedDocument(t, strings.Replace(robotsCompany, robotsDigest, sharedDigest, 1))
 	s.access.options = slices.Clone(robotsOptions)
 	s.access.options[0].Identity, s.access.options[0].OwnUnavailable = seataccess.IdentityOwn, "Acme has no seat left"
-	for identity, said := range map[string]string{"mine": "identity is own or company", "own": "Acme has no seat left"} {
+	for identity, said := range map[string]string{"mine": "Identity is own or company", "own": "Acme has no seat left"} {
 		if res := put(jane, as(identity)); res.Code != http.StatusBadRequest || !strings.Contains(res.Body.String(), said) {
 			t.Errorf("a save of %q = %d %s, want %q", identity, res.Code, res.Body, said)
 		}
