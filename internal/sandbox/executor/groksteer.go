@@ -160,7 +160,7 @@ func grokHooks(paths Paths, notes, loads, hold bool, turnCap int, skills []sandb
 		}
 		timeout := grokHookTimeout
 		if asks {
-			command = append(append(command, hookHoldArgs(paths, true)...),
+			command = append(append(command, hookHoldArgs(paths)...),
 				hookCapArgs(turnCap, "-daemon-start", paths.GrokDaemonStart(), "-daemon-logs", paths.GrokDaemonLogs(),
 					"-home", paths.Home)...)
 			timeout = hookHoldSeconds

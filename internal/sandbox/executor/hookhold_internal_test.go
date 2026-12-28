@@ -133,6 +133,9 @@ func TestAStopHookThatAsksOutlastsTheLongestHold(t *testing.T) {
 			t.Fatalf("the Stop hooks are %+v, want one under %d s", events.Stop, hookHoldSeconds)
 		}
 		asks(t, "Antigravity", events.Stop[0].Command)
+		if ended := "'-ended' '" + paths.HoldEnded() + "'"; !strings.Contains(events.Stop[0].Command, ended) {
+			t.Errorf("the Stop hook %q marks no end, by which agy's script ends a run a message waits in", events.Stop[0].Command)
+		}
 		for _, h := range events.PreInvocation {
 			if h.Timeout != agyHookTimeout {
 				t.Errorf("a PreInvocation hook's limit is %d s, want %d", h.Timeout, agyHookTimeout)

@@ -1102,7 +1102,7 @@ func museAsks(req sandbox.RunRequest, paths Paths) []string {
 	if req.Hold == "" {
 		return nil
 	}
-	return append(append(hookHoldArgs(paths, true), "-pointer", paths.CountRecord(),
+	return append(append(hookHoldArgs(paths), "-pointer", paths.CountRecord(),
 		"-report", Muse{}.Output(paths).Stdout),
 		hookCapArgs(req.Limits.MaxTurns, "-children", paths.MuseChildRecords())...)
 }
