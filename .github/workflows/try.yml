@@ -14,9 +14,11 @@ jobs:
       fail-fast: false
       matrix:
         what:
-          - 'part ./internal/engine 2 4'
-          - 'race ./internal/engine TestNoBeatAnswers 25'
-          - 'race ./internal/engine TestNoBeatAnswers|TestALogWrittenOn|TestANodesSnapshot|TestASnapshot|TestAnOwnSnapshot|TestOnlyTheLog 6'
+          - 'race ./internal/engine TestNoBeatAnswers 5'
+          - 'brkset q47-taken-back-too-soon'
+          - 'suite ./internal/statelog'
+          - 'race ./internal/engine TestALogWrittenOn|TestANodesSnapshot|TestASnapshot|TestAnOwnSnapshot|TestOnlyTheLog|TestANodeOnABroker|TestANodeThatWrote|TestARestore|TestAdoptSnapshot|TestAnAnswerEnds|TestAStoppedNode|TestANodeKilled|TestEveryRegisteredLog 1'
+          - 'lint ./internal/engine ./internal/statelog ./internal/chatlet'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -25,7 +27,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: tree
-          ref: a2bdb1753577f5faa01bd7a58a88cbb87dd9dd13
+          ref: c4bbb2944252429c9818e9c919e342b8a2a5c1df
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
