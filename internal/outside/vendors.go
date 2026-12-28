@@ -22,9 +22,6 @@ const (
 	GoogleCloudCredentialURL = GoogleCloudConsoleURL + "apis/credentials"
 	GoogleCloudAudienceURL   = GoogleCloudConsoleURL + "auth/audience"
 
-	AWSConsoleURL = "https://console.aws.amazon.com/"
-	AWSStacksURL  = AWSConsoleURL + "cloudformation/home"
-
 	AtlassianAdminURL     = "https://admin.atlassian.com"
 	AtlassianAPIKeysURL   = AtlassianAdminURL + "/o/{org_id}/api-keys"
 	AtlassianProfileURL   = "https://id.atlassian.com/manage-profile/profile-and-visibility"
@@ -47,7 +44,7 @@ const (
 // every package's init (cmd/crewlet's TestTheHookPaysLittleForTheEnginesInit).
 type grammars struct {
 	digits, packageName, gcpProject, slug, hex32, hostname, orgID, ghLogin,
-	repo, consolePath, awsRegion, scSite *regexp.Regexp
+	repo, consolePath, scSite *regexp.Regexp
 }
 
 func compileGrammars() grammars {
@@ -64,7 +61,6 @@ func compileGrammars() grammars {
 		// starts with a dot, so neither `.` nor `..` can be one.
 		repo:        regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9_-][A-Za-z0-9._-]{0,99}$`),
 		consolePath: regexp.MustCompile(`^[0-9]{1,25}/app/[0-9]{1,25}$`),
-		awsRegion:   regexp.MustCompile(`^[a-z]{2}(?:-gov|-iso[a-z]?)?-[a-z]+-[0-9]$`),
 		scSite:      regexp.MustCompile(`^(?:sc-domain:[a-z0-9.-]{1,253}|https?://[a-z0-9.-]{1,253}(?::[0-9]{1,5})?/[^?#\s]*)$`),
 	}
 }
@@ -209,30 +205,6 @@ var vendors = sync.OnceValue(func() Set {
 				}
 				out["repo"] = each(nil, out["repo"])
 				return out
-			},
-		},
-		{
-			Kind: "aws", Hosts: []string{"console.aws.amazon.com"},
-			Params: map[string]Param{"region": {Pattern: g.awsRegion, Host: true, HostSuffix: ".console.aws.amazon.com"}},
-			Roots: []Root{
-				{ID: "home", Label: []string{"AWS Management Console"}, URL: AWSConsoleURL},
-				{ID: "console", Label: []string{"AWS"}, URL: AWSConsoleURL, Tail: true},
-				{ID: "regional", Label: []string{"AWS", "{region}"}, URL: "https://{region}.console.aws.amazon.com/",
-					Tail: true},
-			},
-			Places: []Place{
-				{ID: "stacks", Root: "console", Tail: "cloudformation/home", Label: []string{"AWS", "CloudFormation", "Stacks"}},
-				{ID: "iam", Root: "console", Tail: "iam/home", Label: []string{"AWS", "IAM"}},
-				{ID: "roles_anywhere", Root: "console", Tail: "rolesanywhere/home",
-					Label: []string{"AWS", "IAM Roles Anywhere"}},
-				{ID: "cloudshell", Root: "regional", Tail: "cloudshell/home", Label: []string{"AWS", "{region}", "CloudShell"}},
-			},
-			Deny: []string{"oauth", "signin", "logout"},
-			Values: func(c *config.Company, deref func(string) string) Values {
-				if c == nil || c.Integrations.AWS == nil || c.Integrations.AWS.Provisioning == nil {
-					return Values{}
-				}
-				return Values{"region": one(deref, c.Integrations.AWS.Provisioning.HomeRegion)}
 			},
 		},
 		{

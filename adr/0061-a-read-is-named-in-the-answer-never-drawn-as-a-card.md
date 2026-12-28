@@ -310,8 +310,8 @@ root's declared query is filled from bound values only (the Google Cloud
 console's `?project=`). Each vendor declares the tails it refuses: sign-in,
 consent, install, download and off-host redirects, refused wherever such a
 run of segments reaches into the path. A host the company configures (a
-self-hosted code host, a Jira or Confluence site, the
-AWS home region's console) joins that vendor's hosts for that company alone. Places stay as shortcuts
+self-hosted code host, a Jira or Confluence site)
+joins that vendor's hosts for that company alone. Places stay as shortcuts
 that give a path its vendor's words. The model reads the label, the host and
 its own path; the label is built only from the root's words, the bound values
 and the path, and the card marks a composed page "Page at <host>" so it reads

@@ -13,7 +13,6 @@ import (
 	_ "github.com/crewlet/crewlet/internal/adsense"
 	_ "github.com/crewlet/crewlet/internal/appleads"
 	_ "github.com/crewlet/crewlet/internal/atlassian/agentaccess"
-	_ "github.com/crewlet/crewlet/internal/aws"
 	_ "github.com/crewlet/crewlet/internal/github"
 	_ "github.com/crewlet/crewlet/internal/googleads"
 	_ "github.com/crewlet/crewlet/internal/googleanalytics"

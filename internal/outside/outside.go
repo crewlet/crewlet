@@ -96,9 +96,6 @@ type Param struct {
 	// company configured (a self-hosted server); it fills an address's host
 	// and joins the vendor's hosts for that company.
 	Host bool
-	// HostSuffix, for a Host parameter, follows the value in the host it
-	// names ("us-east-1" opens "us-east-1.console.aws.amazon.com").
-	HostSuffix string
 	// Pair, where set, is the parameter this one's values stand beside,
 	// index for index: the value taken is the one beside Pair's chosen value.
 	Pair string
@@ -456,8 +453,8 @@ func (v Vendor) hostsFor(values Values) []string {
 			continue
 		}
 		for _, h := range values[name] {
-			if g.check(h) == nil && !slices.Contains(out, h+g.HostSuffix) {
-				out = append(out, h+g.HostSuffix)
+			if g.check(h) == nil && !slices.Contains(out, h) {
+				out = append(out, h)
 			}
 		}
 	}

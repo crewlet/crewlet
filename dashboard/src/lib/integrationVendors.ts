@@ -13,7 +13,6 @@ export const INTEGRATION_VENDORS: Record<keyof typeof INTEGRATION_TOOLS, Vendor>
   meta_ads: "meta-ads",
   apple_ads: "apple-ads",
   google_play: "google-play",
-  aws: "aws",
   google_cloud: "google-cloud",
   ssh: "ssh",
   google_analytics: "google-analytics",

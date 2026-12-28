@@ -344,17 +344,8 @@ func (s Sources) integrations(ctx context.Context, _ Params) (any, error) {
 				"cloud_path": "/webhooks/confluence/{event}",
 			})
 	}
-	if in.AWS != nil {
-		// NOTHING INBOUND: the row names the stack, by its short name and
-		// home Region, which every name in the account carries.
-		var slug, region string
-		if in.AWS.Provisioning != nil {
-			slug, region = in.AWS.Provisioning.Slug, in.AWS.Provisioning.HomeRegion
-		}
-		add("aws", in.AWS.Enabled, nil, map[string]any{"slug": slug, "home_region": region})
-	}
 	if in.GoogleCloud.Started() {
-		// PROVISIONING ALONE, like AWS's: nothing arrives from Google, so
+		// PROVISIONING ALONE: nothing arrives from Google, so
 		// there is no delivery secret. The identity project, which holds
 		// every agent's account, is what the row names.
 		var project string

@@ -30,7 +30,10 @@ type Passed struct {
 	Where map[string]string
 
 	Header http.Header
-	Body   []byte
+
+	// Body is what is sent but for the files in it, each of which has its place there.
+	Body  []byte
+	Files []Placed
 
 	// Writing is asked before a request leaves that may change something at the
 	// vendor, and an error from it keeps the request here. Nil lets each leave.
@@ -89,14 +92,26 @@ func (c *Caller) pass(ctx context.Context, r Passed, passed bool) (*Answer, erro
 		return nil, err
 	}
 	company := c.values(ctx, nil, For{Agent: r.Agent, brought: r.Brought})
-	writes := c.def.Writes(module.Sent{Method: r.Method, URL: u, Body: r.Body}, company)
+	// A FILE IS GIVEN TO THE VENDOR, whatever the definition says of such a request.
+	writes := len(r.Files) > 0 || c.def.Writes(module.Sent{Method: r.Method, URL: u, Body: r.Body}, company)
 	if writes && r.Writing != nil {
 		if err = r.Writing(); err != nil {
 			return nil, err
 		}
 	}
 	o := outgoing{method: r.Method, shown: shown(u, r.Quiet), account: c.account(r.As, r.Agent), writes: writes}
-	return c.send(ctx, o, func() (*prepared, error) { return c.countersign(ctx, r, u, given, o, passed) })
+	done := func() {}
+	defer func() { done() }()
+	return c.send(ctx, o, func() (*prepared, error) {
+		if len(r.Files) > 0 { // Read once: another try sends the same.
+			body, sent, err := r.whole(ctx)
+			if err != nil {
+				return nil, err
+			}
+			r.Body, r.Files, done = body, nil, sent
+		}
+		return c.countersign(ctx, r, u, given, o, passed)
+	})
 }
 
 // Show is r as [Caller.Make] would send it, and sends nothing. Its error is a request that
@@ -111,7 +126,8 @@ func (c *Caller) Show(ctx context.Context, r Passed) (*Drawn, error) {
 			return nil, err
 		}
 	}
-	d := &Drawn{Method: r.Method, Address: u.String(), As: r.As, Where: r.Where, Own: c.SignsForAgent(r.As), Header: map[string]string{}, Body: legible(r.Body)}
+	d := &Drawn{Method: r.Method, Address: u.String(), As: r.As, Where: r.Where, Own: c.SignsForAgent(r.As), Header: map[string]string{},
+		Body: r.drawn(), Files: r.Files}
 	for name := range r.Header {
 		d.Header[name] = r.Header.Get(name)
 	}
@@ -140,6 +156,14 @@ func (c *Caller) judge(ctx context.Context, r Passed) (u *url.URL, given bool, e
 		return nil, false, unsent("the request goes out as %q, which signs with an agent's own, and names no agent", r.As)
 	case a != nil && len(a.Form)+len(a.JSON) > 0 && (r.Method == http.MethodGet || r.Method == http.MethodHead):
 		return nil, false, unsent("the request goes out as %q, which adds to a body, and a %s has none", r.As, r.Method)
+	case a != nil && len(a.Form)+len(a.JSON) > 0 && len(r.Files) > 0:
+		return nil, false, unsent("the request goes out as %q, which adds to a body, and to none with a file in it", r.As)
+	}
+	var files int64
+	for _, f := range r.Files {
+		if files += f.Size; files > MaxFileBytes {
+			return nil, false, unsent("the request has files of more than %d MiB together", MaxFileBytes>>20)
+		}
 	}
 	for name, all := range r.Header {
 		if fault := module.HeaderFault(name); fault != "" {

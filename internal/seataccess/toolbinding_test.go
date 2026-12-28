@@ -4,7 +4,6 @@ import (
 	"slices"
 	"testing"
 
-	_ "github.com/crewlet/crewlet/internal/aws"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/github"
 	"github.com/crewlet/crewlet/internal/googlecloud"
@@ -132,7 +131,7 @@ func TestEveryLaneAServerReadsNamesItsEntry(t *testing.T) {
 		seataccess.LaneGitHub: "github", robots: "",
 		seataccess.LaneSlack: "slack",
 		seataccess.LaneJira:  "atlassian", seataccess.LaneConfluence: "atlassian",
-		seataccess.LaneAWS: "aws", seataccess.LaneSSH: "", seataccess.LaneGoogleCloud: "google-cloud-monitoring",
+		seataccess.LaneSSH: "", seataccess.LaneGoogleCloud: "google-cloud-monitoring",
 	} {
 		if got := seataccess.ToolServerOf(&config.Company{}, lane); got != want {
 			t.Errorf("%s: %q, want %q", lane, got, want)

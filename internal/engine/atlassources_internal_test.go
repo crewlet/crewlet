@@ -60,8 +60,8 @@ func TestAnAtlasSourceReportReadsNoSourcesMisses(t *testing.T) {
 	t.Parallel()
 	fleet := &missesRefused{innerFleet: coordmemory.NewFleet()}
 	cfg := &config.Company{Name: "acme"}
-	cfg.Integrations.AWS = &config.AWS{Enabled: true, Provisioning: &config.AWSProvisioning{
-		Slug: "acme", HomeRegion: "us-east-2", Connection: awsConnection, AtlasRead: true}}
+	cfg.Integrations.GoogleCloud = &config.GoogleCloud{Enabled: true,
+		Provisioning: &config.GoogleCloudProvisioning{IdentityProject: "acme-crewlet-id", AtlasRead: true}}
 	e := &Engine{backends: &Backends{Fleet: fleet}}
 	e.epoch.current.Store(&Company{Config: cfg})
 	store, err := e.AtlasSourceStore()
@@ -69,7 +69,7 @@ func TestAnAtlasSourceReportReadsNoSourcesMisses(t *testing.T) {
 		t.Fatal(err)
 	}
 	at := time.Date(2026, 11, 23, 9, 0, 0, 0, time.UTC)
-	if err := store.Save(t.Context(), collect.Status{Kind: integration.KindAWS, LastAttemptAt: at,
+	if err := store.Save(t.Context(), collect.Status{Kind: integration.KindGoogleCloud, LastAttemptAt: at,
 		Completed: true, LastCompleteAt: at, Missed: 3}); err != nil {
 		t.Fatal(err)
 	}
@@ -77,9 +77,9 @@ func TestAnAtlasSourceReportReadsNoSourcesMisses(t *testing.T) {
 	if err != nil || !running {
 		t.Fatalf("the report = %v, %v", running, err)
 	}
-	i := slices.IndexFunc(report.Sources, func(s collect.Standing) bool { return s.Kind == integration.KindAWS })
+	i := slices.IndexFunc(report.Sources, func(s collect.Standing) bool { return s.Kind == integration.KindGoogleCloud })
 	if i < 0 || report.Sources[i].Missing != 3 {
-		t.Errorf("the report = %+v, want aws missing its three", report.Sources)
+		t.Errorf("the report = %+v, want google_cloud missing its three", report.Sources)
 	}
 	if n := fleet.asked.Load(); n != 0 {
 		t.Errorf("the report asked the store for a source's misses %d times, want none", n)

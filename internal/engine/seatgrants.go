@@ -196,6 +196,11 @@ func (d grantDesk) Company() *config.Company {
 	return nil
 }
 
+// FleetCompany implements builtin.GrantDesk.
+func (d grantDesk) FleetCompany(ctx context.Context) (*config.Company, error) {
+	return d.e.FleetCompany(ctx)
+}
+
 // Fleet implements builtin.GrantDesk: the engine's fleet clock.
 func (d grantDesk) Fleet() fleettime.Clock { return d.e.FleetTime() }
 
