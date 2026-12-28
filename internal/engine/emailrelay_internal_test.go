@@ -294,18 +294,21 @@ func TestARelayThatTakesNoLoginEndsNoEmail(t *testing.T) {
 			all = append(all, words)
 		}
 		w.bookPasses(3 * 24 * time.Hour)
-		tried := 0
+		claimed, heard := 0, 0
 		for _, m := range w.changes.rows() {
 			if m.State != email.StateWaiting && m.State != email.StateChecking {
 				t.Errorf("an email is %q for %q", m.State, m.Reason)
 			}
-			if m.Tries > 1 || m.Tries == 1 && !strings.Contains(m.Reason, "refuses the login (535 5.7.8)") {
+			// One that was claimed as another heard the no never got to the relay, and has no reason.
+			if m.Tries > 1 || m.Reason != "" && !strings.Contains(m.Reason, "refuses the login (535 5.7.8)") {
 				t.Errorf("after %d tries an email waits for %q", m.Tries, m.Reason)
 			}
-			tried += m.Tries
+			if claimed += m.Tries; m.Reason != "" {
+				heard++
+			}
 		}
-		if tried == 0 || tried > emailToAnybody {
-			t.Errorf("%d of %d emails were tried, want those that were under way at the first no", tried, len(all))
+		if heard == 0 || claimed > emailToAnybody {
+			t.Errorf("of %d emails %d were claimed and %d heard the no, want those that were under way at the first one", len(all), claimed, heard)
 		}
 		knowsPassword(e, "correct horse")
 		for range 5 {
