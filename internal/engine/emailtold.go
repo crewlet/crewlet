@@ -37,8 +37,8 @@ type emailTold struct {
 	// came from the internet, and first and last when. met is when that one came.
 	hidden           int
 	first, last, met time.Time
-	// past is what got past the lock of a process that opens emails, by the last trial of it, ""
-	// for nothing.
+	// past is what got past the lock of a process that opens emails, "" once a trial has shown
+	// that it holds.
 	past string
 }
 
@@ -70,7 +70,7 @@ func (t *emailTold) hides() (clients int, since time.Duration) {
 	return t.hidden, time.Since(t.first)
 }
 
-// gotPast keeps what got past the lock.
+// gotPast keeps what got past the lock, "" for nothing.
 func (t *emailTold) gotPast(what string) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -104,11 +104,9 @@ func (e *Engine) emailDoorReading(ctx context.Context, out *statelog.Reading) {
 		out.EmailHidden, out.EmailHiddenFor = told.hides()
 		return
 	}
-	if emailAnswer(own.Tests, emailLockTest).Answer == coord.MailNo {
-		told.mu.Lock()
-		out.EmailLockOpen = told.past
-		told.mu.Unlock()
-	}
+	told.mu.Lock()
+	out.EmailLockOpen = told.past
+	told.mu.Unlock()
 	// WHERE THE OTHERS CAN'T BE READ nothing is known that wasn't, so what stood goes on.
 	leases, records, err := e.statusListings(ctx, coord.NodeStatusRead{Mail: true})
 	taken, meant := false, false

@@ -247,6 +247,10 @@ func TestAnOpenTryShutsTheDoor(t *testing.T) {
 	if got.Answer != coord.MailNo || !strings.Contains(got.Said, past) || told() != past {
 		t.Errorf("the lock says %+v, and an operator is told %q", got, told())
 	}
+	r.e.foundEmailTest(t.Context(), emailLockTest, r.e.emailLockSays(context.DeadlineExceeded))
+	if r.e.emailDoorOpen() || told() != past {
+		t.Errorf("a trial without an end has the door open %v, and an operator is told %q", r.e.emailDoorOpen(), told())
+	}
 	waitFor(t, "the port to shut", r.isShut)
 	r.e.foundEmailTest(t.Context(), emailLockTest, r.e.emailLockSays(nil))
 	r.opened(2)
@@ -256,13 +260,16 @@ func TestAnOpenTryShutsTheDoor(t *testing.T) {
 }
 
 // EACH END OF A TRIAL SAYS WHAT IT IS ABOUT. A machine that has no such lock says so in one sentence, with
-// the two places that have one, and a trial that came to no end, or for which the disk had no room,
-// is no word about the lock.
+// the two places that have one. A trial that came to no end, or for which the disk had no room, is no
+// word about the lock, so what an operator was told of one that is open stands until a trial has
+// shown that it holds.
 //
-// Mutation: take any error for a lock that is open, or for no answer.
+// Mutations, each red: take any error for a lock that is open, or for no answer; end the alarm with a
+// trial that shows nothing.
 func TestWhatATrialOfTheLockSays(t *testing.T) {
 	t.Parallel()
 	e := emailNode(coordmem.NewFleet(), "node-a", nil)
+	const before = "it could read a file (Linux 6.1.0)"
 	for name, tc := range map[string]struct {
 		err    error
 		answer coord.MailAnswer
@@ -273,11 +280,12 @@ func TestWhatATrialOfTheLockSays(t *testing.T) {
 		"it does not": {fmt.Errorf("mailserver: a trial: %w: it could start a program (Linux 7.0.0-44-generic)", walled.ErrNotHeld), coord.MailNo,
 			[]string{"it could start a program (Linux 7.0.0-44-generic).", "another server"}, "it could start a program (Linux 7.0.0-44-generic)"},
 		"there is none": {fmt.Errorf("mailserver: %w: it needs Linux, and this is darwin", walled.ErrNoLock), coord.MailNo,
-			[]string{"it needs Linux, and this is darwin.", "a Linux server", "Kubernetes"}, ""},
-		"no room for it": {fmt.Errorf("a trial: %w: 512.0 MiB are free", mailserver.ErrNoRoom), coord.MailCantTell, []string{"`room`"}, ""},
-		"no end":         {fmt.Errorf("a trial: %w", context.DeadlineExceeded), coord.MailCantTell, []string{"within a minute"}, ""},
-		"something else": {errors.New("the proof says nothing"), coord.MailNo, []string{"the proof says nothing."}, ""},
+			[]string{"it needs Linux, and this is darwin.", "a Linux server", "Kubernetes"}, before},
+		"no room for it": {fmt.Errorf("a trial: %w: 512.0 MiB are free", mailserver.ErrNoRoom), coord.MailCantTell, []string{"`room`"}, before},
+		"no end":         {fmt.Errorf("a trial: %w", context.DeadlineExceeded), coord.MailCantTell, []string{"within a minute"}, before},
+		"something else": {errors.New("the proof says nothing"), coord.MailNo, []string{"the proof says nothing."}, before},
 	} {
+		e.email.told.past = before
 		got := e.emailLockSays(tc.err)
 		if got.Answer != tc.answer || len(got.Said) > coord.MaxMailSaidBytes || !strings.HasSuffix(got.Said, ".") {
 			t.Errorf("%s: %+v, want %s in a sentence", name, got, tc.answer)

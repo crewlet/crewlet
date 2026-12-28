@@ -86,16 +86,17 @@ func (e *Engine) emailNotHeld(err error) {
 	e.foundEmailTest(context.Background(), emailLockTest, e.emailLockSays(err))
 }
 
-// emailLockSays is what the test `lock` says of err.
+// emailLockSays is what the test `lock` says of err. WHAT GOT PAST THE LOCK STANDS until a trial shows
+// that it holds, for whoever hears of it: one that came to no end shows nothing.
 func (e *Engine) emailLockSays(err error) coord.MailTest {
-	past := ""
-	defer func() { e.email.told.gotPast(past) }()
 	switch {
 	case err == nil:
+		e.email.told.gotPast("")
 		return coord.MailTest{Answer: coord.MailYes, Said: "An email of Crewlet's own was taken, proven and read here, in processes that " +
 			"reach no file, no other program and nobody on the network."}
 	case errors.Is(err, walled.ErrNotHeld):
-		past = behind(err, walled.ErrNotHeld)
+		past := behind(err, walled.ErrNotHeld)
+		e.email.told.gotPast(past)
 		return refuses("A process that opens emails got past its lock on this server: %s. None is opened here until the lock holds: upgrade "+
 			"this server's Linux, or have another server take the email.", past)
 	case errors.Is(err, walled.ErrNoLock):
