@@ -15,7 +15,6 @@ import (
 // healthy integration over deliveries that go nowhere.
 func TestEverySurfaceDeclaresWhoOwnsItsAddress(t *testing.T) {
 	want := map[integration.Kind]integration.Ingress{
-		integration.KindGitHub:          integration.IngressEngine,
 		integration.KindJira:            integration.IngressEngine,
 		integration.KindConfluence:      integration.IngressEngine,
 		integration.KindSlack:           integration.IngressOperator,

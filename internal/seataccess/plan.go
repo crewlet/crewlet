@@ -129,8 +129,8 @@ func walk(
 		gone = gone || in.Have[lane].CredentialGone
 	}
 	if cred == nil && !gone {
-		// A CREDENTIAL SEALED OUTSIDE THE SYNC (a GitHub App's key from the
-		// manifest route, a Slack bot token from the install landing) is the
+		// A CREDENTIAL SEALED OUTSIDE THE SYNC (a Slack bot
+		// token from the install landing) is the
 		// account's all the same, and is never minted over.
 		for _, lane := range lanes {
 			if c := in.Have[lane].Credential; c != nil && in.Have[lane].Exists {

@@ -8,7 +8,7 @@
 // anything that runs script on its origin acts with that session: the cookie
 // is HttpOnly, so a script cannot read it, but every request it makes carries
 // it. And the engine serves other HTML than the dashboard shell: the pages
-// somebody lands on from GitHub, Slack or an MCP server's sign-in, which are
+// somebody lands on from Slack or an MCP server's sign-in, which are
 // unauthenticated and render values an arriving browser supplies, and the page
 // of a node that doesn't serve the dashboard. While one listener serves
 // everything they share the dashboard's origin; with a public listener
@@ -96,13 +96,9 @@ import (
 //     relative URL.
 const Dashboard = "default-src 'self'; script-src 'self'; style-src 'self'; " +
 	"img-src 'self' data: blob:; font-src 'self'; connect-src 'self'; object-src 'none'; " +
-	// form-action is 'self' AND https:, and the https: is load bearing:
-	// creating a seat's GitHub App posts a manifest form from the dashboard
-	// (`postManifest`) to a host that is github.com or a GitHub Enterprise base
-	// the company configures, so no static list names it. Browsers enforce
-	// form-action on a form submitted into a new tab too, so 'self' alone makes
-	// the button do nothing.
-	"base-uri 'none'; frame-ancestors 'none'; form-action 'self' https:; " +
+	// A form that posts to a vendor is a trip's own page, with a policy of its
+	// own (internal/api/trips), so the dashboard's never leave this origin.
+	"base-uri 'none'; frame-ancestors 'none'; form-action 'self'; " +
 	// TRUSTED TYPES ARE ENFORCED, WITH ONE POLICY: every string handed to a markup
 	// or script sink throws. The one policy that may be made blesses the address
 	// of the dashboard's own service worker, whatever it is asked, and no other

@@ -112,9 +112,8 @@ const (
 	// asked to, over less than the whole of what it could reach.
 	//
 	// THE MILDEST ADVISORY: a DECISION already taken, reported so nobody infers
-	// it from silence. GitHub is the case: agents each carrying their own app
-	// hear only of the repositories those apps are installed on, as the setup
-	// form recommends. The alternatives are wrong: ingress_blocked reads as
+	// it from silence. A code host is the case: agents each carrying their own app
+	// hear only of the repositories those apps are installed on. The alternatives are wrong: ingress_blocked reads as
 	// Action required over agents receiving events well, and a note the card
 	// does not render tells nobody what the integration sees.
 	FindingCoveragePartial FindingKind = "coverage_partial"
@@ -275,7 +274,7 @@ func (f FindingKind) Verdict() (Phase, Actor) {
 		// asked; the operator's because widening it is a choice in this
 		// company's own configuration, not a grant somebody at the
 		// third-party app has to make. Reported as the admin's it would
-		// have sent a person to GitHub to fix a decision taken here.
+		// have sent a person to the app to fix a decision taken here.
 		return PhaseReady, ActorOperator
 	default:
 		// A kind this build does not know is reported as degraded rather
@@ -361,7 +360,7 @@ type Finding struct {
 	// directory says somebody is waiting.
 	Seat bool `json:"seat,omitempty"`
 	// Title is the finding's lead: a few words naming it, which a reader
-	// scans before the sentence ("GitHub can't reach this engine").
+	// scans before the sentence ("Jira can't reach this engine").
 	//
 	// A FIELD OF ITS OWN, so a list can set it in bold ahead of [Detail]
 	// without reading the sentence apart in the client. Set on every
@@ -375,10 +374,10 @@ type Finding struct {
 	// which things it is about is [Subjects] — three slots because a reader
 	// wants them in three different moments, and one string cannot be laid
 	// out. Glued together they read as the measured wall this split:
-	// "1 agent(s) have no GitHub App of their own, so nothing they do on
-	// GitHub is theirs: sre-lead. Create one per agent from the Integrations
-	// screen — GitHub offers no API for it, so it is a click there and
-	// nothing else can do it."
+	// "1 agent(s) have no app of their own, so nothing they do there is
+	// theirs: sre-lead. Create one per agent from the Integrations screen —
+	// there is no API for it, so it is a click there and nothing else can do
+	// it."
 	Detail string `json:"detail,omitempty"`
 	// Remedy is what to do about it — one sentence, imperative, addressed
 	// to the same actor.

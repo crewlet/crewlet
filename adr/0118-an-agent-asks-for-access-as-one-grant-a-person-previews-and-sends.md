@@ -15,7 +15,6 @@
   - `internal/agent/builtin.TestAGrantIsAnsweredOnlyOnceItsAskerHoldsIt`
   - `internal/advisor.TestTheAccessCatalogueIsWhatASeatCanHold`
   - `internal/advisor.TestAGrantHoldsAtItsLevelAndBringsWhatItNeeds`
-  - `internal/github.TestEveryNeedIsAPermissionASeatCanHold`
   - `internal/seataccess.TestWhatAPermissionNeedsIsFollowedToItsEnd`
   - `internal/agent/builtin.TestRequestAccessOffersWhatASeatCanHoldAndWhereItIsSet`
   - `internal/agent/builtin.TestChoosingARequestsGrantSavesItBeforeTheAnswer`

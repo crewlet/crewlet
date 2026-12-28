@@ -31,10 +31,10 @@ func atlasEntry(id, kind, key, name, state string, facts, relations, sources []a
 			"facts": facts, "relations": relations, "sources": sources}}
 }
 
-// person and github are the two sources the atlas entries cite.
+// byPerson and byCloud are the two sources the atlas entries cite.
 var (
 	byPerson = map[string]any{"kind": "person", "name": "pm"}
-	byGitHub = map[string]any{"kind": "integration", "name": "github"}
+	byCloud  = map[string]any{"kind": "integration", "name": "google_cloud"}
 )
 
 // World is a small company as the routes a write's preview reads answer it,
@@ -87,14 +87,14 @@ func World() map[string]any {
 		"/atlas/" + AtlasServiceID: atlasEntry(AtlasServiceID, "service", "checkout-api", "Checkout API",
 			"confirmed", []any{
 				map[string]any{"fact": "name", "value": map[string]any{"type": "label", "text": "Checkout API"},
-					"source": byGitHub, "word": "confirmed", "standing": "settled"},
+					"source": byCloud, "word": "confirmed", "standing": "settled"},
 				map[string]any{"fact": "environment", "value": map[string]any{"type": "word", "text": "production"},
 					"source": byPerson, "word": "confirmed", "standing": "settled"}},
 			[]any{map[string]any{"relation": "runs_on", "to": AtlasHostID, "source": byPerson,
 				"word": "confirmed", "standing": "settled"},
 				map[string]any{"relation": "owned_by", "external": "seat", "name": "pm", "source": byPerson,
 					"word": "confirmed", "standing": "settled"}},
-			[]any{byGitHub, byPerson}),
+			[]any{byCloud, byPerson}),
 		"/atlas/" + AtlasTwinID: atlasEntry(AtlasTwinID, "service", "checkout", "checkout", "retired",
 			[]any{}, []any{}, []any{byPerson}),
 		"/atlas/" + AtlasHostID: atlasEntry(AtlasHostID, "host", "addr/web-2.acme.example", "web-2",

@@ -217,7 +217,7 @@ func atlasSourcesWith(code queries.CodeSource, log *atlasLog) queries.Sources {
 
 // atlasDesk is acme's sources as the coordination store holds them: its
 // servers read with one part refused, Jira read whole and asked for
-// again, Google Cloud's last read failed, and GitHub and a module's connection never read.
+// again, Google Cloud's last read failed, and Confluence and a module's connection never read.
 type atlasDesk struct{}
 
 func (atlasDesk) AtlasSourceReport(_ context.Context, now time.Time) (collect.Report, bool, error) {
@@ -235,7 +235,7 @@ func (atlasDesk) AtlasSourceReport(_ context.Context, now time.Time) (collect.Re
 	}
 	asked := map[integration.Kind]collect.Request{integration.KindJira: {RequestedAt: now.Add(-time.Minute), By: "ada"}}
 	return titled(collect.Describe([]integration.Kind{integration.KindJira, integration.KindGoogleCloud,
-		integration.KindGitHub, integration.KindSSH, "meter_eu"}, standings, asked, time.Hour, now)), true, nil
+		integration.KindConfluence, integration.KindSSH, "meter_eu"}, standings, asked, time.Hour, now)), true, nil
 }
 
 // titled names the module's connection among r's sources, as the engine does.
@@ -1067,7 +1067,7 @@ func (staleDesk) AtlasSourceReport(_ context.Context, now time.Time) (collect.Re
 		"meter_eu":                  {LastAttemptAt: recent, LastCompleteAt: old, LastError: "no answer"},
 	}
 	return titled(collect.Describe([]integration.Kind{integration.KindJira, integration.KindGoogleCloud,
-		integration.KindGitHub, "meter_eu"}, standings, nil, time.Hour, now)), true, nil
+		integration.KindConfluence, "meter_eu"}, standings, nil, time.Hour, now)), true, nil
 }
 
 // A SOURCE THAT STOPPED READING IS THE ADVISOR'S ONCE THREE READS HAVE PASSED,

@@ -621,7 +621,7 @@ node is starting a process and removing one is stopping it.
 | `leases` | Which node runs which seat, which node holds which duty, and which nodes are alive at all | [Seat Ownership](seat-ownership.md#the-lease) |
 | `config` · `status` | Which company revision is current, and which nodes have reached it | [Control Plane](control-plane.md) |
 | `ledger` | Has this trigger already been worked — read before a turn, written after one | [The completion ledger](seat-ownership.md#the-completion-ledger) |
-| `claims` | Has this inbound delivery been seen (the dedupe, once a per-process map, that GitHub and GitLab lacked) | [Event System](event-system.md) |
+| `claims` | Has this inbound delivery been seen (the dedupe) | [Event System](event-system.md) |
 | `rate` | The notification valve | [Event System](event-system.md) |
 | `budgets` | Org and per-seat spend against the cap. Caps stay config-derived in memory; only *usage* is shared | [Deployment § Token budgets](../guides/deployment.md#token-budgets) |
 | `objects` | Which store the company's files are in (recorded by the first node, so a node configured with another refuses to boot), and what the object store's collector and the trash reaper last did | [Object Store](object-store.md#one-store-per-fleet) |

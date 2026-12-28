@@ -195,9 +195,6 @@ func TestWhatAPassMintsIsReadFromItsOwnPlan(t *testing.T) {
 func TestEveryPassThatMintsASeatsCredentialDeclaresItsPlan(t *testing.T) {
 	t.Parallel()
 	mintsNoSeatCredential := map[integration.Kind]string{
-		// An agent's GitHub App is created by a person's gesture, and its
-		// token is issued at use (githubtoken.go), never sealed by a pass.
-		integration.KindGitHub: "no pass mints a seat's GitHub credential",
 		// Issued at use by impersonating its service account.
 		integration.KindGoogleCloud: "no pass mints a seat's Google Cloud credential",
 		// Both read the agent's Atlassian account.

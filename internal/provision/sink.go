@@ -141,7 +141,7 @@ func Shape(value string) string {
 // FreshSwitch is a run's ask for a fresh value where it would otherwise keep
 // the one the company document resolves (a webhook secret minted again, the
 // only recovery for a lost one), spelled as its surface spells the switch:
-// `-recreate-webhooks` on `crewlet github provision`, `-recreate-webhook` on
+// `-recreate-webhooks` on `crewlet confluence provision`, `-recreate-webhook` on
 // jira's, `recreate_webhooks` in the body of the setup route. The zero value
 // is not asked.
 //

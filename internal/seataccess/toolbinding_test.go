@@ -5,7 +5,6 @@ import (
 	"testing"
 
 	"github.com/crewlet/crewlet/internal/config"
-	"github.com/crewlet/crewlet/internal/github"
 	"github.com/crewlet/crewlet/internal/googlecloud"
 	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/mcp/catalogue"
@@ -65,7 +64,7 @@ func TestTheToolStateComesFromTheResolvedBinding(t *testing.T) {
 		{"a recognised server under another name", &config.Company{MCPServers: []config.MCPServer{
 			server("chat", "slack-mcp-server")}}, seataccess.LaneSlack, seataccess.ToolLive},
 		{"a server reading another integration", &config.Company{MCPServers: []config.MCPServer{
-			server("chat", "slack-mcp-server")}}, seataccess.LaneGitHub, seataccess.ToolNoServer},
+			server("chat", "slack-mcp-server")}}, seataccess.LaneGoogleCloud, seataccess.ToolNoServer},
 		{"Jira on the engine's own tools", &config.Company{}, seataccess.LaneJira, seataccess.ToolBuiltin},
 		{"Jira through mcp-atlassian", &config.Company{MCPServers: []config.MCPServer{
 			server("atl", "mcp-atlassian")}}, seataccess.LaneJira, seataccess.ToolLive},
@@ -92,7 +91,6 @@ func TestTheToolStateComesFromTheResolvedBinding(t *testing.T) {
 func TestRecognisedKeysAreTheVendorsCredentialKeys(t *testing.T) {
 	t.Parallel()
 	vendors := map[string][]string{
-		"github":       github.CredentialKeys,
 		"google_cloud": googlecloud.CredentialKeys,
 	}
 	for _, b := range catalogue.Bindings() {
@@ -128,9 +126,8 @@ func TestABoxNamingACredentialIsNoTool(t *testing.T) {
 func TestEveryLaneAServerReadsNamesItsEntry(t *testing.T) {
 	t.Parallel()
 	for lane, want := range map[seataccess.Lane]string{
-		seataccess.LaneGitHub: "github", robots: "",
-		seataccess.LaneSlack: "slack",
-		seataccess.LaneJira:  "atlassian", seataccess.LaneConfluence: "atlassian",
+		robots: "", seataccess.LaneSlack: "slack",
+		seataccess.LaneJira: "atlassian", seataccess.LaneConfluence: "atlassian",
 		seataccess.LaneSSH: "", seataccess.LaneGoogleCloud: "google-cloud-monitoring",
 	} {
 		if got := seataccess.ToolServerOf(&config.Company{}, lane); got != want {

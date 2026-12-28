@@ -3,7 +3,6 @@ package outside
 import (
 	"regexp"
 	"slices"
-	"strconv"
 	"strings"
 	"sync"
 
@@ -43,8 +42,8 @@ const (
 // value, compiled at first use: Gitlet's push hook is this binary and pays
 // every package's init (cmd/crewlet's TestTheHookPaysLittleForTheEnginesInit).
 type grammars struct {
-	digits, packageName, gcpProject, slug, hex32, hostname, orgID, ghLogin,
-	repo, consolePath, scSite *regexp.Regexp
+	digits, packageName, gcpProject, slug, hex32, hostname, orgID,
+	consolePath, scSite *regexp.Regexp
 }
 
 func compileGrammars() grammars {
@@ -56,10 +55,6 @@ func compileGrammars() grammars {
 		hex32:       regexp.MustCompile(`^[0-9a-f]{32}$`),
 		hostname:    regexp.MustCompile(`^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$`),
 		orgID:       regexp.MustCompile(`^[0-9A-Za-z-]{1,64}$`),
-		ghLogin:     regexp.MustCompile(`^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$`),
-		// repo is owner/name, each held to GitHub's grammar; a name never
-		// starts with a dot, so neither `.` nor `..` can be one.
-		repo:        regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9_-][A-Za-z0-9._-]{0,99}$`),
 		consolePath: regexp.MustCompile(`^[0-9]{1,25}/app/[0-9]{1,25}$`),
 		scSite:      regexp.MustCompile(`^(?:sc-domain:[a-z0-9.-]{1,253}|https?://[a-z0-9.-]{1,253}(?::[0-9]{1,5})?/[^?#\s]*)$`),
 	}
@@ -126,87 +121,7 @@ func BuiltIn() Set { return vendors() }
 // vendors are built at first use, as the grammars are.
 var vendors = sync.OnceValue(func() Set {
 	g := compileGrammars()
-	host := Param{Pattern: g.hostname, Host: true}
 	return Set{
-		{
-			Kind: "github", Hosts: []string{"github.com"},
-			Params: map[string]Param{"host": host, "org": {Pattern: g.ghLogin},
-				"repo":         {Pattern: g.repo, Atlas: "{host}/{org}/", AtlasKind: "repository", AtlasOwner: true},
-				"app":          {Pattern: g.slug},
-				"installation": {Pattern: g.digits}},
-			Roots: []Root{
-				{ID: "home", Label: []string{"GitHub"}, URL: "https://{host}/"},
-				{ID: "org", Label: []string{"GitHub", "{org}"}, URL: "https://{host}/{org}", Tail: true},
-				{ID: "org_settings", Label: []string{"GitHub", "{org}", "Settings"},
-					URL: "https://{host}/organizations/{org}/settings", Tail: true},
-				{ID: "orgs", Label: []string{"GitHub", "{org}"}, URL: "https://{host}/orgs/{org}", Tail: true},
-				{ID: "repo", Label: []string{"GitHub", "{repo}"}, URL: "https://{host}/{repo}", Which: "repo",
-					Tail: true},
-				{ID: "app", Label: []string{"GitHub", "{org}", "GitHub Apps", "{app}"}, Which: "app", Tail: true,
-					URL: "https://{host}/organizations/{org}/settings/apps/{app}"},
-				{ID: "installation", Label: []string{"GitHub", "{org}", "Installed GitHub App"}, Which: "installation",
-					Tail: true, URL: "https://{host}/organizations/{org}/settings/installations/{installation}"},
-				{ID: "account", Label: []string{"GitHub", "Your settings"}, URL: "https://{host}/settings", Tail: true},
-			},
-			Places: []Place{
-				{ID: "org", Root: "org", Label: []string{"GitHub", "{org}"}},
-				{ID: "org_settings", Root: "org_settings", Tail: "profile", Label: []string{"GitHub", "{org}", "Settings"}},
-				{ID: "org_apps", Root: "org_settings", Tail: "installations",
-					Label: []string{"GitHub", "{org}", "GitHub Apps"}},
-				{ID: "repo_settings", Root: "repo", Tail: "settings", Label: []string{"GitHub", "{repo}", "Settings"}},
-				{ID: "repo_variables", Root: "repo", Tail: "settings/variables/actions",
-					Label: []string{"GitHub", "{repo}", "Settings", "Secrets and variables", "Actions", "Variables"}},
-				{ID: "repo_new_variable", Root: "repo", Tail: "settings/variables/actions/new",
-					Label: []string{"GitHub", "{repo}", "Settings", "Secrets and variables", "Actions", "New variable"}},
-				{ID: "repo_secrets", Root: "repo", Tail: "settings/secrets/actions",
-					Label: []string{"GitHub", "{repo}", "Settings", "Secrets and variables", "Actions", "Secrets"}},
-				{ID: "repo_environments", Root: "repo", Tail: "settings/environments",
-					Label: []string{"GitHub", "{repo}", "Settings", "Environments"}},
-				{ID: "repo_pages", Root: "repo", Tail: "settings/pages",
-					Label: []string{"GitHub", "{repo}", "Settings", "Pages"}},
-				{ID: "repo_branches", Root: "repo", Tail: "settings/branches",
-					Label: []string{"GitHub", "{repo}", "Settings", "Branches"}},
-				{ID: "repo_actions", Root: "repo", Tail: "actions", Label: []string{"GitHub", "{repo}", "Actions"}},
-				{ID: "app_settings", Root: "app", Label: []string{"GitHub", "{org}", "GitHub Apps", "{app}"}},
-				{ID: "app_permissions", Root: "app", Tail: "permissions",
-					Label: []string{"GitHub", "{org}", "GitHub Apps", "{app}", "Permissions and events"}},
-				{ID: "app_advanced", Root: "app", Tail: "advanced",
-					Label: []string{"GitHub", "{org}", "GitHub Apps", "{app}", "Advanced"}},
-				{ID: "installation", Root: "installation",
-					Label: []string{"GitHub", "{org}", "Installed GitHub App"}},
-				{ID: "tokens", Root: "account", Tail: "tokens",
-					Label: []string{"GitHub", "Settings", "Personal access tokens (classic)"}},
-			},
-			Deny: []string{"login", "logout", "session", "sessions", "signup", "join", "oauth", "authorize",
-				"apps/*/installations", "settings/apps/new", "raw", "archive", "zipball", "tarball",
-				"releases/download", "suites/*/logs", "attachments"},
-			Values: func(c *config.Company, deref func(string) string) Values {
-				if c == nil || c.Integrations.GitHub == nil {
-					return Values{"host": {"github.com"}}
-				}
-				b := c.Integrations.GitHub
-				out := Values{"host": one(nil, hostOf(deref, b.URL, "github.com"))}
-				if b.Provisioning != nil {
-					out["org"] = one(deref, b.Provisioning.Org)
-					out["repo"] = each(deref, b.Provisioning.Repos)
-				}
-				for r := range c.EachRole() {
-					s := r.Integrations.GitHub
-					if s == nil {
-						continue
-					}
-					out["repo"] = append(out["repo"], each(deref, s.Repos)...)
-					if s.AppSlug != "" {
-						out["app"] = append(out["app"], s.AppSlug)
-					}
-					if s.InstallationID != 0 {
-						out["installation"] = append(out["installation"], strconv.FormatInt(s.InstallationID, 10))
-					}
-				}
-				out["repo"] = each(nil, out["repo"])
-				return out
-			},
-		},
 		{
 			Kind: "google_cloud", Hosts: []string{"console.cloud.google.com"},
 			Params: map[string]Param{"project": {Pattern: g.gcpProject}},

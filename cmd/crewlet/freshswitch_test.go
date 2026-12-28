@@ -26,10 +26,8 @@ func TestEachRecreateFlagReachesItsPassAsDeclared(t *testing.T) {
 			http.Error(w, "no writes", http.StatusForbidden)
 			return
 		}
-		// EVERY PRODUCT'S IDENTITY, in one answer: Jira and Confluence
-		// read an account, GitHub a login.
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"accountId":"acct-1","name":"bot","login":"bot",` +
+		_, _ = w.Write([]byte(`{"accountId":"acct-1","name":"bot",` +
 			`"username":"bot","displayName":"Bot","type":"known"}`))
 	}))
 	t.Cleanup(vendor.Close)
@@ -45,21 +43,6 @@ integrations:
     url: ` + vendor.URL + `
     token: tok-org
     webhook_secret: ` + literal + `
-roles:
-  - name: SWE
-    handle: swe
-    goal: ship
-`},
-		{"github", "-recreate-webhooks", "integrations.github.webhook_secret", `
-name: Nimbus
-integrations:
-  github:
-    enabled: true
-    url: ` + vendor.URL + `
-    token: tok-org
-    webhook_secret: ` + literal + `
-    provisioning:
-      org: acme
 roles:
   - name: SWE
     handle: swe

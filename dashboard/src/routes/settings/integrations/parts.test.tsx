@@ -18,7 +18,7 @@ function req(over: Partial<SetupRequirement>): SetupRequirement {
     field: "f",
     label: "F",
     kind: "text",
-    config_path: "integrations.github.f",
+    config_path: "integrations.slack.f",
     required: false,
     present: true,
     ...over,
@@ -31,9 +31,9 @@ test("a choice reads in words and an identifier in monospace", () => {
   const tool = {
     sections: [
       {
-        name: "GitHub",
+        name: "Slack",
         tool: {
-          key: "github",
+          key: "slack",
           configured: true,
           enabled: true,
           satisfied: true,

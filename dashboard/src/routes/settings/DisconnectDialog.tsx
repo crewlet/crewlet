@@ -170,9 +170,8 @@ export function DisconnectDialog({
    * The per-agent apps this disconnect cannot delete on its own, with the
    * page a person deletes each one from.
    *
-   * GitHub is the case: uninstalling an app revokes its access, and that the
-   * engine does, but there is no endpoint at any permission for deleting the
-   * app registration. Offering the links beside the checkbox is the honest
+   * Slack is the case: the engine stops using an app, but it holds no
+   * credential that may delete it. Offering the links beside the checkbox is the honest
    * shape: the engine says what it will do, and hands over what it cannot.
    */
   apps?: { handle: string; name: string; url: string }[];

@@ -42,7 +42,7 @@ func TestEveryAtlassianClientIsGivenTheCompanysDeclaration(t *testing.T) {
 		`package p; import "github.com/crewlet/crewlet/internal/jira"; var _ = jira.ClientOptions{URL: "u"}`:                                     true,
 		`package p; import c "github.com/crewlet/crewlet/internal/confluence"; var _ = c.ClientOptions{URL: "u", Declared: d}`:                   false,
 		`package jira; var _ = ClientOptions{URL: "u"}`:                                                                                          true,
-		`package p; import "github.com/crewlet/crewlet/internal/github"; var _ = github.ClientOptions{APIBase: "u"}`:                             false,
+		`package p; import "github.com/crewlet/crewlet/internal/atlassian"; var _ = atlassian.ClientOptions{}`:                                   false,
 		`package p; import "github.com/crewlet/crewlet/internal/jira"; func f() { _ = &jira.ClientOptions{Token: "t", Declared: jira.Unknown} }`: false,
 	} {
 		found, missing := scanForDeclared(t, "control.go", src)

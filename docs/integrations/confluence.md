@@ -215,7 +215,7 @@ Content-Type: application/json
 }
 ```
 
-Inbound requests are verified with **HMAC-SHA256** against the `X-Hub-Signature` header, at the route, before the delivery is recorded or published, as the GitHub webhook does. `POST /webhooks/confluence` is exempt from the API's bearer token because it authenticates by provider HMAC.
+Inbound requests are verified with **HMAC-SHA256** against the `X-Hub-Signature` header, at the route, before the delivery is recorded or published. `POST /webhooks/confluence` is exempt from the API's bearer token because it authenticates by provider HMAC.
 
 `webhook_secret` is **required** for Data Center webhooks: without one the endpoint answers **503** with a `Retry-After`, as its peers do, rather than accepting deliveries it cannot verify. It is deliberately not a 4xx: the sender's request is fine, and a 4xx would tell it to discard a delivery nobody else has a copy of. The delivery waits at Confluence and flows once the secret is set. Cloud is unaffected: its deliveries arrive on the per-event token route or through the Forge app on `/webhooks/forge`, and neither carries this signature.
 

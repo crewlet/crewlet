@@ -7,14 +7,14 @@ import (
 )
 
 // referencesDoc names the server `tracker` from every kind of field, at every
-// depth, beside a second server and the `github` vendor block, which the
+// depth, beside a second server and the `jira` vendor block, which the
 // engine reads by name whatever servers exist.
 const referencesDoc = `
 name: Acme
 mcp_servers:
   - {name: tracker, command: tracker-mcp, shared: false, tools: {default: allow}}
   - {name: search, command: search-mcp, tools: {default: allow}}
-  - {name: github, transport: http, url: "https://api.example.com/mcp", shared: false, tools: {default: allow}}
+  - {name: jira, transport: http, url: "https://api.example.com/mcp", shared: false, tools: {default: allow}}
 roles:
   - name: CEO
     handle: ceo
@@ -32,10 +32,10 @@ units:
       - name: Dev
         handle: dev
         mcp_env:
-          github: {Authorization: "Bearer ${DEV_GH}"}
+          jira: {Authorization: "Bearer ${DEV_JIRA}"}
         sandbox:
           max_turns: 40
-          mcp: {servers: [tracker, github]}
+          mcp: {servers: [tracker, jira]}
     children:
       - name: Core
         id: core
@@ -96,10 +96,10 @@ func TestEveryFieldThatNamesAServerIsOneOfItsReferences(t *testing.T) {
 		t.Errorf("tracker's references:\n got %+v\nwant %+v", got, want)
 	}
 
-	github := rowsOf(t, cfg.MCPServerReferences("github"))
-	if len(github) != 2 || !github[0].EngineRead || github[1].EngineRead {
-		t.Errorf("github's references = %+v, want dev's block marked as one the engine "+
-			"reads and dev's box entry not", github)
+	jira := rowsOf(t, cfg.MCPServerReferences("jira"))
+	if len(jira) != 2 || !jira[0].EngineRead || jira[1].EngineRead {
+		t.Errorf("jira's references = %+v, want dev's block marked as one the engine "+
+			"reads and dev's box entry not", jira)
 	}
 	if refs := cfg.MCPServerReferences("absent"); len(refs) != 0 {
 		t.Errorf("a name nothing writes has references: %+v", refs)
@@ -138,8 +138,8 @@ func TestRemovingAServerClearsEveryFieldThatNamesItAlone(t *testing.T) {
 		t.Errorf("another server's fields moved: %+v %+v", ceo.MCPEnv, ceo.Sandbox)
 	}
 	if dev.Sandbox == nil || dev.Sandbox.MaxTurns == nil ||
-		!slices.Equal(dev.Sandbox.MCP.Servers, []string{"github"}) {
-		t.Errorf("dev's sandbox = %+v, want its own settings and github kept", dev.Sandbox)
+		!slices.Equal(dev.Sandbox.MCP.Servers, []string{"jira"}) {
+		t.Errorf("dev's sandbox = %+v, want its own settings and jira kept", dev.Sandbox)
 	}
 	if ops.Sandbox != nil {
 		t.Errorf("ops's sandbox held only tracker and is %+v, want it dropped", ops.Sandbox)
@@ -157,7 +157,7 @@ func TestRemovingAServerClearsEveryFieldThatNamesItAlone(t *testing.T) {
 
 // A BLOCK THE ENGINE READS BY ITS NAME OUTLIVES THE SERVER OF THAT NAME.
 //
-// A seat's `mcp_env.github` is its GitHub App token as much as the `github`
+// A seat's `mcp_env.jira` is its Jira credential as much as the `jira`
 // server's credentials, so removing the server leaves the block for the
 // engine, while the box entry, which only the server answered, goes.
 //
@@ -166,7 +166,7 @@ func TestRemovingAVendorNamedServerKeepsTheBlockTheEngineReads(t *testing.T) {
 	t.Parallel()
 	cfg := mustCompany(t, referencesDoc)
 
-	cleared, found := cfg.RemoveMCPServer("github")
+	cleared, found := cfg.RemoveMCPServer("jira")
 	if !found {
 		t.Fatal("a declared server was not found")
 	}
@@ -174,11 +174,11 @@ func TestRemovingAVendorNamedServerKeepsTheBlockTheEngineReads(t *testing.T) {
 		t.Errorf("cleared = %+v, want dev's box entry alone", got)
 	}
 	dev := &cfg.Units[0].Roles[0]
-	if dev.MCPEnv["github"]["Authorization"] != "Bearer ${DEV_GH}" {
-		t.Errorf("dev's github block = %v, want it kept for the engine", dev.MCPEnv)
+	if dev.MCPEnv["jira"]["Authorization"] != "Bearer ${DEV_JIRA}" {
+		t.Errorf("dev's jira block = %v, want it kept for the engine", dev.MCPEnv)
 	}
 	if !slices.Equal(dev.Sandbox.MCP.Servers, []string{"tracker"}) {
-		t.Errorf("dev's box = %v, want github out of it", dev.Sandbox.MCP.Servers)
+		t.Errorf("dev's box = %v, want jira out of it", dev.Sandbox.MCP.Servers)
 	}
 	assertStillValid(t, cfg)
 }
