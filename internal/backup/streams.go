@@ -288,7 +288,11 @@ func snapshotOnce(ctx context.Context, nc *nats.Conn, api jsapi.API, t jsprovisi
 	// about two seconds for it to appear — so a subscription created after
 	// the request, or one still sitting in the client's write buffer, is a
 	// transfer that never begins.
-	inbox := nc.NewRespInbox()
+	//
+	// ON AN INBOX NOBODY ELSE LISTENS ON, never one under the client's shared
+	// inbox ([nats.Conn.NewRespInbox]): the connection would bring every chunk
+	// for that one too, and so twice.
+	inbox := nc.NewInbox()
 	sub, err := nc.SubscribeSync(inbox)
 	if err != nil {
 		return StreamArtifact{}, fmt.Errorf("backup: subscribe for %s: %w", name, err)
