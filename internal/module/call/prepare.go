@@ -55,6 +55,10 @@ type prepared struct {
 	account string
 	spends  string // [For.spends]
 
+	// timed says that what signs it holds this server's time, which its vendor compares
+	// with its own ([Caller.compare]).
+	timed bool
+
 	// ofBase says that all of what proves who asks is the credential of the connection
 	// that this one rests on, so a no to that is one to theirs ([Error.OfBase]).
 	ofBase bool
@@ -541,6 +545,7 @@ func (c *Caller) hash(h *module.HMAC, p *prepared, values module.Values) (string
 
 // token signs one request's own token.
 func (c *Caller) token(j *module.JWT, p *prepared, values module.Values) (string, error) {
+	p.timed = true
 	from := c.now().Add(-min(backdate, j.Lasts/4))
 	claims := jwt.MapClaims{"iat": from.Unix(), "exp": from.Add(j.Lasts).Unix()}
 	kid := ""

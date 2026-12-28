@@ -51,6 +51,10 @@ func TestAValueOutOfItsFormIsRefused(t *testing.T) {
 		replace []string
 		want    string
 	}{
+		"an end in words":         {[]string{"category: work\n", "category: work\nretires: {what: Tracker API v2, day: next spring}\n"}, "retires.day must be a day, written 2027-11-01"},
+		"an end at an hour":       {[]string{"category: work\n", "category: work\nretires: {what: Tracker API v2, day: 2027-11-01T09:00:00Z}\n"}, "retires.day must be a day, written 2027-11-01"},
+		"an end of nothing":       {[]string{"category: work\n", "category: work\nretires: {day: 2027-11-01}\n"}, `retires needs "what"`},
+		"an end on no day":        {[]string{"category: work\n", "category: work\nretires: {what: Tracker API v2}\n"}, `retires needs "day"`},
 		"a list for a word":       {[]string{"title: Acme Tracker", "title: [Acme Tracker]"}, "title must be one value"},
 		"two lines for one":       {[]string{"title: Acme Tracker", `title: "Acme\nTracker"`}, "title must be one line"},
 		"a word with a space":     {[]string{"title: Acme Tracker", `title: "Acme Tracker "`}, "title must not be empty, or begin or end with a space"},

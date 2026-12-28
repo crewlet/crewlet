@@ -58,6 +58,10 @@ var platformCases = map[string]struct {
 		Person: "Move on.", Subject: advisor.Subject{Kind: advisor.SubjectIntegration, Name: "jira/3"}},
 		"api_version_retiring/jira/3", "Jira retires version 3", "Move on.",
 		"#/inbox/condition/notice-api_version_retiring-jira/3"},
+	"a clock an app refuses": {notice.Notice{Class: notice.ClassClockSkew, Title: "Acme refuses what Crewlet signs",
+		Person: "Set the clock.", Subject: advisor.Subject{Kind: advisor.SubjectIntegration, Name: "acme"}},
+		"clock_skew/acme", "Acme refuses what Crewlet signs", "Set the clock.",
+		"#/inbox/condition/notice-clock_skew-acme"},
 }
 
 // AN ADMINISTRATOR IS TOLD A PLATFORM NOTICE IN THE WORDS IT HAS, a finding's
