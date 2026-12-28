@@ -659,7 +659,7 @@ func TestEachMessageHasTheSettingsOfItsTime(t *testing.T) {
 }
 
 // TestAPrivateClientHearsLater: a load balancer that hides who brings an email is a mistake
-// of ours, so nobody's email is lost for it, and it is counted apart.
+// of ours, so nobody's email is lost for it, and it is counted apart. Nothing more is asked about it.
 func TestAPrivateClientHearsLater(t *testing.T) {
 	t.Parallel()
 	for _, client := range []string{
@@ -676,6 +676,62 @@ func TestAPrivateClientHearsLater(t *testing.T) {
 	}
 }
 
+// TestAHealthCheckCountsForNothing: a load balancer looks every few seconds whether the server is well,
+// from inside the network or from the internet, and leaves. That is no mail server, and no mail server
+// whose address is hidden. However often it comes from inside, whoever else has that address gets in
+// beside it. One that does want to bring an email from there is somebody nobody can tell.
+func TestAHealthCheckCountsForNothing(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		for _, client := range []string{"10.0.0.5", "93.184.215.99"} {
+			w := newWorld(t)
+			d := w.door()
+			for i := range newOfNetwork {
+				talk := d.Talk()
+				if said := talk.Connect(t.Context(), netip.MustParseAddr(client)); said.Code != yes {
+					t.Fatalf("%s: check %d hears %d %s", client, i+1, said.Code, said.Text)
+				}
+				if len(w.counted) != i {
+					t.Fatalf("%s: a connection that may still bring something is counted as %v", client, w.counted[i:])
+				}
+				talk.End()
+				talk.End() // which counts nothing twice
+			}
+			if d.connections.holds() != 0 || slices.ContainsFunc(w.counted, func(o Outcome) bool { return o != Silent }) ||
+				len(w.counted) != newOfNetwork {
+				t.Errorf("%s: %d connections are left, and all are counted as %v", client, d.connections.holds(), w.counted)
+			}
+		}
+		w := newWorld(t)
+		d := w.door()
+		inside := netip.MustParseAddr("10.0.0.5")
+		for range 10 * newOfNetwork {
+			talk := d.Talk()
+			if said := talk.Connect(t.Context(), inside); said.Code != yes {
+				t.Fatalf("a check from inside hears %d %s", said.Code, said.Text)
+			}
+			talk.End()
+		}
+		v := letterTo("maya")
+		v.client = inside
+		w.hears(brings(d, v), PrivateClient)
+	})
+}
+
+// TestOneWhoIsNotNamedHearsLater: a load balancer of the settings has to say whom it brings. Where it
+// doesn't, the settings of one of the two are wrong, so nobody's email is lost, and nothing is asked.
+func TestOneWhoIsNotNamedHearsLater(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	d := w.door()
+	talk := d.Talk()
+	said := talk.Nameless()
+	talk.End()
+	w.hears(said, NoProxyLine)
+	if !slices.Equal(w.counted, []Outcome{NoProxyLine}) || len(w.asked) != 0 || !strings.HasSuffix(said.Text, " Contact: "+contact) {
+		t.Errorf("it is counted as %v, %v was asked, and it hears %s", w.counted, w.asked, said.Text)
+	}
+}
+
 // TestConnectionsHaveTheirLimits: two hundred in all and ten of one network at once, and
 // thirty new ones of a network in a minute. What a talk held is free again when it is over.
 func TestConnectionsHaveTheirLimits(t *testing.T) {
@@ -687,7 +743,12 @@ func TestConnectionsHaveTheirLimits(t *testing.T) {
 			t.Helper()
 			talk := d.Talk()
 			talks = append(talks, talk)
-			w.hears(talk.Connect(t.Context(), netip.AddrFrom4([4]byte{94, 1, a, b})), want)
+			said := talk.Connect(t.Context(), netip.AddrFrom4([4]byte{94, 1, a, b}))
+			if want != Open {
+				w.hears(said, want)
+			} else if said.Code != yes {
+				t.Errorf("one more from 94.1.%d.%d hears %d %s", a, b, said.Code, said.Text)
+			}
 			return talk
 		}
 		for network := range byte(20) {

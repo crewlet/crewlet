@@ -136,7 +136,7 @@ func TestOverTheWire(t *testing.T) {
 		{"to an address that isn't there", tom, "tom@customer.example", "nobody", letterText(), email.WordFine,
 			NoSuchAddress, smtptalk.StepRcpt, true, "", ""},
 		{"from behind a load balancer", netip.MustParseAddr("10.0.0.5"), "tom@customer.example", "maya", letterText(), email.WordFine,
-			PrivateClient, smtptalk.StepGreeting, false, "", ""},
+			PrivateClient, smtptalk.StepMail, false, "", ""},
 		{"a holiday reply", tom, "", "maya", letterText("Auto-Submitted: auto-replied"), email.WordFine,
 			Automatic, smtptalk.StepMessage, false, email.KindAutomatic, email.StateClosed},
 	} {

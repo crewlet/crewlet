@@ -13,14 +13,19 @@ import (
 // book's line about that email ([email.Arrival.Rule]).
 type Outcome string
 
-// What becomes of a connection. All but the first end it.
+// What becomes of a connection. All but the first two end it.
 const (
-	Open Outcome = "open"
+	// Open is one that began to bring a message, and Silent one that left without: a load balancer
+	// that looks whether the server is well, or somebody who looks who is there.
+	Open   Outcome = "open"
+	Silent Outcome = "silent"
 	// Closed is that no email may come at this moment, or not any more ([Company.Now]).
 	Closed Outcome = "closed"
-	// PrivateClient is one whose address is from inside a network, so that nobody can
-	// tell who brings it: a load balancer that hides the other server's.
+	// PrivateClient is one whose address is from inside a network and who wants to bring a message,
+	// so that nobody can tell who wrote it: a load balancer hides the other server's.
 	PrivateClient Outcome = "private_client"
+	// NoProxyLine is one that a load balancer brought which has to say whom it brings, and didn't.
+	NoProxyLine Outcome = "no_proxy_line"
 	// Busy is one too many for all, and NetworkBusy one too many from its network.
 	Busy        Outcome = "busy"
 	NetworkBusy Outcome = "network_busy"
@@ -106,9 +111,10 @@ const (
 // notNow is what a client hears where the reason is the company's own.
 const notNow = "The message can't be taken at the moment. Try again later."
 
-// goodSender and goodRecipient are a yes to a part of a message. More questions follow, so
-// neither is counted.
+// goodClient, goodSender and goodRecipient are a yes to a part of what it takes to bring a message.
+// More questions follow, so none is counted.
 var (
+	goodClient    = smtptalk.Answer{Code: yes, Enhanced: "2.0.0", Text: "Go on."}
 	goodSender    = smtptalk.Answer{Code: yes, Enhanced: "2.1.0", Text: "Go on."}
 	goodRecipient = smtptalk.Answer{Code: yes, Enhanced: "2.1.5", Text: "Go on."}
 )
@@ -129,9 +135,11 @@ type line struct {
 // again, so only the one about an address that isn't there does that. UNTIL stands for how
 // long.
 var words = []line{
-	{Open, 250, "2.0.0", "Welcome."}, // the greeting says it
+	{Open, 250, "2.0.0", "Go on."}, // as the ones above say it
+	{Silent, 250, "2.0.0", "Go on."},
 	{Closed, 421, "4.3.2", notNow},
 	{PrivateClient, 421, "4.7.0", "This connection comes from inside a network, so nobody can tell who wrote. Try again later."},
+	{NoProxyLine, 421, "4.7.0", "This connection doesn't say which server it comes from, so nobody can tell who wrote. Try again later."},
 	{Busy, 421, "4.3.2", "There are too many connections at the moment. Try again later."},
 	{NetworkBusy, 421, "4.7.0", "There are too many connections from your network. Try again in a few minutes."},
 
@@ -188,7 +196,7 @@ func Outcomes() []Outcome {
 // recipient.
 func (o Outcome) OfConnection() bool {
 	switch o {
-	case Open, Closed, PrivateClient, Busy, NetworkBusy:
+	case Open, Silent, Closed, PrivateClient, NoProxyLine, Busy, NetworkBusy:
 		return true
 	default:
 		return false

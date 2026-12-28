@@ -28,8 +28,8 @@ func full(o Outcome) verdict {
 // taken from the lines: a no that became a "later" is brought again for days, and a "later"
 // that became a no is an email that is lost.
 var (
-	yeses  = []Outcome{Open, Accepted, Held, Automatic, Returned, Again, Dropped}
-	laters = []Outcome{Closed, PrivateClient, Busy, NetworkBusy, Alone, LaterDirectory, LaterChecks, LaterBook, LaterServer,
+	yeses  = []Outcome{Open, Silent, Accepted, Held, Automatic, Returned, Again, Dropped}
+	laters = []Outcome{Closed, PrivateClient, NoProxyLine, Busy, NetworkBusy, Alone, LaterDirectory, LaterChecks, LaterBook, LaterServer,
 		LaterPlace, LaterRoom, LaterDNS, LaterWord, LaterFault, Unfinished}
 	noes = []Outcome{NoSuchAddress, Broken, TooLong, NoWriter, FromHere, Unproven, OtherDomain, OwnDomain, Program, Script, Macros,
 		LockedArchive, SealedArchive, Bulk, ShutOut, NoRoom, Stopped}
@@ -47,7 +47,7 @@ func TestEveryOutcomeIsAYesALaterOrANo(t *testing.T) {
 		}
 	}
 	// Which of them are of a connection, so that nobody counts one as an email.
-	connection := []Outcome{Open, Closed, PrivateClient, Busy, NetworkBusy}
+	connection := []Outcome{Open, Silent, Closed, PrivateClient, NoProxyLine, Busy, NetworkBusy}
 	for _, o := range Outcomes() {
 		if o.OfConnection() != slices.Contains(connection, o) {
 			t.Errorf("%s is of a connection: %t", o, o.OfConnection())
@@ -97,7 +97,7 @@ func TestARefusalSpeaksOfTheMessageAndNamesTheContact(t *testing.T) {
 // 4.5.3.1.5), with the longest contact there can be, and to what every mail server can show.
 func TestEveryWordFitsOneLine(t *testing.T) {
 	t.Parallel()
-	answers := map[Outcome]smtptalk.Answer{"a good sender": goodSender, "a good recipient": goodRecipient}
+	answers := map[Outcome]smtptalk.Answer{"a good client": goodClient, "a good sender": goodSender, "a good recipient": goodRecipient}
 	for _, o := range Outcomes() {
 		answers[o] = full(o).answer(longest)
 	}
