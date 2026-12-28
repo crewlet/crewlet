@@ -58,26 +58,6 @@ func (e *Engine) seatAccessReads() (*seataccess.CoordLedger, error) {
 	return seataccess.NewCoordLedger(e.backends.Fleet)
 }
 
-// seatAccessHeld is every ledger record of kind that holds an account, by
-// seat handle.
-func (e *Engine) seatAccessHeld(ctx context.Context, kind integration.Kind) (map[string]seataccess.Record, error) {
-	ledger, err := e.SeatAccessLedger()
-	if err != nil {
-		return nil, err
-	}
-	records, err := ledger.Records(ctx, kind)
-	if err != nil {
-		return nil, err
-	}
-	out := make(map[string]seataccess.Record, len(records))
-	for handle, rec := range records {
-		if rec.Held() {
-			out[handle] = rec
-		}
-	}
-	return out, nil
-}
-
 // SyncSeatAccess runs one integration's seat access sync for a person's
 // action on the access routes (save, rotate, remove, restore, retry, done),
 // under the integration's provisioning lease, sealing as by. A lease already

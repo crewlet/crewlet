@@ -2882,11 +2882,7 @@ function stepsTool(configured: boolean, finished = configured): SetupToolState {
       },
       {
         id: "step-2",
-        text: [
-          { text: "Attach the policy " },
-          { ui: ["ProjectReadOnly"] },
-          { text: " to it." },
-        ],
+        text: [{ text: "Attach the policy " }, { ui: ["ProjectReadOnly"] }, { text: " to it." }],
         done: false,
       },
       { id: "step-3", text: [{ text: "Paste the keys here and test them." }], done: false },

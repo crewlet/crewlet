@@ -8,11 +8,10 @@
 // account per agent. Before this package each vendor's own decided whether a seat
 // was "on" (by finding a `${VAR}` in the seat's `mcp_env`), what it could do (one
 // company-wide role), and what to do when the vendor disagreed (nothing: no pass
-// read an account back). Three failures came
-// from that shape, and the incident that started this work had all three: a
-// seat's credential sealed into a variable a company block also referenced, an
-// access level nobody could set per agent, and an account changed at the vendor
-// that the engine never noticed.
+// read an account back). Three failures came from that shape, and the incident
+// that started this work had all three: a seat's credential sealed into a variable
+// a company block also referenced, an access level nobody could set per agent, and
+// an account changed at the vendor that the engine never noticed.
 //
 // So the rules that are the SAME for every vendor live here, once:
 //

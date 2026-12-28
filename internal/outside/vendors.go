@@ -46,15 +46,6 @@ func one(deref func(string) string, v string) []string {
 	return []string{v}
 }
 
-func containsFold(vs []string, v string) bool {
-	for _, have := range vs {
-		if strings.EqualFold(have, v) {
-			return true
-		}
-	}
-	return false
-}
-
 // hostOf is a configured base URL's host, lower-cased, or def where base is
 // empty or the public service's.
 func hostOf(deref func(string) string, base, def string) string {

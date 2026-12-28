@@ -19,9 +19,9 @@ import (
 )
 
 // A seat's credential issued at use (package doc, "Seat credentials issued at
-// use"; ADR-0058): what a connected module's vendor issues (moduletoken.go), named as a `${VAR}`
-// in a seat's `role.mcp_env`, `role.sandbox.env` and setup steps, or
-// `role.sandbox.mcp`. ONE CONTRACT, [seatIssuer]: the shared paths ask the
+// use"; ADR-0058): what a connected module's vendor issues (moduletoken.go),
+// named as a `${VAR}` in a seat's `role.mcp_env`, `role.sandbox.env` and setup
+// steps, or `role.sandbox.mcp`. ONE CONTRACT, [seatIssuer]: the shared paths ask the
 // registry ([Engine.seatIssuers]), never a kind. Every read goes through
 // [Engine.seatResolver], which answers this seat's variable and no other, so
 // an agent's identity stays with its agent by construction. Issued at the
@@ -169,7 +169,8 @@ const (
 )
 
 // seatIssuers are what c's seats are issued credentials at use through: its
-// connected modules, in the order a seat's resolution chains them; [Engine.issuers] replaces them in a test.
+// connected modules, in the order a seat's resolution chains them;
+// [Engine.issuers] replaces them in a test.
 func (e *Engine) seatIssuers(c *Company) []seatIssuer {
 	if e.issuers != nil {
 		return e.issuers

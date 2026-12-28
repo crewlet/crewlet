@@ -122,7 +122,7 @@ func (apps) Definition(context.Context, string, config.Module) (*module.Definiti
 // vendors are the vendors whose pages a case's company can open. A company that does not
 // hold leaves this build's own, and [Company] says why.
 var vendors = sync.OnceValue(func() outside.Set {
-	company, err := Company(true)
+	company, err := Company(context.Background(), true)
 	if err != nil {
 		return outside.BuiltIn()
 	}
@@ -132,11 +132,11 @@ var vendors = sync.OnceValue(func() outside.Set {
 
 // Company is the company a case's people work for: Ask Crewlet on when on
 // is set, and each of seats a human seat of that handle.
-func Company(on bool, seats ...string) (assistant.Company, error) {
-	return company(companyDoc, on, seats)
+func Company(ctx context.Context, on bool, seats ...string) (assistant.Company, error) {
+	return company(ctx, companyDoc, on, seats)
 }
 
-func company(doc string, on bool, seats []string) (assistant.Company, error) {
+func company(ctx context.Context, doc string, on bool, seats []string) (assistant.Company, error) {
 	var roles string
 	for _, seat := range seats {
 		roles += fmt.Sprintf("  - name: %s\n    handle: %s\n    kind: human\n", seat, seat)
@@ -144,16 +144,16 @@ func company(doc string, on bool, seats []string) (assistant.Company, error) {
 	if !on {
 		doc = strings.Replace(doc, "  model: assistant\n", "", 1)
 	}
-	return parsedCompany(fmt.Appendf(nil, doc, roles))
+	return parsedCompany(ctx, fmt.Appendf(nil, doc, roles))
 }
 
 // parsedCompany is the company doc describes, with its org.
-func parsedCompany(doc []byte) (assistant.Company, error) {
+func parsedCompany(ctx context.Context, doc []byte) (assistant.Company, error) {
 	c, err := config.ParseCompanyDocument(doc)
 	if err != nil {
 		return nil, fmt.Errorf("evals: the company does not parse: %w", err)
 	}
-	if err := c.JudgeModules(context.Background(), apps{}, (*config.Company).Validate); err != nil {
+	if err = c.JudgeModules(ctx, apps{}, (*config.Company).Validate); err != nil {
 		return nil, fmt.Errorf("evals: the company does not hold: %w", err)
 	}
 	o, err := c.Organization()

@@ -18,7 +18,6 @@ import (
 // A credential that the vendor of a connected module issues an agent, on the
 // [seatIssuer] contract (issued.go): one issuer for each value the module keeps for an
 // agent with `issued`, which says how it is asked for and, with `answers`, what a no is.
-// What else a program is issued stays in the program (ADR-0172).
 // The connection's one caller fetches it ([call.Caller.Issue]), so a box is given what
 // the agent's tool calls go out with. Its outcomes:
 //   - SOMETHING IT IS ASKED FOR WITH IS MISSING ([module.Missing]): a person's step where

@@ -94,7 +94,8 @@
 // (issued.go, moduletoken.go; ADR-0058), through the [Engine.seatIssuers] registry,
 // never a kind. Only the seat's own resolution answers it ([seatToken]). Unissuable
 // it is waiting, a cached refusal, or absent; an executor run is never refused for
-// it (`sandbox_env_unresolved`).
+// it (`sandbox_env_unresolved`). What else a module's program is issued stays in the
+// program (ADR-0172).
 //
 // # Token files in a running box
 //
