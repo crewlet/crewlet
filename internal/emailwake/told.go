@@ -49,8 +49,7 @@ var fates = map[email.State]fate{
 			return "their mail server did not take it."
 		},
 		next: func(why Why, _ bool) string {
-			switch why {
-			case WhyAddress:
+			if why == WhyAddress {
 				return "nobody writes to this address again. If the work needs the email, look for the right address."
 			}
 			return "it is not sent again. If the work needs it, write a new one later, or find another way."
