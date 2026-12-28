@@ -74,7 +74,14 @@ func TestAReanchorAsksWhatAnotherNodeHadRead(t *testing.T) {
 				t.Fatal("the peer has no report on its logs")
 			}
 			for _, d := range report.Domains {
+				listed := 0
 				for _, row := range d.LostRecords {
+					if row.NodeID != n.node.Node.ID && row.NodeID != n.aged.Node.ID {
+						continue // the register came back with the copy, and so did the row of who wrote that
+					}
+					if d.Domain == tracker {
+						listed++
+					}
 					want := statelog.RowsReach{NodeID: row.NodeID, Seq: row.Seq, Rows: statelog.RowsWithin, Read: read}
 					if row.NodeID == n.aged.Node.ID {
 						want.Rows, want.Read, want.Furthest = statelog.RowsPastEnd, 0, readsAll
@@ -83,7 +90,7 @@ func TestAReanchorAsksWhatAnotherNodeHadRead(t *testing.T) {
 						t.Errorf("the table says %+v, want %+v", row, want)
 					}
 				}
-				if d.Domain == tracker && len(d.LostRecords) != 2 {
+				if d.Domain == tracker && listed != 2 {
 					t.Errorf("the table lists %+v, want both nodes", d.LostRecords)
 				}
 			}
@@ -106,7 +113,7 @@ func TestAReanchorAsksWhatAnotherNodeHadRead(t *testing.T) {
 			if !errors.Is(err, statelog.ErrReanchorRefused) {
 				t.Fatalf("the reanchor past what another node had read = %v, want it refused", err)
 			}
-			for _, want := range []string{n.node.Node.ID + " had read " + stream, fmt.Sprintf("sequence %d", read),
+			for _, want := range []string{n.node.Node.ID + " had read " + stream, fmt.Sprintf("record %d of generation 0", read),
 				"newest snapshot reads up to", "look there FIRST", "force flag"} {
 				if !strings.Contains(view.ReadElsewhere, want) || !strings.Contains(said, want) {
 					t.Errorf("neither may leave out %q: the status says\n%s\nand the refusal\n%s", want, view.ReadElsewhere, said)

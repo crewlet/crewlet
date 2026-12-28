@@ -986,7 +986,7 @@ func TestTheFloorIsPublishedBeforeThePurgeItLicenses(t *testing.T) {
 		statelog.TrimDecision{
 			To:    to,
 			Terms: []statelog.Term{{Name: statelog.TermApplied, Seq: to, Known: true}},
-		}, statelog.LogEnds{First: first, Last: last}, running.runner.StreamCreatedAt(), trimEdge{}, fleetInputs{at: time.Now().UTC(), previous: map[string]coord.TrimFloor{}})
+		}, statelog.LogEnds{First: first, Last: last}, running.runner.StreamCreatedAt(), trimEdge{}, fleetInputs{at: time.Now().UTC(), positions: registered(t, back), previous: map[string]coord.TrimFloor{}})
 	if err != nil {
 		t.Fatalf("apply: %v", err)
 	}
@@ -1032,7 +1032,7 @@ func TestATrimStoppedBeforeItsPurgeHasSaidWhatItRemoves(t *testing.T) {
 		To:    stats.LastSeq,
 		Terms: []statelog.Term{{Name: statelog.TermApplied, Seq: stats.LastSeq, Known: true}},
 	}, statelog.LogEnds{First: stats.FirstSeq, Last: stats.LastSeq}, stats.CreatedAt, trimEdge{},
-		fleetInputs{at: time.Now().UTC(), previous: map[string]coord.TrimFloor{}}); err == nil {
+		fleetInputs{at: time.Now().UTC(), positions: registered(t, back), previous: map[string]coord.TrimFloor{}}); err == nil {
 		t.Fatal("the premise: a tick stopped after its row was written purged all the same")
 	}
 	if first, _, err := running.log.Bounds(t.Context()); err != nil || first != stats.FirstSeq {
@@ -1062,7 +1062,7 @@ func TestAFloorThatCouldNotBePublishedPurgesNothing(t *testing.T) {
 		running.runner.Committed().Generation, statelog.TrimDecision{
 			To:    last,
 			Terms: []statelog.Term{{Name: statelog.TermApplied, Seq: last, Known: true}},
-		}, statelog.LogEnds{First: first, Last: last}, running.runner.StreamCreatedAt(), trimEdge{}, fleetInputs{at: time.Now().UTC(), previous: map[string]coord.TrimFloor{}})
+		}, statelog.LogEnds{First: first, Last: last}, running.runner.StreamCreatedAt(), trimEdge{}, fleetInputs{at: time.Now().UTC(), positions: registered(t, back), previous: map[string]coord.TrimFloor{}})
 	if err == nil {
 		t.Fatal("a tick whose floor could not be published reported success")
 	}
@@ -1117,6 +1117,8 @@ func TestEachLogsTrimWaitsOnItsOwnWakeFeed(t *testing.T) {
 					name, seq, has, readable, group, acked)
 			}
 
+			// WHERE THE NODE STANDS NOW, in the register too: the trim looks there again before it removes anything.
+			e.core.Load().log.publishPositions(t.Context())
 			committed := running.runner.Committed()
 			stream := running.spec.Name
 			now := time.Now().UTC()

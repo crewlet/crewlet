@@ -316,6 +316,8 @@ func TestAJoinWithNoSnapshotSaysWhetherOneIsComing(t *testing.T) {
 			[]coord.NodePositions{holder(statelog.SkipAheadOfLog)}, statelog.StopNoDonor},
 		"another of its logs diverged": {unready("holder"),
 			[]coord.NodePositions{holder(statelog.SkipLogDiverged)}, statelog.StopNoDonor},
+		"another of its logs ends before what it had read": {unready("holder"),
+			[]coord.NodePositions{holder(statelog.SkipReadBefore)}, statelog.StopNoDonor},
 		"another of its logs was built again": {unready("holder"),
 			[]coord.NodePositions{holder(statelog.SkipRecreated)}, statelog.StopNoDonor},
 		"its copies fail": {unready("holder"), []coord.NodePositions{holder(statelog.SkipFailed)}, statelog.StopNoDonor},
@@ -333,8 +335,8 @@ func TestAJoinWithNoSnapshotSaysWhetherOneIsComing(t *testing.T) {
 		}
 	}
 	// EVERY REASON IS JUDGED ABOVE, so a new one is decided rather than defaulted.
-	if got := len(statelog.SkipReasons); got != 11 {
-		t.Errorf("%d reasons a node takes no snapshot, want the 11 judged here", got)
+	if got := len(statelog.SkipReasons); got != 12 {
+		t.Errorf("%d reasons a node takes no snapshot, want the 12 judged here", got)
 	}
 	if got := joinUnable.waits(); got != statelog.StopNotInstalled {
 		t.Errorf("a fault of this node's own waits over %q, want %q", got, statelog.StopNotInstalled)

@@ -397,6 +397,17 @@ func reanchorForced(t *testing.T, e *Engine, running *runningLog) {
 	}
 }
 
+// registered is where the register has the nodes, as a tick reads it: what the trim finds there again before its purge
+// is never behind it, and a position that only a test holds would be.
+func registered(t *testing.T, back *Backends) []coord.NodePositions {
+	t.Helper()
+	rows, err := back.Fleet.Positions(t.Context())
+	if err != nil {
+		t.Fatalf("read where the nodes stand: %v", err)
+	}
+	return rows
+}
+
 // trimBelow removes running's records below to as a tick does, whatever its terms permit.
 func trimBelow(t *testing.T, back *Backends, running *runningLog, to uint64) {
 	t.Helper()
@@ -417,7 +428,7 @@ func trimBelow(t *testing.T, back *Backends, running *runningLog, to uint64) {
 	if first, err := r.apply(t.Context(), running.log, running.domain, at.Generation, statelog.TrimDecision{
 		To: to, Terms: []statelog.Term{{Name: statelog.TermApplied, Seq: to, Known: true}},
 	}, statelog.LogEnds{First: stats.FirstSeq, Last: stats.LastSeq}, stats.CreatedAt, edge,
-		fleetInputs{at: time.Now().UTC(), previous: map[string]coord.TrimFloor{name: was}}); err != nil || first != to {
+		fleetInputs{at: time.Now().UTC(), positions: registered(t, back), previous: map[string]coord.TrimFloor{name: was}}); err != nil || first != to {
 		t.Fatalf("trim %s below %d: %d, %v", name, to, first, err)
 	}
 }

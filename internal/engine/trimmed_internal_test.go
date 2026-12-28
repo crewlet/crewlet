@@ -307,6 +307,7 @@ func TestATickRemovesTheAnchorsBelowWhatItPurged(t *testing.T) {
 			}},
 		}},
 	}
+	e.core.Load().log.publishPositions(t.Context()) // the register has that row too, as where a tick reads it
 	if err := trimLog(t.Context(), r, running, shared); err != nil {
 		t.Fatalf("the tick: %v", err)
 	}
