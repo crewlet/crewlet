@@ -31,25 +31,34 @@ import (
 	"github.com/crewlet/crewlet/internal/walled"
 )
 
-// realMailServer is a whole node that is a mail server and nothing else, with its own stores, a real
-// port and real processes behind their walls. What stands in for the world is what a test can't have:
-// the DNS, the other mail servers and the machine's memory. All of it is as email needs it.
+// realMailServer is a whole node that is a mail server, with its own stores, a real port and real
+// processes behind their walls. What stands in for the world is what a test can't have: the DNS, the
+// other mail servers and the machine's memory. All of it is as email needs it.
 type realMailServer struct {
 	*Engine
-	at atomic.Pointer[net.TCPListener] // its port, as it was opened last
+	world *mailWorld
+	at    atomic.Pointer[net.TCPListener] // its port, as it was opened last
 }
 
-// aRealMailServer is one whose emails model checks, in both looks, and whose door is open.
+// aRealMailServer is one that does nothing else, whose emails model checks, in both looks, and whose door
+// is open.
 func aRealMailServer(t *testing.T, model llm.Provider) *realMailServer {
 	t.Helper()
+	return aRealMailServerOf(t, emailDoc, model, func(*Options) {})
+}
+
+// aRealMailServerOf is one of the company doc writes, booted with what set makes of its options.
+func aRealMailServerOf(t *testing.T, doc string, model llm.Provider, set func(*Options)) *realMailServer {
+	t.Helper()
 	config.RunEmailInTests()
-	s, o := &realMailServer{}, aWorld(mailOne)
+	o := aWorld(mailOne)
+	s := &realMailServer{world: o}
 	o.has["TXT client.example"] = []string{"v=spf1 ip4:" + mailTwo.String() + " -all"}
 	seen, err := metrics.New()
 	if err != nil {
 		t.Fatal(err)
 	}
-	company := parseCompany(t, emailDoc)
+	company := parseCompany(t, doc)
 	company.Providers.Sandbox = &config.SandboxProvider{Fake: true} // A machine without docker can run this, too.
 	s.Engine = newSandboxNodeWith(t, company, func(opts *Options) {
 		opts.Bootstrap.Node.Roles = []string{string(placement.RoleData), string(placement.RoleMail)}
@@ -77,6 +86,7 @@ func aRealMailServer(t *testing.T, model llm.Provider) *realMailServer {
 				o.enter(EmailEntry{Entry: entry})
 			}
 		}
+		set(opts)
 	})
 	waitFor(t, "every test of the mail server to say yes", func() bool {
 		for _, test := range s.emailTests() { // This server's own record is written a moment after its start.
