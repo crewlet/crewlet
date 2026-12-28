@@ -9,6 +9,7 @@ import (
 	"github.com/crewlet/crewlet/internal/agent/ledger"
 	"github.com/crewlet/crewlet/internal/agent/structured"
 	"github.com/crewlet/crewlet/internal/agent/turn"
+	"github.com/crewlet/crewlet/internal/agent/turnctx"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/mcp"
 	"github.com/crewlet/crewlet/internal/tools"
@@ -380,6 +381,33 @@ func TestANothingDeliveredRefusalSaysWhatTheTurnCalled(t *testing.T) {
 		if !strings.Contains(read.Error(), want) {
 			t.Errorf("on %q: refusal = %v; want a turn that only read told %q", reply, read, want)
 		}
+	}
+}
+
+// WHAT A RUN WAS TOLD BEFORE IT WENT ON IS COUNTED, though this segment holds none of it: a tool
+// that is asked for such an answer says that it is gone, and never that the call was not made. A
+// call that failed, or whose outcome nobody knows, told the run nothing.
+//
+// Mutation: seed the log of its calls alone, or count each of them.
+func TestWhatARunWasToldBeforeItWentOnIsCounted(t *testing.T) {
+	t.Parallel()
+	goesOn := &turnctx.Turn{Calls: turnctx.NewCallLog(), Seen: turnctx.NewSeen()}
+	call := func(name string, failed bool) ledger.Call {
+		return ledger.Call{Name: name, Digest: "d", Failed: failed}
+	}
+	seedCalls(goesOn, tools.NewSurface("execute", tools.NewRegistry().Snapshot(), nil),
+		[]ledger.Iteration{{Calls: []ledger.Call{call("read_page", false)},
+			Elided: []ledger.Elided{{Name: "get_order", Digest: "d", Calls: 4, Failed: 2, Unfinished: 1}}}},
+		roundCalls{of: 2, bridged: []BridgedCall{{Call: call("read_page", false)}, {Call: call("read_page", true)}},
+			unfinished: []BridgedCall{{Call: ledger.Call{Name: "get_order", Digest: "d", Failed: true, Unfinished: true}}},
+			elided:     []ledger.Elided{{Calls: 1}}})
+	for _, tool := range []string{"read_page", "get_order"} {
+		if held, lost := goesOn.Answers().Of(tool); len(held) != 0 || lost != 2 {
+			t.Errorf("of %s the segment holds %d answers and lost %d, want the 2 it was told", tool, len(held), lost)
+		}
+	}
+	if _, lost := goesOn.Answers().All(); lost != 5 {
+		t.Errorf("the segment lost %d answers, want the 5 it was told, one by a tool no record names", lost)
 	}
 }
 
