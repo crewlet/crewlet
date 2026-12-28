@@ -348,10 +348,10 @@ func (e *Engine) testEmailBoxes(ctx context.Context) coord.MailTest {
 	witnesses := e.greetWitnesses(ctx, c)
 	own := e.emailAddresses()
 	here := mailready.Here(ctx, mailready.Want{Domain: domain, Server: c.Config.Email.ServerName, Addresses: own}, names).Answer == coord.MailYes
-	// FROM AN ADDRESS THAT NOBODY TAKES FOR THE COMPANY'S a container may send what it likes. It counts
-	// as the company's until a mail server outside has said which one it is, since that needn't be
-	// a network card's, and so does a mail server's own, also before its entry is there: a door
-	// must not open in the moment between.
+	// FROM AN ADDRESS THAT NOBODY TAKES FOR THE COMPANY'S a container may send what it likes. A mail
+	// server outside has to have said which one that is, since it needn't be a network card's.
+	// The mail server's own counts also before its entry is there: a door must not open in the
+	// moment between.
 	if e.email.port.sees().IsValid() && !here && mailready.Passes(ctx, domain, own, names) == mailproof.No {
 		return coord.MailTest{Answer: coord.MailYes, Said: "The SPF entry of " + domain + " doesn't list this server, so nobody takes " +
 			"what its containers send for your agents' email."}
