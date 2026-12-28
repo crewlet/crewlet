@@ -255,11 +255,11 @@ func TestThePortIsOpenOnlyWhileAllHolds(t *testing.T) {
 
 // A PROCESS THAT GETS PAST ITS LOCK SHUTS THE DOOR IN THAT MOMENT, wherever it did, and not at the
 // next trial: the no names what it got past, the kernel and in a cluster whose that is, for whoever has
-// to mend it, and an operator is told. Once a trial shows that the lock holds, the door opens again by
-// itself.
+// to mend it, and when it was found, and an operator is told. Once a trial shows that the lock holds, the
+// door opens again by itself.
 //
 // Mutations, each red: leave NotHeld out of the processes' options, wait for the next trial, keep the
-// door shut for good, tell nobody, or leave the machine of the cluster out.
+// door shut for good, tell nobody, or leave out the machine of the cluster or when it was found.
 func TestAnOpenTryShutsTheDoor(t *testing.T) {
 	t.Parallel()
 	r := newPortRig(t, "builds", emailLockTest)
@@ -277,7 +277,7 @@ func TestAnOpenTryShutsTheDoor(t *testing.T) {
 		t.Fatal("a process got past its lock, and the door is open")
 	}
 	got := emailSays(r.e, emailLockTest)
-	if got.Answer != coord.MailNo || !strings.Contains(got.Said, past) || told() != past {
+	if got.Answer != coord.MailNo || !strings.Contains(got.Said, past) || got.Asked.IsZero() || told() != past {
 		t.Errorf("the lock says %+v, and an operator is told %q", got, told())
 	}
 	r.e.foundEmailTest(t.Context(), emailLockTest, r.e.emailLockSays(context.DeadlineExceeded))
