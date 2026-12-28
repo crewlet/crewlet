@@ -30,6 +30,7 @@ import {
   CatalogTile,
   Count,
   EmptyState,
+  IconTile,
   Section,
   StatusDot,
   TileGrid,
@@ -62,6 +63,8 @@ import {
   serviceStatus,
 } from "./parts.tsx";
 import { homeFacts, type InUse } from "./home.ts";
+import { sentenceOf, STATE_WORDS } from "./email/state.ts";
+import { EMAIL, EMAIL_LINE, EMAIL_NAME, EmailMark } from "./email/words.tsx";
 import { ago } from "~/lib/ago.ts";
 
 /** How many lines the activity shows: a glance, with each app one press away. */
@@ -92,6 +95,8 @@ export function active(
   services: readonly BuiltInService[],
 ): boolean {
   if (line.kind === "service") return services.some((s) => s.key === line.key && s.known && s.on);
+  // EMAIL IS THE COMPANY'S ONCE ITS SETTINGS NAME A DOMAIN, on or off.
+  if (line.kind === "email") return (model?.email?.standing?.state ?? "unset") !== "unset";
   // GOOGLE IS NO CARD OF ITS OWN: each Google product in use is one.
   if (line.kind === "google") return false;
   const tool = model?.byKey.get(entryOf(line)!.key);
@@ -119,7 +124,11 @@ export function Landing({
   ].filter((l) => active(l, model, services));
   const facts = homeFacts(
     lines.map((l): InUse =>
-      l.kind === "service" ? "service" : l.kind === "product" ? "product" : "app",
+      l.kind === "service" || l.kind === "email"
+        ? "service"
+        : l.kind === "product"
+          ? "product"
+          : "app",
     ),
     model !== null,
   );
@@ -173,7 +182,10 @@ function Attention({ model }: { model: Model }) {
   const owed = model.tools.flatMap((t) =>
     t.issues.filter((i) => i.owner === "you").map((issue) => ({ tool: t, issue })),
   );
-  if (owed.length === 0) {
+  const email = model.email?.standing;
+  const emailWaits =
+    email?.state === "stopped" || (email?.state === "waiting" && email.open.length > 0);
+  if (owed.length === 0 && !emailWaits) {
     return model.tools.some((t) => t.configured) ? (
       <StatusDot tone="success" wrap>
         All good. Every connected app is working, and nothing is waiting on you.
@@ -192,6 +204,21 @@ function Attention({ model }: { model: Model }) {
             showTool
           />
         ))}
+        {emailWaits && (
+          <div className="int-issue">
+            <IconTile size="md" tone="neutral" className="int-issue-mark">
+              <EmailMark size="md" />
+            </IconTile>
+            <div className="int-issue-text">
+              <span className="int-issue-problem">{sentenceOf(email)}</span>
+            </div>
+            <span className="int-issue-act">
+              <ButtonLink size="small" variant="secondary" href={pageOf(EMAIL)}>
+                Open {EMAIL_NAME}
+              </ButtonLink>
+            </span>
+          </div>
+        )}
       </div>
     </Section>
   );
@@ -229,6 +256,32 @@ function Card({
             variant="secondary"
             href={pageOf(s.key)}
             aria-label={actionName("Open", s.name)}
+          >
+            Open
+          </ButtonLink>
+        }
+      />
+    );
+  }
+  if (line.kind === "email") {
+    return (
+      <CatalogTile
+        as="li"
+        density="compact"
+        mark={<EmailMark size={MARK} />}
+        title={
+          <a className="int-tile-link" href={pageOf(line.key)}>
+            {EMAIL_NAME}
+          </a>
+        }
+        status={STATE_WORDS[model!.email!.standing!.state]}
+        description={EMAIL_LINE}
+        action={
+          <ButtonLink
+            size="small"
+            variant="secondary"
+            href={pageOf(line.key)}
+            aria-label={actionName("Open", EMAIL_NAME)}
           >
             Open
           </ButtonLink>

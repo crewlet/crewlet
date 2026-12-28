@@ -61,6 +61,11 @@ describe("an alarm kind is read as words", () => {
     ["mcp_tools_refused", "MCP tools refused"],
     ["mcp_approval_waiting", "MCP approval waiting"],
     ["mcp_tools_changed", "MCP tools changed"],
+    ["email_not_taken", "Email not taken"],
+    ["email_not_sent", "Email not sent"],
+    ["email_lock_open", "Email lock open"],
+    ["email_system_stopped", "Email system stopped"],
+    ["email_space_near_limit", "Email space near limit"],
   ])("%s is %s", (kind, title) => {
     expect(alarmKindTitle(kind)).toBe(title);
   });
@@ -76,6 +81,10 @@ test("an alarm is at home in the section that answers it", () => {
   const nodes = { path: ["settings", "nodes"], label: "Nodes" };
   expect(alarmHome("node_gone")).toEqual(nodes);
   expect(alarmHome("fleet_setting_waits")).toEqual({ ...nodes, query: { view: "settings" } });
+  expect(alarmHome("email_not_sent")).toEqual({
+    path: ["company", "integrations", "email"],
+    label: "Email",
+  });
   expect(alarmHome("wal_large")).toEqual({
     path: ["settings", "backups"],
     label: "Backups & retention",

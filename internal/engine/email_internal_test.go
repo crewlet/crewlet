@@ -828,6 +828,11 @@ func TestADoorOpensOnceEveryTestSaysYesAndShutsAtOneThatShuts(t *testing.T) {
 		if runs, stops := after(30*time.Minute, "while the door is open", coord.MailOpen, 30, 0, 0); runs != 30 || stops != 0 {
 			t.Errorf("behind an open door the lane ran %d times in half an hour and was stopped %d", runs, stops)
 		}
+		// WHEN EACH WAS ASKED stands beside its answer, so one that rests while the door is open says so.
+		if got := e.mailStatus().Tests; time.Since(got[0].Asked) > emailEvery || !got[1].Asked.Equal(opened.Truncate(time.Second)) {
+			t.Errorf("at %s, with a door open since %s, the tests say they were asked at %s and %s", time.Now().UTC(), opened, got[0].Asked,
+				got[1].Asked)
+		}
 		lock.says(coord.MailCantTell)
 		dns.says(coord.MailNo)
 		after(30*time.Minute, "once one can't tell and one that shuts nothing says no", coord.MailOpen, 30, 1, 1)

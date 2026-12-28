@@ -16,6 +16,22 @@ How to give your agents an email address each, in the order you do it. [Agents' 
 | Two models | that check every email, best from two makers |
 | Agents in containers | email is refused while an agent's commands can run on the engine's own machine (`direct`) |
 
+## In the dashboard or on the command line
+
+An administrator can do most of this on a page of the dashboard, **Company › Integrations › Email** (`#/company/integrations/email`). The steps below name the commands.
+
+| | In the dashboard | On the command line |
+|---|---|---|
+| Write the settings | **Set up email**, later **Edit** beside each part | `crewlet config import company.yaml` |
+| See the DNS entries to make, and what is missing | the page itself, with a copy button beside each name and value | `crewlet email status` |
+| Turn email on or off | **Turn on email**, **Turn off email** | `crewlet email on`, `crewlet email off` |
+| Stop it at once, and let it go on | **Stop email**, **Let email go on** | `crewlet email stop`, `crewlet email resume` |
+| See what came and went, and change the budgets | the page itself, and **Edit** beside **Budgets** | `crewlet email status`, `crewlet config import company.yaml` |
+| List systems and sign-ups, or give one agent a budget of its own | **Settings › Configuration** | `crewlet config import company.yaml` |
+| Try the two models, read emails and erase them | not there | `crewlet email eval`, `crewlet email list`, `crewlet email erase` |
+
+Where [another system writes the settings](../concepts/configuration.md#managed-configuration), the page shows them and can't change them. **Stop email** works there too.
+
 ## 1. Write the settings
 
 ```yaml
@@ -132,6 +148,8 @@ Without a figure of yours the company receives 200 emails a day and sends 1000, 
 `crewlet email status` says what is left, and an administrator finds a notice in the Inbox when nothing is. [Email budgets](../concepts/email.md#email-budgets) says how to raise one, for the company or for one agent, and which limits are no settings. `checks.token_budget` limits what the checks themselves may spend.
 
 ## Turning it off
+
+The first two have a button [in the dashboard](#in-the-dashboard-or-on-the-command-line) too.
 
 | | Do | What happens |
 |---|---|---|

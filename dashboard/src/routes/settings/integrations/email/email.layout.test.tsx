@@ -1,0 +1,117 @@
+// EMAIL'S PAGE, LAID OUT on a wide screen, a tablet and a phone in light and dark: nothing runs
+// out sideways, and the long key of a DNS entry is drawn whole.
+import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
+import { afterEach, describe, expect, test, vi } from "vitest";
+import { page } from "vitest/browser";
+import type { EmailStatusAnswer } from "~/contract/email.ts";
+import { modelEntry } from "~/routes/settings/models/fixtures.ts";
+import { ellipsed, overflowing } from "~/test/layout.tsx";
+import { engineAnswer, mountSettings, stubEngine } from "~/test/settingsScreen.tsx";
+import { Integrations } from "../Directory.tsx";
+import {
+  companyWith,
+  EMAIL_SETTINGS,
+  ENTRIES,
+  OFF,
+  OPEN,
+  SPENT,
+  STOPPED,
+  UNSET,
+  WAITING,
+} from "./fixtures.ts";
+
+function open(status: EmailStatusAnswer) {
+  const company = companyWith(status === UNSET ? undefined : EMAIL_SETTINGS);
+  stubEngine((call) =>
+    call.path === "/config"
+      ? engineAnswer(company, 200, { ETag: '"r1"' })
+      : engineAnswer({ tools: [], modules: [], external_url: null }, 200),
+  );
+  mountSettings(
+    <Integrations kind="email" />,
+    {
+      integrations: { integrations: [], tools: [], traffic_known: true, traffic_since: null },
+      email_status: status,
+      config: company,
+      fleet: { nodes: [] },
+      llm_entries: {
+        reading: "admin",
+        node: "node-a",
+        nodes: [{ id: "node-a", reported: true }],
+        entries: [modelEntry({ key: "big" }), modelEntry({ key: "other" })],
+        alarms: [],
+        executor_harnesses: ["claude-code"],
+      },
+      llm_fleets: { fleets: [], assignments: [] },
+    },
+    {
+      hash: "#/company/integrations/email",
+      org: { timezone: "UTC", roles: [{ handle: "maya", name: "Maya", kind: "agent" }] },
+    },
+  );
+}
+
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+  location.hash = "";
+});
+
+const SIZES = [1440, 768, 390].flatMap((width) =>
+  (["light", "dark"] as const).map((theme) => [width, theme] as const),
+);
+
+const STATES: [string, EmailStatusAnswer, string][] = [
+  ["nothing set up", UNSET, "Set up email"],
+  ["off", OFF, "Turn on email"],
+  ["waiting", WAITING, "Stop email"],
+  ["on", OPEN, "Stop email"],
+  ["a budget used up", SPENT, "Stop email"],
+  ["stopped", STOPPED, "Let email go on"],
+];
+
+describe.each(SIZES)("at %ipx in %s", (width, theme) => {
+  test.each(STATES)("%s: nothing runs out sideways", async (_, status, act) => {
+    await page.viewport(width, 1000);
+    document.documentElement.setAttribute("data-theme", theme);
+    open(status);
+    await screen.findByRole("button", { name: act });
+    if (status !== UNSET) await screen.findByRole("button", { name: "Edit addresses" });
+    await document.fonts.ready;
+    // THE PAGE'S OWN BOX, not the body: the field that a sheet measured its text in stays there.
+    const drawn = document.querySelector(".crewlet-list-detail")!;
+    expect(drawn.getBoundingClientRect().right).toBeLessThanOrEqual(width);
+    expect(overflowing(drawn)).toEqual([]);
+  });
+
+  test.each([
+    ["Set up email", UNSET],
+    ["Edit addresses", OPEN],
+    ["Edit checks", OPEN],
+    ["Edit relay", OPEN],
+    ["Edit budgets", OPEN],
+    ["Stop email", OPEN],
+    ["Let email go on", STOPPED],
+  ])("behind “%s” nothing runs out sideways", async (name, status) => {
+    await page.viewport(width, 1000);
+    document.documentElement.setAttribute("data-theme", theme);
+    open(status);
+    fireEvent.click(await screen.findByRole("button", { name }));
+    const asked = (await screen.findByRole("button", { name: "Cancel" })).closest(
+      "[role='dialog'], [role='alertdialog']",
+    )!;
+    await waitFor(() => expect(asked.querySelector("label, p")).toBeTruthy());
+    expect(overflowing(asked)).toEqual([]);
+  });
+
+  test("the key of an entry is drawn whole, in as many lines as it takes", async () => {
+    await page.viewport(width, 1000);
+    document.documentElement.setAttribute("data-theme", theme);
+    open(WAITING);
+    const key = ENTRIES.find((e) => e.test === "dkim")!.value!;
+    const copy = await screen.findByRole("button", { name: "Copy the value of TXT, for DKIM" });
+    const drawn = copy.closest(".crewlet-copyable")!;
+    expect(drawn.textContent).toContain(key);
+    expect(ellipsed(drawn)).toBe(false);
+  });
+});

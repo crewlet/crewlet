@@ -84,6 +84,15 @@ describe("what a change writes", () => {
     expect(documentCeilings({ kind: "company" }, { token_budget: { day: 1 } })).toEqual({ day: 1 });
   });
 
+  test("the email checks' ceiling is one two levels down, beside their models", () => {
+    expect(documentPatch({ kind: "email_checks" }, { day: 300_000 })).toEqual({
+      email: { checks: { token_budget: { day: 300_000 } } },
+    });
+    const document = { email: { checks: { model: "big", token_budget: { week: 9 } } } };
+    expect(documentCeilings({ kind: "email_checks" }, document)).toEqual({ week: 9 });
+    expect(documentCeilings({ kind: "email_checks" }, { email: { domain: "x" } })).toBeUndefined();
+  });
+
   test("the history names each person's assistant as whose ceiling changed", () => {
     expect(ceilingSummary({ kind: "assistant" }, { day: 200_000 }, { day: 100_000 })).toBe(
       "Raise Ask Crewlet's per-person daily token ceiling from 100k to 200k",

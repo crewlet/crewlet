@@ -10,8 +10,7 @@ import (
 // tests stand and whether it takes email.
 //
 // EVERY NODE WRITES ONE, also in a company without email, so that a node whose record has
-// none is known for a build that knows nothing of email. It carries what is so and never
-// when it was last looked at: a row is written again whenever its bytes change.
+// none is known for a build that knows nothing of email.
 type MailStatus struct {
 	// Carries is what this node's build can do with the work an email starts, which may
 	// reach any node of the fleet: 0 is nothing. A mail server opens only while every live
@@ -60,6 +59,11 @@ type MailTest struct {
 	// Said is what was found, and for a no what to do about it, in sentences for a
 	// person. The engine's own words: nothing a stranger wrote stands in it.
 	Said string `json:"said,omitempty"`
+	// Asked is when it was last asked, to the second. A test asked again that found the same is no
+	// reason to write the row, which is written again within [ReconcileInterval] anyway: so this
+	// is at most that much behind.
+	//fleettime:local it says when to a person, and nobody judges by it
+	Asked time.Time `json:"asked,omitzero"`
 }
 
 // MailAnswer is a test's answer.
@@ -79,7 +83,7 @@ var MailAnswers = []MailAnswer{MailYes, MailNo, MailCantTell}
 func (a MailAnswer) Valid() bool { return slices.Contains(MailAnswers, a) }
 
 // Bounds on a node's mail row. MaxMailTests of them, each with MaxMailSaidBytes, a few
-// sentences as [MaxMCPErrorBytes] gives a server's failure, are 11,408 bytes at their widest,
+// sentences as [MaxMCPErrorBytes] gives a server's failure, are 12,064 bytes at their widest,
 // within [MaxNodeStatusRowBytes]. MaxMailWordBytes holds every state and answer with room for
 // a test's name, and MaxMailAddressBytes an address of either kind.
 const (

@@ -155,6 +155,7 @@ import type {
 import type { SetupToolState } from "../contract/setup.ts";
 import type { BackupsAnswer } from "../contract/backups.ts";
 import type { ChangesAnswer } from "../contract/changes.ts";
+import type { EmailStatusAnswer } from "../contract/email.ts";
 import type { EngineErrorsAnswer } from "../contract/engineErrors.ts";
 import type { OperatorNoticesAnswer } from "../contract/operatorNotices.ts";
 import type {
@@ -1676,6 +1677,12 @@ export interface BudgetsAnswer {
    * nobody measured, and a screen draws no figure.
    */
   assistant: { counted: boolean; windows: BudgetWindow[] };
+  /**
+   * The ceiling on what checking the company's emails spends
+   * (`email.checks.token_budget`), and the half of it that writers no agent has
+   * answered yet have.
+   */
+  email_checks: { windows: BudgetWindow[]; new_writers: BudgetWindow[] };
 }
 
 // ---------------------------------------------------------------------------
@@ -9475,6 +9482,8 @@ export interface QueryMap {
   mcp_servers_status: McpServersStatusAnswer | McpMemberServersStatusAnswer;
   backups: BackupsAnswer;
   budgets: BudgetsAnswer;
+  /** How agents' email stands. */
+  email_status: EmailStatusAnswer;
   schedules: SchedulesAnswer;
   schedule_runs: ScheduleRunsAnswer;
   integrations: IntegrationsAnswer;

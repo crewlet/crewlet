@@ -44,7 +44,7 @@ test("this build draws the table over its own catalogue, every drawn app line se
   for (const group of SHOWN) {
     expect(group.lines.length, group.label).toBeGreaterThan(0);
     for (const line of group.lines) {
-      if (line.kind === "service") continue;
+      if (line.kind === "service" || line.kind === "email") continue;
       const app =
         line.kind === "product" ? line.app : line.kind === "google" ? "google_cloud" : line.key;
       expect(
@@ -58,7 +58,7 @@ test("this build draws the table over its own catalogue, every drawn app line se
 test("only a growth product is filed ahead of its catalogue entry: any other unserved line is a typo", () => {
   for (const group of DIRECTORY) {
     for (const line of group.lines) {
-      if (line.kind === "service") continue;
+      if (line.kind === "service" || line.kind === "email") continue;
       const app =
         line.kind === "product" ? line.app : line.kind === "google" ? "google_cloud" : line.key;
       if (CATALOG.some((e) => e.key === app)) continue;

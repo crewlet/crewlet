@@ -25,6 +25,8 @@ import { googleWords } from "../GooglePane.tsx";
 import { BUCKET_WORDS, type BuiltInService, type Model } from "../model.ts";
 import { active } from "../Landing.tsx";
 import { ServiceMark, serviceStatus } from "../parts.tsx";
+import { STATE_WORDS } from "../email/state.ts";
+import { EMAIL_LINE, EMAIL_NAME, EmailMark } from "../email/words.tsx";
 import { AddDialog, InstallDialog, RemoveDialog, type Listed } from "./dialogs.tsx";
 import { ModulePage } from "./ModulePage.tsx";
 import { look, storeHref, storePath, useShelf } from "./modules.ts";
@@ -49,6 +51,16 @@ function builtIn(
       title: s.name,
       summary: s.sentence,
       status: s.on ? serviceStatus(s) : undefined,
+    };
+  }
+  if (line.kind === "email") {
+    const standing = model.email?.standing;
+    return {
+      ...at,
+      mark: <EmailMark size={MARK} />,
+      title: EMAIL_NAME,
+      summary: EMAIL_LINE,
+      status: standing && active(line, model, []) ? STATE_WORDS[standing.state] : undefined,
     };
   }
   if (line.kind === "google") {

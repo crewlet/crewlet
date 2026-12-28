@@ -106,6 +106,9 @@
   display: flex;
   flex-direction: column;
   gap: var(--spacing-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
 }
 .int-issue {
   display: grid;
@@ -1000,6 +1003,87 @@ a.int-product-name:hover {
   .int-product-main > .int-product-name {
     padding-inline-end: 7rem;
   }
+}
+
+/* ---- Email ---------------------------------------------------------------- */
+
+.int-email-stand {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-1);
+}
+.int-email-stand > p {
+  margin: 0;
+}
+
+/* An entry is as tall as its key is long, so its state stands beside its type. */
+.int-email-entry {
+  align-items: start;
+}
+.int-email-pieces {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-2);
+  margin: 0;
+  padding-inline-start: var(--spacing-5);
+}
+.int-email-usage {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-4);
+  max-width: 32rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.int-email-usage p {
+  margin: var(--spacing-1) 0 0;
+}
+
+/* A footer and what must never leave are written in lines, and drawn in them. */
+.int-email-value {
+  overflow-wrap: anywhere;
+  white-space: pre-line;
+}
+.int-email-system {
+  display: flex;
+  flex-direction: column;
+  align-items: start;
+  gap: var(--spacing-1);
+}
+.int-email-problems {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-1);
+  margin: 0;
+  padding-inline-start: var(--spacing-4);
+}
+.int-email-problems li:only-child {
+  list-style: none;
+  margin-inline-start: calc(-1 * var(--spacing-4));
+}
+.int-email-budget {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.int-email-budget + .int-email-budget {
+  margin-top: var(--spacing-3);
+}
+.int-email-budget > legend {
+  padding: 0;
+  margin-bottom: var(--spacing-2);
+  font-size: var(--font-size-sm);
+  font-weight: var(--font-weight-medium);
+}
+.int-email-budget > p {
+  margin: var(--spacing-2) 0 0;
+}
+.int-email-periods {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--spacing-3);
 }
 
 /* ---- The store and a module's page ---------------------------------------- */

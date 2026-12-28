@@ -1,7 +1,7 @@
 /**
  * The alarms about the company's nodes, as the engine raised them (`GET /fleet`):
- * at the top of the Nodes page, on the page of the one node each is about, and over the settings
- * that all nodes have one value of.
+ * at the top of the Nodes page, on the page of the one node each is about, over the settings that all
+ * nodes have one value of, and those of agents' email on its own page.
  *
  * A NODE THAT SHOULD RUN AND DOESN'T MAY BE IN NO OTHER LIST THERE: it holds no lease, and one
  * that died at its work never told anybody it was leaving. So its alarm is the way to it.
@@ -14,7 +14,7 @@ import { href } from "~/app/router.tsx";
 import { AgoTime } from "~/components/AgoTime.tsx";
 import { FLEET_SETTING_NOT_SET_ALARM, NODE_GONE_ALARM } from "~/contract/alarms.ts";
 import { AlarmFinding, useAlarmFindings } from "~/lib/alarmFindings.tsx";
-import { alarmTitle, FLEET_SETTING_ALARMS } from "~/lib/alarms.ts";
+import { alarmTitle, EMAIL_ALARMS, FLEET_SETTING_ALARMS } from "~/lib/alarms.ts";
 import type { FleetAnswer } from "~/protocol/index.ts";
 
 /** Those there are, or nothing: `node`'s alone on its own page. */
@@ -72,6 +72,19 @@ export function FleetSettingAlarms({ answer }: { answer: FleetAnswer }) {
             at:
               a.kind === FLEET_SETTING_NOT_SET_ALARM ? ["settings", "nodes", id, "settings"] : null,
           })),
+      )}
+    />
+  );
+}
+
+/** Those about agents' email, each beside the node that raised it. */
+export function EmailAlarms({ answer }: { answer: FleetAnswer }) {
+  return (
+    <Alarms
+      rows={answer.nodes.flatMap(({ id, alarms = [] }) =>
+        alarms
+          .filter((a) => a.kind.startsWith(EMAIL_ALARMS))
+          .map((a) => ({ ...a, name: id, at: ["settings", "nodes", id] })),
       )}
     />
   );

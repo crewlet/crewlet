@@ -17,9 +17,12 @@
  */
 
 import type { ReactNode } from "react";
+import { createPortal } from "react-dom";
 import {
   ConfirmModal as KitConfirmModal,
+  LayerHost,
   Modal as KitModal,
+  useLayerContainer,
   type ConfirmModalProps,
   type ModalProps,
 } from "@crewlethq/ui";
@@ -27,6 +30,20 @@ import { useWaiting } from "~/lib/waiting.ts";
 import { RefusalsTo, useRefusalPlace } from "./WriteButton.tsx";
 
 export type { ConfirmModalProps, ModalProps };
+
+/**
+ * WHAT OPENS IN A DIALOG IS DRAWN OVER IT. The kit draws a list or a menu at the nearest layer,
+ * which in a screen is the page's own (`AppShell`'s region), while a dialog of the whole window
+ * stands on the body: a list opened in one was drawn under it, where no press reached it. So
+ * such a dialog brings a layer of its own beside it. One drawn in the page's region, while Ask
+ * Crewlet's column is open, shares that region's layer already.
+ */
+function OnItsLayer({ children }: { children: ReactNode }) {
+  const onBody = useLayerContainer("viewport") === document.body;
+  return onBody
+    ? createPortal(<LayerHost takes="anchored">{children}</LayerHost>, document.body)
+    : children;
+}
 
 export function Modal({
   children,
@@ -46,24 +63,32 @@ export function Modal({
     ) : (
       <RefusalsTo place={refusals.element}>{controls}</RefusalsTo>
     );
+  if (!rest.open) return null;
   return (
-    <KitModal
-      {...rest}
-      // ONE SENTENCE FOR WHY IT CANNOT CLOSE, from where every dialog's
-      // waiting words live; a dialog states its own only for a wait of its own.
-      closeDisabledReason={closeDisabledReason ?? waiting.reason}
-      footer={routed(footer)}
-      footerStart={routed(footerStart)}
-      headerActions={routed(headerActions)}
-    >
-      {children}
-      {refusals.place}
-    </KitModal>
+    <OnItsLayer>
+      <KitModal
+        {...rest}
+        // ONE SENTENCE FOR WHY IT CANNOT CLOSE, from where every dialog's
+        // waiting words live; a dialog states its own only for a wait of its own.
+        closeDisabledReason={closeDisabledReason ?? waiting.reason}
+        footer={routed(footer)}
+        footerStart={routed(footerStart)}
+        headerActions={routed(headerActions)}
+      >
+        {children}
+        {refusals.place}
+      </KitModal>
+    </OnItsLayer>
   );
 }
 
 /** The kit's confirmation, saying why it cannot close in the same words. */
 export function ConfirmModal({ busyReason, ...rest }: ConfirmModalProps) {
   const waiting = useWaiting();
-  return <KitConfirmModal {...rest} busyReason={busyReason ?? waiting.reason} />;
+  if (!rest.open) return null;
+  return (
+    <OnItsLayer>
+      <KitConfirmModal {...rest} busyReason={busyReason ?? waiting.reason} />
+    </OnItsLayer>
+  );
 }
