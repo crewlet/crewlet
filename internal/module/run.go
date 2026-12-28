@@ -29,7 +29,8 @@ type Run struct {
 	Key  string
 }
 
-// Language is what a text to run is written in, as the form colours it.
+// Language is what a text to run is written in, as the form colours it. [LanguageText] is for
+// one in no language, such as a public key to paste, and has no colours.
 type Language string
 
 // The languages.
@@ -38,10 +39,11 @@ const (
 	LanguageJSON  Language = "json"
 	LanguageYAML  Language = "yaml"
 	LanguageSQL   Language = "sql"
+	LanguageText  Language = "text"
 )
 
 // Languages is every one.
-var Languages = []Language{LanguageShell, LanguageJSON, LanguageYAML, LanguageSQL}
+var Languages = []Language{LanguageShell, LanguageJSON, LanguageYAML, LanguageSQL, LanguageText}
 
 // Valid reports whether l is one this build knows.
 func (l Language) Valid() bool { return slices.Contains(Languages, l) }
