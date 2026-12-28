@@ -224,10 +224,11 @@ func starts(v any) map[string]any {
 	return by
 }
 
-// address reports whether field, one of a server's own, is where it is reached. A text that holds an address elsewhere is
-// none: a note may, and what a sign-in is asked for.
+// address reports whether field, one of a server's own, is where it is reached: `url` in every harness whose
+// servers are told apart ([Run.Servers]), and in Grok Build a template of it too, by either name. A text that holds an address elsewhere is none: a note
+// may, and what a sign-in is asked for.
 func address(field string) bool {
-	return field == "url" || field == "httpUrl"
+	return field == "url" || field == "url_template" || field == "urlTemplate"
 }
 
 // server reports whether path is a server's, a profile's among them.
