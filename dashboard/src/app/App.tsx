@@ -141,7 +141,7 @@ const ExpensiveTasks = lazyScreen("spend", (m) => m.ExpensiveTasks);
 const Principles = lazyScreen("settings", (m) => m.Principles);
 const Brand = lazyScreen("brand", (m) => m.BrandPage);
 const BrandSetup = lazyScreen("brand", (m) => m.BrandSetup);
-const Integrations = lazyScreen("settings", (m) => m.Integrations);
+const Integrations = lazyScreen("integrations", (m) => m.Integrations);
 const Atlas = lazyScreen("atlas", (m) => m.Atlas);
 const AtlasEntry = lazyScreen("atlas", (m) => m.EntryPage);
 const AtlasChanges = lazyScreen("atlas", (m) => m.ChangesPage);
