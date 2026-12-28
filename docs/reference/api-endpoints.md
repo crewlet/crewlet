@@ -6189,6 +6189,8 @@ anew](../guides/deployment.md#the-old-blocks): `stream`, `dir` and `kept_until`,
 the earliest they are removed. `uncompared` lists, on a node whose broker last
 started after a crash, each stream of which nobody could tell for ten minutes
 whether its copy there is whole: its `stream`, the member it was to be held `beside`, `since` when, and `why`.
+In the first ten minutes after such a start an absent list says nothing yet: a
+copy is listed only once nobody could tell of it for that long.
 
 **`alarms`** holds each standing [alarm](alarms.md) once: `kind`, `title` and
 `person` (what is wrong, what it affects and what to do, in the kind's own

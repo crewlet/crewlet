@@ -17,6 +17,8 @@ import (
 	"github.com/nats-io/nats-server/v2/server"
 	"github.com/nats-io/nats.go/jetstream"
 
+	"github.com/crewlet/crewlet/internal/coord"
+	coordkv "github.com/crewlet/crewlet/internal/coord/kv"
 	"github.com/crewlet/crewlet/internal/jsprovision"
 	js "github.com/crewlet/crewlet/internal/queue/jetstream"
 	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
@@ -312,13 +314,14 @@ func TestARefillThatMeetsAClosedLogSaysTheStreamIsHalted(t *testing.T) {
 // stopped: before it left the group, or after. Its leader raises the count again, takes the
 // mark off, and the stream has three copies. So it does where the leader itself stopped once
 // that member had left, which stops the stream until it is back, and where the member that
-// lowered it did, whose copy the server then lets go or another's.
+// lowered it did, whose copy the server then lets go or another's. And so does one that was
+// sealed meanwhile, as the bucket of the company's files is when they move to another store.
 //
 // NOT PARALLEL, as the case above.
 //
 // Mutation: raise nothing in shortcopy's raiseLeft, and the streams keep two copies.
 func TestAStreamLeftLoweredIsRaisedByItsLeader(t *testing.T) {
-	const lowered, left, leaderStopped, memberStopped = "LEFT_LOWERED", "LEFT_THE_GROUP", "LEFT_AND_ITS_LEADER_STOPPED", "LOWERED_AND_STOPPED"
+	const lowered, left, leaderStopped, memberStopped, sealed = "LEFT_LOWERED", "LEFT_THE_GROUP", "LEFT_AND_ITS_LEADER_STOPPED", "LOWERED_AND_STOPPED", "LOWERED_AND_SEALED"
 	const gone, leads = 1, 2
 	c := StartCluster(t, 3, js.Config{SyncAlways: true})
 	conn, api := memberAPI(t, c, 0)
@@ -327,7 +330,7 @@ func TestAStreamLeftLoweredIsRaisedByItsLeader(t *testing.T) {
 	defer ask.Stop()
 	deadline := time.After(3 * time.Minute) //fixedwait:liveness
 	// Made before any member stops: a stream is placed only on members that have been heard.
-	for _, name := range []string{lowered, left, leaderStopped, memberStopped} {
+	for _, name := range []string{lowered, left, leaderStopped, memberStopped, sealed} {
 		if _, err := api.CreateStream(t.Context(), jetstream.StreamConfig{Name: name, Subjects: []string{name + ".>"}, Replicas: 3,
 			Metadata: map[string]string{"kept": "yes"}}); err != nil {
 			t.Fatalf("make %s: %v", name, err)
@@ -390,6 +393,18 @@ func TestAStreamLeftLoweredIsRaisedByItsLeader(t *testing.T) {
 	c.StopMember(gone)
 	c.restartServer(t, gone)
 	lower(lowered)
+	lower(sealed)
+	seals := streamConfig(t, api, sealed)
+	seals.Sealed = true
+	if _, err := api.UpdateStream(t.Context(), seals); err != nil {
+		t.Fatalf("seal %s: %v", sealed, err)
+	}
+	seals = streamConfig(t, api, sealed)
+	if !seals.Sealed || seals.Metadata[jsprovision.RefillCopies] != "3" {
+		t.Fatalf("the sealed stream is %+v, want it lowered still", seals)
+	}
+	seals.Replicas, seals.Metadata = was[sealed].Replicas, was[sealed].Metadata
+	was[sealed] = seals
 	lower(left)
 	leave(left)
 	for i := range c.Servers {
@@ -410,6 +425,176 @@ func TestAStreamLeftLoweredIsRaisedByItsLeader(t *testing.T) {
 				t.Fatalf("three minutes later %s is %+v (%v), want the configuration %+v and three copies", name, now, err, want)
 			}
 		}
+	}
+}
+
+// A FLEET WHOSE LAST RUN LEFT A STREAM LOWERED COMES UP ALL THE SAME, also where the start itself has to change that stream: every
+// member was stopped in the middle of a refill, all three start at once, and the bucket of the duties is younger than the longest one.
+// Only what a node starts afterwards lifts the mark, so a start that waited for that would wait for ever.
+//
+// NOT PARALLEL, as the case above.
+//
+// Mutations: have a start wait for the mark, or refuse to write while it is there; raise nothing in shortcopy's raiseLeft.
+func TestAFleetStartsOverAMarkThatARefillLeft(t *testing.T) {
+	const prefix, bucket, stream = "marked", "marked_duties", "KV_marked_duties"
+	c := StartCluster(t, 3, js.Config{SyncAlways: true})
+	_, api := memberAPI(t, c, 0)
+	if _, err := api.CreateKeyValue(t.Context(), jetstream.KeyValueConfig{Bucket: bucket, TTL: time.Hour, Replicas: 3}); err != nil {
+		t.Fatalf("make the bucket of the duties: %v", err)
+	}
+	cfg := streamConfig(t, api, stream)
+	cfg.Replicas, cfg.Metadata = 2, map[string]string{jsprovision.RefillCopies: "3"}
+	if _, err := api.UpdateStream(t.Context(), cfg); err != nil {
+		t.Fatalf("lower %s: %v", stream, err)
+	}
+	for i := range c.Servers {
+		c.StopMember(i)
+	}
+	for i := range c.Servers {
+		c.restartServer(t, i)
+	}
+	queues, errs := make([]*js.Queue, len(c.Servers)), make([]error, len(c.Servers))
+	var starts sync.WaitGroup
+	for i, srv := range c.Servers {
+		starts.Go(func() {
+			ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
+			defer cancel()
+			q, err := srv.Client(t.Context())
+			if err != nil {
+				errs[i] = err
+				return
+			}
+			c.life.Cleanup(func() { _ = q.Stop(context.Background()) })
+			queues[i] = q
+			_, errs[i] = coordkv.Open(ctx, q.JetStream(), q.JetStream(),
+				coordkv.Config{TTL: 45 * time.Second, BucketPrefix: prefix, Replicas: 3, Clustered: true, Reach: coordkv.InProcess})
+		})
+	}
+	starts.Wait()
+	if err := errors.Join(errs...); err != nil {
+		t.Fatalf("the fleet doesn't come up: %v", err)
+	}
+	_, api = memberAPI(t, c, 0)
+	if now := streamConfig(t, api, stream); now.MaxAge != coord.MaxDutyTTL || now.Replicas != 2 || now.Metadata[jsprovision.RefillCopies] != "3" {
+		t.Errorf("after the start it is %+v, want it kept for %s and lowered still", now, coord.MaxDutyTTL)
+	}
+	for _, q := range queues {
+		q.RefillShortCopies(t.Context())
+	}
+	ask := time.NewTicker(200 * time.Millisecond) //fixedwait:liveness
+	defer ask.Stop()
+	deadline := time.After(3 * time.Minute) //fixedwait:liveness
+	for {
+		s, err := api.Stream(t.Context(), stream)
+		if err == nil {
+			now := s.CachedInfo()
+			_, marked := now.Config.Metadata[jsprovision.RefillCopies]
+			if !marked && now.Config.Replicas == 3 && now.Config.MaxAge == coord.MaxDutyTTL && now.Cluster != nil && len(now.Cluster.Replicas) == 2 {
+				return
+			}
+		}
+		select {
+		case <-ask.C:
+		case <-deadline:
+			t.Fatalf("three minutes later the mark still stands, or something else than it changed: %+v (%v)", s, err)
+		}
+	}
+}
+
+// A MARK THAT THE BROKER DOESN'T LET ANYBODY LIFT KEEPS NO SETTING OUT once it is known to be left: the member that let its copy go in a
+// refill is away for good, or is back without the room for it. Every setting arrives then, fewer copies too, and the smaller size is what
+// has the third copy come.
+//
+// NOT PARALLEL, as the cases above.
+//
+// Mutations: refuse a setting for as long as the mark stands; or leave the mark with another number of copies.
+func TestASettingReachesAStreamWhoseMarkNobodyCanLift(t *testing.T) {
+	const sized, fewer, gone = "SIZED", "FEWER", 1
+	c := StartCluster(t, 3, js.Config{SyncAlways: true})
+	conn, api := memberAPI(t, c, 0)
+	c.Client(t, 0) // It makes the engine's own streams, for which all three have to be there.
+	leave, err := json.Marshal(server.JSApiStreamRemovePeerRequest{Peer: c.Configs[gone].ServerName})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{sized, fewer} {
+		if _, err := api.CreateStream(t.Context(), jetstream.StreamConfig{Name: name, Subjects: []string{name + ".>"}, Replicas: 2,
+			MaxBytes: 2 << 30, Metadata: map[string]string{jsprovision.RefillCopies: "3"}}); err != nil {
+			t.Fatalf("make %s: %v", name, err)
+		}
+		if _, err := conn.Request(fmt.Sprintf(server.JSApiStreamRemovePeerT, name), leave, 10*time.Second); err != nil {
+			t.Fatalf("have %s's group let the member go: %v", name, err)
+		}
+		eventually(t, time.Minute, name+" is on the other two", func() bool {
+			s, err := api.Stream(t.Context(), name)
+			if err != nil {
+				return false
+			}
+			on := s.CachedInfo().Cluster
+			return on != nil && on.Leader != "" && on.Leader != c.Configs[gone].ServerName && len(on.Replicas) == 1 &&
+				on.Replicas[0].Name != c.Configs[gone].ServerName && on.Replicas[0].Current
+		})
+	}
+	c.StopMember(gone)
+	for _, i := range []int{2, 0} { // Neither has heard the third since, so the broker gives it no copy.
+		c.StopMember(i)
+		c.restartServer(t, i)
+		_, api = memberAPI(t, c, i)
+		eventually(t, time.Minute, "the streams answer again", func() bool {
+			_, sizedErr := api.Stream(t.Context(), sized)
+			_, fewerErr := api.Stream(t.Context(), fewer)
+			return sizedErr == nil && fewerErr == nil
+		})
+	}
+	stuck := func(name string) {
+		t.Helper()
+		cfg := streamConfig(t, api, name)
+		cfg.Replicas, cfg.Metadata = 3, nil
+		eventually(t, time.Minute, "the broker refuses "+name+" a third copy", func() bool { // It may still be finding its leader.
+			_, err := api.UpdateStream(t.Context(), cfg)
+			if err == nil {
+				t.Fatalf("the premise: the broker gives %s a third copy", name)
+			}
+			return jsprovision.Unplaceable(err) || jsprovision.OutOfCapacity(err)
+		})
+	}
+	stuck(sized)
+	stuck(fewer)
+	q := c.Client(t, 0)
+	if err := q.SetStreamAge(t.Context(), sized, time.Hour, false); !errors.Is(err, js.ErrCopyTakenAnew) {
+		t.Errorf("a mark that may have a refill behind it lets an age through: %v", err)
+	}
+	if err := q.SetStreamAge(t.Context(), sized, time.Hour, true); err != nil {
+		t.Errorf("with the member away the age doesn't arrive: %v", err)
+	}
+	if err := q.SetStreamCopies(t.Context(), fewer, 1, true); err != nil {
+		t.Errorf("with the member away fewer copies don't arrive: %v", err)
+	}
+	if now := streamConfig(t, api, sized); now.MaxAge != time.Hour || now.Replicas != 2 || now.Metadata[jsprovision.RefillCopies] != "3" {
+		t.Errorf("%s is %+v, want its age written and the mark left to its leader", sized, now)
+	}
+	if now := streamConfig(t, api, fewer); now.Replicas != 1 || now.Metadata[jsprovision.RefillCopies] != "" {
+		t.Errorf("%s is %+v, want one copy and none to go back to", fewer, now)
+	}
+
+	back := c.RestartMemberWith(t, gone, func(cfg *js.Config) { cfg.StoreMaxBytes = 1 << 30 })
+	stuck(sized)
+	for _, member := range []*js.Queue{q, back, c.Client(t, 2)} {
+		member.RefillShortCopies(t.Context())
+	}
+	if err := q.SetStreamSize(t.Context(), sized, 512<<20, true); err != nil {
+		t.Fatalf("the size that makes the room doesn't arrive: %v", err)
+	}
+	eventually(t, 3*time.Minute, "the third copy comes once there is room", func() bool {
+		s, err := api.Stream(t.Context(), sized)
+		if err != nil {
+			return false
+		}
+		now := s.CachedInfo().Config
+		return now.Replicas == 3 && now.Metadata[jsprovision.RefillCopies] == "" && now.MaxBytes == 512<<20 && now.MaxAge == time.Hour
+	})
+	if now := streamConfig(t, api, fewer); now.Replicas != 1 {
+		t.Errorf("%s went back to %d copies, want the one that was asked for", fewer, now.Replicas)
 	}
 }
 

@@ -37,7 +37,8 @@ One function asks another question and reads the broker's instant for it:
 `internal/shortcopy`'s `copiesIn`, whether a stream's COPIES are still the ones
 a member compared. The stamp is wrong there: a stream restored in place of
 itself keeps it, on new copies. That instant decides only together with the raft
-group, and never leaves the package.
+group, and never leaves the package. Nothing enforces the latter: the walk judges
+who reads the broker's instant, not what becomes of the package's own copy of it.
 
 So a snapshot restore, which hands the broker the configuration the snapshot
 recorded, is the SAME stream, judged by where it ends and what it holds at the

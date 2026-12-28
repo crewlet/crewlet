@@ -50,6 +50,8 @@ type FleetStream struct {
 	// Moving is whether its copies are being changed: the broker is on its way to another number of
 	// them or to other members, or one that was short is being taken anew ([jsprovision.RefillCopies]).
 	Moving bool
+	// Refilling is whether it has the latter's mark.
+	Refilling bool
 	// On are the members that have a copy or are to be given one, by raft peer id. Of the others than its leader,
 	// Behind are those that run and lack some of it, by name, and Away those that don't run. Lacks is how many
 	// messages the former have still to be given between them.
@@ -134,6 +136,7 @@ func fleetStreamOf(info *jetstream.StreamInfo) FleetStream {
 		Age: cfg.MaxAge, Events: agesWithEvents(cfg.Name), Last: info.State.LastSeq, Bytes: info.State.Bytes,
 		MaxBytes: uint64(max(cfg.MaxBytes, 0)), Sealed: cfg.Sealed}
 	s.Moving = s.Copies != cfg.Replicas
+	_, s.Refilling = cfg.Metadata[jsprovision.RefillCopies]
 	if info.Cluster == nil {
 		return s
 	}
@@ -176,8 +179,12 @@ func agesWithEvents(name string) bool {
 	})
 }
 
-// ErrCopyTakenAnew is a stream whose copies stay as they are for now: one that was short is being
+// ErrCopyTakenAnew is a stream whose settings stay as they are for now: a copy that was short is being
 // taken anew, and the member that has lowered their number puts it back (internal/shortcopy).
+//
+// NOT FOR AS LONG AS THE MARK STANDS. The broker refuses to put the number back while it has no member or no
+// room for the copy, and fewer copies or a smaller size may be what it takes. So whoever has seen the mark stand
+// for longer than a refill lasts says that it is left, and is refused nothing.
 var ErrCopyTakenAnew = errors.New("one of its copies is being taken anew")
 
 // SetStreamCopies has the stream called name kept in so many copies. The broker makes or gives up
@@ -187,9 +194,10 @@ var ErrCopyTakenAnew = errors.New("one of its copies is being taken anew")
 // WHETHER A COPY CAN GO: it keeps the leader's and compares none, so the only whole one may be another's.
 //
 // COPIES THAT AREN'T THERE YET ARE MARKED IN THE SAME WRITE, and count once [Queue.SetStreamSure] says so.
-func (q *Queue) SetStreamCopies(ctx context.Context, name string, copies int) error {
-	err := q.setStream(ctx, name, func(cfg *jetstream.StreamConfig, is *jetstream.StreamInfo) error {
-		return askForCopies(cfg, votingCopies(is.Cluster), copies)
+func (q *Queue) SetStreamCopies(ctx context.Context, name string, copies int, left bool) error {
+	err := q.setStream(ctx, name, left, func(cfg *jetstream.StreamConfig, is *jetstream.StreamInfo) error {
+		askForCopies(cfg, votingCopies(is.Cluster), copies)
+		return nil
 	})
 	if err != nil {
 		return fmt.Errorf("jetstream: keep %s in %d copies: %w", name, copies, err)
@@ -198,15 +206,12 @@ func (q *Queue) SetStreamCopies(ctx context.Context, name string, copies int) er
 }
 
 // askForCopies has cfg ask for so many copies of a stream that joined members have one of. As many count as
-// surely were there before.
-func askForCopies(cfg *jetstream.StreamConfig, joined, copies int) error {
-	if jsprovision.Copies(cfg.Replicas, cfg.Metadata) != cfg.Replicas {
-		return ErrCopyTakenAnew
-	}
+// surely were there before. A mark that is left goes: its stream has another number to go to.
+func askForCopies(cfg *jetstream.StreamConfig, joined, copies int) {
 	sure := min(jsprovision.Whole(cfg.Replicas, cfg.Metadata), joined)
+	delete(cfg.Metadata, jsprovision.RefillCopies)
 	cfg.Replicas = copies
 	markSure(cfg, sure)
-	return nil
 }
 
 // ErrNotFull is a stream that has fewer copies which hold all of it than somebody took it to have.
@@ -214,8 +219,8 @@ var ErrNotFull = errors.New("one of its copies still lacks something")
 
 // SetStreamSure has the stream called name count for so many copies, as many as whoever calls this has seen
 // hold all of it. ITS LEADER IS ASKED ONCE MORE HERE, which may know of one that lacks something by now.
-func (q *Queue) SetStreamSure(ctx context.Context, name string, copies int) error {
-	err := q.setStream(ctx, name, func(cfg *jetstream.StreamConfig, is *jetstream.StreamInfo) error {
+func (q *Queue) SetStreamSure(ctx context.Context, name string, copies int, left bool) error {
+	err := q.setStream(ctx, name, left, func(cfg *jetstream.StreamConfig, is *jetstream.StreamInfo) error {
 		if fleetStreamOf(is).Full < copies {
 			return ErrNotFull
 		}
@@ -238,8 +243,8 @@ func markSure(cfg *jetstream.StreamConfig, sure int) {
 }
 
 // SetStreamAge has the stream called name keep what it holds for age. What is older goes at once.
-func (q *Queue) SetStreamAge(ctx context.Context, name string, age time.Duration) error {
-	err := q.setStream(ctx, name, func(cfg *jetstream.StreamConfig, _ *jetstream.StreamInfo) error {
+func (q *Queue) SetStreamAge(ctx context.Context, name string, age time.Duration, left bool) error {
+	err := q.setStream(ctx, name, left, func(cfg *jetstream.StreamConfig, _ *jetstream.StreamInfo) error {
 		cfg.MaxAge = age
 		return nil
 	})
@@ -252,8 +257,8 @@ func (q *Queue) SetStreamAge(ctx context.Context, name string, age time.Duration
 // SetStreamSize has the stream called name hold at most so many bytes a copy. One that holds more keeps it
 // all and takes nothing more, as the engine's streams refuse what is new and never drop what is old. The
 // broker refuses more than it has room for ([ErrInsufficientStorage]).
-func (q *Queue) SetStreamSize(ctx context.Context, name string, bytes uint64) error {
-	err := q.setStream(ctx, name, func(cfg *jetstream.StreamConfig, _ *jetstream.StreamInfo) error {
+func (q *Queue) SetStreamSize(ctx context.Context, name string, bytes uint64, left bool) error {
+	err := q.setStream(ctx, name, left, func(cfg *jetstream.StreamConfig, _ *jetstream.StreamInfo) error {
 		cfg.MaxBytes = int64(bytes)
 		return nil
 	})
@@ -269,11 +274,13 @@ func (q *Queue) SetStreamSize(ctx context.Context, name string, bytes uint64) er
 // WHAT THE STREAM HAS NOW, WITH ONE THING CHANGED: an update replaces the whole configuration, and one
 // made from this node's own settings would take back what others have set.
 //
-// ANOTHER WRITER MAY MEET IT, since the broker takes no update on a condition: a short copy taken anew
-// writes the same configuration, and so may a node that has just lost the duty. What one of them takes
-// back is found and written again at the next look, which is why whoever calls this goes by what the
-// streams have and never by what it wrote.
-func (q *Queue) setStream(ctx context.Context, name string,
+// NONE WHILE A COPY IS TAKEN ANEW ([ErrCopyTakenAnew]), unless the mark is left: all is written, so one that is
+// gone by the write would come back, and the stream keep one copy fewer until its leader notices.
+//
+// ANOTHER WRITER MAY MEET IT all the same, since the broker takes no update on a condition: a refill that
+// begins in between, which is then tried again, or a node that has just lost the duty. What it takes back is
+// written again at the next look, so whoever calls this goes by what the streams have, never by what it wrote.
+func (q *Queue) setStream(ctx context.Context, name string, left bool,
 	set func(cfg *jetstream.StreamConfig, is *jetstream.StreamInfo) error) error {
 
 	info, err := jsprovision.LookupStream(ctx, q.js, name)
@@ -281,6 +288,9 @@ func (q *Queue) setStream(ctx context.Context, name string,
 		return fmt.Errorf("read what it has: %w", err)
 	}
 	cfg := info.Config
+	if _, lowered := cfg.Metadata[jsprovision.RefillCopies]; lowered && !left {
+		return ErrCopyTakenAnew
+	}
 	if cfg.Metadata = maps.Clone(cfg.Metadata); cfg.Metadata == nil {
 		cfg.Metadata = map[string]string{}
 	}
