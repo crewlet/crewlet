@@ -111,7 +111,7 @@ func Used(v View, l Limits) ([]email.Used, error) {
 	if err != nil {
 		return nil, err
 	}
-	sent, err := d.sentCaps()
+	sent, slow, err := d.sentCaps()
 	if err != nil {
 		return nil, err
 	}
@@ -128,8 +128,9 @@ func Used(v View, l Limits) ([]email.Used, error) {
 			name string
 			caps coord.Caps
 			held int
-		}{{CounterReceived, received, 0}, {CounterReceivedNew, halves(received), 0},
-			{CounterSent, sent, held.All}, {CounterSentNew, halves(sent), held.New}} {
+			sent bool
+		}{{CounterReceived, received, 0, false}, {CounterReceivedNew, halves(received), 0, false},
+			{CounterSent, sent, held.All, true}, {CounterSentNew, halves(sent), held.New, true}} {
 			t, err := d.tally(counter{scopeOf(agent), k.name})
 			if err != nil {
 				return err
@@ -139,7 +140,7 @@ func Used(v View, l Limits) ([]email.Used, error) {
 				if ceiling, capped := k.caps[p]; capped {
 					in := usage.In(p)
 					out = append(out, email.Used{Agent: agent, Counter: k.name, Period: string(p), Used: in.Used, Held: k.held,
-						Ceiling: ceiling, Until: in.Window.End})
+						Ceiling: ceiling, Until: in.Window.End, Slow: slow && agent == "" && k.sent && p == period.Day})
 				}
 			}
 		}
