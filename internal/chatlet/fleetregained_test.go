@@ -4,6 +4,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/crewlet/crewlet/internal/statelog"
 )
@@ -329,41 +330,52 @@ func TestAPassedCopyIsAskedAboutTheGenerationsItSkips(t *testing.T) {
 // WHAT WAS WRITTEN WHERE A TRIM HAD ONCE TAKEN OTHER RECORDS IS NOT CALLED BROUGHT BACK. The rows went on without 1 to 6, and
 // a restore cut the log at 3. What others then wrote from 4 on is new: it is asked about as that, and only as that.
 //
-// Mutation: go by the sequences alone.
+// Mutations: go by the sequences alone; keep the list whole where the log was written anew.
 func TestWhatIsWrittenWhereATrimHadTakenIsNotCalledBroughtBack(t *testing.T) {
 	t.Parallel()
-	w := newFleetWorld(t, "a")
-	a := w.nodes[0]
-	for z := range 3 {
-		a.opensRoom(z)
-	}
-	a.sync()
-	older := a.copied()
-	for z := range 5 {
-		a.opensRoom(3 + z)
-	}
-	a.sync()
-	w.trimmedTo(7)
-	a.replaced(nil)
-	a.goesOn(true) // without 1 to 6
-	a.opensRoom(20)
-	a.sync()
-	lacks := a.copied()
-	w.log.first = 1
-	w.again(3)
-	a.replaced(older)
-	for z := range 5 {
-		a.opensRoom(30 + z) // from 4 on
-	}
-	a.sync()
-	w.trimmedTo(5)
-	a.replaced(lacks)
-	_, err := a.reanchorsAs(true, false, false)
-	if err == nil {
-		w.fails("a goes on with the force flag alone, without what was written since the restore")
-	}
-	a.says(err.Error(), "holds records this node's rows don't", "at sequence 8,", "discard flag")
-	if strings.Contains(err.Error(), "that a restore brought back") {
-		w.fails("a is told %q, though nothing of that came back", err)
+	for name, followed := range map[string]bool{"by one that hadn't read of a's generation": false,
+		"by one that had, whose record says a later instant": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			w := newFleetWorld(t, "a")
+			a := w.nodes[0]
+			for z := range 3 {
+				a.opensRoom(z)
+			}
+			a.sync()
+			older := a.copied()
+			for z := range 5 {
+				a.opensRoom(3 + z)
+			}
+			a.sync()
+			w.trimmedTo(7)
+			a.replaced(nil)
+			if followed {
+				w.log.skew = time.Hour
+			}
+			a.goesOn(true)               // without 1 to 6
+			w.log.skew = time.Nanosecond // none at all has the broker give out no instant before that one
+			a.opensRoom(20)
+			a.sync()
+			lacks := a.copied()
+			w.log.first = 1
+			w.again(3)
+			if !followed {
+				a.replaced(older)
+			}
+			for z := range 5 {
+				a.writesUnread(30 + z) // from 4 on
+			}
+			w.trimmedTo(5)
+			a.replaced(lacks)
+			_, err := a.reanchorsAs(true, false, false)
+			if err == nil {
+				w.fails("a goes on with the force flag alone, without what was written since the restore")
+			}
+			a.says(err.Error(), "holds records this node's rows don't", "at sequence 8,", "discard flag")
+			if strings.Contains(err.Error(), "that a restore brought back") {
+				w.fails("a is told %q, though nothing of that came back", err)
+			}
+		})
 	}
 }

@@ -2,15 +2,12 @@ package deliver
 
 import (
 	"crypto/hmac"
-	"crypto/sha1" //nolint:gosec // an HMAC does not rest on what SHA-1 lost (module.SHA1)
 	"crypto/sha256"
-	"crypto/sha512"
 	"crypto/subtle"
 	"encoding/base64"
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"hash"
 	"strings"
 	"time"
 
@@ -140,15 +137,10 @@ func verifyHMAC(p module.Proof, d Delivery, secret string, now time.Time) error 
 	if err != nil {
 		return unproven("%s", err)
 	}
-	newHash := map[module.Hash]func() hash.Hash{
-		module.SHA256: sha256.New, module.SHA512: sha512.New, module.SHA1: sha1.New,
-	}[p.Hash]
-	if newHash == nil {
+	want := p.Hash.Under(secret, covered)
+	if want == nil {
 		return unproven("this engine has no hash called %q", p.Hash)
 	}
-	mac := hmac.New(newHash, []byte(secret))
-	mac.Write([]byte(covered))
-	want := mac.Sum(nil)
 
 	decode, err := written(p.Value)
 	if err != nil {

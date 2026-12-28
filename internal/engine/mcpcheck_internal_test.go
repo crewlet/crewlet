@@ -406,35 +406,35 @@ providers:
     zulu:
       model: claude-sonnet-5
 integrations:
-  digitalocean:
+  github:
     enabled: true
+    webhook_secret: "${GITHUB_WEBHOOK_SECRET}"
     provisioning:
-      team: acme
-  gitlab:
-    enabled: true
-    url: https://gitlab.acme.example
-    signing_secret: "whsec_Y3Jld2xldC10ZXN0LXNpZ25pbmcta2V5LTMyYnl0ZXM="
-    provisioning:
-      admin_token: "${GITLAB_ADMIN}"
-      group: acme
+      org: acme
 roles:
   - name: CEO
     handle: ceo
     llm: zulu
     integrations:
-      digitalocean: {enabled: true}
-      gitlab: {enabled: true, access_level: 30}
+      github:
+        enabled: true
+        repos: [acme/backend]
+        app_id: 101
+        app_slug: acme-ceo
+        installation_id: 9001
+        private_key: "${GITHUB_APP_KEY_CEO}"
+        permissions:
+          contents: write
 `)
 	sealed := config.MapSource{
-		envref.SealedName("digitalocean", "TOKEN", "ceo"): "digitalocean-seat-token-not-real-0001",
-		envref.SealedName("gitlab", "TOKEN", "ceo"):       "gitlab-seat-token-not-real-0001",
+		envref.SealedName("github", "APP_TOKEN", "ceo"): "github-seat-token-not-real-0001",
 	}
 	e := &Engine{testNode: "node-a", mcp: mcp.NewBridge(nil, mcp.Supervision{}), cipher: valueRing(t, "k1"),
 		environ: sealed}
 	e.epoch.current.Store(company)
 	heldSeatChildren(t, e, "ceo", func() bool { return true })
 
-	for _, kind := range []string{"digitalocean", "gitlab"} {
+	for _, kind := range []string{"github"} {
 		draft := config.MCPServer{Name: kind + "-tools", Transport: config.TransportStdio, Command: os.Args[0],
 			Shared: org.Off(), Env: map[string]string{
 				ToolServerModeEnv:    "server",

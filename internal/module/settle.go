@@ -34,6 +34,10 @@ type spot struct {
 	// refused, so that where a module uses one is read off its definition.
 	secrets bool
 
+	// signs says that something is signed under it, so nothing but a secret may
+	// stand here.
+	signs bool
+
 	// boxed says that it ends in an agent's box, where only that agent's
 	// own secrets go.
 	boxed bool
@@ -93,12 +97,31 @@ type outgoing struct {
 	request *Request
 }
 
-// fill is a kept value something brings.
+// served is what one of the vendor's own servers rests on.
+type served struct {
+	at   at
+	only *Only
+}
+
+// fill is a kept value something brings. A handshake's has no half of its own: it is that of
+// each address the webhook has.
 type fill struct {
 	at     at
 	half   half
 	name   string
 	secret bool
+}
+
+// halves are those the value is kept in.
+func (f fill) halves(w *Webhook) []half {
+	if f.half != noHalf || w == nil {
+		return []half{f.half}
+	}
+	out := make([]half, len(w.Addresses))
+	for i, a := range w.Addresses {
+		out[i] = a.half()
+	}
+	return out
 }
 
 // answered is an event's answer, held until the tools are known.
@@ -135,11 +158,14 @@ func (h *held) parts() []Kept {
 	return h.keep.Issued.Parts
 }
 
-// hasFurther reports a credential with a part of that name, or a choice whose
-// options have a further value of it: every one, or some of them where the spot
-// can do without.
+// hasFurther reports a credential with a part of that name, an address where it is
+// [addressHost], or a choice whose options have a further value of it: every one, or some
+// of them where the spot can do without.
 func (h *held) hasFurther(name string, some bool) bool {
-	if h.setting == nil || h.setting.Kind != SettingChoice {
+	switch {
+	case h.setting != nil && h.setting.Kind == SettingURL:
+		return name == addressHost
+	case h.setting == nil || h.setting.Kind != SettingChoice:
 		return slices.ContainsFunc(h.parts(), func(p Kept) bool { return p.Name == name })
 	}
 	has := 0
@@ -188,7 +214,9 @@ func (r *reader) settle(d *Definition) {
 	}
 	r.settleProgram(d)
 	r.settleOutgoing(d, perAgent)
+	r.settleServed(values)
 	r.settleTools(d)
+	r.settleSpend(d)
 	r.settleProbes(d, values)
 	r.settlePages(d, values)
 	r.settleJobs(d)
@@ -199,6 +227,7 @@ func (r *reader) settle(d *Definition) {
 	r.settleFills(d, values)
 	r.settleAccess(d.Agent)
 	r.settleRevoke(d, values)
+	r.settleGit(d)
 	for _, h := range []half{companyHalf, agentHalf} {
 		for _, v := range values[h] {
 			switch {
@@ -244,19 +273,63 @@ func (r *reader) declare(h half, p *Party) map[string]*held {
 			continue
 		}
 		out[only.Setting].used = true
-		switch s := p.Settings[on]; {
-		case s.Kind == SettingToggle:
-			if slices.ContainsFunc(only.Is, func(v string) bool { return v != "true" && v != "false" }) {
-				here.fail("is asked only under an answer %q does not have: it is true or false", s.Name)
-			}
-		case s.Kind != SettingChoice:
-			here.fail("is asked only under %q, which is neither a choice nor a toggle", s.Name)
-		case slices.ContainsFunc(only.Is, func(v string) bool { return !s.has(v) }):
-			here.fail("is asked only under an answer that is none of %q's options", s.Name)
+		if why := p.Settings[on].never(only.Is); why != "" {
+			here.fail("is asked only under %s", why)
 		}
 	}
 	return out
 }
+
+// never is which of these answers s never has, in words, and empty where it can have each.
+func (s *Setting) never(answers []string) string {
+	switch {
+	case s.Kind == SettingToggle:
+		if slices.ContainsFunc(answers, func(v string) bool { return v != "true" && v != "false" }) {
+			return fmt.Sprintf("an answer %q does not have: it is true or false", s.Name)
+		}
+	case s.Kind != SettingChoice:
+		return fmt.Sprintf("%q, which is neither a choice nor a toggle", s.Name)
+	case slices.ContainsFunc(answers, func(v string) bool { return !s.has(v) }):
+		return fmt.Sprintf("an answer that is none of %q's options", s.Name)
+	}
+	return ""
+}
+
+// settleServed holds what the vendor's servers rest on to the settings there are. AN
+// ADDRESS IS ONE OF THEM HERE, which it is not for another setting: a form would have to
+// tell one address from another while it is typed.
+func (r *reader) settleServed(values map[half]map[string]*held) {
+	for _, s := range r.served {
+		of, name, _ := strings.Cut(s.only.Setting, ".")
+		var v *held
+		for h, all := range values {
+			if h.String() == of {
+				v = all[name]
+			}
+		}
+		if v == nil || v.setting == nil {
+			s.at.fail("rests on %q, which is no setting: name one as company.<name> or agent.<name>", s.only.Setting)
+			continue
+		}
+		v.used = true
+		if v.setting.Kind != SettingURL {
+			if why := v.setting.never(s.only.Is); why != "" {
+				s.at.fail("rests on %s", why)
+			}
+			continue
+		}
+		for i, answer := range s.only.Is {
+			address, err := base(answer)
+			if err != nil {
+				s.at.fail("rests on %q, which %s", answer, err)
+			}
+			s.only.Is[i] = address
+		}
+	}
+}
+
+// noSecret is what is wrong with a place that something is signed under.
+const noSecret = "is {%s}, which is no secret, and a signature under what anybody can read proves nothing"
 
 func (r *reader) settleUse(u use, values map[half]map[string]*held) {
 	if slices.Contains(u.spot.own, u.place) {
@@ -274,6 +347,9 @@ func (r *reader) settleUse(u use, values map[half]map[string]*held) {
 	case scope == "header" && u.spot.headers && name != "":
 		return
 	case scope == agentHalf.String() && u.spot.half == agentHalf && slices.Contains(engineOwn, name):
+		if u.spot.signs {
+			u.at.fail(noSecret, u.place)
+		}
 		return
 	}
 	name, further, isFurther := strings.Cut(name, ".")
@@ -296,9 +372,11 @@ func (r *reader) settleUse(u use, values map[half]map[string]*held) {
 		u.at.fail("names {%s}, which is several values: name one, as {%s.%s}", u.place, u.place, v.parts()[0].Name)
 	case v.secret() && !u.spot.secrets:
 		u.at.fail("holds {%s}, a secret, where one may not stand: sign the request with an auth", u.place)
+	case u.spot.signs && !v.secret():
+		u.at.fail(noSecret, u.place)
 	case v.secret() && u.spot.boxed && scope == companyHalf.String():
 		u.at.fail("puts {%s} in an agent's box, and only an agent's own secret goes there", u.place)
-	case u.spot.shown && v.setting == nil:
+	case u.spot.shown && (v.setting == nil || isFurther && v.setting.Kind == SettingURL):
 		u.at.fail("names {%s}, which is no setting: the words of a form know its answers alone", u.place)
 	case u.spot.agentName && (v.setting == nil || v.setting.Kind != SettingAgent):
 		u.at.fail("names {%s}, which is no setting of the kind agent", u.place)
@@ -328,7 +406,7 @@ func (u use) settleAbsent(mayLack, isList bool) {
 // keys are sent.
 func (r *reader) settleHost(u use, v *held) {
 	text := u.at.node.Value
-	whole := text == "{"+u.place+"}"
+	whole := text == "{"+u.place+"}" && u.place == valuePlace(u.place)
 	switch {
 	case v.setting == nil:
 		u.at.fail("names {%s}, which is no setting", u.place)
@@ -495,15 +573,11 @@ func (o outgoing) settleBody(a Auth) {
 			members = append(members, m.name)
 		}
 	}
-	headers := names(a.Headers)
-	if a.Basic != nil {
-		headers = append(headers, "Authorization")
-	}
 	for _, both := range []struct {
 		added, own []string
 		same       func(a, b string) bool
 	}{
-		{headers, names(r.Headers), strings.EqualFold},
+		{a.Writes(), names(r.Headers), strings.EqualFold},
 		{names(a.Query), names(r.Query), equal},
 		{names(a.Form), names(r.Form), equal},
 		{names(a.JSON), members, equal},
@@ -593,6 +667,17 @@ func (r *reader) settleRevoke(d *Definition, values map[half]map[string]*held) {
 	}
 }
 
+// settleGit refuses a sign-in that shows nothing of the agent's: whoever installs the
+// module is told that each agent's git signs in as itself.
+func (r *reader) settleGit(d *Definition) {
+	if d.Agent == nil || d.Agent.Box.Git == nil {
+		return
+	}
+	if t := d.Agent.Box.Git.Password; !t.IsZero() && !slices.ContainsFunc(t.Places(), d.Secret) {
+		r.password.fail("holds no secret of the agent's, and git signs in as the agent")
+	}
+}
+
 func (r *reader) settleWebhook(d *Definition, values map[half]map[string]*held) {
 	if len(r.accounts) > 0 && !d.SaysWho() {
 		r.accounts[0].fail("names an account, and nothing says which one is an agent's: agent.check needs account")
@@ -616,49 +701,55 @@ func (r *reader) settleWebhook(d *Definition, values map[half]map[string]*held) 
 		return
 	}
 	for _, a := range r.addressed {
-		if d.Webhook.Address != AddressAgent {
+		if !d.Webhook.Has(AddressAgent) {
 			a.fail("needs an address per agent: write address: agent")
 		}
 	}
-	place, only := d.Webhook.Proof.Secret.Only()
-	if !only {
-		return
+	for _, whose := range d.Webhook.Addresses {
+		if place := d.Webhook.Proof.Secret[whose]; place != "" {
+			r.settleProof(d, whose, place, values)
+		}
 	}
+}
+
+// settleProof holds what proves the deliveries to such an address to a secret of its own.
+func (r *reader) settleProof(d *Definition, whose Address, place string, values map[half]map[string]*held) {
 	proof := at{r: r, node: &yaml.Node{Line: r.proof.node.Line}, path: r.proof.path}
 	scope, name, _ := strings.Cut(valuePlace(place), ".")
-	of := d.Webhook.Address.half()
+	of := whose.half()
 	v := values[of][name]
 	switch {
 	case scope != of.String():
 		proof.fail("is proven with {%s}, and an address per %s with a secret of the %s's own", place, of, of)
-	case v != nil && !v.secret():
-		proof.fail("is proven with {%s}, which is no secret", place)
 	case v != nil && v.keep != nil && v.keep.Issued != nil:
 		proof.fail("is proven with {%s}, which ends and is fetched again: a webhook's secret is one that stays", place)
+	case v != nil && v.keep != nil && v.keep.Make != "" && whose == AddressAgent && !d.Pasted(whose):
+		// THE SECRET SAYS WHICH ACCOUNT CAME WITH A WEBHOOK (internal/module/connection),
+		// and the engine's own is there before the vendor heard of one.
+		proof.fail("is proven with {%s}, which the engine makes: where the program makes the account and its webhook, "+
+			"the program or a handshake brings the secret, and an account without it has no webhook", place)
 	}
 }
 
 // settleFills holds every kept value to exactly one thing that brings it.
 func (r *reader) settleFills(d *Definition, values map[half]map[string]*held) {
 	for _, f := range r.fills {
-		of := f.half
-		if of == noHalf && d.Webhook != nil {
-			of = d.Webhook.Address.half()
+		for _, of := range f.halves(d.Webhook) {
+			v := values[of][f.name]
+			switch {
+			case v == nil || v.keep == nil:
+				f.at.fail("fills %q, which %s.keeps does not have", f.name, of)
+				continue
+			case v.keep.Make != "" || v.keep.Issued != nil:
+				f.at.fail("fills %q, which is made or issued already", f.name)
+			case v.secret() != f.secret:
+				f.at.fail("%s", fmt.Sprintf(map[bool]string{
+					true:  "brings %q, a secret: write secret: true where it is kept",
+					false: "fills %q, a secret, from an answer anybody with the credential can read again",
+				}[f.secret], f.name))
+			}
+			v.filled++
 		}
-		v := values[of][f.name]
-		switch {
-		case v == nil || v.keep == nil:
-			f.at.fail("fills %q, which %s.keeps does not have", f.name, of)
-			continue
-		case v.keep.Make != "" || v.keep.Issued != nil:
-			f.at.fail("fills %q, which is made or issued already", f.name)
-		case v.secret() != f.secret:
-			f.at.fail("%s", fmt.Sprintf(map[bool]string{
-				true:  "brings %q, a secret: write secret: true where it is kept",
-				false: "fills %q, a secret, from an answer anybody with the credential can read again",
-			}[f.secret], f.name))
-		}
-		v.filled++
 	}
 	for h, of := range values {
 		for name, v := range of {

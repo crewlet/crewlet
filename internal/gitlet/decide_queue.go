@@ -192,7 +192,7 @@ func decideEject(ctx context.Context, tx *sql.Tx, e Eject, repo pushRepo, d queu
 		}
 		routed, routeErr := routingFor(ctx, tx, concerning{repoName: repo.name, change: row, authors: true,
 			dequeued: true, conflicted: x.Reason == EjectConflict, enqueuer: entry.EnqueuedBy.reviewer(),
-			enqueuedFor: storedCarrier(entry.WorkingFor)})
+			madeFor: storedCarrier(entry.WorkingFor)})
 		if routeErr != nil {
 			return queueDecision{}, routeErr
 		}
@@ -546,7 +546,7 @@ func decideCloseSettled(ctx context.Context, tx *sql.Tx, c CloseSettled, repo pu
 		}
 		routed, routeErr := routingFor(ctx, tx, concerning{repoName: repo.name, change: row, authors: true,
 			merged: true, enqueuer: entry.EnqueuedBy.reviewer(), notClosed: s.Detail,
-			enqueuedFor: storedCarrier(entry.WorkingFor)})
+			madeFor: storedCarrier(entry.WorkingFor)})
 		if routeErr != nil {
 			return queueDecision{}, routeErr
 		}

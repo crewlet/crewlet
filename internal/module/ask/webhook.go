@@ -109,11 +109,11 @@ func (a *Asker) webhook(ctx context.Context, want Want, address string, may allo
 	return answer, nil
 }
 
-// made is the place of the secret that proves a delivery, where the engine made it: the
-// vendor has to be told that one. Where the vendor or a person brought it, there is
-// nothing to tell, and it is empty.
+// made is the place of the secret that proves what comes to the company's address, where
+// the engine made it: the vendor has to be told that one. Where the vendor or a person
+// brought it, there is nothing to tell, and it is empty.
 func (a *Asker) made() string {
-	place, _ := a.Definition.Webhook.Proof.Secret.Only()
+	place := a.Definition.Webhook.Proof.Secret[module.AddressCompany]
 	if _, kept := a.Definition.Find(place); kept == nil || kept.Make == "" {
 		return ""
 	}

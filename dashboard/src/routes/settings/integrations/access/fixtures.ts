@@ -4,8 +4,7 @@
  * off), Acme's GitHub (every agent on, with the app permissions its
  * old tier registered), its code host's module (Dev a Developer, its
  * projects unlisted), its robots module (SRE able to build, the rest off), its
- * DigitalOcean (SRE's token at Operate, the rest off), its Scaleway (SRE
- * operating the production project, PM off), its AWS (SRE's role on Operate,
+ * cloud module (SRE operating the production project, PM off), its AWS (SRE's role on Operate,
  * the rest off) and its Google Cloud (SRE an Operator on production, the rest
  * off), built from the fields a case names.
  *
@@ -124,90 +123,40 @@ const ROBOTS_OPTIONS: AccessOptions = {
   ],
 };
 
-/** Scaleway's two projects, by the IDs a policy names, and the names a person reads. */
-export const SCW_PROD = "11111111-1111-4111-8111-111111111111";
-export const SCW_STAGING = "22222222-2222-4222-8222-222222222222";
+/** The cloud module's two projects, by the IDs it stores, and the names a person reads. */
+export const CLOUD_PROD = "11111111-1111-4111-8111-111111111111";
+export const CLOUD_STAGING = "22222222-2222-4222-8222-222222222222";
 
-/** Scaleway's three fixed levels, each a set of Scaleway permission sets the engine grants. */
-const SCALEWAY_OPTIONS: AccessOptions = {
-  lane: "scaleway",
-  tool_server: "scaleway",
+/** A module whose agents each reach the projects a person chooses, at one of three levels. */
+const CLOUD_OPTIONS: AccessOptions = {
+  lane: "cloud",
   live: false,
+  levelled: true,
+  scope_words: { label: "Projects", one: "project" },
   rotatable: true,
   levels: [
     {
       id: "read",
       name: "Read",
-      note: "Reads servers, storage, networks, DNS and databases in its projects, plus the audit trail across the organization.",
+      note: "Reads what its projects hold.",
     },
     {
       id: "operate",
       name: "Operate",
-      note: "Also restarts servers and changes firewalls, IPs, load balancers and private networks in its projects.",
+      note: "Also restarts what runs in its projects.",
     },
     {
       id: "administer",
       name: "Administer",
       administers: true,
-      note: "Also creates, rebuilds and deletes servers, disks, databases, Kubernetes clusters and registry images, and can leave access behind in them: SSH keys and startup scripts on servers, database users, kubeconfigs with the cluster's admin token, and public images. When you take this level away, rotate what it could reach.",
+      note: "Also creates and deletes what its projects hold.",
     },
   ],
   scoped: true,
   scope_live: true,
   scope_required: true,
-  scope: [SCW_PROD, SCW_STAGING],
-  scope_names: { [SCW_PROD]: "acme-prod", [SCW_STAGING]: "acme-staging" },
-};
-
-/**
- * DigitalOcean's three levels over a few of its scope picker's sections, each
- * level holding the one before it. With `refused` and `unneeded` they cover
- * every scope of those sections, as the engine's lists cover the whole picker.
- */
-const DO_READ = [
-  "account:read",
-  "droplet:read",
-  "firewall:read",
-  "kubernetes:read",
-  "project:read",
-  "snapshot:read",
-];
-const DO_OPERATE = [
-  ...DO_READ,
-  "droplet:create",
-  "droplet:update",
-  "droplet:delete",
-  "firewall:create",
-  "firewall:update",
-  "firewall:delete",
-  "kubernetes:create",
-  "kubernetes:update",
-  "kubernetes:delete",
-  "project:assign_resource",
-  "snapshot:delete",
-];
-export const DO_TOKENS_PAGE = "https://cloud.digitalocean.com/account/api/tokens";
-
-const DIGITALOCEAN_OPTIONS: AccessOptions = {
-  lane: "digitalocean",
-  tool_server: "digitalocean",
-  live: false,
-  rotatable: true,
-  action_url: DO_TOKENS_PAGE,
-  vendor_account: "acme",
-  levels: [
-    { id: "read", name: "Read", grants: DO_READ },
-    { id: "operate", name: "Operate", grants: DO_OPERATE },
-    {
-      id: "administer",
-      name: "Administer",
-      administers: true,
-      note: "Can download cluster credentials, read database passwords and open consoles on Droplets and apps.",
-      grants: [...DO_OPERATE, "droplet:admin", "kubernetes:access_cluster"],
-    },
-  ],
-  refused: ["billing:read", "security:read", "security:create", "ssh_key:create"],
-  unneeded: ["genai:read", "genai:create", "project:create", "project:update", "project:delete"],
+  scope: [CLOUD_PROD, CLOUD_STAGING],
+  scope_names: { [CLOUD_PROD]: "acme-prod", [CLOUD_STAGING]: "acme-staging" },
 };
 
 /** AWS's three fixed levels, each Crewlet's own customer managed policy, attached additively. */
@@ -324,8 +273,7 @@ export const JIRA_LANE = laneOf(JIRA_OPTIONS);
 export const CONFLUENCE_LANE = laneOf(CONFLUENCE_OPTIONS);
 export const GITHUB_LANE = laneOf(GITHUB_OPTIONS);
 export const DEPOT_LANE = laneOf(DEPOT_OPTIONS);
-export const DIGITALOCEAN_LANE = laneOf(DIGITALOCEAN_OPTIONS);
-export const SCALEWAY_LANE = laneOf(SCALEWAY_OPTIONS);
+export const CLOUD_LANE = laneOf(CLOUD_OPTIONS);
 export const GOOGLE_CLOUD_LANE = laneOf(GOOGLE_CLOUD_OPTIONS);
 
 /** A lane that is on and in sync, holding what `over` says. */
@@ -460,20 +408,22 @@ export function depotAnswer(): AccessAnswer {
 }
 
 /**
- * App Store Connect with Growth operating one app, on a team whose apps the
- * engine listed with an agent's own key: each by name with its bundle ID, and
- * an Apple ID it does not list still typed.
+ * An installed module with Growth operating one app, whose program lists the
+ * apps its connection reaches: each by name with its second identifier, and an
+ * ID it does not list still typed.
  */
-export function appStoreConnectAnswer(): AccessAnswer {
+export function storefrontAnswer(): AccessAnswer {
   return {
-    kind: "app_store_connect",
-    name: "App Store Connect",
+    kind: "storefront",
+    name: "Acme Storefront",
     revision: "rev-7",
     syncing: false,
     options: [
       {
-        lane: "app_store_connect",
+        lane: "storefront",
         live: false,
+        levelled: true,
+        scope_words: { label: "Apps", one: "app" },
         levels: [
           { id: "read", name: "View" },
           { id: "operate", name: "Manage", administers: true },
@@ -491,7 +441,7 @@ export function appStoreConnectAnswer(): AccessAnswer {
     ],
     seats: [
       seat("growth", "Growth", {
-        app_store_connect: {
+        storefront: {
           ...onLane({ variable: "" }),
           desired: { enabled: true, level: "operate", scope: ["6763222842"] },
           observed: {
@@ -506,89 +456,6 @@ export function appStoreConnectAnswer(): AccessAnswer {
     ],
   };
 }
-
-/** Apple's sheet for Growth's own key at Manage, as the engine words it: no company key to fall back to. */
-export const ASC_GUIDE: AccessIdentityGuide = {
-  vendor: "Apple",
-  noun: "key",
-  records: "its submissions",
-  why: "Apple then records its submissions under its own key, and you can revoke it alone.",
-  name: "crewlet-growth",
-  name_rule: "Lowercase letters, digits and hyphens, at most 30.",
-  name_what: "Team key name",
-  role: "App Manager",
-  never: "Admin",
-  steps: [
-    {
-      text: [
-        { text: "Open " },
-        {
-          ui: ["Users and Access", "Integrations", "Team Keys"],
-          url: "https://appstoreconnect.apple.com/access/integrations/api",
-        },
-        { text: "." },
-      ],
-    },
-    {
-      text: [
-        { text: "Press " },
-        { ui: ["Generate API Key"] },
-        { text: ", or " },
-        { ui: ["+"] },
-        { text: " if the team already has keys." },
-      ],
-    },
-    {
-      text: [{ text: "Name:" }],
-      copy: {
-        label: "key's name",
-        value: "crewlet-growth",
-        rule: "Lowercase letters, digits and hyphens, at most 30.",
-      },
-    },
-    {
-      text: [
-        { ui: ["Access"] },
-        { text: ": " },
-        { ui: ["App Manager"] },
-        { text: ", or " },
-        { ui: ["Customer Support"] },
-        { text: " for an agent that answers reviews. Never " },
-        { ui: ["Admin"] },
-        { text: "." },
-      ],
-    },
-    { text: [{ text: "Press " }, { ui: ["Generate"] }, { text: "." }] },
-    {
-      text: [
-        { text: "On the new key's row, press " },
-        { ui: ["Download API Key"] },
-        { text: ". Apple offers the file once." },
-      ],
-    },
-  ],
-  note: [
-    {
-      text: "Only the Account Holder or an Admin can make team keys. A key reaches every app of the team; Crewlet keeps the agent to its own.",
-    },
-  ],
-  back: {
-    kind: "file",
-    accept: ".p8",
-    hint: [{ text: "The file Apple offered: `AuthKey_<Key ID>.p8`" }],
-    label: "Key ID",
-    detail: {
-      label: "Vendor number",
-      hint: "Only for a Sales key: digits, on Payments and Financial Reports.",
-    },
-  },
-  checks: [
-    { id: "sign", label: "Sign in with the key and the team's issuer" },
-    { id: "alive", label: "Make a read every role may make" },
-    { id: "role", label: "Read its role from seven reads" },
-    { id: "apps", label: "Find the agent's apps in the key's team" },
-  ],
-};
 
 const IDENTITY_LABEL: Record<AccessIdentityStatus, string> = {
   company: "Company's",
@@ -607,111 +474,6 @@ const NO_ACTIONS = { set_up: false, replace: false, use_company: false };
 
 /** The setting a seat on its own identity holds, which the route writes before its check. */
 const OWN_MODE: AccessIdentityMode = "own";
-
-/** The states an App Store Connect identity takes: its own key or none, never the company's. */
-export type AscIdentityStatus = Exclude<AccessIdentityStatus, "company">;
-
-/**
- * Growth's identity at Apple in one state, as the engine answers it. The lane
- * is own-only: no company key signs for it, so nothing offers the company's
- * and an agent with no working key makes no call.
- */
-export function ascIdentity(status: AscIdentityStatus): AccessIdentity {
-  const base = {
-    ...NO_ACTIONS,
-    offered: true,
-    status,
-    status_label: IDENTITY_LABEL[status],
-    needs: "App Manager",
-    guide: ASC_GUIDE,
-  };
-  const needsYou = "Needs you: set up Growth's own key so Apple records its actions.";
-  switch (status) {
-    case "none":
-      return { ...base, mode: OWN_MODE, holds: "own", said: needsYou, set_up: true };
-    case "wrong_role":
-      return {
-        ...base,
-        mode: "own",
-        holds: "own",
-        role: "Marketing",
-        said: needsYou,
-        set_up: true,
-        problem: {
-          title: "Wrong role",
-          body: "Key TESTKEY001 holds the Marketing role, and this agent's level needs App Manager.",
-        },
-      };
-    case "wrong_team":
-      return {
-        ...base,
-        mode: "own",
-        holds: "own",
-        team: "other",
-        said: needsYou,
-        set_up: true,
-        problem: {
-          title: "Wrong team",
-          body: "Apple accepts key TESTKEY001 with none of the company's teams.",
-        },
-      };
-    case "refused":
-      return {
-        ...base,
-        mode: "own",
-        holds: "none",
-        name: "crewlet-growth",
-        id: "TESTKEY001",
-        said: "Refused: Apple no longer accepts Growth's own key, so its calls stop until it has a working one.",
-        set_up: true,
-        problem: { title: "Refused", body: "Apple refuses key TESTKEY001: it was revoked." },
-      };
-    case "replacing":
-      return {
-        ...base,
-        mode: "own",
-        holds: "own",
-        name: "crewlet-growth",
-        id: "3HN8RT6YQ1",
-        role: "App Manager",
-        team: "main",
-        said: "Apple sees Growth's own key, crewlet-growth.",
-        replace: true,
-        retiring: [{ id: "TESTKEY001", name: "crewlet-growth" }],
-        problem: {
-          title: "Revoke the old key at Apple",
-          body: "crewlet-growth is no longer used. Revoke it at Apple; Crewlet clears this once Apple refuses it.",
-        },
-      };
-    default:
-      return {
-        ...base,
-        mode: "own",
-        holds: "own",
-        name: "crewlet-growth",
-        id: "TESTKEY001",
-        role: "App Manager",
-        team: "main",
-        said: "Apple sees Growth's own key, crewlet-growth.",
-        replace: true,
-      };
-  }
-}
-
-/** App Store Connect with Growth's identity in one state, its row's status folded in as the engine folds it. */
-export function appStoreConnectIdentityAnswer(status: AscIdentityStatus): AccessAnswer {
-  const answer = appStoreConnectAnswer();
-  const lane = answer.seats[0]!.lanes.app_store_connect!;
-  lane.identity = ascIdentity(status);
-  if (status === "refused") {
-    lane.status = "refused";
-    lane.status_label = "Refused";
-  } else if (status !== "ready" && status !== "replacing") {
-    lane.status = "needs_you";
-    lane.status_label = "Needs you";
-  }
-  return answer;
-}
 
 /** Apple Ads, which offers no identity per agent: the company's is the finished state. */
 export function appleAdsAnswer(): AccessAnswer {
@@ -850,13 +612,32 @@ function metaGuide(canMake: boolean): AccessIdentityGuide {
   };
 }
 
+/** Growth's own system user in a state the agent waits on, or its new one waiting on the old one's removal. */
+const OWN_AT_META: Record<
+  "wrong_role" | "wrong_team" | "replacing",
+  { title: string; body: string }
+> = {
+  wrong_role: {
+    title: "Wrong role",
+    body: 'crewlet-growth holds View performance on "act_111", and this agent\'s level needs Manage campaigns.',
+  },
+  wrong_team: {
+    title: "Wrong team",
+    body: "crewlet-growth is a system user of another business portfolio.",
+  },
+  replacing: {
+    title: "Remove the old system user at Meta",
+    body: "The system user crewlet-growth had before is no longer used. Remove it at Meta; Crewlet clears this once Meta refuses it.",
+  },
+};
+
 /**
  * Meta Ads with Growth at Operate on one ad account: on the company's system
  * user, past Meta's system user cap, on its own and refused (which offers the
- * company's for now), or on its own, ready.
+ * company's for now), its own wrong or replaced, or on its own, ready.
  */
 export function metaAdsIdentityAnswer(
-  state: "company" | "blocked" | "refused" | "ready",
+  state: "company" | "blocked" | "refused" | "ready" | keyof typeof OWN_AT_META,
   canMake = true,
 ): AccessAnswer {
   const guide = metaGuide(canMake);
@@ -897,26 +678,47 @@ export function metaAdsIdentityAnswer(
             replace: true,
             guide,
           }
-        : {
-            ...NO_ACTIONS,
-            offered: true,
-            mode: state === "blocked" ? "own" : "company",
-            holds: "company",
-            status: state === "blocked" ? "none" : "company",
-            status_label: state === "blocked" ? "Not set up" : "Company's",
-            needs: guide.role,
-            said:
-              state === "blocked"
-                ? "Meta allows this business 10 system users and all 10 are used, so Growth stays on the company's system user. Meta sees the company's system user."
-                : needsYou,
-            ...(state === "blocked"
-              ? {
-                  blocked:
-                    "Meta allows this business 10 system users and all 10 are used, so Growth stays on the company's system user.",
-                }
-              : { set_up: true }),
-            guide,
-          };
+        : state === "wrong_role" || state === "wrong_team" || state === "replacing"
+          ? {
+              ...NO_ACTIONS,
+              offered: true,
+              mode: "own",
+              holds: "own",
+              status: state,
+              status_label: IDENTITY_LABEL[state],
+              name: "crewlet-growth",
+              id: "100200300",
+              needs: guide.role,
+              ...(state === "replacing"
+                ? {
+                    said: "Meta sees Growth's own system user, crewlet-growth.",
+                    replace: true,
+                    retiring: [{ id: "100200299", name: "crewlet-growth" }],
+                  }
+                : { said: needsYou, set_up: true }),
+              problem: OWN_AT_META[state],
+              guide,
+            }
+          : {
+              ...NO_ACTIONS,
+              offered: true,
+              mode: state === "blocked" ? "own" : "company",
+              holds: "company",
+              status: state === "blocked" ? "none" : "company",
+              status_label: state === "blocked" ? "Not set up" : "Company's",
+              needs: guide.role,
+              said:
+                state === "blocked"
+                  ? "Meta allows this business 10 system users and all 10 are used, so Growth stays on the company's system user. Meta sees the company's system user."
+                  : needsYou,
+              ...(state === "blocked"
+                ? {
+                    blocked:
+                      "Meta allows this business 10 system users and all 10 are used, so Growth stays on the company's system user.",
+                  }
+                : { set_up: true }),
+              guide,
+            };
   return {
     kind: "meta_ads",
     name: "Meta Ads Manager",
@@ -949,7 +751,7 @@ export function metaAdsIdentityAnswer(
             level: "operate",
             scope: ["act_111"],
           },
-          ...(state === "ready"
+          ...(state === "ready" || state === "replacing"
             ? {}
             : state === "refused"
               ? { status: "refused", status_label: "Refused" }
@@ -1091,16 +893,16 @@ export function robotsGrantsAnswer(): AccessAnswer {
 }
 
 /**
- * Scaleway whose catalogue offers grants beside a level: Kubernetes full
+ * The cloud module whose catalogue offers grants beside a level: Kubernetes full
  * access on projects, support tickets on the Organization, and a bucket's
  * settings for one change of at most four hours; SRE holds Kubernetes full
  * access on its own projects for good.
  */
-export function scalewayGrantsAnswer(): AccessAnswer {
-  const answer = scalewayAnswer();
+export function cloudGrantsAnswer(): AccessAnswer {
+  const answer = cloudAnswer();
   answer.options = [
     {
-      ...SCALEWAY_OPTIONS,
+      ...CLOUD_OPTIONS,
       grants: [
         {
           id: "KubernetesFullAccess",
@@ -1126,12 +928,12 @@ export function scalewayGrantsAnswer(): AccessAnswer {
           max_hours: 4,
         },
       ],
-      grant_scope: [SCW_PROD, SCW_STAGING],
+      grant_scope: [CLOUD_PROD, CLOUD_STAGING],
       grant_whole: "the agent's own projects",
       grant_account: "the Organization",
     },
   ];
-  const sre = answer.seats.find((s) => s.handle === "sre")!.lanes.scaleway!;
+  const sre = answer.seats.find((s) => s.handle === "sre")!.lanes.cloud!;
   sre.desired = {
     ...sre.desired,
     grants: [
@@ -1208,179 +1010,32 @@ export function neutralAnswer(sre?: Partial<AccessSeatLane>): AccessAnswer {
   };
 }
 
-/** The token Crewlet sets in an on seat's box for doctl, as the engine sends it. */
-const doBox = (handle: string): AccessBox => ({
-  env: [
-    { name: "DIGITALOCEAN_ACCESS_TOKEN", value: `\${DIGITALOCEAN_TOKEN_${handle}}`, tool: true },
-  ],
-});
-
-/** Whose token every DigitalOcean seat holds: the person who made it, on the company's team. */
-const DO_OWNER = "Alex on acme";
-
-/**
- * DigitalOcean with SRE's token at Operate, live through its box, and PM off
- * at Read. `observed.account` is whose token it is, never the token's name,
- * which only `hand_in` carries.
- */
-export function digitaloceanAnswer(sre?: Partial<AccessSeatLane>): AccessAnswer {
+/** The cloud module with SRE operating the production project and its tool live, PM off at the default level. */
+export function cloudAnswer(sre?: Partial<AccessSeatLane>): AccessAnswer {
   return {
-    kind: "digitalocean",
-    name: "DigitalOcean",
+    kind: "cloud",
+    name: "Acme Cloud",
     revision: "rev-7",
     syncing: false,
     last_sync_at: ago(4 * MIN),
-    options: [DIGITALOCEAN_OPTIONS],
+    options: [CLOUD_OPTIONS],
     seats: [
       seat("pm", "PM", {
-        digitalocean: {
-          ...offLane("read"),
-          hand_in: { name: "crewlet-acme-pm-read" },
-        },
+        cloud: offLane("read"),
       }),
       seat("sre", "SRE", {
-        digitalocean: onLane({
-          variable: "DIGITALOCEAN_TOKEN_SRE",
-          box: doBox("SRE"),
-          hand_in: { name: "crewlet-acme-sre-operate" },
-          desired: { enabled: true, level: "operate" },
-          observed: {
-            exists: true,
-            enabled: true,
-            account: DO_OWNER,
-            account_id: "hmac-sre",
-            level: "operate",
-            credential: { variable: "DIGITALOCEAN_TOKEN_SRE", minted_at: ago(DAY) },
-          },
-          ...sre,
-        }),
-      }),
-    ],
-  };
-}
-
-/**
- * DigitalOcean with PM turned on at Operate and waiting on a person for its
- * token: its first at `create`, a new one at `mint` (the old one refused, or
- * a level changed). `named: false` leaves `hand_in` off, as an engine that
- * sends none would.
- */
-export function digitaloceanWaitingAnswer(
-  step: "create" | "mint" = "create",
-  { named = true }: { named?: boolean } = {},
-): AccessAnswer {
-  const answer = digitaloceanAnswer();
-  const renew = step === "mint";
-  answer.seats[0] = seat("pm", "PM", {
-    digitalocean: {
-      desired: { enabled: true, level: "operate" },
-      observed: renew
-        ? {
-            exists: false,
-            enabled: false,
-            account: DO_OWNER,
-            credential: { variable: "DIGITALOCEAN_TOKEN_PM", minted_at: ago(DAY) },
-            credential_gone: true,
-          }
-        : { exists: false, enabled: false },
-      sync: {
-        at: ago(MIN),
-        outcome: "waiting",
-        steps: [],
-        error: {
-          step,
-          said: renew
-            ? "Create a new token crewlet-acme-pm-operate with the Operate scopes, then paste it here"
-            : "Create a personal access token named crewlet-acme-pm-operate with Custom Scopes for the Operate level, then paste it here",
-          remedy: "",
-          actor: "you",
-        },
-      },
-      status: "needs_you",
-      status_label: "Needs you",
-      plan: [],
-      tool: "off",
-      box: doBox("PM"),
-      ...(named ? { hand_in: { name: "crewlet-acme-pm-operate" } } : {}),
-    },
-  });
-  return answer;
-}
-
-/**
- * SRE's DigitalOcean token in sync, and beside it the one it replaced, which
- * DigitalOcean refused to revoke: named by how a token of this agent begins,
- * since the level it was made for is not kept.
- */
-export function digitaloceanRetiredAnswer(): AccessAnswer {
-  const old = "crewlet-acme-sre-…";
-  return digitaloceanAnswer({
-    observed: {
-      exists: true,
-      enabled: true,
-      account: DO_OWNER,
-      account_id: "hmac-sre",
-      level: "operate",
-      credential: { variable: "DIGITALOCEAN_TOKEN_SRE", minted_at: ago(DAY) },
-      retired: [{ label: old }],
-    },
-    sync: {
-      at: ago(MIN),
-      outcome: "waiting",
-      steps: [],
-      error: {
-        step: "revoke",
-        said: `DigitalOcean refused to revoke this agent's previous token. Delete ${old}, the older one, in the control panel.`,
-        remedy: "",
-        actor: "you",
-        action_url: DO_TOKENS_PAGE,
-      },
-    },
-    status: "needs_you",
-  });
-}
-
-/** What Crewlet puts in an on Scaleway seat's box: the key scw reads, then the settings beside it. */
-const scalewayBox = (handle: string): AccessBox => ({
-  env: [
-    { name: "SCW_ACCESS_KEY", value: `\${SCALEWAY_ACCESS_KEY_${handle}}`, tool: true },
-    { name: "SCW_SECRET_KEY", value: `\${SCALEWAY_SECRET_KEY_${handle}}`, tool: true },
-    {
-      name: "SCW_DEFAULT_ORGANIZATION_ID",
-      value: "33333333-3333-4333-8333-333333333333",
-    },
-    { name: "SCW_DEFAULT_PROJECT_ID", value: SCW_PROD },
-    { name: "SCW_DISABLE_CHECK_VERSION", value: "true" },
-  ],
-});
-
-/** Scaleway with SRE operating the production project and its tool live, PM off at the default level. */
-export function scalewayAnswer(sre?: Partial<AccessSeatLane>): AccessAnswer {
-  return {
-    kind: "scaleway",
-    name: "Scaleway",
-    revision: "rev-7",
-    syncing: false,
-    last_sync_at: ago(4 * MIN),
-    options: [SCALEWAY_OPTIONS],
-    seats: [
-      seat("pm", "PM", {
-        scaleway: offLane("read"),
-      }),
-      seat("sre", "SRE", {
-        scaleway: onLane({
-          variable: "SCALEWAY_SECRET_KEY_SRE",
-          box: scalewayBox("SRE"),
-          desired: { enabled: true, level: "operate", scope: [SCW_PROD] },
+        cloud: onLane({
+          variable: "MODULE_CLOUD__SECRET_KEY__SRE",
+          desired: { enabled: true, level: "operate", scope: [CLOUD_PROD] },
           observed: {
             exists: true,
             enabled: true,
             account: "crewlet-acme-sre",
             level: "operate",
-            scope: [SCW_PROD],
+            scope: [CLOUD_PROD],
             credential: {
-              variable: "SCALEWAY_SECRET_KEY_SRE",
-              others: ["SCALEWAY_ACCESS_KEY_SRE"],
+              variable: "MODULE_CLOUD__SECRET_KEY__SRE",
+              others: ["MODULE_CLOUD__ACCESS_KEY__SRE"],
               minted_at: ago(DAY),
             },
           },

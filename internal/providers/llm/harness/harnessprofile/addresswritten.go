@@ -14,12 +14,16 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-// writtenMark is the comment beside an address the launch wrote into a harness's settings,
-// by which a later launch knows it for its own.
-const writtenMark = "# Written by Crewlet: the address this key's sign-in was configured with."
+// writtenMark begins the comment beside an address the launch wrote into a harness's settings.
+// IT NAMES THAT ADDRESS, by which a later launch knows its own: a harness that changes the value
+// may keep the comment beside it, and an address that differs is a person's.
+const writtenMark = "# Written by Crewlet: "
 
-// usualMark is that comment beside a provider's own usual address.
-const usualMark = "# Written by Crewlet: this provider's own address, for the key named here."
+// The rest of that comment, beside the launch's own address and a provider's usual one.
+const (
+	writtenRest = ", the address this key's sign-in was configured with."
+	usualRest   = ", this provider's own address, for the key named here."
+)
 
 // Settled is an [AddressFile]'s content as a launch leaves it.
 type Settled struct {
@@ -31,6 +35,10 @@ type Settled struct {
 	// Written is each address written in, `setting: "${VARIABLE}"`, or a provider's usual
 	// one as it is.
 	Written []string
+
+	// LeftOnly reports that Content differs only by entries a save during a run before left
+	// empty ([AddressRule.lessLeftOver]), which may stay where the file can't be changed.
+	LeftOnly bool
 }
 
 // Settle is content held to the address of each sign-in by brings: what names another is
@@ -44,6 +52,66 @@ type Settled struct {
 // when that changes. A line an earlier launch wrote is taken back first where this one
 // would not write it ([AddressRule.LessWritten]).
 func (r AddressRule) Settle(content []byte, by Launched, between *AddressNames) (Settled, error) {
+	less := r.lessLeftOver(content, by, between)
+	out, err := r.settled(less, by, between)
+	out.LeftOnly = err == nil && !bytes.Equal(less, content) && bytes.Equal(out.Content, less)
+	return out, err
+}
+
+// lessLeftOver is content without each entry for a provider the launch states that is a mapping of
+// nothing: WHAT A RUN'S SAVE LEFT EMPTY OF ITS OWN SETTINGS, AND NO CLEAR TOOK OUT, since the run was
+// killed. It goes before the rest is judged, or a mark would keep what is the engine's own in a
+// person's file for good. A file it can't be taken out of as lines is as it was.
+func (r AddressRule) lessLeftOver(content []byte, by Launched, between *AddressNames) []byte {
+	if r.dotenv() || len(r.Stated(by)) == 0 {
+		return content
+	}
+	doc, err := between.parsed(content)
+	if err != nil {
+		return content // The judging says so.
+	}
+	var left []goneSetting
+	for _, part := range r.Parts {
+		section, _ := doc[part.Part].(map[string]any)
+		if part.Entries != EntriesEndpoint || len(section) == 0 {
+			continue
+		}
+		var entries []goneSetting
+		for name, entry := range section {
+			if hollow(entry) && r.statedAs(name, by, between) {
+				entries = append(entries, goneSetting{path: []any{part.Part, name}})
+			}
+		}
+		if len(entries) == len(section) {
+			entries = []goneSetting{{path: []any{part.Part}}}
+		}
+		left = append(left, entries...)
+	}
+	if len(left) == 0 {
+		return content
+	}
+	if rest, err := linesCommented(content, left); err == nil {
+		return rest
+	}
+	if lines, err := blockwise(content, left); err == nil {
+		if rest, err := linesCommented(lines, left); err == nil {
+			return rest
+		}
+	}
+	return content
+}
+
+// hollow reports whether value is a mapping that says nothing, as the box's script asks it.
+func hollow(value any) bool {
+	held, is := value.(map[string]any)
+	for _, v := range held {
+		is = is && hollow(v)
+	}
+	return is
+}
+
+// settled is [AddressRule.Settle] of a file with nothing left over in it.
+func (r AddressRule) settled(content []byte, by Launched, between *AddressNames) (Settled, error) {
 	content, err := r.LessWritten(content, by, between)
 	if err != nil {
 		return Settled{}, err
@@ -58,15 +126,17 @@ func (r AddressRule) Settle(content []byte, by Launched, between *AddressNames) 
 		return out, nil
 	}
 	adds := r.unaddressed(doc, r.Knowing(by, between), between)
-	if len(adds) == 0 {
-		return out, nil
-	}
 	var unset []goneSetting
 	for _, add := range adds {
 		for name, why := range add.less {
 			unset = append(unset, goneSetting{path: append(slices.Clone(add.in), name), why: why})
 		}
 	}
+	entries := r.emptied(doc, unset, by, between)
+	if len(adds)+len(entries) == 0 {
+		return out, nil
+	}
+	adds = slices.DeleteFunc(adds, func(add addedSetting) bool { return add.name == "" })
 	var unknown []string
 	place := r.placing(out.Content)
 	for _, add := range adds {
@@ -79,12 +149,12 @@ func (r AddressRule) Settle(content []byte, by Launched, between *AddressNames) 
 	if len(unknown) > 0 {
 		return out, fmt.Errorf("the harness in the box does not say where it calls %s", strings.Join(unknown, ", "))
 	}
-	if len(unset) > 0 {
+	if len(unset)+len(entries) > 0 {
 		for _, one := range unset {
 			out.TakenOut = append(out.TakenOut, TakenOut{Setting: place(one.path), Why: one.why})
 		}
 		out.TakenOut = out.TakenOut.sorted()
-		if out.Content, err = settingsOut(out.Content, unset); err != nil {
+		if out.Content, err = entriesOut(out.Content, unset, entries); err != nil {
 			return out, fmt.Errorf("%s: %w", someOf(out.TakenOut.Settings()), err)
 		}
 	}
@@ -104,22 +174,107 @@ type addedSetting struct {
 	// value is empty where the harness did not say it.
 	usual string
 
-	// less is each setting beside it whose key the harness takes for none, to be commented
-	// out, with why.
+	// less is each setting beside it to be commented out, with why: one whose key the harness
+	// takes for none, or, with no name, a key that needs an address the launch can't write.
 	less map[string]string
+}
+
+// goneEntry is an entry, or the part it is the only one of, and the settings that are all it holds.
+type goneEntry struct {
+	path     []any
+	settings []goneSetting
+}
+
+// statedAs reports whether an entry by name is one of a provider the launch states
+// ([AddressRule.Stated]), under any name of its.
+func (r AddressRule) statedAs(name string, by Launched, between *AddressNames) bool {
+	id, _ := between.id(endpointName(name))
+	return slices.ContainsFunc(r.Stated(by), func(one StatedSignIn) bool { return one.Provider == endpointName(name) || one.Provider == id })
+}
+
+// emptied is each entry of doc for a provider the launch states that says nothing once gone is taken
+// out of it, and in their place the part that holds no other.
+func (r AddressRule) emptied(doc map[string]any, gone []goneSetting, by Launched, between *AddressNames) []goneEntry {
+	var all []goneEntry
+	for _, part := range r.Parts {
+		section, _ := doc[part.Part].(map[string]any)
+		if part.Entries != EntriesEndpoint || len(section) == 0 {
+			continue
+		}
+		whole := goneEntry{path: []any{part.Part}}
+		var entries []goneEntry
+		for _, name := range slices.Sorted(maps.Keys(section)) {
+			held, isMap := section[name].(map[string]any)
+			if !isMap && section[name] != nil || !r.statedAs(name, by, between) {
+				continue
+			}
+			one, says := goneEntry{path: []any{part.Part, name}}, false
+			for setting, value := range held {
+				at := slices.IndexFunc(gone, func(g goneSetting) bool { return slices.Equal(g.path, append(slices.Clone(one.path), setting)) })
+				if at >= 0 {
+					one.settings = append(one.settings, gone[at])
+				} else if value = emptyAsNone(value); value != nil && value != "" {
+					says = true
+				}
+			}
+			if !says {
+				entries, whole.settings = append(entries, one), append(whole.settings, one.settings...)
+			}
+		}
+		if len(entries) == len(section) {
+			entries = []goneEntry{whole}
+		}
+		all = append(all, entries...)
+	}
+	return all
+}
+
+// entriesOut is content with each of settings commented out, and WITH THEM THE ENTRY THAT HOLDS NOTHING
+// ELSE, its name's line too: of one left empty a harness's own save makes what its next start can't
+// read. Its mark names each setting by its place, and the part its lines belong under where that stays.
+func entriesOut(content []byte, settings []goneSetting, entries []goneEntry) ([]byte, error) {
+	if len(entries) == 0 {
+		return settingsOut(content, settings)
+	}
+	out, places, err := withPlaces(content, settings)
+	if err != nil {
+		return nil, err
+	}
+	for _, entry := range entries {
+		var names []string
+		for _, one := range entry.settings {
+			names = append(names, places.of(one.path))
+			out = slices.DeleteFunc(out, func(alone goneSetting) bool { return slices.Equal(alone.path, one.path) })
+		}
+		slices.Sort(names)
+		under := ""
+		if len(entry.path) > 1 {
+			under = places.of(entry.path[:len(entry.path)-1])
+		}
+		out = append(out, goneSetting{path: entry.path, why: whyEntry(names, under)})
+	}
+	if rest, err := linesCommented(content, out); err == nil {
+		return rest, nil
+	}
+	if lines, err := blockwise(content, out); err == nil {
+		if rest, err := linesCommented(lines, out); err == nil {
+			return rest, nil
+		}
+	}
+	return settingsOut(content, settings)
 }
 
 func (s addedSetting) mark() string {
 	if s.usual != "" {
-		return usualMark
+		return writtenMark + s.value + usualRest
 	}
-	return writtenMark
+	return writtenMark + s.value + writtenRest
 }
 
 // stands reports whether was, as an earlier launch wrote it, is what this one would write.
 // A usual address the harness did not say this time stands.
 func (s addedSetting) stands(was addedSetting) bool {
-	return slices.Equal(s.in, was.in) && s.name == was.name && s.mark() == was.mark() && (s.value == was.value || s.value == "")
+	return slices.Equal(s.in, was.in) && s.name == was.name && (s.usual == "") == (was.usual == "") && (s.value == was.value || s.value == "")
 }
 
 // unaddressed is the address each entry of [AddressPart.WriteAddress] in doc lacks, where
@@ -129,7 +284,39 @@ func (r AddressRule) unaddressed(doc map[string]any, by Launched, between *Addre
 	r.addressable(doc, by, between, func(entry map[string]any, at []any, part AddressPart, keys []string, id string) {
 		adds = append(adds, r.lacks(entry, at, part, keys, id, by, between)...)
 	})
-	return adds
+	return append(adds, r.lentAddress(doc, by, between)...)
+}
+
+// lentAddress is each key setting, or command that prints a key, of an endpoint in doc with no
+// address that has a name of a provider the launch states ([AddressRule.Stated]), and what goes
+// with an address there ([AddressPart.WithAddress]). THE RUN'S OWN SETTINGS MAY GIVE THAT ENTRY AN
+// ADDRESS, so each is commented out, and an entry that holds nothing else whole: what they state in
+// a line's place, the harness leaves out of the file when it saves its settings.
+func (r AddressRule) lentAddress(doc map[string]any, by Launched, between *AddressNames) []addedSetting {
+	var less []addedSetting
+	for _, part := range r.Parts {
+		section, _ := doc[part.Part].(map[string]any)
+		if part.Entries != EntriesEndpoint {
+			continue
+		}
+		for _, name := range slices.Sorted(maps.Keys(section)) {
+			entry, _ := section[name].(map[string]any)
+			says := func(setting string) bool { return textOf(entry[setting]) != "" }
+			if !r.statedAs(name, by, between) || slices.ContainsFunc(part.Address, says) {
+				continue
+			}
+			goes := map[string]string{}
+			for _, setting := range slices.Concat(part.Key, r.KeyCommand, part.WithAddress) {
+				if emptyAsNone(entry[setting]) != nil && entry[setting] != "" {
+					goes[setting] = whyBeside
+				}
+			}
+			if len(goes) > 0 {
+				less = append(less, addedSetting{in: []any{part.Part, name}, less: goes})
+			}
+		}
+	}
+	return less
 }
 
 // addressable visits each entry of doc the launch may write an address into, at its place,
@@ -162,7 +349,7 @@ func (r AddressRule) addressable(doc map[string]any, by Launched, between *Addre
 			continue
 		}
 		walk := addressWalk{parts: r.partSteps(), depth: len(at)}
-		writes := slices.Concat(part.WriteAddress, part.KeyNeedsAddress)
+		writes := part.minds()
 		var under func(value any, at []any)
 		under = func(value any, at []any) {
 			switch value := value.(type) {
@@ -194,12 +381,18 @@ func (r AddressRule) addressable(doc map[string]any, by Launched, between *Addre
 	}
 }
 
-// writesFor is each provider or vendor the launch would write its address beside, wherever
-// in the file one stands with none ([AddressRule.unaddressed]).
+// minds is each provider or vendor whose entries there a launch may write an address into, or
+// take a key out of that has none.
+func (p AddressPart) minds() []string {
+	return slices.Concat(p.WriteAddress, p.KeyNeedsAddress, p.KeyNeverAlone, p.ChainNeedsAddress, p.ChainNeverAlone)
+}
+
+// writesFor is each provider or vendor the launch minds an entry of that has no address,
+// wherever in the file one stands ([AddressRule.unaddressed]).
 func (r AddressRule) writesFor(by Launched) []string {
 	var names []string
 	for _, part := range r.Parts {
-		for _, name := range slices.Concat(part.WriteAddress, part.KeyNeedsAddress) {
+		for _, name := range part.minds() {
 			for _, route := range r.Routes {
 				signs := route.ID == name && route.takes(by.Keys) || part.Entries == EntriesVendor && slices.ContainsFunc(by.Keys, func(key string) bool {
 					return slices.Contains(route.Signs, key) && vendorOf(key) == vendorNamed(name)
@@ -228,7 +421,8 @@ func (r AddressRule) lacks(entry map[string]any, in []any, part AddressPart, key
 	if id == "" {
 		needs = HoldsText // A vendor's entry sends its own as it is.
 	}
-	var own, held bool
+	var own []string
+	var held bool
 	for _, name := range slices.Sorted(maps.Keys(entry)) {
 		text := strings.TrimSpace(textOf(entry[name]))
 		isKey := slices.Contains(r.keyNames(), name)
@@ -244,13 +438,21 @@ func (r AddressRule) lacks(entry map[string]any, in []any, part AddressPart, key
 		case isKey && key.holding(by, between) < needs:
 			unset[name] = whyNone(key.variable != "", key.holding(by, between))
 		default:
-			own = true
+			own = append(own, name)
 		}
 	}
-	if own && !held && len(unset) == 0 {
-		return r.lacksUsual(entry, in, part, id, by, between)
-	} else if own {
-		return nil
+	if len(own) > 0 {
+		for _, name := range own {
+			if slices.Contains(part.KeyUnsure, name) {
+				unset[name] = whyUnsure
+			}
+		}
+		unsure := slices.ContainsFunc(own, func(name string) bool { return slices.Contains(part.KeyUnsure, name) })
+		own = slices.DeleteFunc(own, func(name string) bool { return !slices.Contains(part.Key, name) })
+		if held || len(own) == 0 && !unsure { // Or the harness reads none of them there.
+			return nil
+		}
+		return r.lacksUsual(own, unset, in, part, id, by, between)
 	}
 	if id != "" && !slices.Contains(part.WriteAddress, id) {
 		return nil
@@ -269,23 +471,59 @@ func (r AddressRule) lacks(entry map[string]any, in []any, part AddressPart, key
 	return nil
 }
 
-// lacksUsual is the usual address of the provider id, which entry, a mapping with a key of a
-// person's own, needs ([AddressPart.KeyNeedsAddress]). None where the launch signs in there
-// itself, or brings no key of the provider's.
-func (r AddressRule) lacksUsual(entry map[string]any, in []any, part AddressPart, id string,
+// lacksUsual is the usual address of the provider id, which the mapping at in needs beside own,
+// each setting there with a key of a person's own ([AddressPart.KeyNeedsAddress]), without
+// those of unset. WHERE NONE IS TO BE WRITTEN each of own goes ([AddressPart.KeyNeverAlone]), as
+// where the harness answers that it has none, and on a release where such a key does not sign beside an address either, and beside none of own
+// ([AddressPart.KeyUnsure]) none is written. None where the launch signs in there itself, or
+// brings no key and address of the provider's.
+func (r AddressRule) lacksUsual(own []string, unset map[string]string, in []any, part AddressPart, id string,
 	by Launched, between *AddressNames) []addedSetting {
 
-	route := r.Routes[id]
-	read := slices.ContainsFunc(part.Key, func(name string) bool { return textOf(entry[name]) != "" })
-	if !slices.Contains(part.KeyNeedsAddress, id) || pathText(in) != part.Part || !read || !route.takes(by.Keys) ||
+	needs, alone := part.usualFor(in)
+	route, never := r.Routes[id], slices.Contains(alone, id)
+	if !never && !slices.Contains(needs, id) || !part.isEntry(in) || !route.takes(by.Keys) ||
 		between.theirs(route, by) || !by.places(route) {
 		return nil
 	}
-	home := between.Homes[id]
+	home, answered := between.Homes[id]
+	if since, later := part.KeySignsSince[id]; never || later && !ReleaseAtLeast(between.Release, since) || answered && home == "" {
+		for _, name := range own {
+			unset[name] = whyBeside
+		}
+		return []addedSetting{{in: in, less: unset}}
+	}
 	if home != "" && by.names(home, route) {
 		return nil
 	}
-	return []addedSetting{{in: in, name: part.Address[0], value: home, usual: id}}
+	if len(own) == 0 {
+		return []addedSetting{{in: in, usual: id, less: unset}}
+	}
+	return []addedSetting{{in: in, name: part.Address[0], value: home, usual: id, less: unset}}
+}
+
+// usualFor is the providers whose usual address the mapping at in needs beside a key of a
+// person's own, and those whose key can't stand there without one: p's, or for an entry of a
+// list within it those of its chain, where p has any.
+func (p AddressPart) usualFor(in []any) (needs, never []string) {
+	if _, listed := in[len(in)-1].(int); listed && strings.HasPrefix(pathText(in), p.Part+".") &&
+		len(p.ChainNeedsAddress)+len(p.ChainNeverAlone) > 0 {
+		return p.ChainNeedsAddress, p.ChainNeverAlone
+	}
+	return p.KeyNeedsAddress, p.KeyNeverAlone
+}
+
+// isEntry reports whether the mapping at in is p's own, one of a list within it, or one p holds by
+// a name of its own ([AddressPart.KeyUnsure]).
+func (p AddressPart) isEntry(in []any) bool {
+	at := pathText(in)
+	if _, listed := in[len(in)-1].(int); listed {
+		return strings.HasPrefix(at, p.Part+"[") || strings.HasPrefix(at, p.Part+".")
+	}
+	if len(p.KeyUnsure) > 0 {
+		return len(in) == 1+len(strings.Split(p.Part, "."))
+	}
+	return at == p.Part
 }
 
 // AsksOwn is each variable that a key setting of content names, or that one a file sets
@@ -455,7 +693,7 @@ func (l Launched) says(variable string) bool { return l.Env[variable] != "" || l
 
 // hasWritten reports whether content may hold an address that an earlier launch wrote.
 func hasWritten(content []byte) bool {
-	return bytes.Contains(content, []byte(writtenMark)) || bytes.Contains(content, []byte(usualMark))
+	return bytes.Contains(content, []byte(writtenMark))
 }
 
 // LessWritten is content without each address an earlier launch wrote that by would not
@@ -532,11 +770,11 @@ func writtenIn(node *yaml.Node, at []any) []addedSetting {
 	case node.Kind == yaml.MappingNode:
 		for i := 0; i+1 < len(node.Content); i += 2 {
 			key, value := node.Content[i], node.Content[i+1]
-			switch {
-			case value.LineComment == writtenMark && refs().MatchString(value.Value):
-				found = append(found, addedSetting{in: slices.Clone(at), name: keyName(key), value: value.Value})
-			case value.LineComment == usualMark && plain().MatchString(value.Value):
-				found = append(found, addedSetting{in: slices.Clone(at), name: keyName(key), value: value.Value, usual: "one"})
+			for _, one := range []addedSetting{{}, {usual: "one"}} {
+				if one.value = value.Value; one.value != "" && value.LineComment == one.mark() {
+					one.in, one.name = slices.Clone(at), keyName(key)
+					found = append(found, one)
+				}
 			}
 			if len(value.Content) > 0 {
 				found = append(found, writtenIn(value, append(at, keyName(key)))...)

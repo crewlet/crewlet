@@ -18,7 +18,7 @@ import (
 // then a comment on ENG-99, which the question never names.
 var pagePlan = map[string]any{"title": "Note what the docs say", "steps": []any{
 	map[string]any{"id": "row", "title": "See it on the Agents tab", "kind": "crewlet",
-		"open": map[string]any{"screen": "integration-agent", "kind": "app_store_connect",
+		"open": map[string]any{"screen": "integration-agent", "kind": "meta_ads",
 			"handle": "Site Reliability Engineer"}},
 	map[string]any{"id": "note", "title": "Note it on ENG-99", "kind": "change",
 		"tool": "comment_on_task", "args": map[string]any{"item": "ENG-99", "body": "Noted."}},
@@ -150,7 +150,7 @@ func TestAPlanStepsRunIsLabelledByItsPlan(t *testing.T) {
 	status := "none"
 	task := assistanttest.Tool(t, "create_task")
 	admin := evals.Person("ada", "ada", iam.GrantAdmin)
-	identity := identityRig(true, &status, nil)
+	identity := identityRig(&status)
 	f := assistanttest.NewRig(t, evals.RigOptions{Person: &admin,
 		Handler: func(r exec.Request) exec.Response {
 			if r.Path == "/executors" {

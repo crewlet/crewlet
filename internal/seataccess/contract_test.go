@@ -3,7 +3,6 @@ package seataccess_test
 import (
 	"encoding/json"
 	"slices"
-	"strings"
 	"testing"
 
 	"github.com/crewlet/crewlet/internal/config"
@@ -20,12 +19,11 @@ import (
 func TestDesiredRoundTripsThroughTheDocument(t *testing.T) {
 	t.Parallel()
 	cases := map[seataccess.Lane]seataccess.Desired{
-		robots:                      {Enabled: true, Level: "role-1"},
-		seataccess.LaneJira:         {Enabled: true, Level: "10101", Scope: []string{"OPS"}},
-		seataccess.LaneConfluence:   {Enabled: false, Level: "create:page read:space", Scope: []string{"ENG"}},
-		seataccess.LaneSlack:        {Enabled: true},
-		seataccess.LaneDigitalOcean: {Enabled: true, Level: "operate"},
-		seataccess.LaneGoogleCloud:  {Enabled: true, Level: "operator", Scope: []string{"acme-data", "acme-web"}},
+		robots:                     {Enabled: true, Level: "role-1"},
+		seataccess.LaneJira:        {Enabled: true, Level: "10101", Scope: []string{"OPS"}},
+		seataccess.LaneConfluence:  {Enabled: false, Level: "create:page read:space", Scope: []string{"ENG"}},
+		seataccess.LaneSlack:       {Enabled: true},
+		seataccess.LaneGoogleCloud: {Enabled: true, Level: "operator", Scope: []string{"acme-data", "acme-web"}},
 		seataccess.LaneGitHub: {Enabled: true, Scope: []string{"acme/api"},
 			Permissions: seataccess.Permissions{"contents": seataccess.AccessRead, "workflows": seataccess.AccessWrite}},
 	}
@@ -181,7 +179,7 @@ func TestToolStateOf(t *testing.T) {
 		{"its only server turned off, still off", turnedOff, seataccess.LaneSlack, seataccess.Desired{}, live, seataccess.ToolOff},
 	}
 	for _, tc := range cases {
-		if got := seataccess.ToolStateOf(tc.c, "sre", tc.lane, tc.want, tc.have); got != tc.tool {
+		if got := seataccess.ToolStateOf(tc.c, tc.lane, tc.want, tc.have); got != tc.tool {
 			t.Errorf("%s: %q, want %q", tc.name, got, tc.tool)
 		}
 	}
@@ -241,29 +239,6 @@ func TestRegisterRefusesAMismatchedCatalog(t *testing.T) {
 	mustPanic("no credential field", &seataccesstest.Vendor{KindValue: integration.KindSlack})
 }
 
-// THE REGISTRY REFUSES A BOX VARIABLE THAT READS NO CREDENTIAL, has no name,
-// or is named twice: each would hand a box CLI a line nothing can satisfy.
-func TestRegisterRefusesAMalformedBoxVariable(t *testing.T) {
-	t.Parallel()
-	for name, vars := range map[string][]seataccess.BoxVar{
-		"a field the catalog does not seal": {{Field: "NOPE", Env: "SLACK_KEY"}},
-		"no variable name":                  {{Field: "APP_KEY", Env: " "}},
-		"one variable named twice": {{Field: "APP_KEY", Env: "SLACK_KEY"},
-			{Field: "APP_KEY", Env: "SLACK_KEY"}},
-	} {
-		func() {
-			defer func() {
-				if said, _ := recover().(string); !strings.Contains(said, "each box variable is named once") {
-					t.Errorf("%s: Register said %q", name, said)
-				}
-			}()
-			seataccess.Register(&seataccesstest.Vendor{KindValue: integration.KindSlack,
-				Creds: []string{"APP_KEY"}, BoxEnv: map[seataccess.Lane][]seataccess.BoxVar{
-					seataccess.LaneSlack: vars}})
-		}()
-	}
-}
-
 // KINDS AND LANES: Atlassian is the one kind with two lanes.
 func TestLanesOfEveryKind(t *testing.T) {
 	t.Parallel()
@@ -311,7 +286,7 @@ func TestTwoNodesShareTheLedger(t *testing.T) {
 // EVERY GROWTH SEAT READS AND WRITES THROUGH ITS PRODUCT'S ONE PATH: each
 // growth seat key the document declares is a lane, and its block round-trips
 // through DesiredOf and SetDesired exactly as config's growth seat access
-// reads it, App Store Connect's team_resources left as it was.
+// reads it.
 //
 // Mutation: break a growth block's SeatAccess or SetSeatAccess (drop its
 // scope), or leave a growth key out of Lanes, and the sweep names the lane; a
@@ -330,8 +305,7 @@ func TestEveryGrowthSeatRoundTripsThroughItsOnePath(t *testing.T) {
 			continue
 		}
 		want := seataccess.Desired{Enabled: true, Level: "operate", Scope: []string{"123", "456"}}
-		role := &config.Role{Handle: "growth", Integrations: config.RoleIntegrations{
-			AppStoreConnect: &config.RoleAppStoreConnect{TeamResources: true}}}
+		role := &config.Role{Handle: "growth"}
 		if err := seataccess.SetDesired(role, lane, want); err != nil {
 			t.Fatalf("%s: SetDesired: %v", lane, err)
 		}
@@ -341,11 +315,8 @@ func TestEveryGrowthSeatRoundTripsThroughItsOnePath(t *testing.T) {
 			generic.Level != got.Level || !config.SeatAccessOn(generic.On) {
 			t.Errorf("%s: read back %+v (present %v), config reads %+v, want %+v", lane, got, present, generic, want)
 		}
-		if !role.Integrations.AppStoreConnect.TeamResources {
-			t.Errorf("%s: writing the seat lost App Store Connect's team_resources", lane)
-		}
 	}
 	if growthLanes < 2 {
-		t.Errorf("the sweep found %d growth seats, want App Store Connect's and Google Analytics' at least", growthLanes)
+		t.Errorf("the sweep found %d growth seats, want Apple Ads' and Google Analytics' at least", growthLanes)
 	}
 }

@@ -15,10 +15,12 @@ import (
 
 // What the box's end asks, in its order.
 const (
-	// pathJob hands over the run ([jobMessage]). openParam says what of the
-	// box's network is open, for one that is not closed.
-	pathJob   = "/job"
-	openParam = "open"
+	// pathNetwork answers the addresses that must not be reached, and is told, for as
+	// long as the box stands, what a look at its network found open, "" for nothing.
+	pathNetwork = "/network"
+	openParam   = "open"
+	// pathJob hands over the run ([jobMessage]), and is held until there is one.
+	pathJob = "/job"
 	// pathTree is one archive to lay out, by its place among the job's.
 	pathTree = "/tree/"
 	// pathStop is answered once the run is to end, and held until then.
@@ -34,6 +36,9 @@ const (
 	pathCopy  = "/copy/"
 	nameParam = "name"
 	fromParam = "from"
+	// pathPut says what became of the last file that the child was given, "" for one
+	// that is there, and is answered with the next ([Puts]).
+	pathPut = "/put"
 	// What the child left: what its streams keep, by their name, and the kept
 	// directory.
 	pathOutput = "/output/"
@@ -57,6 +62,7 @@ type jobMessage struct {
 	Trees     []string      `json:"trees"`
 	Listen    []Address     `json:"listen"`
 	Copies    []copyMessage `json:"copies"`
+	Puts      bool          `json:"puts"`
 	Keep      string        `json:"keep"`
 	KeepBytes int64         `json:"keep_bytes"`
 }
@@ -84,7 +90,7 @@ func messageOf(j *Job) (jobMessage, error) {
 	}
 	m := jobMessage{
 		Binary: c.Binary, Args: c.Args, Dir: c.Dir, Env: c.Env, Out: stream(c.Out), Err: stream(c.Err),
-		Grace: c.Grace, Dirs: j.Dirs, Keep: j.Keep, KeepBytes: j.KeepBytes,
+		Grace: c.Grace, Dirs: j.Dirs, Keep: j.Keep, KeepBytes: j.KeepBytes, Puts: j.Puts != nil,
 	}
 	for _, tree := range j.Trees {
 		m.Trees = append(m.Trees, tree.Dir)

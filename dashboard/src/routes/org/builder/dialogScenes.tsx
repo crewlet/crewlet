@@ -57,7 +57,6 @@ function ledState(): BuilderState {
     slack: on,
     jira: on,
     google_cloud: on,
-    app_store_connect: on,
     search_console: on,
   };
   return scopedState(doc, "engineering");

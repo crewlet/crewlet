@@ -139,7 +139,8 @@ func TestAProvidersAddressIsHermessAnswerWhateverAProfilePrints(t *testing.T) {
 }
 
 // hermesTableStandIn is Hermes's table of providers: each address is what the process that
-// reads it finds around it when asked, but for the one a provider's profile alone holds.
+// reads it finds around it when asked, but for the one a provider's profile alone holds, and the
+// one no table does.
 var hermesTableStandIn = map[string]string{
 	"hermes_cli/__init__.py": "",
 	"hermes_cli/auth.py": `import json, os
@@ -158,6 +159,8 @@ def is_runtime_provider_routable(name):
 def get_provider_profile(name):
     return Profile() if name == "anthropic" else None
 `,
+	"agent/__init__.py":    "",
+	"agent/gemini_urls.py": "DEFAULT_GEMINI_BASE_URL = \"https://gemini.example\"\n",
 }
 
 // WHERE HERMES CALLS A PROVIDER IS READ WHERE NOTHING SETS IT: by the interpreter its
@@ -166,7 +169,7 @@ def get_provider_profile(name):
 // into any other.
 //
 // Mutations, each red: read it in the launcher's own process; start the launcher in the
-// empty home; hand the box's variables on; leave the home there.
+// empty home; hand the box's variables on; leave the home there; leave out the one no table has.
 func TestWhereHermesCallsAProviderIsReadWhereNothingSetsIt(t *testing.T) {
 	t.Parallel()
 	python := prereqtest.OnPath(t, "python3", "the case runs the script Hermes is asked with", "install python3")
@@ -194,12 +197,15 @@ func TestWhereHermesCallsAProviderIsReadWhereNothingSetsIt(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	homes, err := (Hermes{}).providerHomes(t.Context(), box, []string{"deepseek", "anthropic", "nonesuch"})
+	homes, err := (Hermes{}).providerHomes(t.Context(), box, []string{"deepseek", "anthropic", "gemini", "nonesuch"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if at, none := homes["anthropic"], homes["nonesuch"]; at != "https://api.anthropic.example" || none != "" {
 		t.Errorf("a profile's address is %q and an unknown provider's %q, want its own and none", at, none)
+	}
+	if at := homes["gemini"]; at != "https://gemini.example" {
+		t.Errorf("the one no table has is %q, want what Hermes says of it", at)
 	}
 	var found []any
 	if err := json.Unmarshal([]byte(homes["deepseek"]), &found); err != nil || len(found) != 5 {

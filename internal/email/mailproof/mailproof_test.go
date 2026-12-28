@@ -409,7 +409,7 @@ func TestAClientFromInsideANetworkIsNeitherProvenNorRefused(t *testing.T) {
 	}
 }
 
-func TestSPFEndsAfterTenLookupsAndTwoEmptyOnes(t *testing.T) {
+func TestSPFEndsAfterTenLookups(t *testing.T) {
 	chain := func(n int) map[string][]string {
 		// The first record takes no lookup, and each of the others one.
 		records := map[string][]string{"TXT example.com": {"v=spf1 include:i1.example.com -all"}}
@@ -428,8 +428,8 @@ func TestSPFEndsAfterTenLookupsAndTwoEmptyOnes(t *testing.T) {
 		"for ever": {map[string][]string{"TXT example.com": {"v=spf1 include:example.com +all"}}, mailproof.VerdictPermError},
 		"round and round": {map[string][]string{"TXT example.com": {"v=spf1 redirect=a.example.com"},
 			"TXT a.example.com": {"v=spf1 redirect=example.com"}}, mailproof.VerdictPermError},
-		"two empty ones": {map[string][]string{"TXT example.com": {"v=spf1 a:a.example.com a:b.example.com +all"}}, mailproof.VerdictPass},
-		"three":          {map[string][]string{"TXT example.com": {"v=spf1 a:a.example.com a:b.example.com a:c.example.com +all"}}, mailproof.VerdictPermError},
+		"ten empty ones": {map[string][]string{"TXT example.com": {"v=spf1" + strings.Repeat(" a:a.example.com", 10) + " +all"}}, mailproof.VerdictPass},
+		"eleven of them": {map[string][]string{"TXT example.com": {"v=spf1" + strings.Repeat(" a:a.example.com", 11) + " +all"}}, mailproof.VerdictPermError},
 		"two records":    {map[string][]string{"TXT example.com": {"v=spf1 +all", "v=spf1 +all"}}, mailproof.VerdictPermError},
 		"a broken one":   {map[string][]string{"TXT example.com": {"v=spf1 ip4:nonsense +all"}}, mailproof.VerdictPermError},
 	} {

@@ -22,30 +22,22 @@ func Curated() []Entry {
 var (
 	githubKeys = []SeatKey{{Field: "APP_TOKEN", Env: "GITHUB_PERSONAL_ACCESS_TOKEN",
 		Header: "Authorization", Prefix: "Bearer "}}
-	// DigitalOcean's remote servers, its router and each service's own, read
-	// a personal access token as a bearer header.
-	digitaloceanKeys = []SeatKey{{Field: "TOKEN", Header: "Authorization", Prefix: "Bearer "}}
 	// Google's managed servers read a short-lived OAuth access token as a
 	// bearer header: each agent's own, issued at use.
-	googleCloudKeys = []SeatKey{{Field: "ACCESS_TOKEN", Header: "Authorization", Prefix: "Bearer "}}
-	slackKeys       = []SeatKey{{Field: "BOT_TOKEN", Env: "SLACK_MCP_XOXB_TOKEN", Header: "Authorization", Prefix: "Bearer "}}
-	// The scw CLI's own server reads the agent's API key as the CLI does:
-	// the secret, and the access key that names it.
-	scalewayKeys      = []SeatKey{{Field: "SECRET_KEY", Env: "SCW_SECRET_KEY"}, {Field: "ACCESS_KEY", Env: "SCW_ACCESS_KEY"}}
+	googleCloudKeys   = []SeatKey{{Field: "ACCESS_TOKEN", Header: "Authorization", Prefix: "Bearer "}}
+	slackKeys         = []SeatKey{{Field: "BOT_TOKEN", Env: "SLACK_MCP_XOXB_TOKEN", Header: "Authorization", Prefix: "Bearer "}}
 	mcpAtlassianKeys  = []SeatKey{{Field: "TOKEN", Env: "JIRA_API_TOKEN"}, {Field: "EMAIL", Env: "JIRA_USERNAME"}, {Field: "TOKEN", Env: "CONFLUENCE_API_TOKEN"}, {Field: "EMAIL", Env: "CONFLUENCE_USERNAME"}}
 	tavilyReads       = []string{"tavily_search", "tavily_extract", "tavily_crawl", "tavily_map", "tavily_research"}
 	readsTheOpenWorld = Hints{ReadOnly: yes(), OpenWorld: yes()}
 )
 
-// scalewayNamespaces are the scw CLI's namespaces for the products a Scaleway
-// agent level grants (internal/scaleway's level table): projects and the audit
-// trail, servers and disks, buckets, networking, DNS, databases, the registry,
+// scalewayNamespaces are the scw CLI's namespaces for what an agent does at
+// Scaleway: projects and the audit trail, servers and disks, buckets, networking, DNS, databases, the registry,
 // Cockpit and Kubernetes.
 const scalewayNamespaces = "account,audit-trail,block,cockpit,dns,instance,ipam,k8s,lb,object,rdb,redis," +
 	"registry,vpc,vpc-gw"
 
-// scalewayCLIRelease is the scw release the entry was read at, the one
-// internal/scaleway pins (TestTheScalewayEntryNamesThePinnedCLI).
+// scalewayCLIRelease is the scw release the entry was read at.
 const scalewayCLIRelease = "2.65.2"
 
 func yes() *bool { v := true; return &v }
@@ -216,18 +208,14 @@ var curated = sync.OnceValue(func() []Entry {
 			Description: "Droplets, Kubernetes, databases, networking, volumes, apps and monitoring, through " +
 				"DigitalOcean's own MCP router.",
 			Transport: TransportHTTP, URL: "https://mcp.digitalocean.com/mcp",
-			Headers: []Input{{Name: "Authorization", Required: true, Secret: true, FromIntegration: true,
-				Format: "Bearer <personal access token>",
-				Description: "A personal access token: each agent's own where the DigitalOcean integration is on. " +
-					"Its scopes bound every tool the router runs."}},
-			Auth:        []AuthMethod{AuthIntegration, AuthOAuth, AuthHeaders},
+			Headers: []Input{{Name: "Authorization", Required: true, Secret: true, Format: "Bearer <personal access token>",
+				Description: "A personal access token. Its scopes bound every tool the router runs."}},
+			Auth:        []AuthMethod{AuthOAuth, AuthHeaders},
 			OAuthClient: ClientDCR,
-			Integration: "digitalocean",
 			Docs:        "https://docs.digitalocean.com/reference/mcp/configure-mcp/",
 			ReadAt:      "2026-11-03",
-			// THE ROUTER AND EVERY SERVICE'S OWN SERVER sit under one domain
-			// and read the same bearer token.
-			recognise: []recognition{{match: hostUnder("mcp.digitalocean.com"), keys: digitaloceanKeys}},
+			// THE ROUTER AND EVERY SERVICE'S OWN SERVER sit under one domain.
+			recognise: []recognition{{match: hostUnder("mcp.digitalocean.com")}},
 		},
 		{
 			// SIGNED BY THE ENGINE, NEVER A HEADER: AWS's server takes no
@@ -261,32 +249,28 @@ var curated = sync.OnceValue(func() []Entry {
 			recognise: []recognition{{match: hostIs("mcp.expo.dev")}},
 		},
 		{
-			// THE PRODUCTS THE AGENT LEVELS REACH, and no other: a command
-			// for anything else is refused by the agent's policy anyway, and
-			// unlisted it costs the agent no tool description.
+			// THESE PRODUCTS AND NO OTHER, since each costs an agent its tools'
+			// descriptions.
 			ID: "scaleway", Name: "scaleway", Title: "Scaleway", Vendor: "scaleway",
 			Description: "Servers, storage, networks, DNS, databases, Kubernetes and the registry, through " +
 				"the scw CLI's own server, one per agent.",
 			Transport: TransportStdio, Command: "scw",
 			Args: []string{"mcp", "server", "serve", "namespaces=" + scalewayNamespaces},
 			Env: []Input{
-				{Name: "SCW_SECRET_KEY", Required: true, Secret: true, FromIntegration: true,
-					Description: "Each agent's own API key's secret, which the Scaleway integration hands it."},
-				{Name: "SCW_ACCESS_KEY", Required: true, FromIntegration: true,
-					Description: "The access key naming that API key, which the Scaleway integration hands it."},
+				{Name: "SCW_SECRET_KEY", Required: true, Secret: true, Description: "An API key's secret, each agent's own."},
+				{Name: "SCW_ACCESS_KEY", Required: true, Description: "The access key naming that API key."},
 				{Name: "SCW_DEFAULT_ORGANIZATION_ID", Format: "00000000-0000-0000-0000-000000000000",
-					Description: "The Organization the agents' applications are in, the same for every agent."},
+					Description: "The Organization, the same for every agent."},
 				{Name: "SCW_DISABLE_CHECK_VERSION", Value: "true",
 					Description: "Keeps the CLI's update notice out of the agents' tool results."},
 			},
-			Auth:        []AuthMethod{AuthIntegration},
-			Integration: "scaleway",
+			Auth: []AuthMethod{AuthNone},
 			Prerequisite: "scw " + scalewayCLIRelease + " is installed on every engine host that runs " +
 				"agent seats. Each agent names the project in a command that needs one, since its " +
 				"policy reaches only its own projects.",
 			Docs:      "https://github.com/scaleway/scaleway-cli/blob/v" + scalewayCLIRelease + "/docs/commands/mcp.md",
 			ReadAt:    "2026-11-03",
-			recognise: []recognition{{match: scwServe, keys: scalewayKeys}},
+			recognise: []recognition{{match: scwServe}},
 		},
 		{
 			ID: "slack", Name: "slack", Title: "Slack", Vendor: "slack",

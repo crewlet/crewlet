@@ -99,15 +99,6 @@ func catalogProblem(kind integration.Kind, cat Catalog) string {
 			return fmt.Sprintf("seataccess: the %s vendor's %s lane requires a scope it does not have",
 				kind, spec.Lane)
 		}
-		envs := map[string]bool{}
-		for _, b := range spec.BoxEnv {
-			if !slices.Contains(cat.Credentials, b.Field) || strings.TrimSpace(b.Env) == "" || envs[b.Env] {
-				return fmt.Sprintf("seataccess: the %s vendor's %s lane reads %q from %q: "+
-					"each box variable is named once, from one of its credential fields %s",
-					kind, spec.Lane, b.Field, b.Env, words.And(cat.Credentials))
-			}
-			envs[b.Env] = true
-		}
 	}
 	return ""
 }
@@ -162,7 +153,7 @@ type FixedLevels interface {
 func ModuleLevels(d *module.Definition) []Level {
 	var out []Level
 	for _, l := range d.Levels() {
-		out = append(out, Level{ID: l.Value, Name: l.Label, Note: l.Note, Administers: l.Administers, Grants: l.Permissions})
+		out = append(out, Level{ID: l.Value, Name: l.Label, Note: l.Note, Administers: l.Administers})
 	}
 	return out
 }

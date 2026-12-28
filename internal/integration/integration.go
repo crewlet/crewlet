@@ -99,14 +99,6 @@ const (
 	KindConfluence Kind = "confluence"
 	KindGitHub     Kind = "github"
 
-	// KindScaleway provisions one IAM application, policy and API key per
-	// agent and, in this build, ingests nothing.
-	KindScaleway Kind = "scaleway"
-
-	// KindDigitalOcean checks and keeps one personal access token per agent,
-	// which a person creates and pastes, and ingests nothing.
-	KindDigitalOcean Kind = "digitalocean"
-
 	// KindAWS provisions one IAM role per agent and, in this build, ingests
 	// nothing.
 	KindAWS Kind = "aws"
@@ -122,10 +114,6 @@ const (
 	// KindMetaAds reaches the company's Meta ad accounts for the agents
 	// through the engine's own tools and ingests nothing.
 	KindMetaAds Kind = "meta_ads"
-
-	// KindAppStoreConnect reaches the company's App Store Connect teams for
-	// the agents through the engine's own tools and ingests nothing.
-	KindAppStoreConnect Kind = "app_store_connect"
 
 	// KindAppleAds reaches the company's Apple Ads organizations for the
 	// agents through the engine's own tools and ingests nothing.
@@ -173,8 +161,8 @@ const (
 // so a status listing does not reshuffle between two reads of the same fleet.
 var Kinds = []Kind{
 	KindSlack, KindJira, KindConfluence,
-	KindGitHub, KindDigitalOcean,
-	KindScaleway, KindAWS, KindGoogleCloud, KindSSH, KindMetaAds, KindAppStoreConnect, KindAppleAds, KindAtlassian,
+	KindGitHub,
+	KindAWS, KindGoogleCloud, KindSSH, KindMetaAds, KindAppleAds, KindAtlassian,
 	KindGoogleAnalytics, KindAdMob, KindAdSense, KindGoogleAds, KindSearchConsole, KindGooglePlay,
 }
 
@@ -194,8 +182,8 @@ var ConvergeOrder = []Kind{
 	// THE ACCOUNTS FIRST, then the products that authenticate as them.
 	KindAtlassian, KindJira, KindConfluence,
 	KindSlack,
-	KindGitHub, KindDigitalOcean,
-	KindScaleway, KindAWS, KindGoogleCloud, KindSSH, KindMetaAds, KindAppStoreConnect, KindAppleAds, KindAdMob, KindAdSense,
+	KindGitHub,
+	KindAWS, KindGoogleCloud, KindSSH, KindMetaAds, KindAppleAds, KindAdMob, KindAdSense,
 	// THE GOOGLE GROWTH PRODUCTS AFTER GOOGLE CLOUD, whose company pass makes
 	// the growth identities they sign in as (internal/googleauth).
 	KindGoogleAnalytics, KindGoogleAds, KindSearchConsole, KindGooglePlay,
@@ -270,12 +258,12 @@ func (k Kind) Ingress() Ingress {
 // address current, this one whether anything a surface sends is routed to a
 // seat, which is what "no parser turns deliveries into work" is judged on.
 // Atlassian only CREATES accounts (Jira and Confluence have their own webhook
-// and parser); DigitalOcean, Scaleway, AWS, Google Cloud,
+// and parser); AWS, Google Cloud,
 // SSH and the growth products are likewise: credentials there are minted,
 // pasted or issued, and nothing they send is routed to a seat.
 func (k Kind) Ingests() bool {
-	return k != KindAtlassian && k != KindDigitalOcean &&
-		k != KindScaleway && k != KindAWS && k != KindGoogleCloud && k != KindSSH && k != KindMetaAds &&
-		k != KindAppStoreConnect && k != KindAppleAds && k != KindGoogleAnalytics && k != KindAdMob &&
+	return k != KindAtlassian &&
+		k != KindAWS && k != KindGoogleCloud && k != KindSSH && k != KindMetaAds &&
+		k != KindAppleAds && k != KindGoogleAnalytics && k != KindAdMob &&
 		k != KindAdSense && k != KindGoogleAds && k != KindSearchConsole && k != KindGooglePlay
 }

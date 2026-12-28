@@ -34,21 +34,17 @@ import (
 // setupPasses are the third-party apps this build can provision over the API.
 //
 // The per-agent identities of Slack (app
-// manifest, D11; the install stays a person's click), Scaleway,
-// Google Cloud and SSH are the access sync's alone.
+// manifest, D11; the install stays a person's click), Google Cloud and SSH are the access sync's alone.
 func (e *Engine) setupPasses() []setup.Pass {
 	return []setup.Pass{
 		&slackPass{engine: e},
 		&githubPass{engine: e},
 		&jiraPass{engine: e},
 		&confluencePass{engine: e},
-		&scalewayPass{engine: e},
-		&digitaloceanPass{engine: e},
 		&awsPass{engine: e},
 		&googleCloudPass{engine: e},
 		&sshPass{engine: e},
 		&metaAdsPass{engine: e},
-		&appStoreConnectPass{engine: e},
 		&appleAdsPass{engine: e},
 		&googleGrowthPass{engine: e, kind: integration.KindGoogleAnalytics, name: "Google Analytics"},
 		&googleGrowthPass{engine: e, kind: integration.KindGoogleAds, name: "Google Ads"},
@@ -783,7 +779,6 @@ var (
 	_ setup.Teardowner = (*jiraPass)(nil)
 	_ setup.Teardowner = (*confluencePass)(nil)
 	_ setup.Teardowner = (*githubPass)(nil)
-	_ setup.Teardowner = (*scalewayPass)(nil)
 )
 
 // atlassianCredentialSealed answers when a seat's Atlassian credential was

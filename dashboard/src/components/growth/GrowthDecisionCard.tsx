@@ -33,7 +33,7 @@ import type {
   GrowthCardMoney,
   GrowthCardRequest,
 } from "~/contract/growth.ts";
-import { spendCapsNote } from "./words.ts";
+import { overdelivery, spendCapsNote } from "./words.ts";
 import "~/styles/growth.css";
 
 export interface GrowthDecisionCardProps {
@@ -429,10 +429,6 @@ function moneyRow(money: GrowthCardMoney, currency: string, product: string): Ch
       lowers
         ? `This change lowers the daily budgets by ${say(-delta)}.`
         : `This change adds ${say(delta)} of the ${say(BigInt(money.per_change_cap_micros))} one change may add.`
-    } ${
-      money.overdelivery
-        ? `Caps limit the budgets agents may set. ${money.overdelivery}`
-        : spendCapsNote(product)
-    }`,
+    } ${spendCapsNote(money.overdelivery || overdelivery(product))}`,
   };
 }

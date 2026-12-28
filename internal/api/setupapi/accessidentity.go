@@ -32,7 +32,7 @@ import (
 type Identities interface {
 	// Identity has the seat's sync keep or give up its identity on lane and
 	// answers what the check read. [ErrNoIdentity] where the lane offers
-	// none, [ErrNotAwaitingHandIn] where the agent is not on there.
+	// none, [ErrAgentOff] where the agent is not on there.
 	Identity(ctx context.Context, q AccessQuery, handle string, lane seataccess.Lane,
 		ask seataccess.IdentityAsk, by iam.Actor) (seataccess.IdentityCheck, error)
 }
@@ -43,12 +43,8 @@ var ErrNoIdentity = errors.New("setupapi: this integration offers no identity pe
 // identityRequest is the POST body: how the identity was made, and what was
 // handed in where a person made it.
 type identityRequest struct {
-	Way      seataccess.IdentityWay `json:"way"`
-	Value    string                 `json:"value,omitempty"`
-	FileName string                 `json:"file_name,omitempty"`
-	ID       string                 `json:"id,omitempty"`
-	// Detail is the optional value the guide asks for beside a file.
-	Detail string `json:"detail,omitempty"`
+	Way   seataccess.IdentityWay `json:"way"`
+	Value string                 `json:"value,omitempty"`
 }
 
 // accessIdentity serves both identity routes.
@@ -71,8 +67,7 @@ func (s *Service) accessIdentity(w http.ResponseWriter, r *http.Request) {
 		if !read {
 			return
 		}
-		ask.Way, ask.Value, ask.FileName, ask.ID, ask.Detail = req.Way, req.Value, req.FileName, req.ID,
-			strings.TrimSpace(req.Detail)
+		ask.Way, ask.Value = req.Way, req.Value
 	}
 	if !s.mayWriteAccess(w, r) || !s.mayWriteCredentials(w, r) ||
 		!authz.Admit(w, r, s.guard, authz.Policy{Action: authz.ActionSetupAccessRaise}) {
@@ -129,7 +124,7 @@ func (s *Service) accessIdentity(w http.ResponseWriter, r *http.Request) {
 		answer.ManagedBy = seataccess.ManagedByOperator
 	}
 	w.Header().Set("ETag", `"`+answer.Revision+`"`)
-	httpjson.Write(w, http.StatusOK, seataccess.CredentialAnswer{
+	httpjson.Write(w, http.StatusOK, seataccess.IdentitySaved{
 		Verdict: IdentityVerdict(check, la.Identity.Guide), Access: answer})
 }
 
@@ -153,7 +148,7 @@ func readIdentity(w http.ResponseWriter, r *http.Request) (identityRequest, bool
 		problem, field = "way is handed_in, invited or made", "way"
 	case req.Way == seataccess.WayHandedIn && strings.TrimSpace(req.Value) == "":
 		problem = "Choose the file the vendor offered, or paste what it gave."
-	case req.Way != seataccess.WayHandedIn && (req.Value != "" || req.Detail != ""):
+	case req.Way != seataccess.WayHandedIn && req.Value != "":
 		problem = "Only a handed-in identity carries a value."
 	case envref.Has(req.Value):
 		problem = "Hand in the value itself, not a ${VAR} reference: Crewlet seals it under its own name."
@@ -209,7 +204,7 @@ func (s *Service) identityRefused(w http.ResponseWriter, r *http.Request, kind i
 		httpjson.FailWith(w, http.StatusNotFound, httpjson.CodeNoSuchSeat, map[string]string{
 			"detail": "no agent seat " + handle,
 		})
-	case errors.Is(err, ErrNotAwaitingHandIn):
+	case errors.Is(err, ErrAgentOff):
 		httpjson.FailWith(w, http.StatusConflict, httpjson.CodeInvalidInput, map[string]string{
 			"detail": "this agent is off on this integration",
 			"hint":   "turn the agent on and save, then set up its identity",

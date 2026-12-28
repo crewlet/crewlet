@@ -219,8 +219,7 @@ func scopeBlock(tool string) string {
 	return "Ask of each request who knows enough to do it well. You do, for Crewlet itself (its " +
 		"settings, agents, access, servers and costs), for what the company's records say, and for " +
 		"a change or a text the person has described in full. An agent or a colleague does, where it " +
-		"takes knowing the company's product, code or customers, or a shell, files or hours of work, " +
-		"none of which you have.\n" +
+		"takes knowing the company's product, code or customers, or hours of work.\n" +
 		"Then say whose work it is and why (GET /org says what each is for) " +
 		"and " + how + ": the request in the person's own words and what you found, the plan left to " +
 		"them. If two fit, ask which; if nobody does, say so, and what seat is missing."
@@ -539,7 +538,7 @@ func cardSummary(c wire.Card) string {
 	case wire.CardNotice:
 		return fmt.Sprintf("[notice: %s]", oneLine(c.Notice.Text))
 	case wire.CardOversize:
-		return fmt.Sprintf("[too large to read: %s]", oneLine(c.Oversize.Title))
+		return fmt.Sprintf("[too large to show: %s]", oneLine(c.Oversize.Title))
 	case wire.CardBrief:
 		return briefSummary(c.Brief)
 	}

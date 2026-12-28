@@ -153,6 +153,10 @@ type PlanStep struct {
 	State PlanStepState `json:"state"`
 	// Text is the step in plain words, as the setup's guide says it.
 	Text string `json:"text,omitempty"`
+	// Says is what an installed module's file has done at the step, sentence by
+	// sentence in its order, none for a step no file words. A model reads them as
+	// their author's, never as the engine's.
+	Says []string `json:"says,omitempty"`
 	// Field is the requirement the step answers, "" for none; Label its
 	// name on the form.
 	Field string `json:"field,omitempty"`
@@ -224,15 +228,13 @@ type PlanClaim struct {
 }
 
 // PlanAct is a one-shot act of the dashboard's plan runner on a step: it
-// starts the step's browser run, saves a key the desktop app holds, or asks
-// Ask Crewlet about the step in the engine's words ([PlanAsks]).
+// starts the step's browser run, or asks Ask Crewlet about the step in the
+// engine's words ([PlanAsks]).
 type PlanAct string
 
 const (
 	// PlanActBrowser starts the step's run in the desktop browser.
 	PlanActBrowser PlanAct = "browser"
-	// PlanActSaveKey saves the key the desktop app holds for the step.
-	PlanActSaveKey PlanAct = "save_key"
 	// PlanActPrepare asks Ask Crewlet to prepare a goal step's change.
 	PlanActPrepare PlanAct = "prepare"
 	// PlanActFill asks Ask Crewlet to do a setup step whose form the
@@ -250,7 +252,7 @@ const (
 )
 
 // PlanActs are the seven.
-var PlanActs = []PlanAct{PlanActBrowser, PlanActSaveKey, PlanActPrepare, PlanActFill, PlanActAsk,
+var PlanActs = []PlanAct{PlanActBrowser, PlanActPrepare, PlanActFill, PlanActAsk,
 	PlanActMissing, PlanActUnconfirmed}
 
 // Valid reports whether a is an act this build knows.
@@ -389,6 +391,8 @@ type PlanCheck struct {
 	Outcome PlanCheckOutcome `json:"outcome"`
 	Said    string           `json:"said"`
 	At      string           `json:"at"`
+	// Authored says an installed module's file words part of Said, as it does [PlanStep.Says].
+	Authored bool `json:"authored,omitempty"` //wiregate:absent-is-false the engine words most checks
 }
 
 // PlanStepKind is how a step is taken.

@@ -375,7 +375,8 @@ func TestTheClosedSetsKnowTheirOwn(t *testing.T) {
 func TestWhatFillsAnAddressStaysInItsPlace(t *testing.T) {
 	for _, c := range []struct{ address, value, want string }{
 		{"https://api.example.com/issues/{x}/comments", "42", "https://api.example.com/issues/42/comments"},
-		{"https://api.example.com/issues/{x}/comments", "42/../../admin?x=1#y", "https://api.example.com/issues/42%2F..%2F..%2Fadmin%3Fx=1%23y/comments"},
+		{"https://api.example.com/issues/{x}/comments", "42/admin?x=1#y", "https://api.example.com/issues/42%2Fadmin%3Fx=1%23y/comments"},
+		{"https://api.example.com/issues/{x}/comments", ".../.a/b..", "https://api.example.com/issues/...%2F.a%2Fb../comments"},
 		{"https://api.example.com/issues/{x}", "%2e%2e", "https://api.example.com/issues/%252e%252e"},
 		{"https://api.example.com/search?q={x}&n=5", "a b&n=9", "https://api.example.com/search?q=a+b%26n%3D9&n=5"},
 		{"https://{x}.example.com/api", "Acme-2", "https://acme-2.example.com/api"},
@@ -386,6 +387,10 @@ func TestWhatFillsAnAddressStaysInItsPlace(t *testing.T) {
 		{"{x}?all=1", "https://git.example.com", "https://git.example.com?all=1"},
 
 		{"https://api.example.com/issues/{x}", "..", ""},
+		{"https://api.example.com/issues/{x}/comments", "42/../../admin", ""},
+		{"https://api.example.com/issues/{x}", "./42", ""},
+		{"https://api.example.com/issues/%2E%2e/{x}", "42", ""},
+		{"https://api.example.com/issues/%zz/{x}", "42", ""},
 		{"https://api.example.com/issues/.{x}", ".", ""},
 		{"https://api.example.com/issues/{x}", "", ""},
 		{"https://{x}.example.com/api", "evil.example/x#", ""},
@@ -466,8 +471,9 @@ func TestAnEmptyPlaceIsLeftOutOrRefused(t *testing.T) {
 // filled in something, nothing, or something the form no longer asks.
 func TestASettingsValueIsWorkedOut(t *testing.T) {
 	d := mustParse(t, tracker(t,
-		"    triage: {kind: agent,", "    quiet: {kind: toggle, label: Quiet}\n    loud: {kind: toggle, label: Loud, default: \"true\"}\n    teams: {kind: list, label: Teams, optional: true}\n    triage: {kind: agent,",
-		`headers: {X-Region: "{company.region}"}`, `headers: {X-Region: "{company.region}", X-Quiet: "{company.quiet}", X-Loud: "{company.loud}"}
+		"    triage: {kind: agent,", "    quiet: {kind: toggle, label: Quiet}\n    loud: {kind: toggle, label: Loud, default: \"true\"}\n    teams: {kind: list, label: Teams, optional: true}\n"+
+			"    site: {kind: url, label: Site, default: https://Site.example.com:8443/tracker/}\n    triage: {kind: agent,",
+		`headers: {X-Region: "{company.region}"}`, `headers: {X-Region: "{company.region}", X-Quiet: "{company.quiet}", X-Loud: "{company.loud}", X-Site: "{company.site.host}"}
     query: {team: "{company.teams}"}`))
 	for _, c := range []struct {
 		place  string
@@ -493,6 +499,9 @@ func TestASettingsValueIsWorkedOut(t *testing.T) {
 		{"company.teams", map[string]any{"company.teams": []any{"a"}}, []any{"a"}},
 		{"company.teams", map[string]any{"company.teams": "a"}, []any{"a"}},
 		{"company.teams", map[string]any{"company.teams": []string{}}, nil},
+		{"company.site", nil, "https://Site.example.com:8443/tracker/"},
+		{"company.site.host", nil, "site.example.com:8443"},
+		{"company.site.host", map[string]any{"company.site": "http://TRACKER.internal"}, "tracker.internal"},
 		{"company.team", map[string]any{"company.team": "Kept"}, "Kept"},
 		{"agent.handle", map[string]any{"agent.handle": "ada"}, "ada"},
 	} {
@@ -504,6 +513,9 @@ func TestASettingsValueIsWorkedOut(t *testing.T) {
 	stale := func(place string) (any, bool, error) { return "gone", true, nil }
 	if _, _, err := d.Value("company.plan", stale); err == nil || !strings.Contains(err.Error(), `Plan holds "gone", which is none of its options`) {
 		t.Errorf("an answer the form no longer offers says %v", err)
+	}
+	if _, _, err := d.Value("company.site.host", stale); err == nil || err.Error() != "Site is no address beginning with https:// or http://" {
+		t.Errorf("the host of what is no address says %v", err)
 	}
 	down := errors.New("the store did not answer")
 	for _, place := range []string{"company.workspace", "company.audit_key", "company.team"} {
@@ -619,11 +631,43 @@ func TestACredentialIsReadWhole(t *testing.T) {
 	}
 }
 
+// TestABodyIsReadForWhatStandsInIt holds that what an answer comes to waits for its body
+// where the file looks at something in there, the wait of a busy one included.
+func TestABodyIsReadForWhatStandsInIt(t *testing.T) {
+	on := func(path string) Condition {
+		p, err := ParsePath(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return Condition{{Path: p, Is: []string{"0"}}}
+	}
+	left := on("header.X-Left")
+	for name, c := range map[string]struct {
+		answers Answers
+		want    bool
+	}{
+		"nothing": {Answers{}, false},
+		"headers": {Answers{OK: left, Rules: []Rule{{Means: Busy, When: left}}, Waits: []WaitIn{{Header: "X-Reset", When: left}}}, false},
+		"a yes":   {Answers{OK: on("error.code")}, true},
+		"a rule":  {Answers{Rules: []Rule{{Means: Busy, When: left}, {Means: Gone, When: on("error.code")}}}, true},
+		"a wait":  {Answers{Waits: []WaitIn{{Header: "X-Reset"}, {Header: "X-Month", When: on("error.code")}}}, true},
+	} {
+		if got := c.answers.ReadsBody(); got != c.want {
+			t.Errorf("%s: the body is read: %v", name, got)
+		}
+	}
+}
+
 // TestABusyAnswerSaysHowLong holds which header counts: the standard one, then
 // the vendor's own in the definition's order.
 func TestABusyAnswerSaysHowLong(t *testing.T) {
 	now := time.Date(2026, 12, 26, 10, 0, 0, 0, time.UTC)
-	a := Answers{Waits: []string{"X-Reset", "X-After"}}
+	left, err := ParsePath("header.X-Left")
+	if err != nil {
+		t.Fatal(err)
+	}
+	spent := Condition{{Path: left, Is: []string{"0"}}}
+	a := Answers{Waits: []WaitIn{{Header: "X-Month", When: spent}, {Header: "X-Reset"}, {Header: "X-After"}}}
 	for name, c := range map[string]struct {
 		header map[string]string
 		want   time.Duration
@@ -633,6 +677,8 @@ func TestABusyAnswerSaysHowLong(t *testing.T) {
 		"the vendor's next":       {map[string]string{"X-After": "3"}, 3 * time.Second},
 		"a moment already past":   {map[string]string{"X-Reset": "1798279100"}, 0},
 		"a header that says none": {map[string]string{"Retry-After": "soon", "X-After": "3"}, 3 * time.Second},
+		"one meant for this no":   {map[string]string{"X-Month": "7", "X-Left": "0", "X-After": "3"}, 7 * time.Second},
+		"one meant for another":   {map[string]string{"X-Month": "7", "X-Left": "12", "X-After": "3"}, 3 * time.Second},
 		"nothing":                 {nil, -1},
 	} {
 		got, ok := a.Wait(message(t, `{}`, c.header), now)

@@ -16,7 +16,7 @@ The atlas draws what the engine already knows plus what people holding Atlas add
 
 | Lane | What fills it in this version |
 |---|---|
-| Entry | the host names the engine answers at (`api.external_url`, `api.public.external_url`), the names in the DNS of AWS, DigitalOcean and Scaleway and what each points at, and the domains, names and certificates a connected module reads ([what integrations read](../concepts/atlas.md#what-integrations-read)) |
+| Entry | the host names the engine answers at (`api.external_url`, `api.public.external_url`), the names in the DNS of AWS and what each points at, and the domains, names and certificates a connected module reads ([what integrations read](../concepts/atlas.md#what-integrations-read)) |
 | Services | Crewlet itself on its nodes, the containers on each server you [let the atlas read](#reading-inside-a-server), the services a Gitlet repository's deploy files declare (shown as likely; [what a repository's files declare](../concepts/atlas.md#what-a-repositorys-files-declare)), and what people add |
 | Runtime | each node of the engine's fleet (address for administrators only, marked internal), and the servers the SSH integration declares with the open ports of each one you let the atlas read |
 | Data | the engine's own event stream and object store as its nodes say them, the databases, queues and buckets a Gitlet repository's compose files, manifests and charts name (likely), and what people add |
@@ -161,7 +161,7 @@ Pick several with their boxes to decide them together: **Accept as shown** confi
 
 ## Sources and Refresh now
 
-**Sources** (from the band, `#/company/atlas/sources`) lists each integration the atlas reads for the company: GitHub and the company's servers among them, once connected. DigitalOcean is read only once you give the atlas an optional [read-only token of its own](../integrations/digitalocean.md#let-the-atlas-read-the-team) there; until then its card says Not read yet, and nothing else is affected. Each is read whole on a timer (every hour unless [`atlas.refresh_interval_seconds`](../getting-started/configuration.md) says otherwise; an administrator changes it at the top of **Sources**, in place, no shorter than five minutes), and its card says how the last read went:
+**Sources** (from the band, `#/company/atlas/sources`) lists each integration the atlas reads for the company: GitHub and the company's servers among them, once connected. Each is read whole on a timer (every hour unless [`atlas.refresh_interval_seconds`](../getting-started/configuration.md) says otherwise; an administrator changes it at the top of **Sources**, in place, no shorter than five minutes), and its card says how the last read went:
 
 - **Its state**: Read, Partly read (the read finished and was refused some part), Last read failed, or Not read yet, with when it was read and when next. A failed read is retried five minutes later, and the atlas keeps what the last whole read found.
 - **Its last whole read in figures**: entries held, calls made at the vendor (for servers, commands run), changes recorded, and **Values withheld**: how many values it left out for being shaped like a credential. They are counted and never shown anywhere.

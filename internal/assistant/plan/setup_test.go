@@ -13,10 +13,10 @@ import (
 	"github.com/crewlet/crewlet/internal/assistantdomain"
 	"github.com/crewlet/crewlet/internal/atlassian"
 	"github.com/crewlet/crewlet/internal/config"
-	"github.com/crewlet/crewlet/internal/digitalocean"
 	"github.com/crewlet/crewlet/internal/github"
 	"github.com/crewlet/crewlet/internal/googleplay"
 	"github.com/crewlet/crewlet/internal/outside"
+	"github.com/crewlet/crewlet/internal/provenance"
 	"github.com/crewlet/crewlet/internal/setup"
 	"github.com/crewlet/crewlet/internal/vendortext"
 )
@@ -144,7 +144,7 @@ func TestACredentialIsAHandOffAndCarriesNoValue(t *testing.T) {
 	if url, _ := plan.Step(missing, "url"); url.Kind != wire.PlanChangeStep || url.Value != "https://github.com" {
 		t.Errorf("the address = %+v, want a form step proposing the default", url)
 	}
-	if strings.Contains(plan.Said(card), secret) {
+	if strings.Contains(plan.Said(card, provenance.NewBoundary()), secret) {
 		t.Error("the model's words carry the credential")
 	}
 }
@@ -353,8 +353,6 @@ func TestEveryVendorStepOfAPlanOpensTheCompanysOwnPage(t *testing.T) {
 		values outside.Values
 		want   string
 	}{
-		{"digitalocean", digitalocean.Guide().Prepare, outside.Values{},
-			"https://cloud.digitalocean.com/account/api/tokens/new"},
 		{"atlassian", atlassian.Guide(nil).Prepare, outside.Values{"org_id": {"abc-123"}},
 			"https://admin.atlassian.com/o/abc-123/api-keys"},
 	}

@@ -10,22 +10,19 @@ import (
 // consoleNames are the names a vendor's console goes by in prose, beside its
 // home's own label: proper nouns, matched with their case.
 var consoleNames = map[string][]string{
-	"github":            {"GitHub"},
-	"digitalocean":      {"DigitalOcean"},
-	"scaleway":          {"Scaleway"},
-	"aws":               {"AWS", "CloudFormation"},
-	"google_cloud":      {"Google Cloud", "Cloud Console", "Cloud console"},
-	"meta_ads":          {"Meta Ads Manager", "Meta Business Suite", "Meta for Developers", "Business Manager"},
-	"app_store_connect": {"App Store Connect"},
-	"apple_ads":         {"Apple Ads", "Apple Search Ads"},
-	"google_analytics":  {"Google Analytics"},
-	"google_ads":        {"Google Ads"},
-	"search_console":    {"Search Console"},
-	"google_play":       {"Play Console", "Google Play"},
-	"slack":             {"Slack"},
-	"atlassian":         {"Atlassian Administration", "Atlassian admin"},
-	"jira":              {"Jira"},
-	"confluence":        {"Confluence"},
+	"github":           {"GitHub"},
+	"aws":              {"AWS", "CloudFormation"},
+	"google_cloud":     {"Google Cloud", "Cloud Console", "Cloud console"},
+	"meta_ads":         {"Meta Ads Manager", "Meta Business Suite", "Meta for Developers", "Business Manager"},
+	"apple_ads":        {"Apple Ads", "Apple Search Ads"},
+	"google_analytics": {"Google Analytics"},
+	"google_ads":       {"Google Ads"},
+	"search_console":   {"Search Console"},
+	"google_play":      {"Play Console", "Google Play"},
+	"slack":            {"Slack"},
+	"atlassian":        {"Atlassian Administration", "Atlassian admin"},
+	"jira":             {"Jira"},
+	"confluence":       {"Confluence"},
 }
 
 // matcher is the shapes of a route told in words, compiled at first use, and

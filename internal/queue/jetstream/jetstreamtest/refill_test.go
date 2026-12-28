@@ -28,7 +28,8 @@ import (
 // meanwhile. Each write goes through, each letter is handed out, and the log's reader gets
 // every record in its order; afterwards that member leads the bucket with every claim still
 // held, each stream's settings are what they were, and the old blocks are set aside. The
-// members that hold what that one lacks know it from the start, and until it has it again.
+// members that hold what that one lacks know it from the start, and until it has had it
+// again for a while.
 //
 // NOT PARALLEL, as the case above.
 //
@@ -73,10 +74,9 @@ func TestAShortCopyIsRefilledWhileItsMemberRuns(t *testing.T) {
 	for i := range c.Servers {
 		queues = append(queues, c.Client(t, i))
 	}
-	// othersLack holds every member to what the others' copies lack of its own, and to
-	// having heard them all.
-	othersLack := func(when string, streams ...string) {
-		t.Helper()
+	// unlike is where a member finds something else than that the others' copies of streams lack messages of
+	// its own, or didn't hear them all, and empty where none does.
+	unlike := func(streams ...string) string {
 		for member, q := range queues {
 			want := map[string][]string{}
 			for _, name := range streams {
@@ -87,12 +87,15 @@ func TestAShortCopyIsRefilledWhileItsMemberRuns(t *testing.T) {
 			got, err := q.OthersLack(t.Context())
 			if err != nil || len(got.Untold)+len(got.Stopped) > 0 || !maps.Equal(got.Heard, c.runsOthers(member)) ||
 				!maps.EqualFunc(got.Lacking, want, slices.Equal) {
-				t.Errorf("%s member %d finds of the others %+v (%v); want them to lack %v, and an answer from %v",
-					when, member, got, err, want, c.runsOthers(member))
+				return fmt.Sprintf("member %d finds of the others %+v (%v); want them to lack %v, and an answer from %v",
+					member, got, err, want, c.runsOthers(member))
 			}
 		}
+		return ""
 	}
-	othersLack("right after the start", stream, mail, records.Name)
+	if says := unlike(stream, mail, records.Name); says != "" {
+		t.Errorf("right after the start %s", says)
+	}
 	for _, q := range queues {
 		q.RefillShortCopies(t.Context())
 	}
@@ -161,21 +164,20 @@ func TestAShortCopyIsRefilledWhileItsMemberRuns(t *testing.T) {
 		}
 		return out
 	}
-	deadline := time.After(4 * time.Minute) //fixedwait:liveness
+	deadline := time.After(7 * time.Minute) //fixedwait:liveness
 	look := time.NewTicker(time.Second)     //fixedwait:liveness
 	defer look.Stop()
 	for len(queues[short].ShortCopies()) > 0 || len(left()) > 0 {
 		select {
 		case <-look.C:
 		case <-deadline:
-			t.Fatalf("four minutes later still short: %+v; nothing set aside of %v", queues[short].ShortCopies(), left())
+			t.Fatalf("seven minutes later still short: %+v; nothing set aside of %v", queues[short].ShortCopies(), left())
 		}
 	}
 	close(stop)
 	writes.Wait()
 	written <- appended
 	reads.Wait()
-	othersLack("once the copies are made anew")
 	for name, was := range before {
 		if now := streamConfig(t, api, name); !reflect.DeepEqual(now, was) {
 			t.Errorf("%s is configured as %+v now, and was %+v", name, now, was)
@@ -197,6 +199,16 @@ func TestAShortCopyIsRefilledWhileItsMemberRuns(t *testing.T) {
 		key := fmt.Sprint("claim", i)
 		if _, err := kv.Create(t.Context(), key, []byte("node-b")); !errors.Is(err, jetstream.ErrKeyExists) {
 			t.Fatalf("with the refilled member leading, a create over the held %s answers %v, want %v", key, err, jetstream.ErrKeyExists)
+		}
+	}
+	// TO THE OTHERS IT IS WHOLE ONCE IT HAS STAYED SO, as after any crash, which a mailbox's takes the longest for.
+	regular := time.NewTicker(5 * time.Second) //fixedwait:liveness
+	defer regular.Stop()
+	for says := unlike(); says != ""; says = unlike() {
+		select {
+		case <-regular.C:
+		case <-deadline:
+			t.Fatalf("seven minutes later, with the copies made anew, %s", says)
 		}
 	}
 }

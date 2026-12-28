@@ -896,13 +896,13 @@ func TestOnlyAnEngineRegisteredAddressIsStampedByAPass(t *testing.T) {
 	// surface with no inbound address at all.
 	store := newStore(
 		State{Kind: KindSlack, Endpoint: stale},
-		State{Kind: KindScaleway},
+		State{Kind: KindAWS},
 	)
 	w, err := New(Options{
 		Registrations: []Registration{
 			{Reconciler: &fakeReconciler{kind: KindConfluence}},
 			{Reconciler: &fakeReconciler{kind: KindSlack}},
-			{Reconciler: &fakeReconciler{kind: KindScaleway}},
+			{Reconciler: &fakeReconciler{kind: KindAWS}},
 		},
 		Store:    store,
 		Now:      func() time.Time { return now },
@@ -920,8 +920,8 @@ func TestOnlyAnEngineRegisteredAddressIsStampedByAPass(t *testing.T) {
 		t.Errorf("slack endpoint = %q, want %q left alone: only a person "+
 			"can move an address they typed at the third-party app", got, stale)
 	}
-	if got := store.get(t, KindScaleway).Endpoint; got != "" {
-		t.Errorf("scaleway endpoint = %q, want none: nothing delivers to an "+
+	if got := store.get(t, KindAWS).Endpoint; got != "" {
+		t.Errorf("aws endpoint = %q, want none: nothing delivers to an "+
 			"address for this surface, so one would be a false alarm waiting "+
 			"for the next base change", got)
 	}
@@ -1593,10 +1593,10 @@ func TestASurfaceHoldingALapseIsDueAtIt(t *testing.T) {
 		"past":     {now.Add(-time.Minute), now},
 		"no lapse": {time.Time{}, now.Add(DefaultSchedule.Settled)},
 	} {
-		r := &pacedReconciler{fakeReconciler: fakeReconciler{kind: KindScaleway}, due: c.due}
+		r := &pacedReconciler{fakeReconciler: fakeReconciler{kind: KindAWS}, due: c.due}
 		store := newStore()
 		at(t, now, store, nil, Registration{Reconciler: r}).Tick(context.Background())
-		if row := store.get(t, KindScaleway); !row.NextAttemptAt.Equal(c.want) {
+		if row := store.get(t, KindAWS); !row.NextAttemptAt.Equal(c.want) {
 			t.Errorf("%s: the next attempt is %s, want %s", name, row.NextAttemptAt, c.want)
 		}
 	}

@@ -24,6 +24,7 @@ import (
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/doclet"
+	"github.com/crewlet/crewlet/internal/emaildomain"
 	"github.com/crewlet/crewlet/internal/executordomain"
 	"github.com/crewlet/crewlet/internal/gitlet"
 	"github.com/crewlet/crewlet/internal/iamdomain"
@@ -70,6 +71,7 @@ func TestTheRunningEstateIsTheDeclaredEstate(t *testing.T) {
 			topics.AtlasLogWildcard},
 		advisordomain.Domain{}.Name(): {topics.AdvisorLogStream, topics.AdvisorLogPrefix,
 			topics.AdvisorLogWildcard},
+		emaildomain.Domain{}.Name(): {topics.EmailLogStream, topics.EmailLogPrefix, topics.EmailLogWildcard},
 	}
 	var registered []string
 	for _, d := range registeredDomains() {
@@ -193,7 +195,8 @@ func TestTheRunningEstateIsTheDeclaredEstate(t *testing.T) {
 	// THE FLOOR THE TRIM PUBLISHES: under the domain's key, carrying the
 	// fields listed here and nothing else.
 	r := onDutysClock(&retention{fleet: e.backends.Fleet, state: s, nodeID: e.id,
-		cfg: config.TrackerRetention{MinAgeRaw: "1ns"}})
+		estate: func() statelog.ReadEstate { return s.estate().Reader() },
+		cfg:    config.TrackerRetention{MinAgeRaw: "1ns"}})
 	shared, err := r.read(t.Context())
 	if err != nil {
 		t.Fatalf("read the tick's inputs: %v", err)

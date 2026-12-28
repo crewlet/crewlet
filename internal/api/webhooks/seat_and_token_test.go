@@ -10,11 +10,8 @@ import (
 	"github.com/crewlet/crewlet/internal/events/types"
 )
 
-// GitHub delivers to every app installed on a repository, each delivery
-// carrying its own id. A repository five agents work therefore produces five
-// deliveries of one comment, and they are not duplicates: they are five
-// agents being told, which is the point of each holding its own app. The
-// handle in the path is the only thing that can tell them apart.
+// The handle in the path travels with the event, so what was received can say
+// which agent's app it came by.
 func TestGitHub_CarriesTheSeatItWasAddressedTo(t *testing.T) {
 	t.Parallel()
 
@@ -148,6 +145,26 @@ func TestGitHub_ServesACompanyThatHasOnlyPerAgentApps(t *testing.T) {
 	res = e.post(t, "/webhooks/github/agent-pm", body, githubDelivery(body, "seat-secret"))
 	if res.Code != http.StatusServiceUnavailable {
 		t.Fatalf("got %d, want 503", res.Code)
+	}
+}
+
+// ONE EVENT IS TAKEN ONCE, HOWEVER MANY APPS GITHUB SENDS IT TO: each hook's copy has the
+// event's one id, and the first wakes everybody the event names. A second would wake them again.
+func TestGitHub_AnEventSentToSeveralAppsIsTakenOnce(t *testing.T) {
+	t.Parallel()
+
+	e := newEdge(t)
+	e.secrets.GitHubSeat = map[string]string{"agent-swe": "swe-secret", "agent-pm": "pm-secret"}
+	body := []byte(`{"action":"created"}`)
+	for path, secret := range map[string]string{
+		"/webhooks/github/agent-swe": "swe-secret", "/webhooks/github/agent-pm": "pm-secret", "/webhooks/github": "gh-secret",
+	} {
+		if res := e.post(t, path, body, githubDelivery(body, secret)); res.Code != http.StatusOK {
+			t.Fatalf("the copy sent to %s is answered %d: %s", path, res.Code, res.Body)
+		}
+	}
+	if got := len(e.published.wakes()); got != 1 {
+		t.Fatalf("the event is taken %d times", got)
 	}
 }
 

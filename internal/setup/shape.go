@@ -57,15 +57,6 @@ const (
 	// name, as config holds it.
 	ShapeGoogleProvider Shape = "google_workload_provider"
 
-	// ShapeUUID is a vendor identifier or secret written as a UUID, such as
-	// a Scaleway Organization ID or secret key: 32 hexadecimal digits in
-	// groups of 8, 4, 4, 4 and 12, joined by hyphens.
-	ShapeUUID Shape = "uuid"
-
-	// ShapeScalewayAccessKey is a Scaleway API key's access key: SCW
-	// followed by 17 capital letters or digits.
-	ShapeScalewayAccessKey Shape = "scaleway_access_key"
-
 	// ShapeMetaToken is a Meta access token, a system user's as Business
 	// Settings generates it: EAA and letters and digits, issued by Meta and
 	// never minted.
@@ -109,12 +100,6 @@ func Lines(value string) []string {
 // binary, and pays every package's init (cmd/crewlet's hookinit_test.go);
 // their bounded repeats compile to programs holding every count, about 25 KB.
 var (
-	uuidShape = sync.OnceValue(func() *regexp.Regexp {
-		return regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
-	})
-	scalewayAccessKeyShape = sync.OnceValue(func() *regexp.Regexp {
-		return regexp.MustCompile(`^SCW[A-Z0-9]{17}$`)
-	})
 	consoleNumber  = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^[0-9]{1,25}$`) })
 	metaTokenShape = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^EAA[A-Za-z0-9]{30,}$`) })
 )
@@ -246,18 +231,6 @@ func (s Shape) Problem(noun, value string) string {
 		return fmt.Sprintf("This %s is not an app's package name and its Play Console address: paste the "+
 			"package, a space, then the address of the app's page in Play Console, which holds "+
 			"/developers/<number>/app/<number>/.", noun)
-	case ShapeUUID:
-		if uuidShape().MatchString(value) {
-			return ""
-		}
-		return fmt.Sprintf("This %s is not a UUID: it is 32 hexadecimal digits in groups of 8, 4, 4, 4 "+
-			"and 12, joined by hyphens. Paste only the value, from the page that shows it.", noun)
-	case ShapeScalewayAccessKey:
-		if scalewayAccessKeyShape().MatchString(value) {
-			return ""
-		}
-		return fmt.Sprintf("This %s is not a Scaleway access key: it is SCW followed by 17 capital "+
-			"letters or digits, 20 characters in all. Paste the access key shown beside the secret key.", noun)
 	case ShapeMetaToken:
 		if metaTokenShape().MatchString(value) {
 			return ""
@@ -311,10 +284,9 @@ func opaqueTokenRune(r rune) bool {
 // bits of entropy, URL-safe and safe to paste into a third-party app's header
 // field, which is where a shared token ends up.
 //
-// A VENDOR-ISSUED IDENTIFIER IS NEVER MINTED: a value of [ShapeUUID],
-// [ShapeScalewayAccessKey], [ShapeGoogleProject], [ShapeGoogleProvider],
-// [ShapeAppleAdsKey] or [ShapeAppleAdsID] names something the vendor
-// or the person made, and one Crewlet made up would name nothing.
+// A VENDOR-ISSUED IDENTIFIER IS NEVER MINTED: a value of
+// [ShapeGoogleProject], [ShapeGoogleProvider], [ShapeAppleAdsKey] or
+// [ShapeAppleAdsID] names something the vendor or the person made, and one Crewlet made up would name nothing.
 func (s Shape) Mint(token func() string) (string, error) {
 	switch s {
 	case ShapeCertificateAuthority:
@@ -326,7 +298,7 @@ func (s Shape) Mint(token func() string) (string, error) {
 	case ShapeMetaToken:
 		// MINTED BY META ALONE: one Crewlet made up would sign nothing in.
 		return "", fmt.Errorf("setup: a %s value is issued by the vendor and cannot be minted", s)
-	case ShapeUUID, ShapeScalewayAccessKey, ShapeGoogleProject, ShapeGoogleProvider,
+	case ShapeGoogleProject, ShapeGoogleProvider,
 		ShapeAppleAdsKey, ShapeAppleAdsID:
 		return "", fmt.Errorf("setup: a %s value is issued by the vendor and cannot be minted", s)
 	default:

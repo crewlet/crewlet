@@ -49,6 +49,9 @@ type Round struct {
 	Text  string
 	Calls []llm.ToolCall
 	Err   error
+	// Own are the calls of the harness's own tools, made before Calls, each with
+	// what its record shows that it was answered.
+	Own []llmtest.Call
 	// Input and Output are the tokens the round reports spending.
 	Input, Output int
 	// Deltas are sent, in order, before the round's response is played:
@@ -98,7 +101,7 @@ func (m *Model) Complete(ctx context.Context, req llm.Request) (*llm.Completion,
 		return &llm.Completion{Content: next.Text, Model: m.Name, StopReason: llm.StopEnd,
 			InputTokens: next.Input, OutputTokens: next.Output}, nil
 	}
-	c, err := llmtest.Connect(ctx, req, llmtest.ConnOptions{ModelName: m.Name})
+	c, err := llmtest.Connect(ctx, req, llmtest.ConnOptions{ModelName: m.Name, RecordsAnswers: true})
 	if err != nil {
 		return nil, err
 	}
@@ -206,6 +209,10 @@ func response(r Round) llmtest.Response {
 	out := llmtest.Response{Text: r.Text, Usage: llm.Usage{Input: r.Input, Output: r.Output}}
 	for _, d := range r.Deltas {
 		out.Streamed += d.Content
+	}
+	for _, call := range r.Own {
+		call.Native = true
+		out.Calls = append(out.Calls, call)
 	}
 	for _, call := range r.Calls {
 		args := "{}"

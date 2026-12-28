@@ -71,6 +71,10 @@ func (e *Engine) installEpoch(ctx context.Context, c *Company) {
 		// Its chart as Gitlet judges a seat by, built at the first agent
 		// read that asks rather than at every apply.
 		c.roster = rosterOf(c)
+		// And which rules of email it breaks, asked at the first question.
+		if c.Config != nil {
+			c.emailRules = e.emailRulesOf(ctx, c.Config.ValidateEmail)
+		}
 	}
 	if c != nil && !e.indexes(c) {
 		e.refreshParties(ctx, c)
@@ -97,6 +101,8 @@ func (e *Engine) installEpoch(ctx context.Context, c *Company) {
 	e.kickRunnerProbe()
 	// Each login likewise: an entry may have started or stopped using one.
 	e.kickHostLogins()
+	// And email may be on, off or another by now.
+	e.kickEmail()
 }
 
 // stampActivation records on c the instant the fleet activated the revision it

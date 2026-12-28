@@ -152,6 +152,11 @@ var trustDoors = map[string]trustDoor{
 		"internal/assistant/catalog.TestBrowserOpenOpensOnlyAPublicSite",
 		"internal/assistant.TestASiteAskedAfterAPagesTextIsMarkedUntrusted",
 	}},
+	// The sentences of an installed module's file (ADR-0186).
+	"internal/assistant/plan/words.go:authoredTrust": {vendor, []string{
+		"internal/assistant/plan.TestAModulesSentencesAreFencedWhereverAPlanIsTold",
+		"internal/assistant.TestAModulesWordsReachTheModelOnlyAsItsAuthors",
+	}},
 	"internal/assistant/browserlook.go:earlierActsTrust": {vendor, []string{
 		"internal/assistant.TestAnActAfterACancelledActWaitsForARead",
 	}},
@@ -326,6 +331,16 @@ var trustDoors = map[string]trustDoor{
 	"internal/assistant/recall.go:recallPage": {either, []string{
 		"internal/assistant.TestARecalledAnswerIsFencedAsWhatItsTurnReadAcrossARecall",
 		"internal/assistant.TestRecalledWordsAreReadAsOutsideText",
+	}},
+	// AN EMAIL, as the model that checks it reads it (ADR-3915): one that came in, whose writer is
+	// outside the engine whoever he is, and one an agent wrote, with the order and what it read,
+	// any of which may hold a stranger's words.
+	"internal/email/mailcheck/in.go:questionIn": {vendor, []string{
+		"internal/email/mailcheck.TestAnEmailsWordsStayInTheirFence",
+	}},
+	"internal/email/mailcheck/out.go:partsOf": {vendor, []string{
+		"internal/email/mailcheck.TestNobodyElseWritesARemark",
+		"internal/email/mailcheck.TestTheWritersWordsNeverReachTheOutgoingCheck",
 	}},
 	// A person's note handing a seat's browser back to its agent.
 	"internal/browser/control/words.go:noteLabel": {hosted, []string{

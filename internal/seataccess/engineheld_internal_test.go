@@ -29,7 +29,7 @@ func TestAnEngineHeldLanesToolIsBuiltin(t *testing.T) {
 		{"engine-held, off", held, Desired{}, ToolOff},
 		{"not engine-held, on", sealed, on, ToolNoServer},
 	} {
-		if got := toolState(none, "sre", LaneSlack, c.spec, c.want, have); got != c.tool {
+		if got := toolState(none, LaneSlack, c.spec, c.want, have); got != c.tool {
 			t.Errorf("%s: %q, want %q", c.name, got, c.tool)
 		}
 	}

@@ -59,7 +59,7 @@ func modulePrompt() notify.Prompt {
 	}
 	fleet := coordmemory.NewFleet()
 	_, prompt, err := notify.NewModule(notify.ModuleOptions{Connection: moduleSource, Definition: definition,
-		Follows: fleet, Counter: fleet, Org: &org.Organization{},
+		Follows: fleet, Counter: fleet, Claims: fleet, Org: &org.Organization{},
 		Setting: func(context.Context, string) (string, bool, error) { return "", false, nil }})
 	if err != nil {
 		panic(err)
@@ -211,7 +211,7 @@ func TestEveryWakeSurfaceFencesWhatSomebodyWrote(t *testing.T) {
 		if !kind.Ingests() {
 			// NO SOURCE OF ITS OWN ([integration.Kind.Ingests]): Atlassian's
 			// events arrive as Jira's and Confluence's, fenced by their
-			// prompts, and Scaleway delivers none in this build.
+			// prompts, and AWS delivers none in this build.
 			continue
 		}
 		want[string(kind)] = true

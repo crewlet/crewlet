@@ -352,16 +352,16 @@ func logBrowser(ctx context.Context, req LaunchRequest, launchID string, o Brows
 // box relays its screen, the one way a person can take it ([RelaysScreen]);
 // or the line naming why the box cannot run it, in the engine's words alone;
 // "" for a seat with no browser. tools are the names of the tools the run
-// holds, as far as the engine knows them ([toolsListed]), and leads the people
-// who lead its seat ([AskBrief.Leads]).
-func (o *BrowserOutcome) Brief(tools, leads []string) string {
+// holds, as far as the engine knows them ([toolsListed]), and ask is what the run
+// is told of asking a person: who leads its seat, or that it asks nobody.
+func (o *BrowserOutcome) Brief(tools []string, ask AskBrief) string {
 	switch {
 	case o == nil:
 		return ""
 	case RelaysScreen(o.record()):
-		return browserReadyBrief(leads) + " " + browserControlBrief(tools, leads)
+		return browserReadyBrief(ask) + " " + browserControlBrief(tools, ask)
 	case o.Record.State == browser.EnsureReady:
-		return browserReadyBrief(leads)
+		return browserReadyBrief(ask)
 	}
 	return "**Your browser.** This seat has a browser, but this box cannot run it: " +
 		browserWithheldWords(o.Record.Reason) + ". Say so in your report if the work needed one."
@@ -369,21 +369,27 @@ func (o *BrowserOutcome) Brief(tools, leads []string) string {
 
 // browserReadyBrief is the paragraph a run with a ready browser is told: what
 // it is, where its files go, how long it keeps its state, that a page's words
-// are fenced, when to ask a person first, and never a secret. It names leads
+// are fenced, when to ask a person first, and never a secret. It names ask's leads
 // where it first sends the run to them, once for every rule the run is told of
 // them: the rest of its instructions names the seat's manager alone, who may be
-// an agent. A run no person leads is told to ask a person. All ASCII.
-func browserReadyBrief(leads []string) string {
+// an agent. A run no person leads is told to ask a person, and one that asks
+// nobody to leave undone what it would ask for. All ASCII.
+func browserReadyBrief(ask AskBrief) string {
 	who := "a person"
-	if len(leads) > 0 {
-		who = "the people who lead you (" + strings.Join(leads, ", ") + ")"
+	if len(ask.Leads) > 0 {
+		who = "the people who lead you (" + strings.Join(ask.Leads, ", ") + ")"
+	}
+	first := "Before you buy anything, sign up, accept terms, post publicly or submit company data on a page, ask " +
+		who + " with `" + toolname.AskAndWait + "`, and act only on their answer."
+	if ask.nobody {
+		first = "Do not buy anything, sign up, accept terms, post publicly or submit company data on a page: each " +
+			"needs a person's word first, and nobody is asked in this work."
 	}
 	return "**Your browser.** This box has a web browser: a headless Chromium you drive through the `" +
 		browser.ServerName + "` MCP server (Playwright MCP). A file it saves without a name goes to " +
 		"~/.crewlet/browser-box/output, and one you name into your working directory. Its tabs, cookies and " +
 		"site data last as long as this box; a new box starts it empty. A page's text reaches you fenced as text " +
-		"somebody else wrote. Before you buy anything, sign up, accept terms, post publicly or submit company " +
-		"data on a page, ask " + who + " with `" + toolname.AskAndWait + "`, and act only on their answer. Never " +
+		"somebody else wrote. " + first + " Never " +
 		"type a password or other secret into a page, or ask a person to sign in here: you can read everything " +
 		"typed into this browser."
 }
@@ -393,14 +399,15 @@ func browserReadyBrief(leads []string) string {
 // lead its seat, on a work item where tools hold the comment tool, its ask
 // closed where they hold withdraw_ask (a hand-back answers the run, not the
 // ask); or an administrator where no person leads it, whom no chart names, in a
-// message sent to no place: a turn a schedule woke was asked nowhere. Never
-// parked on: nobody can act in a parked run's browser. What a held browser
-// refuses, and how a hold ended, each refusal says as it happens
-// ([browser.OtherWorkWords], [browser.ClosingWords]). The wait and ask_and_wait
-// are named to every such run: a browser seat's surface always offers both.
-func browserControlBrief(tools, leads []string) string {
+// message sent to no place: a turn a schedule woke was asked nowhere. One that
+// asks nobody is told of the wait alone. Never parked on: nobody can act in a
+// parked run's browser. What a held browser refuses, and how a hold ended, each
+// refusal says as it happens ([browser.OtherWorkWords], [browser.ClosingWords]).
+// The wait and ask_and_wait are named to every such run: a browser seat's
+// surface always offers both.
+func browserControlBrief(tools []string, brief AskBrief) string {
 	who, ask, done := "Only an administrator", "an administrator with a message", ""
-	if len(leads) > 0 {
+	if len(brief.Leads) > 0 {
 		who, ask = "The people who lead you", "them with a message"
 		if slices.Contains(tools, toolname.CommentOnWorkItem) {
 			ask = "them with `" + toolname.CommentOnWorkItem + "`'s `ask` or a message"
@@ -409,7 +416,11 @@ func browserControlBrief(tools, leads []string) string {
 			}
 		}
 	}
-	return who + " can take control of your browser from the dashboard. To have one act in it, ask " + ask +
+	can := who + " can take control of your browser from the dashboard. "
+	if brief.nobody {
+		return can + "While one has it, wait with `" + toolname.WaitForBrowser + "`. Ask nobody to take it."
+	}
+	return can + "To have one act in it, ask " + ask +
 		", then wait with `" + toolname.WaitForBrowser + "`, not `" + toolname.AskAndWait +
 		"`, which can park your run and your browser with it." + done
 }

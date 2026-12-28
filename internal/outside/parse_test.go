@@ -21,8 +21,6 @@ func TestAStepsLinkOpensTheCompanysOwnPage(t *testing.T) {
 	}{
 		{"google_cloud", outside.GoogleCloudCredentialURL, outside.Values{"project": {"acme-crewlet-id"}},
 			"https://console.cloud.google.com/apis/credentials?project=acme-crewlet-id"},
-		{"digitalocean", "https://cloud.digitalocean.com/account/api/tokens/new", outside.Values{},
-			"https://cloud.digitalocean.com/account/api/tokens/new"},
 		{"github", "https://github.com/acme/web/settings/hooks", outside.Values{"host": {"github.com"},
 			"org": {"acme"}, "repo": {"acme/web"}}, "https://github.com/acme/web/settings/hooks"},
 		{"google_cloud", "https://console.cloud.google.com/iam-admin/workload-identity-pools/x",

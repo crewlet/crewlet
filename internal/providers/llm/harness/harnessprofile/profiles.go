@@ -124,6 +124,8 @@ func (p Profile) Clone() Profile {
 	out := p
 	out.VersionArgs = append([]string(nil), p.VersionArgs...)
 	out.PrepareArgs = append([]string(nil), p.PrepareArgs...)
+	out.ProviderNamesArgs = append([]string(nil), p.ProviderNamesArgs...)
+	out.ProviderArgs = append([]string(nil), p.ProviderArgs...)
 	out.CompleteArgs = append([]string(nil), p.CompleteArgs...)
 	out.ModelArgs = append([]string(nil), p.ModelArgs...)
 	out.KeyArgs = append([]string(nil), p.KeyArgs...)
@@ -215,6 +217,11 @@ func (p Profile) Clone() Profile {
 			f.Parts[k].Key = slices.Clone(f.Parts[k].Key)
 			f.Parts[k].WriteAddress = slices.Clone(f.Parts[k].WriteAddress)
 			f.Parts[k].KeyNeedsAddress = slices.Clone(f.Parts[k].KeyNeedsAddress)
+			f.Parts[k].KeyNeverAlone = slices.Clone(f.Parts[k].KeyNeverAlone)
+			f.Parts[k].ChainNeedsAddress = slices.Clone(f.Parts[k].ChainNeedsAddress)
+			f.Parts[k].ChainNeverAlone = slices.Clone(f.Parts[k].ChainNeverAlone)
+			f.Parts[k].KeyUnsure = slices.Clone(f.Parts[k].KeyUnsure)
+			f.Parts[k].WithAddress = slices.Clone(f.Parts[k].WithAddress)
 			f.Parts[k].ProviderKey = slices.Clone(f.Parts[k].ProviderKey)
 			f.Parts[k].KeySignsSince = maps.Clone(f.Parts[k].KeySignsSince)
 		}
@@ -269,6 +276,7 @@ func (p Profile) Clone() Profile {
 		out.ToolsOff = &ToolsOff{Args: args, Refuses: append([]string(nil), p.ToolsOff.Refuses...),
 			Note: p.ToolsOff.Note}
 	}
+	out.Boxed = p.Boxed.clone()
 	if p.HomeDaemon != nil {
 		out.HomeDaemon = &HomeDaemon{PIDFile: p.HomeDaemon.PIDFile,
 			StopArgs: slices.Clone(p.HomeDaemon.StopArgs)}

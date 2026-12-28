@@ -52,7 +52,7 @@ const github3Days = 72 * time.Hour
 func TestADeliveryAnotherRequestHoldsAndNobodyTookIsAnswered503(t *testing.T) {
 	t.Parallel()
 	e, memory, _ := rememberingEdge(t)
-	key := redeliver.DeliveryKey("github", "delivery-1")
+	key := redeliver.DeliveryKey("github", "", "delivery-1")
 	if won, err := e.claims.Claim(t.Context(), key, coord.ClaimTTL); err != nil || !won {
 		t.Fatalf("the other request's claim: %v, %v", won, err)
 	}

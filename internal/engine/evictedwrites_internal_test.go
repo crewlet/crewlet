@@ -21,6 +21,7 @@ import (
 	"github.com/crewlet/crewlet/internal/atlasdomain"
 	"github.com/crewlet/crewlet/internal/chatlet"
 	"github.com/crewlet/crewlet/internal/doclet"
+	"github.com/crewlet/crewlet/internal/emaildomain"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/executordomain"
 	"github.com/crewlet/crewlet/internal/executorkeep"
@@ -476,6 +477,33 @@ var evictedWriters = map[string]evictedWriter{
 			return advisordomain.NewGates(db)
 		},
 	},
+	emaildomain.Domain{}.Name(): {
+		write: func(ctx context.Context, t *testing.T, e *Engine, tag string) (
+			statelog.Position, statelog.Outcome, error) {
+			t.Helper()
+			// THE NODE GATE'S OWN GESTURE, for the artifacts writer's reason: it
+			// needs no company, no key and no email.
+			w, err := emaildomain.NewGateWriter(e.core.Load().log.Domain(emaildomain.Domain{}.Name()).publisher)
+			if err != nil {
+				t.Fatalf("build the gate writer: %v", err)
+			}
+			res, err := w.EvictNode(ctx, iam.ActorFor(gateOperator),
+				statelog.NewOpID(time.Now(), "evict-"+tag), "node-"+tag)
+			return res.Position, res.Outcome, err
+		},
+		gate: true,
+		applied: func(t *testing.T, back *Backends, tag string) bool {
+			return rowExists(t, back, "email_evictions", "node_id", "node-"+tag)
+		},
+		evictionSubject: func(node string) string {
+			return emaildomain.EvictionSubject(node).String()
+		},
+		eviction:  emailEviction,
+		evictions: "email_evictions",
+		gates: func(db store.ReplicatedReader) statelog.Gates {
+			return emaildomain.NewGates(db)
+		},
+	},
 }
 
 // advisorOpening is an episode of key as the Advisor's duty opens one.
@@ -815,6 +843,21 @@ func advisorEviction(t *testing.T, node string) []byte {
 		Mutation: body, Actor: "operator", ActorKind: iam.ActorOperator,
 		OperatorID: "operator",
 	})
+	if err != nil {
+		t.Fatalf("encode the eviction record: %v", err)
+	}
+	return payload
+}
+
+// emailEviction is the same for the email log.
+func emailEviction(t *testing.T, node string) []byte {
+	t.Helper()
+	body, err := json.Marshal(emaildomain.Eviction{NodeID: node, EvictedBy: "operator", EvictedAt: time.Now().UTC()})
+	if err != nil {
+		t.Fatalf("encode the eviction: %v", err)
+	}
+	payload, err := emaildomain.Encode(emaildomain.Record{Envelope: emaildomain.Envelope{OpID: "op-evict-" + node,
+		Subject: emaildomain.EvictionSubject(node), Op: emaildomain.OpEviction, Writer: "node-peer"}, Mutation: body})
 	if err != nil {
 		t.Fatalf("encode the eviction record: %v", err)
 	}

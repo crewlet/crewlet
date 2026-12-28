@@ -173,10 +173,16 @@ func (p *Provider) searchRun() *Provider {
 	if !ok {
 		return nil
 	}
+	return p.over(profile, make(chan struct{}, cap(p.slots)))
+}
+
+// over is p on another profile of its harness, its processes counted in slots: the same
+// entry, on its workspace, its sign-in and that sign-in's record.
+func (p *Provider) over(profile harnessprofile.Profile, slots chan struct{}) *Provider {
 	return &Provider{key: p.key, model: p.model, effort: p.effort, harness: p.harness,
 		profile: profile, ws: p.ws, env: p.env, auth: p.auth, bundle: p.bundle,
 		bundleConfigured: p.bundleConfigured, timeout: p.timeout, termGrace: p.termGrace,
-		slots: make(chan struct{}, cap(p.slots)), plans: p.plans, zone: p.zone,
+		slots: slots, plans: p.plans, zone: p.zone, toldUnread: p.toldUnread,
 		hooks: p.hooks, now: p.now}
 }
 

@@ -76,16 +76,15 @@ func (binder) Check(_ context.Context, spec map[string]any) (map[string]any, err
 	return spec, nil
 }
 
-// Upload takes a file on an agent's identity sheet at the integration, and
-// on no other page.
-func (binder) Upload(_ context.Context, integration string, step wire.PlanStep) (string,
-	*wire.PlanBrowserIdentity, bool) {
-	if step.Open == nil || step.Open.Screen != "integration-agent-action" ||
-		!strings.Contains(step.Open.Href, "/"+integration+"?") || !strings.HasSuffix(step.Open.Href, "do=identity") {
-		return "", nil, false
+// Upload takes a file on an agent's own form at the integration, and on no
+// other page.
+func (binder) Upload(_ context.Context, integration string, step wire.PlanStep) (
+	plan.FileTarget, bool) {
+	if step.Open == nil || step.Open.Screen != "integration-agent-form" ||
+		!strings.Contains(step.Open.Href, "/"+integration+"?") || !strings.HasSuffix(step.Open.Href, "edit=agent") {
+		return plan.FileTarget{}, false
 	}
-	return "", &wire.PlanBrowserIdentity{Seat: "sre", Agent: "Site Reliability Engineer",
-		Lane: integration, LaneName: integration}, true
+	return plan.FileTarget{Field: "private_key", Seat: "sre"}, true
 }
 
 func (binder) Available(kind wire.PlanStepKind) error {
@@ -391,41 +390,41 @@ func TestACheckDecidesItsStep(t *testing.T) {
 	}
 }
 
-// identityBinder is [binder] whose screens include an agent's identity sheet
-// at GitHub, which takes the vendor's file.
-type identityBinder struct{ binder }
+// formBinder is [binder] whose screens include an agent's own form at GitHub,
+// which takes the vendor's file.
+type formBinder struct{ binder }
 
-func (identityBinder) InApp(_ context.Context, open map[string]any) (*wire.Link, error) {
-	if open["screen"] == "integration-agent-action" {
-		return &wire.Link{Label: "Release's identity", Screen: "integration-agent-action",
-			Href: "#/company/integrations/github?tab=agents&seat=release&do=identity"}, nil
+func (formBinder) InApp(_ context.Context, open map[string]any) (*wire.Link, error) {
+	if open["screen"] == "integration-agent-form" {
+		return &wire.Link{Label: "Release's setup", Screen: "integration-agent-form",
+			Href: "#/company/integrations/github?tab=agents&seat=release&edit=agent"}, nil
 	}
 	return &wire.Link{Label: "Budgets", Screen: "budgets", Href: "#/company/budgets"}, nil
 }
 
 // keySteps make a key at GitHub, look at budgets, then hand the key in on the
-// agent's identity sheet.
+// agent's own form.
 func keySteps() []plan.GoalStep {
 	return []plan.GoalStep{
 		{ID: "make-key", Title: "Make the release agent's key", Kind: wire.PlanOutside,
 			Open:   map[string]any{"integration": "github", "root": "repo", "which": "acme/web"},
 			Verify: "The key is listed on the page."},
 		{ID: "budgets", Title: "Look at the budgets", Kind: wire.PlanCrewlet,
-			Open: map[string]any{"screen": "budgets"}, Text: "Hand the key in on the identity sheet."},
+			Open: map[string]any{"screen": "budgets"}, Text: "Hand the key in on the agent's form."},
 		{ID: "hand-in", Title: "Hand the key in", Kind: wire.PlanCrewlet,
-			Open: map[string]any{"screen": "integration-agent-action", "kind": "github",
-				"handle": "release", "action": "identity"}},
+			Open: map[string]any{"screen": "integration-agent-form", "kind": "github",
+				"handle": "release"}},
 	}
 }
 
 // A GOAL PLAN'S BROWSER STEP HANDS ITS FILE TO THE LATER STEP WHOSE PAGE TAKES
-// IT, as the engine reads that page (ADR-0186): the agent's identity sheet,
+// IT, as the engine reads that page (ADR-0186): the agent's own form,
 // never a step whose words only say so. Mutation: bind a goal plan's browser
 // step with no upload, or take the first later step, and this fails.
 func TestAGoalPlansBrowserStepHandsItsFileToTheStepWhosePageTakesIt(t *testing.T) {
 	t.Parallel()
 	g := goal(keySteps())
-	g.Binder = identityBinder{}
+	g.Binder = formBinder{}
 	card, err := plan.Compose(t.Context(), g)
 	if err != nil {
 		t.Fatal(err)
@@ -434,8 +433,8 @@ func TestAGoalPlansBrowserStepHandsItsFileToTheStepWhosePageTakesIt(t *testing.T
 		t.Fatal(err)
 	}
 	b := card.Steps[0].Browser
-	if b == nil || b.Upload != "hand-in" || b.Field != "" {
-		t.Errorf("the key step's browser = %+v, want its file handed to the identity sheet's step", b)
+	if b == nil || b.Upload != "hand-in" || b.Field != "private_key" || b.Seat != "sre" {
+		t.Errorf("the key step's browser = %+v, want its file handed to the form's step", b)
 	}
 	plain, err := plan.Compose(t.Context(), goal(keySteps()))
 	if err != nil {
@@ -449,12 +448,12 @@ func TestAGoalPlansBrowserStepHandsItsFileToTheStepWhosePageTakesIt(t *testing.T
 // A GOAL STEP WITH NO CHECK IS DONE BY ITS BROWSER RUN'S VALIDATED END, AND A
 // CREWLET STEP BY WHAT IT SETS UP READ IN PLACE. A run that ended not done
 // leaves its step next; one that ended done moves the plan on, and the
-// identity sheet's step is done once the engine reads the identity working.
+// form's step is done once the engine reads the agent's setup standing.
 // Mutation: ignore the run or the ready fact in Evaluate, and this fails.
 func TestAGoalStepIsDoneByItsRunOrByWhatItSetsUpReadInPlace(t *testing.T) {
 	t.Parallel()
 	g := goal(keySteps())
-	g.Binder = identityBinder{}
+	g.Binder = formBinder{}
 	card, err := plan.Compose(t.Context(), g)
 	if err != nil {
 		t.Fatal(err)
@@ -475,54 +474,111 @@ func TestAGoalStepIsDoneByItsRunOrByWhatItSetsUpReadInPlace(t *testing.T) {
 	}
 	ready := plan.Evaluate(card, state(wire.PlanRunDone), plan.Facts{Ready: map[string]bool{"hand-in": true}})
 	if ready.Steps[2].State != wire.PlanDone {
-		t.Errorf("with its identity working the hand-in step is %s, want done", ready.Steps[2].State)
+		t.Errorf("with its setup standing the hand-in step is %s, want done", ready.Steps[2].State)
 	}
 }
 
-// ONE PAGE TAKES ONE STEP'S FILE: of two key steps before one identity sheet,
+// ONE PAGE TAKES ONE STEP'S FILE: of two key steps before one agent's form,
 // the first claims it and the second uploads nowhere. Mutation: let every key
-// step take the first page that takes a file, and both name the one sheet.
+// step take the first page that takes a file, and both name the one form.
 func TestOnePageTakesOneBrowserStepsFile(t *testing.T) {
 	t.Parallel()
 	steps := keySteps()
 	second := steps[0]
 	second.ID, second.Title = "make-second-key", "Make a second key"
 	g := goal(append([]plan.GoalStep{steps[0], second}, steps[1:]...))
-	g.Binder = identityBinder{}
+	g.Binder = formBinder{}
 	card, err := plan.Compose(t.Context(), g)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if first, again := card.Steps[0].Browser, card.Steps[1].Browser; first == nil || again == nil ||
 		first.Upload != "hand-in" || again.Upload != "" {
-		t.Errorf("the key steps' uploads are %+v and %+v, want the sheet claimed once", first, again)
+		t.Errorf("the key steps' uploads are %+v and %+v, want the form claimed once", first, again)
 	}
 }
 
-// seatBinder takes a file on the identity sheet of the agent each step's
-// link names, so the identity a key is saved as follows the step it reaches.
+// A STEP WHOSE FORM TAKES A DOWNLOADED FILE IS SAID AS THE CARD DRAWS IT, running
+// or walked through: its form's Open and the save are the person's, their word
+// is named only where the plan reads nothing, and the model is told it never
+// holds the file. Mutation: say a running plan reads the step with nothing to
+// press, as it said while the file sat in Downloads, and this fails.
+func TestAStepWhoseFormTakesAFileNamesThatForm(t *testing.T) {
+	t.Parallel()
+	g := goal(keySteps())
+	g.Binder = formBinder{}
+	card, err := plan.Compose(t.Context(), g)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ran := assistantdomain.PlanState{Runs: map[string]wire.PlanRun{
+		"make-key": {TurnID: uuid.New(), Outcome: wire.PlanRunDone, Said: "Key made."}}}
+	card = plan.Evaluate(card, ran, plan.Facts{})
+	at := slices.IndexFunc(card.Steps, func(s wire.PlanStep) bool { return s.ID == "hand-in" })
+	const word = "press “" + wire.PlanLabelDone + "”"
+	for _, mode := range []wire.PlanMode{wire.PlanAuto, wire.PlanGuide} {
+		for _, read := range []bool{true, false} {
+			now := card
+			now.Mode, now.Steps = mode, slices.Clone(card.Steps)
+			now.Steps[at].State = wire.PlanNext
+			for i := range at {
+				now.Steps[i].State = wire.PlanDone
+			}
+			if now.Steps[at].Watch = ""; read {
+				now.Steps[at].Watch = wire.PlanWatchRead
+			}
+			next := plan.Next(now, plan.Asked{Desktop: true})
+			for _, want := range []string{"press “" + wire.PlanLabelOpen + " ", "their Downloads", "save the form",
+				"You never see or handle that file"} {
+				if !strings.Contains(next, want) {
+					t.Errorf("%s, read %v: the step is said as %q, want %q in it", mode, read, next, want)
+				}
+			}
+			if strings.Contains(next, word) == read {
+				t.Errorf("%s, read %v: the step is said as %q", mode, read, next)
+			}
+			if strings.Contains(next, "nothing to press") {
+				t.Errorf("%s, read %v: the step is said to take no press: %q", mode, read, next)
+			}
+			// A FILE BOUND FOR ANOTHER STEP'S FORM is never named on this one.
+			for i, from := range now.Steps {
+				if from.Browser != nil && from.Browser.Upload == "hand-in" {
+					elsewhere := *from.Browser
+					elsewhere.Upload = "another"
+					now.Steps[i].Browser = &elsewhere
+				}
+			}
+			if other := plan.Next(now, plan.Asked{Desktop: true}); strings.Contains(other, "their Downloads") {
+				t.Errorf("%s, read %v: a step whose form takes no file is said as %q", mode, read, other)
+			}
+		}
+	}
+}
+
+// seatBinder takes a file on the form of the agent each step's link names, so
+// the agent a key is for follows the step it reaches.
 type seatBinder struct{ binder }
 
 func (seatBinder) InApp(_ context.Context, open map[string]any) (*wire.Link, error) {
 	handle, _ := open["handle"].(string)
-	return &wire.Link{Label: handle + "'s identity", Screen: "integration-agent-action",
-		Href: "#/company/integrations/github?tab=agents&seat=" + handle + "&do=identity"}, nil
+	return &wire.Link{Label: handle + "'s setup", Screen: "integration-agent-form",
+		Href: "#/company/integrations/github?tab=agents&seat=" + handle + "&edit=agent"}, nil
 }
 
-func (seatBinder) Upload(_ context.Context, integration string, step wire.PlanStep) (string,
-	*wire.PlanBrowserIdentity, bool) {
+func (seatBinder) Upload(_ context.Context, integration string, step wire.PlanStep) (
+	plan.FileTarget, bool) {
 	_, seat, ok := strings.Cut(step.Open.Href, "seat=")
 	if !ok {
-		return "", nil, false
+		return plan.FileTarget{}, false
 	}
 	seat, _, _ = strings.Cut(seat, "&")
-	return "", &wire.PlanBrowserIdentity{Seat: seat, Agent: seat, Lane: integration, LaneName: integration}, true
+	return plan.FileTarget{Field: "private_key", Seat: seat}, true
 }
 
 // A REORDER THAT RE-POINTS A KEY IS A CHANGE: a browser step's file goes to
 // the first later page that takes it, so a revision that only swaps two
-// identity steps sends each key to the other agent. Both browser steps read
-// as edited (held for the person's press on a running plan), the identity
+// agents' steps sends each key to the other agent. Both browser steps read
+// as edited (held for the person's press on a running plan), the agents'
 // steps they reach as kept, and once a browser step happened the reorder is
 // refused. Mutation: leave the upload binding out of a step's fingerprint,
 // and the swap re-points both keys with nothing held or refused.
@@ -536,8 +592,8 @@ func TestAReorderThatRepointsAKeyIsAChange(t *testing.T) {
 					Open:   map[string]any{"integration": "github", "root": "repo", "which": "acme/web"},
 					Verify: "The key is listed on the page."},
 				plan.GoalStep{ID: "hand-" + h, Title: "Hand the key in", Kind: wire.PlanCrewlet,
-					Open: map[string]any{"screen": "integration-agent-action", "kind": "github",
-						"handle": h, "action": "identity"}})
+					Open: map[string]any{"screen": "integration-agent-form", "kind": "github",
+						"handle": h}})
 		}
 		return out
 	}
@@ -547,8 +603,8 @@ func TestAReorderThatRepointsAKeyIsAChange(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if b := first.Steps[0].Browser; b == nil || b.Upload != "hand-release" || b.Identity.Seat != "release" {
-		t.Fatalf("the first key goes to %+v, want release's identity", b)
+	if b := first.Steps[0].Browser; b == nil || b.Upload != "hand-release" || b.Seat != "release" {
+		t.Fatalf("the first key goes to %+v, want release's form", b)
 	}
 	swapped := steps("release", "docs")
 	swapped[1], swapped[3] = swapped[3], swapped[1]
@@ -558,7 +614,7 @@ func TestAReorderThatRepointsAKeyIsAChange(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if b := next.Steps[0].Browser; b == nil || b.Identity.Seat != "docs" {
+	if b := next.Steps[0].Browser; b == nil || b.Seat != "docs" {
 		t.Fatalf("after the swap the first key goes to %+v, want docs's identity", b)
 	}
 	if got := plan.ChangedSince(first, next); !slices.Equal(got, []string{"make-a", "make-b"}) {
@@ -659,9 +715,7 @@ func TestAStepIsWatchedOnlyWhereThePlanCanSeeItDone(t *testing.T) {
 }
 
 // A PLAN WRITTEN AFTER OUTSIDE TEXT STAYS SO THROUGH EVERY LATER REVISION: a
-// revision a clean turn makes keeps the plan's taint, so the dashboard never
-// saves a key by itself on a plan a page once shaped, however it was revised
-// since. Mutation: take a revision's taint from its own turn alone, and the
+// revision a clean turn makes keeps the plan's taint, however it was revised since. Mutation: take a revision's taint from its own turn alone, and the
 // clean revision drops it.
 func TestATaintOutlivesAnyLaterRevision(t *testing.T) {
 	t.Parallel()

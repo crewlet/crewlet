@@ -76,7 +76,8 @@ func (b *scriptedShells) Exec(ctx context.Context, cmd string, opts sandbox.Exec
 // answers again by the next exec is.
 //
 // Mutations, each red: take a kill at the bound for a question nobody heard, or a failed exec
-// for one heard; class an ended profile as the provider's; blame one for a box back again.
+// for one heard; class an ended profile as the provider's; blame one for a box back again;
+// leave a profile that loses the output out of the error.
 func TestAQuestionIsHeardByTheLoginShellsOwnWord(t *testing.T) {
 	t.Parallel()
 	const refused = "Error response from daemon: container is not running"
@@ -92,6 +93,7 @@ func TestAQuestionIsHeardByTheLoginShellsOwnWord(t *testing.T) {
 		"nothing runs in the box":     {asked: down, alone: down, again: down, unheard: true, why: sandbox.WhyProviderUnavailable, says: refused},
 		"the box is back by the next": {asked: down, alone: ready, again: ready, unheard: true, why: sandbox.WhyProviderUnavailable, says: refused},
 		"a profile ends the shell":    {asked: sandbox.ExecResult{ExitCode: 3}, alone: ready, again: sandbox.ExecResult{ExitCode: 3}, unheard: true, says: ".profile"},
+		"a profile loses the output":  {asked: sandbox.ExecResult{}, alone: ready, again: sandbox.ExecResult{}, unheard: true, says: "sends it elsewhere"},
 		"the exec failed":             {err: sandbox.Because(sandbox.WhyProviderUnavailable, errors.New("reset")), unheard: true, why: sandbox.WhyProviderUnavailable, says: "reset"},
 		"timed out in its profile":    {asked: sandbox.ExecResult{ExitCode: 124}},
 		"killed in its profile":       {asked: sandbox.ExecResult{ExitCode: 137}},

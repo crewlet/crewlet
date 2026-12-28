@@ -17,14 +17,13 @@
 
 import type { Vendor } from "@crewlethq/icons";
 import type { Tone } from "@crewlethq/ui";
-import type { ModuleCategory, ModuleRow } from "~/contract/modules.ts";
+import type { ModuleCategory, ModuleRow, ModuleSpend } from "~/contract/modules.ts";
 import type { SetupToolState } from "~/contract/setup.ts";
 import {
   INTEGRATION_TOOLS,
   type IntegrationRow,
   type IntegrationTool,
 } from "~/contract/integrations.ts";
-import { growthProductName } from "~/components/growth/words.ts";
 import { INTEGRATION_VENDORS } from "~/lib/integrationVendors.ts";
 import { TOOL_TONE } from "~/lib/toolState.ts";
 
@@ -56,8 +55,17 @@ export interface Entry {
   description: string;
   /** The app's mark, for an app this build has itself; a module brings its own logo. */
   vendor?: Vendor;
-  /** The installed module this is a connection to. `asks`: it has a tool whose calls an administrator allows. */
-  module?: { name: string; category: ModuleCategory; logo: string; asks: boolean };
+  /**
+   * The installed module this is a connection to. `asks`: it has a tool whose calls an
+   * administrator allows; `spend`: what agents may ask to spend there.
+   */
+  module?: {
+    name: string;
+    category: ModuleCategory;
+    logo: string;
+    asks: boolean;
+    spend: ModuleSpend | null;
+  };
   /** The API rows that together are this tool. Most tools have one. */
   surfaces: Surface[];
   /**
@@ -85,13 +93,10 @@ const SURFACE_NAMES: Record<string, string> = {
   jira: "Jira",
   forge: "Forge relay",
   github: "GitHub",
-  digitalocean: "DigitalOcean",
-  scaleway: "Scaleway",
   aws: "AWS",
   google_cloud: "Google Cloud",
   ssh: "SSH",
   meta_ads: "Meta Ads Manager",
-  app_store_connect: "App Store Connect",
   apple_ads: "Apple Ads",
   google_analytics: "Google Analytics",
   admob: "AdMob",
@@ -142,14 +147,6 @@ export const CATALOG: Entry[] = [
     doc: "github",
   },
   {
-    key: "scaleway",
-    name: "Scaleway",
-    description: "Projects, servers, networks and storage.",
-    vendor: INTEGRATION_VENDORS.scaleway,
-    surfaces: surfacesOf("scaleway"),
-    doc: "scaleway",
-  },
-  {
     key: "meta_ads",
     name: "Meta Ads Manager",
     description:
@@ -157,14 +154,6 @@ export const CATALOG: Entry[] = [
     vendor: INTEGRATION_VENDORS.meta_ads,
     surfaces: surfacesOf("meta_ads"),
     doc: "meta-ads",
-  },
-  {
-    key: "app_store_connect",
-    name: growthProductName("app_store_connect"),
-    description: "Apps, listings, reviews and replies, TestFlight, prices, sales and analytics.",
-    vendor: INTEGRATION_VENDORS.app_store_connect,
-    surfaces: surfacesOf("app_store_connect"),
-    doc: "app-store-connect",
   },
   {
     key: "apple_ads",
@@ -182,14 +171,6 @@ export const CATALOG: Entry[] = [
     vendor: INTEGRATION_VENDORS.google_play,
     surfaces: surfacesOf("google_play"),
     doc: "google-play",
-  },
-  {
-    key: "digitalocean",
-    name: "DigitalOcean",
-    description: "Droplets, Kubernetes, databases and DNS.",
-    vendor: INTEGRATION_VENDORS.digitalocean,
-    surfaces: surfacesOf("digitalocean"),
-    doc: "digitalocean",
   },
   {
     key: "aws",
@@ -327,6 +308,7 @@ export function moduleEntries(
         category: state?.category ?? module?.category ?? "other",
         logo: module?.logo ?? "",
         asks: module?.asks.tools.some((t) => t.asks !== "") ?? false,
+        spend: module?.asks.spend ?? null,
       },
       surfaces: [{ key, name }],
     };

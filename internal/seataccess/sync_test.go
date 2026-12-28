@@ -841,7 +841,7 @@ func TestASettlingGrantHoldsTheToolNotTheSync(t *testing.T) {
 		"once it has settled": {until, seataccess.ToolLive, ""},
 	} {
 		// READ AS SLACK'S, whose tool is a server's: a module's is always the engine's own.
-		tool, reason := seataccess.ToolOf(c, "sre", seataccess.LaneSlack, want, lane.Observed, lane.Settling, fleetAt(tc.now))
+		tool, reason := seataccess.ToolOf(c, seataccess.LaneSlack, want, lane.Observed, lane.Settling, fleetAt(tc.now))
 		if tool != tc.tool || reason != tc.reason {
 			t.Errorf("%s: tool %q (%q), want %q (%q)", name, tool, reason, tc.tool, tc.reason)
 		}
@@ -904,5 +904,102 @@ func TestASeatWhoseAccessOutgrowsItsLedgerRecordIsNotSynced(t *testing.T) {
 	if len(report.Findings) != 1 || !strings.Contains(report.Findings[0].Detail, "Jira") ||
 		!strings.Contains(report.Findings[0].Detail, "5000 scope entries") {
 		t.Fatalf("findings = %+v, want one naming the lane and its scope", report.Findings)
+	}
+}
+
+// A STEP THAT WAITS FOR A TRIP keeps its button on the agent's row, by the trip's name:
+// where it leads is worked out as somebody presses it, so the record has no address. Its
+// words are somebody else's and are held to the bound of every other.
+func TestAStepThatWaitsForATripKeepsItsButton(t *testing.T) {
+	t.Parallel()
+	h := newHarness()
+	h.v.Wait[seataccess.OpCreate] = &seataccess.Waiting{
+		Detail: "Its robot has to be made", Trip: &seataccess.Trip{Name: "create", Label: strings.Repeat("<", 100_000)},
+	}
+	report := h.sync(t, company(&config.RoleConnection{Enabled: yes(), Level: "a"}), nil)
+	got := h.record(t).Lanes[robots].Sync
+	if got.Outcome != seataccess.OutcomeWaiting || got.Error == nil || got.Error.Said != "Its robot has to be made" ||
+		got.Error.ActionURL != "" || got.Error.Trip == nil || got.Error.Trip.Name != "create" {
+		t.Fatalf("the row has %+v, for %+v", got.Error, got)
+	}
+	if label := got.Error.Trip.Label; !strings.HasPrefix(label, "<<<") || len(label) > seataccess.MaxSeatAccessTextBytes {
+		t.Errorf("its button's words are %d bytes", len(label))
+	}
+	if len(report.Findings) != 1 || report.Findings[0].ActionURL != "" {
+		t.Errorf("the integration says %+v", report.Findings)
+	}
+}
+
+// looking is a vendor that keeps what each session was told the ledger says.
+type looking struct {
+	*seataccesstest.Vendor
+	told map[string]seataccess.Record
+}
+
+func (l *looking) Open(ctx context.Context, in seataccess.OpenInput) (seataccess.Session, error) {
+	if _, err := l.Vendor.Open(ctx, in); err != nil {
+		return nil, err
+	}
+	return l, nil
+}
+
+func (l *looking) Observe(ctx context.Context, in seataccess.ObserveInput) (seataccess.Observation, error) {
+	l.told = in.Records
+	return l.Vendor.Observe(ctx, in)
+}
+
+// THE SYNC AFTER A TRIP LOOKS FOR WHAT IT MADE, as after a create that nobody answered:
+// the account it finds is the engine's own. And it knows that a credential which came with
+// the trip is another than the ledger's, whose id and age are of the one before.
+func TestTheSyncAfterATripLooksForWhatItMade(t *testing.T) {
+	t.Parallel()
+	was := &seataccess.Credential{Variable: "ROBOTS_APP_KEY_SRE", ID: "key-1", MintedAt: at.Add(-time.Hour), Source: seataccess.CredentialMinted}
+	now := &seataccess.Credential{Variable: "ROBOTS_APP_KEY_SRE", MintedAt: at}
+	held := &seataccess.Account{ID: "acct-1", CreatedAt: at.Add(-time.Hour), State: seataccess.AccountActive}
+	for name, c := range map[string]struct {
+		account *seataccess.Account
+		had     *seataccess.Credential
+		ask     seataccess.Ask
+		tried   bool   // that the vendor is asked as after a create nobody answered
+		adopted bool   // that the account counts as somebody else's
+		id      string // of the credential that the ledger ends with
+		by      string // and who brought it
+	}{
+		"nothing known, and no trip":         {ask: seataccess.Ask{}, adopted: true},
+		"nothing known":                      {ask: seataccess.Ask{Back: true}, tried: true},
+		"nothing known, and one brought":     {ask: seataccess.Ask{Back: true, Brought: true}, tried: true, by: "ada"},
+		"an account, and nothing brought":    {account: held, had: was, ask: seataccess.Ask{Back: true}, id: "key-1"},
+		"an account, and a credential of it": {account: held, had: was, ask: seataccess.Ask{Back: true, Brought: true}, by: "ada"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			h := newHarness()
+			v := &looking{Vendor: h.v}
+			h.v.Seed("sre", "a", nil, robots).Sealed = now
+			if c.account != nil {
+				if err := h.ledger.Put(t.Context(), seataccess.Record{Kind: robotsKind, Handle: "sre", Account: c.account, Credential: c.had}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if _, err := seataccess.Sync(t.Context(), seataccess.SyncInput{
+				Fleet:  fleettime.New(func() time.Time { return at }, nil),
+				Vendor: v, Open: seataccess.OpenInput{Config: company(&config.RoleConnection{Enabled: yes(), Level: "a"})},
+				Ledger: h.ledger, Sink: h.sink, Pass: "pass-1", By: "ada", Now: func() time.Time { return at },
+				Asks: map[string]seataccess.Ask{"sre": c.ask},
+			}); err != nil {
+				t.Fatal(err)
+			}
+			told := v.told["sre"]
+			if told.Tried.Equal(at) != c.tried || (told.Credential != nil) != (c.id != "") {
+				t.Errorf("the vendor is asked with %+v", told)
+			}
+			rec := h.record(t)
+			if rec.Account == nil || rec.Account.Adopted != c.adopted || !rec.Tried.IsZero() {
+				t.Errorf("the ledger has %+v, tried %s", rec.Account, rec.Tried)
+			}
+			if got := rec.Credential; got == nil || got.ID != c.id || got.By != c.by || c.id == "" && !got.MintedAt.Equal(at) {
+				t.Errorf("the ledger has the credential %+v", got)
+			}
+		})
 	}
 }

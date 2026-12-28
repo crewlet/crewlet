@@ -201,18 +201,16 @@ describe("credentials", () => {
 
   // An account exists at a provisioning vendor only for a seat that is on
   // there in its own `roles[].integrations` block, at a company that
-  // provisions it; a credential in `mcp_env` enrols nobody. A Scaleway
-  // application is deleted with its seat, and a seat this draft created has nothing.
+  // provisions it; a credential in `mcp_env` enrols nobody. A
+  // seat this draft created has nothing.
   test("a vendor account is named only for an enrolled, saved seat", () => {
     const doc = fixtureCompany();
     doc.integrations = {
       ...doc.integrations,
       atlassian: { org_id: "acme" },
-      scaleway: { enabled: true },
     };
     doc.units![0]!.roles![1]!.integrations = {
       confluence: { enabled: true },
-      scaleway: { enabled: true, level: "operate" },
     };
     doc.units![1]!.roles![0]!.integrations = { aws: { enabled: true, level: "operate" } };
     // The engine refuses a seat key in mcp_env, so it names no account.
@@ -244,56 +242,6 @@ describe("credentials", () => {
     });
     const qa = locate(added.draft, "new:qa");
     expect(qa?.kind === "seat" && vendorIdentities(added, qa.node)).toEqual([]);
-  });
-
-  // A DIGITALOCEAN TOKEN LEAVES WITH ITS SEAT: Crewlet revokes it itself once
-  // the seat is off or gone, so a seat on at DigitalOcean leaves nothing there.
-  test("a DigitalOcean seat names no account to decommission", () => {
-    const doc = fixtureCompany();
-    doc.integrations = {
-      ...doc.integrations,
-      digitalocean: { enabled: true, provisioning: { team: "acme" } },
-    };
-    doc.units![0]!.children![0]!.roles![0]!.integrations = {
-      digitalocean: { enabled: true, level: "operate" },
-    };
-    const state = keyedState(doc);
-    const sre = locate(state.draft, "seat:sre");
-    if (sre?.kind !== "seat") throw new Error("seat:sre");
-    expect(isConnected(doc, "digitalocean")).toBe(true);
-    expect(TOOL_NAMES.digitalocean).toBe("DigitalOcean");
-    expect(vendorIdentities(state, sre.node)).toEqual([]);
-  });
-
-  // A SCALEWAY APPLICATION LEAVES WITH ITS SEAT: the engine deletes the seat's
-  // key, policy and IAM application once it is off or gone, so a seat that is
-  // on at Scaleway has nothing there to decommission.
-  test("a Scaleway seat names no account to decommission", () => {
-    const doc = fixtureCompany();
-    doc.integrations = {
-      ...doc.integrations,
-      scaleway: {
-        enabled: true,
-        provisioning: {
-          organization_id: "33333333-3333-4333-8333-333333333333",
-          access_key: "SCWXXXXXXXXXXXXXXXXX",
-          secret_key: "${SCALEWAY_SECRET_KEY}",
-        },
-      },
-    };
-    doc.units![0]!.children![0]!.roles![0]!.integrations = {
-      scaleway: {
-        enabled: true,
-        level: "operate",
-        projects: ["11111111-1111-4111-8111-111111111111"],
-      },
-    };
-    const state = keyedState(doc);
-    const sre = locate(state.draft, "seat:sre");
-    if (sre?.kind !== "seat") throw new Error("seat:sre");
-    expect(isConnected(doc, "scaleway")).toBe(true);
-    expect(TOOL_NAMES.scaleway).toBe("Scaleway");
-    expect(vendorIdentities(state, sre.node)).toEqual([]);
   });
 
   // AN AWS ROLE OUTLIVES ITS SEAT: the engine denies it everything when the

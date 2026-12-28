@@ -3,18 +3,15 @@ package executor
 import (
 	"cmp"
 	"context"
-	_ "embed"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
 
+	"github.com/crewlet/crewlet/internal/providers/llm/harness/harnessprofile"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/shellword"
 )
-
-//go:embed hermes_providers.py
-var hermesProvidersScript []byte
 
 // errProvidersAnswer is an ask Hermes did not answer in its words.
 var errProvidersAnswer = errors.New("Hermes Agent did not say which providers it knows")
@@ -81,7 +78,7 @@ func askProviders(ctx context.Context, box sandbox.Sandbox, what string, names [
 		return nil, fmt.Errorf("executor: asking Hermes Agent for its providers: %w", err)
 	}
 	paths := PathsFor(box)
-	if err = box.WriteFile(ctx, paths.HermesProviders(), hermesProvidersScript); err != nil {
+	if err = box.WriteFile(ctx, paths.HermesProviders(), harnessprofile.ProviderNamesScript); err != nil {
 		return nil, fmt.Errorf("executor: %w: writing what asks Hermes Agent for its providers: %w", sandbox.ErrUnheard, err)
 	}
 	q := shellword.Quote

@@ -22,11 +22,6 @@ const (
 	GoogleCloudCredentialURL = GoogleCloudConsoleURL + "apis/credentials"
 	GoogleCloudAudienceURL   = GoogleCloudConsoleURL + "auth/audience"
 
-	DigitalOceanURL     = "https://cloud.digitalocean.com/"
-	DigitalOceanTeamURL = DigitalOceanURL + "account/team"
-
-	AppStoreConnectURL = "https://appstoreconnect.apple.com/"
-
 	AWSConsoleURL = "https://console.aws.amazon.com/"
 	AWSStacksURL  = AWSConsoleURL + "cloudformation/home"
 
@@ -45,15 +40,6 @@ const (
 	GoogleAnalyticsURL    = "https://analytics.google.com/analytics/web/"
 	GoogleAdsAccessURL    = "https://ads.google.com/aw/accountaccess/users"
 	SearchConsoleUsersURL = "https://search.google.com/search-console/users"
-
-	ScalewayConsoleURL      = "https://console.scaleway.com/"
-	ScalewayApplicationsURL = ScalewayConsoleURL + "iam/applications"
-	ScalewayPoliciesURL     = ScalewayConsoleURL + "iam/policies"
-	ScalewayAPIKeysURL      = ScalewayConsoleURL + "iam/api-keys"
-	ScalewayProjectsURL     = ScalewayConsoleURL + "organization/projects"
-	ScalewayOrganizationURL = ScalewayConsoleURL + "organization/settings"
-	ScalewaySecurityURL     = ScalewayConsoleURL + "settings/organization/security"
-	ScalewayQuotasURL       = ScalewayConsoleURL + "organization/quotas"
 )
 
 // grammars are the parameter grammars, each a vendor's own rule for the
@@ -226,46 +212,6 @@ var vendors = sync.OnceValue(func() Set {
 			},
 		},
 		{
-			Kind: "digitalocean", Hosts: []string{"cloud.digitalocean.com"}, Values: none,
-			Roots: []Root{
-				{ID: "home", Label: []string{"DigitalOcean"}, URL: DigitalOceanURL},
-				{ID: "console", Label: []string{"DigitalOcean"}, URL: DigitalOceanURL, Tail: true},
-			},
-			Places: []Place{
-				{ID: "projects", Root: "console", Tail: "projects", Label: []string{"DigitalOcean", "Projects"}},
-				{ID: "team", Root: "console", Tail: "account/team", Label: []string{"DigitalOcean", "Team"}},
-				{ID: "api_tokens", Root: "console", Tail: "account/api/tokens",
-					Label: []string{"DigitalOcean", "API", "Tokens"}},
-				{ID: "new_api_token", Root: "console", Tail: "account/api/tokens/new",
-					Label: []string{"DigitalOcean", "API", "Tokens", "Generate New Token"}},
-				{ID: "security", Root: "console", Tail: "account/security",
-					Label: []string{"DigitalOcean", "Account", "Security"}},
-			},
-			Deny: []string{"login", "logout", "registrations", "sso", "oauth"},
-		},
-		{
-			Kind: "scaleway", Hosts: []string{"console.scaleway.com"}, Values: none,
-			Roots: []Root{
-				{ID: "home", Label: []string{"Scaleway console"}, URL: ScalewayConsoleURL},
-				{ID: "console", Label: []string{"Scaleway console"}, URL: ScalewayConsoleURL, Tail: true},
-			},
-			Places: []Place{
-				{ID: "organization", Root: "console", Tail: "organization/settings",
-					Label: []string{"Scaleway", "Organization", "Settings"}},
-				{ID: "applications", Root: "console", Tail: "iam/applications",
-					Label: []string{"Scaleway", "IAM", "Applications"}},
-				{ID: "policies", Root: "console", Tail: "iam/policies", Label: []string{"Scaleway", "IAM", "Policies"}},
-				{ID: "api_keys", Root: "console", Tail: "iam/api-keys", Label: []string{"Scaleway", "IAM", "API keys"}},
-				{ID: "projects", Root: "console", Tail: "organization/projects",
-					Label: []string{"Scaleway", "Organization", "Projects"}},
-				{ID: "security", Root: "console", Tail: "settings/organization/security",
-					Label: []string{"Scaleway", "Organization", "Security"}},
-				{ID: "quotas", Root: "console", Tail: "organization/quotas",
-					Label: []string{"Scaleway", "Organization", "Quotas"}},
-			},
-			Deny: []string{"login", "register", "logout", "oauth"},
-		},
-		{
 			Kind: "aws", Hosts: []string{"console.aws.amazon.com"},
 			Params: map[string]Param{"region": {Pattern: g.awsRegion, Host: true, HostSuffix: ".console.aws.amazon.com"}},
 			Roots: []Root{
@@ -366,22 +312,6 @@ var vendors = sync.OnceValue(func() Set {
 				}
 				return Values{"app_id": one(deref, c.Integrations.MetaAds.AppID)}
 			},
-		},
-		{
-			Kind: "app_store_connect", Hosts: []string{"appstoreconnect.apple.com"}, Values: none,
-			Roots: []Root{
-				{ID: "home", Label: []string{"App Store Connect"}, URL: AppStoreConnectURL},
-				{ID: "console", Label: []string{"App Store Connect"}, URL: AppStoreConnectURL, Tail: true},
-			},
-			Places: []Place{
-				{ID: "apps", Root: "console", Tail: "apps", Label: []string{"App Store Connect", "Apps"}},
-				{ID: "users", Root: "console", Tail: "access/users", Label: []string{"App Store Connect", "Users and Access"}},
-				{ID: "api_keys", Root: "console", Tail: "access/integrations/api",
-					Label: []string{"App Store Connect", "Users and Access", "Integrations"}},
-				{ID: "agreements", Root: "console", Tail: "business",
-					Label: []string{"App Store Connect", "Business"}},
-			},
-			Deny: []string{"login", "logout"},
 		},
 		{
 			Kind: "apple_ads", Hosts: []string{"ads.apple.com"}, Values: none,

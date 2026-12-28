@@ -29,7 +29,7 @@ type Asks struct {
 	Hosts []string `json:"hosts"`
 
 	// Links are the hosts of the vendor's pages people are sent to, written as
-	// Hosts are. Nothing is sent there.
+	// Hosts are. The engine sends nothing there.
 	Links []string `json:"links"`
 
 	Secrets []Secret `json:"secrets"`
@@ -40,6 +40,10 @@ type Asks struct {
 	// Box is the variables and files each agent's box gets.
 	Box []string `json:"box"`
 
+	// Git is the hosts that git in an agent's box signs in to with the agent's own
+	// credential, written as Hosts are.
+	Git []string `json:"git"`
+
 	// Events are what wakes an agent. One that wakes nobody, and only tells the engine
 	// something, belongs to a job.
 	Events []Event `json:"events"`
@@ -47,8 +51,7 @@ type Asks struct {
 	// Tools are the requests an agent can make itself.
 	Tools []Tool `json:"tools"`
 
-	// Checks are what a plan's step or an agent's watch may look at with the
-	// company's credentials.
+	// Checks are what a plan's step or an agent's watch may look at.
 	Checks []Check `json:"checks"`
 
 	// Atlas is what its program puts on the company's atlas, and Owns the kinds
@@ -72,6 +75,13 @@ type Asks struct {
 	// Ends is whether what an agent signs in with is ended at the vendor once the agent is
 	// turned off or gets another: it then works nowhere, also where a person uses it too.
 	Ends bool `json:"ends"`
+
+	// Trips are what a person is sent to the vendor for, to one of Hosts or Links, so
+	// that they approve there what an agent then works with.
+	Trips []Trip `json:"trips"`
+
+	// Spend is what agents may ask to spend through it, null for nothing.
+	Spend *Spend `json:"spend"`
 
 	// Jobs are the parts of the engine it answers for.
 	Jobs []Job `json:"jobs"`
@@ -107,6 +117,12 @@ type Secret struct {
 	Agents bool `json:"agents"`
 }
 
+// Trip is one way a person is sent to the vendor and back, by what its button says.
+type Trip struct {
+	Name  string `json:"name"`
+	Label string `json:"label"`
+}
+
 // People is the account a person has at the vendor, which their seat then says and
 // agents read.
 type People struct {
@@ -117,6 +133,20 @@ type People struct {
 	// Mention is what agents are told to write to name a person, `{id}` being the
 	// account, and empty where they are told of no way.
 	Mention string `json:"mention"`
+}
+
+// Spend is the account at the vendor that is billed for what agents ask to spend. An
+// administrator allows each call that does, within the caps the company sets for each
+// account, and nothing is spent in one that has none.
+type Spend struct {
+	// Label is what the vendor calls one, Hint where a person finds it, and Example one
+	// nobody has.
+	Label   string          `json:"label"`
+	Hint    vendortext.Text `json:"hint"`
+	Example string          `json:"example"`
+
+	// Note is what to know of how the vendor spends, and empty where there is nothing.
+	Note string `json:"note"`
 }
 
 // Event is one thing that wakes agents.
@@ -224,14 +254,23 @@ func Of(d *module.Definition) Asks {
 		for _, f := range d.Agent.Box.Files {
 			a.Box = append(a.Box, f.Path)
 		}
+		if git := d.Agent.Box.Git; git != nil {
+			a.Git = hosts(d, []module.Template{git.Host})
+		}
 		for _, s := range d.Agent.Servers {
 			a.Servers = append(a.Servers, s.Name)
 		}
 		a.Accounts = d.Agent.Access != nil && d.Agent.Access.By == module.ByProgram
 		a.Ends = d.Revokes()
 	}
+	for _, t := range d.Trips() {
+		a.Trips = append(a.Trips, Trip{Name: t.Name, Label: t.Label})
+	}
 	if p := d.People; p != nil {
 		a.People = &People{Label: p.Label, Hint: append(vendortext.Text{}, p.Hint...), Mention: p.Mention.String()}
+	}
+	if s := d.Spend; s != nil {
+		a.Spend = &Spend{Label: s.Account.Label, Hint: append(vendortext.Text{}, s.Account.Hint...), Example: s.Account.Example, Note: s.Note}
 	}
 	if d.Webhook != nil {
 		for _, e := range d.Webhook.Events {
@@ -296,17 +335,22 @@ func eventOf(e module.Event) Event {
 // an agent only towards what was agreed to, and a question at every new wording
 // teaches people to answer without reading it.
 func (a Asks) Beyond(before Asks) Asks {
-	people := a.People
+	people, spend := a.People, a.Spend
 	if before.People != nil {
 		people = nil
+	}
+	if before.Spend != nil {
+		spend = nil
 	}
 	// EVERY LIST IS ONE, never null: a page draws each without asking first.
 	return Asks{
 		People:  people,
+		Spend:   spend,
 		Hosts:   without(a.Hosts, before.Hosts, itself),
 		Links:   without(a.Links, before.Links, itself),
 		Secrets: without(a.Secrets, before.Secrets, func(s Secret) string { return fmt.Sprint(s.Name, s.Agents) }),
 		Box:     without(a.Box, before.Box, itself),
+		Git:     without(a.Git, before.Git, itself),
 		Events:  newEvents(a.Events, before.Events),
 		// ONE THAT READ BEFORE AND WRITES NOW is new, and not the reverse. So is one that
 		// asks about fewer calls, and one that agents of a lower level have now.
@@ -321,14 +365,15 @@ func (a Asks) Beyond(before Asks) Asks {
 		Program:  a.Program && !before.Program,
 		Accounts: a.Accounts && !before.Accounts,
 		Ends:     a.Ends && !before.Ends,
+		Trips:    without(a.Trips, before.Trips, func(t Trip) string { return t.Name }),
 		Jobs:     without(a.Jobs, before.Jobs, func(j Job) string { return string(j) }),
 	}
 }
 
 // None reports that nothing is asked for.
 func (a Asks) None() bool {
-	return !a.Program && !a.Accounts && !a.Ends && a.People == nil && len(a.Hosts)+len(a.Links)+len(a.Secrets)+len(a.Box)+len(a.Events)+len(a.Tools)+len(a.Checks)+len(a.Atlas)+len(a.Owns)+
-		len(a.Servers)+len(a.Jobs) == 0
+	return !a.Program && !a.Accounts && !a.Ends && a.People == nil && a.Spend == nil && len(a.Hosts)+len(a.Links)+len(a.Secrets)+len(a.Box)+len(a.Git)+len(a.Events)+len(a.Tools)+len(a.Checks)+len(a.Atlas)+len(a.Owns)+
+		len(a.Servers)+len(a.Trips)+len(a.Jobs) == 0
 }
 
 func itself(s string) string { return s }

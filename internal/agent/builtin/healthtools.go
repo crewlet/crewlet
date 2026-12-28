@@ -652,10 +652,10 @@ type requesterTerms struct {
 // companyRequester is nil where a seat's call may act for whoever its turn acts
 // for ([ceilingOf]), decided by the authority table on terms.action, and
 // otherwise its refusal. A stranger or a person who may not act in the company
-// now is refused; a colleague seat, a person of the company and a turn nobody
-// woke are not. A requester this node could not compose or decide is
-// undecidable, never a turn nobody woke. A person's or a token's own call is
-// no deputy. A credential acting as no seat is refused too
+// now is refused; a colleague seat, a person of the company, an outsider who
+// wrote an email and a turn nobody woke are not. A requester this node could not
+// compose or decide is undecidable, never a turn nobody woke. A person's or a
+// token's own call is no deputy. A credential acting as no seat is refused too
 // ([worksForACredential]): it is of the company only for the apps its grants
 // name (ADR-0109), and what these tools read is no app, so neither a
 // `[worklet]` nor an `[admin]` token's turn reads them.
@@ -674,7 +674,7 @@ func companyRequester(ctx context.Context, turn *turnctx.Turn, requesters Reques
 				"of the company who may act. %s Try again shortly.", tool, terms.done, terms.nothing))
 		return &r
 	}
-	if ceiling.Kind == authz.CeilingNone {
+	if ceiling.Unbounded() {
 		return nil
 	}
 	if worksForACredential(ceiling) {

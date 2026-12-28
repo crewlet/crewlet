@@ -28,7 +28,7 @@ func TestWhatWasWrittenSinceHidesNoLoss(t *testing.T) {
 		"one lost, the other behind":          {held("a", 270, 1, 271), held("a", 269, 1, 270), whole, verdict{compared: true, open: true, lags: true}},
 		"none lost, the other behind":         {held("a", 271, 1, 271), held("a", 270, 1, 270), whole, verdict{compared: true}},
 		"a block lost, the other behind":      {held("a", 202, 70, 271), held("a", 201, 70, 270), whole, verdict{compared: true, missing: 59}},
-		"a mailbox, the other behind":         {mailbox(held("a", 270, 1, 271)), mailbox(held("a", 269, 1, 270)), mailbox(whole), verdict{compared: true}},
+		"a mailbox, the other behind":         {mailbox(held("a", 270, 1, 271)), mailbox(held("a", 269, 1, 270)), mailbox(whole), verdict{compared: true, hides: true}},
 		"a mailbox, one lost":                 {mailbox(held("a", 266, 1, 267)), mailbox(held("a", 265, 1, 266)), mailbox(whole), verdict{compared: true, missing: 1, settles: true, hidden: true}},
 		"filled since":                        {held("a", 270, 1, 270), held("a", 197, 70, 266), whole, verdict{compared: true}},
 		"emptied since, and being filled":     {held("a", 100, 1, 100), held("a", 197, 70, 266), whole, verdict{compared: true, open: true}},

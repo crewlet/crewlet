@@ -6,6 +6,7 @@ import (
 	"slices"
 
 	"github.com/crewlet/crewlet/internal/agent/colleague"
+	"github.com/crewlet/crewlet/internal/agent/turnctx"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/tools"
 	"github.com/crewlet/crewlet/internal/words"
@@ -18,8 +19,9 @@ import (
 // on the item.
 
 // checkWaitOnPerson refuses an agent's `wait_until` whose `wait_reason` names a
-// person it has no open ask to on the item, and nil for every other write.
-func (d WorkDeps) checkWaitOnPerson(ctx context.Context, actor Actor, item worklet.TaskDetail,
+// person it has no open ask to on the item, and nil for every other write. In a turn
+// that asks nobody the ask it would need is refused too ([nobodyAsked]).
+func (d WorkDeps) checkWaitOnPerson(ctx context.Context, turn *turnctx.Turn, actor Actor, item worklet.TaskDetail,
 	patch worklet.TaskPatch) *tools.Result {
 
 	if actor.Kind != worklet.AuthorAgent || patch.WaitReason == nil || d.Seats == nil {
@@ -41,6 +43,9 @@ func (d WorkDeps) checkWaitOnPerson(ctx context.Context, actor Actor, item workl
 	}
 	if len(unasked) == 0 {
 		return nil
+	}
+	if refusal := nobodyAsked(UpdateWorkItemTool, turn); refusal != nil {
+		return refusal
 	}
 	return refusalOf(failed(fmt.Sprintf("%s: `wait_reason` waits on %s, a person, and you "+
 		"have no open ask to them on %s. A wait on a person is an ask, not a date: ask them "+

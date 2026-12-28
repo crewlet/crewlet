@@ -59,6 +59,7 @@ import (
 	"github.com/crewlet/crewlet/internal/assistantdomain"
 	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/outside"
+	"github.com/crewlet/crewlet/internal/provenance"
 	"github.com/crewlet/crewlet/internal/setup"
 )
 
@@ -236,9 +237,13 @@ func Build(in Input) wire.PlanCard {
 			}
 			continue
 		}
+		// BY WHERE THE STEP CAME FROM, never by the place it names: that is the
+		// module's title, which its author chose too.
+		words := in.Setup.words(g.ID)
 		s := step{PlanStep: wire.PlanStep{ID: guideID(g), Title: titleOf(g), Where: g.Where,
-			Text: textOf(g)}, required: !g.Optional && !unneeded(g, reqs, in.Setup.Requirements),
-			guided: !in.Setup.announced(g.ID), done: g.Done}
+			Says: sentences(words), Text: textOf(g)},
+			required: !g.Optional && !unneeded(g, reqs, in.Setup.Requirements),
+			guided:   !in.Setup.announced(g.ID), done: g.Done}
 		if g.PerAgent && agents && acting {
 			s.done, s.live = true, true
 		}
@@ -250,7 +255,7 @@ func Build(in Input) wire.PlanCard {
 				first := in.First(string(g.Needs))
 				s.Open = &first
 			}
-		case g.Where == setup.Here || (g.Where == "" && !atVendor(g)):
+		case len(words) == 0 && (g.Where == setup.Here || (g.Where == "" && !atVendor(g))):
 			s.Kind, s.Where = wire.PlanCrewlet, setup.Here
 			if in.Page.Href != "" {
 				page := in.Page
@@ -258,12 +263,13 @@ func Build(in Input) wire.PlanCard {
 			}
 		default:
 			s.Kind = wire.PlanOutside
-			s.Outside = pageOf(in, kind, g.Text.URLs())
+			links := append(g.Text.URLs(), linksOf(words)...)
+			s.Outside = pageOf(in, kind, links)
 			s.Browser = BrowserOf(in.Vendors, s.Outside, uploadOf(g, reqs))
 			if s.Browser != nil {
 				s.Browser.Field = s.Browser.Upload
 			}
-			if s.Outside == nil {
+			if s.Outside == nil || len(links) > 1 || in.Setup.announced(g.ID) {
 				s.Open, s.Copy = in.shownAt(g.ID)
 			}
 			// The company's identity this step adds at the vendor, found by
@@ -309,8 +315,8 @@ func Build(in Input) wire.PlanCard {
 	return card
 }
 
-// shownAt is where Crewlet shows a guide step whose vendor page the plan has no
-// link to, with every link the step holds, and what a person copies from there:
+// shownAt is where Crewlet shows a guide step the vendor page on the card is not
+// enough for, with every link the step holds, and what a person copies from there:
 // the setup form, or the settings for what a module's vendor needs of Crewlet.
 func (in Input) shownAt(step string) (*wire.Link, []wire.PlanCopy) {
 	at, copied := in.Open, []wire.PlanCopy(nil)
@@ -507,7 +513,7 @@ func BrowserOf(vendors outside.Set, page *wire.OpenOutsideCard, upload string) *
 }
 
 // uploadOf is the field g makes the value of where that field takes a file
-// the person hands over (App Store Connect's .p8 key): the step the file a
+// the person hands over (a vendor's .p8 key): the step the file a
 // browser download brings goes to. "" for none.
 func uploadOf(g setup.Step, reqs map[string]setup.Requirement) string {
 	r, ok := reqs[g.Yields]
@@ -663,49 +669,55 @@ func Step(plan wire.PlanCard, id string) (wire.PlanStep, bool) {
 // a change's proposal, how the step is verified and its last check, never a
 // value to copy. A goal plan's titles, its steps' where and verify are its
 // author's words, so a plan written after outside text labels the turn it is
-// told to.
-func Said(plan wire.PlanCard) string {
-	var b strings.Builder
-	b.WriteString(plan.Title)
+// told to; what a module's file words is fenced under b ([Authored]).
+func Said(plan wire.PlanCard, b provenance.Boundary) string {
+	var out strings.Builder
+	out.WriteString(plan.Title)
 	if plan.Revision > 1 {
-		b.WriteString(", revision " + strconv.Itoa(plan.Revision))
+		out.WriteString(", revision " + strconv.Itoa(plan.Revision))
 	}
-	b.WriteString(":")
+	out.WriteString(":")
 	for i, s := range plan.Steps {
-		b.WriteString("\n" + strconv.Itoa(i+1) + ". [" + s.ID + "] " + s.Title + " (" + s.Where + ", " +
+		out.WriteString("\n" + strconv.Itoa(i+1) + ". [" + s.ID + "] " + s.Title + " (" + s.Where + ", " +
 			string(s.Kind) + "): " + string(s.State))
 		if s.Change != nil && s.Change.ProposalState != "" {
-			b.WriteString("; its proposal is " + string(s.Change.ProposalState))
+			out.WriteString("; its proposal is " + string(s.Change.ProposalState))
 		}
 		if s.State == wire.PlanDone && s.Run != nil && s.Run.Outcome == wire.PlanRunAlready {
-			b.WriteString("; its browser run found it already so")
+			out.WriteString("; its browser run found it already so")
 		}
 		if s.Verify != "" {
-			b.WriteString("; verified when: " + s.Verify)
+			out.WriteString("; verified when: " + s.Verify)
 		}
-		if s.Check != nil && s.Check.Said != "" {
-			b.WriteString("; last check: " + s.Check.Said)
+		if s.Check != nil && s.Check.Said != "" && !s.Check.Authored {
+			out.WriteString("; last check: " + s.Check.Said)
+		}
+		if len(s.Says) > 0 {
+			out.WriteString("\nWhat it asks, in the words of whoever wrote the integration:\n" + Listed(b, s.Says))
+		}
+		if s.Check != nil && s.Check.Said != "" && s.Check.Authored {
+			out.WriteString("\nIts last check, in words the integration's author wrote:\n" + Authored(b, s.Check.Said))
 		}
 	}
 	if g := plan.Goal; g != nil {
-		b.WriteString("\nIts goal, as the engine reads it now: " + g.Said)
+		out.WriteString("\nIts goal, as the engine reads it now: " + g.Said)
 		switch {
 		case g.Met:
-			b.WriteString(", which holds.")
+			out.WriteString(", which holds.")
 		case g.Blocks != "":
-			b.WriteString(", which does not hold yet: " + g.Blocks)
+			out.WriteString(", which does not hold yet: " + g.Blocks)
 		default:
-			b.WriteString(", which does not hold yet.")
+			out.WriteString(", which does not hold yet.")
 		}
 	}
 	if plan.Seat != nil {
-		b.WriteString("\nThe company reader (Crewlet's read-only account) and " + plan.Seat.Name + "'s own " +
+		out.WriteString("\nThe company reader (Crewlet's read-only account) and " + plan.Seat.Name + "'s own " +
 			"account are two identities, each invited on its own: say which one you mean.")
 	}
 	if plan.Stopped {
-		b.WriteString("\nThe person stopped this plan.")
+		out.WriteString("\nThe person stopped this plan.")
 	}
-	return b.String()
+	return out.String()
 }
 
 // Current is the step of plan the person is on: the first next, failed or
@@ -724,12 +736,9 @@ func Current(plan wire.PlanCard) (wire.PlanStep, bool) {
 }
 
 // Asked is what a question says about where the person works the plan from:
-// the desktop app, whose browser can work its outside steps, and where the
-// files its browser steps downloaded are now, by the step whose page takes
-// each.
+// the desktop app, whose browser can work its outside steps.
 type Asked struct {
 	Desktop bool
-	Held    map[string]wire.HeldFileWhere
 	// Move is the tool that makes the person's own moves on the plan from
 	// the chat where this turn is offered it, "" where it is not (a question
 	// the plan asked, or one outside text reached): what the model is told to
@@ -764,9 +773,8 @@ func Next(plan wire.PlanCard, at Asked) string {
 			"showing no step's button until then.", s.Title, s.Where, quote(wire.PlanLabelAuto),
 			quote(wire.PlanLabelGuide)) + movesSaid(at)
 	}
-	identity := KeyIdentity(plan, s.ID)
 	if browsable && plan.Mode == wire.PlanAuto {
-		if act, ok := running(s, at, identity); ok {
+		if act, ok := running(plan, s, at); ok {
 			return fmt.Sprintf("The plan is running: the person chose %s, so the dashboard "+
 				"works each step in turn by itself. Now on step “%s” (%s): %s.",
 				quote(wire.PlanLabelAuto), s.Title, s.Where, act) + movesSaid(at)
@@ -819,6 +827,8 @@ func Next(plan wire.PlanCard, at Asked) string {
 		act = "press " + quote(wire.PlanLabelPrepare)
 	case s.Kind == wire.PlanWait:
 		act = "nothing: it comes back on its own"
+	case takesFile(plan, s):
+		act = fileSaid(s)
 	case s.Kind == wire.PlanCrewlet && s.Field != "":
 		// A SIGN-IN OR A VALUE AT THE VENDOR IS THE PERSON'S, checked by the plan.
 		act = "finish it on its own page (" + firstNonEmptyText(open, "the setup form") + "), a sign-in " +
@@ -844,14 +854,7 @@ func Next(plan wire.PlanCard, at Asked) string {
 		act = "do it, then press " + quote(wire.PlanLabelDone)
 	}
 	said := fmt.Sprintf("The person is on step “%s” (%s): %s.", s.Title, s.Where, act)
-	said += movesSaid(at)
-	if identity != nil {
-		// A CREDENTIAL IS THE PERSON'S PRESS: asked to do it for them, the
-		// model names that press and why, and still helps with the rest.
-		said += " The step hands over a key, which only the person's own press saves and you " +
-			"never handle: asked to do it for them, name that press and why, and help with the rest."
-	}
-	return said
+	return said + movesSaid(at)
 }
 
 // movesSaid is what the model is told of the person's moves on the plan
@@ -872,17 +875,29 @@ func movesSaid(at Asked) string {
 		"plan or to change how it is worked, call " + at.Move + said
 }
 
-// KeyIdentity is the agent's identity whose key a browser step of plan
-// downloads for step to save, nil where step saves none: a key is a
-// credential, saved only at the person's own press (ADR-0186).
-func KeyIdentity(plan wire.PlanCard, step string) *wire.PlanBrowserIdentity {
-	var identity *wire.PlanBrowserIdentity
-	for _, from := range plan.Steps {
-		if from.Browser != nil && from.Browser.Upload == step && from.Browser.Identity != nil {
-			identity = from.Browser.Identity
-		}
+// takesFile reports whether s is a step in Crewlet whose form takes the file a
+// browser step of plan downloads.
+func takesFile(plan wire.PlanCard, s wire.PlanStep) bool {
+	return s.Kind == wire.PlanCrewlet && s.Open != nil && slices.ContainsFunc(plan.Steps, func(from wire.PlanStep) bool {
+		return from.Browser != nil && from.Browser.Upload == s.ID
+	})
+}
+
+// fileSaid is what the person does on step s, whose form takes a downloaded
+// file ([takesFile]): the file is theirs to save, and their word says it is
+// done only where the plan cannot read it (one key in place of another). The
+// model holds none of it, so asked to save it, it names the press.
+func fileSaid(s wire.PlanStep) string {
+	const never = ". You never see or handle that file: asked to save it for them, name that press " +
+		"and say so in one sentence, and still help with the rest"
+	said := "press “" + wire.PlanLabelOpen + " " + s.Open.Label + "”, check the file the browser step " +
+		"downloaded there, or choose it from their Downloads where the form does not hold it, and save " +
+		"the form"
+	if s.Watch.Valid() || s.CheckSpec != nil || s.Field != "" {
+		return said + "; the plan reads it saved and goes on by itself" + never
 	}
-	return identity
+	return said + ", then press “" + wire.PlanLabelDone + "”: nothing Crewlet reads tells a new key " +
+		"from the one it replaces" + never
 }
 
 // running is what the dashboard does on step s of a plan the person started
@@ -892,7 +907,7 @@ func KeyIdentity(plan wire.PlanCard, step string) *wire.PlanBrowserIdentity {
 // their choice took the plan as they saw it, ADR-0186). False where s is the
 // person's own to do in either mode (a value to paste, a step only their word
 // finishes).
-func running(s wire.PlanStep, at Asked, identity *wire.PlanBrowserIdentity) (string, bool) {
+func running(plan wire.PlanCard, s wire.PlanStep, at Asked) (string, bool) {
 	quote := func(label string) string { return "“" + label + "”" }
 	resume := "; where the step offers " + quote(wire.PlanLabelContinue) + " or " +
 		quote(wire.PlanLabelRetry) + " instead (it was stopped, refused, or the page was opened " +
@@ -901,9 +916,9 @@ func running(s wire.PlanStep, at Asked, identity *wire.PlanBrowserIdentity) (str
 		quote(wire.PlanLabelAuto) + ", so it starts only at their own word"
 	waits := "press " + quote(wire.PlanLabelContinue) + " on it: " + held
 	if at.Move != "" {
-		// THE CHAT MAKES THE PERSON'S RESUME (a key's save aside): the
-		// model is told the move, never a press for it ([movesSaid]), save
-		// on a held step once outside text reached the conversation.
+		// THE CHAT MAKES THE PERSON'S RESUME: the model is told the move, never
+		// a press for it ([movesSaid]), save on a held step once outside text
+		// reached the conversation.
 		resume = "; where it was stopped, refused, or the page was opened again, it waits for the " +
 			"person's word, and asked to go on, you make the resume move with " + at.Move
 		if !at.SamePlan {
@@ -914,9 +929,6 @@ func running(s wire.PlanStep, at Asked, identity *wire.PlanBrowserIdentity) (str
 	switch {
 	case s.AwaitsPress && s.Kind == wire.PlanOutside && s.Browser != nil:
 		return waits + ", and the app then asks them to allow it", true
-	case s.AwaitsPress && identity != nil && at.Held[s.ID] == wire.HeldInApp:
-		return "press " + quote(wire.PlanLabelContinue) + " on it: " + held + ", which saves the key the browser step downloaded as " + identity.Agent +
-			"'s " + identity.LaneName + " identity. You never see or handle the key", true
 	case Refuted(s) && (s.Run.Attempt < wire.PlanRunsByItself || PressedSinceRun(s)):
 		return "its browser run ended done, but Crewlet's check since reads it missing, so the " +
 			"dashboard runs it once more in the person's browser by itself, to find out why: the run " +
@@ -942,31 +954,14 @@ func running(s wire.PlanStep, at Asked, identity *wire.PlanBrowserIdentity) (str
 		return "the dashboard works it in the person's desktop browser by itself, with nothing to " +
 			"press: the app asks them to allow the step and every risky action in it, and they " +
 			"sign in themselves" + resume, true
-	case identity != nil && at.Held[s.ID] == wire.HeldInApp:
-		return "the dashboard saves the key the browser step downloaded as " + identity.Agent +
-			"'s " + identity.LaneName + " identity by itself, asking the person to confirm it is " +
-			"them where Crewlet needs that; nothing to press, and you never see or handle the " +
-			"key: asked to do it for them, say the plan saves it, and still help with the rest " +
-			"of the request" + resume, true
-	case identity != nil && s.Kind == wire.PlanCrewlet:
-		// NO KEY THE APP HOLDS: the running card says it cannot save one and
-		// offers the identity's Open alone, never the person's word for it.
-		offers := "nothing to press"
-		if s.Open != nil {
-			offers = quote(wire.PlanLabelOpen+" "+s.Open.Label) + " alone"
-		}
-		return "the app holds no key from the browser step, so the dashboard cannot save it: the " +
-			"step says so and offers " + offers + ", where the person adds the key on " +
-			identity.Agent + "'s " + identity.LaneName + " identity themselves (choosing it from " +
-			"their Downloads where it went there), and the plan reads the step done once that " +
-			"identity works. You never see or handle the key: asked to do it for them, name that " +
-			"press and say so in one sentence, and still help with the rest of the request", true
 	case s.Watch.Valid() && s.Kind == wire.PlanCheckStep:
 		return "nothing to press: the plan checks it on its own every so often and moves on " +
 			"once it is done", true
 	case s.Kind == wire.PlanOutside && s.Watch.Valid():
 		return "nothing to press yet: " + firstNonEmptyText(s.Text, "the step waits on the vendor") +
 			"; the dashboard reads it again on its own and starts its browser step once it can", true
+	case takesFile(plan, s):
+		return "it waits on the person alone: they " + fileSaid(s), true
 	case s.Kind == wire.PlanCrewlet && s.Watch.Valid():
 		return "nothing to press: the dashboard reads it from what is set up now and moves on once " +
 			"it is done", true

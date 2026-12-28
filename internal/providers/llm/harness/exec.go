@@ -109,6 +109,9 @@ type invocation struct {
 	// first line of it that says the plan is spent.
 	spent *spentLog
 
+	// box is where the child runs, nil for this machine.
+	box *boxedRun
+
 	// hooks and janitor are the provider's: the suite's seams, and where a
 	// capture something still holds at the end goes.
 	hooks   *runHooks
@@ -235,7 +238,11 @@ func run(ctx context.Context, in invocation) (*rawResult, error) {
 	if in.stdin != "" {
 		stdin = strings.NewReader(in.stdin)
 	}
-	ended, err := childrun.Run(callCtx, childrun.Spec{
+	start := childrun.Run
+	if in.box != nil {
+		start = in.box.run
+	}
+	ended, err := start(callCtx, childrun.Spec{
 		Binary: string(in.binary), Args: in.args, Dir: in.dir, Env: in.env, Stdin: stdin,
 		OutDir: in.outDir, Setting: in.setting, InMemory: in.credential,
 		Out:   out,

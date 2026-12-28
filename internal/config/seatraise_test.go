@@ -220,8 +220,8 @@ func TestAnAgentsAccessIsRaisedWhereItGivesMore(t *testing.T) {
 	confluence := func(role string, ops []string, spaces ...string) RoleIntegrations {
 		return RoleIntegrations{Confluence: &RoleConfluence{Enabled: yes(), SpaceRole: role, Operations: ops, Spaces: spaces}}
 	}
-	scaleway := func(level string, grants ...SeatGrant) RoleIntegrations {
-		return RoleIntegrations{Scaleway: &RoleScaleway{Enabled: yes(), Level: level, Grants: grants}}
+	googleCloud := func(level string, grants ...SeatGrant) RoleIntegrations {
+		return RoleIntegrations{GoogleCloud: &RoleGoogleCloud{Enabled: yes(), Level: level, Grants: grants}}
 	}
 	sshAt := func(on *bool, level string, hosts ...string) RoleIntegrations {
 		return RoleIntegrations{SSH: &RoleSSH{Enabled: on, Level: level, Hosts: hosts}}
@@ -275,13 +275,13 @@ func TestAnAgentsAccessIsRaisedWhereItGivesMore(t *testing.T) {
 		{"confluence neither", confluence("role", nil, "ENG"), confluence("", nil), ""},
 		{"confluence another role", confluence("role", nil), confluence("other", nil), "confluence.space_role level"},
 
-		{"scaleway raised", scaleway("operate"), scaleway("administer"), "scaleway.level level"},
-		{"scaleway its default written out", scaleway(""), scaleway("read"), ""},
-		{"scaleway lowered to its default", scaleway("operate"), scaleway(""), ""},
-		{"scaleway an unknown level", scaleway("read"), scaleway("root"), "scaleway.level level"},
-		{"scaleway a grant", scaleway("read"), scaleway("read", dns), "scaleway.grants grant"},
-		{"scaleway a grant taken out", scaleway("read", dns), scaleway("read"), ""},
-		{"scaleway a grant widened", scaleway("read", dns), scaleway("read", wider), "scaleway.grants grant"},
+		{"google_cloud raised", googleCloud("operator"), googleCloud("administer"), "google_cloud.level level"},
+		{"google_cloud its default written out", googleCloud(""), googleCloud("viewer"), ""},
+		{"google_cloud lowered to its default", googleCloud("operator"), googleCloud(""), ""},
+		{"google_cloud an unknown level", googleCloud("viewer"), googleCloud("root"), "google_cloud.level level"},
+		{"google_cloud a grant", googleCloud("viewer"), googleCloud("viewer", dns), "google_cloud.grants grant"},
+		{"google_cloud a grant taken out", googleCloud("viewer", dns), googleCloud("viewer"), ""},
+		{"google_cloud a grant widened", googleCloud("viewer", dns), googleCloud("viewer", wider), "google_cloud.grants grant"},
 
 		{"ssh raised", ssh("read", "a"), ssh("operate", "a"), "ssh.level level"},
 		{"ssh raised while off", sshAt(no(), "read", "a"), sshAt(no(), "operate", "a"), "ssh.level level"},

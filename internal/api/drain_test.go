@@ -117,6 +117,8 @@ var startsWork = []struct {
 	{http.MethodPost, "/webhooks/slack/ceo", true},
 	{http.MethodGet, "/webhooks/github-app?code=c&state=s", true},
 	{http.MethodGet, "/webhooks/slack-oauth?code=c", true},
+	{http.MethodGet, "/trips/desk?code=c&state=s", false},
+	{http.MethodGet, "/trips/desk/go?state=s", false},
 	{http.MethodPut, "/config", false},
 	{http.MethodPatch, "/config", false},
 	{http.MethodPost, "/config/reload", false},
@@ -184,6 +186,33 @@ func TestADrainedNodeTakesWhatBringsItBack(t *testing.T) {
 		if rec := send(t, a, http.MethodPost, path); refusedForDraining(t, rec) {
 			t.Errorf("POST %s was refused for draining, and an order asks for a recent proof", path)
 		}
+	}
+}
+
+// A DRAINING NODE STILL STOPS EMAIL: the stop starts nothing, a company of one node has no
+// other to ask for as long as the drain lasts, and what waits to go out would leave as soon
+// as the engine is back. It lifts no stop, which another node or a later moment can.
+//
+// Mutation: refuse the stop as every other write, or serve the lift with it.
+func TestADrainingNodeStillStopsEmail(t *testing.T) {
+	t.Parallel()
+	fleet := coordmemory.NewFleet()
+	a := drainingAppOn(t, &fakeRuntime{state: api.RuntimeState{ShuttingDown: true, Posture: "serve"}, emailStops: fleet})
+	ask := func(method, body, ifMatch string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest(method, "/email/stop", strings.NewReader(body))
+		r.Header.Set("Authorization", "Bearer secret")
+		r.Header.Set("If-Match", ifMatch)
+		rec := httptest.NewRecorder()
+		a.ServeHTTP(rec, r)
+		return rec
+	}
+	stopped := ask(http.MethodPut, `{"reason": "a customer complained"}`, "")
+	stop, stands, err := fleet.EmailStop(t.Context())
+	if stopped.Code != http.StatusOK || err != nil || !stands || stop.Reason != "a customer complained" {
+		t.Fatalf("a draining node answered the stop %d %s and holds %+v (%t, %v), want it taken", stopped.Code, stopped.Body, stop, stands, err)
+	}
+	if lifted := ask(http.MethodDelete, "", stopped.Header().Get("ETag")); !refusedForDraining(t, lifted) {
+		t.Errorf("a draining node answered the lift %d %s, want it refused", lifted.Code, lifted.Body)
 	}
 }
 

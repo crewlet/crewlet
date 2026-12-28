@@ -24,6 +24,7 @@ import (
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/doclet"
+	"github.com/crewlet/crewlet/internal/emaildomain"
 	"github.com/crewlet/crewlet/internal/iamdomain"
 	"github.com/crewlet/crewlet/internal/inbox"
 	"github.com/crewlet/crewlet/internal/jsprovision"
@@ -460,6 +461,10 @@ type applyHooks struct {
 	// inboxMoved while this node's copy is out of service. It must not block.
 	chatApplied func([]chatlet.Applied)
 
+	// emailMoves is what the email applier tells of every commit, for whoever waits on
+	// this node's copy of the book of emails ([Engine.EmailBook]).
+	emailMoves *emaildomain.Moves
+
 	// replaced is what the state log calls once its replicated estate was
 	// replaced under a running node ([stateLog.estateReplaced]), for what is
 	// derived from those rows by a forward-only walk: the chat index and the
@@ -478,6 +483,7 @@ func (e *Engine) applyHooks() applyHooks {
 		artifactsMoved:    e.artifactsMoved,
 		artifactDataMoved: e.artifactDataMoved,
 		chatApplied:       e.chatApplied,
+		emailMoves:        &e.emailMoves,
 		replaced:          e.estateReplaced,
 	}
 }
@@ -1517,7 +1523,7 @@ func (p publishedFloors) removed(domain string, created time.Time, last uint64) 
 	case row.RemovedFrom.IsZero(), row.Removed > last+1:
 		return statelog.Removed{Unstated: true}, nil
 	}
-	return statelog.Removed{Below: row.Removed, NewestAt: row.RemovedAt}, nil
+	return statelog.Removed{Below: row.Removed, NewestAt: row.RemovedAt, LeftAt: row.LeftAt}, nil
 }
 
 // trimWord is what the trim says of domain's log, for whoever compares rows with it.
@@ -1526,7 +1532,7 @@ func (s *stateLog) trimWord(domain statelog.Domain) statelog.TrimWord {
 }
 
 // removedOf reads it. On a log that claims an identity the row's instant is the last removed
-// record's, not the newest one's ([lastRemoved]).
+// record's, not the newest one's ([edgeAt]).
 //
 // A ROW THAT DOES NOT DECODE IS ONE THAT HAS NOT SAID, and no error: its remedy is
 // somebody's ([coord.ErrFloorUnreadable]), and until then an applier would apply nothing.

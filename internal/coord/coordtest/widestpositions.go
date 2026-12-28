@@ -143,7 +143,7 @@ func WidestPositionsRecords() []PositionsWidest {
 
 	floor := coord.TrimFloor{Domain: plain(coord.MaxDomainNameBytes), Generation: math.MaxUint32,
 		TrimTo: math.MaxUint64, Floor: math.MaxUint64, Removed: math.MaxUint64, RemovedFrom: widestAt,
-		RemovedAt: widestAt, BlockedBy: plain(coord.MaxTrimTermNameBytes),
+		RemovedAt: widestAt, LeftAt: widestAt, OpenedSeq: math.MaxUint64, OpenedAt: widestAt, BlockedBy: plain(coord.MaxTrimTermNameBytes),
 		BlockedSince: widestAt, UnpurgedSince: widestAt, At: widestAt, By: plain(coord.MaxNodeIDBytes)}
 	for range coord.MaxTrimTerms {
 		floor.Terms = append(floor.Terms, coord.TrimTerm{Name: plain(coord.MaxTrimTermNameBytes),
@@ -735,6 +735,21 @@ func WidestPositionsRecords() []PositionsWidest {
 			return err
 		},
 	})
+
+	stop := coord.EmailStop{By: actor, ByKind: iam.ActorOperator, OperatorID: credential,
+		Reason: escaped(coord.MaxEmailStopReasonRunes), At: widestAt}
+	add(PositionsWidest{Class: coord.EmailStopClass, Key: coord.EmailStopKey(), Bound: coord.SmallValueBytes,
+		Record: stop,
+		Write: func(ctx context.Context, f coord.Fleet) error {
+			_, _, err := f.CreateEmailStop(ctx, stop)
+			return err
+		},
+		Past: func(ctx context.Context, f coord.Fleet) error {
+			past := stop
+			past.Reason += "<"
+			_, _, err := f.CreateEmailStop(ctx, past)
+			return err
+		}})
 
 	// EVERY NODE AWAY AT ITS WIDEST, the longest reason, state and kind, and an engine that
 	// failed, whose error takes more than what a node could be waiting for; and beside them as

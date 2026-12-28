@@ -233,25 +233,22 @@ func TestASeatsBlockForAnUnsavedEntryIsTheOneItsSaveBinds(t *testing.T) {
 	cfg := &config.Company{
 		Name: "acme",
 		Integrations: config.Integrations{
-			DigitalOcean: &config.DigitalOcean{Enabled: true, Provisioning: &config.DigitalOceanProvisioning{
-				Team: "acme"}},
 			GitHub: &config.GitHub{Enabled: true, WebhookSecret: "${GITHUB_HOOK}",
 				Provisioning: &config.GitHubProvisioning{Org: "acme"}},
 		},
 		Roles: []config.Role{
-			{Name: "SRE", Handle: "sre", MCPEnv: map[string]map[string]string{"digitalocean": {"X-Team": "edge"}},
+			{Name: "SRE", Handle: "sre", MCPEnv: map[string]map[string]string{"gitlab": {"GITLAB_HOST": "gitlab.example.com"}},
 				Integrations: config.RoleIntegrations{
-					DigitalOcean: &config.RoleDigitalOcean{Enabled: &on}, GitHub: &config.RoleGitHub{Enabled: &on}}},
+					GitHub: &config.RoleGitHub{Enabled: &on}}},
 			{Name: "Designer", Handle: "designer", Integrations: config.RoleIntegrations{
-				DigitalOcean: &config.RoleDigitalOcean{Enabled: &off}, GitHub: &config.RoleGitHub{Enabled: &off}}},
+				GitHub: &config.RoleGitHub{Enabled: &off}}},
 		},
 	}
 	for _, tc := range []struct {
 		entry      config.MCPServer
 		key, bound string
 	}{
-		{remote("digitalocean", "https://mcp.digitalocean.com/mcp"), "Authorization",
-			"Bearer ${" + envref.SealedName("digitalocean", "TOKEN", "sre") + "}"},
+		{stdio("gitlab", "glab", "mcp", "serve"), "GITLAB_TOKEN", "${" + envref.SealedName("gitlab", "TOKEN", "sre") + "}"},
 		{declared, "GH_TOKEN", "${" + envref.SealedName("github", "APP_TOKEN", "sre") + "}"},
 	} {
 		got := cfg.SeatToolEnv(&tc.entry, "sre")
@@ -271,7 +268,7 @@ func TestASeatsBlockForAnUnsavedEntryIsTheOneItsSaveBinds(t *testing.T) {
 			t.Errorf("%s: a seat that is off was bound: %v", tc.entry.Name, got)
 		}
 	}
-	if got := cfg.SeatToolEnv(new(remote("digitalocean", "https://mcp.digitalocean.com/mcp")), "sre"); got["X-Team"] != "edge" {
+	if got := cfg.SeatToolEnv(new(stdio("gitlab", "glab", "mcp", "serve")), "sre"); got["GITLAB_HOST"] != "gitlab.example.com" {
 		t.Errorf("the seat's own value was dropped: %v", got)
 	}
 	if len(cfg.MCPServers) != 0 {

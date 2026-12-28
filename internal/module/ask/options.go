@@ -13,6 +13,14 @@ import (
 // form open.
 const optionsWithin = time.Minute
 
+// OptionsQuestion asks what an agent can be given.
+type OptionsQuestion struct {
+	Question
+
+	// Agents are those to look as, for a program that does ([module.Program.AsAgents]).
+	Agents []Agent `json:"agents,omitempty"`
+}
+
 // OptionsAnswer is what an agent can be given now.
 type OptionsAnswer struct {
 	// Levels are the ones that can't be given, where the file has the levels, and
@@ -25,6 +33,9 @@ type OptionsAnswer struct {
 	// what one may name. None is what the scope has.
 	Grants     []GrantOffer `json:"grants,omitempty"`
 	GrantScope []string     `json:"grant_scope,omitempty"`
+
+	// Spend is the accounts whose spending the company may limit, where the file has spend.
+	Spend []SpendAccount `json:"spend,omitempty"`
 
 	// Where is the page a person acts on at the vendor, and VendorAccount what the
 	// company is called there.
@@ -96,19 +107,28 @@ type GrantOffer struct {
 }
 
 // Offer has the program say what an agent can be given now. A vendor that won't say is
-// a [*Refused].
+// a [*Refused], and [ErrNobody] is that there is nobody to look as.
+//
+// WHERE ONE AGENT'S ACCOUNT COULD NOT BE READ, the scope may have more than is listed.
 func (a *Asker) Offer(ctx context.Context) (*OptionsAnswer, error) {
-	may := allowed{within: shareOf(ctx, optionsWithin)}
-	asked, err := a.question(ctx, DoOptions, may.within)
+	may, as, all, err := a.looks(ctx, shareOf(ctx, optionsWithin))
 	if err != nil {
 		return nil, err
 	}
+	question, err := a.question(ctx, DoOptions, may.within)
+	if err != nil {
+		return nil, err
+	}
+	asked := OptionsQuestion{Question: question, Agents: as}
 	answer := &OptionsAnswer{}
 	if err := a.ask(ctx, DoOptions, may, asked, answer); err != nil {
 		return nil, err
 	}
 	if answer.Refused != nil {
 		return nil, answer.Refused
+	}
+	if answer.Scope != nil && !all {
+		answer.Scope.Open = true
 	}
 	return answer, nil
 }
@@ -130,6 +150,9 @@ func (o *OptionsAnswer) judge(d *module.Definition) error {
 		if err := o.Scope.judge(); err != nil {
 			return err
 		}
+	}
+	if err := o.judgeSpend(d); err != nil {
+		return err
 	}
 	if len(o.Grants) > 0 && d.Grantable() == nil {
 		return errors.New("has grants, and the definition has none")

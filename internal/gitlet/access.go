@@ -583,10 +583,10 @@ func (k WriteCeilingKind) Valid() bool { return slices.Contains(WriteCeilingKind
 // seat's grant's chart and row, never the turn's node, which would keep writing
 // for a colleague a later activation shut out ([JudgeRead]'s rule).
 //
-// No ceiling is a write for its seat alone or a person's. Whoever woke the turn
-// steers the seat's own work ([Grant.OwnWork], ceilingLifecycleRefusal,
-// [WriteCeiling.changeRefusal]); a repository's visibility, owner, archive,
-// delete, restore or rename never is, as sharing an artifact is not.
+// No ceiling is a write for its seat alone, a person's or an outsider's. Whoever woke
+// the turn steers the seat's own work ([Grant.OwnWork], ceilingLifecycleRefusal,
+// [WriteCeiling.changeRefusal]); a repository's visibility, owner, archive, delete,
+// restore or rename never is, as sharing an artifact is not.
 type WriteCeiling struct {
 	Kind WriteCeilingKind `json:"kind"`
 	// Seat is a [WriteCeilingSeat] ceiling's colleague, by handle; "" for
@@ -618,13 +618,13 @@ func (c WriteCeiling) invalid(asker Principal) string {
 // writtenForInvalid is why a request asker makes may not state f as whom it is
 // made for (ADR-0109), or nil, held by every node's Validate ([refusedCarrier]).
 //
-//   - first, a kind or app unknown here is a newer build's, never malformed:
-//     [unknownToThisBuild] answers it as on the wire, asking a node that knows;
+//   - first, a kind or app unknown here is a newer build's ([unknownToThisBuild]);
 //   - an agent's request states a carrier or nobody, any other carries nobody,
 //     and only a seat's carrier pins its grants, expanded, each once
 //     ([Principal.WriterKind], [types.WrittenFor.For], [types.ErrPinInvalid]);
-//   - a carrier is a seat's handle, or a machine login (iam.ValidLoginFor) with
-//     its turn's apps, known and distinct, so at most [MaxCarrierBytes];
+//   - a carrier is a seat's handle, a machine login (iam.ValidLoginFor) with its
+//     turn's apps, known and distinct, or an outsider's email thread, so at most
+//     [MaxCarrierBytes];
 //   - never a stranger's (ADR-0110), nor a credential's naming no app, which
 //     every reader takes for one (internal/agent/builtin's credentialCeiling).
 func writtenForInvalid(asker Principal, f types.WrittenFor) error {
@@ -670,12 +670,22 @@ func writtenForInvalid(asker Principal, f types.WrittenFor) error {
 			}
 		}
 		return nil
+	case types.WorkingForOutsider:
+		switch {
+		case !carrier.IsOutsiders():
+			return errors.New("written_for.login: an outsider is named by the email thread they wrote in, and " +
+				"this carrier names none")
+		case carrier.Seat != "" || len(carrier.Apps) > 0:
+			return errors.New("written_for: an outsider's carrier names their email thread alone, with no seat " +
+				"and no app")
+		}
+		return nil
 	case types.WorkingForStranger:
 		return errors.New("written_for: no code write is made for a stranger: the turn's own gate refuses " +
 			"every code tool to whoever the company does not know (ADR-0110)")
 	}
 	return errors.New("written_for.kind: a carrier names whom a write is made for by its kind, and this one " +
-		"names none: a code write is made for a seat or a credential")
+		"names none: a code write is made for a seat, a credential or an outsider who wrote an email")
 }
 
 // writtenForUnder is [writtenForInvalid] of a request a ceiling rides on (a
@@ -683,9 +693,9 @@ func writtenForInvalid(asker Principal, f types.WrittenFor) error {
 // held to c (nil for none). The engine composes both from one bound ceiling
 // (internal/agent/builtin's writeCaller, writtenForTurn); a write whose two
 // disagreed would be decided for one requester and wake another's turns. A
-// colleague seat's carrier pairs with its ceiling, a credential's with
-// nobody's, a person's seat with none ([WriteCeiling]); a nil carrier, an older
-// build's ([ChangeProposal.UnmarshalJSONFrom]), is held to none (ADR-0109's
+// colleague seat's carrier pairs with its ceiling, a credential's with nobody's,
+// a person's seat and an outsider with none ([WriteCeiling]); a nil carrier, an
+// older build's ([ChangeProposal.UnmarshalJSONFrom]), is held to none (ADR-0109's
 // roll). Only roster, the deciding chart (nil in a Validate), tells a person's
 // seat from a colleague's; a seat it does not place is held as a colleague's,
 // lest its write escape its ceiling, and its refusal says the chart does not
@@ -696,6 +706,13 @@ func writtenForUnder(asker Principal, f types.WrittenFor, c *WriteCeiling, roste
 	}
 	carrier := f.Carrier()
 	if carrier == nil {
+		return nil
+	}
+	if carrier.Kind == types.WorkingForOutsider {
+		if c != nil {
+			return errors.New("written_for: an outsider who wrote an email bounds nothing (ADR-0109), so a write " +
+				"made for one carries no ceiling, and this one carries one")
+		}
 		return nil
 	}
 	var seat RosterSeat

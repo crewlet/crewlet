@@ -89,7 +89,9 @@ packages. It then runs `make test-capture`: internal/flock's pin cases, a
 harness's output capture cases, internal/sockcount's and internal/machine's
 suites, a direct job's supervisor, a session store's rebuild held to its limits
 and the note helper's renames, which rest on darwin calls no Linux job makes,
-and internal/module/host's suite, whose worker has none of its Linux walls there.
+and the suites of internal/module/host, whose worker has none of its Linux walls
+there, of internal/walled, which holds those walls, and of
+internal/email/mailserver, which opens no email without them.
 
 **What fetching Chromium takes**: `curl`, `unzip` and the same SHA-256 tool;
 `zip` for `make chromium-test` (the recipe's own suite, in `make check`); and on

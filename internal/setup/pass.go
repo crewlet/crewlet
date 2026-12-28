@@ -50,8 +50,8 @@ type Pass interface {
 // OPTIONAL: membership is whether this engine PUT something at the surface, so
 // a kind that gains a read-only pass gains one without a teardown (Slack, whose
 // apps are made from the command line, has no pass at all). A webhook is not
-// what decides it: Scaleway's withdraws none yet deletes an IAM application
-// with its policy and key, which is destructive too. A type assertion asks, keeping each app's
+// what decides it: GitLab's may withdraw none yet deletes the agents'
+// accounts, which is destructive too. A type assertion asks, keeping each app's
 // answer in its own package rather than in a list here.
 type Teardowner interface {
 	Pass

@@ -445,6 +445,36 @@ func TestASetupFileWhoseSecretIsEmptyIsTheRunsGap(t *testing.T) {
 	}
 }
 
+// githubRunDoc is a company whose SRE agent is on at GitHub.
+const githubRunDoc = `
+name: Acme
+providers:
+  sandbox: {fake: true}
+  llm:
+    zulu:
+      model: claude-sonnet-5
+integrations:
+  github:
+    enabled: true
+    webhook_secret: "${GITHUB_WEBHOOK_SECRET}"
+    provisioning:
+      org: acme
+roles:
+  - name: SRE
+    handle: sre
+    llm: zulu
+    integrations:
+      github:
+        enabled: true
+        repos: [acme/backend]
+        app_id: 101
+        app_slug: acme-sre
+        installation_id: 9001
+        private_key: "${GITHUB_APP_KEY_SRE}"
+        permissions:
+          contents: write
+`
+
 // AN INTEGRATION'S BOX DEFAULTS SIT BELOW EVERY LAYER A PERSON WRITES, and
 // apart from the run's own: a setup step, the seat's own env and the agent's
 // identity each keep a name, the rest are returned for the launch to lay
@@ -452,15 +482,15 @@ func TestASetupFileWhoseSecretIsEmptyIsTheRunsGap(t *testing.T) {
 // out and said, never holding the run.
 func TestBoxDefaultsSitBelowEveryLayerAPersonWrites(t *testing.T) {
 	t.Parallel()
-	c := specCompany(t, digitaloceanRunDoc)
+	c := specCompany(t, githubRunDoc)
 	seat := c.Org.AgentSeatByHandle("sre")
 	e := &Engine{}
 	defaults := []seataccess.BoxDefault{
-		{Kind: integration.KindDigitalOcean, Env: "CLI_ORG", Value: seataccess.BoxRef("org-1")},
-		{Kind: integration.KindDigitalOcean, Env: "CLI_PROJECT", Value: seataccess.BoxRef("project-1")},
-		{Kind: integration.KindDigitalOcean, Env: "CLI_ZONE", Value: seataccess.BoxRef("fr-par-1")},
-		{Kind: integration.KindDigitalOcean, Env: "CREWLET_AGENT_HANDLE", Value: seataccess.BoxRef("impostor")},
-		{Kind: integration.KindDigitalOcean, Env: "CLI_UNSET", Value: seataccess.BoxRef("${NOBODY_SETS_THIS}")},
+		{Kind: integration.KindGitHub, Env: "CLI_ORG", Value: seataccess.BoxRef("org-1")},
+		{Kind: integration.KindGitHub, Env: "CLI_PROJECT", Value: seataccess.BoxRef("project-1")},
+		{Kind: integration.KindGitHub, Env: "CLI_ZONE", Value: seataccess.BoxRef("fr-par-1")},
+		{Kind: integration.KindGitHub, Env: "CREWLET_AGENT_HANDLE", Value: seataccess.BoxRef("impostor")},
+		{Kind: integration.KindGitHub, Env: "CLI_UNSET", Value: seataccess.BoxRef("${NOBODY_SETS_THIS}")},
 	}
 	step := []sandbox.SetupStep{{Name: "tools", Env: map[string]string{"CLI_PROJECT": "from-step"}}}
 	run := launchEnvironment(t.Context(), e, c, seat,
@@ -481,7 +511,7 @@ func TestBoxDefaultsSitBelowEveryLayerAPersonWrites(t *testing.T) {
 	if run.gap != nil {
 		t.Errorf("an unresolved default held the run: %+v", run.gap)
 	}
-	if !slices.Contains(run.facted, "integrations.digitalocean") {
+	if !slices.Contains(run.facted, "integrations.github") {
 		t.Errorf("the unresolved default is not said: facted = %v", run.facted)
 	}
 	if slices.Contains(run.secrets, "org-1") {

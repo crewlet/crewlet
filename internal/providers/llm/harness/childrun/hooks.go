@@ -41,6 +41,10 @@ type Hooks struct {
 	punch func(f *os.File, off, n int64) error
 	// pinned is [flock.Pinned].
 	pinned func(probe *os.File) (bool, error)
+	// kill is what ends a child's group: [procgroup.Kill].
+	kill func(pid int) error
+	// waited runs once a child has exited and was reaped.
+	waited func()
 	// betweenOpens runs between a file capture's two opens, with its path.
 	betweenOpens func(path string)
 }

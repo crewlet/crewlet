@@ -17,9 +17,10 @@
 // Each route is mounted through [authz.Router]: the listings and a pass's
 // record are `setup.read`, and every route that changes the company is
 // `setup.connect`, which asks a recent proof — both admin's (ADR-0033). A route
-// that SEALS a credential asks `secrets.write` on top — a submission carrying a secret field, a
-// provisioning pass (which is handed a sink that mints and seals), and a
-// GitHub App (whose private key is sealed on the return) — because this
+// that SEALS a credential asks `secrets.write` on top — a submission carrying a
+// secret field, a provisioning pass (which is handed a sink that mints and
+// seals), a GitHub App (whose private key is sealed on the return), and a
+// person's trip to an app (whose way back seals what they bring) — because this
 // surface performs no write of its own: the credential goes through the store
 // /secrets serves, and a caller who could not write it there must not be
 // able to write it here. The pattern cannot see whether a submission carries
@@ -133,7 +134,6 @@ import (
 	"github.com/crewlet/crewlet/internal/admob"
 	"github.com/crewlet/crewlet/internal/adsense"
 	"github.com/crewlet/crewlet/internal/appleads"
-	"github.com/crewlet/crewlet/internal/appstoreconnect"
 	"github.com/crewlet/crewlet/internal/metaads"
 	"github.com/crewlet/crewlet/internal/module/connection"
 
@@ -142,6 +142,7 @@ import (
 	"github.com/crewlet/crewlet/internal/api/configapi"
 	"github.com/crewlet/crewlet/internal/api/httpjson"
 	"github.com/crewlet/crewlet/internal/api/operator"
+	"github.com/crewlet/crewlet/internal/api/trips"
 	"github.com/crewlet/crewlet/internal/atlassian"
 	"github.com/crewlet/crewlet/internal/authz"
 	awsint "github.com/crewlet/crewlet/internal/aws"
@@ -149,7 +150,6 @@ import (
 	"github.com/crewlet/crewlet/internal/confluence"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/costlimit"
-	"github.com/crewlet/crewlet/internal/digitalocean"
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/github"
 	"github.com/crewlet/crewlet/internal/googleads"
@@ -164,7 +164,6 @@ import (
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/plainjson"
 	"github.com/crewlet/crewlet/internal/provision"
-	"github.com/crewlet/crewlet/internal/scaleway"
 	"github.com/crewlet/crewlet/internal/searchconsole"
 	"github.com/crewlet/crewlet/internal/secrets"
 	"github.com/crewlet/crewlet/internal/setup"
@@ -236,6 +235,12 @@ type Options struct {
 	// address still has the key that would hold one.
 	WebhookBaseKey string
 
+	// ExternalBase is where a person reaches this deployment, without its trailing
+	// slash ([config.API.ExternalBase]): an app sends them back there from a trip
+	// (package trips). Empty is a deployment that does not say, from which nobody
+	// sets out.
+	ExternalBase string
+
 	// Passes are the third-party apps this build can provision over the API.
 	Passes *setup.Runner
 
@@ -278,7 +283,7 @@ type Options struct {
 	// (consent.go). Nil answers those routes 501.
 	Consents ConsentSignIns
 
-	// StateCipher seals the GitHub App state and MUST be the fleet's own
+	// StateCipher seals the GitHub App state and a trip's, and MUST be the fleet's own
 	// keyring, the same on every node: where the begin and the callback land on
 	// different nodes, any other refuses every completion. Required; config
 	// refuses to serve the API without `secrets.keys`. A per-process fallback
@@ -307,8 +312,8 @@ type Options struct {
 	// Now is injectable so a test can pin a secret row's timestamp.
 	Now func() time.Time
 
-	// FleetTime is the fleet's time, which a GitHub App creation's state is
-	// stamped and judged on, as a seat's grants are minted and judged: the
+	// FleetTime is the fleet's time, which the state of a GitHub App's creation and of a
+	// trip is stamped and judged on, as a seat's grants are minted and judged: the
 	// callback may land on another node, and every node honours a grant to
 	// the same instant (the engine's FleetTime).
 	FleetTime fleettime.Clock
@@ -346,6 +351,7 @@ type Service struct {
 	clock   func() time.Time
 	fleet   fleettime.Clock
 	appFlow *AppFlow
+	trips   *trips.Pages
 	// stepChecks is the node's budget for one requirement's check.
 	stepChecks *costlimit.Limiter
 
@@ -433,7 +439,11 @@ func New(opts Options) (*Service, error) {
 	// Built here, not attached afterwards: no window in which the begin route
 	// has a service with no flow to validate the state it would mint.
 	s.appFlow = newAppFlow(s, opts.StateCipher, opts.StateClaims)
-	return s, nil
+	var err error
+	s.trips, err = trips.New(trips.Options{
+		Leg: s.leg, Cipher: opts.StateCipher, Claims: opts.StateClaims, FleetTime: opts.FleetTime, Guard: s.guard, Base: opts.ExternalBase,
+	})
+	return s, err
 }
 
 // Routes registers the surface.
@@ -529,14 +539,18 @@ func (s *Service) Routes(mux authz.Mux) error {
 		authz.EffectCreates, s.accessInstall)
 	// A credential a person created at the vendor, checked and sealed for one
 	// agent.
-	post("POST /setup/integrations/{kind}/access/seats/{handle}/{lane}/credential",
-		authz.EffectRewrites, s.accessCredential)
 	// An agent's own identity at the vendor (accessidentity.go): kept, or given
 	// up for the company's. Each may seal or clear a credential.
 	post("POST /setup/integrations/{kind}/access/seats/{handle}/{lane}/identity",
 		authz.EffectRewrites, s.accessIdentity)
 	mount("DELETE /setup/integrations/{kind}/access/seats/{handle}/{lane}/identity", authz.ActionSetupConnect,
 		s.accessIdentity)
+	// A trip to the app for an agent's account (accesstrip.go). Its two pages judge
+	// for themselves who is on them, so the guard leaves them alone.
+	post("POST /setup/integrations/{kind}/access/seats/{handle}/{lane}/trip",
+		authz.EffectCreates, s.accessTrip)
+	mux.Handle("GET "+auth.TripStart("{connection}"), http.HandlerFunc(s.trips.Go))
+	mux.Handle("GET "+auth.TripLanding("{connection}"), http.HandlerFunc(s.trips.Land))
 	// The SSH servers (ssh.go). A scan dials an address an administrator typed,
 	// so it is the connect verb, reading; a server's fields are a revision; the
 	// setup is a read of what it renders.
@@ -1001,13 +1015,6 @@ func (s *Service) stateOf(company *config.Company, roster *org.Organization, kin
 		reqs = metaads.Requirements(block, s.resolve)
 		configured = block != nil
 		enabled = block.GrowthEnabled()
-	case integration.KindAppStoreConnect:
-		// No roster: no seat holds a key (ADR-0170).
-		block := company.Integrations.AppStoreConnect
-		guide = appstoreconnect.Guide()
-		reqs = appstoreconnect.Requirements(block, s.resolve)
-		configured = block != nil
-		enabled = block.GrowthEnabled()
 	case integration.KindAppleAds:
 		// No roster: no seat holds a key (ADR-0170).
 		block := company.Integrations.AppleAds
@@ -1015,31 +1022,16 @@ func (s *Service) stateOf(company *config.Company, roster *org.Organization, kin
 		reqs = appleads.Requirements(block, s.resolve)
 		configured = block != nil
 		enabled = block.GrowthEnabled()
-	case integration.KindDigitalOcean:
-		// No roster: no seat names its token in the document; each is on the
-		// Agents tab from the access ledger.
-		block := company.Integrations.DigitalOcean
-		guide = digitalocean.Guide()
-		reqs = digitalocean.Requirements(block, s.resolve)
-		configured = block != nil
-		enabled = block != nil && block.Enabled
-	case integration.KindScaleway:
-		// No roster, as for DigitalOcean; the key reaches the agent through the
-		// engine's own sealed names.
-		block := company.Integrations.Scaleway
-		guide = scaleway.Guide()
-		reqs = scaleway.Requirements(block, s.resolve)
-		configured = block != nil
-		enabled = block != nil && block.Enabled
 	case integration.KindAWS:
-		// No roster, as for DigitalOcean.
+		// No roster: no seat names its session in the document, which is issued
+		// at use.
 		block := company.Integrations.AWS
 		guide = awsint.Guide()
 		reqs = awsint.Requirements(block, company.Name, s.resolve)
 		configured = block != nil
 		enabled = block != nil && block.Enabled
 	case integration.KindGoogleCloud:
-		// No roster, as for DigitalOcean; the token is issued at use, never named
+		// No roster, as for AWS; the token is issued at use, never named
 		// in the document.
 		block := company.Integrations.GoogleCloud
 		guide = googlecloud.Guide()
@@ -1128,7 +1120,7 @@ func (s *Service) stateOf(company *config.Company, roster *org.Organization, kin
 		guide, reqs = c.Guide(), c.Requirements("", s.resolve)
 		seats = s.moduleSeats(roster, c)
 		configured, enabled = c.Made, c.Made
-		inbound = c.Pasted()
+		inbound = c.Pasted("")
 		of = &ModuleState{
 			Name: c.Installed, Version: c.Module.Version, Title: c.Module.Title, Category: c.Module.Category,
 			Announce: c.Announce("", s.resolve), Kept: c.Kept("", s.resolve), of: c,

@@ -204,6 +204,9 @@ type surface struct {
 	// from, a fake a case scripts.
 	access *fakeAccess
 
+	// claims is where the states that go through a vendor are kept.
+	claims *gatedClaims
+
 	// onAtlas is what the desk's connection has on the atlas, and atlasDown that
 	// nobody can read it.
 	onAtlas   connection.OnAtlas
@@ -310,8 +313,8 @@ func newConfigSurface(t *testing.T, writers ...string) configFixture {
 		},
 		CompanyWriters: writers, Node: thisNode,
 		Modules: moduletest.Packages{moduletest.Digest: moduletest.Desk, postedDigest: posted, companysOnlyDigest: companysOnly,
-			robotsDigest: moduletest.Robots, levelledDigest: levelled, pagedDigest: paged, endingDigest: ending,
-			programmedDigest: programmed, registeredDigest: registered},
+			robotsDigest: moduletest.Robots, visitsDigest: moduletest.Visits(), levelledDigest: levelled, pagedDigest: paged, endingDigest: ending,
+			programmedDigest: programmed, registeredDigest: registered, appsDigest: moduletest.Apps()},
 		Now: func() time.Time { return pinned },
 	})
 	if err != nil {
@@ -333,6 +336,23 @@ func newConfigSurface(t *testing.T, writers ...string) configFixture {
 // refuses every writing pass, and a helper that filled the field in would make
 // that case unreachable.
 const fixtureWebhookBase = "https://engine.example.com"
+
+// fixtureExternalBase is where a person reaches a deployment that has
+// [fixtureWebhookBase]: another address, so one taken for the other shows.
+const fixtureExternalBase = "https://crewlet.example.com"
+
+// gatedClaims is a fleet's claims, which a case can take down.
+type gatedClaims struct {
+	*coordmemory.Fleet
+	down atomic.Bool
+}
+
+func (c *gatedClaims) ClaimSpend(ctx context.Context, key string, ttl time.Duration) (bool, error) {
+	if c.down.Load() {
+		return false, fmt.Errorf("%w: no leader", coord.ErrUnavailable)
+	}
+	return c.Fleet.ClaimSpend(ctx, key, ttl)
+}
 
 // oneListener is the Tier A key a one-listener deployment's vendor address
 // is read from.
@@ -504,10 +524,14 @@ func buildSurface(t *testing.T, apps map[string]string, webhookBase, webhookBase
 		mux: http.NewServeMux(), config: cfg, vault: v, configs: fixture.db.Configs(),
 		cipher: fixture.cipher, plane: fixture.plane, gate: fixture.gate,
 		status: &statusStore{}, webhookBase: webhookBase, webhookBaseKey: webhookBaseKey,
-		access: &fakeAccess{},
+		access: &fakeAccess{}, claims: &gatedClaims{Fleet: coordmemory.NewFleet()},
+	}
+	externalBase := ""
+	if webhookBase != "" {
+		externalBase = fixtureExternalBase
 	}
 	s.setup = newService(t, setupapi.Options{
-		Config: cfg, Secrets: v, Access: s.access,
+		Config: cfg, Secrets: v, Access: s.access, StateClaims: s.claims, ExternalBase: externalBase,
 		OnAtlas: func(_ context.Context, c *connection.Connection) (connection.OnAtlas, error) {
 			if s.atlasDown || c.Name != "desk" {
 				return nil, errors.New("the atlas is catching up")

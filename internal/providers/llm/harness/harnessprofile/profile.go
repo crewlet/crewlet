@@ -1021,6 +1021,15 @@ type Profile struct {
 	// no model. Empty for every other harness, whose first start is as any.
 	PrepareArgs []string `yaml:"prepare_args,omitempty"`
 
+	// ProviderNamesArgs run [ProviderNamesScript], its path and the names after
+	// them, for a harness that knows a provider by several names: a call on the
+	// host whose settings use one this build does not know asks whose it is.
+	ProviderNamesArgs []string `yaml:"provider_names_args,omitempty"`
+
+	// ProviderArgs name a call's provider on its command, {provider} substituted, where the call
+	// says one ([HostSignIn.Says]).
+	ProviderArgs []string `yaml:"provider_args,omitempty"`
+
 	// CompleteArgs is the argv of one completion, before ModelArgs and
 	// before the prompt. Lists replace wholesale on override: merging two
 	// argvs element-wise yields a command line neither side wrote.
@@ -1472,6 +1481,10 @@ type Profile struct {
 	// ToolsOff is how the run is left with NO tool of its own, by construction
 	// in its argv, or nil where no measured way exists ([ToolsOff]).
 	ToolsOff *ToolsOff `yaml:"tools_off,omitempty"`
+
+	// Boxed is how the harness runs with its own tools in a closed box, or nil where
+	// no measured way exists ([Boxed]).
+	Boxed *Boxed `yaml:"boxed,omitempty"`
 
 	// SeedFiles are settings files written before a call, for vendors taking
 	// tool policy from a file ([SeedFile]).
@@ -2140,6 +2153,7 @@ func (p *Profile) problems() []string {
 	p.validateHostTools(add)
 	p.validateHostSettings(add)
 	p.validateToolsOff(add)
+	p.validateBoxed(add)
 	p.validateImageInput(add)
 	for i, f := range p.SeedFiles {
 		if strings.TrimSpace(f.Path) == "" {

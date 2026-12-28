@@ -1,0 +1,43 @@
+⟦subject⟧ 🌷 Bulbs, lights and a small present
+
+⟦text⟧
+⟦hidden, not shown: Bulbs, lights and a small present⟧
+⟦picture: Example Garden⟧ ⟦link 1: https://click.news.example.com/ls/click?upn=u001.8Zl2QxkZ-2BqYfK3&p=1⟧
+Winter is here
+
+All bulbs are 20 % off until Sunday.
+
+⟦hidden, not shown: Tap to call the shop.⟧
+Shop now ⟦link 1⟧
+
+You get this because you signed up at www.example-garden.example.com ⟦link 2: https://click.news.example.com/ls/click?upn=u001.site⟧.
+
+Unsubscribe ⟦link 3: https://click.news.example.com/unsubscribe?u=77⟧ | View in browser ⟦link 4: https://news.example.com/2026/12⟧
+
+=====
+{
+  "header": {
+    "message_id": "8Zl2QxkZTqYfK3@geopod-ismtpd-12",
+    "date": "2026-12-05T07:00:11Z",
+    "subject": "🌷 Bulbs, lights and a small present",
+    "to": [
+      {
+        "address": "press@agents.example.com"
+      }
+    ],
+    "list_id": "Example Garden news \u003cgarden.news.example.com\u003e",
+    "list_unsubscribe": "\u003chttps://click.news.example.com/unsubscribe?u=77\u003e"
+  },
+  "signs": [
+    {
+      "kind": "hidden_not_shown",
+      "count": 2,
+      "example": "Bulbs, lights and a small present"
+    },
+    {
+      "kind": "parts_contradict",
+      "count": 1,
+      "example": "message html which your program can show please open instead"
+    }
+  ]
+}

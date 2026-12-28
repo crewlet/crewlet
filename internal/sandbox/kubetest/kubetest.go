@@ -4,7 +4,8 @@
 // finalizers that hold a deleted pod until [Cluster.Release], a delete's UID
 // precondition, dry runs that store nothing, watches that answer each change,
 // the namespace's quotas and what is taken of them, the resource metrics API's
-// pod metrics, and the API server's clock. Its kubelet marks a pod ready as it is
+// pod metrics, and the API server's clock. A caller whose context is done gets
+// nothing of a pod ([heeding]). Its kubelet marks a pod ready as it is
 // made ([Cluster.OnPod]), one mounting a claim once the scheduler has placed it.
 // Every verb on a Secret is refused: the engine has no use for one here. Claims,
 // nodes and storage classes are claims.go's: binding at a claim's first pod, the
@@ -12,7 +13,8 @@
 //
 // An exec runs the real command in /bin/sh on this machine, under the pod's
 // own reaper (reaper.go), with the box's paths ([sandbox.DefaultHome],
-// [sandbox.KubeBoxStateDir]) moved under a directory of the pod's own.
+// [sandbox.KubeBoxStateDir]) moved under a directory of the pod's own, and so
+// does the pod's own process where it does more than sleep ([Cluster.play]).
 // Every exec's argv is recorded, and a pod that ended takes none.
 package kubetest
 
@@ -82,6 +84,7 @@ type Cluster struct {
 	t    testing.TB
 	root string
 	api  *sandbox.KubeAPI
+	core *fake.Clientset
 
 	mu         sync.Mutex
 	now        time.Time
@@ -123,6 +126,7 @@ func New(t testing.TB) *Cluster {
 		claims: newClaimState(),
 	}
 	core := fake.NewClientset()
+	c.core = core
 	core.PrependReactor("*", "pods", c.failingFirst(c.podReaction))
 	core.PrependReactor("*", "secrets", func(action k8stesting.Action) (bool, runtime.Object, error) {
 		return true, nil, apierrors.NewForbidden(corev1.Resource("secrets"), "",
@@ -134,13 +138,16 @@ func New(t testing.TB) *Cluster {
 	core.PrependWatchReactor("pods", c.watchReaction)
 	metrics := metricsfake.NewSimpleClientset()
 	metrics.PrependReactor("list", "pods", c.metricsReaction)
-	c.api = &sandbox.KubeAPI{Core: core, Metrics: metrics, Exec: c.exec, Clock: c.Now}
+	c.api = &sandbox.KubeAPI{Core: heeding{core}, Metrics: metrics, Exec: c.exec, Clock: c.Now}
 	t.Cleanup(c.stop)
 	return c
 }
 
 // API is the cluster as the kubernetes cell reaches one.
 func (c *Cluster) API() *sandbox.KubeAPI { return c.api }
+
+// Clientset is what answers the cluster's core API, for a case to answer a call before it.
+func (c *Cluster) Clientset() *fake.Clientset { return c.core }
 
 func (c *Cluster) stop() {
 	c.mu.Lock()
@@ -199,6 +206,7 @@ func (c *Cluster) SetPod(name string, change func(*corev1.Pod)) {
 // Ready marks the pod named name running and ready, started now where it had
 // not started, as its kubelet does.
 func (c *Cluster) Ready(name string) {
+	c.play(name)
 	c.SetPod(name, func(p *corev1.Pod) {
 		now := metav1.NewTime(c.clockLocked())
 		p.Status.Phase, p.Status.PodIP = corev1.PodRunning, "10.0.0.1"
@@ -206,6 +214,43 @@ func (c *Cluster) Ready(name string) {
 			LastTransitionTime: now}}
 		if p.Status.StartTime == nil {
 			p.Status.StartTime = &now
+		}
+	})
+}
+
+// play runs the pod named name's own process, whose end is the pod's. One that only
+// sleeps out its deadline, as an agent's box's does, is not run.
+func (c *Cluster) play(name string) {
+	c.mu.Lock()
+	p, held := c.pods[name]
+	var argv []string
+	var r *reaperConn
+	var err error
+	if held && c.reapers[name] == nil && len(p.Spec.Containers) > 0 {
+		argv = slices.Clone(p.Spec.Containers[0].Command)
+	}
+	if len(argv) == 0 || argv[0] == "sleep" {
+		c.mu.Unlock()
+		return
+	}
+	r, err = c.reaperLocked(name)
+	c.mu.Unlock()
+	if err != nil {
+		c.t.Errorf("kubetest: pod %s: %v", name, err)
+		return
+	}
+	moved := strings.NewReplacer(c.moves(name)...)
+	for i := range argv {
+		argv[i] = moved.Replace(argv[i])
+	}
+	c.hooks.Go(func() {
+		code, err := c.start(context.Background(), name, r, argv, strings.NewReader(""), io.Discard, io.Discard)
+		switch {
+		case err != nil: // THE POD ENDED FIRST, and its process with it.
+		case code == 0:
+			c.End(name, corev1.PodSucceeded, "Completed")
+		default:
+			c.End(name, corev1.PodFailed, "Error")
 		}
 	})
 }
@@ -849,7 +894,13 @@ func (c *Cluster) spawn(ctx context.Context, pod string, r *reaperConn, argv []s
 		return 0, err
 	}
 	script = fmt.Sprintf("%d\n%s", strings.Count(script, "\n"), script)
+	return c.start(ctx, pod, r, argv, io.MultiReader(strings.NewReader(script), in), stdout, stderr)
+}
 
+// start runs argv in pod under r, and answers how it ended. An error is a process that did not
+// run to its end: its pod ended, or ctx did, which leaves it running.
+func (c *Cluster) start(ctx context.Context, pod string, r *reaperConn, argv []string, stdin io.Reader,
+	stdout, stderr io.Writer) (int, error) {
 	var pipes [4][2]*os.File // stdin, stdout, stderr, status: [ours, theirs] read/write as each needs
 	for i := range pipes {
 		rd, wr, pipeErr := os.Pipe()
@@ -872,7 +923,7 @@ func (c *Cluster) spawn(ctx context.Context, pod string, r *reaperConn, argv []s
 	for i := range pipes {
 		theirs[i] = int(pipes[i][1].Fd())
 	}
-	err = sendSpawn(r.sock, req, theirs)
+	err := sendSpawn(r.sock, req, theirs)
 	for i := range pipes {
 		_ = pipes[i][1].Close()
 	}
@@ -883,8 +934,7 @@ func (c *Cluster) spawn(ctx context.Context, pod string, r *reaperConn, argv []s
 		return 0, fmt.Errorf("kubetest: the pod's container is gone: %w", err)
 	}
 	go func() {
-		_, _ = io.WriteString(pipes[0][0], script)
-		_, _ = io.Copy(pipes[0][0], in)
+		_, _ = io.Copy(pipes[0][0], stdin)
 		_ = pipes[0][0].Close()
 	}()
 	var copies sync.WaitGroup

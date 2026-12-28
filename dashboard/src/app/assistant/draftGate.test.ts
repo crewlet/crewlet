@@ -295,8 +295,6 @@ const NOT_A_DRAFT: Readonly<Record<string, string>> = {
     "modal: the fields of the builder's side sheet and dialogs, the sheet's or the dialog's own until its Apply, Add, Move or Delete records them",
   "routes/settings/AccessDialogs.tsx":
     "modal: a service account, or a person's login, seat and access, saved by its dialog's own write",
-  "routes/settings/integrations/access/HandoffSheet.tsx":
-    "modal: an agent's token pasted in its sheet, a credential and never a draft",
   "routes/worklet/NewProject.tsx": "modal: a new project's owner and key",
   "routes/worklet/NewTask.tsx": "modal: the one sheet every New task opens",
   "routes/worklet/ProjectSettings.tsx":

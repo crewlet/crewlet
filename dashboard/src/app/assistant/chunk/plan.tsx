@@ -12,8 +12,7 @@
  * (ADR-0186), which then folds to a line saying what was recorded. With Let
  * Ask Crewlet do it, the plan runner (`planRunner.ts`) works each step in turn:
  * it asks the app to start a vendor step's scope on the sites the engine
- * named and Ask Crewlet to work it there, saves a key the step downloaded
- * where the plan names, and watches a step it can see done. The run is drawn
+ * named and Ask Crewlet to work it there, and watches a step it can see done. The run is drawn
  * inside its step, and the plan keeps the step under way in view.
  *
  * ONE NEXT ACTION: only the current step shows its body and buttons; the
@@ -61,7 +60,6 @@ import {
   ASSISTANT_PLAN_LABEL_REOPEN,
   ASSISTANT_PLAN_LABEL_RETRY,
   ASSISTANT_PLAN_LABEL_SHOW_FIELD,
-  type AssistantPlanBrowserIdentity,
   type AssistantPlanCard,
   type AssistantPlanMode,
   type AssistantPlanRun,
@@ -89,11 +87,9 @@ import { focusQuietly } from "~/lib/wizardFocus.ts";
 import { hasDesktop, invokeDesktop, isDesktopError } from "~/lib/desktop/desktop.ts";
 import {
   armFile,
-  heldListed,
-  identitySlot,
+  formSlot,
   letGoPlan,
   onHandedFile,
-  onHeldList,
   waitingFile,
   type HandedFile,
 } from "~/lib/desktop/handoff.ts";
@@ -101,7 +97,6 @@ import { endScope, holdScope, type StepUpload } from "~/lib/desktop/scopes.ts";
 import type { CardHandlers } from "./blocks.tsx";
 import { openInApp, type InAppTarget } from "./openInApp.ts";
 import { OutsideCard } from "./outside.tsx";
-import { saveHeldKey } from "./saveKey.ts";
 import { accessApi, refusalWords } from "~/lib/seatAccess/api.ts";
 import {
   answeredAfter,
@@ -116,7 +111,6 @@ import {
   guideAct,
   holdOf,
   isOneShot,
-  leftAuto,
   moveBack,
   movingOn,
   nextSend,
@@ -129,7 +123,6 @@ import {
   noteOut,
   notePresses,
   noteReread,
-  noteSaved,
   noteStopped,
   noteWatching,
   onRunner,
@@ -145,7 +138,6 @@ import {
   readWaitFrom,
   rearm,
   rereadFailedOf,
-  savedHere,
   sawAct,
   sawDone,
   sawDrawn,
@@ -161,7 +153,6 @@ import {
   takingRun,
   tookRun,
   watchDelay,
-  watchedLong,
   watchedOut,
   watchedOutAt,
   watchKey,
@@ -334,12 +325,6 @@ const pressOf = (act: OneShot): string =>
 const takenElsewhere = (press: string): string =>
   `Ask Crewlet started this step in another tab or window. Press ${press} to start it here instead.`;
 
-/**
- * Whether `act` runs only after a press made in this page view: a key's save,
- * since the key is the desktop app's and no record of the plan covers it.
- */
-const needsPress = (act: OneShot): boolean => act.kind === "save_key";
-
 /** Whether `s` is done because its browser run found it already so: drawn as the kit's Already so. */
 const alreadySo = (s: AssistantPlanStep): boolean =>
   s.state === "done" && s.run?.outcome === "already";
@@ -380,23 +365,8 @@ export const RUN_SETTLING = "Reading where the step stands…";
  */
 export type RunPending = false | "reading" | "refused";
 
-/** What a key step says while the app has not said what it holds. */
-const LOOKING = "Looking for the key in the Crewlet app…";
-
-/** What a key step says once the runner saved its key, until the plan reads it done. */
-const keySaved = (identity: AssistantPlanBrowserIdentity): string =>
-  `Saved the key to ${identity.agent} and checking that it works…`;
-
-/** What a saved key's step says while the engine holds its reads: nothing is checking it. */
-const keyKept = (identity: AssistantPlanBrowserIdentity): string =>
-  `Saved the key to ${identity.agent}.`;
-
-/** What a key step the runner cannot do says: no key is held for it. */
-const KEY_MISSING =
-  "The Crewlet app holds no key from the browser step, so add the key on the agent's identity.";
-
 /**
- * How long one phase of a running plan stays drawn at least (a key saving, a
+ * How long one phase of a running plan stays drawn at least (a
  * step done, a check out): long enough to read its short line, so an engine
  * answering faster never skips a phase. It is reading time, not motion, so
  * reduced motion keeps it.
@@ -405,9 +375,8 @@ const PHASE_MS = 700;
 
 /**
  * Where step `into` takes a file a browser step downloads: the slot the file is
- * held in and the page that takes it, from the engine's own binding (the setup
- * field it names, or the agent its identity sheet's link names). Null for a
- * step no browser step uploads into.
+ * held in and the page that takes it, from the engine's own binding (the field of
+ * the company's form or an agent's). Null for a step no browser step uploads into.
  */
 function uploadOf(
   plan: AssistantPlanCard,
@@ -417,13 +386,32 @@ function uploadOf(
   const from = plan.steps.find((s) => s.browser?.upload === into.id);
   const target = into.open ? openInApp(into.open.href) : null;
   if (!from?.browser || !target) return null;
-  const identity = from.browser.identity;
-  const field =
-    from.browser.field ?? (identity ? identitySlot(identity.seat, identity.lane) : undefined);
+  const { field: named, seat } = from.browser;
+  const field = named && formSlot(named, seat);
   const kind = setup ?? from.outside?.integration;
   return field && kind
     ? { kind, field, path: target.path, query: target.query, plan: plan.plan_id, step: into.id }
     : null;
+}
+
+/** What a step asks, in the engine's words or an installed integration's, every sentence of it. */
+function StepWords({ step }: { step: AssistantPlanStep }) {
+  const says = step.says ?? [];
+  return (
+    <>
+      {step.text && <Caption>{step.text}</Caption>}
+      {says.length === 1 && <Caption>{says[0]}</Caption>}
+      {says.length > 1 && (
+        <ol className="plan-card-says">
+          {says.map((line, i) => (
+            <li key={i}>
+              <Caption>{line}</Caption>
+            </li>
+          ))}
+        </ol>
+      )}
+    </>
+  );
 }
 
 /** The file waiting for `slot`'s plan step, read again whenever one is handed over, saved or let go. */
@@ -494,8 +482,7 @@ function phaseOf(p: AssistantPlanCard): string {
 /**
  * Whether answer `next` holds the runner back from what `drawn` lets it do: a
  * new revision, a stop, another way of working the plan, or a step newly held
- * for the person's press. The dashboard alone holds a key's save, so such an
- * answer is never kept waiting behind a phase.
+ * for the person's press. Such an answer is never kept waiting behind a phase.
  */
 function restrains(next: AssistantPlanCard, drawn: AssistantPlanCard): boolean {
   const held = new Set(drawn.steps.filter((s) => s.awaits_press).map((s) => s.id));
@@ -575,9 +562,6 @@ export function Plan({
   // THE BROWSER RUNS that ended unrecorded, by turn: where in the send order
   // the read sent for each went, which an answer to it or later settles.
   const [settleFrom, setSettleFrom] = useState<ReadonlyMap<string, number>>(() => new Map());
-  // LOOKS AT A STEP WHOSE KEY WAS SAVED, not yet read done: once they back
-  // off to a minute apart, the step offers the identity's Open, quietly.
-  const [confirmed, setConfirmed] = useState({ step: "", looks: 0 });
   // WHERE A PRESS SENDS FOCUS outside the step under way, once its button
   // leaves: the recorded way after Change, and Change after a press on the
   // way already recorded. Every other landing is the card's own ([focused]).
@@ -596,7 +580,6 @@ export function Plan({
   const setup = plan.source === "setup" ? (plan.kind ?? "") : null;
   useSyncExternalStore(onRunner, runnerVersion);
   // WHETHER NO KEY HELD IS FINAL: the app said what it holds.
-  const listed = useSyncExternalStore(onHeldList, heldListed);
 
   // A STEP IN THE DESKTOP BROWSER, where the app offers one and the drawer can ask.
   const browsing = on.askInBrowser !== undefined && hasDesktop("browser.begin");
@@ -843,7 +826,7 @@ export function Plan({
       setLocal((was) => (was?.state === "in_progress" ? null : was));
       void reload();
     });
-    // A HANDED FILE SAVED ON ITS PAGE (an agent's key on its identity sheet)
+    // A HANDED FILE SAVED ON ITS PAGE (an agent's key on its form)
     // may have done its step, which the engine reads in place.
     const offHanded = onHandedFile(() => void reload());
     const focus = () => void reload();
@@ -872,12 +855,10 @@ export function Plan({
   }, [rereadAt, readAgain]);
 
   // A STOPPED PLAN, OR ONE THE PERSON WALKS THROUGH, lets go of every file
-  // held for its steps and of this view's press: the runner saves no key on
-  // it, nor on a later Let Ask Crewlet do it without a press here since.
+  // held for its steps.
   useEffect(() => {
     if (!plan.stopped && plan.mode !== "guide") return;
     letGoPlan(plan.plan_id);
-    leftAuto(plan.plan_id);
   }, [plan.stopped, plan.mode, plan.plan_id]);
 
   // A STEP THE ENGINE NOW SAYS IS DONE ends what the drawer was doing to it,
@@ -1268,35 +1249,9 @@ export function Plan({
   }
 
   /**
-   * Save the key the app holds for `step` where the plan names, through the
-   * identity sheet's own save. SAVED, THE STEP STAYS THE RUNNER'S, saying it
-   * saves, until the plan read after the save is drawn: the key is let go
-   * once saved, and the step is done only on the engine's word. The save
-   * began at `began` in the send order, which weighs its refusal ([noteFailed]).
-   */
-  async function saveKey(
-    step: AssistantPlanStep,
-    act: Extract<OneShot, { kind: "save_key" }>,
-    began: number,
-  ) {
-    phaseAt.current = Date.now();
-    noteBusy(plan.plan_id, step.id, `Saving the key to ${act.identity.agent}…`);
-    const outcome = await saveHeldKey(act.file, act.identity, () =>
-      noteSaved(plan.plan_id, step.id),
-    );
-    if (outcome.saved) {
-      await reload();
-    } else {
-      noteFailed(plan.plan_id, step.id, leaseRound(act), began, outcome.said);
-    }
-    noteBusy(plan.plan_id, step.id, null);
-  }
-
-  /**
    * Do the runner's one-shot action on `step`, begun at `began` in the send
    * order. ITS ACT IS OUT UNTIL IT IS UNDER WAY ([noteOut]): the app's
-   * question and a key's save say what they do at once, and the check before
-   * a run, or a question to Ask Crewlet, is out until it is answered, or
+   * question says what it does at once, and the check before a run, or a question to Ask Crewlet, is out until it is answered, or
    * handed back for an answer still running ([handBack]).
    */
   function runAct(step: AssistantPlanStep, act: OneShot, began: number) {
@@ -1308,10 +1263,6 @@ export function Plan({
         return;
       case "check":
         void checkFirst(step, act, began);
-        return;
-      case "save_key":
-        void saveKey(step, act, began);
-        back();
         return;
       // THE RUNNER'S OWN QUESTIONS leave the composer as it is, and move no
       // page: the person's Do it fills the form beside the panel. One the
@@ -1559,7 +1510,7 @@ export function Plan({
       startedOver(plan.plan_id, step.id);
       if (
         (alive.current || atPress) &&
-        claim(plan.plan_id, step.id, waits(step), leaseRound(act), needsPress(act), began)
+        claim(plan.plan_id, step.id, waits(step), leaseRound(act), began)
       ) {
         return claimed(step, act, began, atPress);
       }
@@ -1607,7 +1558,7 @@ export function Plan({
     startedOver(plan.plan_id, step.id);
     if (
       alive.current &&
-      claim(plan.plan_id, step.id, waits(step), leaseRound(act), needsPress(act), began) &&
+      claim(plan.plan_id, step.id, waits(step), leaseRound(act), began) &&
       (await claimed(step, act, began))
     ) {
       await then();
@@ -1664,18 +1615,6 @@ export function Plan({
   /** What the runner says it does on step `s` now, its own line or a run's settling. */
   const lineOf = (s: AssistantPlanStep): string | undefined =>
     busyOf(plan.plan_id, s.id) ?? (settling(s) ? RUN_SETTLING : undefined);
-  const identityOf = (s: AssistantPlanStep) =>
-    plan.steps.find((f) => f.browser?.upload === s.id)?.browser?.identity ?? null;
-  /**
-   * Where the plan saves the key step `s` takes, from the engine's binding
-   * and never a step's words: drawn on the step's row from before the choice,
-   * which covers it (ADR-0186), wherever the plan may save it itself.
-   */
-  const keyTo = (s: AssistantPlanStep): string | undefined => {
-    const id = browsable && mode !== "guide" ? identityOf(s) : null;
-    return id ? `Saves the key to ${id.agent} as its ${id.lane_name} identity` : undefined;
-  };
-  const keys = [...new Set(plan.steps.map(keyTo).filter((k) => k !== undefined))];
   /** The press beginning on a way: the revision it is made on. */
   const notePress = () => {
     pressedOn.current = plan.revision;
@@ -1686,15 +1625,13 @@ export function Plan({
     return {
       goal: setup === null,
       inReach: inReach(s),
+      takesFile: slot !== null,
       held:
         held !== undefined
           ? held
           : slot
             ? waitingFile(slot.kind, slot.field, slot.plan, slot.step)
             : null,
-      identity: identityOf(s),
-      listed,
-      saved: savedHere(plan.plan_id, s.id),
       watchedOut: watchedOut(plan.plan_id, watchKey(s), Date.now()),
       // A CHECK ALREADY LET ITS RUN START where the plan holds the run's claim,
       // whichever view's check it was, or this view took that run, at a press
@@ -1712,11 +1649,6 @@ export function Plan({
     if (running(s)) return "in_progress";
     if (lineOf(s) !== undefined) return "in_progress";
     if (local?.step === s.id) return local.state;
-    // A KEY SAVED HERE, NOT YET READ DONE: Crewlet is confirming it, unless
-    // the engine holds its reads ([readRefused]).
-    if (auto && !plan.stopped && savedHere(plan.plan_id, s.id) && !readHeldOn(plan.plan_id, s.id)) {
-      return "checking";
-    }
     if (APPLYING.has(proposalOf(s)?.state ?? "")) return "in_progress";
     // A WATCHED STEP'S MISS IS ITS WAIT: the runner looks again, so it reads
     // as the step under way, never as failed; a run a check refuted is not.
@@ -1868,10 +1800,10 @@ export function Plan({
       claimedOn(current, oneShot) &&
       !handedBackSince(plan.plan_id, current.id, plan.version ?? 0)
     ) {
-      claim(plan.plan_id, current.id, waits(current), round, needsPress(oneShot));
+      claim(plan.plan_id, current.id, waits(current), round);
       return;
     }
-    if (claim(plan.plan_id, current.id, waits(current), round, needsPress(oneShot))) {
+    if (claim(plan.plan_id, current.id, waits(current), round)) {
       void leased(current, oneShot);
     }
     // `current` and `oneShot` are this render's; the key alone decides an act.
@@ -1879,8 +1811,7 @@ export function Plan({
   }, [actKey, plan.plan_id, recorded]);
   // A WATCHED STEP IS LOOKED AT on its schedule while the person can see it:
   // a step with a check by its check, which reads as checking until its
-  // answer is drawn, and a key step whose key was saved here by reading the
-  // plan again (the check move would record the person's word for it).
+  // answer is drawn.
   // A STEP THE PLAN READS IN PLACE ([readsInPlace]) is watched by reading the
   // plan again, and held while the engine refuses its read with no wait.
   // A STEP ASKED ABOUT is still watched, as it was before the question.
@@ -1945,9 +1876,6 @@ export function Plan({
         if (rereads && claimReread(plan.plan_id, step, current.run!.turn_id))
           await confirmSeat(step);
         const read = await readLook(step);
-        if (alive.current) {
-          setConfirmed((was) => ({ step, looks: was.step === step ? was.looks + 1 : 1 }));
-        }
         return { next: 0, read };
       }
       // A WATCH A REFUSED CHECK ENDED STAYS ENDED wherever its card is drawn
@@ -2085,15 +2013,8 @@ export function Plan({
   // is its live callout's to say (`RunnerStep`), once.
   const busyNow = current ? lineOf(current) : undefined;
   const watching = act?.kind === "watch" && !heldNow ? current?.id : undefined;
-  const missing = act?.kind === "key_missing" ? current?.id : undefined;
-  // A KEY STEP'S LINE, and a watched step's first check, are said once each;
-  // a step whose reads are held says why in its live callout instead.
-  const keyLine =
-    act?.kind === "key_wait" && !busyNow && !heldNow
-      ? act.saved
-        ? keySaved(act.identity)
-        : LOOKING
-      : "";
+  // A WATCHED STEP'S FIRST CHECK is said once; a step whose reads are held
+  // says why in its live callout instead.
   const checkingStep =
     act?.kind === "watch" && local?.state === "checking" && local.step === current?.id
       ? current.id
@@ -2103,9 +2024,6 @@ export function Plan({
     if (busyNow) announce(busyNow);
   }, [busyNow]);
   useEffect(() => {
-    if (keyLine) announce(keyLine);
-  }, [keyLine]);
-  useEffect(() => {
     if (checkingStep === "" || checkSaid.current === checkingStep) return;
     checkSaid.current = checkingStep;
     announce(CHECKING);
@@ -2113,9 +2031,6 @@ export function Plan({
   useEffect(() => {
     if (watching) announce(WATCHING);
   }, [watching]);
-  useEffect(() => {
-    if (missing) announce(KEY_MISSING);
-  }, [missing]);
 
   // THE PHASE ON SCREEN, whose start a paced answer waits from: the plan as
   // drawn, the step under way, its state and the runner's line on it. Only a
@@ -2196,7 +2111,6 @@ export function Plan({
       // A RUN'S SETTLING IS SAID IN ITS BLOCK, which says how it ended.
       busy: busyOf(plan.plan_id, s.id),
       checking: checkingOn(s),
-      wayOut: confirmed.step === s.id && watchedLong(confirmed.looks),
       failed: passage([own, stoppedHere(s), ...readsSaidOf(s)]),
       refused,
       watchEnded: stoppedHere(s) !== undefined,
@@ -2206,16 +2120,14 @@ export function Plan({
       changed: waits(s) ? changedAfter(plan, s.id) : undefined,
       elsewhere,
       // A PRESS PICKS THE STEP UP where nothing is about to: a step held for
-      // it, a key's save no press in this page view armed, a step another
+      // it, a step another
       // view claimed, after a refusal, or a round that already ran it.
       resume: waiting
         ? { label: waiting, press: null }
         : oneShot &&
             again &&
             idle &&
-            (elsewhere ||
-              refused ||
-              !mayRun(plan.plan_id, s.id, waits(s), leaseRound(oneShot), needsPress(oneShot)))
+            (elsewhere || refused || !mayRun(plan.plan_id, s.id, waits(s), leaseRound(oneShot)))
           ? { label, press: () => resume(s, again, label) }
           : undefined,
     };
@@ -2257,7 +2169,7 @@ export function Plan({
       </div>
       {plan.revised && <Text as="p">Updated after: {plan.revised.reason}</Text>}
       {/* WHAT THE CHOICE COVERS is in view before it: whose words wrote the
-          plan, and where each key goes (`keyTo`). */}
+          plan. */}
       {plan.taint && (
         <Text variant="caption" tone="secondary" as="p">
           {planWrittenAfterOf(plan.taint, !plan.stopped && !complete)}
@@ -2283,7 +2195,6 @@ export function Plan({
             <Inline gap={2} wrap>
               <Text variant="caption" tone="secondary" as="span">
                 Recorded: {modeLabel(mode)}
-                {mode === "auto" && keys.length > 0 ? `. ${keys.join(". ")}.` : null}
               </Text>
               <Button
                 size="small"
@@ -2326,16 +2237,11 @@ export function Plan({
               state: STATE[stateOf(s)],
               mark: markOf(plan, s.id),
               description:
-                [
-                  s.id !== current?.id
-                    ? undefined
-                    : s.where === "Crewlet"
-                      ? "In Crewlet"
-                      : `Outside · ${s.where}`,
-                  keyTo(s),
-                ]
-                  .filter((d) => d !== undefined)
-                  .join(" · ") || undefined,
+                s.id !== current?.id
+                  ? undefined
+                  : s.where === "Crewlet"
+                    ? "In Crewlet"
+                    : `Outside · ${s.where}`,
               // A STOPPED PLAN SHOWS NOTHING TO DO, but a run of it that needs the
               // person (a hand-off, a change to approve) is still drawn.
               body: plan.stopped ? (
@@ -2673,12 +2579,10 @@ interface StepActs {
 /** What the plan runner shows on the step it works ([runnerAct]). */
 interface StepRunner {
   act: RunnerAct;
-  /** What it does on the step now ("Saving the key to ..."). */
+  /** What it does on the step now ("Opening the browser"). */
   busy: string | undefined;
   /** A check of the step is out, its own or the person's, which takes no second. */
   checking: boolean;
-  /** Its checks of a key it saved have backed off to a minute: the identity's Open is offered. */
-  wayOut: boolean;
   /**
    * What did not finish on the step, in the words that say why: the act it
    * has now, the check that ended its watch, its agent's re-read at the
@@ -2864,7 +2768,7 @@ function StepBody({
   }
   const held = changed && <Caption tone="secondary">{changed}</Caption>;
   const active = state !== "waiting";
-  const text = step.text && <Caption>{step.text}</Caption>;
+  const text = <StepWords step={step} />;
   const verify = step.verify && (
     <Caption tone="secondary">How it is checked: {step.verify}</Caption>
   );
@@ -3057,8 +2961,8 @@ function StepBody({
           {run}
           {active && (
             <Actions>
-              {/* NO PAGE OF THE VENDOR'S to link: Crewlet's own, which shows the step's links. */}
-              {!step.outside && open(step.open)}
+              {/* CREWLET'S OWN PAGE, where the vendor's is none or not enough: it shows the step's links. */}
+              {open(step.open)}
               {check}
               {skip}
             </Actions>
@@ -3157,7 +3061,7 @@ function RunnerStep({
     </ActionRow>
   );
   const link = step.open;
-  // THE ONE QUIET WAY OUT where the runner can do no more: the identity's Open.
+  // THE ONE QUIET WAY OUT where the runner can do no more: its page's Open.
   const quietOpen = link && (
     <ActionRow>
       <Button size="small" variant="ghost" wrap onClick={() => open(link)}>
@@ -3170,24 +3074,8 @@ function RunnerStep({
     <Task current>
       {written}
       {act.kind === "browser" && step.outside && <OutsideCard card={step.outside} link={false} />}
-      {step.text && <Caption>{step.text}</Caption>}
+      <StepWords step={step} />
       {runner.held && runner.changed && <Caption tone="secondary">{runner.changed}</Caption>}
-      {act.kind === "save_key" && (
-        <Caption tone="secondary">
-          {runner.held && runner.changed
-            ? `The key is saved to ${act.identity.agent} only when you press ${ASSISTANT_PLAN_LABEL_CONTINUE}.`
-            : runner.held
-              ? `This step changed or was reopened after you chose, so press ${ASSISTANT_PLAN_LABEL_CONTINUE} to save the key to ${act.identity.agent}.`
-              : `The key the browser step downloaded is saved to ${act.identity.agent} as its ${act.identity.lane_name} identity.`}
-        </Caption>
-      )}
-      {act.kind === "key_wait" && !runner.busy && (
-        <Caption tone="secondary">
-          {!act.saved ? LOOKING : held ? keyKept(act.identity) : keySaved(act.identity)}
-        </Caption>
-      )}
-      {act.kind === "key_missing" && <Caption tone="secondary">{KEY_MISSING}</Caption>}
-      {act.kind === "key_missing" && quietOpen}
       {watched && ranItsStep(step.run) && (
         <Caption tone="secondary">{unconfirmedLine(step.run!)}</Caption>
       )}
@@ -3209,6 +3097,7 @@ function RunnerStep({
       {act.kind === "wait" && <Caption tone="secondary">{act.why}</Caption>}
       {/* AT MOST ONE QUIET WAY OUT: Check now on a watched step, a waiting
           step's own (its page, its field, or the word of a step done by hand);
+          a form no read tells done takes the person's word beside its page;
           a step whose reads are held adds Check now before its own, the one
           press that reads it again. */}
       {(watched || held) && (
@@ -3223,7 +3112,6 @@ function RunnerStep({
           </Button>
         </ActionRow>
       )}
-      {act.kind === "key_wait" && act.saved && runner.wayOut && quietOpen}
       {act.kind === "wait" && act.way === "open" && quietOpen}
       {act.kind === "wait" && act.way === "show_field" && (
         <ActionRow>
@@ -3232,7 +3120,7 @@ function RunnerStep({
           </Button>
         </ActionRow>
       )}
-      {act.kind === "wait" && act.way === "done" && (
+      {act.kind === "wait" && (act.way === "done" || act.word) && (
         <ActionRow>
           <Button size="small" variant="ghost" loading={runner.checking} onClick={acts.check}>
             {ASSISTANT_PLAN_LABEL_DONE}

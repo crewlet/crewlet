@@ -1,9 +1,12 @@
 package module
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"math"
+	"net/url"
 	"slices"
 	"strconv"
 	"strings"
@@ -80,24 +83,72 @@ type Auth struct {
 	Form []Field
 	JSON []Field
 
-	// JWT is signed for each request. Any of the above names it as {jwt}.
-	JWT *JWT
+	// JWT and HMAC are made for each request. Any of the above names them, as
+	// {jwt} and {hmac}.
+	JWT  *JWT
+	HMAC *HMAC
+
+	// SigV4 signs all that is sent, after everything else is in it. Headers and a
+	// query may stand beside it.
+	SigV4 *SigV4
 }
 
-// Places is every place the auth names besides its own {jwt}, a repeat
-// included.
+// The places of an auth that hold what the engine makes for a request.
+const (
+	placeJWT  = "jwt"
+	placeHMAC = "hmac"
+)
+
+// Places is every place the auth names besides its own {jwt} and {hmac}, a
+// repeat included.
 func (a *Auth) Places() []string {
 	out := placesOf(slices.Concat(a.Headers, a.Query, a.Form, a.JSON))
+	var more []Template
 	if a.Basic != nil {
-		out = append(append(out, a.Basic.User.Places()...), a.Basic.Password.Places()...)
+		more = append(more, a.Basic.User, a.Basic.Password)
 	}
 	if j := a.JWT; j != nil {
-		for _, t := range []Template{j.Key, j.KeyID, j.Issuer, j.Subject, j.Audience} {
-			out = append(out, t.Places()...)
-		}
+		more = append(more, j.Key, j.KeyID, j.Issuer, j.Subject, j.Audience)
 		out = append(out, placesOf(j.Claims)...)
 	}
-	return slices.DeleteFunc(out, func(place string) bool { return place == "jwt" })
+	if h := a.HMAC; h != nil {
+		more = append(more, h.Signs, h.Secret)
+	}
+	if s := a.SigV4; s != nil {
+		more = append(more, s.Region, s.KeyID, s.Secret, s.Token)
+	}
+	for _, t := range more {
+		out = append(out, t.Places()...)
+	}
+	return slices.DeleteFunc(out, func(place string) bool { return place == placeJWT || place == placeHMAC })
+}
+
+// Bound reports whether what signs a request says which one it is for, so that it is no
+// good at another address.
+func (a *Auth) Bound() bool { return a.SigV4 != nil || a.JWT != nil && a.JWT.Request != nil }
+
+// Writes are the headers a request has of the auth: those the file names, and those
+// that basic and sigv4 are.
+func (a *Auth) Writes() []string {
+	out, _ := a.signature()
+	for _, f := range a.Headers {
+		out = append(out, f.Name)
+	}
+	return out
+}
+
+// signature are the headers that a way to sign writes itself, and the key it is
+// written under in the file.
+func (a *Auth) signature() (headers []string, key string) {
+	switch {
+	case a.SigV4 != nil && a.SigV4.S3():
+		return []string{"Authorization", "X-Amz-Date", "X-Amz-Security-Token", "X-Amz-Content-Sha256"}, "sigv4"
+	case a.SigV4 != nil:
+		return []string{"Authorization", "X-Amz-Date", "X-Amz-Security-Token"}, "sigv4"
+	case a.Basic != nil:
+		return []string{"Authorization"}, "basic"
+	}
+	return nil, ""
 }
 
 // Basic is a user and a password in the Authorization header. A vendor that
@@ -114,7 +165,60 @@ type JWT struct {
 	Audience  Template
 	Claims    []Field
 	Lasts     time.Duration
+
+	// Request is nil for a token that is good for any request.
+	Request *RequestClaim
 }
+
+// engineClaims are the claims of a [JWT] that stand under keys of their own.
+var engineClaims = []string{"iat", "exp", "iss", "sub", "aud"}
+
+// RequestClaim says which one request a token is for, so that a token somebody got
+// hold of makes no other.
+type RequestClaim struct {
+	Name string
+
+	// Without are the query's parameters that the vendor leaves out of it.
+	Without []string
+}
+
+// Of is the claim's one text: the method, the path and the query's parameters in the
+// order of their names, none of it escaped (`GET /v1/builds?filter[app]=1 2&page=3`).
+func (r *RequestClaim) Of(method, path string, query url.Values) string {
+	var says []string
+	for _, name := range slices.Sorted(maps.Keys(query)) {
+		if slices.Contains(r.Without, name) {
+			continue
+		}
+		for _, v := range query[name] {
+			says = append(says, name+"="+v)
+		}
+	}
+	out := method + " " + cmp.Or(path, "/")
+	if len(says) > 0 {
+		out += "?" + strings.Join(says, "&")
+	}
+	return out
+}
+
+// SigV4 is AWS's Signature Version 4, which other vendors' object storage takes too:
+// a signature over the whole request, under a secret that never goes out.
+type SigV4 struct {
+	// Service and Region are what the signature is good for, by the vendor's own
+	// names.
+	Service string
+	Region  Template
+
+	// KeyID says whose the Secret is. Token goes out beside them where the vendor
+	// gave the three together, for some hours.
+	KeyID  Template
+	Secret Template
+	Token  Template
+}
+
+// S3 reports whether the request is one of S3's, which signs a path another way, knows
+// one slash only, a place's own included, and is sent the hash of the body.
+func (s *SigV4) S3() bool { return s.Service == "s3" }
 
 // Algorithm is how a [JWT] is signed.
 type Algorithm string
@@ -411,7 +515,7 @@ func (a at) json(s spot, depth int) JSON {
 
 func (a at) auth(name string) Auth {
 	auth := Auth{Name: name}
-	s := spot{half: agentHalf, secrets: true, own: []string{"jwt"}, auth: name}
+	s := spot{half: agentHalf, secrets: true, own: []string{placeJWT, placeHMAC}, auth: name}
 	plain, header := s, s
 	plain.own, header.header = nil, true
 	left := plain
@@ -428,21 +532,53 @@ func (a at) auth(name string) Auth {
 				"password": func(v at) { auth.Basic.Password = v.template(maxText, left) },
 			}, "user")
 		},
-		"jwt": func(v at) { auth.JWT = v.jwt(plain) },
+		"jwt":   func(v at) { auth.JWT = v.jwt(plain) },
+		"hmac":  func(v at) { auth.HMAC = v.hmac(plain) },
+		"sigv4": func(v at) { auth.SigV4 = v.sigv4(plain) },
 	})
 	added := slices.Concat(auth.Headers, auth.Query, auth.Form, auth.JSON)
-	named := slices.ContainsFunc(added, func(f Field) bool { return slices.Contains(f.Value.Places(), "jwt") })
+	names := func(place string, in []Field) bool { return slices.Contains(placesOf(in), place) }
+	own, by := auth.signature()
+	twice := slices.IndexFunc(own, func(h string) bool {
+		return slices.ContainsFunc(auth.Headers, func(f Field) bool { return strings.EqualFold(h, f.Name) })
+	})
 	switch {
 	case name == Nobody:
 		a.fail("is what a request without a credential goes out as: choose another name")
-	case auth.Basic != nil && slices.ContainsFunc(auth.Headers, func(f Field) bool { return strings.EqualFold(f.Name, "Authorization") }):
-		a.fail("writes the Authorization header twice: basic is one")
-	case len(added) == 0 && auth.Basic == nil:
-		a.fail("adds nothing to a request: it needs headers, query, basic, form or json")
-	case (auth.JWT != nil) != named:
+	case auth.SigV4 != nil && (auth.Basic != nil || auth.JWT != nil || auth.HMAC != nil || len(auth.Form)+len(auth.JSON) > 0):
+		a.fail("has sigv4, which signs all that is sent: only headers and query may stand beside it")
+	case twice >= 0:
+		a.fail("writes the %s header twice: %s is one", own[twice], by)
+	case len(added) == 0 && by == "":
+		a.fail("adds nothing to a request: it needs headers, query, basic, form, json or sigv4")
+	case (auth.JWT != nil) != names(placeJWT, added):
 		a.fail("needs both jwt and a value that holds {jwt}")
+	case (auth.HMAC != nil) != names(placeHMAC, added):
+		a.fail("needs both hmac and a value that holds {hmac}")
+	case auth.JWT != nil && auth.JWT.Request != nil && names(placeJWT, auth.Query):
+		a.fail("has {jwt} in the query, and by jwt.request the token says what the query holds: send it in a header")
 	}
 	return auth
+}
+
+// sigv4 reads whose key signs a request whole, and what for.
+func (a at) sigv4(s spot) *SigV4 {
+	var out SigV4
+	open, left := s, s
+	open.secrets, left.alone = false, true
+	a.object(keys{
+		"service": func(v at) {
+			out.Service = v.phrase(MaxName)
+			if strings.ContainsFunc(out.Service, func(r rune) bool { return (r < 'a' || r > 'z') && (r < '0' || r > '9') && r != '-' }) {
+				v.fail("is no name that a signature gives a service: small letters, digits and dashes, such as s3")
+			}
+		},
+		"region": func(v at) { out.Region = v.template(maxLabel, open) },
+		"key_id": func(v at) { out.KeyID = v.template(maxText, s) },
+		"secret": func(v at) { out.Secret = v.signingSecret(s) },
+		"token":  func(v at) { out.Token = v.template(maxText, left) },
+	}, "service", "region", "key_id", "secret")
+	return &out
 }
 
 func (a at) jwt(s spot) *JWT {
@@ -458,6 +594,31 @@ func (a at) jwt(s spot) *JWT {
 		"audience":  func(v at) { j.Audience = v.template(maxText, open) },
 		"claims":    func(v at) { j.Claims = v.fields(open) },
 		"lasts":     func(v at) { j.Lasts = v.span(time.Minute, time.Hour) },
+		"request":   func(v at) { j.Request = v.requestClaim() },
 	}, "algorithm", "key", "lasts")
+	switch r := j.Request; {
+	case r == nil:
+	case slices.Contains(engineClaims, r.Name):
+		a.fail("has %s say which request the token is for, and the engine writes that claim itself: name another", r.Name)
+	case slices.ContainsFunc(j.Claims, func(f Field) bool { return f.Name == r.Name }):
+		a.fail("has %s under claims too, and jwt.request says it: write it in one of the two", r.Name)
+	}
 	return &j
+}
+
+func (a at) requestClaim() *RequestClaim {
+	var r RequestClaim
+	a.object(keys{
+		"claim": func(v at) { r.Name = v.phrase(maxLabel) },
+		"without": func(v at) {
+			v.list(maxFields, func(v at) {
+				name := v.phrase(maxLabel)
+				if name != "" && slices.Contains(r.Without, name) {
+					v.fail("is here twice")
+				}
+				r.Without = append(r.Without, name)
+			})
+		},
+	}, "claim")
+	return &r
 }

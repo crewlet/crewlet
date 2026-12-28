@@ -267,7 +267,7 @@ func (s *Server) admitRun(ctx context.Context, w http.ResponseWriter, r *http.Re
 //   - a CREDENTIAL acting as no seat (BoxRun.WorkingFor): its own grant
 //     (gitlet.CredentialPrincipal), which reads every repository and pushes
 //     none, so the box pushes the seat's own work alone (ADR-0110);
-//   - a person's seat, or nobody: none.
+//   - a person's seat, an outsider who wrote an email, or nobody: none.
 //
 // admitRun's step 7 first answers the rows this must not bound: a kind this
 // build does not know, and one no checkout writes, read here as nobody's.

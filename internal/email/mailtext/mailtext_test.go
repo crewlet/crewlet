@@ -151,6 +151,25 @@ func TestTwoSpellingsOfOneAddressShareAKey(t *testing.T) {
 	}
 }
 
+// Whoever has a domain has every name below it, and nobody has an ending that many share.
+func TestTheRegisteredDomainIsItsOwners(t *testing.T) {
+	for domain, want := range map[string]string{
+		"example.com":                 "example.com",
+		"a.mail.example.com":          "example.com",
+		"mail.example.co.uk":          "example.co.uk",
+		"co.uk":                       "co.uk",
+		"shop.somebody.github.io":     "somebody.github.io",
+		"nobody.knows.this-ending":    "knows.this-ending",
+		"agents.xn--80ak6aa92e.com":   "xn--80ak6aa92e.com",
+		"somebody.xn--55qx5d.cn":      "somebody.xn--55qx5d.cn",
+		"mail.somebody.xn--55qx5d.cn": "somebody.xn--55qx5d.cn",
+	} {
+		if got := mailtext.Registered(domain); got != want {
+			t.Errorf("%s is registered as %s, want %s", domain, got, want)
+		}
+	}
+}
+
 func TestAnAddressSurvivesBeingHandedOn(t *testing.T) {
 	type envelope struct{ From, None mailtext.Address }
 	a, err := mailtext.ParseAddress("Ada@example.com")
@@ -225,6 +244,18 @@ func TestFreeTextIsReadAsAPersonSeesIt(t *testing.T) {
 	}
 }
 
+// TestANameKeepsTheSignThatEndsIt holds that a NUL in an encoded word is there for whoever
+// has to know what other programs make of a file's name, and gone from what a person reads.
+func TestANameKeepsTheSignThatEndsIt(t *testing.T) {
+	const line = "=?utf-8?q?invoice.js=00.txt?="
+	if got := mailtext.Decoded(line); got != "invoice.js\x00.txt" {
+		t.Errorf("Decoded gives %q", got)
+	}
+	if got := mailtext.Words(line); got != "invoice.js .txt" {
+		t.Errorf("Words gives %q", got)
+	}
+}
+
 func TestACharacterSetNobodyKnowsLosesOnlyWhatItAloneCouldRead(t *testing.T) {
 	for _, c := range []struct{ set, text, want string }{
 		{"", "caf\xc3\xa9", "caf\u00e9"},
@@ -240,6 +271,19 @@ func TestACharacterSetNobodyKnowsLosesOnlyWhatItAloneCouldRead(t *testing.T) {
 	} {
 		if got := mailtext.Decode(c.set, []byte(c.text)); got != c.want {
 			t.Errorf("%q in %q was read as %q, want %q", c.text, c.set, got, c.want)
+		}
+	}
+}
+
+// Whoever reads a text wants to say that part of it is missing, and a replacement
+// character does not tell: the writer may have sent one.
+func TestWhetherACharacterSetIsKnown(t *testing.T) {
+	for set, want := range map[string]bool{
+		"": true, "us-ascii": true, " UTF-8 ": true, "windows-1252": true, "ibm850": true, "gb18030": true,
+		"x-nobody": false, "utf-7": false, "iso-2022-kr": false, "replacement": false,
+	} {
+		if got := mailtext.Knows(set); got != want {
+			t.Errorf("%q is known: %v, want %v", set, got, want)
 		}
 	}
 }

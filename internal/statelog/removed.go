@@ -25,6 +25,11 @@ type Removed struct {
 	// ZERO IS A ROW THAT DOES NOT SAY, never that no record stood there.
 	LastAt time.Time
 
+	// LeftAt is, beside LastAt, that of the record AT Below, the first the trim left. ANOTHER
+	// ONE THERE, or none, and LastAt says nothing: the log was restored since, from a copy that
+	// begins at the same number ([removedUnseen]).
+	LeftAt time.Time
+
 	// Unstated is a trim's row that does not say: one that names no stream or a point
 	// past the log's end, or that this build cannot read. NEVER "NOTHING WAS REMOVED",
 	// which no row at all is: a trim writes it before it removes any.
@@ -85,7 +90,7 @@ func (r Removed) missedBy(checkpoint uint64, newest time.Time) bool {
 //
 // ASKED ONLY WHERE THE ANSWER DECIDES: an exact word is about the record right below the log's
 // first, so rows that end anywhere else start without the store that keeps it.
-func removedUnseen(ctx context.Context, trim TrimWord, cp Checkpoint, ends LogEnds) (time.Time, bool, error) {
+func removedUnseen(ctx context.Context, log LogReader, trim TrimWord, cp Checkpoint, ends LogEnds) (time.Time, bool, error) {
 	if trim.Of == nil || !trim.Exact && cp.NewestAt.IsZero() || trim.Exact && !trim.about(cp, ends) {
 		return time.Time{}, false, nil
 	}
@@ -99,6 +104,9 @@ func removedUnseen(ctx context.Context, trim TrimWord, cp Checkpoint, ends LogEn
 	}
 	if gone.LastAt.IsZero() || gone.Below != cp.At.Seq+1 {
 		return time.Time{}, false, nil
+	}
+	if left, err := HoldsRecord(ctx, log, gone.Below, gone.LeftAt); err != nil || !left {
+		return time.Time{}, false, err
 	}
 	return gone.LastAt, !SameRecord(gone.LastAt, cp.StoredAt), nil
 }

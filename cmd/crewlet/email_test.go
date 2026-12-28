@@ -1,0 +1,309 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+
+	"github.com/crewlet/crewlet/internal/api/emailapi"
+	"github.com/crewlet/crewlet/internal/api/queries"
+	"github.com/crewlet/crewlet/internal/coord"
+	coordmemory "github.com/crewlet/crewlet/internal/coord/memory"
+	"github.com/crewlet/crewlet/internal/engine"
+	"github.com/crewlet/crewlet/internal/events"
+	"github.com/crewlet/crewlet/internal/fleettime"
+	"github.com/crewlet/crewlet/internal/iam"
+	"github.com/crewlet/crewlet/internal/logging"
+)
+
+// emailNode is a node with the engine's own routes of the stop and the engine's own answer
+// to `GET /email/status`, so that no fixture agrees with the command alone.
+type emailNode struct {
+	url    string
+	store  *coordmemory.Fleet
+	status queries.EmailStatus
+	calls  []string
+	// unread has the node answer the stop as one it can't read: its version alone.
+	unread bool
+	// before runs as a write comes in, for what happens in between.
+	before func()
+}
+
+type noAudit struct{}
+
+func (noAudit) Publish(context.Context, string, *events.Event) error { return nil }
+
+func newEmailNode(t *testing.T) *emailNode {
+	t.Helper()
+	n := &emailNode{store: coordmemory.NewFleet()}
+	routes, err := emailapi.New(emailapi.Options{Store: n.store, Audit: noAudit{}, Clock: fleettime.New(nil, nil),
+		Now: func() time.Time { return time.Date(2026, 12, 27, 9, 0, 0, 0, time.UTC) }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	mux := http.NewServeMux()
+	if err := routes.Routes(mux); err != nil {
+		t.Fatal(err)
+	}
+	mux.HandleFunc("GET /email/status", func(w http.ResponseWriter, r *http.Request) {
+		answer := n.status
+		stop, found, err := n.store.EmailStop(r.Context())
+		if err != nil {
+			t.Error(err)
+		}
+		if found {
+			if n.unread {
+				stop = coord.EmailStop{Version: stop.Version}
+			}
+			answer.Stop = &queries.EmailStop{EmailStop: stop, Version: stop.Version}
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(answer)
+	})
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		n.calls = append(n.calls, r.Method+" "+r.URL.Path)
+		if n.before != nil && r.Method != http.MethodGet {
+			n.before()
+		}
+		admin := iam.Principal{ID: uuid.New(), Login: "jane.founder", Kind: iam.KindPerson, Stage: iam.StageActive,
+			Grants: []iam.Grant{iam.GrantAdmin}, ReauthAt: fleettime.New(nil, nil).LapseIn(time.Hour)}
+		mux.ServeHTTP(w, r.WithContext(iam.WithPrincipal(r.Context(), admin)))
+	}))
+	t.Cleanup(server.Close)
+	n.url = server.URL
+	return n
+}
+
+// run is one `crewlet email` with said on its input.
+func (n *emailNode) run(t *testing.T, said string, args ...string) (string, error) {
+	t.Helper()
+	var out, errs strings.Builder
+	err := runEmail(tokenEnviron(cliFixtureToken), append(args, "-api", n.url), strings.NewReader(said), &out, &errs)
+	return out.String(), err
+}
+
+// THE STATUS SAYS WHETHER THERE IS EMAIL, EVERY REASON WHY NOT, WHO STOPPED IT, AND WHAT EACH
+// SERVER'S TESTS FOUND, with a server that says nothing told apart from one that is off. What
+// somebody wrote as the reason moves no terminal's cursor.
+//
+// Mutation: print the first reason only, or the reason as it came.
+func TestEmailStatusSaysWhyThereIsNoneAndWhatEachServerFound(t *testing.T) {
+	t.Parallel()
+	n := newEmailNode(t)
+	n.status = queries.EmailStatus{Enabled: true, Off: []engine.EmailOff{
+		{Why: engine.EmailOffStopped, Said: "Email is stopped.", Do: "Lift the stop."},
+		{Why: engine.EmailOffHeld, Said: "The company is on hold (billing)."}},
+		Nodes: []queries.EmailNode{
+			{Node: "node-a", Said: true, State: coord.MailShut, Since: time.Date(2026, 12, 27, 8, 0, 0, 0, time.UTC),
+				Address: "203.0.113.7", Tests: []coord.MailTest{{Name: "dns", Answer: coord.MailNo, Said: "Add the MX entry."},
+					{Name: "lock", Answer: coord.MailCantTell}}},
+			{Node: "node-b", State: coord.MailOff, Tests: []coord.MailTest{}}}}
+	if _, _, err := n.store.CreateEmailStop(t.Context(), coord.EmailStop{By: "omar.ali", ByKind: iam.ActorOperator,
+		Reason: "wrong\ncustomer \x1b[2Jtold", At: time.Date(2026, 12, 27, 7, 0, 0, 0, time.UTC)}); err != nil {
+		t.Fatal(err)
+	}
+	out, err := n.run(t, "", "status")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"Your agents have no email.", "Email is stopped. Lift the stop.",
+		"The company is on hold (billing).", "omar.ali stopped email on 2026-12-27T07:00:00Z: wrong customer [2Jtold",
+		"node-a", "shut", "2026-12-27T08:00:00Z", "203.0.113.7", "(says nothing of email)",
+		"no          dns: Add the MX entry.", "can't tell  lock"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("the status does not say %q:\n%s", want, out)
+		}
+	}
+	if strings.ContainsRune(out, '\x1b') {
+		t.Errorf("the status prints a character that moves a terminal's cursor:\n%q", out)
+	}
+	out, err = n.run(t, "", "status", "-json")
+	var answer queries.EmailStatus
+	if err != nil || json.Unmarshal([]byte(out), &answer) != nil || len(answer.Off) != 2 || len(answer.Nodes) != 2 {
+		t.Errorf("-json printed %q (%v), want the node's whole answer", out, err)
+	}
+
+	n.status = queries.EmailStatus{Enabled: true, On: true, Nodes: []queries.EmailNode{
+		{Node: "node-a", Said: true, State: coord.MailOpen}, {Node: "node-b", Said: true, State: coord.MailShut}}}
+	n.store = coordmemory.NewFleet()
+	for state, want := range map[coord.MailState]string{coord.MailOpen: "Email is on, and 1 server takes it.",
+		coord.MailShut: "Email is on, and no server takes any yet"} {
+		n.status.Nodes[0].State = state
+		if out, err := n.run(t, "", "status"); err != nil || !strings.Contains(out, want) {
+			t.Errorf("with a server that is %s the status says %q (%v), want %q", state, out, err, want)
+		}
+	}
+}
+
+// A STOP ASKS FOR ITS REASON, and stops nothing without one: given as a flag or typed, it is
+// what the next administrator reads. A company that is stopped already is told by whom.
+//
+// Mutation: send a stop nobody gave a reason for.
+func TestEmailStopAsksWhy(t *testing.T) {
+	t.Parallel()
+	n := newEmailNode(t)
+	for _, said := range []string{"", "\n", "   \n"} {
+		if out, err := n.run(t, said, "stop"); !errors.Is(err, errNotAgreed) || !strings.Contains(out, "Why is email stopped?") {
+			t.Errorf("a stop answered %q printed %q and ended with %v, want it asked and nothing done", said, out, err)
+		}
+	}
+	if len(n.calls) != 0 {
+		t.Fatalf("a stop without a reason was sent: %v", n.calls)
+	}
+	if out, err := n.run(t, "a customer complained\n", "stop"); err != nil || !strings.Contains(out, "Email is stopped on every server") {
+		t.Fatalf("a stop with a typed reason printed %q (%v)", out, err)
+	}
+	stop, _, _ := n.store.EmailStop(t.Context())
+	if stop.Reason != "a customer complained" || stop.By != "jane.founder" {
+		t.Errorf("the stop on record is %+v", stop)
+	}
+	out, err := n.run(t, "", "stop", "-reason", "the bill")
+	if err != nil || !strings.Contains(out, "stopped already") || !strings.Contains(out, "a customer complained") {
+		t.Errorf("a second stop printed %q (%v), want who stopped email first and why", out, err)
+	}
+}
+
+// A LIFT SHOWS THE STOP AND LIFTS THAT ONE ALONE: who stopped email and why comes before the
+// question, a no or no answer lifts nothing, and a stop set while somebody thinks about the
+// first is left standing.
+//
+// Mutation: lift without the question, or whichever stop stands.
+func TestEmailResumeLiftsTheStopItShowed(t *testing.T) {
+	t.Parallel()
+	n := newEmailNode(t)
+	if out, err := n.run(t, "", "resume"); err != nil || !strings.Contains(out, "isn't stopped") || slices.Contains(n.calls, "DELETE /email/stop") {
+		t.Errorf("a lift with no stop printed %q (%v) after %v", out, err, n.calls)
+	}
+	stand := func(reason string) coord.EmailStop {
+		t.Helper()
+		stop, ok, err := n.store.CreateEmailStop(t.Context(), coord.EmailStop{By: "omar.ali", ByKind: iam.ActorOperator,
+			Reason: reason, At: time.Now()})
+		if err != nil || !ok {
+			t.Fatalf("CreateEmailStop = (%v, %v)", ok, err)
+		}
+		return stop
+	}
+	// A stop this version can't read is shown for what it is, and lifted all the same.
+	n.unread = true
+	stand("a reason in another shape")
+	if out, err := n.run(t, "y\n", "resume"); err != nil || !strings.Contains(out, "Somebody stopped email. The Crewlet that answers can't read why") ||
+		!strings.Contains(out, "The stop is lifted.") {
+		t.Errorf("a lift of a stop the node can't read printed %q (%v)", out, err)
+	}
+	n.unread = false
+	first := stand("the bill")
+	for _, said := range []string{"", "n\n"} {
+		out, err := n.run(t, said, "resume")
+		if !errors.Is(err, errNotAgreed) || !strings.Contains(out, "omar.ali stopped email on") || !strings.Contains(out, "the bill") {
+			t.Errorf("a lift answered %q printed %q and ended with %v, want the stop shown and nothing done", said, out, err)
+		}
+	}
+	n.before = func() {
+		n.before = nil
+		if ok, err := n.store.DeleteEmailStop(t.Context(), first.Version); err != nil || !ok {
+			t.Errorf("DeleteEmailStop = (%v, %v)", ok, err)
+		}
+		stand("another customer complained")
+	}
+	if _, err := n.run(t, "y\n", "resume"); err == nil || !strings.Contains(err.Error(), "stopped email again") {
+		t.Errorf("a lift of a stop somebody replaced ended with %v, want it refused", err)
+	}
+	if stop, found, _ := n.store.EmailStop(t.Context()); !found || stop.Reason != "another customer complained" {
+		t.Errorf("after it %+v stands (%t), want the later stop", stop, found)
+	}
+	if out, err := n.run(t, "", "resume", "-yes"); err != nil || !strings.Contains(out, "The stop is lifted.") {
+		t.Errorf("a lift with -yes printed %q (%v)", out, err)
+	}
+	if _, found, _ := n.store.EmailStop(t.Context()); found {
+		t.Error("the stop still stands")
+	}
+}
+
+// THE STOP OF EMAIL ON A REAL NODE, as `crewlet run` wires it, each command against the node
+// itself: a stop made through its API is one the node hears by its own watch and holds
+// email back for, until it is lifted. And this version says on its record that it can't
+// take on the work an email starts, since a newer server beside it opens its door by that.
+//
+// Mutation: start no watch of the stop, carry 1, or leave the question or the routes off the
+// node.
+func TestEmailIsStoppedAndResumedOnARealNode(t *testing.T) {
+	t.Parallel()
+	boot := bootstrapFor(t, reservePort(t))
+	e := testEngineWith(t, engine.Options{Bootstrap: boot})
+	surface, err := serveNode(t, boot, e)
+	if err != nil {
+		t.Fatalf("serve: %v", err)
+	}
+	t.Cleanup(func() { surface.stop(context.Background(), logging.Get("test")) })
+	if err := e.Start(t.Context()); err != nil {
+		t.Fatalf("start the node: %v", err)
+	}
+	email := func(args ...string) string {
+		t.Helper()
+		out, errs, err := cli(t, append(append([]string{"email"}, args...), "-api", boot.API.ExternalURL)...)
+		if err != nil {
+			t.Fatalf("crewlet email %s: %v\n%s", strings.Join(args, " "), err, errs)
+		}
+		return out
+	}
+	// once waits until the node's status is as holds says.
+	once := func(what string, holds func(s queries.EmailStatus, off []engine.EmailOffWhy) bool) {
+		t.Helper()
+		ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+		defer cancel()
+		if err := awaitUntil(ctx, "never "+what, func(context.Context) (bool, string) {
+			out := email("status", "-json")
+			var s queries.EmailStatus
+			if err := json.Unmarshal([]byte(out), &s); err != nil {
+				t.Fatalf("the status is %q: %v", out, err)
+			}
+			var off []engine.EmailOffWhy
+			for _, o := range s.Off {
+				off = append(off, o.Why)
+			}
+			return holds(s, off), out
+		}, func() string { return "nothing" }); err != nil {
+			t.Fatal(err)
+		}
+	}
+	version := []engine.EmailOffWhy{engine.EmailOffVersion}
+	once("said that its version can't run email, and carries nothing of it", func(s queries.EmailStatus, off []engine.EmailOffWhy) bool {
+		return slices.Equal(off, version) && s.Stop == nil && len(s.Nodes) == 1 && s.Nodes[0].Said &&
+			s.Nodes[0].Carries == 0 && s.Nodes[0].State == coord.MailOff
+	})
+	if out := email("resume"); !strings.Contains(out, "isn't stopped") {
+		t.Errorf("a lift with no stop printed %q", out)
+	}
+	email("stop", "-reason", "a customer complained")
+	once("heard of the stop", func(s queries.EmailStatus, off []engine.EmailOffWhy) bool {
+		return slices.Equal(off, append(version, engine.EmailOffStopped)) && s.Stop != nil && s.Stop.Reason == "a customer complained"
+	})
+	email("resume", "-yes")
+	once("heard of the lift", func(s queries.EmailStatus, off []engine.EmailOffWhy) bool {
+		return slices.Equal(off, version) && s.Stop == nil
+	})
+}
+
+// A WRITE THE NODE NEVER ANSWERED MAY HAVE BEEN DONE, and the command says so.
+//
+// Mutation: report a lost answer as a refusal.
+func TestAnEmailWriteWithoutAnAnswerSaysItMayBeDone(t *testing.T) {
+	t.Parallel()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		panic(http.ErrAbortHandler)
+	}))
+	defer server.Close()
+	var out, errs strings.Builder
+	err := runEmail(tokenEnviron(cliFixtureToken), []string{"stop", "-reason", "x", "-api", server.URL}, strings.NewReader(""), &out, &errs)
+	if err == nil || !strings.Contains(err.Error(), "may be stopped or not") {
+		t.Errorf("a stop whose answer was lost ended with %v", err)
+	}
+}
