@@ -9523,7 +9523,11 @@ a cluster that does not answer.
      "since": "2026-09-23T08:13:02Z", "in_flight": 0,
      "failed": {"error": "Engine: the store cannot be opened: …", "version": "v0.4.0", "tries": 2,
                 "since": "2026-09-23T08:13:02Z", "next_try": "2026-09-23T08:13:34Z"},
-     "overdue": false}
+     "overdue": false},
+    {"node": "core-4", "peer": "p7Rt2HsE", "reason": "stop", "state": "stopped",
+     "by": "jane-founder", "by_kind": "human", "operator_id": "session:0192f0aa-61c2-7d1e-9b40-3c5d7e8f9a01",
+     "since": "2026-09-23T08:14:10Z", "in_flight": 0, "overdue": false,
+     "warning": "it no longer writes its copy of 1 stream, and it may be the last whole one. …"}
   ],
   "unplaceable": [{"handle": "gpu-eng", "placement": "labels=gpu=true"}],
   "unmanned_roles": [],
