@@ -238,6 +238,10 @@ func TestTheHarnessOnPathDoesWhatThisBuildReads(t *testing.T) {
 		c.fact(t, "held", func(f *fact) { f.asksAtOnce(t) })
 	}
 
+	if c.rig.asPerson != "" {
+		c.fact(t, "own-tools", func(f *fact) { f.offersEveryOther(t, run) })
+	}
+
 	// A RUN HANDS A CHECKOUT FROM OUTSIDE ITS DIRECTORY BY WHAT ITS HARNESS KEEPS of a
 	// person's approval: an import where there is one, else the text. A field renamed
 	// would have an approved import load nothing.
