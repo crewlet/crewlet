@@ -51,6 +51,12 @@
 // read as nothing. The program is not told the company's caps, which the engine holds
 // both figures to.
 //
+// A STAGED PLAN TAKES EFFECT WITH ITS LAST REQUEST, or not at all: the others fill a draft at
+// the vendor ([Plan.Staged]). Where it stops before that, the engine sends the one that throws
+// the draft away ([Plan.Undo]), since the program no longer runs by then. It may say none: some
+// vendors drop a draft that nobody uses, as Google Play does with an edit (expiryTimeSeconds in
+// https://developers.google.com/android-publisher/api-ref/rest/v3/edits).
+//
 // A FILE IS NAMED AND NEVER HANDED OVER. Of each that an agent names, the program hears what
 // it is ([call.File]), and its plan says which request has it, by its place in the call
 // ([PlanFile.Place]). The engine finds it each time a call is planned, as the agent and
