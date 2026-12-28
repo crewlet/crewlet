@@ -197,10 +197,32 @@ func TestOneNodeRenewsAtATime(t *testing.T) {
 	})
 }
 
-// A DISCONNECT LEAVES NONE OF IT, one of when the connection was to another module included:
-// nobody would ever see it. Another connection's stays.
+// A DISCONNECT LEAVES NONE OF IT, forced or not, one of when the connection was to another
+// module included: nobody would ever see it. Another connection's stays.
 func TestADisconnectDropsWhatAModuleRenewed(t *testing.T) {
 	t.Parallel()
+	t.Run("torn down", func(t *testing.T) {
+		t.Parallel()
+		dropsRenewed(t, func(a *Engine) error {
+			pass, _ := a.connectionPass("desk")
+			_, err := pass.(setup.Teardowner).Teardown(t.Context(), setup.TeardownInput{By: testParty})
+			return err
+		})
+	})
+	t.Run("forced", func(t *testing.T) {
+		t.Parallel()
+		dropsRenewed(t, func(a *Engine) error {
+			_, _, held, err := a.GiveUpIntegrationGrant(t.Context(), a.Company().Config, "desk")
+			if held {
+				t.Error("a connection nobody signs in to had a sign-in")
+			}
+			return err
+		})
+	})
+}
+
+func dropsRenewed(t *testing.T, disconnect func(a *Engine) error) {
+	t.Helper()
 	a, _, _ := depotNodes(t)
 	if err := listShelves(t.Context(), a); err != nil {
 		t.Fatal(err)
@@ -227,8 +249,7 @@ func TestADisconnectDropsWhatAModuleRenewed(t *testing.T) {
 	if got, want := names(), []string{earlier, others, depotRow}; !slices.Equal(got, want) {
 		t.Fatalf("the fleet keeps %q, want %q", got, want)
 	}
-	pass, _ := a.connectionPass("desk")
-	if _, err := pass.(setup.Teardowner).Teardown(t.Context(), setup.TeardownInput{By: testParty}); err != nil {
+	if err := disconnect(a); err != nil {
 		t.Fatal(err)
 	}
 	if got, want := names(), []string{others}; !slices.Equal(got, want) {

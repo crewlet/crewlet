@@ -3056,7 +3056,8 @@ list rather than closing.
 > engine made and every agent's own are deleted, so only the company's own are
 > named. It waits until every agent is off at the app, or its account removed
 > with `remove_seats`; `last_error` names those that aren't, and why. A forced
-> disconnect waits for none, deletes nothing and names them all.
+> disconnect waits for none and deletes only the tokens that the engine renews
+> itself, which no list of secrets shows. It names all the others.
 
 > **A credential a sibling surface still reads is not on the list.** Jira and
 > Confluence normally share one seat credential (one Atlassian API token per
