@@ -184,7 +184,7 @@ func (x *pdfPainter) setLook(word pdfWord) bool {
 	case "q":
 		if x.saved = append(x.saved, *l); len(x.saved) > x.most {
 			x.most = len(x.saved)
-			x.p.f.r.spend(4 * workKept)
+			x.p.f.r.spend(10 * workKept) // files go some twenty deep
 		}
 	case "Q":
 		if n := len(x.saved) - 1; n >= 0 {
@@ -662,7 +662,7 @@ func (x *pdfPainter) put() matrix {
 
 // put adds a run to those of the page.
 func (p *pdfPage) put(run pdfRun) {
-	if !p.f.r.spend(2 * workKept) {
+	if !p.f.r.spend(4 * workKept) {
 		return
 	}
 	if p.runs = append(p.runs, run); run.other {

@@ -17,7 +17,7 @@ import (
 // pdfFont says what the bytes of a text stand for. A PDF holds no text but places in its
 // fonts, and says beside them which letters these are, or does not.
 type pdfFont struct {
-	base    string // its name, without what marks it as a part of one
+	like    string // the font whose widths it has where it says none
 	names   [256]string
 	drawn   bool      // whether a program draws the letters that have these names, since the file holds none
 	sense   *pdfCodes // what its codes say (ToUnicode)
@@ -83,7 +83,8 @@ func (f *pdfFile) font(d pdfDict) *pdfFont {
 	if _, own, ok := strings.Cut(base, "+"); ok {
 		base = own
 	}
-	t := &pdfFont{base: base, unit: 0.001, usual: -1, file: f, letters: map[uint32]pdfLetter{}}
+	f.r.spend(len(base))
+	t := &pdfFont{like: standardFont(base), unit: 0.001, usual: -1, file: f, letters: map[uint32]pdfLetter{}}
 	t.sense = f.codes(d["ToUnicode"])
 	if f.name(d["Subtype"]) == "Type0" {
 		f.wideFont(t, d)
@@ -472,5 +473,5 @@ func (t *pdfFont) widthOf(code uint32) float64 {
 	if t.usual >= 0 {
 		return t.usual * t.unit
 	}
-	return widthBy(t.base, t.names[code&0xff])
+	return standardWidth(t.like, t.names[code&0xff])
 }

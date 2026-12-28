@@ -56,6 +56,7 @@ type pdfLine struct {
 	letters    int
 	block      int  // which of the blocks of lines it belongs to
 	prose      bool // whether that block is text that goes on from line to line
+	joined     bool // whether its runs were put on another line
 }
 
 func (p point) along(way point) float64  { return p.x*way.x + p.y*way.y }
@@ -176,7 +177,6 @@ func (p *pdfPage) joinRows(lines []*pdfLine) []*pdfLine {
 	for i, l := range byLevel {
 		place[l] = i
 	}
-	gone := map[*pdfLine]bool{}
 	for n, block := range blocks {
 		if block[0].prose {
 			continue
@@ -184,7 +184,7 @@ func (p *pdfPage) joinRows(lines []*pdfLine) []*pdfLine {
 		partners := make([]*pdfLine, len(block))
 		found := 0
 		for i, l := range block {
-			partners[i] = p.partner(l, byLevel, place[l], gone)
+			partners[i] = p.partner(l, byLevel, place[l])
 			if partners[i] != nil && partners[i].block < n && (!partners[i].prose || len(block) >= 3) {
 				found++
 			} else {
@@ -197,11 +197,11 @@ func (p *pdfPage) joinRows(lines []*pdfLine) []*pdfLine {
 		for i, l := range block {
 			if to := partners[i]; to != nil {
 				p.join(to, l)
-				gone[l] = true
+				l.joined = true
 			}
 		}
 	}
-	return slices.DeleteFunc(lines, func(l *pdfLine) bool { return gone[l] })
+	return slices.DeleteFunc(lines, func(l *pdfLine) bool { return l.joined })
 }
 
 // blocksOf parts lines in blocks of ones that stand right below one another, and says
@@ -239,7 +239,7 @@ func (l *pdfLine) isBelow(other *pdfLine) bool {
 }
 
 // partner is the line painted first of those that stand beside a line on the same height.
-func (p *pdfPage) partner(l *pdfLine, byLevel []*pdfLine, at int, gone map[*pdfLine]bool) (first *pdfLine) {
+func (p *pdfPage) partner(l *pdfLine, byLevel []*pdfLine, at int) (first *pdfLine) {
 	look := func(i int) bool {
 		o := byLevel[i]
 		if !p.f.r.spend(2) {
@@ -248,7 +248,7 @@ func (p *pdfPage) partner(l *pdfLine, byLevel []*pdfLine, at int, gone map[*pdfL
 		if math.Abs(o.level-l.level) > sameRow*min(l.size, o.size) {
 			return math.Abs(o.level-l.level) <= l.size
 		}
-		if o != l && !gone[o] && o.along.along(l.along) > sameWay && (o.end <= l.start || l.end <= o.start) &&
+		if o != l && !o.joined && o.along.along(l.along) > sameWay && (o.end <= l.start || l.end <= o.start) &&
 			(first == nil || o.block < first.block) {
 			first = o
 		}

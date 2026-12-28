@@ -263,18 +263,26 @@ var standardWidths = map[string]string{
 		"556 444 389 333 556 500 722 500 500 444 394 220 394 520",
 }
 
-// widthBy is how wide a letter is of a font with this name that does not say it, in letters
-// of size 1.
-func widthBy(font, letter string) float64 {
-	if strings.Contains(font, "Courier") || strings.Contains(font, "Mono") {
+// standardFont is the one of these that a font with this name is like, or Courier.
+func standardFont(name string) (like string) {
+	switch has := func(part string) bool { return strings.Contains(name, part) }; {
+	case has("Courier"), has("Mono"):
+		return "Courier"
+	case has("Times"), has("Serif"):
+		like = "Times"
+	default:
+		like = "Helvetica"
+	}
+	if strings.Contains(name, "Bold") {
+		like += "-Bold"
+	}
+	return like
+}
+
+// standardWidth is how wide a letter of one of these is, in letters of size 1.
+func standardWidth(font, letter string) float64 {
+	if font == "Courier" {
 		return 0.6
-	}
-	kind := "Helvetica"
-	if strings.Contains(font, "Times") || strings.Contains(font, "Serif") {
-		kind = "Times"
-	}
-	if strings.Contains(font, "Bold") {
-		kind += "-Bold"
 	}
 	c, _ := utf8.DecodeRuneInString(norm.NFD.String(letter)) // without its accent
 	if c < ' ' || c > '~' {
@@ -283,6 +291,6 @@ func widthBy(font, letter string) float64 {
 		}
 		return 0.5
 	}
-	width, _ := strconv.Atoi(strings.Fields(standardWidths[kind])[c-' '])
+	width, _ := strconv.Atoi(strings.Fields(standardWidths[font])[c-' '])
 	return float64(width) / 1000
 }
