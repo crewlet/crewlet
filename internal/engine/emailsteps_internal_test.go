@@ -1206,7 +1206,11 @@ func TestASlowReceiverHoldsUpNobodyElse(t *testing.T) {
 			if w.outside.has(answer) != 0 {
 				t.Error("beside four new domains that hang a fifth one got its email")
 			}
-			w.sleeps(emailSlowTime + time.Second)
+			w.sleeps(emailEvery)
+			if n := w.servers[0].waiting()["deliveries"]; n != 3 {
+				t.Errorf("an operator reads that %v emails wait for a place, want the three that do", n)
+			}
+			w.sleeps(emailSlowTime - emailEvery + time.Second)
 			again := func(domain string) bool { return slices.Contains(first, domain) }
 			if busy := w.outside.atWork(); len(busy) != 2 || slices.ContainsFunc(busy, again) || w.outside.has(answer) != 1 {
 				t.Errorf("two minutes later %q are at work and the answer arrived %d times, want the two new ones that waited, and once",
