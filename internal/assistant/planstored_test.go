@@ -153,7 +153,7 @@ func TestARevisionHoldsWhatItChangedOnAPlanChosenMeanwhile(t *testing.T) {
 			revised := map[string]any{"reason": "Check the key too.", "steps": append(
 				slices.Clone(keyPlan["steps"].([]any)),
 				map[string]any{"id": "tell", "title": "Tell the team", "kind": "outside",
-					"open":   map[string]any{"integration": "app_store_connect", "place": "api_keys"},
+					"open":   map[string]any{"integration": "meta_ads", "place": "system_users"},
 					"verify": "The team says so."})}
 			f := assistanttest.NewRig(t, evals.RigOptions{Person: &admin, Handler: identityRig(false, &status, nil),
 				Tools: []catalog.Tool{assistanttest.Tool(t, catalog.StartPlanTool),
@@ -161,7 +161,7 @@ func TestARevisionHoldsWhatItChangedOnAPlanChosenMeanwhile(t *testing.T) {
 				Rounds: []evals.Round{evals.Call("p1", catalog.StartPlanTool, keyPlan), evals.Say("Planned."),
 					evals.Call("v1", catalog.RevisePlanTool, revised), evals.Say("Revised.")}})
 			f.Store.Seed(f.Person.ID, f.Conversation, "Give the SRE agent its key")
-			accepted, err := f.Ask("plan", "Give the SRE agent its App Store Connect key", nil)
+			accepted, err := f.Ask("plan", "Give the SRE agent its Meta Ads Manager key", nil)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -262,10 +262,10 @@ func TestEachRevisionOfAPlanIsRecordedUnderItsOwnOperation(t *testing.T) {
 	status := "none"
 	admin := evals.Person("ada", "ada", iam.GrantAdmin)
 	tell := map[string]any{"id": "tell", "title": "Tell the team", "kind": "outside",
-		"open":   map[string]any{"integration": "app_store_connect", "place": "api_keys"},
+		"open":   map[string]any{"integration": "meta_ads", "place": "system_users"},
 		"verify": "The team says so."}
 	ask := map[string]any{"id": "ask", "title": "Ask the team", "kind": "outside",
-		"open":   map[string]any{"integration": "app_store_connect", "place": "api_keys"},
+		"open":   map[string]any{"integration": "meta_ads", "place": "system_users"},
 		"verify": "The team answers."}
 	steps := keyPlan["steps"].([]any)
 	f := assistanttest.NewRig(t, evals.RigOptions{Person: &admin, Handler: identityRig(false, &status, nil),
@@ -278,7 +278,7 @@ func TestEachRevisionOfAPlanIsRecordedUnderItsOwnOperation(t *testing.T) {
 				"steps": append(slices.Clone(steps), tell, ask)}),
 			evals.Say("Revised twice.")}})
 	f.Store.Seed(f.Person.ID, f.Conversation, "Give the SRE agent its key")
-	for i, q := range []string{"Give the SRE agent its App Store Connect key", "tell and ask the team"} {
+	for i, q := range []string{"Give the SRE agent its Meta Ads Manager key", "tell and ask the team"} {
 		accepted, err := f.Ask(fmt.Sprintf("q%d", i), q, nil)
 		if err != nil {
 			t.Fatal(err)
@@ -324,7 +324,7 @@ func TestARevisionWhoseCardWasNotRecordedLeavesThePlanAsAReloadReadsIt(t *testin
 	revised := map[string]any{"reason": "Check the key too.", "steps": append(
 		slices.Clone(keyPlan["steps"].([]any)),
 		map[string]any{"id": "tell", "title": "Tell the team", "kind": "outside",
-			"open":   map[string]any{"integration": "app_store_connect", "place": "api_keys"},
+			"open":   map[string]any{"integration": "meta_ads", "place": "system_users"},
 			"verify": "The team says so."})}
 	f := assistanttest.NewRig(t, evals.RigOptions{Person: &admin, Handler: identityRig(false, &status, nil),
 		Tools: []catalog.Tool{assistanttest.Tool(t, catalog.StartPlanTool),
@@ -332,7 +332,7 @@ func TestARevisionWhoseCardWasNotRecordedLeavesThePlanAsAReloadReadsIt(t *testin
 		Rounds: []evals.Round{evals.Call("p1", catalog.StartPlanTool, keyPlan), evals.Say("Planned."),
 			evals.Call("v1", catalog.RevisePlanTool, revised), evals.Say("Revised.")}})
 	f.Store.Seed(f.Person.ID, f.Conversation, "Give the SRE agent its key")
-	accepted, err := f.Ask("plan", "Give the SRE agent its App Store Connect key", nil)
+	accepted, err := f.Ask("plan", "Give the SRE agent its Meta Ads Manager key", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -408,7 +408,7 @@ func TestAMoveReadOnAnOlderRevisionKeepsANewerRevisionsHold(t *testing.T) {
 				Tools:   []catalog.Tool{assistanttest.Tool(t, catalog.StartPlanTool)},
 				Rounds:  []evals.Round{evals.Call("p1", catalog.StartPlanTool, keyPlan), evals.Say("Planned.")}})
 			f.Store.Seed(f.Person.ID, f.Conversation, "Give the SRE agent its key")
-			accepted, err := f.Ask("plan", "Give the SRE agent its App Store Connect key", nil)
+			accepted, err := f.Ask("plan", "Give the SRE agent its Meta Ads Manager key", nil)
 			if err != nil {
 				t.Fatal(err)
 			}

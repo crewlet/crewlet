@@ -82,13 +82,13 @@ test("a read is claimed, run in the action's scope and reported with the page cu
   const outline = "x".repeat(ASSISTANT_BROWSER_OUTLINE_MAX_BYTES + 100);
   const invoke = app(["browser.read"], async () => ({
     snapshotId: "0b6f3c1e-1d2b-4c5d-8e9f-0a1b2c3d4e5f",
-    url: "https://appstoreconnect.apple.com/access/integrations/api",
+    url: "https://console.storefront.example/access/keys",
     title: "Integrations",
     viewport: { width: 1, height: 1 },
     outline,
     screenshot: { mime: "image/png", data: "iVBORw0KGgoSTILL", width: 1, height: 1 },
   }));
-  holdScope({ scopeId: scope, kind: "app_store_connect", upload: null });
+  holdScope({ scopeId: scope, kind: "storefront", upload: null });
   noteFile(scope, "attached", "AuthKey_ABC.p8");
   noteFile(scope, "downloaded", "AuthKey_DEF.p8");
   expect(
@@ -122,7 +122,7 @@ test("the app's refusal is reported with its code, and a closed browser lets go 
   app(["browser.act"], async () => {
     throw { name: "CrewletDesktopError", code: "unavailable", message: "Closed." };
   });
-  holdScope({ scopeId: scope, kind: "app_store_connect", upload: null });
+  holdScope({ scopeId: scope, kind: "storefront", upload: null });
   await takeBrowserAction(
     action("browser.act", { snapshotId: "s", action: { kind: "click", ref: 4 } }),
     { report, wait, turn: t1 },
@@ -142,7 +142,7 @@ test("a claimed call the app never answers ends the step's scope once its window
     const invoke = app(["browser.handoff", "browser.end"], (method: unknown) =>
       method === "browser.end" ? Promise.resolve({ ended: true }) : new Promise(() => {}),
     );
-    holdScope({ scopeId: scope, kind: "app_store_connect", upload: null });
+    holdScope({ scopeId: scope, kind: "storefront", upload: null });
     const taken = takeBrowserAction(
       action("browser.handoff", { kind: "sign-in", message: "Sign in." }),
       { report, wait, turn: t1 },
@@ -175,7 +175,7 @@ test("an answer that ends the step ends the scope in the app, and one that does 
       if (method === "browser.end" && name !== "browser.end") return { ended: true };
       throw { name: "CrewletDesktopError", code, message: "No." };
     });
-    holdScope({ scopeId: scope, kind: "app_store_connect", upload: null });
+    holdScope({ scopeId: scope, kind: "storefront", upload: null });
     await takeBrowserAction(action(name, { snapshotId: "s", action: { kind: "click", ref: 4 } }), {
       report,
       wait,
@@ -195,7 +195,7 @@ test("a call for a scope this tab saw end is reported over and never run", async
   const invoke = app(["browser.read"], async () => {
     throw { name: "CrewletDesktopError", code: "stale", message: "That step is over." };
   });
-  holdScope({ scopeId: scope, kind: "app_store_connect", upload: null });
+  holdScope({ scopeId: scope, kind: "storefront", upload: null });
   releaseScope(scope);
   await takeBrowserAction(action("browser.read", { outline: true }), { report, wait, turn: t1 });
   expect(invoke).not.toHaveBeenCalledWith("browser.read", expect.anything());
@@ -223,7 +223,7 @@ function workingApp() {
 
 /** Hold the step's scope for the turn `t1` works, as a plan step's start does. */
 function holdForT1(scopeId = scope): void {
-  holdScope({ scopeId, kind: "app_store_connect", upload: null });
+  holdScope({ scopeId, kind: "storefront", upload: null });
   bindTurn(scopeId, t1.conversation, t1.turn);
 }
 
@@ -384,7 +384,7 @@ test("a site's or the page in front's report the engine refused ends the scope i
 // let go. Mutation: let go first and the names are lost with it.
 test("the files a step noted before it ended are named in the end's report", async () => {
   app(["browser.end"], async () => ({ ended: true }));
-  holdScope({ scopeId: scope, kind: "app_store_connect", upload: null });
+  holdScope({ scopeId: scope, kind: "storefront", upload: null });
   noteFile(scope, "downloaded", "AuthKey_DEF.p8");
   await takeBrowserAction(action("browser.end", {}), { report, wait, turn: t1 });
   expect(reports[1]).toMatchObject({

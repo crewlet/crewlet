@@ -8,6 +8,7 @@ import (
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/kept"
 	"github.com/crewlet/crewlet/internal/provenance"
+	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/toolname"
 	"github.com/crewlet/crewlet/internal/words"
 )
@@ -49,6 +50,11 @@ type Asked struct {
 	// nil for a question the run asked itself (ADR-0077): made at most once
 	// as the run is carried on ([makeHeld]); its outcome is the answer.
 	Held *HeldCall
+
+	// Prompt is the prompt of the run's harness the question was, nil for a
+	// question the run asked itself: what the run does next depends on the
+	// option chosen (askedprompt.go).
+	Prompt *sandbox.AnsweredPrompt
 
 	// Withdrawn is whether the seat withdrew the question, or the held
 	// call, itself, in another of its turns, Answer being why (ADR-0111):
@@ -320,6 +326,9 @@ func (a Asked) answerContinuation(b provenance.Boundary) string {
 		w.WriteString(a.withdrew(b) + "\n\n" + carryOn + withdrawnTail)
 		return w.String()
 	}
+	if a.Prompt != nil {
+		return a.promptContinuation(b)
+	}
 	var w strings.Builder
 	w.WriteString("## Your question was answered\n\n")
 	if a.Question != "" {
@@ -376,6 +385,9 @@ func (a Asked) answerReseed(b provenance.Boundary) string {
 		w.WriteString(happened + "\n\n" + a.workLeft() + withdrawnTail)
 		return w.String()
 	}
+	if a.Prompt != nil {
+		return a.promptReseed(b)
+	}
 	var w strings.Builder
 	w.WriteString("## A run before you on this task asked a question, and it was answered\n\n")
 	if a.Question != "" {
@@ -397,7 +409,7 @@ func (a Asked) refusedContinuation(b provenance.Boundary) string {
 	if a.Question != "" {
 		w.WriteString("You stopped to ask: " + a.asked(b) + "\n\n")
 	}
-	w.WriteString(a.answerer(b) + a.Refused.said() + recorded + "\n\n" + askAgain)
+	w.WriteString(a.answerer(b) + a.Refused.said() + recorded + "\n\n" + a.askAgain())
 	return w.String()
 }
 
@@ -411,7 +423,7 @@ func (a Asked) refusedReseed(b provenance.Boundary) string {
 	if a.Question != "" {
 		w.WriteString("It stopped to ask: " + a.asked(b) + "\n\n")
 	}
-	w.WriteString("The person it asked" + a.Refused.said() + recorded + "\n\n" + askAgain + "\n\n")
+	w.WriteString("The person it asked" + a.Refused.said() + recorded + "\n\n" + a.askAgain() + "\n\n")
 	w.WriteString(happened + "\n\n" + a.workLeft())
 	return w.String()
 }

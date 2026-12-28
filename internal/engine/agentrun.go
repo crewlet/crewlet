@@ -1068,6 +1068,10 @@ func (e *Engine) openBridge(ctx context.Context, s *mcpbridge.Session, ledger *b
 	if job.AsksHold {
 		s.Hold = e.runHold(s.RunID, job.LaunchID, s.Handle, job.ShellLimit, sessionFence(s.Surface))
 	}
+	s.Prompt = nil
+	if job.Prompts != nil {
+		s.Prompt = e.harnessPrompts(s.RunID, s.Handle, job)
+	}
 	s.Memory = nil
 	if job.SavedMemoryDir != "" {
 		s.Memory = e.runMemory(s.RunID, job.LaunchID, job.SavedMemoryDir)
@@ -1161,6 +1165,9 @@ func bridgeOpening(endpoint string, s *mcpbridge.Session, steered bool, wait tim
 	if len(s.Skills) > 0 {
 		opening.SkillLoads = sandbox.SkillWiring{Server: config.ToolServerName,
 			Tool: mcpbridge.SkillTool, URL: mcpbridge.SkillURL(endpoint)}
+	}
+	if s.Prompt != nil {
+		opening.Prompts = sandbox.PromptWiring{Server: config.ToolServerName, Tool: mcpbridge.PromptTool}
 	}
 	if s.Browser != nil {
 		opening.Browser = sandbox.BrowserWiring{URL: mcpbridge.BrowserURL(endpoint), Job: s.Launch}

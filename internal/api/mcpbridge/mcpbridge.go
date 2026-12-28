@@ -480,6 +480,11 @@ type Session struct {
 	// route answers 404 and finish_run is not listed.
 	Hold func(ctx context.Context, report sandbox.HoldReport) (HoldWord, error)
 
+	// Prompt answers what the run's harness would ask the person at its terminal
+	// (prompts.go), in the harness's own shape. Nil for a harness that hands none over
+	// (sandbox.Prompter): [PromptTool] is then not listed.
+	Prompt func(ctx context.Context, asked Prompted) string
+
 	// Memory saves what the run's harness wrote in its own memory (memory.go). Nil
 	// where its box sends none (sandbox.MemorySaver): the route answers 404.
 	Memory func(ctx context.Context, save MemorySave) (MemorySaved, error)
@@ -1690,6 +1695,10 @@ func newBinding(ctx context.Context, s *Session, where route, calls *bridgedCall
 	// AND THE HARNESS'S LIST OF THESE TOOLS, its word that it connected its bridge
 	// (connected.go): on the engine's own server alone.
 	own.MCP().AddReceivingMiddleware(opened.listMiddleware)
+	// permission_prompt, LISTED for the harness that names it (prompts.go).
+	if s.Prompt != nil {
+		own.MCP().AddTool(promptTool, opened.answerPrompt)
+	}
 	return opened
 }
 

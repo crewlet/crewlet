@@ -496,6 +496,7 @@ func (a at) shapeIn(flags string) *Shape {
 
 func (a at) keep(name string, half half) Keep {
 	k := Keep{Name: name}
+	by := a
 	if _, taken := a.r.named[half.String()+"."+name]; !taken {
 		a.r.named[half.String()+"."+name] = a
 	}
@@ -504,16 +505,15 @@ func (a at) keep(name string, half half) Keep {
 		"secret": func(v at) { k.Secret = v.flag() },
 		"make":   func(v at) { k.Make = oneOf(v, Makes) },
 		"issued": func(v at) { k.Issued = v.issued(half) },
-		"by": func(v at) {
-			if k.By = oneOf(v, Bys); k.By == ByProgram {
-				a.r.brought = append(a.r.brought, brought{at: v, half: half})
-			}
-		},
+		"by":     func(v at) { by, k.By = v, oneOf(v, Bys) },
 	}
 	if half == agentHalf {
 		known["once"] = func(v at) { k.Once = v.flag() }
 	}
 	a.object(known)
+	if k.By == ByProgram {
+		a.r.brought = append(a.r.brought, brought{at: by, half: half, secret: k.Secret})
+	}
 	switch {
 	case k.By != "" && (k.Make != "" || k.Issued != nil):
 		a.fail("is brought by the program, so nothing makes it and nothing issues it")
