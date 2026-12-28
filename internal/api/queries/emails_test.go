@@ -407,7 +407,7 @@ func TestEveryReasonIsSaidInASentence(t *testing.T) {
 		}
 	}
 	out := []string{book.ReasonStopped, book.ReasonSilent, book.ReasonBroken, book.ReasonNotRewritten, book.ReasonTries, book.ReasonDomain,
-		book.ReasonUnfit, book.ReasonGone, book.ReasonFull, book.ReasonSpam, book.ReasonUnsaid, book.ReasonSentence, book.ReasonNoAnswer}
+		book.ReasonUnfit, book.ReasonLeft, book.ReasonGone, book.ReasonFull, book.ReasonSpam, book.ReasonUnsaid, book.ReasonSentence, book.ReasonNoAnswer}
 	for _, w := range email.Rewrites {
 		out = append(out, string(w))
 	}

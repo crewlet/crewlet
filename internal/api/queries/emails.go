@@ -445,6 +445,7 @@ var saidOut = map[string]string{
 	book.ReasonTries:        "It was tried for five days.",
 	book.ReasonDomain:       "It was written from a mail domain that the agents have no longer.",
 	book.ReasonUnfit:        "Crewlet can't send it as it is written.",
+	book.ReasonLeft:         "It was for a colleague who has left the company since, or has another address.",
 	book.ReasonGone:         "There is no such address.",
 	book.ReasonFull:         "It came back: the inbox of its receiver is full.",
 	book.ReasonSpam:         "It came back: a mail server took it for spam, or has another rule against it.",
