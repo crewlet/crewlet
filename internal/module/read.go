@@ -347,8 +347,8 @@ func (a at) flag() bool {
 	return strings.EqualFold(s, "true")
 }
 
-// span is a length of time between a minute and most.
-func (a at) span(most time.Duration) time.Duration {
+// span is a length of time between least and most.
+func (a at) span(least, most time.Duration) time.Duration {
 	s, ok := a.scalar()
 	if !ok {
 		return 0
@@ -357,8 +357,8 @@ func (a at) span(most time.Duration) time.Duration {
 	switch {
 	case err != nil:
 		a.fail("must be a length of time such as 90s, 5m or 24h")
-	case d < time.Minute || d > most:
-		a.fail("must be between %s and %s", time.Minute, most)
+	case d < least || d > most:
+		a.fail("must be between %s and %s", least, most)
 	default:
 		return d
 	}
