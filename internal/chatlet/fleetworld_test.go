@@ -1003,6 +1003,7 @@ func (p fleetPast) overtakenBy(at fleetStands) bool {
 func (n *fleetNode) inputs(ctx context.Context) (statelog.ReanchorInputs, error) {
 	w, d, spec := n.w, chatlet.Domain{}, chatlet.Domain{}.Stream()
 	register := w.register
+	stood := register[n.id].stood // known since it started, whether or not the register answers now
 	if w.unread {
 		register = nil
 	}
@@ -1130,7 +1131,7 @@ func (n *fleetNode) inputs(ctx context.Context) (statelog.ReanchorInputs, error)
 			}
 			return seen
 		},
-		Stood: register[n.id].stood, Unread: w.unread,
+		Stood: stood, Unread: w.unread,
 		Evictions: func(ctx context.Context) ([]statelog.EvictionRow, error) {
 			return chatlet.Domain{}.Evictions(ctx, n.estate.Reader())
 		},
@@ -1140,7 +1141,7 @@ func (n *fleetNode) inputs(ctx context.Context) (statelog.ReanchorInputs, error)
 		}}); err != nil {
 		return in, err
 	}
-	if in.ReadBefore, err = statelog.ReadBefore(ctx, db, w.log, in, register[n.id].stood, false); err != nil {
+	if in.ReadBefore, err = statelog.ReadBefore(ctx, db, w.log, in, stood, false); err != nil {
 		return in, err
 	}
 	if in.Followed != nil {
@@ -1201,6 +1202,7 @@ func (n *fleetNode) inputs(ctx context.Context) (statelog.ReanchorInputs, error)
 	if floorPast && sameLog(w.floor.created, created) {
 		in.PassedAt = max(in.PassedAt, w.floor.gen)
 	}
+	in.PassedAt = max(in.PassedAt, statelog.NumberUsed(time.Time{}, 0, stood, created))
 	for _, at := range register {
 		in.PassedAt = max(in.PassedAt, statelog.NumberUsed(at.created, at.gen, at.stood, created))
 	}
