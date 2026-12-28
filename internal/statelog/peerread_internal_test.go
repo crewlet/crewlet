@@ -331,13 +331,15 @@ func TestForcedPastSomebodysRowsAnEmptyLogIsServedAllTheSame(t *testing.T) {
 		guard := ReanchorGuard{Confirm: ConfirmationOf(in.StreamCreatedAt), Discard: true}
 		_, err := PermitReanchor(in, guard)
 		said, _ := Tell(err)
-		if beside := strings.Contains(said, `"node-b" serves PROBE without that`) && !strings.Contains(said, "re-anchor"); !errors.Is(err, ErrReanchorRefused) ||
+		if beside := strings.Contains(said, `"node-b" serves PROBE without that`) && !strings.Contains(said, "re-anchor") &&
+			!strings.Contains(said, "force flag") && strings.Contains(said, "no node can write to it until"); !errors.Is(err, ErrReanchorRefused) ||
 			!strings.Contains(said, "node-c") || beside != c.served {
-			t.Errorf("%s: without the force flag it says %q (%v), want node-c named, and node-b as serving it: %v", name, said, err, c.served)
+			t.Errorf("%s: without the force flag it says %q (%v), want node-c named, and node-b as serving it and no flag: %v", name, said, err, c.served)
 		}
 		guard.Force = true
 		plan, err := PermitReanchor(in, guard)
-		if err != nil || (plan.Case == ReanchorServed) != c.served || c.served != (plan.Generation == 0) {
+		if err != nil || (plan.Case == ReanchorServed) != c.served || c.served != (plan.Generation == 0) ||
+			c.served != slices.Equal(plan.WritesWaitOn, []string{"node-c"}) {
 			t.Errorf("%s: with it = %+v (%v), want it served in the generation that is open: %v", name, plan, err, c.served)
 		}
 	}
@@ -420,7 +422,7 @@ func TestAPeerWithAnotherHistoryComesBeforeTheAnswer(t *testing.T) {
 	answered := ReanchorGuard{Confirm: ConfirmationOf(in.StreamCreatedAt), Discard: true}
 	_, err := in.permit(answered)
 	if said, _ := Tell(err); !errors.Is(err, ErrReanchorRefused) || !strings.Contains(said, `"node-c" reached 11`) ||
-		!strings.Contains(said, `evict "node-c" on a node this log takes an eviction from`) || !strings.Contains(said, "or stop it, "+MoveAside) {
+		!strings.Contains(said, `evict "node-c" on node-b (`) || !strings.Contains(said, "or stop it, "+MoveAside) {
 		t.Fatalf("beside a node that serves the log it says %q (%v), want node-c named with both ways", said, err)
 	}
 	answered.Force = true

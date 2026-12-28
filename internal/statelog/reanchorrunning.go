@@ -143,11 +143,16 @@ func (in ReanchorInputs) at() Position  { return Position{Generation: in.Generat
 // or doesn't by its own row. The eviction of those nodes has the same answer.
 func (in ReanchorInputs) goingPast() ReanchorInputs {
 	past := in
-	past.Peers = slices.DeleteFunc(slices.Clone(in.Peers), func(p PeerStanding) bool { return p.Seq > 0 && p.Generation == 0 })
+	past.Peers = in.peersPast()
 	if !in.served() && past.served() {
 		return past
 	}
 	return in
+}
+
+// peersPast is in.Peers without those whose rows of generation 0 the force flag gives up.
+func (in ReanchorInputs) peersPast() []PeerStanding {
+	return slices.DeleteFunc(slices.Clone(in.Peers), func(p PeerStanding) bool { return p.Seq > 0 && p.Generation == 0 })
 }
 
 // away is, where a reanchor from these facts would open a generation over what this node had read, who counts there and
@@ -160,7 +165,8 @@ func (in ReanchorInputs) away() (nodes, parted []string) {
 	if err != nil || !asks || in.OwnOpened > in.Generation {
 		return nil, nil
 	}
-	none := unheld(in.Peers, in.ends(), in.at())
+	// WITHOUT THE ROWS THAT THE FORCE FLAG GIVES UP, or it would open a generation past who serves the log once started.
+	none := unheld(in.peersPast(), in.ends(), in.at())
 	for _, peer := range in.Peers {
 		lost := slices.ContainsFunc(in.PeersRead, func(p PeerRead) bool { return p.Node == peer.Node })
 		reads := peer.Live && (peer.Seq > 0 && peer.Generation == in.Generation || peer.atTheStart() && peer.onLog) ||

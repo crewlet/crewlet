@@ -524,6 +524,10 @@ func (a *App) serveReanchor(w http.ResponseWriter, r *http.Request) {
 		// NO GENERATION WAS OPENED, for these nodes serve the log as it is.
 		answer["served_by"] = plan.ServedBy
 	}
+	if len(plan.WritesWaitOn) > 0 {
+		// IT ISN'T DONE: no node can write to the log while the rows of these count.
+		answer["writes_wait_on"] = plan.WritesWaitOn
+	}
 	if len(plan.Evicted) > 0 {
 		// WHO STAYS OUT of the generation it goes on in, which its own rows didn't say.
 		answer["evicted"] = plan.Evicted

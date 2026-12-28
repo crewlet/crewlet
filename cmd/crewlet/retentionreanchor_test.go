@@ -474,7 +474,7 @@ func TestAReanchorDoneAgainSaysWhereItGoesOn(t *testing.T) {
 	}
 }
 
-// WHERE ANOTHER NODE SERVES THE LOG, the command says that nothing is opened and that nobody else has to do anything, or
+// WHERE ANOTHER NODE SERVES THE LOG, the command says that nothing is opened and that nobody else has to take a snapshot, or
 // whoever runs it goes looking for the nodes that would have to take this one's snapshot.
 //
 // Mutations: answer with the words of the lost case; leave out who serves it, what was given up, or that email is stopped.
@@ -493,12 +493,19 @@ func TestAReanchorBesideAServedLogSaysThatNothingIsOpened(t *testing.T) {
 	confirmed := []string{"retention", "reanchor", base, "-stream", "CREWLET_TRACKER_LOG", "-confirm", "2031-04-02T03:00:00Z", "-discard"}
 	stdout, _, err = cli(t, confirmed...)
 	if err != nil || !strings.Contains(stdout, "node-b and node-c serve it now") || !strings.Contains(stdout, "No generation was opened") ||
-		!strings.Contains(stdout, "record 41") || strings.Contains(stdout, "adopts") {
+		!strings.Contains(stdout, "record 41") || strings.Contains(stdout, "adopts") || strings.Contains(stdout, "NO NODE CAN WRITE") {
 		t.Errorf("confirmed it answers %v and says:\n%s", err, stdout)
 	}
 	if strings.Contains(stdout, "email") {
 		t.Errorf("it speaks of email, which wasn't stopped:\n%s", stdout)
 	}
+	// Forced past a node's rows, it isn't done: the answer says who can write, and what is still to be run.
+	node.reanchorMore["writes_wait_on"] = []string{"node-d"}
+	if stdout, _, err = cli(t, append(confirmed, "-force")...); err != nil || !strings.Contains(stdout, "NO NODE CAN WRITE TO CREWLET_TRACKER_LOG YET") ||
+		!strings.Contains(stdout, "on node-b, or stop it, "+statelog.MoveAside) || !strings.Contains(stdout, "crewlet retention evict node-d -confirm node-d\n") {
+		t.Errorf("forced past node-d it answers %v and says:\n%s", err, stdout)
+	}
+	delete(node.reanchorMore, "writes_wait_on")
 	delete(node.reanchorMore, "read_before")
 	node.reanchorMore["email_stopped"] = true
 	if stdout, _, err = cli(t, confirmed...); err != nil || !strings.Contains(stdout, "which nobody could say") ||

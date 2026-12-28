@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -1224,6 +1225,12 @@ func TestAReanchorOverAnOpenGenerationNamesItAndItsHolders(t *testing.T) {
 	}
 	if plan.HoldsMore = true; reanchor(plan)["holds_more"] != true {
 		t.Errorf("one that opened it because these rows hold more doesn't say so")
+	}
+	// WHERE OTHERS SERVE THE LOG, the answer says who, and whose rows still keep every node from writing to it.
+	body = reanchor(statelog.ReanchorPlan{Case: statelog.ReanchorServed, ServedBy: []string{"node-b"}, WritesWaitOn: []string{"node-c"}})
+	if serves, waits := body["served_by"], body["writes_wait_on"]; !reflect.DeepEqual(serves, []any{"node-b"}) ||
+		!reflect.DeepEqual(waits, []any{"node-c"}) {
+		t.Errorf("one beside node-b, past node-c, answers %v", body)
 	}
 	// WHO IS KEPT OUT of the one it goes on in is said there, never found out from an alarm.
 	plan = statelog.ReanchorPlan{Generation: 2, Case: statelog.ReanchorReplaced,

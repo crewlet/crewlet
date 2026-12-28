@@ -1072,7 +1072,8 @@ type ReanchorPlan struct {
 	ReadBefore *HeldRecord
 
 	// ServedBy is, for the SERVED case, who serves the log as it is, so that Generation is no new one.
-	ServedBy []string
+	// WritesWaitOn is whose rows the force flag went past there: no node writes to the log until each is evicted.
+	ServedBy, WritesWaitOn []string
 
 	// Gone is what the operator accepted going on without ([ReanchorInputs.Gone], and in the
 	// RECREATED case [ReanchorInputs.beginning]), nil where nothing is. Lost is, for the REPLACED case, how far rows that these ones lack had
@@ -1535,6 +1536,11 @@ func (in ReanchorInputs) surpassed() error {
 	if past := in.goingPast(); past.served() {
 		return past.beside(nodes, ahead, own)
 	}
+	if first, _ := in.away(); len(first) > 0 {
+		// WHO MAY SERVE THE LOG IS STARTED FIRST ([ReanchorInputs.awayFirst]): a reanchor on one of nodes would keep it out.
+		return refuseReanchor("%s. What to do about that, this command says once another node serves the log",
+			strings.Join(held(ahead, own), ". Besides, "))
+	}
 	if len(ahead) == 0 {
 		return refuseReanchor("this node is at %d in generation %d, and %s. No reanchor keeps what both hold. To go on "+
 			"with the rows of %s, re-anchor there instead. To go on with this node's, evict it on a node this log takes "+
@@ -1559,8 +1565,21 @@ func (in ReanchorInputs) surpassed() error {
 }
 
 // beside is [ReanchorInputs.surpassed] where another node serves the log, which a reanchor on one of nodes would stop
-// there: so it sends nobody to one. ahead are those of nodes that stand past these rows, and own what the others hold.
+// there: so it sends nobody to one, nor to the force flag, past which no node could write to it. ahead are those of nodes
+// that stand past these rows, and own what the others hold.
 func (in ReanchorInputs) beside(nodes []string, ahead []AheadPeer, own string) error {
+	serves, waits := in.servedBy(), ""
+	if len(in.writesWaitOn()) > 0 {
+		waits = ", but no node can write to it until those rows are given up"
+	}
+	return refuseReanchor("%s. %s serves %s without that%s. To go on beside it, evict %s on %s (`crewlet retention evict "+
+		"<node> -confirm <node>`), or stop it, "+MoveAside+" and start it again, and re-run. Either gives up what only "+
+		"that peer's rows hold", strings.Join(held(ahead, own), ". Besides, "), words.And(serves), in.Stream, waits, words.And(nodes),
+		serves[0])
+}
+
+// held is what the rows of ahead, and own of the others past these rows, hold that the log lost.
+func held(ahead []AheadPeer, own string) []string {
 	holds := make([]string, 0, len(ahead)+1)
 	for _, peer := range ahead {
 		holds = append(holds, fmt.Sprintf("%q reached %d, holding history the log doesn't", peer.Node, peer.Seq))
@@ -1568,10 +1587,19 @@ func (in ReanchorInputs) beside(nodes []string, ahead []AheadPeer, own string) e
 	if own != "" {
 		holds = append(holds, own)
 	}
-	return refuseReanchor("%s. %s serves %s without that. To go on beside it, evict %s on a node this log takes an eviction "+
-		"from (`crewlet retention evict <node> -confirm <node>`), or stop it, "+MoveAside+" and start it again, and re-run. "+
-		"If neither can be done, re-run with the force flag. Each gives up what only that peer's rows hold",
-		strings.Join(holds, ". Besides, "), words.And(in.servedBy()), in.Stream, words.And(nodes))
+	return holds
+}
+
+// writesWaitOn is the peers whose rows of this generation hold a record that the log lost, by what each node refuses its
+// writes for ([Truncation]). THE FORCE FLAG DOESN'T CHANGE THAT where nothing is opened: they count until they are evicted.
+func (in ReanchorInputs) writesWaitOn() (nodes []string) {
+	for _, p := range in.further() {
+		if p.Generation == in.Generation && (in.beyond(p.GivenUp) || p.Held == HeldAnother) {
+			nodes = append(nodes, p.Node)
+		}
+	}
+	slices.Sort(nodes)
+	return nodes
 }
 
 // PermitReanchor decides whether the transition may run, to which generation,
@@ -1711,11 +1739,15 @@ func (in ReanchorInputs) permitServed(guard ReanchorGuard) (ReanchorPlan, error)
 	if refusal := in.withReadElsewhere(in.surpassed()); refusal != nil && !guard.Force {
 		return ReanchorPlan{}, refusal
 	}
+	if !in.RegisterReadable && !guard.Force {
+		return ReanchorPlan{}, in.losing(refuseReanchor("the positions register couldn't be read whole, so whether another node " +
+			"still holds that is unknown. Re-run in a minute, or with the force flag, which doesn't wait for it"))
+	}
 	if !guard.Discard {
 		return ReanchorPlan{}, in.losing(nil)
 	}
 	return ReanchorPlan{Generation: in.Generation, Case: ReanchorServed, Cursor: in.Position, From: in.Generation,
-		ReadBefore: in.ReadBefore, ServedBy: in.servedBy()}, nil
+		ReadBefore: in.ReadBefore, ServedBy: in.servedBy(), WritesWaitOn: in.writesWaitOn()}, nil
 }
 
 // through is the generations the rows of plan's went through: those of the one it opens another over, and 0,

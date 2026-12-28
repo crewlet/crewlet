@@ -188,6 +188,7 @@ func reanchor(ctx context.Context, client *nodeClient, ask reanchorAsk, stdout i
 		NewestVoid *statelog.TailRecord  `json:"newest_void"`
 		ReadBefore *statelog.HeldRecord  `json:"read_before"`
 		ServedBy   []string              `json:"served_by"`
+		WaitOn     []string              `json:"writes_wait_on"`
 
 		Refused *statelog.RefusedWrites `json:"refused_behind"`
 
@@ -213,7 +214,8 @@ func reanchor(ctx context.Context, client *nodeClient, ask reanchorAsk, stdout i
 				"accepted.", *answer.ReadBefore)
 		}
 		fmt.Fprintf(stdout, "This node goes on with %s as %s it now, in generation %d. No generation was opened, and no other "+
-			"node has to do anything. %s\n", answer.Stream, servesLog(answer.ServedBy), answer.Generation, gone)
+			"node has to take a snapshot. %s\n", answer.Stream, servesLog(answer.ServedBy), answer.Generation, gone)
+		sayWritesWait(stdout, answer.Stream, answer.ServedBy, answer.WaitOn)
 		sayEmailStopped(stdout, answer.EmailStopped, answer.EmailStoppedAlready)
 		return nil
 	}
@@ -385,6 +387,18 @@ func servesLog(nodes []string) string {
 	return words.And(said) + " serve"
 }
 
+// sayWritesWait says whose rows still keep every node from writing to stream, and how each is given up on one of serves.
+func sayWritesWait(w io.Writer, stream string, serves, nodes []string) {
+	if len(nodes) == 0 || len(serves) == 0 {
+		return
+	}
+	fmt.Fprintf(w, "NO NODE CAN WRITE TO %s YET (`log_truncated`): it lost records that the rows of these nodes hold. Evict each "+
+		"on %s, or stop it, "+statelog.MoveAside+" and start it again. Either gives up what only its rows hold:\n", stream, serves[0])
+	for _, node := range nodes {
+		fmt.Fprintf(w, "  crewlet retention evict %s -confirm %s\n", node, node)
+	}
+}
+
 // reanchorCaseText is what a reanchor of this case would do, in the words an
 // operator confirms against.
 //
@@ -426,7 +440,7 @@ func reanchorCaseText(c statelog.ReanchorCase, cursor uint64, ownCopy bool) stri
 	if c == statelog.ReanchorServed {
 		return fmt.Sprintf("THIS LOG ENDS BEFORE WHAT THIS NODE HAD READ, AND ANOTHER NODE SERVES IT AS IT IS. This node goes "+
 			"on from ITS OWN CHECKPOINT, after sequence %d, beside the others and in the same generation. What this node had "+
-			"read past the log's end is gone for good. Nothing on the log changes, and no other node has to do anything.",
+			"read past the log's end is gone for good. Nothing on the log changes, and no other node has to take a snapshot.",
 			cursor)
 	}
 	if c == statelog.ReanchorRepeated {

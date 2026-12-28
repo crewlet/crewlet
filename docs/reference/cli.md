@@ -2816,7 +2816,7 @@ The eight cases are where the log is followed **from**:
   that is gone and refuses unless you pass `-discard`, and names the node's own
   snapshot first where that holds more;
 - **served**: as *lost*, while another node serves the log as it is, from rows that
-  end within it. Nothing is re-anchored and no other node has to do anything:
+  end within it. Nothing is re-anchored and no other node has to take a snapshot:
   `-discard` gives up what this node had read, and it goes on from its own
   checkpoint in the generation that is open. So a node
   [whose rows were moved aside](../guides/retention.md#after-a-nodes-rows-were-moved-aside)
