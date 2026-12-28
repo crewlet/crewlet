@@ -100,9 +100,13 @@ func (r Request) Check() error {
 // Piece is one part of a body: Text, Bytes, a File or a Secret, and one of them
 // only.
 type Piece struct {
-	Text   string
-	Bytes  []byte
-	File   *File
+	Text  string
+	Bytes []byte
+
+	// File names the argument of an agent's call whose file stands here, whole. The
+	// program names it and never has it.
+	File string
+
 	Secret *Secret
 }
 
@@ -132,19 +136,6 @@ var SecretIns = []SecretIn{InJSON, InForm}
 // Valid is whether i is one of them.
 func (i SecretIn) Valid() bool { return slices.Contains(SecretIns, i) }
 
-// File is a file the engine reads for a body, with the rights of whoever the run
-// is for.
-type File struct {
-	Name string
-
-	// From and Length are the part of it to send. A Length of zero is all that
-	// follows From.
-	From, Length int64
-
-	// Base64 is whether it is sent in base64, for one inside JSON.
-	Base64 bool
-}
-
 // UnmarshalJSONFrom reads a piece: a string, or an object with bytes, a file or a
 // secret.
 func (p *Piece) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
@@ -155,9 +146,6 @@ func (p *Piece) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
 	var o struct {
 		Bytes  *[]byte  `json:"bytes"`
 		File   *string  `json:"file"`
-		From   int64    `json:"from"`
-		Length int64    `json:"length"`
-		Base64 bool     `json:"base64"`
 		Secret *string  `json:"secret"`
 		In     SecretIn `json:"in"`
 	}
@@ -167,8 +155,6 @@ func (p *Piece) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
 	switch {
 	case count(o.Bytes != nil, o.File != nil, o.Secret != nil) != 1:
 		return errors.New("a piece of a body is text, bytes, a file or a secret")
-	case o.File == nil && (o.From != 0 || o.Length != 0 || o.Base64):
-		return errors.New("from, length and base64 belong to a file")
 	case o.Secret == nil && o.In != "":
 		return errors.New("in belongs to a secret")
 	case o.Bytes != nil:
@@ -178,10 +164,10 @@ func (p *Piece) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
 			return errors.New("a secret needs its name, and says what it is written in: " + words.Or(SecretIns))
 		}
 		p.Secret = &Secret{Place: *o.Secret, In: o.In}
-	case *o.File == "" || o.From < 0 || o.Length < 0:
-		return errors.New("a file needs a name, and no part of it begins or ends before it does")
+	case *o.File == "":
+		return errors.New("a file needs its name")
 	default:
-		p.File = &File{Name: *o.File, From: o.From, Length: o.Length, Base64: o.Base64}
+		p.File = *o.File
 	}
 	return nil
 }

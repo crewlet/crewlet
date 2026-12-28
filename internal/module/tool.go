@@ -71,10 +71,14 @@ const (
 	ArgNumber ArgKind = "number"
 	ArgToggle ArgKind = "toggle"
 	ArgList   ArgKind = "list"
+
+	// ArgFile names one of the agent's shared files. Only what a program plans sends one
+	// ([Tool.TakesFile]).
+	ArgFile ArgKind = "file"
 )
 
 // ArgKinds is every kind.
-var ArgKinds = []ArgKind{ArgText, ArgNumber, ArgToggle, ArgList}
+var ArgKinds = []ArgKind{ArgText, ArgNumber, ArgToggle, ArgList, ArgFile}
 
 // Valid reports whether k is a kind this build knows.
 func (k ArgKind) Valid() bool { return slices.Contains(ArgKinds, k) }
@@ -97,6 +101,13 @@ func MaxConnectionName(tool string) int {
 
 // ToolName is what an agent calls a connection's tool.
 func ToolName(connection, tool string) string { return connection + "_" + tool }
+
+// TakesFile reports whether an agent names a file for t to send. ONLY A PLAN SENDS ONE: it
+// says which request has the file, and it is what an administrator allows where the call
+// is one to ask about.
+func (t *Tool) TakesFile() bool {
+	return slices.ContainsFunc(t.Args, func(g Arg) bool { return g.Kind == ArgFile })
+}
 
 // Tool is the definition's tool of that name.
 func (d *Definition) Tool(name string) (*Tool, bool) {
@@ -141,6 +152,9 @@ func (a at) tool(name string) Tool {
 		a.programTool(t)
 	} else {
 		a.request(&t.Request, agentHalf)
+	}
+	if t.TakesFile() && (t.Asks == nil || t.By != ByProgram) {
+		a.fail("takes a file, which only the plan of a program can send: it needs by: program and asks")
 	}
 	return *t
 }

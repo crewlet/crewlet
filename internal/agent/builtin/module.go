@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/agent/turnctx"
+	"github.com/crewlet/crewlet/internal/artifacts/manifest"
 	"github.com/crewlet/crewlet/internal/mcp"
 	"github.com/crewlet/crewlet/internal/module"
 	"github.com/crewlet/crewlet/internal/module/ask"
@@ -72,6 +73,7 @@ type ModuleUse struct {
 type ModuleTool struct {
 	connections ModuleConnections
 	ledger      ModuleLedger
+	requesters  Requesters
 	connection  string
 	of          *module.Definition
 	def         *module.Tool
@@ -85,13 +87,16 @@ var (
 )
 
 // ModuleTools is each tool the definition d gives the agents of a connection. ledger
-// records the calls of those that ask an administrator first.
-func ModuleTools(connections ModuleConnections, ledger ModuleLedger, connection string, d *module.Definition) []*ModuleTool {
+// records the calls of those that ask an administrator first, and requesters say whom a
+// turn works for, who has to be let at a file that such a call sends.
+func ModuleTools(
+	connections ModuleConnections, ledger ModuleLedger, requesters Requesters, connection string, d *module.Definition,
+) []*ModuleTool {
 	out := make([]*ModuleTool, 0, len(d.Tools))
 	for i := range d.Tools {
 		parameters := moduleParameters(&d.Tools[i])
 		out = append(out, &ModuleTool{
-			connections: connections, ledger: ledger, connection: connection, of: d, def: &d.Tools[i],
+			connections: connections, ledger: ledger, requesters: requesters, connection: connection, of: d, def: &d.Tools[i],
 			parameters: parameters, digest: moduleDigest(d, &d.Tools[i], parameters),
 		})
 	}
@@ -111,6 +116,9 @@ func moduleParameters(t *module.Tool) map[string]any {
 			p["type"] = "boolean"
 		case module.ArgList:
 			p["type"], p["items"] = "array", map[string]any{"type": "string"}
+		case module.ArgFile:
+			p["description"] = strings.TrimSuffix(a.About, ".") + ". Give it as " + manifest.FileRef +
+				": an asset of the artifact's, or a file of its live version."
 		}
 		if len(a.Options) > 0 {
 			p["enum"] = a.Options
@@ -351,6 +359,9 @@ func (t *ModuleTool) failure(ctx context.Context, turn *turnctx.Turn, err error)
 	if no, ok := errors.AsType[*module.Missing](err); ok {
 		return t.missing(no.Place, err)
 	}
+	if no, ok := errors.AsType[*call.Unread](err); ok {
+		return nodeFailure(ctx, t.Name(), err, t.Name()+" didn't run, since "+no.Said(), "Nothing was sent.")
+	}
 	no, ok := errors.AsType[*call.Error](err)
 	if !ok {
 		if _, passing := Condition(err); passing {
@@ -373,7 +384,9 @@ func (t *ModuleTool) oneFailed(ctx context.Context, turn *turnctx.Turn, err erro
 	switch {
 	case !ok:
 		why, passing := Condition(err)
-		if !passing {
+		if unread, is := errors.AsType[*call.Unread](err); is {
+			why = unread.Said()
+		} else if !passing {
 			why = err.Error()
 		}
 		return "It wasn't sent: " + why + ".", whole.Cause

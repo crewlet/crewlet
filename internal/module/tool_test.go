@@ -131,3 +131,32 @@ func TestAProgramsToolMayAsk(t *testing.T) {
 		}
 	}
 }
+
+// ONLY A PLAN SENDS A FILE: it says which request has it, and it is what an administrator is
+// asked about. So no other tool takes one.
+//
+// Mutation: take one for any tool, and an agent names a file that nothing asks about or
+// nothing sends.
+func TestOnlyAPlannedCallTakesAFile(t *testing.T) {
+	t.Parallel()
+	file := moduletest.Pictures()
+	d, err := module.Parse([]byte(file))
+	if err != nil {
+		t.Fatal(err)
+	}
+	attach, _ := d.Tool("attach")
+	report, _ := d.Tool("report")
+	if a := attach.Args[1]; a.Kind != module.ArgFile || !attach.TakesFile() || report.TakesFile() {
+		t.Errorf("it is read as %+v, which takes a file: %t; the report does: %t", a, attach.TakesFile(), report.TakesFile())
+	}
+	const says = "tools.attach takes a file, which only the plan of a program can send: it needs by: program and asks"
+	for name, change := range map[string][2]string{
+		"it asks nobody":      {"    asks: {for: public}\n", "    writes: true\n"},
+		"no program plans it": {"    by: program\n    asks: {for: public}\n", "    asks: {for: public, to: attach it}\n    post: \"{company.url}/api/files\"\n"},
+		"it only calls":       {"    by: program\n    asks: {for: public}\n", "    post: \"{company.url}/api/files\"\n"},
+	} {
+		if _, err := module.Parse([]byte(strings.Replace(file, change[0], change[1], 1))); err == nil || !strings.Contains(err.Error(), says) {
+			t.Errorf("where %s, it says %v", name, err)
+		}
+	}
+}

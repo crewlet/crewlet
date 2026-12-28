@@ -37,6 +37,8 @@ type oneConnection struct {
 	undrawn  error            // why it can't be planned
 	unusable error            // why the connection can't be used
 
+	planning func(context.Context) // where a call is planned
+
 	plans  func(*plan.Plan) error // what the module's program says of a call, in place of the file
 	leases []string               // what happened to the account's lease
 	busy   error                  // why there is none
@@ -57,7 +59,10 @@ func (o *oneConnection) Uses(string, string) (builtin.ModuleUse, error) {
 	return builtin.ModuleUse{Of: o.desk, On: !o.off, Level: o.level}, o.unusable
 }
 
-func (o *oneConnection) Plan(_ context.Context, p *plan.Plan, t *module.Tool, _ modulecall.For) error {
+func (o *oneConnection) Plan(ctx context.Context, p *plan.Plan, t *module.Tool, _ modulecall.For) error {
+	if o.planning != nil {
+		o.planning(ctx)
+	}
 	if o.undrawn != nil {
 		return o.undrawn
 	}
@@ -94,7 +99,7 @@ func toolsOf(t *testing.T, file string) (*oneConnection, map[string]*builtin.Mod
 		t.Fatal(err)
 	}
 	o, out := &oneConnection{desk: desk}, map[string]*builtin.ModuleTool{}
-	for _, tool := range builtin.ModuleTools(o, nil, "desk_eu", desk) {
+	for _, tool := range builtin.ModuleTools(o, nil, nil, "desk_eu", desk) {
 		out[tool.Name()] = tool
 	}
 	return o, out
@@ -320,7 +325,7 @@ func TestAModulesToolIsAllowedAsItWasRead(t *testing.T) {
 		o, _ := deskTools(t)
 		change(o.desk)
 		at := slices.IndexFunc(o.desk.Tools, func(t module.Tool) bool { return t.Name == "find" })
-		return builtin.ModuleTools(o, nil, "desk", o.desk)[at].Digest()
+		return builtin.ModuleTools(o, nil, nil, "desk", o.desk)[at].Digest()
 	}
 	read := digest(func(*module.Definition) {})
 	if again := digest(func(*module.Definition) {}); again != read {
