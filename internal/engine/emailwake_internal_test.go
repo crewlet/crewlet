@@ -687,6 +687,110 @@ func TestAnAgentHearsWhatBecameOfAnEmailThatCantBeRead(t *testing.T) {
 	}
 }
 
+// THE WAKE OF AN ANSWER BRINGS WHAT MAYA WROTE FIRST, and who had asked her to: no session of hers
+// has either. So does each more email of theirs, until she has answered one. Where only that first
+// email can't be read, she hears of the answer without it. Told that her own email needs other
+// words, she hears by whose order it was. Nobody's own conversation says that she began it.
+//
+// Mutation: ask for the agent's emails and not for the thread's, bring it for good, or let whoever
+// answered wait for a text that is damaged.
+func TestTheWakeOfAnAnswerBringsWhatTheAgentWroteFirst(t *testing.T) {
+	logs := captureLogs(t)
+	synctest.Test(t, func(t *testing.T) {
+		s := loopOf(t, coordmem.NewFleet(), newSharedBook(), "node-a", nil)
+		const order = "jane, one of the company's people, in chat: Ask them for forty rungs."
+		first := s.beginsOne("tom@parts.example", order, email.WordRewriteInternal)
+		if woken, _ := s.since(); len(woken) != 1 || woken[0].Email != first || woken[0].Text != "We need forty rungs." ||
+			woken[0].Begun != (emailwake.Begun{At: s.message(first).At.Round(0), Subject: "Parts", Order: order}) {
+			t.Fatalf("maya is told of her own email with %+v, want its order and its text once", woken)
+		}
+		first = s.beginsOne("ann@parts.example", order, email.WordSend)
+		s.delivers(first)
+		want := emailwake.Begun{At: s.message(first).At.Round(0), Subject: "Parts", Text: "We need forty rungs.", Order: order}
+		s.takes(email.WhoOutsider, "maya") // somebody else's first word
+		one, two := s.answersThat(first), s.answersThat(first)
+		woken, _ := s.since()
+		if len(woken) != 3 {
+			t.Fatalf("three emails handed over %d", len(woken))
+		}
+		for _, r := range woken {
+			if theirs := r.Email == one || r.Email == two; theirs && (r.Begun != want || r.Thread != first) || !theirs && r.Begun != (emailwake.Begun{}) {
+				t.Errorf("the wake of %s brings %+v, want what maya wrote first in the answers alone", r.Email, r.Begun)
+			}
+		}
+		s.book.before(func() { s.book.loses(errors.New("the file is damaged")) }) // from the second text on
+		s.answersThat(first)
+		if woken, _ := s.since(); len(woken) != 1 || woken[0].Text == "" || woken[0].Begun != (emailwake.Begun{}) {
+			t.Errorf("without its beginning an answer is handed over as %+v", woken)
+		}
+		s.book.before(nil)
+		s.book.loses(nil)
+		s.sends(one, email.StateDelivered)
+		s.answersThat(first)
+		if woken, _ := s.since(); len(woken) != 1 || woken[0].Begun != (emailwake.Begun{}) {
+			t.Errorf("once maya has answered, the next email brings %+v", woken)
+		}
+	})
+	logs.mu.Lock()
+	defer logs.mu.Unlock()
+	if said := strings.Count(logs.buf.String(), "email_told_without_its_beginning"); said != 1 {
+		t.Errorf("the log says %d times that a beginning can't be read, want once", said)
+	}
+}
+
+// beginsOne has maya write to somebody who has not written, by order, and the check say word.
+func (s *mailLoop) beginsOne(to, order string, word email.Word) uuid.UUID {
+	s.Helper()
+	address, err := mailtext.ParseAddress(to)
+	if err != nil {
+		s.Fatal(err)
+	}
+	got, err := s.book.Write(s.Context(), email.Draft{ID: uuid.Must(uuid.NewV7()), Agent: "maya", Subject: "Parts",
+		To:   email.Party{Who: email.WhoOutsider, Address: address},
+		Body: email.Body{Text: "We need forty rungs.", Order: order, Bytes: []byte("finished")}})
+	if err != nil || got.State != email.StateChecking {
+		s.Fatalf("the first email is %q for %q: %v", got.State, got.Reason, err)
+	}
+	if _, err := s.book.Claim(s.Context(), got.ID, "its check"); err != nil {
+		s.Fatalf("claim its check: %v", err)
+	}
+	if err := s.book.End(s.Context(), got.ID, "its check", email.Outcome{Word: word}); err != nil {
+		s.Fatalf("end its check: %v", err)
+	}
+	return got.ID
+}
+
+// delivers has one that may leave arrive.
+func (s *mailLoop) delivers(id uuid.UUID) {
+	s.Helper()
+	if _, err := s.book.Claim(s.Context(), id, "delivery"); err != nil {
+		s.Fatalf("claim its delivery: %v", err)
+	}
+	if err := s.book.Ahead(s.Context(), id, "delivery"); err != nil {
+		s.Fatalf("tell the book that it goes out: %v", err)
+	}
+	if err := s.book.End(s.Context(), id, "delivery", email.Outcome{State: email.StateDelivered}); err != nil {
+		s.Fatalf("end its delivery: %v", err)
+	}
+}
+
+// answersThat is the next email of whoever got first, in its thread.
+func (s *mailLoop) answersThat(first uuid.UUID) uuid.UUID {
+	s.Helper()
+	m := s.message(first)
+	s.taken++
+	text := fmt.Sprintf("Text %d.", s.taken)
+	got, err := s.book.Take(s.Context(), email.Arrival{Case: email.Case{Writer: email.Party{Who: m.Party.Who, Address: m.Party.Address,
+		Proof: "DKIM"}, Copy: text}, With: "prompt 1", SPF: true, Kind: email.KindMail, MessageID: fmt.Sprintf("%d@parts.example", s.taken),
+		Refers: m.Answering(), To: []email.Target{{Agent: m.Agent}}, Original: strings.NewReader(text), Size: int64(len(text)),
+		Word: email.WordFine, Looks: []email.Look{{Entry: "a", Word: email.WordFine}}})
+	if err != nil || got.State != email.StateAccepted {
+		s.Fatalf("their answer is %q: %v", got.State, err)
+	}
+	s.book.moved()
+	return got.ID
+}
+
 // WHO HAS LEFT IS NO COLLEAGUE ANY MORE, though they were one as the email came: nobody is
 // woken with it, and they get the fixed sentence once their day is over. The same holds for one
 // whose address is in another seat now, since the turn would work for that. One whose writer

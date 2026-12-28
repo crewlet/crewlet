@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"sync"
 	"time"
 
@@ -378,6 +379,9 @@ func (e *Engine) tellOfEmail(ctx context.Context, book allEmails, m email.Messag
 	}
 	r := emailwake.Of(m, body.Text, e.emailOriginal(m))
 	r.Account, r.Task = account, task
+	if r.Begun, err = e.emailBegun(ctx, book, m, body); err != nil {
+		return fmt.Errorf("what the conversation of an email of %s began with can't be looked up: %w", m.Agent, err)
+	}
 	w, err := emailwake.Encode(r)
 	if err != nil {
 		return err
@@ -392,6 +396,39 @@ func (e *Engine) tellOfEmail(ctx context.Context, book allEmails, m email.Messag
 		return fmt.Errorf("an email could not be handed to %s: %w", m.Agent, err)
 	}
 	return book.End(ctx, m.ID, "", told)
+}
+
+// emailBegun is what the conversation of m, which says body, began with, where its agent began it
+// and has not answered in it yet. Nothing the agent wrote or went by then is in a session that this
+// wake goes to.
+func (e *Engine) emailBegun(ctx context.Context, book allEmails, m email.Message, body email.Body) (emailwake.Begun, error) {
+	switch {
+	case m.Kind == email.KindFirst || m.Kind == email.KindColleague:
+		return emailwake.BegunWith(m, body, true), nil
+	case m.Out || m.ID == m.Thread:
+		return emailwake.Begun{}, nil
+	}
+	thread, _, err := book.List(ctx, email.Filter{Thread: m.Thread, Agent: m.Agent})
+	if err != nil {
+		return emailwake.Begun{}, err
+	}
+	first := slices.IndexFunc(thread, func(o email.Message) bool { return o.Out && o.ID == m.Thread })
+	if first < 0 || slices.ContainsFunc(thread, func(o email.Message) bool {
+		return !o.Out && (o.State == email.StateAnswered || o.State == email.StateClosed)
+	}) {
+		return emailwake.Begun{}, nil
+	}
+	if body, err = book.Body(ctx, thread[first].ID); err != nil {
+		// THE STORE IS THERE, since what m says was read a moment ago. So this one is lost or
+		// damaged, and whoever wrote m waits for an answer.
+		log.WarnContext(ctx, "email_told_without_its_beginning", "agent", m.Agent, "email", m.ID.String(), "error", err.Error(),
+			"detail", "what the agent wrote first can't be read, so it hears of the answer without it")
+		return emailwake.Begun{}, nil
+	}
+	if body.Text == "" { // somebody has deleted it a moment ago
+		return emailwake.Begun{}, nil
+	}
+	return emailwake.BegunWith(thread[first], body, false), nil
 }
 
 // targetOf is the listed system or site that sent m.
