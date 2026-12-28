@@ -836,6 +836,39 @@ func TestAHealthyFleetPrintsNoMaintenanceBanner(t *testing.T) {
 	}
 }
 
+// WHAT THE BROKER KEEPS AND COULDN'T COMPARE IS SAID AND IS NO ALARM: the old blocks with the day they go,
+// and each copy nobody could tell of with the reason.
+//
+// Mutation: leave a table out, print an empty one, or exit non-zero for either.
+func TestRetentionStatusSaysWhatTheBrokerKeepsAndCouldNotCompare(t *testing.T) {
+	t.Parallel()
+	node := newFakeRetentionNode(t)
+	report := blockedReport()
+	report.Alarms = nil
+	node.report = report
+	status := func() string {
+		t.Helper()
+		stdout, stderr, err := cli(t, "retention", "status", bootstrapForURL(t, node.server.URL))
+		if err != nil {
+			t.Fatalf("a node without an alarm exited non-zero: %v\n%s", err, stderr)
+		}
+		return stdout
+	}
+	if out := status(); strings.Contains(out, "OLD BLOCKS") || strings.Contains(out, "NOT COMPARED") {
+		t.Errorf("a node that has nothing to say of its broker's copies says it:\n%s", out)
+	}
+	at := time.Date(2031, 4, 2, 3, 14, 0, 0, time.UTC)
+	node.report.SetAside = []statelog.SetAsideReport{{Stream: "MAIL", Dir: "/data/set-aside/MAIL/1", KeptUntil: at}}
+	node.report.Uncompared = []statelog.UncomparedReport{{Stream: "POST", Member: "node-1", Beside: "node-2", Since: at, Why: "member node-2 is stopped"}}
+	out := strings.Join(strings.Fields(status()), " ")
+	for _, want := range []string{"KEPT AT LEAST UNTIL MAIL /data/set-aside/MAIL/1 2031-04-02T03:14:00Z",
+		"WHY POST node-1 node-2 2031-04-02T03:14:00Z member node-2 is stopped"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("it doesn't say %q:\n%s", want, out)
+		}
+	}
+}
+
 // TestRetentionStatusIsSilentAndZeroOnAHealthyFleet is the other half: an
 // alarm that fires on a fleet doing exactly what it was asked to do is one
 // nobody believes the second time.

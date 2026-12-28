@@ -111,6 +111,11 @@ type retentionReport struct {
 	Replica   retentionReplicaRow `json:"replica"`
 	Alarms    []retentionAlarm    `json:"alarms"`
 
+	// SetAside is the old blocks of stream copies that the node took anew, and
+	// Uncompared the copies that nobody could compare.
+	SetAside   []statelog.SetAsideReport   `json:"set_aside"`
+	Uncompared []statelog.UncomparedReport `json:"uncompared"`
+
 	// Maintenance is every capacity operation holding the fleet, the
 	// oldest first, and empty when there is none: a window is per log, and
 	// two can be open at once.
@@ -497,6 +502,7 @@ func retentionStatus(environ config.Source, args []string, stdout, stderr io.Wri
 	retentionLostTails(w, report, *domain)
 	retentionNodes(w, report)
 	retentionReplica(w, report)
+	retentionCopies(w, report)
 	if err := w.Flush(); err != nil {
 		return err
 	}
@@ -689,6 +695,24 @@ func retentionReplica(w io.Writer, report retentionReport) {
 		report.NodeID, humanBytes(report.Replica.StoreBytes),
 		roundSeconds(report.Replica.ProjectedJoinSeconds),
 		roundSeconds(report.Replica.RejoinWindowSeconds))
+}
+
+// retentionCopies prints what the node's broker says of its copies of streams beside its alarms, and
+// nothing where it has nothing to say. NEITHER IS AN ALARM: the old blocks are kept in case somebody misses
+// what only they hold, and a copy nobody could compare isn't known to lack anything.
+func retentionCopies(w io.Writer, report retentionReport) {
+	if len(report.SetAside) > 0 {
+		fmt.Fprintf(w, "\nOLD BLOCKS (%s)\tDIRECTORY\tKEPT AT LEAST UNTIL\n", report.NodeID)
+		for _, s := range report.SetAside {
+			fmt.Fprintf(w, "%s\t%s\t%s\n", s.Stream, s.Dir, s.KeptUntil.UTC().Format(time.RFC3339))
+		}
+	}
+	if len(report.Uncompared) > 0 {
+		fmt.Fprintf(w, "\nNOT COMPARED (%s)\tCOPY OF\tBESIDE\tSINCE\tWHY\n", report.NodeID)
+		for _, u := range report.Uncompared {
+			fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\n", u.Stream, u.Member, u.Beside, u.Since.UTC().Format(time.RFC3339), u.Why)
+		}
+	}
 }
 
 // retentionAlarms prints every active condition and decides the exit code.

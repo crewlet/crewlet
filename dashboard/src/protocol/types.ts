@@ -2789,6 +2789,10 @@ export interface RetentionReport {
   read_level?: ReadLevel;
   snapshots: RetentionSnapshot[];
   replica: RetentionReplica;
+  /** The old blocks of stream copies the node's broker took anew. Absent when it keeps none. */
+  set_aside?: { stream: string; dir: string; kept_until: string }[];
+  /** The copies nobody could tell of for ten minutes whether they are whole. Absent when there is none. */
+  uncompared?: { stream: string; member: string; beside: string; since: string; why: string }[];
   alarms: RetentionAlarm[];
   /**
    * Every capacity operation currently holding the fleet, the oldest first,

@@ -67,6 +67,12 @@ type Report struct {
 	Snapshots []SnapshotReport `json:"snapshots"`
 	Replica   ReplicaReport    `json:"replica"`
 
+	// SetAside is the old blocks of stream copies that this node's embedded broker took
+	// anew, and Uncompared the copies that nobody could compare since a crash or since one
+	// seemed short; each absent when there is none.
+	SetAside   []SetAsideReport   `json:"set_aside,omitempty"`
+	Uncompared []UncomparedReport `json:"uncompared,omitempty"`
+
 	// Alarms is every condition currently true on this node, evaluated once
 	// here; an empty list, never null. The CLI's exit code derives from it.
 	Alarms []Alarm `json:"alarms"`
@@ -603,6 +609,24 @@ type ReplicaReport struct {
 	RejoinWindowSeconds  float64 `json:"rejoin_window_seconds"`
 }
 
+// SetAsideReport is the old blocks of one copy: where they are, and the earliest they are
+// removed, which is later where a copy of the stream is found short until then.
+type SetAsideReport struct {
+	Stream    string    `json:"stream"`
+	Dir       string    `json:"dir"`
+	KeptUntil time.Time `json:"kept_until"`
+}
+
+// UncomparedReport is a copy of a stream, Member's, that couldn't be held against Beside's since
+// Since, and why.
+type UncomparedReport struct {
+	Stream string    `json:"stream"`
+	Member string    `json:"member"`
+	Beside string    `json:"beside"`
+	Since  time.Time `json:"since"`
+	Why    string    `json:"why"`
+}
+
 // WithinWindow reports whether a join fits the operator's budget; a method,
 // not a stored bool that could disagree with the two fields.
 func (r ReplicaReport) WithinWindow() bool {
@@ -796,6 +820,10 @@ type ReportInputs struct {
 
 	Replica ReplicaReport
 
+	// SetAside and Uncompared are [Report.SetAside] and [Report.Uncompared].
+	SetAside   []SetAsideReport
+	Uncompared []UncomparedReport
+
 	// Maintenance is every open capacity operation, the oldest first, and
 	// MaintenanceUnread every log whose window couldn't be read.
 	Maintenance       []MaintenanceReport
@@ -810,6 +838,8 @@ func NewReport(in ReportInputs) Report {
 		At:               in.At.UTC(),
 		BackupOwner:      in.BackupOwner,
 		Replica:          in.Replica,
+		SetAside:         in.SetAside,
+		Uncompared:       in.Uncompared,
 		RegisterReadable: in.RegisterReadable,
 		PresenceReadable: in.PresenceReadable,
 	}
