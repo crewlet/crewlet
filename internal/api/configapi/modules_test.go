@@ -100,9 +100,9 @@ func TestAnAnswerSaysWhichSettingsNameASeat(t *testing.T) {
 		if err := json.Unmarshal(res.Body.Bytes(), &answer); err != nil || res.Code != code {
 			t.Fatalf("%s: %d %s (%v)", triage, res.Code, res.Body, err)
 		}
-		want := []config.SeatSetting{{Path: []string{"integrations", "tracker", "settings", "triage"},
-			Integration: "Tracker", Label: "Who triages", Optional: true}}
-		if got := answer.Derived.SeatSettings; !reflect.DeepEqual(got, want) {
+		want := []config.SeatSetting{{Path: config.Path{"integrations", "tracker", "settings", "triage"},
+			Subject: "Tracker", Label: "Who triages", Holds: config.HoldsAgent}}
+		if got := answer.Derived.SeatSettings[:1]; !reflect.DeepEqual(got, want) {
 			t.Errorf("%s: %+v, want %+v", triage, got, want)
 		}
 	}

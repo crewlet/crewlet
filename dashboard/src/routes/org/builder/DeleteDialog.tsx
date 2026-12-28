@@ -7,10 +7,11 @@
  * previews the very operation it will dispatch, so the references it lists
  * are the ones the operation clears. Outside the chart:
  *
- * - A setting of an integration that names a removed seat must name another,
- *   because the engine refuses one that names no agent seat, and nowhere else
- *   in the builder could fix that refusal. So the dialog asks what each says
- *   instead and writes it with the removal.
+ * - A setting that names a removed seat or unit (`model/seatSettings.ts`) is
+ *   refused by the engine, and nowhere else in the builder could fix that
+ *   refusal. A list that can do without the name loses it with the removal,
+ *   listed with the references above; any other, the dialog asks who takes over
+ *   and writes the answer with the removal.
  * - What exists for the seat at the vendors (a Slack app, the
  *   Atlassian account it is enrolled for, an account a person made for an installed module) and the secret store entries it
  *   references stay until someone decommissions them, and the dialog lists
@@ -38,6 +39,7 @@
  */
 
 import { useState, type ReactNode } from "react";
+import type { SeatSetting } from "~/protocol/index.ts";
 import type { ModuleRow } from "~/contract/modules.ts";
 import { listed, plural } from "~/lib/format.ts";
 import { ConfigField, type FieldChoice } from "~/components/ConfigField.tsx";
@@ -50,22 +52,26 @@ import {
   ReadOnlyNote,
   Refusal,
   ScreenLink,
+  settingPlace,
   StrandedNotes,
   WorkingNotes,
 } from "./dialogParts.tsx";
 import {
   allSeats,
+  allUnits,
   handleOf,
   locate,
   managedBy,
   seatWithHandle,
+  unitByRef,
+  unitIdOf,
   type DraftSeat,
 } from "./model/draft.ts";
 import { isRecord } from "./model/json.ts";
 import { COMPANY_KEY, isMintedKey, type NodeKey } from "./model/keys.ts";
 import { kindOf, type Intent, type ReferenceEffect } from "./model/operations.ts";
 import { recordIntent, type BuilderState } from "./model/reducer.ts";
-import { NO_SEAT, settingsByHandle, settingSubject, type SeatNamed } from "./model/seatSettings.ts";
+import { lossesOf, NO_SEAT, settingSubject, type SeatNamed } from "./model/seatSettings.ts";
 import { isWorking, moduleAccounts, referenceNames, vendorIdentities } from "./nodeFacts.ts";
 import { massRemoval, newlyStranded, removedSeats, removedUnits, simulate } from "./preflight.ts";
 import { TrashGlyph } from "@crewlethq/icons/glyphs";
@@ -90,11 +96,13 @@ import { lookOf } from "~/lib/avatar.ts";
 
 type PlacedChoice = "keep" | "remove";
 
-/** A setting that names a seat the removal takes, and what it may say instead. */
+/** A name the removal takes from a setting that can't do without it, and who may take over. */
 interface Reassignment {
   readonly key: string;
   readonly named: SeatNamed;
-  readonly seat: DraftSeat;
+  /** The name as the setting writes it, and what a reader calls it. */
+  readonly from: string;
+  readonly who: string;
   readonly choices: readonly FieldChoice[];
   /** The choice made, while it is still on offer; empty for none. */
   readonly chosen: string;
@@ -138,53 +146,68 @@ export function DeleteDialog({ nodeKey, onClose }: { nodeKey: NodeKey; onClose: 
   const name = found.node.data.name;
 
   // What the removal takes, before anything takes over from it: what takes over
-  // cannot be one of the seats it removes.
+  // cannot be one of the seats or units it removes.
   const bare = simulate(state, { type: "remove", target: nodeKey, placedSeats });
-  const removing = bare.ok ? removedSeats(state.draft, bare.after) : [];
-  const gone = new Set(removing.map((seat) => seat.key));
-  const agentsLeft: FieldChoice[] = [...allSeats(state.draft)]
-    .map(({ seat }) => seat)
-    .filter((seat) => kindOf(seat.data) === "agent" && !gone.has(seat.key))
-    .map((seat) => ({
-      value: handleOf(seat),
-      label: seat.data.name,
-      leading: (
-        <ChoiceFace
-          seat={{
-            name: seat.data.name,
-            kind: "agent",
-            avatar: lookOf(seat.data.avatar, served(handleOf(seat))),
-          }}
-        />
-      ),
-    }));
-  const named = settingsByHandle(state.draft);
-  const reassignments: Reassignment[] = removing.flatMap((seat) =>
-    (named.get(handleOf(seat)) ?? [])
-      .filter(({ holder }) => !gone.has(holder))
-      .map((one) => {
-        const { none, optional } = one.setting;
-        const nobody = none ?? (optional ? "Nobody" : undefined);
-        const choices = [
-          ...(nobody === undefined ? [] : [{ value: NO_SEAT, label: nobody }]),
-          ...agentsLeft,
-        ];
-        const key = `${one.holder} ${one.setting.path.join(".")}`;
-        // A CHOICE COUNTS ONLY WHILE IT IS STILL ON OFFER. The choices follow
-        // the removal, and "Delete them too" can take the seat that was chosen,
-        // so a stale one would write a setting naming a seat this very removal
-        // deletes: the next check refuses it, and nothing in the builder fixes it.
-        const answer = answers[key] ?? "";
-        const chosen = choices.some((c) => c.value === answer) ? answer : "";
-        return { key, named: one, seat, choices, chosen };
-      }),
+  const gone = new Set<NodeKey>(
+    bare.ok
+      ? [...removedSeats(state.draft, bare.after), ...removedUnits(state.draft, bare.after)].map(
+          ({ key }) => key,
+        )
+      : [],
   );
+  const staying = (holds: SeatSetting["holds"]): FieldChoice[] =>
+    holds === "unit"
+      ? [...allUnits(state.draft)]
+          .filter(({ unit }) => !gone.has(unit.key))
+          .map(({ unit }) => ({ value: unitIdOf(unit), label: unit.data.name }))
+      : [...allSeats(state.draft)]
+          .map(({ seat }) => seat)
+          .filter((seat) => !gone.has(seat.key) && [kindOf(seat.data), "seat"].includes(holds))
+          .map((seat) => {
+            const kind = kindOf(seat.data);
+            const avatar =
+              kind === "agent" ? lookOf(seat.data.avatar, served(handleOf(seat))) : null;
+            return {
+              value: handleOf(seat),
+              label: seat.data.name,
+              leading: <ChoiceFace seat={{ name: seat.data.name, kind, avatar }} />,
+            };
+          });
+  const reassignments: Reassignment[] = lossesOf(state.draft, gone).flatMap((loss) => {
+    const { setting, holder } = loss;
+    // One name stands once in a list, so what stays and what an earlier
+    // question of the same setting took are no longer on offer.
+    const names = [...loss.staying];
+    return loss.going.slice(0, loss.asks).map((from) => {
+      const nobody = setting.list
+        ? names.length > 0
+          ? "Nobody: the others stay"
+          : undefined
+        : (setting.none ?? (setting.needs === 0 ? "Nobody" : undefined));
+      const choices = [
+        ...(nobody === undefined ? [] : [{ value: NO_SEAT, label: nobody }]),
+        ...staying(setting.holds).filter(({ value }) => !names.includes(value)),
+      ];
+      const key = [holder, ...setting.path, from].join(" ");
+      // A CHOICE COUNTS ONLY WHILE IT IS STILL ON OFFER. The choices follow
+      // the removal, and "Delete them too" can take the seat that was chosen,
+      // so a stale one would write a setting naming a seat this very removal
+      // deletes: the next check refuses it, and nothing in the builder fixes it.
+      const answer = answers[key] ?? "";
+      const chosen = choices.some((c) => c.value === answer) ? answer : "";
+      if (chosen !== "" && chosen !== NO_SEAT) names.push(chosen);
+      const node =
+        setting.holds === "unit" ? unitByRef(state.draft, from) : seatWithHandle(state.draft, from);
+      return { key, named: loss, from, who: node?.data.name ?? from, choices, chosen };
+    });
+  });
 
   const reassign = reassignments
     .filter(({ chosen }) => chosen !== "")
-    .map(({ named: { holder, setting }, chosen }) => ({
+    .map(({ named: { holder, setting }, from, chosen }) => ({
       holder,
       path: setting.path,
+      from,
       // "Nobody" where the setting has no word for it is no answer at all.
       ...(chosen === NO_SEAT && setting.none === undefined ? {} : { handle: chosen }),
     }));
@@ -391,7 +414,14 @@ function ClearedReferences({
                 from: named(effect.from),
                 note: "Stays at the top level.",
               }
-            : { kind: "removed", label: "Reference", from: effect.from };
+            : {
+                kind: "removed",
+                label: effect.subject ?? "Setting",
+                from:
+                  seatWithHandle(state.draft, effect.from)?.data.name ||
+                  unitByRef(state.draft, effect.from)?.data.name ||
+                  effect.from,
+              };
     const group = groups.get(effect.holder) ?? {
       key: effect.holder,
       subject: holderName(state, effect.holder),
@@ -406,6 +436,13 @@ function ClearedReferences({
     </EditorSection>
   );
 }
+
+const HELD_WORD: Record<SeatSetting["holds"], string> = {
+  agent: "agent",
+  human: "person's seat",
+  seat: "seat",
+  unit: "unit",
+};
 
 function OutsideTheChart({
   state,
@@ -435,13 +472,20 @@ function OutsideTheChart({
   const turnedOff = [...new Set(atModules.flatMap((at) => at.turnedOff))];
   const parts: ReactNode[] = [];
 
-  for (const { key, named, seat, choices, chosen } of reassignments) {
+  const asked = reassignments.map(({ named: { setting, holder } }) =>
+    [holder, ...setting.path].join(" "),
+  );
+  for (const [i, { key, named, who, choices, chosen }] of reassignments.entries()) {
     const { setting, holder } = named;
     const owner = holder === COMPANY_KEY ? undefined : locate(state.draft, holder);
-    const label =
+    const subject =
       owner?.kind === "seat"
         ? `${settingSubject(setting)}, for ${owner.node.data.name}`
         : settingSubject(setting);
+    // Two names of one list are two questions, told apart by whom each is about.
+    const twice = asked.filter((one) => one === asked[i]).length > 1;
+    const label = twice ? `${subject}, in place of ${who}` : subject;
+    const place = settingPlace(setting.path);
     // NO CHOICE IS A DEAD END, AND IT SAYS SO. Delete stays unavailable until
     // one is made, so with nothing to choose the dialog has to name the way out
     // rather than leave a button that never becomes available and a picker with
@@ -452,12 +496,16 @@ function OutsideTheChart({
           key={key}
           variant="danger"
           action={
-            <ScreenLink to="integrations" standalone>
-              Open Integrations
+            <ScreenLink to={place.to} standalone>
+              {`Open ${place.name}`}
             </ScreenLink>
           }
         >
-          {`${label} names ${seat.data.name}, and no other agent can take over. Add an agent first, or disconnect ${setting.integration}.`}
+          {`${subject} names ${who}, and no other ${HELD_WORD[setting.holds]} can take over. Add one first, or ${
+            place.to === "integrations" && !setting.list
+              ? `disconnect ${setting.subject}`
+              : `change it in ${place.name}`
+          }.`}
         </Callout>
       ) : (
         <ConfigField
@@ -467,7 +515,7 @@ function OutsideTheChart({
           choices={[...choices]}
           value={chosen}
           onChange={(value) => onReassign(key, value)}
-          help={`${seat.data.name} has this now. Choose who takes over.`}
+          help={`${who} has this now. Choose who takes over.`}
         />
       ),
     );
