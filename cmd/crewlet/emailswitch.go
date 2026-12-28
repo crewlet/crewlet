@@ -54,8 +54,8 @@ func emailSwitch(environ config.Source, args []string, on bool, stdout, stderr i
 		return nil
 	}
 	if on {
-		standing, _, err := readEmail(ctx, client)
-		if err != nil {
+		var standing emailStanding
+		if standing, _, err = readEmail(ctx, client); err != nil {
 			return err
 		}
 		wrong, unsure := standing.missing()
@@ -76,7 +76,7 @@ func emailSwitch(environ config.Source, args []string, on bool, stdout, stderr i
 	if err != nil {
 		return err
 	}
-	if err := reading.send(ctx, http.MethodPatch, "/config", header, patch, nil); err != nil {
+	if err = reading.send(ctx, http.MethodPatch, "/config", header, patch, nil); err != nil {
 		return emailNotSwitched(err)
 	}
 	if on {

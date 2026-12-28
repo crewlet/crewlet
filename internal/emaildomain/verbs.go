@@ -203,11 +203,12 @@ const wayInRow = `SELECT at FROM email_messages ` + newestOfAll + ` AND spf != 0
 // WayIn is when the last email came that a mail server outside is seen to have brought
 // ([email.Message.SPF]), and zero where the book has none.
 func (l *Log) WayIn(ctx context.Context) (last time.Time, err error) {
-	err = l.read(ctx, asItStands, func(v *view) error {
+	err = l.read(ctx, asItStands, func(v *view) (err error) {
 		var at int64
-		if err := v.tx.QueryRowContext(ctx, wayInRow).Scan(&at); errors.Is(err, sql.ErrNoRows) {
+		switch err = v.tx.QueryRowContext(ctx, wayInRow).Scan(&at); {
+		case errors.Is(err, sql.ErrNoRows):
 			return nil
-		} else if err != nil {
+		case err != nil:
 			return fmt.Errorf("emaildomain: look for the last email from outside: %w", err)
 		}
 		last = store.DecodeTime(at)
