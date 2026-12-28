@@ -9371,7 +9371,7 @@ that was stopped.
 | `waits` | What a `waiting` node waits for, in a sentence |
 | `failed` | From the first start of its engine that failed until one that doesn't: the `error`, how many `tries` have failed in a row and `since` when, the `version` that failed, and the `next_try`, absent where that is up to what runs the node |
 | `overdue` | It restarts and isn't back: ten minutes after it went down, or 45 seconds after a process that said no more. It holds no other node up, and is listed for a day. Or it is stopped, and nothing there has answered for it for 45 seconds: only its machine starts it. That one is listed for 30 days |
-| `warning` | What the node's next start can cost, in a sentence's words: where it was stopped with copies that [may be the last whole ones](../guides/deployment.md#where-the-stopped-copies-may-be-the-last-whole-ones), and where it is started after that |
+| `warning` | What the node's next start can cost, in a sentence's words: where it was stopped, or forced to restart, with copies that [may be the last whole ones](../guides/deployment.md#where-the-stopped-copies-may-be-the-last-whole-ones), and where it is started after that |
 
 Two fields report failures whose only symptom is an absence: `unmanned_roles`
 lists the roles the company needs that no live node performs (`gitlet` only
@@ -9906,7 +9906,7 @@ Asked again of a node that does it already, an order changes `mode`, `now` and `
 | `404` | `node_not_running` | No process answers for the node. Where it is down for a restart, was stopped, or its engine failed and something else starts it again, `detail` says so |
 | `409` | `nodes_away` | Another node is starting, restarting, draining, drained or stopping |
 | `409` | `node_needed` | The broker would lose its majority with the node, or messages that another member's copy lacks, or may turn out to lack a moment after a crash. For a stop also: no other node at work has a role of its that the company needs, the broker keeps something in one or two copies, one of them there, or the node's own broker [no longer writes its list of streams](../guides/deployment.md#when-it-is-the-list-of-streams), which its restart mends |
-| `409` | `node_last_copies` | A restart alone: the node's broker no longer writes some of its copies, and they [are the last whole ones, or may be](../guides/deployment.md#where-the-stopped-copies-may-be-the-last-whole-ones). A stop goes. `force` is taken and not offered |
+| `409` | `node_last_copies` | A restart alone: the node's broker no longer writes some of its copies, and they [are the last whole ones, or may be](../guides/deployment.md#where-the-stopped-copies-may-be-the-last-whole-ones). A stop goes. `hint` names the way: start a node whose copy can still tell, or copy this one's `stream.store_dir` while it runs and ask again with `force`, which no `actions` offers by itself |
 | `409` | `node_would_not_start` | The node [wouldn't start again](cli.md#checking-a-start): `detail` says what is wrong, and which release says so where another one is installed by now |
 | `409` | `node_starting` | The node has not finished starting. One whose starts fail takes an order between two of them |
 | `409` | `node_restarting` | A drain or a start of a node that is restarting, or a drain of one whose engine can't run |

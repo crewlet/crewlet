@@ -274,10 +274,13 @@ func TestAPersonIsToldToWaitOnlyForWhatPasses(t *testing.T) {
 	const waits, forced = "wait for it, or force node-b to go all the same", ", or force node-b to go all the same"
 	const fills = "wait until no copy lacks any: one is filled by itself, or by restarting its node where that one's stream_copy_short alarm says so"
 	const told, mayLose = "wait until that can be told", ", which may lose messages that only its copies hold"
+	const copied = "copy node-b's stream.store_dir now, while it runs, to be able to read afterwards what only it holds. Then restart it with " +
+		"crewlet fleet restart node-b -force, which can lose that"
 	const yet = `, and don't force node-b yet: the copies on "node-c" may turn out within a minute or two to lack messages that its own hold`
 	away := func(nodes ...coord.NodeAway) error { return &engine.OthersAway{Nodes: nodes} }
 	early := func(refusal error) error { return &engine.HoldsMore{Refusal: refusal, FirstStart: []string{"node-c"}} }
 	once := []shortcopy.Settling{{Member: "node-c", Starts: 1}}
+	lasts := &engine.LastCopies{Node: "node-b", Streams: 2, Lacking: []string{"node-c"}}
 	restarts, drained := coord.NodeAway{Node: "node-c", Reason: coord.AwayRestart}, coord.NodeAway{Node: "node-d", Reason: coord.AwayDrain}
 	for _, tc := range []struct {
 		err  error
@@ -342,15 +345,25 @@ func TestAPersonIsToldToWaitOnlyForWhatPasses(t *testing.T) {
 			`ask again, and don't force node-b: copies on "node-c" lack messages that its own hold`},
 		{&engine.HoldsMore{Refusal: away(restarts), Lacking: []string{"node-c", "node-d"}},
 			`wait for it, and don't force node-b: copies on "node-c" and "node-d" lack messages that its own hold`},
-		{&engine.LastCopies{Node: "node-b", Streams: 1, Untold: []string{"node-c"}, Down: []string{"node-c"}}, "start \"node-c\" and ask again once it is up"},
-		{&engine.LastCopies{Node: "node-b", Streams: 1, Lacking: []string{"node-c"}},
-			"what only node-b holds can be lost as soon as it starts again. To be able to read it afterwards, stop node-b and copy its " +
-				"stream.store_dir before you start it. If the stop is refused, stop it where it runs"},
+		// Never without a way that works, and force behind the copying alone.
+		{&engine.LastCopies{Node: "node-b", Streams: 1, Untold: []string{"node-c"}, Down: []string{"node-c"}},
+			`start "node-c" and ask again once it is up. If it won't come back, ` + copied},
+		{&engine.LastCopies{Node: "node-b", Streams: 1, Lacking: []string{"node-c"}}, copied},
+		{&engine.HoldsMore{Refusal: engine.ErrNodeUndecided, Last: &engine.LastCopies{Node: "node-b", Streams: 41, Untold: []string{"node-a", "node-c"}}},
+			"ask again. If that doesn't help, " + copied + ": node-b no longer writes its copies of 41 streams, and they may be the last whole ones"},
 		{&engine.HoldsMore{Refusal: away(restarts), Last: &engine.LastCopies{Node: "node-b", Streams: 2, Untold: []string{"node-c"}}},
-			"wait for it, and don't force node-b: it no longer writes its copies of 2 streams, and they may be the last whole ones"},
-		{&engine.ListUnwritten{Node: "node-b", Last: &engine.LastCopies{Node: "node-b", Streams: 2, Lacking: []string{"node-c"}}},
-			"don't restart it first, since it no longer writes its copies of 2 streams, and they are the last whole ones. Stop it where it " +
-				"runs, or force node-b to go, and do without it until it is started"},
+			"wait for it. If that doesn't help, " + copied + ": node-b no longer writes its copies of 2 streams, and they may be the last whole ones"},
+		{&engine.ListUnwritten{Node: "node-b", Last: lasts},
+			copied + ", and then stop it, or force node-b to go, and do without it until it is started"},
+		{&engine.HoldsMore{Refusal: lasts, Lacking: []string{"node-c"}, Last: lasts},
+			`wait until the copies on "node-c" lack no more messages that its own hold. If that doesn't end, ` + copied},
+		{&engine.HoldsMore{Refusal: lasts, FirstStart: []string{"node-c"}, Last: lasts},
+			`ask again in a minute or two: until then it can't be told whether the copies on "node-c" lack messages that its own hold`},
+		{&engine.HoldsMore{Refusal: engine.ErrNodeUndecided, FirstStart: []string{"node-c"}, Last: lasts}, "ask again" + yet},
+		{&engine.HoldsMore{Refusal: &engine.ListUnwritten{Node: "node-b", Last: lasts}, Lacking: []string{"node-c"}},
+			`wait until the copies on "node-c" lack no more messages that its own hold. If that doesn't end, ` + copied + ", and then stop it"},
+		{&engine.HoldsMore{Refusal: &engine.ListUnwritten{Node: "node-b", Last: lasts}, FirstStart: []string{"node-c"}},
+			`ask again in a minute or two: until then it can't be told whether the copies on "node-c" lack messages that its own hold`},
 	} {
 		refusal, known := api.RenderNodeRefusal("node-b", tc.err)
 		if hint, _ := refusal.Fields["hint"].(string); !known || hint != tc.says {

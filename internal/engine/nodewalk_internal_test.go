@@ -18,7 +18,7 @@ import (
 // its start, 3 and 15. Where a copy counts as whole on after a start that a short leader may have cut it down with, 1 does.
 //
 // EVERY FOURTH IS TAKEN TWICE, with a node whose copies can be compared now and then, and one whose copies
-// never can. Of those hundred of the first 400, 34 wait for good until a person forces a node, which is offered
+// never can. Of those hundred of the first 400, 35 wait for good until a person forces a node, which is offered
 // each time ([trio.forces]).
 //
 // TWO THINGS THEY DON'T GUARD, since none goes wrong without them, and each has tests of its own: how a turn is claimed

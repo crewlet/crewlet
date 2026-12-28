@@ -221,13 +221,13 @@ func renderNodeRefusal(node string, err error, changes bool) (FleetRefusal, bool
 	// WHAT FORCING GETS PAST says so in `actions`, as a gate's refusal does
 	// ([statelog.GateAction]): each surface offers it in its own way. The hint names the node that is
 	// forced, which may not be the one to see to. NEVER WHERE OTHER COPIES ARE KNOWN TO LACK WHAT THE NODE'S
-	// OWN HOLD ([engine.HoldsMore.Sure]), nor where that may turn out in a minute ([engine.HoldsMore.Early]), nor
-	// where a restart starts such copies again, though it is taken: they may be the only ones.
+	// OWN HOLD ([engine.HoldsMore.Sure]), nor where that may turn out in a minute ([engine.HoldsMore.Early]), though it is
+	// taken. Where a restart starts such copies again, `actions` leaves it out and the hint names it, behind the copying.
 	more, unsure := errors.AsType[*engine.HoldsMore](err)
 	forceable := func(status int, code httpjson.Code, detail, first, force string) (FleetRefusal, bool) {
 		switch {
-		case unsure && more.Last != nil:
-			return refuse(status, code, detail, first+", and don't force "+node+": "+more.Last.Risk())
+		case unsure && more.Last != nil && !more.Early():
+			return refuse(status, code, detail, first+". If that doesn't help, "+more.Way(more.Last.Hint())+": "+more.Last.Risk())
 		case more.Sure():
 			return refuse(status, code, detail, first+", and don't force "+node+": copies on "+words.And(more.Lacking)+
 				" lack messages that its own hold")
@@ -259,12 +259,15 @@ func renderNodeRefusal(node string, err error, changes bool) (FleetRefusal, bool
 		return FleetRefusal{}, false
 	case errors.As(err, &last) && changes:
 		return refuse(http.StatusConflict, httpjson.CodeNodeLastCopies, "nothing was changed: "+last.Why()+". "+last.Restarts("This change restarts the node, which"),
-			last.HintForChange())
+			more.Way(last.HintForChange()))
 	case errors.As(err, &last):
-		return refuse(http.StatusConflict, httpjson.CodeNodeLastCopies, last.Why()+". "+last.Restarts("A restart"), last.Hint())
+		return refuse(http.StatusConflict, httpjson.CodeNodeLastCopies, last.Why()+". "+last.Restarts("A restart"), more.Way(last.Hint()))
+	case errors.As(err, &unwritten) && unwritten.Last != nil && more.Early():
+		return refuse(http.StatusConflict, httpjson.CodeNodeNeeded, unwritten.Why(), more.Way(""))
+	case errors.As(err, &unwritten) && unwritten.Last != nil && more.Sure():
+		return refuse(http.StatusConflict, httpjson.CodeNodeNeeded, unwritten.Why(), more.Way(unwritten.Last.Hint())+", and then stop it")
 	case errors.As(err, &unwritten) && unwritten.Last != nil:
-		return forceable(http.StatusConflict, httpjson.CodeNodeNeeded, unwritten.Why(),
-			"don't restart it first, since "+unwritten.Last.Risk()+". Stop it where it runs", doWithout)
+		return forceable(http.StatusConflict, httpjson.CodeNodeNeeded, unwritten.Why(), unwritten.Last.Hint()+", and then stop it", doWithout)
 	case errors.As(err, &unwritten):
 		return forceable(http.StatusConflict, httpjson.CodeNodeNeeded, unwritten.Why(),
 			"restart it first, then stop it", doWithout)

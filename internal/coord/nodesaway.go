@@ -77,7 +77,7 @@ type NodeAway struct {
 	Failed *NodeFailure `json:"failed,omitempty"`
 
 	// LastCopies is what a start of the node can take away for good, for whoever starts it: of one that
-	// somebody stopped, and until it is started again.
+	// somebody stopped, and until it is started again, or that somebody forced to restart.
 	LastCopies LastCopies `json:"last_copies,omitzero"`
 
 	// Trying is how long its engine has been starting: each start since it last ran, for

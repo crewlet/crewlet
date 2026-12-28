@@ -227,9 +227,9 @@ func (b *BrokerNeedsNode) copied() string {
 	}
 	return " (" + words.AndMore(first, namesSaid) + oneOr(first,
 		" may hold the only whole copy of a stream, and what only it holds can be lost as soon as it starts: "+
-			"copy its stream.store_dir while it is stopped, to be able to read that afterwards)",
+			"copy its stream.store_dir while it runs, to be able to read that afterwards, and then restart it with -force)",
 		" may each hold the only whole copy of a stream, and what only one holds can be lost as soon as it starts: "+
-			"copy the stream.store_dir of each while it is stopped, to be able to read that afterwards)")
+			"copy the stream.store_dir of each while it runs, to be able to read that afterwards, and then restart it with -force)")
 }
 
 // others is how the copies of one thing the broker keeps stand on the members
@@ -514,6 +514,19 @@ func (h *HoldsMore) Sure() bool { return h != nil && len(h.Lacking) > 0 && !h.Li
 
 // Early is whether that may turn out within a minute or two ([HoldsMore.FirstStart]). Then forcing isn't offered yet.
 func (h *HoldsMore) Early() bool { return h != nil && len(h.FirstStart) > 0 }
+
+// Way is hint, how a node gets past its [LastCopies], behind what comes before that: once it is forced, what the copies that it
+// still writes hold alone can go with it too.
+func (h *HoldsMore) Way(hint string) string {
+	switch {
+	case h.Early():
+		return "ask again in a minute or two: until then it can't be told whether the copies on " + words.And(h.FirstStart) +
+			" lack messages that its own hold"
+	case h.Sure():
+		return "wait until the copies on " + words.And(h.Lacking) + " lack no more messages that its own hold. If that doesn't end, " + hint
+	}
+	return hint
+}
 
 // MayLose is what is said to whoever has a node go in spite of what holds it, where its copies weren't
 // all compared.

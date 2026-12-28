@@ -121,6 +121,7 @@ func fleetSet(environ config.Source, args []string, stdout, stderr io.Writer) er
 	}
 	stays := says.TriedBy == engine.TriedByNextStart
 	fmt.Fprintf(stdout, "%s %s.%s\n", node, says.does(node), says.keeping(node, wait && !stays))
+	says.Away.warns(stdout, "")
 	switch {
 	case !wait:
 		return nil

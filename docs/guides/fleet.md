@@ -735,10 +735,10 @@ members a restart is refused:
   many go as the others can spare. A node that waits says for whom.
 
 A copy that the node's own broker [no longer
-writes](deployment.md#a-stream-that-is-no-longer-written) never holds its restart up, since
-only that mends it. Where such a copy [may be the last whole
-one](deployment.md#where-the-stopped-copies-may-be-the-last-whole-ones), though, the restart is
-refused, and a stop goes. Nor does such a node wait for
+writes](deployment.md#a-stream-that-is-no-longer-written) holds its restart up only where it [may
+be the last whole one](deployment.md#where-the-stopped-copies-may-be-the-last-whole-ones): the
+refusal then says to copy the node's `store_dir` first, and a stop goes. Any other is mended by
+nothing but that restart. Nor does such a node wait for
 another one's, or for another node that was told to restart and only waits: two of
 them would wait for each other. A node that somebody drained doesn't hold it either,
 since that one stays up until it is restarted itself. And one that no longer writes the broker's list of
@@ -791,10 +791,11 @@ Two kinds of pair do wait for each other, both while a node no longer writes the
 `-force` has the node you name go all the same. A refusal says what to do first, and
 offers forcing except where another member's copy is known to lack messages that this
 node's holds, since no other node may have them, or where a member has just crashed for the
-first time in ten minutes: whatever the refusal is for, a minute tells whether its copies do. Nor does it
-where the node no longer writes copies that may be the last whole ones. A forced restart starts the
-node's copies again at once, also where they may be the last whole ones. What only they hold can be
-lost. Where not every copy could be compared, or [only a mailbox's seem to lack
+first time in ten minutes: whatever the refusal is for, a minute tells whether its copies do.
+Where the node no longer writes copies that [may be the last whole
+ones](deployment.md#where-the-stopped-copies-may-be-the-last-whole-ones), a restart with `-force`
+starts them again at once, and what only they hold can be lost. So a refusal names it only behind
+copying the node's `store_dir`, and it counts for the copies that had stopped by then. Where not every copy could be compared, or [only a mailbox's seem to lack
 some](deployment.md#a-member-whose-copy-is-short), it says that forcing may lose messages
 that only this node's copies hold. A stop by the machine itself (`SIGTERM`) is never held up ([ADR-3395](https://github.com/crewlet/crewlet/blob/main/adr/3395-a-node-restarts-when-the-fleet-can-spare-it.md)).
 

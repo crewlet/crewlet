@@ -63,8 +63,7 @@ none of this, since it leaves its agents' jobs at work for the engine that follo
 
 **A stop goes where a restart would cost the last whole copy** of a stream that the node's
 broker no longer writes ([ADR-3395](3395-a-node-restarts-when-the-fleet-can-spare-it.md)):
-nothing starts that copy again before somebody starts the node, and its store can be copied
-first. What the start can cost is on the node's entry, in the answer to whoever stops it, and
+nothing starts that copy again before somebody starts the node. What the start can cost is on the node's entry, in the answer to whoever stops it, and
 once more in the answer to whoever starts it. They have decided, so the start isn't refused.
 
 **A stopped node is gone for whatever the company decides, but for the alarms.** It holds no

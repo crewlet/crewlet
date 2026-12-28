@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 	"testing/synctest"
@@ -26,10 +27,10 @@ var unwrittenOnA = []stoppedwrites.Stop{{Scope: stoppedwrites.Stream, Stream: "A
 
 // NOTHING THAT STARTS A NODE AGAIN BY ITSELF GOES WHILE A COPY IT NO LONGER WRITES MAY BE THE LAST WHOLE ONE: that start
 // cuts it down to what the others hold. A STOP GOES, whether that is known or not, and leaves word of it for whoever
-// starts the node. Nobody's haste gets past it, and a person's force does.
+// starts the node. Nobody's haste gets past it, and a person's force does, who is told as whoever has it stop.
 //
-// Mutation: have a restart go for one of which it can't be told, or a hurried one; hold a stop, or have it leave no word;
-// hold a forced restart; or hold any where a whole copy is up elsewhere.
+// Mutation: have a restart go for one of which it can't be told, or a hurried one; hold a stop, or have it or a forced restart
+// leave no word; hold a forced restart; or hold any where a whole copy is up elsewhere.
 func TestNothingStartsTheLastWholeCopiesAgainByItself(t *testing.T) {
 	t.Parallel()
 	hurried, forced, stopNow := restart, restart, stop
@@ -45,7 +46,9 @@ func TestNothingStartsTheLastWholeCopiesAgainByItself(t *testing.T) {
 		"a restart of what may be":          {order: restart, last: lastUntold, stays: true},
 		"a restart while whole ones are up": {order: restart},
 		"a restart that waits for nothing":  {order: hurried, last: lastUntold, stays: true},
-		"a restart by force":                {order: forced, last: lastKnown},
+		"a restart by force":                {order: forced, last: lastKnown, leaves: coord.LastCopies{Streams: 1, Known: true}},
+		"a restart by force of what may be": {order: forced, last: lastUntold, leaves: coord.LastCopies{Streams: 1}},
+		"a restart by force of whole ones":  {order: forced},
 		"a stop of the last ones":           {order: stop, last: lastKnown, leaves: coord.LastCopies{Streams: 1, Known: true}},
 		"a stop of what may be":             {order: stop, last: lastUntold, leaves: coord.LastCopies{Streams: 1}},
 		"a stop that waits for nothing":     {order: stopNow, last: lastKnown, leaves: coord.LastCopies{Streams: 1, Known: true}},
@@ -69,11 +72,11 @@ func TestNothingStartsTheLastWholeCopiesAgainByItself(t *testing.T) {
 				}
 				entry, _ := f.says(t, "node-a")
 				stays, _ := f.goes("node-a")
-				kept := coord.LastCopies{}
+				kept := tc.leaves // Its parent keeps nothing of one that comes back at once.
 				if stays != nil {
 					kept = coord.LastCopies{Streams: stays.LastCopies, Known: stays.LastKnown}
 				}
-				if entry.LastCopies != tc.leaves || kept != tc.leaves {
+				if entry.LastCopies != tc.leaves || kept != tc.leaves || (stays != nil) != (tc.order.Op == NodeStop) {
 					t.Errorf("the record says %+v and its parent keeps %+v for whoever starts it, want %+v", entry.LastCopies, kept, tc.leaves)
 				}
 				if warned := awayNode(entry, clockHere()).Warning != ""; warned != (tc.leaves.Streams > 0) {
@@ -107,38 +110,91 @@ func besideOthers(t *testing.T, f *toldFleet, e *Engine, last []shortcopy.Last) 
 }
 
 // A NODE TOLD TO RESTART THAT DRAINS FIRST STAYS where the copy stops meanwhile: nobody was asked about that as it was told. It
-// says what it stays for, and stops all the same once somebody has it stop.
+// says what it stays for, and stops all the same once somebody has it stop. FORCE IS NO WORD ON IT EITHER where it was given
+// before that, for another node that was away say; given again it is.
 //
-// Mutation: judge the copies as the order is taken alone; or hold the stop for them too.
+// Mutation: judge the copies as the order is taken alone, or by a force that was given before; hold what is forced for a copy
+// that whoever forced it was told of; or hold the stop for them too.
 func TestANodeStaysForACopyThatStopsWhileItDrains(t *testing.T) {
 	t.Parallel()
+	forced, stopNow := restart, stop
+	forced.Force, stopNow.Now = true, true
+	before := []shortcopy.Last{{Stream: "B", Lacking: []string{"node-b", "node-c"}}}
+	for name, tc := range map[string]struct {
+		// first is the order it drains for, given while its broker says before of its copies, and ends the one that has it go.
+		first, ends NodeOrder
+		before      []shortcopy.Last
+		leaves      coord.LastCopies
+	}{
+		"told to restart, then to stop":      {first: restart, ends: stop, leaves: coord.LastCopies{Streams: 1, Known: true}},
+		"told to restart, then to stop now":  {first: restart, ends: stopNow, leaves: coord.LastCopies{Streams: 1, Known: true}},
+		"forced to restart, then to stop":    {first: forced, ends: stop, leaves: coord.LastCopies{Streams: 1, Known: true}},
+		"told to restart, then forced to":    {first: restart, ends: forced, leaves: coord.LastCopies{Streams: 1, Known: true}},
+		"forced to restart, and forced anew": {first: forced, ends: forced, leaves: coord.LastCopies{Streams: 1, Known: true}},
+		"forced past another copy, and anew": {first: forced, before: before, ends: forced, leaves: coord.LastCopies{Streams: 2, Known: true}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				f := newToldFleet()
+				e, _ := f.working(t, "node-a")
+				queue := besideOthers(t, f, e, tc.before)
+				if tc.before == nil {
+					queue.stopped = nil
+				}
+				mustTake(t, e, tc.first)
+				if entry, _ := f.says(t, "node-a"); entry.State != coord.AwayDraining || entry.LastCopies.Streams != len(tc.before) {
+					t.Fatalf("it is %q and warns of %+v, want it to wait for its turn", entry.State, entry.LastCopies)
+				}
+				queue.stopped, queue.last = unwrittenOnA, slices.Concat(tc.before, lastKnown)
+				ends := tc.first
+				ends.Now = true // Which ends the turn.
+				ends.Force = false
+				mustTake(t, e, ends)
+				gone := newSaid()
+				go func() {
+					e.Drain(t.Context())
+					e.AwaitSpared(t.Context())
+					gone.say()
+				}()
+				time.Sleep(time.Hour)
+				if entry, _ := f.says(t, "node-a"); gone.is() || !strings.Contains(entry.Waits, "no longer writes its copy of 1 stream") {
+					t.Fatalf("it goes: %v, and it says that it waits for %q, want for its copy", gone.is(), entry.Waits)
+				}
+				mustTake(t, e, tc.ends)
+				time.Sleep(time.Hour)
+				if entry, _ := f.says(t, "node-a"); !gone.is() || entry.LastCopies != tc.leaves {
+					t.Errorf("told by %+v it goes: %v, and leaves %+v, want %+v", tc.ends, gone.is(), entry.LastCopies, tc.leaves)
+				}
+			})
+		})
+	}
+}
+
+// A NODE THAT GOES BACK TO ITS SETTINGS FROM BEFORE, HAVING WAITED FOR ALL IT WAITS FOR, ISN'T HELD ANY MORE by a copy that
+// stops as it goes: nobody may get in to say a word on that, and it would stand drained for good.
+//
+// Mutation: hold it for that copy as one that somebody forced.
+func TestANodeThatGoesBackIsNotHeldOnItsWayDown(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
-		f := newToldFleet()
-		e, _ := f.working(t, "node-a")
-		queue := besideOthers(t, f, e, nil)
-		queue.stopped = nil
-		mustTake(t, e, restart)
-		if entry, _ := f.says(t, "node-a"); entry.State != coord.AwayDraining {
-			t.Fatalf("it is %q, want it to wait for its turn", entry.State)
+		_, e := besideItsLast(t, lastUntold)
+		queue := e.backends.Queue.(*comparedQueue)
+		onTrial(t, e, "api.port")
+		e.GoBack(t.Context())
+		synctest.Wait()
+		if !e.orders.down.is() {
+			t.Fatal("it doesn't go")
 		}
-		queue.stopped, queue.last = unwrittenOnA, lastKnown
-		hurried := restart
-		hurried.Now = true // Which ends the turn.
-		mustTake(t, e, hurried)
+		queue.last = slices.Concat(lastUntold, []shortcopy.Last{{Stream: "B", Untold: []string{"node-c"}}})
 		gone := newSaid()
 		go func() {
 			e.Drain(t.Context())
 			e.AwaitSpared(t.Context())
 			gone.say()
 		}()
-		time.Sleep(time.Hour)
-		if entry, _ := f.says(t, "node-a"); gone.is() || !strings.Contains(entry.Waits, "no longer writes its copy of 1 stream") {
-			t.Fatalf("it goes: %v, and it says that it waits for %q, want for its copy", gone.is(), entry.Waits)
-		}
-		mustTake(t, e, stop)
-		time.Sleep(time.Hour)
-		if entry, _ := f.says(t, "node-a"); !gone.is() || entry.LastCopies != (coord.LastCopies{Streams: 1, Known: true}) {
-			t.Errorf("told to stop it goes: %v, and leaves %+v", gone.is(), entry.LastCopies)
+		if time.Sleep(time.Hour); !gone.is() {
+			t.Error("it waits for a copy that stopped as it went")
 		}
 	})
 }
@@ -219,8 +275,8 @@ func orders(order NodeOrder) func(context.Context, *Engine) error {
 // so before it does, for that is when somebody can still do something about it. NOT PARALLEL, for the process's log.
 //
 // Mutation: go back past the last whole ones; wait for good where that can't be told, or go at once; say neither when it goes
-// nor that it may lose messages; go while another is on its first start, or say nothing of the time that takes; or stay
-// once a whole copy is up elsewhere.
+// nor that it may lose messages; go while another is on its first start, name force by then, or say nothing of the time that
+// takes; or stay once a whole copy is up elsewhere.
 func TestANodeThatGoesBackStaysForItsLastWholeCopies(t *testing.T) {
 	const never, pause = -time.Second, 5 * time.Second
 	for name, tc := range map[string]struct {
@@ -269,8 +325,22 @@ func TestANodeThatGoesBackStaysForItsLastWholeCopies(t *testing.T) {
 				if e.stoppedWritesReading(&out); out.StoppedWritesStays != tc.stays || out.StoppedWritesBackBy.IsZero() || out.StoppedWritesLast != 1 {
 					t.Errorf("its alarm reads %+v, want that it stays: %v", out, tc.stays)
 				}
+				// forces is whether what it says now has a person force it.
+				forces := func() (does bool) {
+					for _, line := range logs.records(t) {
+						if detail, _ := line["detail"].(string); line["msg"] == "settings_change_not_taken_back" {
+							does = strings.Contains(detail, "Then restart it with crewlet fleet restart node-a -force")
+						}
+					}
+					return does
+				}
+				if !forces() {
+					t.Error("it names no way back that is a person's to take")
+				}
 				if tc.crashed > 0 {
-					at(tc.crashed + 2*pause)
+					if at(tc.crashed + 2*pause); forces() {
+						t.Error("it has a person force it while a minute tells what else that costs")
+					}
 					if e.stoppedWritesReading(&out); !out.StoppedWritesBackBy.Equal(began.Add(tc.goes)) {
 						t.Errorf("while that can't be told it says that it goes back by %v, begun at %v", out.StoppedWritesBackBy, began)
 					}
@@ -330,13 +400,17 @@ func TestWhoeverStartsTheLastCopiesIsToldOnceMore(t *testing.T) {
 }
 
 // WHAT A PERSON READS OF EACH is what was agreed: whose copies lack messages, or whose can't be told of; what a restart would
-// do; and what to do instead, which is to start a node that is down before anything else.
+// do; and what to do, which is to start a node that is down before anything else, and has a way for one that won't come back.
 //
-// Mutation: say of one that may be the last that it is, or the other way round; have a store copied where a node that is
-// down may show that nothing is lost; or leave out why it is copied.
+// Mutation: say of one that may be the last that it is, or the other way round; have a store copied first where a node that is
+// down may show that nothing is lost, or name no way but that one; leave out why it is copied; or name force without it.
 func TestWhatIsSaidOfTheLastWholeCopies(t *testing.T) {
 	t.Parallel()
-	const dir = "its stream.store_dir (/var/lib/crewlet/stream)"
+	const (
+		copied  = "copy node-b's stream.store_dir (/var/lib/crewlet/stream) now, while it runs, to be able to read afterwards what only it holds. Then "
+		forced  = copied + "restart it with crewlet fleet restart node-b -force, which can lose that"
+		changed = copied + "make the change with -force, which can lose that"
+	)
 	for name, tc := range map[string]struct {
 		last           LastCopies
 		why, restarts  string
@@ -345,22 +419,20 @@ func TestWhatIsSaidOfTheLastWholeCopies(t *testing.T) {
 		"known, of two streams": {last: LastCopies{Streams: 2, Lacking: []string{"node-a", "node-c"}},
 			why:      "node-b no longer writes its copies of 2 streams, and they are the last whole ones: those on \"node-a\" and \"node-c\" lack messages",
 			restarts: "A restart would start them again at once",
-			hint: "what only node-b holds can be lost as soon as it starts again. To be able to read it afterwards, stop node-b and copy " + dir +
-				" before you start it. If the stop is refused, stop it where it runs",
-			onChange: "stop node-b, copy " + dir + ", to be able to read afterwards what only it holds, start it, and make the change then"},
+			hint:     forced, onChange: changed},
 		"known, of one stream and one other": {last: LastCopies{Streams: 1, Lacking: []string{"node-c"}},
 			why:      "node-b no longer writes its copy of 1 stream, and it is the last whole one: the one on \"node-c\" lacks messages",
 			restarts: "A restart would start it again at once"},
 		"a node is down": {last: LastCopies{Streams: 2, Lacking: []string{"node-a"}, Untold: []string{"node-c"}, Down: []string{"node-c"}},
 			why: "node-b no longer writes its copies of 2 streams, and they may be the last whole ones: whether those on \"node-c\" hold as much " +
 				"can't be told",
-			hint: `start "node-c" and ask again once it is up`, onChange: `start "node-c" and ask again once it is up`},
+			hint:     `start "node-c" and ask again once it is up. If it won't come back, ` + forced,
+			onChange: `start "node-c" and ask again once it is up. If it won't come back, ` + changed},
 		"one that isn't up for long": {last: LastCopies{Streams: 1, Untold: []string{"node-c"}, New: []string{"node-c"}},
 			hint: `ask again once "node-c" has been up for two minutes`},
 		"nothing tells more": {last: LastCopies{Streams: 1, Untold: []string{"node-c"}},
-			why: "node-b no longer writes its copy of 1 stream, and it may be the last whole one: whether the one on \"node-c\" holds as much can't be told",
-			hint: "what only node-b holds can be lost as soon as it starts again. To be able to read it afterwards, stop node-b and copy " + dir +
-				" before you start it. If the stop is refused, stop it where it runs"},
+			why:  "node-b no longer writes its copy of 1 stream, and it may be the last whole one: whether the one on \"node-c\" holds as much can't be told",
+			hint: forced},
 	} {
 		tc.last.Node, tc.last.StoreDir = "node-b", "/var/lib/crewlet/stream"
 		for what, said := range map[string][2]string{"why": {tc.last.Why(), tc.why}, "a restart": {tc.last.Restarts("A restart"), tc.restarts},

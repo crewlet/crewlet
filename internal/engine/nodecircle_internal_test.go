@@ -130,9 +130,10 @@ type trioNode struct {
 	// it may.
 	works time.Duration
 	goes  chan struct{}
-	// left is its having been let go by an order, until its broker is up again, and saved that a person stopped it to
-	// copy its store.
-	left, saved bool
+	// left is its having been let go by an order, until its broker is up again. warned is the streams of its last whole
+	// copies as somebody last forced it, who was told of those.
+	left   bool
+	warned map[string]bool
 }
 
 // trioCopy is of's copy of stream, and trioDoubt whether that a start may have cut it down was looked into since: no wait
@@ -210,7 +211,7 @@ func (f *trio) runs(id string) {
 		} else if n.starts++; f.age(n.up) >= 10*time.Minute {
 			n.starts = 1
 		}
-		n.broker, n.member, n.unheard, n.evicted, n.left, n.saved, n.up = id+":"+boot, member, false, false, false, false, time.Now()
+		n.broker, n.member, n.unheard, n.evicted, n.left, n.warned, n.up = id+":"+boot, member, false, false, false, nil, time.Now()
 		f.startsAnew(n)
 		f.takes(n)
 		f.fills(n)
@@ -700,11 +701,11 @@ func (f *trio) movesOn(n *trioNode) {
 			e.Drain(f.t.Context())
 			e.AwaitSpared(f.t.Context())
 			order := e.orders.goes.Load()
-			if f.t.Context().Err() != nil || order.forced || e.orders.stopped.is() {
+			if f.t.Context().Err() != nil || e.orders.stopped.is() {
 				return
 			}
 			f.keepsLast(n, order.reason == coord.AwayStop)
-			if !order.hurried {
+			if !order.hurried && !order.forced {
 				f.mayGo(n, order.reason == coord.AwayStop)
 			}
 		}()
@@ -723,16 +724,16 @@ func (f *trio) movesOn(n *trioNode) {
 	}
 }
 
-// keepsLast fails the case where n, which nobody forced and which was just let go, starts copies again by itself that may
-// be the last whole ones, or stays down with such and whoever starts it isn't told.
+// keepsLast fails the case where n, which was just let go, starts copies again by itself that may be the last whole ones and
+// that nobody forced it past, or stays down with such and whoever starts it isn't told.
 func (f *trio) keepsLast(n *trioNode, stays bool) {
 	f.t.Helper()
 	var last []shortcopy.Last
 	f.is(func() {
-		last = f.lastOf(n)
+		last = slices.DeleteFunc(f.lastOf(n), func(l shortcopy.Last) bool { return !stays && n.warned[l.Stream] })
 		for _, stream := range trioStreams {
 			cut := slices.IndexFunc(f.beside(n), func(o *trioNode) bool { return o.cut[stream] })
-			if !stays && !n.writes(stream) && !n.lacks(stream) && cut >= 0 && !f.wholeBeside(n, stream) && !slices.ContainsFunc(last, func(l shortcopy.Last) bool { return l.Stream == stream }) {
+			if !stays && !n.warned[stream] && !n.writes(stream) && !n.lacks(stream) && cut >= 0 && !f.wholeBeside(n, stream) && !slices.ContainsFunc(last, func(l shortcopy.Last) bool { return l.Stream == stream }) {
 				f.t.Errorf("%s restarts with the only whole copy of %s, as if %s, whose start cut its own, had one", n.id, stream, f.beside(n)[cut].id)
 			}
 		}
@@ -1080,7 +1081,7 @@ func (f *trio) orderFor(n *trioNode) (NodeOrder, bool) {
 	drained := on && says.Reason == coord.AwayDrain
 	mends := n.list || n.aside || len(n.copies) > 0 || len(n.short) > 0 && f.listStopped()
 	switch {
-	case n.stands != nil && (says.State == coord.AwayFailed || n.saved):
+	case n.stands != nil && says.State == coord.AwayFailed:
 		return start, true
 	case n.engine == nil || !n.begun:
 		return NodeOrder{}, false
@@ -1094,6 +1095,14 @@ func (f *trio) orderFor(n *trioNode) (NodeOrder, bool) {
 // told asks it, through another node where n has no engine to ask, and says whether it is taken.
 func (f *trio) told(n *trioNode, order NodeOrder) (err error) {
 	if n.stands == nil {
+		if order.Force && order.Op == NodeRestart {
+			f.is(func() {
+				n.warned = map[string]bool{}
+				for _, l := range f.lastOf(n) {
+					n.warned[l.Stream] = true
+				}
+			})
+		}
 		_, err = n.engine.orderSelf(f.t.Context(), order, n.id)
 		return err
 	}
@@ -1107,8 +1116,8 @@ func (f *trio) told(n *trioNode, order NodeOrder) (err error) {
 }
 
 // saves has a person do what a node says whose copies may be the last whole ones, which holds it as held, and says whether
-// they did: stop it, or where that is refused, stop it where it runs, copy its store, and start it. A NODE THAT IS
-// DOWN AND COULD STILL TELL is started first ([trio.sees]), and one that has only just come back is waited for.
+// they did: copy its store while it runs, and then force its restart. A NODE THAT IS DOWN AND COULD STILL TELL is started
+// first ([trio.sees]), and one that has only just come back is waited for.
 func (f *trio) saves(n *trioNode, held string) bool {
 	f.t.Helper()
 	var last []shortcopy.Last
@@ -1116,14 +1125,10 @@ func (f *trio) saves(n *trioNode, held string) bool {
 	if !strings.Contains(held, "the last whole one") || slices.ContainsFunc(last, func(l shortcopy.Last) bool { return len(l.Down)+len(l.New) > 0 }) {
 		return false
 	}
-	switch err := f.told(n, stop); {
-	case err == nil:
-		n.saved = true
-	case n.goes != nil:
-		n.engine.orders.stopped.say() // It goes down at the next look, and its machine starts it.
-	default:
-		f.ends(n.id, true)
-		f.runs(n.id)
+	order := restart
+	order.Force = true
+	if err := f.told(n, order); err != nil {
+		f.t.Errorf("%s is forced once its store is copied, and answers %v", n.id, err)
 	}
 	return true
 }
@@ -1191,7 +1196,7 @@ func (f *trio) apart() bool {
 // NO TWO NODES WAIT FOR EACH OTHER FOR GOOD where copies can be compared at times, whatever the other two do
 // as one's broker writes no more: an order that nobody forces is taken and brings the end nearer, or a refusal
 // names the node to see to. On the way there never are two down at once by an order, nor is the only whole
-// copy, nor a majority a restart doesn't mend. WHERE THE COPIES OF ONE NEVER CAN BE, 99 of the 2,728 pairs
+// copy, nor a majority a restart doesn't mend. WHERE THE COPIES OF ONE NEVER CAN BE, 100 of the 2,728 pairs
 // do until a person forces a node ([trio.forces]). Of two that both wait and are told so, the second is
 // refused while the first is away: TestTwoThatWaitUnheardAreEndedByOneThatDoesNot has how they still can.
 //
@@ -1344,9 +1349,9 @@ func (f *trio) isSeenTo(asked []string) {
 }
 
 // forces has a person force a node, where the copies of one can never be compared, and says whether there was
-// one to force: one that it is offered for, which is none that another's copy is known to lack messages of, nor one
-// that no longer writes what may be the last whole copy. early is
-// that it is offered for none yet, since somebody is on a first start.
+// one to force: one that it is offered for, which is none that another's copy is known to lack messages of, nor one that
+// no longer writes what may be the last whole copy, whose store is copied before ([trio.saves]). early is that it is offered
+// for none yet, since somebody is on a first start.
 func (f *trio) forces(asked []string, refused map[string]error) (forced, early bool) {
 	f.t.Helper()
 	if !slices.ContainsFunc(trioIDs, func(id string) bool { return f.nodes[id].untold && !f.nodes[id].wavers }) {

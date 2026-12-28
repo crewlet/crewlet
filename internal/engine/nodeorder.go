@@ -76,7 +76,8 @@ type NodeOrder struct {
 
 	// Force is to go although another node is away, although the fleet's broker or its
 	// company can't do without this one, or although it wouldn't start again; or though any
-	// of it couldn't be told. What the node runs is waited for all the same.
+	// of it couldn't be told. What the node runs is waited for all the same. Of its own copies
+	// that may be the last whole ones it is a word on those that the answer to it warns of.
 	Force bool
 
 	// By is who asked.
@@ -221,6 +222,8 @@ type goesFor struct {
 	reason coord.AwayReason
 	// forced is to wait for nothing it is judged by, and hurried for no work either.
 	forced, hurried bool
+	// past is what it goes past, by whoever forced it.
+	past pastLast
 	// replaced is closed once another took its place.
 	replaced chan struct{}
 }
@@ -231,15 +234,16 @@ func newNodeOrders() *nodeOrders {
 		pause: func() time.Duration { return brokerleave.Pause(rand.N[time.Duration]) }}
 }
 
-// carriesOut has the node do what order says from here on, for reason: beside what it was told
-// before where it is told that again.
-func (o *nodeOrders) carriesOut(order NodeOrder, reason coord.AwayReason, again bool) {
-	next := &goesFor{reason: reason, forced: order.Force, hurried: order.Now, replaced: make(chan struct{})}
+// carriesOut has the node do what next says from here on: beside what it was told before where it is
+// told that again.
+func (o *nodeOrders) carriesOut(next goesFor, again bool) {
+	next.replaced = make(chan struct{})
 	last := o.goes.Load()
 	if again && last != nil {
 		next.forced, next.hurried = next.forced || last.forced, next.hurried || last.hurried
+		next.past = next.past.and(last.past)
 	}
-	o.goes.Store(next)
+	o.goes.Store(&next)
 	if last != nil {
 		close(last.replaced)
 	}
@@ -311,8 +315,11 @@ func (e *Engine) orderSelf(ctx context.Context, order NodeOrder, from string) (c
 			return coord.NodeAway{}, err
 		}
 	}
-	if order.Op == NodeStop {
+	switch {
+	case order.Op == NodeStop:
 		t.entry.LastCopies = e.stopLeaves(ctx, t.entry.LastCopies)
+	case order.Op == NodeRestart && order.Force:
+		e.forcesLast(ctx, &t)
 	}
 	return e.carryOut(ctx, t, from, func() error { return nil })
 }
@@ -344,6 +351,8 @@ type taken struct {
 	// until it is back ([Engine.mayGo]). An order that is again, or forced, has neither.
 	holds awayHolds
 	lone  []string
+	// past is what an order that is forced goes past ([Engine.forcesLast]).
+	past pastLast
 	// settings are those that a change moves which is what the node goes down for, by path.
 	settings []string
 }
@@ -434,7 +443,7 @@ func (e *Engine) carryOut(ctx context.Context, t taken, from string, last func()
 	if order.Now {
 		o.hurry.say()
 	}
-	o.carriesOut(order, entry.Reason, t.again)
+	o.carriesOut(goesFor{reason: entry.Reason, forced: order.Force, hurried: order.Now, past: t.past}, t.again)
 	if order.Op.goesDown() {
 		e.goDown(entry)
 	} else {
@@ -752,15 +761,10 @@ func (e *Engine) held(ctx context.Context, goes *goesFor, boxes *boxWait) (judge
 		}
 	}
 	by := judgement{terms: brokerleave.Unasked}
-	switch {
-	case goes.forced:
-		return by, nil
-	case goes.hurried:
-		// NOT TO WAIT IS NO WORD ON A COPY that stopped since, or that nobody was told of.
+	if goes.forced || goes.hurried {
+		// NEITHER FORCE NOR NOT TO WAIT IS A WORD ON A COPY that stopped since, or that nobody was told of.
 		if goes.reason == coord.AwayRestart {
-			if last := e.askLastCopies(ctx); last != nil {
-				return by, last
-			}
+			return by, e.staysForLast(ctx, goes.past)
 		}
 		return by, nil
 	}
@@ -865,9 +869,9 @@ func waitsHint(held error) string {
 	last, isLast := errors.AsType[*LastCopies](held)
 	switch {
 	case isLast:
-		return last.Hint()
-	case is && more.Last != nil:
-		return "it goes once that is over. It is not to be forced before that: " + more.Last.Risk()
+		return more.Way(last.Hint())
+	case is && more.Last != nil && !more.Early():
+		return "it goes once that is over. If that takes too long, " + more.Way(more.Last.Hint()) + ": " + more.Last.Risk()
 	case more.Sure():
 		return "it goes once that is over. Until no copy lacks what its own hold, it is not to be told to go without " +
 			"waiting: messages that only its copies hold may be lost then"

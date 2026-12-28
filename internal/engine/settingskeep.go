@@ -170,8 +170,10 @@ func (g goesBackLater) why(err error) string {
 	switch {
 	case more != nil && more.Last != nil && (more.Last.Known() || !g.stays):
 		last := more.Last
-		keep := "eep them with `crewlet fleet set " + last.Node + " -keep`, or stop it, copy " + last.Store() +
-			" to be able to read afterwards what only this node holds, and start it"
+		keep := "eep them with `crewlet fleet set " + last.Node + " -keep`"
+		if !more.Early() { // Which ends by itself, and may still show that force loses more.
+			keep += ", or " + more.Way(last.copyThen("restart it with crewlet fleet restart "+last.Node+" -force"))
+		}
 		if g.stays {
 			return unkept + "can't go back to those from before: " + last.Risk() + ". It stays on the changed settings. K" + keep
 		}
@@ -243,6 +245,7 @@ func (e *Engine) goesBack(ctx context.Context, waited time.Duration) error {
 	if err != nil {
 		return err
 	}
+	t.past.all = overdue // Nobody may be there to be told of a copy that stops until it goes.
 	held := e.mayGo(ctx, &t, e.startsAgain)
 	if held != nil {
 		held = e.unchanged(ctx, held)

@@ -966,7 +966,7 @@ const (
 	CodeNodeNeeded Code = "node_needed"
 	// CodeNodeLastCopies is a restart, or a change of a node's settings, refused because its broker no longer
 	// writes some of its copies and those may be the last whole ones: a start can cut them down to what the
-	// others hold. 409: do what the hint says.
+	// others hold. 409: do what the hint says, which names force behind the copying of the node's store.
 	CodeNodeLastCopies Code = "node_last_copies"
 	// CodeNodeWouldNotStart is a restart refused because the node wouldn't come back: the
 	// release its next start is from says what it would fail at. 409: put that right, or

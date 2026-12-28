@@ -545,6 +545,36 @@ func TestAChangeIsJudgedAsARestartIs(t *testing.T) {
 	})
 }
 
+// ONE THAT WAITS TO RESTART FOR COPIES OF ITS OWN THAT MAY BE THE LAST WHOLE ONES TAKES NO CHANGE ALONG: it stays, and
+// changed settings that nobody tries are worse than none. Forced, it takes the change and goes, and warns of the copies.
+//
+// Mutation: take the change of a node that waits to restart without a look at its copies, or go by force without a word.
+func TestANodeThatStaysForItsLastCopiesChangesNothing(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		f := newToldFleet()
+		e, _ := f.working(t, "node-a")
+		s := goesBy(t, e, "node: {max_concurrent: 2}\n")
+		queue := besideOthers(t, f, e, nil)
+		queue.stopped = nil
+		mustTake(t, e, restart)
+		queue.stopped, queue.last = unwrittenOnA, lastKnown
+		before, c := holdsNow(t, s), changes(`{"node": {"max_concurrent": 3}}`)
+		for _, check := range []bool{true, false} {
+			c.Check = check
+			out, err := e.changeSettings(t.Context(), c, "node-a")
+			if last, is := errors.AsType[*LastCopies](err); !is || !last.Known() || out.entry != nil || holdsNow(t, s) != before {
+				t.Errorf("while it waits for its copies a change (a check: %t) does %+v (%v), and its file holds %q", check, out, err, holdsNow(t, s))
+			}
+		}
+		c.Force = true
+		out, err := e.changeSettings(t.Context(), c, "node-a")
+		if err != nil || out.entry == nil || out.entry.LastCopies != (coord.LastCopies{Streams: 1, Known: true}) || holdsNow(t, s) == before {
+			t.Errorf("forced, the change does %+v (%v), want it made, and what it can cost said", out, err)
+		}
+	})
+}
+
 // A NODE ON ITS WAY DOWN FOR A CHANGE TAKES ANOTHER AND GOES ON, in the mode it was told last and with nobody asked a second
 // time to do without it; what is known of the change is then both. One that restarts for a reason of its own takes the
 // change along. One that is to stay down takes none, which would have it come back.
