@@ -148,9 +148,9 @@ type mailWorld struct {
 	down              netip.Addr
 	broken            error
 	// met and boxed are when each address was visited, by the server and by a container, and
-	// tried how often a container was made to try one.
+	// tried when a container was made to try one.
 	met, boxed map[netip.Addr][]time.Time
-	tried      int
+	tried      []time.Time
 }
 
 // The addresses of two mail servers of the company, of somebody else's, and of the witnesses'.
@@ -213,7 +213,7 @@ func (o *mailWorld) greet(ctx context.Context, to netip.Addr, _ string) (met boo
 	select {
 	case <-ctx.Done():
 		return met, smtptalk.Result{}, ctx.Err()
-	case <-time.After(takes):
+	case <-time.After(takes): //fixedwait:simulated a mail server that takes its time over a hello, on the case's bubble clock
 		return met, said, err
 	}
 }
@@ -238,7 +238,7 @@ func (o *mailWorld) box(_ context.Context, _ *Company, to netip.AddrPort) (sandb
 	case boxes == sandbox.Reached:
 		o.boxed[to.Addr()] = append(o.boxed[to.Addr()], time.Now())
 	}
-	o.tried++
+	o.tried = append(o.tried, time.Now())
 	return boxes, nil
 }
 
@@ -246,7 +246,7 @@ func (o *mailWorld) ask(ctx context.Context, kind, name string) ([]string, error
 	var comes <-chan time.Time
 	o.is(func(o *mailWorld) {
 		if o.drops != kind {
-			comes = time.After(o.answers)
+			comes = time.After(o.answers) //fixedwait:simulated a DNS server that takes its time to answer, on the case's bubble clock
 		}
 	})
 	select {
@@ -877,8 +877,8 @@ func TestNoOtherMailServerIsVisitedMoreThanOnceAnHour(t *testing.T) {
 			t.Errorf("behind a shut port the server says %+v", e.mailStatus())
 		}
 		o.is(func(o *mailWorld) {
-			if o.tried != len(witnessed) {
-				t.Errorf("in half an hour behind a shut port %d containers were made, want one for each mail server", o.tried)
+			if n := len(o.tried); n != len(witnessed) {
+				t.Errorf("in half an hour behind a shut port %d containers were made, want one for each mail server", n)
 			}
 			o.out = true
 		})
@@ -933,7 +933,8 @@ func TestAVisitThatIsCutShortCounts(t *testing.T) {
 // WHAT HOLDS IS TRIED EVERY HOUR while the door is open: the way out of the server, also where no
 // container is, whose test asks the same mail servers, and that of its containers.
 //
-// Mutation: ask `out_25` or `boxes_25` every hour only, which then finds what is just not old enough.
+// Mutation: ask `out_25` or `boxes_25` every hour only, which then finds an answer that is a second too
+// young and lets it stand for another hour.
 func TestWhatHoldsIsTriedEveryHour(t *testing.T) {
 	t.Parallel()
 	for name, boxes := range map[string]bool{"with containers": true, "without": false} {
@@ -945,19 +946,27 @@ func TestWhatHoldsIsTriedEveryHour(t *testing.T) {
 					e.profile = placement.NodeProfile{Roles: placement.RoleSet{placement.RoleData: {}}}
 				}
 				o.is(func(o *mailWorld) { o.takes = time.Second })
+				began := time.Now()
 				e.startEmail(t.Context())
 				defer e.stopEmail()
 				time.Sleep(5 * time.Hour)
 				synctest.Wait()
 				o.is(func(o *mailWorld) {
 					visitedHourly(t, "the server", o.met)
-					for _, address := range witnessed {
-						if n := len(o.met[address]); n < 5 {
-							t.Errorf("in five hours %s was visited %d times, want about once an hour", address, n)
-						}
+					tries := map[string][]time.Time{"this server's way to one": o.met[witnessed[0]], "its way to the other": o.met[witnessed[1]]}
+					if boxes {
+						tries["the way of its containers"] = o.tried
+					} else if len(o.tried) > 0 {
+						t.Errorf("a server without containers made %d", len(o.tried))
 					}
-					if enough := o.tried >= 5*len(witnessed); enough != boxes {
-						t.Errorf("in five hours %d containers were made, want one for each mail server every hour", o.tried)
+					for way, times := range tries {
+						last := began
+						for _, at := range append(slices.Clone(times), time.Now()) {
+							if gap := at.Sub(last); gap > time.Hour+2*emailEvery { // which the ticks may add
+								t.Errorf("%s was not tried for %v", way, gap)
+							}
+							last = at
+						}
 					}
 				})
 			})
