@@ -50,9 +50,13 @@
 //
 // NOTHING IS WOKEN OR SENT WITHOUT THE WORD OF ITS CHECK, and none is never a yes. A word is
 // about exactly what the models were asked ([Prints]), and the first one stands: an email
-// that is brought again costs no second check, and neither do the copies of one. Whether a
-// model gave no word or could not be asked is told apart. The first is noted, or an email
-// that no model can read would cost a check each time. The second is waited for.
+// that is brought again costs no second check, and neither do the copies of one.
+//
+// An email that no word came of is brought again, and asked about again LESS AND LESS OFTEN, or
+// one that no model can read would cost a check each time. A model that works and said nothing
+// three times has said something of the email, and rests for hours. One that broke off has not,
+// so an outage costs no email more than half the time it lasted. Where no model could be asked
+// nothing is noted.
 //
 // A CHECK IS NEVER FREE. It costs the company money and a stranger nothing, so an email counts
 // as received once for each question that is asked about it, and none is asked where the

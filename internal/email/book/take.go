@@ -96,9 +96,9 @@ func Look(v View, l Limits, a email.Arrival) (email.Standing, error) {
 // and the Standing says accepted, held, handed, answered or closed.
 //
 // The first word about an email stands: where the book has one, the arrival's is not
-// looked at. THE LOOKS OF AN ARRIVAL SAY THAT A MODEL WAS ASKED about it. Without them its
-// Word counts for nothing, and where it can't be taken nothing of it is kept. A look without
-// a word is a model that works and gave none.
+// looked at. THE LOOKS OF AN ARRIVAL SAY THAT A MODEL WAS ASKED about it, whatever came of
+// that. Without them its Word counts for nothing, and where it can't be taken nothing of it
+// is kept.
 func Take(v View, l Limits, a email.Arrival) (Change, email.Standing, error) {
 	t, err := arrive(v, l, a)
 	if err != nil {
@@ -308,22 +308,35 @@ func (t *arriving) standing(r Row) email.Standing {
 	return email.Standing{ID: r.ID, State: r.State, Reason: r.Reason, Word: r.Word, New: t.isNew, Ours: t.isOurs, Room: roomy}
 }
 
-// saying is what the check has said to the same question before.
+// saying is what the check has said to the same question before: a word, or how often in a
+// row it was silent. at is when it was last asked, and since when it is asked in vain today.
 type saying struct {
-	word   email.Word
-	at     time.Time
-	silent int
+	word      email.Word
+	since, at time.Time
+	silent    int
 }
 
-// rest is until when nobody asks it again, because it has given no word too often.
+// rest is until when nobody asks it again: for a while where it was silent too often, and else
+// for half as long as it is asked in vain by then. AN EMAIL COUNTS ONCE, HOWEVER OFTEN IT IS
+// BROUGHT, so one that breaks a model off each time would have it asked all day long. This way
+// it is asked some thirty times at most, and a server that comes back after twice the time, as
+// Postfix does, has it asked again each time.
 func (s saying) rest(l Limits) time.Time {
-	if until := s.at.Add(silentRest); s.word == "" && s.silent >= maxSilent && l.fresh(s.at, silentRest) {
-		return until
+	var most time.Duration
+	switch {
+	case s.word != "":
+	case s.silent >= maxSilent:
+		most = silentRest
+	case !s.since.IsZero():
+		most = min(s.at.Sub(s.since)/2, silentRest)
 	}
-	return time.Time{}
+	if !l.fresh(s.at, most) {
+		return time.Time{}
+	}
+	return s.at.Add(most)
 }
 
-// said finds the first word that was given to the same question, or how often none was.
+// said finds the first word that was given to the same question, or how it was asked in vain.
 func (t *arriving) said() (saying, error) {
 	rows, err := t.pick(Pick{Column: ColumnWord, Key: t.wordKey, Since: t.l.Now.Add(-wordKept)})
 	if err != nil {
@@ -331,11 +344,18 @@ func (t *arriving) said() (saying, error) {
 	}
 	var none saying
 	for _, r := range rows {
-		switch {
-		case r.Word != "" && t.l.fresh(r.Asked, wordKept):
-			return saying{word: r.Word, at: r.Asked}, nil
-		case r.Word == "" && r.Silent > none.silent:
-			none = saying{at: r.Asked, silent: r.Silent}
+		if r.Word != "" {
+			if t.l.fresh(r.Asked, wordKept) {
+				return saying{word: r.Word, at: r.Asked}, nil
+			}
+			continue
+		}
+		if none.silent = max(none.silent, r.Silent); r.Asked.After(none.at) {
+			none.at = r.Asked
+		}
+		// The first question of a day is the one that is counted.
+		if t.l.today(r.Counted) && (none.since.IsZero() || r.Counted.Before(none.since)) {
+			none.since = r.Counted
 		}
 	}
 	return none, nil
@@ -441,11 +461,18 @@ func (t *arriving) of(agent string) Row {
 
 // unsaid keeps that a model was asked in vain. Where none was, the email comes again.
 func (t *arriving) unsaid(r Row, before saying) (email.Standing, error) {
-	r.Word, r.Asked, r.Silent = "", before.at, before.silent
-	if slices.ContainsFunc(t.a.Looks, func(k email.Look) bool { return k.Word == "" }) {
-		r.Asked, r.Silent = t.l.Now, before.silent+1
+	now := before
+	if t.asked() {
+		if now.at = t.l.Now; now.since.IsZero() {
+			now.since = now.at
+		}
+		// Only a model that works says something of the email with its silence.
+		if slices.ContainsFunc(t.a.Looks, func(k email.Look) bool { return k.Word == "" && !k.Broke }) {
+			now.silent++
+		}
 	}
-	rest := saying{at: r.Asked, silent: r.Silent}.rest(t.l)
+	r.Word, r.Asked, r.Silent = "", now.at, now.silent
+	rest := now.rest(t.l)
 	s, err := t.leave(r, later(LimitWord, rest))
 	if err != nil {
 		return email.Standing{}, err

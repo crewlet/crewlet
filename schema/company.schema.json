@@ -3126,7 +3126,7 @@
           ]
         },
         "max_concurrent": {
-          "description": "Concurrent harness processes on this host; each holds 120 to 630 MiB on one turn. Executor runs are not counted: the node's cores and memory bound those, node.boxes at most.",
+          "description": "Concurrent harness processes on this host for each kind of caller (the seats, Ask Crewlet with the Advisor, Ask Crewlet's web searches, the checks of agents' email); each holds 120 to 630 MiB on one turn. Executor runs are not counted: the node's cores and memory bound those, node.boxes at most.",
           "minimum": 0,
           "type": [
             "integer",

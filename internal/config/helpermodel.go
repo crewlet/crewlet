@@ -214,13 +214,13 @@ func mcpSeeds(p harnessprofile.Profile) []harnessprofile.SeedFile {
 	return p.MCP.Seed
 }
 
-// HelperKeys are the providers.llm entries the company's helpers run on,
-// each once, a fleet's members included: what the engine builds a helper's
-// run of. A helper that is off runs on none.
-func (c *Company) HelperKeys() []string {
+// HelperKeys are the providers.llm entries that the helpers of jobs run on, every helper's
+// where none is named, each once and a fleet's members included: what the engine builds a
+// helper's run of. A helper that is off runs on none.
+func (c *Company) HelperKeys(jobs ...ProviderJob) []string {
 	var out []string
 	for _, h := range c.HelperModels() {
-		if h.Ref == "" || h.Off {
+		if h.Ref == "" || h.Off || len(jobs) > 0 && !slices.Contains(jobs, h.Job) {
 			continue
 		}
 		for _, key := range c.FleetMembers(h.Ref) {
