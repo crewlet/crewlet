@@ -805,30 +805,30 @@ func TestReadyAsksNoModelAndNamesWhatWouldBeAsked(t *testing.T) {
 // Mutation: tell the last member's failure or its time, or name the fleet's first member.
 func TestAFleetWithoutAWordSaysWhatIsOverFirst(t *testing.T) {
 	t.Parallel()
-	failure := func(kind llm.ErrorKind, hour int) error {
+	failure := func(kind llm.ErrorKind, hour int) *llm.Error {
 		out := &llm.Error{Kind: kind, Err: errors.New(strangers)}
 		if hour > 0 {
 			out.RetryAt = time.Date(2026, time.June, 14, hour, 0, 0, 0, time.UTC)
 		}
 		return out
 	}
-	limit := func(hour int) error { return failure(llm.KindRateLimit, hour) }
+	limit := func(hour int) *llm.Error { return failure(llm.KindRateLimit, hour) }
 	missing := &llm.Error{Kind: llm.KindFatal, Err: fmt.Errorf("%w: %s", llm.ErrNotRunnable, strangers)}
 	hung, broke, out := failure(llm.KindTimeout, 0), failure(llm.KindServer, 0), failure(llm.KindAuth, 0)
 	for name, tc := range map[string]struct {
-		failures [3]error // of big, b and c
+		failures [3]*llm.Error // of big, b and c
 		why      noWordWhy
 		of       string
 		hour     int
 		// asked is a failure that nobody knows without a question.
 		asked bool
 	}{
-		"two hang, the last is at its limit":        {[3]error{hung, hung, limit(15)}, noWordLate, "big", 0, true},
-		"one breaks off between two limits":         {[3]error{limit(14), broke, limit(15)}, noWordFailed, "b", 0, true},
-		"all are at their limits":                   {[3]error{limit(18), limit(14), limit(16)}, noWordLimited, "b", 14, false},
-		"one limit has no end that anybody knows":   {[3]error{limit(0), limit(18), out}, noWordLimited, "b", 18, false},
-		"one lacks its program, two are signed out": {[3]error{missing, out, out}, noWordSignedOut, "b", 0, false},
-		"all lack their programs":                   {[3]error{missing, missing, missing}, noWordMissing, "big", 0, false},
+		"two hang, the last is at its limit":        {[3]*llm.Error{hung, hung, limit(15)}, noWordLate, "big", 0, true},
+		"one breaks off between two limits":         {[3]*llm.Error{limit(14), broke, limit(15)}, noWordFailed, "b", 0, true},
+		"all are at their limits":                   {[3]*llm.Error{limit(18), limit(14), limit(16)}, noWordLimited, "b", 14, false},
+		"one limit has no end that anybody knows":   {[3]*llm.Error{limit(0), limit(18), out}, noWordLimited, "b", 18, false},
+		"one lacks its program, two are signed out": {[3]*llm.Error{missing, out, out}, noWordSignedOut, "b", 0, false},
+		"all lack their programs":                   {[3]*llm.Error{missing, missing, missing}, noWordMissing, "big", 0, false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -840,7 +840,7 @@ func TestAFleetWithoutAWordSaysWhatIsOverFirst(t *testing.T) {
 			}
 			known, met := map[string]llm.Provider{"other": plays()}, map[string]llm.Provider{"other": plays()}
 			for i, key := range []string{"big", "b", "c"} {
-				failed := *tc.failures[i].(*llm.Error)
+				failed := *tc.failures[i]
 				failed.Key = key
 				known[key], met[key] = knownUnready{plays(), &failed}, plays(fails(&failed))
 			}
