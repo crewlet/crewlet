@@ -192,7 +192,8 @@
 |---|---|
 | `api` | REST, the sockets and the dashboard, served inside the engine's process over its own store, broker and coordination plane; every request is guarded, and each surface states its authority where it mounts. |
 | `api/webhooks` | Inbound vendor webhooks (GitHub, GitLab, Jira, Confluence, Slack, Forge) and the OAuth landings, each verified before the delivery is recorded |
-| `redeliver` | Webhook catch-up: asks GitHub and GitLab to redeliver what failed while the edge was away, and the edge serving record behind the Slack advisory (ADR-0193) |
+| `redeliver` | Webhook catch-up: has each vendor that can redeliver what failed while the edge was away, and the edge serving record behind the Slack advisory (ADR-0193) |
+| `redeliver/redelivertest` | TEST-ONLY: what every vendor that keeps missed deliveries is held to, a hook of GitHub's or GitLab's and a module's address alike, at a made-up vendor each stands up its own way. |
 | `runtoken` | The signed, self-describing per-run credential (OTLP receiver, tool bridge, Gitlet box git, artifact view ticket) that any node of a fleet can mint and verify; its key derivation also feeds the broker credentials. |
 | `recordseal` | A record's seal under the fleet's keyring (ADR-0031): the frame, `Signer`, `Verifier` and three verdicts (`Verified`, `KeyUnknown`, `Tampered`). A leaf that imports nothing of the engine, so every sealing channel can use it. |
 | `signedask` | The one rule for a request one node asks another to carry out over the queue's ephemeral verbs, and its reply: sealed with the fleet's record seal, bound to an id and deadline, never replayable (ADR-0031) |

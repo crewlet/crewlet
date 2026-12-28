@@ -80,12 +80,17 @@ const (
 	DoCodeCommit Do = "code_commit"
 	DoCodeFiles  Do = "code_files"
 	DoCodeFile   Do = "code_file"
+
+	// DoMissed is what the vendor tried to deliver ([Asker.Missed]), and DoResend that it
+	// tries one of them again ([Asker.Resend]).
+	DoMissed Do = "missed"
+	DoResend Do = "resend"
 )
 
 // Dos is every question.
 var Dos = []Do{DoCompany, DoWebhook, DoTool, DoPlan, DoCheck, DoHolds, DoAtlas, DoOptions, DoAccounts, DoChange, DoTrip, DoTripBack,
 	DoCodeChange, DoCodeChecks, DoCodeContains, DoCodeMerge, DoCodeRepositories, DoCodeBranches,
-	DoCodeCommit, DoCodeFiles, DoCodeFile}
+	DoCodeCommit, DoCodeFiles, DoCodeFile, DoMissed, DoResend}
 
 // Valid reports whether d is one this build asks.
 func (d Do) Valid() bool { return slices.Contains(Dos, d) }
@@ -186,10 +191,10 @@ type allowed struct {
 	// within bounds the run, the time it waits for the vendor included.
 	within time.Duration
 
-	// sent counts the requests that left for the vendor, and busy is set once the vendor
-	// has asked to wait. Each is nil where nobody wants to know.
+	// sent counts the requests that left for the vendor, and busy is the wait that the
+	// vendor asked for last ([wait]). Each is nil where nobody wants to know.
 	sent *atomic.Int64
-	busy *atomic.Bool
+	busy *wait
 
 	// unsaid finds what the question tells that is as good as a password for a while. The
 	// program reads it, and nothing that is logged of the run has it. Nil finds nothing.
@@ -202,6 +207,16 @@ func (m *allowed) quiet(text string) string {
 		return text
 	}
 	return m.unsaid.Replace(text, call.Withheld)
+}
+
+// wait is how long a vendor asked a run to wait, where it did.
+type wait struct{ nanos atomic.Int64 }
+
+func (w *wait) asked(long time.Duration) { w.nanos.Store(int64(max(long, 1))) }
+
+func (w *wait) of() (long time.Duration, was bool) {
+	long = time.Duration(w.nanos.Load())
+	return long, long > 0
 }
 
 // Unfinished is a question without an answer whose run had sent something by then
@@ -217,6 +232,12 @@ func (u *Unfinished) Unwrap() error { return u.Err }
 // makes its words fit to be shown; its error says what is wrong with the answer.
 type answers interface {
 	judge(d *module.Definition) error
+}
+
+// refusable is an answer that may be the program's word that the vendor won't.
+type refusable interface {
+	answers
+	no() *Refused
 }
 
 // asks is a question whole: a struct with a [Question] in it.

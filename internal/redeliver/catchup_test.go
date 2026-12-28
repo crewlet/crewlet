@@ -21,8 +21,8 @@ func TestAFailureFromBeforeTheMemoryBeganIsNotAsked(t *testing.T) {
 	t.Parallel()
 	store := coordmemory.NewFleet()
 	target := &fakeTarget{name: "hook", failures: []redeliver.Failure{
-		{Key: "gitlab|before", Attempt: 1, At: t0.Add(-time.Minute)},
-		{Key: "gitlab|after", Attempt: 2, At: t0.Add(time.Minute)},
+		{Key: "gitlab|before", Attempt: "1", At: t0.Add(-time.Minute)},
+		{Key: "gitlab|after", Attempt: "2", At: t0.Add(time.Minute)},
 	}}
 	out := catchUp(t, store).Drain(t.Context(), t0, target)[0]
 	if got := target.asks(); !slices.Equal(got, []string{"gitlab|after"}) || out.Older != 1 {
@@ -38,7 +38,7 @@ func TestARoundWithNoRecordOfTheMemoryAsksForNothingOlderThanItself(t *testing.T
 		store := coordmemory.NewFleet()
 		failed := time.Now().Add(-time.Hour)
 		target := &fakeTarget{name: "hook", failures: []redeliver.Failure{
-			{Key: "gitlab|resent-by-a-person", Attempt: 1, At: failed},
+			{Key: "gitlab|resent-by-a-person", Attempt: "1", At: failed},
 		}}
 		c := &redeliver.CatchUp{
 			Targets: func(context.Context) []redeliver.Target { return []redeliver.Target{target} },
@@ -182,6 +182,54 @@ func TestARateLimitEndsTheCredentialsRoundAndAFailedAskOnlyItsHook(t *testing.T)
 				refused.asks(), other.asks())
 		}
 	})
+}
+
+// ONE HOOK THAT STILL FAILS HOLDS NO OTHER OF ITS TARGET BACK, since a vendor
+// counts each hook's failures by itself: several may bring to one address. A
+// limit is the credential's and ends them all, also after such a failure.
+func TestOfAnAddressWithSeveralHooksOnlyTheFailingOneIsLetBe(t *testing.T) {
+	t.Parallel()
+	owed := failures("m|a", "m|b", "m|c", "m|d", "m|e")
+	for i, hook := range []string{"web", "web", "api", "docs", "infra"} {
+		owed[i].Hook = hook
+	}
+	several := &fakeTarget{name: "several", failures: owed, failOn: map[string]error{"m|a": redeliver.ErrStillFailing,
+		"m|d": &redeliver.RateLimited{After: time.Hour, Err: errors.New("429")}}}
+	next := &fakeTarget{name: "next", credential: "several", failures: failures("m|f")}
+	outs := catchUp(t, coordmemory.NewFleet()).Drain(t.Context(), remembering, several, next)
+	if got := several.asks(); !slices.Equal(got, []string{"m|a", "m|c", "m|d"}) || len(next.calls) > 0 || len(outs) != 1 {
+		t.Fatalf("asked for %v, then of the next hook %v; want nothing more of web, and nothing after the limit", got, next.calls)
+	}
+	limited, ok := errors.AsType[*redeliver.RateLimited](outs[0].Stopped)
+	if !ok || limited.After != time.Hour || !errors.Is(outs[0].Stopped, redeliver.ErrStillFailing) || outs[0].Asked != 1 {
+		t.Errorf("it came to %+v, want both the failing hook and the limit, and one taken ask", outs[0])
+	}
+}
+
+// A ROUND THAT IS OVER ASKS FOR NOTHING MORE, through none of its hooks: each
+// ask would fail, and look as if the hook still did.
+func TestARoundThatIsOverAsksThroughNoOtherHook(t *testing.T) {
+	t.Parallel()
+	owed := failures("m|a", "m|b")
+	owed[0].Hook, owed[1].Hook = "web", "api"
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	ending := &endingTarget{fakeTarget: fakeTarget{name: "several", failures: owed}, cancel: cancel}
+	outs := catchUp(t, coordmemory.NewFleet()).Drain(ctx, remembering, ending)
+	if got := ending.asks(); !slices.Equal(got, []string{"m|a"}) || len(outs) != 1 || !errors.Is(outs[0].Stopped, context.Canceled) {
+		t.Fatalf("asked for %v, and it came to %+v; want the one ask the round ended in", got, outs)
+	}
+}
+
+// endingTarget is one in whose first ask the round ends.
+type endingTarget struct {
+	fakeTarget
+	cancel context.CancelFunc
+}
+
+func (e *endingTarget) Redeliver(ctx context.Context, f redeliver.Failure) error {
+	e.cancel()
+	return errors.Join(e.fakeTarget.Redeliver(ctx, f), ctx.Err())
 }
 
 // A ROUND ASKS AT MOST MaxAsksPerRound TIMES WITH ONE CREDENTIAL, across

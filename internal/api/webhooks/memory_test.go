@@ -5,27 +5,32 @@ import (
 	"errors"
 	"net/http"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/api/webhooks"
 	"github.com/crewlet/crewlet/internal/coord"
 	coordmemory "github.com/crewlet/crewlet/internal/coord/memory"
+	"github.com/crewlet/crewlet/internal/module"
+	"github.com/crewlet/crewlet/internal/module/moduletest"
 	"github.com/crewlet/crewlet/internal/redeliver"
 )
 
 // rememberingEdge is an edge with the delivery memory and a clock the case
 // moves, so a claim can lapse while the memory holds.
-func rememberingEdge(t *testing.T) (*edge, *coordmemory.Fleet, *time.Time) {
+func rememberingEdge(t *testing.T, also ...func(*webhooks.Options)) (*edge, *coordmemory.Fleet, *time.Time) {
 	t.Helper()
 	memory := coordmemory.NewFleet()
 	clock := pinned
-	// ONE CLOCK for the edge and the memory it stamps, as a case reads both.
+	// ONE CLOCK for the edge, its claims and the memory, or a claim that never
+	// lapses would answer `duplicate` where nothing was remembered.
 	memory.Clock = func() time.Time { return clock }
-	e := newEdge(t, func(o *webhooks.Options) {
-		o.Deliveries = memory
+	e := newEdge(t, append(also, func(o *webhooks.Options) {
+		o.Deliveries, o.Claims = memory, memory
 		o.Now = func() time.Time { return clock }
-	})
+	})...)
+	e.claims = memory
 	return e, memory, &clock
 }
 
@@ -81,6 +86,32 @@ func TestAGitLabDeliveryIsKnownByItsSignedWebhookIDNotItsRequestUUID(t *testing.
 	if resend.Code != http.StatusOK || e.published.count() != 2 {
 		t.Fatalf("a resend six days later answered %d with %d published, want 200 and 2",
 			resend.Code, e.published.count())
+	}
+}
+
+// A MODULE'S DELIVERY IS REMEMBERED WHERE ITS APP SENDS ONE AGAIN, as the file says, and
+// only there: for any other the claim is enough, as for a built-in vendor's.
+func TestAModulesDeliverySentAgainDaysLaterIsADuplicate(t *testing.T) {
+	t.Parallel()
+	const missed = "  missed: {by: program, horizon: 72h}\n"
+	for keeps, taken := range map[string]int{missed: 1, "": 2} {
+		d, err := module.Parse([]byte(strings.Replace(moduletest.Apps(), missed, keeps, 1)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		company := &connections{made: map[string]*module.Definition{"robots": d}, places: map[string]string{"ana/agent.hook": "the-secret-of-anas-app"}}
+		e, _, clock := rememberingEdge(t, company.option)
+		body := []byte(`{"type": "comment", "text": "@ana look", "by": "u-x", "on": "7"}`)
+		for _, at := range []time.Time{pinned, pinned.Add(github3Days)} {
+			*clock = at
+			if code := e.post(t, "/webhooks/robots/ana", body, map[string]string{"X-Robots-Delivery": "d-1",
+				"X-Robots-Signature": "sha256=" + hexMAC("the-secret-of-anas-app", body)}).Code; code != http.StatusOK {
+				t.Errorf("the delivery is answered %d", code)
+			}
+		}
+		if got := len(e.published.wakes()); got != taken {
+			t.Errorf("a module that says %q takes %d of a delivery sent twice, days apart, and should take %d", keeps, got, taken)
+		}
 	}
 }
 
