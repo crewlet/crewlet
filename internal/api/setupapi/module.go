@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"slices"
 	"strings"
@@ -121,7 +122,7 @@ func (s *Service) vetted(w http.ResponseWriter, r *http.Request, state ToolState
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), setup.VerifyBudget)
 	defer cancel()
-	field, verdict, err := state.Module.of.Vet(ctx, seat, typed, s.formValues(typed, against), s.resolve, s.asks)
+	field, verdict, err := state.Module.of.Vet(ctx, seat, typed, s.formValues(typed, against), s.resolve, s.means)
 	status := http.StatusBadRequest
 	switch {
 	case errors.Is(err, setup.ErrUnusableInput):
@@ -232,6 +233,10 @@ func refuseUnread(w http.ResponseWriter, installed string) {
 // connected nor installed, or a module this node has not read yet, which is no
 // fault of the name.
 func refuseKind(w http.ResponseWriter, company *config.Company, kind integration.Kind) {
+	detail := "there is no integration called " + string(kind) + " to set up"
+	if why := unoffered(company, string(kind)); why != "" {
+		detail = why
+	}
 	var known []string
 	for _, k := range integration.Kinds {
 		known = append(known, string(k))
@@ -244,7 +249,29 @@ func refuseKind(w http.ResponseWriter, company *config.Company, kind integration
 		known = append(known, name)
 	}
 	httpjson.FailWith(w, http.StatusNotFound, httpjson.CodeUnknownKind, map[string]string{
-		"detail": "there is no integration called " + string(kind) + " to set up",
+		"detail": detail,
 		"hint":   "one of " + words.Or(known),
 	})
+}
+
+// unoffered is why a product of an installed module can't be connected by its name, or ""
+// for a name that is no product's ([config.Company.Connection]).
+func unoffered(company *config.Company, name string) string {
+	for _, installed := range slices.Sorted(maps.Keys(company.Modules)) {
+		d, read := company.Module(installed)
+		if !read || d.Product(name) == nil {
+			continue
+		}
+		product := d.Product(name).Title
+		switch at := company.Offering(name); {
+		case len(at) > 0:
+			return product + " can be connected at each of " + words.And(at) + ": connect it on the Products tab of the one it is for"
+		case slices.ContainsFunc(company.Connections(), func(base string) bool {
+			return company.ConnectionOf(base) == module.Ref{Installed: installed}
+		}):
+			return product + " is connected already, under another name"
+		}
+		return product + " works with a connection to " + d.Title + ", and there is none yet: set up " + installed + " first"
+	}
+	return ""
 }

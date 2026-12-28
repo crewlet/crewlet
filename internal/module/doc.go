@@ -40,6 +40,13 @@
 // gives it to the vendor by running something there, the program writes that text
 // ([Run]), and what it prints answers a setting.
 //
+// Other vendors want a person of the company to agree. A file then says where they sign in,
+// what is asked for and which registered app asks ([SignIn]), and everything between is the
+// engine's (ADR-4038): it sends them there, keeps what comes back, renews it, and ends it.
+// A module's program has no part in that, so one that is only a file has it too, and nobody
+// else's code sees a code or a refresh token. What an agent's level needs beside
+// ([Level].Scopes) is asked for once an agent has it.
+//
 // # What a definition cannot do
 //
 // [Parse] refuses a definition that does any of these, so whoever installs a
@@ -93,6 +100,9 @@
 //
 // Nor can one know what stood in a thread of the company's chat, and whose words they are
 // ([Chat].Thread). An agent reads what the program says of it as other people's words.
+//
+// Or which projects a tracker has ([Tracker].Projects), which only its vendor's own way to
+// search or list them tells.
 //
 // # Who is who is the company's to say
 //

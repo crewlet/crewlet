@@ -178,7 +178,10 @@ describe("outside the chart", () => {
     const doc: CompanyDocument = {
       name: "X",
       integrations: { desk: { settings: { triage: "only" } } },
-      roles: [{ name: "Only" }, { name: "Pat", kind: "human", contact: { github_login: "pat" } }],
+      roles: [
+        { name: "Only" },
+        { name: "Pat", kind: "human", contact: { slack_user_id: "U0PAT" } },
+      ],
     };
     open(keyedState(doc), "seat:only");
     expect(screen.queryByLabelText(ASKED)).toBeNull();
@@ -195,30 +198,32 @@ describe("outside the chart", () => {
     doc.integrations = {
       ...doc.integrations,
       atlassian: { org_id: "acme" },
-      aws: { provisioning: { slug: "acme" } },
+      google_cloud: {
+        provisioning: {
+          provisioner: "crewlet-provisioner@acme-crewlet-id.iam.gserviceaccount.com",
+        },
+      },
       slack: { enabled: true },
     };
     doc.units![0]!.roles![1] = {
       name: "Dev",
       integrations: {
-        github: { app_slug: "acme-dev", private_key: "${DEV_GITHUB_KEY}" },
-        slack: { bot_token: "${DEV_SLACK_TOKEN}" },
-        aws: { enabled: true, level: "operate" },
+        slack: { bot_token: "${DEV_SLACK_TOKEN}", signing_secret: "${DEV_SLACK_KEY}" },
+        google_cloud: { enabled: true, level: "operator" },
         jira: { enabled: true },
       },
       mcp_env: { jira: { JIRA_API_TOKEN: "__redacted__" } },
     };
     const view = open(keyedState(doc), "seat:dev");
     expect(screen.getByText(/These stay until you decommission them./)).toBeDefined();
-    const entry = screen.getByText(/the GitHub App acme-dev/);
-    expect(entry.textContent).toContain("its Slack app");
-    expect(entry.textContent).toContain("its AWS IAM role");
+    const entry = screen.getByText(/its Slack app/);
+    expect(entry.textContent).toContain("its Google Cloud service account");
     expect(entry.textContent).toContain("its Atlassian account");
-    expect(entry.textContent).toContain("DEV_GITHUB_KEY");
+    expect(entry.textContent).toContain("DEV_SLACK_KEY");
     expect(entry.textContent).toContain("DEV_SLACK_TOKEN");
     // Named as the kit's code chips, which cut with the whole name on hover.
     expect([...entry.querySelectorAll(".crewlet-resource-name")].map((c) => c.textContent)).toEqual(
-      ["DEV_GITHUB_KEY", "DEV_SLACK_TOKEN"],
+      ["DEV_SLACK_KEY", "DEV_SLACK_TOKEN"],
     );
     const html = view.container.ownerDocument.body.innerHTML;
     expect(html).not.toContain("__redacted__");
@@ -236,27 +241,37 @@ describe("outside the chart", () => {
     doc.integrations = {
       ...doc.integrations,
       atlassian: { org_id: "acme" },
-      aws: { provisioning: { slug: "acme" } },
+      google_cloud: {
+        provisioning: {
+          provisioner: "crewlet-provisioner@acme-crewlet-id.iam.gserviceaccount.com",
+        },
+      },
     };
-    // Dev holds only the unit's tracker credential; AWS and Atlassian are
+    // Dev holds only the unit's tracker credential; Google Cloud and Atlassian are
     // connected in this company all the same.
     open(keyedState(doc), "seat:dev");
-    expect(screen.queryByText(/IAM role|Atlassian account/)).toBeNull();
+    expect(screen.queryByText(/service account|Atlassian account/)).toBeNull();
     cleanup();
 
     const unitDoc = fixtureCompany();
     unitDoc.integrations = {
       ...unitDoc.integrations,
-      aws: { provisioning: { slug: "acme" } },
+      google_cloud: {
+        provisioning: {
+          provisioner: "crewlet-provisioner@acme-crewlet-id.iam.gserviceaccount.com",
+        },
+      },
     };
-    unitDoc.units![1]!.mcp_env = { aws: { AWS_PROFILE: "${SALES_AWS}" } };
+    unitDoc.units![1]!.mcp_env = { google_cloud: { CLOUDSDK_CORE_PROJECT: "${SALES_PROJECT}" } };
     open(keyedState(unitDoc), "seat:account-executive");
-    expect(screen.queryByText(/its AWS IAM role/)).toBeNull();
+    expect(screen.queryByText(/its Google Cloud service account/)).toBeNull();
     cleanup();
 
-    unitDoc.units![1]!.roles![0]!.integrations = { aws: { enabled: true, level: "operate" } };
+    unitDoc.units![1]!.roles![0]!.integrations = {
+      google_cloud: { enabled: true, level: "operator" },
+    };
     open(keyedState(unitDoc), "seat:account-executive");
-    expect(screen.getByText(/its AWS IAM role/)).toBeDefined();
+    expect(screen.getByText(/its Google Cloud service account/)).toBeDefined();
     cleanup();
 
     const added = builderReducer(keyedState(unitDoc), {
@@ -268,7 +283,7 @@ describe("outside the chart", () => {
         data: {
           name: "Closer",
           handle: "closer",
-          integrations: { aws: { enabled: true, level: "operate" } },
+          integrations: { google_cloud: { enabled: true, level: "operator" } },
         },
       },
     });
@@ -373,7 +388,7 @@ describe("before the seats go", () => {
           schedules: [{ name: "sweep", cron: "0 * * * *", task: "Sweep" }],
           roles: [
             { name: "Runner" },
-            { name: "Pat", kind: "human", contact: { github_login: "pat" } },
+            { name: "Pat", kind: "human", contact: { slack_user_id: "U0PAT" } },
           ],
         },
       ],

@@ -29,10 +29,8 @@ var floorDomains = []string{"tracker", "pages", "code", "chat", "usage"}
 // (the floor class listed whole, through the register's walk).
 //
 // It runs on a member (client in the broker's process) and a leaf (across its
-// link), and reports ms-p50, ms-p99 and api-requests/op counted off `$JS.>`,
-// the cost an idle broker hides: a listing's consumer create and delete are
-// each a metadata-group proposal on a clustered broker, where a key read is
-// one request to the stream's leader. A read that fails fails the benchmark.
+// link), and reports ms-p50, ms-p99 and api-requests/op counted off `$JS.>`.
+// A read that fails fails the benchmark.
 func BenchmarkAFloorRead(b *testing.B) {
 	for _, topology := range []struct {
 		name   string
@@ -137,10 +135,10 @@ func floorReadOf(fleet *FleetStore, shape string) func(context.Context) error {
 }
 
 // apiTap counts every JetStream API request nc sends from now on, and the
-// consumer creates and deletes among them (metadata-group proposals on a
-// clustered broker). A connection receives what it publishes, so a subscription
-// on `$JS.>`, and one on a member's own subjects ([jsapitest.Asked]), see each
-// request, and a flush queues every one already sent before the count is read.
+// consumer creates and deletes among them. A connection receives what it publishes,
+// so a subscription on `$JS.>`, and one on a member's own subjects
+// ([jsapitest.Asked]), see each request, and a flush queues every one already sent
+// before the count is read.
 func apiTap(b *testing.B, nc *nats.Conn) func() (requests, consumers int) {
 	b.Helper()
 	subjects := []string{"$JS.>"}

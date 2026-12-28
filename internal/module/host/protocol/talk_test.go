@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	jsonv2 "encoding/json/v2"
 	"errors"
 	"fmt"
 	"io"
@@ -578,7 +579,7 @@ func TestWhatAProgramWritesIsBounded(t *testing.T) {
 	})
 }
 
-// One rule makes a file a whole body, a part of a form and a field inside JSON.
+// One rule makes a file a whole body and a part of a form, and it is sent whole.
 func TestTheBodyIsAListOfPieces(t *testing.T) {
 	var sent protocol.Request
 	e := &engine{send: func(_ context.Context, r protocol.Request) (protocol.Response, error) {
@@ -587,37 +588,55 @@ func TestTheBodyIsAListOfPieces(t *testing.T) {
 	}}
 	p := asked(t, e)
 	p.writes(`{"call":1,"send":{"method":"POST","url":"https://api.example.com/","headers":{"a":"b"},` +
-		`"agent":"ada","keeps":{"agent.token":"data.key"},"body":["text",{"bytes":"3q2+7w=="},{"file":"artifact:7f3a/app.aab"},` +
-		`{"file":"artifact:7f3a/app.aab","from":5,"length":7},{"file":"artifact:7f3a/logo.png","base64":true},` +
+		`"agent":"ada","keeps":{"agent.token":"data.key"},"body":["text",{"bytes":"3q2+7w=="},{"file":"args.image"},{"from":"edit.id"},` +
 		`{"secret":"company.signing_secret","in":"form"}]}}`)
 	p.reads(`{"result":1,"status":204}`)
 	want := protocol.Request{Method: "POST", URL: "https://api.example.com/",
 		Agent: "ada", Headers: map[string]string{"a": "b"}, Keeps: map[string]string{"agent.token": "data.key"},
 		Body: []protocol.Piece{{Text: "text"}, {Bytes: []byte{0xde, 0xad, 0xbe, 0xef}},
-			{File: &protocol.File{Name: "artifact:7f3a/app.aab"}},
-			{File: &protocol.File{Name: "artifact:7f3a/app.aab", From: 5, Length: 7}},
-			{File: &protocol.File{Name: "artifact:7f3a/logo.png", Base64: true}},
+			{File: "args.image"}, {From: "edit.id"},
 			{Secret: &protocol.Secret{Place: "company.signing_secret", In: protocol.InForm}}}}
 	if !reflect.DeepEqual(sent, want) {
 		t.Errorf("sent %+v\nwant %+v", sent, want)
 	}
 	for piece, says := range map[string]string{
-		`{}`:                                  "a piece of a body is text, bytes, a file or a secret",
-		`{"bytes":"","file":"a"}`:             "a piece of a body is text, bytes, a file or a secret",
+		`{}`:                                  "a piece of a body is text, bytes, a file, a secret or from",
+		`{"bytes":"","file":"a"}`:             "a piece of a body is text, bytes, a file, a secret or from",
 		`{"secret":"company.key"}`:            "says what it is written in",
 		`{"secret":"","in":"json"}`:           "a secret needs its name",
 		`{"secret":"company.key","in":"xml"}`: "says what it is written in",
 		`{"file":"a","in":"json"}`:            "in belongs to a secret",
-		`{"bytes":"","base64":true}`:          "from, length and base64 belong to a file",
-		`{"file":""}`:                         "a file needs a name",
-		`{"file":"a","from":-1}`:              "no part of it begins or ends before it does",
-		`{"file":"a","offset":1}`:             "unknown",
+		`{"file":""}`:                         "a file needs its name",
+		`{"file":"a","of":1}`:                 "unknown",
+		`{"file":"a","from":"edit.id"}`:       "a piece of a body is text, bytes, a file, a secret or from",
+		`{"from":""}`:                         "from needs the name of what brings it",
+		`{"from":"edit.id","in":"json"}`:      "in belongs to a secret",
 		`7`:                                   "number",
 		`{"bytes":"not base64 at all!"}`:      "base64",
 	} {
 		_, err := asked(t, e).answers(`{"call":1,"send":{"method":"POST","url":"https://api.example.com/","body":[` + piece + `]}}`)
 		if err == nil || !strings.Contains(err.Error(), says) {
 			t.Errorf("%s: %v, want one that says %q", piece, err, says)
+		}
+	}
+}
+
+// AN ADDRESS IS ONE TEXT, OR TEXTS WITH IDS BETWEEN THEM, and nothing else goes into one.
+func TestAnAddressIsATextOrPieces(t *testing.T) {
+	for said, want := range map[string]protocol.Address{
+		`"https://a.example/v1"`:                 {{Text: "https://a.example/v1"}},
+		`["https://a.example/",{"from":"a.id"}]`: {{Text: "https://a.example/"}, {From: "a.id"}},
+		`[]`:                                     {},
+	} {
+		var got protocol.Address
+		if err := jsonv2.Unmarshal([]byte(said), &got); err != nil || !reflect.DeepEqual(got, want) {
+			t.Errorf("%s is read as %+v, %v", said, got, err)
+		}
+	}
+	for _, said := range []string{`[{"bytes":"3q2+7w=="}]`, `[{"file":"args.image"}]`, `[{"secret":"company.key","in":"form"}]`, `7`} {
+		var got protocol.Address
+		if err := jsonv2.Unmarshal([]byte(said), &got); err == nil {
+			t.Errorf("%s is read as %+v", said, got)
 		}
 	}
 }

@@ -1009,7 +1009,7 @@ func TestWhatNeedsAnOpenDoorEndsWithEmail(t *testing.T) {
 // A NODE FOLLOWS THE COMPANY'S EMAIL FROM ITS START TO ITS END, as [New] and [Engine.Stop] wire
 // it: with email on it asks its tests, each of which has its answer, a stop in the store ends
 // that, one this build can't read too, and nothing of email goes on once the node is gone. The
-// door stays shut, since neither checking model has a program here.
+// door stays shut, since neither checking model has a program here and nobody outside answers.
 //
 // Mutation: leave watchEmailStop or startEmail out of New, or leaveEmailStop out of the
 // teardown, or raise a stop that doesn't decode.
@@ -1025,7 +1025,7 @@ func TestANodeFollowsTheCompanysEmailFromStartToEnd(t *testing.T) {
 	off := func() bool { return e.mailStatus().State == coord.MailOff }
 	shut := func() bool {
 		got := e.mailStatus()
-		return got.State == coord.MailShut && len(got.Tests) == 3 && got.Tests[0].Answer == coord.MailYes &&
+		return got.State == coord.MailShut && len(got.Tests) == len(e.emailTests()) && got.Tests[0].Answer == coord.MailYes &&
 			got.Tests[1].Answer == coord.MailNo && got.Tests[2].Answer == coord.MailNo
 	}
 	waitFor(t, "a node whose company has email to ask its tests", shut)

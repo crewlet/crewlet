@@ -32,6 +32,9 @@ type holdPlay struct {
 	deliveredTo []int
 	prompted    []map[string]any
 	word        string
+	// opened is when the turn of each report's work opened, by the work's id, the
+	// probe's clock starting at 1,000,000.
+	opened []map[string]any
 }
 
 // playHold plays steps, each a JSON object, with more set over the options a run
@@ -78,6 +81,7 @@ func playHold(t *testing.T, more map[string]any, steps ...string) holdPlay {
 			play.given = append(play.given, *did.Line.Given)
 			play.givenTo = append(play.givenTo, did.Helper)
 		case did.Line != nil && did.Line.Report != nil:
+			play.opened = append(play.opened, executor.TakeOpenings(*did.Line.Report))
 			play.reported = append(play.reported, *did.Line.Report)
 		case did.Line != nil:
 			play.reported = append(play.reported, nil)
@@ -508,5 +512,25 @@ func TestAnOpenCodeRunIsToldWhereToAskOnlyWhereItHasARoute(t *testing.T) {
 	}
 	if len(ids) != 2 {
 		t.Errorf("two jobs' notes go under the ids %v, want each its own", ids)
+	}
+}
+
+// OPENCODE'S WORK IS OF THE MAIN AGENT'S TURN THAT STARTED IT: what an earlier turn
+// left keeps that turn's opening, what a later one starts has the later one's, and a
+// command a sub-agent started is of the turn that gave the sub-agent its work.
+//
+// Mutations: date by the newest turn; date a sub-agent's command by its own start.
+func TestAnOpenCodeRunSaysWhichTurnStartedItsWork(t *testing.T) {
+	t.Parallel()
+	var h holdEvents
+	starts, ends := "session.execution.started", "session.execution.succeeded"
+	play := playHold(t, nil,
+		h.emit(h.of(starts, "ses_main"), h.child("ses_sub"), h.shellOf("sh_1", "ses_main")), h.emit(h.of(ends, "ses_main")),
+		`{"tick":60000}`,
+		h.emit(h.of(starts, "ses_main"), h.shellOf("sh_2", "ses_main"), h.shellOf("sh_s", "ses_sub"), h.of(ends, "ses_sub")),
+		h.emit(h.of("session.step.started", "ses_main"), h.of(ends, "ses_main")))
+	want := map[string]any{"sh_1": 1_000_000.0, "sh_s": 1_000_000.0, "sh_2": 1_060_000.0}
+	if n := len(play.opened); n == 0 || !reflect.DeepEqual(play.opened[n-1], want) {
+		t.Errorf("after its second turn the run dates its work %v, want last %v", play.opened, want)
 	}
 }

@@ -41,6 +41,23 @@ type Card struct {
 	// Sends are the exact requests Allow once sends, for a module's tool. A
 	// growth product has none: its acts say what it sends.
 	Sends []CardRequest `json:"sends"`
+	// Files are those that the requests of a module's tool have in them.
+	Files []CardFile `json:"files"`
+}
+
+// CardFile is one of an artifact's files that a call sends, for a person to open before
+// they allow it.
+type CardFile struct {
+	// Label is what the tool takes it as ("App icon").
+	Label  string `json:"label"`
+	Type   string `json:"type"`
+	Size   int64  `json:"size"`
+	SHA256 string `json:"sha256"`
+	// Artifact and Path are where it is kept, and Version is which of the artifact's
+	// versions has it, 0 for an asset.
+	Artifact string `json:"artifact"`
+	Path     string `json:"path"`
+	Version  int    `json:"version"`
 }
 
 // CardRequest is one request as the vendor gets it, without what signs it.
@@ -54,6 +71,9 @@ type CardRequest struct {
 	Where  map[string]string `json:"where"`
 	Header map[string]string `json:"header"`
 	Body   string            `json:"body"`
+	// Undo is that it is no part of what is done: it goes out only where the others stop
+	// before the last, and throws away what they began.
+	Undo bool `json:"undo"`
 }
 
 // CardAct is one change of a held act, shown whole: a person sees exactly

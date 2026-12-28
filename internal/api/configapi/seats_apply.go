@@ -196,10 +196,6 @@ type DisconnectRequest struct {
 	// By is who the revision records as its author; see [ApplyRequest.By].
 	By iam.Actor
 
-	// Engine marks the engine's own write, made by its teardown once the
-	// vendor's half has finished; see [ApplyRequest.Engine].
-	Engine bool
-
 	// Expect and Stated are the revision the caller built on and whether its
 	// request named it in an If-Match header; see [ApplyRequest.Expect].
 	Expect string
@@ -248,7 +244,7 @@ func (s *Service) Disconnect(ctx context.Context, req DisconnectRequest) (Discon
 	var prior *config.Company
 	d := draft{
 		expect: req.Expect, stated: statedPrecondition(req.Stated, req.Expect),
-		requireActive: true, by: req.By, engine: req.Engine,
+		requireActive: true, by: req.By,
 		rules: authoredRules, authored: true,
 		build: func(b base) (*config.Company, []byte, error) {
 			document, err := applyMergePatch(b.document, patch)

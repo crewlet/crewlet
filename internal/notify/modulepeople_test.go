@@ -164,6 +164,21 @@ func TestAnEventReachesWhoLeadsWhereItHappened(t *testing.T) {
 	}
 }
 
+// A LEAD IS TOLD OF WHAT NOBODY NEARER HAS, AND NOT DRAWN INTO IT: once it hands the thing
+// on, all that is done to it is another's to hear.
+func TestALeadDoesNotFollowWhatItIsToldOf(t *testing.T) {
+	t.Parallel()
+	o := company()
+	o.Units = []*org.Unit{{Name: "Web", Lead: "backend-engineer", Project: "web"}}
+	m := newModuleRigIn(t, o, append(commentFollows("false"),
+		"        - {agent: \"{company.triage}\", because: Nobody owns it, otherwise: true}\n", "")...)
+	woke, _ := m.send(t, issue(7, `[]`, `[]`))
+	wantWoken(t, "an issue nobody has", woke, "backend-engineer")
+	m.send(t, comment(7, "u-ana", "@lee, yours"))
+	woke, _ = m.send(t, comment(7, "u-x", "and this"))
+	wantWoken(t, "what comes after the lead handed it on", woke, "engineering-lead")
+}
+
 // A WAKE NAMES THE ITEM ITS EVENT IS ABOUT BY THE CONNECTION AND THE ID WHOLE: one cut
 // short, or that the end of a turn can't record, would be another item's or lost on the
 // way, so it is on none. Its key follows the connection's name, since Worklet may have a

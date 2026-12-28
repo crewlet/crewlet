@@ -233,6 +233,22 @@ func benchFor(t *testing.T, d *module.Definition, values map[string]any) *bench 
 	return b
 }
 
+// goSilent has the vendor take each request whole over a real connection, and hang up.
+func (b *bench) goSilent(t *testing.T) {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.ReadAll(r.Body)
+		conn, _, err := http.NewResponseController(w).Hijack()
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		_ = conn.Close()
+	}))
+	t.Cleanup(srv.Close)
+	b.public = unfollowed(&http.Client{Transport: httpxtest.Rewrite(t, srv)})
+}
+
 // tool sends one of the definition's tools as an agent.
 func (b *bench) tool(t *testing.T, name, agent string, args map[string]any) (*Answer, error) {
 	t.Helper()
@@ -535,18 +551,8 @@ func TestOnlyAReadIsTriedAgain(t *testing.T) {
 // TestAWriteThatLeftMayHaveBeenDone tells a write that never went out from one
 // that did and got no answer, over a real connection.
 func TestAWriteThatLeftMayHaveBeenDone(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_, _ = io.ReadAll(r.Body)
-		conn, _, err := http.NewResponseController(w).Hijack()
-		if err != nil {
-			t.Error(err)
-			return
-		}
-		_ = conn.Close()
-	}))
-	defer srv.Close()
 	b := newBench(t)
-	b.public = unfollowed(&http.Client{Transport: httpxtest.Rewrite(t, srv)})
+	b.goSilent(t)
 	_, err := b.tool(t, "tell", "ada", map[string]any{"text": "x"})
 	if failed := failure(t, err); !failed.Unsure || failed.Outcome != module.Down || failed.Status != 0 {
 		t.Errorf("a write whose answer never came said %+v", failed)

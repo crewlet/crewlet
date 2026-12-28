@@ -2440,7 +2440,7 @@ test("a refusal naming a visible field leaves the fold shut", async () => {
 
 // A FIELD REQUIRED BY AN ANSWER IS HIDDEN UNTIL THAT ANSWER IS GIVEN.
 //
-// GitHub's organization token is the pair this exists for. Stated `required`
+// An organization's token is the pair this exists for. Stated `required`
 // it blocked a connect that needed nothing: a hand-minted personal access
 // token demanded before anything worked. Stated optional it let the API store
 // "cover every repository in the organization" with nothing able to register
@@ -2450,7 +2450,7 @@ const gated: SetupRequirement = {
   field: "token",
   label: "Organization token",
   kind: "secret",
-  config_path: "integrations.github.token",
+  config_path: "integrations.harbor.token",
   required: true,
   present: false,
   asked_when: { field: "provisioning.org_webhook", in: ["true", "auto"] },
@@ -2544,14 +2544,14 @@ test("a choice's hint is drawn beside it, not dropped", () => {
 test("choosing the gated answer reveals its field", () => {
   const coverage: SetupToolState = {
     ...tool,
-    key: "github",
+    key: "harbor",
     configured: true,
     requirements: [
       {
         field: "provisioning.org_webhook",
-        label: "Which GitHub activity should reach your agents",
+        label: "Which Harbor activity should reach your agents",
         kind: "choice",
-        config_path: "integrations.github.provisioning.org_webhook",
+        config_path: "integrations.harbor.provisioning.org_webhook",
         required: false,
         present: true,
         value: "false",
@@ -2565,15 +2565,15 @@ test("choosing the gated answer reveals its field", () => {
   };
   render(
     <SetupForm
-      sections={[{ name: "GitHub", tool: coverage }]}
-      title="GitHub"
+      sections={[{ name: "Harbor", tool: coverage }]}
+      title="Harbor"
       onClose={() => {}}
       onDone={() => {}}
     />,
   );
   expect(screen.queryByText("Organization token")).toBeNull();
 
-  choose(screen.getByLabelText(/Which GitHub activity/), /Every repository in acme/);
+  choose(screen.getByLabelText(/Which Harbor activity/), /Every repository in acme/);
 
   // VISIBLE, not merely present in the requirement list: a field revealed
   // into a collapsed fold is a field somebody still cannot see.
@@ -2606,7 +2606,7 @@ test("a dropdown holding an answer offers no placeholder", () => {
 
 // AND A STORED ANSWER THE LIST NO LONGER OFFERS KEEPS ITS OWN OPTION.
 //
-// A form may narrow its choices (GitHub's coverage question offers two of
+// A form may narrow its choices (a code host's coverage question offers two of
 // the three modes its config accepts), and a company already holding the
 // dropped one must not open the form to find a different answer selected,
 // and then save it. Without this the select matches nothing, and dropping the
@@ -2614,12 +2614,12 @@ test("a dropdown holding an answer offers no placeholder", () => {
 test("a value the choices do not contain is shown as itself", () => {
   const narrowed: SetupToolState = {
     ...tool,
-    key: "github",
+    key: "harbor",
     configured: true,
     requirements: [
       {
         field: "provisioning.org_webhook",
-        label: "Which GitHub activity should reach your agents",
+        label: "Which Harbor activity should reach your agents",
         kind: "choice",
         config_path: "x",
         required: false,
@@ -2634,8 +2634,8 @@ test("a value the choices do not contain is shown as itself", () => {
   };
   const { baseElement } = render(
     <SetupForm
-      sections={[{ name: "GitHub", tool: narrowed }]}
-      title="GitHub"
+      sections={[{ name: "Harbor", tool: narrowed }]}
+      title="Harbor"
       onClose={() => {}}
       onDone={() => {}}
     />,
@@ -2654,12 +2654,12 @@ test("a value the choices do not contain is shown as itself", () => {
 test("a revealed field is marked required and follows its question", () => {
   const coverage: SetupToolState = {
     ...tool,
-    key: "github",
+    key: "harbor",
     configured: true,
     requirements: [
       {
         field: "provisioning.org_webhook",
-        label: "Which GitHub activity should reach your agents",
+        label: "Which Harbor activity should reach your agents",
         kind: "choice",
         config_path: "x",
         required: false,
@@ -2675,8 +2675,8 @@ test("a revealed field is marked required and follows its question", () => {
   };
   const { baseElement } = render(
     <SetupForm
-      sections={[{ name: "GitHub", tool: coverage }]}
-      title="GitHub"
+      sections={[{ name: "Harbor", tool: coverage }]}
+      title="Harbor"
       onClose={() => {}}
       onDone={() => {}}
     />,
@@ -2685,7 +2685,7 @@ test("a revealed field is marked required and follows its question", () => {
 
   const labels = [...baseElement.querySelectorAll("label")].map((l) => l.textContent ?? "");
   const token = labels.findIndex((t) => t.startsWith("Organization token"));
-  const choice = labels.findIndex((t) => t.startsWith("Which GitHub activity"));
+  const choice = labels.findIndex((t) => t.startsWith("Which Harbor activity"));
   expect(token).toBeGreaterThan(-1);
   expect(token).toBeGreaterThan(choice);
   expect(labels[token]).toContain("(required)");
@@ -2699,12 +2699,12 @@ test("a marked field gated away takes its count off the banner", async () => {
   stubFetch(() => new Response("{}", { status: 200 }));
   const coverage: SetupToolState = {
     ...tool,
-    key: "github",
+    key: "harbor",
     configured: true,
     requirements: [
       {
         field: "provisioning.org_webhook",
-        label: "Which GitHub activity should reach your agents",
+        label: "Which Harbor activity should reach your agents",
         kind: "choice",
         config_path: "x",
         required: false,
@@ -2720,8 +2720,8 @@ test("a marked field gated away takes its count off the banner", async () => {
   };
   const { baseElement } = render(
     <SetupForm
-      sections={[{ name: "GitHub", tool: coverage }]}
-      title="GitHub"
+      sections={[{ name: "Harbor", tool: coverage }]}
+      title="Harbor"
       onClose={() => {}}
       onDone={() => {}}
     />,
@@ -3632,7 +3632,7 @@ test("a refusal's action is drawn in the danger tone, with or without a title", 
   stubCheck({
     outcome: "refused",
     summary: "The stack is out of date.",
-    facts: [{ label: "AWS said", value: "Access denied" }],
+    facts: [{ label: "Google said", value: "Access denied" }],
     warnings: [
       { action: "Run the CloudShell block again." },
       { title: "The trust anchor must hold this certificate.", action: "Run it again." },
@@ -3640,7 +3640,7 @@ test("a refusal's action is drawn in the danger tone, with or without a title", 
   });
   renderCheckable();
   await screen.findByText("The stack is out of date.");
-  expect(pairs()).toEqual([["AWS said", "Access denied"]]);
+  expect(pairs()).toEqual([["Google said", "Access denied"]]);
   const callouts = Array.from(document.querySelectorAll(".int-verdict .crewlet-callout"));
   expect(callouts.map((c) => c.classList.contains("crewlet-callout--danger"))).toEqual([
     true,
@@ -3937,6 +3937,8 @@ test("a surface held by a Crewlet service is left off the form and said once", a
     ...tool,
     key: "confluence",
     held_by: "doclet",
+    held_by_title: "Doclet",
+    held_as: "knowledge",
     requirements: [
       req({
         field: "space",
@@ -4084,7 +4086,17 @@ test("an empty connect form marks its required fields before anything is sent", 
     <SetupForm
       sections={[
         { name: "Atlassian", tool: org },
-        { name: "Jira", tool: { ...tool, key: "jira", held_by: "worklet", requirements: [] } },
+        {
+          name: "Jira",
+          tool: {
+            ...tool,
+            key: "jira",
+            held_by: "worklet",
+            held_by_title: "Worklet",
+            held_as: "tracker",
+            requirements: [],
+          },
+        },
       ]}
       title="Atlassian"
       onClose={() => {}}

@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -23,6 +24,7 @@ import (
 	"github.com/crewlet/crewlet/internal/module/deliver"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/provenance"
+	"github.com/crewlet/crewlet/internal/queue"
 )
 
 // The one parser and the one prompt of every module. Neither names an app:
@@ -36,7 +38,7 @@ import (
 // once and asks who does.
 type ModuleFollows interface {
 	FollowStore
-	Followers(ctx context.Context, backend, channel, thread string) (map[string]string, error)
+	Followers(ctx context.Context, backend, channel, thread string, at time.Time) (map[string]string, error)
 }
 
 // moduleChannel stands where a chat backend names a channel. What a module's
@@ -90,6 +92,11 @@ type ModuleOptions struct {
 	// nobody filled in. An error is a store that could not say.
 	Setting func(ctx context.Context, place string) (string, bool, error)
 
+	// Fetch has the module's program look up what event, by its place in the file, leaves
+	// out of the delivery d. refused is why the vendor won't tell, and an error that nobody
+	// can say now. Nil for a module none of whose events asks for it.
+	Fetch func(ctx context.Context, event int, d deliver.Delivery) (fetched any, refused string, err error)
+
 	Follows ModuleFollows
 
 	// Counter counts across the fleet, since a loop's turns run on any node, and
@@ -115,6 +122,8 @@ func NewModule(o ModuleOptions) (Parser, Prompt, error) {
 	case o.Setting == nil, o.Follows == nil, o.Counter == nil, o.Claims == nil, o.Org == nil:
 		return nil, nil, fmt.Errorf("notify: the parser of %q needs its settings, its follows, its counter, its claims "+
 			"and the company", o.Connection)
+	case o.Fetch == nil && o.Definition.Webhook.Fetches():
+		return nil, nil, fmt.Errorf("notify: the parser of %q needs to ask its module's program what an event leaves out", o.Connection)
 	}
 	if o.Now == nil {
 		o.Now = time.Now
@@ -135,6 +144,8 @@ type moduleParser struct {
 	// projects and spaces are who has each in the company, nil for a module whose
 	// events name none.
 	projects, spaces func(key string) string
+
+	fetching fetching
 }
 
 // leads is who leads the unit, or has the seat, that a project or a page space is
@@ -163,12 +174,13 @@ func (p *moduleParser) Source() string { return p.Connection }
 // Parse reads a delivery by the module's file and names whom it wakes.
 func (p *moduleParser) Parse(ctx context.Context, w types.RawWebhook, r *Registry) ([]Routed, error) {
 	hook := p.Definition.Webhook
-	doc, err := deliver.Kept(w).Doc(hook.Proof)
+	delivery := deliver.Kept(w)
+	doc, err := delivery.Doc(hook.Proof)
 	if err != nil {
 		return nil, err
 	}
-	reading, ok := deliver.Read(hook, doc)
-	if !ok || len(reading.Event.For) == 0 { // One that only tells the engine something wakes nobody.
+	event, ok := deliver.Find(hook, doc)
+	if !ok || len(hook.Events[event].For) == 0 { // One that only tells the engine something wakes nobody.
 		return nil, nil
 	}
 
@@ -177,6 +189,12 @@ func (p *moduleParser) Parse(ctx context.Context, w types.RawWebhook, r *Registr
 		return nil, &Deferral{Reason: DeferUnreadAccounts, Err: fmt.Errorf(
 			"this node has not read yet who each agent is at %s", p.Connection)}
 	}
+	if hook.Events[event].Fetch != "" {
+		if doc.Fetched, err = p.fetch(ctx, event, delivery); err != nil {
+			return nil, err
+		}
+	}
+	reading, _ := deliver.Read(hook, doc)
 	var unread error
 	company := deliver.Company{
 		Agents:      agents,
@@ -200,7 +218,7 @@ func (p *moduleParser) Parse(ctx context.Context, w types.RawWebhook, r *Registr
 		// woken would not be, and nobody would learn why.
 		return nil, &Deferral{Reason: DeferUnreadSetting, Err: unread}
 	}
-	if thread != "" && remembers(hook) {
+	if thread != "" && hook.WakesFollowers() {
 		p.remember(ctx, thread, reading, company, wakes)
 	}
 
@@ -222,6 +240,129 @@ func (p *moduleParser) Parse(ctx context.Context, w types.RawWebhook, r *Registr
 		out = append(out, routed)
 	}
 	return Sequence(out, Sequenced{At: reading.At, Late: ModuleDeliveryWindow}), nil
+}
+
+// fetchRest is how many times as long as a question took that came to nothing the program
+// is left alone after it.
+//
+// A NODE ROUTES ONE DELIVERY AT A TIME, whatever app it is of, so a vendor that hangs would
+// hold up the others' events with each question that waits for it. This leaves it a tenth of
+// the time at most, and a question that fails at once costs next to nothing.
+const fetchRest = 9
+
+// fetchPatience is how long nothing but failures makes the program one that has no answer:
+// about as long as a delivery is tried. Events are then routed by what they say themselves
+// between its questions, or an app that is away for a day would hold up a day's.
+const fetchPatience = 10 * time.Minute
+
+// fetchGap is how long after a rest a failure is still the same outage. A delivery that
+// waited comes back at once, and one that was passed within thirty seconds.
+const fetchGap = time.Minute
+
+// fetching is how the program did when it was last asked what an event leaves out.
+type fetching struct {
+	mu sync.Mutex
+
+	// rests is until when it is asked nothing more ([fetchRest]), and failing since when
+	// every question came to nothing, zero where the last did not.
+	rests, failing time.Time
+
+	// without is since when events are routed without their words, as a person was told
+	// ([fetching.goesOn]), and zero while they wait for them.
+	without time.Time
+}
+
+// goesOn notes that nothing waits for the program any more, and reports since when it had no
+// answer and whether this is the first event that is routed so.
+func (f *fetching) goesOn() (since time.Time, first bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if first = f.without.IsZero(); first {
+		f.without = f.failing
+	}
+	return f.without, first
+}
+
+// away reports, at now, until when the program is left alone, zero where it may be asked, and
+// whether it has had no answer for so long that nothing waits for one ([fetchPatience]).
+func (f *fetching) away(now time.Time) (until time.Time, long bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if now.Before(f.rests) {
+		until = f.rests
+	}
+	return until, !f.failing.IsZero() && now.Sub(f.failing) >= fetchPatience
+}
+
+// asked notes a question from began to now, and whether it came to nothing. since is when the
+// program went without an answer, where this one ends a time that a person was told of.
+func (f *fetching) asked(began, now time.Time, failed bool) (since time.Time) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if !failed {
+		since = f.without
+		f.rests, f.failing, f.without = time.Time{}, time.Time{}, time.Time{}
+		return since
+	}
+	if f.failing.IsZero() || began.Sub(f.rests) > fetchGap {
+		f.failing = began
+	}
+	f.rests = now.Add(fetchRest * now.Sub(began))
+	return time.Time{}
+}
+
+// fetch is what the program looks up for the event, and nil where the event is to be routed by
+// what the delivery itself says: the vendor won't tell, or could not by the last try, or for
+// long. Until then one that nobody can say now is a [Deferral].
+//
+// ONLY A QUESTION SPENDS A TRY. A delivery that comes while the program is left alone waits
+// for the end of that ([Deferral.Until]), or a vendor that is away for some minutes would use
+// up the tries of events that it was never asked about.
+func (p *moduleParser) fetch(ctx context.Context, event int, d deliver.Delivery) (any, error) {
+	without := func(key string, why any, detail string) (any, error) {
+		log.WarnContext(ctx, "module_event_unfetched", "source", p.Connection, "event", p.Definition.Webhook.Events[event].Did,
+			key, why, "detail", detail+", and the event is routed by what the delivery itself says")
+		return nil, nil
+	}
+	goesOn := func(key string, why any) (any, error) {
+		since, first := p.fetching.goesOn()
+		if first {
+			log.WarnContext(ctx, "module_fetch_down", "source", p.Connection, "since", since,
+				"detail", "the module's program could not look up what its events leave out for "+fetchPatience.String()+
+					", so they are routed without it from now on, and may wake fewer agents than they should")
+		}
+		return without(key, why, "the program has had no answer for minutes")
+	}
+	began := p.Now()
+	if until, long := p.fetching.away(began); !until.IsZero() {
+		if long {
+			return goesOn("until", until)
+		}
+		return nil, &Deferral{Reason: DeferUnfetched, Until: until, Err: fmt.Errorf(
+			"the program of %s is left alone for a while after a question that came to nothing", p.Connection)}
+	}
+	fetched, refused, err := p.Fetch(ctx, event, d)
+	if ctx.Err() == nil { // A stop of this node says nothing about the vendor.
+		if since := p.fetching.asked(began, p.Now(), err != nil); !since.IsZero() {
+			log.InfoContext(ctx, "module_fetch_restored", "source", p.Connection, "since", since,
+				"detail", "the module's program looks up again what its events leave out")
+		}
+	}
+	switch {
+	case err == nil && refused != "":
+		return without("refused", refused, "the app won't tell")
+	case err == nil:
+		return fetched, nil
+	}
+	if ctx.Err() == nil {
+		if _, long := p.fetching.away(p.Now()); long {
+			return goesOn("error", err)
+		}
+		if left, known := queue.DeliveriesLeft(ctx); known && left <= 0 {
+			return without("error", err, "it was tried for the last time")
+		}
+	}
+	return nil, &Deferral{Reason: DeferUnfetched, Err: fmt.Errorf("%s: what the event leaves out was not looked up: %w", p.Connection, err)}
 }
 
 // moduleWakeID is the id of the wake that an event, by the app's own id for it, is to one
@@ -274,7 +415,7 @@ func (p *moduleParser) elsewhere(ctx context.Context, wake uuid.UUID, address st
 // is quiet and the next one arrives, while waking everybody is a burst of
 // turns nothing takes back. Whom the event names is woken either way.
 func (p *moduleParser) followers(ctx context.Context, thread string) []deliver.Follower {
-	held, err := p.Follows.Followers(ctx, p.Connection, moduleChannel, thread)
+	held, err := p.Follows.Followers(ctx, p.Connection, moduleChannel, thread, p.Now())
 	if err != nil {
 		log.WarnContext(ctx, "module_followers_unread", "source", p.Connection, "error", err,
 			"detail", "the agents already in this conversation are not woken by this event")
@@ -289,14 +430,9 @@ func (p *moduleParser) followers(ctx context.Context, thread string) []deliver.F
 	return out
 }
 
-// remembers reports whether any of the module's events wakes those who are in
-// a conversation. For one with none, no record would ever be read.
-func remembers(hook *module.Webhook) bool {
-	return names(hook, func(a module.Audience) bool { return a.Followers })
-}
-
 // remember keeps who is in the conversation from here on: the agent that
-// acted, and each one an entry named.
+// acted, for as long as the event says ([module.Event.Follows]), and each one
+// an entry named.
 //
 // NAMED AND AWAITED IS THE STRONGER REASON ([keep]), and it alone makes a later
 // message one that waits for the agent. The one that acted has only spoken,
@@ -304,8 +440,9 @@ func remembers(hook *module.Webhook) bool {
 func (p *moduleParser) remember(ctx context.Context, thread string, reading deliver.Reading,
 	company deliver.Company, wakes []deliver.Wake) {
 
-	follow := func(handle string, reason FollowReason) {
-		_, err := p.Follows.Follow(ctx, p.Connection, handle, moduleChannel, thread, p.Now(),
+	now := p.Now()
+	follow := func(handle string, reason FollowReason, until time.Time) {
+		_, err := p.Follows.Follow(ctx, p.Connection, handle, moduleChannel, thread, now, until,
 			func(held string, following bool) string {
 				return string(keep(FollowReason(held), following, reason))
 			})
@@ -315,16 +452,16 @@ func (p *moduleParser) remember(ctx context.Context, thread string, reading deli
 		}
 	}
 	actor, acted := reading.Actor(company)
-	if acted {
-		follow(actor, FollowParticipated)
+	if span := reading.Event.Follows; acted && span > 0 {
+		follow(actor, FollowParticipated, now.Add(span))
 	}
 	for _, wake := range wakes {
 		switch {
 		case !wake.Joins || wake.Handle == actor:
 		case wake.Waits:
-			follow(wake.Handle, FollowMention)
+			follow(wake.Handle, FollowMention, time.Time{})
 		default:
-			follow(wake.Handle, FollowCollective)
+			follow(wake.Handle, FollowCollective, time.Time{})
 		}
 	}
 }
@@ -559,6 +696,8 @@ func (p modulePrompt) Build(n Inbound, parties Parties) string {
 	}
 	line("Title", meta[moduleTitleField])
 	line("Link", meta[moduleLinkField])
+	// What the app's tools name a chat's message by, for one that reacts to it.
+	line("Message ID", oneLine(meta[MessageIDField], types.MaxFactRunes))
 	if n.Happened != nil {
 		for _, f := range n.Happened.Facts {
 			line(f.Label, f.Value)

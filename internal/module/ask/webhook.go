@@ -41,8 +41,8 @@ type WebhookQuestion struct {
 	Question
 	Want Want `json:"want"`
 
-	// Agent is whose address it is, left out for the company's. An agent's is never asked
-	// to go: it goes with the account.
+	// Agent is whose address it is, left out for the company's. One that has left the
+	// company has of its settings only what is sealed for it.
 	Agent *Agent `json:"agent,omitempty"`
 
 	// Address is where this deployment takes them, and empty where it has no public
@@ -90,38 +90,39 @@ func (a *Asker) KeepWebhook(ctx context.Context, agent, address string, keep Kee
 	if keep != nil {
 		may.writes, may.keep, may.tells = true, keep, a.made(agent)
 	}
-	answer, err := a.webhook(ctx, WantKept, agent, address, may)
+	answer, err := a.webhook(ctx, WantKept, Agent{Handle: agent}, address, may)
 	if err != nil || keep == nil {
 		return answer, err
 	}
 	return answer, a.seal(ctx, keep, agent, answer.Keep)
 }
 
-// RemoveWebhook has the program take the company's away again. Only a refusal says
-// anything in the answer.
-func (a *Asker) RemoveWebhook(ctx context.Context, address string) (*WebhookAnswer, error) {
-	return a.webhook(ctx, WantGone, "", address, allowed{writes: true, within: webhookWithin})
+// RemoveWebhook has the program take the webhook away again that it registered at address:
+// the company's, or that of the agent who is given by handle and name, since it may have left
+// the company. Only a refusal says anything in the answer.
+func (a *Asker) RemoveWebhook(ctx context.Context, agent Agent, address string) (*WebhookAnswer, error) {
+	return a.webhook(ctx, WantGone, agent, address, allowed{writes: true, within: webhookWithin})
 }
 
-func (a *Asker) webhook(ctx context.Context, want Want, agent, address string, may allowed) (*WebhookAnswer, error) {
+func (a *Asker) webhook(ctx context.Context, want Want, agent Agent, address string, may allowed) (*WebhookAnswer, error) {
 	asked, err := a.question(ctx, DoWebhook, may.within)
 	if err != nil {
 		return nil, err
 	}
 	question := WebhookQuestion{Question: asked, Want: want, Address: address, Test: !may.writes}
-	if agent != "" {
-		var who Agent
-		if who, err = a.agent(ctx, agent); err != nil {
+	if agent.Handle != "" {
+		var who Member
+		if who, err = a.member(ctx, Member{Agent: agent}); err != nil {
 			return nil, err
 		}
-		question.Agent, may.agents = &who, []string{agent}
+		question.Agent, may.agents = &who.Agent, []string{agent.Handle}
 	}
 	if want == WantKept {
-		if question.Fingerprint, err = a.fingerprint(ctx, a.made(agent)); err != nil {
+		if question.Fingerprint, err = a.fingerprint(ctx, a.made(agent.Handle)); err != nil {
 			return nil, err
 		}
 	}
-	answer := &WebhookAnswer{of: module.AddressOf(agent)}
+	answer := &WebhookAnswer{of: module.AddressOf(agent.Handle)}
 	if err := a.ask(ctx, DoWebhook, may, question, answer); err != nil {
 		return nil, err
 	}

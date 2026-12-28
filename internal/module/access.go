@@ -87,8 +87,9 @@ func (s *Scope) Part(entry, name string) string {
 
 // Given is what a request's place names of what an agent was given, and false for a
 // place that names none of it. A scope that names nothing is left out of what is sent,
-// where that reaches what the file says it does.
-func (d *Definition) Given(place string, held map[string]PermissionLevel, scope []string) (any, bool) {
+// where that reaches what the file says it does. named is the scope in the order that a person
+// wrote it, which alone says what the first of it is.
+func (d *Definition) Given(place string, held map[string]PermissionLevel, scope, named []string) (any, bool) {
 	if !d.IsGiven(place) {
 		return nil, false
 	}
@@ -99,6 +100,14 @@ func (d *Definition) Given(place string, held map[string]PermissionLevel, scope 
 			out[key] = string(level)
 		}
 		return out, true
+	}
+	if part == firstOfScope {
+		for _, entry := range slices.Concat(named, scope) {
+			if entry = strings.TrimSpace(entry); slices.Contains(scope, entry) {
+				return entry, true
+			}
+		}
+		return nil, false
 	}
 	reach, out := d.Reach(), make([]any, 0, len(scope))
 	for _, entry := range scope {
@@ -163,6 +172,16 @@ func (d *Definition) Makes() bool { return d.Agent != nil && d.Agent.Access.make
 
 func (a *Access) makes() bool { return a != nil && a.By == ByProgram }
 
+// AsCompany reports a module whose agents have no account there of their own: nobody looks
+// one up, and nothing signs in for one of them alone. All they do there is done as the
+// company, and the engine alone tells one from another. It gives each the tools its level
+// has ([Tool.From]), and tells the program what the agent that calls may reach.
+func (d *Definition) AsCompany() bool {
+	a := d.Agent
+	return a == nil || a.Check == nil && !a.Access.makes() && len(a.Keeps) == 0 &&
+		!slices.ContainsFunc(a.Settings, func(s Setting) bool { return s.Kind == SettingSecret })
+}
+
 // Looks reports whether the program says what an agent's account is and holds.
 func (d *Definition) Looks() bool {
 	return d.Makes() || d.Agent != nil && d.Agent.Check != nil && d.Agent.Check.By == ByProgram
@@ -217,6 +236,11 @@ type Level struct {
 	// a person makes the account there. The file has what a level adds to the one before
 	// it, and here is all of it.
 	Permissions []string
+
+	// Scopes are what the company's sign-in has to be allowed for it, beside what every
+	// one is ([SignIn.Scopes]): all of it, for one that writes often takes the place of
+	// one that reads.
+	Scopes []string
 }
 
 // maxPermissions is more than any vendor's page of them has (DigitalOcean's has some 200),
@@ -446,6 +470,8 @@ func (a at) scope() *Scope {
 		a.fail("has words for an agent that names none, and every agent has to name one")
 	case !s.Required && s.Empty == "" && a.node.Kind == yaml.MappingNode:
 		a.fail("needs %q, what an agent that names none reaches, or required: true", "empty")
+	case s.hasPart(firstOfScope):
+		a.fail("has a group %q in its pattern, and {agent.scope.%s} is the first entry: name it otherwise", firstOfScope, firstOfScope)
 	}
 	return s
 }
@@ -489,6 +515,7 @@ func (a at) level() Level {
 		"note":        func(v at) { l.Note = v.phrase(maxHint) },
 		"administers": func(v at) { l.Administers = v.flag() },
 		"permissions": func(v at) { l.Permissions = v.permissions() },
+		"scopes":      func(v at) { l.Scopes = v.scopes(); a.r.levelScopes = append(a.r.levelScopes, v) },
 		"is": func(v at) {
 			a.r.levelWords = append(a.r.levelWords, v)
 			v.oneOrMore(maxOptions, func(v at) {
@@ -556,8 +583,10 @@ func (r *reader) settlePermissions(acc *Access) {
 //
 // WHAT THE ENGINE CANNOT READ BACK IS NOT OFFERED. A person makes the account, so
 // one that was given more than was chosen, or less, would show the choice all the
-// same. The program reads all of it, and a check of the file's a level alone.
-func (r *reader) settleAccess(agent *Agent) {
+// same. The program reads all of it, and a check of the file's a level alone. Where agents
+// have no account there is nothing to read ([reader.settleShared]).
+func (r *reader) settleAccess(d *Definition) {
+	agent := d.Agent
 	if agent == nil {
 		return
 	}
@@ -578,6 +607,8 @@ func (r *reader) settleAccess(agent *Agent) {
 		for _, v := range r.levelWords {
 			v.fail("is what the vendor calls the level, and the program answers with the level's own value: leave it out")
 		}
+	case d.AsCompany():
+		r.settleShared(d)
 	case acc.Listed || acc.Scope != nil || acc.Grants != nil:
 		r.access.fail("has what only the program can read back: write by: %s here, or under the agent's check", ByProgram)
 	case len(acc.Levels) > 0 && !reads:
@@ -608,6 +639,46 @@ func (r *reader) settleAccess(agent *Agent) {
 	} {
 		if _, said := acc.Changes[change]; said && !there {
 			r.access.fail("has a sentence for the change %q, which an agent of this module never has", change)
+		}
+	}
+}
+
+// settleShared holds what the engine alone gives agents that work there as the company
+// ([Definition.AsCompany]) to what holds them to it: a level to the tools it has, and a
+// scope to the program, which is told it at each call. An account's own is refused.
+func (r *reader) settleShared(d *Definition) {
+	const none = "and the agents have no account there of their own"
+	acc := d.Agent.Access
+	for _, part := range []struct {
+		what  string
+		there bool
+	}{
+		{"levels that the program lists", acc.Listed},
+		{"permissions", acc.Never != nil || slices.ContainsFunc(acc.Levels, func(l Level) bool { return l.Permissions != nil })},
+		{"grants", acc.Grants != nil},
+		{"changes", len(acc.Changes) > 0},
+	} {
+		if part.there {
+			r.access.fail("has %s, which are an account's, %s: leave them out", part.what, none)
+		}
+	}
+	for _, v := range r.levelWords {
+		v.fail("is what the vendor calls the level, %s: leave it out", none)
+	}
+	for i, l := range acc.Levels {
+		if i > 0 && d.Program == nil && !slices.ContainsFunc(d.Tools, func(t Tool) bool { return t.From == l.Value }) {
+			r.access.fail("has the level %q, which gives an agent nothing: say of a tool that it is from there on", l.Value)
+		}
+	}
+	if acc.Scope == nil {
+		return
+	}
+	if d.Program == nil {
+		r.access.fail("has a scope, and nobody to hold an agent to it: a program is told it with each call")
+	}
+	for i, t := range d.Tools {
+		if t.By != ByProgram {
+			r.tools[i].fail("is made whatever the scope of the agent that calls it, %s: write by: %s", none, ByProgram)
 		}
 	}
 }

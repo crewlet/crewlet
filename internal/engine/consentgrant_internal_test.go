@@ -516,7 +516,7 @@ func TestAnInvalidGrantAsksGoogleNoMoreUntilASignIn(t *testing.T) {
 		t.Fatalf("a refused renewal answered %v, want a sign-in needed", err)
 	}
 	record, _, _ := a.IntegrationGrant(t.Context(), kind)
-	if !record.Failed() || !strings.Contains(record.Failure, "invalid_grant") ||
+	if !strings.HasPrefix(record.Failure, "invalid_grant") ||
 		!strings.Contains(record.Failure, googleauth.TestingModeHint) || strings.Contains(record.Failure, "1//0g") {
 		t.Fatalf("the grant's failure reads %q", record.Failure)
 	}
@@ -596,7 +596,7 @@ func TestADisconnectRevokesOnlyWhenNoOtherGrantSharesTheProject(t *testing.T) {
 	consentSignIn(t, g, a, b, apart, clientApart)
 
 	out, err := a.SignOutIntegration(t.Context(), one, signingJane)
-	if err != nil || out.Revocation != RevokeShared || !slices.Equal(out.Shared, []string{string(two)}) {
+	if err != nil || out.Revocation != RevokeShared || !slices.Equal(out.Shared, []string{"Consent " + string(two)}) {
 		t.Fatalf("the first of a project's grants signed out with %+v (%v)", out, err)
 	}
 	if _, _, revoked := g.count(); len(revoked) != 0 {
@@ -642,7 +642,7 @@ func TestAConsentNeedsAPublicAddressAndItsIntegrationOn(t *testing.T) {
 		environ: a.environ, clock: a.clock}
 	bare.oauth.consentAt = g.endpoints()
 	bare.epoch.current.Store(a.Company())
-	if _, err := bare.StartIntegrationSignIn(t.Context(), kind, signingJane); !errors.Is(err, ErrNoConsentCallback) ||
+	if _, err := bare.StartIntegrationSignIn(t.Context(), kind, signingJane); !errors.Is(err, ErrNoCallbackAddress) ||
 		!strings.Contains(err.Error(), "api.external_url") {
 		t.Fatalf("a start without a public address answered %v", err)
 	}
@@ -654,7 +654,7 @@ func TestAConsentNeedsAPublicAddressAndItsIntegrationOn(t *testing.T) {
 	if _, err := a.IntegrationCredential(t.Context(), kind); !errors.Is(err, ErrIntegrationSignInNeeded) {
 		t.Fatalf("an integration turned off handed out its grant (%v)", err)
 	}
-	if _, err := a.StartIntegrationSignIn(t.Context(), "consent_never_registered", signingJane); !errors.Is(err, ErrNoConsentProduct) {
+	if _, err := a.StartIntegrationSignIn(t.Context(), "consent_never_registered", signingJane); !errors.Is(err, ErrNoIntegrationSignIn) {
 		t.Fatalf("a kind no consent product is answered %v", err)
 	}
 }

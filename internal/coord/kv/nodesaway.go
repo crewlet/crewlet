@@ -64,6 +64,15 @@ var (
 // FindNodesAway finds the record where cfg has it kept. NO BUCKET IS MADE: how one is kept
 // is decided by the first engine that opens it, so before that there is none to find.
 func FindNodesAway(ctx context.Context, js jetstream.JetStream, cfg FleetConfig) (*NodesAwayAlone, error) {
+	fleet, err := findPositions(ctx, js, cfg)
+	if err != nil {
+		return nil, err
+	}
+	return &NodesAwayAlone{fleet}, nil
+}
+
+// findPositions finds the positions' bucket where cfg has it kept, as a store with nothing else in it.
+func findPositions(ctx context.Context, js jetstream.JetStream, cfg FleetConfig) (*FleetStore, error) {
 	if js == nil {
 		return nil, errNoJetStream
 	}
@@ -75,8 +84,8 @@ func FindNodesAway(ctx context.Context, js jetstream.JetStream, cfg FleetConfig)
 	if err != nil {
 		return nil, fmt.Errorf("coord/kv: look up %s: %w", name, err)
 	}
-	return &NodesAwayAlone{&FleetStore{js: js, reach: cfg.Reach, now: time.Now,
-		positions: settled(js, found, cfg.Reach, cfg.Clustered, positionsHolding)}}, nil
+	return &FleetStore{js: js, reach: cfg.Reach, now: time.Now,
+		positions: settled(js, found, cfg.Reach, cfg.Clustered, positionsHolding)}, nil
 }
 
 // NodesAway reads the nodes away.

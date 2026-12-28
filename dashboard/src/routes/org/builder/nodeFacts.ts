@@ -205,12 +205,10 @@ export function unitsLedBy(draft: Draft, handle: string): DraftUnit[] {
 
 /** The tools a seat or unit field depends on, as the company document names their blocks. */
 export type Tool =
-  | "github"
   | "slack"
   | "jira"
   | "confluence"
   | "atlassian"
-  | "aws"
   | "google_cloud"
   | "ssh"
   | "google_analytics"
@@ -222,12 +220,10 @@ export type Tool =
 
 /** How each tool is named on screen. */
 export const TOOL_NAMES: Readonly<Record<Tool, string>> = {
-  github: "GitHub",
   slack: "Slack",
   jira: "Jira",
   confluence: "Confluence",
   atlassian: "Atlassian",
-  aws: "AWS",
   google_cloud: "Google Cloud",
   ssh: "SSH",
   google_analytics: "Google Analytics",
@@ -275,10 +271,9 @@ export function backendFor(company: CompanyDocument, axis: "tracker" | "knowledg
 /**
  * Whether a seat's code access means anything here: the company runs Gitlet
  * (`code.backend: gitlet`), which caps what the chart grants a seat by it. Nothing else
- * reads the tier. GitHub registers a seat's app with the seat's own
- * `integrations.github.permissions`, which GitHub's Agents tab on the
- * Integrations screen sets, so on a company without Gitlet a tier would read
- * as the app's permissions and do nothing (the engine warns as much, and
+ * reads the tier: an agent's access at a code host an integration connects is
+ * set on that integration's Agents tab, so on a company without Gitlet a tier
+ * would read as that access and do nothing (the engine warns as much, and
  * refuses nothing).
  */
 export function readsCodeAccess(company: CompanyDocument): boolean {
@@ -396,22 +391,22 @@ export function toolServersOf(seat: ConfigRole, home: DraftUnit | undefined): Se
 
 /**
  * The seat blocks each provisioning vendor keeps an account for, by their key
- * under `roles[].integrations` (`config.SeatAccessLanes`): AWS's and Google
- * Cloud's own, and Atlassian's two products over its one account. A seat is enrolled with a vendor by having one of them on. Its
+ * under `roles[].integrations` (`config.SeatAccessLanes`): Google Cloud's own,
+ * and Atlassian's two products over its one account. A seat is enrolled with a
+ * vendor by having one of them on. Its
  * `mcp_env` says nothing about it: the engine seals each account's credential
  * under a name of its own and refuses one written there for a managed
  * integration.
  */
 const VENDOR_LANES = {
   atlassian: ["jira", "confluence"],
-  aws: ["aws"],
   google_cloud: ["google_cloud"],
 } as const;
 
 /**
  * What exists at the vendors for a seat, by name, never by value: its own
- * GitHub App and Slack app, and the Atlassian, AWS and Google Cloud accounts it
- * is enrolled for. Each stays when the seat is deleted or stops being an agent,
+ * Slack app, and the Atlassian and Google Cloud accounts it is enrolled for.
+ * Each stays when the seat is deleted or stops being an agent,
  * until somebody decommissions it.
  *
  * NOTHING FOR A SEAT THIS DRAFT CREATED: it was never saved, so no engine
@@ -420,9 +415,6 @@ const VENDOR_LANES = {
  * because the engine creates accounts for those seats only; naming one for
  * every seat of a company that connected the tool sends somebody to
  * decommission an account that does not exist.
- *
- * AWS'S IAM ROLE STAYS: the engine denies it everything when the seat goes,
- * and deletes it only when somebody removes it on the Agents tab.
  *
  * GOOGLE CLOUD'S SERVICE ACCOUNT STAYS: the engine disables it when the seat
  * goes, and deletes it only when somebody removes it on the Agents tab.
@@ -438,13 +430,8 @@ export function vendorIdentities(state: BuilderState, seat: DraftSeat): string[]
       (lane) => getPath(seat.data, ["integrations", lane, "enabled"]) === true,
     );
   const out: string[] = [];
-  const github = getPath(seat.data, ["integrations", "github"]);
-  if (isRecord(github) && typeof github.app_slug === "string" && github.app_slug !== "") {
-    out.push(`the GitHub App ${github.app_slug}`);
-  }
   if (isRecord(getPath(seat.data, ["integrations", "slack"]))) out.push("its Slack app");
   if (isConnected(company, "atlassian") && enrolled("atlassian")) out.push("its Atlassian account");
-  if (isConnected(company, "aws") && enrolled("aws")) out.push("its AWS IAM role");
   if (isConnected(company, "google_cloud") && enrolled("google_cloud")) {
     out.push("its Google Cloud service account");
   }

@@ -704,7 +704,7 @@ async function arm({
         return
       case "assistant.turn_start":
         servers?.wake()
-        hold?.turn()
+        hold?.turn(Date.parse(event.timestamp))
         turns++
         if (!save()) unkept = capped
         if (unkept || (capped && turns > cap)) {

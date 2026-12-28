@@ -255,10 +255,10 @@ func (s *surface) programmedBy(t *testing.T, asked asktest.Program) {
 	s.setup = newService(t, setupapi.Options{
 		Config: s.config, Secrets: s.vault, Access: s.access, Resolve: s.vault.get, Status: s.status,
 		Now: func() time.Time { return pinned }, WebhookBase: s.webhookBase, WebhookBaseKey: s.webhookBaseKey,
-		Asks: func(c *connection.Connection, sender *call.Caller, stored connection.Stored) (*ask.Asker, error) {
+		Means: connection.Means{Asker: func(c *connection.Connection, sender *call.Caller, stored connection.Stored) (*ask.Asker, error) {
 			return ask.New(ask.Options{Definition: c.Module, Connection: c.Name, Program: host.Program{Module: c.Module.Name},
 				Runner: asked, Sender: sender, Stored: stored})
-		},
+		}},
 	})
 	s.mux = http.NewServeMux()
 	mount(t, s.mux, s.setup, s.config)
@@ -500,6 +500,7 @@ var (
 	suiteDigest        = strings.ReplaceAll(moduletest.Digest, "1", "e")
 	loungeDigest       = strings.ReplaceAll(moduletest.Digest, "1", "f")
 	silentDigest       = strings.ReplaceAll(moduletest.Digest, "1", "0")
+	backlogDigest      = strings.ReplaceAll(moduletest.Digest, "11", "12")
 )
 
 // A CHAT FROM A MODULE ASKS WHEN AN AGENT SHOWS THAT IT WORKS, as Slack's form does, beside

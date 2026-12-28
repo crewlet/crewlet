@@ -76,20 +76,6 @@ const GENERIC: LaneWords = {
 };
 
 export const LANE_WORDS: Record<string, LaneWords> = {
-  github: {
-    name: "GitHub",
-    access: "Permissions",
-    turnOn:
-      "Turning it on needs a person to create and install its GitHub App, which Crewlet prepares with the chosen permissions.",
-    off: "Crewlet suspends the agent's app installation, so every token it holds stops working at once. The app stays registered, so turning it back on needs no person.",
-    remove:
-      "Crewlet uninstalls the app and clears its key. GitHub has no API to delete an app registration, so a person deletes it there.",
-    rotate: "GitHub issues the app's tokens hourly, so there is nothing to rotate.",
-    scope: { noun: "Repositories", singular: "repository", empty: "All installed repositories" },
-    tool: "GitHub MCP server, one per agent",
-    boxNote:
-      "git and gh read the agent's app token, and the file is kept current for runs longer than an hour; git-auth must be set up in the box",
-  },
   jira: {
     name: "Jira",
     access: "Project role",
@@ -128,21 +114,6 @@ export const LANE_WORDS: Record<string, LaneWords> = {
       "Crewlet revokes the app's bot token. The agent stays off Slack until a person approves the install again.",
     tool: "Slack MCP server, one per agent",
     install: "Install in Slack",
-  },
-  aws: {
-    name: "AWS",
-    access: "Permissions policies",
-    turnOn:
-      "Turning it on creates an IAM role for the agent, limited by the Crewlet boundary, and attaches the chosen level's policies. Crewlet signs the agent in as that role for 15 minutes at a time.",
-    off: "Crewlet attaches AWS's deny-all policy to the agent's role and detaches its level policies, so it stops within about 2 minutes of saving. The role and its CloudTrail history stay, so turning it back on keeps the same identity.",
-    remove:
-      "Crewlet deletes the agent's IAM role, which ends its sessions at once. CloudTrail keeps its entries.",
-    rotate:
-      "AWS issues the agent's credentials for 15 minutes at a time, so there is nothing to rotate.",
-    tool: "AWS MCP Server, one per agent",
-    issued: "15 minutes",
-    boxNote:
-      "AWS CLI configuration provided in ~/.aws/config as the profile crewlet, so commands use --profile crewlet; the AWS CLI v2 must be in the box image",
   },
   google_cloud: {
     name: "Google Cloud",

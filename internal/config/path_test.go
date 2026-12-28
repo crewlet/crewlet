@@ -18,7 +18,7 @@ func TestAPathRendersAsTheAuthoredSpelling(t *testing.T) {
 	}{
 		{nil, ""},
 		{field("name"), "name"},
-		{field("integrations.github.token"), "integrations.github.token"},
+		{field("integrations.jira.token"), "integrations.jira.token"},
 		{at(idx(field("units"), 0), "roles"), "units[0].roles"},
 		{at(idx(at(idx(field("units"), 2), "children"), 1), "lead"), "units[2].children[1].lead"},
 		{at(entry(field("providers.llm"), "claude-3.5"), "model"), "providers.llm.claude-3.5.model"},

@@ -64,11 +64,11 @@ func TestEachLaneReadsAsOneStatus(t *testing.T) {
 		if !reached[s] {
 			t.Errorf("no case reaches %q, so its rule is untested", s)
 		}
-		if !s.Valid() || s.Label("GitHub") == string(s) {
+		if !s.Valid() || s.Label("Robots") == string(s) {
 			t.Errorf("%q has no words of its own", s)
 		}
 	}
-	if got := seataccess.StatusChangedAtVendor.Label("GitHub"); got != "Changed at GitHub" {
+	if got := seataccess.StatusChangedAtVendor.Label("Robots"); got != "Changed at Robots" {
 		t.Errorf("changed at the vendor reads %q", got)
 	}
 	if seataccess.LaneStatus("drafted").Valid() {
@@ -81,23 +81,23 @@ func TestEachLaneReadsAsOneStatus(t *testing.T) {
 // know the status draws instead.
 func TestAnAnswerSetsEveryLanesStatus(t *testing.T) {
 	t.Parallel()
-	gh := seataccess.LaneGitHub
+	slack := seataccess.LaneSlack
 	answer := seataccess.Answer{Syncing: true, Seats: []seataccess.SeatAnswer{
-		{Handle: "sre", Lanes: map[seataccess.Lane]seataccess.LaneAnswer{gh: {
+		{Handle: "sre", Lanes: map[seataccess.Lane]seataccess.LaneAnswer{slack: {
 			Desired: seataccess.Desired{Enabled: true},
 			Plan:    []seataccess.Step{{Op: seataccess.OpLevel}}}}},
-		{Handle: "qa", Departed: true, Lanes: map[seataccess.Lane]seataccess.LaneAnswer{gh: {}}},
+		{Handle: "qa", Departed: true, Lanes: map[seataccess.Lane]seataccess.LaneAnswer{slack: {}}},
 	}}
 	answer.SetStatuses()
-	if got := answer.Seats[0].Lanes[gh].Status; got != seataccess.StatusSyncing {
+	if got := answer.Seats[0].Lanes[slack].Status; got != seataccess.StatusSyncing {
 		t.Errorf("a lane with steps while its sync runs reads %q", got)
 	}
-	if got := answer.Seats[1].Lanes[gh].Status; got != seataccess.StatusDeparted {
+	if got := answer.Seats[1].Lanes[slack].Status; got != seataccess.StatusDeparted {
 		t.Errorf("a departed seat's lane reads %q", got)
 	}
 	for _, seat := range answer.Seats {
-		la := seat.Lanes[gh]
-		if want := la.Status.Label("GitHub"); la.StatusLabel != want {
+		la := seat.Lanes[slack]
+		if want := la.Status.Label("Slack"); la.StatusLabel != want {
 			t.Errorf("%s's lane is labelled %q, want %q", seat.Handle, la.StatusLabel, want)
 		}
 	}

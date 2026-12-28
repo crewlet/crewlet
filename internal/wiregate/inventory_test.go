@@ -109,7 +109,6 @@ var omittedInventory = map[string][]string{
 	},
 	"internal/coord": {
 		"ChatReadState.revision", "InsightRecord.answer", "InsightRecord.attempts",
-		"MaintenanceOperation.observed_max_bytes",
 	},
 	"internal/doclet": {
 		"Container.chart_epoch", "PageChange.quiet", "Summary.children", "Summary.folder",
@@ -158,9 +157,6 @@ var omittedInventory = map[string][]string{
 	},
 	"internal/executorkeep": {
 		"Ending.delivered", "Ending.delivery_unknown", "Ending.went_on",
-	},
-	"internal/github": {
-		"Manifest.setup_on_update",
 	},
 	"internal/gitlet": {
 		"BlameCommit.author_bytes", "BlameCommit.author_email_bytes", "BlameCommit.committer_bytes",
@@ -260,7 +256,6 @@ var omittedInventory = map[string][]string{
 	},
 	"internal/statelog": {
 		"DomainReport.evictions_unreadable", "DomainReport.max_bytes", "DomainReport.reserve_bytes",
-		"MaintenanceReport.acks_unread", "MaintenanceReport.admissions_unread",
 		"NodeDomainReport.deferred", "NodeDomainReport.log_diverged", "SnapshotReport.bytes",
 	},
 	"internal/store": {

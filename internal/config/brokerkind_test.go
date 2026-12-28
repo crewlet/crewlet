@@ -28,9 +28,9 @@ var brokerStreams = map[placement.BrokerKind]string{
 // on its presence.
 //
 // Derived rather than declared, because a setting could say `member` over a
-// stream block that starts a leaf — and the capacity seal, which counts every
-// member, would then wait on a node whose broker holds nothing, or pass
-// without one that does.
+// stream block that starts a leaf, and the removal of a member from the
+// broker's group, which is refused while its node runs, would then refuse a
+// node that isn't in it, or take out one that runs.
 func TestBrokerMembershipComesFromTheStreamBlock(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {

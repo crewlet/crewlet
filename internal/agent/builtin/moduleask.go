@@ -99,7 +99,8 @@ func (c planned) record(p *plan.Plan, done ...plan.Done) growth.Record {
 // log once it is held. A CALL THAT NOBODY HAS TO ALLOW, a pause for one, is made now: a
 // brake never waits for somebody to sign in.
 func (t *ModuleTool) PrepareHold(ctx context.Context, turn *turnctx.Turn, args map[string]any) (HeldPrep, *tools.Result) {
-	p, err := t.plan(ctx, turn.Handle(), args)
+	args = t.def.Given(args)
+	p, err := t.plan(ctx, turn, args)
 	if err != nil {
 		r := t.unplanned(ctx, turn, err)
 		return HeldPrep{}, &r
@@ -115,12 +116,13 @@ func (t *ModuleTool) PrepareHold(ctx context.Context, turn *turnctx.Turn, args m
 		}}, nil
 }
 
-// plan is what agent's call would change and send, and with an error what it says of
-// itself.
-func (t *ModuleTool) plan(ctx context.Context, agent string, args map[string]any) (*plan.Plan, error) {
-	to := call.For{Agent: agent, Args: args}
+// plan is what a call in turn would change and send, and with an error what it says of
+// itself. It is bound to whom the turn works for: a file it names is sent only where they
+// may open it too, and no gate stands before a module's tool.
+func (t *ModuleTool) plan(ctx context.Context, turn *turnctx.Turn, args map[string]any) (*plan.Plan, error) {
+	to := call.For{Agent: turn.Handle(), Args: args}
 	p := plan.Of(t.of, t.connection, t.def, to)
-	return p, t.connections.Plan(ctx, p, t.def, to)
+	return p, t.connections.Plan(bindCeiling(turnctx.WithPrincipal(ctx, turn), turn, t.requesters), p, t.def, to)
 }
 
 // unplanned is what the agent is told of a call that has no plan, so that nothing of it
@@ -134,6 +136,9 @@ func (t *ModuleTool) unplanned(ctx context.Context, turn *turnctx.Turn, err erro
 	}
 	if no, ok := errors.AsType[*ask.Refused](err); ok {
 		return t.declined(turn, no)
+	}
+	if no, ok := errors.AsType[*growth.Refusal](err); ok { // Of a file that it names.
+		return refusedBy(growthRefusals[no.Kind], err, t.Name()+" didn't run: "+no.Said+" Nothing was sent.")
 	}
 	return t.unanswered(ctx, turn, err)
 }
@@ -178,7 +183,7 @@ func (t *ModuleTool) allowed(ctx context.Context, turn *turnctx.Turn, args map[s
 	refusal := t.refusal(agent, args)
 	p, err := plan.Of(t.of, t.connection, t.def, call.For{Agent: agent, Args: args}), error(nil)
 	if refusal == nil {
-		p, err = t.plan(ctx, agent, args)
+		p, err = t.plan(ctx, turn, args)
 	}
 	// THE ANSWER FIRST, then one outcome, whichever way the call ends.
 	r := c.record(p)
@@ -220,14 +225,17 @@ func (t *ModuleTool) apply(ctx context.Context, c planned, p *plan.Plan) tools.R
 		bounded, cancel := context.WithTimeout(ctx, growth.ApplyBound)
 		defer cancel()
 		within = bounded
-		if p, err = t.plan(within, c.turn.Handle(), c.args); err != nil {
+		if p, err = t.plan(within, c.turn, c.args); err != nil {
 			return t.stopped(ctx, c, p, err)
 		}
 		if !p.Holds(c.binding) {
 			return t.moved(ctx, c, p)
 		}
 	}
-	done := p.Make(within)
+	done, left := p.Make(within)
+	if left != nil {
+		log.WarnContext(ctx, "module_call_left_begun", "tool", t.Name(), "account", p.Account.ID, "error", left.Error())
+	}
 	r := c.record(p, done...)
 	switch {
 	case r.Failure != "":
@@ -236,6 +244,9 @@ func (t *ModuleTool) apply(ctx context.Context, c planned, p *plan.Plan) tools.R
 		t.outcome(ctx, t.ledger.Applied, r)
 	default:
 		t.outcome(ctx, t.ledger.Made, r)
+	}
+	if p.Staged && r.Failure != "" {
+		return t.undone(ctx, c.turn, done, left)
 	}
 	return t.became(ctx, c.turn, p, done)
 }
@@ -249,11 +260,13 @@ func (t *ModuleTool) failed(ctx context.Context, c planned, r growth.Record, don
 }
 
 // stopped is a call that can't be planned any more. One that is refused by now, by the
-// program or because it comes to more than the tool asks for, is something that changed
-// since. One past the company's caps failed at those.
+// program, because it comes to more than the tool asks for or because its file can't be
+// sent, is something that changed since. One past the company's caps failed at those.
 func (t *ModuleTool) stopped(ctx context.Context, c planned, p *plan.Plan, err error) tools.Result {
 	r := c.record(p)
-	if _, no := errors.AsType[*ask.Refused](err); no {
+	_, no := errors.AsType[*ask.Refused](err)
+	file, unfound := errors.AsType[*growth.Refusal](err)
+	if no || unfound && file.Kind != growth.RefusedUnavailable {
 		t.void(ctx, c, r)
 	} else {
 		r.Failure = plan.FailureOf(err)
@@ -331,7 +344,7 @@ type moduleDone struct {
 
 type moduleRequest struct {
 	Does   string       `json:"does" untrusted:"name"`
-	State  plan.Outcome `json:"state"` // `outcome` is a write to the engine's own estate
+	State  plan.Outcome `json:"state,omitempty"` // `outcome` is a write to the engine's own estate
 	Answer string       `json:"answer,omitempty" untrusted:"fence"`
 
 	// Why is the engine's sentence, with the app's own quoted in it.
@@ -388,6 +401,27 @@ func (t *ModuleTool) became(ctx context.Context, turn *turnctx.Turn, p *plan.Pla
 	return res
 }
 
+// undone is what the agent is told of a staged call that was not done: the request that
+// stopped it, and why. IT IS ONE THING, and so are the words of it: nothing was changed, or
+// nobody knows whether all of it was.
+func (t *ModuleTool) undone(ctx context.Context, turn *turnctx.Turn, done []plan.Done, left error) tools.Result {
+	d := done[slices.IndexFunc(done, func(d plan.Done) bool { return d.Outcome != plan.Made })]
+	why, cause := t.oneFailed(ctx, turn, d.Err)
+	all := moduleDone{Note: "Nothing was changed: one request on the way was not done.", Requests: []moduleRequest{{Does: d.Does, Why: why}}}
+	switch {
+	case errors.Is(cause, tools.ErrOutcomeUnknown):
+		all.Note = "It may have been done. Look before you call it again, since it could then be done twice."
+	case left != nil:
+		all.Note += " What was begun may still be there, and takes no effect."
+	}
+	res, err := vendorAnswer(ctx, turn, turn.Handle(), t.Name(), all, "")
+	if err != nil {
+		return faulted(ctx, t.Name(), err, t.Name()+": what came of it can't be shown. "+all.Note)
+	}
+	res.Failed, res.Cause = true, cause
+	return res
+}
+
 // RecordDenied records that an administrator denied the call, or that nobody answered
 // it in time.
 func (t *ModuleTool) RecordDenied(ctx context.Context, turn *turnctx.Turn, args map[string]any) error {
@@ -395,7 +429,7 @@ func (t *ModuleTool) RecordDenied(ctx context.Context, turn *turnctx.Turn, args 
 	if !ok || approval.HeldID == "" {
 		return errors.New("builtin: a denied call of a module's tool names no held call")
 	}
-	p, _ := t.plan(ctx, turn.Handle(), args) // What can't be planned now is recorded by what it says.
+	p, _ := t.plan(ctx, turn, args) // What can't be planned now is recorded by what it says.
 	step, answerer := growth.Call{Approver: approval.By}.Denial()
 	r := planned{turn: turn, held: approval.HeldID}.record(p)
 	r.Answerer = answerer

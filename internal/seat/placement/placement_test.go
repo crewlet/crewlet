@@ -843,8 +843,9 @@ func TestEveryAdvertisedBrokerKindRoundTrips(t *testing.T) {
 
 // A ROW THAT DOES NOT SAY IS UNKNOWN, NEVER A LEAF — a row with no kind, a
 // value of the wrong type, a kind a newer build added. A leaf is the one
-// reading that would drop a member out of a capacity seal, so it is the one a
-// row that says nothing must never be given; unknown is what a seal counts.
+// reading that would let a member that runs be taken out of the broker's group,
+// so it is the one a row that says nothing must never be given; unknown counts
+// as a member there.
 func TestABrokerKindTheRowDoesNotStateIsUnknownNeverALeaf(t *testing.T) {
 	t.Parallel()
 	for name, meta := range map[string]map[string]any{

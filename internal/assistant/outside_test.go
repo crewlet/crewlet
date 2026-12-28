@@ -119,99 +119,72 @@ func TestAPlaceOutsideTheClosedSetIsRefused(t *testing.T) {
 	}
 }
 
-// A PLACE WITH A VENDOR DEFAULT READS THE COMPANY'S OWN VALUE: GitHub's
-// token page opens at the company's own server, and never at github.com.
-// Mutation: build a place but the home from the vendor's defaults.
-func TestAPlaceWithADefaultReadsTheCompanysValue(t *testing.T) {
+// A PLACE AT A HOST THE COMPANY CONFIGURED READS THE HOST AS THE PERSON: Jira's
+// webhooks open at the company's own site, and at none for a person who may not
+// read which it is. Mutation: build the page from anything but what was read.
+func TestAPlaceAtTheCompanysOwnHostReadsTheHost(t *testing.T) {
 	t.Parallel()
-	answers := map[string]exec.Response{"GET /setup/integrations/github/places": evals.JSON(map[string]any{
-		"kind": "github", "values": map[string]any{"host": []string{"github.example.com"}}, "places": []any{}})}
+	answers := map[string]exec.Response{"GET /setup/integrations/jira/places": evals.JSON(map[string]any{
+		"kind": "jira", "values": map[string]any{"site": []string{"acme.atlassian.net"}}, "places": []any{}})}
 	_, got := outsideRig(t, evals.Person("ada", "ada", iam.GrantAdmin), answers,
-		map[string]any{"integration": "github", "place": "tokens"})
-	if len(got) != 1 || got[0].URL != "https://github.example.com/settings/tokens" {
-		t.Fatalf("cards = %+v, want the tokens page at the company's own server", got)
+		map[string]any{"integration": "jira", "place": "webhooks"})
+	if len(got) != 1 || got[0].URL != "https://acme.atlassian.net/plugins/servlet/webhooks" {
+		t.Fatalf("cards = %+v, want the webhooks page at the company's own site", got)
 	}
-	refused := map[string]exec.Response{"GET /setup/integrations/github/places": {Status: 403,
+	refused := map[string]exec.Response{"GET /setup/integrations/jira/places": {Status: 403,
 		Body: []byte(`{"error": "forbidden"}`)}}
 	_, got = outsideRig(t, evals.Person("grace", "grace", iam.GrantWorklet), refused,
-		map[string]any{"integration": "github", "place": "tokens"})
+		map[string]any{"integration": "jira", "place": "webhooks"})
 	if len(got) != 1 || got[0].Root != "home" {
 		t.Fatalf("a person who may not read the host got %+v, want the vendor's home", got)
 	}
 }
 
-// A REPOSITORY ONLY THE ATLAS HOLDS OPENS as its entry spells it; any other entry
-// under that key opens the home. Mutation: write the model's own word, or match an
-// entry of any kind.
-func TestARepositoryTheAtlasHoldsOpensAsItsEntrySpellsIt(t *testing.T) {
-	t.Parallel()
-	admin := evals.Person("ada", "ada", iam.GrantAdmin, iam.GrantAtlas)
-	places := evals.JSON(map[string]any{"kind": "github", "values": map[string]any{
-		"host": []string{"github.com"}, "org": []string{"acme"}}, "places": []any{}})
-	atlasOf := func(kind, key string) map[string]exec.Response {
-		return map[string]exec.Response{"GET /setup/integrations/github/places": places,
-			"GET /atlas": evals.JSON(map[string]any{"rows": []any{map[string]any{
-				"id": "0b0a6a7e-6a39-4d0e-9a51-0e0f9d6f2a10", "name": "mobile", "kind": kind, "key": key}}})}
-	}
-	open := map[string]any{"integration": "github", "place": "repo_actions", "which": "ACME/Mobile"}
-	_, got := outsideRig(t, admin, atlasOf("repository", "github.com/acme/mobile"), open)
-	if len(got) != 1 || got[0].URL != "https://github.com/acme/mobile/actions" {
-		t.Fatalf("cards = %+v, want the workflows of the repository as the atlas spells it", got)
-	}
-	_, got = outsideRig(t, admin, atlasOf("host", "github.com/acme/mobile"), open)
-	if len(got) != 1 || got[0].Root != "home" {
-		t.Fatalf("an entry that is no repository drew %+v, want the vendor's home", got)
-	}
+// cloudPlaces is the places route's answer for a company with one Google Cloud
+// project.
+func cloudPlaces() exec.Response {
+	return evals.JSON(map[string]any{"kind": "google_cloud",
+		"values": map[string]any{"project": []string{"acme-prod"}}, "places": []any{}})
 }
 
-// ghPlaces is the places route's answer for a company whose GitHub org is acme
-// with one configured repository.
-func ghPlaces() exec.Response {
-	return evals.JSON(map[string]any{"kind": "github", "values": map[string]any{
-		"host": []string{"github.com"}, "org": []string{"acme"}, "repo": []string{"acme/web"}}, "places": []any{}})
-}
-
-// A REPOSITORY'S PAGE OPENS FROM ITS ROOT AND A PATH: a path equal to a
-// shortcut reads in that shortcut's words, any other is labelled by its
-// segments and marked composed. Mutation: refuse a path, or label it with the
-// model's words.
-func TestARepositoryPageOpensFromItsRootAndAPath(t *testing.T) {
+// A PROJECT'S PAGE OPENS FROM ITS ROOT AND A PATH: a path equal to a shortcut
+// reads in that shortcut's words, any other is labelled by its segments and
+// marked composed. Mutation: refuse a path, or label it with the model's words.
+func TestAPageOpensFromItsRootAndAPath(t *testing.T) {
 	t.Parallel()
 	admin := evals.Person("ada", "ada", iam.GrantAdmin)
-	answers := map[string]exec.Response{"GET /setup/integrations/github/places": ghPlaces()}
+	answers := map[string]exec.Response{"GET /setup/integrations/google_cloud/places": cloudPlaces()}
 	f, got := outsideRig(t, admin, answers,
-		map[string]any{"integration": "github", "root": "repo", "which": "acme/web",
-			"path": "settings/variables/actions/new"},
-		map[string]any{"integration": "github", "root": "repo", "which": "acme/web", "path": "settings/hooks"})
-	if len(got) != 2 || got[0].URL != "https://github.com/acme/web/settings/variables/actions/new" ||
-		!got[0].Declared || got[0].Place != "repo_new_variable" || got[0].Root != "repo" ||
-		strings.Join(got[0].Label, " › ") !=
-			"GitHub › acme/web › Settings › Secrets and variables › Actions › New variable" {
-		t.Fatalf("cards = %+v, want the new variable page in its shortcut's words", got)
+		map[string]any{"integration": "google_cloud", "root": "console", "which": "acme-prod", "path": "iam-admin/quotas"},
+		map[string]any{"integration": "google_cloud", "root": "console", "which": "acme-prod", "path": "run/jobs"})
+	if len(got) != 2 || got[0].URL != "https://console.cloud.google.com/iam-admin/quotas?project=acme-prod" ||
+		!got[0].Declared || got[0].Place != "quotas" || got[0].Root != "console" ||
+		strings.Join(got[0].Label, " › ") != "Google Cloud console › acme-prod › IAM & Admin › Quotas" {
+		t.Fatalf("cards = %+v, want the quotas page in its shortcut's words", got)
 	}
-	if got[1].URL != "https://github.com/acme/web/settings/hooks" || got[1].Declared || got[1].Place != "" ||
-		got[1].Path != "settings/hooks" {
-		t.Fatalf("composed card = %+v, want the hooks page marked composed", got[1])
+	if got[1].URL != "https://console.cloud.google.com/run/jobs?project=acme-prod" || got[1].Declared ||
+		got[1].Place != "" || got[1].Path != "run/jobs" {
+		t.Fatalf("composed card = %+v, want the jobs page marked composed", got[1])
 	}
 	if answer, ok := lastToolAnswer(f, "c2"); !ok || strings.Contains(answer.Content, "https://") ||
-		!strings.Contains(answer.Content, "GitHub › acme/web › settings › hooks (github.com)") {
+		!strings.Contains(answer.Content, "Google Cloud console › acme-prod › run › jobs (console.cloud.google.com)") {
 		t.Errorf("the model read %q, want the label and host only", answer.Content)
 	}
 }
 
-// AN INJECTED OWNER OR PATH IS REFUSED: a repository the company does not hold,
-// a traversal or a query never builds a card, and the refusal names what the
-// company holds. Mutation: write the pick or the raw path into the address.
-func TestAnInjectedRepositoryOrPathIsRefused(t *testing.T) {
+// AN INJECTED PROJECT OR PATH IS REFUSED: a project the company does not hold, a
+// traversal, a query or a denied page never builds a card, and the refusal names
+// what the company holds. Mutation: write the pick or the raw path into the address.
+func TestAnInjectedPickOrPathIsRefused(t *testing.T) {
 	t.Parallel()
 	admin := evals.Person("ada", "ada", iam.GrantAdmin)
-	answers := map[string]exec.Response{"GET /setup/integrations/github/places": ghPlaces()}
+	answers := map[string]exec.Response{"GET /setup/integrations/google_cloud/places": cloudPlaces()}
 	for _, args := range []map[string]any{
-		{"integration": "github", "root": "repo", "which": "evil/x", "path": "settings/hooks"},
-		{"integration": "github", "root": "repo", "which": "acme/web", "path": "../../evil/x"},
-		{"integration": "github", "root": "repo", "which": "acme/web", "path": "settings?next=https://evil.example"},
-		{"integration": "github", "root": "repo", "which": "acme/web", "path": "raw/main/secrets.txt"},
-		{"integration": "github", "root": "home", "path": "evil/x"},
+		{"integration": "google_cloud", "root": "console", "which": "evil-prod", "path": "iam-admin/iam"},
+		{"integration": "google_cloud", "root": "console", "which": "acme-prod", "path": "../../evil/x"},
+		{"integration": "google_cloud", "root": "console", "which": "acme-prod", "path": "run?next=https://evil.example"},
+		{"integration": "google_cloud", "root": "console", "which": "acme-prod", "path": "apis/credentials/oauthclient"},
+		{"integration": "google_cloud", "root": "home", "path": "evil/x"},
 	} {
 		f, got := outsideRig(t, admin, answers, args)
 		if len(got) != 0 {

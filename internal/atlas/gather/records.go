@@ -118,12 +118,11 @@ func windowAt(now time.Time, loc *time.Location) window {
 const (
 	// ListingsInFlight is the most coordination listings in flight at once:
 	// SIX, every one. A read asks its listings' requests whatever the ceiling
-	// (three each: the stream's info, an ordered consumer's create and its
-	// delete, the last two decided by the metadata group's leader on a
-	// cluster), so a lower one lightens no member and only lengthens the
-	// read. A burst of turn starts puts nodes × turns × this in that leader's
-	// queue, far below the 10,000 at which nats-server drops it whole
-	// (JSDefaultRequestQueueLimit).
+	// (two each, the stream's info and a consumer's create, both answered by
+	// its bucket's leader), so a lower one lightens no member and only
+	// lengthens the read. A burst of turn starts puts at most twice nodes ×
+	// turns × this in one leader's queue, far below the 10,000 at which
+	// nats-server drops it whole (JSDefaultRequestQueueLimit).
 	ListingsInFlight = 6
 
 	// EstateReadsInFlight is the most estate reads in flight at once: FOUR,
@@ -153,9 +152,10 @@ const SettingsBound = jsprovision.LookupBudget
 
 // ListingBound is a coordination listing's on a broker of topology c: its key
 // index read asked again to the lookup ceiling (jsprovision.LookupBudget),
-// then its consumer's create at the broker's own ask term (jsprovision.AskTerm,
-// the term internal/coord/kv asks it under): 45 s on a cluster, 60 s solo,
-// where a create can honestly take the solo budget.
+// then the broker's own ask term (jsprovision.AskTerm) for its pass over the
+// leader's copy: 45 s on a cluster, whose term spans an election under the pass
+// and the pass made again, 60 s solo, where making the pass's one consumer can
+// honestly take the solo budget.
 func ListingBound(c jsprovision.Clustered) time.Duration {
 	return jsprovision.LookupBudget + c.AskTerm()
 }
@@ -383,9 +383,7 @@ func readRecords(ctx context.Context, reads *storeReads, src Sources, s derive.S
 		}
 		for _, g := range grants {
 			p := derive.ToolServerSignIn{Server: g.Name, Issuer: g.Issuer}
-			if g.Expiry != nil {
-				p.Expiry = *g.Expiry
-			}
+			p.Expiry, _ = g.Ends(req.Now)
 			if g.FailedAt != nil {
 				p.FailedAt = *g.FailedAt
 			}

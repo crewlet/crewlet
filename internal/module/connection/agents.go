@@ -43,7 +43,11 @@ func (v vendor) Kind() integration.Kind { return integration.Kind(v.Name) }
 
 func (v vendor) Catalog() seataccess.Catalog {
 	fields, makes, by := v.allSealed(), v.Module.Makes(), seataccess.ByYou
-	if makes {
+	var identity seataccess.IdentitySpec
+	if v.Module.AsCompany() {
+		identity = seataccess.CompanyOnly
+	}
+	if makes || identity.Company {
 		by = seataccess.ByCrewlet
 	}
 	reach := v.Module.Reach()
@@ -58,7 +62,7 @@ func (v vendor) Catalog() seataccess.Catalog {
 			Levels: v.hasLevels(), LiveLevels: v.Module.ListsLevels(), Permissions: seataccess.ModulePermissions(v.Module),
 			Scoped: reach != nil, ScopeRequired: reach != nil && reach.Required, ScopeWords: said,
 			Rotatable: makes && v.changes(seataccess.OpRotate),
-			Grants:    v.Module.Grantable() != nil, GrantTerms: v.grantTerms(),
+			Grants:    v.Module.Grantable() != nil, GrantTerms: v.grantTerms(), Identity: identity,
 		}},
 	}
 }
@@ -128,9 +132,13 @@ func (v vendor) provedBy() []*module.Setting {
 // signsIn reports whether read has what agent signs in with: all that a person fills in for
 // it, and one of the secrets that the program brings. The one that proves its webhook doesn't
 // count: the engine may make that before there is an account, and an account made without a
-// webhook has none.
+// webhook has none. Of an agent that left the company nobody has the answers any more that
+// were no secrets, so those don't count either.
 func (v vendor) signsIn(agent string, read Lookup) bool {
-	if len(v.forAgents().Unanswered(v.answered(read, agent))) > 0 {
+	left := !v.HasAgent(agent)
+	if slices.ContainsFunc(v.forAgents().Unanswered(v.answered(read, agent)), func(s *module.Setting) bool {
+		return !left || s.Kind == module.SettingSecret
+	}) {
 		return false
 	}
 	needs := false
@@ -163,6 +171,8 @@ func (v vendor) StepsFor(in seataccess.StepsInput) []seataccess.Step {
 	seat, op, have := in.Seat, in.Op, in.Have
 	step := seataccess.Step{Op: op, By: seataccess.ByYou}
 	switch op {
+	case seataccess.OpDisable, seataccess.OpRemove:
+		return v.offSteps(op)
 	case seataccess.OpCreate:
 		step.Verb, step.Text = seataccess.VerbCreate, v.toFillIn(seat.Handle)
 	case seataccess.OpEnable:
@@ -179,12 +189,6 @@ func (v vendor) StepsFor(in seataccess.StepsInput) []seataccess.Step {
 			return nil
 		}
 		step = v.worded(in, seataccess.ByYou)[0]
-	case seataccess.OpDisable:
-		step.Verb, step.By = seataccess.VerbRevoke, seataccess.ByCrewlet
-		step.Text = "Forget what it signs in to " + v.Module.Title + " with"
-		if v.Module.Agent != nil {
-			step.Note = v.Module.Agent.Leaves
-		}
 	}
 	ends := seataccess.Step{Op: op, Verb: seataccess.VerbRevoke, By: seataccess.ByCrewlet,
 		Text: "End what it signed in with before at " + v.Module.Title}
@@ -193,9 +197,6 @@ func (v vendor) StepsFor(in seataccess.StepsInput) []seataccess.Step {
 		return []seataccess.Step{ends}
 	case step.Text == "":
 		return nil // nothing to do, as for the mint of an agent that has no secret
-	case op == seataccess.OpDisable && v.Module.Revokes():
-		ends.Text, ends.Note, step.Note = "End that at "+v.Module.Title, step.Note, ""
-		return []seataccess.Step{step, ends}
 	case len(have.Retired) > 0:
 		// NOT AFTER THE PERSON'S, who may take a week, while the vendor takes the old one.
 		return []seataccess.Step{ends, step}
@@ -296,7 +297,7 @@ func (v vendor) Open(_ context.Context, in seataccess.OpenInput) (seataccess.Ses
 		s.sender, s.asker, s.read, s.records = reads.Sender, reads.Asker, reads.Read, reads.Records
 		return s.opened(), nil
 	}
-	sender, err := v.caller(s.read, v.Stored(s.read))
+	sender, err := v.caller(s.read, v.Stored(s.read), nil)
 	if err != nil {
 		return nil, fmt.Errorf("connection: %s: %w", v.Name, err)
 	}
@@ -327,6 +328,9 @@ type session struct {
 	// base is where vendors can reach this deployment, and empty where they can't.
 	base string
 
+	// disconnects says that the connection goes, and with it every agent's part of it.
+	disconnects bool
+
 	// offered is what the program said can be given, nil until it was asked, and
 	// unoffered why it won't say. nobody is that it looks as the agents, and none is on.
 	offered   *ask.OptionsAnswer
@@ -348,9 +352,16 @@ type session struct {
 
 	ending []integration.Finding
 
-	// unhooked is what stands in the way of the agents' own webhooks.
-	unhooked []integration.Finding
+	// unhooked is what stands in the way of the agents' own webhooks, and fruitless the time
+	// that went by on those that were to go and did not ([session.unhook]).
+	unhooked  []integration.Finding
+	fruitless time.Duration
 }
+
+// On reports whether the agent is on there. As the connection goes nobody is, whatever the
+// company's document still says: the last its vendor hears of each agent is that it is off,
+// also of one whose account can't be read now.
+func (s *session) On(handle string) bool { return !s.disconnects && s.vendor.On(handle) }
 
 // Options is the module's levels, or on and off alone, which no vendor has to be
 // asked for, and what its program says beside that.
@@ -413,6 +424,7 @@ func (s *session) unheard() []integration.Finding {
 
 // Observe asks the vendor who each agent signs in as.
 func (s *session) Observe(ctx context.Context, in seataccess.ObserveInput) (seataccess.Observation, error) {
+	s.disconnects = in.Disconnect
 	out, faults := seataccess.Observation{}, seataccess.SeatFaults{}
 	// EACH AGENT IS A REQUEST OF ITS OWN, so a sync of one asks for that one,
 	// where the records are every agent's.
@@ -473,10 +485,11 @@ func (s *session) observe(ctx context.Context, handle string, rec *seataccess.Re
 		out.AccountID, out.Account, out.Also = rec.Account.ID, rec.Account.Name, rec.Account.Also
 	}
 	// UNTIL THE VENDOR SAYS IT ANEW, an account may do what it could, and one
-	// nobody asked about yet what it was made for.
+	// nobody asked about yet what it was made for. An agent without one of its own may
+	// do what was chosen, from the moment that it was.
 	want := s.agents()[handle].want
 	out.Level, out.Scope, out.Grants = want.Level, want.Scope, want.Grants
-	if held {
+	if held && !s.Module.AsCompany() {
 		if last, read := rec.Lanes[seataccess.Lane(s.Name)]; read && last.Observed.Exists {
 			out.Level, out.Scope, out.Grants = last.Observed.Level, last.Observed.Scope, last.Observed.Grants
 		}
@@ -648,15 +661,18 @@ func (s *session) refusedFor(handle string, out seataccess.Observed, err error) 
 	}
 	s.silent = 0
 	refusal := &seataccess.Refusal{Actor: seataccess.ByYou}
+	_, over := errors.AsType[*call.Over](err)
 	switch {
 	case no.OfBase:
 		refusal.Said = s.Base.Module.Title + " does not take what Crewlet signs in with"
 		refusal.Remedy = "Repair the company's own setup of " + s.Base.Module.Title + " first"
+	case !over && no.Outcome == module.Refused && len(s.provedBy()) > 0:
+		out.CredentialGone, s.said[handle] = true, no.Says
+		return out, nil
+	case over || no.SignIn && (no.Outcome == module.Refused || no.Outcome == module.Forbidden):
+		refusal.Said = app + " does not let whoever signed in for the company look at its account"
+		refusal.Remedy = "Sign in again on the connection's own setup first"
 	case no.Outcome == module.Refused:
-		if len(s.provedBy()) > 0 {
-			out.CredentialGone, s.said[handle] = true, no.Says
-			return out, nil
-		}
 		refusal.Said = app + " does not take what Crewlet signs in with for it"
 		refusal.Remedy = "Repair the company's own setup first"
 	case no.Outcome == module.Forbidden:
@@ -751,16 +767,12 @@ func (s *session) Apply(ctx context.Context, in seataccess.ApplyInput) (seatacce
 		return seataccess.StepResult{Waiting: &seataccess.Waiting{Detail: what + "."}}, nil
 	}
 	switch op := in.Step.Op; {
-	case op == seataccess.OpDisable && s.Module.Revokes() && in.Step.Index == 0:
-		return s.forget(handle)
+	case turnsOff(op):
+		return s.off(ctx, in)
 	case s.Module.Revokes() && in.Step.By == seataccess.ByCrewlet:
 		return s.end(ctx, in)
 	}
 	switch in.Step.Op {
-	case seataccess.OpDisable:
-		// GONE, and not only off: nothing is left of it that could be turned
-		// on again, so turning the agent on asks for it anew.
-		return seataccess.StepResult{Gone: true, Did: "Forgot what it signed in to " + s.Module.Title + " with"}, nil
 	case seataccess.OpCreate, seataccess.OpEnable:
 		if left := s.left[handle]; len(left) > 0 {
 			return waits(fillIn(left))

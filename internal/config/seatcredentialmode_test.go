@@ -12,37 +12,30 @@ import (
 // The engine provisions an integration only where the company gave it what the
 // vendor's account API takes; everywhere else a seat's credential was handed in
 // from outside Crewlet. Each kind is held to both answers, and the shapes an
-// operator renders (both the Slack and the GitHub blocks always, on a document
-// only it writes) to external where they grant no creation. Mutation: call a
-// block with no provisioning the engine's, an operator's GitHub provisioning
-// block, or a Slack block without its app-configuration token, and a case here
-// fails.
+// operator renders (the Slack block always, on a document only it writes) to
+// external where it grants no creation. Mutation: call a block with no
+// provisioning the engine's, or a Slack block without its app-configuration
+// token, and a case here fails.
 func TestSeatCredentialModeIsReadPerIntegration(t *testing.T) {
 	t.Parallel()
 	engine, external := config.SeatCredentialEngine, config.SeatCredentialExternal
 	cloud, dc := config.AtlassianCloud, config.AtlassianDataCenter
 	slackToken := &config.Slack{AppConfigToken: "${SLACK_APP_CONFIG_TOKEN}"}
-	githubProvisioned := &config.GitHub{Enabled: true, Provisioning: &config.GitHubProvisioning{}}
 	for name, tc := range map[string]struct {
-		in      config.Integrations
-		kind    string
-		managed bool
-		want    config.SeatCredentialMode
+		in   config.Integrations
+		kind string
+		want config.SeatCredentialMode
 	}{
 		// SWITCHED OFF, its pass does not run: the authority is held and
 		// not used.
-		"github off": {in: config.Integrations{GitHub: &config.GitHub{
-			Provisioning: &config.GitHubProvisioning{}}}, kind: "github", want: external},
+		"google cloud off": {in: config.Integrations{GoogleCloud: &config.GoogleCloud{
+			Provisioning: &config.GoogleCloudProvisioning{}}}, kind: "google_cloud", want: external},
 		"atlassian cloud": {in: config.Integrations{Atlassian: &config.Atlassian{
 			Deployment: cloud}}, kind: "atlassian", want: engine},
 		"atlassian data center": {in: config.Integrations{Atlassian: &config.Atlassian{
 			Deployment: dc}}, kind: "atlassian", want: external},
 		"jira without the organization": {in: config.Integrations{Jira: &config.Jira{}},
 			kind: "atlassian", want: external},
-		"github provisioned": {in: config.Integrations{GitHub: githubProvisioned},
-			kind: "github", want: engine},
-		"github apps by hand": {in: config.Integrations{GitHub: &config.GitHub{}},
-			kind: "github", want: external},
 		"slack with its app-configuration token": {in: config.Integrations{Slack: slackToken},
 			kind: "slack", want: engine},
 		"slack apps by hand": {in: config.Integrations{Slack: &config.Slack{}},
@@ -50,24 +43,13 @@ func TestSeatCredentialModeIsReadPerIntegration(t *testing.T) {
 		"slack not connected": {in: config.Integrations{}, kind: "slack", want: external},
 		"a kind nobody provisions": {in: config.Integrations{Jira: &config.Jira{}},
 			kind: "jira", want: external},
-		// THE SHAPES AN OPERATOR RENDERS: both blocks always, for apps made
-		// outside Crewlet, on a document only it writes. A GitHub block's
-		// provisioning gives the engine no app it can record there, and a
-		// Slack block without the token no app it can create; a Slack block
-		// the operator renders with the token is the engine's as anywhere else.
-		"operator github": {in: config.Integrations{GitHub: githubProvisioned},
-			kind: "github", managed: true, want: external},
-		"operator slack": {in: config.Integrations{Slack: &config.Slack{}},
-			kind: "slack", managed: true, want: external},
-		"operator slack with its token": {in: config.Integrations{Slack: slackToken},
-			kind: "slack", managed: true, want: engine},
 	} {
 		c := &config.Company{Integrations: tc.in}
-		if got := c.SeatCredentialMode(tc.kind, tc.managed); got != tc.want {
+		if got := c.SeatCredentialMode(tc.kind); got != tc.want {
 			t.Errorf("%s: %s, want %s", name, got, tc.want)
 		}
 	}
-	if got := (*config.Company)(nil).SeatCredentialMode("github", false); got != external {
+	if got := (*config.Company)(nil).SeatCredentialMode("slack"); got != external {
 		t.Errorf("no company: %s, want external", got)
 	}
 }

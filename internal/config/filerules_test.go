@@ -97,7 +97,7 @@ units:
 //
 // An executor box is given each listed server the company declares, and an
 // entry naming none gives it nothing but a log line on every launch. A vendor's
-// name is no exception: the engine reads a seat's `mcp_env.github` without a
+// name is no exception: the engine reads a seat's `mcp_env.jira` without a
 // server, but a box is only ever given a declared one. A server turned off is
 // declared, so listing it stays legal.
 //
@@ -108,7 +108,7 @@ func TestABoxEntryNamingNoServerIsRefused(t *testing.T) {
 
 	for _, tc := range []struct{ name, entry, path string }{
 		{"a misspelt server", "trakcer", "roles[0].sandbox.mcp.servers[1]"},
-		{"a vendor block's name", org.MCPEnvGitHub, "roles[0].sandbox.mcp.servers[1]"},
+		{"a vendor block's name", org.MCPEnvJira, "roles[0].sandbox.mcp.servers[1]"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -551,9 +551,9 @@ roles:
 // The rule above is a strictness, and a strictness that is one name too wide
 // refuses documents the engine runs perfectly — which is a worse failure than
 // the silence it was written to end, because it happens at boot, to a
-// configuration somebody already deployed. Six blocks are read by the ENGINE
-// directly rather than through `mcp_servers`: a company using the GitHub App for
-// reconciliation alone declares no GitHub one.
+// configuration somebody already deployed. Three blocks are read by the ENGINE
+// directly rather than through `mcp_servers`: a company whose agents work in Jira
+// through the engine's own tools declares no Jira one.
 func TestTheVendorBlocksTheEngineReadsNeedNoServer(t *testing.T) {
 	t.Parallel()
 
@@ -597,8 +597,7 @@ func TestEveryBlockAVendorReadsIsInTheTable(t *testing.T) {
 	// that catches an omission: grep `MCPEnv[` across internal/ and every
 	// key is one of these.
 	for _, block := range []string{
-		org.MCPEnvAtlassian, org.MCPEnvConfluence,
-		org.MCPEnvGitHub, org.MCPEnvJira,
+		org.MCPEnvAtlassian, org.MCPEnvConfluence, org.MCPEnvJira,
 	} {
 		if !slices.Contains(table, block) {
 			t.Errorf("%q is read by a vendor package and is not in the table, "+
@@ -608,8 +607,8 @@ func TestEveryBlockAVendorReadsIsInTheTable(t *testing.T) {
 	}
 	// AND NOTHING ELSE IS IN IT. A block in the table that nothing reads is
 	// a hole in the rule: it admits a key that is as inert as any typo.
-	if len(table) != 4 {
-		t.Errorf("the table holds %d blocks, want the four the engine reads: %v",
+	if len(table) != 3 {
+		t.Errorf("the table holds %d blocks, want the three the engine reads: %v",
 			len(table), table)
 	}
 }

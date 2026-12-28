@@ -9,6 +9,7 @@ import {
   OTHER_SETTINGS,
   SETTING_GROUPS,
   settingCard,
+  settingCards,
   settingCounts,
   settingLabel,
   settingUnit,
@@ -67,14 +68,30 @@ describe("the names of the settings", () => {
       "node.shoe_size",
     ]);
   });
+
+  // Mutations: keep a card with nothing on it; draw them in the order they came.
+  test("are drawn in the page's order, on no card that has none of them", () => {
+    const paths = ["node.shoe_size", "stream.event_retention_hours", "stream.replicas", "node.id"];
+    expect(settingCards(paths).map(({ title, paths }) => [title, ...paths])).toEqual([
+      ["Node", "node.id"],
+      ["Broker", "stream.replicas", "stream.event_retention_hours"],
+      [OTHER_SETTINGS, "node.shoe_size"],
+    ]);
+  });
 });
 
 describe("a value in words", () => {
-  // THE UNIT IS THE ENGINE'S, at the end of the setting's name.
+  // THE UNIT IS THE ENGINE'S, at the end of the setting's name. A size that nobody chose is said to a
+  // tenth, never more than there is.
+  // Mutations: round such a size up, or say it as the round one beside it.
   test("is said in the unit that its setting is in", () => {
     for (const [path, value, words] of [
       ["stream.store_max_bytes", 10 * 1024 ** 3, "10 GiB"],
       ["stream.store_max_bytes", 1536 * 1024 ** 2, "1.5 GiB"],
+      ["stream.pages_log_max_bytes", 13_743_895_347, "12.8 GiB"],
+      ["stream.pages_log_max_bytes", 13_743_895_346, "12.7 GiB"],
+      ["stream.pages_log_max_bytes", 10 * 1024 ** 3 + 1, "10.0 GiB"],
+      ["stream.pages_log_max_bytes", 1025, "1,025 bytes"],
       ["node.boxes.max_memory_mib", 6144, "6 GiB"],
       ["logging.file.max_size_mb", 100, "100 MiB"],
       ["api.port", 18080, "18080"],
@@ -142,6 +159,7 @@ test("what gives a setting is said with the flag or the variable, and one that n
     from("file"),
     from("flag", "-node"),
     from("environment", "CREWLET_NODE_ID"),
+    from("fleet"),
     from("default"),
     sourceWords(undefined),
     from("console"),
@@ -149,6 +167,7 @@ test("what gives a setting is said with the flag or the variable, and one that n
     "Node configuration file",
     "Command line (-node)",
     "Environment (CREWLET_NODE_ID)",
+    "Set for all nodes",
     "Default",
     "Default",
     "console",

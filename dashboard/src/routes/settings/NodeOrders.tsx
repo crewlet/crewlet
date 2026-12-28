@@ -66,11 +66,7 @@ const MODE_WORDS: Record<(typeof NODE_MODES)[number], { label: string; descripti
   normal: { label: "Normal", description: "Out of a mode its command line names." },
   maintenance: {
     label: "Maintenance",
-    description: "Runs no agent and writes nothing, so a log’s limits can change.",
-  },
-  seal: {
-    label: "Seal",
-    description: "Maintenance that can’t change a limit either: the second restart of a window.",
+    description: "Runs no agent and writes nothing, for moving the company’s files.",
   },
 };
 
@@ -109,18 +105,17 @@ export interface Refused {
   forceable: boolean;
 }
 
-export function refusedBy(err: unknown): Refused {
+/** What to do about an order to a node that no answer came to. */
+const MAYBE_TAKEN = "The node may be doing it: look at the list of nodes before asking again.";
+
+/** Why what was asked for isn't done. `lost` is what to do where no answer came to it. */
+export function refusedBy(err: unknown, lost = MAYBE_TAKEN): Refused {
   if (!(err instanceof RestError) || err.fault) {
     return { code: "", words: refusalText(err), hint: "", forceable: false };
   }
-  // NOT THE ENGINE'S ANSWER, or none at all: the order may have reached the node.
+  // NOT THE ENGINE'S ANSWER, or none at all: what was asked for may have reached the engine.
   if (err.unanswered) {
-    return {
-      code: "",
-      words: refusalText(err),
-      hint: "The node may be doing it: look at the list of nodes before asking again.",
-      forceable: false,
-    };
+    return { code: "", words: refusalText(err), hint: lost, forceable: false };
   }
   const { actions } = err.body;
   return {

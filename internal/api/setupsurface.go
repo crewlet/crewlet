@@ -11,6 +11,7 @@ import (
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/engine"
 	"github.com/crewlet/crewlet/internal/fleetsecrets"
+	"github.com/crewlet/crewlet/internal/module/connection"
 	"github.com/crewlet/crewlet/internal/secrets"
 	"github.com/crewlet/crewlet/internal/slack"
 )
@@ -55,7 +56,7 @@ func NewSetupSurface(boot *config.Bootstrap, e *engine.Engine, configSurface *co
 		// WHAT EACH AGENT MAY DO AT EACH VENDOR: the Agents tab's answer,
 		// plan and sync, over the engine's own plan, ledger and lease, and
 		// each agent's Slack install link.
-		Access: e.SeatAccessAPI(configSurface.FleetCompany, configSurface.Managed).
+		Access: e.SeatAccessAPI(configSurface.FleetCompany).
 			UseSlackInstalls(slackInstallLink(installs), slack.AwaitsInstall),
 		// THIS NODE'S resolution chain, so a requirement can say whether
 		// a ${VAR} actually resolved rather than only whether somebody
@@ -87,8 +88,9 @@ func NewSetupSurface(boot *config.Bootstrap, e *engine.Engine, configSurface *co
 		Status: status,
 		// AND THE CHECK A PERSON CAN MAKE BEFORE ANY OF THAT: one
 		// read-only identity call per vendor, with a credential typed and
-		// not yet stored.
-		Probes: engine.SetupProbes(), Drawers: engine.SetupDrawers(), Asks: e.ModuleAsker,
+		// not yet stored, and what an installed module asks for its own.
+		Probes: engine.SetupProbes(), Drawers: engine.SetupDrawers(),
+		Means: connection.Means{Asker: e.ModuleAsker, SignedIn: e.ModuleSignIn},
 		// WHICH SLACK APP EACH AGENT IS. Named nowhere in the company
 		// document, because the app is what issues the token; the
 		// running transport learned it from Slack when it wired the
@@ -97,13 +99,9 @@ func NewSetupSurface(boot *config.Bootstrap, e *engine.Engine, configSurface *co
 		// AN INTEGRATION'S CONSENT GRANT, signed in by a person at the
 		// vendor and kept by the engine (ADR-0178).
 		Consents: consentSignIns{e: e},
-		// ONE AGENT'S OWN GITHUB APP, which is the one thing here a
-		// reconcile loop cannot do alone: an app is created by POSTing a
-		// manifest from a page carrying the operator's own GitHub session.
-		// The state ties the browser that comes back to the seat that
-		// started and to who started it, sealed under the SAME keyring
-		// every node holds, so a fleet where the two halves land on
-		// different nodes still agrees.
+		// A TRIP TO A MODULE'S APP: the state ties the browser that comes back
+		// to who started it, sealed under the SAME keyring every node holds, so
+		// a fleet where the two halves land on different nodes still agrees.
 		StateCipher: cipher,
 		// And the fleet's claim registry SPENDS each state, so a link that
 		// reached a log or a browser history cannot be presented a second

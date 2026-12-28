@@ -337,6 +337,10 @@ providers:
                                      #   copilot only, refused on every other harness, and
                                      #   while a seat that can launch on the entry has no
                                      #   turn cap). See "Workflows"
+      auto_mode: false               # optional: the harness's own auto mode in its executor
+                                     #   runs, which refuses a step nobody asked for or
+                                     #   allowed (default off: every step is taken unasked;
+                                     #   claude-code only). See "Auto mode"
       run_in: ""                     # where a seat's executor runs on this entry (a harness
                                      #   with a runner only): direct | container | kubernetes. Empty
                                      #   = providers.sandbox.default_run_in — see "Where the
@@ -626,6 +630,73 @@ of 6 with four agents at work, 23,055 of 25,105).
 | `kimi-code` | `AgentSwarm` | off: left out of the run's agent profile and posted as the session's `disabled_tools`, so a continued session with swarm mode on has none either |
 | `muse-code` | `workflow` | **still offered**, whatever the field says: its agents' requests are charged and counted |
 | the others | none | |
+
+### Auto mode
+
+`auto_mode: true` on an entry has its executor runs work in Claude Code's
+[auto mode](https://code.claude.com/docs/en/permission-modes#eliminate-prompts-with-auto-mode):
+before a step that reaches past reading and the checkout's own files, a model of
+Anthropic's reads the conversation, and refuses a step that nobody asked for or
+allowed. A sub-agent's steps are reviewed like the run's own, whatever
+`permissionMode` its definition sets. It is **off unless turned on**: a run then takes
+every step unasked, and its [cell](code-sandbox.md#where-a-run-happens) is what bounds
+it. To turn it on for one seat, give it an entry of its own. In the dashboard it is a
+switch on the model's Limits
+([Settings › Models & Fleets](#managing-models-from-the-dashboard)). Every other harness
+refuses the field, an admission rule like `effort`'s.
+
+**Whose words count.** Nobody types to a run, so its reviewer is told who its user is
+([ADR-4048](../../adr/4048-a-harness-that-reviews-its-agents-steps-is-told-whose-words-count.md)):
+
+| Asked for or allowed | Neither |
+|---|---|
+| what a person wrote in the run's conversation: whoever the work is for, whoever leads the seat, an administrator | what an agent, an outsider or anybody else wrote there, or a credential that holds no seat |
+| that person's answer to a question of the run's, or their note once a later message carries it | their note while the run works, and whatever a tool, a file or a page says |
+| a [schedule's](scheduling.md) task | a follow-up the seat set itself |
+| what the seat's `goal`, `responsibilities` and `behavioral_guidelines` or the company's `policies` name | what they cover only in general |
+
+What those people or those rules forbid is refused.
+
+**A refused step is told to the agent**, which goes on without it or
+[asks](code-sandbox.md#mid-run-clarification-ask_and_wait) one of those people for that
+very step: their yes lets it through. The third refused in a row Claude Code puts to a
+person itself ([What the harness itself asks](code-sandbox.md#what-the-harness-itself-asks)).
+The run's report names each step it was refused, and apart from those each one its
+reviewer gave no verdict on.
+
+**Some steps are taken without a review**: a call of Crewlet's own tools, or one that
+waits for [approval](../guides/tools-and-mcp.md#setting-each-tools-level), both the
+engine's to decide, and a step a person allowed when Claude Code asked about it. In a
+`container` or `kubernetes` box the reviewer lets the run install, change and delete what
+it likes there, and holds back what leaves it: a push, an upload, a message, a secret
+shown outside. The code hosts the seat is signed in to are named as the company's own. On
+`direct` the reviewer's own rules for a person's machine hold.
+
+**Where nothing can review it, the run takes every step unasked**, and its report says
+so and why:
+
+- a Claude Code older than 2.1.345, or a model or a setting that has no auto mode, which
+  Claude Code is asked before the run starts;
+- a gateway in front of the model that
+  [passes no review on](https://code.claude.com/docs/en/auto-mode-classifier-billing#make-the-session-eligible),
+  which shows at the first step it refuses. Until 16 February 2027 Claude Code then asks a
+  model itself, on the entry's bill: Claude Sonnet 5, or the run's own model where the
+  gateway serves no Sonnet 5. So until then only a run whose `env` turns such requests off
+  (`CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC`) goes unreviewed.
+
+**A review that is only down is waited for.** A step it gives no verdict on is refused, and
+the agent may try it again; after
+[ten answers without a verdict](https://code.claude.com/docs/en/errors#the-server-returned-no-safety-verdict)
+Claude Code ends the run, which fails saying so.
+
+**It checks the agent's judgement; it is no wall.** A model decides, so it can refuse
+what was asked for and miss what was not. What a run must never reach belongs outside its
+box, and a tool that must wait for a person at [Needs approval](../guides/tools-and-mcp.md#setting-each-tools-level).
+A rule of the company's goes where its seats read it, in `policies` or
+`behavioral_guidelines`. Claude Code's
+[own rules for its reviewer](https://code.claude.com/docs/en/auto-mode-config) are read
+beside Crewlet's from the box home's `~/.claude/settings.json`, which a
+[setup step](code-sandbox.md#setup-steps--provisioning-the-box) writes.
 
 ---
 
@@ -975,7 +1046,7 @@ other MCP server — the home's, a project's or a plugin's — starts beside it
 |---|---|---|
 | `claude-code` | `WebFetch`, `WebSearch` (`--tools` names the tools that exist; `--allowedTools` lets them run) | `--setting-sources ""`, so no settings file adds hooks, permissions, MCP servers or plugins; `CLAUDE_CODE_DISABLE_CLAUDE_MDS` and `CLAUDE_CODE_DISABLE_AUTO_MEMORY` (`isolation_env`) keep the `CLAUDE.md` family and auto-memory out (the `.git` file does not stop that walk). `--strict-mcp-config` (only `--mcp-config`'s servers: none on a text function, the seat's on a run with tools), `--disable-slash-commands`, `--no-session-persistence`. `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC` stops every connection not the call's own; `CLAUDE_CODE_DISABLE_GIT_INSTRUCTIONS` drops the repository status. A machine-wide managed settings file (administrator-writable) still applies |
 | `codex` | web search, and [what no switch removes](#the-harnesss-own-tools-denied): `apply_patch`, which `--sandbox read-only` keeps from writing anything, `exec` and `wait` among it | the walk stopped at the call's directory, by the `.git` file there and `project_root_markers=[]`; skills, rules and hooks off; connectors, plugins and memories set off (their effect not observable on an API-key run of 0.171.0); the shell, `view_image`, the goal, sub-agent, `sleep` and `request_user_input` tools off; `--ignore-user-config` (no `config.toml` or declared MCP server is read); `--ephemeral` on a text function, and `CODEX_SQLITE_HOME` in the call's own directory. A run with tools drops `--ephemeral`, since its session file is the record of its requests; the sessions directory is volatile |
-| `qwen-code` | `web_fetch` (`web_search` only where a DashScope search backend is configured) | `tools.core` allows the web tools and `permissions.deny` names every other tool 0.28.4 registers, and `prune_tool_result`, which 0.31.1 offered beside them; memory extraction, chat recording, usage statistics, skills, hooks and the harness's retry rounds off. `--allowed-mcp-server-names crewlet` on every call, so no MCP server but the engine's starts, a home extension's included. The `.git` file does not stop its `.env` walk, so the call's directory holds its own `.qwen/.env` |
+| `qwen-code` | `web_fetch` (`web_search` only where a DashScope search backend is configured), and `get_context_remaining` from 0.33.1 on | `tools.core` allows the web tools and `permissions.deny` names every other tool 0.28.4 registers, and `prune_tool_result`, which 0.31.1 offered beside them; memory extraction, chat recording, usage statistics, skills, hooks and the harness's retry rounds off. `--allowed-mcp-server-names crewlet` on every call, so no MCP server but the engine's starts, a home extension's included. The `.git` file does not stop its `.env` walk, so the call's directory holds its own `.qwen/.env` |
 | `opencode` | `websearch`, and [the engine's fetch](#a-phases-web-reaches-the-public-internet) | `OPENCODE_CONFIG_PROJECT_DISABLE` (`isolation_env`) switches off the project configuration walk, and `OPENCODE_CONFIG_DIR` points into the call's directory, where the policy is seeded — see [Tool calls on this host](#tool-calls-on-this-host). The managed configuration (`/etc/opencode` on Linux), administrator-writable, still applies |
 | `copilot` | `web_fetch` (`--available-tools`, its URLs allowed by `--allow-all-urls`; the 1.0.129 bundle lists a `web_search` among its GitHub server's tools on a GitHub sign-in, not measured) | The `.git` file ends the walk for instruction files, hooks and repository settings (measured on 1.0.129). Custom-agent discovery walks past it to the enclosing repository's root; none reaches a request, since the task tool that lists them is unavailable. `--disable-client-telemetry`, and `COPILOT_AUTO_UPDATE=false` |
 | `grok` | `WebSearch` (`--tools`; every other tool 2.0.15 offers denied by the name it offers it under, but the five `--disallowed-tools` refuses as names, which the allowlist alone hides; 2.0.15 ships no fetch) | No `--trust` on a text call, so it loads no project file. A call starts with nothing from its home that the profile does not write, but the login: the daemon's state and sessions, the runtime it unpacks, the bundled skills, the instruction files, rules, skills, commands, agents, workflows, hooks and `hooks-paths` under `.grok`, `.agents`, `.claude` and `.cursor`, the home's bash start files and `.grok/models_cache.json` are pruned every generation, and the home's `config.toml` turns the other vendors' sources off, each cell `sessions` included. Background workflows, the turn-summary request and cross-session memory off |
@@ -1875,7 +1946,7 @@ So every profile **denies the harness's shell and file tools** wherever the vend
 
 The shell is the one that matters: the seat's home and environment are isolated, the filesystem is not, and a harness with a shell reads whatever the engine user can read. Every built-in profile ends with the web tools and nothing else ([which ones, per harness](#isolation-the-part-that-actually-matters)). A vendor with no such switch is declared `local_tools: vendor-default` with a note naming the missing switch, and `crewlet llm doctor` **measures** the stance rather than trusting it (see [Operating it](#operating-it)).
 
-**The rule is what a tool can reach.** A phase on the engine host is offered nothing that can reach that host: nothing that starts a program there, writes or returns a file, or opens a connection beside the web tools the phase was given. A tool of the harness's own that breaks it is switched off, by the vendor's allowlist where there is one. A tool inside it that no switch removes is a **leftover**, and the profile names it with its reason (`host_tools`), which `crewlet llm doctor` prints:
+**The rule is what a tool can reach.** A phase on the engine host is offered nothing that can reach that host: nothing that starts a program there, writes or returns a file, or opens a connection beside the web tools the phase was given. A tool of the harness's own that breaks it is switched off, by the vendor's allowlist where there is one. A tool inside it that stays on offer is a **leftover**, and the profile names it with its reason (`host_tools`), which `crewlet llm doctor` prints:
 
 | Profile | Leftovers |
 |---|---|
@@ -1884,6 +1955,7 @@ The shell is the one that matters: the seat's home and environment are isolated,
 | `antigravity-cli` | `call_mcp_tool`, `list_resources`, `read_resource`: how it reaches the `crewlet` server. `manage_task`: lists and stops background tasks, which nothing here starts; the hook refuses it as well |
 | `grok` | `GetMcpTools`, `CallMcpTool`: how it reaches the `crewlet` server. `session_title`: the form its title request is answered in |
 | `kimi-code` | `select_tools`: loads a tool the agent file lists, and refuses any other |
+| `qwen-code` | `get_context_remaining`, from 0.33.1 on: says how full the call's own context window is, and reaches nothing else |
 
 Every other profile has none. Each harness's newest release is held to its profile's statement [every day](#harness-flags-drift--and-thats-a-config-edit-not-a-release), in every kind of call a phase makes, so a tool a release adds is found that day. The check runs on a stand-in model, so a tool the vendor switches on from its own side, by account or by model, never shows up in it.
 
@@ -3250,7 +3322,7 @@ removes a field.
 | `host_credential_paths` | Where the harness keeps its login in a person's own home, for `-from-host`: each names a file, under a file name `credential_paths` also has, because an adopted file is kept under its name and a seat is seeded only with those names. |
 | `local_tools` | The profile's stance on the harness's own tools: `denied` or `vendor-default`. |
 | `local_tools_note` | Why a `vendor-default` stance is one. |
-| `host_tools` | `{web, fetch, leftovers: [{names, why}]}`: every tool of the harness's own a call on the engine host may be offered, its web tools and what no switch removes, each with why it may stay ([the rule](#the-harnesss-own-tools-denied)). `fetch` is what keeps its web fetch to the public internet, `proxied`, `refused` or `engine` ([what each means](#a-phases-web-reaches-the-public-internet)); say `proxied` only of a harness that sends a loopback address through its proxy too. The doctor prints the leftovers. It states and switches nothing: an override that changes what a call is offered states that here too. |
+| `host_tools` | `{web, fetch, leftovers: [{names, why}]}`: every tool of the harness's own a call on the engine host may be offered, its web tools and its leftovers, each of these with why it may stay ([the rule](#the-harnesss-own-tools-denied)). `fetch` is what keeps its web fetch to the public internet, `proxied`, `refused` or `engine` ([what each means](#a-phases-web-reaches-the-public-internet)); say `proxied` only of a harness that sends a loopback address through its proxy too. The doctor prints the leftovers. It states and switches nothing: an override that changes what a call is offered states that here too. |
 | `host_settings` | `{files, whole}`: the settings files of the machine's administrator, which the harness reads beside its entry's `env`: absolute paths or patterns, lowest first (`claude-code`'s managed settings, `qwen-code`'s system settings). The engine's proxy lets a call reach [the addresses they name](#a-phases-web-reaches-the-public-internet): those in each file's `env`, and with `whole` those anywhere in it. |
 | `web_tools` | The entry's stance on the harness's own web tools: `allowed` (the default, and every seat's), `denied` or `search`. `denied` runs the harness through `web_denial`, and is refused on a profile that has none unless it sets `no_web_tools`; `search` is Ask Crewlet's search run through `web_search`, set by the engine and never by an entry. |
 | `web_tools_note` | How the profile's web denial was measured, or why it has none. |
@@ -3320,9 +3392,9 @@ made with the harness and adopted with `-from-host`; Claude Code's headless toke
 providers; Codex's device code. Qwen Code takes its key and its OpenAI-compatible endpoint. The
 effort control offers the harness's own levels, or says why it has none
 ([Reasoning effort](#reasoning-effort)). A harness with no box runner says it runs a seat's turns on
-the host; the web tools switch and Ask Crewlet are offered only where the engine allows them. A
-`custom` harness is written in Configuration, since it needs its own profile. The wizard's knowledge
-of each harness is held to its profile by
+the host; the web tools switch, the [auto mode](#auto-mode) switch and Ask Crewlet are offered only
+where the engine allows them. A `custom` harness is written in Configuration, since it needs its own
+profile. The wizard's knowledge of each harness is held to its profile and the engine's rules by
 `internal/config.TestTheModelsScreenKnowsEveryHarnessAsItsProfileReads`.
 
 A seat's field is written as one model or one fleet, never a chain: a fallback it named is dropped,

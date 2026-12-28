@@ -124,6 +124,55 @@ func TestAProductIsHeldToWhatItRestsOn(t *testing.T) {
 	}
 }
 
+// A PRODUCT NOBODY CONNECTED IS FOUND BY ITS NAME, on the one connection it can rest on. Where
+// there are several a person says which, and a name that means something else keeps its own.
+//
+// Mutations: take the first of several; offer one that is connected under another name; let a
+// product have an installed module's name.
+func TestAProductIsFoundByItsName(t *testing.T) {
+	t.Parallel()
+	const suite, eu = "  suite: {settings: {account: acme}}\n", "  suite_eu: {module: suite, settings: {account: acme-eu}}\n"
+	for name, tc := range map[string]struct {
+		rest    string
+		offered []string
+		at      []string // what suite_ads can rest on
+	}{
+		"its module isn't connected":    {"", nil, nil},
+		"at its module":                 {suite, []string{"suite_mail", "suite_ads"}, []string{"suite"}},
+		"under the module's other name": {eu, []string{"suite_mail", "suite_ads"}, []string{"suite_eu"}},
+		"at either of two":              {suite + eu, nil, []string{"suite", "suite_eu"}},
+		"at the one that has none yet":  {suite + eu + "  ads: {base: suite, product: suite_ads}\n", []string{"suite_ads"}, []string{"suite_eu"}},
+		"connected":                     {suite + "  suite_ads: {base: suite}\n", []string{"suite_mail"}, nil},
+		"connected as something else":   {suite + "  ads: {base: suite, product: suite_ads}\n", []string{"suite_mail"}, nil},
+	} {
+		rest := ""
+		if tc.rest != "" {
+			rest = "integrations:\n" + tc.rest
+		}
+		c := acmeSuite(t, rest)
+		if got := c.Offered(); !slices.Equal(got, tc.offered) {
+			t.Errorf("%s: it offers %q, want %q", name, got, tc.offered)
+		}
+		if got := c.Offering("suite_ads"); !slices.Equal(got, tc.at) {
+			t.Errorf("%s: suite_ads can rest on %q, want %q", name, got, tc.at)
+		}
+		for _, product := range tc.offered {
+			conn, made := c.Connection(product)
+			if of := c.ConnectionOf(product); made || !slices.Equal(c.Offering(product), []string{conn.Base}) || of != (module.Ref{Installed: "suite", Product: product}) {
+				t.Errorf("%s: %s would be %+v, to %+v (made: %v)", name, product, conn, of, made)
+			}
+			if err := c.CanConnect(product, conn); err != nil {
+				t.Errorf("%s: %s is offered and can't be made: %v", name, product, err)
+			}
+		}
+	}
+	taken := acmeSuite(t, "integrations:\n"+suite)
+	taken.Modules["suite_ads"] = taken.Modules["desk"]
+	if conn, _ := taken.Connection("suite_ads"); conn.Base != "" || !slices.Equal(taken.Offered(), []string{"suite_mail"}) {
+		t.Errorf("under an installed module's name it is %+v, of %q", conn, taken.Offered())
+	}
+}
+
 // A NEW VERSION IS FITTED TO THE PRODUCTS TOO: what it asks at one of them is asked for,
 // and an answer it no longer takes there goes.
 func TestAnUpdateIsFittedToTheProducts(t *testing.T) {

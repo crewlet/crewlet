@@ -175,9 +175,9 @@
           "error": "pages: statelog: unavailable (log_full): the broker refused to store it",
           "reason": "log_full",
           "actions": [
-            "set_capacity"
+            "more_room"
           ],
-          "hint": "CREWLET_PAGES_LOG is full to its broker ceiling, past even the reserve kept there for gate records: raise its ceiling, which is the only thing that makes room for it. Then the same gesture under the same operation id finishes it, where a fresh one would write every log that already holds the record again"
+          "hint": "CREWLET_PAGES_LOG is full to its broker ceiling, past even the reserve kept there for gate records: raise its ceiling, the whole fleet's `stream.pages_log_max_bytes`, which is the only thing that makes room for it. Then the same gesture under the same operation id finishes it, where a fresh one would write every log that already holds the record again"
         },
         {
           "domain": "iam",
@@ -958,10 +958,10 @@
         "actions": [
           "wait"
         ],
-        "detail": "An eviction adds a record to the logs, and this node runs in seal mode, which adds nothing while a capacity window measures them. Run it once the fleet is back in normal mode (`crewlet run` without -mode).",
+        "detail": "An eviction adds a record to the logs, and this node runs in maintenance mode, which adds nothing while the company's files are moved to another store. Run it once the fleet is back in normal mode (`crewlet run` without -mode).",
         "error": "not_publishing",
-        "hint": "This node is in a capacity window and writes nothing to the logs until the fleet is restarted into normal mode; run the gesture again then.",
-        "message": "This node is in a capacity window and writes nothing to the logs, so nothing was judged or written. Run it again once the fleet is back in normal mode.",
+        "hint": "This node is in maintenance mode and writes nothing to the logs until it is restarted into normal mode; run the gesture again then.",
+        "message": "This node is in maintenance mode and writes nothing to the logs, so nothing was judged or written. Run it again once it is back in normal mode.",
         "node": "node-4",
         "op_id": "01a0c450-6c00-7fb3-8794-6f520465d51f.evict-node-4"
       }

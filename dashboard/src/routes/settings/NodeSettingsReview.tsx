@@ -11,7 +11,7 @@
  * and that is what is shown.
  */
 
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import {
   Button,
   Callout,
@@ -19,8 +19,6 @@ import {
   InlineCode,
   Skeleton,
   useToast,
-  type ChangeGroup,
-  type ChangeListRow,
   type ConsequenceItem,
 } from "@crewlethq/ui";
 import { ConfigWarnings, brings } from "~/components/ConfigWarnings.tsx";
@@ -28,22 +26,18 @@ import { ConfirmModal, Modal } from "~/components/Modal.tsx";
 import { NODE_ORDER_TIMEOUT_MS } from "~/contract/fleet.ts";
 import {
   SETTINGS_TRIAL_MS,
-  type NodeSettingInForce,
-  type NodeSettingMove,
   type NodeSettings,
   type NodeSettingsByHand,
   type NodeSettingsChanged,
   type SETTINGS_TRIERS,
 } from "~/contract/nodeSettings.ts";
-import { docsHref } from "~/lib/docsSite.ts";
 import { fmtSetting } from "~/lib/format.ts";
 import { awaySentence } from "~/lib/nodeAway.ts";
 import { addressAfter, patchOf, type AddressAfter, type Staged } from "~/lib/nodeSettingChange.ts";
-import { settingCard, settingLabel, settingWords } from "~/lib/nodeSettings.ts";
-import { useRest } from "~/lib/useRest.ts";
 import { pathSegment, rest, RestError } from "~/protocol/index.ts";
 import type { ConfigWarning, FleetAnswer } from "~/protocol/index.ts";
-import { OrderRefusal, orderWords, refusedBy, UNSPARED, type Refused } from "./NodeOrders.tsx";
+import { OrderRefusal, orderWords, UNSPARED, type Refused } from "./NodeOrders.tsx";
+import { moveGroups, refusedChange, useCheckedChange } from "./settingsChange.ts";
 
 type Trier = (typeof SETTINGS_TRIERS)[number];
 
@@ -78,22 +72,6 @@ async function change(
   return answer.body as NodeSettingsChanged;
 }
 
-/** The settings aren't the ones that a request named any more. */
-const movedOn = (err: unknown) => err instanceof RestError && err.code === "version_moved";
-
-/** The setting that a line of the engine's starts with, and a page of the docs that one names. */
-const SETTING_FIRST = /^[a-z_]+(?:\.[a-z0-9_]+)+(?=[ :])/gm;
-const DOCS_PAGE = /\bdocs\/[\w/-]+\.md(?:#[\w-]+)?/g;
-
-/** Why the node doesn't take a change, each setting by its name on the page and a page of the docs as a link. */
-function refusedChange(err: unknown): Refused {
-  const refused = refusedBy(err);
-  const words = refused.words
-    .replace(SETTING_FIRST, (path) => settingLabel(path))
-    .replace(DOCS_PAGE, (page) => `[its page](${docsHref(page)})`);
-  return { ...refused, words };
-}
-
 const TRIAL = fmtSetting(SETTINGS_TRIAL_MS / 1000);
 
 /** What the confirmation does, by what has the node try the changed file. */
@@ -119,30 +97,6 @@ function whatItDoes(answer: NodeSettingsChanged, fleet: FleetAnswer): string {
 /** The node as the fleet has it, or as one that runs nothing where it is down. */
 function nodeOf(id: string, fleet: FleetAnswer) {
   return fleet.nodes.find((n) => n.id === id) ?? { id, roles: [], in_flight: 0 };
-}
-
-/** One setting as it moves. One the file didn't give moves from its default, where that is known. */
-function moveRow(move: NodeSettingMove, inForce: readonly NodeSettingInForce[]): ChangeListRow {
-  const label = settingLabel(move.path);
-  const now = inForce.find((s) => s.path === move.path);
-  const before = move.before ?? (now?.from === "default" ? now.value : undefined);
-  const to = move.after === undefined ? "Default" : settingWords(move.path, move.after);
-  return before === undefined
-    ? { kind: "added", label, to }
-    : { kind: "changed", label, from: settingWords(move.path, before), to };
-}
-
-/** The settings as they move, by the card of the page that each is on. */
-function moveGroups(
-  moves: readonly NodeSettingMove[],
-  inForce: readonly NodeSettingInForce[],
-): ChangeGroup[] {
-  const cards = new Map<string, ChangeListRow[]>();
-  for (const move of moves) {
-    const card = settingCard(move.path);
-    cards.set(card, [...(cards.get(card) ?? []), moveRow(move, inForce)]);
-  }
-  return [...cards].map(([card, rows]) => ({ key: card, subject: card, subjectText: card, rows }));
 }
 
 /** What is said once the node took the change. */
@@ -184,22 +138,12 @@ export function NodeSettingsReview({
   const { tag } = says;
   const [opened] = useState(tag);
   const [how, setHow] = useState({ now: false, force: false });
-  const [busy, setBusy] = useState(false);
-  /** Why the changes weren't made, of the settings as they were read then: of others it says nothing. */
-  const [unmade, setUnmade] = useState<{ tag: string; err: unknown } | null>(null);
-  const check = useRest(
-    `${tag} ${how.force}`,
-    (signal) => change(says, staged, { check: true, force: how.force }, signal),
-    { refetchOnReconnect: false },
-  );
-
-  // THE CHECK SAYS THAT THE SETTINGS MOVED: they are read again, and what they are by then is
-  // checked. `asked` is the tag for which that was done and brought no other.
-  const stale = movedOn(check.error);
-  const [asked, setAsked] = useState("");
-  useEffect(() => {
-    if (stale) void reread().finally(() => setAsked(tag));
-  }, [stale, reread, tag]);
+  const { checked, checking, busy, err, make, again } = useCheckedChange({
+    tag,
+    how: String(how.force),
+    ask: (check, signal) => change(says, staged, check ? { check, force: how.force } : how, signal),
+    reread,
+  });
 
   const here = says.node === fleet.this_node;
   const after = (answer: NodeSettingsChanged): AddressAfter =>
@@ -207,31 +151,23 @@ export function NodeSettingsReview({
       ? addressAfter(answer.moves, says.effective, new URL(window.location.href))
       : { kind: "same" };
 
-  async function make() {
-    setBusy(true);
-    setUnmade(null);
-    try {
-      const answer = await change(says, staged, how);
-      toast.show({ variant: "success", ...madeWords(answer) });
-      onMade(answer, after(answer));
-    } catch (err) {
-      if (movedOn(err)) await reread();
-      setUnmade({ tag, err });
+  async function confirm() {
+    const made = await make();
+    if (made === null) {
       setHow((was) => ({ ...was, force: false }));
-    } finally {
-      setBusy(false);
+      return;
     }
+    toast.show({ variant: "success", ...madeWords(made) });
+    onMade(made, after(made));
   }
 
-  const checking = check.loading || (stale && asked !== tag);
-  const err = unmade?.tag === tag ? unmade.err : checking ? null : check.error;
   const why = err ? refusedChange(err) : null;
   const theirs = err instanceof RestError ? (err.body.change as NodeSettingsByHand) : undefined;
-  if (theirs || (says.refusal?.by_hand && !check.data)) {
+  if (theirs || (says.refusal?.by_hand && !checked)) {
     return <ByHand says={says} change={theirs} why={why} onClose={onClose} />;
   }
 
-  const answer = check.data?.changed ? check.data : null;
+  const answer = checked?.changed ? checked : null;
   const items: ConsequenceItem[] = [];
   if (answer?.needs_keeping) {
     items.push({
@@ -265,14 +201,17 @@ export function NodeSettingsReview({
       tone: "danger",
       checked: how.force,
       onCheckedChange: (force) => {
-        setUnmade(null);
+        again();
         setHow({ ...how, force });
       },
       disabled: busy,
     });
   }
   const warnings = ((answer?.warnings ?? []) as ConfigWarning[]).filter((w) => w.introduced);
-  const groups = moveGroups(answer?.moves ?? [], says.effective);
+  // ONE THE FILE DIDN'T GIVE moves from its default, where that is known.
+  const byDefault = (path: string) =>
+    says.effective.find((s) => s.path === path && s.from === "default")?.value;
+  const groups = moveGroups(answer?.moves ?? [], byDefault, "Default");
   const state = answer
     ? { message: whatItDoes(answer, fleet) }
     : checking
@@ -280,7 +219,7 @@ export function NodeSettingsReview({
           message: "The node looks at the changes first.",
           held: "The node is looking at the changes.",
         }
-      : check.data
+      : checked
         ? { message: "The file holds all of this already.", held: "Nothing would change." }
         : { message: "Nothing is changed yet.", held: "The node doesn’t take these changes." };
   return (
@@ -298,7 +237,7 @@ export function NodeSettingsReview({
       confirmDisabledReason={state.held}
       submitting={busy}
       busyReason="Waiting for the node to answer."
-      onConfirm={make}
+      onConfirm={confirm}
       onClose={onClose}
     >
       {checking && <Skeleton variant="text" rows={3} label="The node is looking at the changes" />}

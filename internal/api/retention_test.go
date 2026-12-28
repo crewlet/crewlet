@@ -53,35 +53,8 @@ type fakeStateLog struct {
 	generations map[string]uint32
 	asked       string
 
-	// capacity is the last resize asked for, which is where a case about
-	// who pressed it looks — and abandoned and excluded are who the last
-	// abandon and exclusion were handed.
-	capacity  engine.CapacityRequest
-	abandoned iam.Actor
-	excluded  iam.Actor
-	retired   iam.Actor
-
-	// confirmed is the operation the last abandon's confirmation named, and
-	// abandonErr what the engine answers it. abandonClears answers it as an
-	// abandonment from `opened`, which clears the window and answers none.
-	confirmed     string
-	abandonErr    error
-	abandonClears bool
-
-	// openWindows and unreadWindows are every window open on any log and
-	// every log whose window couldn't be read, as a gesture's answer names
-	// them.
-	openWindows   []coord.MaintenanceOperation
-	unreadWindows []string
-
-	// window is the operation the capacity status reads, with the
-	// acknowledgements and admissions beside it; a nil one is unread.
-	window     *coord.MaintenanceOperation
-	acks       []coord.MaintenanceAck
-	admissions []coord.Admission
-	// acksErr and admissionsErr are those two reads failing after the
-	// window answered, and retiredErr its retirement judgement.
-	acksErr, admissionsErr, retiredErr error
+	// retired is who the last retirement was handed.
+	retired iam.Actor
 
 	// unreadable is the broker's answer to a LIVE read of a stream's
 	// instant, nil while it answers.
@@ -96,9 +69,12 @@ type fakeStateLog struct {
 	// reanchored is the last reanchor asked for, and plan what it answers.
 	reanchored engine.ReanchorRequest
 	plan       statelog.ReanchorPlan
+	// emailStopped is what the reanchor says of the agents' email, also where it fails.
+	emailStopped bool
+	emailStood   bool
 
-	// gestureErr, where set, is what every capacity gesture, the reanchor and
-	// the maintenance status answer instead of their defaults.
+	// gestureErr, where set, is what a retirement and a reanchor answer
+	// instead of their defaults.
 	gestureErr error
 }
 
@@ -140,68 +116,18 @@ func (f *fakeStateLog) generationOf(stream string) (uint32, error) {
 }
 
 func (f *fakeStateLog) Reanchor(_ context.Context, req engine.ReanchorRequest) (
-	statelog.ReanchorPlan, error) {
+	engine.Reanchored, error) {
 
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.reanchored = req
 	if f.gestureErr != nil {
-		return statelog.ReanchorPlan{}, f.gestureErr
+		return engine.Reanchored{EmailStopped: f.emailStopped, EmailStoppedAlready: f.emailStood}, f.gestureErr
 	}
 	if f.plan.Generation == 0 {
-		return statelog.ReanchorPlan{}, errors.New("not exercised here")
+		return engine.Reanchored{}, errors.New("not exercised here")
 	}
-	return f.plan, nil
-}
-
-func (f *fakeStateLog) SetCapacity(_ context.Context, req engine.CapacityRequest) (
-	coord.MaintenanceOperation, error) {
-
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.capacity = req
-	if f.gestureErr != nil {
-		return coord.MaintenanceOperation{}, f.gestureErr
-	}
-	// THE REFUSAL A NODE IN NORMAL MODE GIVES, which [fakeStateLog.Mode] is.
-	return coord.MaintenanceOperation{}, &statelog.Telling{Say: "this node is " +
-		"publishing, so a capacity change can't run here"}
-}
-
-func (f *fakeStateLog) AbandonCapacity(_ context.Context, _, operationID string,
-	by iam.Actor) (coord.MaintenanceOperation, error) {
-
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.abandoned = by
-	f.confirmed = operationID
-	if f.abandonErr != nil {
-		return coord.MaintenanceOperation{Stream: "CREWLET_TRACKER_LOG",
-			OperationID: "capacity:open", Phase: coord.PhaseBaselined}, f.abandonErr
-	}
-	if f.gestureErr != nil {
-		return coord.MaintenanceOperation{}, f.gestureErr
-	}
-	if f.abandonClears {
-		return coord.MaintenanceOperation{}, nil
-	}
-	if f.window != nil {
-		// AN ABANDONMENT PAST `opened` answers the window it is carrying.
-		return *f.window, nil
-	}
-	return coord.MaintenanceOperation{}, errors.New("not exercised here")
-}
-
-func (f *fakeStateLog) ExcludeParticipant(_ context.Context, _, _ string,
-	by iam.Actor) (coord.MaintenanceOperation, error) {
-
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.excluded = by
-	if f.gestureErr != nil {
-		return coord.MaintenanceOperation{}, f.gestureErr
-	}
-	return coord.MaintenanceOperation{}, errors.New("not exercised here")
+	return engine.Reanchored{ReanchorPlan: f.plan, EmailStopped: f.emailStopped, EmailStoppedAlready: f.emailStood}, nil
 }
 
 func (f *fakeStateLog) RetireNode(_ context.Context, node string, by iam.Actor) (coord.NodeRetirement, error) {
@@ -214,39 +140,11 @@ func (f *fakeStateLog) RetireNode(_ context.Context, node string, by iam.Actor) 
 	return coord.NodeRetirement{NodeID: node, By: by.Name, ByKind: by.Kind, OperatorID: by.OperatorID}, nil
 }
 
-func (f *fakeStateLog) CapacityStatus(context.Context, string) (engine.CapacityState, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if f.gestureErr != nil {
-		return engine.CapacityState{}, f.gestureErr
-	}
-	if f.window == nil {
-		return engine.CapacityState{}, errors.New("not exercised here")
-	}
-	return engine.CapacityState{Op: *f.window, Found: true, Acks: f.acks,
-		AcksErr: f.acksErr, Admissions: f.admissions, AdmissionsErr: f.admissionsErr,
-		RetiredErr: f.retiredErr}, nil
-}
-
-func (f *fakeStateLog) CapacityAcks(context.Context, string) ([]coord.MaintenanceAck, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	return f.acks, f.acksErr
-}
-
-func (f *fakeStateLog) CapacityWindows(context.Context) ([]coord.MaintenanceOperation, []string) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	return f.openWindows, f.unreadWindows
-}
-
-func (f *fakeStateLog) Mode() statelog.MaintenanceMode { return statelog.ModeNormal }
-
 // ackApp mounts the retention routes over the two seams the ack needs.
 func ackApp(t *testing.T, register *fakeBackupRegister, log *fakeStateLog) *api.App {
 	t.Helper()
 	b := closedPosture()
-	return newApp(t, api.Options{Bootstrap: &b, Retention: register, Capacity: log})
+	return newApp(t, api.Options{Bootstrap: &b, Retention: register, StateLogs: log})
 }
 
 // postAck runs one authenticated acknowledgement.
@@ -261,94 +159,20 @@ func postAck(t *testing.T, a *api.App, path string) (int, map[string]any) {
 	return rec.Code, body
 }
 
-// A WINDOW THE STATUS READ IS ANSWERED, WHATEVER FAILED AFTER IT. The window is
-// read first and the acknowledgements and the admissions after it, and either
-// failing was answered as the window's own 503: "couldn't read whether a
-// capacity window is open" about a window the node had just read open. Each
-// part is said as unread beside the window, and nothing is formed from it.
-//
-// Mutation: answer a part's failure as the window's 503, or form a list from
-// the part that failed (the retirement judgement among them), and this fails.
-func TestAStatusAnswersTheWindowItReadAndNamesWhatItCouldNot(t *testing.T) {
-	t.Parallel()
-	for name, tc := range map[string]struct {
-		acksErr, admissionsErr, retiredErr error
-		unread, absent                     []string
-	}{
-		"acknowledgements": {acksErr: errors.New("store unreachable"),
-			unread: []string{"acks_unread"}, absent: []string{"acks", "restarts_missing",
-				"admissions_unread"}},
-		"admissions": {admissionsErr: errors.New("store unreachable"),
-			unread: []string{"admissions_unread"}, absent: []string{"admissions",
-				"admissions_blocking", "acks_unread"}},
-		// EVERY LIST WAIVES THE RETIRED, so none is formed from a judgement
-		// nobody could make, while both registers are still answered.
-		"retirements": {retiredErr: errors.New("store unreachable"),
-			unread: []string{"retired_unread"}, absent: []string{"restarts_missing",
-				"admissions_blocking", "acks_unread", "admissions_unread"}},
-	} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			log := &fakeStateLog{
-				window: &coord.MaintenanceOperation{
-					Stream: "CREWLET_TRACKER_LOG", OperationID: "capacity:open",
-					Phase: coord.PhaseOpened, Attempt: 1,
-					Participants: []string{"node-1", "node-2"},
-				},
-				acksErr: tc.acksErr, admissionsErr: tc.admissionsErr,
-				retiredErr: tc.retiredErr,
-			}
-			b := closedPosture()
-			a := newApp(t, api.Options{Bootstrap: &b, Retention: &fakeBackupRegister{},
-				Capacity: log, Nodes: &fakeNodeGate{}})
-			req := httptest.NewRequest(http.MethodGet,
-				"/worklet/retention/maintenance?stream=CREWLET_TRACKER_LOG", nil)
-			req.Header.Set("Authorization", "Bearer secret")
-			rec := httptest.NewRecorder()
-			a.ServeHTTP(rec, req)
-			if rec.Code != http.StatusOK {
-				t.Fatalf("a window read beside a part that failed answered %d: %s",
-					rec.Code, rec.Body)
-			}
-			var body map[string]any
-			if err := json.NewDecoder(rec.Body).Decode(&body); err != nil {
-				t.Fatal(err)
-			}
-			if body["open"] != true || body["operation"] == nil {
-				t.Errorf("the window read is not answered: %v", body)
-			}
-			for _, key := range tc.unread {
-				if body[key] != true {
-					t.Errorf("%s = %v, want true", key, body[key])
-				}
-			}
-			for _, key := range tc.absent {
-				if _, said := body[key]; said {
-					t.Errorf("the status answers %s = %v beside a part it couldn't read",
-						key, body[key])
-				}
-			}
-		})
-	}
-}
-
 // THE FLEET'S CONTROLS RECORD WHO PRESSED THEM: the eviction gate is handed
-// the caller whole, and a resize and a re-anchor name the caller's author and
-// the credential beside it — as do an abandon and an exclusion, which the
-// capacity window records against the gesture.
+// the caller whole, and a re-anchor and a retirement name the caller's author
+// and the credential beside it.
 //
 // The gate was handed nothing about its caller, so an eviction recorded this
-// node's own writer; a resize recorded one name, the credential's; and an
-// abandon and an exclusion recorded nobody, their caller said only in the
-// serving node's log. Mutation: hand any of them an empty party, or drop the
-// credential from the resize, and the matching half fails.
+// node's own writer. Mutation: hand any of them an empty party and the
+// matching half fails.
 func TestTheFleetControlsRecordWhoPressedThem(t *testing.T) {
 	t.Parallel()
 	gate := &fakeNodeGate{}
 	log := &fakeStateLog{}
 	b := closedPosture()
 	a := newApp(t, api.Options{Bootstrap: &b, Retention: &fakeBackupRegister{},
-		Capacity: log, Nodes: gate})
+		StateLogs: log, Nodes: gate})
 	want := iam.Actor{Name: "token:founder", Kind: iam.ActorOperator,
 		OperatorID: "token:founder"}
 
@@ -371,311 +195,15 @@ func TestTheFleetControlsRecordWhoPressedThem(t *testing.T) {
 		}
 	}
 
-	postAck(t, a, "/worklet/retention/capacity?stream=CREWLET_TRACKER_LOG"+
-		"&bytes=1048576&confirm=1048576")
-	if log.capacity.By != want.Name || log.capacity.OperatorID != want.OperatorID {
-		t.Errorf("the resize names %q through %q, want %q through %q",
-			log.capacity.By, log.capacity.OperatorID, want.Name, want.OperatorID)
-	}
-
 	postAck(t, a, "/worklet/retention/reanchor?stream=CREWLET_TRACKER_LOG"+
 		"&confirm=2031-04-02T03:00:00Z")
 	if log.reanchored.By != want {
 		t.Errorf("the reanchor was handed %+v, want %+v", log.reanchored.By, want)
 	}
 
-	postAck(t, a, "/worklet/retention/maintenance/abandon?stream=CREWLET_TRACKER_LOG"+
-		"&confirm=capacity:open")
-	if log.abandoned != want {
-		t.Errorf("the abandon was handed %+v, want %+v", log.abandoned, want)
-	}
-	postAck(t, a, "/worklet/retention/maintenance/exclude?stream=CREWLET_TRACKER_LOG"+
-		"&node=n1&confirm=n1")
-	if log.excluded != want {
-		t.Errorf("the exclusion was handed %+v, want %+v", log.excluded, want)
-	}
-	postAck(t, a, "/worklet/retention/maintenance/retire?node=n9&confirm=n9")
+	postAck(t, a, "/worklet/retention/retire?node=n9&confirm=n9")
 	if log.retired != want {
 		t.Errorf("the retirement was handed %+v, want %+v", log.retired, want)
-	}
-}
-
-// AN ABANDONMENT IS CONFIRMED BEFORE IT RUNS.
-//
-// ?confirm= repeats the open operation's id. The route refuses one that is
-// missing before the engine is asked, and answers the engine's refusal of one
-// naming another operation as the same refusal, carrying the operation that is
-// open, rather than as a refused capacity change. The CLI used to compare the
-// id after the abandonment had already run.
-//
-// Mutation: drop the missing-confirm check and the first half fails (the
-// engine is asked); map the mismatch through the generic refusal and the
-// second half fails.
-func TestAnAbandonmentIsConfirmedBeforeItRuns(t *testing.T) {
-	t.Parallel()
-	log := &fakeStateLog{}
-	b := closedPosture()
-	a := newApp(t, api.Options{Bootstrap: &b, Retention: &fakeBackupRegister{},
-		Capacity: log, Nodes: &fakeNodeGate{}})
-
-	code, body := postAck(t, a, "/worklet/retention/maintenance/abandon?stream=CREWLET_TRACKER_LOG")
-	if code != http.StatusBadRequest || body["error"] != "confirm_required" {
-		t.Fatalf("an abandonment with no confirmation answered %d %v, want 400 "+
-			"confirm_required", code, body)
-	}
-	// THE STATUS READ AS THE CLI TAKES IT, here and on a mismatch below: the
-	// CLI refuses one that names no log.
-	const status = "`crewlet retention maintenance status -stream CREWLET_TRACKER_LOG`"
-	if detail, _ := body["detail"].(string); !strings.Contains(detail, status) {
-		t.Errorf("the refusal %q doesn't name %s", detail, status)
-	}
-	if log.abandoned != (iam.Actor{}) {
-		t.Fatalf("the engine was asked to abandon with no confirmation: %+v", log.abandoned)
-	}
-
-	log.abandonErr = &engine.ConfirmMismatchError{Stream: "CREWLET_TRACKER_LOG",
-		Open: "capacity:open", Named: "capacity:other"}
-	code, body = postAck(t, a, "/worklet/retention/maintenance/abandon?stream=CREWLET_TRACKER_LOG"+
-		"&confirm=capacity:other")
-	if code != http.StatusBadRequest || body["error"] != "confirm_required" {
-		t.Fatalf("a confirmation naming another operation answered %d %v, want "+
-			"400 confirm_required", code, body)
-	}
-	if log.confirmed != "capacity:other" {
-		t.Errorf("the engine was handed confirmation %q, want the one sent", log.confirmed)
-	}
-	detail, _ := body["detail"].(string)
-	if !strings.Contains(detail, "capacity:open") || !strings.Contains(detail, status) {
-		t.Errorf("the refusal %q doesn't name the operation that is open and %s",
-			detail, status)
-	}
-	if op, _ := body["operation"].(map[string]any); op["operation_id"] != "capacity:open" {
-		t.Errorf("the refusal carries operation %v, want the open one", body["operation"])
-	}
-}
-
-// A BLOCKED OPERATION CARRIES ITS SENTENCE BESIDE ITS CODE, on every answer
-// that carries one.
-//
-// The operation's `blocked` is a code for scripts, and every client printed it
-// as the reason a window needed a person. Each answer carrying an operation
-// now carries `blocked_detail` beside it ([statelog.BlockedDetail]), so a
-// client shows the node's words and never has to make its own. An abandoned
-// window's sentence is decided by its seal, so every answer reads the window's
-// acknowledgements for it. Mutation: answer the bare record from the status or
-// from a gesture, or word a gesture's window without its acknowledgements, and
-// its half fails.
-func TestABlockedOperationCarriesItsSentenceBesideItsCode(t *testing.T) {
-	t.Parallel()
-	window := coord.MaintenanceOperation{
-		Stream: "CREWLET_TRACKER_LOG", OperationID: "capacity:open",
-		Phase: coord.PhaseSealing, Attempt: 1, TargetMaxBytes: 8 << 30,
-		Participants: []string{"node-1"}, Blocked: coord.BlockAbandoned,
-		AbandonedBy:       coord.MaintenanceParty{By: "ana.admin"},
-		WriteIncarnations: map[string]string{"node-1": "node-1:old"},
-	}
-	// THE SEAL HOLDS on these, so the sentence says one set-capacity closes
-	// the window, which only an answer that read them can say.
-	acks := []coord.MaintenanceAck{{Stream: "CREWLET_TRACKER_LOG", NodeID: "node-1",
-		OperationID: "capacity:open", Attempt: 1, Incarnation: "node-1:new", Mode: "seal"}}
-	log := &fakeStateLog{window: &window, acks: acks}
-	b := closedPosture()
-	a := newApp(t, api.Options{Bootstrap: &b, Retention: &fakeBackupRegister{},
-		Capacity: log, Nodes: &fakeNodeGate{}})
-	for name, req := range map[string]*http.Request{
-		"the status": httptest.NewRequest(http.MethodGet,
-			"/worklet/retention/maintenance?stream=CREWLET_TRACKER_LOG", nil),
-		"an abandonment": httptest.NewRequest(http.MethodPost,
-			"/worklet/retention/maintenance/abandon?stream=CREWLET_TRACKER_LOG&confirm=capacity:open", nil),
-	} {
-		req.Header.Set("Authorization", "Bearer secret")
-		rec := httptest.NewRecorder()
-		a.ServeHTTP(rec, req)
-		if rec.Code != http.StatusOK {
-			t.Fatalf("%s answered %d: %s", name, rec.Code, rec.Body)
-		}
-		var body struct {
-			Operation struct {
-				Blocked       string `json:"blocked"`
-				BlockedDetail string `json:"blocked_detail"`
-			} `json:"operation"`
-		}
-		if err := json.NewDecoder(rec.Body).Decode(&body); err != nil {
-			t.Fatal(err)
-		}
-		if body.Operation.Blocked != string(coord.BlockAbandoned) {
-			t.Errorf("%s's operation carries blocked %q, want the code for scripts",
-				name, body.Operation.Blocked)
-		}
-		if want := statelog.BlockedDetail(window, acks, nil); body.Operation.BlockedDetail != want ||
-			!strings.Contains(want, "waiting on no node") {
-			t.Errorf("%s's operation carries blocked_detail %q, want %q", name,
-				body.Operation.BlockedDetail, want)
-		}
-	}
-}
-
-// A WINDOW'S STATUS ANSWERS WHAT ITS NEXT STEP WAITS ON.
-//
-// At opened the next step is the baseline, which reads a restart into a
-// maintenance mode from every participant and the admissions, so that is what
-// the status names. The seal's list there named every node restarted before
-// the window as owing a seal restart the procedure hadn't asked for yet. Past
-// opened the seal is the next step and no step reads an admission again, so
-// the answer swaps; once it has sealed, nothing waits on a node.
-//
-// Mutation: answer the seal's list at every phase and the opened half fails;
-// answer the admissions at every phase and the baselined half fails.
-func TestAWindowsStatusAnswersWhatItsNextStepWaitsOn(t *testing.T) {
-	t.Parallel()
-	log := &fakeStateLog{
-		window: &coord.MaintenanceOperation{
-			Stream: "CREWLET_TRACKER_LOG", OperationID: "capacity:open",
-			Phase: coord.PhaseOpened, Attempt: 1,
-			Participants: []string{"node-1", "node-2", "node-3"},
-		},
-		acks: []coord.MaintenanceAck{
-			{Stream: "CREWLET_TRACKER_LOG", NodeID: "node-1", Incarnation: "node-1:2",
-				Mode: "maintenance"},
-		},
-		admissions: []coord.Admission{{NodeID: "node-3", Incarnation: "node-3:1"}},
-	}
-	b := closedPosture()
-	a := newApp(t, api.Options{Bootstrap: &b, Retention: &fakeBackupRegister{},
-		Capacity: log, Nodes: &fakeNodeGate{}})
-	read := func() map[string]any {
-		t.Helper()
-		req := httptest.NewRequest(http.MethodGet,
-			"/worklet/retention/maintenance?stream=CREWLET_TRACKER_LOG", nil)
-		req.Header.Set("Authorization", "Bearer secret")
-		rec := httptest.NewRecorder()
-		a.ServeHTTP(rec, req)
-		if rec.Code != http.StatusOK {
-			t.Fatalf("the status answered %d: %s", rec.Code, rec.Body)
-		}
-		var body map[string]any
-		if err := json.NewDecoder(rec.Body).Decode(&body); err != nil {
-			t.Fatal(err)
-		}
-		return body
-	}
-
-	opened := read()
-	if got := fmt.Sprint(opened["restarts_missing"]); got != "[node-2 node-3]" {
-		t.Errorf("restarts_missing at opened = %s, want node-2 and node-3", got)
-	}
-	if got := fmt.Sprint(opened["admissions_blocking"]); got != "[node-3]" {
-		t.Errorf("admissions_blocking at opened = %s, want node-3", got)
-	}
-	if _, said := opened["blocking"]; said {
-		t.Errorf("the status at opened names the seal's list: %v", opened["blocking"])
-	}
-
-	log.mu.Lock()
-	log.window.Phase = coord.PhaseBaselined
-	log.window.WriteIncarnations = map[string]string{"node-1": "node-1:2",
-		"node-2": "node-2:2", "node-3": "node-3:2"}
-	log.mu.Unlock()
-	baselined := read()
-	if blocking, _ := baselined["blocking"].(string); !strings.Contains(blocking, "node-2") {
-		t.Errorf("blocking past opened = %q, want the seal's list naming node-2", blocking)
-	}
-	if _, said := baselined["admissions_blocking"]; said {
-		t.Errorf("the status past opened names admissions no step reads: %v",
-			baselined["admissions_blocking"])
-	}
-	if _, said := baselined["restarts_missing"]; said {
-		t.Errorf("the status past opened names the baseline's list: %v",
-			baselined["restarts_missing"])
-	}
-
-	// AND ONCE IT HAS SEALED IT IS SEALED, whatever the nodes wrote since:
-	// the seal's rule applied to node-2 restarted again said "not sealed"
-	// under PHASE sealed, and nothing after the seal waits on a node.
-	// Mutation: judge sealed and confirmed by the seal's rule and this fails.
-	for _, phase := range []coord.MaintenancePhase{coord.PhaseSealed, coord.PhaseConfirmed} {
-		log.mu.Lock()
-		log.window.Phase = phase
-		log.mu.Unlock()
-		after := read()
-		if after["sealed"] != true {
-			t.Errorf("the status at %s says sealed is %v", phase, after["sealed"])
-		}
-		if blocking, said := after["blocking"]; said {
-			t.Errorf("the status at %s names the seal's list: %v", phase, blocking)
-		}
-	}
-}
-
-// A GESTURE THAT CLOSES A WINDOW NAMES EVERY WINDOW STILL OPEN, and every log
-// whose window couldn't be read.
-//
-// A node won't start in service while any log has a window open, or while it
-// can't read whether one has, and only the node can say which: the CLI told
-// an operator to restart in service whenever its own window closed, and with
-// a second log's window still open every node refused to boot. An abandonment
-// from `opened` clears its window, so it answers no operation, and the
-// windows beside it.
-//
-// Mutation: drop the windows from the answer and this fails.
-func TestAClosingGestureNamesTheWindowsStillOpen(t *testing.T) {
-	t.Parallel()
-	log := &fakeStateLog{
-		abandonClears: true,
-		openWindows: []coord.MaintenanceOperation{{
-			Stream: "CREWLET_PAGES_LOG", OperationID: "capacity:pages",
-			Phase: coord.PhaseApplied, TargetMaxBytes: 1 << 33,
-		}},
-		unreadWindows: []string{"CREWLET_CODE_LOG"},
-	}
-	b := closedPosture()
-	a := newApp(t, api.Options{Bootstrap: &b, Retention: &fakeBackupRegister{},
-		Capacity: log, Nodes: &fakeNodeGate{}})
-	code, body := postAck(t, a, "/worklet/retention/maintenance/abandon?"+
-		"stream=CREWLET_TRACKER_LOG&confirm=capacity:open")
-	if code != http.StatusOK {
-		t.Fatalf("the abandonment answered %d %v", code, body)
-	}
-	if op, said := body["operation"]; !said || op != nil {
-		t.Errorf("a cleared window answered operation %v, want none", op)
-	}
-	if got := fmt.Sprint(body["open_windows"]); got != "[map[operation_id:capacity:pages "+
-		"phase:applied stream:CREWLET_PAGES_LOG target_max_bytes:8.589934592e+09]]" {
-		t.Errorf("open_windows = %s, want the pages window", got)
-	}
-	if got := fmt.Sprint(body["unread_windows"]); got != "[CREWLET_CODE_LOG]" {
-		t.Errorf("unread_windows = %s, want the log nobody could read", got)
-	}
-}
-
-// A GESTURE'S ANSWER THAT COULDN'T JUDGE RETIREMENTS SAYS SO: the abandonment
-// landed, and the window it answers was read with no retirement judged, so
-// the answer carries retired_unread and a sentence naming nobody to restart,
-// never gone-x, whom an empty Retired would name.
-//
-// Mutation: answer the operation without the mark, and retired_unread is
-// absent.
-func TestAGestureAnswerSaysItCouldntJudgeRetirements(t *testing.T) {
-	t.Parallel()
-	log := &fakeStateLog{window: &coord.MaintenanceOperation{
-		Stream: "CREWLET_TRACKER_LOG", OperationID: "capacity:open", Phase: coord.PhaseSealing,
-		Attempt: 1, TargetMaxBytes: 1 << 33, Participants: []string{"gone-x", "node-00"},
-		Blocked: coord.BlockAbandoned, RetiredUnjudged: true,
-	}}
-	b := closedPosture()
-	a := newApp(t, api.Options{Bootstrap: &b, Retention: &fakeBackupRegister{},
-		Capacity: log, Nodes: &fakeNodeGate{}})
-	code, body := postAck(t, a, "/worklet/retention/maintenance/abandon?"+
-		"stream=CREWLET_TRACKER_LOG&confirm=capacity:open")
-	if code != http.StatusOK {
-		t.Fatalf("the abandonment answered %d %v", code, body)
-	}
-	op, _ := body["operation"].(map[string]any)
-	detail, _ := op["blocked_detail"].(string)
-	if op["retired_unread"] != true || strings.Contains(detail, "gone-x") ||
-		!strings.Contains(detail, "couldn't judge") {
-		t.Errorf("the answer carries retired_unread %v and says %q, want it marked and naming nobody",
-			op["retired_unread"], detail)
 	}
 }
 
@@ -752,7 +280,7 @@ func TestAnAcknowledgementRecordsWhenItsCopyWasTaken(t *testing.T) {
 	node := &fakeStateLog{generations: map[string]uint32{"CREWLET_TRACKER_LOG": 3}}
 	app := func(register *fakeBackupRegister) *api.App {
 		b := closedPosture()
-		return newApp(t, api.Options{Bootstrap: &b, Retention: register, Capacity: node,
+		return newApp(t, api.Options{Bootstrap: &b, Retention: register, StateLogs: node,
 			Now: func() time.Time { return now }, FleetTime: fleettime.New(func() time.Time { return now }, ahead)})
 	}
 	const path = "/worklet/retention/ack?stream=CREWLET_TRACKER_LOG&position=918100000"
@@ -823,7 +351,7 @@ func TestEveryLogsAcknowledgementStandsBesideTheOthers(t *testing.T) {
 		"CREWLET_CODE_LOG":    1,
 	}}
 	b := closedPosture()
-	a := newApp(t, api.Options{Bootstrap: &b, Retention: fleet, Capacity: node})
+	a := newApp(t, api.Options{Bootstrap: &b, Retention: fleet, StateLogs: node})
 	acks := []struct {
 		stream     string
 		seq        uint64
@@ -908,12 +436,8 @@ func TestAnAcknowledgementNamingAnUnknownStreamIsRefused(t *testing.T) {
 func TestARetentionRouteTellsItsRefusalAndKeepsItsFaultForTheLog(t *testing.T) {
 	t.Parallel()
 	raw := errors.New("nats: timeout")
-	told := &statelog.Telling{Say: "there's no capacity operation on CREWLET_TRACKER_LOG", Err: raw}
+	told := &statelog.Telling{Say: "node-9 is running, so it was not retired", Err: raw}
 	reanchorTold := &statelog.Telling{Say: "the confirmation names \"x\"", Err: statelog.ErrReanchorRefused}
-	// THE ENGINE'S ANSWER TO A STREAM NO WINDOW CAN BE OPEN ON, which every
-	// window verb gives before it reads anything (the engine's own suite
-	// holds that it does): here is what each route makes of it.
-	unknown := &engine.UnknownStreamError{Stream: "NOPE", Streams: []string{"CREWLET_TRACKER_LOG"}}
 	cases := []struct {
 		name, method, path string
 		err                error
@@ -929,44 +453,15 @@ func TestARetentionRouteTellsItsRefusalAndKeepsItsFaultForTheLog(t *testing.T) {
 			"/worklet/retention/reanchor?stream=NOPE", nil,
 			http.StatusNotFound, httpjson.CodeUnknownStream,
 			`"NOPE" isn't a log this node keeps. Use "CREWLET_TRACKER_LOG".`},
-		{"a capacity refusal", http.MethodPost,
-			"/worklet/retention/capacity?stream=CREWLET_TRACKER_LOG&bytes=9&confirm=9", told,
-			http.StatusConflict, httpjson.CodeCapacityRefused,
-			"There's no capacity operation on CREWLET_TRACKER_LOG."},
-		{"a capacity fault", http.MethodPost,
-			"/worklet/retention/capacity?stream=CREWLET_TRACKER_LOG&bytes=9&confirm=9", raw,
-			http.StatusInternalServerError, httpjson.CodeCapacityFailed,
-			"The capacity change on CREWLET_TRACKER_LOG stopped on an error, and " +
-				"this node's log says which. Read where it stands with `crewlet " +
-				"retention maintenance status -stream CREWLET_TRACKER_LOG` before going on."},
-		{"an abandon fault", http.MethodPost,
-			"/worklet/retention/maintenance/abandon?stream=CREWLET_TRACKER_LOG&confirm=capacity:open", raw,
-			http.StatusInternalServerError, httpjson.CodeCapacityFailed,
-			"The abandonment on CREWLET_TRACKER_LOG stopped on an error, and " +
-				"this node's log says which. Read where it stands with `crewlet " +
-				"retention maintenance status -stream CREWLET_TRACKER_LOG` before going on."},
-		{"an exclusion fault", http.MethodPost,
-			"/worklet/retention/maintenance/exclude?stream=CREWLET_TRACKER_LOG&node=n1&confirm=n1", raw,
-			http.StatusInternalServerError, httpjson.CodeCapacityFailed,
-			"The exclusion on CREWLET_TRACKER_LOG stopped on an error, and " +
-				"this node's log says which. Read where it stands with `crewlet " +
-				"retention maintenance status -stream CREWLET_TRACKER_LOG` before going on."},
-		{"an unknown stream on an abandonment", http.MethodPost,
-			"/worklet/retention/maintenance/abandon?stream=NOPE&confirm=capacity:open", unknown,
-			http.StatusNotFound, httpjson.CodeUnknownStream,
-			`"NOPE" isn't a log this node keeps. Use "CREWLET_TRACKER_LOG".`},
-		{"an unknown stream on an exclusion", http.MethodPost,
-			"/worklet/retention/maintenance/exclude?stream=NOPE&node=n1&confirm=n1", unknown,
-			http.StatusNotFound, httpjson.CodeUnknownStream,
-			`"NOPE" isn't a log this node keeps. Use "CREWLET_TRACKER_LOG".`},
-		{"an unknown stream on a maintenance status", http.MethodGet,
-			"/worklet/retention/maintenance?stream=NOPE", unknown,
-			http.StatusNotFound, httpjson.CodeUnknownStream,
-			`"NOPE" isn't a log this node keeps. Use "CREWLET_TRACKER_LOG".`},
-		{"an exclusion refusal", http.MethodPost,
-			"/worklet/retention/maintenance/exclude?stream=CREWLET_TRACKER_LOG&node=n1&confirm=n1", told,
-			http.StatusConflict, httpjson.CodeCapacityRefused,
-			"There's no capacity operation on CREWLET_TRACKER_LOG."},
+		{"a reanchor status nobody could read", http.MethodGet,
+			"/worklet/retention/reanchor?stream=CREWLET_TRACKER_LOG", raw,
+			http.StatusServiceUnavailable, httpjson.CodeStreamUnreadable,
+			"Couldn't read CREWLET_TRACKER_LOG just now, so nothing was decided. Ask again in a moment."},
+		{"a retirement refused", http.MethodPost, "/worklet/retention/retire?node=node-9&confirm=node-9", told,
+			http.StatusConflict, httpjson.CodeRetirementRefused, "node-9 is running, so it was not retired."},
+		{"a retirement's fault", http.MethodPost, "/worklet/retention/retire?node=node-9&confirm=node-9", raw,
+			http.StatusInternalServerError, httpjson.CodeRetirementFailed,
+			"Retiring node-9 stopped on an error, and this node's log says which: ask again."},
 		{"a reanchor refusal", http.MethodPost,
 			"/worklet/retention/reanchor?stream=CREWLET_TRACKER_LOG&confirm=x", reanchorTold,
 			http.StatusConflict, httpjson.CodeReanchorRefused,
@@ -974,21 +469,15 @@ func TestARetentionRouteTellsItsRefusalAndKeepsItsFaultForTheLog(t *testing.T) {
 		{"a reanchor fault", http.MethodPost,
 			"/worklet/retention/reanchor?stream=CREWLET_TRACKER_LOG&confirm=x", raw,
 			http.StatusInternalServerError, httpjson.CodeReanchorFailed, ""},
-		{"an unreadable maintenance window", http.MethodGet,
-			"/worklet/retention/maintenance?stream=CREWLET_TRACKER_LOG", nil,
-			http.StatusServiceUnavailable, httpjson.CodeMaintenanceUnreadable,
-			"Couldn't read whether a capacity window is open on CREWLET_TRACKER_LOG " +
-				"just now. Ask again in a moment, and if it keeps failing, this " +
-				"node's log says why."},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
 			node := &fakeStateLog{generations: map[string]uint32{"CREWLET_TRACKER_LOG": 3},
-				gestureErr: c.err}
+				gestureErr: c.err, unreadable: c.err}
 			b := closedPosture()
 			a := newApp(t, api.Options{Bootstrap: &b, Retention: &fakeBackupRegister{},
-				Capacity: node})
+				StateLogs: node})
 			req := httptest.NewRequest(c.method, c.path, nil)
 			req.Header.Set("Authorization", "Bearer secret")
 			rec := httptest.NewRecorder()
@@ -1005,8 +494,7 @@ func TestARetentionRouteTellsItsRefusalAndKeepsItsFaultForTheLog(t *testing.T) {
 			if c.detail != "" && detail != c.detail {
 				t.Errorf("detail = %q, want %q", detail, c.detail)
 			}
-			// A READ A WAIT CLEARS SAYS WHEN TO ASK AGAIN: every 503 here
-			// is coordination or the broker not answering.
+			// A READ A WAIT CLEARS SAYS WHEN TO ASK AGAIN.
 			if c.status == http.StatusServiceUnavailable && rec.Header().Get("Retry-After") == "" {
 				t.Error("a 503 answered no Retry-After")
 			}
@@ -1067,7 +555,7 @@ func TestAGateFaultSaysNothingWasWrittenAndHandsBackItsOperation(t *testing.T) {
 
 // THE DEPLOYMENT'S CONTROLS REFUSE IN THE ENVELOPE EVERY OTHER ROUTE USES.
 //
-// A backup, a budget reset, the retention gestures and the capacity window
+// A backup, a budget reset and the retention gestures
 // each wrote a bare `{"error": code}` of their own, so the surface an operator
 // reaches for when something is already wrong was the one whose refusals
 // carried no `message` — a screen rendering the envelope had nothing to show
@@ -1082,7 +570,7 @@ func TestTheDeploymentControlsRefuseInTheEnvelope(t *testing.T) {
 		Bootstrap: &b,
 		Backup:    &fakeBackup{err: errors.New("the disk went away")},
 		Retention: &fakeBackupRegister{},
-		Capacity:  node,
+		StateLogs: node,
 	})
 
 	cases := []struct {
@@ -1097,9 +585,7 @@ func TestTheDeploymentControlsRefuseInTheEnvelope(t *testing.T) {
 		{http.MethodPost, "/worklet/retention/evict/node-2", http.StatusBadRequest, httpjson.CodeConfirmRequired},
 		{http.MethodGet, "/worklet/retention/reanchor", http.StatusBadRequest, httpjson.CodeStreamRequired},
 		{http.MethodPost, "/worklet/retention/reanchor?stream=CREWLET_TRACKER_LOG", http.StatusBadRequest, httpjson.CodeConfirmRequired},
-		{http.MethodPost, "/worklet/retention/capacity?stream=CREWLET_TRACKER_LOG", http.StatusBadRequest, httpjson.CodeTargetRequired},
-		{http.MethodPost, "/worklet/retention/capacity?stream=CREWLET_TRACKER_LOG&bytes=1024&confirm=1024", http.StatusConflict, httpjson.CodeCapacityRefused},
-		{http.MethodGet, "/worklet/retention/maintenance?stream=CREWLET_TRACKER_LOG", http.StatusServiceUnavailable, httpjson.CodeMaintenanceUnreadable},
+		{http.MethodPost, "/worklet/retention/retire?node=node-9", http.StatusBadRequest, httpjson.CodeConfirmRequired},
 	}
 	for _, tc := range cases {
 		t.Run(tc.method+" "+tc.path, func(t *testing.T) {
@@ -1348,10 +834,10 @@ func TestTheGateAnswersPerLogAndCarriesItsOperation(t *testing.T) {
 	if _, has := tracker["actions"]; has {
 		t.Errorf("the tracker's entry, which holds its record, carries actions: %v", tracker)
 	}
-	if got := actionsOf(pages); len(got) != 1 || got[0] != string(statelog.GateSetCapacity) ||
+	if got := actionsOf(pages); len(got) != 1 || got[0] != string(statelog.GateMoreRoom) ||
 		pages["hint"] == nil {
 		t.Errorf("the full pages log answered actions=%v hint=%v, want only "+
-			"set_capacity — the same request refuses the same way for ever",
+			"more_room — the same request refuses the same way for ever",
 			pages["actions"], pages["hint"])
 	}
 
@@ -1591,6 +1077,42 @@ func TestARestoredReanchorThatWouldDiscardSaysSoAndDiscardsOnlyOnTheWord(t *test
 	}
 	if body["opener_gone"] != float64(2) {
 		t.Errorf("a reanchor that gave up a generation whose opening record is trimmed answers %v, want its number", body)
+	}
+}
+
+// A STOPPED EMAIL IS SAID WHETHER THE REANCHOR CAME THROUGH OR NOT: the stop comes before it and outlives its failure, so
+// an answer without it leaves an administrator wondering later why no agent answers.
+//
+// Mutation: leave it out of the answer, of what a refusal tells, or of a fault's words; or say it of every reanchor; or
+// leave out that a stop stood before.
+func TestAReanchorSaysThatEmailIsStopped(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		err  error
+		code int
+	}{
+		"done":    {code: http.StatusOK},
+		"told":    {&statelog.Telling{Say: "Re-run it.", Err: statelog.ErrReanchorRefused}, http.StatusConflict},
+		"a fault": {errors.New("the disk is gone"), http.StatusInternalServerError},
+	} {
+		for _, stood := range []struct{ stopped, already bool }{{}, {stopped: true}, {stopped: true, already: true}} {
+			node := &fakeStateLog{generations: map[string]uint32{"CREWLET_EMAIL_LOG": 1}, gestureErr: tc.err,
+				plan: statelog.ReanchorPlan{Generation: 2, Case: statelog.ReanchorRestored}, emailStopped: stood.stopped,
+				emailStood: stood.already}
+			req := httptest.NewRequest(http.MethodPost, "/worklet/retention/reanchor?stream=CREWLET_EMAIL_LOG"+
+				"&confirm=2023-11-14T22:13:20Z&discard=true", nil)
+			req.Header.Set("Authorization", "Bearer secret")
+			rec := httptest.NewRecorder()
+			ackApp(t, &fakeBackupRegister{}, node).ServeHTTP(rec, req)
+			body := rec.Body.String()
+			already := strings.Contains(body, `"email_stopped_already":true`) ||
+				strings.Contains(body, ". The agents' email was stopped already, and has to be looked at anew")
+			says := strings.Contains(body, `"email_stopped":true`) || already ||
+				strings.Contains(body, ". The agents' email is stopped since")
+			if rec.Code != tc.code || says != stood.stopped || already != stood.already || strings.Contains(body, "..") {
+				t.Errorf("%s, with email stopped as %+v, answers %d: %s", name, stood, rec.Code, body)
+			}
+		}
 	}
 }
 

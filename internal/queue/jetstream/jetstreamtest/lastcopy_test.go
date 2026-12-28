@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -28,7 +29,8 @@ import (
 //
 // NOT PARALLEL, as TestAMemberWhoseCopyIsShortGivesUpTheLead.
 //
-// Mutation: say it of a copy that is still written; forget what the others lacked once it isn't; or say it on after the start.
+// Mutation: say it of a copy that is still written; forget what the others lacked once it isn't; say it on after the start; or
+// vouch for a copy that is short, or by a member whose own is.
 func TestTheLastWholeCopyIsKnownAndReadFromItsStore(t *testing.T) {
 	const stream, beside, whole = "LAST", "BESIDE", 0
 	letter := func(i int) []byte { return bytes.Repeat([]byte{byte('a' + i)}, 500<<10) }
@@ -65,6 +67,17 @@ func TestTheLastWholeCopyIsKnownAndReadFromItsStore(t *testing.T) {
 	if last := broker.LastCopies(); len(last) > 0 {
 		t.Fatalf("it still writes its copy, and says that it no longer writes the last ones: %+v", last)
 	}
+	for i, member := range c.Servers { // Whoever gives copies up goes by this.
+		stores, err := member.Stores(t.Context())
+		if err != nil || len(stores) != 3 {
+			t.Fatalf("member %d hears of %+v (%v), want every member", i, stores, err)
+		}
+		for _, s := range stores {
+			if got, want := s.Copies[stream].Whole, i == whole && s.Node == c.Configs[whole].ServerName; got != want {
+				t.Errorf("member %d takes the copy of %s for whole: %v, want %v", i, s.Node, got, want)
+			}
+		}
+	}
 
 	_, left := memberAPI(t, c, 1)
 	mend := brokertest.Unopenable(t, c.Configs[whole].StoreDir, stream)
@@ -84,19 +97,29 @@ func TestTheLastWholeCopyIsKnownAndReadFromItsStore(t *testing.T) {
 	}
 
 	writing, stop := context.WithCancel(t.Context())
-	wrote := make(chan int)
+	defer stop()
+	var wrote atomic.Int64
+	ended := make(chan struct{})
 	go func() {
-		n := 0
-		for ; writing.Err() == nil; n++ {
-			_, _ = left.Publish(writing, beside, letter(n%26)) // Whose files come and go, for it holds 16 MiB.
+		defer close(ended)
+		for n := 0; writing.Err() == nil; n++ {
+			if _, err := left.Publish(writing, beside, letter(n%26)); err == nil { // Whose files come and go, for it holds 16 MiB.
+				wrote.Add(1)
+			}
 		}
-		wrote <- n
 	}()
 	kept := filepath.Join(brokertest.TempDir(t), "copy")
-	copied(t, c.Configs[whole].StoreDir, kept)
-	if stop(); <-wrote < 2 {
-		t.Error("nothing was written beside it as its store was copied")
-	}
+	// AGAIN WHERE NOTHING WAS KEPT MEANWHILE: a copy can be over before a busy machine has kept one letter.
+	eventually(t, time.Minute, "a copy of its store beside which something was written", func() bool {
+		if err := os.RemoveAll(kept); err != nil {
+			t.Fatal(err)
+		}
+		before := wrote.Load()
+		copied(t, c.Configs[whole].StoreDir, kept)
+		return wrote.Load() > before
+	})
+	stop()
+	<-ended
 	c.StopMember(whole)
 	again := c.RestartMember(t, whole)
 	settle(t, c, left, whole, stream)

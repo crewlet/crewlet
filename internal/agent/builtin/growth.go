@@ -335,6 +335,9 @@ func (t *growthHeldTool) BeforeHold(ctx context.Context, turn *turnctx.Turn, _ m
 // a spend tool) is made at once instead: a brake never waits on a step-up
 // (package growth), and the seat's level already allows operate.
 func (t *growthHeldTool) PrepareHold(ctx context.Context, turn *turnctx.Turn, args map[string]any) (HeldPrep, *tools.Result) {
+	// NO GATE STANDS BEFORE THE ASK, which reads the file of an upload: whom the turn works
+	// for is bound here, as the gate binds it for the call that follows.
+	ctx = bindCeiling(turnctx.WithPrincipal(ctx, turn), turn, t.deps.Requesters)
 	handle := turn.Handle()
 	call := growth.Call{Handle: handle, Turn: turn.RunID, Tool: t.Name(), Args: args, Offered: tools.Offered(ctx)}
 	hold, err := t.product.Prepare(ctx, call)

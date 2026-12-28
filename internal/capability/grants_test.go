@@ -6,7 +6,6 @@ import (
 	"testing"
 	"time"
 
-	_ "github.com/crewlet/crewlet/internal/aws" // registers a lane that takes grants
 	"github.com/crewlet/crewlet/internal/capability"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/fleettime"
@@ -88,8 +87,12 @@ func TestASeatIsToldTheGrantsItsCredentialHolds(t *testing.T) {
 // line, and this goes red.
 func TestYourAccessNamesRequestAccessOnlyToASeatOfferedIt(t *testing.T) {
 	t.Parallel()
-	snap := capability.Take(input(company()))
-	refused := "When AWS refuses a call for a permission you lack (`AccessDenied`, `AccessDeniedException` or `UnauthorizedOperation`, naming the action), "
+	c := company()
+	c.Roles[0].Integrations.GoogleCloud = &config.RoleGoogleCloud{Enabled: on(), Level: "viewer"}
+	in := input(c)
+	in.Observed[seataccess.LaneGoogleCloud] = seataccess.Observed{Exists: true, Enabled: true}
+	snap := capability.Take(in)
+	refused := "When Google Cloud refuses a call for a permission you lack (403 `PERMISSION_DENIED`, naming the permission), "
 	for name, tc := range map[string]struct {
 		offered []string
 		named   bool
@@ -98,16 +101,16 @@ func TestYourAccessNamesRequestAccessOnlyToASeatOfferedIt(t *testing.T) {
 		"a seat offered it": {[]string{toolname.CommentOnWorkItem, toolname.RequestAccess}, true, []string{
 			"the grant an administrator sets for you, whatever a vendor's own settings say: ask one for more with " +
 				"`request_access`. This is current",
-			refused + "ask for that one permission with request_access: `integration` is `aws`, `permission` is a managed policy's " +
-				"ARN, such as `arn:aws:iam::aws:policy/AmazonSQSFullAccess`.",
-			"GitHub, Agents. Ask for one with request_access: `integration` is `github`, `permission` its name here, " +
+			refused + "ask for that one permission with request_access: `integration` is `google_cloud`, `permission` is a role, " +
+				"such as `roles/pubsub.editor`",
+			"Acme Hub, Agents. Ask for one with request_access: `integration` is `hub`, `permission` its name here, " +
 				"and `level` `read` or `write`.",
 		}},
 		"a seat offered no request_access": {[]string{toolname.SubmitWork}, false, []string{
 			"the grant an administrator sets for you, whatever a vendor's own settings say: ask one for more in a " +
 				"message. This is current",
 			refused + "ask an administrator for that one permission in a message; never ask a person to " +
-				"change your credential at AWS by hand.",
+				"change your credential at Google Cloud by hand.",
 		}},
 	} {
 		text := capability.YourAccess(snap, tc.offered)
@@ -131,8 +134,8 @@ func TestYourAccessNamesRequestAccessOnlyToASeatOfferedIt(t *testing.T) {
 func TestYourAccessSpeaksEachGrantLanesOwnWords(t *testing.T) {
 	t.Parallel()
 	lanes := seataccess.GrantLanes(nil)
-	if len(lanes) < 2 {
-		t.Fatalf("grant lanes %v, want AWS and Google Cloud", lanes)
+	if !slices.Contains(lanes, seataccess.LaneGoogleCloud) {
+		t.Fatalf("grant lanes %v, want Google Cloud among them", lanes)
 	}
 	for _, lane := range lanes {
 		terms := seataccess.GrantTermsOf(nil, lane)

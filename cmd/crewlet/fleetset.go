@@ -25,11 +25,14 @@ import (
 
 // `crewlet fleet set`: a change of one node's settings file, which the node judges, makes and restarts with, and `-keep` for
 // one that stays only once somebody who got in with it says so. Any node takes either for any other, so it is a client of
-// PATCH /fleet/settings/{node} and of POST …/keep (internal/api/settingschange.go).
+// PATCH /fleet/settings/{node} and of POST …/keep (internal/api/settingschange.go). Where it names no node it is about what
+// the whole fleet has one value of (fleetwide.go).
 
 const fleetSetUsage = "usage: crewlet fleet set <node-id> <setting>=<value> … [<config.yaml>] [-check] [-now] [-force] [-wait] " +
 	"[-api URL]\n" +
-	"       crewlet fleet set <node-id> -keep [<config.yaml>] [-api URL]"
+	"       crewlet fleet set <node-id> -keep [<config.yaml>] [-api URL]\n" +
+	"       crewlet fleet set <setting>=<value> … [<config.yaml>] [-check] [-wait] [-api URL]\n" +
+	"A size takes a unit, as stream.tracker_log_max_bytes=16GiB."
 
 // settingsChangedView is its answer: a shape of this command's own, for [brokerView]'s reason.
 type settingsChangedView struct {
@@ -39,6 +42,7 @@ type settingsChangedView struct {
 		Before json.RawMessage `json:"before"`
 		After  json.RawMessage `json:"after"`
 	} `json:"moves"`
+	Deletes      string                  `json:"deletes"`
 	Warnings     []config.CheckedWarning `json:"warnings"`
 	NeedsKeeping bool                    `json:"needs_keeping"`
 	TriedBy      engine.SettingsTriedBy  `json:"tried_by"`
@@ -71,7 +75,7 @@ func fleetSet(environ config.Source, args []string, stdout, stderr io.Writer) er
 		fs.BoolVar(&force, "force", false, "go although another node is away, the fleet's broker or the company needs "+
 			"this one, or its copies of some streams may be the last whole ones. Never with settings that it wouldn't start with")
 		fs.BoolVar(&wait, "wait", false, "wait until the node is back, and say whether it kept the change. One that "+
-			"somebody who gets in has to have it keep, this does")
+			"somebody who gets in has to have it keep, this does. Without a node, until the whole fleet has it")
 		fs.BoolVar(&keep, "keep", false, "have the node keep the change that it is at work with and would go back from")
 	})
 	switch {
@@ -84,13 +88,22 @@ func fleetSet(environ config.Source, args []string, stdout, stderr io.Writer) er
 			"none of the other flags")
 	case keep && node != "":
 		return keepSettings(context.Background(), client, node, stdout, stderr)
-	case node == "" || len(settings) == 0:
+	case keep:
 		fmt.Fprintln(stderr, fleetSetUsage)
-		if node == "" {
-			return errUnnamedNode
-		}
+		return errUnnamedNode
+	case len(settings) == 0 && node == "":
+		fmt.Fprintln(stderr, fleetSetUsage)
+		return errors.New("name a node and at least one setting, or a setting that the whole fleet has one value of: " +
+			"`crewlet fleet settings` lists those")
+	case len(settings) == 0:
+		fmt.Fprintln(stderr, fleetSetUsage)
 		return errors.New("give at least one setting, as `node.max_concurrent=4`: `crewlet fleet settings " + node +
 			" -all` lists them")
+	case node == "" && (now || force):
+		return errors.New("-now and -force are for a node that restarts, and what the whole fleet has one value of takes no " +
+			"restart: leave them out, or name the node")
+	case node == "":
+		return setFleetWide(client, settings, check, wait, stdout, stderr)
 	}
 	patch, err := patchOf(settings)
 	if err != nil {
@@ -112,7 +125,7 @@ func fleetSet(environ config.Source, args []string, stdout, stderr io.Writer) er
 		fmt.Fprintf(stdout, "%s has that already, so nothing changes.\n", node)
 		return nil
 	}
-	if err = renderSettingsChange(stdout, says); err != nil {
+	if err = renderSettingsChange(stdout, says, "its default"); err != nil {
 		return err
 	}
 	if check || says.Away == nil {
@@ -215,14 +228,20 @@ func keptSettings(ctx context.Context, client *nodeClient, node string) (*nodeSe
 func givesSetting(arg string) bool { return !strings.HasPrefix(arg, "-") && strings.Contains(arg, "=") }
 
 // patchOf is settings as the change that gives them: a JSON merge patch (RFC 7396) of a node's file. WHAT READS AS JSON IS
-// SENT AS THAT, so a null takes the setting out of the file, and anything else is sent as the text it is.
+// SENT AS THAT, so a null takes the setting out of the file, a size as its bytes, and anything else as the text it is. A number of
+// bytes in another unit is none of these, and the node would only say that it wants a number.
 func patchOf(settings []string) (map[string]any, error) {
 	patch := map[string]any{}
 	for _, setting := range settings {
 		path, text, _ := strings.Cut(setting, "=")
 		var value any = text
-		if json.Valid([]byte(text)) {
+		switch bytes, is := sizeOf(path, text); {
+		case is:
+			value = bytes
+		case json.Valid([]byte(text)):
 			value = json.RawMessage(text)
+		case config.CountsBytes(path) && text != "" && text[0] >= '0' && text[0] <= '9':
+			return nil, fmt.Errorf("%s can't be %q: give a size in KiB, MiB, GiB or TiB, as 16GiB, or as its number of bytes", path, text)
 		}
 		at, names := patch, strings.Split(path, ".")
 		for i, name := range names {
@@ -245,41 +264,53 @@ func patchOf(settings []string) (map[string]any, error) {
 	return patch, nil
 }
 
-// changeSettings asks node, through whichever one client reaches, to change its settings as patch says.
+// changeSettings asks node, through whichever one client reaches, to change its settings as patch says, or without a node
+// has those of the whole fleet changed.
 func changeSettings(client *nodeClient, node string, patch map[string]any, asks map[string]bool) (settingsChangedView, error) {
 	var says settingsChangedView
 	body, err := json.Marshal(map[string]any{"settings": patch})
 	if err != nil {
 		return says, fmt.Errorf("encode the change: %w", err)
 	}
-	query := url.Values{"confirm": {node}} // For the reason that an order's is typed once.
+	path, query := "/fleet/settings", url.Values{}
+	if node != "" {
+		path += "/" + url.PathEscape(node)
+		query.Set("confirm", node) // For the reason that an order's is typed once.
+	}
 	for name, set := range asks {
 		if set {
 			query.Set(name, "true")
 		}
 	}
-	err = client.patiently(engine.NodeOrderWait()+nodeRequestTimeout).send(context.Background(), http.MethodPatch,
-		"/fleet/settings/"+url.PathEscape(node)+"?"+query.Encode(), nil, body, &says)
+	if len(query) > 0 {
+		path += "?" + query.Encode()
+	}
+	err = client.patiently(engine.NodeOrderWait()+nodeRequestTimeout).send(context.Background(), http.MethodPatch, path, nil,
+		body, &says)
 	return says, err
 }
 
-// renderSettingsChange prints what comes to hold something else, and the warnings that brings.
-func renderSettingsChange(w io.Writer, says settingsChangedView) error {
-	value := func(held json.RawMessage) string {
+// renderSettingsChange prints what comes to hold something else, what goes for good by it and the warnings it brings. none
+// is what one that isn't given is said to be.
+func renderSettingsChange(w io.Writer, says settingsChangedView, none string) error {
+	value := func(path string, held json.RawMessage) string {
 		if held == nil {
-			return "its default"
+			return none
 		}
-		return settingText(held)
+		return sizeSaid(path, settingText(held))
 	}
 	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
 	fmt.Fprintln(tw, "SETTING\tWAS\tIS")
 	for _, move := range says.Moves {
-		fmt.Fprintf(tw, "%s\t%s\t%s\n", move.Path, value(move.Before), value(move.After))
+		fmt.Fprintf(tw, "%s\t%s\t%s\n", move.Path, value(move.Path, move.Before), value(move.Path, move.After))
 	}
 	if err := tw.Flush(); err != nil {
 		return err
 	}
 	fmt.Fprintln(w)
+	if says.Deletes != "" {
+		fmt.Fprintln(w, says.Deletes)
+	}
 	for _, warning := range says.Warnings {
 		if warning.Introduced {
 			fmt.Fprintln(w, warningLine(warning.Warning))

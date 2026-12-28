@@ -318,7 +318,7 @@ func TestANodeTakesAnOrderByWhatItIsDoing(t *testing.T) {
 		"a start of a node that is stopped": {func(_ *testing.T, _ *toldFleet, e *Engine) { e.StopInstead() }, start,
 			ErrNodeStopping, ""},
 		"a start beside a drained node": {otherAway, start, ErrNodeRunning, ""},
-		"a start in a mode, of a node at work": {nil, with(start, func(o *NodeOrder) { o.Mode = statelog.ModeSeal }),
+		"a start in a mode, of a node at work": {nil, with(start, func(o *NodeOrder) { o.Mode = statelog.ModeMaintenance }),
 			ErrNodeRunning, ""},
 		// Which stays on the record until it holds its presence, and runs.
 		"a restart of one that joins": {joins, restart, nil, coord.AwayRestart},
@@ -357,9 +357,9 @@ func TestANodeTakesAnOrderByWhatItIsDoing(t *testing.T) {
 			besideOne()(t, f, e)
 			e.hasParent = false
 		}, forced(stop), ErrNodeKeptRunning, ""},
-		"a stop in a mode":    {nil, with(stop, func(o *NodeOrder) { o.Mode = statelog.ModeSeal }), ErrInvalidNodeOrder, ""},
+		"a stop in a mode":    {nil, with(stop, func(o *NodeOrder) { o.Mode = statelog.ModeMaintenance }), ErrInvalidNodeOrder, ""},
 		"a mode nobody knows": {nil, with(restart, func(o *NodeOrder) { o.Mode = "asleep" }), ErrInvalidNodeOrder, ""},
-		"a drain in a mode":   {nil, with(drain, func(o *NodeOrder) { o.Mode = statelog.ModeSeal }), ErrInvalidNodeOrder, ""},
+		"a drain in a mode":   {nil, with(drain, func(o *NodeOrder) { o.Mode = statelog.ModeMaintenance }), ErrInvalidNodeOrder, ""},
 		"no order at all":     {nil, NodeOrder{Op: "explode"}, ErrInvalidNodeOrder, ""},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -473,7 +473,7 @@ func TestANodeThatStartsTakesNoOrder(t *testing.T) {
 			t.Fatal(err)
 		}
 		e := f.node(t, "node-a", "1", nil)
-		for _, order := range []NodeOrder{restart, drain, {Op: NodeStart, Mode: statelog.ModeSeal, By: ada}} {
+		for _, order := range []NodeOrder{restart, drain, {Op: NodeStart, Mode: statelog.ModeMaintenance, By: ada}} {
 			if _, err := e.orderSelf(t.Context(), order, "node-a"); !errors.Is(err, ErrNodeStarting) {
 				t.Errorf("a node that is starting answered %+v with %v", order, err)
 			}
@@ -601,7 +601,7 @@ func TestARestartTheBrokerCannotSpareIsRefused(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		f := newToldFleet()
 		e := f.started(t, "node-a", f.needed(t))
-		_, err := e.orderSelf(t.Context(), NodeOrder{Op: NodeRestart, Mode: statelog.ModeSeal, By: ada}, "node-a")
+		_, err := e.orderSelf(t.Context(), NodeOrder{Op: NodeRestart, Mode: statelog.ModeMaintenance, By: ada}, "node-a")
 		if needs, is := errors.AsType[*BrokerNeedsNode](err); !is || needs.Down[0] != "node-c" {
 			t.Fatalf("answered %v, want node-c named as down", err)
 		}
@@ -1225,7 +1225,7 @@ func TestARestartGoesOnlyWithItsModeKept(t *testing.T) {
 		f := newToldFleet()
 		e := f.started(t, "node-a", nil)
 		dir := t.TempDir()
-		sealed := NodeOrder{Op: NodeRestart, Mode: statelog.ModeSeal, By: ada}
+		moving := NodeOrder{Op: NodeRestart, Mode: statelog.ModeMaintenance, By: ada}
 
 		// A FOLDER THAT IS A FILE, which refuses root's write too.
 		file := filepath.Join(dir, "file")
@@ -1233,7 +1233,7 @@ func TestARestartGoesOnlyWithItsModeKept(t *testing.T) {
 			t.Fatal(err)
 		}
 		e.starts = nodestart.Beside(filepath.Join(file, "crewlet.db"))
-		if _, err := e.orderSelf(t.Context(), sealed, "node-a"); err == nil {
+		if _, err := e.orderSelf(t.Context(), moving, "node-a"); err == nil {
 			t.Fatal("a restart whose mode couldn't be kept was taken")
 		}
 		if entry, on := f.says(t, "node-a"); on || e.orders.down.is() {
@@ -1250,13 +1250,13 @@ func TestARestartGoesOnlyWithItsModeKept(t *testing.T) {
 				t.Errorf("the record says the next start runs as %q, want %q", entry.Mode, want)
 			}
 		}
-		mustTake(t, e, sealed)
-		asked(statelog.ModeSeal)
+		mustTake(t, e, moving)
+		asked(statelog.ModeMaintenance)
 		// THE NEWEST ORDER'S MODE, a restart as usual included, and a stop, which has none: the
 		// node is started as its command line says.
 		mustTake(t, e, restart)
 		asked("")
-		mustTake(t, e, sealed)
+		mustTake(t, e, moving)
 		mustTake(t, e, NodeOrder{Op: NodeStop, Force: true, By: ada})
 		asked("")
 	})

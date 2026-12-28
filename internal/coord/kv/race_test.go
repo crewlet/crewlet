@@ -96,12 +96,12 @@ func TestTheFleetStoresOtherRacesOutlastMoreLossesThanSixteen(t *testing.T) {
 		bucket: func(f *FleetStore) *jetstream.KeyValue { return &f.follows },
 		key:    followKey("slack", "ceo", "C1", "T2"),
 		setup: func(t *testing.T, f *FleetStore) {
-			if _, err := f.Follow(t.Context(), "slack", "ceo", "C1", "T2", time.Now(), overwrite("collective")); err != nil {
+			if _, err := f.Follow(t.Context(), "slack", "ceo", "C1", "T2", time.Now(), time.Time{}, overwrite("collective")); err != nil {
 				t.Fatalf("Follow: %v", err)
 			}
 		},
 		run: func(t *testing.T, f *FleetStore) {
-			got, err := f.Follow(t.Context(), "slack", "ceo", "C1", "T2", time.Now(), overwrite("mention"))
+			got, err := f.Follow(t.Context(), "slack", "ceo", "C1", "T2", time.Now(), time.Time{}, overwrite("mention"))
 			if err != nil || got != "mention" {
 				t.Fatalf("Follow = (%q, %v), want the mention written", got, err)
 			}

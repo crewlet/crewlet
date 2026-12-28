@@ -75,6 +75,30 @@ func TestAConnectionToAModuleIsAVendor(t *testing.T) {
 	}
 }
 
+// A PRODUCT'S PAGES ARE ITS OWN, under the name of its connection or, before anybody made
+// one, its own. Mutation: read its module's file for them.
+func TestAProductIsAVendorOfItsOwn(t *testing.T) {
+	t.Parallel()
+	const category = "category: advertising\n"
+	definition := strings.Replace(moduletest.Suite(), category, category+"pages:\n  home: {label: Overview, url: \"https://ads.suite.example.com/\"}\n", 1)
+	for connected, want := range map[string][]string{
+		"{}":          nil,
+		"{suite: {}}": {"suite_ads"},
+		"{suite: {}, ads_eu: {base: suite, product: suite_ads}}": {"ads_eu"},
+	} {
+		c, err := config.ParseCompanyDocument([]byte("name: Acme\n" + moduletest.InstalledSuite + "integrations: " + connected + "\n"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := c.AttachModules(t.Context(), moduletest.Packages{moduletest.Digest: definition}); err != nil {
+			t.Fatal(err)
+		}
+		if got := outside.Of(c).Kinds(); !slices.Equal(got, slices.Concat(outside.BuiltIn().Kinds(), want)) {
+			t.Errorf("with %s the vendors are %q, want this build's and %q", connected, got, want)
+		}
+	}
+}
+
 // A MODULE'S PAGE IS WHAT ITS FILE WROTE, FILLED FROM THE COMPANY'S VALUES: escaped,
 // held to each setting's shape and to https on the page's own host. Mutation: drop the
 // escape, the shape or the dots' refusal.
@@ -171,7 +195,7 @@ func TestAModulesAppIsRecognisedInWords(t *testing.T) {
 		"In Acme Desk, go to Settings and click API.": {"desk"},
 		"Open desk.example.com and sign in.":          {"desk"},
 		"Acme Desk holds three tickets.":              nil,
-		"In GitHub, click Settings.":                  {"github"},
+		"In Slack, click Settings.":                   {"slack"},
 	} {
 		if got := outside.Of(c).Mentions(said); !slices.Equal(got, want) {
 			t.Errorf("%q sends somebody to %q, want %q", said, got, want)
@@ -180,7 +204,7 @@ func TestAModulesAppIsRecognisedInWords(t *testing.T) {
 	vendors := outside.Of(c)
 	one, _ := vendors.Vendor("desk")
 	two, _ := vendors.Vendor("desk_eu")
-	if other := vendor(t, "github"); !one.Same(two) || one.Same(other) {
+	if other := vendor(t, "slack"); !one.Same(two) || one.Same(other) {
 		t.Error("two connections to one app are two apps, or two apps one")
 	}
 }

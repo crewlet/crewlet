@@ -342,6 +342,15 @@ func TestAProgramsPlanIsRecorded(t *testing.T) {
 	if text, _ := json.Marshal(kept); strings.Contains(string(text), "Ana") || strings.Contains(string(text), "Great app") {
 		t.Errorf("the log has the reviewer's words: %s", text)
 	}
+	// A LABEL THAT THE LOG DOESN'T TAKE IS LEFT OUT, and what changed is kept.
+	for _, label := range []string{strings.Repeat("a", 65), "Invite ana@example.com", key} {
+		r = planned(t, func(p *ask.Plan) { p.Changes[0].Fields[0].Label = label }).Record()
+		r.HeldCall, r.Turn = "h1", "run-1"
+		kept = accessdomain.GrowthOf(growth.StepAsked, r)
+		if err := kept.Validate(); err != nil || kept.Changes[0].Label != "" || kept.Changes[0].After != "Released" {
+			t.Errorf("under the label %q the log has %+v, %v", label, kept.Changes[0], err)
+		}
+	}
 	// A WORD THAT COULD BE A NAME IS STILL WHAT WAS PUBLISHED.
 	r = planned(t, func(p *ask.Plan) { p.Changes[1].Text = "Thanks" }).Record()
 	if c := accessdomain.GrowthOf(growth.StepAsked, r).Changes[2]; !c.Text || strings.Contains(c.After, "Thanks") {
@@ -377,7 +386,7 @@ func TestARequestThatIsNotMadeStopsTheRest(t *testing.T) {
 		p, sent := planned(t, func(p *ask.Plan) { p.Each = c.each }), 0
 		p.Sends = nil
 		for _, err := range c.errs {
-			p.Sends = append(p.Sends, plan.Send{Now: func(context.Context) (*call.Answer, error) {
+			p.Sends = append(p.Sends, plan.Send{Now: func(context.Context, map[string]string) (*call.Answer, error) {
 				sent++
 				if err != nil {
 					return nil, err
@@ -385,7 +394,10 @@ func TestARequestThatIsNotMadeStopsTheRest(t *testing.T) {
 				return &call.Answer{Status: 200}, nil
 			}})
 		}
-		done := p.Make(t.Context())
+		done, left := p.Make(t.Context())
+		if left != nil {
+			t.Errorf("%s: something is left of a plan that is not staged: %v", name, left)
+		}
 		var got []plan.Outcome
 		tried := 0
 		for _, d := range done {

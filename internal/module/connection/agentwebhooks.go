@@ -27,8 +27,11 @@ const webhooksWithin = 2 * time.Minute
 // order at every pass: of more than a pass has time for, those that hang would otherwise
 // leave the same ones over each time.
 func (s *session) Finish(ctx context.Context, works map[string]seataccess.Record) error {
-	if s.base == "" || !s.Module.Webhook.Registers(module.AddressAgent) || s.unfinished(s.read) {
+	if s.base == "" || !s.Module.Webhook.Registers(module.AddressAgent) {
 		return nil
+	}
+	if half, err := s.unfinished(ctx, s.read, s.sender); err != nil || half {
+		return err
 	}
 	agents := slices.DeleteFunc(slices.Sorted(maps.Keys(works)), func(handle string) bool {
 		return !s.On(handle) || !s.signsIn(handle, s.read)

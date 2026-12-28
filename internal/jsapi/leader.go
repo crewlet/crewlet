@@ -94,6 +94,11 @@ type Leader struct {
 	// answer them on the bubble's clock.
 	conn   requester
 	stream string
+	// nc and api are the client's connection and where its requests are addressed: what a
+	// pass listens on and asks for its consumer at ([Leader.Newest]). Asked for by a pass
+	// alone, since a reader over a client that answers requests itself has none.
+	nc  func() *nats.Conn
+	api API
 	// msgGet, info, remove and purge are the subjects of the stream's MSG.GET,
 	// INFO, MSG.DELETE and PURGE in the API the client speaks.
 	msgGet, info, remove, purge string
@@ -149,7 +154,8 @@ func NewLeader(js jetstream.JetStream, stream string) (*Leader, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Leader{conn: requesterOf(js), stream: stream, msgGet: msgGet, info: info, remove: remove, purge: purge,
+	return &Leader{conn: requesterOf(js), stream: stream, nc: js.Conn, api: api,
+		msgGet: msgGet, info: info, remove: remove, purge: purge,
 		timeout: js.Options().DefaultTimeout, paged: new(atomic.Int64)}, nil
 }
 
@@ -499,28 +505,6 @@ func (l *Leader) Next(ctx context.Context, subject string, from uint64) (Message
 	return l.on(msg, subject)
 }
 
-// Past answers the oldest message on subject after the sequence seq, or
-// [ErrNoMessage]; subject may be a filter, as [Leader.Last]'s may.
-//
-// ITS "NONE" IS NOT CONFIRMED, where [Leader.Next]'s is: the newest message on
-// subject confirms that one, whole and of any size, where a listing asks this every
-// time and across links. For a reader that already holds an answer and asks what it
-// lacks: told "none" by a leader that could not open a file ([Leader.Confirm]), it
-// keeps what it has.
-func (l *Leader) Past(ctx context.Context, subject string, seq uint64) (Message, error) {
-	ctx, cancel := l.within(ctx)
-	defer cancel()
-	msg, err := l.get(ctx, server.JSApiMsgGetRequest{Seq: seq + 1, NextFor: subject})
-	if err != nil {
-		return Message{}, err
-	}
-	if msg.Sequence <= seq {
-		return Message{}, fmt.Errorf("jsapi: the leader of %s answered with sequence %d for "+
-			"the next message on %q past %d", l.stream, msg.Sequence, subject, seq)
-	}
-	return l.on(msg, subject)
-}
-
 // on is msg, which the leader answered for subject — refused unless subject
 // names or matches the subject msg is on.
 func (l *Leader) on(msg Message, subject string) (Message, error) {
@@ -661,7 +645,7 @@ func (l *Leader) AtWhere(ctx context.Context, seq uint64, held func(context.Cont
 // has none every member answers info from its own copy (nats-server v2.15.2,
 // jsStreamInfoRequest). An unclustered server names itself.
 func (l *Leader) Leading(ctx context.Context) (name string, replicas int, err error) {
-	info, _, _, err := l.answerTo(ctx, server.JSApiStreamInfoRequest{}, jsprovision.ReadTerm)
+	info, _, _, err := l.answerTo(ctx, server.JSApiStreamInfoRequest{}, jsprovision.ReadTerm, stated)
 	if err == nil && info.Cluster == nil {
 		err = LeaderlessInfo()
 	}

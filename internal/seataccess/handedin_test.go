@@ -19,18 +19,15 @@ func TestACredentialHandedInIsNamedAndNeverShown(t *testing.T) {
 	}
 	slack := &config.Role{}
 	slack.Integrations.Slack = &config.RoleSlack{BotToken: "${SLACK_BOT}"}
-	github := &config.Role{}
-	github.Integrations.GitHub = &config.RoleGitHub{PrivateKey: "${APP_KEY}"}
 	for name, tc := range map[string]struct {
 		role *config.Role
 		kind integration.Kind
 		want string
 	}{
 		"slack's block":         {slack, integration.KindSlack, "SLACK_BOT"},
-		"github's block":        {github, integration.KindGitHub, "APP_KEY"},
 		"a bearer header":       {server("jira", "Authorization", "Bearer ${JT}"), integration.KindAtlassian, "JT"},
 		"jira's own server":     {server("jira", "JIRA_API_TOKEN", "${JT}"), integration.KindAtlassian, "JT"},
-		"another app's block":   {slack, integration.KindGitHub, ""},
+		"another app's block":   {slack, integration.KindAtlassian, ""},
 		"a literal":             {server("jira", "JIRA_API_TOKEN", "written-in-place"), integration.KindAtlassian, ""},
 		"an agent naming none":  {&config.Role{}, integration.KindAtlassian, ""},
 		"a key nothing here is": {server("jira", "JIRA_URL", "${URL}"), integration.KindAtlassian, ""},

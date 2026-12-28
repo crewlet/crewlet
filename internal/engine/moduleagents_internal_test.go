@@ -40,7 +40,7 @@ func savesAda(t *testing.T, e *Engine) *SeatAccessAPI {
 	company := e.Company()
 	api := e.SeatAccessAPI(func(context.Context) (*config.Company, string, error) {
 		return company.Config, "rev-1", nil
-	}, func() bool { return false })
+	})
 	synced := make(chan struct{})
 	if err := api.Sync(t.Context(), setupapi.AccessSync{
 		Kind: "desk", Handles: []string{"ada"}, AfterSave: true, By: testParty, Then: func(context.Context) { close(synced) },

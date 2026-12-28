@@ -806,7 +806,7 @@ When **not every log holds it**, the command exits non-zero and under each unfin
 
 Where running it again **cannot** finish a log straight away, it says what has to happen first, and in every case but two the gesture survives that remedy, so it prints the same `-op-id` to finish it with afterwards. A fresh id there would be a second gesture: every log already holding the first one's record would be written again, its eviction re-dated and its fence window restarted, and the first id would answer `superseded` to anyone finishing it.
 
-- `log_full`: that log is full to its broker ceiling, past even the [reserve kept for gate records](#the-gate-reserve), so no retry makes room: raise its ceiling with [`crewlet retention set-capacity`](#changing-a-logs-ceiling), then run the gesture again with the same `-op-id`. A log full only for ordinary writes does not refuse an eviction at all.
+- `log_full`: that log is full to its broker ceiling, past even the [reserve kept for gate records](#the-gate-reserve), so no retry makes room: [raise its ceiling](#changing-a-logs-ceiling), then run the gesture again with the same `-op-id`. A log full only for ordinary writes does not refuse an eviction at all.
 - `evicted`: the node you ran it on is itself evicted and writes nothing: run the gesture, under the same `-op-id`, through a node the fleet still counts (`-api`). Where the hint says the **gesture's record** on that log landed and applies nowhere, the log holds the operation id for its duplicate window (two minutes) from when it landed: the same `-op-id` sent sooner, through any node, is collapsed onto that record and answered `evicted` again, so wait out the window first. A fresh id is not the way round it, for the reason above. Where the hint instead names **another operation's** record (the newest on that log's subject when the gesture's answer was lost, which may be a healthy peer's), the refusal is only about the node you ran it on: run the gesture through another node at once, and if this node's own record did land, that node answers with the copy case below.
 - `abandoned`: the node you ran it on wrote that log's record in a generation a reanchor abandoned, so it landed and applies nowhere. The log holds the operation id for its duplicate window (two minutes) from when it landed: once that has passed, run the gesture, under the same `-op-id`, through a node on the log's current generation (`-api`).
 - **Another node's copy**: `evicted` or `abandoned`, with a hint naming another node as the writer of the record at that position. The `-op-id` you sent had already been written under by that node (you ran the gesture through it first, and by the time its record landed it had been evicted, or it wrote in a generation a reanchor abandoned), and the node you ran it on this time had its append collapsed onto that node's record, which applies nowhere. The refusal is about that node, not this one, which was counted when it tried: once the duplicate window (two minutes from when the record landed) has passed, run the gesture again with the same `-op-id` through the same node.
@@ -925,6 +925,18 @@ others is finished like an eviction, with `-op-id`.
 The refusal is not what keeps the data safe, and is not an emergency: a node
 below the floor is refused every write that assumes a history it does not hold,
 by its own fence, readmitted or not.
+
+### Retiring a node id
+
+An eviction stops a node's records. A retirement says that **no process will run under its id again**, once its machine is scaled away for good or was built anew under another id:
+
+```
+crewlet retention retire node-4 -confirm node-4
+```
+
+From then on nothing waits for what the node's last process left behind: which [kept sessions](../concepts/code-sandbox.md) it said it can read, which holds back a take that needs a later build, and that it may still add to the logs, which holds back [the last pass of moving the files](../concepts/object-store.md#moving-the-files-to-a-bucket). Who retired it is kept with it. A node that runs under the id again counts again, so a retirement made in error undoes itself.
+
+It is refused for a node that runs or comes back: one that is live, one that is [away](fleet.md#restarting-or-draining-a-node) and wasn't stopped, one whose broker the other members still hear, and the node you ask. A member killed without stopping is heard until the broker marks it offline, within four minutes.
 
 ## A full log refuses; it does not shed
 
@@ -1050,140 +1062,25 @@ for what a stored record carries beside it. The reserve is the larger of:
 | advisor | 256 KiB | 64 MiB | 4 MiB (a sixteenth) | 60 MiB |
 | email | 384 KiB | 64 MiB | 4 MiB (a sixteenth) | 60 MiB |
 
-During a rolling upgrade a node on an older build keeps no reserve, so the reserve holds once every node counts its own. If a gate record is refused even there, the refusal points at `crewlet retention set-capacity`, not a retry. The [`log_headroom`](../reference/alarms.md) alarm, at a tenth of the soft ceiling left, exists so that never happens.
+During a rolling upgrade a node on an older build keeps no reserve, so the reserve holds once every node counts its own. If a gate record is refused even there, the refusal says to [raise the ceiling](#changing-a-logs-ceiling), not to retry. The [`log_headroom`](../reference/alarms.md) alarm, at a tenth of the soft ceiling left, exists so that never happens.
 
 ## Changing a log's ceiling
 
-A log's Tier A ceiling (`stream.tracker_log_max_bytes`, `stream.pages_log_max_bytes`, `stream.iam_log_max_bytes`, `stream.usage_log_max_bytes`, `stream.code_log_max_bytes`, `stream.artifacts_log_max_bytes`, `stream.artifact_data_log_max_bytes`, `stream.assistant_log_max_bytes`, `stream.chat_log_max_bytes`, `stream.executor_log_max_bytes`, `stream.access_log_max_bytes`, `stream.atlas_log_max_bytes`, `stream.advisor_log_max_bytes`, `stream.email_log_max_bytes`) is not live: it is the value the log's stream is created with, sized with the other logs inside what the broker can grant (see [Replication](replication.md#how-the-byte-ceilings-are-sized)). Changing it, up or down, is a **fleet-wide maintenance window**, because:
-
-- A resize is decided against usage, which publishers keep moving. The verb decides before the window opens. It refuses a target whose soft ceiling is at or below what the log holds (naming both and the least target that would do), since that ceiling would refuse every append. The soft ceiling is the target less its [gate reserve](#the-gate-reserve) on the logs that claim identity, the whole target on the usage log. It also refuses a target under the Tier A floor, naming the field: a gibibyte on the tracker's, the knowledge base's, Gitlet's, the artifacts log's, the artifact datastore's and chat's; 64 MiB on the identity estate's, the usage log's, Ask Crewlet's, the executor's, the access, the atlas, the advisor and the email log's. Anything else is fair, including a target under the current ceiling, which gives a reservation back.
-- A raise is a reservation, and the broker refuses one it cannot honour. Where the node can read the limit (a lone embedded node, or a NATS account's own JetStream limit on any topology), a raise past it is refused before the window opens, naming what it reserves and what is left. A clustered member cannot read it, so there the broker refuses when the window applies it, and the seal retires the attempt.
-- Only the **broker process restarting** retires a request the broker has queued, not a client disconnecting. So an apply with unknown outcome is resolved only by everything restarting.
-
-The window costs **three fleet-wide restarts** on the happy path, two more per retry:
+How large each log may get is [a setting of the whole fleet](node-settings.md#settings-of-the-whole-fleet), `stream.tracker_log_max_bytes` for the tracker's and one like it for every other. It changes while the company works, up or down, and either way the log keeps every record it has:
 
 ```
-# 1. every node, one after another
-crewlet fleet restart <node> -mode maintenance -wait
-
-# 2. once, through any node
-crewlet retention set-capacity CREWLET_TRACKER_LOG 8589934592 -confirm 8589934592
-
-# 3. every node
-crewlet fleet restart <node> -mode seal -wait
-
-# 4. once, through any node
-crewlet retention set-capacity CREWLET_TRACKER_LOG 8589934592 -confirm 8589934592
-
-# 5. once every log's window is closed, every node, back to service
-crewlet fleet restart <node> -wait
+crewlet fleet set stream.tracker_log_max_bytes=16GiB -wait
 ```
 
-[A restart](fleet.md#restarting-or-draining-a-node) is asked of any node that runs. One that doesn't run is started in the mode, with `crewlet run -mode maintenance` or `-mode seal`.
+- **A larger one** takes the difference from what each of the log's servers has left to reserve. Where one of them has too little the log stays as it is, and `crewlet fleet settings` names that server: give [its broker more room](deployment.md#the-room-the-streams-volume-needs) or another log less.
+- **A smaller one** gives the difference back, and waits until the log holds less than nine tenths of what [ordinary records](#the-gate-reserve) may then fill, so that it goes on taking writes. The trim brings it down to that. Waiting for it raises no alarm.
 
-For several logs, run step 2 for each log before the seal restart and step 4 for each after it. Each log has its own window and acknowledgements. A node won't start in service while any window is open, so the closing verb says to restart in service only once none is; otherwise it names each open window and the command that finishes it.
+A server that [may store less than its streams may take](node-settings.md#settings-of-the-whole-fleet) refuses any change, a smaller size too: that one needs more room first.
 
-### The three modes
+`-check` says beforehand what the log would wait for. A node with the `data` role that has seen how much a day the log takes in also says where it could then hold fewer days than the trim keeps (`stream.tracker_retention.min_age`).
 
-| `-mode` | Starts publishers | May write stream configuration |
-|---|---|---|
-| *(unset)* — `normal` | yes | no |
-| `maintenance` | no | **yes** |
-| `seal` | no | **no** |
+A node's own file gives the size that a log is [made with](replication.md#how-the-byte-ceilings-are-sized), as at a company's first start. Where it names another than the log has, the node raises [`fleet_setting_not_set`](../reference/alarms.md#every-alarm).
 
-`seal` cannot write configuration, so a node acknowledging from it proves it is not the process holding the request being retired, which a maintenance-mode acknowledgement could never prove.
-
-A node in either maintenance mode **keeps its presence lease** (`crewlet fleet broker list`, the fleet view and the participant set below read it) but claims **no seat** and hands **no writer** to any surface, data node or not:
-
-- The operator's MCP endpoint serves none of the tracker's, knowledge base's or chat's room tools, reads included.
-- Kept, because they append to no state log: knowledge search and answers, the coordination store's gestures (pausing and resuming a seat, steering a running turn, answering a parked run), a backup somebody asks for (the node's own [schedule](backup.md#every-data-node-backs-itself-up) takes none) and, on Chatlet, a person's own read state (`mark_chat_read`).
-- Not served: the purge route, a project file's upload and removal, chat's erase, prune and horizon routes, an erase of agents' emails. The chart's projects and containers and the repositories `code.repos` declares apply at the next normal boot. A data node answers "not here" to writes a normal-mode stateless node routes to it.
-- Reads are served (a project file's download too) at every level but `linearizable`, which appends a barrier and is refused [`maintenance`](consistency.md#the-refusals).
-- Operator gestures that append a record are refused: eviction and readmission answer `409 not_publishing`, a reanchor `409 reanchor_refused` naming the mode. A window needs none (a participant that won't acknowledge is excluded from the operation, not evicted), and each would move the usage being measured.
-
-A company revision **activated during the window** is applied (the node serves the new epoch's reads and reports `ok`) but starts nothing the mode keeps off: no inbound edge (no webhook or chat message routed to a seat) and no scheduler (a schedule it adds fires from the next normal boot).
-
-The [object store](../concepts/object-store.md)'s **collection and audit do not run** in either mode: a node in a window claims no `object-collector` duty, and each pass starts with a `linearizable` read, which the mode refuses. Nothing is lost: no write lands a file a collection would free, and a due pass runs once a node is back in normal mode. The `code-retention` duty does not purge a [repository](../concepts/gitlet.md#deletion-and-purge) either, since each step is a record on the code log; a due purge waits for the window to close.
-
-### Who has to acknowledge
-
-The seal proves every **broker** process restarted and every **publisher** was admitted. Participants:
-
-- every node the fleet holds a position for;
-- every live node whose presence names the **`data`** role, or whose roles cannot be read (leaving out a possible data node could pass a seal it should hold), because a data node publishes;
-- every live **broker member**, whatever its roles, because its broker holds queued requests;
-- every live node advertising no broker kind this build knows (a newer build's): leaving out a possible member could pass a bad seal, while waiting on a non-member costs only an acknowledgement you can `exclude`;
-- every node whose broker the fleet's metadata group hears from (a voter not offline), read from a member: a booting node's broker joins before it acknowledges or claims presence, and can hold a request from then on. A request is not sent while the group can't be read;
-- the coordinator itself.
-
-A **leaf** or a client of an external cluster that holds no data is not asked: its broker queues nothing and its seats publish through a data node. Each node's broker kind is on `crewlet fleet broker list`.
-
-**A node that is coming back, or that only its broker is heard for, is told to wait, never to restart.** A `set-capacity` request missing the acknowledgement of a node that is [starting or restarting](fleet.md#restarting-or-draining-a-node) says to run it again once it has started. A member killed without stopping stays a voter the group hears until nats-server marks it offline, within four minutes. While a node is neither live nor away and the group still hears its broker, an `exclude`, a `retire` and a request missing its acknowledgement each say so: it may be starting, so ask again within four minutes or read `crewlet fleet broker list`. A request names every other node missing an acknowledgement in the same answer, with the restart or exclusion each needs. A clustered member whose own JetStream is off (as nats-server leaves one whose store filled or can't be written) can't read the group, and asks another member; with none answering, the gesture and the request refuse rather than guess, while a member whose cluster is only named (no `stream.cluster.port`) runs standalone and has no group to read.
-
-Each participant records which process it restarted as it boots into either mode, once for every log. Where a log has a window open, that record **acknowledges** the window and attempt. Where it has none yet (the first restart), it names no window and the baseline still reads it, so the fleet restarts into `maintenance` once before you run the verb. A restart recorded for one log never answers another's window. The seal takes only an acknowledgement made by booting into `seal` while this window's attempt was open.
-
-**A node id gone for good is retired, once, for the whole fleet.** The register keeps a row for every node id ever configured, so a fleet scaled down, or hosts rebuilt under new ids, leaves rows whose nodes will never run again, and each would be asked to acknowledge every window. `crewlet retention maintenance retire -node ID -confirm ID` records your assertion that no process will run under the id again, with who made it. From then on no window counts the id while it runs nothing (it isn't live, it isn't [away](fleet.md#restarting-or-draining-a-node) unless it was stopped, and its broker isn't one the metadata group hears) and writes no row: the node running again under its id takes part again, so a retirement made in error undoes itself. Nor, while it stands against the node's [capture stamp record](../concepts/code-sandbox.md), does a session take read the version the record says before it keeps media apart: a record stays at the version of the build that last ran under the id, so a gone node's holds back any take that needs a later one until the id is retired. Retire an id once its pod or host is scaled away for good. A node that runs, or is away and wasn't stopped, is refused, as is the node you ask. **In an open window a retirement is judged every time the window is read** (by a status, a request and the seal alike), never written into it: while it stands the window neither counts the participant against its 16 nor waits for its acknowledgement, and `status` prints it as `retired`; the moment the node runs again (judged the same way) or stores its row, it is a participant again and the seal waits for it. A node retired before a window's request is not recorded by that request; if it runs again later, the window's next request records it. A retirement is not an [eviction](#eviction): an evicted node may still run and queue a request, nor an [exclusion](#where-it-stands-and-what-is-holding-it), which waives a node in one window until it runs again as a request leaves.
-
-**A window names at most 16 participants** (`coord.MaxMaintenanceParticipants`). Every data node's boot reads each log's window at the read term, so its record is held to a small value (16 KiB), and sixteen participants counted (it records up to 32, those a standing retirement waives included), as many excluded, each named by whoever excluded it, and its journal fill it. Every data node holds the whole estate and every member queues the request, so a fleet runs a handful of them. On a fleet that counts more, the verb opens no window: it names each node counted only for its row (no presence), to retire if it is gone for good, and only where the live member and data nodes are themselves more than 16 says a window cannot serve the fleet. The window's journal keeps its 8 newest requests (`coord.MaxMaintenanceJournal`): the oldest resolved ones leave first and an unresolved one never does, and a retired request's evidence is cut to 256 bytes, its ceiling first.
-
-The set is read when the window opens and **again right before every request is sent**; each read only adds to the last. A window can wait at `opened`, or at `baselined` once its coordinator has stopped, so a node that came up meanwhile is asked too, and a named node stays named until it acknowledges or you exclude it.
-
-The same write records each participant's running process as the request leaves, and the seal takes an acknowledgement only from a later process. A coordinator resuming a baselined window records it again before its request leaves. So a node restarted while the window waited, into `seal` or not, must restart once more before the seal holds. Run the `seal` restart after the verb has answered from `maintenance`, not before.
-
-### What excludes a publisher
-
-On the default embedded topology **nothing outside these processes can reach the broker** (it binds no socket), so a fleet in a maintenance mode is excluded structurally; there is no check.
-
-On `stream.type: nats` the engine does not run the broker and cannot know who else is connected. `set-capacity` refuses there unless you pass `-i-have-excluded-all-publishers`, your assertion. A check that quietly proved nothing would be worse.
-
-A node booting into `normal` mode writes an **admission** before starting anything, then re-reads the operation and withdraws if one is open, refusing to start and naming the mode to restart in: `maintenance` at `opened`, `seal` from `baselined` on. The coordinator writes the operation first, then reads the admissions, and sends no request while any is held. Whichever record lands second has its writer read the first, so either the node finds the window and doesn't start, or the window finds the node and waits.
-
-What the window does depends on what has become of the admission's process, which the fleet's presence and its record of the nodes [away](fleet.md#restarting-or-draining-a-node) say:
-
-- **It runs** (it holds its node's presence, or is away and hasn't stopped, as a drained node): it may be publishing, so the window is **closed again** as soon as it opens, nothing is sent, and the verb is refused naming the node. Restart it with `-mode maintenance` and rerun the verb. An open window would turn away every node that started in service meanwhile. The same happens when any of this can't be read.
-- **Its node is coming back, or just did** (it is starting or restarting, or another process of it holds its presence): what runs there next may publish too. The window is closed again, and the refusal says to rerun the verb once the node has started.
-- **It has ended** (neither names it, or its node can't run its engine or was stopped): it never gave its admission back. The window stays at `opened`, nothing sent, and the first request is refused naming the node, the restart and the exclusion. It turns away nodes starting in service, so the refusal also names the abandonment that closes it.
-
-An admission names its process and never expires. A node gives it back when it stops cleanly, after publishers drain. A crashed process never does, so the node's **next process** withdraws it, logging `admission_superseded` (a data node back in service replaces it with its own). It does so only once neither record says that the old one runs, and until then it logs `admission_not_superseded` and looks again, every third of the coordination lease TTL (`coordination.lease_ttl_seconds`): a node restarted at once after a crash sees the old lease for up to that TTL, and a second process under a live node's id for as long as that node runs. **Nobody else withdraws it**: an admission and a presence that name two processes don't say which is the later, and that one may be publishing. So a node that crashed in service only needs restarting with the window's `-mode`. A node that will never boot again is **excluded** (below), which withdraws its admission and is the one way past a dead node's.
-
-### Where it stands, and what is holding it
-
-```
-crewlet retention maintenance status -stream CREWLET_TRACKER_LOG
-```
-
-One page: the operation, phase and attempt; the process each participant was running as the newest request left against what it acknowledged as; any unresolved request and when it was sent; what the next step waits on, with the next commands in full. At `opened` the next step is the baseline, so it names participants with no maintenance-mode restart recorded and any admission stopping the first request; from the baseline on, what the seal waits for. With no window open on a node in a maintenance mode, it names any node still holding an admission.
-
-While an operation is open, both `crewlet retention status` and **Settings › Backups & retention** lead with it: stream, phase, attempt, age, who ran the verb, any admission holding it at `opened`, who is outstanding and, where it needs a person, why in words and who abandoned it. The fleet is held meanwhile (no node starts in service, a restarted node publishes nothing). Only a node in service answers either surface, so neither says nothing is publishing. Several open windows each get their own, oldest first. Outstanding means: at `opened`, no maintenance-mode restart recorded; from baseline to seal, every node the seal waits on (no acknowledgement from `seal`, or still the process running when the request left). Once sealed, nobody is outstanding; the verify and release wait on no node. **Nothing outstanding is not progress**: unless an admission holds the window, it is waiting on its operator, and both surfaces say so instead of printing an empty list.
-
-**A window the node couldn't read is said, never left out.** The read is a coordination read, and its outage is when people ask why the company went quiet. Each log whose window couldn't be read is named as that (the report's `maintenance_unread`, a harness-page line, a screen banner), never shown as having no window; likewise when acknowledgements or admissions couldn't be read, both surfaces say so rather than naming every node or nobody. When which participants are retired couldn't be judged, `maintenance status` says that and leaves out every list that waives them, and a gesture's answer is marked `retired_unread` with a sentence that names nobody to restart; the report counts each as owing what any participant owes, and the node logs `capacity_window_part_unreadable` naming `retirements`. A data node's boot won't start in service while it can't read a log's window. The `maintenance_open` alarm judges such a log on what was last read: a window last read open stays up **as old as it was when that read answered**, its detail saying when and that the window can't be finished or abandoned through this node until it can read again; a log never read with a window raises nothing. So a blip never clears or raises the alarm: a window last read at 59 minutes stays under the hour however long the blip lasts. The node logs `capacity_window_unreadable` with the reason when reads start failing and `capacity_window_readable` when they stop.
-
-Three gestures act on what it shows:
-
-| | |
-|---|---|
-| `crewlet retention maintenance exclude -stream NAME -node ID -confirm ID` | Your assertion that a participant's **process is stopped** and holds no outstanding request. The only thing that waives an acknowledgement (an eviction does not: that is about whose records apply). It also withdraws the node's admission, so this is how a fleet gets past a node that crashed and will never boot again. Any node can be excluded, participant or not; an excluded node is no longer a participant of that window. Refused for a node that runs or comes back (one holding a live presence lease, one that is [away](fleet.md#restarting-or-draining-a-node) and wasn't stopped, one whose broker the metadata group hears, or the node you ask), for a window's last participant once a request has left (its seal then needs that node's restart, or its retirement), past the 16 exclusions a window keeps, and when the window moved while it was being judged. A node only its broker is heard for is told to wait ([above](#who-has-to-acknowledge)). **An exclusion lapses** if the node is running, as judged the same way, when the window's next request leaves, the node sending it first: that process can hold the request, so the window records it again (sending nothing until it has acknowledged) and its seal waits for its restart. |
-| `crewlet retention maintenance retire -node ID -confirm ID` | Your assertion, for every window to come, that **no process will run under the id again** ([above](#who-has-to-acknowledge)). Refused while the node runs or comes back, as `exclude` judges it; one only the group hears is told to wait ([above](#who-has-to-acknowledge)). |
-| `crewlet retention maintenance abandon -stream NAME -confirm OPERATION-ID` | Changes what the operation is trying to reach, **never** the barrier it must cross. The node checks the confirmation against the open operation and refuses one naming another. From `opened` it clears outright, since no request was issued. From anywhere else it still enters the seal: a paused coordinator's request is outstanding regardless. Once the seal holds, `set-capacity` run again closes the window at whatever ceiling the log has then, sending nothing more. |
-
-Each is recorded with who made it: the status prints each excluded node, after the participants, as `excluded by` its author and credential, and an abandoned window's `ABANDONED` line the same way, because an exclusion is the one fact the seal takes on somebody's word.
-
-### Why the target cannot be changed mid-window
-
-A verify compares the broker's ceiling against the operation's target. If the target could move, nobody could tell an unapplied request from a changed mind. Repeating the number in `-confirm` fixes it for the operation's life; to choose another, abandon and open a new one.
-
-If the ceiling reads back as anything but the target right after the request, the verb sends no other request and says what it read. That request may still land, so it stays for the `seal` restart to retire, and the verify checks again.
-
-A mismatch at verify is a **numbered attempt**, not a re-apply: every node is in `seal` mode, which refuses configuration writes. After three attempts the operation reports blocked and waits for you.
-
-**A window that needs a person says why in words.** The operation carries a script code, `blocked` (`abandoned_by_operator`, `capacity_operation_unsealed`, `capacity_fleet_too_large`, `capacity_window_records_too_many` or `capacity_journal_full`), and every surface shows the sentence beside it, `blocked_detail`: what blocked it and what clears it, with every command as the CLI takes it. Who abandoned it is printed beside the sentence with their credential. A test holds each code's sentence.
-
-- An **abandoned** window closes at whatever ceiling the log has, by its seal: abandoning puts a window back at `sealing`, so the sentence reads the acknowledgements, not the phase. If the seal already holds (fleet still in `seal` mode), one `crewlet retention set-capacity <log> <target bytes> -confirm <target bytes>` closes it, no restart. Otherwise it names each node still to restart with `-mode seal`.
-- A window **out of attempts** gets no further request: after the third failed verify, `set-capacity` is blocked every time. It says what the broker still reports, and that abandoning it (`crewlet retention maintenance abandon -stream <log> -confirm <operation id>`) and then running `set-capacity` from a node in `seal` mode closes it at that ceiling. If the log still needs the target, find out why the broker won't take it before opening a new window. The verb's own refusal says the same.
-- A window whose **fleet outgrew it** (`capacity_fleet_too_large`: more than 16 nodes would take part in its next request, counted in `outgrown`) sends nothing more. Retire each node id among them that is gone for good, then run `set-capacity` again; otherwise abandon it. The verb's own refusal names each node counted only for its row. The node logs `capacity_request_blocked` at error.
-- A window that **records too many** (`capacity_window_records_too_many`: its next request would record more than 32 participants, counted in `outgrown`, though it counts no more than 16) sends nothing more. A participant stays recorded once a request names it, retired or not, so retiring a recorded one won't lower it: exclude retired participants (`status` prints them as `retired`) until it records no more than 32, then run `set-capacity` again; otherwise abandon it. Both sentences prescribe exclusions only where the window has room for as many as it takes (16 in all), and abandonment otherwise; the verb's own refusal also names the retired ones. Each exclusion, and each retirement, recounts `outgrown` as the next request would record it (a node with a row that no request recorded yet included), so the sentence counts what is left and, once enough are excluded, says `set-capacity` now sends.
-- A window with **eight unresolved requests** (`capacity_journal_full`) sends no ninth: restart every node with `-mode seal` so its seal retires them, then run `set-capacity` again, or abandon it.
-- The seal lifts any of these three blocks as it retires the window's requests: the next attempt's request judges the fleet afresh and blocks again only if it still must.
 ## Re-anchoring a recreated or restored log
 
 If a stream is genuinely recreated (deleted and remade, rebuilt by hand, or provisioned afresh on a broker that lost its store), its sequences restart at 1. Every position the fleet holds (stored version, consumer cursor, arbitration anchor) then names a number space that no longer exists, and nodes refuse to serve, which is correct.
@@ -1245,6 +1142,8 @@ The walk vouches for a record through the operation ledger, which travels inside
 **The checkpoint goes one below the verb's own generation record**, not at the end it read: the verb appends that record first, so anything written between its reading and its append lands below it too. If a copy-age node writes the log in that moment, the verb walks the log again up to its own record, names what landed, and refuses with the generation already open. Re-run it with `-discard` to finish, or keep the record by replacing this node's rows with a peer's and evicting this node, which abandons the generation it opened.
 
 **What the rest of the fleet writes after the reanchor is not applied here.** Other nodes learn of a restored reanchor when their appliers reach its generation record or their heartbeat reads the fleet's new generation, and a copy-age node can write once more in the old generation before either. Wherever the re-anchored checkpoint is followed from (this node and every peer that adopts its snapshot), a record positioned after the reanchor's own record and written in a lower generation is void: consumed, applied on no node, logged `statelog_record_gated` naming `overtaken`. An eviction or a readmission is the exception: no rows decide it, so one written there counts on every node.
+
+**One that gives up records of the agents' email log stops their email first**, until an administrator has [looked](backup.md#before-email-goes-on) and lifted [the stop](../concepts/email.md#stopping-it-at-once): an answer that was sent may stand waiting again. The verb's answer says so.
 
 **A reanchor that stops part-way is re-run.** Once its generation record is on the log, the verb rebuilds this node's consumer and commits the checkpoint on the node's own time rather than the caller's, and the harness waits up to six minutes for it. If it stops anyway (broker blinked, node restarted), re-run the same command: it finds its own record, follows the log from one below it, and still names every record written after the restore beneath it.
 
@@ -1594,7 +1493,7 @@ The code log's census also counts its git clients — people and their CI, who r
 - The ones a seat's work can repeat at will (a box's read past its run's floor, a tool's look at the head, an engine write's second judgement there) are held to that 125 on each Gitlet node, together, 16 at once and one every 11.5 minutes after: one bucket of the seat on each Gitlet node, which its boxes and its turns' tools both pay. Past it they are answered at the seat's floor ([a box's re-syncs](../concepts/gitlet.md#a-boxs-re-syncs-and-requests-in-flight)).
 - A check's box's re-syncs are bounded by its repository's checks rather than by a seat: 16 at once and 125 a day for each repository on each Gitlet node, its transfers and its reads together. They are in neither term; a looping checks file adds at most that to the log.
 
-That term belongs to the log, not to the company's current configuration, so it is counted whether or not `code.backend: gitlet` is set: the log keeps its ceiling either way, and the rate it is held against is every node's over the last day, which still holds a day of git reads after Gitlet is turned off, and the peers' reads while a rolling restart turns it on. Where Gitlet is busier, resize the log with `crewlet retention set-capacity CREWLET_CODE_LOG`, as in [Changing a log's ceiling](#changing-a-logs-ceiling); the census moves with the ceiling the stream then holds. `stream.code_log_max_bytes` sizes only a code log not yet created, so raising it under one that exists changes neither the log nor its census.
+That term belongs to the log, not to the company's current configuration, so it is counted whether or not `code.backend: gitlet` is set: the log keeps its ceiling either way, and the rate it is held against is every node's over the last day, which still holds a day of git reads after Gitlet is turned off, and the peers' reads while a rolling restart turns it on. Where Gitlet is busier, [give the code log a larger ceiling](#changing-a-logs-ceiling); the census moves with the one it then has.
 
 The rate is the log's, counted where every data node applies it, and each barrier is counted in the hour it was **committed**: a node back from days away, or adopting a snapshot a day old, replays days of barriers in minutes, and they count toward the day they happened in, not today.
 

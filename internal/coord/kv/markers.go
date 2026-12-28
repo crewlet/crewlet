@@ -1,8 +1,8 @@
 // The MARKERS a removal leaves: a DEL or PURGE message that, at one revision
-// per key, replaces the value. A bucket the broker never ages keeps each one,
-// a leader read on every listing that delivers it (package doc, "A tombstone
-// the pass delivered is not an answer"), so [sweepMarkers] removes them, and
-// [createKey] must not depend on one.
+// per key, replaces the value. A bucket the broker never ages keeps each one, and
+// every listing is named and delivered it, so without [sweepMarkers] a listing cost
+// more with every record ever removed. A swept marker reads as a key never written,
+// here and in [createKey]: the sweep bounds cost, never correctness.
 //
 // # Every removal is a purge
 //

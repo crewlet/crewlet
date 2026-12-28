@@ -14,10 +14,14 @@ type Condition []Test
 type Test struct {
 	Path Path
 
-	// Is passes a message where one of the path's values is one of these.
+	// Is passes a message where one of the path's values is one of these. AN EMPTY TEXT
+	// AMONG THEM IS A MESSAGE WITH NOTHING THERE ([Path.There]): a vendor that names the
+	// kind of an unusual message alone leaves it out of the others, and a file takes those
+	// and some of the kinds in one test.
 	Is []string
 
-	// Not passes one where none of the path's values is one of these.
+	// Not passes one where none of the path's values is one of these, and with an empty
+	// text among them only one that has something there.
 	Not []string
 
 	// Has passes one where one of the path's values holds one of these
@@ -45,7 +49,8 @@ func (t Test) holds(d Doc) bool {
 	}
 	got := t.Path.Values(d)
 	in := func(set []string) bool {
-		return slices.ContainsFunc(got, func(v string) bool { return slices.Contains(set, v) })
+		return slices.ContainsFunc(got, func(v string) bool { return slices.Contains(set, v) }) ||
+			slices.Contains(set, "") && !t.Path.There(d)
 	}
 	switch {
 	case len(t.Not) > 0:
@@ -66,7 +71,8 @@ const (
 	maxAlternatives = 64
 )
 
-// condition reads `{path: value, path: [one, of], path: {present: true}}`.
+// condition reads `{path: value, path: [one, of], path: ["", none, or, one, of], path:
+// {present: true}}`.
 func (a at) condition() Condition {
 	pairs := a.pairs()
 	if len(pairs) > maxTests {
@@ -80,6 +86,7 @@ func (a at) condition() Condition {
 			p.name.fail("is no path into the message: it %s", err)
 			continue
 		}
+		p.name.reads(path)
 		t := Test{Path: path}
 		words := func(into *[]string) func(at) {
 			return func(v at) {

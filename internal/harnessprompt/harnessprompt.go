@@ -35,6 +35,13 @@
 // asks about it too would put one call to people twice, so its harness is told yes
 // ([Asker.Decides]).
 //
+// # Before the harness's own review (ADR-4048)
+//
+// A harness that has each step reviewed by a model of its vendor's ([sandbox.AutoMode])
+// refuses one that nobody asked for or allowed, and hands over a step only once it refused
+// several. A person's yes to it is on the run's record, where that review can't see it, so
+// such a harness asks here first ([Asker.Before]) and takes the step the person allowed.
+//
 // # A question of the agent's own
 //
 // A harness's question tool asks what the run cannot go on without, as `ask_and_wait`
@@ -46,8 +53,10 @@
 // # Who is asked, and what they read
 //
 // Whoever the work is for ([sandbox.AskToRequester]), as at a terminal, or the
-// seat's leads where nobody asked for it. They read the step whole, field by field;
-// a value too long to show has its middle left out, and says so.
+// seat's leads where nobody asked for it. A STEP AND A PLAN ARE PUT TO PEOPLE ALONE,
+// the ones who lead the seat where an agent asked for the work, and no agent's reply
+// answers one. They read the step whole, field by field; a value too long to show has
+// its middle left out, and says so.
 package harnessprompt
 
 import (
@@ -116,6 +125,33 @@ func (a Asker) Answer(ctx context.Context, args json.RawMessage, closed string) 
 		}
 	}
 	return a.Prompts.Deny(a.ask(ctx, asked))
+}
+
+// Before answers what a harness that reviews each step itself asks of one first
+// ([sandbox.PromptWiring.Before]), args as it handed them over, closed as [Asker.Answer]'s:
+// whether the step is taken without that review. FOR A STEP A PERSON LET THE RUN TAKE, which
+// the review could refuse again, and for a call the engine decides itself. All else is the
+// review's to decide, a step whose record can't be read among it: nothing here is a refusal,
+// and nothing here lets through what nobody allowed.
+func (a Asker) Before(ctx context.Context, args json.RawMessage, closed string) string {
+	asked, err := a.Prompts.Read(args)
+	if err != nil {
+		log.ErrorContext(ctx, "harness_step_unread", "turn_id", a.TurnID, "launch_id", a.Launch, "seat", a.Seat,
+			"error", err.Error(), "detail", "the harness's own review decides the step")
+		return a.Prompts.Before(false)
+	}
+	if closed != "" || asked.Kind != sandbox.PromptStep {
+		return a.Prompts.Before(false)
+	}
+	may := a.Decides(asked.Tool)
+	if !may && a.Runs != nil {
+		if may, err = a.Runs.TakeStep(ctx, a.TurnID, a.Launch, asked.Step, asked.Call); err != nil {
+			log.WarnContext(ctx, "harness_step_unrecorded", "turn_id", a.TurnID, "launch_id", a.Launch, "seat", a.Seat,
+				"tool", asked.Tool, "error", err.Error(), "detail", "the harness's own review decides the step")
+			may = false
+		}
+	}
+	return a.Prompts.Before(may)
 }
 
 // ask puts asked to a person and is what the agent is told.

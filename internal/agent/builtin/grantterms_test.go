@@ -4,7 +4,6 @@ import (
 	"strings"
 	"testing"
 
-	_ "github.com/crewlet/crewlet/internal/aws"         // registers a lane that takes grants
 	_ "github.com/crewlet/crewlet/internal/googlecloud" // registers a lane that takes grants
 	"github.com/crewlet/crewlet/internal/seataccess"
 )
@@ -19,7 +18,7 @@ func TestRequestAccessNamesEveryGrantLane(t *testing.T) {
 	if !got.Failed {
 		t.Fatal("a grant was asked on an integration that is none")
 	}
-	for _, lane := range []seataccess.Lane{seataccess.LaneAWS, seataccess.LaneGoogleCloud, "hub"} {
+	for _, lane := range []seataccess.Lane{seataccess.LaneGoogleCloud, "hub"} {
 		if !strings.Contains(got.Output, "`"+string(lane)+"`") {
 			t.Errorf("it is told %q, which leaves out %s", got.Output, lane)
 		}

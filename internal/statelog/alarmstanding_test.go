@@ -128,8 +128,8 @@ func TestAHeartbeatSaysWhatStandsOnTheNodeAlone(t *testing.T) {
 // Mutation: mark a tool server that is down, whose cause its row can not say.
 func TestAnAlarmIsKnownOnlyWhereNothingIsToBeFoundOut(t *testing.T) {
 	t.Parallel()
-	want := []statelog.Kind{statelog.KindLLMCredentialExpiresSoon, statelog.KindLLMCredentialExpiring,
-		statelog.KindLLMLimit, statelog.KindMCPApprovalWaiting, statelog.KindMCPOAuthExpiring,
+	want := []statelog.Kind{statelog.KindFleetSettingNotSet, statelog.KindLLMCredentialExpiresSoon,
+		statelog.KindLLMCredentialExpiring, statelog.KindLLMLimit, statelog.KindMCPApprovalWaiting, statelog.KindMCPOAuthExpiring,
 		statelog.KindMCPOAuthNeedsSignIn, statelog.KindMCPToolsChanged, statelog.KindMCPToolsRefused}
 	var got []statelog.Kind
 	for _, kind := range statelog.Kinds() {

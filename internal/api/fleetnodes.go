@@ -55,11 +55,12 @@ type FleetNodeControl interface {
 	Profile(ctx context.Context, node string) (selfprofile.Profile, error)
 }
 
-// mountFleetNodes registers the orders, and a node's settings, through the mount
+// mountFleetNodes registers the orders, and the settings of a node and of the whole fleet, through the mount
 // [App.mountDeployment] hands it, which decides the grant. ONE POST A VERB: a drain is taken back by
 // a restart, a stop by a start, and a restart by the start that follows it.
 func (a *App) mountFleetNodes(mount func(string, authz.Effect, http.HandlerFunc)) {
-	mount("GET "+settingsPath, "", serveSettingsThereAre)
+	mount("GET "+settingsPath, "", a.serveSettingsThereAre)
+	mount("PATCH "+settingsPath, "", a.changeFleetSettings)
 	mount("GET "+nodeSettingsPath, "", a.serveNodeSettings)
 	mount("PATCH "+nodeSettingsPath, "", a.changeNodeSettings)
 	mount("POST "+nodeSettingsPath+"/keep", authz.EffectRewrites, a.keepNodeSettings)
@@ -73,7 +74,8 @@ func (a *App) mountFleetNodes(mount func(string, authz.Effect, http.HandlerFunc)
 func fleetNodePath(op engine.NodeOp) string { return "/fleet/" + string(op) + "/" }
 
 // ordersANode reports whether path is one of the orders' or of a node's settings, a change of
-// which restarts it as an order does: the drain gate serves them.
+// which restarts it as an order does: the drain gate serves them. The whole fleet's any other node
+// changes as well.
 func ordersANode(path string) bool {
 	return strings.HasPrefix(path, settingsPath+"/") ||
 		slices.ContainsFunc(engine.NodeOps, func(op engine.NodeOp) bool {

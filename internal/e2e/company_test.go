@@ -126,10 +126,9 @@ const directoryRefresh = 250 * time.Millisecond
 // NOT A FLEET MEMBER'S, which runs the production cadence
 // ([stream.HealthInterval]; see [buildMember]). On a cluster every tick is
 // several certified coordination listings (live nodes and apply status for the
-// health envelope, seat leases for placement), each creating and deleting an
-// ordered consumer through the metadata group every member applies. An idle
-// fleet over thirty seconds took 113 cpu-s at 25 ms against 61 at five
-// seconds, for ticks no fleet case reads: they read REST or the engines.
+// health envelope, seat leases for placement), each an index and a pass that
+// one member serves, for ticks no fleet case reads: they read REST or the
+// engines.
 const tickInterval = 25 * time.Millisecond
 
 // harnessActivation is the instant this harness's company was "activated".

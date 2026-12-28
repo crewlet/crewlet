@@ -65,6 +65,11 @@ member refuses its probes knows no number, since it asks only once a probe was
 answered: until then its probe decides alone, and its holds are refused when the
 "not available" budget has passed (read in the code, not measured).
 
+**Amended by [ADR-3988](3988-what-the-whole-fleet-has-one-value-of-is-a-record-and-one-duty-brings-the-streams-to-it.md).**
+The number changes while the nodes run now. A node goes by the fewer of what the leader said and
+what the whole fleet has set, asks again at each change, and counts no copy that is still being
+made. One that has heard nothing of what is set for two minutes proves nothing by its writes.
+
 A write proves its link alone, since a leaf's two links land on members of their
 own; on a member both connections end in its own server, so a lease written there
 proves the data path too. The engine opens its coordination on clients of two types

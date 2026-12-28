@@ -42,12 +42,12 @@ func runAtTheBound(t *testing.T) []byte {
 }
 
 // A RUNS LISTING ACROSS A LEAF'S LINK DELIVERS ITS RECORDS IN ITS PASS. Two
-// records at the bound arrive 14.6 s apart, so a pass quiet after passIdle
-// ends between them and the rest are read from the leader one by one: only a pass
-// given its records' crossing lists them with the one question what follows it.
+// records at the bound arrive 14.6 s apart, so a pass given up after passIdle is
+// lost between them, as is every one after it, and leaves the listing to its reads
+// by key; here those go to a reader nobody answers, so only a pass given its
+// records' crossing lists them.
 //
-// Mutation: begin the pass with passIdle, or watch through the client's
-// watcher, and the listing asks the leader for a record.
+// Mutation: give the pass passIdle, and the listing fails on the blind read.
 func TestARunsListingAcrossALeafsLinkDeliversItsRecordsInItsPass(t *testing.T) {
 	t.Parallel()
 	pace := time.Second * (1 << 20) / runLinkRate
@@ -63,18 +63,23 @@ func TestARunsListingAcrossALeafsLinkDeliversItsRecordsInItsPass(t *testing.T) {
 		}
 		want[encodeKey(turn)] = value
 	}
-	wire := countWireReads(t, member.js.Conn(), member.runs)
+	blind, err := jsapi.Account().Client(leaf.js.Conn())
+	if err != nil {
+		t.Fatal(err)
+	}
+	read, err := newLeaderReader(blind, leaf.runs)
+	if err != nil {
+		t.Fatal(err)
+	}
 	listed := map[string][]byte{}
-	if err := eachEntryUnder(t.Context(), leaf.js, leaf.runs, runRecordKeys, "the sandbox runs",
+	err = listUnder(t.Context(), leaf.js, read, leaf.runs, []string{runRecordKeys}, "the sandbox runs", false,
 		func(kve jetstream.KeyValueEntry) error {
 			listed[kve.Key()] = bytes.Clone(kve.Value())
 			return nil
-		}); err != nil {
-		t.Fatalf("the runs listing across the link: %v", err)
-	}
-	if n := wire.leaderReads(t); n != 1 {
-		t.Errorf("the listing asked the leader %d times, want only what follows its pass: "+
-			"the pass ended before a record crossed", n)
+		})
+	if err != nil {
+		t.Fatalf("the runs listing across the link = %v: its pass ended before a record crossed, "+
+			"and certifying it asked a reader nobody answers", err)
 	}
 	if len(listed) != len(want) {
 		t.Fatalf("listed %d records, want %d", len(listed), len(want))
@@ -83,31 +88,6 @@ func TestARunsListingAcrossALeafsLinkDeliversItsRecordsInItsPass(t *testing.T) {
 		if !bytes.Equal(listed[key], value) {
 			t.Errorf("the record %s listed is not the one written", key)
 		}
-	}
-}
-
-// AND WHAT FOLLOWS ITS PASS IS ASKED FOR ONCE, a record at its bound though its reply
-// takes seconds to cross: asked for at the read term, it is put on the link again every
-// two seconds.
-//
-// Mutation: ask [leaderReader.pastUnder]'s question at the read term.
-func TestWhatFollowsARunsListingAcrossALeafsLinkIsAskedOnce(t *testing.T) {
-	t.Parallel()
-	member, leaf, _ := overASlowLeaf(t, runLinkRate)
-	if _, err := member.runs.Put(brokertest.LargeWrite(t), encodeKey("t1"), runAtTheBound(t)); err != nil {
-		t.Fatalf("put a run's record at its bound: %v", err)
-	}
-	read, err := newLeaderReader(leaf.js, leaf.runs)
-	if err != nil {
-		t.Fatal(err)
-	}
-	wire := countWireReads(t, member.js.Conn(), member.runs)
-	found, ended, err := read.pastUnder(t.Context(), runRecordKeys, 0, 0)
-	if err != nil || len(found) != 1 || !ended {
-		t.Fatalf("what follows sequence 0 = %d records, %v; want the one", len(found), err)
-	}
-	if n := wire.leaderReads(t); n != 2 {
-		t.Errorf("the leader was asked %d times, want 2: for the record, and that nothing follows it", n)
 	}
 }
 

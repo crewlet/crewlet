@@ -100,6 +100,42 @@ func TestAModuleThatAsksNothingIsConnectedByAStep(t *testing.T) {
 	}
 }
 
+// SOMEBODY SIGNS IN ONCE THE CONNECTION IS MADE, since the vendor is asked as the app that
+// was saved, and that app has the address they come back to before anything else. A
+// connection whose sign-in is all it asks for is still made by a step first.
+func TestAModulesSignInComesAfterItsConnection(t *testing.T) {
+	t.Parallel()
+	const back = "https://crewlet.example.com/webhooks/mcp-oauth"
+	held := false
+	of := setup.Requirement{Field: "connection.module", Label: "Module", Kind: setup.KindText, Hidden: true, Connect: true, Default: "shop"}
+	signIn := setup.Requirement{Field: "token", Label: "Sign in to the shop", Kind: setup.KindConsent, Required: true, Connect: true, Resolved: &held}
+	redirect := setup.Requirement{Field: "connection.redirect", Label: "Redirect URI", Kind: setup.KindRedirect, Connect: true,
+		Redirect: &setup.RedirectStep{URL: back}}
+	id := setup.Requirement{Field: "client_id", Label: "Client ID", Kind: setup.KindText, Required: true, Connect: true}
+	for name, c := range map[string]struct {
+		form []setup.Requirement
+		want []string
+	}{
+		"with an app to register": {[]setup.Requirement{of, redirect, id, signIn}, []string{"guide-setup", "connection.redirect", "client_id", "token"}},
+		"with nothing to fill in": {[]setup.Requirement{of, signIn}, []string{"guide-setup", "connection.module", "token"}},
+	} {
+		card := plan.Build(shop("Register an app.", c.form...))
+		var got []string
+		for _, s := range card.Steps {
+			got = append(got, s.ID)
+		}
+		if len(got) < len(c.want) || !slices.Equal(got[:len(c.want)], c.want) {
+			t.Errorf("%s: the steps are %q, want %q first", name, got, c.want)
+		}
+		if s, _ := plan.Step(card, "token"); s.Kind != wire.PlanCrewlet || s.State == wire.PlanDone {
+			t.Errorf("%s: the sign-in is %+v", name, s)
+		}
+		if s, there := plan.Step(card, "connection.redirect"); there && (len(s.Copy) != 1 || s.Copy[0].Value != back) {
+			t.Errorf("%s: the address to copy is %+v", name, s.Copy)
+		}
+	}
+}
+
 // WHEREVER A MODULE'S FILE HAS WORDS THEY ARE READ SO, and said once: before the
 // form, in the help under a box and in what its events wait for, and all of that
 // once more for one agent, from the agent's own form.
@@ -379,6 +415,32 @@ func TestAModulesSentencesAreWorkedInOneRun(t *testing.T) {
 	// WHAT IS PASTED AT THE VENDOR IS CREWLET'S, so the step hands it over though it links its page.
 	if events.Browser.Upload != "" || events.Open == nil || len(events.Copy) != 1 || events.Copy[0].Value != in.Setup.Seats[0].PublicURL {
 		t.Errorf("the step for SRE's events opens %+v, copies %+v and is worked at %+v", events.Open, events.Copy, events.Browser)
+	}
+}
+
+// A PRODUCT'S PLAN BEGINS WITH WHAT IT RESTS ON, a step of its own that opens that one's page
+// by its name and is done once it is set up. The words of the module's file stay one step.
+//
+// Mutation: read it as one more sentence of what is done at the vendor.
+func TestAProductsPlanBeginsWithItsModule(t *testing.T) {
+	t.Parallel()
+	of := setup.Requirement{Field: "connection.base", Label: "Base", Kind: setup.KindText, Hidden: true, Connect: true, Default: "suite"}
+	for _, ready := range []bool{false, true} {
+		in := shop("Open an account.", of)
+		in.Setup.Prepare = append([]setup.Step{{ID: "base", Title: "Set up Acme Suite first", Where: setup.Here, Needs: "suite",
+			NeedsName: "Acme Suite", Connected: &ready, Text: vendortext.Plain("Acme Shop works with it.")}}, in.Setup.Prepare...)
+		in.First = func(kind, name string) wire.Link {
+			return wire.Link{Label: name, Href: "#/company/integrations/" + kind}
+		}
+		card := plan.Build(in)
+		first, ok := plan.Step(card, "guide-base")
+		if !ok || card.Steps[0].ID != first.ID || first.Kind != wire.PlanFirst || (first.State == wire.PlanDone) != ready ||
+			first.Open == nil || first.Open.Label != "Acme Suite" || first.Open.Href != "#/company/integrations/suite" {
+			t.Errorf("with its module set up (%v) it begins with %+v: %s", ready, first, states(card))
+		}
+		if at, _ := plan.Step(card, "guide-setup"); !slices.Equal(at.Says, []string{"Open an account."}) {
+			t.Errorf("at the vendor it says %q", at.Says)
+		}
 	}
 }
 

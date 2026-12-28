@@ -1,0 +1,300 @@
+package jetstream
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"maps"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/nats-io/nats.go/jetstream"
+	"golang.org/x/sync/errgroup"
+
+	"github.com/crewlet/crewlet/internal/jsapi"
+	"github.com/crewlet/crewlet/internal/jsprovision"
+	"github.com/crewlet/crewlet/internal/raftpeer"
+)
+
+// What the whole fleet has one value of (coord.FleetSettings) is carried out on the streams that are
+// there, whichever node's file they were made by: read here as the member that leads each has it, and
+// changed one field at a time.
+
+// OwnStream reports whether name is one this engine gives its own streams: its logs and mailboxes,
+// its coordination buckets and its object bucket, under the coordination prefix it always uses.
+func OwnStream(name string) bool {
+	for _, prefix := range []string{"CREWLET_", "KV_crewlet_", "OBJ_crewlet_"} {
+		if strings.HasPrefix(name, prefix) {
+			return true
+		}
+	}
+	return false
+}
+
+// FleetStream is one of the engine's own streams, as the member that leads it has it.
+type FleetStream struct {
+	Name string
+	// Events is whether what it keeps goes by the age of the company's events
+	// (config.Stream.EventRetentionHours).
+	Events bool
+	// Unread is why nothing else is known of it, nil where its leader answered.
+	Unread error
+	// Copies is how many it is to be kept in, and Sure how many there surely are: as many as there were, until
+	// each that is being made holds what those do ([jsprovision.WholeCopies]).
+	Copies, Sure int
+	// Placed is how many of them the broker has a member for, Has how many members have joined, which one whose copy is
+	// still being made hasn't, and Full how many of these run and hold everything, by their leader's word.
+	Placed, Has, Full int
+	// Moving is whether its copies are being changed: the broker is on its way to another number of
+	// them or to other members, or one that was short is being taken anew ([jsprovision.RefillCopies]).
+	Moving bool
+	// On are the members that have a copy or are to be given one, by raft peer id. Of the others than its leader,
+	// Behind are those that run and lack some of it, by name, and Away those that don't run. Lacks is how many
+	// messages the former have still to be given between them.
+	On, Behind, Away []string
+	Lacks            uint64
+	// Age is how long it keeps what it holds, 0 for as long as it is wanted.
+	Age time.Duration
+	// Last is the newest message it has held, Bytes what one copy takes, and MaxBytes the most that one may, 0 for
+	// no such limit.
+	Last, Bytes, MaxBytes uint64
+	// Sealed is whether it is closed for good: it takes nothing more, and gives nothing up.
+	Sealed bool
+}
+
+// Filling reports whether some of its copies are still being made.
+func (s FleetStream) Filling() bool { return s.Sure < s.Copies }
+
+// looksAtOnce is how many streams [Queue.FleetStreams] asks about at a time, and lookTerm how long it
+// asks about one. A fleet has some fifty, each answered in a round trip, and one that nobody leads would
+// be asked about for [jsprovision.LookupBudget]: with a server away that holds the only copy of all of
+// them, a look ends within twenty seconds and names each.
+const (
+	looksAtOnce = 16
+	lookTerm    = 5 * time.Second
+)
+
+// FleetStreams is every one of the engine's own streams that the fleet's broker holds, by name.
+func (q *Queue) FleetStreams(ctx context.Context) ([]FleetStream, error) {
+	meta, err := jsapi.NewMeta(q.js)
+	if err != nil {
+		return nil, err
+	}
+	var out []FleetStream
+	if err := meta.StreamNames(ctx, func(name string) error {
+		if OwnStream(name) {
+			out = append(out, FleetStream{Name: name, Events: agesWithEvents(name)})
+		}
+		return nil
+	}); err != nil {
+		return nil, fmt.Errorf("jetstream: list the fleet's streams: %w", err)
+	}
+	var looks errgroup.Group
+	looks.SetLimit(looksAtOnce)
+	for i := range out {
+		looks.Go(func() error {
+			look, cancel := context.WithTimeout(ctx, lookTerm)
+			defer cancel()
+			info, err := jsapi.LookupStream(look, q.js, out[i].Name)
+			if err != nil {
+				out[i].Unread = err
+				return nil
+			}
+			out[i] = fleetStreamOf(info)
+			return nil
+		})
+	}
+	if err := errors.Join(looks.Wait(), ctx.Err()); err != nil {
+		return nil, fmt.Errorf("jetstream: read the fleet's streams: %w", err)
+	}
+	// One that is gone since it was listed is none of the fleet's any more.
+	out = slices.DeleteFunc(out, func(s FleetStream) bool {
+		return errors.Is(s.Unread, jetstream.ErrStreamNotFound)
+	})
+	slices.SortFunc(out, func(a, b FleetStream) int { return strings.Compare(a.Name, b.Name) })
+	return out, nil
+}
+
+// FleetStream is the one called name, or [jetstream.ErrStreamNotFound].
+func (q *Queue) FleetStream(ctx context.Context, name string) (FleetStream, error) {
+	info, err := jsapi.LookupStream(ctx, q.js, name)
+	if err != nil {
+		return FleetStream{}, fmt.Errorf("jetstream: read %s: %w", name, err)
+	}
+	return fleetStreamOf(info), nil
+}
+
+// fleetStreamOf is a stream as its leader's info has it.
+func fleetStreamOf(info *jetstream.StreamInfo) FleetStream {
+	cfg := info.Config
+	s := FleetStream{Name: cfg.Name, Copies: jsprovision.Copies(cfg.Replicas, cfg.Metadata),
+		Sure: jsprovision.Whole(cfg.Replicas, cfg.Metadata), Placed: 1, Has: votingCopies(info.Cluster), Full: 1,
+		Age: cfg.MaxAge, Events: agesWithEvents(cfg.Name), Last: info.State.LastSeq, Bytes: info.State.Bytes,
+		MaxBytes: uint64(max(cfg.MaxBytes, 0)), Sealed: cfg.Sealed}
+	s.Moving = s.Copies != cfg.Replicas
+	if info.Cluster == nil {
+		return s
+	}
+	s.On, s.Placed = []string{raftpeer.IDOf(info.Cluster.Leader)}, 1+len(info.Cluster.Replicas)
+	for _, member := range info.Cluster.Replicas {
+		s.On = append(s.On, member.Peer)
+		switch {
+		case member.Offline:
+			s.Away = append(s.Away, member.Name)
+			continue
+		case !member.Current:
+			s.Behind = append(s.Behind, member.Name)
+			s.Lacks += member.Lag
+		case !member.Pending:
+			s.Full++
+		}
+	}
+	if to := info.Cluster.Desired; to != nil {
+		s.Moving, s.Placed = true, max(s.Placed, len(to.Replicas))
+		for _, member := range to.Replicas {
+			if slices.Contains(s.On, member.Peer) {
+				continue
+			}
+			if s.On = append(s.On, member.Peer); member.Offline {
+				s.Away = append(s.Away, member.Name)
+			} else {
+				s.Behind = append(s.Behind, member.Name)
+			}
+		}
+	}
+	return s
+}
+
+// agesWithEvents reports whether [engineStreams] gives the stream called name the age of the company's
+// events. It is asked with an age that no stream has of its own, so that nobody keeps a list beside it.
+func agesWithEvents(name string) bool {
+	const asked = 123456 * time.Hour
+	return slices.ContainsFunc(engineStreams(asked), func(s streamSpec) bool {
+		return s.name == name && s.maxAge == asked
+	})
+}
+
+// ErrCopyTakenAnew is a stream whose copies stay as they are for now: one that was short is being
+// taken anew, and the member that has lowered their number puts it back (internal/shortcopy).
+var ErrCopyTakenAnew = errors.New("one of its copies is being taken anew")
+
+// SetStreamCopies has the stream called name kept in so many copies. The broker makes or gives up
+// the others afterwards, which [FleetStream] tells of, and refuses a number that too few of its
+// members are up for. WHETHER THEY HAVE THE ROOM IS THE CALLER'S TO ASK ([Server.Stores]): the broker
+// holds what a member has left against a stream's own ceiling alone, and most streams have none. SO IS
+// WHETHER A COPY CAN GO: it keeps the leader's and compares none, so the only whole one may be another's.
+//
+// COPIES THAT AREN'T THERE YET ARE MARKED IN THE SAME WRITE, and count once [Queue.SetStreamSure] says so.
+func (q *Queue) SetStreamCopies(ctx context.Context, name string, copies int) error {
+	err := q.setStream(ctx, name, func(cfg *jetstream.StreamConfig, is *jetstream.StreamInfo) error {
+		return askForCopies(cfg, votingCopies(is.Cluster), copies)
+	})
+	if err != nil {
+		return fmt.Errorf("jetstream: keep %s in %d copies: %w", name, copies, err)
+	}
+	return nil
+}
+
+// askForCopies has cfg ask for so many copies of a stream that joined members have one of. As many count as
+// surely were there before.
+func askForCopies(cfg *jetstream.StreamConfig, joined, copies int) error {
+	if jsprovision.Copies(cfg.Replicas, cfg.Metadata) != cfg.Replicas {
+		return ErrCopyTakenAnew
+	}
+	sure := min(jsprovision.Whole(cfg.Replicas, cfg.Metadata), joined)
+	cfg.Replicas = copies
+	markSure(cfg, sure)
+	return nil
+}
+
+// ErrNotFull is a stream that has fewer copies which hold all of it than somebody took it to have.
+var ErrNotFull = errors.New("one of its copies still lacks something")
+
+// SetStreamSure has the stream called name count for so many copies, as many as whoever calls this has seen
+// hold all of it. ITS LEADER IS ASKED ONCE MORE HERE, which may know of one that lacks something by now.
+func (q *Queue) SetStreamSure(ctx context.Context, name string, copies int) error {
+	err := q.setStream(ctx, name, func(cfg *jetstream.StreamConfig, is *jetstream.StreamInfo) error {
+		if fleetStreamOf(is).Full < copies {
+			return ErrNotFull
+		}
+		markSure(cfg, copies)
+		return nil
+	})
+	if err != nil {
+		return fmt.Errorf("jetstream: count %d copies of %s: %w", copies, name, err)
+	}
+	return nil
+}
+
+// markSure marks cfg with how many of its copies there surely are, where that isn't all of them
+// ([jsprovision.WholeCopies]).
+func markSure(cfg *jetstream.StreamConfig, sure int) {
+	delete(cfg.Metadata, jsprovision.WholeCopies)
+	if sure < jsprovision.Copies(cfg.Replicas, cfg.Metadata) {
+		cfg.Metadata[jsprovision.WholeCopies] = strconv.Itoa(sure)
+	}
+}
+
+// SetStreamAge has the stream called name keep what it holds for age. What is older goes at once.
+func (q *Queue) SetStreamAge(ctx context.Context, name string, age time.Duration) error {
+	err := q.setStream(ctx, name, func(cfg *jetstream.StreamConfig, _ *jetstream.StreamInfo) error {
+		cfg.MaxAge = age
+		return nil
+	})
+	if err != nil {
+		return fmt.Errorf("jetstream: keep what %s holds for %s: %w", name, age, err)
+	}
+	return nil
+}
+
+// SetStreamSize has the stream called name hold at most so many bytes a copy. One that holds more keeps it
+// all and takes nothing more, as the engine's streams refuse what is new and never drop what is old. The
+// broker refuses more than it has room for ([ErrInsufficientStorage]).
+func (q *Queue) SetStreamSize(ctx context.Context, name string, bytes uint64) error {
+	err := q.setStream(ctx, name, func(cfg *jetstream.StreamConfig, _ *jetstream.StreamInfo) error {
+		cfg.MaxBytes = int64(bytes)
+		return nil
+	})
+	if err != nil {
+		return fmt.Errorf("jetstream: have %s hold at most %d bytes: %w", name, bytes, err)
+	}
+	return nil
+}
+
+// setStream changes the configuration of the running stream called name as set does, which is told how
+// the stream stands too.
+//
+// WHAT THE STREAM HAS NOW, WITH ONE THING CHANGED: an update replaces the whole configuration, and one
+// made from this node's own settings would take back what others have set.
+//
+// ANOTHER WRITER MAY MEET IT, since the broker takes no update on a condition: a short copy taken anew
+// writes the same configuration, and so may a node that has just lost the duty. What one of them takes
+// back is found and written again at the next look, which is why whoever calls this goes by what the
+// streams have and never by what it wrote.
+func (q *Queue) setStream(ctx context.Context, name string,
+	set func(cfg *jetstream.StreamConfig, is *jetstream.StreamInfo) error) error {
+
+	info, err := jsapi.LookupStream(ctx, q.js, name)
+	if err != nil {
+		return fmt.Errorf("read what it has: %w", err)
+	}
+	cfg := info.Config
+	if cfg.Metadata = maps.Clone(cfg.Metadata); cfg.Metadata == nil {
+		cfg.Metadata = map[string]string{}
+	}
+	if err = set(&cfg, info); err != nil {
+		return err
+	}
+	// ASKED AS A METADATA WRITE ([jsprovision.Timing.Write]): the same configuration applied twice is
+	// applied once.
+	err = q.provisioning().Write(ctx, func(ctx context.Context) error {
+		_, refused := q.js.UpdateStream(ctx, cfg)
+		return refused
+	}, nil)
+	if jsprovision.OutOfCapacity(err) {
+		return fmt.Errorf("%w: %w", ErrInsufficientStorage, err)
+	}
+	return err
+}

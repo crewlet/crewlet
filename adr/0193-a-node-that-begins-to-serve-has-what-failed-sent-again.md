@@ -19,28 +19,26 @@
   - `internal/redeliver.TestOnePaceSpacesTheAsksOfEveryHookOfACredential`
   - `internal/redeliver.TestARateLimitEndsTheCredentialsRoundAndAFailedAskOnlyItsHook`
   - `internal/redeliver.TestARoundAsksACredentialAtMostItsLimit`
-  - `internal/api/webhooks.TestAGitHubRedeliveryDaysLaterIsADuplicateNotANewDelivery`
+  - `internal/api/webhooks.TestAModulesDeliverySentAgainDaysLaterIsADuplicate`
   - `internal/api/webhooks.TestADeliveryAnotherRequestHoldsAndNobodyTookIsAnswered503`
   - `internal/api/webhooks.TestASlackAppsDeliveryIsRemembered`
   - `internal/api/webhooks.TestAnUnreadableMemoryTakesTheDelivery`
-  - `internal/github.TestADeliveryListingFollowsItsCursorDownToTheWindow`
-  - `internal/github.TestAnAppHookListingSignsEachPageAndAMissingHookReadsAsNone`
-  - `internal/github.TestARateLimitedRefusalNamesItsWait`
   - `internal/engine.TestTheWebhookEdgeStopsWhenToldAndADrainingNodeStartsNone`
   - `internal/engine.TestASlackAppQuietSinceTheEdgeWasAwayIsReported`
   - `internal/api.TestReadyIsTheVerdictTheProbeAnswers`
   - `internal/engine.TestTheCatchUpStartsOnceTheNodeIsReady`
-  - `internal/engine.TestCatchUpTargetsAreTheHooksThatDeliverHere`
-  - `internal/engine.TestOnlyAnAppHookThatDeliversHereIsATarget`
-  - `internal/engine.TestAVendorsRateLimitReadsAsARest`
   - `internal/redeliver.TestOfAnAddressWithSeveralHooksOnlyTheFailingOneIsLetBe`
   - `internal/redeliver.TestAnIDOfAnyLengthIsRemembered`
-  - `internal/engine.TestGitHubsWebhooksAreCaughtUpOnAlike`
   - `internal/engine.TestAModulesAddressesAreCaughtUpOn`
   - `internal/module/connection.TestAModulesAddressIsCaughtUpOnAlike`
   - `internal/module/connection.TestWhichAddressesAreCaughtUpOn`
   - `internal/module/ask.TestAVendorThatAsksToWaitIsNotAskedOn`
   - `internal/api/webhooks.TestAModulesDeliverySentAgainDaysLaterIsADuplicate`
+  - `internal/coord.TestALongerAbsenceOutlivesAShorterOneAfterIt`
+  - `internal/redeliver.TestTheEdgeKeepsEveryAbsenceAModuleMayName`
+  - `internal/api/webhooks.TestThatAnAddressTookADeliveryIsRememberedWhereItsAppGivesUp`
+  - `internal/module/connection.TestWhoseEventsAnAppMayHaveStopped`
+  - `internal/engine.TestAModulesQuietAddressIsReported`
 - **Tag-status:** unreleased
 
 ## The decision
@@ -50,8 +48,7 @@ delivery that arrives while a node drains or boots is answered 503 with a
 `Retry-After`, as before, and waits at its vendor. Slack and Jira send it
 again on their own; others do not, but keep what they sent and can be asked to
 send it again. So a node that begins to serve asks, once its own readiness
-verdict holds (the one `/ready` answers), GitHub (an app's, an organization's
-and a repository's hooks, kept three days) and the app of each installed module
+verdict holds (the one `/ready` answers), the app of each installed module
 whose file says that it keeps what it sent, and for how long (`webhook.missed`,
 a week at most), for each logged delivery that got no answer or a 5xx, and
 again one claim's life later. A redelivery re-enters through the signed edge
@@ -65,12 +62,11 @@ took. A program that found and resent them in one step would decide it in each
 module anew, without that memory.
 
 A vendor limits the credential, not the hook, so the hooks of one credential
-(the organization token's, each agent app's own, those that lead to one address
-of a module's connection) are drained under one fleet claim, at one pace, within one round's
+(those that lead to one address of a module's connection) are drained under one fleet claim, at one pace, within one round's
 hundred asks. A refusal for the vendor's rate limit ends that credential's
 round and rests it for the wait the vendor named, a minute when it named
 none; a rest past the second round leaves the rest to the next start. Other
-credentials are unaffected, since GitHub limits an app apart from a token.
+credentials are unaffected.
 
 The edge remembers every delivery it took of a vendor that is asked, by the
 vendor's own id, in a coordination bucket whose age is `coord.DeliveryRetention`
@@ -83,9 +79,10 @@ resend a person made before the memory began would otherwise be asked for again.
 An app may stop calling a webhook that fails too often: a round stops at the
 first redelivery the fleet did not take, and switching such a webhook on again,
 and saying since when nothing was sent, is the module's program's, which knows
-what the app allows. Slack switches an app's events off after an hour of failures, and the Integrations page reports, as
-`deliveries_missed`, each Slack app that took nothing since an hour or more in
-which no node served.
+what the app allows. Where only a person can switch it on and no API tells, the
+Integrations page reports, as `deliveries_missed`, each address that took nothing
+since no node served for as long as the app bears it: an hour at Slack, and what a
+module's file says of its app (`webhook.gives_up`).
 
 ## Why the obvious alternative is wrong
 
@@ -109,23 +106,24 @@ How a failure that happens while a node serves (a broker outage answering
 503) is recovered: the next node to begin serving asks for it, since every
 start reads the whole of each vendor's window. A delivery a person
 redelivers by hand after it was taken is answered `duplicate`; asking again
-for one the engine never took still works. Slack's switched-off events can
-only be switched back on by a person; the engine reports, it does not act.
+for one the engine never took still works. Events that only a person can
+switch back on, as Slack's, the engine reports and does not act on.
 An absence longer than `coord.DeliveryRetention` leaves no record and is not
-reported. The Slack advisory measures an hour in which no node served, not an
-hour in which deliveries failed while a node served (a broker outage answering
-503): no API reports Slack's switch, and the edge records only its own
+reported. The advisory measures the time in which no node served, not that in
+which deliveries failed while a node served (a broker outage answering
+503): no API reports the switch, and the edge records only its own
 absence.
 
 Known limits, recorded rather than handled:
 
-- A redelivery is the delivery as it was: a catch-up replays up to three days
-  of GitHub failures and a week of a module's app's, and a week-old mention wakes its
+- A redelivery is the delivery as it was: a catch-up replays up to
+  a week of an app's failures, and a week-old mention wakes its
   seat now. Marking or skipping a late redelivery is left open.
 - The heartbeat says a node's listener is up, not that its deliveries succeed:
   a node answering 503 while unconfigured still beats, and a coordination
   outage of over an hour while nodes serve records an absence that did not
-  happen, so a Slack advisory that is not needed.
+  happen, so an advisory that is not needed. So does an address made since an
+  absence, until its first event.
 - The memory's start vouches only for what this release's nodes took. During
   a rolling upgrade a node of an earlier release takes a resend without
   remembering it; a success whose memory write failed (the edge fails open) is

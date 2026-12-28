@@ -579,7 +579,7 @@ bucket](#restoring-into-a-new-bucket) leaves out. Then:
   the answers hold at the old largest totals, meter by meter, until the usage
   since passes them.
 - **Stop the agents' email** before any node starts, where the company has
-  any, for the reason [a restore does](#restoring): what went out since the
+  any and also where whole machines come back from a disk image, for the reason [a restore does](#restoring): what went out since the
   backup would go out again. It takes the place of a stop that stands, so ask
   whoever set that one too (`nats kv get` on the same key). An administrator
   lifts it with `crewlet email resume`, once somebody has

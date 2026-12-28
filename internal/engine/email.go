@@ -22,14 +22,17 @@ type emailPart struct {
 	server  emailServer  // what its tests found, and so how its door stands (emailtests.go)
 	checks  emailChecks  // who waits for a checking model, and how each was tried (emailmodels.go)
 	signing emailSigning // its copy of the key emails are signed with (emailkeys.go)
+	judged  emailJudged  // what the DNS said of the company's entries (emailready.go)
+	port    emailPort    // its way out at port 25, and its containers' (emailport.go)
 
-	// workers, tests, book and people stand in for the lists below, for the company's book
-	// ([Engine.EmailBook]) and for its accounts ([Engine.emailPeople]), for a test of the
-	// engine.
+	// workers, tests, book, people and world stand in for the lists below, for the company's
+	// book ([Engine.EmailBook]) and its accounts ([Engine.emailPeople]), and for who is
+	// outside, for a test of the engine.
 	workers []emailWorker
 	tests   []emailTest
 	book    allEmails
 	people  emailPeople
+	world   *emailWorld
 }
 
 // emailNeed is what has to hold for a worker to run.
@@ -68,13 +71,33 @@ type emailWorker struct {
 // emailTest is one thing that has to be so before a mail server takes email.
 type emailTest struct {
 	name string
+	// where is which nodes ask it.
+	where emailWhere
 	// always is one asked every minute while the door is open too, not every hour.
 	always bool
 	// shuts is one whose no shuts an open door. The no of any other keeps a shut one shut.
 	shuts bool
+	// sends is one whose no holds back sending, also where it shuts nothing
+	// ([Engine.emailSendingHeld]).
+	sends bool
 	// run asks. It answers no only where it knows, heeds ctx, and leaves the name out.
 	run func(ctx context.Context) coord.MailTest
 }
+
+// emailWhere is which nodes ask a test.
+type emailWhere string
+
+const (
+	// emailWhereChosen: a mail server that `email.server_name` points to, as the test
+	// `address` says, or may point to. The others wait for that test alone while their door is
+	// shut. Nobody meant them to take email, so nothing else about them is anybody's trouble.
+	emailWhereChosen emailWhere = ""
+	// emailWhereServer: every node that can be a mail server.
+	emailWhereServer emailWhere = "server"
+	// emailWhereNode: every node of the fleet. One that can't be a mail server tells the
+	// others what it found, and has no door.
+	emailWhereNode emailWhere = "node"
+)
 
 // emailWorkers is every worker a node has: a line for each, beside the tests, each of which
 // is asked by one of its own, so none waits for another.
@@ -102,6 +125,14 @@ func (e *Engine) emailTests() []emailTest {
 		{name: "builds", always: true, shuts: true, run: e.testEmailBuilds},
 		{name: "check_model", run: func(ctx context.Context) coord.MailTest { return e.testCheckModel(ctx, false) }},
 		{name: "check_second_model", run: func(ctx context.Context) coord.MailTest { return e.testCheckModel(ctx, true) }},
+		{name: emailAddressTest, where: emailWhereServer, sends: true, run: e.testEmailAddress},
+		{name: "dns", sends: true, run: e.testEmailEntries},
+		{name: "reverse_name", sends: true, run: e.testEmailReverse},
+		// ASKED EVERY MINUTE, and each keeps what it found for an hour by itself: so it is renewed
+		// in time, and whoever changes the containers hears of it at once.
+		{name: "out_25", always: true, sends: true, run: e.testEmailOut},
+		{name: emailBoxesTest, where: emailWhereNode, always: true, shuts: true, run: e.testEmailBoxes},
+		{name: emailOthersTest, always: true, shuts: true, run: e.testEmailOthers},
 	}
 }
 
@@ -209,6 +240,9 @@ type EmailState struct {
 	Off []EmailOff
 	// Stop is the stop that stands, nil for none.
 	Stop *coord.EmailStop
+	// Entries is what the company's email needs in the DNS, and how it stands there: as soon as
+	// the settings name a mail domain, with email off too. None before this node has read the key.
+	Entries []EmailEntry
 }
 
 // EmailState is how the company's email stands: what this node goes by, which is in its
@@ -223,6 +257,9 @@ func (e *Engine) EmailState(ctx context.Context) (EmailState, error) {
 	state := EmailState{Enabled: c != nil && c.Config != nil && c.Config.Email.Enabled, Off: e.emailOffs()}
 	if stands {
 		state.Stop = &stop
+	}
+	if state.Entries, err = e.emailEntries(ctx, c); err != nil {
+		return EmailState{}, fmt.Errorf("engine: read which servers the company has: %w", err)
 	}
 	return state, nil
 }

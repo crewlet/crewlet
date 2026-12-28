@@ -81,7 +81,6 @@ func (e Entry) Total() int { return e.Waits() + e.Readings() }
 // marked, in the package doc.
 var allowed = []Entry{
 	{File: "cmd/crewlet/bootpublish_test.go", Func: "TestReactivatingTheBootRevisionOfflineMintsAnEpoch", ExemptElapsed: 1, Piece: 14},
-	{File: "cmd/crewlet/capacity_test.go", Func: "newFakeCapacityNode", ExemptWait: 1, Piece: 14},
 	{File: "cmd/crewlet/chatletnode_test.go", Func: "TestEveryChatletVerbWorksAgainstARealNodeAsAPerson", ExemptWait: 1, ExemptElapsed: 1, Piece: 14},
 	{File: "cmd/crewlet/chatwiring_test.go", Func: "TestTheChatHubsIndicatorsOutliveItsContextAndEndWithItsStop", NegativeWindow: 1, ElapsedBound: 1, Piece: 14},
 	{File: "cmd/crewlet/chatwiring_test.go", Func: "workingIn", ExemptWait: 1, ElapsedBound: 1, Piece: 14},
@@ -348,9 +347,7 @@ var allowed = []Entry{
 	{File: "internal/coord/kv/kv_test.go", Func: "TestServerSideExpiryHandsTheSeatOver", PositiveDeadline: 1, ExemptWait: 1, Piece: 11},
 	{File: "internal/coord/kv/markers_test.go", Func: "TestTheSweepRemovesExactlyTheMarkersOlderThanItsCutoff", ClockStep: 2, Piece: 11},
 	{File: "internal/coord/kv/positions_test.go", Func: "TestThePositionRegisterSurvivesASweepThatExpiresEverythingElse", PositiveDeadline: 1, Piece: 11},
-	{File: "internal/coord/kv/quietpass_test.go", Func: "TestAListingWhosePassGoesQuietEndsWithEveryLiveKey", ExemptElapsed: 1, Piece: 11},
 	{File: "internal/coord/kv/race_test.go", Func: "TestARaceEndsAtTheCallersHangUp", ExemptWait: 2, ExemptElapsed: 1, Piece: 11},
-	{File: "internal/coord/kv/seatpauses_test.go", Func: "TestAPauseWatchWhosePassGoesQuietStillAnswersWhole", ExemptElapsed: 1, Piece: 11},
 	{File: "internal/coord/kv/shared_cluster_test.go", Func: "TestAReadIsNeverAnsweredByACopyThatIsBehind", ExemptWait: 3, ExemptElapsed: 3, Piece: 11},
 	{File: "internal/coord/kv/taker_test.go", Func: "TestALapsedTakerLeasesKeyIsRemoved", ExemptElapsed: 1, Piece: 11},
 	{File: "internal/coord/kv/walk_cluster_test.go", Func: "TestACertifyingReadIsNeverAnsweredByAReplicaThatIsBehind", ExemptWait: 2, ExemptElapsed: 2, Piece: 11},
@@ -636,7 +633,6 @@ var allowed = []Entry{
 	{File: "internal/executordomain/sessions_test.go", Func: "TestAPutEndsWithItsContextWhileTheArchiveIsBlocked", ExemptWait: 1, Piece: 14},
 	{File: "internal/executordomain/writer_test.go", Func: "nodeWaiter.WaitReached", ExemptWait: 1, Piece: 14},
 	{File: "internal/flock/flock_test.go", Func: "tryWithin", ExemptWait: 1, Piece: 14},
-	{File: "internal/github/app_test.go", Func: "TestTheAppAssertionIsBackdatedAndShortLived", ExemptElapsed: 2, Piece: 14},
 	{File: "internal/googlecloud/client_test.go", Func: "TestEveryReadBackWaitsOutAStaleAnswer", ExemptElapsed: 2, Piece: 14},
 	{File: "internal/googlecloud/fake_test.go", Func: "fakeGoogle.caller", ExemptElapsed: 1, Piece: 14},
 	{File: "internal/googlecloud/settling_test.go", Func: "TestANewAccountIsGoogleStillCreatingIt", ExemptElapsed: 2, Piece: 14},

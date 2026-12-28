@@ -88,17 +88,23 @@ const (
 	DoCodeFiles  Do = "code_files"
 	DoCodeFile   Do = "code_file"
 
+	// DoProjects is which of the company's projects its tracker has ([Asker.Lacking]).
+	DoProjects Do = "tracker_projects"
+
 	// DoMissed is what the vendor tried to deliver ([Asker.Missed]), and DoResend that it
 	// tries one of them again ([Asker.Resend]).
 	DoMissed Do = "missed"
 	DoResend Do = "resend"
+
+	// DoFetch is what an event leaves out ([Asker.Fetch]).
+	DoFetch Do = "fetch"
 )
 
 // Dos is every question.
 var Dos = []Do{DoCompany, DoWebhook, DoDraw, DoTool, DoPlan, DoCheck, DoHolds, DoAtlas, DoOptions, DoAccounts, DoChange, DoTrip, DoTripBack,
 	DoChatThread,
 	DoCodeChange, DoCodeChecks, DoCodeContains, DoCodeMerge, DoCodeRepositories, DoCodeBranches,
-	DoCodeCommit, DoCodeFiles, DoCodeFile, DoMissed, DoResend}
+	DoCodeCommit, DoCodeFiles, DoCodeFile, DoProjects, DoMissed, DoResend, DoFetch}
 
 // Valid reports whether d is one this build asks.
 func (d Do) Valid() bool { return slices.Contains(Dos, d) }
@@ -141,10 +147,18 @@ type Options struct {
 	// vendor doesn't narrow the agent has to. Nil is for a definition without such a tool or
 	// without an access.
 	Access func(handle string) (Access, error)
+
+	// Files finds the file that agent named in a call, as far as they may read it, and
+	// reads nothing of it. Its error is a [*growth.Refusal] where they may not or there is
+	// none. Nil is for a definition without a tool that takes one.
+	Files func(ctx context.Context, agent, named string) (*File, error)
 }
 
 // ErrNobody is that no agent is on whose account a program could look with.
 var ErrNobody = errors.New("no agent is on there, and the module looks with the agents' own accounts")
+
+// errUnread is that agents are on whose accounts it could look with, and none was read yet.
+var errUnread = errors.New("no account of an agent that is on there could be read")
 
 // Asker asks the program of one connection's module. It is safe for concurrent use.
 type Asker struct {
@@ -169,6 +183,9 @@ func New(o Options) (*Asker, error) {
 	if o.Access == nil && o.Definition.Agent != nil && o.Definition.Agent.Access != nil &&
 		slices.ContainsFunc(o.Definition.Tools, func(t module.Tool) bool { return t.By == module.ByProgram }) {
 		return nil, errors.New("ask: the module's tools do what an agent may, and nothing says what that is")
+	}
+	if o.Files == nil && slices.ContainsFunc(o.Definition.Tools, func(t module.Tool) bool { return t.TakesFile() }) {
+		return nil, errors.New("ask: a tool of the module's takes a file, and nothing finds one")
 	}
 	return &Asker{Options: o, seed: maphash.MakeSeed(), now: time.Now}, nil
 }
@@ -198,6 +215,14 @@ type allowed struct {
 	// tells is the secret a request's body may hold, so that the vendor has it, and empty
 	// where there is none to tell.
 	tells proving
+
+	// files are those a request's body may hold, and nil where it may hold none. NO RUN HAS
+	// ANY: only the requests a plan ends in do, which the engine makes itself.
+	files []PlanFile
+
+	// chained says that a body may hold what an earlier request brings. NO RUN MAY, which has
+	// the answer itself: only the requests a plan ends in, each of which the engine reads.
+	chained bool
 
 	// within bounds the run, the time it waits for the vendor included.
 	within time.Duration
@@ -421,7 +446,7 @@ func (a *Asker) looks(ctx context.Context, within time.Duration) (may allowed, a
 	case len(may.agents) == 0 && all:
 		return may, nil, false, ErrNobody
 	case len(may.agents) == 0:
-		return may, nil, false, fmt.Errorf("%s: no account of an agent that is on there could be read", a.Connection)
+		return may, nil, false, fmt.Errorf("%s: %w", a.Connection, errUnread)
 	}
 	for _, handle := range may.agents {
 		agent, err := a.agent(ctx, handle)
@@ -466,7 +491,20 @@ func (a *Asker) values(ctx context.Context, half string, party *module.Party, ag
 		}
 	}
 	for _, k := range party.Keeps {
-		if k.Issued != nil {
+		switch {
+		case k.SignIn != nil:
+			in, err := a.Sender.SignedIn(ctx, half+k.Name)
+			if err != nil {
+				return nil, fmt.Errorf("%s: %s: %w", a.Connection, half+k.Name, err)
+			}
+			if in != nil && in.Over == nil {
+				// WHICH SIGN-IN IT IS counts, as a secret's text does: what a program learnt
+				// with the last one is not this one's.
+				fmt.Fprintf(whole, "%s%s=%s\n", half, k.Name, in.ID)
+				out[k.Name] = true
+			}
+			continue
+		case k.Issued != nil:
 			continue // fetched when a request needs it, and kept nowhere
 		}
 		if err := put(k.Name, k.Secret); err != nil {
@@ -486,7 +524,8 @@ func (a *Asker) values(ctx context.Context, half string, party *module.Party, ag
 const shortest = 8
 
 // known finds the company's secrets and these agents' in a text. One that is issued is
-// in none but the answer that brings it, which no program reads.
+// in none but the answer that brings it, which no program reads, and a sign-in's token in
+// none but one to the request it signed, which is held to that ([call.Withheld]).
 func (a *Asker) known(ctx context.Context, agents []string) (*redact.Known, error) {
 	var values []string
 	add := func(agent, half string, party *module.Party) error {
@@ -497,7 +536,7 @@ func (a *Asker) known(ctx context.Context, agents []string) (*redact.Known, erro
 			}
 		}
 		for _, k := range party.Keeps {
-			if k.Secret && k.Issued == nil {
+			if k.Secret && k.Stored() {
 				places = append(places, half+k.Name)
 			}
 		}

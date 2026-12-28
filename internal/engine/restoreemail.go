@@ -24,13 +24,25 @@ const restoreStopsAs = "crewlet restore"
 // person's stop had stood, they have to agree too: they are named, and their words are not, since
 // the engine's own reasons go into the log.
 func restoredEmailReason(taken time.Time, stood coord.EmailStop) string {
-	reason := "The company was restored from a backup of " + taken.UTC().Format("2 January 2006, 15:04 UTC") +
-		". What went out since would go out again, and whoever got an answer since would hear that there is none. " +
-		"What came in since is missing, what was erased is back. Look with `crewlet email list` first. "
-	if stood.By != "" && stood.ByKind != iam.ActorSystem {
-		reason += "Ask " + stood.By + " too, who had stopped email on " + stood.At.UTC().Format("2 January 2006") + ". "
+	return "The company was restored from a backup of " + taken.UTC().Format("2 January 2006, 15:04 UTC") +
+		". What went out since would go out again, and whoever got an answer since would hear there is none. " +
+		"What came in since is missing, what was erased is back. Look with `crewlet email list` first. " + thenResume(stood)
+}
+
+// restoresStop is the stop of a restore of a backup taken then, over whatever stands ([stopEmailAnew]).
+func restoresStop(taken time.Time) func(coord.EmailStop) coord.EmailStop {
+	return func(stood coord.EmailStop) coord.EmailStop {
+		return coord.EmailStop{By: restoreStopsAs, ByKind: iam.ActorSystem, Reason: restoredEmailReason(taken, stood)}
 	}
-	return reason + "`crewlet email resume` then lifts the stop."
+}
+
+// thenResume is how whoever looked lifts the engine's own stop, and whom they ask first where a person's had stood.
+func thenResume(stood coord.EmailStop) string {
+	then := "`crewlet email resume` then lifts the stop."
+	if stood.By != "" && stood.ByKind != iam.ActorSystem {
+		return "Ask " + stood.By + " too, who had stopped it on " + stood.At.UTC().Format("2 January 2006") + ". " + then
+	}
+	return then
 }
 
 // stopRestoredEmail stops the company's email where the restored book holds any, and answers
@@ -49,27 +61,33 @@ func stopRestoredEmail(ctx context.Context, b *config.Bootstrap, broker *jetstre
 	if err != nil {
 		return false, err
 	}
-	if err = stopEmailAnew(ctx, fleet, m.TakenAt); err != nil {
+	if _, err = stopEmailAnew(ctx, fleet, restoresStop(m.TakenAt)); err != nil {
 		return false, fmt.Errorf("engine: stop the restored company's email: %w", err)
 	}
 	return true, nil
 }
 
-// stopEmailAnew puts a restore's stop where none stands, or in the place of the one that does,
-// also of one that somebody sets between the two steps.
-func stopEmailAnew(ctx context.Context, fleet coord.EmailStops, taken time.Time) error {
+// stopEmailAnew puts the stop that next answers where none stands, or in the place of the one that does, which next is
+// told, and answers whether one did. One without a date is of now, and one that somebody sets or lifts between the two
+// steps is read again.
+func stopEmailAnew(ctx context.Context, fleet coord.EmailStops, next func(stood coord.EmailStop) coord.EmailStop) (bool, error) {
 	for {
-		stood, _, err := fleet.EmailStop(ctx)
-		if err == nil {
-			_, err = fleet.DeleteEmailStop(ctx, stood.Version)
-		}
+		stood, stands, err := fleet.EmailStop(ctx)
 		if err != nil {
-			return err
+			return false, err
 		}
-		_, made, err := fleet.CreateEmailStop(ctx, coord.EmailStop{By: restoreStopsAs, ByKind: iam.ActorSystem,
-			Reason: restoredEmailReason(taken, stood), At: time.Now().UTC()})
+		stop := next(stood)
+		if stop.At.IsZero() {
+			stop.At = time.Now().UTC()
+		}
+		var made bool
+		if stands {
+			_, made, err = fleet.ReplaceEmailStop(ctx, stop, stood.Version)
+		} else {
+			_, made, err = fleet.CreateEmailStop(ctx, stop)
+		}
 		if made || err != nil {
-			return err
+			return stands, err
 		}
 	}
 }

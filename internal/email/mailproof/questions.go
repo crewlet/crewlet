@@ -28,8 +28,8 @@ const maxRecord = 8_192
 //
 // An answer may hold names that are none, such as an IP address in place of a mail server's
 // name. They are left out, as an address inside a network may be, and what is left is the
-// answer, also where that is nothing. A *[net.Resolver] has an error beside it, which whoever
-// asks one for this package takes away (internal/email/mailserver).
+// answer, also where that is nothing: a *[net.Resolver] has an error beside it, and is none
+// for this package.
 //
 // Each call needs a limit of its own, well under the time that [Check] has. A DNS server
 // that is gone does not fail, it says nothing, and would take all of that time alone.

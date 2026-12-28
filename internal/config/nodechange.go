@@ -47,12 +47,26 @@ func (e *ProcedureError) Error() string {
 	return strings.Join(said, "\n")
 }
 
+// FleetSettingError is a change of one node's file refused for the settings in it that the whole fleet has one
+// value of ([SettingFleet]).
+type FleetSettingError struct{ Moves []SettingMove }
+
+func (e *FleetSettingError) Error() string {
+	said := make([]string, len(e.Moves))
+	for i, move := range e.Moves {
+		said[i] = fmt.Sprintf("%s has one value for the whole fleet, which no node's own file changes: set it for "+
+			"all of them, as in `crewlet fleet set %s=VALUE`", move.Path, move.Path)
+	}
+	return strings.Join(said, "\n")
+}
+
 // Change is what patch, a decoded JSON object in the shape of [NodeFile.Shown], makes of the file: a merge
 // patch (RFC 7396), where what is sent back as it was shown stays what the file holds there. r answers for
 // the node's environment, nil for this process's.
 //
 // A CREDENTIAL COMES IN BY A ${VAR} ALONE, never as itself, and a ${VAR} only where r answers for it. A
-// [*ProcedureError] comes before every other refusal, and the others are faults ([Problems]).
+// [*ProcedureError] comes before every other refusal, then a [*FleetSettingError], and the others are faults
+// ([Problems]).
 func (f *NodeFile) Change(patch map[string]any, r *Resolver) (*NodeChange, error) {
 	if r == nil {
 		r = EnvOnly()
@@ -70,19 +84,25 @@ func (f *NodeFile) Change(patch map[string]any, r *Resolver) (*NodeChange, error
 	is := mergepatch.Apply(was, taken).(map[string]any)
 
 	change := &NodeChange{Text: f.text, Moves: movesBetween(f.given, is)}
-	refused := &ProcedureError{}
+	refused, fleets := &ProcedureError{}, &FleetSettingError{}
 	for i := range change.Moves {
 		move := &change.Moves[i]
 		move.SettingRule = ruleBetween(move.Path, f.given, is, r)
 		if move.Class == SettingOpen && t.refers[move.Path] {
 			move.SettingRule = SettingRule{Class: SettingPerson}
 		}
-		if move.Class == SettingProcedure {
+		switch move.Class {
+		case SettingProcedure:
 			refused.Moves = append(refused.Moves, *move)
+		case SettingFleet:
+			fleets.Moves = append(fleets.Moves, *move)
 		}
 	}
 	if len(refused.Moves) > 0 {
 		return nil, refused
+	}
+	if len(fleets.Moves) > 0 {
+		return nil, fleets
 	}
 	if err = t.faults.err(); err != nil {
 		return nil, err

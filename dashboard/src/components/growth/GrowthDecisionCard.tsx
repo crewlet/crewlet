@@ -30,9 +30,12 @@ import type {
   GrowthCard,
   GrowthCardAct,
   GrowthCardChange,
+  GrowthCardFile,
   GrowthCardMoney,
   GrowthCardRequest,
 } from "~/contract/growth.ts";
+import { ArtifactLink, artifactHref } from "~/components/ArtifactLink.tsx";
+import { fmtBytes } from "~/lib/format.ts";
 import { overdelivery, spendCapsNote } from "./words.ts";
 import "~/styles/growth.css";
 
@@ -196,8 +199,9 @@ function carriesMoney(card: GrowthCard): boolean {
 }
 
 /**
- * Every row the card draws, in order: each act's changes or text, the money
- * against the caps, the agent's reason, then the requests themselves.
+ * Every row the card draws, in order: each act's changes or text, the files
+ * that go with them, the money against the caps, the agent's reason, then the
+ * requests themselves.
  */
 export function growthCardRows(card: GrowthCard): ChangeListRow[] {
   const currency = pricedIn(card);
@@ -212,6 +216,7 @@ export function growthCardRows(card: GrowthCard): ChangeListRow[] {
     else if (card.act === "public_post" && act.text !== undefined) rows.push(publicRow(act, place));
     else rows.push(...changeRows(act, currency));
   });
+  rows.push(...card.files.map(fileRow));
   if (card.money && currency) rows.push(moneyRow(card.money, currency, card.product));
   if (card.reason.trim()) {
     rows.push({ kind: "fact", label: "The agent's reason", value: card.reason, block: true });
@@ -219,6 +224,39 @@ export function growthCardRows(card: GrowthCard): ChangeListRow[] {
   if (card.sends.length > 0) rows.push(sentRow(card.sends));
   return rows;
 }
+
+/**
+ * A file that is sent, linked to where it can be looked at: allowing the call
+ * allows these bytes and no later ones, which the SHA-256 says.
+ */
+function fileRow(file: GrowthCardFile): ChangeListRow {
+  return {
+    kind: "fact",
+    label: file.label,
+    block: true,
+    value: (
+      <Stack gap={1}>
+        <span className="growth-decision__text">{file.path}</span>
+        <Text as="p" variant="caption">
+          {`${file.type}, ${fmtBytes(file.size)}, from `}
+          <ArtifactLink
+            id={file.artifact}
+            to={artifactHref(file.artifact, file.version)}
+            version={file.version}
+            words="an artifact"
+            fallback="an artifact you can't open here"
+          />
+        </Text>
+        <Text as="p" variant="caption">
+          SHA-256 <span className="mono">{file.sha256}</span>
+        </Text>
+      </Stack>
+    ),
+  };
+}
+
+const UNDO_WORDS =
+  "Not part of the change: it throws away what was begun, if a request before the last one fails.";
 
 /** What Allow once sends, to the letter: folded, since the rows above say what the agent wants. */
 function sentRow(sends: readonly GrowthCardRequest[]): ChangeListRow {
@@ -238,6 +276,7 @@ function sentRow(sends: readonly GrowthCardRequest[]): ChangeListRow {
             <Stack key={index} gap={1}>
               <CodeBlock plain wrap code={requestText(sent)} />
               <Text as="p" variant="caption">
+                {sent.undo && `${UNDO_WORDS} `}
                 {sentWords(sent)}
               </Text>
             </Stack>

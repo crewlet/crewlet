@@ -71,9 +71,9 @@ type ModuleAsking = "" | "some" | "each";
  * A part of the engine a module answers for (`asks.AllJobs`): `chat` is the company's chat,
  * and `chat_thread` what was said in a thread there, as its program tells an agent;
  * `code_host` is the company's code, and `code_files` its files that say what runs where, for
- * the atlas.
+ * the atlas; `tracker` is where the company keeps its work, for one that chooses it.
  */
-type ModuleJob = "chat" | "chat_thread" | "code_host" | "code_files";
+type ModuleJob = "chat" | "chat_thread" | "code_host" | "code_files" | "tracker";
 
 /** One tool an agent gets. */
 interface ModuleTool {
@@ -119,6 +119,14 @@ interface ModuleTrip {
   label: string;
 }
 
+/** What somebody of the company signs in at the app for. What goes out with it is done as them. */
+interface ModuleSignIn {
+  label: string;
+  hint: VendorTextPart[];
+  /** What the app asks them to allow, by its own names. */
+  scopes: string[];
+}
+
 /** What a version of a module asks of the company that installs it. */
 export interface ModuleAsks {
   hosts: string[];
@@ -149,6 +157,8 @@ export interface ModuleAsks {
   runs: ModuleRun[];
   /** What a person is sent there for, to approve what an agent then works with. */
   trips: ModuleTrip[];
+  /** What somebody signs in there for, null where nobody does. */
+  sign_in: ModuleSignIn | null;
   /** What agents may ask to spend there, null for nothing. */
   spend: ModuleSpend | null;
   /** What the engine takes its word on. */

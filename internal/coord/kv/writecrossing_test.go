@@ -526,8 +526,6 @@ func TestEveryReadIsGivenTheCrossingOfItsClassBound(t *testing.T) {
 			{coord.GrantRequestKey("abcdefghij"), coord.GrantRequestFilter(), jsprovision.ReadTerm, passIdle},
 			// A BOOT'S READS AND LISTINGS keep the term and the pass's idle.
 			{coord.PositionKey("node-a"), coord.DocumentFilter(coord.PositionClass), jsprovision.ReadTerm, passIdle},
-			{coord.MaintenanceKey("CREWLET_TRACKER_LOG"), coord.DocumentFilter(coord.MaintenanceClass),
-				jsprovision.ReadTerm, passIdle},
 			{coord.FloorKey("tracker"), coord.DocumentFilter(coord.FloorClass), jsprovision.ReadTerm, passIdle},
 			{coord.AdmissionKey("node-a"), coord.DocumentFilter(coord.AdmissionClass), jsprovision.ReadTerm, passIdle},
 			{"", jetstream.AllKeys, 0, raw(coord.MaxMCPListingBytes)},
@@ -625,13 +623,13 @@ func TestEveryReadIsGivenTheCrossingOfItsClassBound(t *testing.T) {
 			key, keys  string // key "" for a filter no read names
 			term, idle time.Duration
 		}{
-			{store.atlasSources, coord.AtlasSourceStandingKey("aws"),
+			{store.atlasSources, coord.AtlasSourceStandingKey("acme"),
 				coord.DocumentFilter(coord.AtlasSourceStandingClass),
 				deciding(coord.MaxAtlasSourceStandingBytes), raw(coord.MaxAtlasSourceStandingBytes)},
-			{store.atlasSources, coord.AtlasSourceMissesKey("aws"), coord.AtlasSourceMissesKey("aws"),
+			{store.atlasSources, coord.AtlasSourceMissesKey("acme"), coord.AtlasSourceMissesKey("acme"),
 				carrying(coord.MaxAtlasSourceMissesBytes), raw(coord.MaxAtlasSourceMissesBytes)},
 			{store.atlasSources, "", jetstream.AllKeys, 0, raw(coord.MaxAtlasSourceMissesBytes)},
-			{store.atlasRefresh, encodeKey("aws"), jetstream.AllKeys, jsprovision.ReadTerm, passIdle},
+			{store.atlasRefresh, encodeKey("acme"), jetstream.AllKeys, jsprovision.ReadTerm, passIdle},
 			{store.atlasCode, coord.AtlasCodeScanKey("github", ""), coord.AtlasCodeScanFilter("github"),
 				jsprovision.ReadTerm, passIdle},
 			{store.atlasCode, coord.AtlasCodeScanKey(coord.AtlasCodeGitlet, turnID), jetstream.AllKeys,
@@ -705,18 +703,9 @@ func TestEveryReadIsGivenTheCrossingOfItsClassBound(t *testing.T) {
 				}
 			}
 		}
-		standing, err := beginPass(t.Context(), store.js, store.runs, []string{runRecordKeys}, "the runs' standing", true)
-		if err != nil {
-			t.Fatalf("begin a pass of the runs' standing %s: %v", reach, err)
-		}
-		info, err := standing.w.(*bucketWatcher).sub.ConsumerInfo()
-		standing.stop()
-		if err != nil {
-			t.Fatal(err)
-		}
-		if standing.quiet != quiet || info.Config.Heartbeat != quiet {
-			t.Errorf("a pass of the runs' standing %s is quiet after %v and beats at %v, want both %v",
-				reach, standing.quiet, info.Config.Heartbeat, quiet)
+		if got := store.runs.(settledBucket).passOf([]string{runRecordKeys}, true).Quiet; got != quiet {
+			t.Errorf("a pass of the runs' standing %s is taken for lost after %v without a word, want %v",
+				reach, got, quiet)
 		}
 	}
 	for _, h := range openedHoldings(t, nc) {
@@ -948,12 +937,12 @@ func TestASettledWriteIsHeldToItsClassBound(t *testing.T) {
 	sources := settled(termed{term: jsapi.RequestTerm}, named{KeyValue: a, bucket: "atlas_sources"}, AcrossLink, false,
 		atlasSourcesHolding)
 	standing := make([]byte, coord.MaxAtlasSourceStandingBytes+1)
-	_, err = sources.Put(t.Context(), coord.AtlasSourceStandingKey("aws"), standing)
+	_, err = sources.Put(t.Context(), coord.AtlasSourceStandingKey("acme"), standing)
 	if !errors.Is(err, coord.ErrValueTooLarge) || !strings.Contains(err.Error(), "65536") {
 		t.Errorf("a standing of %d bytes put = %v, want coord.ErrValueTooLarge naming its bound, 65536",
 			len(standing), err)
 	}
-	if _, err := sources.Put(t.Context(), coord.AtlasSourceMissesKey("aws"), standing); err != nil ||
+	if _, err := sources.Put(t.Context(), coord.AtlasSourceMissesKey("acme"), standing); err != nil ||
 		len(a.writes) != 1 {
 		t.Errorf("misses of %d bytes put = %v and reached the client %d times, want written once", len(standing),
 			err, len(a.writes))

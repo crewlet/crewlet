@@ -155,8 +155,6 @@ var integrationRows = map[integration.Kind]func(b *builder, c *config.Company){
 	integration.KindSlack:           slack,
 	integration.KindJira:            jira,
 	integration.KindConfluence:      confluence,
-	integration.KindGitHub:          github,
-	integration.KindAWS:             aws,
 	integration.KindGoogleCloud:     googleCloud,
 	integration.KindSSH:             sshHosts,
 	integration.KindMetaAds:         metaAds,
@@ -170,10 +168,7 @@ var integrationRows = map[integration.Kind]func(b *builder, c *config.Company){
 	integration.KindAtlassian:       atlassian,
 }
 
-var (
-	errUnreadConnection = errors.New("not the stack's connection: five ARNs joined by commas")
-	errNoHost           = errors.New("not an address with a host")
-)
+var errNoHost = errors.New("not an address with a host")
 
 // account claims the company's account at vendor: keyed by name, the most
 // specific identifier the settings carry, or by the vendor alone where they
@@ -281,53 +276,6 @@ func atlassian(b *builder, c *config.Company) {
 		b.account("integrations.atlassian.org_id", atlas.VendorAtlassian, a.OrgID, a.OrgID, "Atlassian", true,
 			atlas.CapabilityIdentity)
 	}
-}
-
-// forge claims a code host's account and the repositories the settings name
-// on it: host is the forge's, group the organisation or group, paths each
-// repository's path on the host.
-func forge(b *builder, where string, vendor atlas.Vendor, web, group, label string, on bool, paths []string) {
-	host := hostOf(web)
-	name := host
-	if group = strings.ToLower(strings.TrimSpace(group)); group != "" {
-		name += "/" + group
-	}
-	account, ok := b.account(where, vendor, name, group, label, on, atlas.CapabilityCodeHosting, atlas.CapabilityCI)
-	if !ok {
-		return
-	}
-	b.says(where, account, atlas.FactSite, web)
-	for i, p := range paths {
-		at := where + ".repos[" + strconv.Itoa(i) + "]"
-		if !strings.Contains(p, "/") && group != "" {
-			p = group + "/" + p
-		}
-		// THE KEY THE FORGE'S OWN READ AND A MIRROR'S ADDRESS REDUCE TO, so a
-		// forge served under a path of its host still names one entry.
-		key, err := atlas.ForgeRepositoryKey(web, p)
-		if err != nil {
-			if !b.reference(at, p) {
-				b.withhold(at, err)
-			}
-			continue
-		}
-		if r, ok := b.ref(at, atlas.KindRepository, key); ok {
-			b.relates(at, r, atlas.RelationBelongsTo, account)
-		}
-	}
-}
-
-func github(b *builder, c *config.Company) {
-	g := c.Integrations.GitHub
-	if g == nil {
-		return
-	}
-	var org string
-	var repos []string
-	if p := g.Provisioning; p != nil {
-		org, repos = p.Org, p.Repos
-	}
-	forge(b, "integrations.github", atlas.VendorGitHub, g.WebURL(), org, "GitHub", g.Enabled, repos)
 }
 
 // metaAds records the connected Meta business portfolio, keyed by its ID
@@ -497,30 +445,6 @@ func googleCloud(b *builder, c *config.Company) {
 	project, _ := g.Identity()
 	b.account("integrations.google_cloud.provisioning.identity_project", atlas.VendorGoogleCloud, project, project,
 		"Google Cloud", g.Enabled, atlas.CapabilityCompute)
-}
-
-func aws(b *builder, c *config.Company) {
-	a := c.Integrations.AWS
-	if a == nil {
-		return
-	}
-	const where = "integrations.aws.provisioning.connection"
-	var id string
-	if p := a.Provisioning; p != nil && p.Connection != "" && !b.reference(where, p.Connection) {
-		conn, err := config.ParseAWSConnection(p.Slug, p.HomeRegion, p.Connection)
-		if err != nil {
-			b.withhold(where, errUnreadConnection)
-		} else {
-			id = conn.Account
-		}
-	}
-	r, ok := b.account(where, atlas.VendorAWS, id, id, "AWS", a.Enabled, atlas.CapabilityCompute)
-	if !ok {
-		return
-	}
-	for _, region := range a.RegionList() {
-		b.says("integrations.aws.provisioning.regions", r, atlas.FactRegion, region)
-	}
 }
 
 func sshHosts(b *builder, c *config.Company) {

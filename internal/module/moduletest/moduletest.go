@@ -48,6 +48,12 @@ program:
 `).Replace(Robots)
 }
 
+// Club is a module whose requests go out as whoever of the company signed in at the vendor,
+// with a level for its agents that needs more of that sign-in.
+//
+//go:embed club.yaml
+var Club string
+
 // Forge is a module of a code host nobody runs, whose program reads the company's merge
 // requests there, and whose webhook tells of one that ended.
 //
@@ -59,6 +65,17 @@ var Forge string
 //
 //go:embed lounge.yaml
 var Lounge string
+
+// Backlog is the desk as an app that keeps work: each ticket is an item, with a page of
+// its own.
+func Backlog() string {
+	return strings.Replace(Desk, "      about: ticket.id\ntools:\n", `      about: ticket.id
+      work: {id: ticket.id}
+jobs:
+  tracker: {items: "{company.url}/tickets/{key}"}
+tools:
+`, 1)
+}
 
 // Apps is the robots' service where each robot is an app, with a webhook of its own whose
 // secret comes with the robot. Beside those the company has one. The program registers them all.
@@ -99,6 +116,34 @@ auth:
 `).Replace(Robots)
 }
 
+// Pasted is the robots' service where a person makes each robot and pastes its token, and the
+// program only looks at the account.
+func Pasted() string {
+	head, rest, _ := strings.Cut(Robots, "\nagent:\n")
+	_, access, _ := strings.Cut(rest, "    levels:\n")
+	access, _, _ = strings.Cut(access, "    rotates: true\n")
+	_, auth, _ := strings.Cut(rest, "\nauth:\n")
+	return head + "\nagent:\n  settings:\n    token: {kind: secret, label: Token}\n  check: {by: program}\n  access:\n    levels:\n" +
+		access + "\nauth:\n" + auth
+}
+
+// Hooked is [Pasted] with a webhook of each robot's own that the program registers, and knows by
+// its number. The engine makes the secret.
+func Hooked() string {
+	const token, auth = "    token: {kind: secret, label: Token}\n", "\nauth:\n"
+	return strings.NewReplacer(token, token+`  keeps:
+    hook: {secret: true, make: token}
+    number: {label: Webhook, by: program}
+`, auth, `
+webhook:
+  address: agent
+  register: {by: program}
+  proof: {kind: token, header: X-Robots-Token, secret: "{agent.hook}"}
+  id: id
+  events: [{when: {type: run}, did: A run failed, for: {addressee: true}, by: nobody, about: on}]
+`+auth).Replace(Pasted())
+}
+
 // Suite is a module with two products, and a session of the company's that both would sign
 // in with: one whose program makes each agent an account, and one without a part in it.
 func Suite() string {
@@ -113,6 +158,20 @@ var (
 	Mail string
 	//go:embed suite_ads.yaml
 	Ads string
+)
+
+// Clubs is the [Club] with two products: its bar, which goes out with whoever signed in to
+// the club, and its shop, which somebody signs in to for itself, as the club's app.
+func Clubs() string {
+	return Bundle(strings.Replace(Club, "\nhosts:", "\nproducts: [club_bar, club_shop]\nhosts:", 1),
+		map[string]string{"club_bar": bar, "club_shop": shop})
+}
+
+var (
+	//go:embed club_bar.yaml
+	bar string
+	//go:embed club_shop.yaml
+	shop string
 )
 
 // bundled begins the file of a product in a [Bundle], and its name follows. It is a line of
@@ -188,6 +247,17 @@ hosts:`, 1) + `  set_budget:
     args: {campaign: {about: Which}, amount: {about: "What a day may cost, as 60.00"}}
     by: program
     asks: {for: spend}
+`
+}
+
+// Pictures is the desk whose program plans how a ticket gets a picture: a file that the
+// agent names, sent once an administrator allows it.
+func Pictures() string {
+	return strings.Replace(Desk, "\nhosts:", "\nprogram: {protocol: 1}\nhosts:", 1) + `  attach:
+    about: Attach a picture to a ticket.
+    args: {ticket: {about: Which}, picture: {about: What it shows, kind: file}, more: {about: More of them, kind: files, optional: true}}
+    by: program
+    asks: {for: public}
 `
 }
 

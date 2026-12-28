@@ -2,8 +2,10 @@ package seataccess
 
 import (
 	"context"
+	"slices"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/integration"
 )
 
@@ -36,8 +38,7 @@ func (s AccountState) Valid() bool {
 // teardown before it walked the current plan, so a seat removed from the
 // document orphaned a live account nothing would ever disable.
 type Account struct {
-	// ID is the vendor's identifier for the account (an Atlassian account id, a Slack app id, a GitHub App
-	// id).
+	// ID is the vendor's identifier for the account (an Atlassian account id, a Slack app id).
 	ID string `json:"vendor_account_id"`
 
 	// Name is the vendor's own name for it, for a person to find it there.
@@ -93,6 +94,16 @@ type LaneRecord struct {
 	// Identity is the seat's own identity at the lane and its last check
 	// ([IdentityRecord]); nil where the seat has never kept or tried one.
 	Identity *IdentityRecord `json:"identity,omitempty"`
+}
+
+// Applying is the setting the vendor is still applying on fleet, nil where none is: the last
+// sync ended well, and what it wrote settles. A vendor that is read before then may answer
+// with what was there before the write, which is nobody's change.
+func (lr LaneRecord) Applying(fleet fleettime.Clock) *Desired {
+	if lr.Sync == nil || lr.Sync.Outcome != OutcomeOK || !lr.Settling.active(fleet) {
+		return nil
+	}
+	return lr.Applied
 }
 
 // GrantWords is one seat's grant at a lane in its vendor's names: the levels
@@ -154,13 +165,49 @@ type Record struct {
 	// nothing is sealed.
 	Credential *Credential `json:"credential,omitempty"`
 
+	// Leftovers is what stayed at the vendor as the seat was turned off, each
+	// under a title of its own, and nothing once the seat is on again.
+	Leftovers []Leftover `json:"leftovers,omitempty"`
+
 	// Lanes are the kind's lanes the seat has a record on.
 	Lanes map[Lane]LaneRecord `json:"lanes,omitempty"`
+}
+
+// Leftover is something the engine had at the vendor for a seat, such as a
+// webhook, and could not take away as it turned the seat off.
+//
+// NO LATER PASS CAN LOOK FOR IT, since nothing is left to sign in with, so none
+// can tell that somebody took it away either. The seat's record keeps it, also
+// once the seat has left the document, and every pass tells of it until its
+// time is over ([leftoverFor]).
+type Leftover struct {
+	// Title, Said, Remedy and ActionURL are the finding's ([integration.Finding]).
+	// A record has one of a title.
+	Title     string `json:"title"`
+	Said      string `json:"said" untrusted:"fence"`
+	Remedy    string `json:"remedy" untrusted:"fence"`
+	ActionURL string `json:"action_url,omitempty" untrusted:"name"`
+
+	// Until is when it is told of no more.
+	Until fleettime.Deadline `json:"until"`
 }
 
 // Held reports a record whose account exists and has not been closed.
 func (r Record) Held() bool {
 	return r.Account != nil && r.Account.State != AccountClosed
+}
+
+// Off reports that the seat signs in nowhere: it has no account, or the last sync
+// turned that off in every lane and went through. A create whose end nobody knows
+// may have made one.
+func (r Record) Off() bool {
+	if !r.Held() {
+		return r.Tried.IsZero()
+	}
+	return !slices.ContainsFunc(LanesOf(r.Kind), func(lane Lane) bool {
+		lr := r.Lanes[lane]
+		return lr.Applied == nil || lr.Applied.Enabled || lr.Sync == nil || lr.Sync.Outcome != OutcomeOK
+	})
 }
 
 // Ledger is the fleet's record of the accounts the engine created and each
