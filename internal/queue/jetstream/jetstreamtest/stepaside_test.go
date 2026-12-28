@@ -19,6 +19,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/brokerleave"
 	"github.com/crewlet/crewlet/internal/jsapi"
+	"github.com/crewlet/crewlet/internal/jsapi/jsapitest"
 	"github.com/crewlet/crewlet/internal/jsprovision"
 	js "github.com/crewlet/crewlet/internal/queue/jetstream"
 	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
@@ -359,17 +360,23 @@ func TestAnAcknowledgementOfOneCopyProvesNothingOfACutOffMember(t *testing.T) {
 			t.Fatalf("premise: a write to a stream on the member itself: %v", err)
 		}
 	}
-	asked, err := conn.SubscribeSync("$JS.>")
-	if err != nil {
-		t.Fatalf("listen to what the client asks: %v", err)
+	asked := make(chan *nats.Msg, 1<<10)
+	for _, subject := range []string{jsapitest.Asked(t, conn, jsapitest.StreamInfo(alone)), "$JS.>"} {
+		if _, err := conn.ChanSubscribe(subject, asked); err != nil {
+			t.Fatalf("listen to what the client asks: %v", err)
+		}
 	}
 	write()
 	// UNTIL IT KNOWS THE STREAM'S COPIES: before that no write to it counts, one copy or three. One goroutine asks
 	// for them and probes, so its next probe goes out once it has read the answer.
 	for _, request := range []string{".STREAM.INFO." + alone, ".API.INFO"} {
 		eventually(t, stepping, "the client asking "+request, func() bool {
-			msg, err := asked.NextMsg(time.Second)
-			return err == nil && strings.HasSuffix(msg.Subject, request)
+			select {
+			case msg := <-asked:
+				return strings.HasSuffix(msg.Subject, request)
+			default:
+				return false
+			}
 		})
 	}
 	if err := path(); err != nil {
