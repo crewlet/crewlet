@@ -384,7 +384,9 @@ func TestNoBeatAnswersForRowsTheLoopHasNotRead(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	running.runner.ObserveRead(running.runner.Stance(), lost)
+	if _, _, err := running.runner.ObserveRead(running.runner.Stance(), lost); err != nil {
+		t.Fatal(err)
+	}
 	s.publishing.Lock()
 	s.judgesReadAgain(t.Context(), running)
 	s.publishing.Unlock()

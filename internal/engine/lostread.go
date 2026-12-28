@@ -200,7 +200,9 @@ func (s *stateLog) judgeRead(ctx context.Context, domain statelog.Domain, runner
 			return err
 		}
 	}
-	switch established, cleared := runner.ObserveRead(stance, lost); {
+	switch established, cleared, observeErr := runner.ObserveRead(stance, lost); {
+	case observeErr != nil:
+		return observeErr
 	case established:
 		log.ErrorContext(ctx, "statelog_read_before", "node", s.nodeID, "domain", name, "stream", stream,
 			"witness", string(lost.By), "read", lost.Read.String(), "last_seq", stats.LastSeq, "unread", lost.Unread,
@@ -355,7 +357,6 @@ func (s *stateLog) goesOnWithout(ctx context.Context, domain statelog.Domain, ru
 	gone *statelog.HeldRecord, why string) error {
 
 	name, stream := domain.Name(), domain.Stream().Name
-	stance := runner.Stance()
 	now, err := statelog.StoodIn(ctx, s.estate().Reader(), domain)
 	if err != nil {
 		return fmt.Errorf("engine: read how far this node's rows of %s reach: %w. Nothing changed; re-run the reanchor", stream, err)
@@ -378,29 +379,28 @@ func (s *stateLog) goesOnWithout(ctx context.Context, domain statelog.Domain, ru
 	if s.stood != nil {
 		s.stood[name] = now
 	}
-	runner.ObserveRead(stance, nil)
+	runner.GivesUpRead()
 	read := "unknown"
 	if gone != nil {
 		read = gone.String()
 	}
 	log.WarnContext(ctx, "statelog_read_given_up", "node", s.nodeID, "domain", name, "stream", stream, "read", read,
-		"seq", now.Seq, "generation", stance.At.Generation, "detail", why)
+		"seq", now.Seq, "generation", runner.Stance().At.Generation, "detail", why)
 	return nil
 }
 
-// judgesAdopted asks of each log what this node had read of it, once a running node's rows are another one's: what was
-// given up with the old ones is settled now, and what nobody gave up is asked now, not only after the next start.
-func (s *stateLog) judgesAdopted(ctx context.Context) {
-	s.publishing.Lock()
-	defer s.publishing.Unlock()
-	if s.stood == nil {
-		return // no beat yet: the start asked
-	}
+// replacesRows marks every log's rows as maybe another node's from here on ([runningLog.unjudged]), and answers what takes
+// that back where none were replaced: only its own marks, not those of an adoption that is still to be judged.
+func (s *stateLog) replacesRows() (takeBack func()) {
+	var marked []*runningLog
 	for _, running := range s.running() {
-		if err := s.judgeRead(ctx, running.domain, running.runner, running.log, s.knownReads(running.domain)); err != nil && ctx.Err() == nil {
-			log.WarnContext(ctx, "statelog_read_before_unjudged", "node", s.nodeID, "domain", running.domain.Name(),
-				"error", err.Error(), "detail", "whether the rows this node adopted and the log hold what it had read couldn't "+
-					"be read; its next start asks again")
+		if !running.unjudged.Swap(true) {
+			marked = append(marked, running)
+		}
+	}
+	return func() {
+		for _, running := range marked {
+			running.unjudged.Store(false)
 		}
 	}
 }
@@ -425,16 +425,33 @@ func (s *stateLog) decidedRead(ctx context.Context, stream string) error {
 	return nil
 }
 
-// judgesReadAgain is [stateLog.judgeRead] on a beat, where the question is open. What can't be read leaves it so.
+// judgesReadAgain is [stateLog.judgeRead] on a beat, where the question is open, and once rows were adopted: what was given
+// up with the old ones is settled then, and what nobody gave up is asked. What can't be judged is left to the next beat.
+//
+// BY THE BEAT ALONE, never by what replaced the rows: that would wait for a beat under way, as long as the coordination
+// store takes for each of its reads, with every applier stopped. UNTIL A BEAT HAS JUDGED THEM, mostly
+// the next one, the node reads and writes on the donor's rows as the donor does, and its row says no word of a question.
 func (s *stateLog) judgesReadAgain(ctx context.Context, running *runningLog) {
-	stance := running.runner.Stance()
-	if running.runner.LostRead() == nil || s.stood == nil || stance.At.Seq > 0 && stance.StoredAt.IsZero() {
-		return // or the loop hasn't read yet which record its rows end with, so nothing has held them to the log
+	adopted := running.unjudged.Load()
+	if s.stood == nil || !adopted && running.runner.LostRead() == nil {
+		return
 	}
-	if err := s.judgeRead(ctx, running.domain, running.runner, running.log, s.knownReads(running.domain)); err != nil && ctx.Err() == nil {
+	if adopted {
+		// NEVER WAITING FOR THE RECOVERY that may be replacing the rows right now.
+		if !s.estateOpen() || !s.recovering.TryLock() {
+			return
+		}
+		defer s.recovering.Unlock()
+	} else if stance := running.runner.Stance(); stance.At.Seq > 0 && stance.StoredAt.IsZero() {
+		return // the loop hasn't read yet which record its rows end with, so nothing has held them to the log
+	}
+	err := s.judgeRead(ctx, running.domain, running.runner, running.log, s.knownReads(running.domain))
+	if err == nil {
+		running.unjudged.Store(false)
+	} else if ctx.Err() == nil {
 		log.WarnContext(ctx, "statelog_read_before_unjudged", "node", s.nodeID, "domain", running.domain.Name(),
-			"error", err.Error(), "detail", "whether the log holds again what this node had read couldn't be read, so it "+
-				"goes on refusing; the next beat asks again")
+			"error", err.Error(), "detail", "whether this node's rows and the log hold what it had read couldn't be read, so "+
+				"nothing changes for this log; the next beat asks again")
 	}
 }
 

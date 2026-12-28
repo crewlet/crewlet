@@ -404,17 +404,30 @@ func ReadTo(ctx context.Context, db NodeEstate) (map[string]KnownRead, error) {
 	return out, nil
 }
 
+// ErrRowsMoved is a judgement about rows that this runner no longer holds, or has read its checkpoint of again since, as
+// each start of its loop does. It changed nothing, and whoever made it judges once more.
+var ErrRowsMoved = errors.New("statelog: the applier has read its checkpoint again since this was judged, so nothing was " +
+	"taken from it")
+
 // ObserveRead takes one judgement of what this node had read ([JudgeRead]), nil for nothing lost, and reports the
-// transition. s is where the runner stood as it was judged: one about rows it no longer holds changes nothing.
-func (r *Runner) ObserveRead(s Stance, lost *LostRead) (established, cleared bool) {
+// transition. s is where the runner stood as it was judged, and [ErrRowsMoved] says that it stands there no longer.
+func (r *Runner) ObserveRead(s Stance, lost *LostRead) (established, cleared bool, err error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if s.rows != r.rows {
-		return false, false
+		return false, false, ErrRowsMoved
 	}
 	had := r.lostRead != nil
 	r.lostRead = lost
-	return !had && lost != nil, had && lost == nil
+	return !had && lost != nil, had && lost == nil, nil
+}
+
+// GivesUpRead ends the question of what this node had read, once this node's own database says that it is given up:
+// WHICHEVER ROWS IT HOLDS NOW, since that was decided about the record and not about them.
+func (r *Runner) GivesUpRead() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.lostRead = nil
 }
 
 // Evicted is whether node, another one, stands evicted as this runner's rows and the log tell it, false for a log with

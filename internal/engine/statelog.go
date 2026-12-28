@@ -113,6 +113,11 @@ type runningLog struct {
 	// that answered, refreshed off the read's path (servedhealth.go).
 	ends memo[streamEnds]
 
+	// unjudged is whether its rows may be another node's since, and what this node had read isn't held to them yet
+	// ([stateLog.judgesReadAgain]). Meanwhile its row, which stands at the donor's place, says neither that this node had
+	// read that far nor whether it asks anything.
+	unjudged atomic.Bool
+
 	// lacksSince is whether this node's rows lack records written to a restored log
 	// that a trim has removed since, which only a peer's snapshot brings
 	// ([stateLog.observeLacking]).
@@ -238,6 +243,8 @@ type stateLog struct {
 
 	// publishing serializes [stateLog.publishPositions], whose reading of
 	// the runners and write of the row must not interleave with another's.
+	// AFTER recovering, by whoever takes both: a recovery waits for it, so a
+	// beat, which holds it, only ever tries that one.
 	publishing sync.Mutex
 
 	// stood is what this node's row says of each log it ever stood in ([statelog.StoodSince]), under
@@ -2620,9 +2627,8 @@ func namesArtefact(row coord.NodePositions) bool {
 //     ([statelog.Runner.Rejoined]) and its consumer reset there
 //     ([stateLog.resetConsumers]), even after a CURRENT join: the file may be
 //     an artefact an earlier rejoin installed and could not open.
-//  4. The appliers start again whatever happened: a node with none is worse
-//     than one below the floor.
-
+//  4. The appliers start again whatever happened: none is worse than one below
+//     the floor. The next beat judges adopted rows ([runningLog.unjudged]).
 func (e *Engine) rejoin(ctx context.Context, s *stateLog) error {
 	// One recovery at a time: a reanchor moving a checkpoint in the file this
 	// is about to replace would write into a file with no name.
@@ -2635,6 +2641,7 @@ func (e *Engine) rejoin(ctx context.Context, s *stateLog) error {
 			"longer bear out, so its appliers pause while it asks the fleet for "+
 			"a snapshot if it needs one and re-keys each applier to the rows it "+
 			"holds")
+	takeBack := s.replacesRows()
 	s.haltAppliers()
 	// replaced is whether the join may have put a donor's rows in place,
 	// which no committed batch will ever say ([stateLog.estateReplaced]).
@@ -2646,6 +2653,8 @@ func (e *Engine) rejoin(ctx context.Context, s *stateLog) error {
 		s.launchAppliers(ctx)
 		if replaced {
 			s.estateReplaced()
+		} else {
+			takeBack()
 		}
 	}()
 
@@ -2697,7 +2706,6 @@ func (e *Engine) rejoin(ctx context.Context, s *stateLog) error {
 		return nil
 	}
 	replaced = true
-	s.judgesAdopted(ctx)
 	s.forgetSkip()
 	s.nudgeSnapshot()
 	log.InfoContext(ctx, "statelog_rejoined", "node", s.nodeID)
@@ -2735,6 +2743,7 @@ func (s *stateLog) restoreEstate(ctx context.Context) error {
 	// below would be re-keyed back and see its halted applier relaunched.
 	s.recovering.Lock()
 	defer s.recovering.Unlock()
+	s.replacesRows()
 	s.haltAppliers()
 	// ctx is the state log's run context, for [Engine.rejoin]'s reason. A
 	// file that opened may be the donor's, so it is announced replaced
@@ -4217,7 +4226,7 @@ func (s *stateLog) standsIn(ctx context.Context, running *runningLog, live time.
 	read map[string]coord.StoodIn) coord.StoodIn {
 
 	name := running.domain.Name()
-	if s.stood == nil || unread != nil || running.runner.LostRead() != nil {
+	if s.stood == nil || unread != nil || running.unjudged.Load() || running.runner.LostRead() != nil {
 		return s.stood[name] // what it had read is asked about by this alone
 	}
 	now, err := statelog.StoodIn(ctx, s.estate().Reader(), running.domain)
@@ -4477,7 +4486,9 @@ func (s *stateLog) publishPositions(ctx context.Context) {
 		// by any other node would contradict this node's history
 		// ([coord.DomainPosition.LogDiverged]).
 		pos.LogDiverged = running.runner.Diverged()
-		pos.Asks = new(running.runner.LostRead() != nil)
+		if !running.unjudged.Load() { // until then the row doesn't say
+			pos.Asks = new(running.runner.LostRead() != nil)
+		}
 		pos.Stood = s.standsIn(ctx, running, stats.CreatedAt, statsErr, read)
 		row.Domains[name] = pos
 	}
