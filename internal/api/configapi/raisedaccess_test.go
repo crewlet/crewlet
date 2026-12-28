@@ -11,20 +11,20 @@ import (
 	"github.com/crewlet/crewlet/internal/api/configapi"
 )
 
-// accessDoc is leadDoc with Google Cloud connected and the Platform team on it: the
-// SRE an operator, the Staff Engineer a viewer, the Toolsmith off.
+// accessDoc is leadDoc with Meta Ads Manager connected and the Platform team on it: the
+// SRE at operate, the Staff Engineer at read, the Toolsmith off.
 func accessDoc() string {
 	doc := strings.Replace(leadDoc, "mcp_servers:\n", `integrations:
-  google_cloud: {enabled: true, provisioning: {identity_project: acme-crewlet-id, federation_key: "${CREWLET_GOOGLE_CLOUD_KEY}"}}
+  meta_ads: {enabled: true, app_id: "1", app_secret: "${META_APP_SECRET}", read_token: "${META_READ_TOKEN}", operate_token: "${META_OPERATE_TOKEN}"}
 mcp_servers:
 `, 1)
 	on := func(doc, handle, indent, block string) string {
 		return strings.Replace(doc, "handle: "+handle+"\n",
-			"handle: "+handle+"\n"+indent+"integrations: {google_cloud: "+block+"}\n", 1)
+			"handle: "+handle+"\n"+indent+"integrations: {meta_ads: "+block+"}\n", 1)
 	}
-	doc = on(doc, "sre", "            ", "{enabled: true, level: operator, projects: [acme-web]}")
-	doc = on(doc, "staff-eng", "            ", "{enabled: true, level: viewer, projects: [acme-web]}")
-	return on(doc, "toolsmith", "                ", "{enabled: false, level: viewer, projects: [acme-web]}")
+	doc = on(doc, "sre", "            ", "{enabled: true, level: operate, ad_accounts: [act_1]}")
+	doc = on(doc, "staff-eng", "            ", "{enabled: true, level: read, ad_accounts: [act_1]}")
+	return on(doc, "toolsmith", "                ", "{enabled: false, level: read, ad_accounts: [act_1]}")
 }
 
 func accessSurface(t *testing.T) *surface {
@@ -34,11 +34,11 @@ func accessSurface(t *testing.T) *surface {
 	return s
 }
 
-// cloudAt sets a seat entity's Google Cloud block.
-func cloudAt(on bool, level string) func(map[string]any) {
+// adsAt sets a seat entity's Meta Ads Manager block.
+func adsAt(on bool, level string) func(map[string]any) {
 	return func(seat map[string]any) {
-		seat["integrations"] = map[string]any{"google_cloud": map[string]any{"enabled": on,
-			"level": level, "projects": []any{"acme-web"}}}
+		seat["integrations"] = map[string]any{"meta_ads": map[string]any{"enabled": on,
+			"level": level, "ad_accounts": []any{"act_1"}}}
 	}
 }
 
@@ -80,12 +80,12 @@ func raisedParts(t *testing.T, res *httptest.ResponseRecorder) []string {
 func TestALeadRaisesNoAgentsAccessOnAnyRoute(t *testing.T) {
 	t.Parallel()
 	const (
-		on    = " integrations.google_cloud.enabled: Google Cloud would be turned on"
-		added = " integrations.google_cloud.enabled: Google Cloud would be on for a new agent, which an agent under another handle also is"
-		up    = "staff-eng integrations.google_cloud.level: its Google Cloud level would be operator, was viewer"
+		on    = " integrations.meta_ads.enabled: Meta Ads Manager would be turned on"
+		added = " integrations.meta_ads.enabled: Meta Ads Manager would be on for a new agent, which an agent under another handle also is"
+		up    = "staff-eng integrations.meta_ads.level: its Meta Ads Manager level would be operate, was read"
 	)
-	raisedDoc := strings.Replace(accessDoc(), "level: viewer, projects: [acme-web]}}\n            llm: zulu\n            mcp_env",
-		"level: operator, projects: [acme-web]}}\n            llm: zulu\n            mcp_env", 1)
+	raisedDoc := strings.Replace(accessDoc(), "level: read, ad_accounts: [act_1]}}\n            llm: zulu\n            mcp_env",
+		"level: operate, ad_accounts: [act_1]}}\n            llm: zulu\n            mcp_env", 1)
 	if raisedDoc == accessDoc() {
 		t.Fatal("the raised document is the seeded one, so its case holds nothing")
 	}
@@ -115,12 +115,12 @@ func TestALeadRaisesNoAgentsAccessOnAnyRoute(t *testing.T) {
 		write func(*testing.T, *surface, string) *httptest.ResponseRecorder
 		want  string
 	}{
-		{"the seat, turned on", entity(configapi.EntityRoles, "toolsmith", cloudAt(true, "viewer")), "toolsmith" + on},
-		{"the seat, raised", entity(configapi.EntityRoles, "staff-eng", cloudAt(true, "operator")), up},
-		{"the unit", entity(configapi.EntityUnits, "platform", inTeam(t, "staff-eng", cloudAt(true, "operator"))), up},
+		{"the seat, turned on", entity(configapi.EntityRoles, "toolsmith", adsAt(true, "read")), "toolsmith" + on},
+		{"the seat, raised", entity(configapi.EntityRoles, "staff-eng", adsAt(true, "operate")), up},
+		{"the unit", entity(configapi.EntityUnits, "platform", inTeam(t, "staff-eng", adsAt(true, "operate"))), up},
 		{"a seat added", entity(configapi.EntityUnits, "platform", func(unit map[string]any) {
 			seat := map[string]any{"name": "New", "handle": "new-eng", "llm": "zulu"}
-			cloudAt(true, "viewer")(seat)
+			adsAt(true, "read")(seat)
 			unit["roles"] = append(rolesOf(unit), seat)
 		}), "new-eng" + added},
 		{"another handle", entity(configapi.EntityUnits, "platform", inTeam(t, "sre", func(seat map[string]any) {
@@ -151,12 +151,12 @@ func TestALeadsRevertPutsNoIntegrationBackOn(t *testing.T) {
 	t.Parallel()
 	s := accessSurface(t)
 	on := activeRevision(t, s)
-	if res := putEntityAs(t, s, adminPerson(), configapi.EntityRoles, "sre", cloudAt(false, "operator"),
+	if res := putEntityAs(t, s, adminPerson(), configapi.EntityRoles, "sre", adsAt(false, "operate"),
 		""); res.Code != http.StatusCreated {
 		t.Fatalf("an administrator turning it off = %d: %s", res.Code, res.Body)
 	}
 	got := raisedParts(t, doAs(t, s, platformLead(), http.MethodPost, "/config/revisions/"+on+"/revert", "", nil))
-	if want := []string{"sre integrations.google_cloud.enabled: Google Cloud would be turned on"}; !slices.Equal(got, want) {
+	if want := []string{"sre integrations.meta_ads.enabled: Meta Ads Manager would be turned on"}; !slices.Equal(got, want) {
 		t.Errorf("refused %v, want %v", got, want)
 	}
 }
@@ -178,8 +178,8 @@ func TestALeadStillEditsAndLowersAnAgentsAccess(t *testing.T) {
 		{"the agent's goal", configapi.EntityRoles, "sre", func(e map[string]any) { e["goal"] = "keep it up" }},
 		{"one agent of the unit", configapi.EntityUnits, "platform",
 			inTeam(t, "sre", func(e map[string]any) { e["goal"] = "keep it up" })},
-		{"off", configapi.EntityRoles, "sre", cloudAt(false, "operator")},
-		{"lowered", configapi.EntityRoles, "sre", cloudAt(true, "viewer")},
+		{"off", configapi.EntityRoles, "sre", adsAt(false, "operate")},
+		{"lowered", configapi.EntityRoles, "sre", adsAt(true, "read")},
 		{"the block removed", configapi.EntityRoles, "sre", func(e map[string]any) { delete(e, "integrations") }},
 		{"moved to the team below", configapi.EntityUnits, "platform", func(unit map[string]any) {
 			roles, sre := takeSeat(t, rolesOf(unit), "sre")
@@ -200,7 +200,7 @@ func TestALeadStillEditsAndLowersAnAgentsAccess(t *testing.T) {
 		})
 	}
 	s := accessSurface(t)
-	if res := putEntityAs(t, s, adminPerson(), configapi.EntityRoles, "toolsmith", cloudAt(true, "operator"),
+	if res := putEntityAs(t, s, adminPerson(), configapi.EntityRoles, "toolsmith", adsAt(true, "operate"),
 		""); res.Code != http.StatusCreated {
 		t.Errorf("an administrator turning it on = %d: %s", res.Code, res.Body)
 	}

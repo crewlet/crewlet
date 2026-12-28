@@ -57,16 +57,16 @@ func TestOneAgentsAccessShowsOnItsOwnRow(t *testing.T) {
 		"github": "#/company/integrations/github?seat=release&tab=agents",
 		"jira":   "#/company/integrations/atlassian?seat=release&tab=agents",
 
-		"Google Cloud": "#/company/integrations/google_cloud?seat=release&tab=agents",
-		"Stripe EU":    "#/company/integrations/stripe_eu?seat=release&tab=agents",
+		"Meta Ads":  "#/company/integrations/meta_ads?seat=release&tab=agents",
+		"Stripe EU": "#/company/integrations/stripe_eu?seat=release&tab=agents",
 	} {
 		link := catalog.ScreenOf(tool, map[string]any{"handle": "release", "integration": lane})
 		if link == nil || link.Screen != "integration-agent" || link.Href != want {
 			t.Errorf("set_seat_access on %s shows on %+v, want the agent's row %s", lane, link, want)
 		}
 	}
-	saved := catalog.ScreenOf(assistanttest.Tool(t, catalog.DoSetupStepTool), map[string]any{"integration": "Google Cloud", "step": "x"})
-	if saved == nil || saved.Href != "#/company/integrations/google_cloud?edit=settings" {
+	saved := catalog.ScreenOf(assistanttest.Tool(t, catalog.DoSetupStepTool), map[string]any{"integration": "Meta Ads", "step": "x"})
+	if saved == nil || saved.Href != "#/company/integrations/meta_ads?edit=settings" {
 		t.Errorf("a setup's step shows on %+v, want the form it is a box of", saved)
 	}
 	row := catalog.PlanInput(plan.Setup{Kind: "meta_ads"}).Agent("sre", "Site Reliability Engineer")

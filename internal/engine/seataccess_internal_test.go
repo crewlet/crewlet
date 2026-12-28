@@ -250,14 +250,14 @@ roles:
 		t.Fatalf("report = %+v, want the one managed-outside finding and no record", report)
 	}
 	written := &Engine{}
-	written.epoch.current.Store(googleCloudCompany(t))
-	if _, err := written.syncSeatAccess(t.Context(), integration.KindGoogleCloud, seatSync{}); err == nil ||
+	written.epoch.current.Store(specCompany(t, sshPassDoc))
+	if _, err := written.syncSeatAccess(t.Context(), integration.KindSSH, seatSync{}); err == nil ||
 		errors.Is(err, integration.ErrNotConfigured) {
 		t.Fatalf("the sync of a company the engine provisions = %v, want it to reach the ledger", err)
 	}
 	// AN INTEGRATION THE COMPANY DOES NOT CONNECT is not configured, and
 	// says nothing.
-	if _, err := managed.syncSeatAccess(t.Context(), integration.KindGoogleCloud, seatSync{}); !errors.Is(err, integration.ErrNotConfigured) {
+	if _, err := managed.syncSeatAccess(t.Context(), integration.KindSSH, seatSync{}); !errors.Is(err, integration.ErrNotConfigured) {
 		t.Fatalf("an unconnected integration's sync = %v, want it not configured", err)
 	}
 }

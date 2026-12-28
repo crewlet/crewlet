@@ -28,8 +28,8 @@ func TestSeatCredentialModeIsReadPerIntegration(t *testing.T) {
 	}{
 		// SWITCHED OFF, its pass does not run: the authority is held and
 		// not used.
-		"google cloud off": {in: config.Integrations{GoogleCloud: &config.GoogleCloud{
-			Provisioning: &config.GoogleCloudProvisioning{}}}, kind: "google_cloud", want: external},
+		"ssh off": {in: config.Integrations{SSH: &config.SSH{Provisioning: &config.SSHProvisioning{}}},
+			kind: "ssh", want: external},
 		"atlassian cloud": {in: config.Integrations{Atlassian: &config.Atlassian{
 			Deployment: cloud}}, kind: "atlassian", want: engine},
 		"atlassian data center": {in: config.Integrations{Atlassian: &config.Atlassian{
