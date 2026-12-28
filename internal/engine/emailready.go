@@ -87,8 +87,8 @@ func (e *Engine) emailOutside() emailWorld {
 type MailWorld struct {
 	// Names is the DNS.
 	Names mailproof.Resolver
-	// Dial connects to the mail server at an address and a port, and Listen opens this node's own
-	// port, each time that the node opens it.
+	// Dial connects to a mail server: another one at its address, the company's relay by its name.
+	// Listen opens this node's own port, each time that the node opens it.
 	Dial   func(ctx context.Context, address string) (net.Conn, error)
 	Listen func(ctx context.Context) (*net.TCPListener, error)
 	// Address is this node's, as the mail servers outside see it, and Client that of whoever
@@ -98,7 +98,7 @@ type MailWorld struct {
 
 // asked is w as e asks it.
 func (w *MailWorld) asked(e *Engine) *emailWorld {
-	return &emailWorld{names: w.Names, dial: w.Dial, greet: e.greetAt, box: tryFromBox, locks: walled.CanLock,
+	return &emailWorld{names: w.Names, dial: w.Dial, relay: w.Dial, greet: e.greetAt, box: tryFromBox, locks: walled.CanLock,
 		cards:  func() []netip.Addr { return []netip.Addr{w.Address} },
 		listen: func(ctx context.Context, _ string) (*net.TCPListener, error) { return w.Listen(ctx) },
 		client: func(*net.TCPConn) netip.Addr { return w.Client }}
