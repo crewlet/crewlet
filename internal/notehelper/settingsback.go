@@ -216,8 +216,16 @@ func settingsBack(f flags) (code int, said []string, err error) {
 		} else if one, ok := errors.AsType[*recordUnread](err); ok {
 			at = one.at
 		}
-		return exitSettingsHeld, []string{fmt.Sprintf("%s was not put back: %s, a record of what a run's launch wrote there, could not be read, so it stays as it is and is looked at again. If this goes on, move that record away: the next look goes by the others, and may leave in the file what that launch wrote",
-			f.say, at)}, err
+		told := []string{fmt.Sprintf("%s was not put back: %s, a record of what a run's launch wrote there, could not be read, so it stays as it is and is looked at again. If this goes on, move that record away: the next look goes by the others, and may leave in the file what that launch wrote",
+			f.say, at)}
+		// WHAT SOMEBODY SAVED OVER A LINK may be in there alone.
+		for _, dir := range append(savedOvers(at), at) {
+			if text, textErr := os.Stat(filepath.Join(dir, "text")); textErr == nil && text.Mode().IsRegular() {
+				told = append(told, fmt.Sprintf("that record holds what was saved over a link to %s, as %s: with it moved away, look whether that change is in the file by the next launch, and make it again where it is not",
+					f.say, filepath.Join(strings.TrimPrefix(strings.TrimPrefix(dir, at), "/"), "text")))
+			}
+		}
+		return exitSettingsHeld, told, err
 	}
 	runs, err := settingsText(f.base + settingsRuns)
 	if err != nil {
@@ -366,6 +374,18 @@ func settingsChange(run homesettings.Run, t homesettings.Texts, path, say string
 		return none, keptBeside(path, run, t, say+" no longer reads as settings after the run, and is given back as it was before it"), nil
 	}
 	return none, "", err
+}
+
+// savedOvers is the directory of every file saved over a link that dir, a [settingsRan], has a record of.
+func savedOvers(dir string) []string {
+	entries, _ := os.ReadDir(dir)
+	var overs []string
+	for _, e := range entries {
+		if strings.HasPrefix(e.Name(), settingsOver) {
+			overs = append(overs, filepath.Join(dir, e.Name()))
+		}
+	}
+	return overs
 }
 
 // recordUnread is a record that can't be read, by the place a person can move it away from.

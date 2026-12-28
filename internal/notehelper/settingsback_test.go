@@ -274,7 +274,7 @@ func TestASettingsFileSetAsideKeepsNothingOfTheRuns(t *testing.T) {
 // next look goes by the others. A launch's number says how old it is.
 //
 // Mutations, each red: leave such a launch out; take a text gone from a record for none; answer as for a
-// helper that failed; name the directory the records are in, or the last launch's for each; order the launches by their names' letters.
+// helper that failed; name the directory the records are in, or the last launch's for each; say nothing of what was saved over a link; order the launches by their names' letters.
 func TestALaunchsRecordThatCannotBeReadChangesNothing(t *testing.T) {
 	const home, token = "a = 1\n", "Bearer 0123456789abcdef"
 	const wrote = home + "[mcp_servers.crewlet]\nurl = \"http://127.0.0.1/%s\"\nbearer = \"" + token + "\"\n"
@@ -347,6 +347,9 @@ func TestALaunchsRecordThatCannotBeReadChangesNothing(t *testing.T) {
 			}
 			if c.code == exitSettingsHeld && (out != readSettings(dir+"/missing") || !strings.Contains(stderr.String(), "config.toml was not put back: "+base+c.at+", a record of")) {
 				t.Errorf("-out holds %q, saying %q, want %s named", out, stderr.String(), c.at)
+			}
+			if over := strings.Contains(c.at, settingsOver); over != strings.Contains(stderr.String(), "what was saved over a link to config.toml, as text:") {
+				t.Errorf("of a record that holds what somebody saved: %t, it says %q", over, stderr.String())
 			}
 			if c.at != "" {
 				if err := os.Rename(base+c.at, dir+"/away"); err != nil {

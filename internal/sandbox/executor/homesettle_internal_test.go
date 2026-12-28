@@ -5,11 +5,15 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
+	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/notehelper/helperbuild"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/shellword"
 )
@@ -1024,6 +1028,94 @@ func TestAnUnreadLaunchLeavesTheFileHeld(t *testing.T) {
 				}
 			})
 		})
+	}
+}
+
+// unreadNamed is the record a put-back that failed says to move away, savedNamed what it says is in there of somebody's.
+var (
+	unreadNamed = regexp.MustCompile(`was not put back: (/\S+), a record of what`)
+	savedNamed  = regexp.MustCompile(`that record holds what was saved over a link to \S+, as (\S+): with it`)
+)
+
+// WHOEVER DOES AS THE MESSAGE SAYS GETS OUT OF IT: with a launch's record that doesn't read, moving away what each
+// clear names, three at most and none twice, ends in a clear that succeeds, whatever became of the file since. What the
+// person wrote is in the file, or in a record moved away that the message said holds it. The note helper is the real one.
+//
+// Mutations, each red: name the last launch's record whichever it is; say nothing of what was saved over the link.
+func TestMovingAwayWhatAClearNamesEndsItsFailures(t *testing.T) {
+	t.Parallel()
+	helper, err := noteHelperBinary(helperbuild.Platform{OS: runtime.GOOS, Arch: runtime.GOARCH})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const own, mine = "model = \"own\"\n", "sandbox_mode = \"mine\"\n"
+	const wrote = own + "\n[mcp_servers.crewlet]\nurl = \"http://127.0.0.1:4100/mcp/crewlet_rt1.0123456789abcdef.c2VhdA\"\n"
+	acts := map[string]func(h *placedHome){
+		"nothing since":       func(*placedHome) {},
+		"changed":             func(h *placedHome) { putAt(h.t, h.target, mine+readAt(h.target)) },
+		"saved over the link": func(h *placedHome) { h.savedOver(h.live, mine+readAt(h.target)) },
+		"moved over the link": func(h *placedHome) {
+			putAt(h.t, h.target, mine+readAt(h.target))
+			h.do(os.Rename(h.target, h.live))
+		},
+	}
+	for name, act := range acts {
+		for _, damaged := range []string{"the file's", "the last launch's", "the box's"} {
+			t.Run(name+", "+damaged, func(t *testing.T) {
+				t.Parallel()
+				underEveryShell(t, func(t *testing.T, argv []string) {
+					root, err := filepath.EvalSymlinks(t.TempDir())
+					if err != nil {
+						t.Fatal(err)
+					}
+					h := &placedHome{t: t, argv: argv, root: root, live: root + "/.tool/config.toml", target: root + "/dotfiles/config.toml", held: root + "/holds/config.toml"}
+					putAt(t, h.target, own)
+					linkTo(t, "../dotfiles/config.toml", h.live)
+					s := h.settingsOf("box", h.held)
+					s.harness = "codex"
+					writeHostProgram(t, s.helper, helper, 0o700)
+					p := Paths{Home: h.root + "/box", Box: "box"}
+					putAt(t, p.LaunchedSettings(), wrote)
+					for _, cmd := range []string{holdHomeShell(s.live, s.held, s.box, s.settle()), launchedStands(s, p) + "ownhome"} {
+						if code, said := h.runs(cmd); code != 0 {
+							t.Fatalf("the launch exited %d saying %q", code, said)
+						}
+					}
+					text := map[string]string{"the file's": h.target + heldShared + heldWrites + "/1", "the last launch's": h.target + heldShared + heldRan, "the box's": h.held + heldMine + "/1"}[damaged] + "/launched"
+					if readAt(text) != wrote {
+						t.Fatalf("%s holds %q, want what the launch wrote", text, readAt(text))
+					}
+					putAt(t, text, wrote+"= {")
+					act(h)
+					var moved []string
+					held := "" // what somebody saved, as a message named it
+					for {
+						code, said := h.runs("che=1 chl=1; " + s.putBack())
+						if code == 0 {
+							break
+						}
+						named := unreadNamed.FindStringSubmatch(said)
+						if _, last, _ := strings.Cut(said, "was not put back whole, and is looked at again at the next launch. The lines before this say why."); last == "" {
+							t.Errorf("the clear does not end by pointing at what it said before: %q", said)
+						}
+						if len(named) == 0 || slices.Contains(moved, named[1]) || len(moved) == 3 {
+							t.Fatalf("after %q were moved away the clear exits %d saying %q", moved, code, said)
+						}
+						moved = append(moved, named[1])
+						away := h.root + "/away" + strconv.Itoa(len(moved))
+						h.do(os.Rename(named[1], away))
+						if text := savedNamed.FindStringSubmatch(said); len(text) != 0 {
+							held += readAt(away + "/" + text[1])
+						}
+					}
+					t.Logf("%d moved away: %q", len(moved), moved)
+					got := readAt(h.live)
+					if !strings.Contains(got, own) || strings.Contains(got, "crewlet_rt1") || name != "nothing since" && !strings.Contains(got+held, mine) {
+						t.Errorf("after %q were moved away the path reads %q, and what a message named %q", moved, got, held)
+					}
+				})
+			})
+		}
 	}
 }
 
