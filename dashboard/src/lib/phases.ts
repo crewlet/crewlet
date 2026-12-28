@@ -34,6 +34,7 @@ import type {
   PromptMessage,
   PromptSection,
   ToolExecution,
+  TurnOrigin,
   TurnStage,
 } from "~/protocol/index.ts";
 import { fmtBytes, fmtExact, humanize, plural, tsKey } from "./format.ts";
@@ -421,6 +422,8 @@ export interface PhaseRecord {
     integration?: string;
     sender?: string;
     timestamp?: string;
+    /** The object that started it, absent where it names none. */
+    origin?: TurnOrigin;
   } | null;
   /**
    * Each round's model call as the loop timed it, oldest first; empty on a

@@ -62,6 +62,7 @@ import { buildWaterfall, phaseLabel, type Span } from "~/lib/waterfall.ts";
 import { screenScroller } from "~/lib/scroller.ts";
 import { pathOf } from "~/app/frame/objects.ts";
 import type { Coverage } from "~/contract/coverage.ts";
+import { TurnEmail } from "./TurnEmail.tsx";
 import { ToolsTab } from "./trace/Tools.tsx";
 import { useTurnOrdinal } from "./trace/useTurnOrdinal.ts";
 import { browserHolds } from "./trace/holds.ts";
@@ -1135,6 +1136,13 @@ function TurnBrief({ view, omit }: { view: TurnView; omit?: string }) {
             </Tag>
           )}
           <span className="spacer" />
+          <TurnEmail
+            agent={view.handle}
+            trigger={trigger}
+            conversation={
+              str(view.rec.summary, "conversation_key") || view.phases[0]?.conversationKey || ""
+            }
+          />
           {triggerId && (
             <a className="t-link" href={href(["live", "events", triggerId])}>
               the trigger →
