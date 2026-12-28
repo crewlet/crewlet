@@ -234,9 +234,10 @@ type Dispatcher struct {
 	// ([Engine.readDelegatedRequests]). Nil reads nothing.
 	DelegatedRequests func(ctx context.Context, handle string, evs []*events.Event) []*events.Event
 
-	// StandingEmails drops the wake of each email whose turn is not to start any more
-	// ([Engine.standingEmails]). Nil drops none.
-	StandingEmails func(ctx context.Context, handle string, evs []*events.Event) []*events.Event
+	// StandingEmails drops the wake of each email whose turn is not to start any more, and
+	// names what the others wait aside under while it can't start yet ([Engine.standingEmails]).
+	// Nil drops none and has none wait.
+	StandingEmails func(ctx context.Context, handle string, evs []*events.Event) ([]*events.Event, besideAnswer)
 
 	// StaleWakes drops each wake about work the seat holds whose item was
 	// finished, removed or handed on since, and names of those left the ones that
@@ -709,13 +710,17 @@ func (d *Dispatcher) gates(ctx context.Context, handle string, evs []*events.Eve
 		}
 		d.narrow(ctx, handle, held, surviving)
 	}
-	// AN EMAIL IS ASKED FOR IN THE BOOK, since it may have waited here for hours: whoever
-	// wrote it can have got the fixed sentence by now, after which nothing is sent.
+	// AN EMAIL IS ASKED FOR ONCE MORE, since it may have waited here for hours: whoever wrote
+	// it can have got the fixed sentence by now, and email can be off (emailgate.go).
 	if d.StandingEmails != nil {
-		if surviving = d.StandingEmails(ctx, handle, surviving); len(surviving) == 0 {
+		var at besideAnswer
+		if surviving, at = d.StandingEmails(ctx, handle, surviving); len(surviving) == 0 {
 			return nil, queue.Ack(), true
 		}
 		d.narrow(ctx, handle, held, surviving)
+		if at.Key != "" {
+			return nil, d.waitAside(ctx, handle, surviving, at, "email is off, or who wrote can't be told now"), true
+		}
 	}
 	// ENDS ARE THE NOTICES THAT THEIR ITEM IS OVER and start no turn; a run at work
 	// on the item hears them ([Dispatcher.waitBeside]), so they stay in the delivery to

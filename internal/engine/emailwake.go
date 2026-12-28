@@ -4,8 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"maps"
-	"slices"
 	"sync"
 	"time"
 
@@ -15,9 +13,7 @@ import (
 	"github.com/crewlet/crewlet/internal/email"
 	"github.com/crewlet/crewlet/internal/email/mailtext"
 	"github.com/crewlet/crewlet/internal/emailwake"
-	"github.com/crewlet/crewlet/internal/estate"
 	"github.com/crewlet/crewlet/internal/events"
-	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/queue/topics"
 	"github.com/crewlet/crewlet/internal/statelog/metrics"
 )
@@ -134,7 +130,7 @@ type emailLaneAtWork struct {
 	look chan struct{}
 
 	mu sync.Mutex
-	// begun is each email that a step was begun on here and may stand as it did then.
+	// begun is each email that a step was begun on here within a minute.
 	begun  map[uuid.UUID]emailBegun
 	broken error // what failed last, nil once it was told
 }
@@ -144,11 +140,6 @@ type emailBegun struct {
 	email.Message
 	over   time.Time // when it ended, zero while it is under way
 	failed bool
-}
-
-// isStill is whether m stands as it did.
-func (b emailBegun) isStill(m email.Message) bool {
-	return b.State == m.State && b.Due.Equal(m.Due) && b.Tries == m.Tries && b.Rewrites == m.Rewrites && b.Late == m.Late
 }
 
 // walk looks at what is due until ctx ends, and comes back once the steps it began are over.
@@ -177,9 +168,10 @@ func (l *emailLaneAtWork) walk(ctx, work context.Context) {
 // whether it did.
 //
 // NOTHING IS BEGUN TWICE AS IT STANDS within a minute: a step that failed would fail again at
-// once, and what a step wrote reaches this node's rows a moment after it.
+// once, and an email that another server was faster with can stand here as it did for a moment.
+// The book passes those over, so they hide nothing behind them.
 func (l *emailLaneAtWork) begin(ctx, work context.Context, steps *sync.WaitGroup) (bool, error) {
-	inHand, stood := l.atWork()
+	inHand, begun := l.atWork()
 	if len(inHand) >= l.most() || ctx.Err() != nil {
 		return false, nil
 	}
@@ -190,80 +182,55 @@ func (l *emailLaneAtWork) begin(ctx, work context.Context, steps *sync.WaitGroup
 			return false, err
 		}
 	}
-	// ONE MORE than there are that may come back as they stood, or they would hide what is due
-	// behind them.
-	r.States, r.Most = l.states, 1+stood
+	r.States, r.Begun, r.Most = l.states, begun, 1
 	due, err := l.book.Due(ctx, r)
-	if err != nil {
+	switch {
+	case err != nil:
 		return false, fmt.Errorf("which emails are due can't be read: %w", err)
+	case len(due) == 0:
+		return false, nil
 	}
-	l.forget(due)
-	for _, m := range due {
-		if !l.take(m) {
-			continue
+	m := due[0]
+	l.keep(emailBegun{Message: m})
+	steps.Go(func() {
+		defer l.lookAgain()
+		began := time.Now()
+		err := l.engine.emailStep(work, l.name, func(ctx context.Context) error { return l.step(ctx, m) })
+		l.engine.metrics.Observe(metrics.EmailStepDuration, time.Since(began), metrics.Attrs{"step": l.name})
+		if errors.Is(err, email.ErrLost) {
+			err = nil // Another server was faster, or somebody erased it.
 		}
-		steps.Go(func() {
-			defer l.lookAgain()
-			began := time.Now()
-			err := l.engine.emailStep(work, l.name, func(ctx context.Context) error { return l.step(ctx, m) })
-			l.engine.metrics.Observe(metrics.EmailStepDuration, time.Since(began), metrics.Attrs{"step": l.name})
-			if errors.Is(err, email.ErrLost) {
-				err = nil // Another server was faster, or somebody erased it.
-			}
-			l.end(m, err)
-			l.note(work, err)
-		})
-		return true, nil
-	}
-	return false, nil
+		l.keep(emailBegun{Message: m, over: l.engine.now(), failed: err != nil})
+		l.note(work, err)
+	})
+	return true, nil
 }
 
-// atWork is the emails that a step is under way on, and how many may come back as they stood
-// when one was begun on them. A minute after a step that is forgotten.
-func (l *emailLaneAtWork) atWork() (inHand []email.Message, stood int) {
+// atWork is the emails that a step is under way on, and each one that the book is to pass
+// over. A minute after a step that is forgotten.
+func (l *emailLaneAtWork) atWork() (inHand []email.Message, begun []email.Begun) {
 	now := l.engine.now()
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	for id, b := range l.begun {
+		underWay := b.over.IsZero()
 		switch {
-		case b.over.IsZero():
+		case underWay:
 			inHand = append(inHand, b.Message)
 		case now.Sub(b.over) >= emailEvery:
 			delete(l.begun, id)
+			continue
 		}
+		begun = append(begun, email.Begun{ID: id, State: b.State, Due: b.Due, UnderWay: underWay, Failed: b.failed})
 	}
-	return inHand, len(l.begun)
+	return inHand, begun
 }
 
-// forget drops every email that is due no longer once a step on it went well: it went on, and
-// the next look need not read past it.
-func (l *emailLaneAtWork) forget(due []email.Message) {
-	still := make(map[uuid.UUID]bool, len(due))
-	for _, m := range due {
-		still[m.ID] = true
-	}
+// keep notes how the step on b stands.
+func (l *emailLaneAtWork) keep(b emailBegun) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	maps.DeleteFunc(l.begun, func(id uuid.UUID, b emailBegun) bool { return !b.over.IsZero() && !b.failed && !still[id] })
-}
-
-// take notes that a step on m begins, and is false where one is under way or was begun on it
-// just as it stands.
-func (l *emailLaneAtWork) take(m email.Message) bool {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	if b, begun := l.begun[m.ID]; begun && (b.over.IsZero() || b.isStill(m)) {
-		return false
-	}
-	l.begun[m.ID] = emailBegun{Message: m}
-	return true
-}
-
-// end notes that the step on m is over, and whether it failed.
-func (l *emailLaneAtWork) end(m email.Message, err error) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	l.begun[m.ID] = emailBegun{Message: m, over: l.engine.now(), failed: err != nil}
+	l.begun[b.ID] = b
 }
 
 // lookAgain asks for a look, and never waits.
@@ -312,6 +279,11 @@ func (e *Engine) emailAgentsAway(context.Context, []email.Message) (email.Ripe, 
 	return email.Ripe{Agents: away}, nil
 }
 
+// emailTextAwaited is how long an agent is not told what became of its own email while what the
+// email says can't be read. A store that is away is back within the hour as a rule, and what is
+// lost or damaged stays so. Nobody has measured it.
+const emailTextAwaited = time.Hour
+
 // tellOfEmail wakes an agent with an email: one that came for it, or one of its own that it
 // is told of. It is the same wake each time ([emailwake.WakeID]), so two servers that send it
 // at once start one turn, and one that was lost is sent again when the book says so, and
@@ -322,11 +294,30 @@ func (e *Engine) tellOfEmail(ctx context.Context, book allEmails, m email.Messag
 		// sentence, which the book writes as it closes this one.
 		return book.End(ctx, m.ID, "", email.Outcome{State: email.StateClosed})
 	}
+	told := email.Outcome{State: m.State}
+	if !m.Out {
+		told.State = email.StateHanded
+	}
+	account, still, err := e.stillAColleague(ctx, m)
+	switch {
+	case err != nil:
+		return err
+	case !still:
+		log.InfoContext(ctx, "email_wake_over", "agent", m.Agent, "email", m.ID.String(), "detail", emailIsOver)
+		return book.End(ctx, m.ID, "", told)
+	}
 	body, err := book.Body(ctx, m.ID)
 	if err != nil {
-		return fmt.Errorf("what an email of %s says can't be read: %w", m.Agent, err)
+		if !m.Out || errors.Is(err, email.ErrLost) || e.now().Sub(m.Due) < emailTextAwaited {
+			return fmt.Errorf("what an email of %s says can't be read: %w", m.Agent, err)
+		}
+		// WHAT BECAME OF AN EMAIL OF ITS OWN NEEDS NO TEXT, and nobody else will tell it.
+		log.WarnContext(ctx, "email_told_without_text", "agent", m.Agent, "email", m.ID.String(), "error", err.Error(),
+			"detail", "what the agent wrote can't be read, so it is told what became of its email without it")
 	}
-	w, err := emailwake.Encode(emailwake.Of(m, body.Text, e.emailOriginal(m)))
+	r := emailwake.Of(m, body.Text, e.emailOriginal(m))
+	r.Account = account
+	w, err := emailwake.Encode(r)
 	if err != nil {
 		return err
 	}
@@ -339,73 +330,15 @@ func (e *Engine) tellOfEmail(ctx context.Context, book allEmails, m email.Messag
 	if err := e.backends.Queue.Publish(ctx, topics.NotificationsInbound, ev); err != nil {
 		return fmt.Errorf("an email could not be handed to %s: %w", m.Agent, err)
 	}
-	state := m.State
-	if !m.Out {
-		state = email.StateHanded
-	}
-	return book.End(ctx, m.ID, "", email.Outcome{State: state})
+	return book.End(ctx, m.ID, "", told)
 }
 
 // emailOriginal is where people open m as it came, and nothing on a node that knows no
 // address of the dashboard's.
 func (e *Engine) emailOriginal(m email.Message) string {
 	base := e.publicBase(e.Company())
-	if base == "" || m.Out {
+	if base == "" {
 		return ""
 	}
 	return base + emailwake.OriginalPath(m.ID)
-}
-
-// emailAskedFor is how long a delivery waits for the book's word on its emails. A node without
-// the rows asks one that has them, and a second one where the first is silent, so it is as
-// long as two such attempts.
-const emailAskedFor = 2 * estate.ReadAttempt
-
-// standingEmails drops each wake of an email whose turn is not to start any more
-// ([emailwake.About.Stands]): whoever wrote it has got the fixed sentence, so an answer would
-// go nowhere, or somebody erased it. WHERE THE BOOK CAN'T BE ASKED THE TURN RUNS, since what
-// it writes is held to the book once more.
-func (e *Engine) standingEmails(ctx context.Context, handle string, evs []*events.Event) []*events.Event {
-	asking, done := context.WithTimeout(ctx, emailAskedFor)
-	defer done()
-	return slices.DeleteFunc(slices.Clone(evs), func(ev *events.Event) bool {
-		n, _ := events.DataAs[*types.ExternalNotification](ev)
-		about, ok := emailwake.AboutOf(n)
-		if !ok {
-			return false
-		}
-		stands, err := e.emailStands(asking, about)
-		switch {
-		case err != nil:
-			log.WarnContext(ctx, "email_wake_unasked", "agent", handle, "email", about.Email.String(), "error", err.Error(),
-				"detail", "whether this email still waits for a turn can't be read, so its turn runs")
-			return false
-		case stands:
-			return false
-		}
-		log.InfoContext(ctx, "email_wake_over", "agent", handle, "email", about.Email.String(),
-			"detail", "the email got the fixed sentence, was erased or needs nothing more, so no turn runs for it")
-		return true
-	})
-}
-
-// emailStands asks the book whether a turn is still to start for a wake.
-func (e *Engine) emailStands(ctx context.Context, about emailwake.About) (bool, error) {
-	book, err := e.allEmails()
-	if err != nil {
-		return false, err
-	}
-	switch found, _, err := book.List(ctx, email.Filter{ID: about.Email}); {
-	case err != nil:
-		return false, err
-	case len(found) > 0:
-		return about.Stands(found[0]), nil
-	}
-	// THE ROWS THAT WERE ASKED CAN BE A MOMENT BEHIND whoever took the email, and a wake that
-	// is thrown away comes again an hour later at best. What an email says the book never
-	// calls gone before it has read its whole log.
-	if _, err := book.Body(ctx, about.Email); !errors.Is(err, email.ErrLost) {
-		return true, err
-	}
-	return false, nil
 }

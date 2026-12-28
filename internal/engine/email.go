@@ -84,6 +84,7 @@ func (e *Engine) emailWorkers() []emailWorker {
 	workers := []emailWorker{
 		e.emailKeeper(),
 		e.emailLoopWorker(e.emailLanes),
+		e.emailWaiter(),
 	}
 	for _, t := range e.emailTests() {
 		workers = append(workers, e.emailAsker(t))

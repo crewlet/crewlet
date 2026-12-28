@@ -33,6 +33,7 @@ const (
 	addressField  = "email_address"
 	nameField     = "email_name"
 	seatField     = "email_seat"
+	accountField  = "email_account"
 	proofField    = "email_proof"
 	originalField = "email_original"
 )
@@ -141,8 +142,8 @@ func (r Request) metadata() map[string]string {
 		atField: r.At.UTC().Format(time.RFC3339), whoField: string(r.Who),
 	}
 	for key, value := range map[string]string{
-		whyField: string(r.Why), addressField: r.Address, nameField: r.Name, seatField: r.Seat, proofField: r.Proof,
-		originalField: r.Original,
+		whyField: string(r.Why), addressField: r.Address, nameField: r.Name, seatField: r.Seat,
+		accountField: r.Account, proofField: r.Proof, originalField: r.Original,
 	} {
 		if value != "" {
 			out[key] = value
@@ -168,7 +169,7 @@ type About struct {
 	Rewrites int
 
 	Who           email.Who
-	Address, Seat string
+	Seat, Account string // of a person
 }
 
 // AboutOf is what n is about, false where it is no email's wake.
@@ -182,7 +183,7 @@ func AboutOf(n *types.ExternalNotification) (About, bool) {
 	}
 	rewrites, _ := strconv.Atoi(n.Metadata[rewritesField]) // Absent for none.
 	return About{Email: id, State: email.State(n.Metadata[stateField]), Rewrites: rewrites,
-		Who: email.Who(n.Metadata[whoField]), Address: n.Metadata[addressField], Seat: n.Metadata[seatField]}, true
+		Who: email.Who(n.Metadata[whoField]), Seat: n.Metadata[seatField], Account: n.Metadata[accountField]}, true
 }
 
 // Stands is whether a turn is still to start for the wake, m being the email as the book has

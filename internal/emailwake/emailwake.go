@@ -85,6 +85,9 @@ type Request struct {
 	Name    string    `json:"name,omitempty" untrusted:"name"`
 	Seat    string    `json:"seat,omitempty"`
 	Proof   string    `json:"proof,omitempty"`
+	// Account is a person's own, who was in the seat as the wake was asked for. By the time
+	// its turn starts they can have left, and somebody else can have the seat.
+	Account string `json:"account,omitempty"`
 
 	// Text is what the email says: the reading copy of one that came, and the agent's own
 	// words of one it wrote.
@@ -94,7 +97,8 @@ type Request struct {
 	Original string `json:"original,omitempty"`
 }
 
-// Of is the wake for m, whose Text is text. original is where people open it, if anywhere.
+// Of is the wake for m, whose Text is text. original is where people open it, if anywhere. The
+// Account of a person is whoever asks for the wake to add.
 func Of(m email.Message, text, original string) Request {
 	r := Request{
 		Agent: m.Agent, Email: m.ID, Thread: m.Thread, State: m.State, At: m.At, AnswerBy: m.AnswerBy,
@@ -130,8 +134,8 @@ func (r Request) check() error {
 		return fmt.Errorf("%w: it names no email or no thread", ErrNotARequest)
 	case r.State == "" || r.Who == "":
 		return fmt.Errorf("%w: it does not say where email %s stands or who is on the other side", ErrNotARequest, r.Email)
-	case r.Who == email.WhoPerson && r.Seat == "":
-		return fmt.Errorf("%w: it names no seat for the person of email %s", ErrNotARequest, r.Email)
+	case r.Who == email.WhoPerson && (r.Seat == "" || r.Account == ""):
+		return fmt.Errorf("%w: it names no seat or no account for the person of email %s", ErrNotARequest, r.Email)
 	case r.At.IsZero():
 		return fmt.Errorf("%w: it does not say when email %s came", ErrNotARequest, r.Email)
 	case r.Why != "" && !r.Why.Valid():
