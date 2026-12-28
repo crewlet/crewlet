@@ -626,6 +626,11 @@ type Options struct {
 	// integrations the company installed, and a look at one before it is.
 	Modules guardedMounter
 
+	// Knowledge serves /knowledge, normally a knowledgeapi.Service: an
+	// administrator's folder on its way into the company's knowledge base, a
+	// page a request.
+	Knowledge guardedMounter
+
 	// Secrets serves /secrets, normally a secretsapi.Service: the fleet's
 	// credential store.
 	Secrets guardedMounter
@@ -1348,6 +1353,9 @@ func New(opts Options) (*App, error) {
 		// WHAT AN INTEGRATION FROM OUTSIDE ASKS FOR, before `/config`
 		// installs it (internal/api/modulesapi).
 		{"modules", opts.Modules, logging.Get("api.modules")},
+		// THE COMPANY'S OWN PAGES, written with its own account in the app
+		// that they are in (internal/api/knowledgeapi).
+		{"knowledge", opts.Knowledge, logging.Get("api.knowledge")},
 		// SETTINGS › MCP & TOOLS' OWN ROUTES: its reads, and gestures
 		// that record every call of theirs, refused ones included, as an
 		// `mcp_server_acted`, so no refused write logs a line here.
@@ -1601,6 +1609,7 @@ func (o Options) missing() error {
 		{"Setup", o.Setup == nil},
 		{"Models", o.Models == nil},
 		{"Modules", o.Modules == nil},
+		{"Knowledge", o.Knowledge == nil},
 		{"Retention", o.Retention == nil},
 		{"Code", o.Code == nil},
 		{"Capacity", o.Capacity == nil},

@@ -416,6 +416,11 @@ const (
 	ActionSecretWrite  Action = "secrets.write"
 	ActionSetupRead    Action = "setup.read"
 	ActionSetupConnect Action = "setup.connect"
+	// ActionKnowledgePublish is writing a page into the app that the company's knowledge base
+	// is, with the company's own account, or taking one of the import's tool skills away
+	// (`PUT /knowledge/pages`, `DELETE /knowledge/skills/{id}`). ITS OWN VERB, not
+	// [ActionConfigWrite]: it changes no setting, and what it writes every agent reads.
+	ActionKnowledgePublish Action = "knowledge.publish"
 	// ActionSetupAccessWrite is saving what each agent seat may do on one
 	// integration (`PUT /setup/integrations/{kind}/access`). ITS OWN VERB, NOT
 	// [ActionSetupConnect]: a connect carries vendor credentials and a pass
@@ -1733,6 +1738,9 @@ var rules = map[Action]rule{
 	ActionSecretWrite:  {class: ClassAdmin, recency: iam.RecencyStepUp, assist: AssistApprove},
 	ActionSetupRead:    {class: ClassAdmin, recency: iam.RecencyAny, assist: AssistRead},
 	ActionSetupConnect: {class: ClassAdmin, recency: iam.RecencyStepUp, assist: AssistApprove},
+	// THE COMPANY'S OWN WORDS IN ITS WIKI are admin's at the step-up, a tool skill among them,
+	// which is told to every agent, so no agent writes one this way.
+	ActionKnowledgePublish: {class: ClassAdmin, humanOnly: true, recency: iam.RecencyStepUp, assist: AssistApprove},
 	// AN AGENT'S ACCESS AT A VENDOR is admin's at the step-up, as every write of
 	// the company document is, and the assistant prepares it for approval: it
 	// names no credential or variable, only what the seat may do. A RAISE TO AN

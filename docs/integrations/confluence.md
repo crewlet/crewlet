@@ -403,27 +403,17 @@ Agents use MCP tools directly to create or update pages. Common patterns:
 
 ## Publishing Local Pages from Your Machine (CLI)
 
-Operators publish locally authored markdown ([Tool Skills](../concepts/tool-skills.md) and [knowledge docs](../concepts/knowledge-system.md#publishing-knowledge-docs)) with `crewlet confluence import`. Each `.md` file is routed by its frontmatter: a `trigger:` makes it a Tool Skill page (in the Tool Skills space); everything else is a knowledge doc whose **space is its parent-directory name** and **title is its first `# H1`**.
-
 ```bash
-crewlet confluence import <company.yaml> ./docs-to-publish
+crewlet knowledge import ./docs-to-publish
 ```
 
-(The bundled Nimbus example has no `confluence:` block because it runs Doclet. To use it as the positional argument, add the block at the top of this page to a copy and switch its `knowledge.backend` to `confluence`. `examples/nimbus-docs/` holds the pages it publishes.)
+A running node writes each Markdown file under the folder into Confluence with the organization's account: a file with a `trigger:` in its head as a [tool skill](../concepts/tool-skills.md) into the tool-skills space, and every other file as a page of the space its folder is named by. How a file says its title, parent and labels is in [Publishing knowledge docs](../concepts/knowledge-system.md#publishing-knowledge-docs), and what the command refuses, reports and deletes in the [CLI reference](../reference/cli.md#crewlet-knowledge-import). In Confluence:
 
-- The **first positional argument is the Tier B company YAML**, the second the directory. Credentials come from its `confluence:` block, resolved through the company's secret store, then the environment: through the running engine with a Tier A token in `CREWLET_API_TOKEN`, or with the engine stopped from the fleet's store (`-config` names a different Tier A document, `-api URL` reads through another node). On a cluster member with the engine stopped, a run that publishes is refused before reading or writing anything; `-dry-run`, which reads no stored value, runs anywhere. See [where a command reads the company's values](../reference/cli.md#where-a-command-reads-the-companys-values).
-- **Every target space is checked before any page is written**, so a typo in a directory name cannot leave a half-published run. The importer never *creates* a space: it is a container the whole company works in, and guessing it is not this command's job.
-- **A page that exists is updated in place**, matched by title within its space. Confluence has no external-id field, so a page renamed in the UI is orphaned and a re-import creates a second one. This is a backend limitation, reported rather than worked around with a marker.
-- **Frontmatter may declare `parent:` and `labels:`.** `parent:` is the **title** of a page in the same space to nest this one under; `labels:` are the author's own page labels. The plan is ordered parents-first so a `parent:` naming a page **published by the same run** resolves; a cycle stops the walk naming the files; a parent nobody publishes is a note and the page goes at the space root (a doc in the wrong place beats an unreadable one). **An existing page is never re-parented**, since people move pages deliberately. Labels are lower-cased and de-duplicated at parse time (what Confluence stores); a label that will not attach is a note, not a page failure.
-- **Every skill page this command writes gets the `crewlet-skill` label.** It is provenance (the importer wrote the page), not identity, and `-prune` needs it.
-- **Page failures are isolated.** A restricted page or one 403 does not cost the other forty; the run reports what failed and exits non-zero.
-- `-space KEY` publishes tool skills into a space other than `knowledge.skills_container`; empty reads `$CREWLET_TOOL_SKILLS_SPACE`, then the config field. A company that has [turned tool skills off](../concepts/tool-skills.md#configuration) with `skills_container: ""` has nowhere for a skill file to go, so a tree containing one stops the walk naming both the setting and this flag.
-- `-prune` deletes skill pages this tool published that no local file publishes any more: labelled, parsing as a skill, and with a key this run's tree does not carry. All three are required: the label protects a lead's hand-authored page, the parse protects an ordinary page in the same space, and the key comparison makes a renamed skill a delete-and-create rather than a duplicate. **A prune that cannot enumerate the space deletes nothing** and fails the run, because the orphan set is derived by subtraction and a partial read would delete live pages. Deleted pages go to the space's trash, restorable in the UI.
-- Add `-dry-run` to print the plan and write or delete nothing.
+- The account needs to see, create and edit pages in each of those spaces, and with `-prune` to delete them in the tool-skills space. A page it deletes goes to the space's trash.
+- An update keeps the page's history, so an earlier version can be restored there.
+- A page restricted against the account is reported and left, and the others are written.
 
-Publish first, then start the engine. The importer reads credentials from the **Tier B company YAML**, so it works before a node is configured, and the engine's boot-time sync then finds the pages already there.
-
-`crewlet confluence resync <company.yaml>` is the read-only diagnostic beside it: it runs the **same** walk and admission as every node's skill sync, against a throwaway registry, and prints the keys that loaded plus any page that declares a `trigger:` and does not parse. It answers "why is this skill not applied", not "make it apply": it does **not** reach into a running engine, which applies a page change on every node through the page webhook and catches up on its periodic walk, every 10 minutes give or take a fifth (see [Keeping every node current](../concepts/tool-skills.md#keeping-every-node-current)). `-space` targets a space other than the configured one, to check a container before pointing the company at it. It exits non-zero on a page meant to be a skill that failed to decode, because otherwise the only symptom is guidance that never appears. See the [CLI reference](../reference/cli.md#crewlet-confluence-resync).
+`crewlet knowledge resync` says which tool skills a node reads in the tool-skills space now, and which pages there it can't read as one ([CLI reference](../reference/cli.md#crewlet-knowledge-resync)).
 
 ---
 
