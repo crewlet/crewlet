@@ -368,8 +368,7 @@ func (t LocalTools) Valid() bool {
 }
 
 // HostTools states every tool of the harness's own that a call on the engine
-// host may be offered: its web tools, and what no switch of the vendor's
-// removes. The daily check holds each harness's newest release to it
+// host may be offered: its web tools and its leftovers. The daily check holds each harness's newest release to it
 // (internal/harnesscheck), so a tool a release adds is found the day it ships.
 //
 // THE RULE IS WHAT A TOOL CAN REACH, not that it runs: nothing offered may start
@@ -416,8 +415,8 @@ func (p *Profile) FetchesThroughEngine() bool {
 	return p.HostTools != nil && p.HostTools.Fetch == FetchEngine && p.EffectiveWebTools() == WebToolsAllowed
 }
 
-// Leftover is tools no switch removes, and why they may stay: what they reach.
-// The doctor prints both.
+// Leftover is tools that stay on offer beside the web tools, whether or not a
+// switch could remove them, and why they may: what they reach. The doctor prints both.
 type Leftover struct {
 	Names []string `yaml:"names"`
 	Why   string   `yaml:"why"`
@@ -2377,7 +2376,7 @@ func (p *Profile) validateHostTools(add func(string, ...any)) {
 			add("%s names no tool", where)
 		}
 		if strings.TrimSpace(left.Why) == "" {
-			add("%s.why is empty: say what the tool reaches, since no switch removes it", where)
+			add("%s.why is empty: say what the tool reaches, which is why it may stay on offer", where)
 		}
 		for _, name := range left.Names {
 			named(where, name)
