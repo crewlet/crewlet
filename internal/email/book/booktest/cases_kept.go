@@ -35,6 +35,7 @@ func theListFindsWhatAFilterNames(w *world) {
 	w.pass(time.Minute)
 	refused := w.take(says(w.mail(eve, "maya"), email.WordSpam))
 	all := []uuid.UUID{refused.ID, second.ID, ours.ID, first.ID}
+	most := slices.DeleteFunc(slices.Clone(email.States), func(s email.State) bool { return s == email.StateRefused })
 	for name, tc := range map[string]struct {
 		f    email.Filter
 		want []uuid.UUID
@@ -46,6 +47,7 @@ func theListFindsWhatAFilterNames(w *world) {
 		"an agent's":                   {email.Filter{Agent: "maya"}, []uuid.UUID{refused.ID, ours.ID, first.ID}},
 		"an address, in any spelling":  {email.Filter{Address: address("Tom@Customer.example")}, []uuid.UUID{ours.ID, first.ID}},
 		"a state":                      {email.Filter{States: []email.State{email.StateDelivered, email.StateRefused}}, []uuid.UUID{refused.ID, ours.ID}},
+		"every state but one":          {email.Filter{States: most}, []uuid.UUID{second.ID, ours.ID, first.ID}},
 		"older than":                   {email.Filter{Before: second.At}, []uuid.UUID{ours.ID, first.ID}},
 		"two things at once":           {email.Filter{Agent: "maya", Before: ours.At}, []uuid.UUID{first.ID}},
 		"a refusal by its signs":       {email.Filter{Ref: email.Ref(refused.ID)}, []uuid.UUID{refused.ID}},
@@ -58,6 +60,10 @@ func theListFindsWhatAFilterNames(w *world) {
 		if !slices.Equal(got, tc.want) {
 			w.Errorf("%s: %d emails, want %d: %v", name, len(got), len(tc.want), got)
 		}
+	}
+	// Whoever makes room has to see which emails take it.
+	if large, small := w.message(second.ID).Size, w.message(first.ID).Size; small <= 0 || large < small+5000 || w.message(refused.ID).Size != 0 {
+		w.Errorf("the large email is shown with %d bytes, the small one with %d and one without a file with %d", large, small, w.message(refused.ID).Size)
 	}
 	// A list goes on behind any of its emails, also among those of one moment: an email to
 	// several agents is several.

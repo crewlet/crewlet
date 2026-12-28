@@ -26,8 +26,8 @@ const restoreStopsAs = "crewlet restore"
 // the engine's own reasons go into the log.
 func restoredEmailReason(taken time.Time, stood coord.EmailStop) string {
 	reason := "The company was restored from a backup of " + taken.UTC().Format("2 January 2006, 15:04 UTC") +
-		". What was on its way then may have arrived long ago and would go out once more, what came in since is " +
-		"missing, and what was erased since is back. Look first at what is waiting to go out and at what is back. "
+		". What went out since would go out again, and whoever got an answer since would hear that there is none. " +
+		"What came in since is missing, what was erased is back. Look with `crewlet email list` first. "
 	if stood.By != "" && stood.ByKind != iam.ActorSystem {
 		reason += "Ask " + stood.By + " too, who had stopped email on " + stood.At.UTC().Format("2 January 2006") + ". "
 	}

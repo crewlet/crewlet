@@ -2033,7 +2033,8 @@ var table = []rule{
 			"the engine raise the company's `max_storage_bytes` where that is less. On an S3-compatible " +
 			"bucket without that limit the room is 10 GiB, and a limit sets it (see docs/concepts/email.md). " +
 			"Nothing is deleted to make room: an email goes a year after it came, and one that reached " +
-			"nobody after thirty days.",
+			"nobody after thirty days. `crewlet email list -largest` shows which emails take the most, and " +
+			"`crewlet email erase` gives room back at once.",
 	},
 	{
 		// A day old, either bound at four fifths (a seat's own is what one seat

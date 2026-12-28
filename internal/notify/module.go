@@ -534,6 +534,9 @@ func (p modulePrompt) DigestBody(eventType, body string) string {
 	return body
 }
 
+// DigestNote implements [Prompt]: nothing, its lead says all there is.
+func (modulePrompt) DigestNote(map[string]string) string { return "" }
+
 func (p modulePrompt) Provenance(n Inbound, parties Parties) Provenance {
 	return Stated(n, parties, provenance.SourceNotification)
 }
