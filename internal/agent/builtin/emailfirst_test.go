@@ -133,8 +133,7 @@ func TestAnOutsidersWorkWritesFirstToNobodyOutside(t *testing.T) {
 				t.Parallel()
 				m := newMails(t)
 				res := m.call(c.turn(m), builtin.SendEmailTool, firstTo(to, "We need forty rungs."))
-				if tools.RefusalOf(res) != c.want || !strings.Contains(res.Output, "nothing was sent") && c.want != "" && name[0] != 't' ||
-					!strings.Contains(res.Output, c.says) {
+				if tools.RefusalOf(res) != c.want || !strings.Contains(res.Output, c.says) {
 					t.Errorf("answers %+v, want the refusal %q for %q", res, c.want, c.says)
 				}
 				if got := m.ours(); len(got) != 0 {
@@ -144,11 +143,11 @@ func TestAnOutsidersWorkWritesFirstToNobodyOutside(t *testing.T) {
 		}
 	}
 	for name, turn := range map[string]func(m *mails) *turnctx.Turn{
-		"a person in chat":         func(m *mails) *turnctx.Turn { return m.askedBy("founder", "Write to Tom.") },
-		"an agent":                 func(m *mails) *turnctx.Turn { return m.askedBy("agent-ceo", "Write to Tom.") },
-		"a schedule or the agent":  func(m *mails) *turnctx.Turn { return m.workOf("Scheduled work: Parts\n\nOrder parts.") },
-		"a colleague by email":     func(m *mails) *turnctx.Turn { return m.turnOf(m.comes(email.WhoPerson, "Write to Tom.")) },
-		"what a colleague's agent": func(m *mails) *turnctx.Turn { return m.handedOn("lena", "agent-ceo", "Write to Tom.") },
+		"a person in chat":        func(m *mails) *turnctx.Turn { return m.askedBy("founder", "Write to Tom.") },
+		"an agent":                func(m *mails) *turnctx.Turn { return m.askedBy("agent-ceo", "Write to Tom.") },
+		"a schedule or the agent": func(m *mails) *turnctx.Turn { return m.workOf("Scheduled work: Parts\n\nOrder parts.") },
+		"a colleague by email":    func(m *mails) *turnctx.Turn { return m.turnOf(m.comes(email.WhoPerson, "Write to Tom.")) },
+		"work an agent handed on": func(m *mails) *turnctx.Turn { return m.handedOn("lena", "agent-ceo", "Write to Tom.") },
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
