@@ -205,7 +205,8 @@ func TestAWholeCopyCutDownByItsStartLeavesAnotherTheLast(t *testing.T) {
 // plainServer is a server of nobody's cluster over dir, until the test ends, and a client of it.
 func plainServer(t *testing.T, dir string) (*server.Server, jetstream.JetStream) {
 	t.Helper()
-	plain, err := server.NewServer(&server.Options{JetStream: true, StoreDir: dir, Host: "127.0.0.1", Port: -1, NoSigs: true})
+	plain, err := server.NewServer(&server.Options{JetStream: true, StoreDir: dir, JetStreamMaxStore: brokertest.StoreMaxBytes,
+		Host: "127.0.0.1", Port: -1, NoSigs: true})
 	if err != nil {
 		t.Fatal(err)
 	}
