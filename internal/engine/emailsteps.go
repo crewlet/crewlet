@@ -69,10 +69,14 @@ const (
 // a moment that has passed counts as that ([email.Outcome.Due]).
 var emailAtOnce = time.Unix(0, 0)
 
-// takeEmail claims m and takes the step that the claim is for. THAT CAN BE THE OTHER ONE OF THE
-// TWO: between this server's look and its claim another one may have ended the step it saw.
+// takeEmail claims the step that m waits for, as this server saw it, and takes it. Where another
+// server was faster with that one, the one after it is not claimed ([email.ErrLost]).
 func (e *Engine) takeEmail(ctx, work context.Context, book allEmails, road emailRoad, m email.Message) error {
-	if err := cmp.Or(ctx.Err(), e.emailOn()); err != nil {
+	may := e.emailOn
+	if m.State == email.StateWaiting {
+		may = e.emailSendingShut
+	}
+	if err := cmp.Or(ctx.Err(), may()); err != nil {
 		return err
 	}
 	left, err := e.hasLeft(ctx, m)
@@ -81,7 +85,7 @@ func (e *Engine) takeEmail(ctx, work context.Context, book allEmails, road email
 	}
 	by := uuid.NewString()
 	// UNDER WORK, or a claim that was broken off could stand with nobody at it.
-	if m, err = book.Claim(work, m.ID, by); err != nil {
+	if m, err = book.Claim(work, m, by); err != nil {
 		return err
 	}
 	var o email.Outcome

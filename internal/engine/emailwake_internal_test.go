@@ -354,7 +354,7 @@ func (s *mailLoop) answers(in uuid.UUID, word email.Word, another bool) uuid.UUI
 		s.Fatalf("the answer is %q for %q: %v", got.State, got.Reason, err)
 	}
 	by := fmt.Sprintf("claim %d", s.taken)
-	if _, err := s.book.Claim(s.Context(), got.ID, by); err != nil {
+	if _, err := s.book.Claim(s.Context(), s.message(got.ID), by); err != nil {
 		s.Fatalf("claim the check of the answer: %v", err)
 	}
 	if err := s.book.End(s.Context(), got.ID, by, email.Outcome{Word: word}); err != nil {
@@ -367,7 +367,7 @@ func (s *mailLoop) answers(in uuid.UUID, word email.Word, another bool) uuid.UUI
 func (s *mailLoop) sends(in uuid.UUID, state email.State) uuid.UUID {
 	s.Helper()
 	id, by := s.answers(in, email.WordSend, false), "delivery"
-	if _, err := s.book.Claim(s.Context(), id, by); err != nil {
+	if _, err := s.book.Claim(s.Context(), s.message(id), by); err != nil {
 		s.Fatalf("claim the delivery of the answer: %v", err)
 	}
 	if err := s.book.Ahead(s.Context(), id, by); err != nil {

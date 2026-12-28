@@ -607,9 +607,12 @@ func (h *history) check(server int, m email.Message) *job {
 // an answer, whoever wrote what its run had is answered.
 func (h *history) claim(server int, m email.Message, by string) bool {
 	h.call(book.VerbClaim, m.ID)
-	claimed, err := h.book.Claim(h.Context(), m.ID, by)
+	claimed, err := h.book.Claim(h.Context(), m, by)
 	h.tell("server %d claims a %s that is %s: %v", server+1, kindOf(m), m.State, err == nil)
 	h.isOver(m)
+	if err == nil && (claimed.State != m.State || claimed.Rewrites != m.Rewrites) {
+		h.breaks("a server that saw a %s %s for the words of %d claims it as %s for those of %d", kindOf(m), m.State, m.Rewrites, claimed.State, claimed.Rewrites)
+	}
 	if claimed.Tries == 1 {
 		if m.Kind != email.KindSentence { // which counts where it is written
 			h.went[h.today()]++

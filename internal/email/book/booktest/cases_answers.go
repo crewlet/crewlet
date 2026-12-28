@@ -70,7 +70,7 @@ func anAnswerOrTheSentence(w *world) {
 		if n := len(w.sentences(in.ID)); n != 1 {
 			w.Errorf("%d sentences for one email", n)
 		}
-		w.lost(errOf(w.book.Claim(w.Context(), late[i], "late")), "a claim of an answer after the sentence")
+		w.lost(errOf(w.book.Claim(w.Context(), w.message(late[i]), "late")), "a claim of an answer after the sentence")
 		if s := w.write(w.draft(in)); s.State != "" || s.Reason != book.ReasonSentence {
 			w.Errorf("an answer can be written after the sentence: %s", words(s))
 		}
@@ -596,7 +596,7 @@ func aThirdCopyNeverLeaves(w *world) {
 		copies := 0
 		for w.message(id).State == email.StateWaiting {
 			by := name
-			if _, err := w.book.Claim(ctx, id, by); err == nil {
+			if _, err := w.book.Claim(ctx, w.message(id), by); err == nil {
 				w.must(w.book.Ahead(ctx, id, by), "the last bytes")
 				copies++
 				after(id, by)
@@ -680,7 +680,7 @@ func aDraftThatEndsItsServer(w *world) {
 		w.claim(id)
 		w.pass(5 * time.Minute)
 	}
-	w.lost(errOf(w.book.Claim(w.Context(), id, "fifth")), "the fifth claim")
+	w.lost(errOf(w.book.Claim(w.Context(), w.message(id), "fifth")), "the fifth claim")
 	if m := w.message(id); m.State != email.StateStopped || m.Reason != book.ReasonBroken || len(w.sentences(in.ID)) != 1 {
 		w.Errorf("it is %q for %q, with %d sentences", m.State, m.Reason, len(w.sentences(in.ID)))
 	}
@@ -699,7 +699,7 @@ func aWordOlderThanADay(w *world) {
 	id := w.written(d)
 	w.check(id, email.WordSend)
 	w.pass(24 * time.Hour)
-	w.lost(errOf(w.book.Claim(w.Context(), id, "late")), "the first try with a word of yesterday")
+	w.lost(errOf(w.book.Claim(w.Context(), w.message(id), "late")), "the first try with a word of yesterday")
 	w.is(id, email.StateChecking)
 	w.check(id, email.WordSend)
 	_, by := w.claim(id)

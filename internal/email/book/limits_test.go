@@ -54,7 +54,7 @@ func TestNoDecisionIsMadeWithoutItsLimits(t *testing.T) {
 		},
 		"close": func(l book.Limits) error { _, err := book.Close(v, l, id, false); return err },
 		"due":   func(l book.Limits) error { _, err := book.Due(v, l, email.Ripe{Most: 1}); return err },
-		"claim": func(l book.Limits) error { _, _, err := book.Claim(v, l, id, "a"); return err },
+		"claim": func(l book.Limits) error { _, _, err := book.Claim(v, l, email.Message{ID: id}, "a"); return err },
 		"ahead": func(l book.Limits) error { _, err := book.Ahead(v, l, id, "a"); return err },
 		"end":   func(l book.Limits) error { _, err := book.End(v, l, id, "a", email.Outcome{}); return err },
 		"used":  func(l book.Limits) error { _, err := book.Used(v, l); return err },

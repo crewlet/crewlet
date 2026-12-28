@@ -3,6 +3,7 @@ package booktest
 import (
 	"errors"
 	"fmt"
+	"reflect"
 	"slices"
 	"strings"
 	"time"
@@ -31,6 +32,7 @@ var wayCases = []suiteCase{
 	{"AClockThatRanAheadClosesNothing", aClockThatRanAheadClosesNothing},
 	{"ADayIsUsedUpOnce", aDayIsUsedUpOnce},
 	{"AStepBelongsToOneClaim", aStepBelongsToOneClaim},
+	{"AClaimIsForTheStepThatItsServerSaw", aClaimIsForTheStepSeen},
 	{"AnAnswerThatWaitsIsHeard", anAnswerThatWaitsIsHeard},
 	{"ASystemWaitsForNoAnswer", aSystemWaitsForNoAnswer},
 	{"NobodyGoesOnWhereAnEmailIsHeld", nobodyGoesOnWhereAnEmailIsHeld},
@@ -601,7 +603,7 @@ func aStepBelongsToOneClaim(w *world) {
 	id := w.written(w.draft(w.taken(tom, "maya")))
 	ctx := w.Context()
 	claim := func(by string) error {
-		_, err := w.book.Claim(ctx, id, by)
+		_, err := w.book.Claim(ctx, w.message(id), by)
 		return err
 	}
 	w.must(claim("one"), "the first claim")
@@ -629,7 +631,7 @@ func aStepBelongsToOneClaim(w *world) {
 	w.is(id, email.StateDelivered)
 	for name, err := range map[string]error{
 		"a claim of what has arrived": claim("five"),
-		"a claim of nothing":          errOf(w.book.Claim(ctx, uuid.Max, "five")),
+		"a claim of nothing":          errOf(w.book.Claim(ctx, email.Message{ID: uuid.Max, State: email.StateChecking}, "five")),
 		"the end of nothing":          w.book.End(ctx, uuid.Max, "five", email.Outcome{Word: email.WordSend}),
 		"the last bytes of nothing":   w.book.Ahead(ctx, uuid.Max, "five"),
 		"closing nothing":             w.book.Close(ctx, uuid.Max, false),
@@ -638,6 +640,43 @@ func aStepBelongsToOneClaim(w *world) {
 	} {
 		w.lost(err, name)
 	}
+}
+
+// A CLAIM IS FOR THE STEP THAT ITS SERVER SAW, AND FOR THE WORDS IT READ. A second server may
+// have done that step before the first one claims, or the agent may have written other words. The
+// first one has asked nobody whether it may take the next step, so its claim changes nothing: no
+// answer counts as sent, and whoever waits is still owed one.
+func aClaimIsForTheStepSeen(w *world) {
+	in := w.taken(tom, "maya")
+	id := w.written(w.draft(in))
+	seen := []email.Message{w.message(id)}
+	late := func(what string) {
+		w.Helper()
+		now := w.message(id)
+		for _, old := range seen {
+			w.lost(errOf(w.book.Claim(w.Context(), old, "late")), "a claim of an email as it was before "+what)
+		}
+		if m := w.message(id); !reflect.DeepEqual(m, now) {
+			w.Errorf("%s: a claim that came too late made of it %+v, and it was %+v", what, m, now)
+		}
+		if w.message(in.ID).AnswerBy.IsZero() {
+			w.Errorf("%s: nobody owes its writer an answer any more", what)
+		}
+	}
+	w.check(id, email.WordRewriteSecret)
+	late("its check wanted other words")
+	w.written(w.draft(in))
+	late("its agent wrote them")
+	seen = append(seen, w.message(id))
+	w.check(id, email.WordSend)
+	late("its check let it through")
+	tried := w.message(id)
+	w.pass(24 * time.Hour)
+	w.lost(errOf(w.book.Claim(w.Context(), tried, "a day later")), "a first try with a word of yesterday")
+	seen = []email.Message{tried}
+	late("its word became too old")
+	w.check(id, email.WordSend)
+	w.deliver(id)
 }
 
 func errOf[T any](_ T, err error) error { return err }
@@ -797,7 +836,7 @@ func anEmailIsTriedForFiveDays(w *world) {
 			}
 			w.pass(3 * time.Hour)
 		}
-		w.lost(errOf(w.book.Claim(w.Context(), ends, "one more")), "a 45th try")
+		w.lost(errOf(w.book.Claim(w.Context(), w.message(ends), "one more")), "a 45th try")
 		if m := w.message(ends); m.State != state || !w.isDue(ends) {
 			w.Errorf("after 44 tries that nobody ended it is %q, want %q, and its agent is told: %v", m.State, state, w.isDue(ends))
 		}
@@ -835,7 +874,7 @@ func anEmailFromAnOldDomainNeverLeaves(w *world) {
 	w.set(func(l *book.Limits) { l.Domain = "new.example.com" })
 	w.pass(time.Hour)
 	for _, id := range []uuid.UUID{id, tried} {
-		w.lost(errOf(w.book.Claim(w.Context(), id, "late")), "a claim of an email from the old domain")
+		w.lost(errOf(w.book.Claim(w.Context(), w.message(id), "late")), "a claim of an email from the old domain")
 		if m := w.message(id); m.State != email.StateDropped || m.Reason != book.ReasonDomain || !w.isDue(id) {
 			w.Errorf("it is %q for %q, and its agent is told: %v", m.State, m.Reason, w.isDue(id))
 		}

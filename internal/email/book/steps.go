@@ -191,13 +191,18 @@ func (r *ripe) wakes(row Row) (bool, error) {
 	return can, nil
 }
 
-// Claim takes the next step of an email that waits for its check or for its delivery. by
-// names this one claim and no other, also where one server claims twice.
+// Claim takes the next step of an email that waits for its check or for its delivery, for a
+// server that saw it stand as seen does. by names this one claim and no other, also where one
+// server claims twice.
+//
+// A CLAIM IS FOR THE STEP THAT ITS SERVER SAW AND FOR THE WORDS THAT IT READ. Where another server
+// has taken that step since, or an agent wrote other words, the error is [email.ErrLost] and
+// nothing is changed: whether this one may take the step after it was asked of nobody.
 //
 // ITS CHANGE IS WRITTEN ALSO WHERE THE ERROR IS [email.ErrLost]. The step is then not the
 // caller's, and the change says what became of the email instead: there is no room for it
 // yet, its word is too old, or it goes no further.
-func Claim(v View, l Limits, id uuid.UUID, by string) (Change, email.Message, error) {
+func Claim(v View, l Limits, seen email.Message, by string) (Change, email.Message, error) {
 	d, err := decide(v, l, VerbClaim)
 	if err != nil {
 		return Change{}, email.Message{}, err
@@ -205,11 +210,12 @@ func Claim(v View, l Limits, id uuid.UUID, by string) (Change, email.Message, er
 	if by == "" {
 		return Change{}, email.Message{}, errors.New("book: a claim has to name itself")
 	}
-	r, found, err := d.row(id)
+	r, found, err := d.row(seen.ID)
 	if err != nil {
 		return Change{}, email.Message{}, err
 	}
-	if !found || !l.due(r) || r.State != email.StateChecking && r.State != email.StateWaiting {
+	isSo := r.State == seen.State && r.Rewrites == seen.Rewrites
+	if !found || !isSo || !l.due(r) || r.State != email.StateChecking && r.State != email.StateWaiting {
 		return Change{}, email.Message{}, email.ErrLost
 	}
 	claim := d.claimCheck

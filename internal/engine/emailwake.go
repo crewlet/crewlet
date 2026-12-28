@@ -57,7 +57,7 @@ type emailLane struct {
 // further.
 type allEmails interface {
 	Due(ctx context.Context, r email.Ripe) ([]email.Message, error)
-	Claim(ctx context.Context, id uuid.UUID, by string) (email.Message, error)
+	Claim(ctx context.Context, seen email.Message, by string) (email.Message, error)
 	Ahead(ctx context.Context, id uuid.UUID, by string) error
 	End(ctx context.Context, id uuid.UUID, by string, o email.Outcome) error
 	Body(ctx context.Context, id uuid.UUID) (email.Body, error)

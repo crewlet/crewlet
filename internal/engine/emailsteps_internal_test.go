@@ -375,9 +375,9 @@ func (m *mortal) Body(ctx context.Context, id uuid.UUID) (email.Body, error) {
 	return body, err
 }
 
-func (m *mortal) Claim(ctx context.Context, id uuid.UUID, by string) (got email.Message, err error) {
-	err = m.write(ctx, book.VerbClaim, id, by, func() (err error) {
-		got, err = m.Book.Claim(ctx, id, by)
+func (m *mortal) Claim(ctx context.Context, seen email.Message, by string) (got email.Message, err error) {
+	err = m.write(ctx, book.VerbClaim, seen.ID, by, func() (err error) {
+		got, err = m.Book.Claim(ctx, seen, by)
 		return err
 	})
 	return got, err
@@ -1256,9 +1256,9 @@ func TestNoStepOutlastsItsClaim(t *testing.T) {
 			of    email.State
 			lasts time.Duration
 		}{{email.StateChecking, emailCheckStep}, {email.StateWaiting, emailTryTime}} {
-			m, err := b.Claim(t.Context(), d.ID, "a claim")
-			if err != nil || m.State != step.of {
-				t.Fatalf("the claim is of an email that is %q, want %q: %v", m.State, step.of, err)
+			m, err := b.Claim(t.Context(), email.Message{ID: d.ID, State: step.of}, "a claim")
+			if err != nil {
+				t.Fatalf("claim an email that is %q: %v", step.of, err)
 			}
 			if holds := m.Due.Sub(b.now()); holds < step.lasts+time.Minute {
 				t.Errorf("a step of an email that is %q lasts up to %s, and its claim holds for %s", step.of, step.lasts, holds)
@@ -1761,35 +1761,43 @@ func TestAnEndThatLandsLateMakesNoSecondCopy(t *testing.T) {
 	})
 }
 
-// A CLAIM IS WORKED FOR WHAT IT IS, not for what its server saw before: another one may have
-// ended the check meanwhile, so that the claim is that of a delivery. An email that is another
-// server's, or gone, is nobody's failure.
+// signs gives e the key, which its lanes find when they look again: within a minute.
+func signs(e *Engine) {
+	e.email.signing.mu.Lock()
+	defer e.email.signing.mu.Unlock()
+	e.email.signing.key = signingKey()
+}
+
+// THE SERVER THAT WAS SLOWER WITH A CHECK TAKES NO DELIVERY FOR IT. Two servers see one email
+// that waits for its check, and by the time that the second one claims it the first has had it
+// checked. What the second would have then is a delivery, which its lane has asked nothing
+// about: whether this server may send, or how many it delivers already. And the first claim of a
+// delivery ends the promise to whoever wrote. So it has nothing, also where it may send.
 //
-// Mutation: check what the lane of the checks has claimed, whatever that is.
-func TestAClaimIsWorkedForWhatItIs(t *testing.T) {
+// Mutation: claim whatever an email waits for by now.
+func TestWhoeverWasSlowerWithACheckTakesNoDelivery(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
-		w := wayOutOf(t, "node-a")
-		w.address.says(coord.MailNo)
-		w.sleeps(emailAgain)
-		id, words := w.toDana("client-1.example")
-		seen := w.servers[0].message(id)
-		if seen.State != email.StateWaiting {
-			t.Fatalf("the email is %q", seen.State)
+		w := wayOutOf(t)
+		s := w.starts("node-a", func(e *Engine) { e.email.signing.key = nil }) // So that it delivers nothing by itself.
+		in := s.takes(email.WhoOutsider, "maya")
+		w.turns()
+		id := slices.Collect(maps.Keys(w.wrote))[0]
+		seen, before := s.message(id), s.message(in)
+		if seen.State != email.StateWaiting || before.AnswerBy.IsZero() {
+			t.Fatalf("premise: the answer is %q, and its writer is owed one until %s", seen.State, before.AnswerBy)
 		}
-		w.address.says(coord.MailYes)
 		seen.State = email.StateChecking
-		e := w.servers[0].e
-		time.Sleep(emailEvery / 2) // The test is asked again before the lane looks.
-		e.askEmailTest(t.Context(), e.email.tests[1])
-		if err := e.takeEmail(t.Context(), t.Context(), e.email.book, e.email.road, seen); err != nil {
-			t.Errorf("a claim of an email that was checked meanwhile: %v", err)
-		}
-		if m := w.servers[0].message(id); m.State != email.StateDelivered || w.outside.has(words) != 1 || w.judge.asked[words] != 1 {
-			t.Errorf("it is %q, arrived %d times and was checked %d times", m.State, w.outside.has(words), w.judge.asked[words])
-		}
-		if err := e.takeEmail(t.Context(), t.Context(), e.email.book, e.email.road, seen); !errors.Is(err, email.ErrLost) {
-			t.Errorf("a claim of an email that is over: %v", err)
+		for _, may := range []bool{false, true} {
+			if may {
+				signs(s.e)
+			}
+			if err := s.e.takeEmail(t.Context(), t.Context(), s.e.email.book, s.e.email.road, seen); !errors.Is(err, email.ErrLost) {
+				t.Errorf("a server that saw the email before its check, and may send %t: %v", may, err)
+			}
+			if out, came := s.message(id), s.message(in); out.State != email.StateWaiting || out.Tries != 0 || came.AnswerBy.IsZero() {
+				t.Errorf("where it may send %t the answer has %d tries, and its writer is owed one until %s", may, out.Tries, came.AnswerBy)
+			}
 		}
 	})
 }
@@ -1834,8 +1842,8 @@ type claimsAsEmailEnds struct {
 	off context.CancelFunc
 }
 
-func (b claimsAsEmailEnds) Claim(ctx context.Context, id uuid.UUID, by string) (email.Message, error) {
-	m, err := b.allEmails.Claim(ctx, id, by)
+func (b claimsAsEmailEnds) Claim(ctx context.Context, seen email.Message, by string) (email.Message, error) {
+	m, err := b.allEmails.Claim(ctx, seen, by)
 	b.off()
 	if ctx.Err() != nil {
 		return email.Message{}, ctx.Err() // It stands, and whoever made it never hears so.
@@ -1857,6 +1865,7 @@ func TestNoClaimIsLeftBehindAsEmailEnds(t *testing.T) {
 		if seen.State != email.StateWaiting || seen.Tries != 0 {
 			t.Fatalf("the email is %q after %d tries", seen.State, seen.Tries)
 		}
+		signs(e)
 		ctx, off := context.WithCancel(t.Context())
 		if err := e.takeEmail(ctx, t.Context(), claimsAsEmailEnds{e.email.book, off}, e.email.road, seen); err != nil {
 			t.Errorf("a step that email's end broke off: %v", err)
