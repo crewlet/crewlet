@@ -70,6 +70,9 @@ func (c *calls) Send(ctx context.Context, r protocol.Request) (protocol.Response
 	if err := c.one(); err != nil {
 		return protocol.Response{}, err
 	}
+	if c.may.silent {
+		return protocol.Response{}, protocol.Refusal(fmt.Sprintf("%q is answered without a request: it is asked while somebody types", c.do))
+	}
 	passed, err := c.passed(ctx, r)
 	if err != nil {
 		return protocol.Response{}, err
@@ -228,7 +231,7 @@ func (c *calls) passed(ctx context.Context, r protocol.Request) (call.Passed, er
 		return call.Passed{}, err
 	}
 	body, files, err := c.body(ctx, r.Body)
-	return call.Passed{Method: r.Method, URL: r.URL, As: r.As, Agent: agent, Header: header, Body: body, Files: files,
+	return call.Passed{Method: r.Method, URL: r.URL, As: r.As, Where: r.Where, Agent: agent, Header: header, Body: body, Files: files,
 		Quiet: c.may.quiet}, err
 }
 
@@ -300,18 +303,16 @@ func (c *calls) file(place string) (*File, error) {
 // ONLY THE ONE THE ENGINE MADE FOR THAT. Where a request puts what it holds, others may
 // read it again, and a key somebody typed is nobody's to see.
 func (c *calls) tell(ctx context.Context, s protocol.Secret) (string, error) {
-	switch {
-	case c.may.tells == "":
+	switch only := c.may.tells.place; {
+	case only == "":
 		return "", protocol.Refusal(fmt.Sprintf("the question %q has no secret to write into a body", c.do))
-	case s.Place != c.may.tells:
-		return "", protocol.Refusal(fmt.Sprintf("%q is written into no body: only %s is, which the engine made for the vendor",
-			s.Place, c.may.tells))
+	case s.Place != only:
+		return "", protocol.Refusal(fmt.Sprintf("%q is written into no body: only %s is, which the engine made for the vendor", s.Place, only))
 	}
-	v, _, err := c.asker.Stored(ctx, "", s.Place)
+	secret, err := c.asker.secret(ctx, c.may.tells)
 	if err != nil {
-		return "", fmt.Errorf("%s: %s: %w", c.asker.Connection, s.Place, err)
+		return "", err
 	}
-	secret, _ := v.(string)
 	switch {
 	case secret == "":
 		return "", protocol.Refusal(s.Place + " has no value yet")
@@ -364,7 +365,7 @@ func (c *calls) keeps(of map[string]string, agent string) ([]bringing, error) {
 	for _, place := range slices.Sorted(maps.Keys(of)) {
 		half, name, _ := strings.Cut(place, ".")
 		_, value := c.asker.Definition.Find(place)
-		if value == nil || value.Name != name || value.By != module.ByProgram {
+		if value == nil || value.Name != name || value.By != module.ByProgram || half == "base" {
 			return nil, protocol.Refusal(fmt.Sprintf("%q is no value the program brings: write by: %s where the definition keeps it",
 				place, module.ByProgram))
 		}
@@ -394,7 +395,7 @@ func (c *calls) keep(ctx context.Context, keeps []bringing, answer *call.Answer)
 	defer c.keeping.Unlock()
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), sealing)
 	defer cancel()
-	doc := module.Doc{Header: answer.Doc.Header, Body: module.Decode(answer.Body)}
+	doc := module.Doc{Header: answer.Doc.Header, Body: module.DecodeAnswer(answer.Body)}
 	fail := func(format string, args ...any) {
 		if unkept == "" {
 			unkept = fmt.Sprintf(format, args...)

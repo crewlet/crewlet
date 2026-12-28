@@ -172,6 +172,7 @@ function asked(): GrowthCard {
         address: `https://desk.example.com/v1/tickets/T-12/refunds?expand=${"a".repeat(300)}`,
         as: "company",
         own: false,
+        where: { project: LONG_ID },
         header: { "Content-Type": "application/json", "Idempotency-Key": "9".repeat(120) },
         body: JSON.stringify({ note, lines }),
       },

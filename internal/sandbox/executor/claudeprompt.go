@@ -5,21 +5,25 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 
+	"github.com/crewlet/crewlet/internal/decision"
 	"github.com/crewlet/crewlet/internal/sandbox"
 )
 
 // WHAT CLAUDE CODE ASKS THE PERSON AT ITS TERMINAL it asks a tool of the bridge's
 // under `-p`, where `--permission-prompt-tool` names one: before a step a setting's
-// `permissions.ask` names, before a deletion of its home directory, and to leave plan
-// mode, its bypassed permissions holding back none of the three. Without the flag each
-// is refused as a step nobody is there to approve, and plan mode is never offered. Measured on 2.1.163, 2.1.207, 2.1.250, 2.1.310 and 2.1.358
-// (testdata/claude/2.1.358/prompts): the tool takes `{tool_name, input, tool_use_id}`,
-// a subagent's step like the main agent's, and answers one text of JSON.
+// `permissions.ask` names, before a deletion of its home directory, to leave plan mode,
+// and to have its agent's own questions answered, its bypassed permissions holding back
+// none of them. Without the flag a step is refused as one nobody is there to approve, and
+// neither plan mode nor the question tool is offered. Measured on 2.1.163, 2.1.207,
+// 2.1.250, 2.1.310 and 2.1.358 (testdata/claude/2.1.358/prompts): the tool takes
+// `{tool_name, input, tool_use_id}`, a subagent's step like the main agent's, and answers
+// one text of JSON.
 
 // claudeToolPlan is the tool by which a session leaves plan mode, its plan put to a
-// person first; claudeToolQuestion the one that asks a person a question of its own.
+// person first; claudeToolQuestion the one that asks a person questions of its own.
 const (
 	claudeToolPlan     = "ExitPlanMode"
 	claudeToolQuestion = "AskUserQuestion"
@@ -101,6 +105,11 @@ func (claudePrompts) Read(args json.RawMessage) (sandbox.PromptAsked, error) {
 		asked.Kind = sandbox.PromptPlan
 		asked.Plan, _ = of["plan"].(string)
 		of = map[string]any{"plan": asked.Plan}
+	case in.Tool == claudeToolQuestion:
+		asked.Kind = sandbox.PromptQuestions
+		if err := claudeQuestions(in.Input, &asked); err != nil {
+			return sandbox.PromptAsked{}, err
+		}
 	case claudeShellTools[in.Tool]:
 		for _, how := range claudeHowFields {
 			delete(of, how)
@@ -113,6 +122,56 @@ func (claudePrompts) Read(args json.RawMessage) (sandbox.PromptAsked, error) {
 	}
 	asked.Step = sandbox.StepID(in.Tool, canonical)
 	return asked, nil
+}
+
+// claudeRecommended ends the label of an option Claude Code's agent recommends, which
+// is how its tool tells it to say so.
+const claudeRecommended = "(recommended)"
+
+// claudeQuestions reads what the question tool was called with into asked: each question
+// and option by its place, since the harness gives neither an id, and one recommended by
+// the end of its label, taken off it.
+func claudeQuestions(input json.RawMessage, asked *sandbox.PromptAsked) error {
+	var in struct {
+		Questions []struct {
+			Question string `json:"question"`
+			Header   string `json:"header"`
+			Options  []struct {
+				Label       string `json:"label"`
+				Description string `json:"description"`
+				Preview     string `json:"preview"`
+			} `json:"options"`
+			MultiSelect bool `json:"multiSelect"`
+		} `json:"questions"`
+	}
+	if err := json.Unmarshal(input, &in); err != nil {
+		return fmt.Errorf("executor: reading the questions Claude Code asks a person: %w", err)
+	}
+	if len(in.Questions) == 0 {
+		return errors.New("executor: Claude Code asks a person questions and gave none")
+	}
+	for i, q := range in.Questions {
+		question := decision.Question{ID: strconv.Itoa(i + 1), Header: strings.TrimSpace(q.Header),
+			Question: strings.TrimSpace(q.Question), Multiple: q.MultiSelect}
+		for n, o := range q.Options {
+			option := decision.Option{ID: strconv.Itoa(n + 1), Label: strings.TrimSpace(o.Label),
+				Detail: strings.TrimSpace(o.Description)}
+			if at := len(option.Label) - len(claudeRecommended); at > 0 &&
+				strings.EqualFold(option.Label[at:], claudeRecommended) {
+				option.Label = strings.TrimSpace(option.Label[:at])
+				question.Recommended = append(question.Recommended, option.ID)
+			}
+			question.Options = append(question.Options, option)
+			if strings.TrimSpace(o.Preview) != "" {
+				asked.Previews = append(asked.Previews, sandbox.OptionPreview{Question: i, Option: n, Shows: o.Preview})
+			}
+		}
+		if !question.Multiple && len(question.Recommended) > 1 {
+			question.Recommended = nil // it takes one option, so two recommended say nothing
+		}
+		asked.Questions = append(asked.Questions, question)
+	}
+	return nil
 }
 
 // Allow is [sandbox.Prompts]. WITH THE STEP'S INPUT ALWAYS, as it was asked about:

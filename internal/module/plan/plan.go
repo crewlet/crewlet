@@ -317,7 +317,7 @@ func (p *Plan) Card(moved bool) growth.Card {
 	}
 	for _, s := range p.Sends {
 		card.Sends = append(card.Sends, growth.CardRequest{
-			Method: s.Method, Address: s.Address, As: s.As, Own: s.Own, Header: s.Header, Body: s.Body})
+			Method: s.Method, Address: s.Address, As: s.As, Own: s.Own, Where: s.Where, Header: s.Header, Body: s.Body})
 	}
 	for _, f := range p.Files {
 		card.Files = append(card.Files, growth.CardFile{Label: labelled(f.Argument), Type: f.Type, Size: f.Size, SHA256: f.SHA256,

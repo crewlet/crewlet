@@ -54,7 +54,9 @@
 //
 // A request says what to send and `as` whom. The engine signs it, so a program is
 // handed no key, and what `as` may name is the module's definition's. Where a
-// question is about several agents, `agent` says whose own key it is.
+// question is about several agents, `agent` says whose own key it is. Where the
+// definition has a program say what a request is signed for, `where` has those words
+// by name: {"where":{"project":"abc-0001"}}.
 //
 //	{"method":"POST","url":"https://api.example.com/v1/keys","as":"company","agent":"ada",
 //	 "headers":{"content-type":"application/json"},"body":["{\"name\":\"ada\"}"],

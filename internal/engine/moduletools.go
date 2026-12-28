@@ -174,7 +174,7 @@ func (e *Engine) fileModuleTools(ctx context.Context, c *Company) error {
 			return fmt.Errorf("engine: the tools of %s: %w", name, err)
 		}
 		c.connections[name] = conn
-		for _, t := range builtin.ModuleTools(moduleTools{e}, e.GrowthAudit(), turnRequesters{engine: e}, name, conn.Module) {
+		for _, t := range builtin.ModuleTools(moduleTools{e}, e.GrowthAudit(), turnRequesters{engine: e}, name, conn.RestsOn(), conn.Module) {
 			if err := c.Tools.RegisterWith(t, tools.Origin(name), t.Annotations(), t.Filing()...); err != nil {
 				log.WarnContext(ctx, "module_tool_unfiled", "connection", name, "tool", t.Name(), "error", err)
 			}

@@ -64,6 +64,7 @@ import {
   type Tool,
   type WaitingAgent,
 } from "./model.ts";
+import { Products, connectedProducts } from "./Products.tsx";
 import {
   actionName,
   BeforeYouStart,
@@ -204,7 +205,13 @@ export function AppPane({
   const route = useRoute();
   const nav = useNavigator();
   const module = tool.entry.module;
-  const askedTab = tabOf(route.query.get("tab"));
+  // WHAT CAN BE CONNECTED HERE: a product rests on a connection to its module alone.
+  const products =
+    module?.product === ""
+      ? (model.modules.data?.modules.find((m) => m.name === module.name)?.asks.products ?? [])
+      : [];
+  const resting = [...connectedProducts(model, tool.entry.key).values()].map((t) => t.entry.name);
+  const askedTab = tabOf(route.query.get("tab"), products.length > 0);
   const askedForm = formOf(route.query.get("edit"));
   // ONE AGENT ON AGENTS (`seat=`) and the sheet of its row asked for (`do=`).
   const askedSeat = route.query.get("seat");
@@ -371,9 +378,22 @@ export function AppPane({
             },
           ]
         : []),
+      ...(module?.base
+        ? [
+            {
+              label: "Connection",
+              value: model.byKey.get(module.base)?.entry.name ?? module.base,
+              path: ["company", "integrations", module.base],
+              query: { tab: "products" },
+            },
+          ]
+        : []),
     ];
-  }, [off, tool, model, counts, googleRow]);
+  }, [off, tool, model, counts, googleRow, module]);
 
+  // THE ENGINE REFUSES IT TOO: a product would have nothing to work with.
+  const staying =
+    model.managed ?? (resting.length > 0 ? `Disconnect ${andList(resting)} first.` : undefined);
   const header = (
     <ObjectHeader
       {...appHeading(tool.entry, 36)}
@@ -387,7 +407,7 @@ export function AppPane({
           ) : (
             !open && <PrimaryAction tool={tool} model={model} onOpen={setOpen} />
           )}
-          {module && tool.configured && (
+          {module && !module.product && tool.configured && (
             <Button
               size="small"
               variant="secondary"
@@ -403,9 +423,9 @@ export function AppPane({
             <Button
               size="small"
               variant="danger"
-              disabledReason={model.managed ?? undefined}
+              disabledReason={staying}
               onClick={() => {
-                if (!model.managed) onDisconnect();
+                if (!staying) onDisconnect();
               }}
             >
               Disconnect
@@ -474,8 +494,8 @@ export function AppPane({
   );
   const wrong = issues.length > 0 && (
     <div className="int-issues">
-      {issues.map((issue) => (
-        <IssueRow key={issue.key} tool={tool} issue={issue} onFix={setOpen} />
+      {issues.map((issue, at) => (
+        <IssueRow key={`${issue.key}:${at}`} tool={tool} issue={issue} onFix={setOpen} />
       ))}
     </div>
   );
@@ -488,8 +508,8 @@ export function AppPane({
       {header}
       {another && module && (
         <AnotherDialog
-          module={module.name}
-          app={tool.sections[0]?.tool.module?.title ?? tool.entry.name}
+          to={{ module: module.name }}
+          title={`Connect another ${tool.sections[0]?.tool.module?.title ?? tool.entry.name}`}
           onClose={() => setAnother(false)}
         />
       )}
@@ -510,6 +530,9 @@ export function AppPane({
                 ? { marker: { tone: "warning" as const, label: "Needs attention" } }
                 : {}),
             },
+            ...(products.length > 0
+              ? [{ value: "products", label: "Products", count: resting.length }]
+              : []),
             { value: "activity", label: "Activity" },
             { value: "settings", label: "Settings" },
           ]}
@@ -546,6 +569,11 @@ export function AppPane({
         )}
         {/* A TAB'S SECTIONS HEAD ONE LEVEL UNDER THE PAGE'S TITLE. */}
         <HeadingLevelProvider level={3}>
+          {tab === "products" && (
+            <div className="int-tab">
+              <Products tool={tool} products={products} model={model} />
+            </div>
+          )}
           {tab === "agents" && agentForm && (
             <div className="int-tab">
               <SetupForm

@@ -6,11 +6,14 @@ import (
 	"compress/gzip"
 	"crypto/sha256"
 	"encoding/hex"
+	"fmt"
 	"os"
 	"reflect"
 	"strings"
 	"testing"
+	"testing/fstest"
 
+	"github.com/crewlet/crewlet/internal/module"
 	"github.com/crewlet/crewlet/internal/module/moduletest"
 	"github.com/crewlet/crewlet/internal/module/pack"
 )
@@ -43,6 +46,14 @@ func honest() []entry {
 		{name: pack.Readme, body: string(f.Readme)},
 		{name: pack.Licence, body: string(f.Licence)},
 	}
+}
+
+func productFiles(n int) []entry {
+	var out []entry
+	for i := range n {
+		out = append(out, entry{name: module.ProductFile(fmt.Sprintf("p%d", i)), body: "title: P\n"})
+	}
+	return out
 }
 
 func tarOf(t *testing.T, entries ...entry) []byte {
@@ -90,7 +101,12 @@ func zipped(t *testing.T, plain []byte) []byte {
 
 func TestWhatIsPackedIsWhatIsRead(t *testing.T) {
 	for name, files := range map[string]pack.Files{
-		"with a program":     whole(),
+		"with a program": whole(),
+		"with products": func() pack.Files {
+			f := whole()
+			f.Products = map[string][]byte{"tracker_ads": []byte("title: Ads\n"), "tracker_mail": []byte("title: Mail\n")}
+			return f
+		}(),
 		"a definition alone": func() pack.Files { f := whole(); f.Program = nil; return f }(),
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -189,6 +205,15 @@ func TestAnArchiveThatIsNoPackageIsRefused(t *testing.T) {
 		"a link":                   {with(entry{name: pack.Program, kind: tar.TypeSymlink, link: "/etc/passwd"}), "is a link"},
 		"a hard link":              {with(entry{name: pack.Program, kind: tar.TypeLink, link: pack.Definition}), "is a link"},
 		"one name twice":           {with(entry{name: pack.Readme, body: "another"}), "README.md twice"},
+		"a product twice":          {with(entry{name: "products/ads.yaml", body: "a: b"}, entry{name: "products/ads.yaml", body: "c: d"}), "products/ads.yaml twice"},
+		"a product that is a link": {with(entry{name: "products/ads.yaml", kind: tar.TypeSymlink, link: "/etc/passwd"}), "products/ads.yaml in the package is a link"},
+		"a product in capitals":    {with(entry{name: "products/Ads.yaml", body: "a: b"}), `"products/Ads.yaml"`},
+		"a product in a folder":    {with(entry{name: "products/google/ads.yaml", body: "a: b"}), `"products/google/ads.yaml"`},
+		"a product outside":        {with(entry{name: "products/../ads.yaml", body: "a: b"}), `"products/../ads.yaml"`},
+		"another file of one":      {with(entry{name: "products/ads.md", body: "# Ads"}), `"products/ads.md"`},
+		"the products' folder":     {with(entry{name: "products/", kind: tar.TypeDir}), `"products/"`},
+		"an empty product":         {with(entry{name: "products/ads.yaml"}), "products/ads.yaml in the package is empty"},
+		"too many products":        {with(productFiles(module.MaxProducts + 1)...), "more than 12 products' files"},
 		"an empty file twice":      {with(entry{name: pack.Program}, entry{name: pack.Program, body: "x"}), "module.wasm twice"},
 		"no definition":            {without(pack.Definition), "no module.yaml"},
 		"no logo":                  {without(pack.Logo), "no logo.svg"},
@@ -266,6 +291,44 @@ func TestADefinitionAndItsPackageAgreeOnAProgram(t *testing.T) {
 	}
 }
 
+// A MODULE'S PRODUCTS ARE IN ITS ONE PACKAGE, each with its own file and all with the one
+// program, read out of an archive or an author's folder alike.
+func TestAModulesProductsAreOpenedWithIt(t *testing.T) {
+	own, products := moduletest.Unbundled(moduletest.Suite())
+	f := whole()
+	f.Definition, f.Products = own, products
+	archive, err := pack.Write(f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d, files, err := pack.Open(archive)
+	if err != nil || !reflect.DeepEqual(files, f) {
+		t.Fatalf("opened as %+v (%v)", d, err)
+	}
+	sum := sha256.Sum256(f.Program)
+	mail, ads := d.Product("suite_mail"), d.Product("suite_ads")
+	if want := hex.EncodeToString(sum[:]); d.Program.SHA256 != want || mail.Program.SHA256 != want || ads.Program != nil {
+		t.Errorf("the module's program is %s, and its products' %+v and %+v", d.Program.SHA256, mail.Program, ads.Program)
+	}
+	dir := fstest.MapFS{"products/README.md": {Data: []byte("# How these are written")}}
+	for name, body := range map[string][]byte{pack.Definition: own, pack.Program: f.Program, pack.Logo: f.Logo, pack.Readme: f.Readme, pack.Licence: f.Licence} {
+		dir[name] = &fstest.MapFile{Data: body}
+	}
+	for name, body := range products {
+		dir[module.ProductFile(name)] = &fstest.MapFile{Data: body}
+	}
+	if held, err := pack.Folder(dir); err != nil || !reflect.DeepEqual(held, f) {
+		t.Errorf("its author's folder holds %d products (%v)", len(held.Products), err)
+	}
+	delete(f.Products, "suite_ads")
+	if archive, err = pack.Write(f); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err = pack.Open(archive); err == nil || !strings.Contains(err.Error(), "products/suite_ads.yaml") {
+		t.Errorf("a product whose file was left out: %v", err)
+	}
+}
+
 // The bound is judged on the header, so a small archive that claims a huge
 // file is refused for its size and not after its bytes were made room for.
 func TestAFilePastItsBoundIsRefusedBeforeItIsRead(t *testing.T) {
@@ -299,6 +362,16 @@ func TestPackingRefusesWhatReadingWould(t *testing.T) {
 		"an empty program":     {func(f *pack.Files) { f.Program = []byte{} }, "no module.wasm"},
 		"a logo that is a PNG": {func(f *pack.Files) { f.Logo = []byte("\x89PNG\r\n\x1a\n\x00") }, "not UTF-8"},
 		"a long definition":    {func(f *pack.Files) { f.Definition = bytes.Repeat([]byte("a"), 256<<10+1) }, "is 257 KB, and 256 KB is the most"},
+		"a long product": {func(f *pack.Files) { f.Products = map[string][]byte{"ads": bytes.Repeat([]byte("a"), 256<<10+1)} },
+			"products/ads.yaml is 257 KB, and 256 KB is the most"},
+		"a product named otherwise": {func(f *pack.Files) { f.Products = map[string][]byte{"my-ads": []byte("a: b")} },
+			"products/my-ads.yaml in the package has a name that is none"},
+		"too many products": {func(f *pack.Files) {
+			f.Products = map[string][]byte{}
+			for i := range module.MaxProducts + 1 {
+				f.Products[fmt.Sprintf("p%d", i)] = []byte("a: b")
+			}
+		}, "more than 12 products' files"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := whole()

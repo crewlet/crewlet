@@ -52,7 +52,7 @@ func TestTheDashboardReadsTheGrowthWire(t *testing.T) {
 	holdObject(t, "GrowthCardAct", act)
 	holdObject(t, "GrowthCardMoney", money)
 	sent := growth.CardRequest{Method: "POST", Address: "https://api.example.com/refunds", As: "agent", Own: true,
-		Header: map[string]string{"X-Region": "eu"}, Body: "{}"}
+		Where: map[string]string{"project": "abc-0001"}, Header: map[string]string{"X-Region": "eu"}, Body: "{}"}
 	holdObject(t, "GrowthCardRequest", sent)
 	file := growth.CardFile{Label: "Image", Type: "image/png", Size: 48123, SHA256: "ab", Artifact: "7f3a", Path: "shot.png", Version: 3}
 	holdObject(t, "GrowthCardFile", file)

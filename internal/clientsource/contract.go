@@ -132,7 +132,6 @@ var contract = []Entry{
 		"internal/worklet.TestTheDashboardBoundsWorkletTextAtTheEnginesCaps"},
 	{"ITEM_CONVERSATION_PREFIX", ReadScalar,
 		"internal/worklet.TestTheDashboardKnowsAnItemsConversationByTheEnginesKey"},
-	{"InformSurface", ReadUnion, "internal/worklet.TestTheDashboardNamesEveryInformSurface"},
 	{"FLOW_STATES", ReadLiteral, "internal/worklet.TestTheDashboardDrawsEveryFlowStateAndCause"},
 	{"FLOW_CAUSES", ReadLiteral, "internal/worklet.TestTheDashboardDrawsEveryFlowStateAndCause"},
 
@@ -381,6 +380,7 @@ var contract = []Entry{
 	{"ModuleTrip", ReadInterface, "internal/api/modulesapi.TestThePageReadsWhatTheRoutesSend"},
 	{"ModuleJob", ReadUnion, "internal/api/modulesapi.TestThePageReadsWhatTheRoutesSend"},
 	{"ModuleAsks", ReadInterface, "internal/api/modulesapi.TestThePageReadsWhatTheRoutesSend"},
+	{"ModuleProduct", ReadInterface, "internal/api/modulesapi.TestThePageReadsWhatTheRoutesSend"},
 	{"ModuleRow", ReadInterface, "internal/api/modulesapi.TestThePageReadsWhatTheRoutesSend"},
 	{"ModulesAnswer", ReadInterface, "internal/api/modulesapi.TestThePageReadsWhatTheRoutesSend"},
 	{"ModuleRewording", ReadInterface, "internal/api/modulesapi.TestThePageReadsWhatTheRoutesSend"},

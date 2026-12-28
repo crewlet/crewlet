@@ -86,7 +86,7 @@ func newPictureDesk(t *testing.T) *pictureDesk {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, tool := range builtin.ModuleTools(moduleTools{d.Engine}, routedGrowthAudit(t, d.log), turnRequesters{engine: d.Engine}, "desk", c.Module) {
+	for _, tool := range builtin.ModuleTools(moduleTools{d.Engine}, routedGrowthAudit(t, d.log), turnRequesters{engine: d.Engine}, "desk", "", c.Module) {
 		if tool.RawName() == "attach" {
 			d.attach = tool
 		}

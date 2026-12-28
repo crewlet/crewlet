@@ -1420,6 +1420,11 @@ type PendingRun struct {
 	Decision        *decision.Decision `json:"decision,omitempty"`
 	Audience        string             `json:"audience"`
 
+	// Questions are the several questions the job's harness asked at once
+	// ([PromptQuestions]), nil for any other question and never beside a Decision:
+	// Question then names them in a line. Written and cleared with it.
+	Questions []decision.Question `json:"questions,omitempty"`
+
 	// HeldCall is the call to a tool at Needs approval the question asks about,
 	// nil for a question the run asked itself (ADR-0077). Written with the
 	// question by [PendingStore.RecordAsk], pinned to the job that made it

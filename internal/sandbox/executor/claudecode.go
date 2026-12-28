@@ -349,11 +349,8 @@ var claudeWorkflowTools = []string{"Workflow"}
 const claudeWorkflowsOff = "CLAUDE_CODE_DISABLE_WORKFLOWS"
 
 // claudeDisallowedTools is every tool of Claude Code's own a run is refused: its
-// workflows unless it is offered them ([sandbox.RunRequest.WorkflowsOn]), the
-// web where the entry denies it, and its question tool where its prompts reach a
-// person ([claudePromptFlag]), which alone has it offered: up to four questions at
-// once, each answered by several options, are more than a run's one question holds,
-// and a run asks with `ask_and_wait`.
+// workflows unless it is offered them ([sandbox.RunRequest.WorkflowsOn]), and the
+// web where the entry denies it.
 // On 2.1.330, under bypassPermissions, each is refused as "disabled for this
 // session, in subagents as well as here"; a repository's settings allowing a
 // web tool, or an agent of its own listing it, did not bring it back. A
@@ -366,9 +363,6 @@ func claudeDisallowedTools(req sandbox.RunRequest) []string {
 	}
 	if req.WebDenied {
 		tools = append(tools, "WebFetch", "WebSearch")
-	}
-	if len(claudePromptFlag(req)) > 0 {
-		tools = append(tools, claudeToolQuestion)
 	}
 	return tools
 }

@@ -18,6 +18,11 @@ interface Declared {
 
 const DECLARED: Declared[] = [
   {
+    where: "components/AnswerQuestions.tsx",
+    element: "FormField",
+    why: "One question alone is the title of the reading above its options.",
+  },
+  {
     where: "routes/settings/integrations/GooglePane.tsx",
     element: "Switch",
     why: "Each product's switch ends its row, whose first line is the product's name.",

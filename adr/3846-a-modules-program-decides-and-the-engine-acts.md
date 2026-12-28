@@ -19,6 +19,8 @@
   - `internal/engine.TestAModulesProgramNeverKeepsANodeFromStarting`
   - `internal/github.TestGitHubIsACodeHost`
   - `internal/module/connection.TestAModuleIsACodeHost`
+  - `internal/module/connection.TestAModulesChatShowsThatAnAgentWorks`
+  - `internal/module/connection.TestAModulesChatIsReadBack`
 - **Measured:** sixteen of the engine's own integrations, each written out in the format of `module.yaml`: every one needed a program for something.
 - **Tag-status:** unreleased
 
@@ -69,6 +71,10 @@ client is, and one suite holds both. The program says how a change and its check
 stand, as the agent it is asked for; the engine decides a merge on that by the same
 rules everywhere. What is asked of every link in a chat, whether it is a change of the
 company's, stands in the file as an address, so no program runs for it.
+
+An app that is the company's chat is a `notify.StatusPoster` and a `notify.ThreadReader`,
+as Slack's client is. The program tells what was said in a thread. That an agent is at work
+is shown by requests in the file, since one goes out every few seconds for each agent that is.
 
 **A program never keeps a node from starting.** It is read, compiled and tried on the
 node that installs it, and one that cannot run refuses the install. On a node that is too

@@ -52,7 +52,7 @@ const ADMIN = {
   assistantModel: null,
   assistantReadsImages: false,
   assistantCanAssign: false,
-  chatVendors: [],
+  chatVendor: null,
 } as ViewerState;
 
 const ID = "5a1c9d0e-2b3f-4c5d-8e7f-90a1b2c3d4e5";

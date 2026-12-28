@@ -31,6 +31,19 @@ import (
 // ErrNotP256 is a value that is not one PEM block holding a P-256 key.
 var ErrNotP256 = errors.New("es256: not one PKCS #8 or SEC 1 PEM block holding a P-256 private key")
 
+// NewKey makes a P-256 key and answers it as PKCS #8 in PEM, which [ParseKey] reads.
+func NewKey() (string, error) {
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		return "", fmt.Errorf("es256: making a key: %w", err)
+	}
+	der, err := x509.MarshalPKCS8PrivateKey(key)
+	if err != nil {
+		return "", fmt.Errorf("es256: writing a key: %w", err)
+	}
+	return string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der})), nil
+}
+
 // ParseKey reads one PEM private key holding a P-256 key: PKCS #8 (`BEGIN
 // PRIVATE KEY`), as Apple's .p8 files and the engine's minted keys
 // are, or SEC 1 (`BEGIN EC PRIVATE KEY`), as `openssl ecparam -genkey` writes

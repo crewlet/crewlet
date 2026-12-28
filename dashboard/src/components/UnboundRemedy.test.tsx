@@ -34,7 +34,7 @@ async function remedyFor(login: string) {
     project: "",
     config_writer: false,
     config_managed_by: [],
-    chat_vendors: [],
+    chat_vendor: null,
   };
   const store = new Store();
   store.setConnected(true);

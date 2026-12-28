@@ -226,8 +226,7 @@ func TestAConfiguredHostedChatSurfaceActuallyRoutes(t *testing.T) {
         bot_token: ${SLACK_CEO_TOKEN}
         signing_secret: ${SLACK_CEO_SIGNING}`, 1) + `
 integrations:
-  slack:
-    typing_status: addressed
+  slack: {}
 `
 	e := newEngine(t, engine.Options{Company: parsedCompany(t, doc),
 		Environment: config.MapSource{

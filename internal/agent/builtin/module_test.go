@@ -99,7 +99,7 @@ func toolsOf(t *testing.T, file string) (*oneConnection, map[string]*builtin.Mod
 		t.Fatal(err)
 	}
 	o, out := &oneConnection{desk: desk}, map[string]*builtin.ModuleTool{}
-	for _, tool := range builtin.ModuleTools(o, nil, nil, "desk_eu", desk) {
+	for _, tool := range builtin.ModuleTools(o, nil, nil, "desk_eu", "", desk) {
 		out[tool.Name()] = tool
 	}
 	return o, out
@@ -325,7 +325,7 @@ func TestAModulesToolIsAllowedAsItWasRead(t *testing.T) {
 		o, _ := deskTools(t)
 		change(o.desk)
 		at := slices.IndexFunc(o.desk.Tools, func(t module.Tool) bool { return t.Name == "find" })
-		return builtin.ModuleTools(o, nil, nil, "desk", o.desk)[at].Digest()
+		return builtin.ModuleTools(o, nil, nil, "desk", "", o.desk)[at].Digest()
 	}
 	read := digest(func(*module.Definition) {})
 	if again := digest(func(*module.Definition) {}); again != read {

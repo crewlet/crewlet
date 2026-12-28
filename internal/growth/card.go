@@ -65,8 +65,10 @@ type CardRequest struct {
 	Method  string `json:"method"`
 	Address string `json:"address"`
 	// As names the way it is signed, and Own is that it goes out in the agent's own name.
-	As     string            `json:"as"`
-	Own    bool              `json:"own"`
+	As  string `json:"as"`
+	Own bool   `json:"own"`
+	// Where are the words it is signed for, by name, such as whose project it is for.
+	Where  map[string]string `json:"where"`
 	Header map[string]string `json:"header"`
 	Body   string            `json:"body"`
 }

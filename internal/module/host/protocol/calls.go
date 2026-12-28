@@ -66,6 +66,9 @@ type Request struct {
 	// As names what the engine signs it with.
 	As string `json:"as"`
 
+	// Where are the words it is signed for, by name, where that takes any.
+	Where map[string]string `json:"where"`
+
 	// Agent is whose own credential that is, where the question is about several
 	// agents.
 	Agent string `json:"agent"`

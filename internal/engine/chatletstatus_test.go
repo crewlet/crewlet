@@ -13,7 +13,7 @@ import (
 )
 
 // THE CHATLET WORKING INDICATOR FOLLOWS THE COMPANY (its
-// `chat.chatlet.typing_status`), at boot and on every apply. These cases go
+// `chat.typing_status`), at boot and on every apply. These cases go
 // through the engine's own entry points ([engine.New] with a company, the hub
 // attached after it ([engine.Engine.SetChatLive]), and [engine.Engine.Apply]
 // with the next revision) and read the answer back as a turn does, through
@@ -29,8 +29,7 @@ providers:
     zulu:
       model: claude-sonnet-5
 chat:
-  chatlet:
-    typing_status: MODE
+  typing_status: MODE
 units:
   - name: Engineering
     roles:

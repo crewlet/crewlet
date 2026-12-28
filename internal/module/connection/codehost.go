@@ -18,10 +18,10 @@ import (
 	"github.com/crewlet/crewlet/internal/module/deliver"
 )
 
-// listsAtOnce is how many agents are asked at one time for the repositories their
-// accounts cover: as many runs of one module as a node has at once (internal/module/host),
-// since one that waits for a place waits in its own minute.
-const listsAtOnce = 4
+// agentsAtOnce is how many agents a program is asked about at one time, each in a run of
+// its own: as many of one module as a node has at once (internal/module/host), since one
+// that waits for a place waits in its own minute.
+const agentsAtOnce = 4
 
 // CodeHost is a connection to an app that hosts the company's code, as the engine reads
 // one ([codehost.Service]). The file says how its addresses are written, and the module's
@@ -61,7 +61,7 @@ func (h *CodeHost) settings() module.Values { return h.of.values(h.with.Read, ""
 // Host is what the company calls it.
 func (h *CodeHost) Host() codehost.Host {
 	return codehost.Host{Connection: h.of.Name, Noun: h.job().Called,
-		Title: module.ConnectionName(h.of.Module.Title, h.of.Installed, h.of.Name),
+		Title: module.ConnectionName(h.of.Module.Title, h.of.Ref, h.of.Name),
 		Tells: h.of.Module.Webhook != nil && slices.ContainsFunc(h.of.Module.Webhook.Events,
 			func(e module.Event) bool { return e.Tells.Change != nil })}
 }
@@ -234,7 +234,7 @@ func (h *CodeHost) Covered(ctx context.Context) (all []Covered, whole bool, err 
 func (h *CodeHost) covered(ctx context.Context, able []string) (all []Covered, whole bool, err error) {
 	lists, errs := make([][]ask.CodeRepository, len(able)), make([]error, len(able))
 	var group errgroup.Group
-	group.SetLimit(listsAtOnce)
+	group.SetLimit(agentsAtOnce)
 	for i, agent := range able {
 		group.Go(func() error {
 			lists[i], errs[i] = h.with.Asker.CodeRepositories(ctx, agent)

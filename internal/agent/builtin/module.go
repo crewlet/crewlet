@@ -75,6 +75,7 @@ type ModuleTool struct {
 	ledger      ModuleLedger
 	requesters  Requesters
 	connection  string
+	base        string // the connection that one rests on, empty for none
 	of          *module.Definition
 	def         *module.Tool
 	parameters  map[string]any
@@ -86,17 +87,19 @@ var (
 	_ heldTool           = (*ModuleTool)(nil)
 )
 
-// ModuleTools is each tool the definition d gives the agents of a connection. ledger
-// records the calls of those that ask an administrator first, and requesters say whom a
-// turn works for, who has to be let at a file that such a call sends.
+// ModuleTools is each tool the definition d gives the agents of a connection, which rests
+// on the one called base where d is a product's. ledger records the calls of those that
+// ask an administrator first, and requesters say whom a turn works for, who has to be let
+// at a file that such a call sends.
 func ModuleTools(
-	connections ModuleConnections, ledger ModuleLedger, requesters Requesters, connection string, d *module.Definition,
+	connections ModuleConnections, ledger ModuleLedger, requesters Requesters, connection, base string, d *module.Definition,
 ) []*ModuleTool {
 	out := make([]*ModuleTool, 0, len(d.Tools))
 	for i := range d.Tools {
 		parameters := moduleParameters(&d.Tools[i])
 		out = append(out, &ModuleTool{
-			connections: connections, ledger: ledger, requesters: requesters, connection: connection, of: d, def: &d.Tools[i],
+			connections: connections, ledger: ledger, requesters: requesters, connection: connection, base: base,
+			of: d, def: &d.Tools[i],
 			parameters: parameters, digest: moduleDigest(d, &d.Tools[i], parameters),
 		})
 	}
@@ -357,7 +360,7 @@ func (t *ModuleTool) answer(ctx context.Context, turn *turnctx.Turn, text string
 // call.
 func (t *ModuleTool) failure(ctx context.Context, turn *turnctx.Turn, err error) tools.Result {
 	if no, ok := errors.AsType[*module.Missing](err); ok {
-		return t.missing(no.Place, err)
+		return t.missing(no, err)
 	}
 	if no, ok := errors.AsType[*call.Unread](err); ok {
 		return nodeFailure(ctx, t.Name(), err, t.Name()+" didn't run, since "+no.Said(), "Nothing was sent.")
@@ -400,14 +403,14 @@ func (t *ModuleTool) oneFailed(ctx context.Context, turn *turnctx.Turn, err erro
 // no is a request's no: what the app makes of it, who can help, and what comes of calling
 // again.
 func (t *ModuleTool) no(turn *turnctx.Turn, err *call.Error) (class tools.Refusal, why, helps, again string) {
-	app := t.of.Title
+	app, on := t.at(err.OfBase)
 	class, why = tools.RefusalUnavailable, "doesn't answer, or failed"
 	again = "Try again later."
 	const until = "Trying again changes nothing until then."
 	switch err.Outcome {
 	case module.Refused:
 		class, why, again = tools.RefusalConflict, "doesn't take the key it was sent", until
-		helps = "A person has to replace it under Settings, Integrations, " + t.connection + ". Tell them."
+		helps = "A person has to replace it under Settings, Integrations, " + on + ". Tell them."
 	case module.Forbidden:
 		class, why, again = tools.RefusalForbidden, "doesn't let this account do it", until
 		helps = "Who runs " + app + " can change that."
@@ -443,15 +446,24 @@ func (t *ModuleTool) unsure(err error, why string) tools.Result {
 // maxModuleSays bounds an app's own sentence in what an agent is told.
 const maxModuleSays = 300
 
+// at is the app that a connection is to, and its name: of the tool's own, or of the one
+// that rests on.
+func (t *ModuleTool) at(base bool) (app, connection string) {
+	if base {
+		return t.of.Base.Title, t.base
+	}
+	return t.of.Title, t.connection
+}
+
 // missing says what a request has nothing to put in place of, and whose it is
 // to give.
-func (t *ModuleTool) missing(place string, err error) tools.Result {
-	of, name, _ := strings.Cut(place, ".")
+func (t *ModuleTool) missing(no *module.Missing, err error) tools.Result {
+	of, name, _ := strings.Cut(no.Place, ".")
 	if of == "args" {
 		return refusedBy(tools.RefusalInvalid, err, t.Name()+" didn't run: it needs "+name+" for this. Nothing was sent.")
 	}
 	label := name
-	switch setting, kept := t.of.Find(place); {
+	switch setting, kept := t.of.Find(no.Place); {
 	case setting != nil:
 		label = setting.Label
 	case kept != nil && kept.Label != "":
@@ -461,7 +473,8 @@ func (t *ModuleTool) missing(place string, err error) tools.Result {
 	if of == "agent" {
 		whose = "your own "
 	}
+	app, on := t.at(no.OfBase())
 	return refusedBy(tools.RefusalConflict, err, fmt.Sprintf("%s didn't run: %s at %s is not there yet. A person fills it in "+
 		"under Settings, Integrations, %s. Tell them. Nothing was sent, and trying again changes nothing until then.",
-		t.Name(), whose+label, t.of.Title, t.connection))
+		t.Name(), whose+label, app, on))
 }

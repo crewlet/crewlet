@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/decision"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/provenance"
@@ -62,7 +63,8 @@ func TestAnAnswerOpensOnlyAsTheAnswerToTheQuestionItWasSealedFor(t *testing.T) {
 	seal := rigAnswers()
 	run := PendingRun{TurnID: "t1", LaunchID: "launch-1"}
 	words := AnswerWords{Text: "use main", Via: types.AnswerViaOperator, By: "founder",
-		ByKind: "human", OperatorID: "pat:founder-token"}
+		ByKind: "human", OperatorID: "pat:founder-token",
+		Answers: []decision.Answer{{Question: "1", Options: []string{"2"}, Words: "for now"}}}
 	genuine := sealedOnto(t, seal, run, words, RecordedAnswer{EventIDs: []string{"r1"}})
 	run.Answer = &genuine
 	got, err := seal.Open(run)

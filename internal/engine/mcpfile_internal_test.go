@@ -41,7 +41,7 @@ func TestAServerToolLeavingTakesNoBuiltinOfItsName(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := reg.Register(builtin.ModuleTools(nil, nil, nil, "desk", desk)[0], tools.Origin("desk")); err != nil {
+	if err := reg.Register(builtin.ModuleTools(nil, nil, nil, "desk", "", desk)[0], tools.Origin("desk")); err != nil {
 		t.Fatalf("register the module's tool: %v", err)
 	}
 	file(t.Context(), reg, "tracker",
