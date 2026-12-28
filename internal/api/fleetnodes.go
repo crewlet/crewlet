@@ -224,10 +224,16 @@ func renderNodeRefusal(node string, err error, changes bool) (FleetRefusal, bool
 	// OWN HOLD ([engine.HoldsMore.Sure]), nor where that may turn out in a minute ([engine.HoldsMore.Early]), though it is
 	// taken. Where a restart starts such copies again, `actions` leaves it out and the hint names it, behind the copying.
 	more, unsure := errors.AsType[*engine.HoldsMore](err)
+	hintFor := func(last *engine.LastCopies) string {
+		if changes {
+			return last.HintForChange()
+		}
+		return last.Hint()
+	}
 	forceable := func(status int, code httpjson.Code, detail, first, force string) (FleetRefusal, bool) {
 		switch {
 		case unsure && more.Last != nil && !more.Early():
-			return refuse(status, code, detail, first+". If that doesn't help, "+more.Way(more.Last.Hint())+": "+more.Last.Risk())
+			return refuse(status, code, detail, first+". If that doesn't help, "+more.Way(hintFor(more.Last))+": "+more.Last.Risk())
 		case more.Sure():
 			return refuse(status, code, detail, first+", and don't force "+node+": copies on "+words.And(more.Lacking)+
 				" lack messages that its own hold")
@@ -259,9 +265,9 @@ func renderNodeRefusal(node string, err error, changes bool) (FleetRefusal, bool
 		return FleetRefusal{}, false
 	case errors.As(err, &last) && changes:
 		return refuse(http.StatusConflict, httpjson.CodeNodeLastCopies, "nothing was changed: "+last.Why()+". "+last.Restarts("This change restarts the node, which"),
-			more.Way(last.HintForChange()))
+			more.Way(hintFor(last)))
 	case errors.As(err, &last):
-		return refuse(http.StatusConflict, httpjson.CodeNodeLastCopies, last.Why()+". "+last.Restarts("A restart"), more.Way(last.Hint()))
+		return refuse(http.StatusConflict, httpjson.CodeNodeLastCopies, last.Why()+". "+last.Restarts("A restart"), more.Way(hintFor(last)))
 	case errors.As(err, &unwritten) && unwritten.Last != nil && more.Early():
 		return refuse(http.StatusConflict, httpjson.CodeNodeNeeded, unwritten.Why(), more.Way(""))
 	case errors.As(err, &unwritten) && unwritten.Last != nil && more.Sure():

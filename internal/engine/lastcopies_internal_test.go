@@ -427,7 +427,7 @@ func TestWhatIsSaidOfTheLastWholeCopies(t *testing.T) {
 	const (
 		copied  = "copy node-b's stream.store_dir (/var/lib/crewlet/stream) now, while it runs, to be able to read afterwards what only it holds. Then "
 		forced  = copied + "restart it with crewlet fleet restart node-b -force, which can lose that"
-		changed = copied + "make the change with -force, which can lose that"
+		changed = copied + "make the change with crewlet fleet set node-b … -force, which can lose that"
 	)
 	for name, tc := range map[string]struct {
 		last           LastCopies

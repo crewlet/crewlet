@@ -207,7 +207,7 @@ func TestARequestThatDoesNotSayWhatItChangesIsRefused(t *testing.T) {
 // so none offers it. What was refused is on the record as that, but for a check.
 //
 // Mutations: answer two of them alike; leave the change to make out, or hand it out where making it by hand is no way out;
-// offer to force a file that the node wouldn't start with; record a check.
+// offer to force a file that the node wouldn't start with; have a restart forced in place of the change; record a check.
 func TestEveryRefusalOfAChangeIsAnsweredAsItIs(t *testing.T) {
 	t.Parallel()
 	var refuses error
@@ -247,6 +247,9 @@ func TestEveryRefusalOfAChangeIsAnsweredAsItIs(t *testing.T) {
 			"node-c is restarting", map[string]any{"actions": []any{"wait", "force"}}},
 		{&engine.HoldsMore{Refusal: &engine.OthersAway{Nodes: []coord.NodeAway{{Node: "node-c", Reason: coord.AwayRestart}}},
 			Lacking: []string{"node-d"}}, http.StatusConflict, "nodes_away", "node-c is restarting", nil},
+		{&engine.HoldsMore{Refusal: &engine.OthersAway{Nodes: []coord.NodeAway{{Node: "node-c", Reason: coord.AwayRestart}}},
+			Last: &engine.LastCopies{Node: "node-b", Streams: 2, Lacking: []string{"node-c"}}}, http.StatusConflict, "nodes_away",
+			"node-c is restarting", nil},
 		{&engine.LastCopies{Node: "node-b", Streams: 2, Lacking: []string{"node-c"}}, http.StatusConflict, "node_last_copies",
 			"othing was changed: node-b no longer writes its copies of 2 streams, and they are the last whole ones: those on \"node-c\" lack messages. " +
 				"This change restarts the node, which would start them again at once", nil},
@@ -275,6 +278,9 @@ func TestEveryRefusalOfAChangeIsAnsweredAsItIs(t *testing.T) {
 			}
 			if _, force := tc.more["actions"]; force && !strings.Contains(hint, "force node-b") {
 				t.Errorf("%v is answered with the hint %q, want it to name the node that is forced", tc.err, hint)
+			}
+			if strings.Contains(hint, "-force") && !strings.Contains(hint, "crewlet fleet set node-b … -force") {
+				t.Errorf("%v is answered with the hint %q, want it to force the change and by its command", tc.err, hint)
 			}
 			if other, said := hints[hint]; said && other != tc.code && tc.code != "node_settings_by_hand" {
 				t.Errorf("%s and %s have a person do the same: %q", other, tc.code, hint)

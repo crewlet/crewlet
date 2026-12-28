@@ -137,7 +137,9 @@ func (l *LastCopies) Hint() string {
 }
 
 // HintForChange is Hint for one who wanted to change the node's settings.
-func (l *LastCopies) HintForChange() string { return l.hint("make the change with -force") }
+func (l *LastCopies) HintForChange() string {
+	return l.hint("make the change with crewlet fleet set " + l.Node + " … -force")
+}
 
 func (l *LastCopies) hint(force string) string {
 	switch {
