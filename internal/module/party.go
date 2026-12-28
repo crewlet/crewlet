@@ -67,6 +67,7 @@ type Setting struct {
 // Units is what a unit or a seat of the company's can name as its own.
 type Units string
 
+// What a unit names: its project at the tracker, and its space at the wiki.
 const (
 	UnitsProject Units = "project"
 	UnitsSpace   Units = "space"
