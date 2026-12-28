@@ -15,13 +15,13 @@ jobs:
       matrix:
         what:
           - 'say ./internal/engine TestOnlyTheLogThatLostRecordsIsAskedAbout|TestAnAnswerEndsTheQuestionOfANodeThatTakesItsRows 1'
-          - 'race ./internal/engine TestANodeAsks|TestBarriers|TestANodes|TestANodeGoesBack|TestAHealthyNode|TestARefusedSnapshot|TestATrimBefore|TestALogWritten|TestANodeWith|TestABackups|TestARestoreOver 1'
-          - 'race ./internal/engine TestWhatAnother|TestASnapshotFromBefore|TestReplacedUsage|TestTheAnswerNames|TestAdoptSnapshot|TestATrimPast|TestANodeKilled|TestAStoppedNode|TestEveryRegistered|TestAHoldPut 1'
-          - 'race ./internal/statelog TestAnOwnSnapshotFits|TestNoFlagTakes|TestAFleetThatLost|TestWhatANode 1'
-          - 'race ./internal/chatlet TestOneAnswerEndsWhatReplacedDatabasesHadRead 1'
-          - 'lint ./internal/engine ./internal/statelog ./internal/chatlet'
-          - 'brkset z07-past-peers-that-stand-unit z22-written-since-fits z23-the-end-is-unread z24-no-rows-is-the-end'
-          - 'brkset z20-the-checkpoint-was-read z21-held-to-the-barrier z25-the-backup-by-checkpoint'
+          - 'say ./internal/engine TestANodeAsks|TestBarriers|TestANodes|TestANodeGoesBack|TestAHealthyNode|TestARefusedSnapshot|TestATrimBefore|TestALogWritten|TestANodeWith|TestABackups|TestARestoreOver 1'
+          - 'say ./internal/engine TestWhatAnother|TestASnapshotFromBefore|TestReplacedUsage|TestTheAnswerNames|TestAdoptSnapshot|TestATrimPast|TestANodeKilled|TestAStoppedNode|TestEveryRegistered|TestAHoldPut 1'
+          - 'race ./internal/statelog TestAnOwnSnapshotFits|TestNoFlagTakes|TestRowsStandBack|TestPlace 1'
+          - 'suite ./internal/statelog'
+          - 'lint ./internal/engine ./internal/statelog'
+          - 'brkset z07-past-peers-that-stand-unit z22-the-record-is-not-asked z23-trimmed-goes-to-the-start z24-another-generation-goes-back z26-anchors-left-behind'
+          - 'brkset z21-held-to-the-barrier z27-placed-in-the-next-generation z28-not-placed-after-the-hold'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -30,7 +30,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: tree
-          ref: 6df8e3dc89a24f9bafa95910b19101832dee7f55
+          ref: f0680789dd5a28c5841781ff1429697549ecaeb8
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
