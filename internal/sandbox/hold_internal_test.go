@@ -256,6 +256,24 @@ func TestAMistypedIDStopsNothing(t *testing.T) {
 	wantHold(t, chosen, over, 0, HoldStop, WhyFinished)
 }
 
+// A NOTE SAID AGAIN KEEPS WHAT IT LISTS TOO, the work started since the first among
+// it, and still has told what ended in between.
+//
+// Mutations: cover by the first note alone; wait only for what the last one lists.
+func TestAnUnlistedNoteSaidAgainKeepsAllItLists(t *testing.T) {
+	h := RunHold{}.Choose(HoldKeepOpen, []string{"s9"}, 0, holdAt(0))
+	h, _ = wantHold(t, h, atRest(0, subWork), time.Minute, HoldSay, WhyUnlisted)
+	h, _ = wantHold(t, h, atRest(1, shellWork, otherSub), 2*time.Minute, HoldSay, WhyUnlisted)
+	h, got := wantHold(t, h, atRest(2, shellWork, otherSub), 3*time.Minute, HoldSay, WhyFinished)
+	if !slices.Equal(got.Named, []string{"a1"}) {
+		t.Errorf("the agent is told %q ended, want a1", got.Named)
+	}
+	h, _ = wantHold(t, h, atRest(3, shellWork, otherSub), 4*time.Minute, HoldWait, "")
+	if !slices.Equal(h.WaitFor, []string{"s1", "a2"}) {
+		t.Errorf("the run waits for %q, want all the last note listed", h.WaitFor)
+	}
+}
+
 // WORK OF A KIND THIS BUILD DOES NOT KNOW IS WAITED FOR, as a sub-agent is.
 func TestUnknownWorkIsWaitedFor(t *testing.T) {
 	wantHold(t, RunHold{Unanswered: holdAsks}, atRest(0, HeldWork{ID: "w1", Kind: WorkUnknown}), 0, HoldWait, "")
@@ -360,14 +378,36 @@ func TestAChoiceMadeForALaterTurnsWorkIsItsLast(t *testing.T) {
 	wantHold(t, h, report, 4*time.Minute, HoldStop, WhyChosen)
 }
 
-// A CHOICE AN OLDER ENGINE RECORDED SAYS NOT WHEN, so it covers what its box lists next, as
-// that engine had it.
-func TestAChoiceWithNoInstantCoversAll(t *testing.T) {
-	h := RunHold{}.Choose(HoldEnd, nil, 0, holdAt(time.Minute))
-	h.ChosenAt = coord.Stored[coord.InRuns]{}
-	report := atRest(0, subWork)
-	report.TurnAges = map[string]time.Duration{"a1": time.Second}
-	wantHold(t, h, report, 2*time.Minute, HoldStop, WhyChosen)
+// THE INTERVAL BEGINS WITH THE CHOICE AND STAYS THERE UNTIL THE CHOICE COVERS ITS WORK,
+// whatever its box reports and is told before: it is the instant a turn is judged by.
+//
+// Mutation: begin the interval again with a note, or as the agent works.
+func TestNothingMovesAChoicesInstantBeforeItCoversItsWork(t *testing.T) {
+	h := RunHold{}.Choose(HoldKeepOpen, nil, 0, holdAt(time.Minute))
+	h.Answered = true
+	chosen, working := h.Since, atRest(0, subWork)
+	working.Working = true
+	for i, step := range []struct {
+		report HoldReport
+		do     HoldDo
+		why    HoldWhy
+	}{
+		{working, HoldWait, ""},
+		{atRest(0, subWork), HoldSay, WhyAnswered}, // the person's answer, given before anything is covered
+		{atRest(0, subWork), HoldSay, WhyAnswered}, // and given again, lost
+		{working, HoldWait, ""},
+	} {
+		h, _ = wantHold(t, h, step.report, time.Duration(i+2)*time.Minute, step.do, step.why)
+		if h.Covered || !h.Since.Equal(chosen) {
+			t.Fatalf("after step %d the choice covers its work %v and stands since %v, want since %v and nothing covered", i, h.Covered, h.Since, chosen)
+		}
+	}
+	last := atRest(1, subWork, otherSub)
+	last.TurnAges = map[string]time.Duration{"a1": 5*time.Minute + time.Second, "a2": 5*time.Minute - time.Second}
+	h, _ = wantHold(t, h, last, 6*time.Minute, HoldSay, WhyUnchosen)
+	if !slices.Equal(h.Covers, []string{"a1"}) {
+		t.Errorf("the choice covers %q, want what its own turn started", h.Covers)
+	}
 }
 
 // AN AGENT IS ASKED ONLY WHERE IT CAN ANSWER: with the cap nearly spent, or a

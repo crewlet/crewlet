@@ -247,15 +247,14 @@ type RunHold struct {
 	// of it) and then what the run is held for, and Covers the work the choice
 	// was made for: of what the box lists next after it, a choice being made
 	// while the turn still runs, what no later turn started ([RunHold.chosenFor]).
-	// ChosenAt is when, zero for a choice an older engine recorded.
-	Choice   HoldChoice                 `json:"choice,omitempty"`
-	WaitFor  []string                   `json:"wait_for,omitempty"`
-	Covers   []string                   `json:"covers,omitempty"`
-	Covered  bool                       `json:"covered,omitempty"`
-	ChosenAt coord.Stored[coord.InRuns] `json:"chosen_at,omitzero"`
+	Choice  HoldChoice `json:"choice,omitempty"`
+	WaitFor []string   `json:"wait_for,omitempty"`
+	Covers  []string   `json:"covers,omitempty"`
+	Covered bool       `json:"covered,omitempty"`
 
-	// Since is when the interval being held began, and AskAfter the agent's
-	// own shorter wait in seconds, zero for the check's.
+	// Since is when the interval being held began, the instant of the choice where
+	// there is one, and AskAfter the agent's own shorter wait in seconds, zero for
+	// the check's.
 	Since    coord.Stored[coord.InRuns] `json:"interval_since,omitzero"`
 	AskAfter int                        `json:"ask_after,omitempty"`
 
@@ -377,6 +376,12 @@ type HoldAnswer struct {
 	// Untold is what else ended that the note tells of, whatever it is for
 	// ([HoldReport.Untold]).
 	Untold []string
+	// Stands is the choice that holds for some of the work a [WhyUnchosen] note
+	// lists whether or not it is answered, Waits what of it a HoldKeepOpen waits
+	// for, and Named the work it was not made for. Empty where the default policy
+	// has all that is listed.
+	Stands HoldChoice
+	Waits  []string
 	// Wait is how long until the hold is next due, for a box told to hold or
 	// given a note.
 	Wait time.Duration
@@ -393,8 +398,7 @@ func (h RunHold) Choose(choice HoldChoice, waitFor []string, askAfter time.Durat
 	}
 	h.Choice, h.WaitFor = choice, slices.Clone(waitFor)
 	h.Covers, h.Covered = nil, false
-	h.ChosenAt = coord.StoredOn[coord.InRuns](now.Shown())
-	h.Since, h.AskAfter = h.ChosenAt, int(askAfter/time.Second)
+	h.Since, h.AskAfter = coord.StoredOn[coord.InRuns](now.Shown()), int(askAfter/time.Second)
 	h.Open, h.Named, h.Unanswered = false, nil, 0
 	return h
 }
@@ -403,12 +407,13 @@ func (h RunHold) Choose(choice HoldChoice, waitFor []string, askAfter time.Durat
 // turn the harness opened itself after the choice started, before its box first
 // reported at rest. The agent had nothing of it to choose for, so it is asked about.
 // What the agent named is always its choice's, and so is work whose box doesn't say
-// which turn started it, or a choice an older engine recorded.
+// which turn started it. A report that took long to come makes a turn look younger by
+// as much, so it errs towards asking again.
 func (h RunHold) chosenFor(report HoldReport, now coord.StoreNow[coord.InRuns]) []string {
 	ids := make([]string, 0, len(report.Work))
 	for _, w := range report.Work {
 		age, said := report.TurnAges[w.ID]
-		if said && h.ChosenAt.StoodFor(now, age) && !slices.Contains(h.WaitFor, w.ID) {
+		if said && h.Since.StoodFor(now, age) && !slices.Contains(h.WaitFor, w.ID) {
 			continue
 		}
 		ids = append(ids, w.ID)
@@ -444,6 +449,10 @@ func (h RunHold) Next(report HoldReport, check time.Duration, now coord.StoreNow
 	next, answer := h.decide(report, check, now)
 	switch answer.Do {
 	case HoldSay:
+		next = next.listed(answer.Why, report.Work)
+		if answer.Why == WhyUnchosen {
+			answer.Stands, answer.Waits, answer.Named = next.standing(report.Work)
+		}
 		answer.Wait = check
 		answer.Untold = slices.DeleteFunc(report.Untold, func(id string) bool { return slices.Contains(answer.Named, id) })
 	case HoldStop:
@@ -453,6 +462,46 @@ func (h RunHold) Next(report HoldReport, check time.Duration, now coord.StoreNow
 		next.Ended = answer.Why
 	}
 	return next, next.paced(answer)
+}
+
+// listed is the hold once a note for why has listed work to the agent. A
+// [WhyUnlisted] note says silence keeps the run open for all it lists, a later
+// turn's work among it and what started since the note before, so that is what
+// the choice covers from then on. Added to what the run waits for, never in its
+// place: a piece that ended meanwhile is still to be told of.
+func (h RunHold) listed(why HoldWhy, work []HeldWork) RunHold {
+	if why != WhyUnlisted {
+		return h
+	}
+	h.Covers, h.WaitFor = slices.Clone(h.Covers), slices.Clone(h.WaitFor)
+	for _, w := range work {
+		if !slices.Contains(h.Covers, w.ID) {
+			h.Covers = append(h.Covers, w.ID)
+		}
+		if !slices.Contains(h.WaitFor, w.ID) {
+			h.WaitFor = append(h.WaitFor, w.ID)
+		}
+	}
+	return h
+}
+
+// standing is what the agent chose where that holds for some of work, what of it the
+// run waits for, and the rest of work, which the choice was not made for.
+func (h RunHold) standing(work []HeldWork) (choice HoldChoice, waits, rest []string) {
+	for _, w := range work {
+		switch {
+		case !slices.Contains(h.Covers, w.ID):
+			rest = append(rest, w.ID)
+			continue
+		case slices.Contains(h.WaitFor, w.ID):
+			waits = append(waits, w.ID)
+		}
+		choice = h.Choice
+	}
+	if choice == "" {
+		return "", nil, nil
+	}
+	return choice, waits, rest
 }
 
 // canAsk reports whether the box can put a note in front of the agent, and the

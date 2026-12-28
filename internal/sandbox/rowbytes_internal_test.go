@@ -1033,7 +1033,7 @@ func worstRow(t *testing.T) PendingRun {
 	hold := &RunHold{Launch: uuid.NewString(), HeldSince: coord.StoredOn[coord.InRuns](worstAt), HeardAt: coord.StoredOn[coord.InRuns](worstAt),
 		AskedAt: coord.StoredOn[coord.InRuns](worstAt), HeldForMore: math.MaxInt,
 		NextCheckAt: coord.StoredOn[coord.InRuns](worstAt), HoldBy: HeldByDefault, Choice: HoldKeepOpen, WaitFor: workIDs,
-		Covers: workIDs, Covered: true, ChosenAt: coord.StoredOn[coord.InRuns](worstAt), Since: coord.StoredOn[coord.InRuns](worstAt), AskAfter: math.MaxInt, Said: math.MaxInt,
+		Covers: workIDs, Covered: true, Since: coord.StoredOn[coord.InRuns](worstAt), AskAfter: math.MaxInt, Said: math.MaxInt,
 		Why: WhyUnchosen, Open: true, Named: workIDs, Unanswered: math.MaxInt,
 		SaidAt: coord.StoredOn[coord.InRuns](worstAt), Ended: WhyUnchosen,
 		PutAt: coord.StoredOn[coord.InRuns](worstAt), Put: true, Answered: true, AnswerSaid: math.MaxInt,
