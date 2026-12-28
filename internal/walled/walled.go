@@ -44,12 +44,13 @@ type Footprint struct {
 // OutOfMemory is whether a Go process that ended with these words did so because the
 // kernel gave it no more memory ([Hold]): for its heap, or for the stack of a thread. Go's
 // collector does not look whether it was given its queues, and falls over the first that
-// it was not (runtime.newSpanSPMC). The race detector has words of its own.
+// it was not (runtime.newSpanSPMC). A race build has words of its own: the detector's, and
+// those of a heap that has to lie where the detector looks.
 func OutOfMemory(said string) bool {
 	return strings.Contains(said, "cannot allocate memory") || strings.Contains(said, "out of memory") ||
 		strings.Contains(said, noThread) ||
 		strings.Contains(said, "SIGSEGV: segmentation violation\nPC=") && strings.Contains(said, "\nruntime.(*spanQueue).") ||
-		raceBuild && strings.Contains(said, "ThreadSanitizer failed to allocate")
+		raceBuild && (strings.Contains(said, "ThreadSanitizer failed to allocate") || strings.Contains(said, "too many address space collisions"))
 }
 
 // noThread is among the words of a Go process that ends because it was refused a thread, for

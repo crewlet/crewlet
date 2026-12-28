@@ -169,8 +169,13 @@ func TestAnOperatorHearsWhatHoldsEmailUp(t *testing.T) {
 }
 
 // failing is what the loop of s said last in the log that it failed with, "" where it goes well.
+//
+// UNDER THE BOOK'S LOCK, which each look of the loop takes before it says how it went, so that the
+// loop's next write comes behind this read for the race detector too.
 func (s *mailLoop) failing() string {
 	synctest.Wait()
+	s.book.mu.Lock()
+	defer s.book.mu.Unlock()
 	for _, r := range s.e.email.loop.runners {
 		if r.name == "loop" {
 			return r.failing
@@ -488,7 +493,8 @@ func TestWhatArrivesIsWhatWasChecked(t *testing.T) {
 	dial, talks := receiver(t)
 	b := newSharedBook()
 	r.e.email.world = &emailWorld{names: oneServer{}}
-	road, real := r.e.emailRoad().(*mailout.Road)
+	way, _ := r.e.emailRoad().(emailWayOut)
+	road, real := way.straight.(*mailout.Road)
 	if !real || road.Carrier != mailout.Carrier(r.e.emailProcesses()) || road.Dial != nil {
 		t.Fatalf("a node's emails leave by %+v, want its own mail server's processes and port 25", road)
 	}
@@ -509,7 +515,7 @@ func TestWhatArrivesIsWhatWasChecked(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := steps(t.Context(), t.Context(), r.e, b, road, m[0]); err != nil {
+		if err := steps(t.Context(), t.Context(), r.e, b, way, m[0]); err != nil {
 			t.Fatalf("a step of an email that is %q: %v", m[0].State, err)
 		}
 		if m, _, _ = b.List(t.Context(), email.Filter{ID: d.ID}); m[0].State != want {

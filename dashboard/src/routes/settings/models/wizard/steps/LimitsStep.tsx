@@ -1,6 +1,6 @@
 /**
  * How many harness processes the model runs at once, how long one may go without
- * progress, and its web tools.
+ * progress, its web tools, and whether its coding runs work in auto mode.
  *
  * NUMBERS ARE NUMBERS (design QA Minor 6): narrow fields for a few digits,
  * labelled for what they count, empty for the engine's own default.
@@ -26,6 +26,13 @@ export const WEB_TOOLS_HELP =
 
 /** The web tools as Review says them, in the switch's words. */
 export const webToolsWords = (denied: boolean) => (denied ? "Denied" : "Allowed");
+
+/** Whether auto mode is said of a model: its harness has one the engine turns on, or it is on. */
+export const hasAutoMode = (m: Pick<Draft, "harness" | "autoMode">) =>
+  m.autoMode || !!factsOf(m.harness).autoMode;
+
+/** Auto mode as Review and the model's page say it. */
+export const autoModeWords = (on: boolean) => (on ? "On" : "Off");
 
 export function LimitsStep({
   draft,
@@ -103,6 +110,14 @@ export function LimitsStep({
           allowed.
         </Text>
       )}
+      {hasAutoMode(draft) ? (
+        <Switch
+          label="Auto mode"
+          description={`${product(draft.harness)} refuses a step nobody asked for or allowed, and the agent goes on without it or asks a person. Off, coding runs take every step unasked.`}
+          checked={draft.autoMode}
+          onCheckedChange={(autoMode) => onChange({ autoMode })}
+        />
+      ) : null}
     </>
   );
 }

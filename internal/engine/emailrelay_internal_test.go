@@ -94,6 +94,14 @@ func (r *aRelay) Check(ctx context.Context, a mailout.Account, name string, from
 	return ctx.Err()
 }
 
+// heard is what it was asked and which emails it took on until now. THE MAIL LOOP ASKS IT WHILE A TEST
+// READS.
+func (r *aRelay) heard() (checks []relayCheck, sent []mailout.Account) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return slices.Clone(r.checks), slices.Clone(r.sent)
+}
+
 func (r *aRelay) Shut(a mailout.Account) *smtptalk.NoLogin {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -223,16 +231,17 @@ func TestTheRelayIsAskedOnceAnHourAndAtEachChange(t *testing.T) {
 				want.from = "postmaster@other.example"
 			},
 		} {
-			before := len(r.checks)
+			before, _ := r.heard()
 			change()
 			time.Sleep(emailEvery)
 			synctest.Wait()
-			if asked := r.checks[before:]; !slices.Equal(asked, []relayCheck{want}) {
-				t.Errorf("within a minute the relay was asked %+v, want once %+v", asked, want)
+			if checks, _ := r.heard(); !slices.Equal(checks[len(before):], []relayCheck{want}) {
+				t.Errorf("within a minute the relay was asked %+v, want once %+v", checks[len(before):], want)
 			}
 			time.Sleep(4*time.Hour + time.Second)
 			synctest.Wait()
-			if n := len(r.checks) - before; n < 4 || n > 5 {
+			checks, _ := r.heard()
+			if n := len(checks) - len(before); n < 4 || n > 5 {
 				t.Errorf("in four hours it was asked %d times, want about once an hour", n)
 			}
 		}
@@ -309,7 +318,7 @@ func TestAnEmailLeavesByTheWayOfThatMoment(t *testing.T) {
 		}{{}, {theRelay, "correct horse"}, {theRelay, "battery staple"}, {}, {theRelay, "battery staple"}} {
 			hasEmail(e, func(m *config.Email) { m.Relay = c.relay })
 			knowsPassword(e, c.password)
-			before := len(r.sent)
+			_, before := r.heard()
 			if _, words := w.toDana(fmt.Sprintf("client-%d.example", i)); w.outside.has(words) != 1 {
 				t.Fatalf("%d: the email arrived %d times", i, w.outside.has(words))
 			}
@@ -317,7 +326,8 @@ func TestAnEmailLeavesByTheWayOfThatMoment(t *testing.T) {
 			if c.relay.On() {
 				want = []mailout.Account{{Port: 587, Account: smtptalk.Account{Host: "smtp.example.net", User: "crewlet", Password: c.password}}}
 			}
-			if got := r.sent[before:]; !slices.Equal(got, want) {
+			_, sent := r.heard()
+			if got := sent[len(before):]; !slices.Equal(got, want) {
 				t.Errorf("%d: %d emails went through the relay, want %d with the password of now", i, len(got), len(want))
 			}
 		}
@@ -395,8 +405,8 @@ func TestANoToOneLoginCutsNoOtherEmail(t *testing.T) {
 		})
 		goesOn := w.outside.hangs(w.outside.before, "client-1.example")
 		_, first := w.toDana("client-1.example")
-		if n := w.outside.has(first); n != 0 || len(r.sent) != 1 {
-			t.Fatalf("premise: the relay has taken on %d emails, and the first arrived %d times", len(r.sent), n)
+		if _, sent := r.heard(); w.outside.has(first) != 0 || len(sent) != 1 {
+			t.Fatalf("premise: the relay has taken on %d emails, and the first arrived %d times", len(sent), w.outside.has(first))
 		}
 		r.answers(func(mailout.Account) *smtptalk.NoLogin { return &smtptalk.NoLogin{Why: smtptalk.WhyAway, Code: 421} })
 		_, second := w.toDana("client-2.example")

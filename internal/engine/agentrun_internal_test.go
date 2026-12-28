@@ -64,8 +64,8 @@ type chainMember struct {
 	env map[string]string
 	// webDenied is the entry's `overrides: {web_tools: denied}`.
 	webDenied bool
-	// workflows is the entry's `workflows`.
-	workflows bool
+	// workflows is the entry's `workflows`, and autoMode its `auto_mode`.
+	workflows, autoMode bool
 	// fleet builds the entry under a fleet's sign-in key, as an engine does,
 	// so it has an entry id ([harness.Provider.EntryID]); unset, a drawn one.
 	fleet bool
@@ -123,6 +123,7 @@ func harnessProvider(t *testing.T, m chainMember) *harness.Provider {
 	provider, err := harness.New(harness.Config{
 		Key: m.key, Harness: m.agent, Model: m.model, StateDir: t.TempDir(),
 		Overrides: overrides, Timeout: time.Minute, Auth: auth, Env: m.env, Plans: plans, Workflows: m.workflows,
+		AutoMode: m.autoMode,
 	})
 	if err != nil {
 		t.Fatalf("harness.New(%s): %v", m.key, err)

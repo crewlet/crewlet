@@ -22,6 +22,7 @@ import (
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/module"
 	"github.com/crewlet/crewlet/internal/module/modulekeep"
+	"github.com/crewlet/crewlet/internal/module/moduletest"
 	"github.com/crewlet/crewlet/internal/module/registry"
 	"github.com/crewlet/crewlet/internal/module/storeindex"
 )
@@ -147,6 +148,29 @@ func TestAnOfferSaysWhatIsNew(t *testing.T) {
 	}
 	if w := ask(t, next, nil, iam.AllGrants, "GET /modules", "", nil); strings.TrimSpace(w.Body.String()) != `{"modules":[]}` {
 		t.Errorf("a node with no company lists %s", w.Body)
+	}
+}
+
+// A MODULE IS CONNECTED WHERE A PRODUCT OF IT IS, so nobody is offered to remove it.
+func TestAModuleIsListedWithItsProductsConnections(t *testing.T) {
+	t.Parallel()
+	d, err := module.ParseAll(moduletest.Unbundled(moduletest.Suite()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := &packages{definition: d}
+	company, err := config.ParseCompanyDocument([]byte("name: Acme\nmodules:\n  suite: {version: 1.0.0, digest: \"" + digest + "\"}\n" +
+		"integrations: {suite: {}, ads_eu: {base: suite, product: suite_ads}}\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := company.AttachModules(t.Context(), p); err != nil {
+		t.Fatal(err)
+	}
+	var installed modulesapi.Installed
+	if w := ask(t, p, company, iam.AllGrants, "GET /modules", "", &installed); len(installed.Modules) != 1 ||
+		!slices.Equal(installed.Modules[0].Connections, []string{"ads_eu", "suite"}) {
+		t.Errorf("the list answers %d %s", w.Code, w.Body)
 	}
 }
 
