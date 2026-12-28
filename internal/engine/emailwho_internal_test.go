@@ -199,8 +199,8 @@ func (w *emailWho) is(t *testing.T, p mailproof.Result, want email.Party) {
 }
 
 // A PERSON IS KNOWN ONLY BY THE VERY ADDRESS that is theirs. The one with a tag is not: a
-// list or a shared address can stand behind it, although it is the same mailbox for a
-// sign-in. Nor are a name like theirs and their name at another domain.
+// list or a shared address can stand behind it, although a sign-in takes the two for one.
+// Nor are a name like theirs and their name at another domain.
 //
 // Mutation: go by the row that the address's hash leads to.
 func TestAPersonIsKnownOnlyByTheExactAddress(t *testing.T) {
