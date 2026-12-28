@@ -233,8 +233,12 @@ func withEmail(model *scriptedModel, on bool, never string) (string, error) {
 		return "", err
 	}
 	doc := strings.Replace(fleetCompanyDoc(model), model.sandbox(), "  sandbox:\n    fake: true\n", 1)
-	doc = strings.Replace(doc, "  llm:\n", "  llm:\n"+shapedEntry(shape, "reads", model.url, model.stateDir)+
-		shapedEntry(shape, "agrees", model.url, model.stateDir), 1)
+	// ONE CHECK AT ONCE for each: a harness that nobody has measured is counted as the heaviest there is, and
+	// a member has no room for eight of those.
+	entry := func(key string) string {
+		return shapedEntry(shape, key, model.url, model.stateDir) + "      max_concurrent: 1\n"
+	}
+	doc = strings.Replace(doc, "  llm:\n", "  llm:\n"+entry("reads")+entry("agrees"), 1)
 	return doc + fmt.Sprintf(`email:
   enabled: %t
   domain: %s
