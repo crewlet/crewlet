@@ -1553,6 +1553,10 @@
             "object",
             "null"
           ]
+        },
+        "spend": {
+          "$ref": "#/$defs/GrowthSpend",
+          "description": "Optional. The spending caps of each account agents may ask to spend on, in its currency, where the module has a tool that spends. An account without both caps refuses every spend call; reading and pausing go on."
         }
       },
       "type": [

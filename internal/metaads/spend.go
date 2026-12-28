@@ -463,7 +463,7 @@ func cardMoney(f spendguard.Figures) *growth.CardMoney {
 		Overdelivery: overdelivery}
 }
 
-// overdelivery is Meta's rule on spending past a daily budget, as the card
-// says it, without a figure: Meta's help center states the share and has
-// changed it, so a figure here would go stale unseen.
-const overdelivery = "Caps limit the budgets agents may set. Meta may spend more than a daily budget on a given day."
+// overdelivery is Meta's rule on spending past a daily budget, which the card
+// says after what the caps limit. It has no figure: Meta's help center states
+// the share and has changed it, so one here would go stale unseen.
+const overdelivery = "Meta may spend more than a daily budget on a given day."

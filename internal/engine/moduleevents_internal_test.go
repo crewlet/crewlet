@@ -104,6 +104,35 @@ func TestAnEventIsRoutedByTheSettingsOfToday(t *testing.T) {
 	}
 }
 
+// THE FLEET KNOWS ONE COPY OF AN EVENT FROM ANOTHER, as any node may read either: whom the
+// first woke, the second does not.
+func TestTheCopiesOfAnEventWakeAnAgentOnce(t *testing.T) {
+	t.Parallel()
+	e := connectedEngine(t, "")
+	runs(t, e, deskAgents+"integrations: {desk: {}}\n", moduletest.Apps())
+	parser := parserOf(t, e)
+	reg := partyRegistry(e.Company().Org, e.LookupSecret)
+	reg.SetAccounts(notify.Accounts{"desk": {"ada": {IDs: []string{"u-ada"}, Name: "ada"}, "sam": {IDs: []string{"u-sam"}, Name: "sam"}}})
+	woken := func(at, event string) (handles []string) {
+		t.Helper()
+		routed, err := parser.Parse(t.Context(), types.RawWebhook{Handle: at, Headers: map[string]string{"X-Robots-Delivery": event},
+			BodyRaw: []byte(`{"type": "comment", "text": "@ada and @sam, look", "by": "u-x", "on": "7"}`)}, reg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, r := range routed {
+			handles = append(handles, r.To.Handle)
+		}
+		return handles
+	}
+	if company, own := woken("", "e-1"), woken("ada", "e-1"); !slices.Equal(company, []string{"ada", "sam"}) || own != nil {
+		t.Errorf("the company's copy wakes %q, and Ada's after it %q", company, own)
+	}
+	if own, company := woken("ada", "e-2"), woken("", "e-2"); !slices.Equal(own, []string{"ada"}) || !slices.Equal(company, []string{"sam"}) {
+		t.Errorf("Ada's copy wakes %q, and the company's after it %q", own, company)
+	}
+}
+
 // A CONNECTION IS VERIFIABLE ONCE ITS SECRET COULD CHECK A DELIVERY, and one
 // too weak to check with is none.
 func TestAConnectionIsVerifiableOnceItsSecretChecks(t *testing.T) {
@@ -142,6 +171,12 @@ func TestAConnectionIsVerifiableOnceItsSecretChecks(t *testing.T) {
 	can("with an agent's token anybody could guess")
 	seal("MODULE_DESK__TOKEN__SAM", strings.Repeat("0123456789", 4))
 	can("with one agent's of two", "desk")
+
+	// BOTH ADDRESSES: either's secret will do.
+	runs(t, e, deskAgents+"integrations: {desk: {}}\n", moduletest.Apps())
+	can("with neither address's")
+	seal("MODULE_DESK__HOOK__SAM", "s-2")
+	can("with an agent's beside a company's that is missing", "desk")
 }
 
 // THE ROUTE AND THE ENGINE SAY THE SAME OF A CONNECTION: each question the

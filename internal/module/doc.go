@@ -67,9 +67,10 @@
 // No rule here can know what a vendor does with a request: whether it only looks
 // ([Request.Writes], for a program's tool), and whether it spends money, is read by
 // customers or manages the account, so that an administrator has to allow it
-// ([Tool.Asks]). A program says that of each call, up to what its tool's asks names.
-// Whoever installs a module is told both of every tool
-// (internal/module/asks), and again where an update changes either.
+// ([Tool.Asks]). A program says that of each call, up to what its tool's asks names, and
+// what one that spends adds to a day: the engine holds that figure to the company's limits
+// ([Spend]) and has no other. Whoever installs a module is told what every tool may do
+// (internal/module/asks), and again where an update changes it.
 //
 // # Who is who is the company's to say
 //

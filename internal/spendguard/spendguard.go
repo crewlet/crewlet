@@ -35,9 +35,12 @@
 // Daily, re-checks and applies, so the second sees the first's effect. A
 // product that holds one lease per account around every write it makes there
 // (Google's, internal/googlegrowth) runs [Guard.Recheck] inside it instead, so
-// no act holds two leases.
+// no act holds two leases. A module's call is planned anew inside such a lease,
+// and [Guard.Check] judges each plan (internal/module/plan): its program says
+// what the account's day holds and what the call adds.
 //
-// spendguardtest is the one contract suite every Capacity runs.
+// spendguardtest is the one contract suite every Capacity that reads a vendor
+// runs.
 package spendguard
 
 import (

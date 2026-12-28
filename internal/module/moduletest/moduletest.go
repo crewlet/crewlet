@@ -46,6 +46,44 @@ program:
 //go:embed forge.yaml
 var Forge string
 
+// Apps is the robots' service where each robot is an app, with a webhook of its own whose
+// secret comes with the robot. Beside those the company has one, which the program registers.
+func Apps() string {
+	return strings.NewReplacer("  check: {by: program}\n", `  keeps:
+    hook: {secret: true, make: token}
+  check: {by: program}
+`, "secret: true, by: program}\n", `secret: true, by: program}
+    hook: {label: Webhook secret, secret: true, by: program}
+`, "\nauth:\n", `
+webhook:
+  address: [agent, company]
+  register: {by: program}
+  proof:
+    kind: hmac
+    header: X-Robots-Signature
+    hash: sha256
+    value: "sha256={hex}"
+    signs: "{body}"
+    secret: {agent: "{agent.hook}", company: "{company.hook}"}
+  id: header.X-Robots-Delivery
+  events:
+    - when: {type: comment}
+      did: Somebody named you
+      do: Answer the comment if it asks you something.
+      for: {mention: text, as: "@{account}", because: You were named, waits: true}
+      by: by
+      about: on
+      text: text
+    - when: {type: run}
+      did: A run failed
+      for: {account: "for[]", because: The run was yours}
+      by: nobody
+      about: on
+
+auth:
+`).Replace(Robots)
+}
+
 // Refunds is the desk whose agents have the levels read and operate, with a tool from
 // the second on, refund, whose every call an administrator allows.
 func Refunds() string {
@@ -61,7 +99,7 @@ agent:
     about: Give a customer their money back.
     from: operate
     args: {ticket: {about: The ticket}, note: {about: What the customer reads, optional: true}}
-    asks: {for: spend, to: "refund ticket {args.ticket}", final: true}
+    asks: {for: admin, to: "refund ticket {args.ticket}", final: true}
     post: "{company.url}/api/tickets/{args.ticket}/refunds"
     json: {note: "{args.note}"}
 `
@@ -76,6 +114,26 @@ func Moves() string {
     from: operate
     by: program
     asks: {for: admin}
+`
+}
+
+// Budgets is the desk whose program plans what a campaign may spend in a day, in an ad
+// account whose spending the company limits.
+func Budgets() string {
+	return strings.Replace(Desk, "\nhosts:", `
+program: {protocol: 1}
+spend:
+  account:
+    label: Ad account
+    hint: "The number after **act_** in the address of the desk's ads."
+    example: act_1234567890
+    shape: {pattern: "act_[0-9]{1,20}", says: act_ and a number}
+  note: Acme Desk may spend more than a daily budget on a single day.
+hosts:`, 1) + `  set_budget:
+    about: Set what a campaign may spend in a day.
+    args: {campaign: {about: Which}, amount: {about: "What a day may cost, as 60.00"}}
+    by: program
+    asks: {for: spend}
 `
 }
 

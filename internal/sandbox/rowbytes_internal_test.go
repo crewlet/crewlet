@@ -667,7 +667,7 @@ func admitsPanel(n int) bool {
 		delegates[i] = fmt.Sprintf("delegate-%d", i)
 	}
 	held := HeldCall{Act: string(delegated.KindSSHOperate), Delegation: &HeldDelegation{Rule: 1,
-		Delegates: delegates, Digest: strings.Repeat("d", maxHeldBindingBytes)}}
+		Delegates: delegates, Digest: strings.Repeat("d", heldDigestBytes)}}
 	return !slices.ContainsFunc(held.validate(nil), func(err error) bool {
 		return strings.HasPrefix(err.Error(), "held_call.delegation ")
 	})
@@ -925,16 +925,16 @@ func worstRow(t *testing.T) PendingRun {
 	for i := range maxEscalationReasons {
 		overruled[i], said[i] = plain(32), markup(maxEscalationRunes)
 	}
-	delegation := &HeldDelegation{Rule: math.MaxInt, Delegates: delegates, Digest: plain(maxHeldBindingBytes),
+	delegation := &HeldDelegation{Rule: math.MaxInt, Delegates: delegates, Digest: plain(heldDigestBytes),
 		Given: given, Escalated: &HeldEscalation{Overruled: overruled, Engine: said, At: worstAt}}
 	// AND A FIXED CALL'S MARKS BESIDE THEM, which a call to an engine tool
 	// carries: who may answer it, a closed word, and what its tool binds it to
-	// and the identity of what it decides, each a digest at its bound
+	// and the identity of what it decides, each at its bound
 	// ([HeldCall.Binding], [HeldCall.Subject]).
 	held := &HeldCall{ID: uuid.NewString(), LaunchID: uuid.NewString(), Server: plain(32), Tool: plain(128),
 		Raw: plain(128), Digest: plain(64), Arguments: plain(MaxHeldArgsBytes - 2), Fixed: true,
 		Approvers: plain(32), Binding: plain(maxHeldBindingBytes), Acting: acting, Act: plain(32),
-		Subject: plain(maxHeldBindingBytes), Delegation: delegation, HeldAt: worstAt,
+		Subject: plain(heldDigestBytes), Delegation: delegation, HeldAt: worstAt,
 		HeldClock: plain(maxIncarnationBytes), LapsesAt: lapseAt(worstAt), CallingAt: worstAt, MadeAt: worstAt}
 	held.Result = heldResultAtItsWorst(t, *held)
 	// THE CALL A PERSON APPROVED, as the store records it on the held call
