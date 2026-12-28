@@ -2,6 +2,7 @@ package shortcopy
 
 import (
 	"cmp"
+	"maps"
 	"slices"
 	"time"
 )
@@ -18,12 +19,13 @@ type SetAside struct {
 	Goes time.Time
 }
 
-// Uncompared is this member's own copy of a stream where nobody could tell for [unclearFor] after a crash whether it is whole.
+// Uncompared is this member's own copy of a stream where nobody could tell for [unclearFor] whether it is whole.
 type Uncompared struct {
 	Stream string
 	// Beside is whose copy it was to be held against, and Why what kept them from it.
 	Beside, Why string
-	Since       time.Time
+	// Since is the first look that couldn't tell, since when none could.
+	Since time.Time
 }
 
 // SetAside is what this member keeps of its old copies, by directory. A nil watch keeps none.
@@ -68,22 +70,42 @@ func (w *Watch) Uncompared() []Uncompared {
 	return w.record.uncomparedSince(time.Now())
 }
 
-// uncomparedSince is what [Watch.Uncompared] says at now. ONLY AFTER A CRASH is a copy held against each other one until it is proven
-// ([record.doubts]). One known to be short is none of them, which the alarm says, nor one that is no longer written, which
-// stream_writes_stopped does.
-func (r *record) uncomparedSince(now time.Time) (out []Uncompared) {
-	mine := r.runs[r.self]
-	if !mine.crashed || now.Sub(mine.began) < unclearFor {
-		return nil
+// untolds notes at a look of which of this member's copies nobody can tell, and keeps since when. ONLY WHERE ITS SERVER CRASHED is a
+// copy held against each other one until it is proven ([record.doubts]).
+//
+// EACH COUNTS FROM ITS OWN FIRST LOOK, never from the crash: long after that, a stream just made, a copy just refilled and one beside a
+// new member have no proof either, for about a minute, and nothing is wrong with them. IT STARTS OVER ONLY for a proof, another member, a
+// stream made anew or gone ([record.forget]) and a copy the alarm calls short, whose end is another copy or a whole one. Not for a passing
+// difference, another leader or a new name of the group, nor where the server names itself alone, its raft node not started yet.
+func (r *record) untolds(now time.Time) {
+	reported := r.lacking()
+	maps.DeleteFunc(r.untold, func(of versus, _ time.Time) bool {
+		_, short := reported[of.stream]
+		mine := r.own[of.stream]
+		unnamed := len(mine.members) == 1 && mine.copies > 1
+		return short || r.proofs[of].stands() || !unnamed && !slices.Contains(mine.members, of.against)
+	})
+	if !r.runs[r.self].crashed {
+		return
 	}
-	for stream, members := range r.groups {
-		if _, short := r.fullest(stream); short || r.own[stream].writes == writingStopped {
+	for stream, mine := range r.own {
+		if _, short := reported[stream]; short {
 			continue
 		}
-		for _, member := range members {
-			if member != r.self && !r.proofs[versus{pair{stream, r.self}, member}].stands() {
-				out = append(out, Uncompared{Stream: stream, Beside: r.names.of(member), Since: mine.began, Why: r.whyUnclear(stream, member, now)})
+		for _, member := range mine.members {
+			of := versus{pair{stream, r.self}, member}
+			if _, seen := r.untold[of]; !seen && member != r.self && !r.proofs[of].stands() {
+				r.untold[of] = now
 			}
+		}
+	}
+}
+
+// uncomparedSince is what [Watch.Uncompared] says at now, but of no copy that is no longer written, which stream_writes_stopped tells of.
+func (r *record) uncomparedSince(now time.Time) (out []Uncompared) {
+	for of, since := range r.untold {
+		if now.Sub(since) >= unclearFor && r.own[of.stream].writes != writingStopped {
+			out = append(out, Uncompared{Stream: of.stream, Beside: r.names.of(of.against), Since: since, Why: r.whyUnclear(of.stream, of.against, now)})
 		}
 	}
 	slices.SortFunc(out, func(a, b Uncompared) int {

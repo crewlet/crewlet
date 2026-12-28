@@ -76,8 +76,8 @@ type Report struct {
 	Unjudged []AlarmRef `json:"-"`
 
 	// SetAside is the old blocks of stream copies that this node's embedded broker took
-	// anew, and Uncompared its own copies that nobody could compare since the node crashed;
-	// each absent when there is none.
+	// anew, and Uncompared its own copies, once it started after a crash, that nobody could
+	// compare for ten minutes; each absent when there is none.
 	SetAside   []SetAsideReport   `json:"set_aside,omitempty"`
 	Uncompared []UncomparedReport `json:"uncompared,omitempty"`
 }

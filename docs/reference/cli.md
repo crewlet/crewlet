@@ -2480,17 +2480,17 @@ Under the replica line come two tables about the node's embedded broker, each
 left out while it is empty. Neither is an alarm:
 
 ```
-OLD BLOCKS (node-1)         DIRECTORY                                            KEPT AT LEAST UNTIL
-CREWLET_AGENT_INBOX         /data/set-aside/CREWLET_AGENT_INBOX/20310402T031400  2031-04-05T03:14:00Z
+OLD BLOCKS (node-1)         DIRECTORY                                                 KEPT AT LEAST UNTIL
+CREWLET_AGENT_INBOX         /data/set-aside/CREWLET_AGENT_INBOX/20310402T031400.000Z  2031-04-05T03:14:00Z
 
 NOT COMPARED (node-1)       BESIDE  SINCE                 WHY
 CREWLET_AGENT_INBOX         node-2  2031-04-02T03:14:00Z  member node-2 is stopped or can't be reached
 ```
 
 `OLD BLOCKS` is what a [refill of a short
-copy](../guides/deployment.md#the-old-blocks) set aside. `NOT COMPARED` is a
-stream of which nobody could tell for ten minutes after a crash of the node
-whether its copy is [whole beside another
+copy](../guides/deployment.md#the-old-blocks) set aside. `NOT COMPARED` is, on
+a node whose broker last started after a crash, a stream of which nobody could
+tell for ten minutes whether its copy there is [whole beside another
 member's](../guides/deployment.md#a-member-whose-copy-is-short).
 
 A term that does not apply prints `n/a`, not `0`: the identity estate,

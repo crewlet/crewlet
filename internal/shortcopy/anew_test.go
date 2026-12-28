@@ -3,6 +3,7 @@ package shortcopy
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -57,6 +58,42 @@ func TestAStreamMadeAnewHasNothingOfTheOldOnes(t *testing.T) {
 		if r.shortHere("S") || len(r.standing()) > 0 {
 			t.Errorf("%s: the new one's copy is said to be short at the first look that differs: %+v", name, r.standing())
 		}
+	}
+}
+
+// A REFILL OF THE OLD STREAM DOESN'T HOLD UP ONE OF THE NEW, neither while the node runs nor at its start: the old blocks tell of the old
+// one's files, and a try that failed was of its copy. Of the same stream both do, under its group's new name too, and at the member that
+// took a restore in, which tells another time after its next start.
+//
+// Mutation: go by the stream's name in [refusal]; or in [mender.takeAnew].
+func TestARefillOfTheOldStreamHoldsUpNoneOfTheNewOne(t *testing.T) {
+	t.Parallel()
+	now := time.Now()
+	made := now.Add(-time.Hour)
+	for name, tc := range map[string]struct {
+		group   string
+		created time.Time
+		same    bool
+	}{"made anew": {"S-2", now, false}, "nothing changed": {"S-1", made, true}, "a new name": {"S-2", made, true}, "took a restore in": {"S-1", now, true}} {
+		of := func(c streamCopy) streamCopy {
+			return with(c, func(c *streamCopy) { c.group, c.created, c.bytes = tc.group, tc.created, 1<<61 })
+		}
+		r, own := threeCopies(of(held("a", 197, 70, 266)), of(leader(held("b", 266, 1, 266))), of(held("c", 266, 1, 266)), now)
+		m := menderOf(r, t.TempDir())
+		m.ends = before(250)
+		r.differs[pair{"S", idOf("b")}] = difference{since: now.Add(-lookEvery), last: now, missing: 69}
+		says := func(what, why, held string) {
+			t.Helper()
+			if want := map[bool]string{true: held, false: "MiB free"}[tc.same]; !strings.Contains(why, want) {
+				t.Errorf("%s, %s: %q, want %q", name, what, why, want)
+			}
+		}
+		kept := []*aside{{Stream: "S", Group: "S-1", Created: made, Outcome: outcomeWhole, dir: "/kept/here"}}
+		says("refilled days ago", m.takeAnew(t.Context(), Short{Stream: "S"}, own, kept, now), "/kept/here")
+		_, why := known{Stream: "S"}.empty(t.TempDir(), kept, own["S"], 1<<61, now)
+		says("refilled days ago, at a start", why, "/kept/here")
+		m.tried["S"], r.held["S"] = try{at: now.Add(-time.Minute), group: "S-1", created: made}, "the last try failed: x"
+		says("a minute after a try that failed", m.takeAnew(t.Context(), Short{Stream: "S"}, own, nil, now), "the last try failed: x")
 	}
 }
 

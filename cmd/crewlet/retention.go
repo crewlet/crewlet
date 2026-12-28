@@ -102,7 +102,7 @@ type retentionReport struct {
 	Alarms    []retentionAlarm    `json:"alarms"`
 
 	// SetAside is the old blocks of stream copies that the node took anew, and
-	// Uncompared its copies that nobody could compare since it crashed.
+	// Uncompared its copies that nobody could compare for ten minutes.
 	SetAside   []statelog.SetAsideReport   `json:"set_aside"`
 	Uncompared []statelog.UncomparedReport `json:"uncompared"`
 }

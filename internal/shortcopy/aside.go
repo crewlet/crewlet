@@ -119,11 +119,12 @@ func (a *aside) short() Short {
 // refusal is why a stream whose old blocks are in kept isn't taken anew again: one
 // that lost messages after a new copy was whole loses files. Where the new copy
 // came out short itself, that says nothing of the volume, and it is tried once more.
-func refusal(kept []*aside) string {
+// THE BLOCKS OF AN OLDER STREAM OF THAT NAME say nothing of this one, whose copy is is.
+func refusal(kept []*aside, is streamCopy) string {
 	cut := 0
 	for _, a := range kept {
 		switch {
-		case a.Outcome == outcomeCut:
+		case a.Outcome == outcomeCut, !a.used && is.remade(a.Group, a.Created):
 			cut++
 		case a.used:
 			return "the last try was not finished, and is given up at " + a.At.Add(againAfter).Format(time.RFC3339)
