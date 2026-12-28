@@ -230,7 +230,7 @@ func lastRan(said, stored Stored[InPositions]) Stored[InPositions] {
 // than the fence window), and its row is what a READMISSION is judged by
 // ([statelog.PermitReadmission]), so a removal verb would invite wiring it into
 // the eviction. The register is bounded by the node ids a deployment has ever
-// configured: each node replaces its own row, so only a retired id leaves one.
+// configured: each node replaces its own row, so only one that is gone leaves one.
 // A restore alone writes others' rows, before any node runs on what it restored.
 type PositionRegister interface {
 	// PutPositions writes this node's row, replacing it wholesale. Last writer

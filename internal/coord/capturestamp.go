@@ -14,9 +14,8 @@ import (
 // else. Every node writes its own as it starts, before it claims presence.
 //
 // NO AGE AND NO REMOVAL, as the positions rows beside it: the version is what
-// the node asks on its return. A retirement standing against it
-// ([NodeRetirement.Stands]) takes a node gone for good out of the count; the
-// node back under its id voids that by writing its record again.
+// the node asks on its return. A node that was removed and is out counts no
+// more ([NodeRemoval.Gone]), and does again once it writes its record anew.
 
 // CaptureStampRecord is one node's record, as the register holds it.
 type CaptureStampRecord struct {
@@ -30,8 +29,8 @@ type CaptureStampRecord struct {
 	// At is when the node wrote it, by its own clock.
 	At time.Time `json:"at"`
 
-	// StoredAt is the instant the store took it, by the clock a retirement
-	// is stored by ([NodeRetirement.StoredAt]). Filled by every read, never
+	// StoredAt is the instant the store took it, by the clock a removal
+	// is stored by ([NodeRemoval.StoredAt]). Filled by every read, never
 	// written.
 	StoredAt Stored[InPositions] `json:"-"`
 }
@@ -69,7 +68,7 @@ type CaptureStampRecords interface {
 
 // NodeRecords is what the positions register holds of every node: its position
 // row, its clock row, its capture stamp record, its admission to publish and its
-// retirement, each with the instant the store took it. READ TOGETHER, in one listing:
+// removal, each with the instant the store took it. READ TOGETHER, in one listing:
 // who may read a record or write one, and when a node last ran, turn on several of them,
 // two listings may be answered by replicas that stand apart, and one costs a round trip
 // however few keys it answers.
@@ -78,11 +77,11 @@ type NodeRecords struct {
 	Clocks        []NodeClock
 	CaptureStamps []CaptureStampRecord
 	Admissions    []Admission
-	Retirements   []NodeRetirement
+	Removals      []NodeRemoval
 }
 
 // NodeRecordsRead is which of them a reader goes by. All of them together cross a slow
 // link in seconds, so it names no other. The zero value reads none.
 type NodeRecordsRead struct {
-	Positions, Clocks, CaptureStamps, Admissions, Retirements bool
+	Positions, Clocks, CaptureStamps, Admissions, Removals bool
 }

@@ -10,6 +10,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/fleettime"
+	"github.com/crewlet/crewlet/internal/iam"
 )
 
 // A PROCESS THAT RUNS NO ENGINE WRITES THE ONE RECORD THE ENGINES HAVE, by its store's clock,
@@ -61,6 +62,17 @@ func TestTheNodesAwayAreFoundAndNeverMade(t *testing.T) {
 	}
 	if away, err = fleet.NodesAway(ctx); err != nil || len(away.Nodes) != 2 {
 		t.Errorf("an engine reads %+v, %v; want both nodes", away, err)
+	}
+
+	gone := coord.NodeRemoval{Node: "node-b", By: "ada", ByKind: iam.ActorHuman, OperatorID: "op-1", At: time.Now().UTC(), OpID: "node-remove-1",
+		Step: coord.RemovalMoves, Since: fleettime.New(time.Now, nil).Started()}
+	if _, ok, err := fleet.SetNodeRemoval(ctx, gone); err != nil || !ok {
+		t.Fatalf("SetNodeRemoval by an engine = (%v, %v)", ok, err)
+	}
+	for node, want := range map[string]bool{"node-a": false, "node-b": true} {
+		if is, found, err := alone.NodeRemoval(ctx, node); err != nil || found != want || found && is.OpID != gone.OpID {
+			t.Errorf("beside no engine the removal of %s reads as %+v, %v (%v); want one: %v", node, is, found, err, want)
+		}
 	}
 
 	if _, err := alone.StoreClock(ctx, coord.PositionsClock); err != nil {

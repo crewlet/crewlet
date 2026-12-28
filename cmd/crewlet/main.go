@@ -2303,7 +2303,7 @@ func serveAPI(ctx context.Context, boot *config.Bootstrap, e *engine.Engine,
 		// later. Git routes mount where this node's roles name gitlet; the
 		// reads on every node, through the estate router.
 		Code: api.EngineCode(e),
-		// A log's reanchor and a node id's retirement.
+		// A log's reanchor.
 		StateLogs: e,
 		// The fleet broker's membership: what nodes advertise against what
 		// the metadata group counts, through a member, and removing one gone
@@ -2311,6 +2311,7 @@ func serveAPI(ctx context.Context, boot *config.Bootstrap, e *engine.Engine,
 		// inside a member.
 		FleetBroker:   e.FleetBroker(),
 		FleetNodes:    e.FleetNodes(),
+		NodeRemovals:  e.NodeRemovals(),
 		FleetSettings: e.FleetSettings(),
 		// The wake feeds' dead letters, listed and discarded through the
 		// engine's one ledger over its queue, so a discard takes the claim

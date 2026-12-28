@@ -29,6 +29,7 @@ import (
 	"github.com/crewlet/crewlet/internal/shortcopy"
 	"github.com/crewlet/crewlet/internal/signedask"
 	"github.com/crewlet/crewlet/internal/signedask/signedasktest"
+	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/statelog/metrics"
 )
 
@@ -374,8 +375,8 @@ func TestAnExternalBrokerIsNotThisFleetsToList(t *testing.T) {
 }
 
 // A MEMBER THAT HOLDS A LIVE PRESENCE IS NOT REMOVED WITHOUT FORCE: it is still
-// running, and a running member removed from the group rejoins as a voter at
-// its next restart. Gone, it is removed through a live member's system account —
+// running, and a running member taken out of the group stores and answers nothing
+// until its next start. Gone, it is removed through a live member's system account —
 // a leaf's gesture carried by a member, never by the member being removed while
 // another will do — and the metadata group's own refusal travels back to the
 // asker as the sentinel a caller branches on.
@@ -538,6 +539,51 @@ func TestAStoppedNodesMemberIsNamedAndRemoved(t *testing.T) {
 	}
 	if len(view.Findings) != 2 || len(view.Away) != 2 {
 		t.Errorf("the listing holds the findings %+v and says that %+v are away, want each node once", view.Findings, view.Away)
+	}
+}
+
+// A NODE THAT CAN'T RUN ITS ENGINE COMES BACK WITH ITS NEXT START, so neither the broker nor the logs let it go, UNTIL SOMEBODY REMOVED IT:
+// each start of it ends as it finds that out. One that runs stays, whatever its removal says, and where the removal can't be read nobody
+// goes for want of an answer.
+//
+// Mutations: take one that can't run for one that is stopped; keep one that is to stay out; go by a removal that is only asked for; let one go that
+// still runs; take a removal that can't be read for either answer.
+func TestOneThatCannotRunIsKeptUntilItWasRemoved(t *testing.T) {
+	t.Parallel()
+	fleet := newBrokerFleet(t)
+	e, records := fleet.node(t, member("node-a", placement.RoleData), &fakeMember{group: groupOf("node-a", "node-b", "node-c")}), &removalStore{fleetStore: fleet.record}
+	e.backends.Fleet = records
+	writesAway(t.Context(), t, fleet.record, isAway("node-b", coord.AwayFailed), isAway("node-c", coord.AwayDraining))
+	kept := func(when, node, does string) {
+		t.Helper()
+		_, err := e.FleetBroker().Remove(t.Context(), BrokerRemoval{Node: node})
+		if live, is := errors.AsType[*BrokerMemberLive](err); !is || live.Node != node || live.Away == nil {
+			t.Errorf("%s, taking %s off the broker answers %v, want that it %s", when, node, err, does)
+		}
+		if seen, err := e.nodeSeen(t.Context(), node); err != nil || seen.Away != does {
+			t.Errorf("%s, evicting %s is judged by %+v (%v), want that it %s", when, node, seen, err, does)
+		}
+	}
+	kept("on record nowhere", "node-b", "can't run its engine")
+	asksFor(t, records, nil, "node-b", "node-c")
+	kept("as it is only to go", "node-b", "can't run its engine")
+	cameTo(t, records, "node-b", coord.RemovalLeaves)
+	cameTo(t, records, "node-c", coord.RemovalLeaves)
+	kept("as it still runs", "node-c", "is restarting")
+
+	records.unread = errStoreDown
+	if _, err := e.FleetBroker().Remove(t.Context(), BrokerRemoval{Node: "node-b"}); !errors.Is(err, errStoreDown) {
+		t.Errorf("while its removal can't be read, taking it off the broker answers %v", err)
+	}
+	if seen, err := e.nodeSeen(t.Context(), "node-b"); !errors.Is(err, errStoreDown) {
+		t.Errorf("while its removal can't be read, an eviction is judged by %+v (%v)", seen, err)
+	}
+	records.unread = nil
+	if seen, err := e.nodeSeen(t.Context(), "node-b"); err != nil || seen != (statelog.NodeSeen{}) {
+		t.Errorf("once it was removed, its eviction is judged by %+v (%v)", seen, err)
+	}
+	if _, err := e.FleetBroker().Remove(t.Context(), BrokerRemoval{Node: "node-b"}); err != nil {
+		t.Errorf("once it was removed, taking it off the broker answers %v", err)
 	}
 }
 

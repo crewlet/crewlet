@@ -411,7 +411,7 @@ func (e *Engine) executorMediaReaders(ctx context.Context) mediaAnswer {
 type mediaReads struct {
 	held    []coord.Lease
 	stamps  []coord.CaptureStampRecord
-	retired []coord.NodeRetirement
+	removed []coord.NodeRemoval
 
 	// counted is the nodes the executor log counts as the trim does
 	// ([statelog.CountedSet]), and says each one's record of what it reads
@@ -422,7 +422,7 @@ type mediaReads struct {
 
 // mediaNodeRecords is what the media gate goes by of the nodes' records, and nothing beside: each takes of the
 // one room that all its reads have.
-var mediaNodeRecords = coord.NodeRecordsRead{Positions: true, CaptureStamps: true, Retirements: true}
+var mediaNodeRecords = coord.NodeRecordsRead{Positions: true, CaptureStamps: true, Removals: true}
 
 // readMediaReaders reads [mediaReads] on room, or names what could not be read.
 func (e *Engine) readMediaReaders(room context.Context) (mediaReads, string, error) {
@@ -435,7 +435,7 @@ func (e *Engine) readMediaReaders(room context.Context) (mediaReads, string, err
 	if err != nil {
 		return read, "the position register could not be read", err
 	}
-	read.stamps, read.retired = nodes.CaptureStamps, nodes.Retirements
+	read.stamps, read.removed = nodes.CaptureStamps, nodes.Removals
 	tombs, _ := logTombstones(room, e.backends.Store, executordomain.Domain{}, e.runningOf(executordomain.Domain{}), 0)
 	// THE LOG'S CLOCK AGES ITS TOMBSTONES (ADR-0210); unread, it uncounts
 	// nobody, the side that holds a writer back.
@@ -533,8 +533,8 @@ func mediaReadersUnread(ctx, room context.Context, what string, err error) strin
 // live node whose presence said its status, at its word over it (zero where it
 // names no version); this node at its own build's. A presence that carried no
 // status this beat (its hook overran, internal/seat's sweep) leaves the record
-// standing, or, with none, the node unsaid. A retirement standing against a
-// record takes the node out. A node that recorded nothing and is not live is a
+// standing, or, with none, the node unsaid. One that was removed, and recorded
+// nothing since, is out. A node that recorded nothing and is not live is a
 // build before the record, unreleased, and not looked for (ADR-0073's
 // amendment, "Mid-upgrade").
 func stampReaders(self string, read mediaReads) (map[string]int, []string) {
@@ -543,9 +543,9 @@ func stampReaders(self string, read mediaReads) (map[string]int, []string) {
 	for _, r := range read.stamps {
 		out[r.NodeID], stored[r.NodeID] = r.CaptureStampVersion, r.StoredAt
 	}
-	for _, r := range read.retired {
-		if r.Stands(stored[r.NodeID]) {
-			delete(out, r.NodeID)
+	for _, r := range read.removed {
+		if r.Gone(stored[r.Node]) {
+			delete(out, r.Node)
 		}
 	}
 	var unsaid []string

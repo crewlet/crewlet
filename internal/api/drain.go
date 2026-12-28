@@ -85,7 +85,7 @@ func (a *App) servedWhileDraining(r *http.Request, git auth.GitOp) bool {
 	// the boxes it does not wait for, and the drain asked again (operate.go).
 	case strings.HasPrefix(path, auth.OperatePrefix):
 		return true
-	// WHAT BRINGS A DRAINED NODE BACK: the order that restarts it, and the
+	// WHAT BRINGS A DRAINED NODE BACK, or takes it out: an order, and the
 	// sign-in and the recent proof that order asks for. A node told to drain
 	// stays drained until somebody tells it to restart, so refused, a company of
 	// one node could only be brought back from its machine. Neither starts work:

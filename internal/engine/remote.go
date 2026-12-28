@@ -73,7 +73,7 @@ func (e *Engine) startRemote(c *Company) error {
 // reading is how one comes to count a stateless node and wait for ever on a
 // position it never publishes. The trim and the eviction gate list the store
 // on their duty ticks, as a heartbeat-old roster must not decide what they do;
-// whether a node runs at all is another question ([Engine.runningNow]).
+// whether a node runs at all is another question ([nodeSight.there]).
 func (e *Engine) dataRoster(context.Context) ([]string, error) {
 	return presenceRoster{view: e.dataView}.LiveDataNodes()
 }

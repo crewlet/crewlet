@@ -1,0 +1,539 @@
+package engine
+
+import (
+	"cmp"
+	"context"
+	"errors"
+	"fmt"
+	"maps"
+	"math"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/queue/jetstream"
+	"github.com/crewlet/crewlet/internal/raftpeer"
+	"github.com/crewlet/crewlet/internal/seat/placement"
+	"github.com/crewlet/crewlet/internal/statelog"
+	"github.com/crewlet/crewlet/internal/words"
+)
+
+// WHAT A NODE'S REMOVAL GOES BY IS WHAT IS SO NOW, as it is asked for and at every look after: where the node is, who else is there,
+// what its broker keeps and who still counts it. So a step that was left behind comes round again where what it was about does, such as
+// a stream that lands on the node after the last one has left it, and nothing has to be remembered from one look to the next.
+
+// fleetSight is the fleet as it is now, as far as who may go from it turns on that.
+type fleetSight struct {
+	where fleetWhere
+	self  placement.NodeProfile // the node that looks
+	// needed is whether the company needs a node with a role.
+	needed func(placement.NodeRole) bool
+	// rows is what each node that keeps the company's data, or once did, says it has of it, and known every node that ever kept
+	// a record.
+	rows  []coord.NodePositions
+	known map[string]bool
+	// counted and evicted are by how many of the state logs each is counted and evicted, once whoever sees to a removal asked for that
+	// ([Engine.countedByLogs]).
+	counted, evicted map[string]int
+	// servers are the broker's, nil where it is one node's alone or somebody else's. streams are what it keeps, and data who has all of
+	// each state log, once anybody asked for what one of the nodes has ([Engine.copiesOn]).
+	servers *brokerMembers
+	streams []jetstream.FleetStream
+	data    []logHolders
+}
+
+// fleetSight reads it, but for the streams, the data and whom the logs count: a node without the company's data goes by this too, and has
+// none of its logs.
+func (e *Engine) fleetSight(ctx context.Context) (*fleetSight, error) {
+	out := &fleetSight{self: e.profile, needed: e.roleNeeded, known: map[string]bool{}}
+	var err error
+	if out.where, err = e.whereAll(ctx); err != nil {
+		return nil, err
+	}
+	// A NODE WITHOUT THE COMPANY'S DATA says nothing of it, and is known by its other records.
+	records, err := e.backends.Fleet.NodeRecords(ctx, coord.NodeRecordsRead{Positions: true, Clocks: true, CaptureStamps: true})
+	if err != nil {
+		return nil, fmt.Errorf("engine: read what the fleet keeps of its nodes: %w", err)
+	}
+	out.rows = records.Positions
+	for _, row := range records.Positions {
+		out.known[row.NodeID] = true
+	}
+	for _, clock := range records.Clocks {
+		out.known[clock.NodeID] = true
+	}
+	for _, stamp := range records.CaptureStamps {
+		out.known[stamp.NodeID] = true
+	}
+	if out.servers, err = e.FleetBroker().members(ctx, nil, 0); err != nil {
+		return nil, fmt.Errorf("engine: ask the broker's servers who they are: %w", err)
+	}
+	return out, nil
+}
+
+// countedByLogs has fleet hold whom the state logs count, and whom they evicted, as this node's own copies of them say.
+func (e *Engine) countedByLogs(ctx context.Context, fleet *fleetSight) (err error) {
+	logs := e.readEvictions(ctx)
+	if fleet.counted, _, err = logs.waitingFor(fleet.rows); err != nil {
+		return err
+	}
+	fleet.evicted = map[string]int{}
+	for _, row := range fleet.rows {
+		fleet.evicted[row.NodeID] = logs.on(row.NodeID)
+	}
+	return nil
+}
+
+// copyMover is the broker, as a removal needs it: declared here by its caller and satisfied by the JetStream queue.
+type copyMover interface {
+	FleetStreams(ctx context.Context) ([]jetstream.FleetStream, error)
+	MoveCopy(ctx context.Context, name, peer string) error
+}
+
+// copiesOn has fleet hold what turns on what the nodes with the ids have: who else has all of the company's data, and the broker's streams as
+// they are now, with what each server says of them until it is told whether what those nodes keep is anywhere else. A STATE LOG THAT NOBODY
+// CAN READ keeps nothing else from being known, so that is asked for at the same time.
+func (e *Engine) copiesOn(ctx context.Context, fleet *fleetSight, ids ...string) error {
+	ctx, cancel := context.WithTimeout(ctx, brokerReadWait)
+	defer cancel()
+	var data sync.WaitGroup
+	defer data.Wait()
+	var peers []string // of those that the broker counts
+	keep := false
+	for _, id := range ids {
+		n := fleet.of(id, nil)
+		if _, member := n.voter(); member {
+			peers = append(peers, n.peer)
+		}
+		keep = keep || n.keepsData()
+	}
+	if keep {
+		data.Go(func() { fleet.data = e.holdersOfData(ctx, fleet.rows) })
+	}
+	broker, is := e.backends.Queue.(copyMover)
+	if !is || len(peers) == 0 {
+		return nil
+	}
+	streams, err := broker.FleetStreams(ctx)
+	if err != nil {
+		return err
+	}
+	servers, err := e.FleetBroker().membersUntil(ctx, streams, func(b *brokerMembers) bool {
+		return !slices.ContainsFunc(streams, func(s jetstream.FleetStream) bool {
+			return slices.ContainsFunc(peers, func(peer string) bool { return slices.Contains(s.On, peer) && b.unsure(s, peer) != "" })
+		})
+	})
+	if err != nil {
+		return fmt.Errorf("engine: ask the broker's servers what they hold: %w", err)
+	}
+	fleet.streams, fleet.servers = streams, servers
+	return nil
+}
+
+// nodeSight is one node of it.
+type nodeSight struct {
+	*fleetSight
+	id, peer string
+	// streams are those with a copy on the node and those that can't be read, the smallest first.
+	streams []seenStream
+}
+
+// of is the node with the id. seen is how its streams came along so far, by name: one that can't be read now is as it was seen last.
+func (f *fleetSight) of(id string, seen map[string]seenStream) *nodeSight {
+	out := &nodeSight{fleetSight: f, id: id, peer: raftpeer.IDOf(id)}
+	for _, s := range f.streams {
+		if s.Unread != nil || slices.Contains(s.On, out.peer) {
+			is := seen[s.Name]
+			if is.Name, is.Unread = s.Name, s.Unread; s.Unread == nil {
+				is.FleetStream = s
+			}
+			out.streams = append(out.streams, is)
+		}
+	}
+	slices.SortStableFunc(out.streams, func(a, b seenStream) int { return cmp.Compare(a.Bytes, b.Bytes) })
+	return out
+}
+
+// voter is the node's server among the broker's, false where they don't count it.
+func (n *nodeSight) voter() (jetstream.MetaPeer, bool) {
+	if n.servers == nil {
+		return jetstream.MetaPeer{}, false
+	}
+	i := slices.IndexFunc(n.servers.peers, func(p jetstream.MetaPeer) bool { return p.Peer == n.peer })
+	if i < 0 {
+		return jetstream.MetaPeer{}, false
+	}
+	return n.servers.peers[i], true
+}
+
+// there is whether the node runs, or is on its way down or back: its engine, or its broker alone.
+func (n *nodeSight) there() bool {
+	voter, member := n.voter()
+	return n.heard() || member && !voter.Offline
+}
+
+// heard is that of its engine, and false for one that can't run it: what it has is there again only once somebody has put that right, as
+// with any that is down. The broker's other servers take a few minutes to see that one of them is down which said nothing.
+func (n *nodeSight) heard() bool {
+	at, is := n.where.nodes[n.id]
+	return is && !at.fails() || n.id == n.self.ID
+}
+
+// answers is whether a process of the node said so itself as the others were asked: its engine, or its broker's server. One that is only
+// there may be down for minutes, until the broker's other servers see it.
+func (n *nodeSight) answers() bool {
+	if n.heard() || n.servers == nil {
+		return n.heard()
+	}
+	_, says := n.servers.says[n.peer]
+	return says
+}
+
+// unheard is what is to be said of the node while its broker is counted as running and its engine isn't heard, "" where that needs nobody.
+func (n *nodeSight) unheard() string {
+	_, stopped := n.where.stopped[n.id]
+	switch {
+	case stopped || !n.answers():
+		return ""
+	case n.where.nodes[n.id].fails():
+		return n.id + " is starting once more after its engine failed, and goes once it has started or failed again"
+	}
+	return n.id + " says nothing any more, though its broker still runs: if it hangs, end it on its machine"
+}
+
+// heardOf is whether the fleet ever heard of the node, and gone whether it is out: it isn't there, and nothing counts it.
+func (n *nodeSight) heardOf() bool {
+	_, stopped := n.where.stopped[n.id]
+	_, member := n.voter()
+	return n.there() || stopped || member || n.known[n.id]
+}
+
+func (n *nodeSight) gone() bool {
+	_, member := n.voter()
+	return !n.there() && !member && n.counted[n.id] == 0
+}
+
+// goesDown is what the node says of its way down for good, nil where it isn't on it.
+func (n *nodeSight) goesDown() *coord.NodeAway {
+	if entry := n.where.nodes[n.id].entry(); entry != nil && entry.Reason == coord.AwayStop {
+		return entry
+	}
+	return nil
+}
+
+// besides is every node but this one that takes work and stays, goes being those that are to go, this one among them. The one that looks
+// does whether or not its presence has landed.
+func (n *nodeSight) besides(goes map[string]bool) []placement.NodeProfile {
+	out := n.where.atWorkBeside(n.id)
+	if n.id != n.self.ID && !slices.ContainsFunc(out, func(p placement.NodeProfile) bool { return p.ID == n.self.ID }) {
+		out = append(out, n.self)
+	}
+	return slices.DeleteFunc(out, func(p placement.NodeProfile) bool { return goes[p.ID] })
+}
+
+// keepsData is whether the node keeps the company's data, by its presence, or did once.
+func (n *nodeSight) keepsData() bool {
+	profile, there := n.profile()
+	return there && profile.HoldsData() || slices.ContainsFunc(n.rows, func(row coord.NodePositions) bool { return row.NodeID == n.id })
+}
+
+// profile is what the node does as it takes work: by its presence, or by its entry where it is on its way down or back, which says its
+// roles and no labels. False where neither says it, and for one that can't run its engine, whose roles the company does without already.
+func (n *nodeSight) profile() (placement.NodeProfile, bool) {
+	if n.id == n.self.ID {
+		return n.self, true
+	}
+	at := n.where.nodes[n.id]
+	if at.held != nil {
+		return placement.FromLease(*at.held)
+	}
+	if at.away != nil && at.away.Roles != "" && !at.fails() {
+		return placement.NodeProfile{ID: n.id, Roles: placement.RolesOf(at.away.Roles)}, true
+	}
+	return placement.NodeProfile{}, false
+}
+
+// wentBefore is the nodes that nobody counts on once the one called id is gone: itself, and each whose removal is so far that it is
+// not to join the others any more. Another that is to go after it stays until then.
+func wentBefore(all []coord.NodeRemoval, id string) map[string]bool {
+	went := map[string]bool{id: true}
+	for _, is := range all {
+		went[is.Node] = went[is.Node] || is.StaysOut
+	}
+	return went
+}
+
+// copiesThere is what is to be done about the copies on a node whose broker runs.
+type copiesThere struct {
+	// left is how many of them another server could keep, and bytes what these hold. stay is how many streams go on with fewer, since
+	// every other server has one.
+	left, stay int
+	bytes      uint64
+	ready      []string // the streams whose copy can go now, in the order they are to
+	onItsWay   bool     // whether one is
+	waits      string   // why one of them can't go yet, "" for none
+}
+
+// copies is that at now.
+func (n *nodeSight) copies(now time.Time) (out copiesThere) {
+	for _, s := range n.streams {
+		if s.Unread != nil {
+			out.waits = cmp.Or(out.waits, s.Name+" can't be read: "+s.Unread.Error())
+			continue
+		}
+		moves := slices.Contains(s.Leave, n.peer)
+		stays := !moves && len(s.On) > 1 && n.servers.takers(s.FleetStream) == 0
+		var why string
+		if stays {
+			out.stay++
+			why = n.servers.unsure(s.FleetStream, n.peer)
+		} else {
+			out.left++
+			out.bytes += s.Bytes
+			why = n.servers.holdsBack(s.FleetStream, n.peer)
+		}
+		switch {
+		case moves && (!s.read || s.onItsWay(now)): // Whoever looks for the first time can't say that it isn't.
+			out.onItsWay = true
+		case moves:
+			out.waits = cmp.Or(out.waits, fmt.Sprintf("another server is being given %s, and came no nearer for %s", s.Name,
+				statelog.SpokenSpan(fleetSettingsQuiet)))
+		case why != "":
+			out.waits = cmp.Or(out.waits, s.Name+" can't leave it yet: "+why)
+		case !stays:
+			out.ready = append(out.ready, s.Name)
+		}
+	}
+	return out
+}
+
+// lossesOnRecord is how many streams of each kind the record of a removal names, which has room for that and is said in an alarm. Whoever is
+// to give them up is told each ([nodeSight.loses]).
+const lossesOnRecord = 3
+
+// lost is what may be gone for good with a node that is down, a clause on each: a stream with no other copy, one that nobody can read, which
+// may be such a one, one whose other copies weren't compared with the node's, and the company's data. FROM WHEN IT WENT BY ITS OWN JUDGEMENT ONLY
+// THE FIRST TWO CAN BE: it had nothing then that the others lacked ([Engine.keepsNothing]), and nothing but a stream made since is there alone.
+// One that another server was seen to have is none of these while its servers choose which leads. shown is how many streams of each kind it names.
+func (n *nodeSight) lost(went map[string]bool, itself bool, shown int) (what []words.Said) {
+	var only, unread, unsure []words.Said
+	first := ""
+	if _, member := n.voter(); member { // Else no stream has a copy there any more.
+		for _, s := range n.streams {
+			switch {
+			case s.Unread != nil && itself && slices.ContainsFunc(s.On, func(peer string) bool { return peer != n.peer }):
+			case s.Unread != nil:
+				unread = append(unread, words.Said(s.Name))
+			case len(s.On) == 1:
+				only = append(only, words.Said(s.Name))
+			default:
+				if why := n.servers.unsure(s.FleetStream, n.peer); why != "" {
+					unsure, first = append(unsure, words.Said(s.Name)), cmp.Or(first, why)
+				}
+			}
+		}
+	}
+	if len(only) > 0 {
+		what = append(what, words.Said("nothing else has a copy of "+words.AndMore(only, shown)))
+	}
+	if len(unread) > 0 {
+		what = append(what, words.Said(words.AndMore(unread, shown)+" can't be read, as if nothing else had a copy"))
+	}
+	if itself {
+		return what
+	}
+	if len(unsure) > 0 {
+		what = append(what, words.Said("whether what it had of "+words.AndMore(unsure, shown)+" is anywhere else can't be told: "+first))
+	}
+	if alone, _ := n.dataAlone(went); alone != "" {
+		what = append(what, words.Said(alone))
+	}
+	return what
+}
+
+// dataAlone is that no other node which runs and stays has all of the company's data where this one does, "" where another has, and whether
+// that is known, or only can't be told. WHAT A NODE LACKS OF A LOG that was trimmed it can't read on from there: it has to be given another
+// one's data as a whole, and only a node with all of it can.
+func (n *nodeSight) dataAlone(went map[string]bool) (why string, known bool) {
+	if !n.keepsData() {
+		return "", true
+	}
+	stays := func(id string) bool {
+		return !went[id] && (id == n.self.ID && n.self.HoldsData() || n.where.nodes[id].liveData())
+	}
+	for _, on := range n.data {
+		switch {
+		case slices.ContainsFunc(slices.Sorted(maps.Keys(on.nodes)), func(id string) bool { return on.nodes[id] && stays(id) }):
+		case on.unread != nil:
+			why = cmp.Or(why, "whether another node has all of the company's data can't be told: "+removalSays(on.unread))
+		case on.nodes[n.id]:
+			return "no other node that runs has all of the company's data", true
+		}
+	}
+	return why, why == ""
+}
+
+// rolesAlone is the node's roles that the company needs and no other node which stays has, but for those that its removal gives up. It is
+// nil where others have each, and where nobody can say what the node does.
+func (n *nodeSight) rolesAlone(is coord.NodeRemoval, went map[string]bool) *RolesNeedNode {
+	profile, there := n.profile()
+	if !there {
+		return nil
+	}
+	alone, _ := errors.AsType[*RolesNeedNode](rolesSpared(profile, n.besides(went), neededBeside(n.needed, is), nil))
+	return alone
+}
+
+// loses is what the company would be without for good once the node is gone too, and by which word it may go all the same: the roles that
+// only it has while it runs, and what it alone has once it is down. What is has given up already is not among it.
+func (n *nodeSight) loses(is coord.NodeRemoval, went map[string]bool) (loss coord.RemovalLoss, what []words.Said, roles []placement.NodeRole) {
+	if !n.there() {
+		if what = n.lost(went, is.Step.Left(), math.MaxInt); len(what) > 0 && !is.WithoutCopies {
+			return coord.LosesCopies, what, nil
+		}
+		return "", nil, nil
+	}
+	if alone := n.rolesAlone(is, went); alone != nil {
+		return coord.LosesRoles, []words.Said{words.Said(alone.Why())}, alone.Roles
+	}
+	return "", nil, nil
+}
+
+// removalDeed is one thing that is done for a node's removal.
+type removalDeed string
+
+const (
+	removalMoves    removalDeed = "move"    // have another server take a stream's copy
+	removalStops    removalDeed = "stop"    // tell the node to go down for good
+	removalLeaves   removalDeed = "leave"   // have the broker's servers count it no more
+	removalEvicts   removalDeed = "evict"   // have the state logs count it no more
+	removalStarts   removalDeed = "start"   // tell what stands in for the node to start it
+	removalRestarts removalDeed = "restart" // tell the node, which is on its way down, to come back
+	removalReadmits removalDeed = "readmit" // have the state logs count it again
+	removalDrops    removalDeed = "drop"    // take the removal off the record
+)
+
+// removalNext is what comes next for a node's removal: where it stands, and what is to be done or waited for.
+type removalNext struct {
+	step   coord.RemovalStep
+	copies int
+	deed   removalDeed
+	// streams are those of which the server called peer is to give a copy up, in the order they are to go.
+	streams []string
+	peer    string
+	// waits is what somebody has to see to first, "" where nothing needs anybody, and unless which loss goes past that, "" for none.
+	waits  string
+	unless coord.RemovalLoss
+	// behind is the node whose removal comes first, "" for none, and runs whether a process of the node says that it does
+	// ([nodeSight.answers]).
+	behind string
+	runs   bool
+}
+
+// next is what comes next at now for the node, whose removal stands as is does, and which was told last what told is. went are the nodes that
+// nobody counts on once it is gone ([wentBefore]).
+//
+// ITS COPIES GO FIRST, WHILE IT RUNS, one at a time and the smallest first: each is read off the disks that the company works with, and no
+// stream has fewer on the way. Only then does it go down, for what nothing else has a copy of then is lost with it.
+func (n *nodeSight) next(is coord.NodeRemoval, told NodeOrder, went map[string]bool, now time.Time) removalNext {
+	switch {
+	case is.Step == coord.RemovalReturns:
+		return n.returns()
+	case n.there():
+		return n.goes(is, told, went, n.copies(now))
+	}
+	if lost := n.lost(went, is.Step.Left(), lossesOnRecord); len(lost) > 0 && !is.WithoutCopies {
+		out := removalNext{step: is.Step, copies: is.Copies, unless: coord.LosesCopies}
+		if !is.Step.Left() {
+			out.step = coord.RemovalMoves
+		}
+		back := "start it"
+		if is.StaysOut { // It isn't to start as it is.
+			back = "have it back"
+		}
+		out.waits = n.id + " is down, and " + words.And(lost) + ": " + back + ", or remove it without that"
+		return out
+	}
+	if _, member := n.voter(); member {
+		return removalNext{step: coord.RemovalLeaves, deed: removalLeaves}
+	}
+	if n.counted[n.id] > 0 {
+		return removalNext{step: coord.RemovalLeaves, deed: removalEvicts}
+	}
+	return removalNext{step: coord.RemovalOut}
+}
+
+// goes is that for one that runs.
+//
+// WHAT THE OTHERS COULD NEVER GO ON WITHOUT IS ASKED AT EACH LOOK, and nothing is done until that is put right: another server may have gone
+// down since the removal was asked for, or two nodes have been removed at one moment. WHAT IT ALONE HAS IS WAITED FOR, however the removal
+// was asked for: as long as it runs, others can be given it.
+func (n *nodeSight) goes(is coord.NodeRemoval, told NodeOrder, went map[string]bool, at copiesThere) removalNext {
+	out := removalNext{step: is.Step, copies: at.left}
+	never, roles, down := n.never(went), n.rolesAlone(is, went), n.goesDown()
+	if is.Step.Left() {
+		// SOMETHING OF IT RUNS AGAIN, or still does. Once its engine does it may have anything by now, and goes once more.
+		out.step = coord.RemovalLeaves
+		if _, runs := n.where.nodes[n.id].engine(); runs && down == nil {
+			out.step = coord.RemovalMoves
+		}
+	}
+	alone, known := n.dataAlone(went)
+	switch {
+	case down != nil && is.Step == coord.RemovalLeaves && down.Waits == "": // It judged that itself, and nothing holds it any more.
+	case len(never) > 0:
+		out.waits = strings.Join(never, "; ")
+	case at.onItsWay:
+	case len(at.ready) > 0:
+		out.deed, out.streams, out.peer = removalMoves, at.ready, n.peer // Of what lands on it while it finishes its work too.
+	case !n.heard():
+		out.waits = n.unheard()
+	case at.waits != "":
+		out.waits = at.waits
+	case alone != "":
+		if out.waits = alone; known {
+			out.waits += " yet: another has to be given it first, by one of its own version"
+		}
+	case roles != nil:
+		out.waits, out.unless = roles.Why()+": give another one that first, or remove "+n.id+" without it", coord.LosesRoles
+	case down != nil && told == removalOrder(is, NodeStop):
+		out.waits = strings.TrimSuffix(down.Waits, ".")
+	default: // Once more where somebody has hurried it since, or it runs again.
+		out.deed, out.step = removalStops, coord.RemovalStops
+	}
+	return out
+}
+
+// returns is that for one which somebody has back: what stands in for it starts it, and once it has caught up it is counted again.
+//
+// IT ISN'T OVER BEFORE THE NODE RUNS, though every log may count it: one that found itself removed as it started stays down until it is told
+// otherwise, and what stands in for it may not have said so yet, or reach none of the others just now.
+func (n *nodeSight) returns() removalNext {
+	out, caught := removalNext{step: coord.RemovalReturns}, ""
+	if n.evicted[n.id] > 0 {
+		caught = ": it is counted again once it has caught up with the others"
+	}
+	_, runs := n.where.nodes[n.id].engine()
+	stopped, is := n.where.stopped[n.id]
+	stands := is && stopped.Standing(n.where.now)
+	switch {
+	case n.goesDown() != nil:
+		// IT IS TO COME BACK INSTEAD, and not only not to go: it takes no work any more, and might wait for ever to be let go.
+		out.deed = removalRestarts
+	case stands && stopped.Boot != "":
+		out.deed = removalStarts
+	case stands: // Its engine has just ended, and what stands in for it takes the start once it answers.
+	case n.heard() && n.evicted[n.id] > 0:
+		out.deed = removalReadmits // Which the logs refuse until it has caught up.
+	case runs || n.id == n.self.ID:
+		out.deed = removalDrops
+	case n.heard(): // It is on its way up.
+	case n.where.nodes[n.id].fails():
+		out.waits = n.id + " can't run its engine" + caught
+	default:
+		out.waits = "start " + n.id + " where it runs" + caught
+	}
+	return out
+}

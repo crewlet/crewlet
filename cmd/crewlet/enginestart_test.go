@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"flag"
+	"fmt"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -11,6 +12,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/engine"
 	"github.com/crewlet/crewlet/internal/engineparent"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/nodestart"
@@ -134,6 +137,32 @@ func TestAnEngineToldToGoDownSaysWhatFollows(t *testing.T) {
 			t.Errorf("%s: its parent heard %+v, want %d to start it again, %+v to stay down and %d failures", name,
 				parent, tc.again, tc.stays, tc.failed)
 		}
+	}
+}
+
+// AN ENGINE WHOSE NODE SOMEBODY REMOVED STAYS DOWN, AND DIDN'T FAIL: its parent hears who removed the node, starts no other
+// until somebody has it started, and then with the import that this one never came to.
+//
+// Mutation: tell of a failure, which has one engine started after another; leave out the import.
+func TestAnEngineOfARemovedNodeStaysDown(t *testing.T) {
+	t.Parallel()
+	flags, err := parseNodeFlags("run", []string{"a.yaml", "-import-company", "b.yaml"}, t.Output())
+	if err != nil {
+		t.Fatal(err)
+	}
+	node := nodestart.Beside(filepath.Join(t.TempDir(), "crewlet.db"))
+	if err := node.Started(); err != nil {
+		t.Fatal(err)
+	}
+	parent := &hearsEngine{beside: true}
+	start := engineStart{parent: parent, flags: flags, node: node, kept: true, process: "node-c:2"}
+	at := time.Unix(1, 0).UTC()
+	refused := &engine.NodeRemoved{Removal: coord.NodeRemoval{Node: "node-c", By: "ada", ByKind: iam.ActorHuman, OperatorID: "op-1", At: at}}
+	start.over(fmt.Errorf("engine: stream: %w", refused), slog.New(slog.DiscardHandler))
+	want := engineparent.Stopped{By: "ada", ByKind: iam.ActorHuman, OperatorID: "op-1", Since: at, Process: "node-c:2"}
+	if len(parent.failed) != 0 || !slices.Equal(parent.stays, []engineparent.Stopped{want}) ||
+		!slices.Equal(parent.next, []string{"-config=a.yaml", "-import-company=b.yaml"}) {
+		t.Errorf("its parent heard %+v, want that it stays down for %+v", parent, want)
 	}
 }
 

@@ -427,6 +427,7 @@ func openNATS(ctx context.Context, b *config.Bootstrap, rec *metrics.Recorder, o
 			return map[string]int{"a stream made now": made.Stream.Replicas}, nil
 		}, "set the fleet to that many (`crewlet fleet set stream.replicas=%[1]d`), or take stream.sync out of this node's file")
 	}
+	asksToJoin(b, &cfg)
 	// THE SAME RESOLVED ID NAMES WHAT THIS NODE PUBLISHES. Every event
 	// leaves carrying it as its origin (queue.WithNode), because the event
 	// store is written inline on the publishing node and a reader holding

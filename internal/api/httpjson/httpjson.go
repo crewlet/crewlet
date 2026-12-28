@@ -877,24 +877,17 @@ const (
 	// CodeReanchorFailed is a reanchor that stopped on a fault nothing in the
 	// transition told: 500, the detail saying how to learn where it stands.
 	CodeReanchorFailed Code = "reanchor_failed"
-	// CodeRetirementRefused is the retirement of a node id under which a node
-	// runs or comes back. 409, the detail saying which.
-	CodeRetirementRefused Code = "retirement_refused"
-	// CodeRetirementFailed is a retirement that stopped on a fault: 500, nothing
-	// retired.
-	CodeRetirementFailed Code = "retirement_failed"
 
 	// THE FLEET BROKER'S MEMBERSHIP: removing a voter the metadata group still
 	// counts. Each refusal sends an operator somewhere of its own and carries
-	// `detail` and `hint`; `crewlet fleet broker remove` and the dashboard's Nodes
-	// screen branch on them.
+	// `detail` and `hint`; the dashboard's Nodes screen branches on them.
 
 	// CodeVoterInvalid is a removal naming a voter by a spelling no node id or peer
 	// id has. 400.
 	CodeVoterInvalid Code = "voter_invalid"
 	// CodeMemberLive is a removal of a member whose node holds a live presence lease
-	// as a member, or does not say what its broker is. 409: a running member removed
-	// rejoins as a voter at its next restart, so stop it first or force the removal.
+	// as a member, or does not say what its broker is. 409: a running member taken out
+	// stores and answers nothing until its next start, so stop it first or force this.
 	CodeMemberLive Code = "member_live"
 	// CodeRemovalOutcomeUnknown is a removal whose carrying member may have
 	// proposed it and gave no answer that settles it: silent, unbelievable, or
@@ -926,6 +919,12 @@ const (
 
 	// CodeNodeOrderInvalid is an order naming no node id, or a mode no node runs in. 400.
 	CodeNodeOrderInvalid Code = "node_order_invalid"
+	// CodeNodeUnknown is the removal of a node that the fleet never had. 404.
+	CodeNodeUnknown Code = "node_unknown"
+	// CodeNodeNotRemoved is a node to have back that nobody removed. 404.
+	CodeNodeNotRemoved Code = "node_not_removed"
+	// CodeNodeRemoved is a start or a restart of a node that somebody removed. 409: have it back first.
+	CodeNodeRemoved Code = "node_removed"
 	// CodeNodeNotRunning is an order for a node no process answers for. 404.
 	CodeNodeNotRunning Code = "node_not_running"
 	// CodeNodeStarting is an order for a node that hasn't started yet. 409.
@@ -952,9 +951,9 @@ const (
 	// CodeNodesAway is an order refused because another node takes no work now, one
 	// going at a time. 409: do what the hint says ends that, or force the node to go.
 	CodeNodesAway Code = "nodes_away"
-	// CodeNodeNeeded is a restart or a stop refused because the fleet's broker would lose
-	// its majority with the node, or messages that another copy lacks, and a stop because
-	// no other node has a role the company needs. 409: put right what the detail names, or
+	// CodeNodeNeeded is a restart, a stop or a removal refused because the fleet's broker would lose
+	// its majority with the node, or messages that another copy lacks, and a stop or a removal
+	// because no other node has a role the company needs. 409: put right what the detail names, or
 	// force the node to go where the body's `actions` offer that.
 	CodeNodeNeeded Code = "node_needed"
 	// CodeNodeLastCopies is a restart, or a change of a node's settings, refused because its broker no longer
@@ -1640,10 +1639,6 @@ var codes = map[Code]string{
 		"why, what was committed and what to do.",
 	CodeReanchorFailed: "The reanchor stopped on an error, and this node's log " +
 		"says which. Read where the reanchor stands before running it again.",
-	CodeRetirementRefused: "That node was not retired. The detail says why.",
-	CodeRetirementFailed: "The retirement stopped on an error, and this node's " +
-		"log says which. It may have been kept all the same: ask again, which " +
-		"comes to the same.",
 
 	CodeVoterInvalid: "That names no voter a removal could reach, so nothing " +
 		"changed. Name it by the node id or the peer id the broker listing shows.",
@@ -1667,6 +1662,11 @@ var codes = map[Code]string{
 
 	CodeNodeOrderInvalid: "That order names no node, or a mode no node runs in, " +
 		"so nothing was asked of anything. The detail says which.",
+	CodeNodeUnknown: "The fleet has no node of that id, and knows of none that it had, so " +
+		"nothing was removed.",
+	CodeNodeNotRemoved: "Nobody removed that node, so there is nothing to have back.",
+	CodeNodeRemoved: "Somebody removed that node from the fleet, so it stays down until " +
+		"somebody has it back.",
 	CodeNodeNotRunning: "No process answers for that node, so there was nothing " +
 		"to tell. Read who is live from the fleet view.",
 	CodeNodeStarting: "That node hasn't finished starting, so it takes no order " +

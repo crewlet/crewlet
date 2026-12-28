@@ -1201,6 +1201,10 @@ type Engine struct {
 	fleetSettings       *fleetSettingsDuty
 	fleetSettingsRaised fleetSettingsRaises
 
+	// nodeRemovals sees to the nodes that somebody removes, or has back, where this node holds that
+	// duty ([Engine.startNodeRemovals]).
+	nodeRemovals *nodeRemovalsDuty
+
 	// boxMeter is the box meter's loop ([Engine.startBoxMeter]), nil until
 	// a node that runs the sandbox arms it.
 	boxMeter atomic.Pointer[boxMeter]
@@ -2806,6 +2810,8 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 	e.startCopyRefills(ctx)
 	// And what the whole fleet has one value of, whose holder writes its record.
 	e.startFleetSettings(ctx)
+	// And whoever is to go from the fleet for good, whose holder has the state logs count it no more.
+	e.startNodeRemovals(ctx)
 	// A fleet singleton too: two nodes reconciling one third-party app at once
 	// can each create an identity for one seat, and no later pass can detect or
 	// repair that.
@@ -3559,6 +3565,7 @@ func (e *Engine) teardown(ctx context.Context) {
 	// Before the trim below, as the native half's duties are: it writes the Advisor's log.
 	e.stopMachineHistory()
 	e.stopFleetSettings()
+	e.stopNodeRemovals()
 	// Gitlet's git surface with them, not with the publishers further down (the
 	// committer and the estate subject, which it still stops before): its git
 	// reads are answered for peers on this node's git lane until its cache

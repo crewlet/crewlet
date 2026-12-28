@@ -1445,9 +1445,9 @@ const keepReadRoom = sessionRecordBudget
 // MediaReadersRoom is the room the read of the policy and who reads a capture
 // naming media is held to ([SessionPolicy.MediaApart]): the activation pointer,
 // the live nodes' presences, what the positions register holds of each node (its
-// row, its capture stamp record and its retirement, one listing), each counted
+// row, its capture stamp record and its removal, one listing), each counted
 // node's record of what it reads on the executor log, by key, and that log's
-// evictions, this node's own rows. COMPUTED, 28.2 s for a fleet at its widest
+// evictions, this node's own rows. COMPUTED, 28.7 s for a fleet at its widest
 // (coord.WidestFleet nodes, each record at its widest, each reply
 // at the floor pace, a read term a round trip; internal/engine's
 // TestTheMediaGatesReadsFitItsRoomAtTheFloor, which keeps a second spare), so a

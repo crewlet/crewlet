@@ -179,7 +179,7 @@ type App struct {
 	// (internal/api/browserapi); nil where the engine built no followers.
 	browser *browserapi.Service
 
-	// stateLogs re-anchors a log and retires a node id. See retention.go.
+	// stateLogs re-anchors a log. See retention.go.
 	stateLogs stateLogs
 
 	// fleetBroker reads and changes the fleet broker's membership. See
@@ -189,6 +189,9 @@ type App struct {
 	// fleetNodes gives the fleet's nodes an administrator's orders. See
 	// fleetnodes.go.
 	fleetNodes FleetNodeControl
+
+	// nodeRemovals removes nodes for good and has them back. See fleetremovals.go.
+	nodeRemovals NodeRemovalControl
 
 	// fleetSettings is what the whole fleet has one value of. See fleetsettings.go.
 	fleetSettings FleetSettingsControl
@@ -331,8 +334,8 @@ type guardedMounter interface {
 // Runtime, Inbox, Credentials, Sources.Company, Sources.Chart, Sources.Holders,
 // Sources.WithheldContacts, Sources.Events, Sources.NodeID, Sources.Coord, the
 // Inbound edge's Publisher, Claims and Secrets, Config, Secrets, Setup, Retention,
-// StateLogs, Code, FleetBroker, FleetNodes, FleetSettings, DeadLetters, Backup,
-// Nodes, AuthEvents and Audit are REQUIRED; [New] refuses a missing one by name. The
+// StateLogs, Code, FleetBroker, FleetNodes, NodeRemovals, FleetSettings, DeadLetters,
+// Backup, Nodes, AuthEvents and Audit are REQUIRED; [New] refuses a missing one by name. The
 // engine beside the API holds each, so a nil is a wiring mistake a narrower
 // answer (a 503, an unregistered /config) would hide. What a node can lack is
 // the Gitlet BACKEND ([CodeSurface] answers per request), Worklet, an operator
@@ -705,7 +708,7 @@ type Options struct {
 	// by the run. REQUIRED, for [Options]' reason.
 	Code CodeSurface
 
-	// StateLogs re-anchors a log and retires a node id.
+	// StateLogs re-anchors a log.
 	StateLogs stateLogs
 
 	// FleetBroker reads and changes the fleet broker's membership — see
@@ -715,6 +718,9 @@ type Options struct {
 	// FleetNodes gives the fleet's nodes an administrator's orders, and says which
 	// take no work — see [FleetNodeControl].
 	FleetNodes FleetNodeControl
+
+	// NodeRemovals removes nodes for good and has them back — see [NodeRemovalControl].
+	NodeRemovals NodeRemovalControl
 
 	// FleetSettings is what the whole fleet has one value of — see [FleetSettingsControl].
 	FleetSettings FleetSettingsControl
@@ -932,9 +938,12 @@ func New(opts Options) (*App, error) {
 	if sources.FleetBroker == nil {
 		sources.FleetBroker = opts.FleetBroker
 	}
-	// WHO IS AWAY, likewise, through the seam a node is told to go through, and what goes on inside each.
+	// WHO IS AWAY, likewise, through the seam a node is told to go through, who was removed, and what goes on inside each.
 	if sources.FleetNodes == nil {
 		sources.FleetNodes = opts.FleetNodes
+	}
+	if sources.NodeRemovals == nil {
+		sources.NodeRemovals = opts.NodeRemovals
 	}
 	if sources.NodeLooks == nil && opts.FleetNodes != nil {
 		sources.NodeLooks = nodeLooks{opts.FleetNodes}
@@ -1223,6 +1232,7 @@ func New(opts Options) (*App, error) {
 	a.stateLogs = opts.StateLogs
 	a.fleetBroker = opts.FleetBroker
 	a.fleetNodes = opts.FleetNodes
+	a.nodeRemovals = opts.NodeRemovals
 	a.fleetSettings = opts.FleetSettings
 	a.deadLetters = opts.DeadLetters
 
@@ -1619,6 +1629,7 @@ func (o Options) missing() error {
 		{"StateLogs", o.StateLogs == nil},
 		{"FleetBroker", o.FleetBroker == nil},
 		{"FleetNodes", o.FleetNodes == nil},
+		{"NodeRemovals", o.NodeRemovals == nil},
 		{"FleetSettings", o.FleetSettings == nil},
 		{"DeadLetters", o.DeadLetters == nil},
 		{"Backup", o.Backup == nil},
@@ -1681,13 +1692,15 @@ func (a *App) deploymentRoutes(mount func(string, authz.Effect, http.HandlerFunc
 	mount("POST /objects/migrate", authz.EffectRewrites, a.serveMigrateObjects)
 	// The three retention gestures that write. See retention.go.
 	a.mountRetention(mount)
-	// A log's reanchor, and a node id's retirement. See retention.go.
+	// A log's reanchor. See retention.go.
 	a.mountStateLogs(mount)
 	// The removal of a member the fleet broker's metadata group still counts,
 	// a change to the quorum every election runs on. See fleetbroker.go.
 	a.mountFleetBroker(mount)
 	// A node told to restart, to drain or to start, and its settings. See fleetnodes.go.
 	a.mountFleetNodes(mount)
+	// A node removed for good, and one had back. See fleetremovals.go.
+	a.mountNodeRemovals(mount)
 	// The wake feeds' dead letters: the listing, and an operator's discard
 	// of an entry whose wake they have decided to lose. See
 	// feeddeadletters.go.
@@ -1703,10 +1716,10 @@ func (a *App) deploymentRoutes(mount func(string, authz.Effect, http.HandlerFunc
 // is [authz.ActionFleetRead] and everything else [authz.ActionFleetOperate].
 // See [App.mountDeployment] for why the method is what picks it.
 func deploymentPolicy(pattern string) authz.Policy {
-	switch method, _, _ := strings.Cut(pattern, " "); method {
-	case http.MethodGet:
+	switch method, _, _ := strings.Cut(pattern, " "); {
+	case method == http.MethodGet:
 		return authz.Policy{Action: authz.ActionFleetRead}
-	case http.MethodPatch: // Each answers `dry_run=true` as a check.
+	case method == http.MethodPatch, pattern == removeNode: // Each answers `dry_run=true` as a check.
 		return authz.Policy{Action: authz.ActionFleetOperate}.Checked()
 	}
 	return authz.Policy{Action: authz.ActionFleetOperate}

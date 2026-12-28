@@ -222,7 +222,7 @@ A node told to [stop or restart](#restarting-and-draining-a-node), or to stop by
 | A new git fetch: `GET`/`HEAD /git/{repo}/info/refs` asking for `git-upload-pack` (or no service) | `503`, `text/plain` | The advertisement begins every fetch, and a fetch runs git's upload-pack here after syncing the repository from the object store: new work the shutdown would wait out. Refused at its first request, a clone fails at once and is retried against a peer rather than cut part way. A box's under `/box/git/` (a coding box's or a check's) is the same. |
 | A download: `GET /git/{repo}/-/raw`, `GET /git/{repo}/-/archive.zip` | `503`, `text/plain` | New work: a sync and a git process on the transfer lane. One begun before the drain finishes before the listener closes. |
 | A git push: `GET`/`HEAD /git/{repo}/info/refs` asking for any other service, `POST /git/{repo}/git-receive-pack`, and every other path under `/git/` but the two downloads | `503`, `text/plain` | Every request of a push is refused, its advertisement included, because the `GET` is where git prints the reason (`remote: this node is draining …`); on the `POST` it prints only `RPC failed; HTTP 503`. In git's own form, not the JSON below, which git prints as nothing. A coding box's push under `/box/git/` is refused the same. |
-| `POST /fleet/restart/{node}`, `POST /fleet/drain/{node}`, `POST /fleet/stop/{node}` and `POST /fleet/start/{node}`, `PATCH /fleet/settings/{node}` and `POST /fleet/settings/{node}/keep`, and everything under `/auth/` | Served | An order to restart, or a change of its settings, is what brings a drained node back, and it needs a sign-in and a recent proof. In a company of one node there is no other to ask. |
+| `POST /fleet/restart/{node}`, `POST /fleet/drain/{node}`, `POST /fleet/stop/{node}` and `POST /fleet/start/{node}`, `POST /fleet/remove/{node}` and `POST /fleet/readmit/{node}`, `PATCH /fleet/settings/{node}` and `POST /fleet/settings/{node}/keep`, and everything under `/auth/` | Served | An order to restart, or a change of its settings, is what brings a drained node back, and it needs a sign-in and a recent proof. In a company of one node there is no other to ask. Many a node is drained to be removed, which starts nothing on it. |
 | The stop of [agents' email](#agents-email), `PUT /email/stop` | Served | It writes one record and starts nothing, and what waits to go out would leave as soon as the node is back. In a company of one node there is no other to ask. Its lift is `503` like every other write. |
 | Every `/operate/*` route, writes included | Served | The operate grant's holder runs the drain itself: a backup after it is the copy to roll back to, and the stop of every box ends what the drain does not wait for ([Operating an engine](../guides/operate.md)). |
 | Every `/webhooks/*` route, whatever its method | `503` | A delivery is new work. The `GET` landings are refused with the rest, since a per-route carve-out is what refusing by default avoids. |
@@ -294,6 +294,8 @@ The CLI and dashboard rely on it. A non-2xx answer with no code was written by s
 | `POST` | `/fleet/drain/{node}` | Have a node finish its work, take no more and go on serving, until it is restarted. `?confirm=` repeats the node id. **Takes `admin`** and a recent proof |
 | `POST` | `/fleet/stop/{node}` | Have a node finish its work and go down until somebody starts it. `?confirm=` repeats the node id. **Takes `admin`** and a recent proof |
 | `POST` | `/fleet/start/{node}` | Start a node that was stopped, or that can't run its engine now, rather than at its next try. An engine that runs is left as it is. `?confirm=` repeats the node id. **Takes `admin`** and a recent proof |
+| `POST` | `/fleet/remove/{node}` | Take a node out of the fleet for good: others are given its copies, it goes down, and nothing counts it any more. `?confirm=` repeats the node id; `?dry_run=true` says what that comes to and does nothing. **Takes `admin`** and a recent proof (see [Removing a node](#removing-a-node)) |
+| `POST` | `/fleet/readmit/{node}` | Have a removed node back, so that it may start again. `?confirm=` repeats the node id. **Takes `admin`** and a recent proof |
 | `GET` | `/fleet/settings` | Every setting a node's file can hold, what each takes, and how far the streams are with those that the whole fleet has one value of. `?q=` finds some of them, and `?class=` those of one class. **Takes `admin`** (see [The settings there are](#the-settings-there-are)) |
 | `PATCH` | `/fleet/settings` | Change what the whole fleet has one value of, with no restart. `?dry_run=true` judges the change and does nothing. **Takes `admin`** and a recent proof (see [Changing the whole fleet's settings](#changing-the-whole-fleets-settings)) |
 | `GET` | `/fleet/settings/{node}` | What a node runs with and what gives each value, what its settings file says now, and what would keep Crewlet from changing that file. `?defaults=false` leaves out what is at its default. **Takes `admin`** (see [A node's settings](#a-nodes-settings)) |
@@ -365,7 +367,6 @@ The CLI and dashboard rely on it. A non-2xx answer with no code was written by s
 | `POST` | `/worklet/retention/ack` | Publish an operator backup floor, for `backup_floor: operator` |
 | `POST` | `/worklet/retention/evict/{node}` | Install the eviction gate on a node on every log the trim counts nodes on (every log but the usage log), so the trim can pass a floor it is pinning. Refused `409` while the node is live or away; answers per log (see [below](#the-three-retention-gestures-that-write)) |
 | `POST` | `/worklet/retention/readmit/{node}` | Lift it on every one of those logs: the inverse commit, not a delete. Refused `409` while the node still lacks records a trim floor lets the log delete |
-| `POST` | `/worklet/retention/retire` | Record that no process will run under a node id again, so nothing waits for what its last one left behind; `?confirm=` repeats `?node=` (see [below](#retiring-a-node-id)) |
 | `GET` | `/worklet/retention/reanchor` | The live stream's own `created_at`, which a reanchor's confirmation has to echo, and the case a reanchor would answer |
 | `POST` | `/worklet/retention/reanchor` | Adopt a recreated stream, or a broker restored from an older copy, at the next generation |
 | `GET` | `/worklet/views` | One container's **view strip**: the six every container has, and whatever was saved beyond them. `?container=` takes the query grammar's spelling (`workspace`, `project:ENG`, `unit:engineering`, `person:ana`): a project key is upper-cased and a unit resolves by any key it answers to or by its name, so a team's strip is one strip under every spelling. Ordered by **the caller's own** personal views and pins; no parameter names whose. The caller's own is their [own record](#whose-record-a-personal-question-answers-for): the seat a person holds, or the login of a Tier A token or service account bound to none |
@@ -782,7 +783,7 @@ admitted you: a caller who could never make the gesture is told what they lack.
 
 | Window | Setting (default) | What asks for it |
 |---|---|---|
-| `step_up` | `sign_in.step_up_seconds` (1 hour) | Every write under `/config*` (a [dry run](#dry-runs) excepted), `/setup`'s writes, `PUT`/`DELETE /secrets/{name}`, `POST /secrets/rekey` and revealing a value (`GET /secrets/{name}?reveal=true`, `POST /secrets/reveal`), the deployment's own controls (`POST /backup`, `POST /objects/migrate`, every `POST /worklet/retention*`, `POST /fleet/restart/{node}`, `/drain`, `/stop` and `/start`, `PATCH /fleet/settings` and `PATCH /fleet/settings/{node}` (a check excepted), `POST /fleet/settings/{node}/keep`, both `POST /fleet/broker/remove*` and `POST /feeds/dead-letters/{id}/discard`), `PUT` and `DELETE /email/stop`, `POST /email/erase` (a [dry run](#dry-runs) excepted), `PUT /knowledge/pages`, `DELETE /knowledge/skills/{id}`, the three purges (`POST /worklet/items/{key}/purge`, `POST /doclet/pages/{id}/purge`, `POST /artifacts/{id}/purge`), chat's three destructions (`POST /chatlet/channels/{channel_id}/erase` and `/prune`, `PUT /chatlet/channels/{channel_id}/retention`), and every `/iam` write: `POST /iam/people`, `PATCH /iam/people/{id}`, `DELETE /iam/people/{id}`, `POST /iam/invitations`, `DELETE /iam/invitations/{id}`, `POST /iam/people/{id}/mfa/reset`, `DELETE /iam/people/{id}/issuer-link`, `POST /iam/people/{id}/password-reset`, `POST /iam/credentials`, `DELETE /iam/credentials/{id}`, ending somebody else's sessions and `POST /iam/invalidate-all`; and your own `POST /auth/totp`, `POST /auth/totp/recovery`, `POST /auth/oidc/link` and `POST /auth/push` with `turned_on` |
+| `step_up` | `sign_in.step_up_seconds` (1 hour) | Every write under `/config*` (a [dry run](#dry-runs) excepted), `/setup`'s writes, `PUT`/`DELETE /secrets/{name}`, `POST /secrets/rekey` and revealing a value (`GET /secrets/{name}?reveal=true`, `POST /secrets/reveal`), the deployment's own controls (`POST /backup`, `POST /objects/migrate`, every `POST /worklet/retention*`, `POST /fleet/restart/{node}`, `/drain`, `/stop`, `/start`, `/remove` (a check excepted) and `/readmit`, `PATCH /fleet/settings` and `PATCH /fleet/settings/{node}` (a check excepted), `POST /fleet/settings/{node}/keep`, both `POST /fleet/broker/remove*` and `POST /feeds/dead-letters/{id}/discard`), `PUT` and `DELETE /email/stop`, `POST /email/erase` (a [dry run](#dry-runs) excepted), `PUT /knowledge/pages`, `DELETE /knowledge/skills/{id}`, the three purges (`POST /worklet/items/{key}/purge`, `POST /doclet/pages/{id}/purge`, `POST /artifacts/{id}/purge`), chat's three destructions (`POST /chatlet/channels/{channel_id}/erase` and `/prune`, `PUT /chatlet/channels/{channel_id}/retention`), and every `/iam` write: `POST /iam/people`, `PATCH /iam/people/{id}`, `DELETE /iam/people/{id}`, `POST /iam/invitations`, `DELETE /iam/invitations/{id}`, `POST /iam/people/{id}/mfa/reset`, `DELETE /iam/people/{id}/issuer-link`, `POST /iam/people/{id}/password-reset`, `POST /iam/credentials`, `DELETE /iam/credentials/{id}`, ending somebody else's sessions and `POST /iam/invalidate-all`; and your own `POST /auth/totp`, `POST /auth/totp/recovery`, `POST /auth/oidc/link` and `POST /auth/push` with `turned_on` |
 | none | | Every read (including `GET /worklet/retention/reanchor`, `GET /feeds/dead-letters`); ending your own sessions (`DELETE /iam/people/{id}/sessions` naming yourself; an administrator ending somebody else's asks `step_up`); changing your own password (`POST /auth/password`), whose current password (and code, if you hold a second factor) is the proof; and every work, knowledge, artifact and chat verb but the three purges and chat's three destructions: the tools, `/operator/mcp`, `/operator/act` and the rest of the human write surface |
 
 A proof that is too old is **`403 step_up_required`**, the code the sign-in
@@ -3813,7 +3814,7 @@ or not it went through:
 | `own_record_marked` | Every such call to a tool that keeps only the caller's OWN bookkeeping: `mark_chat_read`, `mark_inbox`, the code inbox's marks and `set_pins`, each taking no name. Same fields as `operator_acted`, under a type the activity feed leaves out ([stored, not in the activity feed](../guides/deployment.md#what-gets-stored-and-under-which-category)): reading one's rooms is not something the company did. A write to a person's record BY NAME (`PUT /worklet/people/{handle}/inbox` and `/pins`) is `operator_acted`, whoever's record it names |
 | `backup_requested` | Every [`POST /backup`](#post-backup) and `POST /operate/v1/backup` that began copying, finished or not, with the caller's `remote` address |
 | `fleet_settings_changed` | Every [change of the whole fleet's settings](#changing-the-whole-fleets-settings) but a check or one that changes nothing, refused ones included: each of the `settings` by `name`, with what it was (`before`) and is to be (`after`), `""` for not set, or of a change that wasn't made the names alone; the caller's `remote` address, and the `outcome`, with its `refusal`. `unknown` is a change that the store gave no answer to |
-| `node_ordered` | Every [`POST /fleet/restart/{node}`, `/drain`, `/stop` and `/start`](#restarting-and-draining-a-node) whose confirmation matched, and every [change of a node's settings](#changing-a-nodes-settings) but a check or one that changes nothing, refused ones included: the node told (`ordered_node`), the `action` (`change` for its settings, with the path of each in `settings` and never a value), its `mode`, `now` and `force`, the caller's `remote` address, and the `outcome`, with its `refusal`. `unknown` is a node that gave no answer |
+| `node_ordered` | Every [`POST /fleet/restart/{node}`, `/drain`, `/stop` and `/start`](#restarting-and-draining-a-node) whose confirmation matched, every [removal of a node](#removing-a-node) but a check, every readmission, and every [change of a node's settings](#changing-a-nodes-settings) but a check or one that changes nothing, refused ones included: the node told (`ordered_node`), the `action` (`change` for its settings, with the path of each in `settings` and never a value), its `mode`, `now` and `force`, for a removal `without_roles` and `without_copies` as they were asked for, the caller's `remote` address, and the `outcome`, with its `refusal`. `unknown` is a node that gave no answer |
 | `code_repair_requested` | Every [`POST /gitlet/repair`](#post-gitletrepair), refused ones included: how many damaged `copies` the Gitlet servers are repairing, and the `outcome`, with its `refusal` |
 | `assistant_conversation_read` | Every administrator's compliance read of a person's Ask Crewlet conversation: the reader, `conversation_id`, `owner_id` and the reason given, and `file_id` for a compliance download of one file. The conversation itself is never copied here |
 | `assistant_turn_completed` | Every segment of a person's Ask Crewlet turn: answered, stopped, failed, out of budget, or parked on a proposal. It names the conversation, the turn (`assistant_turn_id`, never a seat's `turn_id`), how it ended and every step's tool, route pattern, outcome, HTTP status and bytes read; never an argument, an answer or the person's question |
@@ -6448,28 +6449,6 @@ Anything but a valid `op_id` is `400 op_id_invalid`, nothing judged or written. 
 **The gesture does not stop when its caller does.** The judgement runs under the request within twenty seconds, so a request abandoned before it wrote nothing; once the first record is about to be written the node finishes under its own budget, thirty seconds for the logs, all written at once, so a dropped connection or client timeout never leaves a node evicted on one log and counted on another. A node answers within **fifty seconds** at most, so a client waiting a minute (as both engine clients do) or a reverse proxy at its usual sixty-second read timeout always reads the node's own answer. A caller that sent its own `op_id` can ask again with it and read every log's answer; one that let the route mint it lost the id with the answer that never arrived.
 
 Every node running the state log serves both routes, whichever backends the company uses (a company on an external tracker still runs every log). A node with no log to write a gate to answers `503`, not `404`: the routes exist on this build. The node is asked at every request: one that booted with no company serves both routes, with no restart, from the first revision that runs a log.
-
-### Retiring a node id
-
-```
-POST /worklet/retention/retire?node=ID&confirm=ID
-```
-
-Records that [no process will run under the node id again](../guides/retention.md#retiring-a-node-id), for the whole fleet and no log in particular. `crewlet retention retire` is the client.
-
-```json
-{
-  "retired": {
-    "node_id": "node-4",
-    "by": "jane-founder",
-    "by_kind": "human",
-    "operator_id": "session:0192f0aa-61c2-7d1e-9b40-3c5d7e8f9a01",
-    "at": "2026-04-16T09:00:00Z"
-  }
-}
-```
-
-**Takes `admin`.** `400 confirm_required` where `confirm` doesn't repeat `node`. `409 retirement_refused` where the node runs or comes back, is the one you ask, can't be told about just now, or where no node could run under that id: `detail` says which, and nothing is written. `500 retirement_failed` on any other fault: send it again.
 
 ### Re-anchoring
 
@@ -9229,6 +9208,23 @@ that was stopped.
 | `overdue` | It restarts and isn't back: ten minutes after it went down, or 45 seconds after a process that said no more. It holds no other node up, and is listed for a day. Or it is stopped, and nothing there has answered for it for 45 seconds: only its machine starts it. That one is listed for 30 days |
 | `warning` | What the node's next start can cost, in a sentence's words: where it was stopped, or forced to restart, with copies that [may be the last whole ones](../guides/deployment.md#where-the-stopped-copies-may-be-the-last-whole-ones), and where it is started after that |
 
+**`removals` is every node that somebody [removed](#removing-a-node)**, whether its removal
+is under way or done, until it is had back. One that is done is `out`, and in neither
+`nodes` nor `away`.
+
+| Field | What it is |
+|---|---|
+| `node` | The node |
+| `step` | `moving` (others are given its copies), `stopping` (it finishes its work and goes down), `leaving` (it is down, and what counted it is told to stop), `out` (nothing counts it), or `returning` (somebody has it back, and it is counted again once it runs and has caught up) |
+| `by`, `by_kind`, `operator_id`, `at` | Who asked for it, or has hurried it or had it go without something since, and when it was asked for |
+| `now`, `without_roles`, `without_copies` | How it was asked for, as far as there was anything to go without. `without_copies` lapses once the node runs again |
+| `stays_out` | `true` once it went: it stays down from then on, whatever starts it, until somebody has it back |
+| `copies` | How many streams have a copy there that others are still to be given |
+| `since` | When it last came any further |
+| `waits` | What it waits for, in a sentence. Absent where it waits for nothing |
+| `unless` | The [parameter](#removing-a-node) that has it go past that, `without_roles` or `without_copies`. Absent where nothing but time or a repair does |
+| `behind` | The node whose removal comes first. Absent where it is this one's turn |
+
 Two fields report failures whose only symptom is an absence: `unmanned_roles`
 lists the roles the company needs that no live node performs (`gitlet` only
 where it sets `code.backend: gitlet`, and `mail` only where it has email on, by
@@ -9384,6 +9380,17 @@ a cluster that does not answer.
      "by": "jane-founder", "by_kind": "human", "operator_id": "session:0192f0aa-61c2-7d1e-9b40-3c5d7e8f9a01",
      "since": "2026-09-23T08:14:10Z", "in_flight": 0, "overdue": false,
      "warning": "it no longer writes its copy of 1 stream, and it may be the last whole one. …"}
+  ],
+  "removals": [
+    {"node": "core-5", "step": "moving", "by": "jane-founder", "by_kind": "human",
+     "operator_id": "session:0192f0aa-61c2-7d1e-9b40-3c5d7e8f9a01", "at": "2026-09-23T07:40:12Z",
+     "now": false, "without_roles": false, "without_copies": false, "stays_out": false, "copies": 0, "since": "2026-09-23T08:13:50Z",
+     "waits": "core-5 is down, and nothing else has a copy of CREWLET_TRACKER_LOG: start it, or …",
+     "unless": "without_copies"},
+    {"node": "core-6", "step": "moving", "by": "jane-founder", "by_kind": "human",
+     "operator_id": "session:0192f0aa-61c2-7d1e-9b40-3c5d7e8f9a01", "at": "2026-09-23T07:41:30Z",
+     "now": true, "without_roles": false, "without_copies": false, "stays_out": false, "copies": 4, "since": "2026-09-23T07:41:30Z",
+     "behind": "core-7"}
   ],
   "unplaceable": [{"handle": "gpu-eng", "placement": "labels=gpu=true"}],
   "unmanned_roles": [],
@@ -9772,9 +9779,57 @@ Asked again of a node that does it already, an order changes `mode`, `now` and `
 | `409` | `node_stopping` | The node's own machine is stopping it, or a drain or a start of one that is on its way to a stop |
 | `409` | `node_kept_running` | A stop of a node whose engine something else always starts again (`crewlet engine`): stop it there |
 | `409` | `node_restarted` | The node restarted while it was asked: nothing was done |
+| `409` | `node_removed` | A start or a restart of a node that somebody [removed](#removing-a-node): have it back first |
 | `503` | `node_undecided` | Who else is away, what the broker needs, or whether the node would start again could not be told: nothing was done |
 | `503` | `node_not_asked` | The order did not reach the node, no process there takes orders though it still counts as running, or the node did not take it: nothing was done |
 | `504` | `node_unanswered` | The node gave no answer within 22 seconds and may be doing it: read `GET /fleet` first |
+| `500` | `node_order_failed` | Anything else |
+
+### Removing a node
+
+```
+POST /fleet/remove/{node}?confirm={node}[&now=true][&without_roles=true][&without_copies=true]
+POST /fleet/remove/{node}?dry_run=true[&now=true][&without_roles=true][&without_copies=true]
+POST /fleet/readmit/{node}?confirm={node}
+```
+
+[Removing a node](../guides/fleet.md#removing-a-node) says what each does and when it is refused; `crewlet fleet remove` and `readmit` are clients. The answer is `202` as soon as the fleet has it to see to, which goes on whether or not anybody waits; how far it is stands in [`GET /fleet`](#get-fleet)'s `removals`.
+
+| Parameter | |
+|---|---|
+| `confirm` | The node id again. Not asked for with `dry_run` |
+| `dry_run` | Say what the removal comes to and do nothing: `200`, with the same answer or the same refusal |
+| `now` | Don't wait for the work the node runs: its turns are ended, and run again by the next holder of each seat, and so is what agents run in boxes there |
+| `without_roles` | Go although no other node has a role that the company needs, and do without each that `detail` named |
+| `without_copies` | Let one that is down go although nothing else may have a copy of something, which is lost for good then |
+
+```json
+{
+  "removal": {
+    "node": "node-c", "step": "moving", "by": "jane-founder", "by_kind": "human",
+    "operator_id": "session:0192f0aa-61c2-7d1e-9b40-3c5d7e8f9a01",
+    "at": "2026-09-23T08:12:31Z", "now": false, "without_roles": false, "without_copies": false,
+    "stays_out": false, "copies": 3, "since": "2026-09-23T08:12:31Z"
+  },
+  "again": false,
+  "runs": true,
+  "bytes": 12582912,
+  "warnings": ["Only node-a and node-b are left to keep the company's data then, and nothing can be changed while either is down."]
+}
+```
+
+`removal` is the node's entry in `removals`. `runs` is whether its engine does, `bytes` what the `copies` hold that others are to be given first, and `warnings` are sentences for whoever is to confirm it. `again` is `true` for a node that was being removed already, where the warnings say only what it goes without: asked once more, a removal takes on `now` and what it is to go without, and changes nothing else. Of `without_roles` and `without_copies` it takes on what there is to go without, and says so of the other. A readmission answers with the entry alone, `returning`, which goes once the node counts again. A node that comes back can be removed again.
+
+**Both take `admin`** and a [recent proof](#some-gestures-ask-how-recently-you-proved-who-you-are). Every refusal carries `detail` and `hint`, and where going without something gets past it, `unless` names the parameter:
+
+| Status | `error` | When |
+|---|---|---|
+| `400` | `confirm_required` | `?confirm=` does not repeat the node id |
+| `400` | `node_order_invalid` | The name is no node id |
+| `404` | `node_unknown` | The fleet has no such node, and knows of none that it had |
+| `404` | `node_not_removed` | A readmission of a node that nobody removed |
+| `409` | `node_needed` | The others could not go on without it, or would lose something with it: `detail` says each reason |
+| `503` | `unavailable` | Whether they can could not be told, or somebody else changed the removal each time it was to be kept: nothing was done. Or the store gave no answer, and `detail` says that it may have been kept: read `GET /fleet` first |
 | `500` | `node_order_failed` | Anything else |
 
 ### The settings there are
@@ -10065,7 +10120,7 @@ The group counts each voter by its raft **peer id**, derived from the server's n
 | `kind` | Means |
 |---|---|
 | `dead_member` | A voter no live node is: its process is gone, or its node came back as a leaf or a client. Counted in every election until it returns or is removed. A node in `away` is none, unless it is `stopped` or `overdue` |
-| `not_in_group` | A live node advertising a member the group does not count: still joining, or removed while it ran (it rejoins as a voter at its next restart) |
+| `not_in_group` | A live node advertising a member the group does not count: still joining, or taken out of it. It takes part again after its next start, five minutes after it was taken out at the earliest |
 | `unknown_kind` | A live node whose presence advertises no broker kind this build knows (a newer build's). Counted as a member wherever that is the safe reading, as in [taking a member out for good](../guides/fleet.md#a-member-that-is-gone-for-good) |
 
 It is the `fleet_broker` question, so the [socket's query channel](#ws-wsstream) answers it too. An unreachable lease table answers `503
@@ -10081,7 +10136,7 @@ unavailable` with a `Retry-After`, not a fleet with no nodes.
 
 **`POST /fleet/broker/remove-peer/{peer}`** is the same removal naming the voter by the `peer` the listing shows: the form for a voter listed with no name. Its answer's `node` is empty unless a live node is that voter.
 
-A removal is **refused while the voter's node holds a live presence lease as a member**, or without saying what its broker is, or is in `away`, neither `stopped` nor `overdue`: a running member removed from the group rejoins as a voter at its next restart. `force=true` removes it anyway, for a member wedged in a way that still renews its lease. A node alive as a **leaf** or a **client** under the voter's name is removed without force: the member it was is gone and its broker never rejoins. The whole gesture is bounded by one wait (the carrying member's commit budget and one round trip); a member that does not answer within it ends the gesture as `outcome_unknown` rather than another member proposing it again. `crewlet fleet broker remove` is a client of both routes. **Both take `admin`** and a [recent proof](#some-gestures-ask-how-recently-you-proved-who-you-are), and both are refused during a [drain](#during-a-drain). Every refusal carries `detail` and `hint`:
+A removal is **refused while the voter's node holds a live presence lease as a member**, or without saying what its broker is, or is in `away`, neither `stopped` nor `overdue`: a running member taken out of the group stores and answers nothing until its next start. `force=true` removes it anyway, for a member wedged in a way that still renews its lease. A node alive as a **leaf** or a **client** under the voter's name is removed without force: the member it was is gone and its broker never rejoins. The whole gesture is bounded by one wait (the carrying member's commit budget and one round trip); a member that does not answer within it ends the gesture as `outcome_unknown` rather than another member proposing it again. `crewlet fleet broker remove` is a client of the second. [Removing a node](#removing-a-node) takes it out of the group too, with everything else that counts it. **Both take `admin`** and a [recent proof](#some-gestures-ask-how-recently-you-proved-who-you-are), and both are refused during a [drain](#during-a-drain). Every refusal carries `detail` and `hint`:
 
 | Status | `error` | When |
 |---|---|---|

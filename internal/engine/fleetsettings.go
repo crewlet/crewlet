@@ -117,9 +117,9 @@ func (s fleetSetting) hinders(servers *brokerMembers, stream jetstream.FleetStre
 	case s.byCopy:
 		return servers.hinders(stream, int(to))
 	case s.most != nil:
-		return cmp.Or(servers.refuses(stream, false), servers.tight(stream, to))
+		return cmp.Or(servers.refuses(stream, false, ""), servers.tight(stream, to))
 	}
-	return servers.refuses(stream, false)
+	return servers.refuses(stream, false, "")
 }
 
 // fleetSettingTable is every setting of the kind, those config.RuleOf calls [config.SettingFleet]. A function, as the sizes
@@ -585,7 +585,7 @@ func (f *fleetSettingsDuty) counts(ctx context.Context) error {
 	for _, name := range slices.Sorted(maps.Keys(f.seen)) {
 		stream := f.seen[name]
 		full := min(stream.full, stream.Copies)
-		if stream.Unread != nil || full <= stream.Sure || f.said.refuses(stream.FleetStream, false) != "" {
+		if stream.Unread != nil || full <= stream.Sure || f.said.refuses(stream.FleetStream, false, "") != "" {
 			continue
 		}
 		err := f.within(ctx, func(ctx context.Context) error { return f.streams.SetStreamSure(ctx, name, full, stream.left(f.now())) })

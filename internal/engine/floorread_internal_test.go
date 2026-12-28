@@ -143,11 +143,11 @@ func (f *listingsHeld) BackupPoints(ctx context.Context) ([]coord.BackupPoint, e
 	return f.wrappedFleet.BackupPoints(ctx)
 }
 
-func (f *listingsHeld) NodeRetirements(ctx context.Context) ([]coord.NodeRetirement, error) {
+func (f *listingsHeld) NodeRemovals(ctx context.Context) ([]coord.NodeRemoval, error) {
 	if err := f.hold(ctx); err != nil {
 		return nil, err
 	}
-	return f.wrappedFleet.NodeRetirements(ctx)
+	return f.wrappedFleet.NodeRemovals(ctx)
 }
 
 func (f *listingsHeld) NodeRecords(ctx context.Context, read coord.NodeRecordsRead) (coord.NodeRecords, error) {

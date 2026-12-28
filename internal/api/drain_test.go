@@ -180,10 +180,10 @@ func TestADrainRefusesEveryRequestThatWouldStartWork(t *testing.T) {
 	}
 }
 
-// A NODE TOLD TO DRAIN CAN BE TOLD TO COME BACK: it stays drained until somebody
+// A NODE TOLD TO DRAIN CAN BE TOLD TO COME BACK, OR TO GO: it stays drained until somebody
 // restarts it, so the orders are served, another node's among them, and the sign-in and the
 // recent proof one asks for. The one such node of a company could only be brought back from
-// its machine otherwise.
+// its machine otherwise, and many a node is drained to be taken out.
 //
 // Mutation: drop any of them from the gate.
 func TestADrainedNodeTakesWhatBringsItBack(t *testing.T) {
@@ -191,7 +191,8 @@ func TestADrainedNodeTakesWhatBringsItBack(t *testing.T) {
 	a := drainingApp(t, true)
 	for path, status := range map[string]int{"/fleet/restart/node-a?confirm=node-a": http.StatusAccepted,
 		"/fleet/drain/node-a?confirm=node-a&now=true": http.StatusAccepted, "/fleet/start/node-b?confirm=node-b": http.StatusAccepted,
-		"/fleet/settings/node-b/keep": http.StatusOK} {
+		"/fleet/settings/node-b/keep": http.StatusOK, "/fleet/remove/node-a?dry_run=true": http.StatusOK,
+		"/fleet/remove/node-a?confirm=node-a": http.StatusAccepted, "/fleet/readmit/node-b?confirm=node-b": http.StatusAccepted} {
 		if rec := send(t, a, http.MethodPost, path); rec.Code != status {
 			t.Errorf("POST %s answered %d %s on a drained node, want the order taken", path, rec.Code, rec.Body)
 		}
