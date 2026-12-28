@@ -12,7 +12,6 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
-	"k8s.io/client-go/kubernetes/fake"
 	k8stesting "k8s.io/client-go/testing"
 	"k8s.io/client-go/util/retry"
 
@@ -101,7 +100,7 @@ func TestANextTurnIsCountedByWhyItsKeptHomeWent(t *testing.T) {
 				t.Fatalf("a waiting home's record says %q, want gone until a reason says otherwise", got)
 			}
 			var atDelete atomic.Value
-			f.cluster.API().Core.(*fake.Clientset).PrependReactor("delete", "persistentvolumeclaims",
+			f.cluster.Clientset().PrependReactor("delete", "persistentvolumeclaims",
 				func(action k8stesting.Action) (bool, runtime.Object, error) {
 					if action.(k8stesting.DeleteAction).GetName() == record.ClaimName() {
 						kept, _, _ := f.uses.KeptHome(context.Background(), "t1")
@@ -157,7 +156,7 @@ func TestAHomeTakenSinceItWasReadKeepsItsClaimAndIsToldTaken(t *testing.T) {
 			if tc.racing {
 				// THE TAKE'S WRITE OF THE CLAIM ALONE, its own note still to
 				// come: what the store says then is the losing drop's to undo.
-				f.cluster.API().Core.(*fake.Clientset).PrependReactor("delete", "persistentvolumeclaims",
+				f.cluster.Clientset().PrependReactor("delete", "persistentvolumeclaims",
 					func(k8stesting.Action) (bool, runtime.Object, error) {
 						if raced.CompareAndSwap(false, true) {
 							f.cluster.SetClaim(read.ClaimName(), func(c *corev1.PersistentVolumeClaim) {
@@ -265,7 +264,7 @@ func deleteClaims(t *testing.T, f *kubeFixture) {
 // error it returns is the call's answer.
 func onClaims(f *kubeFixture, verb string, do func(k8stesting.Action) (bool, error)) {
 	var done atomic.Bool
-	f.cluster.API().Core.(*fake.Clientset).PrependReactor(verb, "persistentvolumeclaims",
+	f.cluster.Clientset().PrependReactor(verb, "persistentvolumeclaims",
 		func(action k8stesting.Action) (bool, runtime.Object, error) {
 			if done.Load() {
 				return false, nil, nil
@@ -662,7 +661,7 @@ func TestAnUnreachableHomeStaysUnreachable(t *testing.T) {
 // podsMade counts the pods the cluster is asked to make from here on.
 func podsMade(f *kubeFixture) *atomic.Int64 {
 	var made atomic.Int64
-	f.cluster.API().Core.(*fake.Clientset).PrependReactor("create", "pods",
+	f.cluster.Clientset().PrependReactor("create", "pods",
 		func(k8stesting.Action) (bool, runtime.Object, error) { made.Add(1); return false, nil, nil })
 	return &made
 }
@@ -886,7 +885,7 @@ func TestATakenHomeIsRecordedTakenByWhateverEndsItsBox(t *testing.T) {
 				t.Errorf("a sibling's take while the box lives = %q, counted %q; want taken", loss, counted)
 			}
 			var atDelete atomic.Value
-			f.cluster.API().Core.(*fake.Clientset).PrependReactor("delete", "pods",
+			f.cluster.Clientset().PrependReactor("delete", "pods",
 				func(k8stesting.Action) (bool, runtime.Object, error) {
 					kept, _, _ := f.uses.KeptHome(context.Background(), "t1")
 					atDelete.CompareAndSwap(nil, kept.Loss)
@@ -1096,7 +1095,7 @@ func TestAHomeWhoseRecordCannotBeReadStaysForItsNextTurn(t *testing.T) {
 	homes := f.homes(t, "f1eet/node-1")
 	// THE KEEP'S OWN END OF THE POD FAILS, so one is left for the ending.
 	stuck := true
-	f.cluster.API().Core.(*fake.Clientset).PrependReactor("delete", "pods",
+	f.cluster.Clientset().PrependReactor("delete", "pods",
 		func(k8stesting.Action) (bool, runtime.Object, error) {
 			return stuck, nil, errors.New("the API server is restarting")
 		})

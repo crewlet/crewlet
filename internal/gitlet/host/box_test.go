@@ -552,8 +552,8 @@ func TestABoxWorksForWhoeverWokeItsTurn(t *testing.T) {
 // run works for one (host.BoxRun.WorkingFor) is held to its grant as well as
 // the seat's: it fetches, pushes under the seat's namespace, and is refused, in
 // the credential's words, a branch outside it that the seat may push. Closed
-// ends: a stranger, the zero kind and a credential naming no app are shown
-// nothing (gitlet.RunCarrierInvalid); a kind this build does not know is 503
+// ends: a stranger, the zero kind, an outsider of no thread and a credential
+// naming no app are shown nothing (gitlet.RunCarrierInvalid); a kind this build does not know is 503
 // carrier_unknown: a newer build's node judges it, which a retry reaches.
 //
 // Mutations, each red: ignore the credential's carrier; serve an unknown kind
@@ -595,6 +595,14 @@ func TestABoxACredentialsTurnLaunchedPushesOnlyItsSeatsOwnWork(t *testing.T) {
 	if res := free.PushOnce(c.Ctx, freeClone, c.BoxURL(0), "HEAD:refs/heads/topic"); res.Err != nil {
 		t.Errorf("a box no credential bounds could not create a branch its seat may: %s", res)
 	}
+	// NOR DOES AN OUTSIDER who wrote an email bound one (ADR-0109).
+	wrote, outsiders := c.LaunchBox(gitlettest.FixtureAlice, gitlet.AccessWrite)
+	runs.MadeFor(wrote, types.OutsiderOf(uuid.New()))
+	theirs := outsiders.Clone(c.BoxURL(0))
+	outsiders.Commit(theirs, map[string]string{"c.txt": "c\n"}, "c")
+	if res := outsiders.PushOnce(c.Ctx, theirs, c.BoxURL(0), "HEAD:refs/heads/theirs"); res.Err != nil {
+		t.Errorf("a box working for an outsider could not create a branch its seat may: %s", res)
+	}
 
 	// THE CLOSED ENDS.
 	group := &types.WorkingFor{Kind: "group", Seat: "platform"}
@@ -608,6 +616,8 @@ func TestABoxACredentialsTurnLaunchedPushesOnlyItsSeatsOwnWork(t *testing.T) {
 		{"a stranger", &types.WorkingFor{Kind: types.WorkingForStranger}, boxFetchAdvert, http.StatusForbidden,
 			"so its box reads and pushes nothing: written_for: no code write is made for a stranger"},
 		{"the zero kind, which names none", &types.WorkingFor{Seat: "eve"}, boxFetchAdvert,
+			http.StatusForbidden, "as no checkout writes it, so its box reads and pushes nothing"},
+		{"an outsider of no thread", &types.WorkingFor{Kind: types.WorkingForOutsider}, boxFetchAdvert,
 			http.StatusForbidden, "as no checkout writes it, so its box reads and pushes nothing"},
 		{"a credential naming no app", &types.WorkingFor{Kind: types.WorkingForCredential, Login: "token:ci"},
 			boxPushAdvert, http.StatusForbidden, "as no checkout writes it, so its box reads and pushes nothing"},
@@ -629,13 +639,14 @@ func TestABoxACredentialsTurnLaunchedPushesOnlyItsSeatsOwnWork(t *testing.T) {
 // A BOX PUSH CARRIES WHOM ITS RUN WORKS FOR (ADR-0109): a box's push is its
 // run's turn's write made late, so it reaches its committer, and lands, made
 // for whom the run's row says the turn works for (host.BoxRun.WorkingFor) — a
-// colleague's seat, a person's, a credential with its apps — its entry at the
-// carrier's version; a run working for its own seat pushes made for nobody, at
-// the base version.
+// colleague's seat, a person's, a credential with its apps, an outsider — its
+// entry at the carrier's version; a run working for its own seat pushes made for
+// nobody, at the base version.
 //
 // Mutation: the git push's landing stating nobody for a box — red.
 func TestABoxPushCarriesWhomItsRunWorksFor(t *testing.T) {
 	t.Parallel()
+	outsider := types.OutsiderOf(uuid.New())
 	for _, tc := range []struct {
 		name string
 		run  func(runs *gitlettest.FixtureRuns, ref host.BoxRunRef)
@@ -651,6 +662,9 @@ func TestABoxPushCarriesWhomItsRunWorksFor(t *testing.T) {
 				Apps: []iam.Grant{iam.GrantWorklet, iam.GrantGitlet}})
 		}, &types.WorkingFor{Kind: types.WorkingForCredential, Login: "token:ci",
 			Apps: []iam.Grant{iam.GrantWorklet, iam.GrantGitlet}}},
+		{"for an outsider's email", func(runs *gitlettest.FixtureRuns, ref host.BoxRunRef) {
+			runs.MadeFor(ref, outsider)
+		}, outsider},
 		{"for its own seat", func(*gitlettest.FixtureRuns, host.BoxRunRef) {}, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

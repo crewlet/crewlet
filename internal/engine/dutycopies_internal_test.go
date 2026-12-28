@@ -15,6 +15,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/artifactsdomain"
 	"github.com/crewlet/crewlet/internal/assistantdomain"
+	"github.com/crewlet/crewlet/internal/emaildomain"
 	"github.com/crewlet/crewlet/internal/executordomain"
 	"github.com/crewlet/crewlet/internal/objstore/collect"
 	"github.com/crewlet/crewlet/internal/objstore/references"
@@ -106,9 +107,11 @@ func TestADutyDeclinesWhileACopyItDecidesFromIsOutOfService(t *testing.T) {
 		},
 		"the object collector": {
 			// Every domain a Required table is declared in, the executor
-			// log's sealed sessions among them (ADR-0073).
+			// log's sealed sessions (ADR-0073) and the files of agents'
+			// emails among them.
 			decidesFrom: []string{trackerName, codeName, artifactsdomain.Domain{}.Name(),
-				assistantdomain.Domain{}.Name(), executordomain.Domain{}.Name()},
+				assistantdomain.Domain{}.Name(), executordomain.Domain{}.Name(),
+				emaildomain.Domain{}.Name()},
 			turn: func(t *testing.T, e *Engine, claim *countingClaim) {
 				e.collectorTurn(t.Context(), claim.claim,
 					newCollectorDuty(nil, copiesNamedBy(refs), claim.giveBack))

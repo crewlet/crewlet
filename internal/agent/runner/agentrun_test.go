@@ -9,6 +9,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/crewlet/crewlet/internal/agent/execstate"
 	"github.com/crewlet/crewlet/internal/agent/ledger"
 	"github.com/crewlet/crewlet/internal/agent/phase"
@@ -16,8 +18,10 @@ import (
 	"github.com/crewlet/crewlet/internal/agent/runner"
 	"github.com/crewlet/crewlet/internal/agent/toolloop"
 	"github.com/crewlet/crewlet/internal/agent/turn"
+	"github.com/crewlet/crewlet/internal/agent/turnctx"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/providers/llm/llmtest"
+	"github.com/crewlet/crewlet/internal/toolname"
 	"github.com/crewlet/crewlet/internal/tools"
 )
 
@@ -29,6 +33,42 @@ func agentFixture(t *testing.T, launcher runner.AgentLauncher, resume *runner.Re
 	r, _ := buildWith(t, []phase.Entry{{Key: "default", Provider: prov}},
 		buildOpts{launcher: launcher, resume: resume})
 	return r
+}
+
+// A RUN WHOSE TURN ASKS NOBODY IS TOLD SO, in the prompt it is launched with, and so is its
+// reviewer: an email started it, so the calls by which it would ask the person who decides
+// are refused, and what it left undone for that is no reason to send it back.
+//
+// Mutations, each red: leave the turn's answer out of the executor's prompt, or the review's.
+func TestARunWhoseTurnAsksNobodyIsToldSo(t *testing.T) {
+	t.Parallel()
+	const ask, never = "Ask the person who decides", "nobody is asked in it"
+	for conversation, says := range map[string]struct{ told, not string }{
+		types.EmailConversation(uuid.New()): {never, ask},
+		"chat:C1":                           {ask, never},
+	} {
+		_, req := launch(t, []phase.Entry{{Key: "default", Provider: &scriptedProvider{}}},
+			buildOpts{calls: turnctx.NewCallLog(), conversation: conversation,
+				register: func(t *testing.T, reg *tools.Registry) {
+					if err := reg.Register(stubTool{name: toolname.CommentOnWorkItem}, tools.OriginBuiltin); err != nil {
+						t.Fatal(err)
+					}
+				}}, 1, "", nil)
+		if !strings.Contains(req.System, says.told) || strings.Contains(req.System, says.not) {
+			t.Errorf("a run in %s is not told %q, or is told %q:\n%s", conversation, says.told, says.not, req.System)
+		}
+		prov := &scriptedProvider{review: []llmtest.Response{
+			submitCall(t, runner.SubmitReviewTool, `{"decision":"done"}`)}}
+		r, _ := buildWith(t, []phase.Entry{{Key: "default", Provider: prov}}, buildOpts{calls: turnctx.NewCallLog(),
+			conversation: conversation})
+		if _, err := r.Review(t.Context(), 1, workFor("posted"), nil); err != nil {
+			t.Fatalf("Review: %v", err)
+		}
+		if system := prov.requestsFor("review")[0].Messages[0].Content; strings.Contains(system, never) !=
+			(says.told == never) {
+			t.Errorf("the reviewer of a run in %s is told %q: %v\n%s", conversation, never, says.told != never, system)
+		}
+	}
 }
 
 // THE EXECUTOR SPENDS NO MODEL CALL OF ITS OWN.

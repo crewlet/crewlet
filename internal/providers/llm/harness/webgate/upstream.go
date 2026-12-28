@@ -2,6 +2,7 @@ package webgate
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"crypto/tls"
 	"crypto/x509"
@@ -12,6 +13,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"slices"
 	"strings"
 	"syscall"
 
@@ -66,6 +68,20 @@ func upstreamOf(env map[string]string) func(*url.URL) (*url.URL, error) {
 		HTTPSProxy: first("HTTPS_PROXY", "https_proxy", "ALL_PROXY", "all_proxy", "HTTP_PROXY", "http_proxy"),
 		NoProxy:    strings.Join(strings.Fields(first("NO_PROXY", "no_proxy")), ","),
 	}).ProxyFunc()
+}
+
+// Proxies are the operator's proxies that calls to address go through by env's variables,
+// each host:port, whichever scheme they are made with.
+func Proxies(env map[string]string, address string) []string {
+	var out []string
+	upstream := upstreamOf(env)
+	for _, scheme := range []string{"http", "https"} {
+		via, err := upstream(&url.URL{Scheme: scheme, Host: address})
+		if err == nil && via != nil && !slices.Contains(out, addressOf(via)) {
+			out = append(out, addressOf(via))
+		}
+	}
+	return out
 }
 
 // authorities are the variables a program finds more certificate authorities by.
@@ -134,7 +150,7 @@ func dialThrough(ctx context.Context, d *net.Dialer, roots *x509.CertPool, via *
 			password, _ := via.User.Password()
 			auth = &proxy.Auth{User: via.User.Username(), Password: password}
 		}
-		socks, err := proxy.SOCKS5("tcp", portOf(via, "1080"), auth, d)
+		socks, err := proxy.SOCKS5("tcp", addressOf(via), auth, d)
 		if err != nil {
 			return nil, err
 		}
@@ -143,11 +159,7 @@ func dialThrough(ctx context.Context, d *net.Dialer, roots *x509.CertPool, via *
 	default:
 		return nil, fmt.Errorf("webgate: the proxy's scheme %q is none this can dial: use http, https or socks5", via.Scheme)
 	}
-	port := "80"
-	if via.Scheme == "https" {
-		port = "443"
-	}
-	c, err := d.DialContext(ctx, "tcp", portOf(via, port))
+	c, err := d.DialContext(ctx, "tcp", addressOf(via))
 	if err != nil {
 		return nil, err
 	}
@@ -173,12 +185,10 @@ func dialThrough(ctx context.Context, d *net.Dialer, roots *x509.CertPool, via *
 	return up, nil
 }
 
-// portOf is via's address, on port where it names none.
-func portOf(via *url.URL, port string) string {
-	if via.Port() != "" {
-		port = via.Port()
-	}
-	return net.JoinHostPort(via.Hostname(), port)
+// addressOf is where via, a proxy, listens, on its scheme's own port where it names none.
+func addressOf(via *url.URL) string {
+	port := map[string]string{"socks5": "1080", "socks5h": "1080", "https": "443"}[via.Scheme]
+	return net.JoinHostPort(via.Hostname(), cmp.Or(via.Port(), port, "80"))
 }
 
 // ask opens a tunnel to address on c, a connection to the proxy via.

@@ -78,14 +78,14 @@ func (binder) Check(_ context.Context, spec map[string]any) (map[string]any, err
 
 // Upload takes a file on an agent's identity sheet at the integration, and
 // on no other page.
-func (binder) Upload(_ context.Context, integration string, step wire.PlanStep) (string,
-	*wire.PlanBrowserIdentity, bool) {
+func (binder) Upload(_ context.Context, integration string, step wire.PlanStep) (
+	plan.FileTarget, bool) {
 	if step.Open == nil || step.Open.Screen != "integration-agent-action" ||
 		!strings.Contains(step.Open.Href, "/"+integration+"?") || !strings.HasSuffix(step.Open.Href, "do=identity") {
-		return "", nil, false
+		return plan.FileTarget{}, false
 	}
-	return "", &wire.PlanBrowserIdentity{Seat: "sre", Agent: "Site Reliability Engineer",
-		Lane: integration, LaneName: integration}, true
+	return plan.FileTarget{Identity: &wire.PlanBrowserIdentity{Seat: "sre", Agent: "Site Reliability Engineer",
+		Lane: integration, LaneName: integration}}, true
 }
 
 func (binder) Available(kind wire.PlanStepKind) error {
@@ -509,14 +509,15 @@ func (seatBinder) InApp(_ context.Context, open map[string]any) (*wire.Link, err
 		Href: "#/company/integrations/github?tab=agents&seat=" + handle + "&do=identity"}, nil
 }
 
-func (seatBinder) Upload(_ context.Context, integration string, step wire.PlanStep) (string,
-	*wire.PlanBrowserIdentity, bool) {
+func (seatBinder) Upload(_ context.Context, integration string, step wire.PlanStep) (
+	plan.FileTarget, bool) {
 	_, seat, ok := strings.Cut(step.Open.Href, "seat=")
 	if !ok {
-		return "", nil, false
+		return plan.FileTarget{}, false
 	}
 	seat, _, _ = strings.Cut(seat, "&")
-	return "", &wire.PlanBrowserIdentity{Seat: seat, Agent: seat, Lane: integration, LaneName: integration}, true
+	return plan.FileTarget{Identity: &wire.PlanBrowserIdentity{Seat: seat, Agent: seat, Lane: integration,
+		LaneName: integration}}, true
 }
 
 // A REORDER THAT RE-POINTS A KEY IS A CHANGE: a browser step's file goes to

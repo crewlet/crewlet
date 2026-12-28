@@ -44,8 +44,9 @@
 //     lists, compared as the file wrote it. A setting may be part of a host as
 //     a closed choice, as one label of a name the definition finishes itself,
 //     or as a whole address a person gave ([reader.settleHost]), and what fills
-//     a place in an address never adds to it ([Template.Address]). A [Page] is
-//     sent nothing, so its host need not be listed, and is held to the same.
+//     a place in an address never adds to it ([Template.Address]). The engine sends
+//     a [Page] nothing, so its host need not be listed, and is held to the same. A
+//     person on a [Trip] is led to a host of either.
 //   - ASK FOR WHAT IT DOES NOT USE. A setting, a host, an auth or a person's
 //     account that nothing uses is refused, because the page that asks a person
 //     to agree lists them.
@@ -66,9 +67,10 @@
 // No rule here can know what a vendor does with a request: whether it only looks
 // ([Request.Writes], for a program's tool), and whether it spends money, is read by
 // customers or manages the account, so that an administrator has to allow it
-// ([Tool.Asks]). A program says that of each call, up to what its tool's asks names.
-// Whoever installs a module is told both of every tool
-// (internal/module/asks), and again where an update changes either.
+// ([Tool.Asks]). A program says that of each call, up to what its tool's asks names, and
+// what one that spends adds to a day: the engine holds that figure to the company's limits
+// ([Spend]) and has no other. Whoever installs a module is told what every tool may do
+// (internal/module/asks), and again where an update changes it.
 //
 // # Who is who is the company's to say
 //

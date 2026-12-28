@@ -39,7 +39,7 @@ func recorded(t *testing.T, r coord.NodeStatusRecord) coord.NodeStatusRecord {
 // wireOf is r as a peer's decoder first meets it: its own row's JSON object,
 // with every other row's object beside it as a part of its own, "mcp" and
 // "models" each a list of their rows (their name under "server" and "key", as
-// their key files it), "growth", "machine", "box_pods", "errors" and "alarms".
+// their key files it), "growth", "machine", "box_pods", "errors", "alarms" and "mail".
 func wireOf(t *testing.T, r coord.NodeStatusRecord) map[string]any {
 	t.Helper()
 	rows, err := r.Rows()
@@ -65,7 +65,8 @@ func wireOf(t *testing.T, r coord.NodeStatusRecord) map[string]any {
 		case coord.NodeStatusGrowth:
 			delete(obj, "epoch")
 			out["growth"] = obj
-		case coord.NodeStatusMachine, coord.NodeStatusBoxPods, coord.NodeStatusErrors, coord.NodeStatusAlarms:
+		case coord.NodeStatusMachine, coord.NodeStatusBoxPods, coord.NodeStatusErrors, coord.NodeStatusAlarms,
+			coord.NodeStatusMail:
 			delete(obj, "epoch")
 			maps.Copy(out, obj)
 		}
@@ -124,6 +125,8 @@ func decoded(t *testing.T, wire map[string]any) coord.NodeStatusRecord {
 			row(coord.NodeStatusErrors, "", map[string]any{key: value})
 		case "alarms":
 			row(coord.NodeStatusAlarms, "", map[string]any{key: value})
+		case "mail":
+			row(coord.NodeStatusMail, "", map[string]any{key: value})
 		default:
 			own[key] = value
 		}
@@ -275,6 +278,34 @@ func TestAStatusRecordCarriesItsBackupSchedule(t *testing.T) {
 	}
 	if got := decoded(t, map[string]any{"epoch": 2, "backups": "off"}); got.Backups != nil {
 		t.Errorf("a part that is no map reads as %+v, want no schedule", got.Backups)
+	}
+}
+
+// A NODE SAYS ITS PART IN EMAIL ALSO WHERE THAT IS NOTHING, since a record without one is
+// a build that knows nothing of email, and a mail server must tell the two apart: read back
+// as written, a mail server's tests in their order, and a part that is none read as no part.
+//
+// Mutation: leave the row of a node that carries nothing off the wire.
+func TestAStatusRecordCarriesItsPartInEmailEvenWhereThatIsNothing(t *testing.T) {
+	t.Parallel()
+	at := time.Date(2026, 3, 11, 12, 0, 0, 891, time.UTC)
+	for name, m := range map[string]*coord.MailStatus{
+		"a node without email": {State: coord.MailOff},
+		"a mail server": {Carries: 1, State: coord.MailShut, Since: at, Address: "203.0.113.7", Tests: []coord.MailTest{
+			{Name: "port", Answer: coord.MailYes}, {Name: "builds", Answer: coord.MailCantTell, Said: "Node b says nothing yet."},
+			{Name: "dns", Answer: coord.MailNo, Said: "Add the MX entry."}}},
+		"a build that knows no email": nil,
+	} {
+		want := coord.NodeStatusRecord{Node: "n1", Epoch: 2, At: at, Mail: m}
+		if got := recorded(t, want); !reflect.DeepEqual(got, want) {
+			t.Errorf("%s: read back %+v, want %+v", name, got.Mail, m)
+		}
+		if _, sent := wireOf(t, want)["mail"]; sent != (m != nil) {
+			t.Errorf("%s: a part in email was written: %t", name, sent)
+		}
+	}
+	if got := decoded(t, map[string]any{"epoch": 2, "mail": "on"}); got.Mail != nil {
+		t.Errorf("a part that is no part reads as %+v, want none", got.Mail)
 	}
 }
 
@@ -865,14 +896,14 @@ func TestAStatusRecordCarriesWhatTheBoxesOnKubernetesUse(t *testing.T) {
 		pods coord.BoxPods
 		says string
 	}{
-		"every figure": {coord.BoxPods{At: at, Runs: 5, Checks: 1, Measured: 4, Cores: new(3.25),
+		"every figure": {coord.BoxPods{At: at, Runs: 5, Checks: 1, Questions: 2, Measured: 4, Cores: new(3.25),
 			Memory: new(int64(1<<53 + 1)), Quota: &coord.BoxQuota{Pods: &coord.QuotaTaken{Used: 6, Hard: 20},
 				RequestsMemory: &coord.QuotaTaken{Used: 6 << 30, Hard: 40 << 30}}},
-			`"runs":5,"checks":1,"measured":4,"cores":3.25,"memory_bytes":9007199254740993,"quota":{"pods":` +
+			`"runs":5,"checks":1,"questions":2,"measured":4,"cores":3.25,"memory_bytes":9007199254740993,"quota":{"pods":` +
 				`{"used":6,"hard":20},"requests_memory_bytes":{"used":6442450944,"hard":42949672960}}`},
-		"none measured, their quota not read": {coord.BoxPods{At: at, Runs: 2}, `"runs":2,"checks":0,"measured":0`},
+		"none measured, their quota not read": {coord.BoxPods{At: at, Runs: 2}, `"runs":2,"checks":0,"questions":0,"measured":0`},
 		"none open, in a namespace with no quota": {coord.BoxPods{At: at, Cores: new(0.0), Memory: new(int64(0)),
-			Quota: &coord.BoxQuota{}}, `"runs":0,"checks":0,"measured":0,"cores":0,"memory_bytes":0,"quota":{}`},
+			Quota: &coord.BoxQuota{}}, `"runs":0,"checks":0,"questions":0,"measured":0,"cores":0,"memory_bytes":0,"quota":{}`},
 	} {
 		want := coord.NodeStatusRecord{Node: "n1", Epoch: 2, At: at, BoxPods: &c.pods}
 		if got := recorded(t, want); !reflect.DeepEqual(got, want) {

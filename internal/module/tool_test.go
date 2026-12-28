@@ -17,7 +17,7 @@ const refund = `  refund:
     args:
       ticket: {about: The ticket}
       note: {about: What the customer reads, optional: true}
-    asks: {for: spend, to: "refund ticket {args.ticket}", final: true}
+    asks: {for: admin, to: "refund ticket {args.ticket}", final: true}
     post: "{company.url}/api/tickets/{args.ticket}/refunds"
     json: {note: "{args.note}"}
 `
@@ -31,7 +31,7 @@ func TestAToolSaysWhoHasItAndWhomItAsks(t *testing.T) {
 		t.Fatal(err)
 	}
 	tool, _ := d.Tool("refund")
-	if a := tool.Asks; a == nil || a.For != growth.ClassSpend || a.To.String() != "refund ticket {args.ticket}" || !a.Final {
+	if a := tool.Asks; a == nil || a.For != growth.ClassAdmin || a.To.String() != "refund ticket {args.ticket}" || !a.Final {
 		t.Errorf("it asks %+v", a)
 	}
 	for level, has := range map[string]bool{"": false, "read": false, "operate": true, "admin": true, "owner": false} {
@@ -62,7 +62,7 @@ func TestAToolSaysWhoHasItAndWhomItAsks(t *testing.T) {
 func TestAToolThatAsksWronglyIsRefused(t *testing.T) {
 	t.Parallel()
 	const (
-		asks = `    asks: {for: spend, to: "refund ticket {args.ticket}", final: true}` + "\n"
+		asks = `    asks: {for: admin, to: "refund ticket {args.ticket}", final: true}` + "\n"
 		post = "    post: \"{company.url}/api/tickets/{args.ticket}/refunds\"\n    json: {note: \"{args.note}\"}\n"
 	)
 	to := func(text string) []string { return []string{"refund ticket {args.ticket}", text} }
@@ -71,9 +71,9 @@ func TestAToolThatAsksWronglyIsRefused(t *testing.T) {
 		want    string
 	}{
 		"a level there is none of":      {[]string{"from: operate", "from: owner"}, `is from the level "owner" on, which is none of the levels`},
-		"a reason there is none of":     {[]string{"for: spend", "for: fun"}, `is "fun": choose "public", "spend" or "admin"`},
-		"no reason":                     {[]string{"for: spend, ", ""}, `asks needs "for"`},
-		"no question":                   {[]string{asks, "    asks: {for: spend}\n"}, `needs "to" in asks`},
+		"a reason there is none of":     {[]string{"for: admin", "for: fun"}, `is "fun": choose "public", "spend" or "admin"`},
+		"no reason":                     {[]string{"for: admin, ", ""}, `asks needs "for"`},
+		"no question":                   {[]string{asks, "    asks: {for: admin}\n"}, `needs "to" in asks`},
 		"a sentence":                    {to("refund ticket {args.ticket}."), `ends in "."`},
 		"a whole question":              {to("refund ticket {args.ticket}?"), `ends in "?"`},
 		"what may not be said":          {to("refund it with {args.note}"), "names {args.note}, which may have no value"},

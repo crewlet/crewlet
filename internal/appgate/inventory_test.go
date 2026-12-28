@@ -79,6 +79,7 @@ var stays = map[string]map[string]string{
 	},
 	"an address on the open web that is no integration": {
 		"internal/artifactupload/lint/allowlist.go": "cloudflare",
+		"internal/email/book/services.go":           "atlassian",
 		"internal/providers/llm/harness/doctor.go":  "cloudflare",
 	},
 	"where Claude Code gets a plugin from": {

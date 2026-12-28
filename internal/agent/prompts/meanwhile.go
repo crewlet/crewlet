@@ -5,6 +5,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/provenance"
 	"github.com/crewlet/crewlet/internal/words"
 )
@@ -159,6 +160,8 @@ func seatTurnFor(b provenance.Boundary, t SeatTurn) string {
 		return "For whom it worked is not recorded."
 	case "own":
 		return "It was your seat's own work."
+	case "outsider":
+		return "It worked for " + types.OutsiderSaid + "."
 	case "stranger":
 		return "It worked for somebody the company does not know."
 	case "seat", "credential":

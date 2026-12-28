@@ -73,7 +73,7 @@ func TestEverythingAModuleAsksForIsNamed(t *testing.T) {
 			{Name: "attach", About: "Attach a text file to an issue.", Writes: true}},
 		Checks: []asks.Check{{Name: "issue_state", About: "The state of an issue.", Said: "Issue {args.issue} is {state}."}},
 		Atlas:  []asks.AtlasPart{}, Owns: []string{},
-		Servers: []string{"tracker", "regional"}, Jobs: []asks.Job{},
+		Servers: []string{"tracker", "regional"}, Trips: []asks.Trip{}, Jobs: []asks.Job{},
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("asks for\n %+v\nwant\n %+v", got, want)
@@ -298,13 +298,71 @@ func TestAModuleThatEndsTokensIsAgreedToForIt(t *testing.T) {
 	}
 }
 
+// WHAT SOMEBODY IS SENT TO THE VENDOR FOR IS AGREED TO, since what they approve there an
+// agent works with: another trip is asked about anew, and another word for one isn't.
+func TestAModuleIsAgreedToForItsTrips(t *testing.T) {
+	t.Parallel()
+	read := func(edits ...string) asks.Asks {
+		t.Helper()
+		d, err := module.Parse([]byte(strings.NewReplacer(edits...).Replace(moduletest.Visits())))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return asks.Of(d)
+	}
+	create, approve := asks.Trip{Name: "create", Label: "Create the robot at Acme"}, asks.Trip{Name: "approve", Label: "Approve the robot at Acme"}
+	now := read()
+	if !slices.Equal(now.Trips, []asks.Trip{create, approve}) {
+		t.Errorf("asks for %+v", now.Trips)
+	}
+	if got := now.Beyond(read("      approve: {by: program, label: Approve the robot at Acme}\n", "")); !slices.Equal(got.Trips, []asks.Trip{approve}) || got.None() {
+		t.Errorf("one trip more asks for %+v", got)
+	}
+	if got := now.Beyond(read("Approve the robot at Acme", "Approve it")); !got.None() {
+		t.Errorf("another word for a trip asks for %+v", got)
+	}
+}
+
+// A MODULE WHOSE AGENTS MAY ASK TO SPEND IS AGREED TO FOR IT, once: by the first version with
+// a tool that does. Whoever sets the caps reads what account is meant.
+func TestAModuleThatSpendsIsAgreedToForIt(t *testing.T) {
+	t.Parallel()
+	of := func(file string) asks.Asks {
+		t.Helper()
+		d, err := module.Parse([]byte(file))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return asks.Of(d)
+	}
+	before, now := of(moduletest.Desk), of(moduletest.Budgets())
+	want := &asks.Spend{Label: "Ad account", Example: "act_1234567890", Note: "Acme Desk may spend more than a daily budget on a single day.",
+		Hint: vendortext.Of(vendortext.W("The number after "), vendortext.UI("act_"), vendortext.W(" in the address of the desk's ads."))}
+	if before.Spend != nil || !reflect.DeepEqual(now.Spend, want) {
+		t.Errorf("it asks for %+v, and the one that spends for %+v", before.Spend, now.Spend)
+	}
+	if more := now.Beyond(before); !reflect.DeepEqual(more.Spend, want) {
+		t.Errorf("an update that begins to spend asks for %+v", more)
+	}
+	if (asks.Asks{Spend: want}).None() {
+		t.Error("asking to spend is asking for nothing")
+	}
+	other := now
+	other.Spend = &asks.Spend{Label: "Billing account"}
+	for name, more := range map[string]asks.Asks{"no longer spends": before.Beyond(now), "says it otherwise": other.Beyond(now)} {
+		if !more.None() {
+			t.Errorf("an update that %s asks for %+v", name, more)
+		}
+	}
+}
+
 // A TOOL IS AGREED TO FOR WHO HAS IT AND WHO IS ASKED, and one that asks nobody any more,
 // or that agents of a lower level have now, is asked about anew.
 func TestAToolIsAgreedToForWhoIsAsked(t *testing.T) {
 	t.Parallel()
 	const (
-		asked  = "    asks: {for: spend, to: refund it}\n"
-		chosen = "    by: program\n    asks: {for: spend}\n"
+		asked  = "    asks: {for: admin, to: refund it}\n"
+		chosen = "    by: program\n    asks: {for: admin}\n"
 	)
 	version := func(from, rest string, changed ...string) asks.Asks {
 		t.Helper()

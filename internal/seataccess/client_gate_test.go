@@ -27,6 +27,7 @@ func TestTheDashboardReadsAccessAsTheEngineWritesIt(t *testing.T) {
 	}{
 		{"AccessAnswer", reflect.TypeFor[seataccess.Answer]()},
 		{"AccessOptions", reflect.TypeFor[seataccess.Options]()},
+		{"GrowthBilledAccount", reflect.TypeFor[seataccess.SpendAccount]()},
 		{"AccessLevel", reflect.TypeFor[seataccess.Level]()},
 		{"AccessPermission", reflect.TypeFor[seataccess.PermissionSpec]()},
 		{"AccessSeat", reflect.TypeFor[seataccess.SeatAnswer]()},
@@ -55,6 +56,7 @@ func TestTheDashboardReadsAccessAsTheEngineWritesIt(t *testing.T) {
 		{"AccessStep", reflect.TypeFor[seataccess.Step]()},
 		{"AccessStepOutcome", reflect.TypeFor[seataccess.StepOutcome]()},
 		{"AccessFailure", reflect.TypeFor[seataccess.Failure]()},
+		{"AccessTrip", reflect.TypeFor[seataccess.Trip]()},
 		{"AccessSync", reflect.TypeFor[seataccess.SyncResult]()},
 		{"AccessDraftRequest", reflect.TypeFor[seataccess.Draft]()},
 		{"AccessPlanAnswer", reflect.TypeFor[seataccess.PlanAnswer]()},

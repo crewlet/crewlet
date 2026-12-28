@@ -48,7 +48,8 @@ var planned = append([]growth.Class{growth.ClassOperate}, module.Asks...)
 // Plan is what a call would change, and the requests that change it.
 //
 // WHOEVER ALLOWS IT ALLOWS ALL OF IT BUT ITS NOTES. It is asked for again before
-// anything is sent, and where a word of it is another by then, nothing is.
+// anything is sent, and where a word of it is another by then, nothing is. Its money may
+// add less by then, and never more (internal/module/plan).
 type Plan struct {
 	// Class is why somebody has to be asked, and [growth.ClassOperate] where nobody has.
 	Class growth.Class `json:"class"`
@@ -64,6 +65,9 @@ type Plan struct {
 	// connection's own. Target is the id of the one thing it changes there.
 	Account PlanAccount `json:"account"`
 	Target  string      `json:"target"`
+
+	// Money is there for the class spend, and for no other.
+	Money *PlanMoney `json:"money"`
 
 	// Changes are what an administrator reads, and Notes what they should know besides.
 	Changes []PlanChange `json:"changes"`
@@ -170,6 +174,10 @@ func (a *Asker) Plan(ctx context.Context, agent string, t *module.Tool, args map
 	}
 	if p.Class.Rank() > t.Asks.For.Rank() {
 		return nil, &Above{Class: p.Class, Most: t.Asks.For}
+	}
+	// AFTER WHAT IS ANOTHER TOOL'S TO ASK: that is no fault of the program's.
+	if err = p.judgeMoney(a.Definition); err != nil {
+		return nil, a.fault(host.Broke, "its answer to %q %v", DoPlan, err)
 	}
 	c, sent := &calls{asker: a, do: DoPlan, may: may}, 0
 	for i := range p.Writes {

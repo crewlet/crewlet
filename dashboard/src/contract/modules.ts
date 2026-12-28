@@ -44,6 +44,18 @@ export interface ModulePeople {
   mention: string;
 }
 
+/** The account at the app that is billed for what agents ask to spend, which the company caps. */
+export interface ModuleSpend {
+  /** What the app calls one. */
+  label: string;
+  /** Where a person finds it. */
+  hint: VendorTextPart[];
+  /** One nobody has. */
+  example: string;
+  /** What to know of how the app spends, empty for nothing. */
+  note: string;
+}
+
 /** One thing that wakes agents: what happened, and what else each reads with it. */
 interface ModuleEvent {
   did: string;
@@ -87,10 +99,16 @@ interface ModuleAtlasPart {
   as: string;
 }
 
+/** One way a person is sent to the app and back, by what its button says. */
+interface ModuleTrip {
+  name: string;
+  label: string;
+}
+
 /** What a version of a module asks of the company that installs it. */
 export interface ModuleAsks {
   hosts: string[];
-  /** The hosts of the vendor's pages people are sent to. Nothing is sent there. */
+  /** The hosts of the vendor's pages people are sent to. The engine sends nothing there. */
   links: string[];
   secrets: ModuleSecret[];
   /** What each person is asked for, null for nothing. */
@@ -111,6 +129,10 @@ export interface ModuleAsks {
   accounts: boolean;
   /** What an agent signs in with is ended there once it is turned off or gets another. */
   ends: boolean;
+  /** What a person is sent there for, to approve what an agent then works with. */
+  trips: ModuleTrip[];
+  /** What agents may ask to spend there, null for nothing. */
+  spend: ModuleSpend | null;
   /** What the engine takes its word on. */
   jobs: ModuleJob[];
 }
@@ -165,6 +187,7 @@ export interface ModuleAnswer {
   connection: string;
   /** The handle of the agent whose answer it is, empty for the company's own. */
   agent: string;
+  /** Empty for the connection's spending caps, which stand under its `spend`. */
   setting: string;
   label: string;
 }

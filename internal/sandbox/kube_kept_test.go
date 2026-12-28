@@ -16,7 +16,6 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/watch"
-	"k8s.io/client-go/kubernetes/fake"
 	k8stesting "k8s.io/client-go/testing"
 
 	"github.com/crewlet/crewlet/internal/configplane"
@@ -655,7 +654,7 @@ func TestAKeptHomeOutlastsAnAPIServerAwayForAMoment(t *testing.T) {
 
 // onceWatchedAgain runs do on a pod watched once no call is left to fail.
 func onceWatchedAgain(f *kubeFixture, do func(pod string)) {
-	f.cluster.API().Core.(*fake.Clientset).PrependWatchReactor("pods",
+	f.cluster.Clientset().PrependWatchReactor("pods",
 		func(action k8stesting.Action) (bool, watch.Interface, error) {
 			if pod, ok := action.(k8stesting.WatchAction).GetWatchRestrictions().Fields.
 				RequiresExactMatch("metadata.name"); ok && f.cluster.Failing() == 0 {
@@ -714,7 +713,7 @@ func TestATakeAsksAnAPIServerAgainOnlyWhileItMayAnswer(t *testing.T) {
 		homes := f.homes(t, "f1eet/node-1")
 		_, record := keepOne(t, f, homes)
 		var made atomic.Int32
-		f.cluster.API().Core.(*fake.Clientset).PrependReactor("create", "pods",
+		f.cluster.Clientset().PrependReactor("create", "pods",
 			func(a k8stesting.Action) (bool, runtime.Object, error) {
 				made.Add(1)
 				return true, nil, apierrors.NewForbidden(a.GetResource().GroupResource(), "", errors.New("refused"))
@@ -735,7 +734,7 @@ func TestATakeAsksAnAPIServerAgainOnlyWhileItMayAnswer(t *testing.T) {
 		}
 		ctx, stop := context.WithCancel(t.Context())
 		var made atomic.Int32
-		f.cluster.API().Core.(*fake.Clientset).PrependReactor("create", "pods",
+		f.cluster.Clientset().PrependReactor("create", "pods",
 			func(a k8stesting.Action) (bool, runtime.Object, error) {
 				stop()
 				if made.Add(1) > 1 { // which ends the take, for the count to say why
@@ -769,7 +768,7 @@ func TestALaunchLeavesAHomeItsTurnsLaterLaunchHas(t *testing.T) {
 	later, _ := f.cluster.Pod("later")
 	owned := []metav1.OwnerReference{{APIVersion: "v1", Kind: "Pod", Name: later.Name, UID: later.UID}}
 	var once atomic.Bool
-	f.cluster.API().Core.(*fake.Clientset).PrependReactor("update", "persistentvolumeclaims",
+	f.cluster.Clientset().PrependReactor("update", "persistentvolumeclaims",
 		func(action k8stesting.Action) (bool, runtime.Object, error) {
 			pvc, ok := action.(k8stesting.UpdateAction).GetObject().(*corev1.PersistentVolumeClaim)
 			if ok && len(pvc.OwnerReferences) > 0 && once.CompareAndSwap(false, true) {
@@ -825,7 +824,7 @@ func TestAKeptHomeGoesToTheNewestLeasesLaunch(t *testing.T) {
 	// onFirstOwn runs do as the first write giving the claim an owner goes out.
 	onFirstOwn := func(f *kubeFixture, do func()) {
 		var once atomic.Bool
-		f.cluster.API().Core.(*fake.Clientset).PrependReactor("update", "persistentvolumeclaims",
+		f.cluster.Clientset().PrependReactor("update", "persistentvolumeclaims",
 			func(action k8stesting.Action) (bool, runtime.Object, error) {
 				pvc, ok := action.(k8stesting.UpdateAction).GetObject().(*corev1.PersistentVolumeClaim)
 				if ok && len(pvc.OwnerReferences) > 0 && once.CompareAndSwap(false, true) {
@@ -1061,7 +1060,7 @@ func TestATakeWhoseStartFailsLeavesNoPodOnItsHome(t *testing.T) {
 			f := newKeptKube(t)
 			homes := f.homes(t, "f1eet/node-1")
 			_, record := keepOne(t, f, homes)
-			f.cluster.API().Core.(*fake.Clientset).PrependReactor("*", "*",
+			f.cluster.Clientset().PrependReactor("*", "*",
 				func(a k8stesting.Action) (bool, runtime.Object, error) {
 					if refuse(a) {
 						return true, nil, apierrors.NewForbidden(a.GetResource().GroupResource(), "", errors.New("refused"))
@@ -1192,7 +1191,7 @@ func TestAClaimWriteAControllerRacesIsWrittenAgain(t *testing.T) {
 	t.Parallel()
 	f := newKeptKube(t)
 	var raced atomic.Bool
-	f.cluster.API().Core.(*fake.Clientset).PrependReactor("update", "persistentvolumeclaims",
+	f.cluster.Clientset().PrependReactor("update", "persistentvolumeclaims",
 		func(action k8stesting.Action) (bool, runtime.Object, error) {
 			if pvc, ok := action.(k8stesting.UpdateAction).GetObject().(*corev1.PersistentVolumeClaim); ok &&
 				raced.CompareAndSwap(false, true) {
@@ -1226,7 +1225,7 @@ func TestAClaimDeleteAControllerRacesIsJudgedAgain(t *testing.T) {
 	homes := f.homes(t, "f1eet/node-1")
 	_, kept := keepOne(t, f, homes)
 	var raced atomic.Bool
-	f.cluster.API().Core.(*fake.Clientset).PrependReactor("delete", "persistentvolumeclaims",
+	f.cluster.Clientset().PrependReactor("delete", "persistentvolumeclaims",
 		func(action k8stesting.Action) (bool, runtime.Object, error) {
 			if raced.CompareAndSwap(false, true) {
 				f.cluster.SetClaim(action.(k8stesting.DeleteAction).GetName(), func(c *corev1.PersistentVolumeClaim) {

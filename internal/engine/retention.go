@@ -8,14 +8,18 @@ import (
 	"sync"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/accessdomain"
+	"github.com/crewlet/crewlet/internal/advisordomain"
 	"github.com/crewlet/crewlet/internal/artifactdata"
 	"github.com/crewlet/crewlet/internal/artifactsdomain"
 	"github.com/crewlet/crewlet/internal/assistantdomain"
+	"github.com/crewlet/crewlet/internal/atlasdomain"
 	"github.com/crewlet/crewlet/internal/changefeed"
 	"github.com/crewlet/crewlet/internal/chatlet"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/doclet"
+	"github.com/crewlet/crewlet/internal/emaildomain"
 	"github.com/crewlet/crewlet/internal/executordomain"
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/gitlet"
@@ -1632,6 +1636,10 @@ var (
 	_ evictionLister = chatlet.Domain{}
 	_ evictionLister = executordomain.Domain{}
 	_ evictionLister = gitlet.Domain{}
+	_ evictionLister = accessdomain.Domain{}
+	_ evictionLister = atlasdomain.Domain{}
+	_ evictionLister = advisordomain.Domain{}
+	_ evictionLister = emaildomain.Domain{}
 
 	// AND EVERY ONE READS ITS GATE RECORDS OFF THE LOG — an eviction and the
 	// readmission that lifts it — which [checkRegister] refuses a registered
@@ -1645,6 +1653,10 @@ var (
 	_ statelog.EvictionProbe = chatlet.Domain{}
 	_ statelog.EvictionProbe = executordomain.Domain{}
 	_ statelog.EvictionProbe = gitlet.Domain{}
+	_ statelog.EvictionProbe = accessdomain.Domain{}
+	_ statelog.EvictionProbe = atlasdomain.Domain{}
+	_ statelog.EvictionProbe = advisordomain.Domain{}
+	_ statelog.EvictionProbe = emaildomain.Domain{}
 )
 
 // tombstones is every eviction this node has applied for one domain's log.

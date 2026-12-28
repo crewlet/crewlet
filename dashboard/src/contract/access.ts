@@ -19,6 +19,7 @@
  * here. GitHub has no levels; a seat holds GitHub App permissions.
  */
 
+import type { GrowthBilledAccount } from "./growth.ts";
 import type { SetupVerdict } from "./setup.ts";
 import type { VendorTextPart } from "./vendortext.ts";
 
@@ -244,6 +245,10 @@ export interface AccessOptions {
   grant_whole?: string;
   /** Where a grant on the whole connection applies ("the account", "the Organization"). */
   grant_account?: string;
+  /** Every account whose spending the company may cap, where agents may ask to spend. */
+  spend_accounts?: GrowthBilledAccount[];
+  /** Why those accounts could not be listed, in whole sentences; absent where they were. */
+  spend_unlisted?: string;
   /** When this offer was read from the vendor; absent where it was not read. */
   read_at?: string;
 }
@@ -369,6 +374,15 @@ interface AccessFailure {
   remedy: string;
   actor: AccessActor;
   action_url?: string;
+  /** The way a person sets out on for it, in place of `action_url`. */
+  trip?: AccessTrip;
+}
+
+/** A way to the vendor and back, whose address is made for whoever presses its button. */
+interface AccessTrip {
+  name: string;
+  /** The button's words. */
+  label: string;
 }
 
 interface AccessSync {

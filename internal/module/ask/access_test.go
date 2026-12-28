@@ -68,12 +68,22 @@ func TestAProgramIsToldWhoHasWhatAndWhoShould(t *testing.T) {
 	same(t, "the options' question", asked, `{"do":"options","until":"2026-12-27T05:01:00Z",`+base+`}`)
 
 	b.program[string(DoChange)] = says(`{}`, &asked)
-	if _, err := b.Change(t.Context(), ChangeQuestion{Change: "create", Step: 1, Steps: 2, Agent: ada(),
-		Have: &Seen{There: true, ID: "r-1"}, Before: []Before{{ID: "r-1", Made: "t-0"}}}, new(vault).keep); err != nil {
-		t.Fatal(err)
+	change := func() {
+		t.Helper()
+		if _, err := b.Change(t.Context(), ChangeQuestion{Change: "create", Step: 1, Steps: 2, Agent: ada(),
+			Have: &Seen{There: true, ID: "r-1"}, Before: []Before{{ID: "r-1", Made: "t-0"}}}, new(vault).keep); err != nil {
+			t.Fatal(err)
+		}
 	}
-	same(t, "a change's question", asked, `{"do":"change","until":"2026-12-27T05:01:00Z",`+base+`,"change":"create","step":1,"steps":2,"agent":`+isAda+`,
-		"have":{"there":true,"id":"r-1"},"before":[{"id":"r-1","made":"t-0"}]}`)
+	const said = `"change":"create","step":1,"steps":2,"agent":` + isAda + `,"have":{"there":true,"id":"r-1"},"before":[{"id":"r-1","made":"t-0"}]}`
+	change()
+	same(t, "a change's question", asked, `{"do":"change","until":"2026-12-27T05:01:00Z",`+base+`,`+said)
+	b.Addresses = func(agent string) Addresses {
+		return Addresses{Webhook: "https://crewlet.example.com/webhooks/meter_eu/" + agent}
+	}
+	change()
+	same(t, "a change's question, where agents are sent events", asked, `{"do":"change","until":"2026-12-27T05:01:00Z",`+base+`,
+		"webhook":"https://crewlet.example.com/webhooks/meter_eu/ada",`+said)
 }
 
 // TestOneAgentsWrongAnswerIsItsOwn holds that nothing said of one agent costs another
@@ -297,7 +307,8 @@ func TestOnlyAChangeChangesAnAccount(t *testing.T) {
 // TestACredentialTheVendorDoesNotGiveIsItsNo holds what a program hears of a request whose
 // credential the vendor gives out for a while, and now says no to: one that is not taken, with
 // the vendor's words but for the secrets in them, and no failure that would end its run. WHILE A CHANGE OF THE AGENT IS
-// STILL BEING APPLIED the no says nothing yet, and nothing of its account is written down by it.
+// STILL BEING APPLIED the no says nothing yet: nothing of its account is written down by it, and nothing that somebody
+// is back with is given up for it.
 func TestACredentialTheVendorDoesNotGiveIsItsNo(t *testing.T) {
 	const kept, own = "secret: true, by: program}\n", "  agent:\n    headers: {Authorization: \"Bearer {agent.token}\"}\n"
 	if strings.Count(moduletest.Robots, kept) != 1 || strings.Count(moduletest.Robots, own) != 1 {
@@ -306,13 +317,15 @@ func TestACredentialTheVendorDoesNotGiveIsItsNo(t *testing.T) {
 	file := []byte(strings.NewReplacer(
 		kept, kept+"    pass: {secret: true, issued: {post: "+robots+"/passes, as: app, value: pass, expires: ends}}\n",
 		own, strings.Replace(own, "agent:", "app:", 1)+strings.Replace(own, "agent.token", "agent.pass", 1),
-	).Replace(moduletest.Robots) + "answers: {says: message}\ntools: {runs: {about: What it runs now., by: program, writes: false}}\n")
+	).Replace(moduletest.Visits()) + "answers: {says: message}\ntools: {runs: {about: What it runs now., by: program, writes: false}}\n")
 	for do, ask := range map[Do]func(b *bench) error{
 		DoTool:     func(b *bench) error { return second(b.Tool(t.Context(), "ada", &b.Definition.Tools[0], nil)) },
 		DoAccounts: func(b *bench) error { return second(b.Accounts(t.Context(), []Member{ada()})) },
 		DoChange: func(b *bench) error {
 			return second(b.Change(t.Context(), ChangeQuestion{Change: "mint", Steps: 1, Agent: ada()}, new(vault).keep))
 		},
+		DoTrip:     func(b *bench) error { return second(b.Trip(t.Context(), "approve", ada(), tripState)) },
+		DoTripBack: func(b *bench) error { return second(b.TripBack(t.Context(), "approve", ada(), nil, new(vault).keep)) },
 	} {
 		for _, settling := range []bool{false, true} {
 			b := benchOf(t, file)
@@ -331,7 +344,7 @@ func TestACredentialTheVendorDoesNotGiveIsItsNo(t *testing.T) {
 			if asked := b.requests(); asked != "POST "+robots+"/passes Bearer the-token-of-ada" {
 				t.Errorf("%s: the vendor got %s", do, asked)
 			}
-			if settling && do != DoTool {
+			if settling && do != DoTool && do != DoTrip {
 				if _, ok := errors.AsType[protocol.Failure](none); !ok {
 					t.Errorf("%s: a no that says nothing yet is heard as %+v, %v", do, got, none)
 				}

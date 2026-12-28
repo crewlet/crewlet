@@ -45,6 +45,12 @@ const ReviewHeader = "\n## REVIEW phase" +
 	"Told: `done`, since their reply starts a new turn. If no reply would finish it: `failed`. " +
 	"Whoever started the turn is still owed a reply where they asked, if only to say who it waits on."
 
+// reviewAsksNobody is the rule on being blocked in a turn that asks nobody, in place of
+// telling whoever decides: an agent that did as its own prompt says (BuildEscalationSection)
+// is else sent back to ask, and refused again.
+const reviewAsksNobody = "\n- An email started this work, so nobody is asked in it, whatever the rule on blocked " +
+	"work says: a step left undone for a person's word, named in the report with whose decision it is, is `done`."
+
 // ReviewInput is the evidence the reviewer judges against: what the round
 // produced, assembled once when the Review phase starts, so it is fixed for
 // that phase's rounds (the prefix cache) and differs between a turn's rounds.
@@ -113,6 +119,10 @@ type ReviewInput struct {
 	// sorted: the servers the work under review could reach, which the
 	// catalogue's server triggers are matched against (see [Surface]).
 	MCPServers []string
+
+	// AsksNobody says the turn puts no question to a person, as its executor
+	// was told ([ExecutorInput.AsksNobody]).
+	AsksNobody bool
 }
 
 // ReviewLateCall is the words the reviewer's log ends a late call's line with
@@ -136,7 +146,11 @@ const ReviewLateCall = "(made once, by an earlier run of this task, replaced bef
 func BuildReview(seat Seat, in ReviewInput) Prompt {
 	b := NewBuilder("\n")
 	b.Lead("identity", "Identity", BuildIdentityLine(seat))
-	b.Heading("review_phase", ReviewHeader)
+	header := ReviewHeader
+	if in.AsksNobody {
+		header += reviewAsksNobody
+	}
+	b.Heading("review_phase", header)
 	b.Heading("tool_skills", skillCatalogue(in.Skills, Surface{MCPServers: in.MCPServers})...)
 	// Evidence runs oldest-first, so the turn reads as one timeline.
 	if in.EarlierIterations != "" {

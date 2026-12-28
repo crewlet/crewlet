@@ -137,6 +137,10 @@ func (m assistantModels) ReadsImages() bool {
 	return ok && r.ReadsImages()
 }
 
+// Expect has a box in the cluster made for the question that is on its way, where the model's
+// runs are given theirs there (questionpods.go). Nothing else that a run needs takes as long.
+func (m assistantModels) Expect() { m.e.questionPods.expect() }
+
 // Searches reports whether `assistant.model` has a search run on this node.
 func (m assistantModels) Searches() bool { return m.e.CanResearchSearch() }
 

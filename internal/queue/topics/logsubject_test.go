@@ -26,6 +26,7 @@ func everyLogPrefix() []string {
 		topics.AccessLogPrefix,
 		topics.AtlasLogPrefix,
 		topics.AdvisorLogPrefix,
+		topics.EmailLogPrefix,
 	}
 }
 
@@ -181,6 +182,10 @@ func TestTheLogsBuildersAreThePrefixRelativeGrammar(t *testing.T) {
 			topics.LogSubject(topics.AdvisorLogPrefix, tc.kind, tc.id); got != want {
 			t.Errorf("the advisor log names (%q, %q) %q and the grammar %q", tc.kind, tc.id, got, want)
 		}
+		if got, want := topics.EmailLogSubject(tc.kind, tc.id),
+			topics.LogSubject(topics.EmailLogPrefix, tc.kind, tc.id); got != want {
+			t.Errorf("the email log names (%q, %q) %q and the grammar %q", tc.kind, tc.id, got, want)
+		}
 		if got, want := topics.ExecutorLogSubject(tc.kind, tc.id),
 			topics.LogSubject(topics.ExecutorLogPrefix, tc.kind, tc.id); got != want {
 			t.Errorf("the executor log names (%q, %q) %q and the grammar %q", tc.kind, tc.id, got, want)
@@ -263,6 +268,8 @@ func TestEachStateLogIsNamedAsItAlwaysHasBeen(t *testing.T) {
 			topics.AccessLogWildcard, "CREWLET_ACCESS_LOG", "crewlet.access.log"},
 		{"code", topics.CodeLogStream, topics.CodeLogPrefix, topics.CodeLogWildcard,
 			"CREWLET_CODE_LOG", "crewlet.code.log"},
+		{"email", topics.EmailLogStream, topics.EmailLogPrefix, topics.EmailLogWildcard,
+			"CREWLET_EMAIL_LOG", "crewlet.email.log"},
 	} {
 		if tc.stream != tc.wantStream || tc.prefix != tc.wantPrefix ||
 			tc.wildcard != tc.wantPrefix+".>" {

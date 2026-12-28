@@ -1,7 +1,8 @@
 // A MODULE'S CONNECTION, LAID OUT on a wide screen, a tablet and a phone in
-// light and dark: its form, what is left at its app with the secret shown, and
-// the name of another account, none of it running out sideways.
-import { cleanup, fireEvent, screen } from "@testing-library/react";
+// light and dark: its form, what is left at its app with the secret shown, the
+// name of another account and the caps on its agents' spending, none of it
+// running out sideways.
+import { cleanup, fireEvent, screen, within } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import { page } from "vitest/browser";
 import { useRoute } from "~/app/router.tsx";
@@ -10,6 +11,7 @@ import { engineAnswer, mountSettings, stubEngine } from "~/test/settingsScreen.t
 import { Integrations } from "./Directory.tsx";
 import {
   DESK,
+  SPENDING_DESK,
   connectedAs,
   deskAccess,
   deskSetup,
@@ -26,11 +28,28 @@ const AGENTS: Standings = { cto: "off", dev: "waiting", qa: "on" };
 
 const LONG = "a-made-up-secret-that-no-phone-shows-on-one-line-of-its-screen-".repeat(3);
 
-function open(hash: string, connected: readonly string[]) {
+// AN AGENCY'S ACCOUNTS, two of them with caps and all with names a phone breaks.
+const ACCOUNTS = Array.from({ length: 30 }, (_, n) => ({
+  id: `act_10000000000000000${String(n).padStart(2, "0")}`,
+  name: `Client ${n} for a longer-than-usual-name-of-a-company-and-its-second-brand GmbH`,
+  currency: "EUR",
+}));
+const CAPPED = ACCOUNTS.slice(0, 2).map((a) => ({
+  account: a.id,
+  currency: "EUR",
+  per_change: "50000.00",
+  daily: "1500000.00",
+}));
+
+function open(hash: string, connected: readonly string[], module = DESK) {
   stubEngine((call) => {
     const [path] = call.path.split("?");
     if (path === "/modules") {
-      return engineAnswer({ modules: [{ ...DESK, connections: connected }] }, 200);
+      return engineAnswer({ modules: [{ ...module, connections: connected }] }, 200);
+    }
+    if (path === "/config") {
+      const document = { integrations: { desk: { spend: { accounts: CAPPED } } } };
+      return engineAnswer(document, 200, { ETag: '"r1"' });
     }
     if (path === "/setup/integrations") {
       const tools = [
@@ -39,7 +58,8 @@ function open(hash: string, connected: readonly string[]) {
       return engineAnswer({ tools, external_url: null }, 200);
     }
     if (path === "/setup/integrations/desk/access") {
-      return engineAnswer(deskAccess("desk", AGENTS), 200);
+      const offers = module === DESK ? undefined : { spend_accounts: ACCOUNTS };
+      return engineAnswer(deskAccess("desk", AGENTS, undefined, offers), 200);
     }
     if (path?.startsWith("/secrets/")) return engineAnswer({ value: LONG }, 200);
     return engineAnswer({}, 200);
@@ -82,5 +102,19 @@ test.each(SIZES)("at %ipx in %s nothing runs out sideways", async (width, theme)
   expect(overflowing(document.body)).toEqual([]);
   fireEvent.click(screen.getByRole("link", { name: "Set up: Dev" }));
   await screen.findByRole("button", { name: "Save" });
+  expect(overflowing(document.body)).toEqual([]);
+});
+
+test.each(SIZES)("at %ipx in %s the caps and their form fit", async (width, theme) => {
+  await page.viewport(width, 1000);
+  document.documentElement.setAttribute("data-theme", theme);
+  open("#/company/integrations/desk?tab=settings", ["desk"], SPENDING_DESK);
+  fireEvent.click(await screen.findByRole("button", { name: "Set spending caps" }));
+  const dialog = await screen.findByRole("dialog");
+  await within(dialog).findByRole("combobox", { name: "Find an account" });
+  expect(overflowing(document.body)).toEqual([]);
+  fireEvent.click(within(dialog).getAllByRole("option")[0]!);
+  fireEvent.click(within(dialog).getByRole("button", { name: "Another account" }));
+  await within(dialog).findByRole("textbox", { name: "Ad account" });
   expect(overflowing(document.body)).toEqual([]);
 });

@@ -150,6 +150,7 @@ import {
   renameConversation,
   recordRestore,
   restoreOf,
+  sayOpened,
   send,
   stop,
   stopTurn,
@@ -363,6 +364,15 @@ export function AskProvider({
   // than read from the frame's slow poll: a model signed in again since is
   // not refused, and one that went out since is said before the reader asks.
   useEffect(() => rereadViewer(), []);
+
+  // AND THE ENGINE IS TOLD THAT A QUESTION IS ON ITS WAY, where one may be asked: as the
+  // conversation is shown, and as the reader types after a pause.
+  const mayAsk = place.unavailable === null && place.model === null;
+  useEffect(() => {
+    if (!mayAsk) return undefined;
+    sayOpened();
+    return draft.subscribe(sayOpened);
+  }, [mayAsk, draft]);
 
   // A PAGE CHANGE PREPARED AGAINST THE SCREEN UNDER THE CONVERSATION is
   // stale once that screen moves; the screen says so on the bus.

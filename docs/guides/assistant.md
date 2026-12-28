@@ -104,7 +104,7 @@ The run is drawn inside the plan step, not as a question of yours, and reads as 
 
 **The plan adjusts itself to what a run finds.** A run of a plan Ask Crewlet composed is told the rest of the plan, and when the page shows something the plan did not know, it changes the plan before it ends its step: it drops a later step that is no longer needed, changes one that must do something else, or adds one that is now needed. The card then says **Updated after:** and what the run found, and lists every step taken out since your choice, each with why. A run removes with no press only a step at the vendor that no check sees and that brings or takes no file, so the plan goes on by itself; a check, a change, a step in Crewlet or a step with a file is Crewlet's to decide, and finishes when its own check reads it done. A step the run adds or changes waits for your **Continue**, saying "Ask Crewlet added this step after …" (or changed), since your choice covered the plan as you saw it, and it is not counted done until you press, even where what it sets up already works. The run never changes its own step or one that already happened, and says a step is already so only after reading its page.
 
-A file the step downloads goes to the plan's step that takes it (the setup form's field, or an agent's identity sheet, as the engine reads that page, never as a step's words say). The app saves a copy to your Downloads as it arrives and says so in its browser area; it also **holds the file** for that step for thirty minutes, across a reload of the dashboard, which reads it again from the app when the step takes it. Ask Crewlet is told its name only, never its contents. On a step that is yours, its own button opens the form or sheet with the file in place, and you save it with that page's own button; another visit to that form or sheet never takes it. A plan you stop or switch to Walk me through it lets the file go, and you choose it from your Downloads. Where no desktop app answers within thirty seconds, Ask Crewlet guides you through the step in words instead, and one turn takes at most sixty browser calls.
+A file the step downloads goes to the plan's step that takes it (the setup form's field, a field of the form an installed integration has for the agent, or an agent's identity sheet, as the engine reads that page, never as a step's words say). The app saves a copy to your Downloads as it arrives and says so in its browser area; it also **holds the file** for that step for thirty minutes, across a reload of the dashboard, which reads it again from the app when the step takes it. Ask Crewlet is told its name only, never its contents. On a step that is yours, its own button opens the form or sheet with the file in place, and you save it with that page's own button; another visit to that form or sheet never takes it. A plan you stop or switch to Walk me through it lets the file go, and you choose it from your Downloads. Where no desktop app answers within thirty seconds, Ask Crewlet guides you through the step in words instead, and one turn takes at most sixty browser calls.
 
 **A site outside a plan** ([ADR-0187](../../adr/0187-ask-crewlet-may-use-the-persons-desktop-browser-on-a-site-they-allow-outside-a-plan-step.md)): asked from the desktop app to open or use a site ("open google.com"), Ask Crewlet asks to use it, and the app asks you in its own area: **Allow once**, **Always allow for this site** (remembered for this engine, and taken back under the app's Allowed sites), or no. Allowed, the site opens in the app's browser and Ask Crewlet works it under a plan step's rules, drawn in its answer the same way. Said no to, or left unanswered until the question closes, it does not ask again in that answer. Once it has read a page's text (or a vendor's answer), in this answer or in an earlier one it is shown, it asks only for a site your own words in the conversation name, never one only that text names (a file name such as `README.md` or `install.sh` names a site only written as an address, `https://install.sh`), and the app asks about it again even if you always allow it, with the whole address shown, since the text may have put data in it. It opens only an https page on a site named by its public name, never an address by number, a name on your own network or a reserved name, or Crewlet's own address however it is written (the dashboard's, the public listener's and the artifact origin's, every artifact's host included); the app then checks that the name leads to a public address. Outside the desktop app Ask Crewlet says that using a site needs the Crewlet desktop app.
 
@@ -156,24 +156,51 @@ Before switching, run the evaluation suites against the candidate (`crewlet assi
 
 ## Its box
 
-Where the model's entry has agents' runs made in containers, each of Ask Crewlet's answers is made in one too, with the harness's own shell and files ([what people see](../concepts/assistant.md#its-box), [ADR-3944](https://github.com/crewlet/crewlet/blob/main/adr/3944-ask-crewlet-works-in-a-box-of-its-own-closed-to-everything-but-its-model.md)). No setting turns it on. It takes:
+Where the model's entry has agents' runs made in containers or in a cluster's pods, each of Ask Crewlet's answers is made in one too, with the harness's own shell and files ([what people see](../concepts/assistant.md#its-box), [ADR-3944](https://github.com/crewlet/crewlet/blob/main/adr/3944-ask-crewlet-works-in-a-box-of-its-own-closed-to-everything-but-its-model.md)). No setting turns it on. It takes:
 
-- **An entry whose runs are in containers**, by its own `run_in: container` or the company's `default_run_in`. On `direct` a question, which anybody may ask, would have a shell on the engine's own machine, so there is no box. To keep your agents on `direct`, give Ask Crewlet an entry of its own with `run_in: container`; every node then needs Docker or Podman. An entry whose runs go to pods has no box either.
-- **An image that holds the harness itself**, the agents' own (`providers.sandbox.local.image`): what a setup step installs isn't in this box. The nodes that answer questions fetch the image as the company's settings take effect, and no question waits for that.
-- **512 MiB of a node's memory**, which it keeps for one such box ([Memory lines](../reference/memory.md)), so that a question doesn't wait behind the agents' runs. A second at the same time takes what the agents' boxes leave.
+- **An entry whose runs are in boxes**, by its own `run_in: container` or `run_in: kubernetes`, or by the company's `default_run_in`. On `direct` a question, which anybody may ask, would have a shell on the engine's own machine, so there is no box. To keep your agents on `direct`, give Ask Crewlet an entry of its own with `run_in: container`; every node then needs Docker or Podman.
+- **An image that holds the harness itself**, the agents' own (`providers.sandbox.local.image`, or `providers.sandbox.kubernetes.image`): what a setup step installs isn't in this box. For containers, the nodes that answer questions fetch it as the company's settings take effect, and no question waits for that.
+- **For a container, 512 MiB of a node's memory**, which it keeps for one such box ([Memory lines](../reference/memory.md)), so that a question doesn't wait behind the agents' runs. A second at the same time takes what the agents' boxes leave.
+- **For a pod, a key and a network policy** ([Its box in a cluster](#its-box-in-a-cluster)).
 
 Where one of these is missing, Ask Crewlet answers without a shell and is told why. A node's log says it as well:
 
 | Event | What happened |
 |---|---|
-| `assistant_box_not_made` | A box could not be made, and why. Answers on that entry do without one for a minute |
+| `assistant_box_not_made` | A box could not be made, and why. Answers on that entry, or every answer in a cluster, do without one for a minute |
 | `assistant_box_image_not_fetched` | The image could not be fetched. The next question tries again, once a minute has passed |
 | `node_assistant_memory_unreserved` | The node keeps no memory for a box, because it is too small, or because it started before Ask Crewlet had one and has yet to restart. A box then takes what the agents' boxes leave |
 | `assistant_answer_not_in_box` | A long answer did not reach the box as a file, so the model read its beginning alone, or none of one over 64 KB |
 
-**The box is closed.** It has no network, a read-only image, no capabilities and nothing of the machine's mounted, and it runs as a user without rights there. The engine carries what the harness says to its model's address and to the engine's tools, and nothing else. Of `run_args` it takes only how the machine runs a container (`--runtime`, `--platform`, `--user`, `--cgroup-parent`, `--cpus`, `--cpuset-cpus`), never a mount, a network or a variable.
+**The box is closed.** It has a read-only image, no capabilities and nothing of the machine's mounted, and it runs as a user without rights there. A container has no network, and a pod gets no work before it has [shown that nothing answers it](#its-box-in-a-cluster). The engine carries what the harness says to its model's address and to the engine's tools, and nothing else. Of `run_args` a container takes only how the machine runs a container (`--runtime`, `--platform`, `--user`, `--cgroup-parent`, `--cpus`, `--cpuset-cpus`), never a mount, a network or a variable.
 
 **What that leaves open.** The model's own vendor stays reachable, or there would be no answer: a model that was misled could send what it read to that vendor under another account. The box also holds what signs the harness in. The engine takes that out of everything the box says, as it is written, though not where the model encoded it.
+
+### Its box in a cluster
+
+With `run_in: kubernetes` the box is a pod in the boxes' namespace ([Kubernetes boxes](../concepts/code-sandbox.md#kubernetes-boxes), [ADR-3957](https://github.com/crewlet/crewlet/blob/main/adr/3957-ask-crewlets-pod-shows-that-it-is-closed-and-one-stands-ready.md)). It takes two things more:
+
+- **A key to sign in with** (`auth.mode: api-key` or `env`), as agents' runs there do: a login that a server keeps goes into no pod.
+- **A network policy that lets it reach nothing**, and a network plugin that enforces policies. The pods to select are labelled `crewlet.ai/box-for: question`. Policies add up, so the one that lets your agents' boxes out must not select these:
+
+```yaml
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: ask-crewlet
+  namespace: acme-box                 # providers.sandbox.kubernetes.namespace
+spec:
+  podSelector:
+    matchLabels:
+      crewlet.ai/box-for: question
+  policyTypes: [Ingress, Egress]      # and no rule that allows either
+```
+
+**The pod shows that the policy holds.** Some plugins close a new pod only a moment after its start, and without one that enforces policies nothing ever does. So a pod gets no work until it has tried, from inside, the cluster's API and name servers, the machine's metadata service, the engine and the model's address, and none has answered. It goes on trying every ten seconds, and once something answers the box is ended, with whatever runs in it.
+
+**One pod stands ready.** A pod takes two to three seconds to come up and show that it is closed, a container a fraction of one. So a node has one made as somebody opens Ask Crewlet or types in it, and keeps one ready after each question, until ten minutes have passed with neither. A question that comes before its pod is up waits for it, for five seconds at most: then the answer does without, and the next question finds it there. Each node keeps its own, so in a fleet the first question may reach a node that has none yet.
+
+**It takes its room from the boxes' quota.** Each asks for 250 millicores and 512 MiB there and counts in the [box seconds](../concepts/code-sandbox.md#counting-what-the-boxes-use). One that stands ready is given up within half a minute where the quota has no room left for an agent's box. An answer lasts no longer than `max_run_seconds` lets a pod.
 
 ## Instructions
 

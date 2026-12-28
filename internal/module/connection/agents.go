@@ -73,8 +73,11 @@ func (v vendor) forAgents() *module.Party {
 
 // sealedFields is each value kept sealed for an agent, with one it cannot do
 // without first: what its program makes, or what a person has to fill in.
+//
+// THE FIRST IS THE AGENT'S CREDENTIAL to the sync, which has the program revoke it for as
+// long as it is there. So one that a revoke deletes stands before any that is given out once.
 func (v vendor) sealedFields() []string {
-	var made, first, rest []string
+	var made, once, first, rest []string
 	for _, s := range v.forAgents().Settings {
 		switch {
 		case s.Kind != module.SettingSecret:
@@ -87,13 +90,15 @@ func (v vendor) sealedFields() []string {
 	for _, keep := range v.forAgents().Keeps {
 		switch {
 		case keep.Issued != nil:
-		case keep.Secret && keep.By == module.ByProgram:
+		case keep.Revocable():
 			made = append(made, keep.Name)
+		case keep.Brought():
+			once = append(once, keep.Name)
 		default:
 			rest = append(rest, keep.Name)
 		}
 	}
-	return slices.Concat(made, first, rest)
+	return slices.Concat(made, once, first, rest)
 }
 
 // allSealed is [vendor.sealedFields] and, last, what waits for the vendor to end it, which
@@ -260,6 +265,7 @@ func (v vendor) Open(_ context.Context, in seataccess.OpenInput) (seataccess.Ses
 		}
 		s.seal = seal
 	}
+	s.public = in.WebhookBase != ""
 	if reads, ok := in.Reads.(Reads); ok {
 		s.sender, s.asker, s.read = reads.Sender, reads.Asker, reads.Read
 		return s.opened(), nil
@@ -291,10 +297,14 @@ type session struct {
 	seal   Sealer // nil for a pass that only looks
 	now    time.Time
 
+	// public says that vendors can reach this deployment at an address of its own.
+	public bool
+
 	// offered is what the program said can be given, nil until it was asked, and
-	// unoffered why it won't say.
+	// unoffered why it won't say. nobody is that it looks as the agents, and none is on.
 	offered   *ask.OptionsAnswer
 	unoffered error
+	nobody    bool
 
 	// left is what an agent was found to still need, and said the vendor's
 	// words for refusing its credential: the step that waits says both.
@@ -335,8 +345,37 @@ func (v vendor) levelNamed(value string) string {
 	return value
 }
 
-// Findings is each agent's credential that ends soon ([seataccess.Reporter]).
-func (s *session) Findings() []integration.Finding { return s.ending }
+// Findings is each agent's credential that ends soon, and the agents without a webhook
+// ([seataccess.Reporter]).
+func (s *session) Findings() []integration.Finding { return slices.Concat(s.ending, s.unheard()) }
+
+// unheard tells of the agents whose accounts have no webhook. One comes with the account
+// ([module.Definition.Pasted]), so an account made before the vendor could reach this
+// deployment has none, and no later pass adds it.
+func (s *session) unheard() []integration.Finding {
+	hook := s.Module.Webhook
+	if !s.public || !hook.Has(module.AddressAgent) || s.Module.Pasted(module.AddressAgent) {
+		return nil // The company's own finding asks for an address, or the agent's form for the rest.
+	}
+	var without []string
+	for _, handle := range slices.Sorted(maps.Keys(s.looked)) {
+		_, held, err := s.Text(s.read, handle, hook.Proof.Secret[module.AddressAgent])
+		if s.On(handle) && !held && err == nil {
+			without = append(without, handle)
+		}
+	}
+	if len(without) == 0 {
+		return nil
+	}
+	app := s.Module.Title
+	return []integration.Finding{{
+		Kind: integration.FindingCoveragePartial, Subject: "webhooks", Subjects: without, Title: "Agents without a webhook of their own",
+		Detail: integration.Count(len(without), "agent") + " got an account at " + app + " without a webhook, " +
+			"so what " + app + " sends to one agent alone never arrives",
+		Remedy: "Where " + app + " can reach this deployment's public address, remove the account and turn the agent on again: " +
+			"the new account has one",
+	}}
+}
 
 // Observe asks the vendor who each agent signs in as.
 func (s *session) Observe(ctx context.Context, in seataccess.ObserveInput) (seataccess.Observation, error) {
@@ -456,14 +495,18 @@ func (s *session) sealed(handle string) []string {
 	})
 }
 
-// behind fails where this node reads nothing sealed for an agent that has
-// something. A record whose account is nowhere is closed and its values deleted,
-// which a node behind the store would do to what was only just pasted.
+// behind fails where the store holds something for an agent that this node has not
+// read. A record whose account is nowhere is closed and its values deleted, which a
+// node behind the store would do to what was only just pasted.
 func (s *session) behind(ctx context.Context, handle string, held bool) error {
 	if !held || s.seal == nil {
 		return nil
 	}
+	read := s.sealed(handle)
 	for _, field := range s.allSealed() {
+		if slices.Contains(read, field) {
+			continue
+		}
 		name := s.SecretName(field, handle)
 		if _, there, err := s.seal.Value(ctx, name); err != nil {
 			return fmt.Errorf("reading %s: %w", name, err)
