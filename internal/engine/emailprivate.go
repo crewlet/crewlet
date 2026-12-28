@@ -95,7 +95,7 @@ func (w *emailWho) listedWriter(ctx context.Context, to email.Target, p mailproo
 	if err != nil {
 		return email.Party{}, err
 	}
-	if wrote := p.Writer.Domain(); l == nil || !isAtOrBelow(wrote, l.from) || isAtOrBelow(wrote, l.agents) {
+	if wrote := p.Writer.Domain(); l == nil || !mailtext.IsWithin(wrote, l.from) || mailtext.IsWithin(wrote, l.agents) {
 		return party, nil
 	}
 	switch p.Proven {
@@ -153,11 +153,6 @@ func (e *Engine) listedNow(ctx context.Context, to email.Target) (*emailListed, 
 			"a system or a site is not listed: %w", err)
 	}
 	return listedIn(newest, to), nil
-}
-
-// isAtOrBelow is whether domain is of, or a name below it.
-func isAtOrBelow(domain, of string) bool {
-	return of != "" && strings.HasSuffix("."+strings.ToLower(domain), "."+strings.ToLower(of))
 }
 
 // EmailSystem is one listed system, as the status shows it to an administrator.

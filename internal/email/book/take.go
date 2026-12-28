@@ -12,6 +12,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/email"
+	"github.com/crewlet/crewlet/internal/email/mailtext"
 	"github.com/crewlet/crewlet/internal/textcut"
 )
 
@@ -274,7 +275,7 @@ func (t *arriving) context() error {
 // system or site, or somebody an agent has answered. At a mail service nobody is known by
 // the domain, which belongs to all its customers, so it never counts for one of them.
 func (t *arriving) knowsDomain() (bool, error) {
-	domain := Owner(t.a.Writer.Address.Domain())
+	domain := mailtext.Owner(t.a.Writer.Address.Domain())
 	if MailService(domain) {
 		return true, nil
 	}
@@ -793,7 +794,7 @@ func (t *arriving) perDay() (email.Room, error) {
 	if !t.strangers {
 		return roomy, nil
 	}
-	if isFull, err := full(ColumnDomain, Owner(t.a.Writer.Address.Domain()), fromUnknownDomain); err != nil {
+	if isFull, err := full(ColumnDomain, mailtext.Owner(t.a.Writer.Address.Domain()), fromUnknownDomain); err != nil {
 		return email.Room{}, err
 	} else if isFull {
 		return later(LimitDomain, t.l.Windows[0].End), nil
@@ -856,7 +857,7 @@ func (t *arriving) shutOut() (email.Room, error) {
 		return email.Room{}, err
 	}
 	if t.strangers {
-		all, err := t.pick(Pick{Column: ColumnDomain, Key: t.key(ColumnDomain, Owner(t.a.Writer.Address.Domain())),
+		all, err := t.pick(Pick{Column: ColumnDomain, Key: t.key(ColumnDomain, mailtext.Owner(t.a.Writer.Address.Domain())),
 			Since: since, States: stoppedStates})
 		if err != nil {
 			return email.Room{}, err

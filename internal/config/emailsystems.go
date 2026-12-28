@@ -6,6 +6,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/crewlet/crewlet/internal/email/book"
+	"github.com/crewlet/crewlet/internal/email/mailtext"
 	"github.com/crewlet/crewlet/internal/envref"
 )
 
@@ -38,7 +39,7 @@ const (
 func (c *Company) validateEmailSystems(path Path) error {
 	path = at(path, "systems")
 	var p problems
-	p.atMost(path, len(c.Email.Systems))
+	p.wrap(notTooManyListed(path, len(c.Email.Systems)))
 	for i, s := range c.Email.Systems {
 		entry := idx(path, i)
 		for _, need := range []struct{ at, value, what string }{
@@ -66,12 +67,14 @@ func (c *Company) validateEmailSystems(path Path) error {
 	return p.err()
 }
 
-// atMost holds one of the two lists to its length.
-func (p *problems) atMost(path Path, n int) {
+// notTooManyListed holds one of the two lists to its length.
+func notTooManyListed(path Path, n int) error {
+	var p problems
 	if n > maxEmailListed {
 		p.add(path, ErrOutOfRange, "has %d entries, and at most %d are taken: every address that no "+
 			"agent has is held against each of them", n, maxEmailListed)
 	}
+	return p.err()
 }
 
 // validateSystemName holds a system's name to being one line that a wake and an alarm can show.
@@ -107,7 +110,7 @@ func validateSystemTask(path Path, task string) error {
 func (e Email) validateSignups(path Path) error {
 	path = at(path, "signups")
 	var p problems
-	p.atMost(path, len(e.Signups))
+	p.wrap(notTooManyListed(path, len(e.Signups)))
 	for i, site := range e.Signups {
 		if strings.TrimSpace(site) == "" {
 			p.add(idx(path, i), ErrMissing, "names no site: write the domain its emails come from, such "+
@@ -131,10 +134,10 @@ func (e Email) validateListed(path Path, name string) error {
 	agents := strings.ToLower(e.Domain)
 	switch {
 	case domain == "":
-	case book.MailService(book.Owner(domain)):
+	case book.MailService(mailtext.Owner(domain)):
 		p.add(path, ErrUnknownValue, "anybody can have an address at %q, so an email from there "+
 			"doesn't prove who sent it: name a domain that only its owner writes from", name)
-	case agents != "" && strings.HasSuffix("."+domain, "."+agents):
+	case mailtext.IsWithin(domain, agents):
 		p.add(path, ErrConflict, "%q is at the agents' own mail domain, and nothing outside writes "+
 			"from there: name the domain that the emails come from", name)
 	}

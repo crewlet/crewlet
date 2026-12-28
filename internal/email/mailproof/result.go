@@ -3,7 +3,6 @@ package mailproof
 import (
 	"reflect"
 	"slices"
-	"strings"
 
 	"github.com/crewlet/crewlet/internal/email/mailtext"
 )
@@ -321,12 +320,7 @@ func (r Result) Valid() bool {
 		!slices.ContainsFunc(r.Signatures, func(s Proof) bool {
 			return !s.valid(writer, record && !r.DMARC.StrictDKIM) || s.Verdict == VerdictNone || s.Verdict == VerdictSoftFail
 		}) &&
-		(!record || r.DMARC.Policy.Valid() && within(writer, r.DMARC.Domain)) &&
+		(!record || r.DMARC.Policy.Valid() && mailtext.IsWithin(writer, r.DMARC.Domain)) &&
 		slices.Equal(r.Unproven, unproven) && (len(unproven) == 0 || r.Proven == Yes && r.SPF.Proves() != Yes) &&
 		reflect.DeepEqual(r, r.sum(r.Reason == ReasonTooManyQuestions))
-}
-
-// within is whether name is domain, or a name below it.
-func within(name, domain string) bool {
-	return strings.HasSuffix("."+name, "."+domain)
 }

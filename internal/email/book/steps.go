@@ -10,6 +10,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/email"
+	"github.com/crewlet/crewlet/internal/email/mailtext"
 	"github.com/crewlet/crewlet/internal/period"
 	"github.com/crewlet/crewlet/internal/textcut"
 )
@@ -51,7 +52,7 @@ func Due(v View, l Limits, r email.Ripe) ([]email.Message, error) {
 	}
 	domains := map[string]bool{}
 	for _, domain := range r.Domains {
-		domains[d.key(ColumnDomain, Owner(domain))] = true
+		domains[d.key(ColumnDomain, mailtext.Owner(domain))] = true
 	}
 	begun := map[uuid.UUID]email.Begun{}
 	for _, b := range r.Begun {

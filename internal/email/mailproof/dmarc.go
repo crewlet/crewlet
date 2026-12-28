@@ -6,7 +6,7 @@ import (
 	"slices"
 	"strings"
 
-	"golang.org/x/net/publicsuffix"
+	"github.com/crewlet/crewlet/internal/email/mailtext"
 )
 
 // maxWalk is how many of a longer name's labels a walk goes up through (RFC 9989 section
@@ -100,7 +100,7 @@ func (q *questions) aligned(ctx context.Context, a author, domain string, strict
 		return Unknown
 	}
 	owner := organization(a.domain, his)
-	if !within(domain, owner) {
+	if !mailtext.IsWithin(domain, owner) {
 		return No // whatever its records say
 	}
 	theirs, err := q.walk(ctx, domain)
@@ -120,7 +120,7 @@ func related(domain, writer string) Answer {
 	switch {
 	case domain == writer:
 		return Yes
-	case registered(domain) != registered(writer):
+	case mailtext.Registered(domain) != mailtext.Registered(writer):
 		return No
 	}
 	return Unknown
@@ -141,7 +141,7 @@ func (q *questions) walk(ctx context.Context, domain string) ([]record, error) {
 		found = append(found, r)
 		// What stands above it could only give the owner more names, and [related] lets
 		// none of those through. The standard stops at a record with psd alone.
-		if r.psd == "y" || r.psd == "n" || len(name) <= len(registered(domain)) {
+		if r.psd == "y" || r.psd == "n" || len(name) <= len(mailtext.Registered(domain)) {
 			break
 		}
 	}
@@ -172,15 +172,6 @@ func organization(domain string, found []record) string {
 	}
 	below := strings.TrimSuffix(domain, "."+top.domain)
 	return below[strings.LastIndexByte(below, '.')+1:] + "." + top.domain
-}
-
-// registered is the domain that somebody registered to have domain below it, or domain
-// itself where it is a public suffix. It is by the list at publicsuffix.org.
-func registered(domain string) string {
-	if own, err := publicsuffix.EffectiveTLDPlusOne(domain); err == nil {
-		return own
-	}
-	return domain
 }
 
 // record is the DMARC record at domain, if there is one. Several are none (RFC 9989

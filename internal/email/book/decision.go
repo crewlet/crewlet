@@ -205,7 +205,7 @@ func (d *decision) party(r *Row, p email.Party) {
 	r.Party = p
 	r.Keys.Address = d.key(ColumnAddress, p.Address.Key())
 	r.Keys.Writer = d.key(ColumnWriter, writer(p))
-	r.Keys.Domain = d.key(ColumnDomain, Owner(p.Address.Domain()))
+	r.Keys.Domain = d.key(ColumnDomain, mailtext.Owner(p.Address.Domain()))
 }
 
 // ---- ids ---- //

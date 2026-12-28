@@ -314,7 +314,7 @@ func (a emailAccounts) copy(ctx context.Context) (*iamdomain.Reader, *iamdomain.
 // Own are the company's own domains: the one somebody registered that the agents' mail domain
 // is at or below, and those of its active people's addresses. A mail service is never one,
 // since anybody can have an address there, and of a domain that a service shares out among
-// its customers only the company's name below it is ([book.Owner]).
+// its customers only the company's name below it is ([mailtext.Owner]).
 func (w *emailWho) Own(ctx context.Context) ([]string, error) {
 	c := w.engine.Company()
 	if c == nil || c.Config == nil || c.Config.Email.Domain == "" {
@@ -331,7 +331,7 @@ func (w *emailWho) Own(ctx context.Context) ([]string, error) {
 func ownDomains(domains []string) []string {
 	var own []string
 	for _, domain := range domains {
-		if domain = book.Owner(strings.ToLower(domain)); !book.MailService(domain) {
+		if domain = mailtext.Owner(strings.ToLower(domain)); !book.MailService(domain) {
 			own = append(own, domain)
 		}
 	}
