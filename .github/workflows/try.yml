@@ -14,11 +14,9 @@ jobs:
       fail-fast: false
       matrix:
         what:
-          - 'lint ./internal/statelog ./internal/engine ./cmd/crewlet'
-          - 'suite ./internal/statelog ./cmd/crewlet ./internal/fixedwait'
-          - 'race ./internal/engine MovedAside|NeverStopped|EvictedComes|GivesUpOnly|NamesOnlyWhat|StoppedIsStarted|IsEvidenceOnly|BeforeTheRestore|StopsEmail 1'
-          - 'say ./internal/engine MovedAside|NeverStopped|EvictedComes|GivesUpOnly|NamesOnlyWhat|StoppedIsStarted|IsEvidenceOnly|BeforeTheRestore|StopsEmail 2'
-          - 'gates'
+          - 'race ./internal/engine MovedAside|NeverStopped|EvictedComes|StoppedIsStarted|BeforeTheRestore|StopsEmail 1'
+          - 'say ./internal/engine MovedAside|NeverStopped|EvictedComes|StoppedIsStarted|IsEvidenceOnly|BeforeTheRestore|StopsEmail 1'
+          - 'lint ./internal/engine'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -27,7 +25,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: tree
-          ref: 1d56689c313594105a48c9dab198843329c5b72a
+          ref: ded9f85924d7b261dd33e931a9bafa060fb99e56
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:

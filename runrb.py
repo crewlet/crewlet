@@ -833,7 +833,7 @@ BREAKS+=[
 ('e16-a-twin-forgets-the-version','internal/coord/memory/emailstop.go','stood != nil && version != 0 && stood.Version == version','stood != nil','./internal/coord/memory','.'),
 ('e17-api-already-unsaid','internal/api/retention.go','			answer["email_stopped_already"] = true\n','','./internal/api','TestAReanchorSaysThatEmailIsStopped'),
 ('e18-api-failure-unsaid','internal/api/retention.go','		if plan.EmailStopped {\n			stopped','		if false {\n			stopped','./internal/api','TestAReanchorSaysThatEmailIsStopped'),
-('e19-cli-already-unsaid','cmd/crewlet/capacity.go','case answer.EmailStoppedAlready:','case false:','./cmd/crewlet','Reanchor'),
+('e19-cli-already-unsaid','cmd/crewlet/capacity.go','	case already:\n		fmt','	case false:\n		fmt','./cmd/crewlet','Reanchor'),
 ]
 RR='internal/statelog/reanchorrunning.go'; ER='internal/engine/reanchor.go'; HA='internal/statelog/halt.go'
 SV='TestOnlyANodeThatServesTheLogSparesItAGeneration'; GV='TestWhatWasGivenUpAsksNoMore'; TW='TestTheRefusalNamesTheWayOnWhereOthersServeTheLog'
