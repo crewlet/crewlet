@@ -447,16 +447,16 @@ func TestTheSecretIsWrittenBeforeTheConfigPointsAtIt(t *testing.T) {
 // writes the chat's setting alone.
 func TestASubmissionNamesTheAppsOwnBlock(t *testing.T) {
 	t.Parallel()
-	elsewhere := setup.Requirement{Field: "typing_status", Kind: setup.KindChoice, ConfigPath: "chat.typing_status"}
+	elsewhere := setup.Requirement{Field: "chat.typing_status", Kind: setup.KindChoice, ConfigPath: "chat.typing_status"}
 	reqs := append([]setup.Requirement{elsewhere}, deskReqs...)
 	for _, tc := range []struct {
 		name   string
 		values map[string]string
 		want   string
 	}{
-		{"an answer that is another block's", map[string]string{"typing_status": "always"},
+		{"an answer that is another block's", map[string]string{"chat.typing_status": "always"},
 			`{"chat":{"typing_status":"always"},"integrations":{"desk":{}}}`},
-		{"beside one of its own", map[string]string{"typing_status": "always", "route_to": "sre-lead"},
+		{"beside one of its own", map[string]string{"chat.typing_status": "always", "route_to": "sre-lead"},
 			`{"chat":{"typing_status":"always"},"integrations":{"desk":{"route_to":"sre-lead"}}}`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

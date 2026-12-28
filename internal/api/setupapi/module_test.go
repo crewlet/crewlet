@@ -13,6 +13,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/api/httpjson"
 	"github.com/crewlet/crewlet/internal/api/setupapi"
+	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/module/ask"
 	"github.com/crewlet/crewlet/internal/module/ask/asktest"
@@ -470,6 +471,13 @@ var levelled = strings.NewReplacer("agent:\n  settings:", `agent:
 var ending = strings.Replace(moduletest.Desk, "\nauth:\n",
 	"\n  revoke: {post: \"{company.url}/api/tokens/end\", as: ending}\nauth:\n  ending: {form: {token: \"{agent.token}\"}}\n", 1)
 
+// silent is the made-up chat where nothing shows that an agent works.
+var silent = func() string {
+	before, rest, _ := strings.Cut(moduletest.Lounge, "    status:\n")
+	_, after, _ := strings.Cut(rest, "    thread: {by: program}\n")
+	return before + "    thread: {by: program}\n" + after
+}()
+
 // What a document pins their packages by.
 var (
 	postedDigest       = strings.ReplaceAll(moduletest.Digest, "1", "3")
@@ -482,7 +490,37 @@ var (
 	levelledDigest     = strings.ReplaceAll(moduletest.Digest, "1", "8")
 	endingDigest       = strings.ReplaceAll(moduletest.Digest, "1", "a")
 	appsDigest         = strings.ReplaceAll(moduletest.Digest, "1", "c")
+	loungeDigest       = strings.ReplaceAll(moduletest.Digest, "1", "d")
+	silentDigest       = strings.ReplaceAll(moduletest.Digest, "1", "e")
 )
+
+// A CHAT FROM A MODULE ASKS WHEN AN AGENT SHOWS THAT IT WORKS, as Slack's form does, beside
+// what the module asks itself. The answer is the company's, for whichever chat it is on. An
+// app that shows nothing is not asked about.
+//
+// Mutations: ask it for every chat; keep the answer among the connection's settings.
+func TestAModulesChatAsksForTheWorkingIndicator(t *testing.T) {
+	t.Parallel()
+	for digest, shows := range map[string]bool{loungeDigest: true, silentDigest: false} {
+		s := newSurface(t)
+		s.seedDocument(t, strings.Replace(companyDoc, `"name": "Acme",`, `"name": "Acme",
+	"modules": {"lounge": {"source": "ghcr.io/acme/crewlet-lounge", "version": "1.0.0", "digest": "`+digest+`"}},`, 1))
+		said, _ := json.Marshal(s.state(t, "lounge")["requirements"])
+		if asked := strings.Contains(string(said), `"chat.typing_status"`); asked != shows {
+			t.Errorf("a chat that shows it: %v, and its form asks when: %v\n%s", shows, asked, said)
+		}
+		if !shows {
+			continue
+		}
+		s.connect(t, "lounge", `{"values": {"connection.module": "lounge", "chat.typing_status": "addressed"}}`)
+		if got := s.activeCompany(t).Chat.TypingStatus; got != config.StatusAddressed {
+			t.Errorf("chat.typing_status = %q, want addressed", got)
+		}
+		if held, _ := json.Marshal(s.block(t, "lounge")); string(held) != `{"module":"lounge"}` {
+			t.Errorf("the connection holds %s", held)
+		}
+	}
+}
 
 // A WEBHOOK THE MODULE REGISTERS IS NOBODY'S TO SET UP: its page has no address to
 // paste, no step about one and not the secret that goes with it. Its row is the passes'
