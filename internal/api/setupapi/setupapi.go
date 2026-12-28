@@ -1081,7 +1081,7 @@ func (s *Service) stateOf(company *config.Company, roster *org.Organization, kin
 	for i, step := range guide.Prepare {
 		if step.Needs != "" {
 			connected := s.connected(company, roster, step.Needs)
-			guide.Prepare[i].Connected = &connected
+			guide.Prepare[i].Connected, guide.Prepare[i].NeedsName = &connected, seataccess.KindNameIn(company, step.Needs)
 		}
 	}
 	setup.MarkDone(guide.Prepare, reqs)

@@ -117,11 +117,33 @@ func TestAProductsFormWritesWhatItRestsOn(t *testing.T) {
 			t.Errorf("%s was made of %+v", name, conn)
 		}
 	}
-	if _, err := connection.Of(c, "suite_ads"); !errors.Is(err, connection.ErrNone) {
-		t.Errorf("a product nobody connected answers by its name alone: %v", err)
+}
+
+// A PRODUCT NOBODY CONNECTED ANSWERS BY ITS NAME, as an installed module does, and says first
+// what it rests on. Mutation: leave out the step that sets the module up.
+func TestAProductNobodyConnectedAnswersByItsName(t *testing.T) {
+	t.Parallel()
+	c := suiteOf(t, moduletest.Suite(), "integrations: {suite: {settings: {account: acme}}}\n")
+	if got, want := connection.Names(c), []string{"suite", "suite_ads", "suite_mail"}; !slices.Equal(got, want) {
+		t.Errorf("there is %q to connect, want %q", got, want)
 	}
-	if got := connection.Names(c); !slices.Equal(got, []string{"suite"}) {
-		t.Errorf("there is %q to connect", got)
+	ads, err := connection.Of(c, "suite_ads")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ads.Made || ads.RestsOn() != "suite" || ads.Product != "suite_ads" {
+		t.Errorf("it is %+v, on %q (made: %v)", ads.Ref, ads.RestsOn(), ads.Made)
+	}
+	first := ads.Guide().Prepare[0]
+	if first.Needs != "suite" || first.Title != "Set up Acme Suite first" || first.Text.String() != "Acme Ads works with what Acme Suite is set up with." {
+		t.Errorf("its guide begins with %+v", first)
+	}
+	if slices.ContainsFunc(ads.Base.Guide().Prepare, func(s setup.Step) bool { return s.Needs != "" }) {
+		t.Errorf("the module's own begins with %+v", ads.Base.Guide().Prepare)
+	}
+	none := suiteOf(t, moduletest.Suite(), "")
+	if _, err := connection.Of(none, "suite_ads"); !errors.Is(err, connection.ErrNone) || !slices.Equal(connection.Names(none), []string{"suite"}) {
+		t.Errorf("without a connection to its module it answers %v, of %q", err, connection.Names(none))
 	}
 }
 
