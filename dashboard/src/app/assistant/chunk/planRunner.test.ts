@@ -87,15 +87,15 @@ const step = (over: Partial<AssistantPlanStep>): AssistantPlanStep => ({
 const identity = {
   seat: "growth",
   agent: "Growth",
-  lane: "app_store_connect",
-  lane_name: "App Store Connect",
+  lane: "storefront",
+  lane_name: "Acme Storefront",
 };
 
 const file = (at: "app" | "downloads"): HandedFile => ({
   fileId: "f-1",
   scopeId: "scope",
-  kind: "app_store_connect",
-  field: "identity:growth:app_store_connect",
+  kind: "storefront",
+  field: "identity:growth:storefront",
   name: "AuthKey_TESTKEY001.p8",
   conversation: "c1",
   plan: "p1",
@@ -168,6 +168,8 @@ test("the runner works each step, watches it, or says why it waits", () => {
     file: file("app"),
     identity,
   });
+  // A FILE FOR AN AGENT'S OWN FORM is the person's to save, beside what else it asks.
+  expect(runnerAct(key, facts({ held: file("app") }))).toMatchObject({ kind: "wait", way: "open" });
   // NO KEY HELD (its hold over, the app restarted): the runner waits until
   // that is final, then says it cannot save one.
   expect(runnerAct(key, facts({ held: file("downloads"), identity }))).toEqual({

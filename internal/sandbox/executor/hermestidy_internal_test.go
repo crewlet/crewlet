@@ -175,12 +175,32 @@ func TestEveryEndOfAHermesRunTidiesOnceItsGatewayStopped(t *testing.T) {
 	t.Parallel()
 	script := Hermes{}.Script(sandbox.RunRequest{Brief: "b"}, Session{ID: "s"}, Paths{Home: "/box"}, "")
 	for what, line := range map[string]string{
-		"ended by a signal": `quit() { trap '' USR1; trap - EXIT TERM INT HUP; endgw; end "$harness"; harness=; hput; finish; htidy; exit "$1"; }`,
-		"refused":           "trap 'endgw; hput; htidy' EXIT",
-		"done":              "\nfinish\nhtidy\ntrap - EXIT TERM INT HUP\n",
+		"refused": "trap 'endgw; hput; htidy' EXIT",
+		"done":    "\nfinish\nhtidy\ntrap - EXIT TERM INT HUP\n",
 	} {
 		if !strings.Contains(script, line) {
 			t.Errorf("a run %s doesn't tidy the home's settings: its script holds no %q", what, line)
 		}
+	}
+	quitsInOrder(t, script)
+}
+
+// quitsInOrder holds what script, a Hermes run's, does where a signal ends it to its order: the gateway stopped, then
+// the client, the rest of the run's waits added to its stream, the checkouts' copies removed, the session packed, and
+// the home's settings tidied last.
+func quitsInOrder(t *testing.T, script string) {
+	t.Helper()
+	_, quit, begins := strings.Cut(script, "\nquit() { trap '' USR1; trap - EXIT TERM INT HUP; ")
+	quit, _, ends := strings.Cut(quit, `exit "$1"; }`)
+	if !begins || !ends {
+		t.Fatal("the script has no quit that puts its traps away first and exits last")
+	}
+	steps, rest := []string{"endgw;", `end "$harness";`, "\nwaited\n", "hput;", "finish;", "htidy;"}, quit
+	for _, step := range steps {
+		_, after, found := strings.Cut(rest, step)
+		if !found {
+			t.Fatalf("a run ended by a signal takes %q out of its place, or not at all: want %q in this order in %q", step, steps, quit)
+		}
+		rest = after
 	}
 }

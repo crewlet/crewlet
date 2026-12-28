@@ -14,6 +14,7 @@ import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react"
 import {
   Button,
   Callout,
+  Combobox,
   FormField,
   IconButton,
   Input,
@@ -25,7 +26,7 @@ import {
   Tag,
   Text,
 } from "@crewlethq/ui";
-import { PlusGlyph, XGlyph } from "@crewlethq/icons/glyphs";
+import { PlusGlyph, SearchGlyph, XGlyph } from "@crewlethq/icons/glyphs";
 import { Modal } from "~/components/Modal.tsx";
 import "~/styles/growth.css";
 import { SettingWriteStatus } from "~/components/SettingWriteStatus.tsx";
@@ -50,7 +51,11 @@ function nameOf(account: CapAccount, among: readonly CapAccount[]): string {
 }
 import { useSettingWrite } from "~/lib/useSettingWrite.ts";
 import { useConfigWriteAccess } from "~/lib/useWriteAccess.ts";
-import { growthProductName, spendCapsNote } from "./words.ts";
+import { VendorWords } from "~/ui/VendorWords.tsx";
+import { spendCapsNote, type CapWords } from "./words.ts";
+
+/** Past this many accounts they are searched rather than a button each: about what a phone's dialog shows at once. */
+const SEARCH_FROM = 8;
 
 const REREAD = "Reload to see the caps as they are now.";
 
@@ -60,11 +65,10 @@ const REREAD = "Reload to see the caps as they are now.";
  */
 export function SpendCapsSection({
   kind,
+  words,
   accounts,
-}: {
-  kind: string;
-  accounts: readonly CapAccount[];
-}) {
+  unlisted,
+}: Omit<SpendCapsProps, "spend" | "onSaved">) {
   const [spend, setSpend] = useState<GrowthSpend | null>(null);
   const [failed, setFailed] = useState("");
   // ONE READ AT A TIME, through any wait the engine names ([readConfig]): a
@@ -103,34 +107,44 @@ export function SpendCapsSection({
           Reading the caps.
         </Text>
       ) : (
-        <SpendCaps kind={kind} spend={spend} accounts={accounts} onSaved={() => read()} />
+        <SpendCaps
+          kind={kind}
+          words={words}
+          spend={spend}
+          accounts={accounts}
+          unlisted={unlisted}
+          onSaved={() => read()}
+        />
       )}
     </Section>
   );
 }
 
 export interface SpendCapsProps {
-  /** The spending product's kind: `google_ads`, `apple_ads`, `meta_ads`. */
+  /** The spending product's kind (`google_ads`), or the connection to an installed app. */
   kind: string;
+  words: CapWords;
   spend: GrowthSpend;
   /** The accounts the product's connections reach, to offer and to check currencies against. */
   accounts: readonly CapAccount[];
+  /** Why they are not listed, in whole sentences, where they are not. */
+  unlisted?: string | undefined;
   /** Called once this node applies a saved change. */
   onSaved: () => void;
 }
 
 /** The caps as they stand, and the button that opens the form. */
-export function SpendCaps({ kind, spend, accounts, onSaved }: SpendCapsProps) {
+export function SpendCaps({ kind, words, spend, accounts, unlisted, onSaved }: SpendCapsProps) {
   const access = useConfigWriteAccess();
   const [editing, setEditing] = useState(false);
   const rows = spend.accounts ?? [];
-  const product = growthProductName(kind);
+  const { product, note } = words;
   const named = (id: string) => accounts.find((account) => account.id === id)?.name.trim();
   const uncapped = accounts.filter((account) => !rows.some((row) => row.account === account.id));
   return (
     <Stack gap={3}>
       <Text as="p" tone="secondary">
-        {spendCapsNote(kind)} An account without both caps refuses every request to spend; reading,
+        {spendCapsNote(note)} An account without both caps refuses every request to spend; reading,
         changes that lower spending and pausing still work.
       </Text>
       {rows.length === 0 ? (
@@ -159,6 +173,9 @@ export function SpendCaps({ kind, spend, accounts, onSaved }: SpendCapsProps) {
             : `${uncapped.length} accounts have no caps, so agents cannot ask to spend on them.`}
         </Callout>
       ) : null}
+      {unlisted ? (
+        <Callout variant="warning">{unlisted} You can still type an account.</Callout>
+      ) : null}
       <div>
         <Button
           variant="secondary"
@@ -173,6 +190,7 @@ export function SpendCaps({ kind, spend, accounts, onSaved }: SpendCapsProps) {
       {editing ? (
         <CapsForm
           kind={kind}
+          words={words}
           spend={spend}
           accounts={accounts}
           onClose={() => setEditing(false)}
@@ -220,18 +238,13 @@ let fresh = 0;
 
 function CapsForm({
   kind,
+  words,
   spend,
   accounts,
   onClose,
   onSaved,
-}: {
-  kind: string;
-  spend: GrowthSpend;
-  accounts: readonly CapAccount[];
-  onClose: () => void;
-  onSaved: () => void;
-}) {
-  const product = growthProductName(kind);
+}: Omit<SpendCapsProps, "unlisted"> & { onClose: () => void }) {
+  const { product, note, account: asked } = words;
   // THE PAGE'S OWN IDS for the rows' headings and the add button, focused when a row goes.
   const base = useId();
   const [rows, setRows] = useState<CapRow[]>(() => rowsOf(spend, accounts));
@@ -285,7 +298,7 @@ function CapsForm({
     >
       <Stack gap={4}>
         <Text as="p" tone="secondary">
-          {spendCapsNote(kind)} Raising a cap asks you to confirm it is you.
+          {spendCapsNote(note)} Raising a cap asks you to confirm it is you.
         </Text>
         {rows.map((row) => {
           const problem = problems[rows.indexOf(row)] ?? {};
@@ -320,11 +333,16 @@ function CapsForm({
               {row.fixed && row.currencyFixed ? null : (
                 <div className="growth-caps__fields">
                   {row.fixed ? null : (
-                    <FormField label="Account ID" error={problem.account}>
+                    <FormField
+                      label={asked.label}
+                      helper={asked.hint?.length ? <VendorWords text={asked.hint} /> : undefined}
+                      error={problem.account}
+                    >
                       {({ id, describedBy }) => (
                         <Input
                           id={id}
                           aria-describedby={describedBy}
+                          placeholder={asked.example || undefined}
                           value={row.account}
                           spellCheck={false}
                           autoComplete="off"
@@ -403,18 +421,21 @@ function CapsForm({
             </section>
           );
         })}
+        {accounts.length > SEARCH_FROM ? <FindAccount accounts={offered} onFound={add} /> : null}
         <div className="growth-caps__add">
-          {offered.map((account) => (
-            <Button
-              key={account.id}
-              size="small"
-              variant="secondary"
-              leadingIcon={<PlusGlyph />}
-              onClick={() => add(account)}
-            >
-              {nameOf(account, accounts)}
-            </Button>
-          ))}
+          {accounts.length > SEARCH_FROM
+            ? null
+            : offered.map((account) => (
+                <Button
+                  key={account.id}
+                  size="small"
+                  variant="secondary"
+                  leadingIcon={<PlusGlyph />}
+                  onClick={() => add(account)}
+                >
+                  {nameOf(account, accounts)}
+                </Button>
+              ))}
           <Button
             id={`${base}-add`}
             size="small"
@@ -434,5 +455,46 @@ function CapsForm({
         />
       </Stack>
     </Modal>
+  );
+}
+
+/** The accounts without a row, found by name or ID and added one after the other. */
+function FindAccount({
+  accounts,
+  onFound,
+}: {
+  accounts: readonly CapAccount[];
+  onFound: (account: CapAccount) => void;
+}) {
+  const [term, setTerm] = useState("");
+  const find = term.trim().toLowerCase();
+  return (
+    <Combobox
+      inline
+      rows={4}
+      width="full"
+      label="Accounts without caps"
+      aria-label="Find an account"
+      placeholder="Find an account"
+      leading={<SearchGlyph size="sm" />}
+      value={term}
+      onValueChange={setTerm}
+      options={accounts
+        .filter((account) => `${account.name} ${account.id}`.toLowerCase().includes(find))
+        .map((account) => ({
+          value: account.id,
+          label: account.name.trim() || account.id,
+          ...(account.name.trim() ? { hint: account.id } : {}),
+        }))}
+      commitOn="click"
+      onCommit={(option) => {
+        const found = accounts.find((account) => account.id === option.value);
+        setTerm("");
+        if (found) onFound(found);
+      }}
+      emptyMessage={
+        find ? `No account matches “${term.trim()}”.` : "Every listed account has a row."
+      }
+    />
   );
 }

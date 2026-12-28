@@ -94,14 +94,7 @@ const CONNECTIONS: GrowthConnection[] = [
 ];
 
 test("each connection says who Crewlet is there, the roles it holds and every account it reaches", () => {
-  render(
-    <GrowthConnections
-      kind="google_analytics"
-      product="Google Analytics"
-      connections={CONNECTIONS}
-      roles={ROLES}
-    />,
-  );
+  render(<GrowthConnections product="Google Analytics" connections={CONNECTIONS} roles={ROLES} />);
   const main = screen.getByRole("region", { name: "Nimbus team" });
   expect(within(main).getByText("crewlet-growth-ab12cd@identity.example.com")).toBeTruthy();
   expect(within(main).getByText("Marketer")).toBeTruthy();
@@ -112,76 +105,15 @@ test("each connection says who Crewlet is there, the roles it holds and every ac
   expect(within(main).getByText("connected")).toBeTruthy();
   const eu = screen.getByRole("region", { name: "eu" });
   expect(within(eu).getByText("connecting")).toBeTruthy();
-  expect(within(eu).getByText("Holds no role Crewlet can read.")).toBeTruthy();
+  // NO ROLE READ IS NOTHING SAID, never that it holds none.
+  expect(eu.querySelector(".growth-connection__roles")).toBeNull();
   expect(within(eu).getByText("Reaches no account yet.")).toBeTruthy();
   expect(accountStateWords("serving")).toBe("Serving");
   expect(accountStateWords("frozen")).toBe("frozen");
 });
 
-// AN APP STORE CONNECT TEAM HOLDS NO ROLE: each agent signs with its own key,
-// so a team says who it is and the apps it lists, never a role line. Before
-// any agent's key is checked it lists none and says why in the engine's words;
-// after, each app by name, with its bundle ID and Apple ID and no serving
-// state, which an app has none of. Mutation: draw the roles row for it, and
-// the team reads "Holds no role Crewlet can read."
-test("an App Store Connect team says no role, and lists its apps once a key is checked", () => {
-  const team = (id: string, over: Partial<GrowthConnection> = {}): GrowthConnection => ({
-    id,
-    name: "",
-    identity: `issuer-${id}`,
-    state: "",
-    roles_held: [],
-    accounts: [],
-    open: true,
-    ...over,
-  });
-  const { unmount, container } = render(
-    <GrowthConnections
-      kind="app_store_connect"
-      product="App Store Connect"
-      roles={[]}
-      connections={[
-        team("main", { unread: "App names appear once an agent's key is checked." }),
-        team("eu"),
-      ]}
-    />,
-  );
-  let main = within(container.querySelector<HTMLElement>(".growth-connection")!);
-  expect(main.getByText("issuer-main")).toBeTruthy();
-  expect(main.queryByText("Holds no role Crewlet can read.")).toBeNull();
-  expect(main.getByText("No app listed yet.")).toBeTruthy();
-  expect(main.getByText("App names appear once an agent's key is checked.")).toBeTruthy();
-  unmount();
-  const second = render(
-    <GrowthConnections
-      kind="app_store_connect"
-      product="App Store Connect"
-      roles={[]}
-      connections={[
-        team("main", {
-          accounts: [
-            {
-              product: "app_store_connect",
-              connection: "main",
-              account: "6763222842",
-              account_name: "Field Notes",
-              detail: "com.example.notes",
-            },
-          ],
-        }),
-      ]}
-    />,
-  );
-  main = within(second.container.querySelector<HTMLElement>(".growth-connection")!);
-  const apps = main.getByRole("list", { name: "Apps" });
-  expect(within(apps).getByText("Field Notes")).toBeTruthy();
-  expect(within(apps).getByText("6763222842")).toBeTruthy();
-  expect(within(apps).getByText("com.example.notes")).toBeTruthy();
-  expect(within(apps).queryByText("State not read yet")).toBeNull();
-});
-
 test("a product with no connection says so", () => {
-  render(<GrowthConnections kind="meta_ads" product="Meta Ads" connections={[]} roles={[]} />);
+  render(<GrowthConnections product="Meta Ads" connections={[]} roles={[]} />);
   expect(screen.getByText("Meta Ads has no connection yet.")).toBeTruthy();
 });
 

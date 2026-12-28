@@ -16,7 +16,8 @@
 // # What a program is told
 //
 // Every answer the company gave and every value kept for it, by name, but A SECRET IS
-// ONLY EVER true ([Values]). What a request must carry of one, the engine adds.
+// ONLY EVER true ([Values]). What a request must carry of one, the engine adds. A
+// program that makes an agent's app is told where the app's events go too ([Addresses]).
 //
 // # What it may have done
 //
@@ -43,13 +44,27 @@
 // (internal/module/plan). So a plan can be made again, for whoever opens the call and
 // twice after the yes, and must come out the same while nothing has changed. A call that
 // comes to more than the file has its tool ask for is refused, whoever would allow it
-// ([Above]).
+// ([Above]). One that spends says what it adds to a day and what the day holds
+// ([PlanMoney]), in whole numbers, or it is no plan: a figure that is missing is never
+// read as nothing. The program is not told the company's caps, which the engine holds
+// both figures to.
 //
 // NO ANSWER SHOWS IT A SECRET of the company's, or of an agent the question is about,
 // not even where the vendor sends one back: [call.Withheld] stands in its place. So a
 // program sees that a webhook still carries the secret of today, and never which that
 // is. Of a vendor that sends none back, it compares the fingerprint
 // ([WebhookQuestion.Fingerprint]).
+//
+// # A person on a trip
+//
+// Some things at a vendor only a person can do, who goes there and comes back
+// ([Asker.Trip], [Asker.TripBack]). As they set out, the program says where to: an
+// address, or a form for their browser to send. Either is held to the definition's hosts
+// and pages, and carries the state that the engine made for this person, so the program
+// is asked what came of it only once that state is back.
+//
+// WHAT COMES BACK WITH THEM IS AS GOOD AS A PASSWORD for some minutes. The program reads
+// it, and nothing that is logged of either question has it, nor the state.
 //
 // # When it fails
 //

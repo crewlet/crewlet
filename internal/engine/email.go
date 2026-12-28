@@ -17,9 +17,10 @@ import (
 
 // emailPart is a node's part in the company's email.
 type emailPart struct {
-	stop   emailStop   // its copy of the company's stop (emailstop.go)
-	loop   emailLoop   // what runs its workers (emailloop.go)
-	server emailServer // what its tests found, and so how its door stands (emailtests.go)
+	stop    emailStop    // its copy of the company's stop (emailstop.go)
+	loop    emailLoop    // what runs its workers (emailloop.go)
+	server  emailServer  // what its tests found, and so how its door stands (emailtests.go)
+	signing emailSigning // its copy of the key emails are signed with (emailkeys.go)
 
 	// workers, tests and book stand in for the lists below and for the company's book
 	// ([Engine.EmailBook]), for a test of the engine.
@@ -78,11 +79,14 @@ func (e *Engine) emailWorkers() []emailWorker {
 	if e.email.workers != nil {
 		return e.email.workers
 	}
-	var workers []emailWorker
+	workers := []emailWorker{
+		e.emailKeeper(),
+		e.emailLoopWorker(e.emailLanes),
+	}
 	for _, t := range e.emailTests() {
 		workers = append(workers, e.emailAsker(t))
 	}
-	return append(workers, e.emailLoopWorker(e.emailLanes))
+	return workers
 }
 
 // emailTests is every test of a mail server, in the order a person reads them.

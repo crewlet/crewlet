@@ -118,11 +118,11 @@
 // (ADR-0151). The images a question carries are handed to the model beside its
 // prompt, where its harness takes them.
 //
-// # The turn's box (ADR-3944)
+// # The turn's box (ADR-3944, ADR-3957)
 //
-// Where the node makes one, each run of the turn's model goes into a container of
-// its own with the harness's shell and files, closed to everything but that model
-// and the turn's tools. The engine makes it, or runs the harness on the host as
+// Where the node makes one, each run of the turn's model goes into a container or a
+// pod of its own with the harness's shell and files, closed to everything but that
+// model and the turn's tools. The engine makes it, or runs the harness on the host as
 // ever, and tells the model which through [Box]. A box is only a place to work:
 // the grant, the fence, the taint and the approval are what they are without one,
 // since nothing in it reaches Crewlet but the same tools. It is the turn's own run,

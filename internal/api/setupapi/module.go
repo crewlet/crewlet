@@ -76,7 +76,7 @@ func (s *Service) moduleSeats(roster *org.Organization, c *connection.Connection
 			Present:     slices.ContainsFunc(reqs, func(r setup.Requirement) bool { return r.Present }),
 			Satisfied:   len(setup.Outstanding(reqs)) == 0,
 			Detail:      c.ToFillIn(handle, s.resolve),
-			InboundPath: c.Inbound(handle),
+			InboundPath: c.Pasted(handle),
 			Module: &AgentState{
 				Steps: c.Steps(handle, s.resolve), Announce: c.Announce(handle, s.resolve), Kept: c.Kept(handle, s.resolve),
 			},

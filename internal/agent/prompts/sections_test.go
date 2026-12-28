@@ -461,7 +461,8 @@ func TestATurnThatAsksNobodyIsToldToLeaveTheDecisionUndone(t *testing.T) {
 			t.Fatalf("%s: the turn is not told that nobody is asked", name)
 		}
 		contains(t, told, "## When a decision is not yours to make", "An email started this work, so nobody is asked in it",
-			"Don't choose for them either", "say in `submit_work` what you left undone and whose decision it is")
+			"Don't choose for them either, and change nothing the work doesn't ask for",
+			"say in `submit_work` what you left undone and whose decision it is")
 		excludes(t, p.Text, "Ask the person who decides", "`ask`", "Their answer wakes you", "park on a person's answer")
 		contains(t, p.Text, "with what you actually did.\n")
 	}

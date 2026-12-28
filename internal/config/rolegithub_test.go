@@ -36,7 +36,7 @@ func TestAGitHubBlockWithOnlyItsSwitchOrPermissionsIsKept(t *testing.T) {
 	on := true
 	for name, block := range map[string]*config.RoleGitHub{
 		"enabled":     {Enabled: &on},
-		"permissions": {Permissions: map[string]config.GitHubAccess{"contents": "read"}},
+		"permissions": {Permissions: map[string]config.PermissionLevel{"contents": "read"}},
 	} {
 		if block.IsZero() {
 			t.Errorf("a block with only its %s reads as unset", name)

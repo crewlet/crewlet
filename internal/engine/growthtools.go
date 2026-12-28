@@ -14,7 +14,6 @@ import (
 	"github.com/crewlet/crewlet/internal/advisor"
 	"github.com/crewlet/crewlet/internal/agent/builtin"
 	"github.com/crewlet/crewlet/internal/appleads"
-	"github.com/crewlet/crewlet/internal/appstoreconnect"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/googleads"
@@ -87,9 +86,6 @@ func (e *Engine) growthProducts() []builtin.GrowthProduct {
 			metaads.New(metaads.Deps{Company: e.runningConfig, Resolve: e.Resolve, Audit: e.GrowthAudit(),
 				Leases: growthLeases{engine: e}, Renewals: metaAdsRenewals{engine: e}, Signals: e.GrowthSignals(),
 				Identity: e.seatIdentity(seataccess.LaneMetaAds)}),
-			appstoreconnect.New(appstoreconnect.Deps{Company: e.runningConfig, Resolve: e.Resolve,
-				Audit: e.GrowthAudit(), Leases: growthLeases{engine: e}, Signals: e.GrowthSignals(),
-				Identity: e.seatIdentity(seataccess.LaneAppStoreConnect)}),
 			appleads.New(appleads.Deps{Company: e.runningConfig, Resolve: e.Resolve,
 				Audit: e.GrowthAudit(), Leases: growthLeases{engine: e}, Signals: e.GrowthSignals()}),
 			googleanalytics.New(e.runningConfig, e.resolver, e, e.GrowthAudit(), growthLeases{engine: e}, nil),
@@ -104,50 +100,18 @@ func (e *Engine) growthProducts() []builtin.GrowthProduct {
 	return e.growth
 }
 
-// seatReader is a growth product whose agents' access session offers what the
-// product read at its vendor: App Store Connect's apps.
-type seatReader interface {
-	Catalog() growth.Catalog
-	SeatReads(ctx context.Context, fresh bool) seataccess.PassReads
-}
-
-// seatReads is what this node's growth product for kind read at its vendor for
-// kind's access session to offer, read again where it is stale, or for a
-// connected module what its pass shares; nil for a kind whose session reads for
+// seatReads is what a connected module's pass shares with its access session
+// for kind to offer; nil for a kind of the engine's own, whose session reads for
 // itself. of is whose settings the reads are for.
-func (e *Engine) seatReads(ctx context.Context, kind integration.Kind, of *config.Company) seataccess.PassReads {
-	if !kind.Valid() {
-		reads, err := e.readsOf(string(kind), of)
-		if err != nil {
-			return nil
-		}
-		return reads
+func (e *Engine) seatReads(kind integration.Kind, of *config.Company) seataccess.PassReads {
+	if kind.Valid() {
+		return nil
 	}
-	for _, p := range e.growthProducts() {
-		if r, ok := p.(seatReader); ok && r.Catalog().Kind == string(kind) {
-			return r.SeatReads(ctx, false)
-		}
+	reads, err := e.readsOf(string(kind), of)
+	if err != nil {
+		return nil
 	}
-	return nil
-}
-
-// AppStoreConnect is this node's App Store Connect product.
-func (e *Engine) AppStoreConnect() *appstoreconnect.Product {
-	for _, p := range e.growthProducts() {
-		if a, ok := p.(*appstoreconnect.Product); ok {
-			return a
-		}
-	}
-	return nil
-}
-
-// AppStoreConnectReach is what this node last read of each App Store Connect
-// connection's apps, without asking Apple ([appstoreconnect.Product.HeldReach]).
-func (e *Engine) AppStoreConnectReach() appstoreconnect.Reach {
-	if p := e.AppStoreConnect(); p != nil {
-		return p.HeldReach()
-	}
-	return nil
+	return reads
 }
 
 // GrowthCards words each held growth act's decision card through its product.

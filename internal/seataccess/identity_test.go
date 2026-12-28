@@ -16,7 +16,7 @@ import (
 )
 
 var ownSpec = seataccess.IdentitySpec{Ways: []seataccess.IdentityWay{seataccess.WayHandedIn},
-	Default: seataccess.IdentityCompany, Company: true, Name: seatname.AppStoreConnect, Credential: "KEY",
+	Default: seataccess.IdentityCompany, Company: true, Name: seatname.MetaAds, Credential: "KEY",
 	Retiring: "RETIRING_KEY"}
 
 // THE RESOLVER NEVER MIXES THE TWO SILENTLY: own where the seat keeps one that
@@ -164,7 +164,7 @@ func (v *identityVendor) KeepIdentity(_ context.Context, in seataccess.IdentityI
 		return seataccess.IdentityKept{}, fmt.Errorf("check the key: %w", vendorAnswer{})
 	}
 	return seataccess.IdentityKept{Check: v.verdict(in.Value), Way: in.Way, ID: in.FileName,
-		Name:   seatname.For(seatname.AppStoreConnect, "Acme", in.Seat.Handle),
+		Name:   seatname.For(seatname.MetaAds, "Acme", in.Seat.Handle),
 		Minted: []seataccess.Minted{{Field: "KEY", Value: in.Value}}}, nil
 }
 

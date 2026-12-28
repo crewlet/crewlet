@@ -11,10 +11,11 @@ type BoxPods struct {
 	// the later is the newer, whatever their own clocks say.
 	At time.Time `json:"at"`
 
-	// Runs and Checks are how many boxes there are that have not ended, by what each
-	// is for.
-	Runs   int `json:"runs"`
-	Checks int `json:"checks"`
+	// Runs, Checks and Questions are how many boxes there are that have not ended, by
+	// what each is for: an agent's run, a change's check, or questions to Ask Crewlet.
+	Runs      int `json:"runs"`
+	Checks    int `json:"checks"`
+	Questions int `json:"questions"`
 
 	// Measured is how many of them the cluster says the use of, and Cores and Memory
 	// what those use together, nil where it says none's. A box has no sample for its

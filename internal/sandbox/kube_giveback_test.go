@@ -17,7 +17,6 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/runtime"
-	"k8s.io/client-go/kubernetes/fake"
 	k8stesting "k8s.io/client-go/testing"
 
 	"github.com/crewlet/crewlet/internal/coord"
@@ -32,7 +31,7 @@ const keptLabel, keptBoxLabel = "crewlet.ai/kept", "crewlet.ai/kept-box"
 // returns is called.
 func whileBroken(f *kubeFixture, verb, resource string, answer error) (repair func()) {
 	var repaired atomic.Bool
-	f.cluster.API().Core.(*fake.Clientset).PrependReactor(verb, resource,
+	f.cluster.Clientset().PrependReactor(verb, resource,
 		func(k8stesting.Action) (bool, runtime.Object, error) { return !repaired.Load(), nil, answer })
 	return func() { repaired.Store(true) }
 }
@@ -162,7 +161,7 @@ func TestALaunchThatEndsInItsTakeGivesTheHomeBack(t *testing.T) {
 				repair = c.ends(t, f, homes, record, stop)
 			}
 			// THE CLAIM IS NOBODY'S BEFORE ANY POD GOES, or the collector deletes it.
-			f.cluster.API().Core.(*fake.Clientset).PrependReactor("delete", "pods",
+			f.cluster.Clientset().PrependReactor("delete", "pods",
 				func(a k8stesting.Action) (bool, runtime.Object, error) {
 					claim, _ := f.cluster.Claim(f.cluster.Claims()[0])
 					if name := a.(k8stesting.DeleteAction).GetName(); len(claim.OwnerReferences) > 0 &&
@@ -445,7 +444,7 @@ func TestAHomeThatCannotBeGivenBackIsNotDeleted(t *testing.T) {
 	refused := apierrors.NewForbidden(corev1.Resource("persistentvolumeclaims"), "", errors.New("refused"))
 	var once sync.Once
 	var broken atomic.Bool // FROM THE LISTING ON, the claim its pod's by then
-	core := f.cluster.API().Core.(*fake.Clientset)
+	core := f.cluster.Clientset()
 	core.PrependReactor("update", "persistentvolumeclaims", func(k8stesting.Action) (bool, runtime.Object, error) {
 		return broken.Load(), nil, refused
 	})
@@ -487,7 +486,7 @@ func TestAHomeGivenBackUnderItsTurnsLaterLaunchIsTakenAgain(t *testing.T) {
 	// would wait for the one it answers. The pod is refused until it is done.
 	var once sync.Once
 	var done atomic.Bool
-	f.cluster.API().Core.(*fake.Clientset).PrependReactor("create", "pods",
+	f.cluster.Clientset().PrependReactor("create", "pods",
 		func(k8stesting.Action) (bool, runtime.Object, error) {
 			once.Do(func() {
 				go func() {

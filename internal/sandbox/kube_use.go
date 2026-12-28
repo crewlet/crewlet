@@ -33,9 +33,12 @@ func (k *KubeBoxes) usedTogether(pods []corev1.Pod, samples map[string]*metricsv
 		if !openBox(p) {
 			continue
 		}
-		if p.Labels[kubeLabelFor] == kubeForCheck {
+		switch p.Labels[kubeLabelFor] {
+		case kubeForCheck:
 			out.Checks++
-		} else {
+		case kubeForQuestion:
+			out.Questions++
+		default:
 			out.Runs++
 		}
 		if sample := samples[p.Name]; sample != nil {
@@ -45,7 +48,7 @@ func (k *KubeBoxes) usedTogether(pods []corev1.Pod, samples map[string]*metricsv
 		}
 	}
 	// NONE OPEN USES NOTHING, whether or not the cluster measures.
-	if out.Measured > 0 || out.Runs+out.Checks == 0 {
+	if out.Measured > 0 || out.Runs+out.Checks+out.Questions == 0 {
 		out.Cores, out.Memory = new(float64(millicores)/1000), new(mib<<20)
 	}
 	return out

@@ -117,6 +117,8 @@ var startsWork = []struct {
 	{http.MethodPost, "/webhooks/slack/ceo", true},
 	{http.MethodGet, "/webhooks/github-app?code=c&state=s", true},
 	{http.MethodGet, "/webhooks/slack-oauth?code=c", true},
+	{http.MethodGet, "/trips/desk?code=c&state=s", false},
+	{http.MethodGet, "/trips/desk/go?state=s", false},
 	{http.MethodPut, "/config", false},
 	{http.MethodPatch, "/config", false},
 	{http.MethodPost, "/config/reload", false},

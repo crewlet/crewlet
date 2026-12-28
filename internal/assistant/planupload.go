@@ -43,6 +43,33 @@ func identityStep(link *wire.Link) (kind, handle string, ok bool) {
 	return params["kind"], params["handle"], params["kind"] != "" && params["handle"] != ""
 }
 
+// formStep is the connection to a module and the agent whose form there link opens.
+func formStep(link *wire.Link) (kind, handle string, ok bool) {
+	if link == nil {
+		return "", "", false
+	}
+	screen, params, matched := cards.ScreenOf(link.Href)
+	if !matched || screen != cards.ScreenAgentForm {
+		return "", "", false
+	}
+	return params["kind"], params["handle"], true
+}
+
+// seatForm is what kind, a connection to a module, holds of handle's own setup there,
+// as the setup route answers it through read, and the box of its form that takes a
+// file, "" for none.
+func (s *Service) seatForm(ctx context.Context, read exec.Grant, kind, handle string) (seat plan.Seat, file string) {
+	answer, ok := s.setupOf(ctx, read, kind)
+	if !ok {
+		return plan.Seat{}, ""
+	}
+	i := slices.IndexFunc(answer.Seats, func(seat plan.Seat) bool { return seat.Handle == handle })
+	if i < 0 || answer.Seats[i].Module == nil {
+		return plan.Seat{}, ""
+	}
+	return answer.Seats[i], plan.TakesFile(answer.Seats[i].Requirements)
+}
+
 // identityLane is the lane whose identity an agent's identity sheet at kind
 // sets: the integration's own.
 func identityLane(kind string) seataccess.Lane { return seataccess.Lane(kind) }
@@ -74,15 +101,18 @@ func (s *Service) seatIdentityOf(ctx context.Context, read exec.Grant, kind, han
 	return "", nil
 }
 
+// setupOf is kind's setup as its route answers it through read.
+func (s *Service) setupOf(ctx context.Context, read exec.Grant, kind string) (plan.Setup, bool) {
+	var answer plan.Setup
+	resp, err := s.dispatcher.Do(ctx, read, catalog.SetupRead(kind))
+	return answer, err == nil && resp.Status == http.StatusOK && json.Unmarshal(resp.Body, &answer) == nil
+}
+
 // setupFileField is the field of kind's setup form that takes a file the
 // person hands over (a secret with a file type), "" for none.
 func (s *Service) setupFileField(ctx context.Context, read exec.Grant, kind string) string {
-	resp, err := s.dispatcher.Do(ctx, read, catalog.SetupRead(kind))
-	if err != nil || resp.Status != http.StatusOK {
-		return ""
-	}
-	var answer plan.Setup
-	if json.Unmarshal(resp.Body, &answer) != nil {
+	answer, ok := s.setupOf(ctx, read, kind)
+	if !ok {
 		return ""
 	}
 	for _, r := range answer.Requirements {
@@ -94,47 +124,61 @@ func (s *Service) setupFileField(ctx context.Context, read exec.Grant, kind stri
 }
 
 // uploadOf is where step's page takes a file kind's vendor gives, as read
-// through read: an agent's identity sheet whose hand-in is a file (field
-// ""), or kind's setup form with a file field (that field).
-func (s *Service) uploadOf(ctx context.Context, read exec.Grant, kind string, step wire.PlanStep) (string,
-	*wire.PlanBrowserIdentity, bool) {
+// through read: an agent's identity sheet whose hand-in is a file, kind's setup form
+// with a file field, or an agent's own form at a module with one.
+func (s *Service) uploadOf(ctx context.Context, read exec.Grant, kind string, step wire.PlanStep) (
+	plan.FileTarget, bool) {
 	if step.Kind == wire.PlanSetup && step.Integration == kind {
 		field := s.setupFileField(ctx, read, kind)
-		return field, nil, field != ""
+		return plan.FileTarget{Field: field}, field != ""
 	}
 	if step.Kind != wire.PlanCrewlet || step.Open == nil {
-		return "", nil, false
+		return plan.FileTarget{}, false
 	}
 	if at, handle, ok := identityStep(step.Open); ok {
 		name, id := s.seatIdentityOf(ctx, read, kind, handle)
 		if at != kind || id == nil || id.Guide == nil || id.Guide.Back.Kind != seataccess.BackFile {
-			return "", nil, false
+			return plan.FileTarget{}, false
 		}
 		lane := identityLane(kind)
 		if name == "" {
 			name = handle
 		}
-		return "", &wire.PlanBrowserIdentity{Seat: handle, Agent: name,
-			Lane: string(lane), LaneName: seataccess.LaneName(lane)}, true
+		return plan.FileTarget{Identity: &wire.PlanBrowserIdentity{Seat: handle, Agent: name,
+			Lane: string(lane), LaneName: seataccess.LaneName(lane)}}, true
+	}
+	if at, handle, ok := formStep(step.Open); ok && at == kind {
+		_, field := s.seatForm(ctx, read, kind, handle)
+		return plan.FileTarget{Field: field, Seat: handle}, field != ""
 	}
 	if screen, params, ok := cards.ScreenOf(step.Open.Href); ok && screen == "integration-setup" &&
 		params["kind"] == kind {
 		field := s.setupFileField(ctx, read, kind)
-		return field, nil, field != ""
+		return plan.FileTarget{Field: field}, field != ""
 	}
-	return "", nil, false
+	return plan.FileTarget{}, false
 }
 
 // readyFacts are a goal plan's crewlet steps whose page's outcome is in place
 // now, read through read: an agent's identity sheet whose identity works and,
 // where a browser run made the file that step takes, is not the one kept when
-// that run ended (a routine check of the old key never stands for the new).
+// that run ended (a routine check of the old key never stands for the new); or an
+// agent's own form at a module, once the agent is on and its setup stands.
 func (s *Service) readyFacts(ctx context.Context, read exec.Grant, card wire.PlanCard,
 	state assistantdomain.PlanState) map[string]bool {
 
 	out := map[string]bool{}
 	for _, step := range card.Steps {
 		if step.Kind != wire.PlanCrewlet {
+			continue
+		}
+		if kind, handle, ok := formStep(step.Open); ok {
+			seat, _ := s.seatForm(ctx, read, kind, handle)
+			// A KEY PUT IN PLACE OF ANOTHER looks the same from here, so then
+			// the person says it is done.
+			if replaces, _ := replacedBy(card, state, step.ID); seat.Module != nil && replaces == "" {
+				out[step.ID] = seat.Enrolled && seat.Satisfied
+			}
 			continue
 		}
 		kind, handle, ok := identityStep(step.Open)
@@ -169,8 +213,15 @@ func replacedBy(card wire.PlanCard, state assistantdomain.PlanState, id string) 
 }
 
 // keptBy is the identity kept on page now, where page is an agent's identity
-// sheet, read through read; "" for none or any other page.
+// sheet, read through read, or the agent whose form at a module it is, where that
+// stands already; "" for none or any other page.
 func (s *Service) keptBy(ctx context.Context, read exec.Grant, page *wire.Link) string {
+	if kind, handle, ok := formStep(page); ok {
+		if seat, _ := s.seatForm(ctx, read, kind, handle); seat.Enrolled && seat.Satisfied {
+			return handle
+		}
+		return ""
+	}
 	kind, handle, ok := identityStep(page)
 	if !ok {
 		return ""

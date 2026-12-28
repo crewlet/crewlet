@@ -1,6 +1,7 @@
 package config
 
 import (
+	"cmp"
 	"slices"
 	"strings"
 	"testing"
@@ -22,19 +23,21 @@ func boxedAssistant(model, more, sandbox string) string {
 	return doc
 }
 
-// ASK CREWLET'S BOX GOES WHERE ITS MODEL'S ENTRY PUTS A SEAT'S, and only in a container: a
-// question is anybody's, so none is answered with a shell on the engine's own machine. Where
-// it has a box, the engine is told to build what makes one; where it has none, the reason
-// names what would give it one.
+// ASK CREWLET'S BOX GOES WHERE ITS MODEL'S ENTRY PUTS A SEAT'S, and only in a container or a
+// pod: a question is anybody's, so none is answered with a shell on the engine's own machine.
+// Where it has a box, the engine is told to build what makes one; where it has none, the
+// reason names what would give it one. A login that this server keeps goes into no pod.
 //
 // Mutations: give a direct entry a box, and "the engine's own machine" goes red; leave its
-// cell out of SandboxPlacements, and "its own cell" does.
+// cell out of SandboxPlacements, and "its own cell" and "a pod" do; let a kept login go, and
+// "a pod with a kept login" does.
 func TestAskCrewletsBoxGoesWhereItsModelsEntrySays(t *testing.T) {
 	t.Parallel()
 	for name, tc := range map[string]struct {
 		more, sandbox string
-		// at is the path that has the container reached, "" where nothing does, and why
-		// what the reason holds, "" where it has a box.
+		// cell is where its box is, a container where it says none, at the path that has that
+		// reached, "" where nothing does, and why what the reason holds, "" where it has a box.
+		cell    Placement
 		at, why string
 	}{
 		"its own cell": {more: "run_in: container", sandbox: boxImage + "    default_run_in: direct\n",
@@ -42,7 +45,13 @@ func TestAskCrewletsBoxGoesWhereItsModelsEntrySays(t *testing.T) {
 		"the company's default": {sandbox: boxImage + "    default_run_in: container\n",
 			at: "providers.sandbox.default_run_in"},
 		"the engine's own machine": {sandbox: "    local: {}\n    default_run_in: direct\n",
-			why: "providers.llm.assistant runs on the engine's own machine (run_in: direct): set providers.llm.assistant.run_in to container"},
+			why: "providers.llm.assistant runs on the engine's own machine (run_in: direct): set providers.llm.assistant.run_in to container or kubernetes"},
+		"a pod": {more: "run_in: kubernetes\n      auth: {mode: api-key, api_key: \"${ANTHROPIC_API_KEY}\"}",
+			sandbox: kubeBlock + "    local: {}\n    default_run_in: direct\n", cell: PlacementKubernetes, at: "providers.llm.assistant.run_in"},
+		"the company's default, pods": {more: "auth: {mode: env}\n      env: {ANTHROPIC_AUTH_TOKEN: \"${GATEWAY_TOKEN}\"}",
+			sandbox: kubeBlock + "    default_run_in: kubernetes\n", cell: PlacementKubernetes, at: "providers.sandbox.default_run_in"},
+		"a pod with a kept login": {sandbox: kubeBlock + "    default_run_in: kubernetes\n", cell: PlacementKubernetes,
+			at: "providers.sandbox.default_run_in", why: "providers.llm.assistant signs in with the login that this server keeps, which goes into none: sign it in with a key"},
 		"its own cell beside a container default": {more: "run_in: direct", sandbox: boxImage + "    default_run_in: container\n",
 			at: "providers.sandbox.default_run_in", why: "(run_in: direct)"},
 		"no boxes":  {why: "this company sets up no boxes"},
@@ -53,27 +62,32 @@ func TestAskCrewletsBoxGoesWhereItsModelsEntrySays(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
+			cell := cmp.Or(tc.cell, PlacementContainer)
 			cfg := mustCompany(t, boxedAssistant("assistant", tc.more, tc.sandbox))
-			if got := cfg.SandboxPlacements()[PlacementContainer]; got != tc.at {
-				t.Errorf("a container is reached at %q, want %q", got, tc.at)
+			if got := cfg.SandboxPlacements()[cell]; got != tc.at {
+				t.Errorf("the %s cell is reached at %q, want %q", cell, got, tc.at)
 			}
 			why := cfg.AssistantBoxProblem("assistant")
 			if (why == "") != (tc.why == "") || !strings.Contains(why, tc.why) {
 				t.Errorf("the reason for no box is %q, want %q", why, tc.why)
 			}
-			if boxes := cfg.AssistantBoxes(); slices.Equal(boxes, []string{"assistant"}) != (tc.why == "") {
-				t.Errorf("AssistantBoxes = %v with the reason %q", boxes, why)
+			if boxes := cfg.AssistantBoxes(cell); slices.Equal(boxes, []string{"assistant"}) != (tc.why == "") {
+				t.Errorf("AssistantBoxes(%s) = %v with the reason %q", cell, boxes, why)
+			}
+			if other := cfg.AssistantBoxes(map[Placement]Placement{PlacementContainer: PlacementKubernetes,
+				PlacementKubernetes: PlacementContainer}[cell]); other != nil {
+				t.Errorf("with its boxes in the %s cell, %v has one in the other", cell, other)
 			}
 		})
 	}
 }
 
-// A CONTAINER THAT ONLY ASK CREWLET ASKS FOR NEEDS ITS IMAGE as a seat's does, said where the
-// document is read rather than by every question answered without a shell. An entry that Ask
-// Crewlet does not run on asks for none.
+// A BOX THAT ONLY ASK CREWLET ASKS FOR NEEDS WHAT MAKES IT as a seat's does, a container its
+// image and a pod its cluster, said where the document is read rather than by every question
+// answered without a shell. An entry that Ask Crewlet does not run on asks for none.
 //
-// Mutation: reach the container for every entry with a cell of its own.
-func TestAContainerForAskCrewletNeedsItsImage(t *testing.T) {
+// Mutation: reach the cell of every entry with one of its own.
+func TestABoxForAskCrewletNeedsWhatMakesIt(t *testing.T) {
 	t.Parallel()
 	bare := "    local: {}\n    default_run_in: direct\n"
 	err := parseProblem(t, boxedAssistant("assistant", "run_in: container", bare))
@@ -82,8 +96,12 @@ func TestAContainerForAskCrewletNeedsItsImage(t *testing.T) {
 	}
 	off := strings.Replace(boxedAssistant("assistant", "run_in: container", bare), "assistant: {model: assistant}\n", "", 1)
 	cfg := mustCompany(t, off)
-	if reached := cfg.SandboxPlacements(); reached[PlacementContainer] != "" || cfg.AssistantBoxes() != nil {
-		t.Errorf("with Ask Crewlet off, %v is reached and %v has a box", reached, cfg.AssistantBoxes())
+	if reached := cfg.SandboxPlacements(); reached[PlacementContainer] != "" || cfg.AssistantBoxes(PlacementContainer) != nil {
+		t.Errorf("with Ask Crewlet off, %v is reached and %v has a box", reached, cfg.AssistantBoxes(PlacementContainer))
+	}
+	err = parseProblem(t, boxedAssistant("assistant", "run_in: kubernetes\n      auth: {mode: api-key, api_key: \"${ANTHROPIC_API_KEY}\"}", bare))
+	if at := "providers.sandbox.kubernetes"; !strings.Contains(err, at) || !strings.Contains(err, "providers.llm.assistant.run_in runs in the kubernetes cell") {
+		t.Errorf("refused with %q, want it at %s for the entry that asks", err, at)
 	}
 }
 
@@ -98,7 +116,7 @@ func TestEachOfAskCrewletsModelsHasItsOwnBox(t *testing.T) {
 		"    boxed:\n      harness: claude-code\n      model: sonnet\n      run_in: container\n"+
 		"  llm_fleets:\n    mixed: {name: Mixed, members: [assistant, boxed]}\n", 1)
 	cfg := mustCompany(t, doc)
-	if boxes := cfg.AssistantBoxes(); !slices.Equal(boxes, []string{"boxed"}) {
+	if boxes := cfg.AssistantBoxes(PlacementContainer); !slices.Equal(boxes, []string{"boxed"}) {
 		t.Errorf("AssistantBoxes = %v, want the member in a container", boxes)
 	}
 	if at := cfg.SandboxPlacements()[PlacementContainer]; at != "providers.llm.boxed.run_in" {

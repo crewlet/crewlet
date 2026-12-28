@@ -25,11 +25,12 @@ import { pageContextFits } from "~/protocol/assistantWire.ts";
 import type { AccessDraft } from "~/lib/seatAccess/api.ts";
 import { accessDraft, accessDraftPart, accessDraftsOf } from "./assistantDraft.ts";
 import {
-  appStoreConnectAnswer,
+  storefrontAnswer,
   robotsAnswer,
   confluenceAnswer,
   pagerAnswer,
   githubAnswer,
+  hubAnswer,
   gitlabAnswer,
   jiraAnswer,
   offLane,
@@ -349,6 +350,13 @@ describe("a change Ask Crewlet proposes to the Agents tab", () => {
     );
   });
 
+  // Mutation: leave `closedTo` out of the field, and Ask Crewlet proposes what the save refuses.
+  test("refuses a permission that can't be given yet, in the engine's words", () => {
+    expect(proposed(hubAnswer(), { "agent_2.hub.permission.workflows": "Read and write" })).toBe(
+      "Your plan has no workflows: upgrade it",
+    );
+  });
+
   // A SCOPE ENTRY BY THE NAME THE DIALOG SHOWS, or by its id as the dialog's
   // search finds it, and typed where the lane takes typed entries. Mutation:
   // store the name a proposal gave, and a module's projects are stored as
@@ -371,20 +379,20 @@ describe("a change Ask Crewlet proposes to the Agents tab", () => {
     ).toEqual(withScope({}, dev.seat, dev.lane, ["acme/backend", "acme/new-service"]));
   });
 
-  // AN APP BY ITS NAME, ITS BUNDLE ID OR A TYPED APPLE ID, as the app chooser
+  // AN APP BY ITS NAME, ITS SECOND IDENTIFIER OR A TYPED ID, as the app chooser
   // finds and takes it; a name it lists no app by is refused, never stored as
-  // an Apple ID. Mutation: drop the bundle ID from the names, or take any text
+  // an ID. Mutation: drop the second identifier from the names, or take any text
   // on an open lane, and its case here is set.
   test("chooses an app as the app chooser does", () => {
-    const apps = appStoreConnectAnswer();
-    const growth = at(apps, "growth", "app_store_connect");
+    const apps = storefrontAnswer();
+    const growth = at(apps, "growth", "storefront");
     expect(
       proposed(apps, {
-        "agent_1.app_store_connect.scope": ["Field Notes", "com.example.maps", "987654321"],
+        "agent_1.storefront.scope": ["Field Notes", "com.example.maps", "987654321"],
       }),
     ).toEqual(withScope({}, growth.seat, growth.lane, ["6763222842", "1234567890", "987654321"]));
-    expect(proposed(apps, { "agent_1.app_store_connect.scope": ["Trail Map Pro"] })).toBe(
-      "App Store Connect lists no app called “Trail Map Pro”: name one it lists, or give its ID.",
+    expect(proposed(apps, { "agent_1.storefront.scope": ["Trail Map Pro"] })).toBe(
+      "Acme Storefront lists no app called “Trail Map Pro”: name one it lists, or give its ID.",
     );
   });
 

@@ -96,8 +96,10 @@ var unsaidBeforeTurn = []types.SpendGapWhy{types.SpendWhyStreamMissing, types.Sp
 
 // modelUnreacher is a harness that ends a run by itself where nothing answers at
 // its model's address, for [sandbox.Result.ModelUnreached]. One that retries
-// until it is ended (Claude Code, Codex, OpenCode, Hermes, Antigravity CLI)
-// needs none: a run ended on request already says nothing of its session.
+// until it is ended (Claude Code, Codex, OpenCode, Antigravity CLI)
+// needs none: a run ended on request already says nothing of its session. HERMES
+// IS NOT AMONG THEM and not here either: 0.23.3 ends such a run within minutes, and a
+// newer one waits first, for as long as its settings say ([hermesWaits]).
 type modelUnreacher interface {
 	// unreached are the lines it says so in, as its releases were measured to
 	// print them.
