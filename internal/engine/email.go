@@ -129,6 +129,7 @@ func (e *Engine) emailTests() []emailTest {
 		// in time, and what another node says of its containers is read at once.
 		{name: "out_25", always: true, sends: true, run: e.testEmailOut},
 		{name: emailBoxesTest, where: emailWhereNode, always: true, shuts: true, run: e.testEmailBoxes},
+		{name: "memory", run: e.testEmailMemory},
 	}
 }
 

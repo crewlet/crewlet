@@ -288,10 +288,13 @@ func entriesOf(t *testing.T, e *Engine) []EmailEntry {
 	return state.Entries
 }
 
+// ofTheMachine are the tests that go by what the machine under a mail server has.
+var ofTheMachine = []string{"memory"}
+
 // aMailServer is a node called id that is ready to be a mail server but for its door: with the
 // company's key, in a world of its own in which somebody made every entry that it prints, a
-// minute ago, so that no answer from before is about them. It runs no model, so the tests of the
-// two that check are left out.
+// minute ago, so that no answer from before is about them. It runs no model and has no machine of
+// its own, so the tests of these are left out.
 //
 //fixedwait:bubble
 func aMailServer(t *testing.T, fleet *coordmem.Fleet, id string) (*Engine, *mailWorld) {
@@ -299,7 +302,9 @@ func aMailServer(t *testing.T, fleet *coordmem.Fleet, id string) (*Engine, *mail
 	o := aWorld(mailOne)
 	e := o.asks(readyEmailNode(t, fleet, id, emailCompany(t, emailDoc)))
 	e.email.signing.key = testKey()
-	e.email.tests = slices.DeleteFunc(e.emailTests(), func(t emailTest) bool { return strings.HasPrefix(t.name, "check_") })
+	e.email.tests = slices.DeleteFunc(e.emailTests(), func(t emailTest) bool {
+		return strings.HasPrefix(t.name, "check_") || slices.Contains(ofTheMachine, t.name)
+	})
 	o.enter(entriesOf(t, e)...)
 	time.Sleep(emailShownFor)
 	return e, o
