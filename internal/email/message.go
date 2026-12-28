@@ -201,6 +201,15 @@ type Target struct {
 	Returned uuid.UUID
 }
 
+// Notice is why a mail server sent an email of ours back. None of its words are among it.
+type Notice struct {
+	// Why is what its codes say of the reason.
+	Why mailtext.Failure
+	// To is the address that it says so of. It is there to be compared with the one that the
+	// email went to, and is shown to nobody.
+	To mailtext.Address
+}
+
 // Fact is something odd about an email, which its check is told.
 type Fact struct {
 	Name  string
@@ -246,6 +255,8 @@ type Arrival struct {
 	Subject, MessageID string   `untrusted:"name"`
 	Refers             []string `untrusted:"name"`
 	Date               time.Time
+	// Notice is what a mail server says of the email of ours that came back ([KindReturned]).
+	Notice Notice
 	// Digest is the SHA-256 of the whole email where nobody can read what it says, and so
 	// all that tells it from the next such one.
 	Digest [32]byte
