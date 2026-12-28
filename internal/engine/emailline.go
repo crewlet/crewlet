@@ -42,12 +42,15 @@ type checkLine struct {
 	waiting []*checkWaiter
 }
 
-// checkWaiter is one check in the line: the entries it can go to, in the order it wants
-// them, and where it is told which one it has a slot of.
+// checkWaiter is one check in the line.
 type checkWaiter struct {
-	rank  checkRank
+	rank checkRank
+	// among is every entry of its model that can be asked, in the order it wants them, and only
+	// the one of them that it moves on to, "" for a check that goes to any.
 	among []checkSlots
-	got   chan string
+	only  string
+	// got is where it is told which one it has a slot of.
+	got chan string
 }
 
 // checkPlace is a check's slot of an entry. It holds one at a time.
@@ -60,11 +63,11 @@ type checkPlace struct {
 
 // enter waits for a slot of one of among, the first with a free one, until ctx ends.
 func (l *checkLine) enter(ctx context.Context, rank checkRank, among []checkSlots) (*checkPlace, error) {
-	entry, err := l.take(ctx, rank, among)
-	if err != nil {
+	p := &checkPlace{line: l, rank: rank, among: among}
+	if err := p.take(ctx, ""); err != nil {
 		return nil, err
 	}
-	return &checkPlace{line: l, rank: rank, among: among, entry: entry}, nil
+	return p, nil
 }
 
 // at moves p to entry, one of those it entered the line for, and waits for a slot there
@@ -73,34 +76,34 @@ func (p *checkPlace) at(ctx context.Context, entry string) error {
 	if p.entry == entry {
 		return nil
 	}
-	p.leave()
-	i := slices.IndexFunc(p.among, func(s checkSlots) bool { return s.entry == entry })
-	got, err := p.line.take(ctx, p.rank, p.among[i:i+1])
-	p.entry = got
-	return err
+	return p.take(ctx, entry)
 }
 
 // leave gives p's slot back, once however often it is called.
 func (p *checkPlace) leave() {
-	if p.entry == "" {
-		return
-	}
 	p.line.mu.Lock()
 	defer p.line.mu.Unlock()
-	p.line.give(p.entry)
-	p.entry = ""
+	p.give()
 }
 
-// take is [checkLine.enter]'s wait: the entry that a slot was taken of.
-func (l *checkLine) take(ctx context.Context, rank checkRank, among []checkSlots) (string, error) {
-	w := &checkWaiter{rank: rank, among: among, got: make(chan string, 1)}
+// take waits until p has a slot of the entry called only, or of any where that is "".
+//
+// THE SLOT IT HAS GOES BACK IN THE SAME STEP, with p in front of whoever waits of its rank, since it
+// came before them. So a new writer's check, which leaves as many slots as it takes, doesn't wait
+// until all the others have had theirs.
+func (p *checkPlace) take(ctx context.Context, only string) error {
+	l, w := p.line, &checkWaiter{rank: p.rank, among: p.among, only: only, got: make(chan string, 1)}
 	l.mu.Lock()
-	l.waiting = append(l.waiting, w)
-	l.serve()
+	if only == "" {
+		l.waiting = append(l.waiting, w)
+	} else {
+		l.waiting = slices.Insert(l.waiting, 0, w)
+	}
+	p.give()
 	l.mu.Unlock()
 	select {
-	case entry := <-w.got:
-		return entry, nil
+	case p.entry = <-w.got:
+		return nil
 	case <-ctx.Done():
 	}
 	l.mu.Lock()
@@ -108,15 +111,20 @@ func (l *checkLine) take(ctx context.Context, rank checkRank, among []checkSlots
 	if i := slices.Index(l.waiting, w); i >= 0 {
 		l.waiting = slices.Delete(l.waiting, i, i+1)
 	} else { // It got one in the same moment, which nobody uses.
-		l.give(<-w.got)
+		p.entry = <-w.got
+		p.give()
 	}
-	return "", context.Cause(ctx)
+	return context.Cause(ctx)
 }
 
-// give puts a slot of entry back and hands it to whoever is next. Under mu.
-func (l *checkLine) give(entry string) {
-	if l.taken[entry]--; l.taken[entry] <= 0 {
-		delete(l.taken, entry)
+// give puts back the slot p has, if any, and hands every free one to whoever is next. Under mu.
+func (p *checkPlace) give() {
+	l := p.line
+	if p.entry != "" {
+		if l.taken[p.entry]--; l.taken[p.entry] <= 0 {
+			delete(l.taken, p.entry)
+		}
+		p.entry = ""
 	}
 	l.serve()
 }
@@ -144,12 +152,15 @@ func (l *checkLine) serve() {
 	}
 }
 
-// open is the first entry w can go to now, "" for none. Under mu.
+// open is the first entry w can go to now, "" for none. HOW MANY SLOTS ARE FREE IS COUNTED OVER THE
+// WHOLE MODEL, also for a check that moves on to one entry of it: of a fleet of entries with one
+// slot each, new writers would have the last one otherwise. Under mu.
 func (l *checkLine) open(w *checkWaiter) string {
 	entry, free, all := "", 0, 0
 	for _, s := range w.among {
 		left := max(s.slots-l.taken[s.entry], 0)
-		if free, all = free+left, all+s.slots; entry == "" && left > 0 {
+		free, all = free+left, all+s.slots
+		if entry == "" && left > 0 && (w.only == "" || w.only == s.entry) {
 			entry = s.entry
 		}
 	}

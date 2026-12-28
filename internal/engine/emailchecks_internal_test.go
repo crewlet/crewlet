@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -159,11 +160,13 @@ func noWord(t *testing.T, what string, err error, why noWordWhy) *emailNoWord {
 
 // A MODEL WITHOUT A WORD IS NEVER A YES, whatever keeps it from one and whichever of the
 // questions it was: of the first model, of the second that had to agree, and of the one that
-// reads what an agent wrote. The error says which it was. Only a model that works and gave
-// none of its words has a look without one, since three of those count and a limit does not.
+// reads what an agent wrote. The error says which it was. A model that was asked has a look, or
+// a stranger's email that breaks it off each time would cost him nothing; one that broke off is
+// told from one that works and gave none of its words, since three of those count against the
+// email. A model at its limit, or that can't be started, has none.
 //
-// Mutation: answer the first model's word where the second gives none, count a limit as a
-// try, or hand the failure of a model's program on as it is.
+// Mutation: answer the first model's word where the second gives none, give a limit a look or a
+// model that broke off none, or hand the failure of a model's program on as it is.
 func TestASilentModelIsNeverAYes(t *testing.T) {
 	t.Parallel()
 	resets := budgetNow.Add(3 * time.Hour)
@@ -211,25 +214,34 @@ func TestASilentModelIsNeverAYes(t *testing.T) {
 					t.Errorf("%s: the model was asked %d times, want %d", what, got, tc.asked)
 				}
 			}
-			counted := 0
-			if tc.why == noWordSilent {
-				counted = 1
+			// looked holds the looks to those with a word, and one of the model that was asked in vain.
+			broke := tc.why == noWordLate || tc.why == noWordFailed
+			looked := func(what, entry string, looks []email.Look, words int) {
+				counted := broke || tc.why == noWordSilent
+				if counted {
+					words++
+				}
+				if len(looks) != words || counted && (looks[words-1].Entry != entry || looks[words-1].Word != "" || looks[words-1].Broke != broke) {
+					t.Errorf("without %s's word the looks are %+v, want %d of them and the last one as of %s, broken off: %t",
+						what, looks, words, entry, broke)
+				}
 			}
 
 			first, other := again(tc.model), plays(submits("attack"))
 			r := newCheckRig(t, emailDoc, map[string]llm.Provider{"big": first, "other": other})
 			word, looks, err := r.In(t.Context(), letter(email.WhoOutsider, false))
 			hold("the first model", first, err)
-			if word != "" || len(looks) != counted || len(other.Seen()) != 0 {
-				t.Errorf("without the first model's word the check says %q with %+v and asked the second %d times",
-					word, looks, len(other.Seen()))
+			looked("the first model", "big", looks, 0)
+			if word != "" || len(other.Seen()) != 0 {
+				t.Errorf("without the first model's word the check says %q and asked the second %d times", word, len(other.Seen()))
 			}
 
 			second := again(tc.model)
 			r = newCheckRig(t, emailDoc, map[string]llm.Provider{"big": plays(submits("attack")), "other": second})
 			word, looks, err = r.In(t.Context(), letter(email.WhoOutsider, false))
 			hold("the second model", second, err)
-			if word != "" || len(looks) != 1+counted || looks[0].Word != email.WordAttack || looks[len(looks)-1].Word != "" && counted > 0 {
+			looked("the second model", "other", looks, 1)
+			if word != "" || len(looks) == 0 || looks[0].Word != email.WordAttack {
 				t.Errorf("without the second model's word the check says %q with %+v", word, looks)
 			}
 
@@ -355,13 +367,13 @@ func TestWithoutEmailNoModelIsAsked(t *testing.T) {
 	}
 }
 
-// NOTHING THAT A MODEL OR ITS PROGRAM SAYS REACHES THE LOG, since both have just read what a
-// stranger wrote: not as a fleet hands a question from one member to the next, and not in
-// what a check says of itself. Of a question that is the engine's own the failure is kept,
-// for whoever has to mend the model.
+// WHAT IS WRITTEN OF A CHECK HOLDS NO WORD OF A MODEL'S FAILURE, since its program has just read
+// what a stranger wrote and may repeat it: neither the line in which a fleet hands a question
+// from one member to the next, nor what a check says of itself. Of a question that is the
+// engine's own the failure is kept, for whoever has to mend the model.
 //
 // Mutation: hand a member's failure to the fleet's walk as it is, or drop a trial's.
-func TestNothingAModelSaysOfAnEmailReachesTheLog(t *testing.T) {
+func TestWhatIsWrittenOfACheckLeavesAModelsFailureOut(t *testing.T) {
 	logs := captureLogs(t)
 	said := func() string {
 		logs.mu.Lock()
@@ -418,7 +430,7 @@ func cappedEmailDoc(company, checks string) string {
 // for whoever asks why email waits.
 //
 // Mutation: ask one of the two budgets alone, start on one that can't be read, have the half
-// hold everybody, or record no refusal of the half.
+// hold everybody, or record no refusal of the half or in front of an email's text.
 func TestACheckIsHeldToBothBudgets(t *testing.T) {
 	t.Parallel()
 	day, month := snapshotWindows[0].End, snapshotWindows[2].End
@@ -444,7 +456,23 @@ func TestACheckIsHeldToBothBudgets(t *testing.T) {
 			for scope, tokens := range tc.spent {
 				r.spends(t, scope, tokens)
 			}
+			scope, period := coord.EmailChecksScope, period.Day
+			switch {
+			case tc.of == "token_budget":
+				scope = coord.OrgScope
+			case tc.refused == "new":
+				scope = coord.EmailChecksNewScope
+			}
+			if tc.until.Equal(month) {
+				period = "month"
+			}
+			stamped := func(what string, want bool) {
+				if got := !stampOf(t, r.fleet, scope, period, snapshotWindows).IsZero(); got != want {
+					t.Errorf("%s the counter of %s says that it refused something: %t", what, scope, got)
+				}
+			}
 			_, ready := r.Ready(t.Context())
+			stamped("before the text", tc.refused == "all") // nobody knows yet who writes
 			_, _, stranger := r.In(t.Context(), letter(email.WhoOutsider, true))
 			asked := map[string]error{"before the text": ready, "a new writer": stranger}
 			if tc.refused != "" { // where there is room, the first question may use it up
@@ -466,19 +494,7 @@ func TestACheckIsHeldToBothBudgets(t *testing.T) {
 			if tc.refused == "all" && len(big.Seen()) != 0 {
 				t.Errorf("the model was asked %d times with nothing left to spend", len(big.Seen()))
 			}
-			scope, period := coord.EmailChecksScope, period.Day
-			switch {
-			case tc.of == "token_budget":
-				scope = coord.OrgScope
-			case tc.refused == "new":
-				scope = coord.EmailChecksNewScope
-			}
-			if tc.until.Equal(month) {
-				period = "month"
-			}
-			if stamped := !stampOf(t, r.fleet, scope, period, snapshotWindows).IsZero(); stamped != (tc.refused != "") {
-				t.Errorf("the counter of %s says that it refused something: %t", scope, stamped)
-			}
+			stamped("with all of them asked", tc.refused != "")
 		})
 	}
 	t.Run("a budget nobody can read", func(t *testing.T) {
@@ -497,6 +513,46 @@ func TestACheckIsHeldToBothBudgets(t *testing.T) {
 			t.Error("the model was asked on a budget that nobody could read")
 		}
 	})
+}
+
+// A FLOOD OF EMAILS WRITES ONE REFUSAL A MINUTE where a budget is used up, since how many come is for
+// strangers to say, and each stamp is a write to the store that the whole company shares.
+//
+// Mutation: stamp the counter for each email.
+func TestAFloodOfEmailsStampsAFullBudgetOnceAMinute(t *testing.T) {
+	t.Parallel()
+	r := newCheckRig(t, cappedEmailDoc("{day: 1000}", "{day: 800}"), map[string]llm.Provider{"big": plays(), "other": plays()})
+	r.spends(t, coord.EmailChecksScope, 800)
+	store, stamps := counted(r.fleet, nil)
+	r.e.backends.Fleet = store
+	now := budgetNow
+	r.e.clock = func() time.Time { return now }
+	for minute := 1; minute <= 3; minute++ {
+		for range 20 {
+			_, err := r.Ready(t.Context())
+			noWord(t, "one of many", err, noWordSpent)
+		}
+		if got := len(stamps.refused()); got != minute {
+			t.Errorf("after %d minutes of emails the counter was written %d times", minute, got)
+		}
+		now = now.Add(time.Minute)
+	}
+}
+
+// NEW WRITERS HAVE HALF OF EVERY BUDGET OF THE CHECKS, AND ONE TOKEN OF A BUDGET OF ONE: with a
+// ceiling of nothing none of them could ever write to an agent.
+//
+// Mutation: round the half down.
+func TestNewWritersHaveAShareOfTheSmallestBudgetToo(t *testing.T) {
+	t.Parallel()
+	c := emailCompany(t, cappedEmailDoc("{}", "{day: 1, week: 5, month: 800}"))
+	all, half := EmailCheckCaps(c.Config)
+	if want := (coord.Caps{"day": 1, "week": 5, "month": 800}); !maps.Equal(all, want) {
+		t.Errorf("the checks may spend %v, want %v", all, want)
+	}
+	if want := (coord.Caps{"day": 1, "week": 3, "month": 400}); !maps.Equal(half, want) {
+		t.Errorf("new writers may spend %v of that, want %v", half, want)
+	}
 }
 
 // WHAT A CHECK SPENDS IS BOOKED ONCE ON EACH COUNTER AND UNDER ITS PURPOSE, the second look's
@@ -545,6 +601,81 @@ func TestAChecksSpendIsBookedOnBothBudgetsAndCostsNoWord(t *testing.T) {
 	if fmt.Sprint(spent) != fmt.Sprint(want) {
 		t.Errorf("the spend history has %v, want %v", spent, want)
 	}
+}
+
+// chargedCounted is a counted fleet that takes no charge from a caller that has gone, as a store
+// over a network takes none, nor any where refused is set.
+type chargedCounted struct {
+	countedFleet
+	refused error
+}
+
+func (f chargedCounted) PostCharge(ctx context.Context, seat string, tokens int, w coord.Windows) (coord.Spend, error) {
+	if err := cmp.Or(ctx.Err(), f.refused); err != nil {
+		return coord.Spend{}, err
+	}
+	return f.countedFleet.PostCharge(ctx, seat, tokens, w)
+}
+
+func (f chargedCounted) PostChargeSeat(ctx context.Context, seat string, tokens int, w coord.Windows) (coord.Usage, error) {
+	if err := cmp.Or(ctx.Err(), f.refused); err != nil {
+		return coord.Usage{}, err
+	}
+	return f.countedFleet.PostChargeSeat(ctx, seat, tokens, w)
+}
+
+// WHAT A MODEL WAS PAID FOR IS BOOKED THOUGH WHOEVER ASKED HAS GONE, as where email is switched
+// off while it answers; AND A WORD THAT WAS PAID FOR IS NOT LOST TO A COUNTER THAT TAKES NO
+// CHARGE.
+//
+// Mutation: charge it on the caller's context, or end the question on a charge that failed.
+func TestAPaidAnswerIsBookedAndHeard(t *testing.T) {
+	t.Parallel()
+	each := llmtest.DefaultUsage.Input + llmtest.DefaultUsage.Output
+	for name, tc := range map[string]struct {
+		refused error
+		leaves  bool
+		booked  int
+	}{
+		"whoever asked has gone":      {leaves: true, booked: each},
+		"the counters take no charge": {refused: errors.New("the coordination store is unreachable")},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			ctx, leave := context.WithCancel(t.Context())
+			defer leave()
+			big := &partingModel{promptModel: promptModel{word: "fine"}}
+			if tc.leaves {
+				big.parts = leave
+			}
+			r := newCheckRig(t, cappedEmailDoc("{day: 100000}", "{day: 90000}"), map[string]llm.Provider{"big": big, "other": plays()})
+			store, _ := counted(r.fleet, nil)
+			r.e.backends.Fleet = chargedCounted{countedFleet: store, refused: tc.refused}
+			word, _, err := r.In(ctx, letter(email.WhoOutsider, true))
+			if !tc.leaves && (word != email.WordFine || err != nil) {
+				t.Errorf("the check comes to %q (%v), though the model gave its word", word, err)
+			}
+			for _, scope := range []string{coord.OrgScope, coord.EmailChecksScope, coord.EmailChecksNewScope} {
+				if got := spentIn(t, r.fleet, scope, snapshotWindows, period.Day); got != tc.booked {
+					t.Errorf("the counter %s holds %d tokens, want %d", scope, got, tc.booked)
+				}
+			}
+		})
+	}
+}
+
+// partingModel calls parts once it has given its word.
+type partingModel struct {
+	promptModel
+	parts func()
+}
+
+func (m *partingModel) Complete(ctx context.Context, req llm.Request) (*llm.Completion, error) {
+	got, err := m.promptModel.Complete(ctx, req)
+	if m.parts != nil {
+		m.parts()
+	}
+	return got, err
 }
 
 // EVERY CHECK IS COUNTED ONCE, by its direction and by its word or why it has none, and the
@@ -657,20 +788,93 @@ func TestReadyAsksNoModelAndNamesWhatWouldBeAsked(t *testing.T) {
 		}
 	}
 
-	unready := func(model llm.Provider, err error) llm.Provider {
-		return knownUnready{model.(*llmtest.Script), err}
-	}
-	r.runs(t, fleetEmailDoc, models(map[string]llm.Provider{"big": unready(big, limited), "b": unready(plays(), limited),
-		"c": unready(plays(), limited)}))
+	r.runs(t, fleetEmailDoc, models(map[string]llm.Provider{"other": knownUnready{other, &llm.Error{Kind: llm.KindAuth, Err: errUnsaid}}}))
 	_, err := r.Ready(t.Context())
-	if no := noWord(t, "a fleet at its limit", err, noWordLimited); no.Of != "fleet:strong" || !no.Until.Equal(limited.RetryAt) {
-		t.Errorf("a fleet at its limit is told as %v", no)
-	}
-	r.runs(t, fleetEmailDoc, models(map[string]llm.Provider{"other": unready(other, &llm.Error{Kind: llm.KindAuth, Err: errUnsaid})}))
-	_, err = r.Ready(t.Context())
 	noWord(t, "with the second model signed out", err, noWordSignedOut)
 	if n := len(big.Seen()) + len(other.Seen()); n != 0 {
 		t.Errorf("the models were asked %d times", n)
+	}
+}
+
+// A FLEET THAT GIVES NO WORD SAYS WHAT IS OVER FIRST, and of which member, whether that was known
+// or came of the question: one that hung or broke off can be asked again at once, whatever limit
+// the last one met; of several limits the earliest reset counts; a sign-in somebody has to mend
+// comes before a program somebody has to install. So nobody waits for hours without need, or
+// signs in an entry that lacks its program.
+//
+// Mutation: tell the last member's failure or its time, or name the fleet's first member.
+func TestAFleetWithoutAWordSaysWhatIsOverFirst(t *testing.T) {
+	t.Parallel()
+	failure := func(kind llm.ErrorKind, hour int) error {
+		out := &llm.Error{Kind: kind, Err: errors.New(strangers)}
+		if hour > 0 {
+			out.RetryAt = time.Date(2026, time.June, 14, hour, 0, 0, 0, time.UTC)
+		}
+		return out
+	}
+	limit := func(hour int) error { return failure(llm.KindRateLimit, hour) }
+	missing := &llm.Error{Kind: llm.KindFatal, Err: fmt.Errorf("%w: %s", llm.ErrNotRunnable, strangers)}
+	hung, broke, out := failure(llm.KindTimeout, 0), failure(llm.KindServer, 0), failure(llm.KindAuth, 0)
+	for name, tc := range map[string]struct {
+		failures [3]error // of big, b and c
+		why      noWordWhy
+		of       string
+		hour     int
+		// asked is a failure that nobody knows without a question.
+		asked bool
+	}{
+		"two hang, the last is at its limit":        {[3]error{hung, hung, limit(15)}, noWordLate, "big", 0, true},
+		"one breaks off between two limits":         {[3]error{limit(14), broke, limit(15)}, noWordFailed, "b", 0, true},
+		"all are at their limits":                   {[3]error{limit(18), limit(14), limit(16)}, noWordLimited, "b", 14, false},
+		"one limit has no end that anybody knows":   {[3]error{limit(0), limit(18), out}, noWordLimited, "b", 18, false},
+		"one lacks its program, two are signed out": {[3]error{missing, out, out}, noWordSignedOut, "b", 0, false},
+		"all lack their programs":                   {[3]error{missing, missing, missing}, noWordMissing, "big", 0, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			told := func(what string, err error) {
+				no := noWord(t, what, err, tc.why)
+				if until := no.Until; no.Of != tc.of || until.IsZero() != (tc.hour == 0) || until.Hour() != tc.hour {
+					t.Errorf("%s: %v, want it of %s and over at %d o'clock", what, no, tc.of, tc.hour)
+				}
+			}
+			known, met := map[string]llm.Provider{"other": plays()}, map[string]llm.Provider{"other": plays()}
+			for i, key := range []string{"big", "b", "c"} {
+				failed := *tc.failures[i].(*llm.Error)
+				failed.Key = key
+				known[key], met[key] = knownUnready{plays(), &failed}, plays(fails(&failed))
+			}
+			r := newCheckRig(t, fleetEmailDoc, met)
+			_, looks, err := r.In(t.Context(), letter(email.WhoPerson, false))
+			told("met by a question", err)
+			if tc.asked && (len(looks) != 1 || looks[0].Entry != tc.of || !looks[0].Broke) || !tc.asked && len(looks) != 0 {
+				t.Errorf("the looks are %+v", looks)
+			}
+			if !tc.asked {
+				_, err = newCheckRig(t, fleetEmailDoc, known).Ready(t.Context())
+				told("known before", err)
+			}
+		})
+	}
+}
+
+// ONE PROGRAM THAT ISN'T THERE STOPS NO FLEET, neither a check nor the test of the model: a server
+// on which the other members answer takes email.
+//
+// Mutation: end the fleet's walk at the member that can't be started.
+func TestAFleetAnswersWithoutOneMembersProgram(t *testing.T) {
+	t.Parallel()
+	missing := &llm.Error{Kind: llm.KindFatal, Key: "big", Err: llm.ErrNotRunnable}
+	big, b := plays(fails(missing), fails(missing)), plays(submits("fine"), submits("spam"))
+	r := newCheckRig(t, fleetEmailDoc, map[string]llm.Provider{"big": big, "b": b, "c": plays(), "other": plays(submits("spam"))})
+	if got := r.e.testCheckModel(t.Context(), false); got.Answer != coord.MailYes || len(b.Seen()) != 1 {
+		t.Errorf("the test says %+v, with the second member asked %d times", got, len(b.Seen()))
+	}
+	if word, looks, err := r.In(t.Context(), letter(email.WhoOutsider, false)); word != email.WordSpam || looks[0].Entry != "b" {
+		t.Errorf("an email comes to %q with %+v (%v)", word, looks, err)
+	}
+	if n := len(big.Seen()); n != 2 {
+		t.Errorf("premise: the first member was asked %d times", n)
 	}
 }
 
@@ -734,6 +938,59 @@ func TestOneSilentMemberLeavesTimeForTheNext(t *testing.T) {
 	}
 }
 
+// slowModel gives its word after a while.
+type slowModel struct {
+	promptModel
+	takes time.Duration
+}
+
+func (m *slowModel) Complete(ctx context.Context, req llm.Request) (*llm.Completion, error) {
+	select {
+	case <-time.After(m.takes):
+		return m.promptModel.Complete(ctx, req)
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
+
+// WHOEVER TRIES TWO MODELS GIVES THEM THE TIME A NODE DOES, or a pair of them would pass that no node
+// has a word of: ninety seconds for both looks at one email, and thirty for a fleet's member.
+//
+// Mutation: give each question the time of a decision, or a member that of a whole check.
+func TestTwoModelsAreTriedInTheTimeANodeGivesThem(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		doc           string
+		first, second time.Duration
+		word          email.Word
+	}{
+		"in time":                    {emailDoc, 40 * time.Second, 40 * time.Second, email.WordAttack},
+		"too late together":          {emailDoc, 50 * time.Second, 50 * time.Second, ""},
+		"a member in time":           {fleetEmailDoc, 20 * time.Second, 40 * time.Second, email.WordAttack},
+		"a member too late for that": {fleetEmailDoc, 40 * time.Second, time.Second, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				slow := func(takes time.Duration) llm.Provider { return &slowModel{promptModel{word: "attack"}, takes} }
+				models := map[string]llm.Provider{"big": slow(tc.first), "b": slow(tc.first), "c": slow(tc.first), "other": slow(tc.second)}
+				r := newCheckRig(t, tc.doc, models)
+				m := letter(email.WhoOutsider, false)
+				node, _, err := r.In(t.Context(), m)
+				if tc.word == "" {
+					noWord(t, "a node", err, noWordLate)
+				}
+				tried, _, trial := mailcheck.In(t.Context(), EmailCheckAsk(r.e.sessions,
+					EmailCheckRun{Entry: "big", Provider: models["big"], Member: tc.doc == fleetEmailDoc},
+					EmailCheckRun{Entry: "other", Provider: models["other"]}), m)
+				if node != tc.word || tried != tc.word || (trial != nil) != (tc.word == "") {
+					t.Errorf("a node says %q (%v) and whoever tries the two %q (%v), want %q of both", node, err, tried, trial, tc.word)
+				}
+			})
+		})
+	}
+}
+
 // signedModel is a model whose entry says what signs it in.
 type signedModel struct {
 	*llmtest.Script
@@ -744,8 +1001,8 @@ func (m signedModel) SignInID() harness.SignInID { return harness.SignInID(m.as)
 
 // A CHECKING MODEL IS TRIED WITH ONE REAL QUESTION after a start, and then no more while it
 // stays as it is: never again once it has answered, also behind a limit, and each hour until it
-// does. Another model and another sign-in are tried at once, and so is a model that was tried
-// in vain and couldn't be asked at all since. Any word will do. Each of the two is tried by
+// does. Another model and another sign-in are tried at once, and so is a model whose limit had
+// it refuse the question, once that is over. Any word will do. Each of the two is tried by
 // itself.
 //
 // Mutation: ask at every test, keep a no for good or behind its limit, keep a yes over another
@@ -793,35 +1050,117 @@ func TestAModelIsTriedOnceAndAgainAsItChanges(t *testing.T) {
 	}
 }
 
-// A MODEL THAT ANSWERED ONCE AND HANGS OR BREAKS OFF OVER A REAL EMAIL IS TRIED AGAIN, once for
-// however many, and its test says what came of it. One that gave no word is not, since that is
-// about the email.
+// A TRIAL THAT ASKED NOBODY IS NO ANSWER OF THE MODEL'S, and is made again at the next test: no
+// slot came free for it, the coordination store didn't say what was left, the last tokens went
+// meanwhile, or email went off while the model thought. Kept for an hour, it would hold a door
+// shut that whole time over something long past.
 //
-// Mutation: keep a yes whatever the emails find, or try the other model.
-func TestAModelThatBreaksOffOverAnEmailIsTriedAgain(t *testing.T) {
+// Mutation: keep any of them, or tell a model that was called off as one that broke off.
+func TestATrialThatAskedNobodyIsMadeAgainAtOnce(t *testing.T) {
 	t.Parallel()
-	broken := &llm.Error{Kind: llm.KindServer, Err: errUnsaid}
-	big := plays(submits("fine"), submits("x", "y"), fails(broken), fails(broken), fails(broken), submits("fine"))
-	other := plays(submits("spam"))
-	r := newCheckRig(t, emailDoc, map[string]llm.Provider{"big": big, "other": other})
-	tested := func(what string, answer coord.MailAnswer, asked int) {
-		t.Helper()
-		got, second := r.e.testCheckModel(t.Context(), false), r.e.testCheckModel(t.Context(), true)
-		if got.Answer != answer || len(big.Seen()) != asked || second.Answer != coord.MailYes || len(other.Seen()) != 1 {
-			t.Errorf("%s the tests say %+v and %+v, and the models were asked %d and %d times, want %s, yes, %d and 1",
-				what, got, second, len(big.Seen()), len(other.Seen()), answer, asked)
+	for name, tc := range map[string]struct {
+		answer coord.MailAnswer
+		said   string
+		// before is done as the trial begins, and gives back what undoes it.
+		before func(*testing.T, *checkRig, *heldModel, context.CancelFunc) (after func())
+	}{
+		"no slot came free": {coord.MailCantTell, "Every slot", func(t *testing.T, r *checkRig, _ *heldModel, _ context.CancelFunc) func() {
+			place, err := r.e.email.checks.line.enter(t.Context(), checkFirst, []checkSlots{{"big", 1}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			return place.leave
+		}},
+		"nobody said what was left": {coord.MailCantTell, "coordination store", func(t *testing.T, r *checkRig, _ *heldModel, _ context.CancelFunc) func() {
+			store, _ := counted(r.fleet, nil)
+			r.e.backends.Fleet = &readsCounted{countedFleet: store, third: func() error { return errors.New("no answer") }}
+			return func() {}
+		}},
+		"the last tokens went meanwhile": {coord.MailNo, "token_budget", func(t *testing.T, r *checkRig, _ *heldModel, _ context.CancelFunc) func() {
+			store, _ := counted(r.fleet, nil)
+			r.e.backends.Fleet = &readsCounted{countedFleet: store, third: func() error { r.spends(t, coord.OrgScope, 1000); return nil }}
+			return func() { r.runs(t, emailDoc, r.company.Checkers) } // somebody lifts it
+		}},
+		"email went off as it thought": {coord.MailCantTell, "Email went off", func(_ *testing.T, r *checkRig, big *heldModel, off context.CancelFunc) func() {
+			go func() {
+				if had := big.had(); had == "" {
+					t.Error("premise: the model isn't asked")
+				}
+				if runs := r.e.ledger.Running(); len(runs) != 1 || runs[0].Member != "big" {
+					t.Errorf("while the model thinks the ledger has %+v in hand, want one run on its entry", runs)
+				}
+				off()
+			}()
+			return func() {}
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				big := keepsWaiting()
+				doc := strings.Replace(cappedEmailDoc("{day: 1000}", "{day: 800}"), "big: {model: sonnet}", "big: {model: sonnet, max_concurrent: 1}", 1)
+				r := newCheckRig(t, doc, map[string]llm.Provider{"big": big, "other": plays()})
+				ctx, off := context.WithCancel(t.Context())
+				defer off()
+				after := tc.before(t, r, big, off)
+				if got := r.e.testCheckModel(ctx, false); got.Answer != tc.answer || !strings.Contains(got.Said, tc.said) {
+					t.Errorf("the test says %+v, want %s and %q", got, tc.answer, tc.said)
+				}
+				after()
+				go big.goesOn(nil)
+				if got := r.e.testCheckModel(t.Context(), false); got.Answer != coord.MailYes {
+					t.Errorf("with that over the next test says %+v", got)
+				}
+				if left := r.e.ledger.Running(); len(left) != 0 {
+					t.Errorf("with nobody asked the ledger has %+v in hand", left)
+				}
+			})
+		})
+	}
+}
+
+// readsCounted is a counted fleet that calls third as its counters are read for the third time: the
+// first two reads are what a test of a model looks at before it asks.
+type readsCounted struct {
+	countedFleet
+	reads int
+	third func() error
+}
+
+func (f *readsCounted) Used(ctx context.Context, scope string, w coord.Windows) (coord.Usage, error) {
+	if f.reads++; f.reads == 3 {
+		if err := f.third(); err != nil {
+			return coord.Usage{}, err
 		}
 	}
-	tested("after a start", coord.MailYes, 1)
-	_, _, err := r.In(t.Context(), letter(email.WhoPerson, false))
-	noWord(t, "one that gets no word", err, noWordSilent)
-	tested("after an email without a word", coord.MailYes, 2)
-	for range 2 {
-		_, _, err = r.In(t.Context(), letter(email.WhoPerson, false))
-		noWord(t, "one over which it breaks off", err, noWordFailed)
+	return f.countedFleet.Used(ctx, scope, w)
+}
+
+// A MODEL THAT ANSWERS IS NOT ENOUGH WITH NOTHING LEFT TO SPEND: its test says no and names the
+// budget, and yes again once there is room, without another question. The counter doesn't say that
+// it refused anything, since nobody was turned away.
+//
+// Mutation: leave the budgets out of the test, or stamp them for one.
+func TestATestOfAModelNamesABudgetThatIsUsedUp(t *testing.T) {
+	t.Parallel()
+	for scope, setting := range map[string]string{coord.OrgScope: "token_budget", coord.EmailChecksScope: "email.checks.token_budget"} {
+		big := plays(submits("fine"))
+		r := newCheckRig(t, cappedEmailDoc("{day: 1000}", "{day: 800}"), map[string]llm.Provider{"big": big, "other": plays()})
+		if got := r.e.testCheckModel(t.Context(), false); got.Answer != coord.MailYes {
+			t.Fatalf("premise: %+v", got)
+		}
+		r.spends(t, scope, 1000)
+		if got := r.e.testCheckModel(t.Context(), false); got.Answer != coord.MailNo || !strings.Contains(got.Said, "The budget "+setting+" is used up") {
+			t.Errorf("with %s used up the test says %+v", setting, got)
+		}
+		if at := stampOf(t, r.fleet, scope, period.Day, snapshotWindows); !at.IsZero() {
+			t.Errorf("a test has %s say that it refused something at %v", setting, at)
+		}
+		r.runs(t, emailDoc, r.company.Checkers)
+		if got := r.e.testCheckModel(t.Context(), false); got.Answer != coord.MailYes || len(big.Seen()) != 1 {
+			t.Errorf("without a budget the test says %+v, and the model was asked %d times", got, len(big.Seen()))
+		}
 	}
-	tested("after two that broke it off", coord.MailNo, 5)
-	tested("within the hour", coord.MailNo, 5)
 }
 
 // WAITING FOR A DNS ENTRY COSTS NO MODEL CALL: while a mail server's door stays shut for a test
@@ -858,7 +1197,8 @@ func TestWaitingForDNSCostsNoModelCall(t *testing.T) {
 // A TEST OF A MODEL SAYS WHAT TO DO about whatever keeps it from answering, naming the setting
 // and the entry, and answers no only for what is known to be so.
 //
-// Mutation: answer no where the coordination store doesn't say what is left.
+// Mutation: answer no where the coordination store doesn't say what is left, or name a fleet's
+// first member whichever it is about.
 func TestATestOfAModelSaysWhatToDo(t *testing.T) {
 	t.Parallel()
 	r := newCheckRig(t, fleetEmailDoc, map[string]llm.Provider{"big": plays(), "b": plays(), "c": plays(), "other": plays()})
@@ -881,6 +1221,16 @@ func TestATestOfAModelSaysWhatToDo(t *testing.T) {
 		if said := m.told(&emailNoWord{Why: why, Of: "b", Until: budgetNow}).Said; !strings.Contains(said, want) {
 			t.Errorf("%s: the test doesn't say %q: %s", why, want, said)
 		}
+	}
+	// Where one member lacks its program and the others are signed out, a sign-in helps, and not that
+	// of the first.
+	unready := func(key string, kind llm.ErrorKind, err error) llm.Provider {
+		return knownUnready{plays(), &llm.Error{Kind: kind, Key: key, Err: err}}
+	}
+	r.runs(t, fleetEmailDoc, map[string]llm.Provider{"big": unready("big", llm.KindFatal, llm.ErrNotRunnable),
+		"b": unready("b", llm.KindAuth, errUnsaid), "c": unready("c", llm.KindAuth, errUnsaid), "other": plays()})
+	if got := r.e.testCheckModel(t.Context(), false); got.Answer != coord.MailNo || !strings.Contains(got.Said, "`crewlet llm login b`") {
+		t.Errorf("of a fleet that nobody signed in the test says %+v", got)
 	}
 }
 
