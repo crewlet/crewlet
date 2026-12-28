@@ -67,7 +67,7 @@ func (n *fleetNode) evictedAt() time.Time {
 	rows, err := chatlet.Domain{}.Evictions(ctx, n.estate.Reader())
 	w.must(err)
 	for _, row := range rows {
-		if row.NodeID == n.id && row.At.After(at) {
+		if row.NodeID == n.id && row.At.After(at) { //fixedwait:stated instants of the model's clock
 			at = row.At
 		}
 	}
