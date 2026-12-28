@@ -215,22 +215,41 @@ func describe(w io.Writer, offer modulesapi.Offer, name string) {
 	} else if offer.Installed != nil {
 		fmt.Fprintf(w, "\nBeyond what %s %s has, it asks for:\n", name, offer.Installed.Version)
 	}
-	section := func(title string, lines []string) {
-		if len(lines) == 0 {
-			return
-		}
-		fmt.Fprintf(w, "\n%s\n", title)
-		for _, line := range lines {
-			fmt.Fprintf(w, "  %s\n", line)
-		}
+	printAsks(w, now)
+	for _, p := range now.Products {
+		fmt.Fprintf(w, "\nOnce you connect %s (%s)\n", p.Title, p.Name)
+		printAsks(w, p.Asks)
 	}
-	section("Sends requests to", now.Hosts)
+	var reworded []string
+	for _, r := range offer.Reworded {
+		reworded = append(reworded, r.Of, "  was: "+strings.Join(r.Was, " / "), "  now: "+strings.Join(r.Now, " / "))
+	}
+	section(w, "Words that changed", reworded)
+	section(w, "It no longer asks for these, whose answers are removed", answers(offer.Stale))
+	section(w, "It doesn't work until somebody fills these in", answers(offer.Needed))
+	fmt.Fprintln(w)
+}
+
+// section prints lines under a title, and nothing where there is none.
+func section(w io.Writer, title string, lines []string) {
+	if len(lines) == 0 {
+		return
+	}
+	fmt.Fprintf(w, "\n%s\n", title)
+	for _, line := range lines {
+		fmt.Fprintf(w, "  %s\n", line)
+	}
+}
+
+// printAsks prints what a module asks for, or one of its products, whose own are not in it.
+func printAsks(w io.Writer, now moduleasks.Asks) {
+	section(w, "Sends requests to", now.Hosts)
 	links := slices.Clone(now.Links)
 	if len(links) > 0 {
 		links = append(links, "Ask Crewlet may work on these sites in a person's browser, once they start it.")
 	}
-	section("Links people to pages at", links)
-	var secrets, trips, writes, reads, checks, parts, events, reworded []string
+	section(w, "Links people to pages at", links)
+	var secrets, trips, writes, reads, checks, parts, events []string
 	for _, s := range now.Secrets {
 		whose := "the company's"
 		if s.Agents {
@@ -252,67 +271,60 @@ func describe(w io.Writer, offer modulesapi.Offer, name string) {
 			reads = append(reads, line)
 		}
 	}
-	section("Holds these secrets", secrets)
+	section(w, "Holds these secrets", secrets)
 	if p := now.People; p != nil {
 		people := []string{p.Label}
 		if p.Mention != "" {
 			people = append(people, "Agents name them there as "+p.Mention)
 		}
-		section("Asks each of your people for", people)
+		section(w, "Asks each of your people for", people)
 	}
-	section("Puts in each agent's box", now.Box)
-	section("Signs git in, in each agent's box and as that agent, to", now.Git)
-	section("Connects agents to its own tool servers", now.Servers)
+	section(w, "Puts in each agent's box", now.Box)
+	section(w, "Signs git in, in each agent's box and as that agent, to", now.Git)
+	section(w, "Connects agents to its own tool servers", now.Servers)
 	if now.Program {
-		section("Runs a program of its own on your nodes", []string{"It sees no files and none of your secrets there, " +
+		section(w, "Runs a program of its own on your nodes", []string{"It sees no files and none of your secrets there, " +
 			"and reaches nothing but the hosts this integration sends requests to."})
 	}
 	if now.Accounts {
-		section("Makes an account for each agent", []string{"It changes what the account may do as you choose for " +
+		section(w, "Makes an account for each agent", []string{"It changes what the account may do as you choose for " +
 			"the agent, and turns it off or deletes it with the agent."})
 	}
 	if now.Ends {
-		section("Ends what an agent signs in with", []string{"When you turn the agent off or paste another, it stops " +
+		section(w, "Ends what an agent signs in with", []string{"When you turn the agent off or paste another, it stops " +
 			"working everywhere. Give each agent one of its own."})
 	}
 	for _, t := range now.Trips {
 		trips = append(trips, t.Label)
 	}
-	section("Sends you there to approve", trips)
+	section(w, "Sends you there to approve", trips)
 	if now.Spend != nil {
-		section("Lets agents ask to spend money", []string{"An administrator allows each call that does, within the two caps " +
+		section(w, "Lets agents ask to spend money", []string{"An administrator allows each call that does, within the two caps " +
 			"you set for each account: for one change, and for a day. An account without them spends nothing."})
 	}
 	if slices.Contains(now.Jobs, moduleasks.JobCodeHost) {
-		section("Answers for the company's code", []string{"The engine reads repositories, changes and checks through it, " +
+		section(w, "Answers for the company's code", []string{"The engine reads repositories, changes and checks through it, " +
 			"as your agents there. What it says decides whether a merge or a deployment they ask for can go ahead, " +
 			"and the merge is made through it."})
 	}
-	section("Lets agents change things with", writes)
-	section("Lets agents read with", reads)
+	section(w, "Lets agents change things with", writes)
+	section(w, "Lets agents read with", reads)
 	for _, c := range now.Checks {
 		checks = append(checks, c.Name+": "+c.About)
 	}
-	section("Lets plans and watches look at", checks)
+	section(w, "Lets plans and watches look at", checks)
 	for _, p := range now.Atlas {
 		parts = append(parts, p.Label+", as "+p.As)
 	}
 	if slices.Contains(now.Jobs, moduleasks.JobCodeFiles) {
 		parts = append(parts, "What the deploy and dependency files of your repositories say, which the engine reads through it")
 	}
-	section("Adds to the company's atlas", parts)
-	section("Says which of these there are the company's own", now.Owns)
+	section(w, "Adds to the company's atlas", parts)
+	section(w, "Says which of these there are the company's own", now.Owns)
 	for _, e := range now.Events {
 		events = append(events, strings.Join(append([]string{e.Did}, e.Told...), ". "))
 	}
-	section("Wakes agents, and tells them", events)
-	for _, r := range offer.Reworded {
-		reworded = append(reworded, r.Of, "  was: "+strings.Join(r.Was, " / "), "  now: "+strings.Join(r.Now, " / "))
-	}
-	section("Words that changed", reworded)
-	section("It no longer asks for these, whose answers are removed", answers(offer.Stale))
-	section("It doesn't work until somebody fills these in", answers(offer.Needed))
-	fmt.Fprintln(w)
+	section(w, "Wakes agents, and tells them", events)
 }
 
 // answers names each answer, and whose it is where one agent gave it.

@@ -482,9 +482,16 @@ func (s *session) look(
 	if s.asker == nil {
 		return s.noProgram()
 	}
-	members := make([]ask.Member, 0, len(seats))
+	members, handles := make([]ask.Member, 0, len(seats)), make([]string, 0, len(seats))
 	for _, seat := range seats {
-		members = append(members, s.member(seat, s.wanted(seat.Handle, in.Fleet), in.Record(seat.Handle)))
+		members, handles = append(members, s.member(seat, s.wanted(seat.Handle, in.Fleet), in.Record(seat.Handle))), append(handles, seat.Handle)
+	}
+	var err error
+	if s.beside, err = s.besides(ctx, s.records, handles); err != nil {
+		return err
+	}
+	for i := range members {
+		members[i].Beside = s.beside[members[i].Handle]
 	}
 	all, err := s.asker.Accounts(ctx, members)
 	if refused, ok := errors.AsType[*ask.Refused](err); ok {
@@ -620,6 +627,7 @@ func (s *session) change(ctx context.Context, in seataccess.ApplyInput) (seatacc
 	q := ask.ChangeQuestion{
 		Change: string(op), Step: in.Step.Index, Steps: s.stepsOf(op), Agent: s.member(in.Seat, in.Want, in.Record), Have: s.looked[handle],
 	}
+	q.Agent.Beside = s.beside[handle]
 	// THE ONE IT HAD BEFORE THE CHANGE, to the change's end: the record has a new one from
 	// the step that made it, and a later step that deletes the old one would delete that.
 	q.Agent.Credential = credentialOf(in.Credential)

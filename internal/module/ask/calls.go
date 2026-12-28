@@ -344,7 +344,7 @@ func (c *calls) keeps(of map[string]string, agent string) ([]bringing, error) {
 	for _, place := range slices.Sorted(maps.Keys(of)) {
 		half, name, _ := strings.Cut(place, ".")
 		_, value := c.asker.Definition.Find(place)
-		if value == nil || value.Name != name || value.By != module.ByProgram {
+		if value == nil || value.Name != name || value.By != module.ByProgram || half == "base" {
 			return nil, protocol.Refusal(fmt.Sprintf("%q is no value the program brings: write by: %s where the definition keeps it",
 				place, module.ByProgram))
 		}

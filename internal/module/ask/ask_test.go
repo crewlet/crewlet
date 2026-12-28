@@ -90,6 +90,12 @@ func benchOf(t *testing.T, file []byte) *bench {
 	if err != nil {
 		t.Fatal(err)
 	}
+	return benchFor(t, d)
+}
+
+// benchFor is a bench of d, whose connection rests on another one where d is a product's.
+func benchFor(t *testing.T, d *module.Definition) *bench {
+	t.Helper()
 	b := &bench{program: asktest.Program{}, given: func(string) (Access, error) { return Access{}, nil }, stored: map[string]any{
 		"company.region": "eu", "company.admin_key": "the-key-of-the-company", "company.org": "acme",
 		"agent.name of ada": "Ada", "agent.token of ada": "the-token-of-ada",
@@ -106,9 +112,19 @@ func benchOf(t *testing.T, file []byte) *bench {
 		v, ok := b.stored[place]
 		return v, ok, nil
 	}
-	sender, err := call.New(call.Options{Definition: d, Connection: "meter_eu", Stored: read,
-		NotYet: func(context.Context, string) (bool, error) { return b.settling, nil },
-		HTTP:   &http.Client{Transport: line{bench: b, to: httpxtest.InProcess(t, b).Transport}}})
+	way := &http.Client{Transport: line{bench: b, to: httpxtest.InProcess(t, b).Transport}}
+	var under *call.Caller
+	if d.Base != nil {
+		var err error
+		if under, err = call.New(call.Options{Definition: d.Base, Connection: "under", HTTP: way,
+			Stored: func(ctx context.Context, _, place string) (any, bool, error) {
+				return read(ctx, "", "base."+strings.TrimPrefix(place, "company."))
+			}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	sender, err := call.New(call.Options{Definition: d, Connection: "meter_eu", Stored: read, Base: under, HTTP: way,
+		NotYet: func(context.Context, string) (bool, error) { return b.settling, nil }})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -27,13 +27,10 @@ func Of(c *config.Company) Set {
 	names := slices.Concat(slices.Collect(maps.Keys(c.Modules)), c.Connections())
 	slices.Sort(names)
 	for _, name := range slices.Compact(names) {
-		d, ok := c.Connected(name)
-		made, connected := c.Integrations.Connections[name]
-		if !connected {
-			d, ok = c.Module(name)
-		}
-		if ok && len(d.Pages) > 0 {
-			out = append(out, vendorOf(name, module.ConnectionName(d.Title, cmp.Or(made.Module, name), name), d))
+		// Of a name nobody connected yet it is what the module of that name would be.
+		of := c.ConnectionOf(name)
+		if d, ok := c.Definition(of); ok && len(d.Pages) > 0 {
+			out = append(out, vendorOf(name, module.ConnectionName(d.Title, of, name), d))
 		}
 	}
 	return out

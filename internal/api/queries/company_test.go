@@ -1306,14 +1306,15 @@ func TestTheIntegrationsRoomReadsWhatThisAnswerSends(t *testing.T) {
 	cfg.Integrations.Jira = &config.Jira{
 		URL: "https://jira.example.com", Token: "t", WebhookSecret: "jr",
 	}
-	// AND A CONNECTION TO A MODULE, the one row that names its module and title.
-	desk, err := config.ParseCompanyDocument([]byte("name: Acme\n" + moduletest.Installed +
-		"\nintegrations: {desk: {}}\n"))
+	// AND A CONNECTION TO A MODULE'S PRODUCT, the one row that names all three: its module,
+	// the product and its title.
+	suite, err := config.ParseCompanyDocument([]byte("name: Acme\n" + moduletest.InstalledSuite +
+		"integrations: {suite: {}, suite_ads: {base: suite}}\n"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	cfg.Modules, cfg.Integrations.Connections = desk.Modules, desk.Integrations.Connections
-	if err := cfg.AttachModules(t.Context(), moduletest.Packages{moduletest.Digest: moduletest.Desk}); err != nil {
+	cfg.Modules, cfg.Integrations.Connections = suite.Modules, suite.Integrations.Connections
+	if err := cfg.AttachModules(t.Context(), moduletest.Packages{moduletest.Digest: moduletest.Suite()}); err != nil {
 		t.Fatal(err)
 	}
 	body := asMap(t, answer(t, queries.Sources{FleetTime: fleettime.New(nil, nil),
@@ -1438,6 +1439,29 @@ func TestTheIntegrationsAnswerRollsEveryToolUp(t *testing.T) {
 	}
 	if got := tools["gitlab"]["label"]; got != "Credential expiring" {
 		t.Errorf("gitlab's label = %v, want the expiry named", got)
+	}
+}
+
+// A CONNECTION TO A MODULE'S PRODUCT says which, and is called what the product is.
+func TestIntegrationsNamesTheProductAConnectionIsTo(t *testing.T) {
+	t.Parallel()
+	cfg, err := config.ParseCompanyDocument([]byte("name: Acme\n" + moduletest.InstalledSuite +
+		"integrations: {suite: {}, suite_ads: {base: suite}, ads_eu: {base: suite, product: suite_mail}}\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cfg.AttachModules(t.Context(), moduletest.Packages{moduletest.Digest: moduletest.Suite()}); err != nil {
+		t.Fatal(err)
+	}
+	body := asMap(t, answer(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Company: companySource(t, cfg)}, "integrations", nil))
+	got := map[string]string{}
+	for _, row := range rowsOf(t, body["integrations"]) {
+		got[row["key"].(string)] = fmt.Sprint(row["module"], " ", row["product"], " ", row["title"])
+	}
+	if want := map[string]string{
+		"suite": "suite <nil> Acme Suite", "suite_ads": "suite suite_ads Acme Ads", "ads_eu": "suite suite_mail Acme Mail",
+	}; !maps.Equal(got, want) {
+		t.Errorf("the rows are %v, want %v", got, want)
 	}
 }
 

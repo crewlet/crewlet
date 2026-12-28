@@ -1,7 +1,6 @@
 package setupapi
 
 import (
-	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -282,13 +281,12 @@ func (s *Service) accessQuery(w http.ResponseWriter, r *http.Request,
 		return AccessQuery{}, false
 	}
 	if !kind.Valid() {
-		connection, made := fc.company.Integrations.Connections[string(kind)]
-		if !made {
+		if _, made := fc.company.Integrations.Connections[string(kind)]; !made {
 			refuseSeatless(w, kind)
 			return AccessQuery{}, false
 		}
 		if _, read := fc.company.Connected(string(kind)); !read {
-			refuseUnread(w, cmp.Or(connection.Module, string(kind)))
+			refuseUnread(w, fc.company.ConnectionOf(string(kind)).Installed)
 			return AccessQuery{}, false
 		}
 	}

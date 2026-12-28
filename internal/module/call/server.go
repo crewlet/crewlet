@@ -102,7 +102,7 @@ func (s Server) RoundTrip(req *http.Request) (*http.Response, error) {
 		}
 		if resp.StatusCode == http.StatusUnauthorized && len(p.fetched) > 0 && !renewed {
 			_ = resp.Body.Close()
-			s.caller.fetches.drop(p.fetched)
+			p.forget()
 			continue
 		}
 		return p.withheld(resp), nil

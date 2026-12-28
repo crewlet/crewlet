@@ -482,6 +482,7 @@ var (
 	levelledDigest     = strings.ReplaceAll(moduletest.Digest, "1", "8")
 	endingDigest       = strings.ReplaceAll(moduletest.Digest, "1", "a")
 	appsDigest         = strings.ReplaceAll(moduletest.Digest, "1", "c")
+	suiteDigest        = strings.ReplaceAll(moduletest.Digest, "1", "d")
 )
 
 // A WEBHOOK THE MODULE REGISTERS IS NOBODY'S TO SET UP: its page has no address to

@@ -26,6 +26,8 @@ import (
 // engine adds one day never meets a setting some module has already.
 type Connection struct {
 	Module    string         `yaml:"module,omitempty" json:"module,omitempty" js:"maxlen=40" desc:"The installed module this connects, by its name under modules. Absent: the one of the connection's own name. A second account at the same app is a second connection with a name of its own."`
+	Base      string         `yaml:"base,omitempty" json:"base,omitempty" js:"maxlen=40" desc:"For a product of a module that has several: the connection to that module it rests on, by its name here. The module is then that one's."`
+	Product   string         `yaml:"product,omitempty" json:"product,omitempty" js:"maxlen=40" desc:"With base: which of the module's products this connects. Absent: the one of the connection's own name."`
 	Approvers []string       `yaml:"approvers,omitempty" json:"approvers,omitempty" desc:"Optional. Handles of human seats asked first about a call of a tool that asks an administrator, where the module has any. Only an administrator may allow or deny one."`
 	Spend     *GrowthSpend   `yaml:"spend,omitempty" json:"spend,omitempty" desc:"Optional. The spending caps of each account agents may ask to spend on, in its currency, where the module has a tool that spends. An account without both caps refuses every spend call; reading and pausing go on."`
 	Settings  map[string]any `yaml:"settings,omitempty" json:"settings,omitempty" secret:"true" desc:"The answers to the module's form, each under its setting's name. A secret is written as a ${NAME} the engine keeps the value under."`
@@ -40,20 +42,44 @@ type RoleConnection struct {
 	Settings map[string]any `yaml:"settings,omitempty" json:"settings,omitempty" desc:"The answers to what the module asks about each agent, each under its setting's name. Never a secret: an agent's own is kept sealed, apart from the settings."`
 }
 
-// moduleOf is the name of the module the connection called name is of.
-func (c Connection) moduleOf(name string) string { return cmp.Or(c.Module, name) }
+// ConnectionOf is what the company's connection of that name is to.
+func (c *Company) ConnectionOf(name string) module.Ref {
+	return c.Connects(name, c.Integrations.Connections[name])
+}
 
-// Connected is the definition of the module a connection is of, and false where
-// the company has no such connection or its module's definition was not read.
+// Connects is what conn would be to under that name.
+func (c *Company) Connects(name string, conn Connection) module.Ref {
+	if conn.Base == "" {
+		return module.Ref{Installed: cmp.Or(conn.Module, name)}
+	}
+	return module.Ref{Installed: cmp.Or(c.Integrations.Connections[conn.Base].Module, conn.Base),
+		Product: cmp.Or(conn.Product, name)}
+}
+
+// Connected is the definition of what a connection is to, and false where the
+// company has no such connection, or its module's definition was not read.
 func (c *Company) Connected(connection string) (*module.Definition, bool) {
-	if c == nil {
+	if c == nil || !c.connects(connection) {
 		return nil, false
 	}
-	conn, ok := c.Integrations.Connections[connection]
-	if !ok {
-		return nil, false
+	return c.Definition(c.ConnectionOf(connection))
+}
+
+// Definition is that of an installed module or of its product, and false where this
+// process has not read the one or it has no such other.
+func (c *Company) Definition(of module.Ref) (*module.Definition, bool) {
+	d, read := c.Module(of.Installed)
+	if read && of.Product != "" {
+		d = d.Product(of.Product)
 	}
-	return c.Module(conn.moduleOf(connection))
+	return d, d != nil
+}
+
+// RestOn is the connections that rest on the one of that name, sorted.
+func (c *Company) RestOn(connection string) []string {
+	return slices.DeleteFunc(c.Connections(), func(name string) bool {
+		return c.Integrations.Connections[name].Base != connection
+	})
 }
 
 // connects reports whether the company has a connection of that name to an
@@ -154,7 +180,7 @@ func (c *Company) retired(connection, handle string) string {
 
 // space is where the connection's own values are sealed.
 func (c *Company) space(connection string) module.Space {
-	return module.SpaceOf(connection, c.Integrations.Connections[connection].moduleOf(connection))
+	return c.ConnectionOf(connection).Space(connection)
 }
 
 // forms is every form somebody of the company filled in, by the definition of
@@ -203,7 +229,7 @@ func (c *Company) validateConnections(o *org.Organization) error {
 		p.add(field("integrations"), ErrOutOfRange, "%d connections to installed modules; the most is %d", made, MaxConnections)
 	}
 	for _, name := range c.Connections() {
-		c.judgeConnection(&p, name, c.Integrations.Connections[name].Module)
+		c.judgeConnection(&p, name, c.Integrations.Connections[name])
 	}
 	for f := range c.forms(c.Connected) {
 		for _, fault := range f.judge(func(handle string) bool { return o.AgentSeatByHandle(handle) != nil }) {
@@ -334,12 +360,12 @@ func IsConnectionName(name string) bool {
 	return module.IsName(name) && takenNames[name] == "" && !slices.Contains(integrationKeys(), name)
 }
 
-// judgeConnection holds a connection to what one may be called, and to a module
-// there is. named is what it says it connects, empty for the module of its own
-// name.
-func (c *Company) judgeConnection(p *problems, name, named string) {
-	path := entry(field("integrations"), name)
-	_, installed := c.Modules[cmp.Or(named, name)]
+// judgeConnection holds a connection to what one may be called, and to a module or a
+// product there is.
+func (c *Company) judgeConnection(p *problems, name string, conn Connection) {
+	path, named := entry(field("integrations"), name), conn.Module
+	of := c.Connects(name, conn)
+	_, installed := c.Modules[of.Installed]
 	_, taken := c.Modules[name]
 	switch {
 	case !module.IsName(name):
@@ -347,18 +373,62 @@ func (c *Company) judgeConnection(p *problems, name, named string) {
 			"and at most %d characters", name, module.MaxName)
 	case takenNames[name] != "":
 		p.add(path, ErrConflict, "%s; call this connection something else", takenNames[name])
+	case taken && of != (module.Ref{Installed: name}):
+		p.add(path, ErrConflict, "%s is an installed module, whose own connection has that name; "+
+			"call this connection something else", name)
+	case conn.Base != "" || conn.Product != "":
+		c.judgeBase(p, path, name, conn)
 	case !installed && named == "":
 		p.add(path, ErrUnknownValue, "%s is no integration of the engine's own, and no module is installed under "+
 			"that name. Install it under modules.%s, or name the module it connects under module", name, name)
 	case !installed:
 		p.add(at(path, "module"), ErrUnknownValue, "no module is installed under modules.%s", named)
-	case taken && named != "" && named != name:
-		p.add(path, ErrConflict, "%s is an installed module, whose own connection has that name; "+
-			"call this connection something else", name)
 	}
-	if d, read := c.Module(cmp.Or(named, name)); read && len(d.Tools) > 0 {
+	if d, read := c.Definition(of); read && len(d.Tools) > 0 {
 		c.judgeToolNames(p, path, name, d)
 	}
+}
+
+// judgeBase holds a connection to a product to the one it rests on.
+//
+// ONE A PRODUCT AND BASE: each agent has one account there, which two connections would
+// give different things to and take away from one another.
+func (c *Company) judgeBase(p *problems, path Path, name string, conn Connection) {
+	base, there := c.Integrations.Connections[conn.Base]
+	of := c.Connects(name, conn)
+	d, read := c.Module(of.Installed)
+	switch {
+	case conn.Base == "":
+		p.add(at(path, "base"), ErrMissing, "names the connection that the product %s rests on", conn.Product)
+	case conn.Module != "":
+		p.add(at(path, "module"), ErrConflict, "says what base does already: a product is of the module that %s connects, "+
+			"so leave module out", conn.Base)
+	case conn.Base == name || base.Base != "":
+		p.add(at(path, "base"), ErrConflict, "%s is a connection to a product itself; name the one to its module", conn.Base)
+	case !there:
+		p.add(at(path, "base"), ErrUnknownValue, "no connection is called %s, and %s works only with one to its module",
+			conn.Base, name)
+	case !read: // its module's own fault, said there
+	case d.Product(of.Product) == nil && len(d.Products) == 0:
+		p.add(at(path, "base"), ErrUnknownValue, "%s has no products: name the module this connects under module instead", d.Title)
+	case d.Product(of.Product) == nil:
+		p.add(at(path, "product"), ErrUnknownValue, "%s has no product %q: write %s", d.Title, of.Product, words.Or(productNames(d)))
+	default:
+		for _, other := range c.RestOn(conn.Base) {
+			if other != name && c.ConnectionOf(other) == of {
+				p.add(path, ErrConflict, "%s and %s are the same product of %s, and an agent has one account there; "+
+					"keep one", name, other, conn.Base)
+			}
+		}
+	}
+}
+
+func productNames(d *module.Definition) []string {
+	var out []string
+	for _, p := range d.Products {
+		out = append(out, p.Name)
+	}
+	return out
 }
 
 // judgeToolNames holds the names a connection gives its module's tools to what
@@ -394,15 +464,15 @@ func (c *Company) judgeToolNames(p *problems, path Path, name string, d *module.
 	}
 }
 
-// CanConnect says why no connection called name can be made to the module
-// installed as installed, and nil where one can.
-func (c *Company) CanConnect(name, installed string) error {
+// CanConnect says why the company can't be given conn under that name, and nil where it
+// can.
+func (c *Company) CanConnect(name string, conn Connection) error {
 	var p problems
 	if c.connects(name) || slices.Contains(integrationKeys(), name) {
 		p.add(entry(field("integrations"), name), ErrConflict, "%s is taken already; call this connection something else", name)
 		return p.err()
 	}
-	c.judgeConnection(&p, name, installed)
+	c.judgeConnection(&p, name, conn)
 	return p.err()
 }
 
@@ -457,7 +527,12 @@ func (c *Company) Refit(installed string, to *module.Definition) (stale, needed 
 		was[f.path.String()] = f
 	}
 	for f := range c.forms(func(connection string) (*module.Definition, bool) {
-		return to, c.Integrations.Connections[connection].moduleOf(connection) == installed
+		of := c.ConnectionOf(connection)
+		if of.Product != "" {
+			product := to.Product(of.Product)
+			return product, of.Installed == installed && product != nil
+		}
+		return to, of.Installed == installed
 	}) {
 		before, read := was[f.path.String()]
 		for _, fault := range f.judge(nil) {

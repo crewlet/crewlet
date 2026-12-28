@@ -3,6 +3,7 @@ package module
 import (
 	"encoding/json/jsontext"
 	"errors"
+	"maps"
 	"net/url"
 	"slices"
 	"strconv"
@@ -92,7 +93,18 @@ func (a at) asks(brings ...half) { a.r.asked = append(a.r.asked, asked{at: a, br
 func (a at) program() *Program {
 	p := &Program{}
 	a.r.program = a
-	a.object(keys{
+	known := keys{
+		"reads": func(v at) { v.list(maxReads, func(v at) { p.Reads = append(p.Reads, v.reading()) }) },
+		"looks_as": func(v at) {
+			p.AsAgents = oneOf(v, []string{asAgents}) != ""
+			a.r.looksAs = v
+		},
+	}
+	if a.r.base != nil {
+		a.object(known) // the package has one program, whose protocol the module's own file says
+		return p
+	}
+	maps.Copy(known, keys{
 		"protocol": func(v at) {
 			s, ok := v.scalar()
 			if !ok {
@@ -107,12 +119,8 @@ func (a at) program() *Program {
 				p.Protocol = n
 			}
 		},
-		"reads": func(v at) { v.list(maxReads, func(v at) { p.Reads = append(p.Reads, v.reading()) }) },
-		"looks_as": func(v at) {
-			p.AsAgents = oneOf(v, []string{asAgents}) != ""
-			a.r.looksAs = v
-		},
-	}, "protocol")
+	})
+	a.object(known, "protocol")
 	return p
 }
 
@@ -172,16 +180,19 @@ func (a at) requestTelling() Condition {
 // settleProgram holds the program, and each thing it is asked, to one another.
 func (r *reader) settleProgram(d *Definition) {
 	if d.Program == nil {
-		const none = "is done by the module's program, and the file has none: add program, with its protocol"
+		none := "is done by the module's program, and the file has none: add program, with its protocol"
+		if r.base != nil {
+			none = "is done by the module's program, and it has none: add program to module.yaml, with its protocol"
+		}
 		for _, a := range r.asked {
-			a.at.fail(none)
+			a.at.fail("%s", none)
 		}
 		for _, k := range r.brought {
-			k.at.fail(none)
+			k.at.fail("%s", none)
 		}
 		return
 	}
-	if len(r.asked) == 0 {
+	if len(r.asked) == 0 && !r.askedToo {
 		r.program.fail("is asked nothing: write by: %s where it does something", ByProgram)
 		return
 	}

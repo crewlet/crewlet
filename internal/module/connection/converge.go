@@ -63,6 +63,12 @@ func (c *Connection) Converge(ctx context.Context, p Pass) ([]integration.Findin
 			return nil, err
 		}
 	}
+	if c.Base != nil && c.Base.unfinished(p.Read) {
+		// ITS OWN PAGE SAYS WHAT IS LEFT THERE. Nothing here works before that.
+		return []integration.Finding{c.baseFinding("Setup of "+c.Base.Module.Title+" is not finished",
+			c.Module.Title+" works with the company's connection to "+c.Base.Module.Title+", which still lacks a part of its setup",
+			"Finish the setup of "+c.Base.Module.Title)}, nil
+	}
 	findings := []integration.Finding{}
 	answers := c.answered(p.Read, "")
 	left := c.Module.Company.Unanswered(answers)
@@ -108,9 +114,17 @@ func (c *Connection) Converge(ctx context.Context, p Pass) ([]integration.Findin
 	return append(findings, hooked...), err
 }
 
-// unfinished reports that the company's form still lacks an answer it needs.
+// unfinished reports that the company's form still lacks an answer it needs, or the form
+// of the connection it rests on does.
 func (c *Connection) unfinished(read Lookup) bool {
-	return len(c.Module.Company.Unanswered(c.answered(read, ""))) > 0
+	return c.Base != nil && c.Base.unfinished(read) || len(c.Module.Company.Unanswered(c.answered(read, ""))) > 0
+}
+
+// baseFinding is what is wrong with the connection that c rests on, which is where it is
+// put right.
+func (c *Connection) baseFinding(title, detail, remedy string) integration.Finding {
+	return integration.Finding{Kind: integration.FindingCredentialMissing, Subject: "integrations." + c.Base.Name,
+		Title: title, Detail: detail, Remedy: remedy}
 }
 
 // refuses reports that the vendor doesn't take what the company signs in with.
@@ -205,6 +219,13 @@ func (c *Connection) refused(err error) ([]integration.Finding, error) {
 	no, ok := errors.AsType[*call.Error](err)
 	if !ok || no.Outcome == module.Down || no.Outcome == module.Busy {
 		return nil, err
+	}
+	if no.OfBase {
+		f := c.baseFinding("Crewlet can't sign in to "+c.Base.Module.Title,
+			c.Module.Title+" works with the company's connection to "+c.Base.Module.Title+", which does not take what Crewlet signs in with",
+			"Repair the setup of "+c.Base.Module.Title)
+		f.Kind, f.Detail = integration.FindingCredentialRejected, quoting(f.Detail, no.Says)
+		return []integration.Finding{f}, nil
 	}
 	f := integration.Finding{Kind: integration.FindingCredentialRejected, Subject: "integrations." + c.Name}
 	switch no.Outcome {

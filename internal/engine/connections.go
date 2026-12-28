@@ -1,7 +1,6 @@
 package engine
 
 import (
-	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -49,6 +48,7 @@ type connections struct {
 
 type sender struct {
 	of     *module.Definition
+	base   *call.Caller // of the connection a product's rests on, nil for a module's own
 	caller *call.Caller
 	asker  *ask.Asker // nil for a module without a program
 }
@@ -89,7 +89,20 @@ func (e *Engine) connection(name string) (*connection.Connection, error) {
 func (e *Engine) moduleSender(c *connection.Connection) (sender, error) {
 	e.connections.mu.Lock()
 	defer e.connections.mu.Unlock()
-	if held, ok := e.connections.senders[c.Name]; ok && held.of == c.Module {
+	return e.senderOf(c)
+}
+
+// senderOf is [Engine.moduleSender], for whoever holds the lock.
+func (e *Engine) senderOf(c *connection.Connection) (sender, error) {
+	made := sender{of: c.Module}
+	if c.Base != nil {
+		base, err := e.senderOf(c.Base)
+		if err != nil {
+			return sender{}, err
+		}
+		made.base = base.caller
+	}
+	if held, ok := e.connections.senders[c.Name]; ok && held.of == made.of && held.base == made.base {
 		return held, nil
 	}
 	stored := func(ctx context.Context, agent, place string) (any, bool, error) {
@@ -99,14 +112,14 @@ func (e *Engine) moduleSender(c *connection.Connection) (sender, error) {
 		}
 		return now.Stored(e.LookupSecret)(ctx, agent, place)
 	}
-	caller, err := call.New(call.Options{Definition: c.Module, Connection: c.Name, Stored: stored,
+	var err error
+	made.caller, err = call.New(call.Options{Definition: c.Module, Connection: c.Name, Stored: stored, Base: made.base,
 		NotYet: e.notYetAt(c.Name, c.Module), HTTP: e.connections.http})
 	if err != nil {
 		return sender{}, fmt.Errorf("engine: %s: %w", c.Name, err)
 	}
-	made := sender{of: c.Module, caller: caller}
 	if c.Module.Program != nil {
-		if made.asker, err = e.ModuleAsker(c, caller, stored); err != nil {
+		if made.asker, err = e.ModuleAsker(c, made.caller, stored); err != nil {
 			return sender{}, fmt.Errorf("engine: %s: %w", c.Name, err)
 		}
 	}
@@ -128,6 +141,15 @@ func (p *modulePass) Kind() integration.Kind { return integration.Kind(p.name) }
 
 // Module is the installed module it is a connection to ([setup.Runner.Module]).
 func (p *modulePass) Module() string { return p.module }
+
+// RestsOn is the connection to its module that one to a product rests on
+// ([setup.Runner.Hold]).
+func (p *modulePass) RestsOn() integration.Kind {
+	if company := p.engine.Company(); company != nil {
+		return integration.Kind(company.Config.Integrations.Connections[p.name].Base)
+	}
+	return ""
+}
 
 // Ingress is who keeps the address its events arrive at ([setup.Runner.Ingress]).
 func (p *modulePass) Ingress() integration.Ingress {
@@ -183,7 +205,17 @@ func (p *modulePass) run(
 // engine.
 func (e *Engine) moduleReads(c *connection.Connection) (connection.Reads, error) {
 	by, err := e.moduleSender(c)
-	return connection.Reads{Connection: c.Name, Sender: by.caller, Asker: by.asker, Read: e.LookupSecret}, err
+	return connection.Reads{Connection: c.Name, Sender: by.caller, Asker: by.asker, Read: e.LookupSecret, Records: e.recordsAt}, err
+}
+
+// recordsAt is what the fleet's ledger has of the agents' accounts at the connection of
+// that name.
+func (e *Engine) recordsAt(ctx context.Context, name string) (map[string]seataccess.Record, error) {
+	ledger, err := e.seatAccessReads()
+	if err != nil {
+		return nil, err
+	}
+	return ledger.Records(ctx, integration.Kind(name))
 }
 
 // readsOf is [Engine.moduleReads] of the connection of that name in company, which may be
@@ -201,8 +233,14 @@ func (e *Engine) readsOf(name string, company *config.Company) (connection.Reads
 		return e.moduleReads(runs)
 	}
 	stored := c.Stored(e.LookupSecret)
-	out := connection.Reads{Connection: c.Name, Read: e.LookupSecret}
-	if out.Sender, err = call.New(call.Options{Definition: c.Module, Connection: c.Name, Stored: stored,
+	out := connection.Reads{Connection: c.Name, Read: e.LookupSecret, Records: e.recordsAt}
+	var base connection.Reads
+	if c.Base != nil {
+		if base, err = e.readsOf(c.Base.Name, company); err != nil {
+			return connection.Reads{}, err
+		}
+	}
+	if out.Sender, err = call.New(call.Options{Definition: c.Module, Connection: c.Name, Stored: stored, Base: base.Sender,
 		HTTP: e.connections.http}); err != nil {
 		return connection.Reads{}, err
 	}
@@ -283,8 +321,8 @@ func (e *Engine) connectedModules() map[string]string {
 	if company == nil {
 		return out
 	}
-	for name, c := range company.Config.Integrations.Connections {
-		of := cmp.Or(c.Module, name)
+	for name := range company.Config.Integrations.Connections {
+		of := company.Config.ConnectionOf(name).Installed
 		if _, installed := company.Config.Modules[of]; installed {
 			out[name] = of
 		}

@@ -3,10 +3,11 @@
 //
 // # What it holds
 //
-// A gzipped tar of [Definition], [Logo], [Readme] and [Licence], and a
-// [Program] where the module has one. Nothing else, and no folder: a file this
-// build doesn't know is refused, never passed over, because whoever agrees to
-// a module agrees to what the page shows of it.
+// A gzipped tar of [Definition], [Logo], [Readme] and [Licence], a [Program]
+// where the module has one, and the file of each of its products
+// ([module.ProductFile]). Nothing else, and no other folder: a file this build
+// doesn't know is refused, never passed over, because whoever agrees to a module
+// agrees to what the page shows of it.
 //
 // It carries bytes and gives them no meaning beyond that: what `module.yaml`
 // says is internal/module's to read, which [Open] has it do, and what a logo may do
@@ -37,6 +38,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
+	"path"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -58,14 +62,22 @@ const (
 // vendor SDK is 15 MB, under 4 MB compressed.
 const MaxArchive = 32 << 20
 
+// maxDefinition bounds the module's definition and each of its products', and
+// maxProducts how many of those there are.
+const (
+	maxDefinition = 256 << 10
+	maxProducts   = module.MaxProducts
+)
+
 // maxPadding is how many zeros may follow the last file: tar rounds an
 // archive up to a record, 10 KB unless its writer was told otherwise.
 const maxPadding = 64 << 10
 
 // Files is what a package holds, each file whole. Program is nil where the
-// module is a definition alone.
+// module is a definition alone, and Products are the files of its products, by name.
 type Files struct {
 	Definition []byte
+	Products   map[string][]byte
 	Program    []byte
 	Logo       []byte
 	Readme     []byte
@@ -89,10 +101,10 @@ type part struct {
 	check func([]byte) string
 }
 
-// parts are all of them, in the order [Write] writes them: the definition
-// first, so a reader of the stream meets what the rest is about.
+// parts are all of them but the products' files, in the order [Write] writes them: the
+// definition first, so a reader of the stream meets what the rest is about.
 var parts = []part{
-	{name: Definition, max: 256 << 10, check: text, held: func(f *Files) *[]byte { return &f.Definition }},
+	{name: Definition, max: maxDefinition, check: text, held: func(f *Files) *[]byte { return &f.Definition }},
 	{name: Program, max: 64 << 20, optional: true, check: program, held: func(f *Files) *[]byte { return &f.Program }},
 	{name: Logo, max: 256 << 10, check: text, held: func(f *Files) *[]byte { return &f.Logo }},
 	{name: Readme, max: 512 << 10, check: text, held: func(f *Files) *[]byte { return &f.Readme }},
@@ -119,19 +131,29 @@ func Write(f Files) ([]byte, error) {
 		return nil, fmt.Errorf("pack: %w", err)
 	}
 	archive := tar.NewWriter(zip)
-	for _, p := range parts {
-		body := *p.held(&f)
-		if body == nil {
-			continue
-		}
-		if err := archive.WriteHeader(&tar.Header{
-			Typeflag: tar.TypeReg, Name: p.name, Size: int64(len(body)), Mode: 0o644,
+	add := func(name string, body []byte) error {
+		err := archive.WriteHeader(&tar.Header{
+			Typeflag: tar.TypeReg, Name: name, Size: int64(len(body)), Mode: 0o644,
 			ModTime: time.Unix(0, 0), Format: tar.FormatUSTAR,
-		}); err != nil {
-			return nil, fmt.Errorf("pack: %s: %w", p.name, err)
+		})
+		if err == nil {
+			_, err = archive.Write(body)
 		}
-		if _, err := archive.Write(body); err != nil {
-			return nil, fmt.Errorf("pack: %s: %w", p.name, err)
+		if err != nil {
+			return fmt.Errorf("pack: %s: %w", name, err)
+		}
+		return nil
+	}
+	for _, p := range parts {
+		if body := *p.held(&f); body != nil {
+			if err := add(p.name, body); err != nil {
+				return nil, err
+			}
+		}
+	}
+	for _, name := range slices.Sorted(maps.Keys(f.Products)) {
+		if err := add(module.ProductFile(name), f.Products[name]); err != nil {
+			return nil, err
 		}
 	}
 	if err := errors.Join(archive.Close(), zip.Close()); err != nil {
@@ -188,8 +210,10 @@ func Open(archive []byte) (*module.Definition, Files, error) {
 	if err != nil {
 		return nil, Files{}, err
 	}
-	d, err := module.Parse(files.Definition)
+	d, err := module.ParseAll(files.Definition, files.Products)
 	switch {
+	case err != nil && len(files.Products) > 0:
+		return nil, Files{}, fmt.Errorf("its %s, or the file of a product where one is named:\n%w", Definition, err)
 	case err != nil:
 		return nil, Files{}, fmt.Errorf("its %s:\n%w", Definition, err)
 	case d.Program != nil && files.Program == nil:
@@ -200,7 +224,11 @@ func Open(archive []byte) (*module.Definition, Files, error) {
 	}
 	if d.Program != nil {
 		sum := sha256.Sum256(files.Program)
-		d.Program.SHA256 = hex.EncodeToString(sum[:])
+		for _, of := range slices.Concat([]*module.Definition{d}, d.Products) {
+			if of.Program != nil {
+				of.Program.SHA256 = hex.EncodeToString(sum[:])
+			}
+		}
 	}
 	return d, files, nil
 }
@@ -209,24 +237,54 @@ func Open(archive []byte) (*module.Definition, Files, error) {
 // package may hold.
 func (f *Files) take(header *tar.Header, body io.Reader) error {
 	p, known := partNamed(header.Name)
+	product, ofProduct := productNamed(header.Name)
+	twice := f.Products[product] != nil
 	switch {
-	case !known:
-		return fmt.Errorf("the package holds %q, and a package holds only %s, with no folder around them",
-			header.Name, words.And(names()))
+	case ofProduct:
+		p = part{name: header.Name, max: maxDefinition}
+	case known:
+		twice = *p.held(f) != nil
+	default:
+		return fmt.Errorf("the package holds %q, and a package holds only %s and its products' files (%s), with no folder around them",
+			header.Name, words.And(names()), module.ProductFile("<name>"))
+	}
+	switch {
 	case header.Typeflag != tar.TypeReg:
 		return fmt.Errorf("%s in the package is a link or a special file; it must be the file itself", p.name)
-	case *p.held(f) != nil:
+	case twice:
 		return fmt.Errorf("the package holds %s twice", p.name)
 	case header.Size > p.max:
 		return tooLarge(p.name, header.Size, p.max)
+	case ofProduct && len(f.Products) == maxProducts:
+		return tooMany()
 	}
 	data := make([]byte, header.Size)
 	if _, err := io.ReadFull(body, data); err != nil {
 		return fmt.Errorf("the package ends inside %s: %w", p.name, err)
 	}
-	*p.held(f) = data
+	if !ofProduct {
+		*p.held(f) = data
+		return nil
+	}
+	if f.Products == nil {
+		f.Products = map[string][]byte{}
+	}
+	f.Products[product] = data
 	return nil
 }
+
+func tooMany() error {
+	return fmt.Errorf("the package holds more than %d products' files", maxProducts)
+}
+
+// productNamed is the product whose file a package has under this name, and false for
+// any other file.
+func productNamed(file string) (string, bool) {
+	name := productIn(file)
+	return name, module.IsName(name) && module.ProductFile(name) == file
+}
+
+func productIn(file string) string { return strings.TrimSuffix(path.Base(file), path.Ext(file)) }
 
 // check is every rule about the files themselves, for both directions.
 func (f *Files) check() error {
@@ -242,6 +300,22 @@ func (f *Files) check() error {
 		}
 		if wrong := p.check(body); wrong != "" {
 			return fmt.Errorf("%s in the package %s", p.name, wrong)
+		}
+	}
+	if len(f.Products) > maxProducts {
+		return tooMany()
+	}
+	for _, name := range slices.Sorted(maps.Keys(f.Products)) {
+		file, body := module.ProductFile(name), f.Products[name]
+		switch wrong := text(body); {
+		case !module.IsName(name):
+			return fmt.Errorf("%s in the package has a name that is none: small letters, digits and single underscores", file)
+		case len(body) == 0:
+			return fmt.Errorf("%s in the package is empty", file)
+		case len(body) > maxDefinition:
+			return tooLarge(file, int64(len(body)), maxDefinition)
+		case wrong != "":
+			return fmt.Errorf("%s in the package %s", file, wrong)
 		}
 	}
 	return nil
