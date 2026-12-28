@@ -14,7 +14,6 @@ jobs:
       fail-fast: false
       matrix:
         what:
-          - 'asay 12000262-12000263 13000180-13000181'
           - 'aseeds 13000000-13000300'
           - 'aseeds 13000300-13000600'
           - 'aseeds 12000000-12000300'
@@ -26,7 +25,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: tree
-          ref: f0ae3ef00b4c991cc7062fcc16379bddb844110c
+          ref: 67e57edbd30acaef0139c04f5e8e5c8b59025a3a
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
