@@ -211,7 +211,8 @@ func (e *Engine) fetchQuestionImage(boxes *questionBoxes, cell *sandbox.Local) {
 		err := cell.FetchImage(ctx)
 		if err != nil && ctx.Err() == nil {
 			log.WarnContext(ctx, "assistant_box_image_not_fetched", "error", err, "detail",
-				"Ask Crewlet answers without a shell of its own, and the image is asked for again with a question after a minute")
+				"until it is here Ask Crewlet answers without a shell of its own, and a mail server can't try what an agent's "+
+					"container reaches; whoever needs it next asks for it again")
 		}
 		boxes.fetched(err)
 	})

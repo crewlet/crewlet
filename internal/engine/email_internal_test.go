@@ -943,8 +943,9 @@ func TestWhatNeedsAnOpenDoorEndsWithEmail(t *testing.T) {
 }
 
 // A NODE FOLLOWS THE COMPANY'S EMAIL FROM ITS START TO ITS END, as [New] and [Engine.Stop] wire
-// it: with email on it opens its door, a stop in the store shuts it, one this build can't
-// read too, and nothing of email goes on once the node is gone.
+// it: with email on it asks its tests, each of which has its answer, a stop in the store ends
+// that, one this build can't read too, and nothing of email goes on once the node is gone. The
+// door stays shut, since nobody outside answers a test.
 //
 // Mutation: leave watchEmailStop or startEmail out of New, or leaveEmailStop out of the
 // teardown, or raise a stop that doesn't decode.
@@ -952,20 +953,24 @@ func TestANodeFollowsTheCompanysEmailFromStartToEnd(t *testing.T) {
 	t.Parallel()
 	config.RunEmailInTests()
 	e, js := aNodeOf(t, emailDoc, statelog.ModeNormal)
-	shut := func() bool { return e.mailStatus().State == coord.MailOff }
-	waitFor(t, "a node whose company has email to open its door", e.emailDoorOpen)
+	off := func() bool { return e.mailStatus().State == coord.MailOff }
+	shut := func() bool {
+		got := e.mailStatus()
+		return got.State == coord.MailShut && len(got.Tests) == len(e.emailTests()) && emailSays(e, "builds").Answer == coord.MailYes
+	}
+	waitFor(t, "a node whose company has email to ask its tests", shut)
 	fleet := e.backends.Fleet
 	stop, stopped, err := fleet.CreateEmailStop(t.Context(), coord.EmailStop{By: "jane-doe", ByKind: iam.ActorHuman,
 		Reason: "a customer complained", At: time.Now()})
 	if err != nil || !stopped {
 		t.Fatalf("CreateEmailStop = (%t, %v)", stopped, err)
 	}
-	waitFor(t, "a stop to shut it", shut)
+	waitFor(t, "a stop to end that", off)
 	offBecause(t, e, "stopped", EmailOffStopped)
 	if lifted, err := fleet.DeleteEmailStop(t.Context(), stop.Version); err != nil || !lifted {
 		t.Fatalf("DeleteEmailStop = (%t, %v)", lifted, err)
 	}
-	waitFor(t, "the lift to open it again", e.emailDoorOpen)
+	waitFor(t, "the lift to begin it again", shut)
 	register, err := js.KeyValue(t.Context(), "crewlet_statelog_positions")
 	if err != nil {
 		t.Fatal(err)
@@ -973,7 +978,7 @@ func TestANodeFollowsTheCompanysEmailFromStartToEnd(t *testing.T) {
 	if _, err := register.Put(t.Context(), coord.EmailStopKey(), []byte(`{"by":"omar-ali","reason":{"text":"the bill"}}`)); err != nil {
 		t.Fatal(err)
 	}
-	waitFor(t, "a stop that a later build wrote to shut it", shut)
+	waitFor(t, "a stop that a later build wrote to end it", off)
 	offBecause(t, e, "stopped by a later build", EmailOffStopped)
 	e.Stop(context.Background())
 	for what, over := range map[string]<-chan struct{}{"its workers": e.email.loop.done, "its watch of the stop": e.email.stop.watch.done} {
@@ -1076,6 +1081,7 @@ func TestAnOlderNodeKeepsTheDoorShut(t *testing.T) {
 		t.Parallel()
 		synctest.Test(t, func(t *testing.T) {
 			e := readyEmailNode(t, coordmem.NewFleet(), "node-a", emailCompany(t, emailDoc))
+			e.email.tests = e.emailTests()[:1] // builds alone
 			e.startEmail(t.Context())
 			defer e.stopEmail()
 			synctest.Wait()

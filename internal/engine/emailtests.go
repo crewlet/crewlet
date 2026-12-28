@@ -15,6 +15,9 @@ import (
 // minute all the same. A no shuts an open door only from a test that says so, and "can't
 // tell" neither opens nor shuts. The answers go onto the node's status record, for the
 // other nodes and for whoever asks why email isn't taken.
+//
+// A SERVER THAT NOBODY MADE A MAIL SERVER is asked for its address and hardly anything else
+// ([emailWhere]): in a fleet each that holds the company's data could be one.
 
 const (
 	// emailAgain is how often a test is asked again while the door is open, but for one that
@@ -24,6 +27,10 @@ const (
 	// emailTestTime ends a test that hangs, so that it is asked again: half a minute past
 	// what a model has for an answer ([decisionTimeout]), the slowest thing a test can ask.
 	emailTestTime = decisionTimeout + 30*time.Second
+
+	// emailAddressTest is the test whether `email.server_name` points to this server, which
+	// decides whether the tests of [emailWhereChosen] are asked here.
+	emailAddressTest = "address"
 )
 
 // emailServer is what this node's tests found, and so how its door stands.
@@ -61,12 +68,15 @@ func (e *Engine) emailAsker(t emailTest) emailWorker {
 // emailTestDue reports whether t is to be asked now: never asked under the settings this
 // node runs, or not for as long as it may rest.
 func (e *Engine) emailTestDue(t emailTest) bool {
-	if !e.mailServer() {
+	if t.where != emailWhereNode && !e.mailServer() {
 		return false
 	}
 	s := &e.email.server
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if t.where == emailWhereChosen && !s.chosen(e.emailTests(), e.Company()) {
+		return false
+	}
 	last, every := s.found[t.name], emailEvery
 	if s.state == coord.MailOpen && !t.always {
 		every = emailAgain
@@ -89,12 +99,16 @@ func (e *Engine) askEmailTest(ctx context.Context, t emailTest) {
 	if ctx.Err() != nil {
 		return // Email went off meanwhile, and nobody asks any more.
 	}
+	var was emailFound
 	e.judgeEmailDoor(ctx, func(s *emailServer) coord.MailState {
-		if was := s.found[t.name].Answer; was != got.Answer {
-			log.InfoContext(ctx, "email_test_answered", "test", t.name, "answer", string(got.Answer), "was", string(was))
+		if was = s.found[t.name]; was.Answer != got.Answer {
+			log.InfoContext(ctx, "email_test_answered", "test", t.name, "answer", string(got.Answer), "was", string(was.Answer))
 		}
 		s.found[t.name] = emailFound{MailTest: got, of: c, asked: now}
+		s.leaveOut(e.emailTests(), e.Company())
 		switch {
+		case !e.mailServer():
+			return coord.MailOff
 		// UNDER THE SETTINGS THE NODE RUNS NOW, which can be others than t was asked under.
 		case s.allYes(e.emailTests(), e.Company()):
 			return coord.MailOpen
@@ -103,6 +117,33 @@ func (e *Engine) askEmailTest(ctx context.Context, t emailTest) {
 		}
 		return coord.MailShut
 	})
+	if t.name == emailAddressTest && (was.of != c || was.Answer != got.Answer) {
+		e.kickEmail() // for the tests that waited for it
+	}
+}
+
+// chosen reports whether the tests of [emailWhereChosen] are asked here under the settings of
+// c: once the test of the address has answered and not with a no, or where the door is open,
+// since a name that led here may come back.
+func (s *emailServer) chosen(tests []emailTest, c *Company) bool {
+	if s.state == coord.MailOpen || !slices.ContainsFunc(tests, func(t emailTest) bool { return t.name == emailAddressTest }) {
+		return true
+	}
+	address, asked := s.found[emailAddressTest]
+	return asked && address.of == c && address.Answer != coord.MailNo
+}
+
+// leaveOut drops the answers to tests that are asked here no more. Nobody keeps them true, and
+// they would count again once the name leads here.
+func (s *emailServer) leaveOut(tests []emailTest, c *Company) {
+	if s.found[emailAddressTest].Answer != coord.MailNo || s.chosen(tests, c) {
+		return
+	}
+	for _, t := range tests {
+		if t.where == emailWhereChosen {
+			delete(s.found, t.name)
+		}
+	}
 }
 
 // allYes reports whether each of tests said yes under the settings of c.
@@ -154,10 +195,24 @@ func (e *Engine) emailDoorOpen() bool {
 	return e.email.server.state == coord.MailOpen
 }
 
+// emailSendingHeld is the first test whose no holds back what agents send from this node, as it
+// was last asked, nil while none does. "Can't tell" holds nothing back.
+func (e *Engine) emailSendingHeld() *coord.MailTest {
+	s := &e.email.server
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, t := range e.emailTests() {
+		if last := s.found[t.name]; t.sends && last.Answer == coord.MailNo {
+			return &last.MailTest
+		}
+	}
+	return nil
+}
+
 // mailStatus is this node's part in email as its status record carries it, which every
 // node says, also of a company without email ([coord.MailStatus]).
 func (e *Engine) mailStatus() *coord.MailStatus {
-	out := &coord.MailStatus{Carries: emailCarries(), State: coord.MailOff}
+	out := &coord.MailStatus{Carries: emailCarries(), State: coord.MailOff, Address: e.emailSendsFrom()}
 	s := &e.email.server
 	s.mu.Lock()
 	defer s.mu.Unlock()
