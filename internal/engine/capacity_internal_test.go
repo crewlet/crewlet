@@ -2666,40 +2666,6 @@ func TestATargetUnderTheFloorIsRefused(t *testing.T) {
 	}
 }
 
-// tierAFloor is the smallest value Tier A's own validation accepts for the
-// stream field named field — found by asking it, not by reading a constant —
-// bisected below accepted, a value it takes (the one an unset field derives,
-// which [TestEveryRegisteredDomainIsSizedFromTierA] holds it to taking).
-func tierAFloor(t *testing.T, keys map[string][]int, field string, accepted int64) int64 {
-	t.Helper()
-	index, found := keys[strings.TrimPrefix(field, "stream.")]
-	if !found {
-		t.Fatalf("%s is not a Tier A stream key", field)
-	}
-	accepts := func(v int64) bool {
-		boot := testBootstrap(t)
-		boot.Stream.StoreDir = t.TempDir()
-		reflect.ValueOf(&boot.Stream).Elem().FieldByIndex(index).SetInt(v)
-		return boot.Validate() == nil
-	}
-	// BISECTED between a byte, which no field accepts, and a value this
-	// one does.
-	low, high := int64(1), accepted
-	if accepts(low) || !accepts(high) {
-		t.Fatalf("%s accepts %v at 1 byte and %v at %d, so it has no floor "+
-			"between them", field, accepts(low), accepts(high), high)
-	}
-	for high-low > 1 {
-		mid := low + (high-low)/2
-		if accepts(mid) {
-			high = mid
-		} else {
-			low = mid
-		}
-	}
-	return high
-}
-
 // unstatedRoom is a broker that states no limit this node can read, which
 // holds no target back.
 var unstatedRoom = jetstream.StorageBudget{Limit: -1, Source: jetstream.BudgetUnstated}

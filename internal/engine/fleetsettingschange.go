@@ -45,18 +45,21 @@ type FleetSettingsSaid struct {
 type FleetSettingSaid struct {
 	// Value is what the fleet is to have, null where nobody has set it: each stream then stays as it is.
 	Value any `json:"value"`
-	// Is is what the stream furthest from that has, or where nobody set it, the least that one has. Null until a node
-	// has looked. Streams is how many it is about, and Done how many of them have the value, as far as that is known, or
-	// else what Is says.
+	// Looked is whether a node has looked at the streams it is about yet: nothing below is known until one has. Is is what
+	// the one furthest from the value has, or where nobody set it, the least that one has, null where none says. Streams is
+	// how many there are, and Done how many of them have the value, as far as that is known, or else what Is says.
+	Looked  bool            `json:"looked"`
 	Is      json.RawMessage `json:"is"`
 	Streams int             `json:"streams"`
 	Done    int             `json:"done"`
 	// Met is whether every one of them has what is set now.
 	Met bool `json:"met"`
 	// Since is when one more of them last came to have it, null where nothing is left to come. Waits is what the rest
-	// wait for, "" while they are on their way.
-	Since *time.Time `json:"since"`
-	Waits string     `json:"waits"`
+	// wait for, "" while they are on their way, and HoldsMore whether that is for them to hold less than they do, which
+	// needs nobody.
+	Since     *time.Time `json:"since"`
+	Waits     string     `json:"waits"`
+	HoldsMore bool       `json:"holds_more"`
 }
 
 // FleetSettingsChange is a change of them, as somebody asks for it.
@@ -133,10 +136,10 @@ func (s *FleetSettings) Said(ctx context.Context) (FleetSettingsSaid, error) {
 	}
 	out := FleetSettingsSaid{Tag: fleetTag(set), By: set.By, At: set.At, Settings: map[string]FleetSettingSaid{}}
 	values := given.Values()
-	for _, setting := range fleetSettingTable {
-		at := state.Settings[setting.path]
-		said := FleetSettingSaid{Value: values[setting.path], Is: at.Is, Streams: at.Streams, Done: at.Done,
-			Met: at.Done == at.Streams, Waits: at.Waits}
+	for _, setting := range fleetSettingTable() {
+		at, looked := state.Settings[setting.path]
+		said := FleetSettingSaid{Value: values[setting.path], Looked: looked, Is: at.Is, Streams: at.Streams, Done: at.Done,
+			Met: at.Done == at.Streams, Waits: at.Waits, HoldsMore: at.HoldsMore}
 		if !at.Since.IsZero() {
 			said.Since = &at.Since
 		}
@@ -144,7 +147,8 @@ func (s *FleetSettings) Said(ctx context.Context) (FleetSettingsSaid, error) {
 		case said.Value == nil:
 			said.Met = true
 		case state.Of != set.Version:
-			said.Done, said.Met, said.Since, said.Waits = 0, false, nil, "no node has taken this up yet: one that runs `workers` does"
+			said.Done, said.Met, said.Since, said.HoldsMore = 0, false, nil, false
+			said.Waits = "no node has taken this up yet: one that runs `workers` does"
 		}
 		out.Settings[setting.path] = said
 	}
@@ -223,7 +227,7 @@ func (s *FleetSettings) judged(ctx context.Context, change *config.FleetChange) 
 	if err != nil {
 		return "", out, err
 	}
-	due := slices.DeleteFunc(slices.Clone(fleetSettingTable), func(setting fleetSetting) bool {
+	due := slices.DeleteFunc(fleetSettingTable(), func(setting fleetSetting) bool {
 		moves := slices.ContainsFunc(change.Moves, func(m config.SettingMove) bool { return m.Path == setting.path })
 		return !moves || setting.gives(is) == 0 // Which nobody has say anything any more, so that each stream stays as it is.
 	})
@@ -231,6 +235,8 @@ func (s *FleetSettings) judged(ctx context.Context, change *config.FleetChange) 
 		return "", out, nil
 	}
 	now := s.now(ctx, is.Stream.Replicas)
+	// WHAT ONE LEAVES FREE IS THERE FOR ANOTHER, whichever comes first: the fleet goes on until each has what it is to have.
+	slices.SortStableFunc(due, func(a, b fleetSetting) int { return cmp.Compare(now.takes(a, a.gives(is)), now.takes(b, b.gives(is))) })
 	for _, setting := range due {
 		said, err := setting.judge(s, ctx, now, setting, setting.gives(is))
 		if err != nil {
@@ -316,13 +322,26 @@ func (n streamsNow) hinders(of fleetSetting, to int64) string {
 	slices.SortStableFunc(due, func(a, b jetstream.FleetStream) int { return cmp.Compare(a.Bytes, b.Bytes) })
 	why := map[string]string{}
 	for _, stream := range due {
-		if hinders := of.hinders(n.servers, stream, to); hinders != "" {
+		switch hinders := of.hinders(n.servers, stream, to); {
+		case hinders != "":
 			why[stream.Name] = hinders
-		} else if of.byCopy {
+		case of.byCopy:
 			n.servers.gives(stream, int(to))
+		case of.most != nil && !of.overfull(seenStream{FleetStream: stream}, to):
+			n.servers.grown(stream, to)
 		}
 	}
 	return cantKeep(why, of.said(to)+" yet")
+}
+
+// takes is how much more its stream may take where the setting is a size, less than 0 for less, and 0 for any other setting.
+func (n streamsNow) takes(of fleetSetting, to int64) (more int64) {
+	for _, stream := range n.streams {
+		if is := (seenStream{FleetStream: stream, read: true}); of.most != nil && stream.Unread == nil && of.about(is) {
+			more += to - of.has(is)
+		}
+	}
+	return more
 }
 
 // restsOnCopies is who of the nodes that run goes by more copies of each stream than to, nil for nobody, and who hasn't

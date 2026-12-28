@@ -1498,16 +1498,8 @@ var table = []rule{
 			if r.LogBytesPerDay == nil || r.LogMaxBytes == 0 || r.ReplayWindow <= 0 {
 				return "", false
 			}
-			rate := float64(*r.LogBytesPerDay)
-			need := rate * r.ReplayWindow.Hours() / 24
-			if need <= float64(r.LogMaxBytes) {
-				return "", false
-			}
-			holds := time.Duration(float64(r.LogMaxBytes) / rate * float64(24*time.Hour))
-			return fmt.Sprintf("at the %s a day this log took in over the last "+
-				"day, its %s ceiling holds %s of records, and the trim keeps %s",
-				BytesSaid(int64(*r.LogBytesPerDay)), BytesSaid(int64(r.LogMaxBytes)),
-				spoken(holds), spoken(r.ReplayWindow)), true
+			short, is := CeilingShort(*r.LogBytesPerDay, r.LogMaxBytes, r.ReplayWindow)
+			return short + r.ceilingField(), is
 		},
 		remedy: "Raise the log's ceiling with `crewlet retention set-capacity` " +
 			"during a maintenance window, to at least the window's worth at this " +
@@ -2555,8 +2547,12 @@ var table = []rule{
 			var said []string
 			for _, s := range r.FleetSettingsWaiting {
 				if s.For >= FleetSettingAlarmAfter {
-					said = append(said, fmt.Sprintf("%d of %d streams have the %s that %s asks for, and no more of "+
-						"them for %s%s", s.Done, s.Streams, s.Want, s.Path, spoken(s.For), prefixed(": ", s.Waits)))
+					text := fmt.Sprintf("%d of %d streams have the %s that %s asks for, and no more of them for %s", s.Done, s.Streams,
+						s.Want, s.Path, spoken(s.For))
+					if s.Streams == 1 {
+						text = fmt.Sprintf("%s asks for %s, and for %s its stream hasn't come to it", s.Path, s.Want, spoken(s.For))
+					}
+					said = append(said, text+prefixed(": ", s.Waits))
 				}
 			}
 			return strings.Join(said, "; "), len(said) > 0
@@ -2579,9 +2575,12 @@ var table = []rule{
 		fires: func(r Reading) (string, bool) {
 			said := make([]string, len(r.FleetSettingsNotSet))
 			for i, s := range r.FleetSettingsNotSet {
-				said[i] = fmt.Sprintf("this node's settings file asks for %s with %s, and %d of the fleet's %d "+
-					"streams have %s: `crewlet fleet set %s` sets it for all of them", s.File, s.Path, s.With,
-					s.Streams, s.Has, s.Set)
+				have, whom := fmt.Sprintf("%d of the fleet's %d streams have", s.With, s.Streams), "all of them"
+				if s.Streams == 1 {
+					have, whom = "its stream has", "the whole fleet"
+				}
+				said[i] = fmt.Sprintf("this node's settings file asks for %s with %s, and %s %s: `crewlet fleet set %s` sets it "+
+					"for %s", s.File, s.Path, have, s.Has, s.Set, whom)
 			}
 			return strings.Join(said, "; "), len(said) > 0
 		},
@@ -3936,6 +3935,27 @@ func BytesSaid(n int64) string {
 		exp++
 	}
 	return fmt.Sprintf("%.1f %ciB", float64(n)/float64(div), "KMGTPE"[exp])
+}
+
+// ceilingField names the setting of the log's ceiling at the end of a detail, where the reading has it: the remedy is one
+// sentence for every log, and that is what differs.
+func (r Reading) ceilingField() string {
+	if r.LogCeilingField == "" {
+		return ""
+	}
+	return fmt.Sprintf("; its ceiling is `%s`", r.LogCeilingField)
+}
+
+// CeilingShort is why a log that takes in perDay bytes a day lacks the room for keeps of them in a ceiling of maxBytes, false
+// where it has it.
+func CeilingShort(perDay, maxBytes uint64, keeps time.Duration) (string, bool) {
+	need := float64(perDay) * keeps.Hours() / 24
+	if need <= float64(maxBytes) {
+		return "", false
+	}
+	holds := time.Duration(float64(maxBytes) / float64(perDay) * float64(24*time.Hour))
+	return fmt.Sprintf("at the %s a day this log took in over the last day, a ceiling of %s holds %s of records, and the "+
+		"trim keeps %s", BytesSaid(int64(perDay)), BytesSaid(int64(maxBytes)), spoken(holds), spoken(keeps)), true
 }
 
 // prefixed is text after before, or nothing where text is empty.
