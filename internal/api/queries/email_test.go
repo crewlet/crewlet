@@ -74,16 +74,16 @@ func TestTheStatusOfEmailSaysWhyThereIsNoneAndHowEachServerStands(t *testing.T) 
 		return got.(queries.EmailStatus), wire
 	}
 
-	got, wire := ask(emailOf{Enabled: true, Off: off, Stop: &coord.EmailStop{By: "jane.doe", ByKind: iam.ActorOperator,
-		Reason: "a customer complained", At: at, Version: 7}, Entries: []engine.EmailEntry{{
+	got, wire := ask(emailOf{Enabled: true, Off: off, Domain: "agents.example.com", Stop: &coord.EmailStop{By: "jane.doe",
+		ByKind: iam.ActorOperator, Reason: "a customer complained", At: at, Version: 7}, Entries: []engine.EmailEntry{{
 		Entry:  mailready.Entry{Test: "mx", Type: "MX", Name: "agents.example.com", Value: "10 mx.agents.example.com."},
 		Answer: coord.MailNo, Said: "There is none."}}})
 	if want := []any{map[string]any{"test": "mx", "type": "MX", "name": "agents.example.com", "value": "10 mx.agents.example.com.",
 		"answer": "no", "said": "There is none."}}; !reflect.DeepEqual(wire["entries"], want) {
 		t.Errorf("the entries for the DNS are answered as %v, want %v", wire["entries"], want)
 	}
-	if !got.Enabled || got.On || !slices.Equal(got.Off, off) {
-		t.Errorf("a stopped company's status says enabled %t, on %t and %v", got.Enabled, got.On, got.Off)
+	if !got.Enabled || got.On || !slices.Equal(got.Off, off) || wire["domain"] != "agents.example.com" {
+		t.Errorf("a stopped company's status says enabled %t, on %t, %v and the domain %v", got.Enabled, got.On, got.Off, wire["domain"])
 	}
 	if want := map[string]any{"by": "jane.doe", "by_kind": "operator", "reason": "a customer complained",
 		"at": "2026-12-27T09:00:00Z", "version": 7.0}; !reflect.DeepEqual(wire["stop"], want) {

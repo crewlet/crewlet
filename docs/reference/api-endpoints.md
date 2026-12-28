@@ -10091,7 +10091,7 @@ POST   /email/erase?dry_run=true   {"address": "tom@customer.example"}
 POST   /email/erase?confirm=14     {"address": "tom@customer.example"}
 ```
 
-**`GET /email/status`** answers `{enabled, on, off, stop, entries, systems, nodes}`, `admin`'s (`fleet.read`'s class, with no recent proof):
+**`GET /email/status`** answers `{enabled, on, off, stop, domain, entries, systems, nodes}`, `admin`'s (`fleet.read`'s class, with no recent proof):
 
 ```json
 {
@@ -10103,6 +10103,7 @@ POST   /email/erase?confirm=14     {"address": "tom@customer.example"}
   ],
   "stop": {"by": "jane.founder", "by_kind": "operator", "operator_id": "pat:0190b6d2-7c4e-7a55-9c3e-2f1d5a6b7c8d",
            "reason": "Maya wrote to the wrong customer", "at": "2026-12-27T09:00:00Z", "version": 7},
+  "domain": "agents.example.com",
   "entries": [{"test": "mx", "type": "MX", "name": "agents.example.com", "value": "10 mx.agents.example.com.",
                "answer": "yes", "said": "The MX entry of agents.example.com names mx.agents.example.com."}],
   "systems": [{"name": "Bills", "from": "billing.example.net", "agent": "maya", "address": "system.k7f3q9m2ab@agents.example.com"}],
@@ -10112,8 +10113,9 @@ POST   /email/erase?confirm=14     {"address": "tom@customer.example"}
 
 - `enabled` is the switch in the settings the answering node runs, and `on` whether there is email at this moment. `off` holds every reason why not, each with what to do where something is to be done, `why` being `no_company`, `version`, `switch`, `settings` (one for each rule of the settings a stored revision breaks), `stopped`, `stop_unread`, `held` or `hold_unread`. What the node hasn't read yet is a reason, never a yes.
 - `stop` is the stop that stands, `null` for none, with the `version` that lifts it. It is read off the coordination store at each call, where `off` is what the answering node goes by, which can be a moment behind. A stop that a later Crewlet wrote in a shape this one can't read holds all the same: its `by` and `reason` are empty then.
-- `entries` is what email needs [in the DNS](../concepts/email.md#the-dns-entries), with email off too, the same from every node: `[]` while the settings name no mail `domain`, or the answering node hasn't read the key yet. `type`, `name` and `value` are as somebody enters them; a `value` left out is the server's own public IPv4 address, which no node knows. `split` is a long value in pieces, for a form that takes no more than 255 characters. A `PTR` is the reverse name, set at the server's host. `answer` and `said` are as a test's, and one for all entries of the same `test`: `mx`, `a`, `spf`, `dkim`, `dmarc`, `caa`, whose `no` is advice, and `reverse_name`. The answer waits five seconds for the DNS at most and is kept for a minute.
-- `systems` is every [system](../concepts/email.md#systems-and-sign-ups) that the settings list, with email off too, and `address` where it is to write. **That is a credential**: only a person or a machine token is answered it, never [Ask Crewlet](../concepts/assistant.md). It is left out as well where the settings name no mail `domain`, or the answering node can't read the key it is made with.
+- `domain` is the mail domain in the settings that the answering node runs, absent while they name none.
+- `entries` is what email needs [in the DNS](../concepts/email.md#the-dns-entries), with email off too, the same from every node: `[]` while there is no `domain`, or the answering node hasn't read the key yet. `type`, `name` and `value` are as somebody enters them; a `value` left out is the server's own public IPv4 address, which no node knows. `split` is a long value in pieces, for a form that takes no more than 255 characters. A `PTR` is the reverse name, set at the server's host. `answer` and `said` are as a test's, and one for all entries of the same `test`: `mx`, `a`, `spf`, `dkim`, `dmarc`, `caa`, whose `no` is advice, and `reverse_name`. The answer waits five seconds for the DNS at most and is kept for a minute.
+- `systems` is every [system](../concepts/email.md#systems-and-sign-ups) that the settings list, with email off too, and `address` where it is to write. **That is a credential**: only a person or a machine token is answered it, never [Ask Crewlet](../concepts/assistant.md). It is left out as well while there is no `domain`, or the answering node can't read the key it is made with.
 - `nodes` is every live node. `said` is `false` for one that has said nothing of email: it has just started, or its Crewlet knows nothing of it. `carries` is what the Crewlet there can do with the work an email starts, 0 being nothing, and `state` how its door stands: `off`, `shut` until every test says yes, or `open`; `since` and `address`, what it sends from, are left out where there is nothing to say. Each of `tests` is `{name, answer, said}`, `answer` one of `yes`, `no` and `cant_tell`, which neither opens a door nor shuts one.
 
 **`PUT /email/stop`** [stops email](../concepts/email.md#stopping-it-at-once) for the whole company and answers `{"stop": ..., "already": false}`, the version as its `ETag`. A `reason` of at most 500 characters is required (`400 invalid_body`). Where a stop stands already it changes nothing and answers that one with `already: true`, so asking again after a lost answer does no harm. `409 conflict` says that the stop which stood was lifted at this very moment and nothing was changed: ask again. A [draining](#during-a-drain) node takes it as well.

@@ -252,6 +252,9 @@ type EmailState struct {
 	Off []EmailOff
 	// Stop is the stop that stands, nil for none.
 	Stop *coord.EmailStop
+	// Domain is the mail domain in the settings, empty while they name none. Until then no agent
+	// and no system has an address.
+	Domain string
 	// Entries is what the company's email needs in the DNS, and how it stands there: as soon as
 	// the settings name a mail domain, with email off too. None before this node has read the key.
 	Entries []EmailEntry
@@ -268,8 +271,10 @@ func (e *Engine) EmailState(ctx context.Context) (EmailState, error) {
 		return EmailState{}, fmt.Errorf("engine: read whether somebody stopped email: %w", err)
 	}
 	c := e.Company()
-	state := EmailState{Enabled: c != nil && c.Config != nil && c.Config.Email.Enabled, Off: e.emailOffs(),
-		Systems: e.emailSystems(ctx, c)}
+	state := EmailState{Off: e.emailOffs(), Systems: e.emailSystems(ctx, c)}
+	if c != nil && c.Config != nil {
+		state.Enabled, state.Domain = c.Config.Email.Enabled, c.Config.Email.Domain
+	}
 	if stands {
 		state.Stop = &stop
 	}

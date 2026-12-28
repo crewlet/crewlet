@@ -604,7 +604,7 @@ func TestTheStatusShowsASystemsAddressBeforeEmailIsOn(t *testing.T) {
 	}
 	keep()
 	state, err := without.EmailState(t.Context())
-	if err != nil || state.Enabled || len(state.Systems) != 1 {
+	if err != nil || state.Enabled || state.Domain != e.Company().Config.Email.Domain || len(state.Systems) != 1 {
 		t.Fatalf("the status is %+v, %v", state, err)
 	}
 	shown := state.Systems[0]
