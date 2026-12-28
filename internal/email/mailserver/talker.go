@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/backoff"
-	"github.com/crewlet/crewlet/internal/statelog/metrics"
 	"github.com/crewlet/crewlet/internal/walled"
 )
 
@@ -146,9 +145,7 @@ func (s *Server) live(ctx context.Context, one *speaker) {
 		<-p.Done()
 		err = one.why()
 	}
-	how, why := judged(ctx, err)
-	s.metrics.Add(metrics.EmailWorkerRuns, 1, metrics.Attrs{"job": string(JobTalk), "outcome": string(how)})
-	s.tell(event{JobTalk, how}, why)
+	s.over(ctx, JobTalk, err)
 	s.talker.mu.Lock()
 	defer s.talker.mu.Unlock()
 	s.talker.now = nil

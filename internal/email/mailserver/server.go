@@ -33,6 +33,10 @@ type Options struct {
 	Folder string
 	// Metrics counts the processes and the questions. Nil counts nothing.
 	Metrics *metrics.Recorder
+	// NotHeld is told each time that a process got past a wall as it tried, whose error is
+	// [walled.ErrNotHeld]: this machine may open no more emails until somebody has looked. It is
+	// not told of a trial, whose caller has the error himself ([Server.Try]), and must not wait.
+	NotHeld func(error)
 }
 
 // atOnce is how many emails are worked on at the same time, and the rest wait for their turn.
@@ -85,6 +89,7 @@ type Server struct {
 	places  chan struct{} // holds one for each email that is worked on
 	resting atomic.Int64  // the bytes of the ones whose proofs wait for the DNS
 	lines   lines
+	notHeld func(error)   // [Options].NotHeld
 	name    func() string // [Options].Name
 	texts   texts
 	talker  talker
@@ -103,7 +108,7 @@ func New(o Options) *Server {
 		asked = names{o.Names}
 	}
 	return &Server{names: asked, metrics: o.Metrics, command: WorkerCommand, limits: limits,
-		places: make(chan struct{}, atOnce), calls: map[int]context.CancelCauseFunc{}, name: o.Name,
+		places: make(chan struct{}, atOnce), calls: map[int]context.CancelCauseFunc{}, name: o.Name, notHeld: o.NotHeld,
 		texts: texts{folder: o.Folder, most: mostTexts, each: textsOfNetwork, free: staysFree}}
 }
 
@@ -220,8 +225,7 @@ func (s *Server) open(ctx context.Context, do order, email *os.File, at *place, 
 func (s *Server) run(ctx context.Context, do order, email io.Reader, conn *net.TCPConn, hear hearing) (outcome, error) {
 	began := time.Now()
 	err := s.start(ctx, do, email, conn, hear)
-	how, why := judged(ctx, err)
-	s.metrics.Add(metrics.EmailWorkerRuns, 1, metrics.Attrs{"job": string(do.Job), "outcome": string(how)})
+	how := s.over(ctx, do.Job, err)
 	switch how {
 	case outcomeDone:
 		s.metrics.Observe(metrics.EmailWorkerDuration, time.Since(began), metrics.Attrs{"job": string(do.Job)})
@@ -229,8 +233,18 @@ func (s *Server) run(ctx context.Context, do order, email io.Reader, conn *net.T
 	case outcomeStopped:
 		return how, context.Cause(ctx)
 	}
-	s.tell(event{do.Job, how}, why)
 	return how, fmt.Errorf("mailserver: %s: %w", do.Job, err)
+}
+
+// over counts how a process ended whose work came to err, and tells whoever has to know.
+func (s *Server) over(ctx context.Context, job Job, err error) outcome {
+	how, why := judged(ctx, err)
+	s.metrics.Add(metrics.EmailWorkerRuns, 1, metrics.Attrs{"job": string(job), "outcome": string(how)})
+	s.tell(event{job, how}, why)
+	if how == outcomeNotHeld && s.notHeld != nil {
+		s.notHeld(err)
+	}
+	return how
 }
 
 func (s *Server) start(ctx context.Context, do order, email io.Reader, conn *net.TCPConn, hear hearing) (err error) {
