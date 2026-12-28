@@ -331,6 +331,11 @@ func printAsks(w io.Writer, now moduleasks.Asks) {
 		section(w, "Can keep the company's work", []string{"You choose it as the work tracker with tracker.backend, in place of " +
 			"Worklet. Until you do, your agents have its tools and nothing else changes."})
 	}
+	if slices.Contains(now.Jobs, moduleasks.JobKnowledge) {
+		section(w, "Can hold the company's pages", []string{"You choose it as the knowledge base with knowledge.backend, in place of " +
+			"Doclet. Your agents then search it, and are given the tool skills they find there: whoever can edit those pages tells " +
+			"them what to do. Until you do, your agents have its tools and nothing else changes."})
+	}
 	section(w, "Lets agents change things with", writes)
 	section(w, "Lets agents read with", reads)
 	for _, c := range now.Checks {

@@ -288,9 +288,9 @@ type Skill struct {
 	// SourcePageID is the registry's IDENTITY for this skill: every change
 	// names a page, so a page is what the registry records a skill under and
 	// what a later change is addressed by. SourcePageVersion is provenance.
-	// Both are backend-neutral: a backend with no version concept stamps zero.
+	// Both are backend-neutral: a backend with no version concept leaves it out.
 	SourcePageID      string
-	SourcePageVersion int
+	SourcePageVersion string
 
 	// SourceBackend, SourceContainer and SourceTitle say where that page
 	// is and what it was called when it was read: the knowledge backend

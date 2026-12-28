@@ -131,6 +131,7 @@ type reader struct {
 	threads  []at
 	told     []at
 	timeless []at
+	written  []at
 
 	// access and level are the agent's levels, and where its check reads one.
 	access, level at

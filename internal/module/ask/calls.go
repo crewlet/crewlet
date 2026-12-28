@@ -226,6 +226,10 @@ func (c *calls) passed(ctx context.Context, r protocol.Request) (call.Passed, er
 	if err != nil {
 		return call.Passed{}, err
 	}
+	if c.may.alone && r.As != "" && !c.asker.Sender.SignsForAgent(r.As) {
+		return call.Passed{}, protocol.Refusal(fmt.Sprintf("the question %q is about what this agent may see, and %q does not "+
+			"sign with anything of the agent's", c.do, r.As))
+	}
 	header, err := headers(r.Headers)
 	if err != nil {
 		return call.Passed{}, err

@@ -28,6 +28,8 @@ type stubSearcher struct {
 	// self whether that credential was the seat's own.
 	refused int
 	self    bool
+	// said is a module's wiki that said no.
+	said *knowledge.Refusal
 }
 
 func (s *stubSearcher) CanSearch(*org.Role, *org.Organization) bool { return s.can }
@@ -37,10 +39,37 @@ func (s *stubSearcher) Search(_ context.Context, q knowledge.Query) knowledge.Re
 	if s.refused != 0 {
 		return knowledge.Result{VendorStatus: s.refused, VendorSelf: s.self}
 	}
+	if s.said != nil {
+		return knowledge.Result{Refused: s.said}
+	}
 	if s.coverage != nil {
 		return knowledge.Result{Hits: s.hits, Coverage: *s.coverage}
 	}
 	return knowledge.Result{Hits: s.hits, Coverage: knowledge.Coverage{Complete: true}}
+}
+
+// A WIKI THAT SAID NO IS NO WIKI WITHOUT AN ANSWER: the agent is told whose account it was,
+// in the engine's words, and why in the module's, which are quoted as such.
+//
+// Mutations: answer that nothing matched; leave out whose account it was.
+func TestARefusalOfAModulesWikiSaysWhoseAccountItWas(t *testing.T) {
+	t.Parallel()
+	for own, whose := range map[bool]string{true: "this agent's own account", false: "the company's connection"} {
+		tool := &searchKnowledge{search: &stubSearcher{can: true, said: &knowledge.Refusal{Own: own, App: "Acme Shelf",
+			Said: "The token has ended.", Remedy: "Make another."}}}
+		res, err := tool.CallForTurn(everyGrant(), searchTurn(), map[string]any{"query": "staging"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !res.Failed {
+			t.Errorf("a refusal reads as an answer: %s", res.Output)
+		}
+		for _, want := range []string{"Acme Shelf refused " + whose, "The token has ended.", "Make another.", "Nothing was searched"} {
+			if !strings.Contains(res.Output, want) {
+				t.Errorf("the refusal has no %q:\n%s", want, res.Output)
+			}
+		}
+	}
 }
 
 func searchTurn() *turnctx.Turn {

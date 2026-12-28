@@ -205,6 +205,35 @@ func TestAnItemIsNamedByItsIDOrNotAtAll(t *testing.T) {
 	}
 }
 
+// WHICH PAGE OF THE WIKI IS ANOTHER THAN IT WAS, and which space an event is about, since
+// one of the tool skills' own space wakes nobody.
+func TestAnEventSaysWhichPageItIsAbout(t *testing.T) {
+	t.Parallel()
+	d, err := module.Parse([]byte(moduletest.Shelf))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, c := range map[string]struct {
+		body      string
+		id, space string
+		told, in  bool
+	}{
+		"one that was changed":   {`{"type": "page_changed", "page": {"id": "7", "space": "ts"}}`, "7", "ts", true, true},
+		"in another space":       {`{"type": "page_changed", "page": {"id": "7", "space": "ENG"}}`, "7", "ENG", true, false},
+		"moved to nobody knows":  {`{"type": "page_moved", "page": {"id": "7"}}`, "7", "", true, false},
+		"changed, and not which": {`{"type": "page_changed", "page": {"space": "TS"}}`, "", "TS", false, true},
+		"a comment on one":       {`{"type": "comment", "page": {"id": "7", "space": "TS"}}`, "", "", false, true},
+	} {
+		r := read(t, &d.Webhook, c.body)
+		if id, space, told := r.Page(); id != c.id || space != c.space || told != c.told {
+			t.Errorf("%s: the page is %q in %q (%v), want %q in %q (%v)", name, id, space, told, c.id, c.space, c.told)
+		}
+		if r.In("TS") != c.in || r.In("") {
+			t.Errorf("%s: in the space it is %v, want %v, and in none %v", name, r.In("TS"), c.in, r.In(""))
+		}
+	}
+}
+
 // TestADeliveryThatIsNoEventIsOrdinary holds that what a module has no use
 // for is neither an error nor the nearest event.
 func TestADeliveryThatIsNoEventIsOrdinary(t *testing.T) {

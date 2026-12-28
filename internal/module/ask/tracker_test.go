@@ -68,18 +68,18 @@ func TestEveryProjectIsAskedAbout(t *testing.T) {
 			return nil, err
 		}
 		asked = append(asked, len(question.Keys))
-		there := slices.DeleteFunc(question.Keys, func(key string) bool { return key == "P3" || key == "P"+strconv.Itoa(maxProjects) })
+		there := slices.DeleteFunc(question.Keys, func(key string) bool { return key == "P3" || key == "P"+strconv.Itoa(keysAtOnce) })
 		return map[string]any{"projects": there}, nil
 	}
-	keys := make([]string, maxProjects+1)
+	keys := make([]string, keysAtOnce+1)
 	for i := range keys {
 		keys[i] = "P" + strconv.Itoa(i)
 	}
 	lacking, err := b.Lacking(t.Context(), keys)
-	if want := []string{"P3", "P" + strconv.Itoa(maxProjects)}; err != nil || !slices.Equal(lacking, want) {
+	if want := []string{"P3", "P" + strconv.Itoa(keysAtOnce)}; err != nil || !slices.Equal(lacking, want) {
 		t.Errorf("lacks %q, %v; want %q", lacking, err, want)
 	}
-	if !slices.Equal(asked, []int{maxProjects, 1}) {
+	if !slices.Equal(asked, []int{keysAtOnce, 1}) {
 		t.Errorf("the questions name %v projects", asked)
 	}
 }

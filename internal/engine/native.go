@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -2305,7 +2306,7 @@ func (e *Engine) walkRemoteSkills(ctx context.Context, container string) ([]skil
 	for _, page := range found {
 		out = append(out, skills.Page{
 			ID: page.ID, Title: page.Title,
-			Version: page.Version, Text: page.Body,
+			Version: strconv.Itoa(page.Version), Text: page.Body,
 		})
 	}
 	return out, nil
@@ -2333,7 +2334,7 @@ func (e *Engine) walkDocletSkills(ctx context.Context, container string) ([]skil
 	for _, page := range found {
 		out = append(out, skills.Page{
 			ID: page.ID, Title: page.Title,
-			Version: page.Version, Text: page.Body,
+			Version: strconv.Itoa(page.Version), Text: page.Body,
 		})
 	}
 	return out, nil

@@ -315,7 +315,7 @@ func newConfigSurface(t *testing.T, writers ...string) configFixture {
 			robotsDigest: moduletest.Robots, cloudDigest: moduletest.Cloud, visitsDigest: moduletest.Visits(), levelledDigest: levelled, pagedDigest: paged, endingDigest: ending,
 			programmedDigest: programmed, registeredDigest: registered, appsDigest: moduletest.Apps(),
 			suiteDigest: moduletest.Suite(), loungeDigest: moduletest.Lounge, silentDigest: silent,
-			backlogDigest: moduletest.Backlog()},
+			backlogDigest: moduletest.Backlog(), shelfDigest: moduletest.Shelf},
 		Now: func() time.Time { return pinned },
 	})
 	if err != nil {

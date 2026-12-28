@@ -15,14 +15,19 @@ var admitLog = logging.Get("agent.skills")
 
 // Page is one knowledge-base page, as the skill sync reads it.
 //
-// Backend-neutral: a backend with no version concept stamps zero, and the
-// text is already flattened to what a model reads. Nothing here knows
+// Backend-neutral: a version is any text that is another one after an edit,
+// empty on a backend with no such concept, and the text is already flattened
+// to what a model reads. Nothing here knows
 // whether it came from a wiki or a tracker.
 type Page struct {
 	ID      string
 	Title   string
-	Version int
+	Version string
 	Text    string
+
+	// TooLong is that the backend did not hand its text over, which is longer
+	// than a skill may be.
+	TooLong bool
 }
 
 // Origin is where a set of pages was read from: the knowledge backend and the
@@ -91,6 +96,13 @@ const (
 // the next walk (or the reverse) and the registry would flip between the two
 // for the life of the page.
 func AdmitPage(page Page, from Origin) (Skill, PageVerdict) {
+	if page.TooLong {
+		// WHAT IT IS CANNOT BE TOLD, so whoever wrote a skill of this length
+		// hears of it, and so does whoever keeps notes of it here.
+		admitLog.Warn("skill_page_too_long", "page", page.ID, "title", page.Title, "most_bytes", MaxBodyBytes,
+			"detail", "it is served to no agent; a page that is no skill belongs in another container")
+		return Skill{}, PageUndecodable
+	}
 	if !IsSkill(page.Text) {
 		return Skill{}, PageOrdinary
 	}

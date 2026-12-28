@@ -43,6 +43,10 @@ type connections struct {
 	// ([Engine.wireModuleCode]).
 	code map[string]bool
 
+	// wiki is the one that is the company's knowledge base ([Engine.wireModuleWiki]), and
+	// nil where none is.
+	wiki *connection.Wiki
+
 	// http is how their vendors are reached, nil in production ([call.Options.HTTP]).
 	http *http.Client
 }
@@ -234,6 +238,9 @@ func (p *modulePass) run(
 	if company := p.engine.Company(); company != nil {
 		if tracker, named := company.Config.TrackerConnection(); named && tracker == p.name {
 			pass.Projects = company.Org.Declares(org.ProjectScope)
+		}
+		if wiki, named := company.Config.KnowledgeConnection(); named && wiki == p.name {
+			pass.Spaces = namedSpaces(company)
 		}
 	}
 	if in.Sink != nil {
