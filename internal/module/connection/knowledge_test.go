@@ -84,7 +84,7 @@ func finds(asked *[]ask.KnowledgeSearchQuestion, pages ...ask.FoundPage) asktest
 			return nil, err
 		}
 		*asked = append(*asked, question)
-		return ask.KnowledgeSearchAnswer{Pages: pages}, nil
+		return ask.KnowledgeSearchAnswer{Pages: append([]ask.FoundPage{}, pages...)}, nil
 	}}
 }
 
