@@ -94,9 +94,10 @@ func (r *aRelay) Check(ctx context.Context, a mailout.Account, name string, from
 	return ctx.Err()
 }
 
-// heard is what it was asked and which emails it took on until now. THE MAIL LOOP ASKS IT WHILE A TEST
-// READS.
+// heard is what it was asked and which emails it took on, once all there is to do now is done. An
+// email that was just written has not reached it before.
 func (r *aRelay) heard() (checks []relayCheck, sent []mailout.Account) {
+	synctest.Wait()
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return slices.Clone(r.checks), slices.Clone(r.sent)
