@@ -79,20 +79,22 @@
 // ([Files], [SealedFiles]), ONE FILE FOR EACH EMAIL: of one that came in the text its agent reads
 // and the original as it arrived, of one that goes out the finished email, what its agent was
 // asked to do and what it had read. The node that writes a file seals it, and stores it before
-// the record that names it. It opens in its own place alone, whole or not at all, and the text
-// is read without the original behind it. The rows are declared where the store's collector
-// looks ([ObjectReferences]), so a file goes when its last row has gone.
+// the record that names it: once, however many connections bring the email at the same time, since
+// a file that no row names is counted by no limit ([Book.Take]). It opens in its own place alone,
+// each part whole or not at all, and the text is read without the original behind it. The rows are
+// declared where the store's collector looks ([ObjectReferences]), so a file goes when its last
+// row has gone.
 //
 // # On any node
 //
 // [Book] is one way through the code for every node, with company data or without: it asks
 // [Rows], which is a data node's [Log] or the estate router in front of one, and keeps the
-// files itself. A decision needs a digest of the text and its length and never the text, so
-// none ever crosses between two nodes. Every call may be asked twice, since a router does.
+// files itself. A decision needs a digest of what the email says and its length, and never a word
+// of it, so no question holds one. Every call may be asked twice, since a router does.
 //
 // # For how long
 //
 // [KeptFor], and [UnreachedKeptFor] of what reached nobody; an agent's until a day after it has
-// left. The engine deletes them (internal/engine/emailkept.go), and what it asks for that needs
-// no key of the company's: it asks by the hour where nobody ever wrote an email.
+// left. The engine deletes them (internal/engine/emailkept.go). Its questions for that need no key
+// of the company's, since it asks them every hour, also in a company that never had an email.
 package emaildomain

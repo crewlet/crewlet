@@ -3,6 +3,7 @@ package emaildomain_test
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -47,9 +48,24 @@ type copyOf struct{ estate.Backend }
 
 func (c copyOf) For(context.Context, string) (estate.Backend, bool) { return c.Backend, true }
 
+// placed is who the asking node may ask, and nobody while they are away.
+type placed struct {
+	noGitlet
+	away *atomic.Bool
+}
+
+func (p placed) Holders() ([]estate.Holder, error) {
+	if p.away.Load() {
+		return nil, nil
+	}
+	return p.noGitlet.Holders()
+}
+
 // wire is what crosses between the nodes: every question and every answer, as it was sent.
 type wire struct {
 	*memory.Queue
+	// away has no data node serve anybody.
+	away    atomic.Bool
 	mu      sync.Mutex
 	crossed [][]byte
 }
@@ -90,7 +106,7 @@ func asks(t testing.TB, backends map[string]estate.Backend) (*estate.Router, *wi
 		nodes = append(nodes, node)
 	}
 	w := &wire{Queue: client()}
-	r, err := estate.NewRouter(estate.RouterOptions{Self: "seats", Queue: w, Placement: nodes, Git: noGitlet{},
+	r, err := estate.NewRouter(estate.RouterOptions{Self: "seats", Queue: w, Placement: placed{noGitlet{nodes}, &w.away}, Git: noGitlet{},
 		Session: estate.NewSession(), Timing: estate.Production(), Envelopes: envelopes})
 	if err != nil {
 		t.Fatalf("NewRouter: %v", err)
@@ -117,10 +133,12 @@ func elsewhere(t testing.TB, files emaildomain.Files, nodes ...*node) (*emaildom
 
 // WHAT AN EMAIL SAYS LEAVES THE NODE THAT HAS IT SEALED OR NOT AT ALL. A node that keeps no
 // company data asks another one about each email, and what crosses is neither the text of one
-// that came, nor its original, nor the answer that an agent wrote with all that it had read.
-// Both nodes read every email then, since each has the store and the company's key.
+// that came, nor what its check is shown of that beside it, nor its original, nor the answer that
+// an agent wrote with all that it had read. Both nodes read every email then, since each has the
+// store and the company's key.
 //
-// Mutation: hand the arrival or the draft on as it is, in Book.Take, Book.Look or Book.Write.
+// Mutation: hand the arrival or the draft on as it is, in Book.Take, Book.Look or Book.Write, or
+// leave the facts in Arrival.Unread.
 func TestNoTextOfAnEmailCrossesToAnotherNode(t *testing.T) {
 	t.Parallel()
 	files, b := sealedFiles(t)
@@ -129,6 +147,7 @@ func TestNoTextOfAnEmailCrossesToAnotherNode(t *testing.T) {
 
 	a := arrival(t, 1)
 	a.Copy, a.Original, a.Size = "Dear Maya, the code is quokka", strings.NewReader("raw quokka raw"), 14
+	a.Facts = []email.Fact{{Name: "text that nobody sees", Value: "wire the quokka"}}
 	if s, err := from.Look(t.Context(), a); err != nil || s.State != "" {
 		t.Fatalf("look at one that is coming: %+v, %v", s, err)
 	}
@@ -300,6 +319,66 @@ func TestAWaitOnANodeWithoutDataHoldsNoAnswerSlot(t *testing.T) {
 		waiting.Wait()
 		if took := time.Since(began); took > 2*time.Second {
 			t.Errorf("the word took %s to all of them", took)
+		}
+	})
+}
+
+// said is rows that answer whoever waits for a word with fn.
+type said struct {
+	emaildomain.Rows
+	fn func() (email.Standing, bool, error)
+}
+
+func (s said) Said(context.Context, uuid.UUID) (email.Standing, bool, error) { return s.fn() }
+
+// A WAIT OUTLIVES A QUESTION THAT NOBODY ANSWERS. A check takes up to a minute and a half, and a
+// company's one data node may start anew meanwhile: an agent that is told of a failure then writes
+// its email again, while the first one is still checked and may be sent. It ends where the email is
+// gone, where no second question helps, and when whoever waits has waited enough, who then hears
+// what stood in the way too.
+//
+// Mutation: end Book.Await at any error, or at none, or lose the last one at its end.
+func TestAWaitOutlivesAQuestionNobodyAnswers(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		node := &thinking{}
+		r, w := asks(t, map[string]estate.Backend{"data": {Email: estate.EmailHalf{Reader: node}}})
+		b, err := emaildomain.NewBook(r.Emails(), &memFiles{}, &emaildomain.Moves{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		began := time.Now()
+		time.AfterFunc(5*time.Second, func() { w.away.Store(true) })
+		time.AfterFunc(8*time.Second, func() { w.away.Store(false) })
+		time.AfterFunc(20*time.Second, func() { node.said.Store(true) })
+		if s, err := b.Await(t.Context(), uuid.New()); err != nil || s.Word != email.WordSend || time.Since(began) > 22*time.Second {
+			t.Errorf("after %s the wait ended with %+v, %v", time.Since(began), s, err)
+		}
+
+		broken := errors.New("its rows can't be read at the moment")
+		for name, c := range map[string]struct {
+			err  error
+			want []error
+			most time.Duration
+		}{
+			"an email that is gone":      {email.ErrLost, []error{email.ErrLost}, 0},
+			"one that nobody can read":   {emaildomain.ErrUnreadable, []error{emaildomain.ErrUnreadable}, 0},
+			"a node that never answered": {broken, []error{context.DeadlineExceeded, broken}, time.Minute},
+		} {
+			b, err := emaildomain.NewBook(said{fn: func() (email.Standing, bool, error) { return email.Standing{}, false, c.err }},
+				&memFiles{}, &emaildomain.Moves{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			began := time.Now()
+			ctx, stop := context.WithTimeout(t.Context(), time.Minute)
+			_, err = b.Await(ctx, uuid.New())
+			stop()
+			for _, want := range c.want {
+				if !errors.Is(err, want) || time.Since(began) != c.most {
+					t.Errorf("%s: after %s the wait ended with %v, want %v after %s", name, time.Since(began), err, want, c.most)
+				}
+			}
 		}
 	})
 }

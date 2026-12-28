@@ -15,6 +15,8 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/configplane"
 	coordmem "github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/email"
 	"github.com/crewlet/crewlet/internal/emaildomain"
@@ -354,6 +356,31 @@ func TestAnAnswerOutlivesItsAgent(t *testing.T) {
 	}
 }
 
+// A SERVER THAT IS BEHIND DELETES NOBODY'S EMAILS. The company it still runs may lack an agent that
+// has been given its address back since, and what it deletes then is gone for good.
+//
+// Mutation: judge by Engine.Company in Engine.retireSeatEmails.
+func TestAServerThatIsBehindDeletesNobodysEmails(t *testing.T) {
+	t.Parallel()
+	e := newSandboxNodeWith(t, parseCompany(t, emailSettingsDoc(9)), func(*Options) {})
+	b, x := emailBook(t, e), newRemovals(t, e)
+	x.company(emailSettingsDoc(9))
+	in := takenEmail(t, b, emailToSWE(t, 1), email.StateAccepted)
+	x.company(withoutSWE(9))
+	seat, _ := org.DeriveAgentID(e.Company().Org.Name, "swe")
+	back := activateRevision(t, e, emailSettingsDoc(9))
+	if err := e.retireSeatEmails(t.Context(), seat, "swe"); err == nil {
+		t.Error("before it runs the settings of the fleet it deletes the emails of an agent")
+	}
+	tickApplies(t, e, x.r, back)
+	if err := e.retireSeatEmails(t.Context(), seat, "swe"); err != nil {
+		t.Errorf("once it runs them: %v", err)
+	}
+	if left := states(t, b, email.Filter{Agent: "swe"}); left[in] != email.StateAccepted {
+		t.Errorf("the agent is back and has the emails %v, want its one", left)
+	}
+}
+
 // WHOSE EMAILS A RETIRED SEAT'S ARE. Its record names the handle, or, where only the broker
 // remembered it, the seat's id does. A company that was renamed has other ids for the same
 // agents, and its emails are still theirs.
@@ -381,8 +408,49 @@ func TestARetiredSeatsEmailsAreFoundByItsHandleOrItsID(t *testing.T) {
 		"one that never had an email":        {of("Nimbus", "zoe"), "zoe", ""},
 		"one nobody can name":                {of("Acme", "ann"), "", ""},
 	} {
-		if got := strings.Join(emailsOf(known, "Nimbus", seats, c.seat, c.handle), " "); got != c.want {
+		if got := strings.Join(retiredHandles(known, "Nimbus", seats, c.seat, c.handle), " "); got != c.want {
 			t.Errorf("%s: the emails of %q, want %q", name, got, cmp.Or(c.want, "nobody"))
 		}
+	}
+}
+
+// THE ALARM ABOUT THE ROOM SPEAKS OF NOW, AND ONE SERVER RAISES IT. Where the company has turned
+// email off nobody waits for room. A count that fails says nothing of how much is used. And a server
+// that has given the collector's duty away keeps no numbers that another one counts by now.
+//
+// Mutation: leave Config.EmailOn out of Engine.sampleEmailSpace, take what a failed count answers,
+// or keep the reading in collectorDuty.settle.
+func TestTheAlarmAboutTheRoomSpeaksOfNow(t *testing.T) {
+	t.Parallel()
+	config.RunEmailInTests()
+	company := parseCompany(t, emailSettingsDoc(9))
+	company.Email.Enabled = true
+	e := newSandboxNodeWith(t, company, func(*Options) {})
+	takenEmail(t, emailBook(t, e), emailToSWE(t, 1), email.StateAccepted)
+	duty := &collectorDuty{}
+	e.sampleEmailSpace(t.Context(), duty)
+	counted := duty.email
+	if counted.All == 0 || counted.may == 0 {
+		t.Fatalf("the premise: with an email the count says %+v", counted)
+	}
+	ended, end := context.WithCancel(t.Context())
+	end()
+	if e.sampleEmailSpace(ended, duty); duty.email != counted {
+		t.Errorf("a count that failed says %+v, want what was counted last, %+v", duty.email, counted)
+	}
+	duty.email = counted
+	if duty.settle(false, errors.New("the store is away")); duty.email != counted {
+		t.Errorf("a server that may still have the duty says %+v, want %+v", duty.email, counted)
+	}
+	if duty.settle(false, nil); duty.email != (emailSpaceTaken{}) {
+		t.Errorf("a server that has given the duty away still says %+v", duty.email)
+	}
+	duty.email = counted
+	off := parseCompany(t, emailSettingsDoc(9))
+	if status, stages, err := e.Apply(t.Context(), off, time.Now()); err != nil || status != configplane.StatusOK {
+		t.Fatalf("turn email off: %s, %v, %v", status, stages, err)
+	}
+	if e.sampleEmailSpace(t.Context(), duty); duty.email != (emailSpaceTaken{}) {
+		t.Errorf("a company without email is said to need the room %+v", duty.email)
 	}
 }
