@@ -86,7 +86,7 @@ const ASKS: ModuleAsks = {
     example: "",
     note: "Stripe may pay out more on a Monday.",
   },
-  jobs: ["code_host", "code_files"],
+  jobs: ["chat", "chat_thread", "code_host", "code_files"],
 };
 
 const digest = (c: string) => `sha256:${c.repeat(64)}`;
@@ -341,7 +341,7 @@ test("an update asks only for what the installed version didn't", async () => {
         hosts: ["files.stripe.com"],
         program: true,
         accounts: true,
-        jobs: ["code_host", "code_files"],
+        jobs: ["chat", "chat_thread", "code_host", "code_files"],
       },
       reworded: [{ of: "find", was: ["Find a customer."], now: ["Look a customer up."] }],
       stale: [],
@@ -354,6 +354,8 @@ test("an update asks only for what the installed version didn't", async () => {
   expect(asked.textContent).toContain("Also talks to");
   expect(asked.textContent).toContain("Also runs a program of its own");
   expect(asked.textContent).toContain("Also makes accounts for your agents");
+  expect(asked.textContent).toContain("Also becomes your company's chat");
+  expect(asked.textContent).toContain("Also reads threads for your agents");
   expect(asked.textContent).toContain("Also answers for your company's code");
   expect(asked.textContent).toContain(
     "Also adds to your atlasWhat your repositories' deploy and dependency files say",

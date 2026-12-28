@@ -68,10 +68,12 @@ interface ModuleEvent {
 type ModuleAsking = "" | "some" | "each";
 
 /**
- * A part of the engine a module answers for (`asks.AllJobs`): `code_host` is the company's
- * code, and `code_files` its files that say what runs where, for the atlas.
+ * A part of the engine a module answers for (`asks.AllJobs`): `chat` is the company's chat,
+ * and `chat_thread` what was said in a thread there, as its program tells an agent;
+ * `code_host` is the company's code, and `code_files` its files that say what runs where, for
+ * the atlas.
  */
-type ModuleJob = "code_host" | "code_files";
+type ModuleJob = "chat" | "chat_thread" | "code_host" | "code_files";
 
 /** One tool an agent gets. */
 interface ModuleTool {

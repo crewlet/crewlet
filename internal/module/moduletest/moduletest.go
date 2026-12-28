@@ -46,6 +46,12 @@ program:
 //go:embed forge.yaml
 var Forge string
 
+// Lounge is a module of a chat nobody runs, which a company's people and its agents talk
+// in: it shows there that an agent works, and its program reads what was said in a thread.
+//
+//go:embed lounge.yaml
+var Lounge string
+
 // Apps is the robots' service where each robot is an app, with a webhook of its own whose
 // secret comes with the robot. Beside those the company has one, which the program registers.
 func Apps() string {

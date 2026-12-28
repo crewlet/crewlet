@@ -279,6 +279,14 @@ func describe(w io.Writer, offer modulesapi.Offer, name string) {
 		trips = append(trips, t.Label)
 	}
 	section("Sends you there to approve", trips)
+	if slices.Contains(now.Jobs, moduleasks.JobChat) {
+		section("Becomes the company's chat", []string{"Your people and your agents talk with each other there, in place " +
+			"of Crewlet's own chat, and it can show there that an agent works."})
+	}
+	if slices.Contains(now.Jobs, moduleasks.JobChatThread) {
+		section("Reads threads for your agents", []string{"An agent is shown what was said before in a thread it answers in. " +
+			"It takes the program's word for what that was, and who said it."})
+	}
 	if now.Spend != nil {
 		section("Lets agents ask to spend money", []string{"An administrator allows each call that does, within the two caps " +
 			"you set for each account: for one change, and for a day. An account without them spends nothing."})

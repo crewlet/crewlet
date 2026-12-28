@@ -11,6 +11,7 @@ import (
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/module"
 	"github.com/crewlet/crewlet/internal/module/deliver"
+	"github.com/crewlet/crewlet/internal/module/moduletest"
 )
 
 func doc(t *testing.T, w *module.Webhook, body string, header ...string) module.Doc {
@@ -108,6 +109,57 @@ func TestAnEventSaysWhatItsFileSays(t *testing.T) {
 	}
 	if edit := read(t, w, `{"type": "issue", "action": "edited", "actor": {"id": 900}, "issue": {"author": {"id": 901}}}`); edit.By != "900" || edit.Writer != "901" {
 		t.Errorf("an edit is by %q, and its text by %q", edit.By, edit.Writer)
+	}
+}
+
+// WHERE A MESSAGE STANDS DECIDES WHAT IT BELONGS TO: a thread is one conversation, begun by
+// the message that it is under, and a direct message's channel is one whole. Messages of two
+// threads there are answered in two places, so they are handled apart.
+func TestAChatMessageBelongsToItsThread(t *testing.T) {
+	t.Parallel()
+	threads, err := module.Parse([]byte(moduletest.Lounge))
+	if err != nil {
+		t.Fatal(err)
+	}
+	flat, err := module.Parse([]byte(strings.NewReplacer(", thread: thread", "", `, thread: "{args.thread}"`, "",
+		"    thread: {by: program}\n", "").Replace(moduletest.Lounge)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, c := range map[string]struct {
+		d                           *module.Definition
+		body                        string
+		conversation, batch, anchor string
+		under                       string
+	}{
+		"one that stands alone": {threads, `"type": "message", "channel": "C-1", "message": "2.0"`, "C-1:2.0", "C-1:2.0", "2.0", ""},
+		"a reply":               {threads, `"type": "message", "channel": "C-1", "message": "2.5", "thread": "2.0"`, "C-1:2.0", "C-1:2.0", "2.0", "2.0"},
+		"one under itself":      {threads, `"type": "message", "channel": "C-1", "message": "2.0", "thread": "2.0"`, "C-1:2.0", "C-1:2.0", "2.0", ""},
+		"a direct one":          {threads, `"direct": true, "channel": "D-1", "message": "2.0"`, "D-1", "D-1", "2.0", ""},
+		"a direct one's reply":  {threads, `"direct": true, "channel": "D-1", "message": "2.5", "thread": "2.0"`, "D-1", "D-1:2.0", "2.0", "2.0"},
+		"without threads":       {flat, `"type": "message", "channel": "C-1", "message": "2.0"`, "C-1", "C-1", "C-1", ""},
+		"direct, without them":  {flat, `"direct": true, "channel": "D-1", "message": "2.0"`, "D-1", "D-1", "D-1", ""},
+	} {
+		r := read(t, c.d.Webhook, "{"+c.body+"}")
+		if r.Chat == nil {
+			t.Errorf("%s: it stands nowhere", name)
+			continue
+		}
+		if got := r.Chat; got.Conversation() != c.conversation || r.About != c.conversation || got.Batch() != c.batch || got.Anchor() != c.anchor || got.Thread != c.under {
+			t.Errorf("%s: it is under %q, belongs to %q (%q), is handled with %q and answered under %q; want %q, %q, %q and %q", name,
+				got.Thread, got.Conversation(), r.About, got.Batch(), got.Anchor(), c.under, c.conversation, c.batch, c.anchor)
+		}
+	}
+	for name, body := range map[string]string{
+		"without a channel": `{"type": "message", "message": "2.0", "thread": "2.0"}`,
+		"without its id":    `{"type": "message", "channel": "C-1", "thread": "2.0"}`,
+	} {
+		if r := read(t, threads.Webhook, body); r.Chat != nil || r.About != "" {
+			t.Errorf("%s: it stands at %+v and is about %q", name, r.Chat, r.About)
+		}
+	}
+	if r := read(t, tracker(t).Webhook, `{"type": "comment", "action": "created"}`); r.Chat != nil {
+		t.Errorf("a comment stands in the chat, at %+v", r.Chat)
 	}
 }
 

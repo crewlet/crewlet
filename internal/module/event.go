@@ -31,15 +31,18 @@ type Event struct {
 	TellAuthor bool
 
 	// About is what it belongs to: events about one thing are handled
-	// together, and find the run already working on it.
+	// together, and find the run already working on it. Zero for a message in
+	// the company's chat, where Chat says it.
 	About Value
+	Chat  *ChatPlace
 
 	Title Value
 	Link  Value
 
 	// Text is what somebody wrote, and Writer who did, which is often not
-	// who acted. Whole says that Text is the thing's whole text again, so of
-	// several events only the newest copy is shown.
+	// who acted; of a message in the chat it is, so the file need not say it.
+	// Whole says that Text is the thing's whole text again, so of several
+	// events only the newest copy is shown.
 	Text   Value
 	Writer Value
 	Whole  bool
@@ -177,6 +180,7 @@ func (a at) event() Event {
 		"by":          func(v at) { e.By = v.actor() },
 		"tell_author": func(v at) { e.TellAuthor = v.flag() },
 		"about":       func(v at) { e.About = v.value() },
+		"chat":        func(v at) { e.Chat = v.chatPlace() },
 		"title":       func(v at) { e.Title = v.value() },
 		"link":        func(v at) { e.Link = v.value() },
 		"text":        func(v at) { e.Text = v.value() },
@@ -195,16 +199,26 @@ func (a at) event() Event {
 		},
 		"answer": func(v at) { e.Answer = v.answer() },
 	}, "when", "did")
-	if has["for"] || !has["tells"] {
+	switch {
+	case has["chat"]:
+		a.needs(has, "for", "by")
+	case has["for"] || !has["tells"]:
 		a.needs(has, "for", "by", "about")
 	}
 	switch {
+	case has["chat"] && has["about"]:
+		a.fail("has an about beside its chat, which already says what the message belongs to: leave about out")
+	case has["chat"] && has["facts"]:
+		a.fail("has facts beside its chat, and a message there is told by its words alone: leave facts out")
 	case e.Text.IsZero() && (!e.Writer.IsZero() || e.Whole):
 		a.fail("has a writer, or is whole, of a text it does not have")
 	case e.TellAuthor && e.By.IsZero():
 		a.fail("tells its author, and says that nobody is named")
 	case len(e.For) > 0 && e.For[0].Otherwise:
 		a.fail("begins with an entry that counts only after another")
+	}
+	if e.Chat != nil && !e.Text.IsZero() && e.Writer.IsZero() {
+		e.Writer = e.By
 	}
 	return e
 }

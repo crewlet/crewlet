@@ -15,7 +15,9 @@ import {
   ListChecksGlyph,
   MapGlyph,
   MessageSquareGlyph,
+  MessagesSquareGlyph,
   PlugGlyph,
+  ScrollTextGlyph,
   ServerGlyph,
   UsersGlyph,
   WrenchGlyph,
@@ -112,6 +114,28 @@ export function Asks({ asks, also = false }: { asks: ModuleAsks; also?: boolean 
           {asks.trips.map((t) => (
             <p key={t.name}>{t.label}</p>
           ))}
+        </Row>
+      )}
+      {asks.jobs.includes("chat") && (
+        <Row
+          glyph={<MessagesSquareGlyph size="sm" aria-hidden />}
+          title={title("Becomes your company's chat")}
+        >
+          <p>
+            Your people and your agents talk with each other there, in place of Crewlet&apos;s own
+            chat, and it can show there that an agent works.
+          </p>
+        </Row>
+      )}
+      {asks.jobs.includes("chat_thread") && (
+        <Row
+          glyph={<ScrollTextGlyph size="sm" aria-hidden />}
+          title={title("Reads threads for your agents")}
+        >
+          <p>
+            An agent is shown what was said before in a thread it answers in. It takes the
+            program&apos;s word for what that was, and who said it.
+          </p>
         </Row>
       )}
       {asks.jobs.includes("code_host") && (
