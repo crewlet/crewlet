@@ -38,6 +38,24 @@ func TestAFleetThatLostTheSameRecordIsAskedOnce(t *testing.T) {
 	}
 }
 
+// hasNothingToReanchor holds in, whose rows hold nothing, to what the verb says once the node asks nothing any more, as
+// after an answer: BESIDE WHO SERVES THE LOG no flag opens a generation, and the refusal says that there is nothing to do.
+// Beside nobody who does, it doesn't.
+func hasNothingToReanchor(t *testing.T, name string, in ReanchorInputs, served bool) {
+	t.Helper()
+	in.ReadBefore = nil
+	for _, force := range []bool{false, true} {
+		plan, err := in.permit(ReanchorGuard{Confirm: ConfirmationOf(in.StreamCreatedAt), Discard: true, Force: force})
+		said, _ := Tell(err)
+		refused := errors.Is(err, ErrReanchorRefused) && strings.Contains(said, `"node-b" serves that log as it is`) &&
+			strings.Contains(said, "Leave this node running") && !strings.Contains(said, "force flag")
+		if refused != served {
+			t.Errorf("%s, once it asks nothing (forced: %v): %+v, %q (%v), want it told that there's nothing to do: %v", name, force,
+				plan, said, err, served)
+		}
+	}
+}
+
 // A NODE THAT ASKS TAKES THE ROWS OF ONE THAT STANDS FURTHER, and no flag opens a generation past it: not from rows below
 // a trim's floor either, from which the force flag takes a node past peers that it can't evict.
 //
@@ -64,7 +82,8 @@ func TestNoFlagTakesANodeThatAsksPastAPeer(t *testing.T) {
 // NO GENERATION IS OPENED WHERE ANOTHER NODE SERVES THE LOG, and only one that does is evidence: it runs, counts, holds
 // a record the log holds, stands in these rows' generation and asks nothing itself.
 //
-// Mutations: drop any of those conditions; open one all the same, or while its rows hold nothing yet; let the discard flag go past a peer that may hold more.
+// Mutations: drop any of those conditions; open one all the same, or while its rows hold nothing yet, or once such a node
+// asks nothing any more; let the discard flag go past a peer that may hold more.
 func TestOnlyANodeThatServesTheLogSparesItAGeneration(t *testing.T) {
 	t.Parallel()
 	own := HeldRecord{StreamCreatedAt: atHour(0), Seq: 12, StoredAt: atHour(12)}
@@ -116,6 +135,7 @@ func TestOnlyANodeThatServesTheLogSparesItAGeneration(t *testing.T) {
 		if which, _, err := empty.Case(); err != nil || (which == ReanchorServed) != (c.want == ReanchorServed) {
 			t.Errorf("%s, with rows that hold nothing yet: case %q (%v), want %s where the others serve", name, which, err, ReanchorServed)
 		}
+		hasNothingToReanchor(t, name, empty, c.want == ReanchorServed)
 		nodes, err := ServedBy(t.Context(), log, LogEnds{First: 1, Last: 5}, Position{Seq: 4}, []PeerStanding{peer})
 		if err != nil || (len(nodes) == 1) != (c.want == ReanchorServed) {
 			t.Errorf("%s: %v serve the log (%v), want what the case says", name, nodes, err)
@@ -237,6 +257,9 @@ func TestAnEmptyLogIsServedOnlyWhereNobodyHoldsAnyOfIt(t *testing.T) {
 		nodes, err := ServedBy(t.Context(), log, LogEnds{First: in.FirstSeq, Last: in.LastSeq}, Position{Seq: in.Position}, peers)
 		if err != nil || (len(nodes) > 0) != (c.want == ReanchorServed) {
 			t.Errorf("%s: %v serve the log (%v), want what the case says", name, nodes, err)
+		}
+		if in.KeyedTo.IsZero() {
+			hasNothingToReanchor(t, name, in, c.want == ReanchorServed)
 		}
 	}
 }
