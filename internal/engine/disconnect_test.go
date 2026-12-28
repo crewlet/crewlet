@@ -142,18 +142,24 @@ func TestARemovalStillWaitingHoldsTheDisconnect(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := accountsLeft(t.Context(), ledger, integration.KindSlack); err != nil {
+	if err := accountsLeft(t.Context(), ledger, integration.KindSlack, true, nil); err != nil {
 		t.Errorf("an empty ledger held the disconnect: %v", err)
 	}
 	if err := ledger.Put(t.Context(), seataccess.Record{
 		Kind: integration.KindSlack, Handle: "swe",
 		Account: &seataccess.Account{ID: "A0SWE", State: seataccess.AccountDisabled},
+		Lanes: map[seataccess.Lane]seataccess.LaneRecord{seataccess.LaneSlack: {
+			Applied: &seataccess.Desired{}, Sync: &seataccess.SyncResult{Outcome: seataccess.OutcomeOK},
+		}},
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if err := accountsLeft(t.Context(), ledger, integration.KindSlack); err == nil ||
+	if err := accountsLeft(t.Context(), ledger, integration.KindSlack, true, nil); err == nil ||
 		!strings.Contains(err.Error(), "swe") {
 		t.Errorf("an account still held answered %v, want a refusal naming it", err)
+	}
+	if err := accountsLeft(t.Context(), ledger, integration.KindSlack, false, nil); err != nil {
+		t.Errorf("one that is off held a disconnect that removes nothing: %v", err)
 	}
 }
 
@@ -354,6 +360,7 @@ func (w refusingWriter) Disconnect(context.Context, integration.Kind, string, ia
 // and a teardown before it would have taken away what they sign in with.
 func TestADisconnectOfWhatProductsRestOnTakesNothingAway(t *testing.T) {
 	e, _ := sealingEngine(t, "https://jira.example.com")
+	new(standInHost).on(e)
 	const suite, ads = "  suite: {settings: {account: acme, key: k}}\n", "  suite_ads: {base: suite}\n"
 	e.epoch.current.Store(revisedWith(t, e, moduletest.InstalledSuite, "integrations:\n"+suite+ads, moduletest.Suite()))
 	e.UseConfigWriter(noopWriter{})
@@ -366,6 +373,21 @@ func TestADisconnectOfWhatProductsRestOnTakesNothingAway(t *testing.T) {
 	e.epoch.current.Store(revisedWith(t, e, moduletest.InstalledSuite, "integrations:\n"+suite, moduletest.Suite()))
 	if _, err = d.Disconnect(t.Context(), integration.TeardownRequest{By: testParty}); err != nil || !pass.ran {
 		t.Errorf("with none left: %v, and the teardown ran: %v", err, pass.ran)
+	}
+}
+
+// THE COMPANY'S TRACKER IS NOT TORN DOWN, for the same reason: the settings still name it.
+func TestADisconnectOfTheCompanysTrackerTakesNothingAway(t *testing.T) {
+	e, _ := sealingEngine(t, "https://jira.example.com")
+	const connected = "integrations: {desk: {settings: {url: \"https://desk.example.com\"}}}\n"
+	e.UseConfigWriter(noopWriter{})
+	for backend, held := range map[string]bool{"desk": true, "worklet": false} {
+		e.epoch.current.Store(revisedWith(t, e, moduletest.Installed, connected+"tracker: {backend: "+backend+"}\n", moduletest.Backlog()))
+		pass := &removingPass{}
+		_, err := vendorDisconnect{engine: e, kind: "desk", pass: pass}.Disconnect(t.Context(), integration.TeardownRequest{By: testParty})
+		if pass.ran == held || errors.Is(err, integration.ErrBlockNotRemoved) != held || held && !strings.Contains(err.Error(), "tracker.backend") {
+			t.Errorf("with the work in %s: %v, and the teardown ran: %v", backend, err, pass.ran)
+		}
 	}
 }
 

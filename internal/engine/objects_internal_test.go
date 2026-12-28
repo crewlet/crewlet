@@ -1428,13 +1428,14 @@ func TestACollectorPassSurvivesARenewalTheStoreDidNotAnswer(t *testing.T) {
 }
 
 // reservedBackend is a store that holds a byte reservation, as the broker's
-// own bucket does.
+// own bucket does, or fails to say so where it has an err.
 type reservedBackend struct {
 	*memobj.Backend
 	usage objstore.Usage
+	err   error
 }
 
-func (b *reservedBackend) Usage(context.Context) (objstore.Usage, error) { return b.usage, nil }
+func (b *reservedBackend) Usage(context.Context) (objstore.Usage, error) { return b.usage, b.err }
 
 // THE BUCKET'S USAGE IS THE DUTY HOLDER'S TO REPORT, like the missing count:
 // the holder's reading of the one bucket is the fleet's, and a node that gave

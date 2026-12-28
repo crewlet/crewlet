@@ -166,7 +166,7 @@ func (d grantDesk) Offer(ctx context.Context, handle string, lane seataccess.Lan
 			want, _ = seataccess.DesiredOf(company.Config, seat.Role, lane)
 		}
 	}
-	for _, o := range d.e.seatOffers(ctx, lane.Kind(), company.Config, company.Org, "", d.e.companyManaged) {
+	for _, o := range d.e.seatOffers(ctx, lane.Kind(), company.Config, company.Org, "") {
 		if o.Lane == lane {
 			return want, o, nil
 		}

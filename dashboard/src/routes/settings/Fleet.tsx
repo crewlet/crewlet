@@ -52,6 +52,7 @@ import {
   TableStatusCell,
   TableTagsCell,
   TableTextCell,
+  Tabs,
   Tag,
 } from "@crewlethq/ui";
 import { ServerGlyph, TriangleAlertGlyph, DatabaseGlyph } from "@crewlethq/icons/glyphs";
@@ -62,7 +63,8 @@ import { plainSeat } from "~/app/frame/cells.tsx";
 import { ObjectHeader, type Fact } from "~/app/frame/ObjectHeader.tsx";
 import { peekHref, usePeekControls } from "~/app/frame/peekAddress.ts";
 import { usePeekNeighbours } from "~/app/frame/PeekHost.tsx";
-import { PageActions } from "~/app/frame/PageActions.tsx";
+import { PageActions, PageLenses } from "~/app/frame/PageActions.tsx";
+import { useTab } from "~/app/frame/tabs.ts";
 import { href } from "~/app/router.tsx";
 import { useQuery } from "~/lib/useQuery.ts";
 import { startsNow } from "~/lib/nodeAway.ts";
@@ -70,6 +72,7 @@ import { dutyName } from "~/lib/duties.ts";
 import { usePublishFleet } from "~/app/Shell.tsx";
 import { useEngineHealth } from "~/lib/store-hooks.ts";
 import { useSeatBadgeOf } from "~/lib/seats.ts";
+import { FLEET_SETTINGS_VIEW } from "~/lib/fleetSettingsLink.ts";
 import { fmtCount, fmtDuration, plural } from "~/lib/format.ts";
 import { useNow } from "~/lib/clock.ts";
 import { configStanding, offRevision, type ConfigStanding } from "~/lib/configStanding.ts";
@@ -88,6 +91,7 @@ import { MachineHistoryCard } from "./MachineHistory.tsx";
 import { BoxPodsCard } from "./BoxPods.tsx";
 import { GoneNode, GoneNodes } from "./GoneNodes.tsx";
 import { AwayTag } from "./AwayTag.tsx";
+import { FleetSettingsView } from "./FleetSettings.tsx";
 import { NodeAlarms } from "./NodeAlarms.tsx";
 import { AwayNodes, AwayNote, DownNodeOrders, NodeOrders } from "./NodeOrders.tsx";
 import { NodeTabs } from "./NodeTabs.tsx";
@@ -137,7 +141,34 @@ function leaseMs(seconds?: number | null): number | null {
 }
 
 export function Fleet({ node }: { node?: string }) {
-  return node ? <NodeScreen id={node} /> : <FleetScreen />;
+  return node ? <NodeScreen id={node} /> : <NodesScreen />;
+}
+
+/** The two views of the page, as `?view=` names them: the nodes, and what all of them have one value of. */
+const VIEWS = [
+  { value: "nodes", label: "Nodes" },
+  { value: FLEET_SETTINGS_VIEW, label: "Settings for all nodes" },
+] as const;
+
+function NodesScreen() {
+  const [view, setView] = useTab(
+    "view",
+    VIEWS.map((v) => v.value),
+  );
+  return (
+    <>
+      <PageLenses>
+        <Tabs
+          variant="chip"
+          ariaLabel="Nodes sections"
+          value={view}
+          onValueChange={(value) => setView(value as typeof view)}
+          items={[...VIEWS]}
+        />
+      </PageLenses>
+      {view === FLEET_SETTINGS_VIEW ? <FleetSettingsView /> : <FleetScreen />}
+    </>
+  );
 }
 
 // ---------------------------------------------------------------------------
@@ -369,9 +400,8 @@ function FleetScreen() {
                   // HOW ITS BROKER TAKES PART, which the roles no longer say: a
                   // node's broker is what its stream block makes it. `unknown`
                   // is a value — a node advertising a kind this build does not
-                  // know (a newer build's), which a capacity seal counts as a
-                  // member — and it is marked, because it is the one reading
-                  // here that is a guess.
+                  // know (a newer build's) — and it is marked, because it is the
+                  // one reading here that is a guess.
                   cell: (n) => <BrokerCell broker={n.broker} />,
                 },
                 {

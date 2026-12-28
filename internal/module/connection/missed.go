@@ -19,10 +19,8 @@ func (c *Connection) Missed(asker *ask.Asker, read Lookup, seal func() (Sealer, 
 		return nil
 	}
 	var out []redeliver.Target
-	for _, agent := range c.Proven(read) {
-		if agent == "" || c.On(agent) && (vendor{c}).signsIn(agent, read) {
-			out = append(out, &missed{of: c, agent: agent, address: address(agent), asker: asker, seal: seal})
-		}
+	for _, agent := range c.reached(read) {
+		out = append(out, &missed{of: c, agent: agent, address: address(agent), asker: asker, seal: seal})
 	}
 	return out
 }

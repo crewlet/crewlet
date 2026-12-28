@@ -230,8 +230,8 @@ func (c *calls) passed(ctx context.Context, r protocol.Request) (call.Passed, er
 	if err != nil {
 		return call.Passed{}, err
 	}
-	body, err := c.body(ctx, r.Body)
-	return call.Passed{Method: r.Method, URL: r.URL, As: r.As, Where: r.Where, Agent: agent, Header: header, Body: body, Quiet: c.may.quiet}, err
+	out := call.Passed{Method: r.Method, URL: r.URL, As: r.As, Where: r.Where, Agent: agent, Header: header, Quiet: c.may.quiet}
+	return out, c.body(ctx, &out, r.Body)
 }
 
 // agent is whose own credential a request is signed with where its auth takes one:
@@ -260,26 +260,48 @@ func headers(of map[string]string) (http.Header, error) {
 	return out, nil
 }
 
-// body is a request's in one piece.
-func (c *calls) body(ctx context.Context, pieces []protocol.Piece) ([]byte, error) {
-	var body []byte
+// body puts r's body together, but for the files in it and what an earlier request brings.
+func (c *calls) body(ctx context.Context, r *call.Passed, pieces []protocol.Piece) error {
 	for _, p := range pieces {
 		switch {
-		case p.File != nil:
-			return nil, protocol.Refusal(fmt.Sprintf("the question %q has no file to send", c.do))
+		case p.File != "":
+			f, err := c.file(p.File)
+			if err != nil {
+				return err
+			}
+			r.Files = append(r.Files, call.Placed{At: len(r.Body), File: f})
+		case p.From != "":
+			if !c.may.chained {
+				return protocol.Refusal("what an earlier request brings stands in what a plan writes alone: the program has the answers of its own")
+			}
+			r.Body, r.InBody = call.Append(r.Body, r.InBody, p.From)
 		case p.Secret != nil:
 			told, err := c.tell(ctx, *p.Secret)
 			if err != nil {
-				return nil, err
+				return err
 			}
-			body = append(body, told...)
+			r.Body = append(r.Body, told...)
 		case p.Bytes != nil:
-			body = append(body, p.Bytes...)
+			r.Body = append(r.Body, p.Bytes...)
 		default:
-			body = append(body, p.Text...)
+			r.Body = append(r.Body, p.Text...)
 		}
 	}
-	return body, nil
+	return nil
+}
+
+// file is the one of the call at place, for a body to hold.
+func (c *calls) file(place string) (call.File, error) {
+	if c.may.files == nil {
+		return call.File{}, protocol.Refusal("a file is sent by what a plan writes alone, and never by the program")
+	}
+	for _, f := range c.may.files {
+		if argsPlace+f.Place() == place {
+			return f.File.File, nil
+		}
+	}
+	return call.File{}, protocol.Refusal(fmt.Sprintf("%q is no file of this call: a body names one by its argument, such as args.image, "+
+		"and one of a list by its place there, such as args.shots[0]", place))
 }
 
 // tell is a secret as a body holds it, for a vendor that has to know it.

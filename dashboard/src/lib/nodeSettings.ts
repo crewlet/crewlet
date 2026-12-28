@@ -9,6 +9,7 @@
 
 import type { NodeSettingInForce, SETTING_SOURCES } from "~/contract/nodeSettings.ts";
 import { fmtSetting, REDACTED } from "~/lib/format.ts";
+import { numberFormat } from "~/lib/formatters.ts";
 import { FROM_NODE_FILE } from "~/lib/nodeFile.ts";
 
 /** The address key of the page's search, by which a link opens it on one setting. */
@@ -303,6 +304,25 @@ export function settingCard(path: string): string {
   return TITLES.get(path) ?? OTHER_SETTINGS;
 }
 
+/** The cards that the settings at `paths` are on, each with its own in the order they are drawn. */
+export function settingCards(
+  paths: Iterable<string>,
+): { key: string; title: string; paths: string[] }[] {
+  const there = new Set(paths);
+  return [
+    ...SETTING_GROUPS.map(({ key, title, labels }) => ({
+      key,
+      title,
+      paths: Object.keys(labels).filter((path) => there.has(path)),
+    })),
+    {
+      key: "other",
+      title: OTHER_SETTINGS,
+      paths: [...there].filter((path) => settingCard(path) === OTHER_SETTINGS),
+    },
+  ].filter((card) => card.paths.length > 0);
+}
+
 /** The settings that are a length of time, which the file writes as Go does: `90m`, `720h`. */
 const DURATIONS: ReadonlySet<string> = new Set([
   "api.auth.audit.changes",
@@ -382,10 +402,21 @@ export function sizeIn(bytes: number): { count: number; unit: string } {
   return { count: bytes, unit: bytes === 1 ? "byte" : "bytes" };
 }
 
-/** [sizeIn] as it is read: "10 GiB". */
+const TENTHS = { minimumFractionDigits: 1, maximumFractionDigits: 1 } as const;
+
+/**
+ * [sizeIn] as it is read: "10 GiB". ONE THAT NOBODY CHOSE, which the engine
+ * reckons, comes to no such number: it is said to a tenth and rounded down,
+ * "12.8 GiB", as the engine's own sentences say it (`objstore.SizeAbout`), and
+ * a few bytes over ten as "10.0 GiB". Its editor has the bytes.
+ */
 function sizeWords(bytes: number): string {
   const { count, unit } = sizeIn(bytes);
-  return `${count.toLocaleString()} ${unit}`;
+  const about = SIZE_UNITS.find(([, size]) => bytes >= size && size >= 1024 ** 2);
+  if (!about || (unit !== "KiB" && unit !== "bytes")) return `${count.toLocaleString()} ${unit}`;
+  const [largest, size] = about;
+  const tenths = Math.floor((bytes * 10 + 5) / size) / 10;
+  return `${numberFormat(undefined, TENTHS).format(tenths)} ${largest}`;
 }
 
 /** A number of a setting, in the unit its name ends in. */
@@ -438,6 +469,7 @@ const FROM: Record<(typeof SETTING_SOURCES)[number], string> = {
   file: FROM_NODE_FILE,
   flag: "Command line",
   environment: "Environment",
+  fleet: "Set for all nodes",
   default: "Default",
 };
 

@@ -35,7 +35,7 @@
  *
  * A service the company runs elsewhere says what replaces it and what
  * running it here would mean, with no control: switching is not offered yet.
- * Gitlet is never run elsewhere: GitHub and GitLab are integrations a seat
+ * Gitlet is never run elsewhere: GitHub and GitLab are apps a seat
  * calls, never a host the engine runs in its place, so Gitlet off says that
  * Crewlet hosts none of the company's code rather than naming a replacement.
  */
@@ -57,6 +57,7 @@ import { CheckGlyph } from "@crewlethq/icons/glyphs";
 import { href, useNavigator, useRoute } from "~/app/router.tsx";
 import type { IntegrationTab } from "~/app/routes.ts";
 import { tabOf } from "./address.ts";
+import { TrackerSetting } from "./UsedFor.tsx";
 import { PROJECT_PAGE } from "~/contract/work.ts";
 import { LimitSetting } from "~/components/LimitSetting.tsx";
 import { UnreadSetting } from "~/components/SettingEditor.tsx";
@@ -555,9 +556,7 @@ function WorkletPane({ service, head }: { service: BuiltInService; head: Head })
         {tab === "settings" && (
           <div className="int-tab">
             <SettingsTable aria-label="Worklet settings">
-              <SettingsTable.Row label="Work tracker" settingKey="tracker.backend">
-                Worklet
-              </SettingsTable.Row>
+              <TrackerSetting area="Worklet" />
               {horizon ? (
                 <LimitSetting
                   cap={horizon}

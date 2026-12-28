@@ -81,8 +81,8 @@ func TestTheAlarmOfACopyThatLostFilesNamesItAndSaysWhyItStays(t *testing.T) {
 // The queue is asked through an interface it might stop satisfying, unnoticed.
 var _ brokerCopies = (*jetstream.Queue)(nil)
 
-// A node refills its short copies, and only past the gate a maintenance node stops at: a
-// refill changes a stream's configuration, which a capacity operation is changing then.
+// A node refills its short copies, and only past the gate a maintenance node stops at, which adds
+// nothing of its own to the broker.
 func TestShortCopiesAreRefilledPastThePublishGateAlone(t *testing.T) {
 	t.Parallel()
 	src, err := os.ReadFile("run.go")

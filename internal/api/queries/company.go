@@ -311,22 +311,6 @@ func (s Sources) integrations(ctx context.Context, _ Params) (any, error) {
 	if in.Slack != nil {
 		add("slack", true, boolPtr(seatSecrets(company, roster, "slack") > 0), nil)
 	}
-	// GitHub, on the same terms as Slack and for the same reason: the org
-	// block is what turns the surface on, and a company whose agents each
-	// have their own app still needs one — [Engine.reconcileGitHub] retires
-	// the parser on `cfg == nil || !cfg.Enabled`, so without it the seats'
-	// apps deliver to a route that verifies them and routes them nowhere.
-	//
-	// The clause this was widened for — a company holding nothing but
-	// per-agent apps, which had no GitHub row at all while its agents were
-	// receiving deliveries — is answered by [seatSecrets] instead, which
-	// counts a seat app only where the org block enables the surface it
-	// arrives on. Widened here as well, the row outlived a disconnect that
-	// removed every installation, and the card sat on Paused.
-	if in.GitHub != nil {
-		add("github", in.GitHub.Enabled,
-			boolPtr(seatSecrets(company, roster, "github") > 0 || in.GitHub.WebhookSecret != ""), nil)
-	}
 	if in.Jira != nil {
 		add("jira", true, boolPtr(in.Jira.WebhookSecret != ""),
 			map[string]any{"url": in.Jira.BaseURL()})
@@ -344,17 +328,8 @@ func (s Sources) integrations(ctx context.Context, _ Params) (any, error) {
 				"cloud_path": "/webhooks/confluence/{event}",
 			})
 	}
-	if in.AWS != nil {
-		// NOTHING INBOUND: the row names the stack, by its short name and
-		// home Region, which every name in the account carries.
-		var slug, region string
-		if in.AWS.Provisioning != nil {
-			slug, region = in.AWS.Provisioning.Slug, in.AWS.Provisioning.HomeRegion
-		}
-		add("aws", in.AWS.Enabled, nil, map[string]any{"slug": slug, "home_region": region})
-	}
 	if in.GoogleCloud.Started() {
-		// PROVISIONING ALONE, like AWS's: nothing arrives from Google, so
+		// PROVISIONING ALONE: nothing arrives from Google, so
 		// there is no delivery secret. The identity project, which holds
 		// every agent's account, is what the row names.
 		var project string
@@ -613,11 +588,6 @@ func inboundPath(kind string) string {
 	switch kind {
 	case "slack":
 		return "/webhooks/slack/{handle}"
-	case "github":
-		// Both forms are served. The seat one is what a per-agent app
-		// points at, and naming it here is what tells an operator the
-		// path is meant to carry a handle.
-		return "/webhooks/github/{handle}"
 	case "forge":
 		return "/webhooks/forge"
 	default:
@@ -630,7 +600,7 @@ func inboundPath(kind string) string {
 //
 // Grouped BY THE STORE rather than by a live counter: a live counter resets
 // with the process, and the question an operator asks — "is anything arriving
-// from GitHub" — is about recent history rather than about this pod's uptime.
+// from Jira" — is about recent history rather than about this pod's uptime.
 //
 // `known` is the load-bearing field. A store that cannot be read and a store
 // with nothing in it are opposite facts, and a count of 0 expresses both — so
@@ -774,7 +744,7 @@ func (s Sources) countOutcomes(ctx context.Context, out *traffic, listing eventf
 }
 
 // seatsFor lists the handles that carry this surface in their own config:
-// LISTED, not counted, since "which seats reach GitHub" is followed at once by
+// LISTED, not counted, since "which seats reach Slack" is followed at once by
 // "which ones". A seat carries a surface by its OWN field for it (a Slack
 // app, a per-seat project or space); one with none is
 // served by the company-wide account.
@@ -803,8 +773,6 @@ func seatsFor(roster *org.Organization, kind string) []string {
 			// the project is: one key names a Doclet container and a
 			// Confluence one.
 			carries = r.Space != ""
-		case "github":
-			carries = r.GitHub != nil
 		}
 		// THE HANDLE, as this list has always promised, never the
 		// name: a name is prose two seats may share, so a list of names
@@ -834,36 +802,15 @@ func seatSecrets(company *config.Company, roster *org.Organization, kind string)
 		return n
 	}
 	for r := range roster.AllRoles() {
-		var secret string
-		switch kind {
-		case "slack":
-			// AND THE TRANSPORT MARKER. Declaring `integrations.slack` at
-			// all is what turns Slack on; without it the engine retires
-			// the transport (`slack_retired`) and unregisters the parser,
-			// so a delivery to a seat's app is verified at the route and
-			// then turned into work for nobody.
-			//
-			// Counted without it, a disconnect that dropped the block and
-			// left the seats kept the surface alive on two sealed values.
-			if !r.Slack.IsZero() && company.Integrations.Slack != nil {
-				secret = r.Slack.SigningSecret
-			}
-		case "github":
-			// AN INSTALLATION, and the organization block that enables
-			// the surface the delivery arrives on. An app not installed on the
-			// organization sees no repository, mints no token and receives no
-			// delivery, so its signing secret alone reported a live surface
-			// (a disconnect left the row Connecting with `routes nowhere`).
-			// The block is the other half: [Engine.reconcileGitHub] retires the
-			// parser on `cfg == nil || !cfg.Enabled`, so an installed app with
-			// no enabled block delivers to a route that routes nowhere.
-			block := company.Integrations.GitHub
-			if app := r.GitHub; app != nil && app.InstallationID != 0 &&
-				block != nil && block.Enabled {
-				secret = app.WebhookSecret
-			}
-		}
-		if secret != "" {
+		// AND THE TRANSPORT MARKER. Declaring `integrations.slack` at
+		// all is what turns Slack on; without it the engine retires
+		// the transport (`slack_retired`) and unregisters the parser,
+		// so a delivery to a seat's app is verified at the route and
+		// then turned into work for nobody.
+		//
+		// Counted without it, a disconnect that dropped the block and
+		// left the seats kept the surface alive on two sealed values.
+		if kind == "slack" && company.Integrations.Slack != nil && r.Slack.SigningSecret != "" {
 			n++
 		}
 	}

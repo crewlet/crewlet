@@ -418,26 +418,26 @@ roles:
 	}
 }
 
-// A GITHUB APP ON A HUMAN SEAT IS AN ADMISSION RULE.
+// AN INTEGRATION'S ACCOUNT ON A HUMAN SEAT IS AN ADMISSION RULE.
 //
-// The block is the seat's own bot identity, and every path that creates or
-// reconciles an app skips a person, so on a human seat it reads as a setting
+// The block is an account the engine manages for an agent, and every path that
+// makes one skips a person, so on a human seat it reads as a setting
 // and does nothing. A submitted document is refused for it at the block, in a
 // unit as well as at the root; a stored one that already carries it runs as it
 // always did; and the same block on an agent seat is the ordinary case.
-func TestAGitHubAppOnAHumanSeatIsAnAdmissionRule(t *testing.T) {
+func TestAnAccountOnAHumanSeatIsAnAdmissionRule(t *testing.T) {
 	t.Parallel()
 	const doc = `
 name: Acme
 roles:
   - name: Founder
     kind: human
-    contact: {github_login: founder}
+    contact: {atlassian_account_id: founder}
     integrations:
-      github: {enabled: false}
+      jira: {enabled: false}
   - name: Builder
     integrations:
-      github: {enabled: false}
+      jira: {enabled: false}
 units:
   - name: Engineering
     roles:
@@ -445,10 +445,10 @@ units:
         kind: human
         contact: {slack_user_id: U0LEAD}
         integrations:
-          github: {enabled: false}
+          jira: {enabled: false}
 `
 	if _, err := config.ParseCompany([]byte(doc)); err == nil {
-		t.Fatal("a submitted document with a GitHub App on a human seat was accepted")
+		t.Fatal("a submitted document with an account on a human seat was accepted")
 	}
 	cfg, err := config.ParseCompanyDocument([]byte(doc))
 	if err != nil {
@@ -456,17 +456,17 @@ units:
 	}
 	admission := cfg.ValidateAdmission()
 	if !errors.Is(admission, config.ErrConflict) {
-		t.Fatalf("ValidateAdmission() = %v, want the human seats' apps refused", admission)
+		t.Fatalf("ValidateAdmission() = %v, want the human seats' accounts refused", admission)
 	}
 	for _, want := range []string{
-		"roles[0].integrations.github", "units[0].roles[0].integrations.github",
+		"roles[0].integrations.jira", "units[0].roles[0].integrations.jira",
 	} {
 		if !strings.Contains(admission.Error(), want) {
 			t.Errorf("the refusal does not name %s: %v", want, admission)
 		}
 	}
 	if strings.Contains(admission.Error(), "roles[1]") {
-		t.Errorf("the agent seat's app was refused: %v", admission)
+		t.Errorf("the agent seat's account was refused: %v", admission)
 	}
 	if err := cfg.ValidateRunnable(); err != nil {
 		t.Errorf("ValidateRunnable() = %v, want nil: the rule is an admission rule", err)

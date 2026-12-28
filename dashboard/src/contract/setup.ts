@@ -42,8 +42,9 @@ export interface SetupStep {
   optional?: boolean;
   /** Taken once for each agent, on its own row or block; a setup plan reads it from the agents. */
   per_agent?: boolean;
-  /** The integration this step connects first. */
+  /** The integration this step connects first, and what people call it. */
   needs?: string;
+  needs_name?: string;
   /** Whether `needs` is connected: on, with nothing it requires outstanding. */
   connected?: boolean;
   /** Whether the company is past this step; the first step not done is the one it is on. */
@@ -290,12 +291,16 @@ export interface SetupToolState {
   inbound_path?: string;
   public_url?: string;
   can_provision?: boolean;
-  /** An agent acts here only through its own app, so one turned on without it is waiting (Slack, GitHub). */
+  /** An agent acts here only through its own app, so one turned on without it is waiting (Slack). */
   seats_required?: boolean;
   /** What a person clicks at the app to delete one agent's app. */
   manage_path?: string;
-  /** The Crewlet service the document declares in this surface's place, so its block cannot be written beside it. */
+  /** What the document declares in this surface's place, a Crewlet service or a connection, so its block cannot be written beside it. */
   held_by?: "doclet" | "worklet" | (string & {});
+  /** What a person calls it. */
+  held_by_title?: string;
+  /** What this surface would be to the company, whose place that is. */
+  held_as?: "tracker" | "knowledge";
   needs_operator?: SetupRequirement | null;
   /** The installed module this is a connection to; absent for what this build has itself. */
   module?: SetupModule;
@@ -322,10 +327,7 @@ export interface SetupSeatState {
   /** Why there is no manifest, where there could have been one. */
   manifest_note?: string;
   detail?: string;
-  /** What is outstanding, a closed set widened for a newer node's step. */
-  step?: "create_app" | "install_app" | (string & {});
-  action_url?: string;
-  /** Where a person deletes what the engine cannot (a GitHub App registration). */
+  /** Where a person deletes what the engine cannot (its Slack app). */
   manage_url?: string;
   /** Its part of a connection to an installed module; absent for what this build has itself. */
   module?: SetupSeatModule;

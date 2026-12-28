@@ -267,10 +267,15 @@ const MaxEngineVersionBytes = 128
 // word of internal/statelog's closed SkipReason table.
 const MaxSnapshotSkipBytes = 64
 
+// WidestFleet is the most nodes that a read of what each of them records is given room for. REASONED: every data node
+// holds the whole estate, so a fleet runs a handful of nodes, and the largest that the docs describe is a dozen. A
+// larger one works, but across a link at the slowest pace such a read can take longer than it has.
+const WidestFleet = 16
+
 // PositionKey is a node's key in the register.
 //
 // The register holds every key class whose retention is NONE, and only those:
-// the trim's inputs and answer, the capacity window's records, and records a
+// the trim's inputs and answer, the nodes' admissions, and records a
 // decision or their own stamp ends (each class's doc says what an age would
 // break). They share one bucket
 // because each bucket costs a replica count, a sweep and a retention decision.

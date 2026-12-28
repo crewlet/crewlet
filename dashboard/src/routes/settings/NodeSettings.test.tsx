@@ -76,12 +76,14 @@ async function type(label: string, value: string) {
 }
 
 describe("the settings shown", () => {
-  // Mutations: list every setting from the start, or leave one out that only a flag gives.
+  // Mutations: list every setting from the start, or leave one out that only a flag gives, or the
+  // whole fleet.
   test("are those that somebody gave, and every one there is once that is asked for", async () => {
     await open();
-    expect(rows()).toHaveLength(9);
+    expect(rows()).toHaveLength(10);
     expect(screen.queryByRole("row", { name: /^Log to standard error/ })).toBeNull();
     expect(within(row("Log level")).getByText("Command line (-log-level)")).toBeDefined();
+    expect(within(row("Copies of every stream")).getByText("Set for all nodes")).toBeDefined();
     await press(screen.getByRole("radio", { name: /^All settings/ }));
     expect(rows()).toHaveLength(SETTINGS.length);
     expect(within(row("Log to standard error")).getByText("Default")).toBeDefined();
@@ -109,7 +111,7 @@ describe("the settings shown", () => {
     expect(screen.getByText("No setting matches")).toBeDefined();
     await press(screen.getByRole("radio", { name: /^Set here/ }));
     expect(search).toHaveProperty("value", "");
-    expect(rows()).toHaveLength(9);
+    expect(rows()).toHaveLength(10);
   });
 
   // WHAT THE NODE RUNS WITH IS THE VALUE, and the name that the file has for it stands beside it. A
@@ -152,14 +154,49 @@ describe("what can be changed", () => {
         label,
       ).toMatch(reason);
     }
-    // ONE THAT TAKES MORE THAN A RESTART has its steps on a page of the docs.
-    const id = row("Node id");
-    expect(within(id).queryByRole("button", { name: /^Change/ })).toBeNull();
-    expect(
-      within(id)
-        .getByRole("link", { name: /^How to change Node id/ })
-        .getAttribute("href"),
-    ).toBe(docsHref("docs/guides/node-settings.md#giving-a-node-another-id"));
+    // ONE THAT TAKES MORE THAN A RESTART says how on a page of the docs, and one that all nodes have
+    // one value of leads to where that is changed.
+    for (const [label, link, to] of [
+      [
+        "Node id",
+        /^How to change Node id/,
+        docsHref("docs/guides/node-settings.md#giving-a-node-another-id"),
+      ],
+      [
+        "Copies of every stream",
+        "Change Copies of every stream for all nodes",
+        "#/settings/nodes?view=settings&at=stream.replicas",
+      ],
+    ] as const) {
+      const is = row(label);
+      expect(within(is).queryByRole("button", { name: /^Change/ }), label).toBeNull();
+      expect(within(is).getByRole("link", { name: link }).getAttribute("href"), label).toBe(to);
+    }
+  });
+
+  // Mutations: say it where the file asks for the same; or where the file's is what is in force.
+  test("says what the node's file asks for where all nodes have another value", async () => {
+    const says = core1();
+    says.settings = { ...says.settings, stream: { replicas: 1 } };
+    await open(says);
+    const asks = "this node’s file asks for 1";
+    expect(within(row("Copies of every stream")).getByText(asks)).toBeDefined();
+    cleanup();
+    // NOT WHERE IT ASKS FOR WHAT THEY HAVE, and not where something of the node's own wins over it.
+    for (const [from, value, replicas] of [
+      ["fleet", 3, 3],
+      ["file", 1, 1],
+      ["flag", 3, 1],
+    ] as const) {
+      const other = core1();
+      other.settings = { ...other.settings, stream: { replicas } };
+      other.effective = other.effective.map((s) =>
+        s.path === "stream.replicas" ? { path: s.path, value, from } : s,
+      );
+      await open(other);
+      expect(within(row("Copies of every stream")).queryByText(/asks for/), from).toBeNull();
+      cleanup();
+    }
   });
 
   // WHERE ANOTHER TOOL WRITES THE FILE a change can still be put together, for a person to make there.

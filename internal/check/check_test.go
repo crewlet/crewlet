@@ -19,7 +19,7 @@ var at = time.Date(2026, 12, 2, 10, 42, 0, 0, time.UTC)
 
 // workflowRun is a probe shaped as an integration declares one.
 var workflowRun = check.Probe{
-	Integration: "github", Name: "workflow_run",
+	Integration: "hub", Name: "workflow_run",
 	Params: []check.ProbeParam{
 		{Name: "repo", Bound: true},
 		{Name: "workflow", Pattern: regexp.MustCompile(`^[A-Za-z0-9._-]{1,100}\.ya?ml$`)},
@@ -36,7 +36,7 @@ func bounds() check.Bounds {
 		Requirements: map[string][]string{"google_play": {"developer_accounts"}},
 		Probes:       check.Probes{workflowRun},
 		Values: map[string]map[string][]string{
-			"github":      {"repo": {"acme/web"}},
+			"hub":         {"repo": {"acme/web"}},
 			"google_play": {"app": {"com.acme.mobile"}},
 		},
 		Hosts: check.HostsOf(&config.Company{PublicHosts: []string{"status.acme-site.com"}},
@@ -46,7 +46,7 @@ func bounds() check.Bounds {
 }
 
 func probeSpec(target map[string]string) check.Spec {
-	return check.Spec{Kind: check.KindVendorProbe, Integration: "github", Probe: "workflow_run", Target: target,
+	return check.Spec{Kind: check.KindVendorProbe, Integration: "hub", Probe: "workflow_run", Target: target,
 		Cond: check.Condition{Op: check.OpEquals, Value: "success"}}
 }
 
@@ -86,7 +86,7 @@ func TestEveryCheckTargetIsBound(t *testing.T) {
 		"an undocumented route": {Kind: check.KindEngineRead, Route: "GET /secrets", Field: "/value",
 			Cond: check.Condition{Op: check.OpExists}},
 		"a requirement it lacks": {Kind: check.KindRequirement, Integration: "google_play", Requirement: "token"},
-		"a probe not offered": {Kind: check.KindVendorProbe, Integration: "github", Probe: "secrets",
+		"a probe not offered": {Kind: check.KindVendorProbe, Integration: "hub", Probe: "secrets",
 			Target: map[string]string{"repo": "acme/web"}, Cond: check.Condition{Op: check.OpExists}},
 		"a seat it lacks": {Kind: check.KindAgent, Seat: "stranger", Ask: "Verify it"},
 		"a listing it lacks": {Kind: check.KindPublicURL, URL: &check.URL{Listing: "com.evil.app"},
@@ -110,7 +110,7 @@ func TestEveryCheckTargetIsBound(t *testing.T) {
 func TestASpecIsHeldToItsKindAndAnswersEveryFaultAtOnce(t *testing.T) {
 	t.Parallel()
 	b := bounds()
-	faulty := check.Spec{Kind: check.KindVendorProbe, Integration: "github", Probe: "workflow_run",
+	faulty := check.Spec{Kind: check.KindVendorProbe, Integration: "hub", Probe: "workflow_run",
 		Route: "GET /worklet/items/{key}", Seat: "release",
 		Target: map[string]string{"repo": "acme/web", "workflow": "deploy.sh", "extra": "x"},
 		Field:  "head_sha", Cond: check.Condition{Op: check.OpAtLeast, Value: "many"}}
@@ -308,7 +308,7 @@ func TestAProbeReadsItsDeclaredFieldThroughTheIntegrationsProber(t *testing.T) {
 	p := &fakeProber{obs: check.Observation{Values: map[string]string{"conclusion": "success", "status": "completed"},
 		Said: "The latest run of deploy.yml on main succeeded."}}
 	e := env(nil)
-	e.Probers = map[string]check.Prober{"github": p}
+	e.Probers = map[string]check.Prober{"hub": p}
 	s := probeSpec(map[string]string{"repo": "acme/web", "workflow": "deploy.yml", "branch": "main"})
 	res, err := check.Evaluate(context.Background(), s, e, nil)
 	if err != nil || res.Outcome != check.OutcomePassed || res.Observed != "success" ||
@@ -339,7 +339,7 @@ func TestAReadingTheVendorHasNotSettledIsPending(t *testing.T) {
 	running := check.Observation{Values: map[string]string{"status": "in_progress"}, Pending: true,
 		Said: "The latest run of deploy.yml on main is in progress."}
 	e := env(nil)
-	e.Probers = map[string]check.Prober{"github": &fakeProber{obs: running}}
+	e.Probers = map[string]check.Prober{"hub": &fakeProber{obs: running}}
 	s := probeSpec(map[string]string{"repo": "acme/web", "workflow": "deploy.yml", "branch": "main"})
 	res, err := check.Evaluate(context.Background(), s, e, nil)
 	if err != nil || res.Outcome != check.OutcomePending || res.Said != running.Said {
@@ -355,7 +355,7 @@ func TestAReadingTheVendorHasNotSettledIsPending(t *testing.T) {
 		&baseline); res.Outcome != check.OutcomePending {
 		t.Errorf("a changed check of a run still going = %+v, want pending, not compared", res)
 	}
-	e.Probers = map[string]check.Prober{"github": &fakeProber{obs: check.Observation{
+	e.Probers = map[string]check.Prober{"hub": &fakeProber{obs: check.Observation{
 		Values: map[string]string{"conclusion": "failure", "status": "completed"},
 		Said:   "The latest run of deploy.yml on main failed."}}}
 	if res, _ := check.Evaluate(context.Background(), s, e, nil); res.Outcome != check.OutcomeFailed {

@@ -5,13 +5,12 @@ import "errors"
 // A GESTURE'S REFUSAL AS THE OPERATOR WHO ASKED READS IT.
 //
 // Each retention gesture (an acknowledgement, an eviction or readmission, a
-// reanchor, a capacity change and its abandonment or exclusion) is refused for
-// a reason the operator acts on, written as a sentence where the refusal is
-// decided. A [Told] carries it: [Told.Tell] is the sentence alone, which the
-// retention route answers, and Error adds what it stands on (the package
-// prefix, a store's or broker's fault), which only the route's log reads. An
-// error that is not a Told is a fault: the route answers a sentence of its own
-// and logs the error.
+// reanchor) is refused for a reason the operator acts on, written as a sentence
+// where the refusal is decided. A [Told] carries it: [Told.Tell] is the sentence
+// alone, which the retention route answers, and Error adds what it stands on
+// (the package prefix, a store's or broker's fault), which only the route's log
+// reads. An error that is not a Told is a fault: the route answers a sentence of
+// its own and logs the error.
 
 // Told is an error that carries the sentence its operator reads: what was
 // refused and what to do, without the package that said it or the fault

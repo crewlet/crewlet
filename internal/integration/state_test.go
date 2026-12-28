@@ -240,7 +240,7 @@ func TestAPassOfAnySizeIsLoggedWholeInLinearWork(t *testing.T) {
 		findings = append(findings, Finding{Kind: FindingApprovalRequired, Seat: true,
 			Subject: fmt.Sprintf("agent-%06d", i), Detail: strings.Repeat("d", MaxDetailLength+100)})
 	}
-	l := logWhole(t.Context(), KindGitHub, findings, nil)
+	l := logWhole(t.Context(), KindJira, findings, nil)
 	cut := 0
 	for _, c := range l.cut[1:] {
 		if c {
@@ -288,7 +288,7 @@ func TestWhatARowShortensIsLoggedWhole(t *testing.T) {
 		findings = append(findings, Finding{Kind: FindingGrantPending, Subject: fmt.Sprintf("seat-%03d", i),
 			Remedy: strings.Repeat("v", 600) + fmt.Sprintf("DROPPED-TAIL-%03d", i)})
 	}
-	LogWhole(t.Context(), KindGitHub, findings, fault)
+	LogWhole(t.Context(), KindJira, findings, fault)
 
 	got := out.String()
 	lines := func(event, tail string) int {

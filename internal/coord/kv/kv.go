@@ -710,10 +710,9 @@ func raiseAge(ctx context.Context, js jetstream.JetStream, clustered bool,
 	if facts.age == 0 || facts.age >= want.TTL {
 		return bucket, facts, nil
 	}
-	// THE REPLICA COUNT IN FORCE, never this node's: openBucket refused one below
-	// ours, so only a higher count is left, and writing ours would shrink it (the
-	// durability loss observeBucket refuses).
-	want.Replicas = facts.replicas
+	// ITS COPIES AS THEY STAND, with what the stream says of them, never this
+	// node's: they are the whole fleet's to change (coord.FleetSettings).
+	want.Replicas, want.Metadata = facts.count, facts.metadata
 	// Its own budget and re-ask: a replicated stream-config write against the
 	// same metadata group as every create on this boot, which nats.go's
 	// five-second default would otherwise bound.
@@ -746,6 +745,10 @@ type bucketFacts struct {
 	stream   string
 	age      time.Duration
 	replicas int
+	// count and metadata are the stream's own, for a write that is to change
+	// nothing about its copies: one of them may be on its way.
+	count    int
+	metadata map[string]string
 }
 
 // readBucket reads them, re-asked through [jsprovision.Settle]: a bucket
@@ -771,6 +774,8 @@ func readBucket(ctx context.Context, js jetstream.JetStream, bucket jetstream.Ke
 		stream:   info.Config.Name,
 		age:      info.Config.MaxAge,
 		replicas: jsprovision.Copies(info.Config.Replicas, info.Config.Metadata),
+		count:    info.Config.Replicas,
+		metadata: info.Config.Metadata,
 	}, nil
 }
 

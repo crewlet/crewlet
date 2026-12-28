@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"path"
 	"slices"
 	"time"
 
@@ -60,7 +61,7 @@ func (e *Engine) programOf(name string, m config.Module, d *module.Definition) h
 
 // ModuleAsker makes what asks the program of c's module. sender sends its requests, and
 // stored is what it is told of the settings: what is typed, for the form's Test
-// ([connection.Asks]).
+// ([connection.Means]).
 func (e *Engine) ModuleAsker(c *connection.Connection, sender *call.Caller, stored connection.Stored) (*ask.Asker, error) {
 	return ask.New(ask.Options{Definition: c.Module, Connection: c.Name, Program: e.programOf(c.Installed, c.Package, c.Module),
 		Runner: e.programs(), Sender: sender, Stored: stored, Addresses: e.agentAddresses(c),
@@ -77,7 +78,26 @@ func (e *Engine) ModuleAsker(c *connection.Connection, sender *call.Caller, stor
 				return ask.Access{}, err
 			}
 			return now.Access(handle, e.FleetTime()), nil
-		}})
+		},
+		Files: e.moduleFile})
+}
+
+// moduleFile finds the file that an agent named for a module's tool to send, and reads it
+// once a request with it leaves.
+func (e *Engine) moduleFile(ctx context.Context, handle, named string) (*ask.File, error) {
+	files, err := e.agentFiles()
+	if err != nil {
+		return nil, err
+	}
+	f, err := files.find(ctx, handle, named, call.MaxFileBytes)
+	if err != nil {
+		return nil, err
+	}
+	return &ask.File{
+		File: call.File{Name: path.Base(f.Path), Size: f.Object.Size, Type: f.ContentType, SHA256: string(f.Object.Hash),
+			Open: func(ctx context.Context) (io.ReadCloser, error) { return files.objects.Open(ctx, f.Object) }},
+		Artifact: f.artifact.String(), Path: f.Path, Version: f.version,
+	}, nil
 }
 
 // agentAddresses are this deployment's for an agent of c's, nil where its module sends

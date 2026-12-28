@@ -15,7 +15,6 @@ import (
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/fleettime"
-	"github.com/crewlet/crewlet/internal/github"
 	"github.com/crewlet/crewlet/internal/googleauth"
 	"github.com/crewlet/crewlet/internal/module"
 	"github.com/crewlet/crewlet/internal/module/call"
@@ -332,13 +331,10 @@ func (v *watchEvaluator) Evaluate(ctx context.Context, seat string, s check.Spec
 		Hosts: r.reads.Bounds.Hosts, Now: v.now}, baseline)
 }
 
-// watchRateLimited reports a vendor holding the engine to its rate: GitHub's
-// own word for it, a module's vendor asking to wait, or a 429 from a vendor
+// watchRateLimited reports a vendor holding the engine to its rate: a
+// module's vendor asking to wait, or a 429 from a vendor
 // whose client keeps the status.
 func watchRateLimited(err error) bool {
-	if api, ok := errors.AsType[*github.APIError](err); ok && api.RateLimited {
-		return true
-	}
 	if no, ok := errors.AsType[*call.Error](err); ok && no.Outcome == module.Busy {
 		return true
 	}

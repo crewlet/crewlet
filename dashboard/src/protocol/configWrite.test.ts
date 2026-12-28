@@ -756,8 +756,8 @@ describe("one reading of a /config refusal", () => {
             kind: "seat",
             id: "sre",
             why: "raises",
-            value: "integrations.aws.level",
-            detail: "its AWS level would be Operate, was Read",
+            value: "integrations.google_cloud.level",
+            detail: "its Google Cloud level would be Operator, was Viewer",
           },
           { kind: "setting", id: "mission" },
           {
@@ -819,7 +819,7 @@ describe("one reading of a /config refusal", () => {
         "refused",
         "sre",
         undefined,
-        "@sre: its AWS level would be Operate, was Read. Turning an integration on for an agent, or raising what it may do there, takes Admin access, on the integration's Agents tab.",
+        "@sre: its Google Cloud level would be Operator, was Viewer. Turning an integration on for an agent, or raising what it may do there, takes Admin access, on the integration's Agents tab.",
       ],
       ["refused", undefined, undefined, "The company's mission setting takes Admin access."],
       [

@@ -28,7 +28,9 @@ func (noAudience) ResolveAudience(sandbox.PendingRun, string) sandbox.Audience {
 
 // MayAnswer lets every seat's holder answer: these coordinators are about the
 // answer route, not whether its writer may act.
-func (noAudience) MayAnswer(context.Context, string) (bool, error) { return true, nil }
+func (noAudience) MayAnswer(context.Context, sandbox.PendingRun, string) (bool, error) {
+	return true, nil
+}
 
 // testAnswers is the seal a coordinator a case builds by hand seals and opens
 // answers under ([sandbox.CoordinatorOptions.Answers]): one fleet keyring for
@@ -109,6 +111,58 @@ func TestAQuestionIsPutToTheSeatsItsLabelNames(t *testing.T) {
 	}
 }
 
+// WHAT A PERSON HAS TO ALLOW IS PUT TO PEOPLE ALONE, AND ALLOWED BY NO AGENT: the
+// requester where a person asked for the work, else the people who lead the seat, else
+// the administrators. No agent may let a run go on, so a step put to the agent that asked
+// for the work reaches nobody who may. What the run's agent asks with its harness's own
+// question tool is put to that agent, and answered by it, as any question.
+//
+// Mutations, each red: put an approval to whom its label names; hold every prompt to
+// people; leave out the administrators; let the requester answer whatever is asked.
+func TestWhatAPersonHasToAllowIsPutToPeopleAlone(t *testing.T) {
+	t.Parallel()
+	company := &Company{Org: audienceChart(t)}
+	e := &Engine{}
+	e.epoch.current.Store(company)
+	resolver := audienceResolver{engine: e}
+	prompted := func(kind sandbox.PromptKind, requester string) sandbox.PendingRun {
+		return sandbox.PendingRun{TurnID: "t1", AgentHandle: "swe", Requester: requester,
+			HarnessPrompt: &sandbox.HarnessPrompt{Kind: kind}}
+	}
+	for _, c := range []struct {
+		name     string
+		run      sandbox.PendingRun
+		want     []string
+		fallback bool
+	}{
+		{"a step of a person's work", prompted(sandbox.PromptStep, "ada"), []string{"ada"}, false},
+		{"a step of an agent's work", prompted(sandbox.PromptStep, "qa"), []string{"founder"}, true},
+		{"a plan of an agent's work", prompted(sandbox.PromptPlan, "qa"), []string{"founder"}, true},
+		{"a step of work nobody asked for", prompted(sandbox.PromptStep, ""), []string{"founder"}, true},
+		{"a question of the run's agent", prompted(sandbox.PromptQuestions, "qa"), []string{"qa"}, false},
+	} {
+		got := resolver.ResolveAudience(c.run, sandbox.AskToRequester)
+		if !slices.Equal(got.Handles, c.want) || got.Fallback != c.fallback {
+			t.Errorf("%s is put to %v (fallback %v), want %v (fallback %v)", c.name, got.Handles, got.Fallback,
+				c.want, c.fallback)
+		}
+	}
+	alone := &org.Organization{Name: "Nimbus", Roles: []*org.Role{{Name: "SWE", DeclaredHandle: "swe"}}}
+	alone.Normalize()
+	step := prompted(sandbox.PromptStep, "")
+	got := approvalAudience(alone, step, resolveAudience(alone, nil, nil, step, sandbox.AskToRequester),
+		func() []string { return []string{"root"} })
+	if !slices.Equal(got.Handles, []string{"root"}) || !got.Fallback {
+		t.Errorf("a step of a seat no person leads is put to %+v, want the administrators", got)
+	}
+	for kind, want := range map[sandbox.PromptKind]bool{sandbox.PromptStep: false, sandbox.PromptPlan: false,
+		sandbox.PromptQuestions: true} {
+		if may, err := resolver.MayAnswer(t.Context(), prompted(kind, "qa"), "qa"); err != nil || may != want {
+			t.Errorf("the agent qa may answer the %s its work's run asks = %v, %v, want %v", kind, may, err, want)
+		}
+	}
+}
+
 // A RUN OF A SEAT THE CHART NO LONGER HAS is put to nobody, as a fallback,
 // never to a guess.
 func TestAQuestionFromASeatTheChartLostIsPutToNobody(t *testing.T) {
@@ -129,7 +183,7 @@ func TestAQuestionFromASeatTheChartLostIsPutToNobody(t *testing.T) {
 func TestARunIsToldWhenToAskBeforeHow(t *testing.T) {
 	t.Parallel()
 	o := audienceChart(t)
-	told := askBrief(o, o.SeatByHandle("swe"))
+	told := askBrief(o, o.SeatByHandle("swe"), nil)
 	for _, tools := range [][]string{
 		{builtin.AskAndWaitTool, runner.SubmitWorkTool},
 		{builtin.AskAndWaitTool, runner.SubmitWorkTool, builtin.CommentOnWorkTool},
@@ -156,7 +210,7 @@ func TestTheAskBriefNamesWhomTheParkCanResolve(t *testing.T) {
 	t.Parallel()
 	o := audienceChart(t)
 	seat := o.SeatByHandle("swe")
-	told := askBrief(o, seat)
+	told := askBrief(o, seat, nil)
 	listed := []string{builtin.AskAndWaitTool, runner.SubmitWorkTool}
 	brief := told.Text(append(slices.Clone(listed), builtin.CommentOnWorkTool))
 	if !strings.Contains(brief, "`"+builtin.AskAndWaitTool+"`") {

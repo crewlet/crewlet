@@ -64,6 +64,27 @@ export function commandName(line, env = process.env) {
   return boundedName(command)
 }
 
+// turnOpenings keeps when each turn of a run's main agent opened, for the engine to
+// tell what the agent's choice was made for (internal/notehelper's turnage.go). A
+// TURN IS FROM REST TO REST, however many requests it makes. of is the opening of
+// the turn that work begun at started belongs to, undefined where none is known:
+// such work is reported with no turn, which leaves it to the choice, as `dated`
+// has it. Every instant is one clock's, the box's, in milliseconds since 1970.
+export function turnOpenings() {
+  const openings = []
+  return {
+    // A whole millisecond, whatever the harness wrote: the helper takes no other.
+    opened(at = Date.now()) {
+      const ms = Math.floor(at)
+      if (Number.isFinite(ms) && ms > (openings.at(-1) ?? 0)) openings.push(ms)
+    },
+    of: (started) => openings.findLast((at) => at <= started),
+  }
+}
+
+// dated is a piece of work with the opening of the turn that started it.
+export const dated = (work, opened) => (opened === undefined ? work : { ...work, turn_opened_ms: opened })
+
 // unheardClock calls lost once a note given to the session has gone unheardMs
 // undelivered while not waiting: waiting says whether it waits behind a turn
 // of the harness's own (queued behind it, or the agent at work), time that is

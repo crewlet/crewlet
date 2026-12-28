@@ -91,14 +91,10 @@ func TestEveryPositionsClassesWidestRecordFitsItsBound(t *testing.T) {
 
 // EVERY POSITIONS FAMILY'S WIDEST RECORD FITS ITS CLASS, as the store encodes
 // it: each field at the bound its Validate holds it to and every byte of free
-// text one JSON writes as six. A capacity window records thirty-two
-// participants, sixteen of them with the process a request recorded, and
-// excludes sixteen more, each named by its excluder, beside eight journal
-// records, and stays a small value every boot reads at the term; an OAuth
-// grant's three addresses, fifty scopes and hundred accounts fit its 200 KiB.
+// text one JSON writes as six. An OAuth grant's three addresses, fifty scopes and
+// hundred accounts fit its 200 KiB.
 //
-// Mutation: raise MaxMaintenanceParticipants to 32 (which doubles
-// MaxMaintenanceRecorded too), or MaxGrantScopeBytes to 512, and this is red.
+// Mutation: raise MaxGrantScopeBytes to 512, and this is red.
 func TestEveryPositionsFamilysWidestRecordFitsItsClass(t *testing.T) {
 	t.Parallel()
 	seen := map[string]bool{}
@@ -141,12 +137,11 @@ func TestASentenceIsCutToWhatItTakesAsStored(t *testing.T) {
 }
 
 // A FIELD LEFT EMPTY IS REFUSED AS MISSING, and only one present and too long
-// as past its bound: a feed mark's stream or group and an acknowledgement's
-// log each have a sentence of their own, which a bound checked first would
-// pre-empt.
+// as past its bound: a feed mark's stream and group each have a sentence of
+// their own, which a bound checked first would pre-empt.
 //
-// Mutation: check a feed mark's or an acknowledgement's bounds before its
-// empty fields, and the empty ones are refused as past their bound.
+// Mutation: check a feed mark's bounds before its empty fields, and the empty
+// ones are refused as past their bound.
 func TestAnEmptyFieldIsRefusedAsMissingNotAsPastItsBound(t *testing.T) {
 	t.Parallel()
 	long := strings.Repeat("s", coord.MaxStreamNameBytes+1)
@@ -159,10 +154,6 @@ func TestAnEmptyFieldIsRefusedAsMissingNotAsPastItsBound(t *testing.T) {
 		{"a mark with no group", coord.FeedMark{Stream: "S", Floor: 1}.Validate(), "names no group"},
 		{"a mark on a stream past its bound", coord.FeedMark{Stream: long, Group: "g", Floor: 1}.Validate(),
 			"no feed group on a log's stream"},
-		{"an acknowledgement of no log", coord.MaintenanceAck{NodeID: "n", Incarnation: "n:p"}.Validate(),
-			"acknowledged no log's window"},
-		{"an acknowledgement of a log past its bound",
-			coord.MaintenanceAck{Stream: long, NodeID: "n", Incarnation: "n:p"}.Validate(), "past its bound"},
 	} {
 		if c.err == nil || !strings.Contains(c.err.Error(), c.want) {
 			t.Errorf("%s is refused with %v, want it to say %q", c.what, c.err, c.want)

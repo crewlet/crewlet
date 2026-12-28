@@ -438,7 +438,7 @@ type runEnv struct {
 
 	// tools is the names of env that hand a tool in the box one of the
 	// seat's own vendor credentials ([config.Company.SeatCredentialVariables]),
-	// gh's GITHUB_TOKEN set to the seat's sealed token: in the box like the
+	// a command line's token variable set to the seat's sealed token: in the box like the
 	// rest of env, and never judged as a sign-in ([newExecutorEnv]).
 	tools []string
 
@@ -2853,13 +2853,6 @@ func boxHolds(server *config.MCPServer, seat *org.Role) *serverHeld {
 			"the executor is not given this server: a limit turns it off for this seat (mcp_limits on " +
 				"the seat or a unit above it), and an executor launched once the limit is lifted is given it"}
 	}
-	if _, signed := server.SignedBinding(); signed {
-		// The box's own CLI reaches the vendor through its credentials file
-		// instead.
-		return &serverHeld{slog.LevelInfo, "sandbox_mcp_server_signed",
-			"the executor is not given this server: the engine signs each request to it with the seat's " +
-				"own session, which never enters the box"}
-	}
 	if !server.Grants(seat) {
 		// Admission refuses the listing, so only a stored revision reaches here.
 		return &serverHeld{slog.LevelWarn, "sandbox_mcp_server_not_granted",
@@ -4533,6 +4526,8 @@ type executorRun struct {
 	webDenied bool
 	// workflows is the entry's `workflows` ([sandbox.RunRequest.Workflows]).
 	workflows bool
+	// autoMode is the entry's `auto_mode` ([sandbox.RunRequest.AutoMode]).
+	autoMode bool
 
 	// logins is, by its path under the box's home, each login file the box is
 	// seeded with: its engine-host source and the rule it is seeded and written
@@ -4569,6 +4564,7 @@ func newExecutorRun(agent *harness.Provider) executorRun {
 		effort:    agent.Effort(),
 		webDenied: profile.EffectiveWebTools() == harnessprofile.WebToolsDenied,
 		workflows: agent.Workflows(),
+		autoMode:  agent.AutoMode(),
 	}
 	run.addressFiles = profile.AddressRules()
 	run.naming = profile.Naming()

@@ -75,7 +75,7 @@ type Request struct {
 
 	Headers map[string]string `json:"headers"`
 
-	// Body is sent piece after piece.
+	// Body is sent piece after piece. An [Address] can have pieces too.
 	Body []Piece `json:"body"`
 
 	// Keeps is what the engine takes out of the answer and keeps: the name the
@@ -100,12 +100,42 @@ func (r Request) Check() error {
 	return nil
 }
 
-// Piece is one part of a body: Text, Bytes, a File or a Secret, and one of them
-// only.
+// Address is where a request of a plan goes: one text, or pieces that are each a text or an id
+// that an earlier request brings ([Piece.From]).
+type Address []Piece
+
+// UnmarshalJSONFrom reads one: a string, or a list of pieces.
+func (a *Address) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
+	*a = nil
+	if dec.PeekKind() == '"' {
+		*a = Address{{}}
+		return jsonv2.UnmarshalDecode(dec, &(*a)[0].Text)
+	}
+	if err := jsonv2.UnmarshalDecode(dec, (*[]Piece)(a)); err != nil {
+		return err
+	}
+	for _, p := range *a {
+		if p.Bytes != nil || p.File != "" || p.Secret != nil {
+			return errors.New("a piece of an address is text or from")
+		}
+	}
+	return nil
+}
+
+// Piece is one part of a body: Text, Bytes, a File, a Secret or what an earlier request
+// brings, and one of them only.
 type Piece struct {
-	Text   string
-	Bytes  []byte
-	File   *File
+	Text  string
+	Bytes []byte
+
+	// File is the place in an agent's call of a file that stands here, whole: args.image,
+	// or args.shots[0] for the first of a list. The program names it and never has it.
+	File string
+
+	// From is an id that an earlier request of the same plan brings: edit.id is what the answer
+	// of the one called edit has as id.
+	From string
+
 	Secret *Secret
 }
 
@@ -135,21 +165,8 @@ var SecretIns = []SecretIn{InJSON, InForm}
 // Valid is whether i is one of them.
 func (i SecretIn) Valid() bool { return slices.Contains(SecretIns, i) }
 
-// File is a file the engine reads for a body, with the rights of whoever the run
-// is for.
-type File struct {
-	Name string
-
-	// From and Length are the part of it to send. A Length of zero is all that
-	// follows From.
-	From, Length int64
-
-	// Base64 is whether it is sent in base64, for one inside JSON.
-	Base64 bool
-}
-
-// UnmarshalJSONFrom reads a piece: a string, or an object with bytes, a file or a
-// secret.
+// UnmarshalJSONFrom reads a piece: a string, or an object with bytes, a file, a
+// secret or from.
 func (p *Piece) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
 	*p = Piece{}
 	if dec.PeekKind() == '"' {
@@ -158,9 +175,7 @@ func (p *Piece) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
 	var o struct {
 		Bytes  *[]byte  `json:"bytes"`
 		File   *string  `json:"file"`
-		From   int64    `json:"from"`
-		Length int64    `json:"length"`
-		Base64 bool     `json:"base64"`
+		From   *string  `json:"from"`
 		Secret *string  `json:"secret"`
 		In     SecretIn `json:"in"`
 	}
@@ -168,10 +183,8 @@ func (p *Piece) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
 		return err
 	}
 	switch {
-	case count(o.Bytes != nil, o.File != nil, o.Secret != nil) != 1:
-		return errors.New("a piece of a body is text, bytes, a file or a secret")
-	case o.File == nil && (o.From != 0 || o.Length != 0 || o.Base64):
-		return errors.New("from, length and base64 belong to a file")
+	case count(o.Bytes != nil, o.File != nil, o.From != nil, o.Secret != nil) != 1:
+		return errors.New("a piece of a body is text, bytes, a file, a secret or from")
 	case o.Secret == nil && o.In != "":
 		return errors.New("in belongs to a secret")
 	case o.Bytes != nil:
@@ -181,10 +194,14 @@ func (p *Piece) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
 			return errors.New("a secret needs its name, and says what it is written in: " + words.Or(SecretIns))
 		}
 		p.Secret = &Secret{Place: *o.Secret, In: o.In}
-	case *o.File == "" || o.From < 0 || o.Length < 0:
-		return errors.New("a file needs a name, and no part of it begins or ends before it does")
+	case o.From != nil:
+		if p.From = *o.From; p.From == "" {
+			return errors.New("from needs the name of what brings it")
+		}
+	case *o.File == "":
+		return errors.New("a file needs its name")
 	default:
-		p.File = &File{Name: *o.File, From: o.From, Length: o.Length, Base64: o.Base64}
+		p.File = *o.File
 	}
 	return nil
 }

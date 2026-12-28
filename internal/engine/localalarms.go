@@ -26,9 +26,10 @@ import (
 
 // nodeMeasures is what a node measures of itself alone: its store's files and
 // the volumes holding them, its recorder's windowed pool waits, its objective
-// meter's burns, and its boxes' line and the launches waiting for it. ONE IMPLEMENTATION for a data node's reading
-// ([retention.measures]) and a node without `data`'s ([localAlarms]), so the
-// two never judge one condition two ways.
+// meter's burns, its boxes' line and the launches waiting for it, and what it
+// has to say of the fleet's settings. ONE IMPLEMENTATION for a data node's
+// reading ([retention.measures]) and a node without `data`'s ([localAlarms]),
+// so the two never judge one condition two ways.
 type nodeMeasures struct {
 	db         *store.DB
 	metrics    *metrics.Recorder
@@ -37,6 +38,10 @@ type nodeMeasures struct {
 	// boxes reads the node's box line and the launches waiting for it
 	// ([Engine.boxReading]); nil reads none.
 	boxes func(now time.Time, out *statelog.Reading)
+
+	// settings reads what the node has to say of the settings that the whole fleet has one value of
+	// ([Engine.fleetSettingsReading]); nil reads none.
+	settings func(now time.Time, out *statelog.Reading)
 
 	// volumes identifies the volume a directory is on and measures what it
 	// has free ([measureVolume] where nil); a parameter for the tests.
@@ -70,6 +75,9 @@ func (m nodeMeasures) read(ctx context.Context, out *statelog.Reading, now time.
 	out.ObjectiveBurns = m.objectives.Burning()
 	if m.boxes != nil {
 		m.boxes(now, out)
+	}
+	if m.settings != nil {
+		m.settings(now, out)
 	}
 }
 
@@ -131,7 +139,7 @@ func (e *Engine) startLocalAlarms(ctx context.Context) {
 // ownMeasures is what a node without `data` measures of itself.
 func (e *Engine) ownMeasures() nodeMeasures {
 	return nodeMeasures{db: e.backends.Store, metrics: e.metrics, objectives: e.objectives,
-		boxes: e.boxReading}
+		boxes: e.boxReading, settings: e.fleetSettingsReading}
 }
 
 // newLocalAlarms is the table over measures, its episodes kept through

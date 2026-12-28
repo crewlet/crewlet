@@ -199,13 +199,6 @@ func (f *listingsHeld) WatchRuns(ctx context.Context) (map[string][]byte, error)
 	return f.wrappedFleet.WatchRuns(ctx)
 }
 
-func (f *listingsHeld) MaintenanceAcks(ctx context.Context, stream string) ([]coord.MaintenanceAck, error) {
-	if err := f.hold(ctx); err != nil {
-		return nil, err
-	}
-	return f.wrappedFleet.MaintenanceAcks(ctx, stream)
-}
-
 func (f *listingsHeld) ConversationHolds(ctx context.Context, seat uuid.UUID) ([]coord.ConversationHold, error) {
 	if err := f.hold(ctx); err != nil {
 		return nil, err

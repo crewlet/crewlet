@@ -71,7 +71,9 @@ func (m moduleTools) Plan(ctx context.Context, p *plan.Plan, t *module.Tool, to 
 		}
 		p.Account.Name = c.AtlasAccount().Name
 		p.Sends = []plan.Send{{Drawn: *drawn, Reads: t.Answer, Whole: len(t.Answer) == 0,
-			Now: func(ctx context.Context) (*call.Answer, error) { return by.caller.Send(ctx, &t.Request, to) }}}
+			Now: func(ctx context.Context, _ map[string]string) (*call.Answer, error) {
+				return by.caller.Send(ctx, &t.Request, to)
+			}}}
 		return nil
 	}
 	if by.asker == nil {
@@ -86,19 +88,35 @@ func (m moduleTools) Plan(ctx context.Context, p *plan.Plan, t *module.Tool, to 
 		p.Account.Name = c.AtlasAccount().Name
 	}
 	sends := make([]plan.Send, len(said.Writes))
-	for i, w := range said.Writes {
-		drawn, err := by.caller.Show(ctx, w.Sends)
+	for i := range said.Writes {
+		if sends[i], err = by.sends(ctx, &said.Writes[i]); err != nil {
+			return err
+		}
+	}
+	p.Sends = sends
+	if said.Undo != nil {
+		undoes, err := by.sends(ctx, said.Undo)
 		if err != nil {
 			return err
 		}
-		sends[i] = plan.Send{Drawn: *drawn, Does: w.To, Reads: w.Reads,
-			Now: func(ctx context.Context) (*call.Answer, error) { return by.caller.Make(ctx, w.Sends) }}
+		p.Undoes = &undoes
 	}
-	p.Sends = sends
 	// WHAT IT SPENDS IS HELD TO THE CAPS OF THIS MOMENT, whoever has it planned and why: before
 	// the question, for its answer, and under the account's lease.
 	caps, _ := m.engine.Company().Config.Integrations.GrowthCaps(p.Connection, p.Account.ID)
 	return p.Within(ctx, caps)
+}
+
+// sends is a request that a program planned, as it is shown and once it is made.
+func (s sender) sends(ctx context.Context, w *ask.PlanWrite) (plan.Send, error) {
+	drawn, err := s.caller.Show(ctx, w.Sends)
+	if err != nil {
+		return plan.Send{}, err
+	}
+	return plan.Send{Drawn: *drawn, Does: w.To, Name: w.Name, Wants: w.Sends.Wants(), Reads: w.Reads,
+		Now: func(ctx context.Context, ids map[string]string) (*call.Answer, error) {
+			return s.caller.Make(ctx, w.Sends.Filled(func(of string) string { return ids[of] }))
+		}}, nil
 }
 
 // Hold takes the lease on p's account, by the vendor's id for it where the program named
@@ -136,21 +154,28 @@ func (e *Engine) moduleCard(ctx context.Context, agent string, held *sandbox.Hel
 	if !has || t.Asks == nil {
 		return nil, nil
 	}
-	to := call.For{Agent: agent, Args: args}
+	to := call.For{Agent: agent, Args: t.Given(args)}
 	p := plan.Of(c.Module, c.Name, t, to)
 	err = moduleTools{e}.Plan(ctx, p, t, to)
 	no, declined := errors.AsType[*ask.Refused](err)
 	over, capped := errors.AsType[*plan.Capped](err)
+	file, unfound := errors.AsType[*growth.Refusal](err)
+	const byNow = "This would be refused by now: "
+	moved := true
 	switch {
 	// ALLOWED, IT WOULD BE REFUSED BY NOW, which is what there is to know of it.
 	case declined:
 		p.Notes = []string{no.Said}
 	case capped:
-		p.Notes = append(p.Notes, "This would be refused by now: "+over.Error()+".")
+		p.Notes = append(p.Notes, byNow+over.Error()+".")
+	case unfound && file.Kind != growth.RefusedUnavailable:
+		p.Notes = []string{byNow + file.Said}
 	case err != nil:
 		return nil, err
+	default:
+		moved = !p.Holds(held.Binding)
 	}
-	card := p.Card(declined || capped || !p.Holds(held.Binding))
+	card := p.Card(moved)
 	return &card, nil
 }
 
@@ -167,7 +192,7 @@ func (e *Engine) fileModuleTools(ctx context.Context, c *Company) error {
 			return fmt.Errorf("engine: the tools of %s: %w", name, err)
 		}
 		c.connections[name] = conn
-		for _, t := range builtin.ModuleTools(moduleTools{e}, e.GrowthAudit(), name, conn.RestsOn(), conn.Module) {
+		for _, t := range builtin.ModuleTools(moduleTools{e}, e.GrowthAudit(), turnRequesters{engine: e}, name, conn.RestsOn(), conn.Module) {
 			if err := c.Tools.RegisterWith(t, tools.Origin(name), t.Annotations(), t.Filing()...); err != nil {
 				log.WarnContext(ctx, "module_tool_unfiled", "connection", name, "tool", t.Name(), "error", err)
 			}

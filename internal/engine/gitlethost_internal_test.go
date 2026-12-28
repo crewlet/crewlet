@@ -319,12 +319,10 @@ func TestTheCodeLogsCensusCountsItsGitClients(t *testing.T) {
 		e, _ := aRunningNodeOf(t, gitletHostCompany)
 		s := e.core.Load().log
 		running := s.Domain(gitlet.Domain{}.Name())
-		// THE LOG IS RESIZED UNDER THE RUNNING NODE, as `crewlet retention
-		// set-capacity` does: the stream holds half its spec, which stays.
+		// THE LOG IS RESIZED UNDER THE RUNNING NODE, as a change of the fleet's
+		// settings does: the stream holds half its spec, which stays.
 		holds := running.spec.MaxBytes / 2
-		if err := running.log.SetMaxBytes(t.Context(), uint64(holds)); err != nil {
-			t.Fatalf("resize the code log: %v", err)
-		}
+		resize(t, e, running, uint64(holds))
 		// PAST TWICE THE HELD CEILING'S CENSUS AND INSIDE TWICE THE SPEC'S:
 		// the alarm fires only where the census follows the stream.
 		barriers := 2*census(holds) + 1
@@ -374,9 +372,7 @@ func TestTheCodeLogsCensusCountsItsGitClients(t *testing.T) {
 		// AT A CEILING THE TEST KNOWS, so the census it expects is a figure
 		// rather than whatever this machine's free disk derived.
 		const holds = 1 << 30
-		if err := running.log.SetMaxBytes(t.Context(), holds); err != nil {
-			t.Fatalf("resize the code log: %v", err)
-		}
+		resize(t, e, running, holds)
 		name := gitlet.Domain{}.Name()
 		// THE SEATS' TERM AT THE RATE THE REGISTER DECLARES, as the report
 		// counts it: left out, the expected census is short and the control

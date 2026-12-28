@@ -1,106 +1,5 @@
 {
   "$defs": {
-    "AWS": {
-      "additionalProperties": false,
-      "properties": {
-        "enabled": {
-          "description": "Turn the integration on.",
-          "pattern": "^(?:y|Y|yes|Yes|YES|n|N|no|No|NO|on|On|ON|off|Off|OFF)$",
-          "type": [
-            "boolean",
-            "string",
-            "null"
-          ]
-        },
-        "provisioning": {
-          "$ref": "#/$defs/AWSProvisioning",
-          "description": "The Crewlet stack in the AWS account and the engine's certificate authority the agents' IAM roles are made with. Required when enabled."
-        }
-      },
-      "type": [
-        "object",
-        "null"
-      ]
-    },
-    "AWSProvisioning": {
-      "additionalProperties": false,
-      "properties": {
-        "atlas_read": {
-          "description": "Add a read-only role for the atlas to the stack, so the atlas lists the account's Regions in use, instances, databases, load balancers, DNS zones, queues and bucket names. Off by default. Turning it on or off changes the CloudShell block: run it again, and paste its last line when it is on.",
-          "pattern": "^(?:y|Y|yes|Yes|YES|n|N|no|No|NO|on|On|ON|off|Off|OFF)$",
-          "type": [
-            "boolean",
-            "string",
-            "null"
-          ]
-        },
-        "certificate_authority": {
-          "description": "The engine's certificate authority: its P-256 private key, then its certificate, both PEM. Minted by the connect form and never shown; the stack's trust anchor holds only the certificate. It can sign in as the provisioner, which can create agent roles and attach the Crewlet levels.",
-          "type": [
-            "string",
-            "number",
-            "boolean",
-            "null"
-          ],
-          "x-crewlet-secret": true
-        },
-        "connection": {
-          "description": "The stack's CrewletConnection output: five ARNs joined by commas, or seven where the stack holds the atlas's role, as the last line of the CloudShell block prints them. Until it is set, no agent's role can be made.",
-          "type": [
-            "string",
-            "number",
-            "boolean",
-            "null"
-          ]
-        },
-        "home_region": {
-          "description": "Region code the Crewlet stack, its trust anchor and its profiles live in, such as eu-west-1.",
-          "type": [
-            "string",
-            "number",
-            "boolean",
-            "null"
-          ]
-        },
-        "iam_read": {
-          "description": "Let every agent that is on read IAM users, groups, roles and policies. Off by default, since it shows the people in the account.",
-          "pattern": "^(?:y|Y|yes|Yes|YES|n|N|no|No|NO|on|On|ON|off|Off|OFF)$",
-          "type": [
-            "boolean",
-            "string",
-            "null"
-          ]
-        },
-        "regions": {
-          "description": "Region codes agents may work in; the stack refuses them every other Region. Empty is the home Region and us-east-1. Changing the list means updating the stack.",
-          "items": {
-            "type": [
-              "string",
-              "number",
-              "boolean",
-              "null"
-            ]
-          },
-          "type": [
-            "array",
-            "null"
-          ]
-        },
-        "slug": {
-          "description": "Short name every Crewlet name in the account carries, as crewlet-<slug>: up to 20 lowercase letters, digits and hyphens. Set when the certificate authority is minted, and fixed once the stack exists.",
-          "type": [
-            "string",
-            "number",
-            "boolean",
-            "null"
-          ]
-        }
-      },
-      "type": [
-        "object",
-        "null"
-      ]
-    },
     "AccessHistory": {
       "additionalProperties": false,
       "properties": {
@@ -1638,7 +1537,7 @@
           ]
         },
         "checks": {
-          "description": "The checks' names exactly as the code host shows them (on GitHub, a workflow job's name). At least one, at most 32, each at most 128 bytes.",
+          "description": "The checks' names exactly as the code host shows them (at GitHub, a workflow job's name). At least one, at most 32, each at most 128 bytes.",
           "items": {
             "type": [
               "string",
@@ -1974,102 +1873,6 @@
           "minimum": 1,
           "type": [
             "integer",
-            "null"
-          ]
-        }
-      },
-      "type": [
-        "object",
-        "null"
-      ]
-    },
-    "GitHub": {
-      "additionalProperties": false,
-      "properties": {
-        "enabled": {
-          "description": "Turn the integration on.",
-          "pattern": "^(?:y|Y|yes|Yes|YES|n|N|no|No|NO|on|On|ON|off|Off|OFF)$",
-          "type": [
-            "boolean",
-            "string",
-            "null"
-          ]
-        },
-        "provisioning": {
-          "$ref": "#/$defs/GitHubProvisioning",
-          "description": "Inputs the reconcile loop and the provisioning CLI both read."
-        },
-        "token": {
-          "description": "Organization token with admin:org_hook, for one organization-wide hook. Empty means each agent's own app carries its own.",
-          "type": [
-            "string",
-            "number",
-            "boolean",
-            "null"
-          ],
-          "x-crewlet-secret": true
-        },
-        "url": {
-          "description": "Enterprise Server base URL, e.g. https://github.example.com. Empty = github.com.",
-          "type": [
-            "string",
-            "number",
-            "boolean",
-            "null"
-          ]
-        },
-        "webhook_secret": {
-          "description": "HMAC secret for inbound deliveries; required when enabled.",
-          "type": [
-            "string",
-            "number",
-            "boolean",
-            "null"
-          ],
-          "x-crewlet-secret": true
-        }
-      },
-      "type": [
-        "object",
-        "null"
-      ]
-    },
-    "GitHubProvisioning": {
-      "additionalProperties": false,
-      "properties": {
-        "org": {
-          "description": "GitHub organization holding the repositories.",
-          "type": [
-            "string",
-            "number",
-            "boolean",
-            "null"
-          ]
-        },
-        "org_webhook": {
-          "description": "auto (one org hook where the credential may), true, or false.",
-          "enum": [
-            "auto",
-            "true",
-            "false",
-            true,
-            false,
-            "",
-            null
-          ]
-        },
-        "repos": {
-          "description": "owner/repo entries to hook individually.",
-          "items": {
-            "type": [
-              "string",
-              "number",
-              "boolean",
-              "null"
-            ]
-          },
-          "type": [
-            "array",
             "null"
           ]
         }
@@ -2551,14 +2354,6 @@
             "null"
           ]
         },
-        "github_login": {
-          "type": [
-            "string",
-            "number",
-            "boolean",
-            "null"
-          ]
-        },
         "slack_user_id": {
           "type": [
             "string",
@@ -2653,10 +2448,6 @@
           "$ref": "#/$defs/Atlassian",
           "description": "Atlassian organization and its unscoped API key, used to create one service account per agent. Absent = accounts are made by hand."
         },
-        "aws": {
-          "$ref": "#/$defs/AWS",
-          "description": "The Crewlet stack in an AWS account and the engine's certificate authority, used to create one IAM role per agent through IAM Roles Anywhere. Absent = disabled."
-        },
         "check_interval_seconds": {
           "description": "How often a converged integration is read back, in seconds. 0 takes the default of 600; the floor is 60.",
           "type": [
@@ -2676,10 +2467,6 @@
             "boolean",
             "null"
           ]
-        },
-        "github": {
-          "$ref": "#/$defs/GitHub",
-          "description": "GitHub.com or Enterprise Server, webhook secret and provisioning. Absent = disabled."
         },
         "google_ads": {
           "$ref": "#/$defs/GoogleAds",
@@ -3080,6 +2867,15 @@
       "properties": {
         "auth": {
           "$ref": "#/$defs/HarnessAuth"
+        },
+        "auto_mode": {
+          "description": "Run executor runs on this entry in the harness's own auto mode: a step that nobody asked for or allowed is held back, and the agent asks a person (default off: every step is taken unasked). claude-code only: refused on every other harness. A run that nothing can review takes every step, and its report says so.",
+          "pattern": "^(?:y|Y|yes|Yes|YES|n|N|no|No|NO|on|On|ON|off|Off|OFF)$",
+          "type": [
+            "boolean",
+            "string",
+            "null"
+          ]
         },
         "effort": {
           "description": "Reasoning effort, in the harness's own levels (claude-code: low, medium, high, xhigh, max). Refused on a harness with no such setting, or a level it does not take. Absent: the harness's default.",
@@ -4385,44 +4181,6 @@
         "null"
       ]
     },
-    "RoleAWS": {
-      "additionalProperties": false,
-      "properties": {
-        "enabled": {
-          "description": "Whether this agent has its own IAM role. Off attaches AWS's deny-all policy and detaches its levels; the role and its CloudTrail history stay.",
-          "pattern": "^(?:y|Y|yes|Yes|YES|n|N|no|No|NO|on|On|ON|off|Off|OFF)$",
-          "type": [
-            "boolean",
-            "string",
-            "null"
-          ]
-        },
-        "grants": {
-          "description": "AWS managed policies, by ARN, this agent's role holds beside its level, each still held to the seat boundary, added on the Agents tab or by approving the agent's request.",
-          "items": {
-            "$ref": "#/$defs/SeatGrant"
-          },
-          "type": [
-            "array",
-            "null"
-          ]
-        },
-        "level": {
-          "description": "read (the default): describe and list compute, networking, containers, functions, databases, DNS and CDN, read metrics and CloudWatch Logs, and list object names, with no object, parameter or secret contents. operate: read plus starting, stopping, rebooting and scaling, invoking functions, invalidating the CDN, editing alarms and reading and writing S3 objects. administer: operate plus managing those services whole, which can leave access behind such as key pairs, user data and bucket policies.",
-          "enum": [
-            "read",
-            "operate",
-            "administer",
-            "",
-            null
-          ]
-        }
-      },
-      "type": [
-        "object",
-        "null"
-      ]
-    },
     "RoleAdMob": {
       "additionalProperties": false,
       "properties": {
@@ -4763,97 +4521,6 @@
         "null"
       ]
     },
-    "RoleGitHub": {
-      "additionalProperties": false,
-      "properties": {
-        "app_id": {
-          "description": "Numeric id of this seat's GitHub App. Written by the engine.",
-          "type": [
-            "integer",
-            "null"
-          ]
-        },
-        "app_slug": {
-          "description": "Slug of this seat's GitHub App; the bot login derives from it.",
-          "type": [
-            "string",
-            "number",
-            "boolean",
-            "null"
-          ]
-        },
-        "enabled": {
-          "description": "Whether this agent has its own GitHub App. Off suspends the installation and keeps the app.",
-          "pattern": "^(?:y|Y|yes|Yes|YES|n|N|no|No|NO|on|On|ON|off|Off|OFF)$",
-          "type": [
-            "boolean",
-            "string",
-            "null"
-          ]
-        },
-        "installation_id": {
-          "description": "Installation of this seat's app on the organization. Written by the engine.",
-          "type": [
-            "integer",
-            "null"
-          ]
-        },
-        "permissions": {
-          "additionalProperties": {
-            "type": [
-              "string",
-              "number",
-              "boolean",
-              "null"
-            ]
-          },
-          "description": "GitHub App permissions (contents, issues, pull_requests, checks, actions, deployments, workflows), each read or write; absent is No access.",
-          "type": [
-            "object",
-            "null"
-          ]
-        },
-        "private_key": {
-          "description": "Reference to this seat's sealed GitHub App key. Returned by GitHub once.",
-          "type": [
-            "string",
-            "number",
-            "boolean",
-            "null"
-          ],
-          "x-crewlet-secret": true
-        },
-        "repos": {
-          "description": "Repositories this seat works in, as owner/name. Empty means all the installation covers.",
-          "items": {
-            "type": [
-              "string",
-              "number",
-              "boolean",
-              "null"
-            ]
-          },
-          "type": [
-            "array",
-            "null"
-          ]
-        },
-        "webhook_secret": {
-          "description": "Reference to this seat's sealed GitHub App webhook secret. Returned by GitHub once.",
-          "type": [
-            "string",
-            "number",
-            "boolean",
-            "null"
-          ],
-          "x-crewlet-secret": true
-        }
-      },
-      "type": [
-        "object",
-        "null"
-      ]
-    },
     "RoleGoogleAds": {
       "additionalProperties": false,
       "properties": {
@@ -5061,17 +4728,9 @@
           "$ref": "#/$defs/RoleAppleAds",
           "description": "This seat's Apple Ads access: whether it is on, its level and its ad accounts."
         },
-        "aws": {
-          "$ref": "#/$defs/RoleAWS",
-          "description": "This seat's own IAM role: whether it is on and its level."
-        },
         "confluence": {
           "$ref": "#/$defs/RoleConfluence",
           "description": "This seat's Confluence access: whether it is on, its space role and its spaces."
-        },
-        "github": {
-          "$ref": "#/$defs/RoleGitHub",
-          "description": "This seat's own GitHub App: whether it is on, its permissions, and where."
         },
         "google_ads": {
           "$ref": "#/$defs/RoleGoogleAds",
@@ -6178,7 +5837,6 @@
           "description": "Integration whose per-seat credential this server reads.",
           "enum": [
             "atlassian",
-            "github",
             "google_cloud",
             "slack",
             "",
@@ -6502,13 +6160,12 @@
       "additionalProperties": false,
       "properties": {
         "backend": {
-          "description": "Which work tracker: worklet, jira, or none. Empty derives from integrations.jira.",
-          "enum": [
-            "worklet",
-            "jira",
-            "none",
-            "",
-            null
+          "description": "Which work tracker: worklet, jira, none, or the name of a connection to an app that keeps work. Empty derives from integrations.jira.",
+          "type": [
+            "string",
+            "number",
+            "boolean",
+            "null"
           ]
         }
       },

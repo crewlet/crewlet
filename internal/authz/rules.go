@@ -423,8 +423,8 @@ const (
 	// so a person's assistant may prepare it for their approval.
 	ActionSetupAccessWrite Action = "setup.access.write"
 	// ActionSetupAccessRaise is that save when it raises a seat to an
-	// administration role at a vendor (Jira Administrators, Confluence Admin, GitHub write on
-	// Contents or Workflows). Asked ON TOP of
+	// administration role at a vendor (Jira Administrators, Confluence Admin, or a
+	// permission a module says administers). Asked ON TOP of
 	// [ActionSetupAccessWrite] and refused to a machine token: making an agent
 	// a vendor administrator is a person's decision at a keyboard.
 	ActionSetupAccessRaise Action = "setup.access.raise"
@@ -434,7 +434,7 @@ const (
 	// mints none, so a person's assistant may prepare it for their approval.
 	ActionSetupSettingsWrite Action = "setup.settings.write"
 	// ActionFleetOperate is the deployment's own controls: a backup, retention,
-	// the capacity window, the fleet broker's membership, discarding a wake
+	// the whole fleet's settings, the fleet broker's membership, discarding a wake
 	// feed's dead letter, and a verify of a Gitlet node's cache of one
 	// repository, which reads every byte of THIS NODE's copy, holds a
 	// maintenance slot and memory, and with a repair rewrites the copy every

@@ -8,7 +8,7 @@ sandbox](#code-sandbox-where-every-executor-runs)).
 Each integration usually has:
 
 1. **Something only you can create**: an Atlassian site, a Slack workspace, a GitHub organization. Crewlet never creates top-level tenancy.
-2. **Per-agent identities inside it**: service accounts, bot apps, tokens. The engine creates them idempotently for Slack; for Atlassian and GitHub you create them by hand, because neither issues a credential on a provisioner's behalf. Those two still have a harness that reports which account each seat's credential turned out to be, and registers the webhooks.
+2. **Per-agent identities inside it**: service accounts, bot apps, tokens. The engine creates them idempotently for Slack; for Atlassian you create them by hand, because it issues no credential on a provisioner's behalf, and a command reports which account each seat's credential turned out to be and registers the webhooks. An installed module says what it makes itself.
 3. **A webhook back to the engine**, so external activity wakes the right agent: self-registered where the API allows, manual otherwise.
 
 ---
@@ -85,6 +85,8 @@ A unit's `project` and `space` name its project and container on whichever backe
 
 > **No migration between them.** Switching `tracker.backend` moves nothing, either way, and the engine does not offer to: a half-migrated tracker is worse than either and undetectable from outside. Choose once, per company.
 
+**A tracker from a module.** An installed module can keep the company's work in another app; the question before its install says so. See [Configuration § Tracker](configuration.md#tracker).
+
 ### Atlassian (Jira + Confluence Cloud or Data Center)
 
 Atlassian runs the tracker and wiki; agents work them through per-agent Atlassian identities. Setup is manual: Atlassian has no service-account-provisioning API a CLI can drive.
@@ -119,20 +121,9 @@ Details: [Jira](../integrations/jira.md) ·
 
 Engineer roles read, review and track code through per-role MCP tools, and author changes through the [code sandbox](../concepts/code-sandbox.md) under their **own identities**, so MRs/PRs come from the agent.
 
-### Option A: GitHub
+### Option A: GitHub or GitLab, from a module
 
-github.com or a GitHub Enterprise Server: leave `integrations.github.url` unset for the former, name the instance for the latter:
-
-1. **Create the org/repos** (you), plus **one PAT per engineer seat**. GitHub has no API-provisionable service accounts, so create machine users or fine-grained PATs by hand
-   (`role.mcp_env.github` carries `Authorization: Bearer ${GITHUB_TOKEN_X}`). The engine derives each seat's login from its token; nothing is declared.
-2. **Register the webhooks** with
-   [`crewlet github provision`](../reference/cli.md#crewlet-github-provision),
-   which mints the secret and registers one organization hook where the credential may (covering later repositories) or one per repository where it may not, and reports which account each seat turned out to be, the finding that decides whether the integration routes at all.
-3. Agents get the full toolset of the hosted [GitHub MCP server](https://github.com/github/github-mcp-server) per role; the sandbox git-auth recipe has a GitHub form (credential helper on
-   `github.com` + `GITHUB_TOKEN` in `role.sandbox.env`); see
-   [GitHub integration](../integrations/github.md).
-
-GitLab is an app of the integration store: open **Integrations › Add integration**, and its [own page](https://github.com/crewlet/integrations/tree/main/modules/gitlab) has the rest. A company can run several hosts, with different repositories on each.
+GitHub and GitLab are apps of the integration store: open **Integrations › Add integration**. Their own pages ([GitHub](https://github.com/crewlet/integrations/tree/main/modules/github), [GitLab](https://github.com/crewlet/integrations/tree/main/modules/gitlab)) have the rest. Each agent has an app or account of its own there, its tools, and git signed in as it in its box. A company can run several hosts, with different repositories on each.
 
 ### Option B: Gitlet — `code.backend: gitlet`
 
@@ -264,6 +255,6 @@ crewlet run -config examples/nimbus.config.yaml \
             -company examples/nimbus.company.yaml
 ```
 
-**Every vendor row is additive; each page shows the blocks to add to a copy of the example.** A code host ([GitHub](../integrations/github.md)) runs beside Gitlet. Chat, the tracker and the wiki are each one axis, so a vendor there *replaces* the engine's own in the same edit: [Slack](../integrations/slack.md) means `chat.backend: vendor` (Chatlet beside a vendor chat is refused); [Jira](../integrations/jira.md) / [Confluence](../integrations/confluence.md) mean `tracker.backend: jira` / `knowledge.backend: confluence`.
+**Every vendor row is additive; each page shows the blocks to add to a copy of the example.** A code host from [a module](../guides/delegated-decisions.md#a-code-host-from-a-module) runs beside Gitlet. Chat, the tracker and the wiki are each one axis, so a vendor there *replaces* the engine's own in the same edit: [Slack](../integrations/slack.md) means `chat.backend: vendor` (Chatlet beside a vendor chat is refused); [Jira](../integrations/jira.md) / [Confluence](../integrations/confluence.md) mean `tracker.backend: jira` / `knowledge.backend: confluence`.
 
 Each example block carries its rationale in comments, including the choices it did *not* make and what adding them takes. Add the other rows one at a time from the integration pages; nothing in the example has to be undone first.

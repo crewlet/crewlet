@@ -193,6 +193,24 @@ export interface GrowthCard {
   other_open_asks: number;
   /** The exact requests Allow once sends, for a module's tool; empty for a growth product, whose acts say it. */
   sends: GrowthCardRequest[];
+  /** The files those requests have in them. */
+  files: GrowthCardFile[];
+}
+
+/** One of an artifact's files that a call sends, to look at before it is allowed (`growth.CardFile`). */
+export interface GrowthCardFile {
+  /** What the tool takes it as: "App icon". */
+  label: string;
+  /** Its content type. */
+  type: string;
+  /** Its length in bytes. */
+  size: number;
+  sha256: string;
+  /** The artifact it is kept in, and where in that. */
+  artifact: string;
+  path: string;
+  /** Which of the artifact's versions has it; 0 for one of its assets, which stand beside them all. */
+  version: number;
 }
 
 /** One request as the vendor gets it, without what signs it (`growth.CardRequest`). */
@@ -208,6 +226,8 @@ export interface GrowthCardRequest {
   /** The headers the module writes itself, by name. */
   header: Record<string, string>;
   body: string;
+  /** Whether it is sent only where the others stop early, to throw away what they began. */
+  undo: boolean;
 }
 
 /**

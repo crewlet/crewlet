@@ -356,9 +356,8 @@ const (
 
 	// CodeUnknownKind is an integration this build does not know.
 	CodeUnknownKind Code = "unknown_kind"
-	// CodeSeatRequired is a per-seat gesture that named no seat: a GitHub App, or
-	// (a person holds a human seat as long as they exist, ADR-0032) a person's
-	// create or invitation naming none or an edit clearing it. ONE CODE for all.
+	// CodeSeatRequired is a person's create or invitation that named no seat, or an
+	// edit clearing it: a person holds a human seat as long as they exist (ADR-0032).
 	CodeSeatRequired Code = "seat_required"
 	// CodeNoSuchSeat is a seat the company does not hold.
 	CodeNoSuchSeat Code = "no_such_seat"
@@ -764,9 +763,9 @@ const (
 	// `image/jpeg`. 415.
 	CodeUnsupportedMediaType Code = "unsupported_media_type"
 
-	// THE DEPLOYMENT'S OWN CONTROLS: a backup, the retention gestures and the
-	// capacity window. The wire values are those `crewlet backup` and `crewlet
-	// retention` already branch on.
+	// THE DEPLOYMENT'S OWN CONTROLS: a backup and the retention gestures. The
+	// wire values are those `crewlet backup` and `crewlet retention` already
+	// branch on.
 
 	// CodeNoDestination is a backup asked for with no directory to write: an
 	// empty one, or none of a node that runs no schedule to put it beside.
@@ -857,8 +856,8 @@ const (
 	// read it is decided on failed. 503: this node's condition; the body names the
 	// log being read.
 	CodeReadmissionUnjudged Code = "readmission_unjudged"
-	// CodeNotPublishing is an eviction or readmission sent to a node in a capacity
-	// window, which appends nothing to any log. 409, nothing judged or written: the
+	// CodeNotPublishing is an eviction or readmission sent to a node in maintenance
+	// mode, which appends nothing to any log. 409, nothing judged or written: the
 	// remedy is the fleet's return to normal mode.
 	CodeNotPublishing Code = "not_publishing"
 	// CodeReadmissionRefused is a readmission of a node below a trim floor it would
@@ -878,18 +877,12 @@ const (
 	// CodeReanchorFailed is a reanchor that stopped on a fault nothing in the
 	// transition told: 500, the detail saying how to learn where it stands.
 	CodeReanchorFailed Code = "reanchor_failed"
-	// CodeTargetRequired is a capacity change naming no stream or byte ceiling.
-	CodeTargetRequired Code = "target_required"
-	// CodeCapacityRefused is a capacity change the window refused. The detail
-	// carries the operation already open: "never opened" and "open and stuck" have
-	// opposite next steps.
-	CodeCapacityRefused Code = "capacity_refused"
-	// CodeCapacityFailed is a capacity gesture that stopped on a fault nothing in
-	// the operation told: 500, the detail saying how to learn where it stands.
-	CodeCapacityFailed Code = "capacity_failed"
-	// CodeMaintenanceUnreadable is a capacity window whose state could not be read.
-	// 503 with a Retry-After.
-	CodeMaintenanceUnreadable Code = "maintenance_unreadable"
+	// CodeRetirementRefused is the retirement of a node id under which a node
+	// runs or comes back. 409, the detail saying which.
+	CodeRetirementRefused Code = "retirement_refused"
+	// CodeRetirementFailed is a retirement that stopped on a fault: 500, nothing
+	// retired.
+	CodeRetirementFailed Code = "retirement_failed"
 
 	// THE FLEET BROKER'S MEMBERSHIP: removing a voter the metadata group still
 	// counts. Each refusal sends an operator somewhere of its own and carries
@@ -1011,6 +1004,17 @@ const (
 	CodeNodeSettingsProcedure Code = "node_settings_procedure"
 	// CodeNodeSettingsNothingToKeep is a node that waits for nobody to have it keep a change. 409.
 	CodeNodeSettingsNothingToKeep Code = "node_settings_nothing_to_keep"
+	// CodeNodeSettingsFleet is a change for one node of what the whole fleet has one value of. 409.
+	CodeNodeSettingsFleet Code = "node_settings_fleet"
+
+	// WHAT THE WHOLE FLEET HAS ONE VALUE OF (PATCH /fleet/settings), refused with `detail` and `hint`.
+
+	// CodeFleetSettingsNode is a change for the whole fleet of what each node has one of its own of. 409.
+	CodeFleetSettingsNode Code = "fleet_settings_node"
+	// CodeFleetSettingsNeeded is a change that takes what a node that runs goes by: `nodes` says which. 409.
+	CodeFleetSettingsNeeded Code = "fleet_settings_needed"
+	// CodeFleetSettingsFailed is a change that failed otherwise. 500.
+	CodeFleetSettingsFailed Code = "fleet_settings_failed"
 
 	// CodeNodeUnread is a node that couldn't read what it was asked of itself, as its log. 503.
 	CodeNodeUnread Code = "node_unread"
@@ -1615,9 +1619,9 @@ var codes = map[Code]string{
 		"runs or comes back, so nothing was written. The hint says how to go on.",
 	CodeReadmissionUnjudged: "This node could not read what a readmission is " +
 		"decided on, so nothing was written. The hint says how to go on.",
-	CodeNotPublishing: "This node is in a capacity window and writes nothing " +
-		"to the logs, so nothing was judged or written. Run it again once the " +
-		"fleet is back in normal mode.",
+	CodeNotPublishing: "This node is in maintenance mode and writes nothing " +
+		"to the logs, so nothing was judged or written. Run it again once it " +
+		"is back in normal mode.",
 	CodeReadmissionRefused: "That node is too far behind to be counted again " +
 		"yet, so nothing was written. The detail gives the positions.",
 	CodeGateFailed: "The eviction or readmission was not judged, so nothing was " +
@@ -1629,15 +1633,10 @@ var codes = map[Code]string{
 		"why, what was committed and what to do.",
 	CodeReanchorFailed: "The reanchor stopped on an error, and this node's log " +
 		"says which. Read where the reanchor stands before running it again.",
-	CodeTargetRequired: "Name the stream and the byte ceiling to move it to. A " +
-		"target is fixed for the life of the operation, so neither has a default.",
-	CodeCapacityRefused: "The capacity change was refused. The detail says why, " +
-		"and names the operation already open when there is one.",
-	CodeCapacityFailed: "The capacity change stopped on an error, and this " +
-		"node's log says which. Read the maintenance status before going on.",
-	CodeMaintenanceUnreadable: "Couldn't read whether a capacity window is " +
-		"open just now. Ask again in a moment, and if it keeps failing, this " +
-		"node's log says why.",
+	CodeRetirementRefused: "That node was not retired. The detail says why.",
+	CodeRetirementFailed: "The retirement stopped on an error, and this node's " +
+		"log says which. It may have been kept all the same: ask again, which " +
+		"comes to the same.",
 
 	CodeVoterInvalid: "That names no voter a removal could reach, so nothing " +
 		"changed. Name it by the node id or the peer id the broker listing shows.",
@@ -1714,6 +1713,14 @@ var codes = map[Code]string{
 		"nothing was changed. The detail says where its steps are.",
 	CodeNodeSettingsNothingToKeep: "That node isn't waiting to be told to keep a change of " +
 		"its settings.",
+	CodeNodeSettingsFleet: "The whole fleet has one value of that, so it isn't changed on " +
+		"one node. Nothing was changed.",
+	CodeFleetSettingsNode: "Each node has its own value of that, so it isn't changed for " +
+		"the whole fleet. Nothing was changed.",
+	CodeFleetSettingsNeeded: "A node that runs relies on what this would take away, so " +
+		"nothing was changed. The detail says which.",
+	CodeFleetSettingsFailed: "The change failed, and this node's log says why. Read the " +
+		"fleet's settings before asking again.",
 
 	CodeNodeUnread: "That node couldn't read what it was asked of itself. The detail says why.",
 

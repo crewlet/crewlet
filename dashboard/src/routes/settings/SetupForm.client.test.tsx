@@ -46,6 +46,7 @@ function analytics(
       id: "step-1",
       text: [{ text: "Connect Google Cloud first; no project needs preparing." }],
       needs: "google_cloud",
+      needs_name: "Google Cloud",
       connected: over.connected ?? false,
       done: false,
     },
@@ -187,6 +188,25 @@ test.each([
   fireEvent.click(screen.getByRole("button", { name: "Sign in" }));
   expect(await screen.findByText(said)).toBeTruthy();
   expect(screen.queryByText(/Upstream failed|^conflict$/)).toBeNull();
+});
+
+test("a sign-in waits for the connection to be saved, and says so", () => {
+  const sent = vi.fn();
+  vi.stubGlobal("fetch", sent);
+  render(
+    <ConsentSignIn
+      kind="acme_club"
+      label="Sign in to Acme Club"
+      optional={false}
+      signedIn={false}
+      first="Connect Acme Club first"
+      help={null}
+    />,
+  );
+  const button = screen.getByRole("button", { name: "Sign in" });
+  expect(button.getAttribute("aria-disabled") ?? button.hasAttribute("disabled")).toBeTruthy();
+  fireEvent.click(button);
+  expect(sent).not.toHaveBeenCalled();
 });
 
 test("the redirect URI is the engine's, copied whole, and says what it is built on", () => {

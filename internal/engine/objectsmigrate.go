@@ -29,7 +29,7 @@ import (
 //
 // The FINAL pass moves the fleet, safe only where no object can be named that it
 // did not copy ([Engine.fenced]): in maintenance mode, where no data node publishes a
-// record, with no publishing admission held ([coord.MaintenanceRegister]) and this
+// record, with no admission to publish held ([coord.AdmissionRecords]) and this
 // node's estate current and complete. It copies the rest, closes the store it leaves
 // ([Engine.closeStore]), copies the harness memory filed to wait meanwhile, and moves
 // the fleet's recorded backend by a compare-and-set ([coord.ObjectStores]); a node
@@ -224,23 +224,51 @@ func (e *Engine) closeStore(ctx context.Context, report *ObjectMigrationReport) 
 // copy: one admitted to publish a record that names it, or one that may file it
 // to wait ([Engine.stillTaking]).
 func (e *Engine) stillStoring(ctx context.Context) error {
-	admissions, err := e.backends.Fleet.Admissions(ctx)
+	nodes, err := e.publishing(ctx)
 	if err != nil {
 		return fmt.Errorf("engine: read which nodes may publish: %w", err)
 	}
-	if len(admissions) > 0 {
-		nodes := make([]string, 0, len(admissions))
-		for _, a := range admissions {
-			nodes = append(nodes, a.NodeID)
-		}
-		// NO EXCLUSION TO OFFER, for [Engine.openCapacity]'s reason: an
-		// exclusion is a gesture on an open capacity window, and a final
-		// pass is none.
+	if len(nodes) > 0 {
 		return migrationRefused("these nodes may still publish records naming objects, since "+
-			"each holds an admission: %s. Restart each in maintenance mode. A node withdraws "+
-			"its admission when it stops", words.And(nodes))
+			"each holds an admission: %s. Restart each in maintenance mode, and it withdraws its "+
+			"own. One that is gone for good is retired (`crewlet retention retire`)", words.And(nodes))
 	}
 	return e.stillTaking(ctx)
+}
+
+// publishing is the nodes that may be publishing, in node order: each that holds an
+// admission, but for one that somebody retired and that nothing was heard of since. That
+// goes by its positions row, which a node with an admission writes for as long as it runs,
+// and by its presence, which one that comes back has before.
+func (e *Engine) publishing(ctx context.Context) ([]string, error) {
+	records, err := e.backends.Fleet.NodeRecords(ctx)
+	if err != nil {
+		return nil, err
+	}
+	live, err := e.backends.Coord.ListLive(ctx, coord.ClassNode)
+	if err != nil {
+		return nil, err
+	}
+	gone, rows := map[string]coord.NodeRetirement{}, map[string]coord.Stored[coord.InPositions]{}
+	for _, r := range records.Retirements {
+		gone[r.NodeID] = r
+	}
+	for _, lease := range live {
+		if node, ok := coord.ClassNode.Name(lease.Resource); ok {
+			delete(gone, node)
+		}
+	}
+	for _, row := range records.Positions {
+		rows[row.NodeID] = row.StoredAt
+	}
+	var nodes []string
+	for _, a := range records.Admissions {
+		if r, retired := gone[a.NodeID]; !retired || !r.Stands(a.StoredAt) || !r.Stands(rows[a.NodeID]) {
+			nodes = append(nodes, a.NodeID)
+		}
+	}
+	slices.Sort(nodes)
+	return nodes, nil
 }
 
 // stillTaking refuses while any process may still take what a run left and file
@@ -364,7 +392,7 @@ func (e *Engine) fenced(ctx context.Context) error {
 	if mode := e.Mode(); mode != statelog.ModeMaintenance {
 		return migrationRefused("the final pass runs only where nothing publishes, and this node runs "+
 			"in %s mode: restart every node with `crewlet fleet restart <node> -mode "+
-			"maintenance` first (seal mode cannot seal the bucket, which is a stream configuration change)", mode)
+			"maintenance` first", mode)
 	}
 	if err := e.stillStoring(ctx); err != nil {
 		return err

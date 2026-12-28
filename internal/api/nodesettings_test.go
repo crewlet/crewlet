@@ -110,7 +110,9 @@ func TestTheSettingsThereAreSayWhatAChangeOfOneHasToBe(t *testing.T) {
 			"fleet_wide": false},
 		{"path": "api.auth.tokens", "class": "person", "type": "array", "items": "object", "minimum": nil, "maximum": nil,
 			"secret": true, "fleet_wide": true},
-		{"path": "stream.replicas", "class": "procedure", "how": config.RuleOf("stream.replicas").How, "type": "integer",
+		{"path": "node.id", "class": "procedure", "how": config.RuleOf("node.id").How, "type": "string", "minimum": nil,
+			"maximum": nil, "secret": false, "fleet_wide": false},
+		{"path": "stream.replicas", "class": "fleet", "how": config.RuleOf("stream.replicas").How, "type": "integer",
 			"minimum": 0.0, "maximum": 5.0, "secret": false, "fleet_wide": false},
 	} {
 		if got := said[want["path"]]; !reflect.DeepEqual(got, want) {

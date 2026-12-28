@@ -71,6 +71,8 @@ export interface Draft {
   timeout: string;
   concurrent: string;
   webDenied: boolean;
+  /** Whether coding runs work in the harness's own auto mode. */
+  autoMode: boolean;
   /** Which seats run each job on the model, and whether the Dashboard Assistant does. */
   uses: Uses;
   /** What the model is for, read from its uses; `custom` where no one choice describes them. */
@@ -271,6 +273,7 @@ const MANAGED_FIELDS = new Set([
   "run_in",
   "timeout_seconds",
   "max_concurrent",
+  "auto_mode",
   "auth",
   "env",
   "overrides",
@@ -330,6 +333,7 @@ export function emptyDraft(executors: readonly string[]): Draft {
     timeout: "",
     concurrent: "",
     webDenied: false,
+    autoMode: false,
     uses: noUses(),
     intent: "none",
     executors,
@@ -489,6 +493,7 @@ export function withChoices(
     const coding = canExecute(next);
     const helpers = !!factsOf(next.harness).assistant;
     if (!coding) next.runIn = "";
+    if (!factsOf(next.harness).autoMode) next.autoMode = false;
     const dropsCoding = !coding && (next.intent === "all" || next.intent === "coding");
     const dropsHelper = !helpers && (next.intent === "assistant" || next.intent === "advisor");
     // EVERYTHING IS THE HARNESS'S TOO: kept, it takes again the helpers this
@@ -508,6 +513,7 @@ export function withChoices(
       next.uses = original.uses;
       next.intent = original.intent;
       next.runIn = original.runIn;
+      next.autoMode = original.autoMode;
     }
   }
   return { draft: next, named: stays };
@@ -591,6 +597,7 @@ export function entityOf(d: Draft, base?: Base): Record<string, unknown> {
   if (d.runIn && canExecute(d)) entity.run_in = d.runIn;
   if (d.timeout.trim()) entity.timeout_seconds = wholeOrText(d.timeout);
   if (d.concurrent.trim()) entity.max_concurrent = wholeOrText(d.concurrent);
+  if (d.autoMode) entity.auto_mode = true;
 
   const rawEnv = isRecord(raw.env) ? (raw.env as Record<string, string>) : {};
   const rawAuth = isRecord(raw.auth) ? raw.auth : null;
@@ -728,6 +735,7 @@ export function draftOf(model: ModelView, executors: readonly string[]): Draft {
     timeout: model.timeoutSeconds === null ? "" : String(model.timeoutSeconds),
     concurrent: model.maxConcurrent === null ? "" : String(model.maxConcurrent),
     webDenied: model.webDenied,
+    autoMode: model.autoMode,
     uses: model.uses,
     intent: intentOf(model.uses),
   };
@@ -903,8 +911,9 @@ export function stepOf(p: Pick<ConfigProblem, "segments">, key: string): WizardS
       case "auth":
       case "env":
         return "signin";
-      // WEB TOOLS are switched on Limits.
+      // WEB TOOLS AND AUTO MODE are switched on Limits.
       case "overrides":
+      case "auto_mode":
         return "limits";
       default:
         return "harness";
@@ -930,6 +939,7 @@ export function fieldOf(p: Pick<ConfigProblem, "segments">, key: string): string
       auth: "Method",
       env: "Method",
       overrides: "Web tools",
+      auto_mode: "Auto mode",
     };
     return words[String(s[3])] ?? STEP_LABELS[stepOf(p, key)];
   }

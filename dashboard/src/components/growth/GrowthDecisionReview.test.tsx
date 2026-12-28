@@ -66,6 +66,7 @@ const CARD: GrowthCard = {
   moved: false,
   other_open_asks: 0,
   sends: [],
+  files: [],
 };
 
 const WHOLE = {

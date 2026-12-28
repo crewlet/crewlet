@@ -1,6 +1,6 @@
 /** What the store's pages and dialogs are drawn from. */
 
-import type { ReactNode } from "react";
+import { Fragment, type ReactNode } from "react";
 import { Callout, CodeBlock, Disclosure, InlineCode, Section } from "@crewlethq/ui";
 import {
   AtSignGlyph,
@@ -13,12 +13,14 @@ import {
   GlobeGlyph,
   KeyGlyph,
   ListChecksGlyph,
+  LogInGlyph,
   MapGlyph,
   MessageSquareGlyph,
   MessagesSquareGlyph,
   PlugGlyph,
   ScrollTextGlyph,
   ServerGlyph,
+  SquareKanbanGlyph,
   SquareTerminalGlyph,
   UsersGlyph,
   WrenchGlyph,
@@ -212,6 +214,18 @@ function Rows({
           </p>
         </Row>
       )}
+      {asks.jobs.includes("tracker") && (
+        <Row
+          within={within}
+          glyph={<SquareKanbanGlyph size="sm" aria-hidden />}
+          title={title("Can keep your company's work")}
+        >
+          <p>
+            You choose it as your work tracker, in place of Worklet. Until you do, your agents have
+            its tools and nothing else changes.
+          </p>
+        </Row>
+      )}
       {asks.servers.length > 0 && (
         <Row
           within={within}
@@ -232,6 +246,27 @@ function Rows({
               {s.label}, {s.agents ? "one for each agent" : "one for the company"}
             </p>
           ))}
+        </Row>
+      )}
+      {asks.sign_in && (
+        <Row
+          within={within}
+          glyph={<LogInGlyph size="sm" aria-hidden />}
+          title={title("Has one of you sign in for the company")}
+        >
+          <p>{asks.sign_in.label}</p>
+          {asks.sign_in.scopes.length > 0 && (
+            <p>
+              It allows{" "}
+              {asks.sign_in.scopes.map((scope, i) => (
+                <Fragment key={scope}>
+                  {i > 0 && ", "}
+                  <InlineCode>{scope}</InlineCode>
+                </Fragment>
+              ))}
+            </p>
+          )}
+          <p>What is done there with it is done as that person.</p>
         </Row>
       )}
       {asks.people && (

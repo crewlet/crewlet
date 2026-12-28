@@ -335,6 +335,15 @@ func TestAModulesAddressesAreCaughtUpOn(t *testing.T) {
 			t.Errorf("the program is asked about %q, want %q", asked, want)
 		}
 	}
+	// NOTHING IS ASKED FOR AGAIN where nothing outside reaches this deployment.
+	runs(t, e, "integrations: {desk: {}}\n", moduletest.Apps())
+	if got := e.catchUpTargets(t.Context()); len(got) != 1 {
+		t.Fatalf("the premise: there are %d addresses, and the company has one", len(got))
+	}
+	e.webhookBase = ""
+	if got := e.catchUpTargets(t.Context()); len(got) != 0 {
+		t.Errorf("with no public address, the targets were %v", got)
+	}
 }
 
 // WHAT CHANGED AT THE VENDOR AS A DELIVERY WAS SENT AGAIN IS THERE FOR THE NEXT PASS: the

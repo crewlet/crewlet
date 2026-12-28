@@ -3,6 +3,7 @@ package executor
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -105,5 +106,17 @@ func TestTheBoxIsAskedWhenItLastReported(t *testing.T) {
 		if _, err := os.Stat(file); !os.IsNotExist(err) {
 			t.Errorf("%s outlived its job: %v", file, err)
 		}
+	}
+}
+
+// A JOB'S TURNS GO WITH ITS HOLD: what a Stop hook kept of them (internal/notehelper's
+// hookTurnsFile, `<say>.turns`) would date the next job's work.
+//
+// Mutation: leave the file out of what a launch clears.
+func TestAJobsTurnsAreClearedWithItsHold(t *testing.T) {
+	t.Parallel()
+	paths := Paths{Home: "/box"}
+	if want := paths.HoldSaid() + ".turns"; !slices.Contains(paths.holdFiles(), want) {
+		t.Errorf("a launch clears %q, want %s among them", paths.holdFiles(), want)
 	}
 }

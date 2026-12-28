@@ -59,8 +59,8 @@ var sweptTrackers = map[config.TrackerBackend]struct{ tracker, integration strin
 
 // sweptCompany is a company on tracker whose one agent seat, web, runs in a
 // container on claude-code, falling back where fallsBack to opencode, and is
-// managed by ana, a person, who so leads it. It is granted AWS, which
-// takes grants beside a level, and Google Analytics at read.
+// managed by ana, a person, who so leads it. It is granted Google Cloud,
+// which takes grants beside a level, and Google Analytics at read.
 func sweptCompany(tracker config.TrackerBackend, fallsBack bool) string {
 	on := sweptTrackers[tracker]
 	chain, fallback := "zulu", ""
@@ -77,13 +77,7 @@ name: Acme
       model: claude-sonnet-5
       run_in: container
 ` + fallback + `integrations:
-` + on.integration + `  aws:
-    enabled: true
-    provisioning:
-      slug: acme
-      home_region: us-east-2
-      certificate_authority: "${CREWLET_TEST_UNSET_AWS_CA}"
-  google_cloud:
+` + on.integration + `  google_cloud:
     enabled: true
     provisioning:
       identity_project: acme-crewlet-id
@@ -102,7 +96,7 @@ roles:
     handle: web
     llm: ` + chain + `
     integrations:
-      aws: {enabled: true}
+      google_cloud: {enabled: true, projects: [acme-prod]}
       google_analytics: {enabled: true, level: read, properties: ["111"]}
 `
 }
@@ -132,9 +126,15 @@ func (sweptArtifacts) Artifact(_ context.Context, id artifacts.ID, _ statelog.Fr
 	return head, statelog.Position{}, nil
 }
 
-// sweptRouter is a stateless node's router to one data node serving
-// [sweptPages] and [sweptArtifacts], over one broker.
+// sweptRouter is [routerTo] a data node serving [sweptPages] and [sweptArtifacts].
 func sweptRouter(t *testing.T) *estate.Router {
+	t.Helper()
+	return routerTo(t, estate.Backend{Pages: sweptPages{}, Artifacts: estate.ArtifactsHalf{Reader: sweptArtifacts{}}})
+}
+
+// routerTo is a stateless node's router to one data node serving backend, over
+// one broker.
+func routerTo(t *testing.T, backend estate.Backend) *estate.Router {
 	t.Helper()
 	broker := memory.NewBroker()
 	start := func() *memory.Queue {
@@ -148,8 +148,7 @@ func sweptRouter(t *testing.T) *estate.Router {
 	envelopes := routerEnvelopes(t)
 	stop, err := estate.Serve(t.Context(), start(), estate.ServerOptions{
 		Held: signedasktest.Uncounted, Incarnation: testBoot("data-1"), Envelopes: envelopes,
-		Local: &servedEstate{backend: estate.Backend{Pages: sweptPages{},
-			Artifacts: estate.ArtifactsHalf{Reader: sweptArtifacts{}}}},
+		Local: &servedEstate{backend: backend},
 	})
 	if err != nil {
 		t.Fatalf("serve: %v", err)
@@ -290,14 +289,14 @@ func launchSwept(t *testing.T, tracker config.TrackerBackend, box sweptBox) swep
 		t.Fatalf("equip: %v", err)
 	}
 
-	// ITS AWS ACCOUNT ACTIVE, as a sync records it, so its line says
-	// how a permission AWS refuses is asked for.
+	// ITS Google Cloud ACCOUNT ACTIVE, as a sync records it, so its line says
+	// how a permission Google Cloud refuses is asked for.
 	ledger, err := e.seatAccessReads()
 	if err != nil {
 		t.Fatalf("the seat access ledger: %v", err)
 	}
-	if err := ledger.Put(t.Context(), seataccess.Record{Kind: integration.KindAWS, Handle: "web",
-		Lanes: map[seataccess.Lane]seataccess.LaneRecord{seataccess.LaneAWS: {
+	if err := ledger.Put(t.Context(), seataccess.Record{Kind: integration.KindGoogleCloud, Handle: "web",
+		Lanes: map[seataccess.Lane]seataccess.LaneRecord{seataccess.LaneGoogleCloud: {
 			Observed: seataccess.Observed{Exists: true, Enabled: true}}}}); err != nil {
 		t.Fatalf("Put: %v", err)
 	}
@@ -373,7 +372,7 @@ func lineWith(text, words string) string {
 // reads them.
 const (
 	sweptAccess     = "Your access's opening"
-	sweptGrant      = "Your access's AWS line"
+	sweptGrant      = "Your access's Google Cloud line"
 	sweptEscalation = "the escalation section"
 	sweptAsk        = "the ask section"
 	sweptBrowser    = "the browser paragraph"
@@ -447,7 +446,7 @@ func TestARunIsToldOfTheCommentAndAccessToolsOnlyWhereItsCompanyRunsWorklet(t *t
 				"the run's standing instructions": run.job.System, "the run's brief": run.job.Brief,
 				"the run's fresh brief": run.job.FreshBrief, "the run's brief on a refused resume": run.job.RefusedBrief,
 				sweptAccess:     lineWith(access, "What you can reach with your own credentials now."),
-				sweptGrant:      lineWith(access, "- AWS: "),
+				sweptGrant:      lineWith(access, "- Google Cloud (acme-prod): "),
 				sweptEscalation: section(run.job.System, "## When a decision is not yours to make"),
 				sweptAsk:        section(run.job.System, "## When you need a person's answer"),
 				sweptBrowser:    lineWith(run.job.System, "can take control of your browser"),

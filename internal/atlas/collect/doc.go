@@ -2,8 +2,6 @@
 // each connected integration's vendor whole, under the access the company's
 // own credential already holds, and records on the atlas's log what the read
 // found that the log does not hold yet (ADR-0129). By integration:
-//   - GitHub (ADR-0131): every repository the agents' installations cover, its
-//     workflows and its deployment environments.
 //   - the company's servers (ADR-0134): on each that opts in, the ports it
 //     listens on and the containers it runs. The engine hands this one to the
 //     worker, since it runs commands through the node's SSH runner.
@@ -14,19 +12,16 @@
 //     each product as what its account does.
 //   - Slack (ADR-0139): the workspace's own id and name, with a bot token one
 //     of the agents already holds.
-//   - AWS (ADR-0148), as a role of its own that the company adds to its stack
-//     by choice: the Regions in use, instances, databases, load balancers,
-//     queues, buckets and public DNS.
 //
 // A connection to an installed module is a source too, where the module's program
 // reads its vendor (internal/module/atlasread). The company's document brings those,
-// so the worker asks for them on every tick (Options.More). ADR-0144 and ADR-0146 are how
-// Scaleway and DigitalOcean were read before each became a module.
+// so the worker asks for them on every tick (Options.More). ADR-0144, ADR-0146 and ADR-0148
+// are how Scaleway, DigitalOcean and AWS were read before each became a module.
 //
 // # A source may be the company's choice
 //
-// A source that reads under an identity the company adds by choice (AWS's
-// atlas role) is [Optional]: while the company has not asked for it, it is
+// A source that reads only once the company asks for it (a module's, read under an
+// identity the company adds by choice) is [Optional]: while the company has not asked for it, it is
 // not read and not listed among the sources, though its integration is
 // connected ([Connected], the one rule the duty and the report both read).
 //

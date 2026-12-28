@@ -52,6 +52,13 @@ type bench struct {
 
 	// given is what the company gives each agent.
 	given func(handle string) (Access, error)
+
+	// finds is a file that an agent named.
+	finds func(agent, named string) (*File, error)
+
+	// signIn is who of the company signed in at the vendor, and unread why nobody can say.
+	signIn *call.SignIn
+	unread error
 }
 
 // line is the way to the bench's vendor.
@@ -118,6 +125,7 @@ func benchFor(t *testing.T, d *module.Definition) *bench {
 	if d.Base != nil {
 		var err error
 		if under, err = call.New(call.Options{Definition: d.Base, Connection: "under", HTTP: way,
+			SignIn: func(context.Context) (*call.SignIn, error) { return b.signIn, b.unread },
 			Stored: func(ctx context.Context, _, place string) (any, bool, error) {
 				return read(ctx, "", "base."+strings.TrimPrefix(place, "company."))
 			}}); err != nil {
@@ -125,13 +133,15 @@ func benchFor(t *testing.T, d *module.Definition) *bench {
 		}
 	}
 	sender, err := call.New(call.Options{Definition: d, Connection: "meter_eu", Stored: read, Base: under, HTTP: way,
+		SignIn: func(context.Context) (*call.SignIn, error) { return b.signIn, b.unread },
 		NotYet: func(context.Context, string) (bool, error) { return b.settling, nil }})
 	if err != nil {
 		t.Fatal(err)
 	}
 	b.Asker, err = New(Options{Definition: d, Connection: "meter_eu", Program: host.Program{Module: "meter"},
 		Runner: b.program, Sender: sender, Stored: read, Agents: func() ([]string, bool, error) { return b.agents() },
-		Access: func(handle string) (Access, error) { return b.given(handle) }})
+		Access: func(handle string) (Access, error) { return b.given(handle) },
+		Files:  func(_ context.Context, agent, named string) (*File, error) { return b.finds(agent, named) }})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -256,7 +266,7 @@ func TestAQuestionSaysEveryAnswerAndNoSecret(t *testing.T) {
 		t.Fatal(err)
 	}
 	same(t, "a look at the webhook", asked, `{"do":"webhook",`+minute+base+`,"want":"kept",`+place+`,"test":true}`)
-	if _, err := b.RemoveWebhook(t.Context(), address); err != nil {
+	if _, err := b.RemoveWebhook(t.Context(), Agent{}, address); err != nil {
 		t.Fatal(err)
 	}
 	same(t, "a webhook that is to go", asked, `{"do":"webhook",`+minute+base+`,"want":"gone",`+place+`,"test":false}`)
@@ -796,12 +806,12 @@ func TestWhatAProgramMayNotKeepIsRefusedBeforeItIsSent(t *testing.T) {
 func TestARequestTheEngineCannotReadIsRefused(t *testing.T) {
 	const key, signers = "    admin_key: {kind: secret, label: Admin key}\n", "\nauth:\n"
 	for want, r := range map[string]protocol.Request{
-		`the question "tool" has no file to send`:                 {Body: []protocol.Piece{{Text: "a"}, {File: &protocol.File{Name: "a"}}}},
-		`the question "tool" has no secret to write into a body`:  {Body: []protocol.Piece{{Secret: &protocol.Secret{Place: "company.admin_key", In: protocol.InJSON}}}},
-		"the header X-Note is there twice":                        {Headers: map[string]string{"X-Note": "a", "x-note": "b"}},
-		`the request goes out as "admin", and may go out as`:      {As: "admin"},
-		"{company.session} has no value yet, and the request can": {As: "session"},
-		"{company.read_key} has no value yet, and the request ca": {As: "reader"},
+		"a file is sent by what a plan writes alone, and never by the program": {Body: []protocol.Piece{{Text: "a"}, {File: "args.image"}}},
+		`the question "tool" has no secret to write into a body`:               {Body: []protocol.Piece{{Secret: &protocol.Secret{Place: "company.admin_key", In: protocol.InJSON}}}},
+		"the header X-Note is there twice":                                     {Headers: map[string]string{"X-Note": "a", "x-note": "b"}},
+		`the request goes out as "admin", and may go out as`:                   {As: "admin"},
+		"{company.session} has no value yet, and the request can":              {As: "session"},
+		"{company.read_key} has no value yet, and the request ca":              {As: "reader"},
 	} {
 		b := newBench(t, key, key+"    read_key: {kind: secret, label: Read key, optional: true}\n",
 			signers, signers+"  reader: {headers: {Authorization: \"Bearer {company.read_key}\"}}\n")

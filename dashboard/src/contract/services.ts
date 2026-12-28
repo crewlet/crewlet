@@ -1,9 +1,12 @@
 /**
- * The tracker a company runs: the engine's own (`worklet`), Jira, or none.
- * COPIES of `config.TrackerBackends`, held to them both ways by
+ * The tracker a company runs: the engine's own (`worklet`), Jira, an app that
+ * an installed module connects (`vendor`), or none. COPIES of
+ * `config.TrackerBackends` and `api.VendorService`, held to them both ways by
  * `internal/api`'s `TestTheDashboardKnowsExactlyTheServicesTheEngineSends`.
+ * Which app a `vendor` is, a reader holding Worklet is told on the `viewer`
+ * answer (`tracker_vendor`).
  */
-type TrackerBackend = "worklet" | "jira" | "none";
+type TrackerBackend = "worklet" | "jira" | "vendor" | "none";
 
 /**
  * The knowledge base a company runs: the engine's own (`doclet`), Confluence,
@@ -24,7 +27,7 @@ type ChatBackend = "chatlet" | "vendor" | "none";
  * The git host a company runs: Gitlet (`gitlet`, the document's
  * `code.backend: gitlet`) or none, which an unset `code.backend` reads as.
  * COPIES of `config.CodeBackends`, held by the same gate. No vendor stands in
- * Gitlet's place: a company's repositories on GitHub or GitLab are
+ * Gitlet's place: a company's repositories on another code host are
  * integrations its seats call, never a host the dashboard draws instead, so
  * `none` is the answer whatever else the company runs.
  */

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/agent/turnctx"
+	"github.com/crewlet/crewlet/internal/artifacts/manifest"
 	"github.com/crewlet/crewlet/internal/mcp"
 	"github.com/crewlet/crewlet/internal/module"
 	"github.com/crewlet/crewlet/internal/module/ask"
@@ -72,6 +73,7 @@ type ModuleUse struct {
 type ModuleTool struct {
 	connections ModuleConnections
 	ledger      ModuleLedger
+	requesters  Requesters
 	connection  string
 	base        string // the connection that one rests on, empty for none
 	of          *module.Definition
@@ -87,18 +89,25 @@ var (
 
 // ModuleTools is each tool the definition d gives the agents of a connection, which rests
 // on the one called base where d is a product's. ledger records the calls of those that
-// ask an administrator first.
-func ModuleTools(connections ModuleConnections, ledger ModuleLedger, connection, base string, d *module.Definition) []*ModuleTool {
+// ask an administrator first, and requesters say whom a turn works for, who has to be let
+// at a file that such a call sends.
+func ModuleTools(
+	connections ModuleConnections, ledger ModuleLedger, requesters Requesters, connection, base string, d *module.Definition,
+) []*ModuleTool {
 	out := make([]*ModuleTool, 0, len(d.Tools))
 	for i := range d.Tools {
 		parameters := moduleParameters(&d.Tools[i])
 		out = append(out, &ModuleTool{
-			connections: connections, ledger: ledger, connection: connection, base: base, of: d, def: &d.Tools[i],
+			connections: connections, ledger: ledger, requesters: requesters, connection: connection, base: base,
+			of: d, def: &d.Tools[i],
 			parameters: parameters, digest: moduleDigest(d, &d.Tools[i], parameters),
 		})
 	}
 	return out
 }
+
+// fileGiven is how an agent names a file, whatever the definition says of what it is for.
+const fileGiven = " as " + manifest.FileRef + ": an asset of the artifact's, or a file of its live version."
 
 // moduleParameters is the schema of a tool's arguments.
 func moduleParameters(t *module.Tool) map[string]any {
@@ -113,6 +122,11 @@ func moduleParameters(t *module.Tool) map[string]any {
 			p["type"] = "boolean"
 		case module.ArgList:
 			p["type"], p["items"] = "array", map[string]any{"type": "string"}
+		case module.ArgFile:
+			p["description"] = strings.TrimSuffix(a.About, ".") + ". Give it" + fileGiven
+		case module.ArgFiles:
+			p["type"], p["items"], p["minItems"], p["maxItems"] = "array", map[string]any{"type": "string"}, 1, module.MaxFiles
+			p["description"] = strings.TrimSuffix(a.About, ".") + ". Give each" + fileGiven
 		}
 		if len(a.Options) > 0 {
 			p["enum"] = a.Options
@@ -192,6 +206,7 @@ func (t *ModuleTool) Call(ctx context.Context, args map[string]any) (tools.Resul
 // CallForTurn sends the tool's request for the agent whose turn it is, or asks the
 // module's program, and hands the answer back in a fence.
 func (t *ModuleTool) CallForTurn(ctx context.Context, turn *turnctx.Turn, args map[string]any) (tools.Result, error) {
+	args = t.def.Given(args)
 	if t.Asks() {
 		return t.allowed(ctx, turn, args), nil
 	}
@@ -353,6 +368,12 @@ func (t *ModuleTool) failure(ctx context.Context, turn *turnctx.Turn, err error)
 	if no, ok := errors.AsType[*module.Missing](err); ok {
 		return t.missing(no, err)
 	}
+	if no, ok := errors.AsType[*call.Unread](err); ok {
+		return nodeFailure(ctx, t.Name(), err, t.Name()+" didn't run, since "+no.Said(), "Nothing was sent.")
+	}
+	if _, ok := errors.AsType[*plan.Idless](err); ok {
+		return refusedBy(tools.RefusalUnavailable, err, fmt.Sprintf("%s didn't run: %v.", t.Name(), err))
+	}
 	no, ok := errors.AsType[*call.Error](err)
 	if !ok {
 		if _, passing := Condition(err); passing {
@@ -375,7 +396,9 @@ func (t *ModuleTool) oneFailed(ctx context.Context, turn *turnctx.Turn, err erro
 	switch {
 	case !ok:
 		why, passing := Condition(err)
-		if !passing {
+		if unread, is := errors.AsType[*call.Unread](err); is {
+			why = unread.Said()
+		} else if !passing {
 			why = err.Error()
 		}
 		return "It wasn't sent: " + why + ".", whole.Cause
@@ -397,6 +420,10 @@ func (t *ModuleTool) no(turn *turnctx.Turn, err *call.Error) (class tools.Refusa
 	case module.Refused:
 		class, why, again = tools.RefusalConflict, "doesn't take the key it was sent", until
 		helps = "A person has to replace it under Settings, Integrations, " + on + ". Tell them."
+		if err.SignIn {
+			why = "doesn't take the company's sign-in any more"
+			helps = "A person has to sign in again under Settings, Integrations, " + on + ". Tell them."
+		}
 	case module.Forbidden:
 		class, why, again = tools.RefusalForbidden, "doesn't let this account do it", until
 		helps = "Who runs " + app + " can change that."
@@ -460,6 +487,11 @@ func (t *ModuleTool) missing(no *module.Missing, err error) tools.Result {
 		whose = "your own "
 	}
 	app, on := t.at(no.OfBase())
+	if _, kept := t.of.Find(no.Place); kept != nil && kept.SignIn != nil {
+		return refusedBy(tools.RefusalConflict, err, fmt.Sprintf("%s didn't run: nobody has signed in to %s for the company yet. A "+
+			"person does under Settings, Integrations, %s. Tell them. Nothing was sent, and trying again changes nothing until then.",
+			t.Name(), app, on))
+	}
 	return refusedBy(tools.RefusalConflict, err, fmt.Sprintf("%s didn't run: %s at %s is not there yet. A person fills it in "+
 		"under Settings, Integrations, %s. Tell them. Nothing was sent, and trying again changes nothing until then.",
 		t.Name(), whose+label, app, on))

@@ -89,8 +89,8 @@ func tokensPhrase(ids []string) string {
 //
 // ENFORCED HERE AND NOWHERE ELSE: this package is the one write path onto the
 // document, and [Service.prepare] asks it before reading anything. A surface
-// with a side effect BEFORE its write (/setup seals a credential, creates a
-// GitHub App) asks it earlier, so the refusal precedes the effect; prepare's
+// with a side effect BEFORE its write (/setup seals a credential, finishes a
+// trip to a vendor) asks it earlier, so the refusal precedes the effect; prepare's
 // check stays the backstop for programmatic callers.
 func (s *Service) Authorize(by iam.Actor) error {
 	// THROUGH A TYPED POINTER, never returned as the error itself: a nil

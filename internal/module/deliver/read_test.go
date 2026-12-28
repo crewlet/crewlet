@@ -316,14 +316,14 @@ func TestALeadIsNamedByWhatTheirUnitHas(t *testing.T) {
 		want []deliver.Wake
 	}{
 		"a project an agent leads": {issue + `"project": {"key": "ENG"}}`,
-			[]deliver.Wake{{Handle: "ben", Because: "It is in your unit's project", Joins: true}}},
+			[]deliver.Wake{{Handle: "ben", Because: "It is in your unit's project"}}},
 		"one a person leads": {issue + `"project": {"key": "OPS"}}`, nil},
 		"one nobody has":     {issue + `"project": {"key": "WEB"}}`, nil},
 		"no project":         {issue + `"issue": {"title": "New"}}`, nil},
 		"one somebody is on": {issue + `"project": {"key": "ENG"}, "issue": {"assignees": [{"id": 101}]}}`,
 			[]deliver.Wake{{Handle: "ana", Because: "You were assigned", Waits: true, Joins: true}}},
 		"a page space, and not the project of its name": {`{"type": "page", "page": {"space": {"key": "ENG"}}}`,
-			[]deliver.Wake{{Handle: "cleo", Because: "It is in your unit's space", Joins: true}}},
+			[]deliver.Wake{{Handle: "cleo", Because: "It is in your unit's space"}}},
 	} {
 		if got := read(t, tracker(t).Webhook, c.body).Wakes(company); !reflect.DeepEqual(got, c.want) {
 			t.Errorf("%s: got %+v, want %+v", name, got, c.want)
@@ -409,6 +409,26 @@ func TestAnAgentsOwnActIsItsOwn(t *testing.T) {
 		r := read(t, w, `{"type": "comment", "action": "created", "comment": {"body": "hi", "user": {"id": `+id+`}}}`)
 		if got, ok := r.Actor(crew); got != want || ok != (want != "") {
 			t.Errorf("an act of the account %s is by %q, want %q", id, got, want)
+		}
+	}
+}
+
+// TestWhoActedMayStandInTwoPlaces holds a vendor that writes a person's account in one field
+// and an app's in another: an agent's own act is its own whichever of the two tells of it.
+func TestWhoActedMayStandInTwoPlaces(t *testing.T) {
+	t.Parallel()
+	w := tracker(t, "by: comment.user.id\n      about: \"{project.key}#{issue.number}\"\n      title: [issue.title",
+		"by: [comment.user.id, comment.app]\n      about: \"{project.key}#{issue.number}\"\n      title: [issue.title").Webhook
+	for by, want := range map[string]string{
+		`"app": 102`:                       "ben",
+		`"user": {"id": ""}, "app": 102`:   "ben",
+		`"user": {"id": 101}, "app": 102`:  "ana",
+		`"user": {"id": 900}, "app": 102`:  "",
+		`"user": {"login": "x"}, "app": 9`: "",
+	} {
+		r := read(t, w, `{"type": "comment", "action": "created", "comment": {"body": "hi", `+by+`}}`)
+		if got, ok := r.Actor(crew); got != want || ok != (want != "") {
+			t.Errorf("an act of %s is by %q, want %q", by, got, want)
 		}
 	}
 }

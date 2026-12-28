@@ -12,6 +12,7 @@ import (
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/coord/coordtest"
 	coordmemory "github.com/crewlet/crewlet/internal/coord/memory"
+	"github.com/crewlet/crewlet/internal/email/mailready"
 	"github.com/crewlet/crewlet/internal/engine"
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
@@ -34,7 +35,7 @@ func (unreadStop) EmailState(context.Context) (engine.EmailState, error) {
 // EMAIL'S STATUS SAYS WHETHER THERE IS ANY, EVERY REASON WHY NOT, WHO STOPPED IT AND HOW EACH
 // SERVER STANDS: a live node that says nothing is there and says so, one that is gone is
 // not, and a test's answer comes as its server wrote it. The stop carries the version that
-// lifts it.
+// lifts it, and an entry for the DNS its type, its name and its value apart.
 //
 // Mutation: leave a node without a record out, or the version off the stop.
 func TestTheStatusOfEmailSaysWhyThereIsNoneAndHowEachServerStands(t *testing.T) {
@@ -71,7 +72,13 @@ func TestTheStatusOfEmailSaysWhyThereIsNoneAndHowEachServerStands(t *testing.T) 
 	}
 
 	got, wire := ask(emailOf{Enabled: true, Off: off, Stop: &coord.EmailStop{By: "jane.doe", ByKind: iam.ActorOperator,
-		Reason: "a customer complained", At: at, Version: 7}})
+		Reason: "a customer complained", At: at, Version: 7}, Entries: []engine.EmailEntry{{
+		Entry:  mailready.Entry{Test: "mx", Type: "MX", Name: "agents.example.com", Value: "10 mx.agents.example.com."},
+		Answer: coord.MailNo, Said: "There is none."}}})
+	if want := []any{map[string]any{"test": "mx", "type": "MX", "name": "agents.example.com", "value": "10 mx.agents.example.com.",
+		"answer": "no", "said": "There is none."}}; !reflect.DeepEqual(wire["entries"], want) {
+		t.Errorf("the entries for the DNS are answered as %v, want %v", wire["entries"], want)
+	}
 	if !got.Enabled || got.On || !slices.Equal(got.Off, off) {
 		t.Errorf("a stopped company's status says enabled %t, on %t and %v", got.Enabled, got.On, got.Off)
 	}
@@ -89,8 +96,8 @@ func TestTheStatusOfEmailSaysWhyThereIsNoneAndHowEachServerStands(t *testing.T) 
 	}
 
 	got, wire = ask(emailOf{Enabled: true})
-	if !got.On || wire["stop"] != nil || !reflect.DeepEqual(wire["off"], []any{}) {
-		t.Errorf("a company with email is answered on %t, stop %v and off %v", got.On, wire["stop"], wire["off"])
+	if !got.On || wire["stop"] != nil || !reflect.DeepEqual(wire["off"], []any{}) || !reflect.DeepEqual(wire["entries"], []any{}) {
+		t.Errorf("a company with email is answered on %t, stop %v, off %v and entries %v", got.On, wire["stop"], wire["off"], wire["entries"])
 	}
 }
 

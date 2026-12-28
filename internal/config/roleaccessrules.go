@@ -5,8 +5,8 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/crewlet/crewlet/internal/module"
 	"github.com/crewlet/crewlet/internal/org"
-	"github.com/crewlet/crewlet/internal/words"
 )
 
 // THE DOCUMENT'S RULES FOR PER-SEAT ACCESS.
@@ -60,11 +60,9 @@ func (c *Company) validateSeatBlocks() error {
 			}
 			here := at(base, b.lane)
 			if role.Kind == org.KindHuman {
-				// GitHub's and Slack's are refused for a human seat already,
-				// each with its own remedy: the GitHub App by
-				// [Company.validateHumanSeatCode], the chat app by the org
-				// model's agent-only rule.
-				if b.lane != "github" && b.lane != "slack" {
+				// SLACK'S IS REFUSED for a human seat already, with its own
+				// remedy, by the org model's agent-only rule.
+				if b.lane != "slack" {
 					p.add(here, ErrConflict, "%s: a person signs in as themselves. "+
 						"Remove this block, or make the seat an agent seat", seatAccessOnHuman)
 				}
@@ -97,8 +95,6 @@ func (c *Company) validateSeatBlocks() error {
 		}
 		c.checkJira(&p, at(base, "jira"), in.Jira, projects)
 		c.checkConfluence(&p, at(base, "confluence"), in.Confluence, spaces)
-		c.checkGitHubAccess(&p, at(base, "github"), in.GitHub)
-		c.checkAWS(&p, at(base, "aws"), in.AWS)
 		c.checkGoogleCloud(&p, at(base, "google_cloud"), in.GoogleCloud)
 		c.checkSSH(&p, at(base, "ssh"), in.SSH)
 		for _, kind := range growthSeatKeys() {
@@ -117,8 +113,8 @@ func (c *Company) validateSeatBlocks() error {
 // credentials are external, D4b), and the company's SSH block.
 //
 // THE OTHER LANES NEED NONE OF THEIR OWN. Where the engine provisions Slack
-// or GitHub the company block is there by definition
-// ([Company.SeatCredentialMode]); where it does not, an agent's app or token
+// the company block is there by definition
+// ([Company.SeatCredentialMode]); where it does not, an agent's app
 // was made outside Crewlet and is bound to its tool from the seat alone, so
 // `enabled` there needs no company block.
 func (c *Company) connected(lane string) bool {
@@ -155,6 +151,15 @@ func (c *Company) namedContainers() (projects, spaces []string) {
 		projects, spaces = add(projects, unit.Project), add(spaces, unit.Space)
 	}
 	return projects, spaces
+}
+
+// UnitsName is every project, or every page space, that the company's units and seats name.
+func (c *Company) UnitsName(of module.Units) []string {
+	projects, spaces := c.namedContainers()
+	if of == module.UnitsSpace {
+		return spaces
+	}
+	return projects
 }
 
 // withinReach refuses every scope entry outside reach, where the company lists
@@ -222,77 +227,4 @@ func (c *Company) checkConfluence(p *problems, path Path, b *RoleConfluence, spa
 	}
 	withinReach(p, at(path, "spaces"), b.Spaces, spaces, ConfluenceSpaceKey, "space",
 		"a unit's or a root seat's `space`")
-}
-
-func (c *Company) checkGitHubAccess(p *problems, path Path, b *RoleGitHub) {
-	if b == nil {
-		return
-	}
-	for _, key := range sortedKeys(b.Permissions) {
-		access := b.Permissions[key]
-		here := at(at(path, "permissions"), key)
-		switch {
-		case !slices.Contains(GitHubPermissionKeys(), key):
-			p.add(here, ErrUnknownValue,
-				"%q is not a GitHub App permission an agent's app holds; give one of %s",
-				key, words.Or(GitHubPermissionKeys()))
-		case !access.Valid():
-			p.add(here, ErrUnknownValue,
-				"%q is not a GitHub grant; give read or write, or leave the "+
-					"permission out for No access", access)
-		case key == GitHubPermWorkflows && access != PermissionWrite:
-			p.add(here, ErrUnknownValue,
-				"GitHub grants Workflows as write or not at all; give write, or "+
-					"leave it out")
-		}
-	}
-	var reach []string
-	if gh := c.Integrations.GitHub; gh != nil && gh.Provisioning != nil {
-		reach = gh.Provisioning.Repos
-	}
-	withinReach(p, at(path, "repos"), b.Repos, reach, strings.TrimSpace, "repository",
-		"integrations.github.provisioning.repos")
-}
-
-// EngineWrittenChanges is every engine-written field next changes from prior,
-// as a document path: a GitHub App's `app_id`, `app_slug` and
-// `installation_id`, which only the engine writes after GitHub has answered.
-//
-// A WRITE RULE, NOT A DOCUMENT RULE: the document cannot say who wrote it, so
-// the write path refuses a change here from any writer but the engine's own.
-// Seats are matched by the derived handle the org model keys them by, and a
-// seat new to the document is held to an empty record: a writer adding a seat
-// with an app id would point a new agent at an app that is not its own. A
-// seat removed whole is not a change to these fields.
-func EngineWrittenChanges(prior, next *Company) []string {
-	if prior == nil || next == nil {
-		return nil
-	}
-	var out []string
-	before := map[string]*RoleGitHub{}
-	for role := range prior.EachRole() {
-		if handle := role.IdentityKey(); handle != "" {
-			before[handle] = role.Integrations.GitHub
-		}
-	}
-	for role, path := range next.EachRole() {
-		var a, b RoleGitHub
-		if was := before[role.IdentityKey()]; was != nil {
-			a = *was
-		}
-		if now := role.Integrations.GitHub; now != nil {
-			b = *now
-		}
-		here := at(at(path, "integrations"), "github")
-		if a.AppID != b.AppID {
-			out = append(out, at(here, "app_id").String())
-		}
-		if a.AppSlug != b.AppSlug {
-			out = append(out, at(here, "app_slug").String())
-		}
-		if a.InstallationID != b.InstallationID {
-			out = append(out, at(here, "installation_id").String())
-		}
-	}
-	return out
 }

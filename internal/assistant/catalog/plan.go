@@ -267,7 +267,7 @@ func agentLink(screen, kind, name, handle, agent string) wire.Link {
 func PlanInput(s plan.Setup) plan.Input {
 	kind, name := s.Kind, s.Name()
 	return plan.Input{Setup: s, Open: SetupLink(kind, name), Page: PageLink(kind, name), Settings: SettingsLink(kind, name),
-		First:     func(kind string) wire.Link { return PageLink(kind, plan.Name(kind)) },
+		First:     PageLink,
 		Agent:     func(handle, agent string) wire.Link { return AgentLink(kind, name, handle, agent) },
 		AgentForm: func(handle, agent string) wire.Link { return AgentFormLink(kind, name, handle, agent) }}
 }

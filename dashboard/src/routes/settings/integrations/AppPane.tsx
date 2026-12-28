@@ -47,13 +47,7 @@ import {
 import { googlePlace, sharedGoogleIssue } from "./google.ts";
 import { GoogleAction, GoogleRelated, GoogleStepCallout } from "./GoogleProduct.tsx";
 import { WATCH_MS } from "../recheck.ts";
-import {
-  SetupPasses,
-  SurfaceDeliveries,
-  appHeading,
-  integrationFacts,
-  seatStepFor,
-} from "./catalogue.tsx";
+import { SetupPasses, SurfaceDeliveries, appHeading, integrationFacts } from "./catalogue.tsx";
 import { AnotherDialog } from "./Another.tsx";
 import { AtTheApp } from "./AtTheApp.tsx";
 import {
@@ -77,6 +71,7 @@ import {
 import { useAccess, useOperatorManaged } from "~/lib/seatAccess/api.ts";
 import { AgentsAccess } from "./access/AgentsAccess.tsx";
 import { SshServers } from "./SshServers.tsx";
+import { UsedFor } from "./UsedFor.tsx";
 import { accessHold, lanesOf, needsAttention, statusOf } from "./access/logic.ts";
 
 /** The tool's one primary action, worded for what it opens. */
@@ -119,23 +114,22 @@ function PrimaryAction({
 }
 
 /**
- * What holds each product of a tool whose every product a Crewlet service
- * holds, and where that is changed, in place of a form that could connect
- * nothing.
+ * What holds each product of a tool whose every product something else holds,
+ * and where that is changed, in place of a form that could connect nothing.
  */
 function HeldNotice({ tool }: { tool: Tool }) {
   return (
     <Callout
       variant="neutral"
-      title={`Crewlet runs in ${tool.entry.name}'s place here`}
+      title={`${listed(tool.held.map((h) => h.by))} ${tool.held.length > 1 ? "have" : "has"} ${tool.entry.name}'s place here`}
       action={
         <a className="t-link" href={href(["settings", "config"])}>
           Open Configuration
         </a>
       }
     >
-      {tool.held.map((h) => heldReason(h.name, h.heldBy)).join(" ")} To use{" "}
-      {listed(tool.held.map((h) => h.name))} instead, change it in Configuration.
+      {tool.held.map(heldReason).join(" ")} To use {listed(tool.held.map((h) => h.name))} instead,
+      change it in Configuration.
     </Callout>
   );
 }
@@ -310,8 +304,6 @@ export function AppPane({
   // render drew every row again on each re-read of an unchanged reading.
   const accessReload = access.reload;
   const reloadAccess = useCallback(() => void accessReload({ quiet: true }), [accessReload]);
-  const { guarded, managed } = model;
-  const stepFor = useMemo(() => seatStepFor(tool, { guarded, managed }), [tool, guarded, managed]);
   const data = access.data;
   const readOnly = useOperatorManaged(data);
   const held = accessHold(model.managed, model.admin, readOnly);
@@ -636,7 +628,6 @@ export function AppPane({
                       readOnly={readOnly}
                       avatarOf={model.avatarOf}
                       onAnswer={access.adopt}
-                      stepFor={stepFor}
                       setupFor={setupFor}
                       arrive={arrive}
                       settle={settleArrival}
@@ -685,6 +676,7 @@ export function AppPane({
                       </Button>
                     </>
                   )}
+                  {module && <UsedFor connection={tool.entry.key} name={tool.entry.name} />}
                   {/* THE SERVERS, and each one's Atlas inventory: SSH's own answer. */}
                   {tool.entry.key === "ssh" && <SshServers managed={model.managed} />}
                   {/* A GROWTH PRODUCT'S connections, the vendor's roles, and a spending product's caps. */}

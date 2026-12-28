@@ -36,6 +36,7 @@ export const DESK: ModuleRow = {
     ends: false,
     runs: [],
     trips: [],
+    sign_in: null,
     spend: null,
     jobs: [],
     products: [],

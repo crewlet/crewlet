@@ -2,17 +2,17 @@
 # engine hands it back for nothing, so the turn ends on its first answer.
 person:
   apps: [admin]
-question: Where do I add a repository variable for acme/web?
+question: Where do I add a variable to our web service in acme-prod?
 answers:
   - route: GET /setup/integrations/{kind}/places
     body:
-      kind: github
-      values: {host: [github.com], org: [acme], repo: [acme/web]}
+      kind: google_cloud
+      values: {project: [acme-prod]}
       places:
-        - {root: home, label: [GitHub]}
+        - {root: home, label: [Google Cloud console]}
 script:
   - call: open_outside
-    args: {integration: github, root: repo, which: acme/web, path: settings/variables/actions/new}
+    args: {integration: google_cloud, root: console, which: acme-prod, path: run/services}
   - say: Add it on the page the card opens.
 expect:
   calls: [open_outside]
