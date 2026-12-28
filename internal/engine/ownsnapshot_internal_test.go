@@ -249,13 +249,14 @@ func TestARefusedSnapshotNamesANodeThatReadAsFar(t *testing.T) {
 		log := logs[name]
 		log.First = at.Seq + 5
 		logs[name] = log
-		why, _ := statelog.Tell(s.ownSnapshotFits(ctx, running, taken, logs))
+		_, err = s.ownSnapshotFits(ctx, running, taken, logs)
+		why, _ := statelog.Tell(err)
 		return why
 	}
 	if why := refusal(); !strings.Contains(why, "-discard") || strings.Contains(why, "Another data node") {
 		t.Fatalf("alone, it says %q", why)
 	}
-	for peer, seq := range map[string]uint64{"node-further": at.Seq, "node-shorter": at.Seq - 1} {
+	for peer, seq := range map[string]uint64{"node-further": at.Holds.Seq, "node-shorter": at.Holds.Seq - 1} {
 		if err := back.Fleet.PutPositions(ctx, coord.NodePositions{NodeID: peer, At: time.Now().UTC(),
 			Domains: map[string]coord.DomainPosition{name: {Seq: seq, StreamCreatedAt: at.StreamCreatedAt}}}); err != nil {
 			t.Fatal(err)

@@ -145,11 +145,12 @@ func (s *stateLog) ownSnapshotFits(ctx context.Context, running *runningLog, tak
 	stream, name := running.spec.Name, running.domain.Name()
 	on := fmt.Sprintf("Go on from the log: `crewlet retention reanchor -stream %s` names what is lost by that and gives it up "+
 		"with -discard", stream)
+	read := readBySnapshot(running.domain, taken.Domains[name]).Stood
 	rows, readErr := s.fleet.Positions(ctx)
 	var further []string
 	for _, row := range rows {
-		if at := row.Domains[name]; row.NodeID != s.nodeID && at.Seq >= taken.Domains[name].Seq &&
-			statelog.SameRecord(at.StreamCreatedAt, taken.Domains[name].StreamCreatedAt) {
+		if at := row.Domains[name]; row.NodeID != s.nodeID && at.Seq >= read.Seq &&
+			statelog.SameRecord(at.StreamCreatedAt, read.StreamCreatedAt) {
 			further = append(further, row.NodeID)
 		}
 	}
@@ -260,7 +261,7 @@ func (s *stateLog) snapshotReadsMore(ctx context.Context, running *runningLog, t
 	if !named || asks == nil {
 		return nil, nil
 	}
-	known := readBySnapshot(at)
+	known := readBySnapshot(running.domain, at)
 	known.Asked = statelog.SameStood(known.Stood, coord.StoodIn{StreamCreatedAt: asks.Read.StreamCreatedAt,
 		Generation: asks.Read.Generation, Seq: asks.Read.Seq, StoredAt: asks.Read.StoredAt})
 	stats, err := running.log.Stats(ctx)

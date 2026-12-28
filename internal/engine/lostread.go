@@ -62,7 +62,7 @@ func (s *stateLog) knownReads(domain statelog.Domain) []statelog.KnownRead {
 	s.knowing.Unlock()
 	own.By = statelog.WitnessNode
 	known := []statelog.KnownRead{own, {By: statelog.WitnessRegister, Stood: before}}
-	for _, snapshot := range snapshotReads(s.snapshotDir, name) {
+	for _, snapshot := range snapshotReads(s.snapshotDir, domain) {
 		if snapshot.Unread == nil || !s.readKept {
 			known = append(known, snapshot)
 		}
@@ -97,7 +97,7 @@ func (s *stateLog) furthestRead(domain statelog.Domain, row coord.StoodIn, live 
 
 // snapshotReads is what the manifests in dir say of how far this node read domain's log: the newest one's word, and
 // apart from it that one couldn't be read, since that can be newer. An artefact with no manifest is an unfinished one.
-func snapshotReads(dir, domain string) []statelog.KnownRead {
+func snapshotReads(dir string, domain statelog.Domain) []statelog.KnownRead {
 	files, err := statelog.SnapshotFiles(dir)
 	if err != nil {
 		return []statelog.KnownRead{{By: statelog.WitnessSnapshot, Unread: err}}
@@ -112,17 +112,22 @@ func snapshotReads(dir, domain string) []statelog.KnownRead {
 		}
 	}
 	newest, have := newestSnapshot(dir)
-	if at, named := newest.Domains[domain]; have && named {
-		out = append(out, readBySnapshot(at))
+	if at, named := newest.Domains[domain.Name()]; have && named {
+		out = append(out, readBySnapshot(domain, at))
 	}
 	return out
 }
 
-// readBySnapshot is what a manifest says of one log, which it has at at: up to the newest record its rows hold, as
-// [statelog.StoodIn] says it of the live ones.
-func readBySnapshot(at statelog.DomainPosition) statelog.KnownRead {
+// readBySnapshot is what a manifest says of domain's log, which it has at at: up to the newest record its rows hold, as
+// [statelog.StoodIn] says it of the live ones, and NOTHING WHERE THEY HOLD NONE, however far reads' barriers moved the
+// checkpoint. Only on a log each node re-anchors for itself, whose rows name none, is that how far they read.
+func readBySnapshot(domain statelog.Domain, at statelog.DomainPosition) statelog.KnownRead {
 	stood := coord.StoodIn{StreamCreatedAt: at.StreamCreatedAt, Generation: at.Generation, Seq: at.Seq, StoredAt: at.CheckpointStoredAt}
-	if at.Holds.Seq > 0 && at.Holds.Generation == at.Generation {
+	switch {
+	case !domain.ClaimsIdentity():
+	case at.Holds.Seq == 0 || at.Holds.Generation != at.Generation:
+		stood = coord.StoodIn{}
+	default:
 		stood.Seq, stood.StoredAt = at.Holds.Seq, at.Holds.StoredAt
 	}
 	return statelog.KnownRead{By: statelog.WitnessSnapshot, Stood: stood}

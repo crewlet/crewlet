@@ -222,10 +222,11 @@ func readsFurther(b *config.Bootstrap, m backup.Manifest) string {
 		return ""
 	}
 	var further []words.Said
-	for _, at := range taken.Domains {
-		held := m.Domains[at.Stream]
-		if at.Generation > held.Generation || at.Generation == held.Generation && at.Seq > held.Seq {
-			further = append(further, words.Said(fmt.Sprintf("%s up to %d where the backup's database ends at %d", at.Stream, at.Seq, held.Seq)))
+	for _, domain := range registeredDomains() {
+		at := taken.Domains[domain.Name()]
+		read, held := readBySnapshot(domain, at).Stood, m.Domains[at.Stream]
+		if read.Generation > held.Generation || read.Generation == held.Generation && read.Seq > held.Seq {
+			further = append(further, words.Said(fmt.Sprintf("%s up to %d where the backup's database ends at %d", at.Stream, read.Seq, held.Seq)))
 		}
 	}
 	if len(further) == 0 {

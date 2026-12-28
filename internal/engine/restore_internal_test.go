@@ -224,7 +224,8 @@ func TestARestoreOverACompanyIsRefusedUnlessForced(t *testing.T) {
 	}
 	further := statelog.Manifest{V: statelog.ManifestVersion, TakenAt: time.Now().UTC(), Domains: map[string]statelog.DomainPosition{}}
 	for _, d := range registeredDomains() {
-		further.Domains[d.Name()] = statelog.DomainPosition{Stream: d.Stream().Name, Seq: 1 << 20}
+		further.Domains[d.Name()] = statelog.DomainPosition{Stream: d.Stream().Name, Seq: 1<<20 + 1,
+			Holds: statelog.ConsumedRecord{Seq: 1 << 20}}
 	}
 	taken, err := json.Marshal(further)
 	if err != nil {
@@ -251,7 +252,11 @@ func TestARestoreOverACompanyIsRefusedUnlessForced(t *testing.T) {
 			"its store file and its streams", err)
 	}
 	for _, d := range registeredDomains() {
-		if !strings.Contains(err.Error(), d.Stream().Name+" up to 1048576") {
+		reads := " up to 1048576 "
+		if !d.ClaimsIdentity() {
+			reads = " up to 1048577 " // its rows name no record, so how far they read is all there is
+		}
+		if !strings.Contains(err.Error(), d.Stream().Name+reads) {
 			t.Errorf("the refusal %v doesn't say that the snapshot reads %s further", err, d.Stream().Name)
 		}
 	}
