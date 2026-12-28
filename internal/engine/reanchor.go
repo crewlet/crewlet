@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/emaildomain"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/queue/jetstream"
 	"github.com/crewlet/crewlet/internal/recordseal"
@@ -62,24 +63,24 @@ type ReanchorRequest struct {
 // only other writer, is halted first, or a batch it commits afterwards writes
 // the old generation back; it restarts on success (re-keyed), else only if it
 // was running, so a mistyped confirmation leaves a healthy domain its applier.
-func (e *Engine) Reanchor(ctx context.Context, req ReanchorRequest) (statelog.ReanchorPlan, error) {
+func (e *Engine) Reanchor(ctx context.Context, req ReanchorRequest) (done Reanchored, err error) {
 	if req.By.Name == "" {
-		return statelog.ReanchorPlan{}, refused("a reanchor names who ran it: " +
+		return Reanchored{}, refused("a reanchor names who ran it: " +
 			"it's the one gesture that declares a log's history unreachable, and " +
 			"every node's audit row records who did")
 	}
 	running, err := e.runningStream(req.Stream)
 	if err != nil {
-		return statelog.ReanchorPlan{}, err
+		return Reanchored{}, err
 	}
 	c := e.core.Load()
 	s := c.log
 	if err = s.appends("a reanchor"); err != nil {
-		return statelog.ReanchorPlan{}, err
+		return Reanchored{}, err
 	}
 	record, err := generationEncoder(running.domain)
 	if err != nil {
-		return statelog.ReanchorPlan{}, err
+		return Reanchored{}, err
 	}
 	name := running.domain.Name()
 	stream := reanchorStreamOf(running)
@@ -106,14 +107,14 @@ func (e *Engine) Reanchor(ctx context.Context, req ReanchorRequest) (statelog.Re
 
 	in, err := e.reanchorInputs(ctx, running)
 	if err != nil {
-		return statelog.ReanchorPlan{}, err
+		return Reanchored{}, err
 	}
 	if in.ClaimsIdentity {
 		if in.Elsewhere, err = e.reanchoredElsewhere(ctx, running); err != nil {
-			return statelog.ReanchorPlan{}, err
+			return Reanchored{}, err
 		}
 		if err = e.replacedElsewhere(ctx, running, &in, time.Time{}); err != nil {
-			return statelog.ReanchorPlan{}, err
+			return Reanchored{}, err
 		}
 		e.runningPast(ctx, &in)
 		if in.RunningUnread != nil && req.Force {
@@ -123,7 +124,15 @@ func (e *Engine) Reanchor(ctx context.Context, req ReanchorRequest) (statelog.Re
 					"this reanchor may go past are gone; the operator forced it")
 		}
 	}
-	plan, err := statelog.Reanchor(ctx, statelog.ReanchorDeps{
+	var beforeLoss func(context.Context) error
+	if name == (emaildomain.Domain{}).Name() {
+		beforeLoss = func(ctx context.Context) error {
+			var failed error
+			done.EmailStopped, done.EmailStoppedAlready, failed = e.stopReanchoredEmail(ctx, running)
+			return failed
+		}
+	}
+	done.ReanchorPlan, err = statelog.Reanchor(ctx, statelog.ReanchorDeps{
 		Domain:   running.domain,
 		Spec:     running.spec,
 		Stream:   stream,
@@ -132,6 +141,8 @@ func (e *Engine) Reanchor(ctx context.Context, req ReanchorRequest) (statelog.Re
 		Runner:   running.runner,
 		Evicted:  running.evicted,
 		DB:       s.estate(),
+
+		BeforeLoss: beforeLoss,
 
 		PeerGone:  running.gonePeer(s),
 		Evictions: running.evictionsOf(s),
@@ -147,16 +158,17 @@ func (e *Engine) Reanchor(ctx context.Context, req ReanchorRequest) (statelog.Re
 		Now:              time.Now,
 	}, in, statelog.ReanchorGuard{Confirm: req.Confirm, Force: req.Force, Discard: req.Discard})
 	if err != nil {
-		return statelog.ReanchorPlan{}, err
+		return done, err
 	}
-	if plan.Case == statelog.ReanchorServed {
+	if done.Case == statelog.ReanchorServed {
 		// NOTHING MOVED, so its applier goes on as it stood, and it serves from here on.
-		if err = s.takesReadBack(ctx, running, plan.ReadBefore); err != nil {
-			return statelog.ReanchorPlan{}, err
+		if err = s.takesReadBack(ctx, running, done.ReadBefore); err != nil {
+			done.ReanchorPlan = statelog.ReanchorPlan{}
+			return done, err
 		}
 		s.publishPositions(ctx)
 		s.nudgeSnapshot()
-		return plan, nil
+		return done, nil
 	}
 	completed = true
 	// THE FLEET IS TOLD AT ONCE: every peer left in the old generation adopts
@@ -177,7 +189,7 @@ func (e *Engine) Reanchor(ctx context.Context, req ReanchorRequest) (statelog.Re
 	// first drain ([stateLog.onDrained], internal/usage's republish.go).
 	// No log line here: [statelog.Reanchor] writes `statelog_reanchored`, and a
 	// second one would make one transition read as two.
-	return plan, nil
+	return done, nil
 }
 
 // runningPast fills in which of the peers in would go past still run or come back, and whether who wrote what

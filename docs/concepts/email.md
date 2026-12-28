@@ -355,6 +355,10 @@ An administrator stops email with [`crewlet email stop`](../reference/cli.md#cre
 
 **A restore stops it too.** [`crewlet restore`](../guides/backup.md#restoring) stops email where the backup holds any, since the restored company knows nothing of what its emails did after the backup: an answer that arrived long ago would go out once more, whoever got one since would be told that there is none, and an email that was erased since is back. An administrator [looks at them](../guides/backup.md#before-email-goes-on), and lifts the stop.
 
+**So does a reanchor that gives up records of the email log**, for the same reason: one of them may have said that an answer was sent or an email erased. [`crewlet retention reanchor`](../guides/retention.md#re-anchoring-a-recreated-or-restored-log) puts the stop before the log serves again and says so in its answer, and the stop stays if the reanchor then fails. That is so whenever it needed `-discard`, whenever it was given `-force`, and where records of an evicted node go with it. A person's stop gives way to it, and they are named in its reason. The engine's own stop, of a restore or an earlier reanchor, keeps its reason and date and gains this one, so whoever has looked already has to look anew: `crewlet email resume` lifts only the stop it showed.
+
+**Nothing notices a whole machine put back from a disk image**, its broker and databases together: its log and its rows agree. Stop email there yourself with `crewlet email stop` before its email goes on.
+
 **It wins over the switch until an administrator lifts it**, and lifting it turns nothing on. The first stop stands: a second one changes nothing and is told who stopped email and why. A lift names the stop it lifts, so nobody lifts one they never saw. A node cut off from the coordination store keeps what it last read.
 
 The right is that of every change of the settings: an administrator's, with a recent proof, or a machine token's. No agent has it, and [Ask Crewlet](assistant.md) can't take it with anybody's approval, since the stop holds back what Crewlet's own AI does.

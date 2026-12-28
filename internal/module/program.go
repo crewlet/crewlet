@@ -175,6 +175,8 @@ func (a at) requestTelling() Condition {
 			a.fail("has %s, which is no place in a request: begin with query., form. or json.", t.Path)
 		case len(t.Is) == 0:
 			a.fail("holds %s to something else than its values, which is all that tells a request that reads", t.Path)
+		case slices.Contains(t.Is, ""):
+			a.fail("holds %s to an empty text, which passes a request that says nothing of it", t.Path)
 		}
 	}
 	return c

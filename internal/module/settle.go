@@ -275,7 +275,7 @@ func (r *reader) settle(d *Definition) {
 	r.settleWebhook(d, values)
 	r.settlePeople(d)
 	r.settleFills(d, values)
-	r.settleAccess(d.Agent)
+	r.settleAccess(d)
 	r.settleRevoke(d, values)
 	r.settleGit(d)
 }

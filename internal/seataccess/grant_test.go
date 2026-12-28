@@ -285,7 +285,8 @@ func TestARequestsOptionsCarryItsID(t *testing.T) {
 			t.Errorf("%q is not under the engine's reserved prefix", option)
 		}
 	}
-	for _, key := range advisor.AccessKeys() {
+	for _, key := range []advisor.AccessKey{advisor.AccessHealth,
+		advisor.PermissionKey("raaaaaaaaaa", "t", config.PermissionRead)} {
 		if _, _, ok := seataccess.GrantOption(string(key)); ok {
 			t.Errorf("the access key %q reads as a request's option", key)
 		}

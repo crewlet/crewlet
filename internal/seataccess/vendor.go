@@ -680,6 +680,38 @@ type BoxFile struct {
 	Git *GitHost
 }
 
+// permission is the one of the lane's permissions with that key.
+func (s LaneSpec) permission(key string) PermissionSpec {
+	i := slices.IndexFunc(s.Permissions, func(p PermissionSpec) bool { return p.Key == key })
+	if i < 0 {
+		return PermissionSpec{Key: key, Name: key}
+	}
+	return s.Permissions[i]
+}
+
+// PermissionName is what a person calls the permission with that key.
+func (s LaneSpec) PermissionName(key string) string { return s.permission(key).Name }
+
+// Needs is all that the permission with that key does nothing without: what it needs,
+// and what that needs in turn, each once at the most any of them asks for.
+func (s LaneSpec) Needs(key string) []PermissionNeed {
+	var out []PermissionNeed
+	for queue := s.permission(key).Needs; len(queue) > 0; queue = queue[1:] {
+		need := queue[0]
+		i := slices.IndexFunc(out, func(n PermissionNeed) bool { return n.Key == need.Key })
+		switch {
+		case need.Key == key || i >= 0 && out[i].Level.Rank() >= need.Level.Rank():
+			continue
+		case i >= 0:
+			out[i] = need
+		default:
+			out = append(out, need)
+		}
+		queue = append(slices.Clone(queue), s.permission(need.Key).Needs...)
+	}
+	return out
+}
+
 // PermissionSpec is one permission a seat can hold.
 type PermissionSpec struct {
 	// Key is the vendor's key (`contents`), Name its label (`Contents`).
@@ -696,6 +728,18 @@ type PermissionSpec struct {
 
 	// Unavailable is why no seat can be given it yet, as [Level.Unavailable] is.
 	Unavailable string `json:"unavailable,omitempty"`
+
+	// Needs is what it does nothing without, which a grant of it gives as well. The
+	// form's own rule refuses the pair half-set, so no surface reads this.
+	Needs []PermissionNeed `json:"-"`
+}
+
+// PermissionNeed is another permission, at that level or more.
+type PermissionNeed = module.PermissionNeed
+
+// Offers reports whether a seat can hold p at level.
+func (p PermissionSpec) Offers(level Access) bool {
+	return level == AccessWrite || level == AccessRead && !p.WriteOnly
 }
 
 // Options is what a vendor offers on one lane now.

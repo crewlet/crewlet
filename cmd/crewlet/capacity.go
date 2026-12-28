@@ -960,6 +960,9 @@ func reanchor(ctx context.Context, client *nodeClient, ask reanchorAsk, stdout i
 		Lost      statelog.HeldRecords `json:"lost"`
 
 		KeptOut []statelog.EvictedThere `json:"evicted"`
+
+		EmailStopped        bool `json:"email_stopped"`
+		EmailStoppedAlready bool `json:"email_stopped_already"`
 	}
 	if err := client.patiently(reanchorRequestTimeout).post(ctx,
 		path, &answer); err != nil {
@@ -1096,6 +1099,14 @@ func reanchor(ctx context.Context, client *nodeClient, ask reanchorAsk, stdout i
 		}
 		fmt.Fprintf(stdout, "It went past %s, with the force flag: what only their rows hold is given up.\n",
 			words.And(past))
+	}
+	switch {
+	case answer.EmailStoppedAlready:
+		fmt.Fprintln(stdout, "The agents' email was stopped already, and this gave up more. Whoever has looked for that stop "+
+			"has to look anew before it is lifted: `crewlet email status` says why, and what to look at first.")
+	case answer.EmailStopped:
+		fmt.Fprintln(stdout, "The agents take and send no email until an administrator lifts the stop: "+
+			"`crewlet email status` says why, and what to look at first.")
 	}
 	return nil
 }

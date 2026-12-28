@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/api/auth"
@@ -332,7 +333,7 @@ func (a *App) gate(evict bool) http.HandlerFunc {
 // Declared here, by the consumer: a route that could also reach the seat host
 // or the config surface would eventually be given a reason to.
 type capacityRunner interface {
-	Reanchor(ctx context.Context, req engine.ReanchorRequest) (statelog.ReanchorPlan, error)
+	Reanchor(ctx context.Context, req engine.ReanchorRequest) (engine.Reanchored, error)
 	OwnSnapshotStatus(ctx context.Context, stream string) (engine.OwnSnapshot, time.Time, error)
 	AdoptOwnSnapshot(ctx context.Context, req engine.OwnSnapshotRequest) (engine.OwnSnapshot, error)
 	ReanchorStatusWithin(ctx context.Context, stream string, within time.Duration) (engine.ReanchorView, error)
@@ -524,7 +525,15 @@ func (a *App) serveReanchor(w http.ResponseWriter, r *http.Request) {
 		Discard: r.URL.Query().Get("discard") == "true",
 	})
 	if err != nil {
-		reanchorRefused(w, r, "the reanchor", stream, by, err)
+		stopped := ""
+		if plan.EmailStopped {
+			stopped = ". The agents' email is stopped since: `crewlet email status` says why"
+			if plan.EmailStoppedAlready {
+				stopped = ". The agents' email was stopped already, and has to be looked at anew before that stop is lifted: " +
+					"`crewlet email status` says why"
+			}
+		}
+		reanchorRefused(w, r, "the reanchor", stream, by, err, stopped)
 		return
 	}
 	log.WarnContext(r.Context(), "reanchored", "by", by.Name, "operator", by.OperatorID,
@@ -585,6 +594,12 @@ func (a *App) serveReanchor(w http.ResponseWriter, r *http.Request) {
 		// THE APPLIER STOPS THERE, so the operator hears of the second step from the first.
 		answer["then"] = plan.Then
 	}
+	if plan.EmailStopped {
+		answer["email_stopped"] = true
+		if plan.EmailStoppedAlready {
+			answer["email_stopped_already"] = true
+		}
+	}
 	if len(plan.GivenUp) > 0 {
 		// WHOM IT WENT PAST, as it stood when the reanchor ran: one can have come after the
 		// refusal the operator read.
@@ -607,7 +622,7 @@ func (a *App) serveOwnSnapshot(w http.ResponseWriter, r *http.Request) {
 	}
 	own, created, err := a.capacity.OwnSnapshotStatus(r.Context(), stream)
 	if err != nil {
-		reanchorRefused(w, r, "a look at this node's snapshot", stream, iam.ActorFor(caller), err)
+		reanchorRefused(w, r, "a look at this node's snapshot", stream, iam.ActorFor(caller), err, "")
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"stream": stream, "created_at": created, "own_snapshot": own})
@@ -630,17 +645,21 @@ func (a *App) serveAdoptSnapshot(w http.ResponseWriter, r *http.Request) {
 	by := iam.ActorFor(caller)
 	own, err := a.capacity.AdoptOwnSnapshot(r.Context(), engine.OwnSnapshotRequest{Stream: stream, Confirm: confirm, By: by})
 	if err != nil {
-		reanchorRefused(w, r, "the adoption of this node's snapshot", stream, by, err)
+		reanchorRefused(w, r, "the adoption of this node's snapshot", stream, by, err, "")
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"stream": stream, "own_snapshot": own})
 }
 
-// reanchorRefused answers a gesture over stream's log, a reanchor or what comes before one, that ended in err.
-func reanchorRefused(w http.ResponseWriter, r *http.Request, gesture, stream string, by iam.Actor, err error) {
+// reanchorRefused answers a gesture over stream's log, a reanchor or what comes before one, that ended in err. also is
+// what stands all the same, a sentence that opens with its full stop, or empty.
+func reanchorRefused(w http.ResponseWriter, r *http.Request, gesture, stream string, by iam.Actor, err error, also string) {
 	log.WarnContext(r.Context(), "api_reanchor_refused", "gesture", gesture, "stream", stream, "by", by.Name,
 		"operator", by.OperatorID, "error", err)
 	said, told := statelog.Tell(err)
+	if also != "" {
+		said = strings.TrimSuffix(said, ".") + also
+	}
 	switch {
 	case errors.Is(err, engine.ErrUnknownStream):
 		unknownStream(w, stream, err)
@@ -652,7 +671,7 @@ func reanchorRefused(w http.ResponseWriter, r *http.Request, gesture, stream str
 			map[string]string{"detail": fmt.Sprintf("%s for %s stopped "+
 				"on an error, and this node's log says which. Read where it "+
 				"stands with `crewlet retention reanchor -stream %s` before "+
-				"running it again", gesture, stream, stream)})
+				"running it again", gesture, stream, stream) + also})
 	}
 }
 

@@ -100,6 +100,8 @@ func TestYourAccessNamesRequestAccessOnlyToASeatOfferedIt(t *testing.T) {
 				"`request_access`. This is current",
 			refused + "ask for that one permission with request_access: `integration` is `aws`, `permission` is a managed policy's " +
 				"ARN, such as `arn:aws:iam::aws:policy/AmazonSQSFullAccess`.",
+			"GitHub, Agents. Ask for one with request_access: `integration` is `github`, `permission` its name here, " +
+				"and `level` `read` or `write`.",
 		}},
 		"a seat offered no request_access": {[]string{toolname.SubmitWork}, false, []string{
 			"the grant an administrator sets for you, whatever a vendor's own settings say: ask one for more in a " +

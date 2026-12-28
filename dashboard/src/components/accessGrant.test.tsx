@@ -258,7 +258,7 @@ test("a GitHub grant sets its one permission on the entity as read, and keeps th
   query.mockReturnValue({
     data: {
       seat: "ada",
-      access: "grant-github-pull-requests-write",
+      access: "grant-github-pull_requests-write",
       revision: "r1",
       fix: { ...FIX, options: [pulls] },
     },
@@ -281,10 +281,10 @@ test("a GitHub grant sets its one permission on the entity as read, and keeps th
           asker="Ada"
           askedBy="ada"
           options={[
-            { id: "grant-github-pull-requests-write", label: "Allow it" },
+            { id: "grant-github-pull_requests-write", label: "Allow it" },
             { id: "decline", label: "Not now" },
           ]}
-          recommended="grant-github-pull-requests-write"
+          recommended="grant-github-pull_requests-write"
           open={false}
           onOpenChange={() => {}}
           onAnswered={() => {}}
