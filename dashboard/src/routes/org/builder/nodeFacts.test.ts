@@ -148,7 +148,7 @@ describe("the engine's answers about a node", () => {
 describe("integrations", () => {
   test("a tool is connected when its block is present, whatever it holds", () => {
     const company = fixtureCompany();
-    expect(isConnected(company, "aws")).toBe(true);
+    expect(isConnected({ integrations: { aws: {} } }, "aws")).toBe(true);
     expect(isConnected(company, "slack")).toBe(false);
     expect(isConnected({ integrations: { jira: { enabled: false } } }, "jira")).toBe(true);
   });
@@ -208,6 +208,7 @@ describe("credentials", () => {
     doc.integrations = {
       ...doc.integrations,
       atlassian: { org_id: "acme" },
+      aws: { provisioning: { slug: "acme" } },
     };
     doc.units![0]!.roles![1]!.integrations = {
       confluence: { enabled: true },

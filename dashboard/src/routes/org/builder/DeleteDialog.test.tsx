@@ -195,6 +195,7 @@ describe("outside the chart", () => {
     doc.integrations = {
       ...doc.integrations,
       atlassian: { org_id: "acme" },
+      aws: { provisioning: { slug: "acme" } },
       slack: { enabled: true },
     };
     doc.units![0]!.roles![1] = {
@@ -235,6 +236,7 @@ describe("outside the chart", () => {
     doc.integrations = {
       ...doc.integrations,
       atlassian: { org_id: "acme" },
+      aws: { provisioning: { slug: "acme" } },
     };
     // Dev holds only the unit's tracker credential; AWS and Atlassian are
     // connected in this company all the same.
@@ -243,6 +245,10 @@ describe("outside the chart", () => {
     cleanup();
 
     const unitDoc = fixtureCompany();
+    unitDoc.integrations = {
+      ...unitDoc.integrations,
+      aws: { provisioning: { slug: "acme" } },
+    };
     unitDoc.units![1]!.mcp_env = { aws: { AWS_PROFILE: "${SALES_AWS}" } };
     open(keyedState(unitDoc), "seat:account-executive");
     expect(screen.queryByText(/its AWS IAM role/)).toBeNull();
