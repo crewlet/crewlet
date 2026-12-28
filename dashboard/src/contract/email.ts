@@ -108,7 +108,7 @@ export interface EmailSystem {
 }
 
 /** Whether a mail server outside was seen to get in. */
-export interface EmailWayIn {
+interface EmailWayIn {
   answer: EmailAnswer;
   last?: string;
   said: string;
@@ -116,7 +116,7 @@ export interface EmailWayIn {
 }
 
 /** What one more email hears of a limit (`email.May`): it goes, it waits, or it is refused. */
-export type EmailMay = "yes" | "later" | "no";
+type EmailMay = "yes" | "later" | "no";
 
 /** How much of one limit on emails is used up. */
 export interface EmailRoom {
