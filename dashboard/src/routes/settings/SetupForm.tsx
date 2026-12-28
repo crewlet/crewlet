@@ -107,6 +107,7 @@ import { AddIdentity } from "~/components/growth/SetupSteps.tsx";
 import { useNarrowerThan } from "~/lib/useNarrowerThan.ts";
 import { SERVICE_NAMES } from "~/lib/services.ts";
 import { useWaiting } from "~/lib/waiting.ts";
+import type { ConnectionTo } from "./integrations/address.ts";
 
 /** What the engine answers a submission with. */
 interface Submitted {
@@ -525,9 +526,10 @@ export function SetupForm({
   stepsOpen,
   onStepsOpen,
   rotate,
-  ofModule,
+  to,
   onClose,
   onDone,
+  onKeyMade = onDone,
 }: {
   /**
    * The surfaces this tool is made of. Usually one; Atlassian is three,
@@ -560,10 +562,10 @@ export function SetupForm({
    */
   rotate?: string;
   /**
-   * The installed module the connection being made is to, where its name is not
-   * the module's: until it is made, the engine is told which on every request.
+   * What the connection being made is to, where its name doesn't say it: until it
+   * is made, the engine is told on every request.
    */
-  ofModule?: string;
+  to?: ConnectionTo;
   onClose: () => void;
   /**
    * The write landed. A returned promise is the wait for the page's readings
@@ -571,6 +573,11 @@ export function SetupForm({
    * never redraws from a reading that predates the write.
    */
   onDone: () => void | Promise<void>;
+  /**
+   * A key a block needs was made as the form opened (`mint_first`), and nothing is
+   * saved yet: read the form again. `onDone` where a write ends nothing.
+   */
+  onKeyMade?: () => void | Promise<void>;
 }) {
   const waiting = useWaiting();
   const toast = useToast();
@@ -778,9 +785,9 @@ export function SetupForm({
     [sections, ownBy],
   );
   const refresh = useCallback(async () => {
-    await onDone();
-  }, [onDone]);
-  const mintFailed = useMintFirst(minting, refresh);
+    await onKeyMade();
+  }, [onKeyMade]);
+  const mintFailed = useMintFirst(minting, refresh, to);
   const grouped = useMemo(
     () =>
       sections
@@ -1259,7 +1266,7 @@ export function SetupForm({
           "POST",
           `/setup/integrations/${pathSegment(section.tool.key)}/inputs`,
           {
-            query: { module: ofModule },
+            ...(to ? { query: to } : {}),
             body: { ...body, ...(section.seat ? { seat: section.seat } : {}) },
           },
         );
@@ -1955,6 +1962,7 @@ export function SetupForm({
             field={r.field}
             view={shown}
             typed={typedIn(section, shown.drawn_from ?? [])}
+            to={to}
             onRefused={(field, said) => {
               const at = own.find((o) => o.field === field);
               if (at) setFieldErrors((was) => ({ ...was, [valueKey(section, at)]: said }));
@@ -2046,7 +2054,7 @@ export function SetupForm({
         "POST",
         `/setup/integrations/${pathSegment(section.tool.key)}/verify`,
         {
-          query: { module: ofModule },
+          ...(to ? { query: to } : {}),
           body: {
             field: r.field,
             value,

@@ -173,7 +173,7 @@ Chat is the human↔agent surface (DMs, channels, escalations) and where the DAC
 ```yaml
 chat:
   backend: chatlet   # the default — the engine is the chat system
-# backend: vendor    # Slack
+# backend: vendor    # Slack, or a module that is a chat
 # backend: none      # no chat at all
 ```
 
@@ -210,7 +210,7 @@ units:
 The name is an **address**, not a rendering of one: write `engineering`, never
 `#engineering` and never a vendor's opaque id. The engine opens that room with every seat in the unit's subtree as a member and hands the name to the agents to type into their tools.
 
-The founder's policy (how long messages are kept, whether new channels are private, when a working seat shows it (`typing_status`)) is the optional `chat.chatlet` block in
+The founder's policy (how long messages are kept, whether new channels are private) is the optional `chat.chatlet` block in
 [Configuration § Chat](configuration.md#chat). The default keeps messages for a year; `0` keeps them for ever, and chat is the highest-volume thing the engine stores, so read
 [Retention](../guides/retention.md) first. How much of a thread a woken seat is shown is not in it: the engine decides that once for every chat surface (see
 [the thread a turn was woken in](../concepts/agent-runtime.md#the-thread-a-turn-was-woken-in)).
@@ -232,6 +232,10 @@ Clicking through [api.slack.com/apps](https://api.slack.com/apps) per agent stil
 
 Details (scopes, Events API, thread routing, the working-status indicator):
 [Slack integration](../integrations/slack.md).
+
+### Option C: another chat, from a module
+
+An installed module can be the company's chat, in the place of Slack. The question before its install says whether it is one: see [Configuration § A chat from a module](configuration.md#a-chat-from-a-module).
 
 ---
 

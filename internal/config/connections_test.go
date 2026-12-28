@@ -861,7 +861,7 @@ func TestAConnectionsNameHasToSuitItsTools(t *testing.T) {
 		{"stripey", "stripe", "Take a name of at most 6 characters"},
 	} {
 		var says string
-		for _, p := range config.Problems(c.CanConnect(tc.name, tc.installed)) {
+		for _, p := range config.Problems(c.CanConnect(tc.name, config.Connection{Module: tc.installed})) {
 			says += p.Path + ": " + p.Message
 		}
 		if !strings.Contains(says, tc.says) || (says == "") != (tc.says == "") {
@@ -907,7 +907,7 @@ func TestAConnectionsNameIsJudgedBeforeItsForm(t *testing.T) {
 		{"stripe_us", "stirpe", "integrations.stripe_us.module", "no module is installed under modules.stirpe"},
 	} {
 		var at, says string
-		for _, p := range config.Problems(c.CanConnect(tc.name, tc.installed)) {
+		for _, p := range config.Problems(c.CanConnect(tc.name, config.Connection{Module: tc.installed})) {
 			at, says = at+p.Path, says+p.Message
 		}
 		if at != tc.at || !strings.Contains(says, tc.says) || (says == "") != (tc.says == "") {
@@ -927,7 +927,7 @@ func TestAConnectionsNameIsNoOtherPages(t *testing.T) {
 		if got := config.IsConnectionName(name); got != want {
 			t.Errorf("%q is a connection's name: %v, want %v", name, got, want)
 		}
-		if err := c.CanConnect(name, "stripe"); (err == nil) != want {
+		if err := c.CanConnect(name, config.Connection{Module: "stripe"}); (err == nil) != want {
 			t.Errorf("a module is connected as %q: %v, want that to be %v", name, err, want)
 		}
 	}

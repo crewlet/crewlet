@@ -13,6 +13,7 @@ import (
 	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/module/connection"
 	"github.com/crewlet/crewlet/internal/module/moduletest"
+	"github.com/crewlet/crewlet/internal/seataccess"
 	"github.com/crewlet/crewlet/internal/setup"
 )
 
@@ -43,7 +44,13 @@ func runs(t *testing.T, e *Engine, integrations, definition string) {
 // revised is the revision [runs] puts the node on.
 func revised(t *testing.T, e *Engine, integrations, definition string) *Company {
 	t.Helper()
-	cfg, err := config.ParseCompanyDocument([]byte("name: Acme\n" + moduletest.Installed + integrations))
+	return revisedWith(t, e, moduletest.Installed, integrations, definition)
+}
+
+// revisedWith is [revised] with the module that installed names.
+func revisedWith(t *testing.T, e *Engine, installed, integrations, definition string) *Company {
+	t.Helper()
+	cfg, err := config.ParseCompanyDocument([]byte("name: Acme\n" + installed + integrations))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -254,6 +261,103 @@ func TestAConnectionsSenderOutlivesARevision(t *testing.T) {
 	runs(t, e, "", moduletest.Desk)
 	if _, err := e.connection("desk"); err == nil || len(e.connections.senders) != 0 {
 		t.Errorf("a connection that left is still there (%v), with %d senders", err, len(e.connections.senders))
+	}
+}
+
+// A PRODUCT'S REQUESTS REST ON ITS MODULE'S SENDER, which holds what was fetched for all of
+// them. One made for another package, or for another connection, is not signed with again.
+func TestAProductsSenderRestsOnItsModules(t *testing.T) {
+	t.Parallel()
+	e, _ := sealingEngine(t, "https://jira.example.com")
+	new(standInHost).on(e)
+	connected := func(adsAt string) string {
+		return `integrations:
+  suite: {settings: {account: acme, key: k}}
+  suite_eu: {module: suite, settings: {account: acme-eu, key: k}}
+  suite_mail: {base: suite, settings: {domain: acme.example}}
+  suite_ads: {base: ` + adsAt + "}\n"
+	}
+	senders := func(integrations, definition string) map[string]sender {
+		t.Helper()
+		e.epoch.current.Store(revisedWith(t, e, moduletest.InstalledSuite, integrations, definition))
+		out := map[string]sender{}
+		// THE PRODUCTS FIRST, as a turn of an agent's may be the first that needs one.
+		for _, name := range []string{"suite_mail", "suite_ads", "suite", "suite_eu"} {
+			c, err := e.connection(name)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if out[name], err = e.moduleSender(c); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return out
+	}
+	first := senders(connected("suite"), moduletest.Suite())
+	if own := first["suite"].caller; first["suite_mail"].base != own || first["suite_ads"].base != own || first["suite"].base != nil {
+		t.Errorf("the products rest on %p and %p, and their module's sender is %p", first["suite_mail"].base, first["suite_ads"].base, own)
+	}
+	if first["suite_mail"].asker == nil || first["suite_ads"].asker != nil {
+		t.Error("a program is asked for the product that has no part in it, or not for the one that has")
+	}
+	moved := senders(connected("suite_eu"), moduletest.Suite())
+	if moved["suite_mail"] != first["suite_mail"] || moved["suite"] != first["suite"] {
+		t.Error("a revision that changed another product made new senders")
+	}
+	if moved["suite_ads"] == first["suite_ads"] || moved["suite_ads"].base != moved["suite_eu"].caller {
+		t.Error("a product that rests on another connection now signs with the last one's")
+	}
+	next := senders(connected("suite_eu"), strings.Replace(moduletest.Suite(), "The company's account at Acme", "The company's one account at Acme", 1))
+	if next["suite_mail"] == moved["suite_mail"] || next["suite_mail"].base != next["suite"].caller || next["suite"] == moved["suite"] {
+		t.Error("after another package came a product still rests on the last one's sender")
+	}
+}
+
+// A PRODUCT'S PASS RUNS BESIDE NO OTHER OF ITS MODULE'S, since both may change one account
+// of an agent's, and it learns from the ledger who has one at the others.
+func TestAProductsPassIsHeldWithItsModules(t *testing.T) {
+	t.Parallel()
+	e, _ := sealingEngine(t, "https://jira.example.com")
+	new(standInHost).on(e)
+	company := func(domain string) *Company {
+		t.Helper()
+		return revisedWith(t, e, moduletest.InstalledSuite, `integrations:
+  suite: {settings: {account: acme, key: k}}
+  suite_eu: {module: suite, settings: {account: acme-eu, key: k}}
+  suite_mail: {base: suite, settings: {domain: `+domain+`}}
+  suite_ads: {base: suite}
+`, moduletest.Suite())
+	}
+	e.epoch.current.Store(company("acme.example"))
+	r := e.newSetupRunner()
+	_, release, held, err := r.Hold(t.Context(), "suite_mail")
+	if err != nil || !held {
+		t.Fatalf("nobody holds it, and it is held: %t (%v)", held, err)
+	}
+	for name, want := range map[integration.Kind]bool{"suite": false, "suite_ads": false, "suite_eu": true} {
+		if _, free, held, err := r.Hold(t.Context(), name); held != want || err != nil {
+			t.Errorf("%s beside it is held: %t, want %t (%v)", name, held, want, err)
+		} else if held {
+			free()
+		}
+	}
+	release()
+
+	ledger, err := e.SeatAccessLedger()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := ledger.Put(t.Context(), seataccess.Record{Kind: "suite_ads", Handle: "ada", Account: &seataccess.Account{ID: "acc-1"}}); err != nil {
+		t.Fatal(err)
+	}
+	for name, c := range map[string]*Company{"as it runs": e.Company(), "as a change would have it": company("acme.test")} {
+		reads, err := e.readsOf("suite_mail", c.Config)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got, err := reads.Records(t.Context(), "suite_ads"); err != nil || got["ada"].Account == nil || got["ada"].Account.ID != "acc-1" {
+			t.Errorf("%s: at the other product it finds %+v (%v)", name, got, err)
+		}
 	}
 }
 

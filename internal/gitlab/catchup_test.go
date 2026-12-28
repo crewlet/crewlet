@@ -153,7 +153,7 @@ func TestTheCatchUpsCallsOnAGroupHook(t *testing.T) {
 	if none, err := c.OwnHooks(t.Context(), 7, nil, "crewlet", ""); none != nil || err != nil {
 		t.Fatalf("with no base, OwnHooks = %+v, %v, want none", none, err)
 	}
-	if err := c.ResendHookEvent(t.Context(), hooks[0], 55); err != nil {
+	if err := c.ResendHookEvent(t.Context(), hooks[0], "55"); err != nil {
 		t.Fatalf("ResendHookEvent: %v", err)
 	}
 	if err := c.TestHook(t.Context(), hooks[0]); err != nil {
@@ -171,7 +171,7 @@ func TestTheCatchUpsCallsOnAGroupHook(t *testing.T) {
 // A RESEND GITLAB REFUSES FOR ITS RATE LIMIT SAYS SO, with the wait named.
 func TestARateLimitedResendNamesItsWait(t *testing.T) {
 	t.Parallel()
-	err := against(t, &hookLog{limit: "30"}).ResendHookEvent(t.Context(), groupHook, 1)
+	err := against(t, &hookLog{limit: "30"}).ResendHookEvent(t.Context(), groupHook, "1")
 	var refused *gitlab.APIError
 	if !errors.As(err, &refused) || !refused.RateLimited() || refused.RetryAfter != 30*time.Second {
 		t.Fatalf("a 429 read as %v, want a rate limit naming thirty seconds", err)

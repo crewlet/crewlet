@@ -27,6 +27,7 @@ import (
 	"github.com/crewlet/crewlet/internal/module/call"
 	"github.com/crewlet/crewlet/internal/module/host"
 	"github.com/crewlet/crewlet/internal/module/host/protocol"
+	"github.com/crewlet/crewlet/internal/module/moduletest"
 )
 
 const api = "https://api.meter.example.com"
@@ -90,6 +91,12 @@ func benchOf(t *testing.T, file []byte) *bench {
 	if err != nil {
 		t.Fatal(err)
 	}
+	return benchFor(t, d)
+}
+
+// benchFor is a bench of d, whose connection rests on another one where d is a product's.
+func benchFor(t *testing.T, d *module.Definition) *bench {
+	t.Helper()
 	b := &bench{program: asktest.Program{}, given: func(string) (Access, error) { return Access{}, nil }, stored: map[string]any{
 		"company.region": "eu", "company.admin_key": "the-key-of-the-company", "company.org": "acme",
 		"agent.name of ada": "Ada", "agent.token of ada": "the-token-of-ada",
@@ -106,9 +113,19 @@ func benchOf(t *testing.T, file []byte) *bench {
 		v, ok := b.stored[place]
 		return v, ok, nil
 	}
-	sender, err := call.New(call.Options{Definition: d, Connection: "meter_eu", Stored: read,
-		NotYet: func(context.Context, string) (bool, error) { return b.settling, nil },
-		HTTP:   &http.Client{Transport: line{bench: b, to: httpxtest.InProcess(t, b).Transport}}})
+	way := &http.Client{Transport: line{bench: b, to: httpxtest.InProcess(t, b).Transport}}
+	var under *call.Caller
+	if d.Base != nil {
+		var err error
+		if under, err = call.New(call.Options{Definition: d.Base, Connection: "under", HTTP: way,
+			Stored: func(ctx context.Context, _, place string) (any, bool, error) {
+				return read(ctx, "", "base."+strings.TrimPrefix(place, "company."))
+			}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	sender, err := call.New(call.Options{Definition: d, Connection: "meter_eu", Stored: read, Base: under, HTTP: way,
+		NotYet: func(context.Context, string) (bool, error) { return b.settling, nil }})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -221,7 +238,7 @@ func TestAQuestionSaysEveryAnswerAndNoSecret(t *testing.T) {
 		t.Fatal(err)
 	}
 	same(t, "a tool's question", asked, `{"do":"tool",`+minute+base+`,"tool":"usage","args":{"month":"2026-11"},
-		"agent":{"handle":"ada","name":"Ada","settings":{"token":true}}}`)
+		"agent":{"handle":"ada","name":"Ada","short":"ada-fdee43","settings":{"token":true}}}`)
 	if _, err := b.company(t, nil, note(CompanyAnswer{})); err != nil {
 		t.Fatal(err)
 	}
@@ -250,7 +267,45 @@ func TestAQuestionSaysEveryAnswerAndNoSecret(t *testing.T) {
 	}
 	same(t, "a question before anybody answered", asked, `{"do":"tool","now":"2026-12-27T05:00:00Z",`+minute+`
 		"module":{"name":"meter","version":"0.2.0"},"connection":"meter_eu","company":{"region":"eu","region.host":"eu"},
-		"tool":"usage","args":{"month":"2026-11"},"agent":{"handle":"ada","name":"Ada","settings":{}}}`)
+		"tool":"usage","args":{"month":"2026-11"},"agent":{"handle":"ada","name":"Ada","short":"ada-fdee43","settings":{}}}`)
+}
+
+// TestAProgramIsToldWhatAVendorIsToTrust holds that a key the engine made is told by what
+// it shows of itself, and the key only by that there is one.
+func TestAProgramIsToldWhatAVendorIsToTrust(t *testing.T) {
+	b := benchOf(t, []byte(moduletest.Cloud))
+	b.stored = map[string]any{"agent.name of ada": "Ada", "company.slug": "acme", "company.region": "eu-1", "company.anchor": "acme:42:anchor/ab1"}
+	for place, m := range map[string]module.Make{"company.authority": module.MakeAuthority, "company.key": module.MakeES256} {
+		secret, err := m.New(time.Now())
+		if err != nil {
+			t.Fatal(err)
+		}
+		b.stored[place] = secret
+	}
+	var raw json.RawMessage
+	if _, err := b.tool(t, "explain", func(_ context.Context, q asktest.Question) (any, error) { raw = q.Raw; return ToolAnswer{}, nil }); err != nil {
+		t.Fatal(err)
+	}
+	var asked struct{ Company map[string]any }
+	if err := json.Unmarshal(raw, &asked); err != nil {
+		t.Fatal(err)
+	}
+	certificate, err := module.MakeAuthority.Public(b.stored["company.authority"].(string), "certificate")
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := asked.Company
+	if c["authority"] != true || c["key"] != true || c["authority.certificate"] != certificate || c["anchor.account"] != "42" || strings.Contains(string(raw), "PRIVATE") {
+		t.Errorf("a program is told %v", c)
+	}
+	for _, name := range module.MakeES256.Publics() {
+		if text, _ := c["key."+name].(string); text == "" {
+			t.Errorf("a program is not told the key's %s", name)
+		}
+	}
+	if _, told := c["anchor.profile"]; told {
+		t.Error("a program is told a part that the text has not")
+	}
 }
 
 // TestAStoreThatIsAwayAsksNothing holds that a program is never told that something is
@@ -580,6 +635,18 @@ func TestARequestIsSignedForWhoTheQuestionIsAbout(t *testing.T) {
 	}
 }
 
+// What a program says a request is signed for reaches what signs it.
+func TestARequestIsSignedForWhatTheProgramSays(t *testing.T) {
+	b := newBench(t, "  session:\n    headers", "  team:\n    where: {team: \"[a-z]+\"}\n    headers: {Authorization: \"Bearer {agent.token} for {request.team}\"}\n  session:\n    headers")
+	_, err := b.tool(t, "usage", func(ctx context.Context, q asktest.Question) (any, error) {
+		_, err := q.Send(ctx, protocol.Request{Method: "GET", URL: api + "/v1/me", As: "team", Where: map[string]string{"team": "core"}})
+		return ToolAnswer{}, err
+	})
+	if got := b.requests(); err != nil || got != "GET "+api+"/v1/me Bearer the-token-of-ada for core" {
+		t.Errorf("the vendor got %q, %v", got, err)
+	}
+}
+
 // TestASecretIsSealedBeforeTheProgramReadsOn holds that a credential the vendor gives
 // once is kept whatever becomes of the run, that the program never holds it, and that
 // the run's next request is signed with it.
@@ -647,6 +714,40 @@ func TestASecretIsSealedBeforeTheProgramReadsOn(t *testing.T) {
 				t.Errorf("the engine kept %v", sealed.what)
 			}
 		})
+	}
+}
+
+// cutOff runs a program for somebody who is gone by the time that it has answered.
+type cutOff struct {
+	Runner
+	gone context.CancelFunc
+}
+
+func (c cutOff) Run(ctx context.Context, p host.Program, question json.RawMessage, calls protocol.Calls) (json.RawMessage, error) {
+	defer c.gone()
+	return c.Runner.Run(ctx, p, question, calls)
+}
+
+// TestWhatAnAnswerSaysIsKeptForSomebodyWhoIsGone holds that the ids of what the program made
+// at the vendor are sealed once it has said them, whatever became of whoever asked: nobody
+// would find it there again without them.
+func TestWhatAnAnswerSaysIsKeptForSomebodyWhoIsGone(t *testing.T) {
+	for do, ask := range map[Do]func(ctx context.Context, b *bench, keep Keeper) error{
+		DoCompany: func(ctx context.Context, b *bench, keep Keeper) error { return second(b.Company(ctx, keep)) },
+		DoWebhook: func(ctx context.Context, b *bench, keep Keeper) error {
+			return second(b.KeepWebhook(ctx, address, keep))
+		},
+	} {
+		b, sealed := newBench(t), &vault{}
+		ctx, cancel := context.WithCancel(t.Context())
+		b.Runner = cutOff{b.Runner, cancel}
+		b.answering(do, `{"keep":{"org":"acme inc"}}`, nil)
+		err := ask(ctx, b, func(ctx context.Context, agent, name, value string) error {
+			return errors.Join(ctx.Err(), sealed.keep(ctx, agent, name, value))
+		})
+		if err != nil || ctx.Err() == nil || sealed.what["/org"] != "acme inc" {
+			t.Errorf("%s: the engine kept %v, and it came to %v", do, sealed.what, err)
+		}
 	}
 }
 

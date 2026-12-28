@@ -31,6 +31,7 @@ import (
 // lead's; Lee is who gets what nobody owns.
 type moduleRig struct {
 	*harness
+	name    string // of the connection
 	coord   *coordmemory.Fleet
 	setting error // what reading a setting fails with
 	follows error // what reading who follows fails with
@@ -90,15 +91,21 @@ func newModuleRigIn(t *testing.T, o *org.Organization, replace ...string) *modul
 		}
 		raw = []byte(strings.Replace(string(raw), replace[i], replace[i+1], 1))
 	}
-	d, err := module.Parse(raw)
+	return moduleRigOf(t, o, "tracker", raw)
+}
+
+// moduleRigOf is the rig whose connection has this name and module.
+func moduleRigOf(t *testing.T, o *org.Organization, name string, file []byte) *moduleRig {
+	t.Helper()
+	d, err := module.Parse(file)
 	if err != nil {
 		t.Fatal(err)
 	}
-	o.PeopleApps = map[string]org.PeopleApp{"tracker": {Title: d.Title, IgnoreCase: d.People.IgnoreCase}}
+	o.PeopleApps = map[string]org.PeopleApp{name: {Title: d.Title, IgnoreCase: d.People.IgnoreCase}}
 	o.Normalize()
-	m := &moduleRig{coord: coordmemory.NewFleet()}
+	m := &moduleRig{name: name, coord: coordmemory.NewFleet()}
 	parser, prompt, err := notify.NewModule(notify.ModuleOptions{
-		Connection: "tracker", Definition: d, Follows: m, Counter: m, Claims: m, Org: o,
+		Connection: name, Definition: d, Follows: m, Counter: m, Claims: m, Org: o,
 		Setting: func(_ context.Context, place string) (string, bool, error) {
 			return "engineering-lead", place == "company.triage", m.setting
 		},
@@ -112,15 +119,15 @@ func newModuleRigIn(t *testing.T, o *org.Organization, replace ...string) *modul
 	})
 	m.reg = notify.NewRegistry(o, nil)
 	m.reg.ReconcileHumanContacts(o, env(nil), notify.Standing{})
-	m.reg.SetAccounts(trackerAccounts)
+	m.reg.SetAccounts(notify.Accounts{name: moduleAccounts})
 	return m
 }
 
-var trackerAccounts = notify.Accounts{"tracker": {
+var moduleAccounts = map[string]notify.Account{
 	"backend-engineer": {IDs: []string{"u-ana", "ana"}, Name: "ana"},
 	"engineering-lead": {IDs: []string{"u-lee", "lee"}, Name: "lee"},
 	"new-seat":         {IDs: []string{"u-cy", "cy"}, Name: "cy"},
-}}
+}
 
 // newAppsRig is the rig where each agent is an app with an address of its own, beside the
 // company's, but for a third agent, Cy.
@@ -156,7 +163,7 @@ func (m *moduleRig) sendTo(t *testing.T, agent, event, body string) (map[string]
 	ev := events.New(types.RawWebhook{
 		Handle: agent, BodyRaw: []byte(body), Headers: map[string]string{"X-Tracker-Delivery": event},
 	}, events.NewTrace())
-	ev.Source, ev.Timestamp = "tracker", t0
+	ev.Source, ev.Timestamp = m.name, t0
 	result := m.svc.Handle(t.Context(), ev)
 
 	woke := map[string]*types.ExternalNotification{}
@@ -661,5 +668,79 @@ func TestAnEventForTheEngineAloneWakesNobody(t *testing.T) {
 		BodyRaw: []byte(`{"id": "2", "type": "comment", "text": "@ana look", "writer": "u-x", ` + change + `}`)}, registry(t))
 	if deferred, ok := errors.AsType[*notify.Deferral](err); !ok || deferred.Reason != notify.DeferUnreadAccounts {
 		t.Errorf("a comment before the accounts are read answers %v", err)
+	}
+}
+
+// A MESSAGE IN THE COMPANY'S CHAT IS ONE OF ANY CHAT'S: it is found again where that reads
+// it, for the indicator, for the thread before it and for the run that is at work there,
+// which is handed it as its writer's words.
+//
+// Mutations: state it as something that happened; leave the connection out of what it came
+// by; answer a direct message under the thread of another.
+func TestAChatMessageOfAModuleIsOneOfAnyChats(t *testing.T) {
+	m := moduleRigOf(t, company(), "team_talk", []byte(moduletest.Lounge))
+	said := func(id, more string) string {
+		return fmt.Sprintf(`{"id":%q,"from":"u-x","text":"Look at this.","named":["u-ana"],"message":"2.5",%s}`, id, more)
+	}
+	for _, c := range []struct {
+		name, body          string
+		place               notify.Conversation
+		under               string // the thread that has something to read back
+		conversation, batch string
+		kind                string
+	}{
+		{"a reply", said("e-1", `"type":"message","channel":"C-1","thread":"2.0"`),
+			notify.Conversation{Channel: "C-1", Thread: "2.0"}, "2.0", "C-1:2.0", "C-1:2.0", ""},
+		{"one that stands alone", said("e-2", `"type":"message","channel":"C-1"`),
+			notify.Conversation{Channel: "C-1", Thread: "2.5"}, "", "C-1:2.5", "C-1:2.5", ""},
+		{"a direct one", said("e-3", `"direct":true,"to":"u-ana","channel":"D-1"`),
+			notify.Conversation{Channel: "D-1", Thread: "2.5"}, "", "D-1", "D-1", "dm"},
+		{"a direct one's reply", said("e-4", `"direct":true,"to":"u-ana","channel":"D-1","thread":"2.0"`),
+			notify.Conversation{Channel: "D-1", Thread: "2.0"}, "2.0", "D-1", "D-1:2.0", "dm"},
+	} {
+		woke, _ := m.send(t, c.body)
+		wantWoken(t, c.name, woke, "backend-engineer")
+		n := woke["backend-engineer"]
+		if !n.Addressed || n.Comment == nil || n.Happened != nil {
+			t.Errorf("%s: it is addressed %v, declared %+v and happened as %+v; want its writer's words, which wait for an answer",
+				c.name, n.Addressed, n.Comment, n.Happened)
+		}
+		place, ok := notify.ConversationOf(n.Metadata, "team_talk")
+		if !ok || place != c.place {
+			t.Errorf("%s: an answer goes to %+v (%v), want %+v", c.name, place, ok, c.place)
+		}
+		under, ok := notify.ThreadOf(n.Metadata)
+		if want := (notify.Thread{Backend: "team_talk", Channel: c.place.Channel, Root: c.under}); ok != (c.under != "") || ok && under != want {
+			t.Errorf("%s: before it stands %+v (%v), want %+v", c.name, under, ok, want)
+		}
+		for key, want := range map[string]string{
+			notify.ConversationField: "team_talk:" + c.conversation, notify.PartitionField: "team_talk:" + c.batch,
+			notify.MessageIDField: "2.5", notify.ChannelKindField: c.kind, notify.ActorField: "u-x",
+			notify.BodySourceField: string(provenance.SourceChatThread),
+		} {
+			if got := n.Metadata[key]; got != want {
+				t.Errorf("%s: its %s is %q, want %q", c.name, key, got, want)
+			}
+		}
+	}
+
+	woke, _ := m.send(t, `{"id":"e-5","from":"u-x","direct":true,"to":"u-ana","channel":"D-1","message":"3.0"}`)
+	wantWoken(t, "one without words", woke, "backend-engineer")
+	if n := woke["backend-engineer"]; n.Comment != nil || n.Happened == nil || n.Happened.Did != "Somebody wrote to you" {
+		t.Errorf("one without words is declared %+v, and happened as %+v", n.Comment, n.Happened)
+	}
+	woke, _ = m.send(t, `{"id":"e-6","from":"u-x","type":"message","text":"and this","channel":"C-1","message":"2.9","thread":"2.0"}`)
+	wantWoken(t, "a later message of a thread that ana was named in", woke, "backend-engineer")
+	if n := woke["backend-engineer"]; n.Addressed || n.Metadata[notify.ConversationField] != "team_talk:C-1:2.0" {
+		t.Errorf("it is addressed %v in %q", n.Addressed, n.Metadata[notify.ConversationField])
+	}
+
+	edits := strings.Replace(moduletest.Lounge, "      text: text\n      chat: {channel: channel, message: message, thread: thread}\n",
+		"      text: text\n      whole: true\n      chat: {channel: channel, message: message, thread: thread}\n", 1)
+	m = moduleRigOf(t, company(), "team_talk", []byte(edits))
+	woke, _ = m.send(t, said("e-1", `"type":"message","channel":"C-1"`))
+	wantWoken(t, "a message whose whole text came again", woke, "backend-engineer")
+	if n := woke["backend-engineer"]; n.Comment != nil || n.Happened == nil {
+		t.Errorf("an edit is declared %+v, and happened as %+v", n.Comment, n.Happened)
 	}
 }

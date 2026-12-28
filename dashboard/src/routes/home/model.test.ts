@@ -28,6 +28,7 @@ import {
   scheduleVerb,
   sentenceText,
   statusSentence,
+  surfaceName,
   inProgressParts,
   joinParts,
   troubleParts,
@@ -462,4 +463,14 @@ test("Home's window opens on the company's midnight of its first day", () => {
   expect(new Date(rangeSince(rangeOf("30d"), now, "")).toISOString()).toBe(
     "2026-08-24T00:00:00.000Z",
   );
+});
+
+// A CHAT IS NAMED AS ITS OWN PEOPLE CALL IT: an installed one's connection may be called
+// anything, and the engine tells its title of the chat the company is on.
+test("a task says the chat it came from by its title", () => {
+  const lounge = { name: "team_talk", title: "Acme Lounge" };
+  expect(surfaceName("team_talk", lounge)).toBe("Acme Lounge");
+  expect(surfaceName("slack", lounge)).toBe("Slack");
+  expect(surfaceName("team_talk", null)).toBe("Team talk");
+  expect(surfaceName("chatlet", null)).toBe("Chatlet");
 });

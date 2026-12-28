@@ -16,8 +16,6 @@ decision.EvidenceKind turn
 decision.EvidenceKind url
 decision.Inform.channel
 decision.Inform.surface
-decision.InformSurface chat
-decision.InformSurface slack
 decision.Option.detail
 decision.Option.id
 decision.Option.label

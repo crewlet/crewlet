@@ -16,34 +16,62 @@ import (
 	"github.com/crewlet/crewlet/internal/words"
 )
 
-// What the agent is told of a step or a plan it may not go on with yet, as the
-// answer of its own call.
+// What the agent is told of what it may not go on with yet, as the answer of its own
+// call: said of a step or a plan ([sayOfStep], [sayOfPlan]), or of a question of its own
+// ([sayOfQuestions]).
 const (
 	endTurn = "END YOUR TURN NOW: stop working and do not call `" + toolname.SubmitWork + "`. "
 
-	sayStepPut = "This was not done: a person has to allow it first, and is asked as this run ends. Commit and " +
-		"push your work in progress, then " + endTurn + "Their answer arrives as your next prompt.\n" +
-		"Until then do not reach the same result another way. If you are a subagent, stop here and report this " +
-		"to the agent that started you."
-
-	sayPlanPut = "Your plan is recorded, and is put to a person as this run ends. " + endTurn +
-		"Their answer arrives as your next prompt: carry the plan out only once they approve it."
-
-	sayWaitsAlready = "This was not done: it is waiting for a person's answer already. " + endTurn +
-		"Their answer arrives as your next prompt."
-
-	sayWaitsOnAnother = "This was not done: a person has to allow it first, and this run is already waiting on an " +
-		"answer to another question. One answer carries it on, so it asks one question at a time. " + endTurn +
-		"Try this again once the run carries on."
-
-	sayNotAsked = "This was not done: a person has to allow it first, and the question could not be recorded, so " +
-		"nobody was asked. Try it again."
+	nextPrompt = "Their answer arrives as your next prompt."
 
 	sayUnread = "This was not done: a person has to allow it first, and the engine could not read what to ask " +
 		"them. Go on without it, and say in your report that it was left out."
 
 	sayEnded = "This run is no longer running, so nobody can be asked here and this was not done. End your turn."
 )
+
+// sayings is what the agent is told of one kind of prompt: that it was put to a person,
+// that it waits already, that another question does, and that nobody was asked.
+type sayings struct{ put, waitsAlready, waitsOnAnother, notAsked string }
+
+var (
+	sayOfStep = sayings{
+		put: "This was not done: a person has to allow it first, and is asked as this run ends. Commit and " +
+			"push your work in progress, then " + endTurn + nextPrompt + "\n" +
+			"Until then do not reach the same result another way. If you are a subagent, stop here and report this " +
+			"to the agent that started you.",
+		waitsAlready: "This was not done: it is waiting for a person's answer already. " + endTurn + nextPrompt,
+		waitsOnAnother: "This was not done: a person has to allow it first, and this run is already waiting on an " +
+			"answer to another question. One answer carries it on, so it asks one question at a time. " + endTurn +
+			"Try this again once the run carries on.",
+		notAsked: "This was not done: a person has to allow it first, and the question could not be recorded, so " +
+			"nobody was asked. Try it again.",
+	}
+	sayOfPlan = sayings{
+		put: "Your plan is recorded, and is put to a person as this run ends. " + endTurn +
+			"Their answer arrives as your next prompt: carry the plan out only once they approve it.",
+		waitsAlready: sayOfStep.waitsAlready, waitsOnAnother: sayOfStep.waitsOnAnother, notAsked: sayOfStep.notAsked,
+	}
+	sayOfQuestions = sayings{
+		put: "What you asked is recorded, and is put to a person as this run ends. Commit and push your work in " +
+			"progress, then " + endTurn + nextPrompt,
+		waitsAlready: "This is waiting for a person's answer already. " + endTurn + nextPrompt,
+		waitsOnAnother: "This was not asked: this run is already waiting on an answer to another question. " + endTurn +
+			"If you still need to know, ask again once the run carries on.",
+		notAsked: "This could not be recorded, so nobody was asked. Ask it again.",
+	}
+)
+
+// said is what the agent is told of a prompt of kind.
+func said(kind sandbox.PromptKind) sayings {
+	switch kind {
+	case sandbox.PromptPlan:
+		return sayOfPlan
+	case sandbox.PromptQuestions:
+		return sayOfQuestions
+	}
+	return sayOfStep
+}
 
 // The bounds of what a person reads of a step.
 const (
@@ -59,12 +87,25 @@ const (
 	inlineBytes = 120
 )
 
-// word is asked as a person is asked it: the question, and what they read beside it.
-// refusal is what the agent is told instead of a plan nobody can be shown.
-func (a Asker) word(asked sandbox.PromptAsked) (question, beside, refusal string) {
-	if asked.Kind == sandbox.PromptPlan {
-		return a.wordPlan(asked)
+// word is asked as a person is asked it: the question, what they read beside it, and
+// the choice it is, evidence being what its run is about. refusal is what the agent is
+// told instead of a plan or a question nobody can be shown.
+func (a Asker) word(asked sandbox.PromptAsked, evidence []decision.Evidence) (ask sandbox.Ask, refusal string) {
+	switch asked.Kind {
+	case sandbox.PromptQuestions:
+		return wordQuestions(asked, evidence)
+	case sandbox.PromptPlan:
+		ask.Question, ask.Context, refusal = a.wordPlan(asked)
+	default:
+		ask.Question, ask.Context = a.wordStep(asked)
 	}
+	ask.Decision = sandbox.PromptDecision(asked.Kind, ask.Question, evidence)
+	return ask, refusal
+}
+
+// wordStep is a step as a person is asked to allow it: what it does in the question,
+// and the whole of it beside.
+func (a Asker) wordStep(asked sandbox.PromptAsked) (question, beside string) {
 	var phrasings []string
 	if on := redact.Secrets(strings.TrimSpace(asked.On)); asked.Act != "" && inline(on) {
 		phrasings = append(phrasings, fmt.Sprintf("May %s %s `%s`?", a.Seat, asked.Act, on))
@@ -74,7 +115,7 @@ func (a Asker) word(asked sandbox.PromptAsked) (question, beside, refusal string
 	}
 	question = decision.FittingQuestion(append(phrasings, fmt.Sprintf("May %s take the step below?", a.Seat),
 		"May this agent take the step below?")...)
-	return question, a.besideStep(asked), ""
+	return question, a.besideStep(asked)
 }
 
 // wordPlan is a plan as a person is asked to approve it: the plan itself beside the

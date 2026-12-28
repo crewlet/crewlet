@@ -1,6 +1,7 @@
 package catalog
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -20,6 +21,7 @@ import (
 	"github.com/crewlet/crewlet/internal/assistant/exec"
 	"github.com/crewlet/crewlet/internal/assistant/proposal"
 	"github.com/crewlet/crewlet/internal/assistant/wire"
+	"github.com/crewlet/crewlet/internal/decision"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/period"
 	"github.com/crewlet/crewlet/internal/textcut"
@@ -1185,11 +1187,49 @@ func runAnswerPreview(t Tool) proposal.Previewer {
 			}
 			c.move("choice", "Choice", "", label)
 		}
+		if err := c.runAnswers(run, args["answers"]); err != nil {
+			return proposal.Preview{}, fmt.Errorf("%w: turn %s's executor: %w", ErrInvalidArguments,
+				a.String("turn_id"), err)
+		}
 		c.move("answer", "Answer", "", a.String("answer"))
 		return proposal.Preview{Title: "Answer executor", Target: a.String("turn_id"),
 			Note:         wire.Plain("The executor carries on with the answer."),
 			ApproveLabel: "Approve and answer", Changes: c.rows(), Request: req}, nil
 	}
+}
+
+// runAnswers is a row for each of run's several questions and what given answers it,
+// so a person approves each answer beside its question.
+func (c *changes) runAnswers(run, given any) error {
+	if given == nil {
+		return nil
+	}
+	var questions []decision.Question
+	var answers []decision.Answer
+	if err := errors.Join(reread(cards.Lookup(run, "questions"), &questions), reread(given, &answers)); err != nil {
+		return err
+	}
+	if len(questions) == 0 && len(answers) > 0 {
+		return errors.New("it asked one question alone, answered by `choice`, `answer` or both")
+	}
+	if err := decision.CheckAnswers(questions, answers); err != nil {
+		return err
+	}
+	for i, q := range questions {
+		n := strconv.Itoa(i + 1)
+		c.fact("question_"+n, "Question "+n, q.Question)
+		c.move("answer_"+n, "Answer "+n, "", cmp.Or(decision.Gist([]decision.Question{q}, answers), "Not answered"))
+	}
+	return nil
+}
+
+// reread reads v, a value decoded as plain JSON, into out.
+func reread(v, out any) error {
+	raw, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+	return json.Unmarshal(raw, out)
 }
 
 func createPagePreview(t Tool) proposal.Previewer {

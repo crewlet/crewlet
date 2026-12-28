@@ -1,10 +1,10 @@
 /**
  * THE PLAN RUNNER (ADR-0186): what the dashboard does by itself on a plan the
  * person started with their press on Let Ask Crewlet do it. On the current step
- * it starts the browser run, saves a key the app holds for an agent's
- * identity, prepares or fills a change for the person's approval, or watches
- * a step it can see done; the person approves, signs in and confirms who they
- * are. Nothing here decides a step: the engine does, and the runner only asks.
+ * it starts the browser run, prepares or fills a change for the person's
+ * approval, or watches a step it can see done; the person approves, signs in,
+ * saves a file a step downloaded on the form that takes it, and confirms who
+ * they are. Nothing here decides a step: the engine does, and the runner only asks.
  *
  * ARMED BY THE PERSON'S RECORDED PRESS: each step's one-shot action runs
  * once, and again only at a press that asks for that step: Let Ask Crewlet do
@@ -13,15 +13,15 @@
  * itself, or Do it again on it or a step before it. The engine counts each
  * press that asks for a step again, the same asked of Ask Crewlet in the chat
  * included, and a view follows one it did not make from the count rising
- * ([sawPresses]), a key's save apart. So a plan read again (a focus, a turn
+ * ([sawPresses]). So a plan read again (a focus, a turn
  * ending, a file arriving) never repeats an action, and a refusal (the app's
  * question declined, a confirmation closed) parks the step with one press to
  * try again. The choice takes the plan as it stood on the revision the person
  * saw, whatever text its author read first, so a step unchanged since runs by
- * itself, a key's save included. A step made current again by anything else
+ * itself. A step made current again by anything else
  * (Ask Crewlet's own reopen), and one a revision added or changed after the
  * choice, waits for their Continue, as the engine marks it and as this view
- * saw it: the model never starts a step or saves a key. A mark this view saw
+ * saw it: the model never starts a step. A mark this view saw
  * holds the step until a press on it (made here, followed, or counted by an
  * answer to an act of this view's), whatever else a later answer says, and a
  * press the hold came after lifts nothing ([sawMarked], [notePresses]).
@@ -29,14 +29,9 @@
  * and another tab included ([rearm]); each action is first claimed on the
  * plan (`planLease.ts`), so of every view that would run it, one does, once.
  * What ran lives in this page view's memory: the drawer closing and opening
- * keeps it. A key's save is the one action a view runs only after a press
- * made in it, since the key is the app's and no record covers its save; a
- * press made before the view saw the plan leave Let Ask Crewlet do it no
- * longer counts ([leftAuto]). A key
- * this tab saved is the one fact a reload keeps (session storage), so its
- * step still says it is saved, as is each agent's identity it read again at
- * the vendor, so a card drawn again never asks the vendor, or the person's
- * step-up, a second time without a press.
+ * keeps it. Each agent's identity this tab read again at the vendor is the one
+ * fact a reload keeps (session storage), so a card drawn again never asks the
+ * vendor, or the person's step-up, a second time without a press.
  *
  * CHECKED BEFORE ITS RUN: a vendor step its own check reads is checked first,
  * unless a check read it within [ASSISTANT_PLAN_CHECK_GAP_MS] or let its run
@@ -85,7 +80,6 @@ import {
   ASSISTANT_PLAN_CHECK_GAP_MS,
   ASSISTANT_PLAN_RUNS_BY_ITSELF,
   ASSISTANT_PLAN_WATCH_ASK_AFTER_MS,
-  type AssistantPlanBrowserIdentity,
   type AssistantPlanCard,
   type AssistantPlanRun,
   type AssistantPlanStep,
@@ -112,7 +106,6 @@ export type RunnerAct =
   | { kind: "browser"; again?: string }
   // A VENDOR STEP ITS OWN CHECK READS, checked before its browser run starts.
   | { kind: "check" }
-  | { kind: "save_key"; file: HandedFile; identity: AssistantPlanBrowserIdentity }
   | { kind: "prepare" }
   | { kind: "fill" }
   // A STEP IN CREWLET THAT NEEDS CHOICES (which agent, level, apps): Ask
@@ -128,22 +121,18 @@ export type RunnerAct =
   // A CHANGE PREPARED, waiting on the person's approval on its own card.
   | { kind: "approve" }
   | { kind: "watch"; by: "check" | "read" }
-  // A KEY STEP WITH NO KEY IN HAND IS STILL THE RUNNER'S while it cannot yet
-  // tell: the app has not said what it holds, or this tab saved the key and
-  // the plan has not read the step done since (`saved`).
-  | { kind: "key_wait"; identity: AssistantPlanBrowserIdentity; saved: boolean }
-  // A KEY STEP THE RUNNER CANNOT DO: the app said it holds no key for it.
-  | { kind: "key_missing"; identity: AssistantPlanBrowserIdentity }
   // A STEP THAT TRULY NEEDS THE PERSON says why in one line, offers at most
   // one quiet way out, and is read again meanwhile where the plan sees it done.
-  | { kind: "wait"; why: string; way?: WayOut; reread?: boolean };
+  // `word` offers the person's word beside its Open, where nothing Crewlet
+  // reads tells the step done (one key saved in place of another).
+  | { kind: "wait"; why: string; way?: WayOut; reread?: boolean; word?: true };
 
 /** Why the runner asks about a watched step. */
 export type AskAbout = "missing" | "unconfirmed";
 
 /**
  * Whether `act`'s watch reads the plan in place, never by the check move,
- * which would record the person's word for it: a saved key confirming, an
+ * which would record the person's word for it: an
  * agent's own account read again, a step the plan reads (asked about or
  * not), and one that waits on the person somewhere else or on a change being
  * applied. Such a watch is held while the engine refuses its read with no
@@ -151,8 +140,6 @@ export type AskAbout = "missing" | "unconfirmed";
  */
 export function readsInPlace(act: RunnerAct): boolean {
   switch (act.kind) {
-    case "key_wait":
-      return act.saved;
     case "confirm":
       return true;
     case "watch":
@@ -168,13 +155,12 @@ export function readsInPlace(act: RunnerAct): boolean {
 /** The kinds that run once a press; the others wait, or watch on a schedule. */
 export type OneShot = Extract<
   RunnerAct,
-  { kind: "browser" | "check" | "save_key" | "prepare" | "fill" | "ask" }
+  { kind: "browser" | "check" | "prepare" | "fill" | "ask" }
 >;
 
 const ONE_SHOT: ReadonlySet<RunnerAct["kind"]> = new Set([
   "browser",
   "check",
-  "save_key",
   "prepare",
   "fill",
   "ask",
@@ -208,13 +194,10 @@ export interface StepFacts {
   goal: boolean;
   /** The desktop app's browser can work this step. */
   inReach: boolean;
-  /** The file the app holds for this step's page, and the identity it is saved as. */
+  /** The step's page takes a file a browser step of the plan downloads. */
+  takesFile: boolean;
+  /** That file, where the browser step's run downloaded one: held by the app, or in Downloads. */
   held: HandedFile | null;
-  identity: AssistantPlanBrowserIdentity | null;
-  /** The app said what it holds (`file.list`), or cannot say: no file held is then final. */
-  listed: boolean;
-  /** This tab saved the step's key, and has not seen the step done since. */
-  saved: boolean;
   /** The runner has watched the step for [ASSISTANT_PLAN_WATCH_ASK_AFTER_MS] with nothing confirming it. */
   watchedOut: boolean;
   /**
@@ -304,7 +287,7 @@ function watched(
 /**
  * What the runner does on `step` (ADR-0186): its check, then its browser run
  * until one did it, then its check again, or for a step Crewlet reads, its
- * identity read again; a key the app holds saved; a change prepared (or a
+ * identity read again; a change prepared (or a
  * setup form's filled), then approved by the person; a step in Crewlet that needs choices asked of Ask
  * Crewlet; a step the plan sees done watched. Only a step that truly needs
  * the person waits, saying why: a value only they hold, a sign-in, another
@@ -394,25 +377,20 @@ export function runnerAct(step: AssistantPlanStep, at: StepFacts): RunnerAct {
     case "check":
       return watched(step, at, { kind: "watch", by });
   }
-  if (at.held?.where.at === "app" && at.identity !== null) {
-    return { kind: "save_key", file: at.held, identity: at.identity };
-  }
   // A FILE FOR AN AGENT'S OWN FORM fills it as the step's button opens it, and the
-  // person saves it there beside what else the form asks.
-  if (at.held?.where.at === "app") {
+  // person saves it there beside what else the form asks. One the app holds no
+  // more is theirs to choose, so the step keeps its Open.
+  if (at.takesFile) {
     return {
       kind: "wait",
-      why: "The file the browser step downloaded is ready on the form: check it and save it there.",
+      why:
+        at.held?.where.at === "app"
+          ? "The file the browser step downloaded is ready on the form: check it and save it there."
+          : "Choose the file on the form and save it there. One the browser step downloaded is in your Downloads.",
       way: "open",
       reread: true,
+      ...(step.watch || step.field ? {} : { word: true as const }),
     };
-  }
-  // A KEY STEP WITH NO KEY HELD is the runner's until that is final, and then
-  // one it says it cannot do: never the person's buttons on a running plan.
-  if (at.identity !== null) {
-    return at.saved || !at.listed
-      ? { kind: "key_wait", identity: at.identity, saved: at.saved }
-      : { kind: "key_missing", identity: at.identity };
   }
   if (step.watch) return watched(step, at, { kind: "watch", by });
   // A SIGN-IN OR A VALUE ONLY THE PERSON GIVES, on its own page, which the
@@ -453,11 +431,6 @@ export function watchDelay(n: number): number {
   return WATCH_DELAYS_MS[Math.min(n, WATCH_DELAYS_MS.length - 1)]!;
 }
 
-/** Whether `looks` looks have backed a watch off to its longest wait, a minute. */
-export function watchedLong(looks: number): boolean {
-  return looks >= WATCH_DELAYS_MS.length - 1;
-}
-
 /**
  * The round of a one-shot act: the run or change it follows, so running a
  * refuted step again, or asking about a step, is a new action each time
@@ -496,10 +469,11 @@ interface OnPlan {
 
 /** What ran of one plan in this page view. */
 interface Runs {
-  /** A press of the person's armed the plan in this page view. */
-  pressed: boolean;
-  /** The engine recorded the person's Let Ask Crewlet do it, which arms every view ([rearm]). */
-  recorded: boolean;
+  /**
+   * A press of the person's armed the plan: one in this page view ([arm]), or
+   * the Let Ask Crewlet do it the engine recorded, which arms every view ([rearm]).
+   */
+  armed: boolean;
   /** The revision the person's press on Let Ask Crewlet do it took, 0 before. */
   proceeded: number;
   /**
@@ -557,7 +531,7 @@ interface Runs {
   refusals: Map<string, ReadRefusal>;
   /** The latest place in the send order ([nextSend]) of a request of the plan's the engine answered. */
   answered: number;
-  /** What the runner is doing on a step now ("Saving the key"), by step. */
+  /** What the runner is doing on a step now ("Opening the browser"), by step. */
   busy: Map<string, string>;
   /** When this view started watching each step, by [watchKey] ([noteWatching]). */
   watching: Map<string, number>;
@@ -630,8 +604,7 @@ function runsOf(plan: string): Runs {
   let r = plans.get(plan);
   if (!r) {
     r = {
-      pressed: false,
-      recorded: false,
+      armed: false,
       proceeded: 0,
       ran: new Map(),
       asked: new Map(),
@@ -687,9 +660,9 @@ export function arm(
   from = sends + 1,
 ): void {
   const r = runsOf(plan);
-  r.pressed = true;
+  r.armed = true;
   const at = { version: asks.own ? asks.at : Infinity, presses: Infinity };
-  ask(r, plan, asks.own ?? [], asks.later ?? [], from, () => at);
+  ask(r, asks.own ?? [], asks.later ?? [], from, () => at);
   changed();
 }
 
@@ -701,7 +674,6 @@ export function arm(
  */
 function ask(
   r: Runs,
-  plan: string,
   own: readonly string[],
   later: readonly string[],
   from: number,
@@ -717,7 +689,6 @@ function ask(
       r.reread.delete(step);
       r.held.delete(step);
       r.checked.delete(step);
-      forgetSaved(plan, step);
       r.askedFrom.set(step, from);
       if (how === "own") {
         const pressed = at(step);
@@ -749,8 +720,7 @@ function heldSince(r: Runs, step: string, press = r.ownAt.get(step)): boolean {
  * The plan as seen now, by each step's press count: a count risen since this
  * view last followed it is a press made elsewhere (asked of Ask Crewlet in
  * the chat, or in another view), which asks for the step as a press on it
- * here does, except that it arms no key's save ([mayRun]'s `needsPress`).
- * Counts seen first arm nothing. A rise seen while an act of this view's on
+ * here does. Counts seen first arm nothing. A rise seen while an act of this view's on
  * the step is out ([noteOut]) may be that act's own press, applied before
  * its answer came back, or one the act came after: an answer to the act
  * says which ([notePresses]), and with none it is a newer press ([noteBack]).
@@ -771,14 +741,14 @@ export function sawPresses(plan: string, counts: ReadonlyMap<string, number>): v
     r.presses.set(step, n);
     rose.push(step);
   }
-  if (rose.length > 0) follow(r, plan, rose);
+  if (rose.length > 0) follow(r, rose);
 }
 
 /** Follow presses made elsewhere on `steps`, seen only now ([sawPresses]). */
-function follow(r: Runs, plan: string, steps: readonly string[]): void {
+function follow(r: Runs, steps: readonly string[]): void {
   // MADE BEFORE IT WAS SEEN: every request sent so far is an earlier press's,
   // and a hold that counts the press came after it.
-  ask(r, plan, steps, [], sends + 1, (step) => ({
+  ask(r, steps, [], sends + 1, (step) => ({
     version: Infinity,
     presses: r.presses?.get(step) ?? Infinity,
   }));
@@ -811,13 +781,13 @@ export function notePresses(plan: string, step: string, n: number, keeps = false
 
 /**
  * The engine records the person's Let Ask Crewlet do it on the plan: this view
- * runs it as the view they pressed in does, a step held for their press and a
- * key's save apart ([mayRun]).
+ * runs it as the view they pressed in does, a step held for their press apart
+ * ([mayRun]).
  */
 export function rearm(plan: string): void {
   const r = runsOf(plan);
-  if (r.recorded) return;
-  r.recorded = true;
+  if (r.armed) return;
+  r.armed = true;
   changed();
 }
 
@@ -898,21 +868,9 @@ export function proceededAt(plan: string): number {
   return plans.get(plan)?.proceeded ?? 0;
 }
 
-/**
- * The view saw `plan` leave Let Ask Crewlet do it (Walk me through it, or a
- * stop): a press made here before arms it no more, so a later choice of it
- * made elsewhere (the chat's included) saves no key here without a press since.
- */
-export function leftAuto(plan: string): void {
-  const r = plans.get(plan);
-  if (!r?.pressed) return;
-  r.pressed = false;
-  changed();
-}
-
-/** Whether a press of the person's armed `plan` in this page view. */
+/** Whether a press of the person's armed `plan`. */
 export function armed(plan: string): boolean {
-  return plans.get(plan)?.pressed ?? false;
+  return plans.get(plan)?.armed ?? false;
 }
 
 /**
@@ -929,9 +887,8 @@ export function sawDone(plan: string, done: readonly string[]): void {
     for (const step of r.seen) if (!now.has(step) && !r.asked.has(step)) r.held.add(step);
   }
   // A STEP SEEN DONE is the plan's word on it: made current again later, it
-  // is a new step to work, whose key is saved anew, whose watch is timed from
+  // is a new step to work, whose watch is timed from
   // a new first look ([noteWatching]), and which no check refused before ends.
-  for (const step of now) moved = forgetSaved(plan, step) || moved;
   for (const watches of [r.stops, r.watching]) {
     for (const key of watches.keys()) {
       if (now.has(stepOfWatch(key))) moved = watches.delete(key) || moved;
@@ -943,24 +900,14 @@ export function sawDone(plan: string, done: readonly string[]): void {
 
 /**
  * Whether `step`'s one-shot action may run now in `round` (`leaseRound` in
- * `planLease.ts`, a check's own [roundOf]): a press armed the plan (one in
- * this page view where the action `needsPress`, else the engine's record of
- * it too), the step has not run in that round since a press asked for it,
+ * `planLease.ts`, a check's own [roundOf]): a press armed the plan, the step has not run in that round since a press asked for it,
  * and nothing holds it back (`waits`, or a mark this view saw: the engine
  * holds it for a press, which only a press on the step itself lifts; or this
  * view saw it made current again, which any press that asked for it lifts).
  */
-export function mayRun(
-  plan: string,
-  step: string,
-  waits: boolean,
-  round = "",
-  needsPress = false,
-): boolean {
+export function mayRun(plan: string, step: string, waits: boolean, round = ""): boolean {
   const r = plans.get(plan);
-  if (!r || !(r.pressed || (r.recorded && !needsPress)) || r.ran.has(ranKey(step, round))) {
-    return false;
-  }
+  if (!r?.armed || r.ran.has(ranKey(step, round))) return false;
   const asked = r.asked.get(step);
   return waits || r.marked.has(step) ? asked === "own" : asked !== undefined || !r.held.has(step);
 }
@@ -976,10 +923,9 @@ export function claim(
   step: string,
   waits: boolean,
   round = "",
-  needsPress = false,
   from = sends + 1,
 ): boolean {
-  if (!mayRun(plan, step, waits, round, needsPress)) return false;
+  if (!mayRun(plan, step, waits, round)) return false;
   const r = runsOf(plan);
   // A CHECK BEFORE A RUN keeps the press's ask for the run it lets start
   // ([noteChecked]); any other act takes it, until a hand-back gives it back ([unclaim]).
@@ -1123,7 +1069,7 @@ export function noteBack(plan: string, step: string, began: number): void {
   r.rising.delete(step);
   if (n !== undefined && r.presses !== null && n > (r.presses.get(step) ?? 0)) {
     r.presses.set(step, n);
-    follow(r, plan, [step]);
+    follow(r, [step]);
     return;
   }
   changed();
@@ -1440,32 +1386,8 @@ function tabSet(key: string) {
   };
 }
 
-/** The key steps this tab saved a key for, until the plan reads each done. */
-const savedKeys = tabSet(STORAGE_KEYS.planKeysSaved);
-
 /** The agents' identities this tab read again at the vendor, by the run that did each step. */
 const rereadSeats = tabSet(STORAGE_KEYS.planSeatsReread);
-
-const savedKey = (plan: string, step: string) => `${plan}\u0000${step}`;
-
-/** Forget that `step`'s key was saved; true where it was remembered. */
-function forgetSaved(plan: string, step: string): boolean {
-  return savedKeys.delete(savedKey(plan, step));
-}
-
-/**
- * The runner saved `step`'s key: the step is its own until the plan reads it
- * done, across a reload of this tab.
- */
-export function noteSaved(plan: string, step: string): void {
-  savedKeys.add(savedKey(plan, step));
-  changed();
-}
-
-/** Whether this tab saved `step`'s key and has not seen the step done since. */
-export function savedHere(plan: string, step: string): boolean {
-  return savedKeys.has(savedKey(plan, step));
-}
 
 /**
  * Take the one read of `step`'s agent's identity at the vendor that follows
@@ -1491,18 +1413,16 @@ export function runnerVersion(): number {
   return version;
 }
 
-/** Test seam: a page view no press armed, in a tab that saved no key and read no identity again. */
+/** Test seam: a page view no press armed, in a tab that read no identity again. */
 export function resetRunnerForTest(): void {
   plans.clear();
-  savedKeys.clear();
   rereadSeats.clear();
   listeners.clear();
   version = 0;
 }
 
-/** Test seam: a reload of this tab, which keeps what it saved and read and forgets every press. */
+/** Test seam: a reload of this tab, which keeps what it read and forgets every press. */
 export function reloadRunnerForTest(): void {
   plans.clear();
-  savedKeys.reread();
   rereadSeats.reread();
 }

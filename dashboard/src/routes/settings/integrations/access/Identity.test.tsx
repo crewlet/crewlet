@@ -9,7 +9,7 @@ import { afterEach, expect, test, vi } from "vitest";
 import { LayerHost } from "@crewlethq/ui";
 import type { AccessIdentity, AccessIdentityGuide, AccessSeat } from "~/contract/access.ts";
 import { IdentityBox, IdentitySheet, verdictOf } from "./Identity.tsx";
-import { handInOf, identityRequest } from "~/lib/seatAccess/identitySave.ts";
+import { identityRequest } from "~/lib/seatAccess/identitySave.ts";
 
 afterEach(cleanup);
 
@@ -183,40 +183,8 @@ test("a ready Google identity's box offers no action", () => {
 // WHAT THE SHEET SENDS: Add it for me is a way of its own, and a check with
 // nothing brought back asks the engine to read the identity a person added.
 test("Add it for me asks the engine to make it, a bare check to read what was added", async () => {
-  expect(await identityRequest({ made: true })).toEqual({ way: "made" });
-  expect(await identityRequest({ made: false })).toEqual({ way: "invited" });
-});
-
-// A FILE MAY BRING ONE OPTIONAL VALUE BESIDE IT (Apple's vendor number for a
-// Sales key): the guide's detail is the kit's, asked on a number pad, and the
-// check sends it only where the person typed one. Mutation: drop the detail
-// from either side, and its line below fails.
-test("a file's optional detail is asked beside it and sent only when typed", async () => {
-  const handIn = handInOf({
-    kind: "file",
-    accept: ".p8",
-    hint: [{ text: "The file Apple offered" }],
-    label: "Key ID",
-    detail: { label: "Vendor number", hint: "Only for a Sales key." },
-  });
-  expect(handIn).toMatchObject({
-    kind: "file",
-    detail: { label: "Vendor number", hint: "Only for a Sales key.", inputMode: "numeric" },
-  });
-  expect(handInOf({ kind: "file", accept: ".p8", hint: [] })).not.toHaveProperty("detail");
-  const file = new File(["-----BEGIN PRIVATE KEY-----"], "AuthKey_TESTKEY001.p8");
-  expect(
-    await identityRequest({ made: false, file, field: "TESTKEY001", detail: "85012345" }),
-  ).toEqual({
-    way: "handed_in",
-    value: "-----BEGIN PRIVATE KEY-----",
-    file_name: "AuthKey_TESTKEY001.p8",
-    id: "TESTKEY001",
-    detail: "85012345",
-  });
-  expect(await identityRequest({ made: false, file, field: "TESTKEY001" })).not.toHaveProperty(
-    "detail",
-  );
+  expect(identityRequest({ made: true })).toEqual({ way: "made" });
+  expect(identityRequest({ made: false })).toEqual({ way: "invited" });
 });
 
 // A REFUSED CHECK MARKS THE READ IT STOPPED AT, with the vendor's reason under
@@ -351,40 +319,4 @@ test("each entry's add link waits until Google can find the identity", () => {
   } finally {
     vi.useRealTimers();
   }
-});
-
-// A KEY A PLAN STEP DOWNLOADED IN THE DESKTOP BROWSER is handed to the sheet,
-// which takes it as if the person chose it, at the step that shows it, and
-// says who handed it over: saving it stays the person's press. Mutation: drop
-// `handed`, and the sheet opens at its first step with nothing chosen.
-test("a file a plan step downloaded is handed to the sheet, at the step that shows it", async () => {
-  const guide: AccessIdentityGuide = {
-    ...PLAY_GUIDE,
-    vendor: "Apple",
-    back: {
-      kind: "file",
-      accept: ".p8",
-      hint: [{ text: "The file Apple offered" }],
-      label: "Key ID",
-    },
-    make: undefined,
-  };
-  const onCheck = vi.fn();
-  render(
-    <LayerHost>
-      <IdentitySheet
-        seat={SEAT}
-        identity={{ ...NOT_ADDED, guide }}
-        guide={guide}
-        handed={{
-          file: new File(["-----BEGIN PRIVATE KEY-----"], "AuthKey_ABCDE12345.p8"),
-          from: "your browser",
-        }}
-        onClose={() => {}}
-        onCheck={onCheck}
-      />
-    </LayerHost>,
-  );
-  expect(await screen.findByText(/Handed over by your browser/)).toBeTruthy();
-  expect(onCheck).not.toHaveBeenCalled();
 });

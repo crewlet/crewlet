@@ -120,7 +120,7 @@ func (r *Registry) Unregister(namespace, externalID, expected string) bool {
 }
 
 // Account is who the vendor of a connection knows an agent as: every id its
-// account acts and is named under, and the name a mention of it holds.
+// account acts and is named under, and its name there.
 type Account struct {
 	IDs  []string
 	Name string

@@ -89,6 +89,10 @@ type Server struct {
 	URL  Template
 	As   string
 
+	// Meta is added to the `_meta` of each message a client sends, where it has none of that
+	// name: some servers read there what every call is about.
+	Meta []Field
+
 	// Only is the answer under which agents have it, to the setting in this place
 	// (`company.url`), and nil where they always do: a vendor may run it for its own
 	// cloud alone, and a company's own installation has none.
@@ -225,8 +229,9 @@ var boxOwnPrefixes = []string{"CREWLET_", "LD_", "DYLD_", "GIT_"}
 func (a at) server(name string) Server {
 	srv := Server{Name: name, As: agentHalf.String()}
 	a.object(keys{
-		"url": func(v at) { srv.URL = v.address(spot{half: agentHalf, optional: true}) },
-		"as":  func(v at) { srv.As = v.phrase(MaxName) },
+		"url":  func(v at) { srv.URL = v.address(spot{half: agentHalf, optional: true}) },
+		"as":   func(v at) { srv.As = v.phrase(MaxName) },
+		"meta": func(v at) { srv.Meta = v.fields(spot{half: agentHalf}) },
 		"only": func(v at) {
 			if srv.Only = v.only(); srv.Only != nil {
 				v.r.served = append(v.r.served, served{at: v, only: srv.Only})

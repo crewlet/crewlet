@@ -14,8 +14,8 @@ import (
 // turn loop sees rounds, a phase one conversation, a tool one call.
 //
 // Whether an indicator shows is the driver's (off / addressed / always), and
-// [notify.Statuses] fans a raise across every chat surface, so no backend is
-// named here; the engine supplies only WHICH turn, WHAT woke it, and WHEN it
+// [notify.Statuses] hands a raise to the chat the turn came from, so no backend
+// is named here; the engine supplies only WHICH turn, WHAT woke it, and WHEN it
 // ended. Teardowns hand the driver the caller's own context, cancelled or not:
 // the driver detaches and bounds each clear and waits out a post in flight
 // ([notify.StatusSession.End]), so no call site here bounds it again.

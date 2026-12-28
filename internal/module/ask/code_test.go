@@ -109,7 +109,7 @@ func TestAQuestionAboutCodeSaysWhatItIsAbout(t *testing.T) {
 		DoCodeChecks:       `"repository":"acme/site","branch":"main","declared":true`,
 		DoCodeContains:     `"repository":"acme/site","ancestor":"` + base + `","commit":"` + head + `"`,
 		DoCodeMerge:        `"repository":"acme/site","number":42,"head":"` + head + `","method":"squash"`,
-		DoCodeRepositories: `"agent":{"handle":"ada","name":"Ada","settings":{"token":true}}}`,
+		DoCodeRepositories: `"agent":{"handle":"ada","name":"Ada","short":"ada-fdee43","settings":{"token":true}}}`,
 		DoCodeBranches:     `"repository":"acme/site"`,
 		DoCodeCommit:       `"repository":"acme/site","branch":"main"`,
 		DoCodeFiles:        `"repository":"acme/site","commit":"` + head + `","names":["*.tf"]`,
@@ -121,7 +121,7 @@ func TestAQuestionAboutCodeSaysWhatItIsAbout(t *testing.T) {
 			if err := everyQuestion[do](t.Context(), b); err != nil {
 				t.Fatal(err)
 			}
-			for _, want := range []string{`{"do":"` + string(do) + `"`, `"agent":{"handle":"ada","name":"Ada","settings":{"token":true}}`, asks} {
+			for _, want := range []string{`{"do":"` + string(do) + `"`, `"agent":{"handle":"ada","name":"Ada","short":"ada-fdee43","settings":{"token":true}}`, asks} {
 				if !strings.Contains(asked, want) {
 					t.Errorf("the question is\n%s\nwithout %s", asked, want)
 				}

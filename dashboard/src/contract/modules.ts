@@ -68,10 +68,12 @@ interface ModuleEvent {
 type ModuleAsking = "" | "some" | "each";
 
 /**
- * A part of the engine a module answers for (`asks.AllJobs`): `code_host` is the company's
- * code, and `code_files` its files that say what runs where, for the atlas.
+ * A part of the engine a module answers for (`asks.AllJobs`): `chat` is the company's chat,
+ * and `chat_thread` what was said in a thread there, as its program tells an agent;
+ * `code_host` is the company's code, and `code_files` its files that say what runs where, for
+ * the atlas.
  */
-type ModuleJob = "code_host" | "code_files";
+type ModuleJob = "chat" | "chat_thread" | "code_host" | "code_files";
 
 /** One tool an agent gets. */
 interface ModuleTool {
@@ -101,6 +103,12 @@ interface ModuleAtlasPart {
 
 /** One of the app's permissions an agent can be given. */
 interface ModulePermission {
+  name: string;
+  label: string;
+}
+
+/** A text the module writes for a person to run at the app, by the setting it answers. */
+interface ModuleRun {
   name: string;
   label: string;
 }
@@ -137,12 +145,28 @@ export interface ModuleAsks {
   permissions: ModulePermission[];
   /** What an agent signs in with is ended there once it is turned off or gets another. */
   ends: boolean;
+  /** What a person runs there with their own rights, to set the app up. */
+  runs: ModuleRun[];
   /** What a person is sent there for, to approve what an agent then works with. */
   trips: ModuleTrip[];
   /** What agents may ask to spend there, null for nothing. */
   spend: ModuleSpend | null;
   /** What the engine takes its word on. */
   jobs: ModuleJob[];
+  products: ModuleProduct[];
+}
+
+/**
+ * One product of a module, connected by itself where the module is, and what it asks for
+ * then. In what is new of an update it is one the version before had not, or what one asks
+ * for beyond that.
+ */
+interface ModuleProduct {
+  name: string;
+  title: string;
+  summary: string;
+  category: ModuleCategory;
+  asks: ModuleAsks;
 }
 
 /** One version of a module, and how the settings name it. */

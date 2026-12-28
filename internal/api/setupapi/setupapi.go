@@ -166,10 +166,12 @@ import (
 	"github.com/crewlet/crewlet/internal/plainjson"
 	"github.com/crewlet/crewlet/internal/provision"
 	"github.com/crewlet/crewlet/internal/searchconsole"
+	"github.com/crewlet/crewlet/internal/seataccess"
 	"github.com/crewlet/crewlet/internal/secrets"
 	"github.com/crewlet/crewlet/internal/setup"
 	"github.com/crewlet/crewlet/internal/slack"
 	sshint "github.com/crewlet/crewlet/internal/ssh"
+	"github.com/crewlet/crewlet/internal/words"
 )
 
 var log = logging.Get("api.setup")
@@ -1120,7 +1122,7 @@ func (s *Service) stateOf(company *config.Company, roster *org.Organization, kin
 		// nothing; every agent has its own Slack app.
 		block := company.Integrations.Slack
 		guide = slack.Guide()
-		reqs = slack.CompanyRequirements(block, s.resolve)
+		reqs = append(slack.CompanyRequirements(block, s.resolve), workingStatus(company.Chat))
 		seats = slackSeats(roster, s.resolve, s.apps(), s.webhookBase, s.webhookBaseKey)
 		managePath = slack.ManagePath()
 		// Configured when any seat is: the block is optional settings.
@@ -1135,11 +1137,15 @@ func (s *Service) stateOf(company *config.Company, roster *org.Organization, kin
 			return ToolState{}, false
 		}
 		guide, reqs = c.Guide(), c.Requirements("", s.resolve)
+		if chat := c.Module.Jobs.Chat; chat != nil && chat.Status != nil {
+			reqs = append(reqs, workingStatus(company.Chat))
+		}
 		seats = s.moduleSeats(roster, c)
 		configured, enabled = c.Made, c.Made
 		inbound = c.Pasted("")
 		of = &ModuleState{
-			Name: c.Installed, Version: c.Module.Version, Title: c.Module.Title, Category: c.Module.Category,
+			Name: c.Installed, Product: c.Product, Base: c.RestsOn(),
+			Version: c.Module.Version, Title: c.Module.Title, Category: c.Module.Category,
 			Announce: c.Announce("", s.resolve), Kept: c.Kept("", s.resolve), of: c,
 		}
 	}
@@ -2216,6 +2222,19 @@ func (s *Service) disconnect(w http.ResponseWriter, r *http.Request) {
 		s.refuse(w, r, err, setup.Result{})
 		return
 	}
+	// Nor is one queued, or forced, that the document will refuse: a product
+	// works only with the connection to its module that it rests on.
+	if resting := company.RestOn(string(kind)); len(resting) > 0 {
+		names := make([]string, len(resting))
+		for i, name := range resting {
+			names[i] = seataccess.KindNameIn(company, integration.Kind(name))
+		}
+		httpjson.FailWith(w, http.StatusConflict, httpjson.CodeConflict, map[string]string{
+			"detail": seataccess.KindNameIn(company, kind) + " can't be disconnected before what rests on it: " + strings.Join(names, ", "),
+			"hint":   "disconnect " + words.And(resting) + " first",
+		})
+		return
+	}
 	var req disconnectRequest
 	if body, err := httpjson.ReadBody(w, r, MaxBody); err != nil {
 		httpjson.Refuse(w, err)
@@ -2632,24 +2651,26 @@ func (s *Service) stateFor(
 	return withLoopFindings(state, s.loopFindings(ctx, kind)), true
 }
 
-// asked is the state a request is about: of the integration {kind} names, or
-// with `?module=` of the connection to that installed module a form is about to
-// make under {kind}. A second account at an app has no name before a person
-// gives it one, so its form is asked for by both. It answers a refusal itself.
+// asked is the state a request is about: of the integration {kind} names, or of the
+// connection a form is about to make under {kind}, with `?module=` to that installed
+// module, and with `?base=` to one of the products of the module that connection is to:
+// the one `product=` names, or else the one called {kind}. A second account at an app has
+// no name before a person gives it one, so its form is asked for by both. It answers a
+// refusal itself.
 func (s *Service) asked(w http.ResponseWriter, r *http.Request, fc fleetCompany) (ToolState, bool) {
-	kind := integration.Kind(r.PathValue("kind"))
-	installed := r.URL.Query().Get("module")
-	if installed == "" {
+	kind, query := integration.Kind(r.PathValue("kind")), r.URL.Query()
+	conn := config.Connection{Module: query.Get("module"), Base: query.Get("base"), Product: query.Get("product")}
+	if conn.Module == "" && conn.Base == "" && conn.Product == "" {
 		state, ok := s.stateFor(r.Context(), fc.company, fc.roster, kind)
 		if !ok {
 			refuseKind(w, fc.company, kind)
 		}
 		return state, ok
 	}
-	c, err := connection.New(fc.company, string(kind), installed)
+	c, err := connection.New(fc.company, string(kind), conn)
 	switch {
 	case errors.Is(err, config.ErrModuleUnavailable):
-		refuseUnread(w, installed)
+		refuseUnread(w, fc.company.Connects(string(kind), conn).Installed)
 		return ToolState{}, false
 	case err != nil:
 		httpjson.FailWithFields(w, http.StatusBadRequest, httpjson.CodeValidationError, httpjson.Detail{

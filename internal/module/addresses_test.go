@@ -73,6 +73,7 @@ func TestWhoGivesTheVendorAnAddress(t *testing.T) {
 		company, agent bool
 	}{
 		"registered, and with the account": {apps(t), false, false},
+		"with an account's only secret":    {apps(t, robotsHook, strings.Replace(robotsHook, "program", "program, once: true", 1)), false, false},
 		"written down for a person": {apps(t, registered,
 			"  steps: {agent: [Add its address.], company: [Add the company's.]}\n"), true, true},
 		"one of the two":             {apps(t, registered, registered+ownSteps), false, true},

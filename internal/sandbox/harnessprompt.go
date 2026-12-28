@@ -14,7 +14,8 @@ import (
 )
 
 // A RUN'S HARNESS ASKS A PERSON ITSELF: before a step its permission rules hold
-// for one, and to have a plan the run wrote approved. In a box nobody is at its
+// for one, to have a plan the run wrote approved, and with its own question tool,
+// where its agent has questions of its own. In a box nobody is at its
 // terminal, so a harness that hands its prompts to a tool ([Prompter]) hands
 // them to the run's bridge, and the engine puts each to a person as the job's
 // question ([Ask.Prompt]): the run parks on it as on one it asked itself, and
@@ -64,8 +65,21 @@ type PromptAsked struct {
 	// runner has no such words for.
 	Act, On string
 
-	// Plan is the plan put to a person, in Markdown, "" for a step.
+	// Plan is the plan put to a person, in Markdown, "" for any other prompt.
 	Plan string
+
+	// Questions are what the agent asks a person through its harness, nil for any
+	// other prompt, and Previews what it shows beside their options.
+	Questions []decision.Question
+	Previews  []OptionPreview
+}
+
+// OptionPreview is what an agent shows beside an option of one of its questions, a
+// mock-up or a snippet: Question and Option are their places in
+// [PromptAsked.Questions], and Shows its text, as its harness would draw it.
+type OptionPreview struct {
+	Question, Option int
+	Shows            string
 }
 
 // PromptWiring is where a run's harness hands its prompts ([RunRequest.Prompts]):
@@ -84,10 +98,16 @@ const (
 	PromptStep PromptKind = "step"
 	// PromptPlan is a plan the run wrote and has not begun on.
 	PromptPlan PromptKind = "plan"
+	// PromptQuestions is what the run's agent asks with its harness's own question
+	// tool, one question or several. NOTHING OF THE RUN'S WAITS ON IT but the agent, so
+	// the answer is told as any to a question the run asked ([answeredPrompt]).
+	PromptQuestions PromptKind = "questions"
 )
 
 // Valid reports whether k is a kind this build knows.
-func (k PromptKind) Valid() bool { return k == PromptStep || k == PromptPlan }
+func (k PromptKind) Valid() bool {
+	return k == PromptStep || k == PromptPlan || k == PromptQuestions
+}
 
 // The answers a harness's prompt offers, each a [decision.Option] id
 // ([PromptDecision]). A person may also answer in words, as any question.
@@ -123,6 +143,13 @@ type HarnessPrompt struct {
 	Extra map[string]json.RawMessage `json:"-"`
 }
 
+// AsksApproval reports whether run's question asks a person to let something of the
+// run's go on, a held call, a step or a plan, in the engine's words; false for one the
+// run asks in its own.
+func (r PendingRun) AsksApproval() bool {
+	return r.HeldCall != nil || (r.HarnessPrompt != nil && r.HarnessPrompt.Kind != PromptQuestions)
+}
+
 // StepID names a step by what it does: the tool, and its input as the runner
 // that read the prompt holds it to be the same step ([Prompter]).
 func StepID(tool string, input []byte) string {
@@ -135,8 +162,8 @@ func StepID(tool string, input []byte) string {
 // stepIDBytes is a [StepID]'s length: a SHA-256 in base64 without padding.
 var stepIDBytes = base64.RawURLEncoding.EncodedLen(sha256.Size)
 
-// validate is every fault of p on an ask that carries d.
-func (p HarnessPrompt) validate(d *decision.Decision) []error {
+// validate is every fault of p on an ask that carries d, or several questions.
+func (p HarnessPrompt) validate(d *decision.Decision, several []decision.Question) []error {
 	var found []error
 	if !p.Kind.Valid() {
 		found = append(found, fieldRefusal("prompt", fmt.Sprintf("is of the kind %q, which is none a harness's "+
@@ -145,8 +172,17 @@ func (p HarnessPrompt) validate(d *decision.Decision) []error {
 	if len(p.Step) != stepIDBytes {
 		found = append(found, fieldRefusal("prompt", "names no step its answer would decide"))
 	}
-	if d == nil {
+	switch {
+	case d == nil && several == nil:
 		found = append(found, fieldRefusal("options", "is empty, and a prompt is answered by choosing one"))
+	case d != nil && several != nil:
+		found = append(found, fieldRefusal("questions", "is set beside one question's own options"))
+	case several != nil && p.Kind != PromptQuestions:
+		found = append(found, fieldRefusal("questions", "is set on a prompt that asks one"))
+	case several != nil:
+		if err := decision.ValidateQuestionsAt("", several); err != nil {
+			found = append(found, err)
+		}
 	}
 	return found
 }
@@ -301,10 +337,10 @@ type AnsweredPrompt struct {
 }
 
 // answeredPrompt is the prompt run's question was, answered with choice, nil for a
-// question the run asked itself.
+// question the run asked itself, with its harness's own tool or with ours.
 func answeredPrompt(run PendingRun, choice string) *AnsweredPrompt {
 	p := run.HarnessPrompt
-	if p == nil {
+	if p == nil || p.Kind == PromptQuestions {
 		return nil
 	}
 	return &AnsweredPrompt{Kind: p.Kind, Choice: choice, Shown: redact.Secrets(run.QuestionContext)}
