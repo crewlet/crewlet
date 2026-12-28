@@ -359,6 +359,7 @@ func TestAnOrderGoesOnWhileTheAgentWorks(t *testing.T) {
 		order     string // how it ends
 		proposed  string
 		inTheMail string // what the check is shown of the email, remarks included
+		asRead    string // and what of what the agent read
 	}{
 		"an answer to its question": {
 			turn:     func(m *mails) *turnctx.Turn { return m.askedBy("founder", "Order new rungs from a supplier.") },
@@ -381,6 +382,7 @@ func TestAnOrderGoesOnWhileTheAgentWorks(t *testing.T) {
 			said:  builtin.Said{By: []string{"lena"}, Words: "He takes 12 EUR each."},
 			call:  firstTo("tom@parts.example.com", "We pay 12 EUR each."),
 			order: "Order rungs from Tom, tom@parts.example.com.", inTheMail: "We pay 12 EUR each.",
+			asRead: "lena, one of the company's people: He takes 12 EUR each.",
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -404,8 +406,8 @@ func TestAnOrderGoesOnWhileTheAgentWorks(t *testing.T) {
 					t.Errorf("its check is told\n%s\nand of what the agent had said\n%s\nwant\n%s", body.Order, body.Proposed, c.order)
 				}
 				asked := m.asked(sent.ID)
-				if !strings.Contains(asked, c.inTheMail) || !strings.Contains(asked, c.said.Words) {
-					t.Errorf("its check is asked\n%s\nwant in it %q and %q", asked, c.inTheMail, c.said.Words)
+				if !strings.Contains(asked, c.inTheMail) || !strings.Contains(asked, c.asRead) {
+					t.Errorf("its check is asked\n%s\nwant in it %q and %q", asked, c.inTheMail, c.asRead)
 				}
 			})
 		})

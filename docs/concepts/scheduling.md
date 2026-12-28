@@ -713,6 +713,10 @@ outlives the node and the turn that set it
   the turn that set it, so it picks up where that turn left off; one set from a
   turn of no conversation keys one of its own, `followup/<seat>/<id>`
   ([Conversation Sessions](conversation-sessions.md#schedules)).
+- **It takes along who asked for it.** The turn it wakes knows whose order the
+  turn that set it worked on, in their own words, and what the agent had said to
+  them, so the [check of an email](email.md#writing-first) that it writes goes by
+  that order and not by the agent's note to itself.
 - **It is on its turn's work item.** A fire's turn is charged to the item the turn
   that set it was on, or to none where that turn was on none
   ([Which work a turn is on](turn-engine.md#which-work-a-turn-is-on)). Like any

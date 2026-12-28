@@ -177,6 +177,13 @@ With an address and a subject, `send_email` also writes to a colleague, or to so
 
 **The check reads the email with the order that led to it**: the message, the task or the schedule in its own words, and whose it was. Crewlet writes that down and not the agent, so the check can tell an email that nobody asked for. One that is to win somebody over as a customer never leaves, whoever ordered it.
 
+An order is often said in several messages, and all of these count:
+
+- what whoever asked had said before in that thread or email conversation;
+- their answers to the agent's questions while it works, and what they or the agent's lead write to it meanwhile.
+
+What the agent itself had said there stands beside the order as its own words. So the check knows what a "Yes, send it" is about, though nothing the agent says bears out a number. The same holds for a turn that the agent [planned for itself](scheduling.md#a-seats-follow-ups): its order is the one of the turn that planned it, and what the agent noted for itself is its own.
+
 **What a colleague quotes or forwards is no order**, since somebody else wrote it. The check doesn't get to read it: it hears that there is something of the kind, and which number, link or address of the email stands nowhere else. That counts only where the order agrees to it, as to an offer that they forward. What a colleague copies into their own text by hand counts as theirs.
 
 | Nothing is sent | The agent hears |
@@ -395,7 +402,7 @@ Where the room is all taken, an email that is still coming in from the network w
 
 Every email is a row on every data node, written through [a log of its own](architecture.md#5-where-state-lives), so any server can take its next step. In the row the other side's address and name, the subject and the ids of messages are sealed under a key that the engine makes for the company and [nobody can read back](secret-store.md#the-engines-own-keys-share-the-bucket-and-never-the-namespace), and an email is found by keyed hashes of them. In the clear stand the agent's handle, times, sizes and how far an email got; what the checks said of it, and whether it shut its writer out; whether the other side is one of your people, a system, a site or an outsider, and new; which emails belong together; and the signs that a refusal ended in.
 
-**What an email says is in a file**, one for each email, in the [object store](object-store.md): of one that came in, the text its agent reads and the original as it arrived; of an answer, the finished email, what its agent was asked to do and what it had read. The file is sealed under the same key before it leaves the server that writes it, and stored before the other side hears that the email was taken. Each part of a file is checked before anybody reads it. An original that is damaged or cut off never passes for a whole one, and the text in front of it can still be read.
+**What an email says is in a file**, one for each email, in the [object store](object-store.md): of one that came in, the text its agent reads and the original as it arrived; of one that an agent wrote, the finished email, what the agent was asked to do, what it had said to whoever asked, what they had forwarded, and what it had read. The file is sealed under the same key before it leaves the server that writes it, and stored before the other side hears that the email was taken. Each part of a file is checked before anybody reads it. An original that is damaged or cut off never passes for a whole one, and the text in front of it can still be read.
 
 A server [without the company's data](../guides/satellite-nodes.md) works with emails like any other. It asks a data node about the rows and reads and writes the files itself. Such a question holds who wrote to whom and the subject, signed and [not encrypted](../guides/deployment.md#the-fleets-broker-admits-only-its-own-nodes), and never what the email says.
 

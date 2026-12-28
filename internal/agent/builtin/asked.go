@@ -11,6 +11,7 @@ import (
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/redact"
 	"github.com/crewlet/crewlet/internal/textcut"
+	"github.com/crewlet/crewlet/internal/words"
 )
 
 // maxAsked bounds each part of what a turn was asked, which every part of the turn carries: as much as
@@ -68,24 +69,23 @@ func (s SaidSince) goOn(ctx context.Context, turn *turnctx.Turn, asked *types.Tu
 		return err
 	}
 	for _, one := range said {
-		words := redact.Secrets(strings.TrimSpace(one.Words))
-		if !one.Orders {
-			by := strings.Join(one.By, ", ")
-			if by == "" {
-				by = "somebody outside the company"
+		text, by := redact.Secrets(strings.TrimSpace(one.Words)), "somebody outside the company"
+		if len(one.By) > 0 {
+			seats := make([]words.Said, len(one.By))
+			for i, seat := range one.By {
+				seats[i] = words.Said(whoIs(turn, seat))
 			}
-			asked.Others = strings.TrimSpace(asked.Others + "\n\n" + by + ": " + words)
-			continue
+			by = words.And(seats)
 		}
-		who := make([]string, len(one.By))
-		for i, by := range one.By {
-			who[i] = whoIs(turn, by)
+		switch {
+		case !one.Orders:
+			asked.Others = strings.TrimSpace(asked.Others + "\n\n" + by + ": " + text)
+		case one.Question == "":
+			asked.Order += "\n\nWhile the agent worked on it, " + by + ", wrote to it: " + text
+		default:
+			asked.Order += "\n\nWhile the agent worked on it, " + by + ", answered its question: " + text
+			asked.Proposed = strings.TrimSpace(asked.Proposed + "\n\n" + redact.Secrets(one.Question))
 		}
-		how := ", wrote to it: "
-		if one.Question != "" {
-			how, asked.Proposed = ", answered its question: ", strings.TrimSpace(asked.Proposed+"\n\n"+redact.Secrets(one.Question))
-		}
-		asked.Order += "\n\nWhile the agent worked on it, " + strings.Join(who, ", and ") + how + words
 	}
 	return nil
 }
