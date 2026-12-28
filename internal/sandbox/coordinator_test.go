@@ -173,10 +173,11 @@ type audienceSpy struct {
 	mu     sync.Mutex
 	answer Audience
 	asked  []string
-	// barred are the seats whose holder may not act now, and unreadable
-	// the error every MayAnswer answers while it is set.
-	barred     map[string]bool
-	unreadable error
+	// barred are the seats whose holder may not act now, agents the seats an agent
+	// holds now, which gives no approval, and unreadable the error every MayAnswer
+	// answers while it is set.
+	barred, agents map[string]bool
+	unreadable     error
 }
 
 func (a *audienceSpy) ResolveAudience(run PendingRun, label string) Audience {
@@ -191,13 +192,20 @@ func (a *audienceSpy) ResolveAudience(run PendingRun, label string) Audience {
 	return Audience{Handles: append([]string(nil), a.answer.Handles...), Fallback: a.answer.Fallback}
 }
 
-func (a *audienceSpy) MayAnswer(_ context.Context, seat string) (bool, error) {
+func (a *audienceSpy) MayAnswer(_ context.Context, run PendingRun, seat string) (bool, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if a.unreadable != nil {
 		return false, a.unreadable
 	}
-	return !a.barred[seat], nil
+	return !a.barred[seat] && !(a.agents[seat] && run.AsksApproval()), nil
+}
+
+// agentNow says an agent holds seat now.
+func (a *audienceSpy) agentNow(seat string) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.agents = map[string]bool{seat: true}
 }
 
 // mayNotAct says whoever holds seat may not act now: suspended, removed, or

@@ -16,8 +16,12 @@ import (
 // a seat outside the audience are not the answer, and a row naming nobody
 // admits nobody.
 //
-// Mutation: drop putTo from Reply.Best, and Sam's reply in Ada's thread
-// answers Ada's question.
+// AN APPROVAL IS ITS AUDIENCE'S ALONE, people every one, while the requester may
+// be an agent; what the run's agent asks with its harness's own tool is any question.
+//
+// Mutations, each red: drop putTo from Reply.Best, and Sam's reply in Ada's thread
+// answers Ada's question; admit the requester whatever is asked, and an agent allows
+// the step.
 func TestOnlyWhoAQuestionWasPutToAnswersItInTheConversation(t *testing.T) {
 	t.Parallel()
 	asked := time.Unix(1_700_000_000, 0).UTC()
@@ -25,6 +29,11 @@ func TestOnlyWhoAQuestionWasPutToAnswersItInTheConversation(t *testing.T) {
 		return PendingRun{TurnID: "t1", AgentHandle: "swe", Status: StatusAwaiting,
 			ConversationKey: answerOnTheDM.Identity, PartitionKey: answerOnTheDM.Partition,
 			AskedAt: asked, Requester: requester, AudienceHandles: audience}
+	}
+	prompted := func(kind PromptKind, requester string, audience ...string) PendingRun {
+		run := parked(requester, audience...)
+		run.HarnessPrompt = &HarnessPrompt{Kind: kind}
+		return run
 	}
 	reply := func(writer string) Reply {
 		return Reply{Conv: answerOnTheDM, Events: []*events.Event{replyAt("use main", asked.Add(time.Second))},
@@ -41,6 +50,10 @@ func TestOnlyWhoAQuestionWasPutToAnswersItInTheConversation(t *testing.T) {
 		"a seat outside the audience":        {parked("ada", "cto"), "sam", false},
 		"a writer who holds no seat":         {parked("ada", "cto"), "", false},
 		"a row naming nobody":                {parked(""), "sam", false},
+		"who a step was put to":              {prompted(PromptStep, "qa", "cto"), "cto", true},
+		"the requester of a step's run":      {prompted(PromptStep, "qa", "cto"), "qa", false},
+		"the requester of a plan's run":      {prompted(PromptPlan, "qa", "cto"), "qa", false},
+		"the requester, asked by its agent":  {prompted(PromptQuestions, "qa", "cto"), "qa", true},
 	} {
 		if _, got := reply(tc.writer).Best([]PendingRun{tc.run}); got != tc.answers {
 			t.Errorf("%s: a reply by %q answers = %v, want %v", name, tc.writer, got, tc.answers)
@@ -59,10 +72,17 @@ func parkedOnAQuestionPutTo(t *testing.T, audience ...string) *coordRig {
 // whom (nil: the run's own work), as a turn a colleague's write woke records it.
 func parkedOnAQuestionFor(t *testing.T, whom *types.WorkingFor, audience ...string) *coordRig {
 	t.Helper()
+	return parkedOn(t, whom, Ask{Question: "which branch?", To: AskToManager, Decision: choosing("which branch?")},
+		audience...)
+}
+
+// parkedOn is [parkedOnAQuestionFor] whose run asked ask.
+func parkedOn(t *testing.T, whom *types.WorkingFor, ask Ask, audience ...string) *coordRig {
+	t.Helper()
 	rig := newCoordRig(t)
 	rig.audience.resolves(Audience{Handles: audience})
 	rig.launchWith("t1", func(run *PendingRun) { run.WorkingFor = whom })
-	rig.ask("t1", Ask{Question: "which branch?", To: AskToManager, Decision: choosing("which branch?")})
+	rig.ask("t1", ask)
 	rig.runner.Finish(Result{})
 	payload, ev := rig.completion("t1")
 	if err := rig.coordinator.OnCompleted(t.Context(), payload, ev); err != nil {
@@ -91,6 +111,36 @@ func TestAReplyBySomebodyTheQuestionWasNotPutToLeavesTheRunParked(t *testing.T) 
 		disposition != AnswerConsumed {
 		t.Fatalf("the cto's reply = %q, %v, want %q: the question was put to them", disposition, err,
 			AnswerConsumed)
+	}
+}
+
+// NO AGENT ALLOWS A STEP, NOT EVEN ONE THE QUESTION WAS PUT TO, whose seat a person
+// held when the run parked: who may answer is asked about the run the reply is for, as
+// the reply arrives. The agent's reply runs as its own turn, and the step waits on.
+//
+// Mutation: ask whether the writer may answer without saying what, and the agent's
+// reply lets the step through.
+func TestNoAgentAllowsAStepInTheConversation(t *testing.T) {
+	t.Parallel()
+	const question = "May swe run `npm publish`?"
+	step := StepID("Bash", []byte(`{"command":"npm publish"}`))
+	rig := parkedOn(t, nil, Ask{Question: question, To: AskToRequester, Decision: PromptDecision(PromptStep, question, nil),
+		Prompt: &HarnessPrompt{Kind: PromptStep, Step: step}}, "qa", "cto")
+	rig.audience.agentNow("qa")
+	reply := chatReply(answerOnTheDM, "yes, go ahead", nil)
+	reply.Writer = "qa"
+	disposition, err := rig.coordinator.TryResumeFromAnswer(t.Context(), "swe", reply)
+	if err != nil || disposition != AnswerNotMine {
+		t.Fatalf("an agent's reply = %q, %v, want %q", disposition, err, AnswerNotMine)
+	}
+	if got := rig.get("t1"); got.Status != StatusAwaiting || got.Answer != nil || len(got.AllowedSteps) != 0 {
+		t.Fatalf("run = %q with answer %+v and steps %+v, want it still waiting on a person", got.Status, got.Answer,
+			got.AllowedSteps)
+	}
+	reply.Writer = "cto"
+	if disposition, err := rig.coordinator.TryResumeFromAnswer(t.Context(), "swe", reply); err != nil ||
+		disposition != AnswerConsumed {
+		t.Fatalf("a person's reply = %q, %v, want %q", disposition, err, AnswerConsumed)
 	}
 }
 

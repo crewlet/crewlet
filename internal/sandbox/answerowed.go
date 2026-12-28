@@ -296,6 +296,9 @@ func (r Reply) Best(runs []PendingRun) (PendingRun, bool) {
 // seat of its audience ([PendingRun.AudienceHandles]) or its requester
 // ([PendingRun.Requester]).
 //
+// AN APPROVAL IS ITS AUDIENCE'S ALONE ([PendingRun.AsksApproval]), people every one,
+// while the requester may be an agent.
+//
 // ONE TURN WORKS FOR ONE WRITER (ADR-0109): a reply from anyone else runs as
 // the ordinary message it is and the run stays parked. A row naming neither
 // admits nobody from the conversation; the dashboard's route still answers it.
@@ -305,8 +308,8 @@ func (r Reply) Best(runs []PendingRun) (PendingRun, bool) {
 // the engine answers ([PendingRun.EngineAnswers]) is put to nobody: mail in its
 // conversation waits aside behind it (ADR-0176).
 func (r Reply) putTo(run PendingRun) bool {
-	return r.Writer != "" && !run.EngineAnswers() &&
-		(run.Requester == r.Writer || slices.Contains(run.AudienceHandles, r.Writer)) && r.writtenForTheRun(run)
+	asked := slices.Contains(run.AudienceHandles, r.Writer) || (run.Requester == r.Writer && !run.AsksApproval())
+	return r.Writer != "" && !run.EngineAnswers() && asked && r.writtenForTheRun(run)
 }
 
 // writtenForTheRun reports whether the reply was written for whom run works

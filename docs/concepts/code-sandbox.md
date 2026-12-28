@@ -5075,6 +5075,8 @@ When the audience names nobody the chart has (no requester recorded, no manager,
 
 Claude Code asks the person at its terminal even with every permission (measured on 2.1.163 to 2.1.358): before some steps, one that a setting's `permissions.ask` names or a deletion of its home directory; before it leaves plan mode, with its plan; and what its agent asks them with its own question tool, `AskUserQuestion`. In a run it hands each to the [tool bridge](#the-tool-bridge--a-seats-own-tools-from-inside-a-box) instead (`permission_prompt`, which no agent is offered), and the run **parks on it as on a question of its own** ([ADR-3964](../../adr/3964-what-a-harness-would-ask-at-its-terminal-becomes-its-runs-question.md)): the harness is told no at once, its agent ends its turn, and whoever the work is for (`requester`, above) reads the step, the plan or the questions whole and answers with a press or in words.
 
+A step and a plan are **a person's to allow**: where an agent asked for the work, or nobody did, they are put to the people who lead the seat, or to the administrators where no person does. An agent's reply in the conversation allows neither, and is the ordinary message it is.
+
 | It asks for | The answers | What the run may do then |
 |---|---|---|
 | a step | **Allow once** | make the same call again, once |
