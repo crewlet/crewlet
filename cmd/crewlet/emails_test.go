@@ -26,6 +26,7 @@ import (
 	"github.com/crewlet/crewlet/internal/api/queries"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/email"
+	"github.com/crewlet/crewlet/internal/email/book"
 	"github.com/crewlet/crewlet/internal/email/book/booktest"
 	"github.com/crewlet/crewlet/internal/iam"
 )
@@ -114,6 +115,16 @@ func TestEmailListSaysWhoWroteAndWhyAnEmailIsWhereItIs(t *testing.T) {
 	slow = n.shelf.Tried(slow, email.Outcome{State: email.StateWaiting, Reason: "451 4.7.1 come again later"})
 	if out := show(t, n, slow.ID); !slow.Due.After(n.shelf.Now()) || !strings.Contains(out, "next     a try, not before "+slow.Due.Format(time.RFC3339)) {
 		t.Errorf("an email that is tried again at %s is shown as\n%s", slow.Due, out)
+	}
+	// ALSO ONE THAT NOBODY HAS TRIED, where a used up budget holds it back until midnight.
+	held, err := json.Marshal(queries.EmailsAnswer{Emails: []queries.EmailRow{queries.NewEmailRow(email.Message{ID: slow.ID, Agent: "ben",
+		Out: true, Kind: email.KindAnswer, State: email.StateWaiting, Reason: book.ReasonNoRoom, Due: time.Date(2026, 12, 9, 0, 0, 0, 0, time.UTC)})}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out, err := answersWith(t, http.StatusOK, true, string(held)).run(t, "", "list"); err != nil ||
+		!strings.Contains(out, "next     a try, not before 2026-12-09T00:00:00Z") || !strings.Contains(out, "why      A budget or ") {
+		t.Errorf("an email that has no room before midnight is listed as\n%s(%v)", out, err)
 	}
 	if _, err := n.run(t, "", "list", "-older-than", "last week"); err == nil || !strings.Contains(err.Error(), "isn't a day") {
 		t.Errorf("a day that is none ends with %v", err)
