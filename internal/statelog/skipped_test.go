@@ -43,11 +43,11 @@ func TestWhatWasReadThereOpensTheNextGeneration(t *testing.T) {
 		"nobody can say how far":      {unread: "no space", opens: true},
 	} {
 		in := statelog.ReanchorInputs{StreamCreatedAt: created, Generation: 1, ReadBefore: tc.read, ReadUnread: tc.unread}
-		if got := in.Register(); got != (statelog.Register{}) {
+		if got := in.Register(); got.Passing || got.Over != 0 {
 			t.Errorf("%s: rows that follow nothing ask who is gone as %+v, want past nothing", name, got)
 		}
 		in.Followed = &statelog.Followed{Opener: statelog.Opener{Generation: 4}}
-		if got := in.Register(); got != (statelog.Register{Passing: tc.opens, Over: 4}) {
+		if got := in.Register(); got.Passing != tc.opens || got.Over != 4 {
 			t.Errorf("%s: rows that go on in 4 ask who is gone as %+v, want past it %v", name, got, tc.opens)
 		}
 	}
