@@ -91,7 +91,31 @@ Each of the two models is an entry or a [fleet](llm-fleets.md) on a harness that
 
 The checks make it rare that words in an email trick an agent. They can't rule it out, and an agent with email has every tool it always has.
 
-`checks.token_budget` is a [token budget](../getting-started/configuration.md#token-budgets) for the two checks together. The company's own budget holds as well.
+### Who goes first
+
+An entry runs as many checks at once as its [`max_concurrent`](llm-backends.md#configuration-reference) says. Where more come, what wants to leave and what the company's own people wrote goes first, then what the company's systems and writers an agent has answered before wrote, then the rest.
+
+`checks.token_budget` is a [token budget](../getting-started/configuration.md#token-budgets) for the two checks together. The company's own budget holds as well. Both are asked before a model is.
+
+Anybody can write to an agent, so **a writer no agent has answered yet never gets the last of anything**: not the last free slot of a model that has two or more, and no more than half of `checks.token_budget`. The other half is there for whoever else needs it, an answer that wants to leave among them. [`crewlet budgets show`](../reference/cli.md) says what is spent of the whole and of that half.
+
+### Without a word
+
+One check has 90 seconds, with both its looks and its time in line. A member of a fleet has 30 of them before the next one is asked. An email has no word, and waits, where a model
+
+- works and gives none of the words it was offered, twice. Nothing else in this list says something of the email itself;
+- gives no answer in time, or has no slot free;
+- is at its usage limit, is not signed in, or has no program on that server;
+- breaks off;
+- has nothing left to spend, or nobody can read what is left.
+
+The metric [`crewlet.email.checks`](../reference/metrics.md) counts them, each by its reason.
+
+The other server brings the email again, and the models are asked again. Where one of them was asked in vain, that happens less and less often: not before half as much time has passed as since the first question of that day, and after three answers without a word only every six hours. So nobody can keep a model busy by bringing one email over and over, and it is one of its writer's day like any other.
+
+### Trying the two models
+
+[`crewlet email eval`](../reference/cli.md#crewlet-email) shows both models some 90 invented emails, with email on or off, and says which good ones would be held up, which bad ones would get through, and what asking cost. Nothing waits for its result: whether two models are good enough is for the company to say.
 
 ## What every email says
 
@@ -271,8 +295,12 @@ Each server that holds the company's data can be a mail server, and opens its do
 | Test | Yes when | Asked | A later no |
 |---|---|---|---|
 | `builds` | every live node runs a Crewlet that can take on the work an email starts, since that work may reach any of them | every minute | shuts the door |
+| `check_model` | the first checking model has answered a question as it stands now, and can be asked: it is signed in on this server, below its limits, and its budgets have room | every minute, and every hour once the door is open | has emails wait, one by one, as they find no word |
+| `check_second_model` | the same of the second | the same | the same |
 
 So an older Crewlet that joins the fleet shuts email everywhere until it is upgraded: it doesn't know whom such work is for, and would let it join somebody else's. A node that has only just started and said nothing yet shuts nothing.
+
+A checking model is asked **one real question**, about an invented email, after a start and after a change of the model or of what signs it in. One that gave no answer is asked again every hour, or as soon as what kept it from answering is over. Any other time these two tests cost nothing, however long a door waits for something else.
 
 ## Stopping it at once
 

@@ -118,14 +118,15 @@ type helperChain struct {
 func (c helperChain) FleetDecision() types.FleetDecision { return c.fleet }
 
 // helperPick resolves a helper's field ref (field names it) to the helper's
-// run of an entry: the entry itself, or every member of its fleet a helper can
-// run on, in the walk's order (the head first, its home where it keeps one).
-// take makes the head the helper's home now; a call takes the member that
-// serves it. A fleet with no such member is its [*phase.EmptyFleetError].
-func helperPick(c *Company, field, ref, subject string, take bool) (helperRun, error) {
+// run of an entry, one of runs, c's own for that helper: the entry itself, or
+// every member of its fleet a helper can run on, in the walk's order (the head
+// first, its home where it keeps one). take makes the head the helper's home
+// now; a call takes the member that serves it. A fleet with no such member is
+// its [*phase.EmptyFleetError].
+func helperPick(c *Company, runs map[string]llm.Provider, field, ref, subject string, take bool) (helperRun, error) {
 	fleetKey, onFleet := config.FleetOf(ref)
 	if !onFleet {
-		provider, ok := c.Helpers[ref]
+		provider, ok := runs[ref]
 		if !ok {
 			return helperRun{}, fmt.Errorf("engine: %s names %q, which the running company does "+
 				"not build as a helper's run", field, ref)
@@ -139,7 +140,7 @@ func helperPick(c *Company, field, ref, subject string, take bool) (helperRun, e
 	}
 	run := helperRun{job: job}
 	for _, p := range picks {
-		provider, ok := c.Helpers[p.Key]
+		provider, ok := runs[p.Key]
 		if !ok {
 			continue
 		}
@@ -172,6 +173,48 @@ func (run helperRun) unready(ctx context.Context) error {
 		exhausted.Failures = append(exhausted.Failures, chain.Unready(ctx, []llm.Provider{member.Provider}))
 	}
 	return exhausted
+}
+
+// ready is run without the members of its fleet that would refuse a call as far as they know
+// without one, and the failure that a call would meet ([helperRun.unready]) where that leaves
+// none, or where the entry it is pinned to would refuse.
+func (run helperRun) ready(ctx context.Context) (helperRun, error) {
+	left := run
+	left.members, left.picks = nil, nil
+	for i, m := range run.members {
+		if chain.Unready(ctx, []llm.Provider{m.Provider}) == nil {
+			left.members, left.picks = append(left.members, m), append(left.picks, run.picks[i])
+		}
+	}
+	if len(left.members) == 0 {
+		return run, run.unready(ctx)
+	}
+	return left, nil
+}
+
+// from is run with its fleet's member key asked first and the others behind it, in the order
+// they had.
+func (run helperRun) from(key string) helperRun {
+	at := slices.IndexFunc(run.members, func(m chain.Member) bool { return m.Key == key })
+	if at <= 0 {
+		return run
+	}
+	member, pick := run.members[at], run.picks[at]
+	run.members = slices.Insert(slices.Delete(slices.Clone(run.members), at, at+1), 0, member)
+	run.picks = slices.Insert(slices.Delete(slices.Clone(run.picks), at, at+1), 0, pick)
+	return run
+}
+
+// keys is every entry a call through run may reach, in order.
+func (run helperRun) keys() []string {
+	if len(run.members) == 0 {
+		return []string{run.key}
+	}
+	out := make([]string, len(run.members))
+	for i, m := range run.members {
+		out[i] = m.Key
+	}
+	return out
 }
 
 // providers is every provider a call through run may reach, in order.

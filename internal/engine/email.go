@@ -20,6 +20,7 @@ type emailPart struct {
 	stop    emailStop    // its copy of the company's stop (emailstop.go)
 	loop    emailLoop    // what runs its workers (emailloop.go)
 	server  emailServer  // what its tests found, and so how its door stands (emailtests.go)
+	checks  emailChecks  // who waits for a checking model, and how each was tried (emailmodels.go)
 	signing emailSigning // its copy of the key emails are signed with (emailkeys.go)
 
 	// workers and tests replace the lists below, for a test of the engine.
@@ -93,6 +94,8 @@ func (e *Engine) emailTests() []emailTest {
 	}
 	return []emailTest{
 		{name: "builds", always: true, shuts: true, run: e.testEmailBuilds},
+		{name: "check_model", run: func(ctx context.Context) coord.MailTest { return e.testCheckModel(ctx, false) }},
+		{name: "check_second_model", run: func(ctx context.Context) coord.MailTest { return e.testCheckModel(ctx, true) }},
 	}
 }
 

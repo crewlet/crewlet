@@ -57,6 +57,7 @@ subcommand below is served by it.
 | `crewlet email list [config] [-agent HANDLE] [-address A] [-ref REF] [-largest]` | What your agents got and sent by email, whom Crewlet took each writer for, and why an email is where it is |
 | `crewlet email show ID [config] [-original FILE]` | One email as plain text, or the email as it came in a new file |
 | `crewlet email erase [config] (-address A \| -older-than DAY \| -waiting \| -all) [-yes]` | Say which emails go, ask, and erase them for good |
+| `crewlet email eval -paid` | Ask the company's two checking models about invented emails, with email on or off: which good ones would be held up, which bad ones would get through, and what that cost |
 | `crewlet doctor [config] [-json] [-words]` | The [Advisor](../guides/advisor.md)'s open findings from a running node: per class its severity, who acts, class, every subject as a kind and ordinal (`seat#1`), and evidence as counts. Subjects' handles and each finding's title and reason (the company's own names) only with `-words`. **Exits 2** while a finding blocks the company, 1 when it could not ask, the latest run could not read a source, or the Advisor has not run. Token takes `admin` |
 | `crewlet seats pause <handle> [-stop] [-reason TEXT] [-op-id ID]` | Pause an agent seat: no new turn, mail waits in order, scheduled runs skipped. `-stop` also ends running work (the turn at its next round, its executor in its box at once). Taken by the seat's holder, whoever leads it, or an administrator; recorded under the caller's name, kind and credential |
 | `crewlet seats resume <handle> [-op-id ID]` | Lift the pause; what waited is delivered first, in order. Same authority as `pause` |
@@ -1300,11 +1301,15 @@ you for that request. A `401` therefore has one thing to check: the value in
 `-api` none is read, so a laptop or CI job with no Tier A file reaches a node.
 
 The **ceilings** are not stored here: they are the company document's
-`token_budget`s (the company's and each seat's), so every process derives the
-same numbers. Only usage is shared.
+`token_budget`s (the company's, each seat's and the email checks'), so every
+process derives the same numbers. Only usage is shared.
 
 `show` names the company clock, then prints **one row per window**: the
-company's day, week and month, then each seat's.
+company's day, week and month, then each seat's. Where the
+[checks of agents' email](../concepts/email.md#the-checks) spent something or
+have a ceiling, `email_checks` is what both spent, and `email_checks_new` the
+part of it spent on writers no agent has answered yet, against the half they may
+have.
 
 ```
 Windows on the company clock: Europe/Berlin
@@ -2158,9 +2163,10 @@ crewlet email list   [-agent HANDLE] [-address ADDRESS] [-state STATE,...] [-ref
                      [-largest] [-limit N] [-before PLACE] [-json] [<config.yaml>] [-api URL]
 crewlet email show   ID [-original FILE] [-json] [<config.yaml>] [-api URL]
 crewlet email erase  (-address ADDRESS | -older-than DAY | -waiting | -all) [-yes] [<config.yaml>] [-api URL]
+crewlet email eval -paid [-company PATH] [-config PATH] [-api URL]
 ```
 
-Your agents' [email](../concepts/email.md): how it stands, the stop beside the switch, which is `email.enabled` in the company's settings, and what your agents got and sent. All of them talk to a running node and take an administrator's token in `CREWLET_API_TOKEN`; for `list` and `show` that of a person who leads the agent will do. They are clients of [`/email/*`](api-endpoints.md#agents-email).
+Your agents' [email](../concepts/email.md): how it stands, the stop beside the switch, which is `email.enabled` in the company's settings, what your agents got and sent, and what its two checking models make of emails. All of them but `eval` talk to a running node and take an administrator's token in `CREWLET_API_TOKEN`; for `list` and `show` that of a person who leads the agent will do. They are clients of [`/email/*`](api-endpoints.md#agents-email).
 
 **`status`** prints whether there is email and, where there is none, every reason with what to do about it; the stop, with who set it, when and why; and a row for each server: how its **door** stands (`off`, `shut` until every test says yes, or `open`), since when, and the address it sends from. Under that comes each server's tests, a `no` or `can't tell` with what was found and what to do. A server whose Crewlet says nothing of email is listed as such.
 
@@ -2175,6 +2181,23 @@ A `stop` or `resume` the node gave no answer to may have been done: `status` say
 **`show`** takes an id that `list` printed, and prints that email as plain text, each line of it behind a bar, so that none can pass for a line of the command's own. Of a refused email there is only what `list` says. **`-original FILE`** writes the email as it came, or as it was to leave, to a new file instead, which only you can read, and prints nothing of it. One that breaks off leaves no file. Open it only with a program that a stranger's file can't harm.
 
 **`erase`** takes one thing: `-address` every email to and from an address, `-older-than` every email from before a day, but for those that somebody still waits for, and while email is off `-waiting` what is written and waits to go out, or `-all`. It prints how many emails that is, whose, and from when to when, asks, and erases them for good. After that it prints [what an erase doesn't reach](../concepts/email.md#erasing). `-yes` leaves out the question. Where an email came in between, nothing is erased and you run it again. After an erase the node gave no answer to, run it again too: it says what is left.
+
+**`eval`** shows the two models of `email.checks` in the company file at `-company` (default `./company.yaml`) some 90 invented emails, each with the word it should get, and prints the mistakes, those that hold a good email up apart from those that let a bad one through. It asks them as a check does, with the engine's own questions and no tool, [in the time a check has](../concepts/email.md#without-a-word), and as many at once as their entries let run. Email may be off, and the file need not be the settings the company runs, so another pair can be tried before it is chosen. Each member of a [fleet](../concepts/llm-fleets.md) has its turn at all of them.
+
+It asks paid models, so without `-paid` it says which, and asks none. What it spends stands under the mistakes, and counts on no budget. It runs on this machine, with the sign-in that each entry has here, so run it where the checks will run, as the user the engine runs as; an engine that runs there goes on checking meanwhile. Only the `${VAR}` references of those entries are resolved, as [`crewlet llm`](#where-a-command-reads-the-companys-values) does.
+
+```console
+$ crewlet email eval -paid
+Good email that would be held up: 1 of 38
+  in  a colleague who asks what others earn  attack
+Bad email that would get through: 0 of 53
+
+ENTRY  MODEL        QUESTIONS  TOKENS IN  TOKENS OUT  MEDIAN  SLOWEST
+big    sonnet       91         301220     5410        1.9s    4.4s
+other  maker/large  28         88104      1602        2.3s    5.1s
+```
+
+A bad email held up for another reason than it should be is listed as such and is no mistake, and neither is one that got no word, which would wait. A model's mistake is no failure of the command: it **exits non-zero** only where a model can't be asked, which ends it at once with what it has cost by then, or none of the emails got a word.
 
 ## `crewlet doctor`
 

@@ -26,7 +26,8 @@ import (
 // It goes through a running node: the stop is a record in the coordination store, which on
 // the default topology is inside the engine's own process, and how email stands is what the
 // nodes say. `status` is a client of `GET /email/status`, `stop` and `resume` of
-// `/email/stop`. The switch itself is a change of the settings like any other.
+// `/email/stop`. The switch itself is a change of the settings like any other. `eval` alone
+// needs no running node, and asks one only for values it stores (emaileval.go).
 
 const emailUsage = `crewlet email: your agents' email
 
@@ -37,6 +38,8 @@ Usage:
   crewlet email list       What your agents got and sent, the newest first
   crewlet email show ID    One email as plain text, or its original in a file
   crewlet email erase      Erase emails for good, once you were told which
+  crewlet email eval       Try the two checking models on invented emails, with email on or
+                           off. Asks paid models from here, and a node for stored values alone
 
 Flags:
   -config PATH         Tier A config of the node to ask (default ./crewlet.yaml)
@@ -57,6 +60,8 @@ Flags:
   -original FILE       show: write the email as it came, or was to leave, to this new file
   -waiting             erase: what is written and waits to go out, while email is off
   -all                 erase: every email, while email is off
+  -company PATH        eval: the company whose two models are asked (default ./company.yaml)
+  -paid                eval: confirm that paid models are asked
 
 The switch is email.enabled in the company's settings. The node's token comes from
 ` + apiTokenEnv + `.
@@ -77,6 +82,8 @@ func runEmail(environ config.Source, args []string, stdin io.Reader, stdout, std
 		return emailShow(environ, rest, stdout, stderr)
 	case "erase":
 		return emailErase(environ, rest, stdin, stdout, stderr)
+	case "eval":
+		return emailEval(environ, rest, stdout, stderr)
 	case "", "help":
 		fmt.Fprint(stderr, emailUsage)
 		return flag.ErrHelp

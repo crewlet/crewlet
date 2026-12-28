@@ -53,10 +53,13 @@ type Company struct {
 	// rather than crashed.
 	Models *phase.Registry
 
-	// Helpers are the entries a helper ([config.Company.HelperModels]) runs on,
-	// each built again as a helper's run ([buildHelpers]), by key. Nil where
-	// no helper runs on any.
+	// Helpers are the entries Ask Crewlet and the Advisor run on, each built
+	// again as a helper's run ([buildHelpers]), by key. Nil where neither runs on
+	// any.
 	Helpers map[string]llm.Provider
+	// Checkers are the same of the two checks of agents' email, which have runs of
+	// their own (emailchecks.go). Nil in a company without email.
+	Checkers map[string]llm.Provider
 	// Searchers are Ask Crewlet's search runs of the entries its model runs
 	// on ([buildSearchers]), by key; an entry whose harness has none is absent.
 	Searchers map[string]searchRun
@@ -257,7 +260,11 @@ func buildCompany(c *config.Company, invalid error, env *config.Resolver, plans 
 	if err != nil {
 		return nil, err
 	}
-	helpers, err := buildHelpers(c, env, plans)
+	helpers, err := buildHelpers(c, env, plans, config.JobAssistant, config.JobAdvisor)
+	if err != nil {
+		return nil, err
+	}
+	checkers, err := buildHelpers(c, env, plans, config.JobEmailCheck, config.JobEmailSecondCheck)
 	if err != nil {
 		return nil, err
 	}
@@ -274,6 +281,7 @@ func buildCompany(c *config.Company, invalid error, env *config.Resolver, plans 
 		Org:       organization,
 		Models:    models,
 		Helpers:   helpers,
+		Checkers:  checkers,
 		Searchers: searchers,
 		Tools:     registry,
 		contacts:  env.LookupOK,

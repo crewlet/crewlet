@@ -11088,6 +11088,8 @@ Where the counter is already on a **later** window than the moment of the answer
 
 **`assistant`** is the ceiling every person's Ask Crewlet questions are held to (`assistant.token_budget`): its three windows, each with the `limit` every person is held to where one is set. `used`, `refused_at` and `state` in it are the CALLER's own spend against that ceiling, and **`counted`** says whether they are real: a person's Ask Crewlet spend is counted on a scope of their own only while the company caps it, and a caller who is not a person spends nothing through Ask Crewlet. Where `counted` is `false` every `used` is a zero nobody measured and a client draws no figure. It is here because it is what refuses a person's question, and the Budgets screen is where that refusal's remedy sends whoever may raise it.
 
+**`email_checks`** is what the two [checks of agents' email](../concepts/email.md#the-checks) spend against `email.checks.token_budget`, in the same three windows. `new_writers` is the part of it spent on writers no agent has answered yet, and its `limit` is the half of that ceiling they may have. Where it is `refusing` and `windows` is not, the emails of new writers wait and nobody else's. What the checks spend is in `org` as well.
+
 What a seat *spent over a window you choose* is not here: that is the per-agent row of the [spend breakdown](#get-tokensbreakdown), a different span that must not be divided into a ceiling. The ceiling and the durable counter are the pair that can be.
 
 ```json
@@ -11128,6 +11130,25 @@ What a seat *spent over a window you choose* is not here: that is the per-agent 
        "resets_at": "2026-06-14T22:00:00Z", "used": 120400, "state": "ok"},
       {"period": "month", "window": "2026-06", "starts_at": "2026-05-31T22:00:00Z",
        "resets_at": "2026-06-30T22:00:00Z", "used": 380900, "state": "ok"}
+    ]
+  },
+  "email_checks": {
+    "windows": [
+      {"period": "day", "window": "2026-06-08", "starts_at": "2026-06-07T22:00:00Z",
+       "resets_at": "2026-06-08T22:00:00Z", "used": 610000, "limit": 1000000, "state": "ok"},
+      {"period": "week", "window": "2026-W24", "starts_at": "2026-06-07T22:00:00Z",
+       "resets_at": "2026-06-14T22:00:00Z", "used": 610000, "state": "ok"},
+      {"period": "month", "window": "2026-06", "starts_at": "2026-05-31T22:00:00Z",
+       "resets_at": "2026-06-30T22:00:00Z", "used": 1904000, "state": "ok"}
+    ],
+    "new_writers": [
+      {"period": "day", "window": "2026-06-08", "starts_at": "2026-06-07T22:00:00Z",
+       "resets_at": "2026-06-08T22:00:00Z", "used": 502300, "limit": 500000,
+       "refused_at": "2026-06-08T14:02:10Z", "state": "refusing"},
+      {"period": "week", "window": "2026-W24", "starts_at": "2026-06-07T22:00:00Z",
+       "resets_at": "2026-06-14T22:00:00Z", "used": 502300, "state": "ok"},
+      {"period": "month", "window": "2026-06", "starts_at": "2026-05-31T22:00:00Z",
+       "resets_at": "2026-06-30T22:00:00Z", "used": 1377000, "state": "ok"}
     ]
   }
 }
