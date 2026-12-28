@@ -194,6 +194,17 @@ func TestALieAboutADelivery(t *testing.T) {
 			}
 		}
 	})
+	t.Run("a relay's hello, which the engine has heard itself", func(t *testing.T) {
+		s := played(t, Options{})
+		for script, can := range map[string]bool{encrypted: false, `say {"result":{"Outcome":"later","Step":"greeting","Code":421}}`: false,
+			`say {"result":{"Outcome":"later","Step":"hello","Code":450}}`: false, `say {"result":{"Outcome":"later","Step":"encrypt"}}`: false,
+			`say {"result":{"Outcome":"later","Step":"rcpt","Code":450,"Encrypted":true}}`: false, later: true} {
+			c, _ := connected(t)
+			if got, err := s.Carry(t.Context(), c, smtptalk.Delivery{Name: script, To: address(t, "ann@example.org"), Message: strings.NewReader("")}); (err == nil) != can || got.Encrypted != can {
+				t.Errorf("%s comes to %+v, %v", script, got, err)
+			}
+		}
+	})
 	t.Run("the truth", func(t *testing.T) {
 		s := played(t, Options{})
 		its, _ := connected(t)

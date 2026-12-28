@@ -50,13 +50,15 @@ type order struct {
 }
 
 // visit is a [smtptalk.Delivery] without its message, which is sent once the other server
-// wants it. With Greet nothing is delivered ([smtptalk.Greet]).
+// wants it. With Greet nothing is delivered ([smtptalk.Greet]). With Ready the talk has begun and
+// is encrypted already, as the engine does it with a relay ([Server.Carry]).
 type visit struct {
 	Name  string           `json:"name"`
 	From  mailtext.Address `json:"from,omitzero"`
 	To    mailtext.Address `json:"to,omitzero"`
 	Plain bool             `json:"plain,omitempty"`
 	Greet bool             `json:"greet,omitempty"`
+	Ready bool             `json:"ready,omitempty"`
 }
 
 // caller is a mail server that has connected, and the name that this one answers by.

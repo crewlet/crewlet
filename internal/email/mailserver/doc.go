@@ -9,7 +9,8 @@
 //     through the engine.
 //   - A READING says what stands in it ([Server.Read]).
 //   - A DELIVERY hands an email to another mail server ([Server.Deliver]), over a connection
-//     that the engine opened, or only says hello there ([Server.Greet]).
+//     that the engine opened, or to the company's relay ([Server.Carry]), over one that the
+//     engine has logged in on. Or it only says hello ([Server.Greet]).
 //
 // There is a new process for each of the last three, and none is kept for the next: whoever
 // got into one would have the next stranger's email too. A start takes a tenth of a second,
@@ -29,6 +30,13 @@
 // FILE REACHES ONE: the key that a talk is encrypted with its process makes for itself
 // ([certificate]). The first message of its channel says what it is there for ([order]), and it
 // does nothing else.
+//
+// AT THE COMPANY'S RELAY THE ENGINE LOGS IN ITSELF, since that takes a password, and encrypts the
+// connection, since no process could go on with an encryption that another one began. So it hears
+// the relay's answers up to the login, by [smtptalk.LogIn], and from then on it is a pipe between
+// the relay and the process, which has one end of a connection that this machine has with
+// itself. The email in it is one that the engine wrote, so nothing passes there that it did not
+// have, and what the relay says to the email the process reads and not the engine.
 //
 // # Nothing they say is believed
 //
