@@ -14,7 +14,6 @@ jobs:
       fail-fast: false
       matrix:
         what:
-          - 'asay 13000748-13000749 13000783-13000784'
           - 'asay 12000262-12000263 13000180-13000181'
           - 'asay 13000378-13000379 12000020-12000021'
     steps:
@@ -25,7 +24,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: tree
-          ref: c86f8646bb708f02dc204433988772f157facc9b
+          ref: bbee17b94a694271f3112b01e18ecdccdcdc1cc3
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:

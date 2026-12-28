@@ -12,9 +12,12 @@ died() { grep -aqE '^(panic: |fatal error: |SIG|unexpected fault)|test timed out
 tails() { grep -aE '^    ( {4})?[a-z_]+_test\.go:[0-9]+:|^      |^ *=== NAME' "$1" | awk '/_test\.go:[0-9]+:/{f();n=0;h=$0;next} /=== NAME/{next} {a[n++]=$0} function f(){if(h=="")return;print "@@ " h;for(i=(n>11?n-11:0);i<n;i++)print substr(a[i],1,700)} END{f()}' | head -"${2:-150}"; }
 clean() { grep -vE '^20|^=== |^--- |^\s+--- |^(PASS|FAIL|ok)' /tmp/m.log | sed 's/^ *//; s/CREWLET_CHAT_LOG@\?//g; s/afterReanchor=false//' | cut -c1-420; }
 case $kind in
-asay) # A-B...: the whole history of each such seed whose nodes ask, one file's worth
+asay) # A-B...: the history of each such seed whose nodes ask, its repeats and long texts cut, and whether it is red muted too
 	model
-	for s in "$@"; do CREWLET_FLEET_SEEDS=$s run '^TestAFleetAsksWhatItHadRead/seeds$' 5m; echo "@@@ $s"; clean | tail -n 75; done ;;
+	for s in "$@"; do CREWLET_FLEET_MUTE=1 CREWLET_FLEET_SEEDS=$s run '^TestAFleetAsksWhatItHadRead/seeds$' 5m
+		echo "@@@ $s MUTED: $(grep -oE '(!!|##) [A-Z]+.*' /tmp/m.log | cut -c1-120 | sort -u | head -2 | tr '\n' ' ')"
+		CREWLET_FLEET_SEEDS=$s run '^TestAFleetAsksWhatItHadRead/seeds$' 5m
+		clean | sed -E 's/created 2026[^ ]*//; s/2026-01-01T//g' | cut -c1-190 | uniq -c | sed 's/^ *1 /  /' | tail -n 60; done ;;
 aseeds) # A-B...: seeds whose nodes ask; each red one again as it is without the question
 	model; bad=0
 	for s in "$@"; do
@@ -22,9 +25,9 @@ aseeds) # A-B...: seeds whose nodes ask; each red one again as it is without the
 		echo "== $s passed $(grep -c '^        --- PASS' /tmp/m.log)"; grep -o '[0-9]* seeds: nodes asked.*' /tmp/m.log
 		cp /tmp/m.log /tmp/a.log; R=$(grep -oE '^        --- FAIL: [^ ]*' /tmp/a.log | sed 's#.*/##')
 		grep -oE '(!!|##) [A-Z]+.*' /tmp/a.log | sed 's/[0-9:]\{3,\}/N/g' | cut -c1-200 | sort | uniq -c | sort -rn | head -12
-		for f in $R; do bad=1; CREWLET_FLEET_SEEDS=$f-$((f + 1)) run '^TestAFleetAgreesWhoIsEvicted$' 5m; w=$?
+		for f in $R; do bad=1; CREWLET_FLEET_MUTE=1 CREWLET_FLEET_SEEDS=$f-$((f + 1)) run '^TestAFleetAsksWhatItHadRead/seeds$' 5m; w=$?
 			CREWLET_FLEET_SEEDS=$f-$((f + 1)) run '^TestAFleetAsksWhatItHadRead/seeds$' 5m
-			echo "SEED $f without the question rc $w; with it: $(grep -oE '(!!|##) [A-Z]+.*' /tmp/m.log | cut -c1-260 | sort -u | head -2 | tr '\n' ' ')"; done
+			echo "SEED $f with the question muted rc $w; with it: $(grep -oE '(!!|##) [A-Z]+.*' /tmp/m.log | cut -c1-260 | sort -u | head -2 | tr '\n' ' ')"; done
 	done
 	exit $bad ;;
 grp) # NAME...: the unbroken tree first, then each break
