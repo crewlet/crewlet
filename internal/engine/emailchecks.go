@@ -195,8 +195,6 @@ func (a checkAsker) ask(ctx context.Context, q mailcheck.Question) (mailcheck.An
 		switch {
 		case a.trial:
 			no.said = err
-		case no.Why == noWordLate || no.Why == noWordFailed: // the others are known without a call
-			a.e.email.checks.of(q.Second).broke.Store(true)
 		}
 		return got, no
 	}

@@ -2,10 +2,8 @@ package engine
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"slices"
-	"sync/atomic"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/coord"
@@ -21,9 +19,6 @@ import (
 // a start and after a change of the model or of what signs it in, and is asked again each hour
 // until it answers one. Any other time a test costs nothing, however long the door waits for
 // another one, such as a DNS entry that somebody has yet to write.
-//
-// NOR IS A YES FOR EVER: a model that hung or broke off over a real email since is tried once
-// more, or its test would go on saying that it answers while every email waits.
 
 // emailTrialEvery is how often a model that gave no answer is asked again. What keeps it from
 // answering is somebody's to mend, and a mended sign-in or another model is tried at once.
@@ -32,24 +27,17 @@ const emailTrialEvery = time.Hour
 // emailChecks is what this node keeps for the checks: who waits for a slot of a model, and
 // how each of the two was tried.
 type emailChecks struct {
-	line          checkLine
-	first, second emailModel
+	line checkLine
+	// first and second are touched by the worker that asks their tests, and by nobody else.
+	first, second emailTrial
 }
 
-// of is what is kept of the first or the second model.
-func (c *emailChecks) of(second bool) *emailModel {
+// of is how the first or the second model was tried.
+func (c *emailChecks) of(second bool) *emailTrial {
 	if second {
 		return &c.second
 	}
 	return &c.first
-}
-
-// emailModel is what is kept of one checking model.
-type emailModel struct {
-	// tried is touched by the worker that asks its test, and by nobody else.
-	tried emailTrial
-	// broke is that it hung or broke off over an email since it was tried.
-	broke atomic.Bool
 }
 
 // emailTrial is the last real question to one of the two models: what it was asked of, when,
@@ -63,43 +51,36 @@ type emailTrial struct {
 // testCheckModel is the test of one of the two checking models: whether it can be asked now,
 // and has answered a question as it stands.
 func (e *Engine) testCheckModel(ctx context.Context, second bool) coord.MailTest {
-	c, last := emailChecker{e}, &e.email.checks.of(second).tried
+	c, last := emailChecker{e}, e.email.checks.of(second)
 	if err := c.off(); err != nil {
 		return checkModel{}.told(err)
 	}
 	company := e.Company()
 	m, err := c.model(ctx, company, second)
 	if err != nil {
-		// Where it was tried in vain, that may be over together with this, as a limit is that it
-		// met then. So it is tried at once when it can be asked again. One that has answered
-		// stays the same model behind its limit.
-		if last.Answer != coord.MailYes {
-			*last = emailTrial{}
-		}
 		return m.told(err)
 	}
-	if err := c.meter(company, checkFirst).room(ctx); err != nil {
+	if err = c.meter(company, checkFirst).room(ctx); err != nil {
 		return m.told(err)
-	}
-	if e.email.checks.of(second).broke.Swap(false) {
-		*last = emailTrial{}
 	}
 	of, now := m.identity(), e.now()
 	if last.of == of && (last.Answer == coord.MailYes || now.Sub(last.at) < emailTrialEvery) {
 		return last.MailTest
 	}
-	err = c.trial(ctx, company, second)
-	said := m.told(err)
-	if errors.Is(ctx.Err(), context.Canceled) {
-		return said // Email went off meanwhile, which says nothing of the model.
+	if err = c.trial(ctx, company, second); err != nil {
+		switch noWordIn(err).Why {
+		case noWordSilent, noWordLate, noWordFailed:
+			log.WarnContext(ctx, "email_model_gave_no_word", "setting", m.setting, "model", m.ref, "error", err,
+				"detail", "it was asked about an invented email, and is asked again in an hour, or as soon as "+
+					"the model or its sign-in changes; no email is taken until it answers")
+		default:
+			// The model read nothing. What kept it from that is seen without a question for as long as
+			// it lasts, so the first test after it asks the model.
+			return m.told(err)
+		}
 	}
-	*last = emailTrial{of: of, at: now, MailTest: said}
-	if err != nil {
-		log.WarnContext(ctx, "email_model_gave_no_word", "setting", m.setting, "model", m.ref, "error", err,
-			"detail", "it was asked about an invented email, and is asked again in an hour, or as soon as "+
-				"the model or its sign-in changes; no email is taken until it answers")
-	}
-	return said
+	*last = emailTrial{of: of, at: now, MailTest: m.told(err)}
+	return last.MailTest
 }
 
 // trial asks one of the two models of company, and no other, about an invented email. Any of
