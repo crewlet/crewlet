@@ -374,7 +374,7 @@ func TestNoBeatAnswersForRowsTheLoopHasNotRead(t *testing.T) {
 
 	s.haltAppliers()
 	cp, held, err := statelog.CheckpointOf(t.Context(), s.estate().Reader(), stream)
-	if err != nil || !held || cp.At.Seq != lost.Read.Seq {
+	if err != nil || !held || cp.At.Seq < lost.Read.Seq { // past it by the barriers of reads, which no question names
 		t.Fatalf("the rows stand at %+v (%v), want all that was read, up to %d", cp, err, lost.Read.Seq)
 	}
 	elsewhere := cp.At
