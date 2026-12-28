@@ -31,7 +31,8 @@ import (
 const emailUsage = `crewlet email: your agents' email
 
 Usage:
-  crewlet email status     Whether there is any, why not, and how each server stands
+  crewlet email status     Whether there is any, why not, what to enter in the DNS, and how
+                           each server stands
   crewlet email stop       Stop it on every server at once, whatever the settings say
   crewlet email resume     Lift the stop, which turns nothing on
 
@@ -73,8 +74,9 @@ type emailStanding struct {
 		Said string `json:"said"`
 		Do   string `json:"do"`
 	} `json:"off"`
-	Stop  *stoppedEmail `json:"stop"`
-	Nodes []struct {
+	Stop    *stoppedEmail `json:"stop"`
+	Entries []emailEntry  `json:"entries"`
+	Nodes   []struct {
 		Node    string    `json:"node"`
 		Said    bool      `json:"said"`
 		State   string    `json:"state"`
@@ -86,6 +88,17 @@ type emailStanding struct {
 			Said   string `json:"said"`
 		} `json:"tests"`
 	} `json:"nodes"`
+}
+
+// emailEntry is an entry for the DNS as the node answers it.
+type emailEntry struct {
+	Test   string   `json:"test"`
+	Type   string   `json:"type"`
+	Name   string   `json:"name"`
+	Value  string   `json:"value"`
+	Split  []string `json:"split"`
+	Answer string   `json:"answer"`
+	Said   string   `json:"said"`
 }
 
 // stoppedEmail is a stop as the node answers it.
@@ -157,8 +170,8 @@ func emailStatus(environ config.Source, args []string, stdout, stderr io.Writer)
 	return nil
 }
 
-// renderEmail prints whether there is email and why not, the stop, and each server with what
-// its tests found.
+// renderEmail prints whether there is email and why not, the stop, what belongs into the DNS, and
+// each server with what its tests found.
 func renderEmail(w io.Writer, s emailStanding) {
 	taking := 0
 	for _, n := range s.Nodes {
@@ -180,6 +193,7 @@ func renderEmail(w io.Writer, s emailStanding) {
 	if s.Stop != nil {
 		fmt.Fprintf(w, "\n%s\n", s.Stop.says())
 	}
+	renderEntries(w, s.Entries)
 	if len(s.Nodes) == 0 {
 		return
 	}
@@ -211,6 +225,35 @@ func renderEmail(w io.Writer, s emailStanding) {
 
 // emailAnswers is a test's answer in a person's words, where that is not the answer itself.
 var emailAnswers = map[string]string{"cant_tell": "can't tell"}
+
+// renderEntries prints each entry as the form of a DNS provider asks for it, its value alone on a
+// line to copy, and behind the last one of a kind whether they stand. The reverse name comes
+// last and apart, since it is set somewhere else.
+func renderEntries(w io.Writer, entries []emailEntry) {
+	const in = "        "
+	for i, e := range entries {
+		value := cmp.Or(printed(e.Value), "(this server's public IPv4 address: its host shows it)")
+		switch isReverse := e.Type == "PTR"; {
+		case isReverse && (i == 0 || entries[i-1].Type != "PTR"):
+			fmt.Fprintln(w, "\nWHERE YOU RENT THE SERVER, as the reverse name of its address (reverse DNS, rDNS or PTR)")
+		case i == 0:
+			fmt.Fprintln(w, "\nIN THE DNS OF YOUR DOMAIN. Some providers put the domain behind each name by themselves.")
+		}
+		if e.Type == "PTR" {
+			value = strings.TrimSuffix(value, ".")
+		}
+		fmt.Fprintf(w, "\n  %-4s  %s\n%s%s\n", printed(e.Type), printed(e.Name), in, value)
+		if len(e.Split) > 0 {
+			fmt.Fprintf(w, "%sor in %d pieces, where the form takes no more than 255 characters:\n", in, len(e.Split))
+			for _, piece := range e.Split {
+				fmt.Fprintf(w, "%s%s\n", in, printed(piece))
+			}
+		}
+		if i+1 == len(entries) || entries[i+1].Test != e.Test {
+			fmt.Fprintf(w, "%s%s: %s\n", in, cmp.Or(emailAnswers[e.Answer], printed(e.Answer)), printed(e.Said))
+		}
+	}
+}
 
 func emailStop(environ config.Source, args []string, stdin io.Reader, stdout, stderr io.Writer) error {
 	var reason *string
