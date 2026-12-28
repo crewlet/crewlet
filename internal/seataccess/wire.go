@@ -5,7 +5,6 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/integration"
-	"github.com/crewlet/crewlet/internal/setup"
 )
 
 // The access routes' wire shapes, declared beside the types they carry so the
@@ -142,10 +141,9 @@ func (a Answer) LaneName(lane Lane) string {
 // renders from its custom resources.
 const ManagedByOperator = "operator"
 
-// InstallLink is the answer of the Slack install seat action and of a trip's: a
-// fresh, single-use link a person follows to approve or make one agent's app.
-// Minted on request and never stored or answered on a read.
-type InstallLink struct {
+// TripLink is the answer of a trip that begins: the page of the engine's own a
+// person leaves from, single-use and never answered on a read.
+type TripLink struct {
 	URL string `json:"url"`
 }
 
@@ -184,13 +182,6 @@ type SeatReview struct {
 	AtLeast bool `json:"at_least,omitempty"`
 	// Changes are the change lines it will be told, at most twenty.
 	Changes []string `json:"changes"`
-}
-
-// IdentitySaved is the answer to a seat's identity a person saved: the
-// sentence they read and the tab as it now stands.
-type IdentitySaved struct {
-	Verdict setup.Verdict `json:"verdict"`
-	Access  Answer        `json:"access"`
 }
 
 // Draft is the body of the plan and save routes: each seat's lanes as the

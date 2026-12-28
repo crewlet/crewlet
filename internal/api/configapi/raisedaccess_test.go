@@ -1,44 +1,57 @@
 package configapi_test
 
 import (
+	"crypto/ed25519"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"slices"
 	"strings"
 	"testing"
 
+	"golang.org/x/crypto/ssh"
+
 	"github.com/crewlet/crewlet/internal/api/configapi"
 )
 
-// accessDoc is leadDoc with Google Cloud connected and the Platform team on it: the
-// SRE an operator, the Staff Engineer a viewer, the Toolsmith off.
-func accessDoc() string {
-	doc := strings.Replace(leadDoc, "mcp_servers:\n", `integrations:
-  google_cloud: {enabled: true, provisioning: {identity_project: acme-crewlet-id, federation_key: "${CREWLET_GOOGLE_CLOUD_KEY}"}}
+// accessDoc is leadDoc with SSH connected and the Platform team on it: the SRE at
+// operate, the Staff Engineer at read, the Toolsmith off.
+func accessDoc(t *testing.T) string {
+	t.Helper()
+	key, err := ssh.NewPublicKey(ed25519.NewKeyFromSeed(make([]byte, ed25519.SeedSize)).Public())
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc := strings.Replace(leadDoc, "mcp_servers:\n", fmt.Sprintf(`integrations:
+  ssh:
+    enabled: true
+    provisioning: {certificate_authority: "${SSH_CERTIFICATE_AUTHORITY}"}
+    hosts:
+      - {id: api-1, address: api-1.example.com, host_keys: [%q], users: {read: crewlet-read, operate: crewlet-ops}}
 mcp_servers:
-`, 1)
+`, strings.TrimSpace(string(ssh.MarshalAuthorizedKey(key)))), 1)
 	on := func(doc, handle, indent, block string) string {
 		return strings.Replace(doc, "handle: "+handle+"\n",
-			"handle: "+handle+"\n"+indent+"integrations: {google_cloud: "+block+"}\n", 1)
+			"handle: "+handle+"\n"+indent+"integrations: {ssh: "+block+"}\n", 1)
 	}
-	doc = on(doc, "sre", "            ", "{enabled: true, level: operator, projects: [acme-web]}")
-	doc = on(doc, "staff-eng", "            ", "{enabled: true, level: viewer, projects: [acme-web]}")
-	return on(doc, "toolsmith", "                ", "{enabled: false, level: viewer, projects: [acme-web]}")
+	doc = on(doc, "sre", "            ", "{enabled: true, level: operate, hosts: [api-1]}")
+	doc = on(doc, "staff-eng", "            ", "{enabled: true, level: read, hosts: [api-1]}")
+	return on(doc, "toolsmith", "                ", "{enabled: false, level: read, hosts: [api-1]}")
 }
 
 func accessSurface(t *testing.T) *surface {
 	t.Helper()
 	s := newSurface(t)
-	s.seed(t, accessDoc())
+	s.seed(t, accessDoc(t))
 	return s
 }
 
-// cloudAt sets a seat entity's Google Cloud block.
-func cloudAt(on bool, level string) func(map[string]any) {
+// sshAt sets a seat entity's SSH block.
+func sshAt(on bool, level string) func(map[string]any) {
 	return func(seat map[string]any) {
-		seat["integrations"] = map[string]any{"google_cloud": map[string]any{"enabled": on,
-			"level": level, "projects": []any{"acme-web"}}}
+		seat["integrations"] = map[string]any{"ssh": map[string]any{"enabled": on,
+			"level": level, "hosts": []any{"api-1"}}}
 	}
 }
 
@@ -80,13 +93,13 @@ func raisedParts(t *testing.T, res *httptest.ResponseRecorder) []string {
 func TestALeadRaisesNoAgentsAccessOnAnyRoute(t *testing.T) {
 	t.Parallel()
 	const (
-		on    = " integrations.google_cloud.enabled: Google Cloud would be turned on"
-		added = " integrations.google_cloud.enabled: Google Cloud would be on for a new agent, which an agent under another handle also is"
-		up    = "staff-eng integrations.google_cloud.level: its Google Cloud level would be operator, was viewer"
+		on    = " integrations.ssh.enabled: SSH would be turned on"
+		added = " integrations.ssh.enabled: SSH would be on for a new agent, which an agent under another handle also is"
+		up    = "staff-eng integrations.ssh.level: its SSH level would be Operate, was Read"
 	)
-	raisedDoc := strings.Replace(accessDoc(), "level: viewer, projects: [acme-web]}}\n            llm: zulu\n            mcp_env",
-		"level: operator, projects: [acme-web]}}\n            llm: zulu\n            mcp_env", 1)
-	if raisedDoc == accessDoc() {
+	raisedDoc := strings.Replace(accessDoc(t), "level: read, hosts: [api-1]}}\n            llm: zulu\n            mcp_env",
+		"level: operate, hosts: [api-1]}}\n            llm: zulu\n            mcp_env", 1)
+	if raisedDoc == accessDoc(t) {
 		t.Fatal("the raised document is the seeded one, so its case holds nothing")
 	}
 	entity := func(kind, id string, edit func(map[string]any)) func(*testing.T, *surface, string) *httptest.ResponseRecorder {
@@ -115,12 +128,12 @@ func TestALeadRaisesNoAgentsAccessOnAnyRoute(t *testing.T) {
 		write func(*testing.T, *surface, string) *httptest.ResponseRecorder
 		want  string
 	}{
-		{"the seat, turned on", entity(configapi.EntityRoles, "toolsmith", cloudAt(true, "viewer")), "toolsmith" + on},
-		{"the seat, raised", entity(configapi.EntityRoles, "staff-eng", cloudAt(true, "operator")), up},
-		{"the unit", entity(configapi.EntityUnits, "platform", inTeam(t, "staff-eng", cloudAt(true, "operator"))), up},
+		{"the seat, turned on", entity(configapi.EntityRoles, "toolsmith", sshAt(true, "read")), "toolsmith" + on},
+		{"the seat, raised", entity(configapi.EntityRoles, "staff-eng", sshAt(true, "operate")), up},
+		{"the unit", entity(configapi.EntityUnits, "platform", inTeam(t, "staff-eng", sshAt(true, "operate"))), up},
 		{"a seat added", entity(configapi.EntityUnits, "platform", func(unit map[string]any) {
 			seat := map[string]any{"name": "New", "handle": "new-eng", "llm": "zulu"}
-			cloudAt(true, "viewer")(seat)
+			sshAt(true, "read")(seat)
 			unit["roles"] = append(rolesOf(unit), seat)
 		}), "new-eng" + added},
 		{"another handle", entity(configapi.EntityUnits, "platform", inTeam(t, "sre", func(seat map[string]any) {
@@ -151,12 +164,12 @@ func TestALeadsRevertPutsNoIntegrationBackOn(t *testing.T) {
 	t.Parallel()
 	s := accessSurface(t)
 	on := activeRevision(t, s)
-	if res := putEntityAs(t, s, adminPerson(), configapi.EntityRoles, "sre", cloudAt(false, "operator"),
+	if res := putEntityAs(t, s, adminPerson(), configapi.EntityRoles, "sre", sshAt(false, "operate"),
 		""); res.Code != http.StatusCreated {
 		t.Fatalf("an administrator turning it off = %d: %s", res.Code, res.Body)
 	}
 	got := raisedParts(t, doAs(t, s, platformLead(), http.MethodPost, "/config/revisions/"+on+"/revert", "", nil))
-	if want := []string{"sre integrations.google_cloud.enabled: Google Cloud would be turned on"}; !slices.Equal(got, want) {
+	if want := []string{"sre integrations.ssh.enabled: SSH would be turned on"}; !slices.Equal(got, want) {
 		t.Errorf("refused %v, want %v", got, want)
 	}
 }
@@ -178,8 +191,8 @@ func TestALeadStillEditsAndLowersAnAgentsAccess(t *testing.T) {
 		{"the agent's goal", configapi.EntityRoles, "sre", func(e map[string]any) { e["goal"] = "keep it up" }},
 		{"one agent of the unit", configapi.EntityUnits, "platform",
 			inTeam(t, "sre", func(e map[string]any) { e["goal"] = "keep it up" })},
-		{"off", configapi.EntityRoles, "sre", cloudAt(false, "operator")},
-		{"lowered", configapi.EntityRoles, "sre", cloudAt(true, "viewer")},
+		{"off", configapi.EntityRoles, "sre", sshAt(false, "operate")},
+		{"lowered", configapi.EntityRoles, "sre", sshAt(true, "read")},
 		{"the block removed", configapi.EntityRoles, "sre", func(e map[string]any) { delete(e, "integrations") }},
 		{"moved to the team below", configapi.EntityUnits, "platform", func(unit map[string]any) {
 			roles, sre := takeSeat(t, rolesOf(unit), "sre")
@@ -200,7 +213,7 @@ func TestALeadStillEditsAndLowersAnAgentsAccess(t *testing.T) {
 		})
 	}
 	s := accessSurface(t)
-	if res := putEntityAs(t, s, adminPerson(), configapi.EntityRoles, "toolsmith", cloudAt(true, "operator"),
+	if res := putEntityAs(t, s, adminPerson(), configapi.EntityRoles, "toolsmith", sshAt(true, "operate"),
 		""); res.Code != http.StatusCreated {
 		t.Errorf("an administrator turning it on = %d: %s", res.Code, res.Body)
 	}

@@ -29,6 +29,7 @@ const (
 	testCompany  = "Acme"
 	provisioner  = "crewlet-provisioner@acme-crewlet-id.iam.gserviceaccount.com"
 	testProvider = "projects/123456789012/locations/global/workloadIdentityPools/crewlet/providers/crewlet-engine"
+	atlasReader  = "crewlet-atlas@acme-crewlet-id.iam.gserviceaccount.com"
 	seatAccount  = "112233445566778899001"
 	analytics    = "https://www.googleapis.com/auth/analytics.readonly"
 	adwords      = "https://www.googleapis.com/auth/adwords"
@@ -102,8 +103,8 @@ type fakeGoogle struct {
 	limited int
 	// echo is what the product endpoint quotes in a 403.
 	echo string
-	// seen is the headers of each product call, as Google read them.
-	seen []http.Header
+	// revoked is a token the product endpoint takes no more; it serves any other.
+	revoked string
 }
 
 func newFake(t *testing.T) (*fakeGoogle, *googleauth.Connection) {
@@ -218,8 +219,8 @@ func (f *fakeGoogle) verified(jwt string) bool {
 		claims.Aud == "https:"+googleauth.Audience(testProvider)
 }
 
-// impersonate is generateAccessToken: the provisioner by the federated
-// token, and the seat's account by the provisioner's token where it may.
+// impersonate is generateAccessToken: the provisioner and the atlas by the
+// federated token, and the seat's account by the provisioner's token where it may.
 func (f *fakeGoogle) impersonate(w http.ResponseWriter, r *http.Request) {
 	account := strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/v1/projects/-/serviceAccounts/"),
 		":generateAccessToken")
@@ -234,17 +235,14 @@ func (f *fakeGoogle) impersonate(w http.ResponseWriter, r *http.Request) {
 	}
 	f.mints = append(f.mints, mint{bearer: bearer, account: account, scopes: body.Scope})
 	switch {
-	case account == provisioner && strings.HasPrefix(bearer, "federated-"):
+	case (account == provisioner || account == atlasReader) && strings.HasPrefix(bearer, "federated-"):
 	case account == seatAccount && strings.HasPrefix(bearer, "provisioner-") && f.seatTokenCreator:
 	default:
 		refuse(w, http.StatusForbidden, "PERMISSION_DENIED", "Permission 'iam.serviceAccounts.getAccessToken' denied")
 		return
 	}
 	f.issued++
-	prefix := "seat-"
-	if account == provisioner {
-		prefix = "provisioner-"
-	}
+	prefix := map[string]string{provisioner: "provisioner-", atlasReader: "atlas-", seatAccount: "seat-"}[account]
 	answer(w, map[string]any{
 		"accessToken": fmt.Sprintf("%s%d:%s", prefix, f.issued, strings.Join(body.Scope, ",")),
 		"expireTime":  f.clock.now().Add(time.Hour).Format(time.RFC3339),
@@ -254,13 +252,16 @@ func (f *fakeGoogle) impersonate(w http.ResponseWriter, r *http.Request) {
 // product is one product API: it serves a token carrying the analytics scope,
 // answers its first limited calls 429, and quotes echo in a refusal.
 func (f *fakeGoogle) product(w http.ResponseWriter, r *http.Request) {
-	f.seen = append(f.seen, r.Header.Clone())
 	bearer := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
 	switch {
 	case f.limited > 0:
 		f.limited--
 		w.Header().Set("Retry-After", "3")
 		refuse(w, http.StatusTooManyRequests, "RESOURCE_EXHAUSTED", "slow down")
+	case f.revoked != "" && bearer == f.revoked:
+		refuse(w, http.StatusUnauthorized, "UNAUTHENTICATED", "Request had invalid authentication credentials.")
+	case f.revoked != "":
+		answer(w, map[string]any{"rowCount": 1})
 	case f.echo != "":
 		refuse(w, http.StatusForbidden, "PERMISSION_DENIED", "refused "+f.echo)
 	case !strings.Contains(bearer, analytics):

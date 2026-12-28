@@ -600,6 +600,9 @@ func TestAMemberKeepsWhatItSetAsideForThreeWholeDays(t *testing.T) {
 		if want := at <= shortUntil+72*time.Hour; (err == nil) != want || (kept["S"] != nil) != want || m.keeping != want {
 			t.Fatalf("after %s: there %t, reported %t, keeping %t; want %t", at, err == nil, kept["S"] != nil, m.keeping, want)
 		}
+		if said := m.w.SetAside(); (len(said) == 1 && said[0].Dir == a.dir) != (kept["S"] != nil) {
+			t.Fatalf("after %s: %+v is said to be kept, and %t is", at, said, kept["S"] != nil)
+		}
 	}
 	for at := time.Duration(0); at <= shortUntil+73*time.Hour; at += time.Minute {
 		if at%(5*time.Hour) == 0 {
@@ -665,7 +668,7 @@ func TestAShortCopyStaysReportedUntilTheNewOneIsWhole(t *testing.T) {
 			return kept["S"][0], m.w.Short()
 		}
 		reported := []Short{{Stream: "S", Member: "b", Missing: 69, Since: at(-time.Hour), Whole: []string{"b", "c"},
-			Refill: "being refilled since 2026-12-23T12:00:00Z", member: idOf("b")}}
+			Refill: "being refilled since 2026-12-23T12:00:00Z; its old blocks are in " + a.dir, member: idOf("b")}}
 		m := menderOf(recordOf("a"), storeDir)
 		for _, d := range []time.Duration{time.Minute, time.Hour} {
 			if got, says := look(m, stuck, d); got.Outcome != outcomeOpen || !reflect.DeepEqual(says, reported) {
@@ -872,12 +875,12 @@ func TestWhyAShortCopyIsNotRefilled(t *testing.T) {
 	if why := m.takeAnew(t.Context(), s, own, nil, now); !strings.Contains(why, "MiB free") {
 		t.Errorf("no room: %q", why)
 	}
-	m.tried["S"], r.held["S"] = now.Add(-time.Minute), "the last try failed: x"
+	m.tried["S"], r.held["S"] = try{at: now.Add(-time.Minute), group: "S-1"}, "the last try failed: x"
 	if why := m.takeAnew(t.Context(), s, own, nil, now); why != "the last try failed: x" {
 		t.Errorf("a minute after a try that failed: %q", why)
 	}
 	delete(r.said, idOf("c"))
-	m.tried["S"] = now.Add(-againAfter)
+	m.tried["S"] = try{at: now.Add(-againAfter), group: "S-1"}
 	r.full["S"] = map[peerID]fullness{idOf("c"): copyLacking}
 	if why := m.takeAnew(t.Context(), s, own, nil, now); why != "member c is stopped or can't be reached: start it" {
 		t.Errorf("a member away: %q", why)
@@ -885,8 +888,9 @@ func TestWhyAShortCopyIsNotRefilled(t *testing.T) {
 }
 
 // acts is what happens to a member's copy or to the member while it looks: its server drops
-// the copy, the member stops, or the copy's mark can't be read any more.
-type acts struct{ drop, stop, unreadable func() }
+// the copy, the member stops, the copy's mark can't be read any more, or the leader's copy outgrows
+// the volume.
+type acts struct{ drop, stop, unreadable, grow func() }
 
 // WHAT THE LAST TWO LOOKS FIND DECIDES, once the old blocks have their second names. Where the
 // group can't do without the copy any more nobody is asked for anything, the alarm says why,
@@ -923,6 +927,12 @@ func TestTheLastLooksDecideWhetherACopyGoes(t *testing.T) {
 					does.stop()
 				}
 			}},
+		"the volume has no room for it any more": {want: "not refilled: the volume has ",
+			atLook: func(look int, _ *ownCopy, does acts) {
+				if look == 2 {
+					does.grow()
+				}
+			}},
 		"it can't be told whether the copy went": {want: "not refilled: the last try failed: ", kept: true, tried: true,
 			atLook: func(look int, own *ownCopy, does acts) {
 				if own.members = ids("a", "b"); look == 1 {
@@ -957,15 +967,22 @@ func TestTheLastLooksDecideWhetherACopyGoes(t *testing.T) {
 				drop()
 				answer(t, m, server.JSApiStreamRemovePeerResponse{Success: true})
 			}}).watch(t)
-			mine := own["S"]
+			mine := with(own["S"], func(c *streamCopy) { c.created = now.Add(-time.Hour) })
 			counts := &ownCopy{&mine}
+			own["S"] = mine
+			grow := func() {
+				w.mu.Lock()
+				defer w.mu.Unlock()
+				copies := r.said[idOf("b")].copies
+				copies["S"] = with(copies["S"], func(c *streamCopy) { c.bytes = 1 << 60 })
+			}
 			w.ns, w.record, w.storeDir, w.wake = counts, r, storeDir, make(chan struct{}, 1)
 			ctx, stop := context.WithCancel(t.Context())
 			defer stop()
 			call := -1 // The one that let the copy be set aside is before the last two looks, of two each.
 			w.stopped = func() ([]stoppedwrites.Stop, error) {
 				if call++; call > 0 && call%2 == 0 && c.atLook != nil {
-					c.atLook(call/2, counts, acts{drop, stop, unreadable})
+					c.atLook(call/2, counts, acts{drop, stop, unreadable, grow})
 				}
 				return nil, nil
 			}
@@ -1001,8 +1018,8 @@ func TestTheLastLooksDecideWhetherACopyGoes(t *testing.T) {
 			if asked.Load() != c.asked {
 				t.Errorf("the group is asked to let the copy go: %t, want %t", asked.Load(), c.asked)
 			}
-			if _, tried := m.tried["S"]; tried != c.tried {
-				t.Errorf("it counts as a failed try, after which the next one waits for ten minutes: %t, want %t", tried, c.tried)
+			if last, tried := m.tried["S"]; tried != c.tried || tried && (last.group != "S-1" || !last.created.Equal(mine.created)) {
+				t.Errorf("it counts as a failed try of that stream, after which the next one waits for ten minutes: %t (%+v), want %t", tried, last, c.tried)
 			}
 			if kept, err := filepath.Glob(filepath.Join(storeDir, AsideDir, "S", "*", noteFile)); err != nil || len(kept) > 0 != c.kept {
 				t.Errorf("%q kept (%v), want them kept %t", kept, err, c.kept)

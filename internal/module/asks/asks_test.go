@@ -577,6 +577,31 @@ func TestThePermissionsAnAgentCanBeGivenAreAgreedTo(t *testing.T) {
 	}
 }
 
+// AN ADDRESS'S DEFAULT IS A HOST THE AUTHOR CHOSE, so it is shown beside what somebody may
+// type in its place, and an update that moves it is asked about.
+func TestADefaultAddressIsAgreedTo(t *testing.T) {
+	t.Parallel()
+	const line = `default: "https://club.example.com"`
+	read := func(with string) asks.Asks {
+		t.Helper()
+		d, err := module.Parse([]byte(strings.Replace(moduletest.Club, line, with, 1)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return asks.Of(d)
+	}
+	now := read(line)
+	if want := []string{"club.example.com", "<Address>"}; !slices.Equal(now.Hosts, want) {
+		t.Fatalf("the hosts are %q, want %q", now.Hosts, want)
+	}
+	if got := read(`default: "https://Club.example.net:8443/api"`).Beyond(now); !slices.Equal(got.Hosts, []string{"club.example.net:8443"}) || got.None() {
+		t.Errorf("an update that moves the default asks for %q", got.Hosts)
+	}
+	if got := read("").Hosts; !slices.Equal(got, []string{"<Address>"}) {
+		t.Errorf("without a default the hosts are %q", got)
+	}
+}
+
 // A HOST WHOSE NAME A PROGRAM CHOOSES A PART OF is shown with each word it may choose, and
 // with the part's name where a pattern says what may stand there.
 func TestAHostAProgramCompletesIsShownInFull(t *testing.T) {

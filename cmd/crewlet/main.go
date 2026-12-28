@@ -232,6 +232,8 @@ func runIn(inv invocation, args []string, stdout, stderr io.Writer) (err error) 
 		return runConfig(environ, rest, stdout, stderr)
 	case "module":
 		return runModule(environ, rest, os.Stdin, stdout, stderr)
+	case "knowledge":
+		return runKnowledge(environ, rest, stdout, stderr)
 	case "iam":
 		return runIAM(environ, rest, os.Stdin, stdout, stderr)
 	case "migrate":
@@ -286,7 +288,7 @@ func runIn(inv invocation, args []string, stdout, stderr io.Writer) (err error) 
 	case "email-worker":
 		// The literal is mailserver.WorkerCommand, held together as mcp-relay's.
 		return mailserver.RunWorker(rest)
-	case "jira", "slack", "confluence":
+	case "jira", "confluence":
 		return runIntegration(inv, cmd, rest, stdout, stderr)
 	default:
 		usage(stderr)
@@ -383,6 +385,8 @@ Usage:
   crewlet config <cmd>        Import, inspect and activate company revisions
   crewlet module <cmd>        Install integrations from outside the engine, and
                               pack and publish your own
+  crewlet knowledge <cmd>     Publish a folder of Markdown into the company's
+                              knowledge base, and check its tool skills
   crewlet iam <cmd>           People, seats, invitations, permissions,
                               sessions and tokens
   crewlet llm <cmd>           Log in, verify and export the harnesses every model
@@ -406,8 +410,7 @@ Usage:
   crewlet email-worker        Not for people: the walled-off process that takes emails in
                               for the engine, opens one, or takes one to another mail server
   crewlet jira <cmd>          Report a Jira instance's seat accounts and projects
-  crewlet slack <cmd>         Retired: each agent's Slack app is the reconcile loop's
-  crewlet confluence <cmd>    Register the inbound hooks; publish markdown and tool skills into spaces
+  crewlet confluence <cmd>    Register the inbound hooks
   crewlet version             Print the version
   crewlet help                Show this message
 
@@ -1999,6 +2002,10 @@ func serveAPI(ctx context.Context, boot *config.Bootstrap, e *engine.Engine,
 	if err != nil {
 		return nil, err
 	}
+	knowledgeSurface, err := api.NewKnowledgeSurface(e)
+	if err != nil {
+		return nil, err
+	}
 	secretSurface, err := secretsapi.New(secretsapi.Options{
 		Fleet: e.Backends().Fleet, Cipher: cipher, Clock: e.FleetTime(),
 		ActiveKeyID: boot.Secrets.ActiveKeyID,
@@ -2030,22 +2037,9 @@ func serveAPI(ctx context.Context, boot *config.Bootstrap, e *engine.Engine,
 	announceUnclaimed(ctx, !boot.API.Auth.Founder.IsZero(), e.AnyPerson, engine.SeatViewOf(e).HumanSeats,
 		e.IAM().SeatClaims, e.FleetTime())
 
-	// Slack install links, signed under the fleet keyring and spent on the
-	// fleet's claim registry, so any node finishes a link any node minted.
-	// Built before the setup surface that mints them and the webhook landing
-	// that finishes them.
-	material, err := boot.Secrets.TokenMaterial()
-	if err != nil {
-		return nil, err
-	}
-	slackInstalls, err := e.SlackInstalls(material)
-	if err != nil {
-		return nil, err
-	}
-
 	// Connecting an integration from the dashboard, and each agent's access
 	// at each vendor: built by the one constructor the fleet suite calls too.
-	setupSurface, err := api.NewSetupSurface(boot, e, configSurface, cipher, slackInstalls)
+	setupSurface, err := api.NewSetupSurface(boot, e, configSurface, cipher)
 	if err != nil {
 		return nil, err
 	}
@@ -2336,7 +2330,7 @@ func serveAPI(ctx context.Context, boot *config.Bootstrap, e *engine.Engine,
 		// listener writes the event store here, as the operator surface's does.
 		Audit:   e.Backends().Queue,
 		Config:  configSurface,
-		Secrets: secretSurface, Modules: moduleSurface,
+		Secrets: secretSurface, Modules: moduleSurface, Knowledge: knowledgeSurface,
 		Setup: setupSurface,
 		// The operate surface's own reads and writes: the active document as
 		// /config masks it, the directory's people, the fleet's executor runs,
@@ -2373,10 +2367,7 @@ func serveAPI(ctx context.Context, boot *config.Bootstrap, e *engine.Engine,
 			SettingsAt: e.SettingsAt,
 			Deliveries: e.Backends().Fleet,
 			CloudIDs:   e.AtlassianCloudIDs(),
-			// Each agent's Slack install, finished here when Slack returns the
-			// browser; the object the setup surface mints links with.
-			SlackInstalls: slackInstalls,
-			Modules:       e.WebhookModules(),
+			Modules:    e.WebhookModules(),
 		},
 	}
 	// How a person becomes a principal: the cookie's other end, the tokens

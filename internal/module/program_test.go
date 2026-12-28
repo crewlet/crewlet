@@ -445,6 +445,36 @@ func TestAProgramReachesTheDefinitionsHostsAlone(t *testing.T) {
 	}
 }
 
+// TestADefaultIsTheAuthorsAddress holds that a setting's default is no address a person
+// of the company gave, however it is written there, and that any other answer is.
+func TestADefaultIsTheAuthorsAddress(t *testing.T) {
+	d := mustParse(t, meter(t, "own server, optional: true}", "own server, default: \"https://site.example.com/meter\"}"))
+	own := d.Hosts[slices.IndexFunc(d.Hosts, func(h Host) bool { return h.String() == "{company.own}" })]
+	for answer, theirs := range map[string]bool{
+		"": false, "https://site.example.com/meter": false, "https://Site.example.com/meter/": false,
+		"https://site.internal/meter": true, "http://site.example.com/meter": true, "https://site.example.com:8443/meter": true,
+	} {
+		values := company(d, map[string]any{"company.own": answer})
+		if got, err := d.Theirs(own.Template, values); err != nil || got != theirs {
+			t.Errorf("the answer %q is theirs: %v, %v; want %v", answer, got, err, theirs)
+		}
+		address, err := own.Base(values)
+		if err != nil {
+			t.Fatal(err)
+		}
+		u, err := url.Parse(address + "/api")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if reaches, given, err := d.Reaches(u, values); err != nil || !reaches || given != theirs {
+			t.Errorf("%s: reaches %v, given %v, %v; want given %v", u, reaches, given, err, theirs)
+		}
+	}
+	if _, err := d.Theirs(own.Template, company(d, map[string]any{"company.own": "site"})); err == nil {
+		t.Error("an answer that is no address is somebody's")
+	}
+}
+
 // TestPartsShareAKind holds that parts with one kind each hold the entries under their
 // own name, and that nothing else of the kind is anybody's.
 func TestPartsShareAKind(t *testing.T) {

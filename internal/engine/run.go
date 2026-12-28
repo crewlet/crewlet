@@ -25,7 +25,6 @@ import (
 	"github.com/crewlet/crewlet/internal/agent/steer"
 	"github.com/crewlet/crewlet/internal/agent/turn"
 	"github.com/crewlet/crewlet/internal/api/mcpbridge"
-	"github.com/crewlet/crewlet/internal/api/webhooks"
 	"github.com/crewlet/crewlet/internal/artifactdata"
 	"github.com/crewlet/crewlet/internal/artifactsdomain"
 	"github.com/crewlet/crewlet/internal/atlas/collect"
@@ -54,7 +53,6 @@ import (
 	"github.com/crewlet/crewlet/internal/gitlet/mirror"
 	"github.com/crewlet/crewlet/internal/gitlet/readaudit"
 	"github.com/crewlet/crewlet/internal/googleauth"
-	"github.com/crewlet/crewlet/internal/growth"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/iam/authevents"
 	"github.com/crewlet/crewlet/internal/iamdomain"
@@ -119,10 +117,9 @@ type Engine struct {
 	backends *Backends
 	node     *node.Node
 
-	// googleIssuer holds the access tokens issued to agents' Google
-	// accounts, the cloud identity's and the growth identity's, one per
-	// account and scope set, in memory only. See googlecloudtoken.go and
-	// googlegrowth.go.
+	// googleIssuer holds the access tokens issued to agents' Google Cloud
+	// accounts, one per account and scope set, in memory only. See
+	// googlecloudtoken.go.
 	googleIssuer googleauth.SeatIssuer
 	// issuers replaces the integrations that issue seat credentials, for a
 	// test of their shared contract; nil is the build's ([Engine.seatIssuers]).
@@ -448,10 +445,6 @@ type Engine struct {
 	// runner rows and infra summary, beside its presence (nodestatusrecord.go).
 	statusRecords statusRecords
 
-	// growthSignals is what this node's growth products met at their vendors,
-	// published on its status record ([Engine.GrowthSignals]).
-	growthSignals atomic.Pointer[growth.Signals]
-
 	// machine is this node's meter of the machine it runs on (machine.go),
 	// published on its status record.
 	machine machineMeter
@@ -578,10 +571,7 @@ type Engine struct {
 	// sshRunner runs the SSH tools' commands, holding each turn's read
 	// certificate in memory until it ends ([Engine.sshRun]).
 	sshRunnerOnce sync.Once
-	// growthOnce makes the growth products once ([Engine.growthProducts]).
-	growthOnce sync.Once
-	growth     []builtin.GrowthProduct
-	sshRunner  *sshint.Runner
+	sshRunner     *sshint.Runner
 
 	// batch is the inbox coalescing window and cap, shared with every seat
 	// attachment here. ONE VALUE on the engine, mutated in place:
@@ -1048,14 +1038,6 @@ type Engine struct {
 	seatTools map[string]*tools.Registry
 	mcpShared []mcpOutcome
 	mcpSeats  map[string][]mcpOutcome
-
-	// hooks caches the webhook verification material for the company it was
-	// assembled from; see [Engine.WebhookSecrets] for the keying and why lazy.
-	hooks struct {
-		mu       sync.Mutex
-		built    *Company
-		material webhooks.Secrets
-	}
 
 	// cloudIDs reads the cloud id of a Cloud site the company names by url,
 	// once per process, for the Forge route, the passes and setup. The

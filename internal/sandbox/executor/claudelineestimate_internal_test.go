@@ -102,6 +102,8 @@ var leMessageCases = []leMessageCase{
 	{"a task delivery's snapshot's images in place of its own result's",
 		leUser(`"abc"`, `"taskDelivery":{"mcpTaskSnapshot":{"result":{"content":[{"type":"image"},{"type":"image"}]}},`+
 			`"result":{"content":[{"type":"image"}]}},`), 4001},
+	{"a note of the harness's own at its message, whatever text it keeps beside it (measured on 2.1.358)",
+		leUser(`"abcdef"`, `"isMeta":true,"ownNote":true,"ownNoteText":"abcdefghijklmnopqrstuvwxyz",`), 2},
 	{"an empty content charges no task delivery's image",
 		leUser(`""`, `"taskDelivery":{"result":{"content":[{"type":"image"}]}},`), 0},
 	{"a key written twice by its last value",

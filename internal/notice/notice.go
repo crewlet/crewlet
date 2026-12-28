@@ -25,13 +25,10 @@
 //
 // # What the nodes meet at the vendors
 //
-// Two notices are about what the company is connected to, each worded in Title
-// and Person: an API version this build calls that its vendor says is deprecated,
-// and an app that refuses what a node signs with its time because the node's
-// clock is off. Each is met by one node's process, so each node publishes them
-// on its status record (internal/growth's Signals, internal/module/call's Clock)
-// and every node reads the fleet's: a deprecation closes a day after the vendor
-// last said it, a clock once the app takes what the node signs or the two agree.
+// An app that refuses what a node signs with its time, because the node's clock is
+// off, is met by that node's process alone. So the node publishes it on its status
+// record (internal/module/call's Clock) and every node reads the fleet's: the notice
+// closes once the app takes what the node signs or the two agree.
 //
 // # What an installed module calls
 //
@@ -68,7 +65,6 @@ import (
 
 	"github.com/crewlet/crewlet/internal/advisor"
 	"github.com/crewlet/crewlet/internal/coord"
-	"github.com/crewlet/crewlet/internal/growth"
 	"github.com/crewlet/crewlet/internal/statelog"
 )
 
@@ -108,7 +104,7 @@ type Notice struct {
 	Alarm string `json:"alarm,omitempty"`
 	// Title and Person are the notice in words for a company owner: the raising
 	// alarm's ([statelog.Alarm.Title]), naming the model or the tool server it is
-	// about, or this package's for what a growth product met, a moved redirect and an
+	// about, or this package's for what a connected app needs, a moved redirect and an
 	// email budget that is used up.
 	// Empty on a finding's notice, which carries its own, a held conversation's,
 	// and an alarm of a kind this build does not raise.
@@ -278,60 +274,14 @@ func FromConversationHolds(holds []coord.ConversationHold, handleOf func(uuid.UU
 	return Merge(out)
 }
 
-// ClassAPIVersionRetiring is a vendor API version this build calls that its
-// vendor says is deprecated; its subject is the integration, Name its kind and
-// the version ("meta_ads/v23.0"). For what an installed module calls and its
-// vendor takes away, Name is the connection ([FromModules]).
+// ClassAPIVersionRetiring is something an installed module calls that its vendor
+// takes away; its subject is the integration, Name the connection ([FromModules]).
 const ClassAPIVersionRetiring = "api_version_retiring"
 
 // RetiringWithin is how far ahead of a vendor's retirement of an API version
-// its notice opens: 90 days, the span vendors announce a retirement over
-// (Meta's version deprecations, Apple's API versions) and room for an upgrade.
+// its notice opens: 90 days, the span vendors announce a retirement over and
+// room for an upgrade.
 const RetiringWithin = 90 * 24 * time.Hour
-
-// NodeGrowth is one live node's growth signals, as its status record carries
-// them.
-type NodeGrowth struct {
-	Node    string
-	Signals coord.GrowthSignals
-}
-
-// FromDeprecations is one notice per API version this build calls that a node
-// heard its vendor call deprecated, keyed by the product and the version, and
-// worded with the name catalogs has for the product's API.
-func FromDeprecations(catalogs []growth.Catalog, nodes []NodeGrowth, now time.Time) []Notice {
-	api := map[string]string{}
-	var out []Notice
-	for _, c := range catalogs {
-		api[c.Kind] = c.API
-	}
-	for _, n := range nodes {
-		for _, d := range n.Signals.Deprecations {
-			name := cmp.Or(api[d.Product], d.Product)
-			out = append(out, retiring(d.Product, name, d.Version, d.Retires, d.Since, n.Node, now))
-		}
-	}
-	return Merge(out)
-}
-
-// retiring is one retirement's notice, in the words a company owner reads.
-func retiring(kind, api, version string, retires, since time.Time, node string, now time.Time) Notice {
-	n := Notice{Class: ClassAPIVersionRetiring, Since: since,
-		Subject: advisor.Subject{Kind: advisor.SubjectIntegration, Name: kind + "/" + version},
-		Nodes:   []string{node}, Title: fmt.Sprintf("%s %s is retiring", api, version)}
-	switch {
-	case retires.IsZero():
-		n.Person = fmt.Sprintf("This Crewlet build calls %s %s, which the vendor has deprecated. Update "+
-			"Crewlet before the vendor retires it.", api, version)
-	case !retires.After(now):
-		n.Person = fmt.Sprintf("This Crewlet build calls %s %s, which the vendor retired on %s. Update "+
-			"Crewlet now.", api, version, retires.UTC().Format("2 January 2006"))
-	default:
-		n.Person = fmt.Sprintf("This Crewlet build calls %s %s, which the vendor retires on %s. Update "+
-			"Crewlet before then.", api, version, retires.UTC().Format("2 January 2006"))
-	}
-	return n
-}
 
 // ModuleRetirement is something an installed module calls that its vendor takes away.
 type ModuleRetirement struct {
@@ -414,9 +364,8 @@ func FromClocks(all []RefusedClock) []Notice {
 }
 
 // Read is every notice the advisor's findings, the alarms that stand, the
-// engine's held conversations, what the growth products meet ([FromDeprecations]), the
-// clocks that apps refuse ([FromClocks]), the OAuth clients a moved address left behind
-// ([FromRedirects]) and the email budgets that are used up ([FromEmailBudgets]) raise at now.
+// engine's held conversations, the clocks that apps refuse ([FromClocks]), the OAuth clients a moved
+// address left behind ([FromRedirects]) and the email budgets that are used up ([FromEmailBudgets]) raise at now.
 func Read(findings []advisor.Finding, alarms Alarms, held, vendors, redirects, emails []Notice, now time.Time) []Notice {
 	return Merge(FromFindings(findings), FromAlarms(alarms, now), held, vendors, redirects, emails)
 }

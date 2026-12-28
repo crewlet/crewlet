@@ -42,14 +42,13 @@ func TestALaneIsSizedInItsVendorsWords(t *testing.T) {
 	for _, p := range projects {
 		names[p] = strings.Repeat("n", 1000) + p
 	}
-	v := seataccesstest.NewVendor(integration.KindAtlassian, "TOKEN", "EMAIL")
-	v.Levels[seataccess.LaneJira] = []seataccess.Level{{ID: "30", Name: "Developer"}}
-	v.Scope[seataccess.LaneJira] = projects
-	v.ScopeNames = map[seataccess.Lane]map[string]string{seataccess.LaneJira: names}
+	v := seataccesstest.NewVendor(robotsKind, "APP_KEY")
+	v.Levels[robots] = []seataccess.Level{{ID: "30", Name: "Developer"}}
+	v.Scope[robots] = projects
+	v.ScopeNames = map[seataccess.Lane]map[string]string{robots: names}
 	ledger := seataccesstest.NewLedger()
 	c := &config.Company{Name: "Acme", Roles: []config.Role{{Name: "SRE", Handle: "sre",
-		Integrations: config.RoleIntegrations{Jira: &config.RoleJira{Enabled: yes(), ProjectRole: "30",
-			Projects: projects}}}}}
+		Integrations: atRobots(&config.RoleConnection{Enabled: yes(), Level: "30", Scope: projects})}}}
 	if _, err := seataccess.Sync(t.Context(), seataccess.SyncInput{
 		Fleet:  fleettime.New(func() time.Time { return at }, nil),
 		Vendor: v, Open: seataccess.OpenInput{Config: c}, Ledger: ledger, Sink: seataccesstest.NewSink(),
@@ -60,8 +59,8 @@ func TestALaneIsSizedInItsVendorsWords(t *testing.T) {
 	if len(v.Applied) != 0 {
 		t.Fatalf("the vendor was asked %v for a lane whose record cannot be kept", v.Applied)
 	}
-	rec, _ := ledger.Record(integration.KindAtlassian, "sre")
-	if got := rec.Lanes[seataccess.LaneJira].Sync; got == nil || got.Error == nil ||
+	rec, _ := ledger.Record(robotsKind, "sre")
+	if got := rec.Lanes[robots].Sync; got == nil || got.Error == nil ||
 		got.Error.Step != seataccess.VerbScope {
 		t.Fatalf("the lane's sync = %+v, want a scope failure", got)
 	}

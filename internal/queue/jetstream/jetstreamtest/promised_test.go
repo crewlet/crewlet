@@ -68,7 +68,7 @@ func TestAServerThatPromisedTooMuchTakesNoChange(t *testing.T) {
 		t.Helper()
 		ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 		defer cancel()
-		if err := broker.SetStreamAge(ctx, aged, age); err != nil && !errors.Is(err, js.ErrInsufficientStorage) {
+		if err := broker.SetStreamAge(ctx, aged, age, false); err != nil && !errors.Is(err, js.ErrInsufficientStorage) {
 			t.Fatalf("keeping what it holds for %s ends with %v", age, err)
 		}
 	}
@@ -156,7 +156,7 @@ func TestALargerStreamIsTakenByEachServerForItself(t *testing.T) {
 		t.Helper()
 		ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 		defer cancel()
-		if err := broker.SetStreamSize(ctx, grows, uint64(bytes)); err != nil && !errors.Is(err, js.ErrInsufficientStorage) {
+		if err := broker.SetStreamSize(ctx, grows, uint64(bytes), false); err != nil && !errors.Is(err, js.ErrInsufficientStorage) {
 			t.Fatalf("letting it hold %d bytes ends with %v", bytes, err)
 		}
 	}

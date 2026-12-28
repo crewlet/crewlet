@@ -194,8 +194,5 @@ func (s *Service) rowFacts(ctx context.Context, read exec.Grant, st wire.PlanSte
 	if got.Reason != "" {
 		out += " (" + strings.TrimSuffix(oneLine(got.Reason), ".") + ")"
 	}
-	if id := got.Identity; id != nil && id.Status.Valid() {
-		out += "; its own account there reads " + strings.ToLower(id.Status.Label())
-	}
 	return out + "."
 }

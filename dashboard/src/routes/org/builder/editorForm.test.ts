@@ -103,7 +103,7 @@ describe("an untouched form", () => {
     const padded: ConfigRole = {
       name: "Dev",
       email: "dev@example.com ",
-      contact: { slack_user_id: " U0DEV" },
+      contact: { atlassian_account_id: " acc-dev" },
       project: "OPS ",
       space: " ENG",
     };
@@ -443,7 +443,11 @@ describe("a seat", () => {
       },
     ]);
 
-    const person: ConfigRole = { name: "Dev", kind: "human", contact: { slack_user_id: "U0DEV" } };
+    const person: ConfigRole = {
+      name: "Dev",
+      kind: "human",
+      contact: { atlassian_account_id: "acc-dev" },
+    };
     expect(seatForm(person, undefined).avatar).toBeNull();
   });
 

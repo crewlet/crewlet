@@ -16,6 +16,6 @@ func TestRegisterRefusesARequiredScopeOnAnUnscopedLane(t *testing.T) {
 			t.Errorf("Register said %q", said)
 		}
 	}()
-	Register(defaulter{cat: Catalog{Kind: integration.KindSlack, Credentials: []string{"APP_KEY"},
-		Lanes: []LaneSpec{{Lane: LaneSlack, ScopeRequired: true}}}})
+	Register(defaulter{cat: Catalog{Kind: integration.KindGoogleCloud, Credentials: []string{"APP_KEY"},
+		Lanes: []LaneSpec{{Lane: LaneGoogleCloud, ScopeRequired: true}}}})
 }

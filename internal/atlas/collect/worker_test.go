@@ -391,7 +391,7 @@ func TestAStandingRoundTripsThroughTheStore(t *testing.T) {
 	if err := store.Save(t.Context(), want); err != nil {
 		t.Fatal(err)
 	}
-	if err := fleet.PutAtlasSourceStatus(t.Context(), "google_cloud", []byte("not json")); err != nil {
+	if err := fleet.PutAtlasSourceStatus(t.Context(), "cloud", []byte("not json")); err != nil {
 		t.Fatal(err)
 	}
 	got, err := store.Load(t.Context())
@@ -411,10 +411,10 @@ func TestAStandingRoundTripsThroughTheStore(t *testing.T) {
 		!slices.Equal(missed.Missing[0].Entries, []string{"a", "b"}) || missed.Digest != "ab" {
 		t.Errorf("Misses = %+v (%v), want the standing with its two misses and one held back", missed, err)
 	}
-	if err := fleet.PutAtlasSourceMisses(t.Context(), "google_cloud", []byte("not json")); err != nil {
+	if err := fleet.PutAtlasSourceMisses(t.Context(), "cloud", []byte("not json")); err != nil {
 		t.Fatal(err)
 	}
-	if none, err := store.Misses(t.Context(), collect.Status{Kind: integration.KindGoogleCloud}); err != nil ||
+	if none, err := store.Misses(t.Context(), collect.Status{Kind: "cloud"}); err != nil ||
 		none.Missing != nil {
 		t.Errorf("undecodable misses read as %+v (%v), want nothing missed", none.Missing, err)
 	}

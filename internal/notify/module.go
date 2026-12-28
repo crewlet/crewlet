@@ -31,13 +31,24 @@ import (
 // what a built-in integration writes out in a package of its own, the module's
 // file says (internal/module), and internal/module/deliver has read.
 
-// ModuleFollows is where a connection's conversations are remembered: the
-// records chat's threads are kept in ([FollowStore]), with the connection as
-// the backend, and the one read a module needs beside them. A chat message
-// asks for one seat whether it follows; a module's event reaches the company
-// once and asks who does.
+// ModuleFollows is where a connection's conversations are remembered, with the
+// connection as the backend.
+//
+// Durable and the fleet's, because no app says which conversations a seat is in:
+// this IS that state, and in memory every restart would make every seat deaf to
+// its own. The seat is named by its immutable handle (ADR-0013).
 type ModuleFollows interface {
-	FollowStore
+	// Follow writes the reason choose answers, run against the record the write
+	// lands on, so no choice is made over a reason another node wrote a moment
+	// before: the STRONGER of two parsed at once stays ([keep]), and the store
+	// ranks nothing. Every call writes, an unchanged reason included: the write is
+	// the follow's activity stamp. A follow ends at until, or where that is zero
+	// when the conversation has been quiet for the store's own while.
+	Follow(ctx context.Context, backend, seat, channel, thread string, at, until time.Time,
+		choose func(held string, following bool) string) (string, error)
+
+	// Followers asks who follows, and not whether one seat does, since a module's
+	// event reaches the company once.
 	Followers(ctx context.Context, backend, channel, thread string, at time.Time) (map[string]string, error)
 }
 
@@ -206,6 +217,7 @@ func (p *moduleParser) Parse(ctx context.Context, w types.RawWebhook, r *Registr
 	var unread error
 	company := deliver.Company{
 		Agents:      agents,
+		People:      r.PeopleOn(p.Connection),
 		Account:     func(id string) string { return r.account(p.Connection, id) },
 		ProjectLead: p.projects,
 		SpaceLead:   p.spaces,
@@ -419,8 +431,8 @@ func (p *moduleParser) elsewhere(ctx context.Context, wake uuid.UUID, address st
 
 // followers are the agents in a conversation already.
 //
-// AN UNREADABLE STORE IS NOBODY, as in chat ([ThreadTracker]): a missed reply
-// is quiet and the next one arrives, while waking everybody is a burst of
+// AN UNREADABLE STORE IS NOBODY: a missed reply is quiet and the next one
+// arrives, while waking everybody is a burst of
 // turns nothing takes back. Whom the event names is woken either way.
 func (p *moduleParser) followers(ctx context.Context, thread string) []deliver.Follower {
 	held, err := p.Follows.Followers(ctx, p.Connection, moduleChannel, thread, p.Now())

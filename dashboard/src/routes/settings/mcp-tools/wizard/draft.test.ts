@@ -62,20 +62,20 @@ function entry(over: Partial<McpCatalogueEntry> = {}): McpCatalogueEntry {
   };
 }
 
-/** Slack's entry: a per-agent local server its integration signs in for, with two fixed switches. */
-const slack = entry({
-  id: "slack",
-  name: "slack",
-  title: "Slack",
-  vendor: "slack",
+/** An entry for a per-agent local server its integration signs in for, with two fixed switches. */
+const paging = entry({
+  id: "paging",
+  name: "paging",
+  title: "Paging",
+  vendor: "paging",
   transport: "stdio",
   url: "",
   command: "npm",
-  args: ["exec", "--yes", "--", "slack-mcp-server@1.3.0"],
+  args: ["exec", "--yes", "--", "paging-mcp-server@1.3.0"],
   headers: [],
   env: [
     {
-      name: "SLACK_MCP_XOXB_TOKEN",
+      name: "PAGING_MCP_TOKEN",
       description: "",
       required: true,
       secret: true,
@@ -84,7 +84,7 @@ const slack = entry({
       from_integration: true,
     },
     {
-      name: "SLACK_MCP_ADD_MESSAGE_TOOL",
+      name: "PAGING_MCP_ADD_ALERT_TOOL",
       description: "",
       required: false,
       secret: false,
@@ -93,7 +93,7 @@ const slack = entry({
       from_integration: false,
     },
     {
-      name: "SLACK_TEAM",
+      name: "PAGING_TEAM",
       description: "",
       required: false,
       secret: false,
@@ -102,9 +102,9 @@ const slack = entry({
       from_integration: false,
     },
   ],
-  tool_prefix: "slack_",
+  tool_prefix: "paging_",
   auth: ["integration"],
-  integration: "slack",
+  integration: "paging",
 });
 
 const typed = (d: Draft, key: string, value: string): Draft => ({
@@ -116,20 +116,20 @@ const typed = (d: Draft, key: string, value: string): Draft => ({
 describe("a catalogue entry", () => {
   // Mutation: keep a key the integration fills as a row, and this is red.
   test("leaves out the keys nobody types, and runs one instance per agent where an integration signs in", () => {
-    const d = fromCatalogue(slack, emptyDraft());
+    const d = fromCatalogue(paging, emptyDraft());
     expect(d.signIn).toBe("integration");
     expect(d.shared).toBe(false);
-    expect(d.env.map((r) => r.key)).toEqual(["SLACK_TEAM"]);
+    expect(d.env.map((r) => r.key)).toEqual(["PAGING_TEAM"]);
     const written = entityOf(d, null);
     expect(written).toEqual({
-      name: "slack",
+      name: "paging",
       transport: "stdio",
       description: "Issues and projects.",
-      tool_prefix: "slack_",
+      tool_prefix: "paging_",
       shared: false,
       command: "npm",
-      args: ["exec", "--yes", "--", "slack-mcp-server@1.3.0"],
-      env: { SLACK_MCP_ADD_MESSAGE_TOOL: "true" },
+      args: ["exec", "--yes", "--", "paging-mcp-server@1.3.0"],
+      env: { PAGING_MCP_ADD_ALERT_TOOL: "true" },
     });
   });
 
@@ -230,15 +230,15 @@ describe("an edit", () => {
   // Mutation: lay the catalogue's switches over an edit, and this is red.
   test("keeps a catalogue switch as the entry spells it, whatever the catalogue says", () => {
     const saved = {
-      name: "slack",
+      name: "paging",
       transport: "stdio",
       command: "npm",
-      args: ["exec", "--yes", "--", "slack-mcp-server@1.3.0"],
+      args: ["exec", "--yes", "--", "paging-mcp-server@1.3.0"],
       shared: false,
-      env: { SLACK_MCP_ADD_MESSAGE_TOOL: "false", SLACK_MCP_XOXB_TOKEN: "masked" },
+      env: { PAGING_MCP_ADD_ALERT_TOOL: "false", PAGING_MCP_TOKEN: "masked" },
     };
-    const bound: McpValueState = { ...values[1]!, key: "SLACK_MCP_XOXB_TOKEN", as: "env" };
-    const d = fromServer(saved, [bound], slack, "integration");
+    const bound: McpValueState = { ...values[1]!, key: "PAGING_MCP_TOKEN", as: "env" };
+    const d = fromServer(saved, [bound], paging, "integration");
     expect(entityOf(d, saved)).toEqual(saved);
   });
 

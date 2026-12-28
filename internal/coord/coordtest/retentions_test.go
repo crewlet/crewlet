@@ -54,15 +54,15 @@ func TestTheRetentionsOutlastWhatTheyCover(t *testing.T) {
 	}
 
 	// The setup-state window is bounded from BOTH sides, neither a number this
-	// engine chooses. Above is GitHub's: a manifest conversion's one-time code
-	// dies at an hour, so a longer state lets somebody complete a flow whose
-	// code is gone. Below is a person at a browser: a window closing during a
-	// round trip to GitHub and two clicks refuses the operator.
+	// engine chooses. Above is the app's: its one-time code dies within an
+	// hour, so a longer state lets somebody complete a flow whose code is
+	// gone. Below is a person at a browser: a window closing during a round
+	// trip to the app and two clicks refuses the operator.
 	//
 	// Checked here, beside the spends bucket's age the spent state's record
-	// is held for. setupapi's manifestTTL IS this constant.
+	// is held for.
 	if coord.SetupOnceRetention >= time.Hour {
-		t.Errorf("coord.SetupOnceRetention %v outlives GitHub's one-hour one-time code, so "+
+		t.Errorf("coord.SetupOnceRetention %v outlives an app's one-time code, an hour at most, so "+
 			"a setup link can be completed after the code behind it is dead and the "+
 			"operator is shown a failure naming the code rather than the wait",
 			coord.SetupOnceRetention)

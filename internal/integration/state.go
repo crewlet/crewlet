@@ -99,8 +99,8 @@ type State struct {
 	// NOTHING does, the registration points at a dead address, the surface
 	// still reports ready, and the first symptom is an agent that stopped
 	// replying. A stale one is an ingress fault a person fixes at the
-	// third-party app, and the only evidence: Slack's request URL cannot be
-	// read back without a configuration token the operator may lack.
+	// third-party app, and the only evidence where the app lets nobody read
+	// the address back.
 	Endpoint string `json:"endpoint,omitempty"`
 
 	// Disconnecting is set the moment somebody asks for removal, BEFORE
@@ -179,11 +179,11 @@ func (s State) Reported() Report {
 // Observed reports whether a pass has ever said anything about this surface.
 //
 // A ROW IS NOT A REPORT. Two writers put rows here: a pass, which records
-// a phase, and the setup write that stamps [State.Endpoint] for a surface no
-// pass converges (internal/api/setupapi), leaving a row with one address and
-// nothing else. A reader treating that row as "the loop has reported" renders
-// an EMPTY phase: a dashboard card with no state, on exactly the surfaces a
-// person has to act on.
+// a phase, and the setup write that stamps [State.Endpoint] for a surface
+// whose address a person pasted at the app (internal/api/setupapi), leaving a
+// row with one address and nothing else until its first pass. A reader treating
+// that row as "the loop has reported" renders an EMPTY phase: a dashboard card
+// with no state, on exactly the surfaces a person has to act on.
 //
 // The phase is the test, not a flag, because a phase is what a report IS, and
 // a value a newer node wrote is still a phase to a reader that cannot name it.
@@ -452,7 +452,7 @@ func Observe(state State, kind Kind, findings []Finding, err error, now time.Tim
 // whether a tick or a button wrote it.
 //
 // IT CLEARS THE LAST RECONCILE'S FINDINGS: they describe a world being taken
-// apart (a stale "re-enable it at Slack" under Disconnecting says the
+// apart (a stale "turn it on again at the app" under Disconnecting says the
 // operator has work to do). [ObserveTeardown] erases them on later passes, and
 // nothing unsets Disconnecting, so they never matter again. NextAttemptAt is
 // zeroed (DUE NOW) so the disconnect skips a reconciled row's backoff. BY is

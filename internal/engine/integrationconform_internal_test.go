@@ -49,7 +49,7 @@ func TestTheAdapterMeetsTheContract(t *testing.T) {
 	var pass *convergedPass
 	adapter := func(findings ...integration.Finding) func(integrationtest.TB) integration.Reconciler {
 		return func(integrationtest.TB) integration.Reconciler {
-			pass = &convergedPass{kind: integration.KindJira, findings: findings}
+			pass = &convergedPass{kind: integration.KindSSH, findings: findings}
 			e := sealingNode(t)
 			e.epoch.current.Store(companyFor(t, `
 name: Acme

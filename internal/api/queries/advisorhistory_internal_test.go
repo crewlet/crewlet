@@ -38,7 +38,7 @@ func (historyLog) LastRunOfClasses(context.Context, statelog.Freshness) (map[str
 func TestAFindingsHistoryNamesThePersonByName(t *testing.T) {
 	t.Parallel()
 	cfg, err := config.ParseCompany([]byte("name: Acme\nroles:\n" +
-		"  - name: Jane Founder\n    handle: jane-founder\n    kind: human\n    contact:\n      slack_user_id: U0JANE\n" +
+		"  - name: Jane Founder\n    handle: jane-founder\n    kind: human\n    contact:\n      atlassian_account_id: acc-jane\n" +
 		"  - name: App\n    handle: app\n"))
 	if err != nil {
 		t.Fatal(err)

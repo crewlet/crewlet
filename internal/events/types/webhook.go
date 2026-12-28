@@ -44,8 +44,8 @@ type RawWebhook struct {
 	// BodyRaw is the exact bytes signed. Marshals as base64.
 	BodyRaw []byte `json:"body_raw"`
 
-	// Handle names the seat a per-seat delivery was addressed to. Slack
-	// gives each agent its own app, so the URL path carries the seat and
+	// Handle names the seat a per-seat delivery was addressed to. An
+	// app may give each agent its own, so the URL path carries the seat and
 	// nothing in the body does.
 	Handle string `json:"handle,omitempty"`
 
@@ -137,9 +137,9 @@ type InboundDelivery struct {
 	// Text is the one-line account a listing shows.
 	Text string `json:"summary"`
 
-	// Recipient is the seat a per-seat delivery was addressed to — a Slack
-	// app's seat. Empty for a company-wide delivery, which the
-	// notification spine routes rather than the URL addresses.
+	// Recipient is the seat a per-seat delivery was addressed to. Empty for a
+	// company-wide delivery, which the notification spine routes rather than
+	// the URL addresses.
 	Recipient string `json:"recipient,omitempty"`
 
 	// DeliveryKey is the provider's own identity for the delivery, the id it

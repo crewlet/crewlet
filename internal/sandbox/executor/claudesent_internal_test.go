@@ -137,6 +137,27 @@ func TestANameOutsideTheFormMakesTheThreadCannotTell(t *testing.T) {
 	}
 }
 
+// A THREAD AUTO MODE WROTE IS ANSWERED AS ANY OTHER: the keys it writes on a
+// reviewed reply, on a result and on its note that a refused call may be made
+// once more are of the form, since a resume sends the same records with them and
+// without (measured on 2.1.358; the note it sends as a reminder of its own words).
+//
+// Mutation: take any of the keys out of formKeys, and a thread is cannot tell.
+func TestAThreadAutoModeWroteIsAnsweredAsAnyOther(t *testing.T) {
+	t.Parallel()
+	with := func(line, key string) string {
+		return ctReplace(t, line, `"isSidechain":false,`, `"isSidechain":false,`+key+`,`)
+	}
+	sentExpect(t, "a reviewed call and its result", []string{rcPrompt(0, 1, 0),
+		with(rcReply(1, 2, "msg_a", 100, rcCalls("toolu_a")), `"serverClassifierRequest":"`+rcUUID(9)+`"`),
+		with(rcResults(2, 3, 200, "toolu_a"), `"classifierBoundary":true`),
+		rcReply(3, 4, "msg_b", 300, rcSaid("done"))}, rcAll(yes(whySent), 1, 2, 3, 4))
+	sentExpect(t, "a refused call that may be made once more", []string{rcPrompt(0, 1, 0),
+		rcReply(1, 2, "msg_a", 100, rcCalls("toolu_a")), rcResults(2, 3, 200, "toolu_a"),
+		with(rcMeta(3, 4, 300), `"turnCompanion":true,"ownNote":true,"ownNoteText":"make it again"`),
+		rcReply(4, 5, "msg_b", 400, rcSaid("done"))}, rcAll(yes(whySent), 1, 2, 3, 4, 5))
+}
+
 // AN UNKNOWN NAME IS REPEATED ONLY WHERE IT READS AS ONE: a box writes the file,
 // so words, a line break or a long text are not quoted into a log.
 //

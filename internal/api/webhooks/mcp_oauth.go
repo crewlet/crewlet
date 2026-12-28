@@ -74,11 +74,10 @@ const (
 	maxMCPDescription = 1 << 10
 )
 
-// mcpOAuthPage is the page a person lands on after consenting at a vendor,
-// and its Content-Security-Policy: its one inline style, by hash, and no
-// script at all. html/template for [slackOAuthPage]'s reason: every value it
-// renders is escaped for where it lands, and none is anything the query
-// carried.
+// mcpOAuthPage is the page a person lands on after consenting at a vendor, and
+// its Content-Security-Policy: its one inline style, by hash, and no script at
+// all. html/template, so every value it renders is escaped for where it lands,
+// and none is anything the query carried.
 //
 // BUILT AT THE FIRST REQUEST THAT RENDERS IT, never at package init:
 // every push's proc-receive hook is this binary, and runs every package's

@@ -2,7 +2,6 @@ package coordtest
 
 import (
 	"context"
-	"strconv"
 	"time"
 
 	"github.com/google/uuid"
@@ -191,8 +190,8 @@ func oauthGrantCases(fam coord.GrantFamily) []fleetCase {
 		},
 	}, {
 		// A RESOURCED FAMILY'S GRANT NAMES ITS RESOURCE (an MCP server's
-		// address, RFC 8707), and every grant's accounts are bounded.
-		name: "a grant is held to its family's resource rule and the account bounds",
+		// address, RFC 8707).
+		name: "a grant is held to its family's resource rule",
 		fn: func(h *fleetHarness) {
 			bare := grantOf(fam, "bare", h.now())
 			bare.Resource = ""
@@ -202,17 +201,6 @@ func oauthGrantCases(fam coord.GrantFamily) []fleetCase {
 			}
 			if !fam.Resourced && (err != nil || !created) {
 				h.t.Fatalf("a grant of a family with no resources was refused: (%v, %v)", created, err)
-			}
-			many := grantOf(fam, "many", h.now())
-			for i := range coord.MaxGrantAccounts + 1 {
-				many.Accounts = append(many.Accounts, "pub-"+strconv.Itoa(i))
-			}
-			if _, _, err := h.f.CreateOAuthGrant(h.ctx, fam, many); err == nil {
-				h.t.Fatal("a grant naming more accounts than a record holds was written")
-			}
-			many.Accounts = many.Accounts[:coord.MaxGrantAccounts]
-			if _, created, err := h.f.CreateOAuthGrant(h.ctx, fam, many); err != nil || !created {
-				h.t.Fatalf("a grant at the account bound was refused: (%v, %v)", created, err)
 			}
 		},
 	}}

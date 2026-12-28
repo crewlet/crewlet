@@ -47,10 +47,10 @@ type Schedule interface {
 	DropRun(ctx context.Context, watch string) error
 }
 
-// Evaluator makes one check as seat, with the credential the engine already
-// reads its integration with.
+// Evaluator makes one check, with the credential the engine already reads its
+// integration with.
 type Evaluator interface {
-	Evaluate(ctx context.Context, seat string, s check.Spec, baseline *check.Result) (check.Result, error)
+	Evaluate(ctx context.Context, s check.Spec, baseline *check.Result) (check.Result, error)
 }
 
 // RateLimited reports an error that is a vendor holding the caller to its
@@ -132,7 +132,7 @@ func (d *Duty) one(ctx context.Context, w worklet.Watch, t *Tally) error {
 	if err != nil {
 		return err
 	}
-	result, runErr := d.Check.Evaluate(ctx, w.Seat, spec, Read(w.First))
+	result, runErr := d.Check.Evaluate(ctx, spec, Read(w.First))
 	backoff := 1
 	switch {
 	case runErr != nil && d.Limited != nil && d.Limited(runErr):

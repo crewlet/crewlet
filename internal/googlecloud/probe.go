@@ -129,7 +129,7 @@ func probeCheck(
 				setup.Warning{Action: "Enable " + pronoun(len(missing)) + " on the identity project's APIs page, " +
 					"or run the Cloud Shell block again, then test again."})...), nil
 	}
-	held, err := client.TestProjectPermissions(ctx, identity, append(slices.Clone(accountAdmin), EnablerPermission))
+	held, err := client.TestProjectPermissions(ctx, identity, accountAdmin)
 	if err != nil {
 		return readRefusal(ctx, err, atGrants, "its own permissions on "+identity, adminFix(identity)), nil
 	}
@@ -139,13 +139,6 @@ func probeCheck(
 				setup.Fact{Label: "It lacks", Value: words.And(unquoted(missing))},
 				setup.Warning{Action: "Grant it Service Account Admin on that project, or run the Cloud Shell block " +
 					"again, then test again."})...), nil
-	}
-	if !slices.Contains(held, EnablerPermission) {
-		return setup.Refused("The provisioner cannot turn on a Google product's APIs in "+identity+".",
-			append(setup.Parts(probeParts, atGrants),
-				setup.Fact{Label: "It lacks", Value: EnablerPermission},
-				setup.Warning{Action: "Run the Cloud Shell block again, once: it grants " + EnablerRoleID +
-					", and turning on another Google product then needs no block."})...), nil
 	}
 	accounts, err := client.ServiceAccounts(ctx)
 	if err != nil {

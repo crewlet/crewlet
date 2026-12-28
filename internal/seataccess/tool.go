@@ -76,6 +76,9 @@ func laneSpecOf(c *config.Company, lane Lane) LaneSpec {
 
 // toolState is [ToolStateOf] for lane's spec.
 func toolState(c *config.Company, lane Lane, spec LaneSpec, want Desired, have Observed) ToolState {
+	if spec.SharesAccount(want) {
+		return ToolBuiltin // the company's account, whatever became of the seat's own
+	}
 	if !want.Enabled || !have.Exists || !have.Enabled {
 		return ToolOff
 	}
@@ -111,7 +114,7 @@ func ToolOf(c *config.Company, lane Lane, want Desired, have Observed,
 	settling *Settling, fleet fleettime.Clock) (ToolState, string) {
 	state := ToolStateOf(c, lane, want, have)
 	switch {
-	case !settling.active(fleet):
+	case !settling.active(fleet), laneSpecOf(c, lane).SharesAccount(want):
 		return state, ""
 	case state == ToolLive, state == ToolBuiltin, state == ToolWaiting:
 		return ToolWaiting, settling.Reason

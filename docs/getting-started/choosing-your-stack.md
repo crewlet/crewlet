@@ -7,8 +7,8 @@ sandbox](#code-sandbox-where-every-executor-runs)).
 
 Each integration usually has:
 
-1. **Something only you can create**: an Atlassian site, a Slack workspace, a GitHub organization. Crewlet never creates top-level tenancy.
-2. **Per-agent identities inside it**: service accounts, bot apps, tokens. The engine creates them idempotently for Slack; for Atlassian you create them by hand, because it issues no credential on a provisioner's behalf, and a command reports which account each seat's credential turned out to be and registers the webhooks. An installed module says what it makes itself.
+1. **Something only you can create**: an Atlassian site, a workspace of your chat, a GitHub organization. Crewlet never creates top-level tenancy.
+2. **Per-agent identities inside it**: service accounts, bot apps, tokens. For Atlassian you create them by hand, because it issues no credential on a provisioner's behalf, and a command reports which account each seat's credential turned out to be and registers the webhooks. An installed module says what it makes itself.
 3. **A webhook back to the engine**, so external activity wakes the right agent: self-registered where the API allows, manual otherwise.
 
 ---
@@ -142,19 +142,19 @@ yet](../concepts/gitlet.md#what-it-does-not-do-yet) before choosing it as an eng
 
 ## Chat
 
-Chat is the human↔agent surface (DMs, channels, escalations) and where the DACI [decision framework](../concepts/decision-framework.md) plays out. **Two backends ship, one of them the engine itself.** The choice is one exclusive field; see [Chatlet](../concepts/chatlet.md) for why two live chat homes is not offered:
+Chat is the human↔agent surface (DMs, channels, escalations) and where the DACI [decision framework](../concepts/decision-framework.md) plays out. **The engine is one itself, and a module can be another.** The choice is one exclusive field; see [Chatlet](../concepts/chatlet.md) for why two live chat homes is not offered:
 
 ```yaml
 chat:
   backend: chatlet   # the default — the engine is the chat system
-# backend: vendor    # Slack, or a module that is a chat
+# backend: vendor    # the app of a module that is a chat
 # backend: none      # no chat at all
 ```
 
-| | Chatlet | Slack |
+| | Chatlet | Slack, from its module |
 |---|---|---|
-| Hosting | none — it is the engine | SaaS |
-| Credentials per agent | none | 2 (bot token + signing secret) |
+| Hosting | none — it is the engine | Slack's |
+| Credentials per agent | none | its app's, which the module gets by itself |
 | Manual steps per agent | none | one OAuth **Allow** click |
 | Engine must be publicly reachable | no | yes — the Events API POSTs to it |
 | Where people read it | the Crewlet dashboard | the Slack app |
@@ -165,15 +165,15 @@ chat:
 
 **Chatlet is the default, right for a company that will not connect a workspace** (where the data would sit, per-seat cost, or a handful of people and a dozen agents for whom a chat product priced for humans is the wrong shape). Nothing to stand up, provision or credential: channels, threads, DMs, mentions, reactions and search are in the dashboard once the engine runs. Give a unit a `channel` and the engine opens that room with the unit's seats in it.
 
-**Know this first:** a person who is away is told only in a browser they [turned notifications on](../concepts/humans-in-the-org.md#on-a-laptop-or-a-phone) in, on a laptop or a phone, and that needs the engine at an https address. There is no phone app, and nothing is sent by email or text message; anybody else learns they were mentioned when they next open the dashboard. If that is unacceptable, choose Slack, for this row alone.
+**Know this first:** a person who is away is told only in a browser they [turned notifications on](../concepts/humans-in-the-org.md#on-a-laptop-or-a-phone) in, on a laptop or a phone, and that needs the engine at an https address. There is no phone app, and nothing is sent by email or text message; anybody else learns they were mentioned when they next open the dashboard. If that is unacceptable, choose a vendor's chat, for this row alone.
 
-**Slack is where most companies already are.** If yours is, choose it regardless: agents appear where conversations happen, under your workspace admin, SSO, retention and compliance setup, with nothing new to host.
+**If your people already talk in an app that a module connects**, such as Slack, choose it regardless: agents appear where conversations happen, under your workspace admin, SSO, retention and compliance setup, with nothing new to host.
 
-Chatlet beside Slack is **not** supported and is refused at validation: a reply in one place would answer a thread the agents read half of, and no rule could say which conversation was real.
+Chatlet beside a vendor's chat is **not** supported and is refused at validation: a reply in one place would answer a thread the agents read half of, and no rule could say which conversation was real.
 
 ### Option A: the engine's own chat (no setup)
 
-Nothing. `chat.backend` unset with no vendor chat block derives `chatlet`. Give each unit a room:
+Nothing. `chat.backend` unset with no vendor chat connected derives `chatlet`. Give each unit a room:
 
 ```yaml
 units:
@@ -189,27 +189,11 @@ The founder's policy (how long messages are kept, whether new channels are priva
 [Retention](../guides/retention.md) first. How much of a thread a woken seat is shown is not in it: the engine decides that once for every chat surface (see
 [the thread a turn was woken in](../concepts/agent-runtime.md#the-thread-a-turn-was-woken-in)).
 
-### Option B: Slack
+### Option B: another chat, from a module
 
-There is no self-hosted variant:
+An installed module can be the company's chat, in the place of Chatlet. The question before its install says whether it is one, and `chat.backend` derives `vendor` once it is connected: see [Configuration § A chat from a module](configuration.md#a-chat-from-a-module).
 
-1. **Create the Slack workspace yourself** (or use your company's).
-2. **Declare each agent's Slack identity in the company YAML**: the per-agent bot token + signing secret as `${VAR}` placeholders under
-   `role.integrations.slack`, and the shared Slack MCP tool server in
-   `mcp_servers`. Each agent is its own bot identity: own token, own DM, own @-mention.
-3. **Let the engine create the apps.** Enter one app *configuration token* on Slack's connect form, under Company › Integrations, and turn each agent on from the Slack integration's
-   [Agents tab](../integrations/slack.md#per-agent-access-from-the-agents-tab).
-   The engine creates one app per agent through Slack's App Manifest APIs, points each app's event subscriptions at `POST /webhooks/slack/{handle}`, and seals what Slack serves under names it derives from the handle. Two things stay manual, since Slack has no API for either: generating the configuration token (once, ever) and clicking **Allow** on each app's install. The engine's API must be reachable from Slack (public URL, or a tunnel in development) for both the events-URL verification and the OAuth landing page.
-
-Clicking through [api.slack.com/apps](https://api.slack.com/apps) per agent still works; see
-[Manual Setup](../integrations/slack.md#manual-setup).
-
-Details (scopes, Events API, thread routing, the working-status indicator):
-[Slack integration](../integrations/slack.md).
-
-### Option C: another chat, from a module
-
-An installed module can be the company's chat, in the place of Slack. The question before its install says whether it is one: see [Configuration § A chat from a module](configuration.md#a-chat-from-a-module).
+**Slack** is such a module. Each agent is an app of its own in your workspace, with its own name, direct messages and mentions. You bring the workspace and one app configuration token, and approve each agent's app with a click. Slack has to reach the engine at a public address. The rest is on [the module's page](https://github.com/crewlet/integrations/tree/main/modules/slack).
 
 ---
 
@@ -255,6 +239,6 @@ crewlet run -config examples/nimbus.config.yaml \
             -company examples/nimbus.company.yaml
 ```
 
-**Every vendor row is additive; each page shows the blocks to add to a copy of the example.** A code host from [a module](../guides/delegated-decisions.md#a-code-host-from-a-module) runs beside Gitlet. Chat, the tracker and the wiki are each one axis, so a vendor there *replaces* the engine's own in the same edit: [Slack](../integrations/slack.md) means `chat.backend: vendor` (Chatlet beside a vendor chat is refused); [Jira](../integrations/jira.md) / [Confluence](../integrations/confluence.md) mean `tracker.backend: jira` / `knowledge.backend: confluence`.
+**Every vendor row is additive; each page shows the blocks to add to a copy of the example.** A code host from [a module](../guides/delegated-decisions.md#a-code-host-from-a-module) runs beside Gitlet. Chat, the tracker and the wiki are each one axis, so a vendor there *replaces* the engine's own in the same edit: [a module that is a chat](configuration.md#a-chat-from-a-module) means `chat.backend: vendor` (Chatlet beside a vendor chat is refused); [Jira](../integrations/jira.md) / [Confluence](../integrations/confluence.md) mean `tracker.backend: jira` / `knowledge.backend: confluence`.
 
 Each example block carries its rationale in comments, including the choices it did *not* make and what adding them takes. Add the other rows one at a time from the integration pages; nothing in the example has to be undone first.

@@ -1202,7 +1202,7 @@ test("a newer report that differs from what the reader set is theirs to decide, 
   expect(attentionQueue(input()).some((a) => a.subject === "atlas")).toBe(false);
 });
 
-/** The engine's redirect notice, naming a shared Google client and an MCP server's own. */
+/** The engine's redirect notice, naming a module's client and an MCP server's own. */
 const REDIRECT_NOTICE: Notice = {
   class: "oauth_redirect_moved",
   subject: { kind: "company" },
@@ -1213,13 +1213,10 @@ const REDIRECT_NOTICE: Notice = {
     uri: "https://crewlet.example.com/webhooks/mcp-oauth",
     clients: [
       {
-        vendor: "google",
-        id: "123456789012-abcdefghij.apps.googleusercontent.com",
-        label: "123456789012-abcdefgh…",
-        uses: [
-          { name: "adsense", title: "AdSense" },
-          { name: "admob", title: "AdMob" },
-        ],
+        vendor: "module",
+        id: "acme-app",
+        label: "acme-app",
+        uses: [{ name: "acme_club", title: "Acme Club" }],
         redirect: "https://old-tunnel.example.com/webhooks/mcp-oauth",
         at: "2026-01-01T09:00:00Z",
       },
@@ -1251,38 +1248,37 @@ test("OAuth clients a moved address left behind are one row carrying the URI and
   expect(attentionQueue(input()).some((a) => a.id === "notice-oauth_redirect_moved")).toBe(false);
 });
 
-/** What a growth integration met at its vendor, as the engine words it: no finding, no alarm. */
+/** What stands between a connected app and the company, as the engine words it: no finding, no alarm. */
 const VENDOR_NOTICES: Notice[] = [
   {
     class: "api_version_retiring",
-    subject: { kind: "integration", name: "meta_ads/v26" },
+    subject: { kind: "integration", name: "acme_ads" },
     since: "2026-08-03T00:00:00Z",
-    title: "Meta Marketing API v26 is retiring",
+    title: "Acme Ads API v26 is retiring",
     person:
-      "This Crewlet build calls Meta Marketing API v26, which the vendor retires on 1 November 2026. Update Crewlet before then.",
+      "The module Acme Ads calls Acme Ads API v26, which ends on 1 November 2026. Update the module before then.",
     finding: null,
   },
   {
-    class: "api_version_retiring",
-    subject: { kind: "integration", name: "meta_ads/v23.0" },
+    class: "clock_skew",
+    subject: { kind: "integration", name: "stores" },
     nodes: ["node-a", "node-b"],
-    title: "Meta Marketing API v23.0 is retiring",
+    title: "Acme Stores refuses what Crewlet signs",
     person:
-      "This Crewlet build calls Meta Marketing API v23.0, which the vendor has deprecated. Update Crewlet before the vendor retires it.",
+      "The clocks of 2 servers are up to 7m behind Acme Stores's, so it refuses what Crewlet signs there. Have their clocks set by a time server (NTP).",
     finding: null,
   },
 ];
 
 test("a notice no finding or alarm stands behind is a row in the engine's own words", () => {
   const rows = conditionsToDecide(attentionQueue(input({ notices: VENDOR_NOTICES })));
-  const retiring = rows.find((a) => a.id === "notice-api_version_retiring-meta_ads/v26");
-  expect(retiring?.title).toBe("Meta Marketing API v26 is retiring");
+  const retiring = rows.find((a) => a.id === "notice-api_version_retiring-acme_ads");
+  expect(retiring?.title).toBe("Acme Ads API v26 is retiring");
   expect(retiring?.detail).toBe(VENDOR_NOTICES[0]!.person);
   expect(retiring?.at).toBe("2026-08-03T00:00:00Z");
-  // ITS PRODUCT'S PAGE, the version left off its address.
-  expect(retiring?.path).toEqual(["company", "integrations", "meta_ads"]);
-  const heard = rows.find((a) => a.id === "notice-api_version_retiring-meta_ads/v23.0");
-  expect(heard?.title).toBe("Meta Marketing API v23.0 is retiring");
+  expect(retiring?.path).toEqual(["company", "integrations", "acme_ads"]);
+  const heard = rows.find((a) => a.id === "notice-clock_skew-stores");
+  expect(heard?.title).toBe("Acme Stores refuses what Crewlet signs");
   expect(heard?.technical).toBe("Standing on node-a, node-b.");
   // ONE MORE SERVER BRINGS A PUT-OFF ROW BACK.
   expect(heard?.spread).toBe(2);

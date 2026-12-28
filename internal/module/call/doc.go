@@ -7,9 +7,10 @@
 // Everything that decides where a company's keys go is here and in
 // internal/module, once for every app. A value stays where the definition put
 // it ([module.Template.Address]). A host the definition names is its author's
-// choice, so it is reached on the public internet alone (ADR-0072); an address
-// a person of the company gave is dialled as it is, since a server of their own
-// on a private network is what such a setting is for. A redirect to another
+// choice, and so is a setting's default, so both are reached on the public
+// internet alone (ADR-0072); an address a person of the company gave is dialled
+// as it is, since a server of their own on a private network is what such a
+// setting is for ([module.Definition.Theirs]). A redirect to another
 // host is followed for a read, without the credential and to a public address
 // over TLS, and never for a write. One on the same host is followed with it, but
 // where what signs the request is good for its one address ([module.Auth.Bound]).

@@ -5,11 +5,10 @@
  */
 
 import { OAUTH_REDIRECT_MOVED } from "~/contract/advisor.ts";
-import { GOOGLE_PRODUCTS } from "~/app/routes.ts";
 import type { AdvisorNotice, AdvisorRegisteredClient } from "~/protocol/advisor.ts";
 
-/** Where a client is signed in again: the Google page's sign-ins, an MCP server's Connection tab,
- *  or the page of a connection to an installed module. */
+/** Where a client is signed in again: an MCP server's Connection tab, or the page of a connection
+ *  to an installed module. */
 export function signInPlace(client: AdvisorRegisteredClient): {
   path: string[];
   query: Record<string, string>;
@@ -24,18 +23,10 @@ export function signInPlace(client: AdvisorRegisteredClient): {
       label: `Open ${server}`,
     };
   }
-  if (client.vendor === "module" && first) {
-    return {
-      path: ["company", "integrations", first.name],
-      query: {},
-      label: `Open ${first.title}`,
-    };
-  }
-  const product = GOOGLE_PRODUCTS.find((p) => p === first?.name);
   return {
-    path: ["company", "integrations", "google"],
-    query: product ? { tab: "settings", product } : { tab: "settings" },
-    label: "Open Google sign-in",
+    path: ["company", "integrations", first?.name ?? client.label],
+    query: {},
+    label: `Open ${first?.title ?? client.label}`,
   };
 }
 

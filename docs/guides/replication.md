@@ -743,12 +743,13 @@ and no longer writes. Retire a field only once nothing a record holds under it
 ends in a row, or the nodes on the newer build and the older one would hold
 different rows.
 
-A log's table holds at most 64 rows, the retired ones among them
-(`coord.MaxReadFields`, the size of the record each node keeps of it); a test
-fails from 49 on, while there is still room. Then raise the bound, with the time
-its readers take measured again (`sandbox.MediaReadersRoom`), or bring what the
-records gain together: a new object, or a new operation, is one row for
-everything it arrives with.
+The names in a log's table, the retired ones among them, take at most 3,264 bytes,
+each with its quotes and a comma (`coord.MaxReadFieldsBytes`, the size of the
+record each node keeps of them). That is about 140 rows with names as long as
+today's. A test fails from three quarters of it on, while there is still room. Then
+raise the bound, with the time its readers take measured again
+(`sandbox.MediaReadersRoom`), or bring what the records gain together: a new
+object, or a new operation, is one row for everything it arrives with.
 
 A domain's table starts **empty**, everything its first build writes needing no
 name, and gains a row per field its records gain. Some of the code log's rows

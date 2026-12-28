@@ -109,7 +109,7 @@ func TestAnAccountWithdrawnWhileTheWatchWasLostIsForgotten(t *testing.T) {
 					t.Errorf("%s is known as %+v (%t), want %+v", handle, got, is, expect)
 				}
 			}
-			if own := e.notify.accounts["google_cloud"]; len(own) > 0 {
+			if own := e.notify.accounts["ssh"]; len(own) > 0 {
 				t.Errorf("an integration of the engine's own is among them: %+v", own)
 			}
 		}
@@ -118,7 +118,7 @@ func TestAnAccountWithdrawnWhileTheWatchWasLostIsForgotten(t *testing.T) {
 		}
 
 		signedIn("desk", "ada", "U-1")
-		signedIn("google_cloud", "ada", "77")
+		signedIn("ssh", "ada", "77")
 		e.startModuleAccounts(t.Context())
 		defer e.stopModuleAccounts()
 		known(notify.Accounts{"desk": {"ada": is("ada", "U-1")}})

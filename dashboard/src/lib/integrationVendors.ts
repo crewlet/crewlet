@@ -7,12 +7,7 @@ import type { Vendor } from "@crewlethq/icons";
 import type { INTEGRATION_TOOLS } from "~/contract/integrations.ts";
 
 export const INTEGRATION_VENDORS: Record<keyof typeof INTEGRATION_TOOLS, Vendor> = {
-  slack: "slack",
   atlassian: "atlassian",
-  meta_ads: "meta-ads",
-  google_play: "google-play",
   google_cloud: "google-cloud",
   ssh: "ssh",
-  admob: "google-admob",
-  adsense: "google-adsense",
 };

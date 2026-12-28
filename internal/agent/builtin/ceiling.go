@@ -110,7 +110,7 @@ func OutsideAnyTurn(ctx context.Context) context.Context {
 // CallCeiling is the requester ceiling bound to this call ([bindCeiling],
 // [OutsideAnyTurn]), false where none is. For a decision a surface makes
 // inside a seat's call but outside this package (a file of an artifact that a
-// growth product or a module's plan sends), so it is held to whoever woke the
+// module's plan sends), so it is held to whoever woke the
 // turn as a builtin's own decision is. An error is UNKNOWN.
 func CallCeiling(ctx context.Context) (authz.Ceiling, bool, error) {
 	bound, ok := ctx.Value(ceilingKey{}).(boundCeiling)

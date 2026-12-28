@@ -196,3 +196,81 @@ func TestAnUpdateIsFittedToTheProducts(t *testing.T) {
 		t.Errorf("answers it asks for: %q", got)
 	}
 }
+
+// A PERSON HAS ONE ACCOUNT AT A MODULE AND ITS PRODUCTS, written at the connection to the
+// module, for each product that says nothing of people itself: a product is no place for
+// it.
+//
+// Mutation: take the product's own account.
+func TestAPersonsAccountAtAModuleIsItsProductsToo(t *testing.T) {
+	t.Parallel()
+	const people = "program:\n  protocol: 1\npeople:\n  label: Acme ID\n  shape: {pattern: \"u-[a-z]+\", says: begins with u-}\n  mention: \"@{id}\"\n"
+	file := strings.Replace(moduletest.Suite(), "program:\n  protocol: 1\n", people, 1)
+	of := func(contact string) *config.Company {
+		t.Helper()
+		c := withModules(t, "  suite: {source: ghcr.io/acme/crewlet-suite, version: 1.0.0, digest: \""+moduletest.Digest+"\"}\n"+
+			suiteAndProducts+"  - {name: Jane, handle: jane, kind: human, contact: "+contact+"}\n")
+		if err := c.AttachModules(t.Context(), moduletest.Packages{moduletest.Digest: file}); err != nil {
+			t.Fatal(err)
+		}
+		return c
+	}
+	nobody := of("{}")
+	for name, tc := range map[string]struct {
+		contact string
+		at      []string
+		says    string
+		known   []string
+	}{
+		"at the module":                       {"{accounts: {suite: u-jane}}", nil, "", []string{"suite=u-jane", "suite_ads=u-jane", "suite_mail=u-jane"}},
+		"at another connection to the module": {"{accounts: {suite_eu: u-jane}}", nil, "", []string{"suite_eu=u-jane", "ads_eu=u-jane"}},
+		"at a product": {"{accounts: {ads_eu: u-jane}}", []string{"roles[1].contact.accounts.ads_eu"},
+			"Acme Ads knows people by their account at suite_eu. Write it there", nil},
+		"no account of the module's": {"{accounts: {suite: jane}}", []string{"roles[1].contact.accounts.suite"}, `"jane" is no Acme ID: begins with u-`,
+			[]string{"suite=jane", "suite_ads=jane", "suite_mail=jane"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			c := of(tc.contact)
+			err := c.ValidateChange(nobody)
+			if got := moduleFaults(err); !slices.Equal(got, tc.at) || tc.says != "" && !strings.Contains(err.Error(), tc.says) {
+				t.Errorf("refused at %q (%v), want %q and %q", got, err, tc.at, tc.says)
+			}
+			o, err := c.Organization()
+			if err != nil {
+				t.Fatal(err)
+			}
+			var known []string
+			for _, id := range o.Roles[1].Contact.Identities() {
+				known = append(known, string(id.Transport)+"="+id.ExternalID)
+			}
+			if !slices.Equal(known, tc.known) {
+				t.Errorf("Jane is known as %q, want %q", known, tc.known)
+			}
+		})
+	}
+}
+
+// WHO CAN'T BE REACHED ON A CHAT THAT IS A PRODUCT is judged, and told, by the account at
+// its module.
+//
+// Mutation: ask for an account under the chat's own name.
+func TestAProductThatIsTheChatReachesPeopleByTheirAccountAtItsModule(t *testing.T) {
+	t.Parallel()
+	for contact, want := range map[string]string{"{}": "Add a `accounts.acme` to its `contact`", "{accounts: {acme: u-jane}}": ""} {
+		c := withModules(t, "  acme: {source: ghcr.io/acme/crewlet-acme, version: 1.0.0, digest: \""+moduletest.Digest+"\"}\n"+
+			"integrations: {acme: {}, lounge: {base: acme}}\nroles: [{name: Jane, handle: jane, kind: human, contact: "+contact+"}]\n")
+		if err := c.AttachModules(t.Context(), moduletest.Packages{moduletest.Digest: moduletest.LoungeOfAcme()}); err != nil {
+			t.Fatal(err)
+		}
+		var told []string
+		for _, w := range c.AdvisoryWarnings() {
+			if w.Seat == "jane" {
+				told = append(told, w.Message)
+			}
+		}
+		if want == "" && len(told) > 0 || want != "" && (len(told) != 1 || !strings.Contains(told[0], want)) {
+			t.Errorf("with the contact %s Jane is told of %q, want %q", contact, told, want)
+		}
+	}
+}

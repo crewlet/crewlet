@@ -72,9 +72,9 @@ func hintOf(v any) Hint {
 // plus whatever an operator overrode on top.
 //
 // The engine reads these instead of matching tool NAMES. A hardcoded list of
-// slack_* / jira_* / confluence_* names couples the engine to one tool stack
-// and silently fails for every other one; a hint is something any compliant
-// server can advertise and any operator can supply. See
+// jira_* / confluence_* names couples the engine to one tool stack and silently
+// fails for every other one; a hint is something any compliant server can
+// advertise and any operator can supply. See
 // docs/concepts/tool-capabilities.md.
 type Annotations struct {
 	// Title is a human-readable name. "" means not advertised.

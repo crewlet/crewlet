@@ -24,8 +24,8 @@ func client(vendor, label, redirect string) notice.RegisteredClient {
 		At: time.Date(2026, 11, 20, 9, 0, 0, 0, time.UTC)}
 }
 
-// ONE NOTICE NAMES EVERY CLIENT SIGNED IN ELSEWHERE, Google's before the MCP
-// servers', in words a person acts on and with the URI to add: a client signed
+// ONE NOTICE NAMES EVERY CLIENT SIGNED IN ELSEWHERE, the MCP servers' before the
+// modules', in words a person acts on and with the URI to add: a client signed
 // in through the callback now, or whose grant recorded no redirect, is not
 // named, and none is raised with nothing stale or no public address.
 //
@@ -34,10 +34,10 @@ func client(vendor, label, redirect string) notice.RegisteredClient {
 func TestOneNoticeNamesEveryClientSignedInElsewhere(t *testing.T) {
 	t.Parallel()
 	clients := []notice.RegisteredClient{
+		client(notice.VendorModule, "Acme Club", callbackBefore),
 		client(notice.VendorMCP, "search", callbackBefore),
-		client(notice.VendorGoogle, "123456789012-abcdefgh…", callbackBefore),
 		client(notice.VendorMCP, "docs", callbackNow),
-		client(notice.VendorGoogle, "210987654321-unknown", ""),
+		client(notice.VendorModule, "Acme Shop", ""),
 	}
 	got := notice.FromRedirects(callbackNow, clients)
 	if len(got) != 1 {
@@ -50,8 +50,7 @@ func TestOneNoticeNamesEveryClientSignedInElsewhere(t *testing.T) {
 	if n.Title != "Add the new redirect URI to 2 OAuth clients" {
 		t.Errorf("the title is %q", n.Title)
 	}
-	for _, said := range []string{callbackNow, "Authorized redirect URIs", "Google Cloud, Credentials",
-		"in the app's settings at its vendor for any other", "Sign-ins already made keep working",
+	for _, said := range []string{callbackNow, "in the app's settings at its vendor", "Sign-ins already made keep working",
 		"the next sign-in through each client fails at the vendor until it lists the new URI",
 		"clears for each client once it signs in through the new address"} {
 		if !strings.Contains(n.Person, said) {
@@ -62,8 +61,8 @@ func TestOneNoticeNamesEveryClientSignedInElsewhere(t *testing.T) {
 	for _, c := range n.Redirect.Clients {
 		labels = append(labels, c.Label)
 	}
-	if n.Redirect.URI != callbackNow || !slices.Equal(labels, []string{"123456789012-abcdefgh…", "search"}) {
-		t.Errorf("the notice names %s and %q, want %s and the Google client before search",
+	if n.Redirect.URI != callbackNow || !slices.Equal(labels, []string{"search", "Acme Club"}) {
+		t.Errorf("the notice names %s and %q, want %s and search before the club",
 			n.Redirect.URI, labels, callbackNow)
 	}
 

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"math/rand/v2"
 	"net/http"
+	"sync"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/agent/builtin"
@@ -163,7 +164,7 @@ type watchTick struct {
 	reader watchReader
 	writer watchWriter
 	runs   coord.WatchRuns
-	reads  func(ctx context.Context, seat string) (reads.Reads, error)
+	reads  func(ctx context.Context) (reads.Reads, error)
 	now    func() time.Time
 	// fleet is the fleet's time a watch's end and next run are judged on: the
 	// duty moves between nodes (watch.Duty.Fleet).
@@ -176,7 +177,7 @@ type watchTick struct {
 func (t watchTick) run(ctx context.Context) (watch.Tally, int, error) {
 	tracker := &watchTracker{reader: t.reader, writer: t.writer, now: t.now, listed: map[string]bool{}}
 	d := watch.Duty{Watches: tracker, Schedule: watchSchedule{runs: t.runs},
-		Check:   &watchEvaluator{reads: t.reads, now: t.now, held: map[string]seatReads{}},
+		Check:   &watchEvaluator{reads: sync.OnceValues(func() (reads.Reads, error) { return t.reads(ctx) }), now: t.now},
 		Limited: watchRateLimited, Now: t.now, Fleet: t.fleet, Rand: t.rand}
 	tally, err := d.Tick(ctx)
 	if !tracker.whole {
@@ -299,36 +300,23 @@ func (s watchSchedule) DropRun(ctx context.Context, id string) error {
 	return s.runs.DeleteWatchRun(ctx, id)
 }
 
-// seatReads is one seat's reads in a tick, or why there are none.
-type seatReads struct {
-	reads reads.Reads
-	err   error
-}
-
-// watchEvaluator is [watch.Evaluator] with each seat's reads built once a
-// tick. The duty asks it one watch at a time, so its map takes no lock.
+// watchEvaluator is [watch.Evaluator] over one tick's reads, built at its first
+// check.
 type watchEvaluator struct {
-	reads func(ctx context.Context, seat string) (reads.Reads, error)
+	reads func() (reads.Reads, error)
 	now   func() time.Time
-	held  map[string]seatReads
 }
 
-func (v *watchEvaluator) Evaluate(ctx context.Context, seat string, s check.Spec,
-	baseline *check.Result) (check.Result, error) {
-
-	r, ok := v.held[seat]
-	if !ok {
-		r.reads, r.err = v.reads(ctx, seat)
-		v.held[seat] = r
-	}
-	if r.err != nil {
+func (v *watchEvaluator) Evaluate(ctx context.Context, s check.Spec, baseline *check.Result) (check.Result, error) {
+	r, err := v.reads()
+	if err != nil {
 		return check.Result{Outcome: check.OutcomeError, Said: "The engine could not read what this check " +
-			"reads with."}, r.err
+			"reads with."}, err
 	}
 	// THE GUARDED FETCH, Env.Fetch left nil: a public address only, each
 	// redirect held to the company's hosts again (ADR-0072).
-	return check.Evaluate(ctx, s, check.Env{Probes: r.reads.Probes, Probers: r.reads.Probers,
-		Hosts: r.reads.Bounds.Hosts, Now: v.now}, baseline)
+	return check.Evaluate(ctx, s, check.Env{Probes: r.Probes, Probers: r.Probers,
+		Hosts: r.Bounds.Hosts, Now: v.now}, baseline)
 }
 
 // watchRateLimited reports a vendor holding the engine to its rate: a
@@ -372,9 +360,9 @@ var _ builtin.WorkWatcher = workWatcher{}
 var watchToolRead = statelog.Freshness{Level: statelog.DefaultReadLevel(statelog.SurfaceSeat)}
 
 // WatchBounds are the company's values and the probes the engine's
-// credentials hold for the actor's seat.
+// credentials hold.
 func (w workWatcher) WatchBounds(ctx context.Context) (check.Bounds, error) {
-	r, err := w.engine.checkReads()(ctx, w.actor.Handle, true)
+	r, err := w.engine.checkReads()(ctx, true)
 	if err != nil {
 		return check.Bounds{}, err
 	}

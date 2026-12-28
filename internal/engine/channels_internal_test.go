@@ -7,7 +7,6 @@ import (
 
 	"github.com/crewlet/crewlet/internal/chatlet"
 	"github.com/crewlet/crewlet/internal/module/moduletest"
-	"github.com/crewlet/crewlet/internal/slack"
 )
 
 // WHERE AN ASKER MAY PROMISE TO REPORT A DECISION is the chart's, read from the
@@ -34,66 +33,6 @@ units:
 	}
 	if got := (liveChannels{engine: &Engine{}}).ChatOf("dev"); got != "" {
 		t.Errorf("a node with no company can post on %q", got)
-	}
-}
-
-// SLACK COUNTS FOR A SEAT only when the company runs it AND the seat holds a bot
-// on it: each alone admits a promise nobody can keep.
-func TestASeatCanPostOnSlackWithABotWhereTheCompanyRunsIt(t *testing.T) {
-	t.Parallel()
-	e := &Engine{}
-	e.epoch.current.Store(companyFor(t, `
-name: Acme
-providers:
-  sandbox: {fake: true}
-  llm:
-    gateway:
-      model: sonnet
-integrations:
-  slack: {}
-roles:
-  - name: Dev
-    handle: dev
-    integrations:
-      slack:
-        enabled: true
-        bot_token: ${DEV_SLACK_BOT}
-        signing_secret: ${DEV_SLACK_SIGNING}
-  - name: Ops
-    handle: ops
-`))
-	directory := liveChannels{engine: e}
-	if got := directory.ChatOf("dev"); got != slack.Backend {
-		t.Errorf("dev can post on %q, want slack", got)
-	}
-	if got := directory.ChatOf("ops"); got != "" {
-		t.Errorf("ops holds no bot and can post on %q", got)
-	}
-	if got := directory.ChatOf("nobody"); got != "" {
-		t.Errorf("a handle the chart does not hold can post on %q", got)
-	}
-
-	// The company's half: a bot on a chat the company does not declare has no
-	// transport to post through.
-	undeclared := &Engine{}
-	undeclared.epoch.current.Store(companyFor(t, `
-name: Acme
-providers:
-  sandbox: {fake: true}
-  llm:
-    gateway:
-      model: sonnet
-roles:
-  - name: Dev
-    handle: dev
-    integrations:
-      slack:
-        enabled: true
-        bot_token: ${DEV_SLACK_BOT}
-        signing_secret: ${DEV_SLACK_SIGNING}
-`))
-	if got := (liveChannels{engine: undeclared}).ChatOf("dev"); got != "" {
-		t.Errorf("dev can post on %q, though the company declares no slack", got)
 	}
 }
 

@@ -254,10 +254,27 @@ describe("rekeying", () => {
 });
 
 describe("buildPatch", () => {
+  const settingKeys = new Set(["integrations", "mcp_servers"]);
+  const patch = (was: CompanyDocument | null, document: CompanyDocument) =>
+    buildPatch(was, { document, settingKeys });
+
+  // A tool server without `access` is for every agent, so its emptied list has
+  // to reach the engine as an empty one.
+  test("a list a removal emptied is sent empty, and nothing beside it is named", () => {
+    const servers = (seats: string[]) => ({
+      name: "X",
+      email: { postmaster: "sre" },
+      mcp_servers: [{ name: "docs", access: { seats } }],
+    });
+    expect(patch(servers(["sre"]), servers([]))).toEqual({
+      mcp_servers: [{ name: "docs", access: { seats: [] } }],
+    });
+  });
+
   const base = fixtureCompany();
 
   test("an unchanged draft patches nothing", () => {
-    expect(buildPatch(base, cloneJson(base))).toEqual({});
+    expect(patch(base, cloneJson(base))).toEqual({});
   });
 
   test("names only the changed top-level keys it edits, whole", () => {
@@ -265,9 +282,9 @@ describe("buildPatch", () => {
     draft.name = "Acme Labs";
     draft.roles![0]!.goal = "Lead well";
     draft.providers = { llm: { changed: true } };
-    const patch = buildPatch(base, draft);
-    expect(Object.keys(patch).sort()).toEqual(["name", "roles"]);
-    expect(patch.roles).toEqual(draft.roles);
+    const named = patch(base, draft);
+    expect(Object.keys(named).sort()).toEqual(["name", "roles"]);
+    expect(named.roles).toEqual(draft.roles);
   });
 
   // A SAVE FROM HERE NEVER WRITES THE PRINCIPLES. Company › Principles writes
@@ -278,17 +295,17 @@ describe("buildPatch", () => {
     draft.mission = "A stale mission.";
     draft.vision = "A stale vision.";
     draft.policies = ["A stale policy."];
-    expect(buildPatch(base, draft)).toEqual({});
+    expect(patch(base, draft)).toEqual({});
   });
 
   test("a removed list is an explicit null", () => {
     const draft = cloneJson(base);
     delete draft.roles;
-    expect(buildPatch(base, draft)).toEqual({ roles: null });
+    expect(patch(base, draft)).toEqual({ roles: null });
   });
 
   test("an empty list and an absent one are the same document", () => {
-    expect(buildPatch({ name: "X" }, { name: "X", roles: [] })).toEqual({});
+    expect(patch({ name: "X" }, { name: "X", roles: [] })).toEqual({});
   });
 
   test("a setting that names a seat is sent as its one value, or null when removed", () => {
@@ -300,13 +317,13 @@ describe("buildPatch", () => {
     };
     const was = answered("sre");
     const patched = (settings: unknown) => ({ integrations: { desk: { settings } } });
-    expect(buildPatch(was, was)).toEqual({});
-    expect(buildPatch(was, answered("dev"))).toEqual(patched({ triage: "dev" }));
-    expect(buildPatch(was, answered())).toEqual(patched({ triage: null }));
+    expect(patch(was, was)).toEqual({});
+    expect(patch(was, answered("dev"))).toEqual(patched({ triage: "dev" }));
+    expect(patch(was, answered())).toEqual(patched({ triage: null }));
   });
 
   test("with no base, every present edited key is named", () => {
-    expect(buildPatch(null, { name: "New", units: [{ name: "U" }], other: 1 })).toEqual({
+    expect(patch(null, { name: "New", units: [{ name: "U" }], other: 1 })).toEqual({
       name: "New",
       units: [{ name: "U" }],
     });

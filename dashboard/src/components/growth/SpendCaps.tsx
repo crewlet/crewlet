@@ -121,7 +121,7 @@ export function SpendCapsSection({
 }
 
 export interface SpendCapsProps {
-  /** The spending product's kind (`meta_ads`), or the connection to an installed app. */
+  /** The connection to the app. */
   kind: string;
   words: CapWords;
   spend: GrowthSpend;

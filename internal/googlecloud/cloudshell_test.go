@@ -174,7 +174,6 @@ func TestTheBlockIsSafeToPasteAgainAndPrintsTheProvider(t *testing.T) {
 	for _, made := range []struct{ describe, create string }{
 		{"gcloud projects describe", "gcloud projects create"},
 		{"gcloud iam service-accounts describe", "gcloud iam service-accounts create"},
-		{"gcloud iam roles describe " + googlecloud.EnablerRoleID, "gcloud iam roles create " + googlecloud.EnablerRoleID},
 		{"gcloud iam workload-identity-pools describe", "gcloud iam workload-identity-pools create"},
 		{"gcloud iam workload-identity-pools providers describe", "gcloud iam workload-identity-pools providers create-oidc"},
 	} {
@@ -345,8 +344,7 @@ func TestTheBlockStopsInAProjectThatIsNotCrewletsAlone(t *testing.T) {
 		{name: "a new project", env: active(map[string]string{"FAKE_APIS": "bigquery.googleapis.com storage.googleapis.com"})},
 		{name: "a project that does not exist yet", env: active(map[string]string{"FAKE_STATE": ""}), creates: true},
 		{name: "Crewlet's own project, again", env: active(map[string]string{"FAKE_APIS": ownAPIs,
-			"FAKE_ACCOUNTS": provisioner + " " + agent + " " + googlecloud.AtlasAccountIn(identity) + " " +
-				googleauth.AccountEmail(googleauth.ReaderAccountID(testCompany), identity)})},
+			"FAKE_ACCOUNTS": provisioner + " " + agent + " " + googlecloud.AtlasAccountIn(identity)})},
 		{name: "no active account", env: map[string]string{"FAKE_STATE": "ACTIVE"},
 			stop: "Cloud Shell has no active account. Run gcloud auth login"},
 		{name: "a project ID that cannot be created", env: active(map[string]string{"FAKE_STATE": "", "FAKE_CREATE_FAIL": "1"}),

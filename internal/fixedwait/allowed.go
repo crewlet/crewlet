@@ -552,7 +552,6 @@ var allowed = []Entry{
 	{File: "internal/engine/sandboxapply_internal_test.go", Func: "eventually", ExemptWait: 1, ElapsedBound: 1, Piece: 21},
 	{File: "internal/engine/sealedsecrets_internal_test.go", Func: "TestAFailedFlushStillRebuildsAndDoesNotRebuildTwice", NegativeWindow: 1, Piece: 20},
 	{File: "internal/engine/sealedsecrets_internal_test.go", Func: "TestAPassThatSealedNothingDoesNotReactivateTheRevision", NegativeWindow: 1, Piece: 20},
-	{File: "internal/engine/sealedsecrets_internal_test.go", Func: "TestASealedSeatTokenReachesTheTrackerWithoutAConfigChange", ExemptWait: 1, ExemptElapsed: 1, Piece: 20},
 	{File: "internal/engine/sealedsecrets_internal_test.go", Func: "TestASecondPassSealingInTheSameBurstDoesNotRebuildAgain", NegativeWindow: 1, Piece: 20},
 	{File: "internal/engine/sealedsecrets_internal_test.go", Func: "reloadingWriter.awaitReloads", ExemptWait: 1, ExemptElapsed: 1, Piece: 20},
 	{File: "internal/engine/seataccessapi_followup_internal_test.go", Func: "TestAnAccessSyncEndsInItsFollowUpWhileItStillReadsAsSyncing", ExemptWait: 2, ExemptElapsed: 1, Piece: 20},

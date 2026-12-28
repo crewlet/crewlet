@@ -494,12 +494,12 @@ func TestASubscriptionListingAMemberDropsIsAskedAgain(t *testing.T) {
 	})
 }
 
-// answeringJS is a JetStream client that ANSWERS the requests a listing puts
-// on it ([jsapi.Meta]'s seam) with answer, and has no connection, so a request
-// put anywhere else fails. A case can then be the metadata leader inside a
-// synctest bubble, which no broker's reply can enter: the connection's reader
-// hands it in from outside. It embeds the interface because a listing asks
-// only Options and Conn of the client it is built over.
+// answeringJS is a JetStream client that ANSWERS the requests a listing or a
+// stream's leader's reader puts on it ([jsapi.Meta]'s seam) with answer, and has
+// no connection, so a request put anywhere else fails. A case can then be the
+// leader inside a synctest bubble, which no broker's reply can enter: the
+// connection's reader hands it in from outside. It embeds the interface because
+// either asks only Options and Conn of the client it is built over.
 type answeringJS struct {
 	jetstream.JetStream
 	opts   jetstream.JetStreamOptions
@@ -842,7 +842,10 @@ func TestAnInfoNeverOvertakesARecordOnItsWay(t *testing.T) {
 }
 
 // A RECORD CROSSING SLOWLY IS NOT ASKED FOR TWICE, though the leader was asked something
-// behind it meanwhile: that answer waits behind the record's.
+// behind it meanwhile: that answer waits behind the record's. The order is held by
+// signals: the question reaches the leader once part of the record has crossed, and the
+// rest crosses once it has. A leader still building the record would answer the question
+// first, and be asked again as it should ([jsprovision.Timing.Crossing]).
 //
 // Mutation: presume the request lost once the question is asked, not answered, and the
 // record is built and carried a second time.
@@ -863,7 +866,6 @@ func TestARecordCrossingSlowlyIsNotAskedForTwice(t *testing.T) {
 	}
 	t.Cleanup(spy.Close)
 
-	// The reply is 1.4 MB: 7 s of link, where the question goes after 2.3.
 	relay := linktest.SlowEachWay(t, ns.Addr().String(), 200<<10)
 	q, err := Open(t.Context(), Config{URL: "nats://" + relay.Addr(), Token: leaderReadsToken})
 	if err != nil {
@@ -877,28 +879,68 @@ func TestARecordCrossingSlowlyIsNotAskedForTwice(t *testing.T) {
 	if log, err = q.DomainLog(t.Context(), slowlyRead().Name); err != nil {
 		t.Fatal(err)
 	}
-	var records, infos atomic.Int32
-	for subject, n := range map[string]*atomic.Int32{
-		jsapitest.MsgGet(slowlyRead().Name): &records, jsapitest.StreamInfo(slowlyRead().Name): &infos} {
-		if _, err := spy.Subscribe(subject, func(*nats.Msg) { n.Add(1) }); err != nil {
-			t.Fatal(err)
+	var records atomic.Int32
+	if _, err := spy.Subscribe(jsapitest.MsgGet(slowlyRead().Name), func(*nats.Msg) { records.Add(1) }); err != nil {
+		t.Fatal(err)
+	}
+	if err := spy.Flush(); err != nil {
+		t.Fatal(err)
+	}
+	questions := jsapitest.Hold(t, ns, jsapitest.StreamInfo(slowlyRead().Name), nats.Token(leaderReadsToken))
+	var crossed atomic.Int64
+	partly, asked := make(chan struct{}), make(chan struct{})
+	ended := t.Context().Done()
+	relay.Watch(func(c linktest.Crossing) {
+		const part = 256 << 10 // of a reply of 1.4 MB, and more than all else that crosses
+		if c.Way != linktest.ToNode {
+			return
 		}
+		n := crossed.Add(int64(c.Bytes))
+		if n >= part && n-int64(c.Bytes) < part {
+			close(partly)
+		}
+		if n >= part {
+			select {
+			case <-asked:
+			case <-ended:
+			}
+		}
+	})
+
+	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+	defer cancel()
+	type read struct {
+		bytes int
+		held  bool
+		err   error
+	}
+	heard := make(chan read, 1)
+	go func() {
+		_, got, _, held, err := log.At(ctx, 1)
+		heard <- read{len(got), held, err}
+	}()
+	question, err := questions.Next(ctx)
+	if err != nil {
+		t.Fatalf("the leader was asked nothing behind the record, so nothing here is put to the test: %v", err)
+	}
+	select {
+	case <-partly:
+	case <-ctx.Done():
+		t.Fatal("no part of the record's reply ever crossed")
+	}
+	if err := question.Pass(); err != nil {
+		t.Fatal(err)
+	}
+	close(asked)
+	if got := <-heard; got.err != nil || !got.held || got.bytes != len(body) {
+		t.Fatalf("the record read (%d bytes, %v, %v), want its %d", got.bytes, got.held, got.err, len(body))
 	}
 	if err := spy.Flush(); err != nil {
 		t.Fatal(err)
-	}
-	_, got, _, held, err := log.At(t.Context(), 1)
-	if err != nil || !held || len(got) != len(body) {
-		t.Fatalf("the record read (%d bytes, %v, %v), want its %d", len(got), held, err, len(body))
-	}
-	if err := spy.Flush(); err != nil {
-		t.Fatal(err)
-	}
-	if infos.Load() == 0 {
-		t.Error("the leader was asked nothing behind the record, so nothing here was put to the test")
 	}
 	if n := records.Load(); n != 1 {
-		t.Errorf("a record on its way was asked for %d times, want once", n)
+		t.Errorf("a record on its way was asked for %d times, want once (its reader's connection was made "+
+			"anew %d times meanwhile, which loses what was on its way)", n, q.nc.Stats().Reconnects)
 	}
 }
 

@@ -10,19 +10,19 @@ import (
 
 // AN ITEM'S IDENTITY NAMES ITS TRACKER, because the bare id does not.
 //
-// A Worklet task id and a Jira issue id are drawn from different spaces, and
+// A Worklet task id and the id of a connected app's item are drawn from different spaces, and
 // nothing stops the same string turning up in both. Everything that decides
 // whether two turns were on one item compares the ref, so a ref that dropped
 // the backend would merge two different items' spend into one row.
 func TestAWorkItemRefIsBackendQualified(t *testing.T) {
 	t.Parallel()
 	native := WorkItem{Backend: WorkWorklet, ID: "10042", Key: "ENG-1", Project: "ENG"}
-	jira := WorkItem{Backend: WorkJira, ID: "10042", Key: "OPS-9", Project: "OPS"}
+	ticket := WorkItem{Backend: "desk", ID: "10042", Key: "OPS-9", Project: "OPS"}
 
 	if got := native.Ref(); got != "native:10042" {
 		t.Errorf("the Worklet item's ref is %q, want native:10042", got)
 	}
-	if native.Ref() == jira.Ref() {
+	if native.Ref() == ticket.Ref() {
 		t.Errorf("two items on different trackers sharing an id have one ref, %q", native.Ref())
 	}
 	// THE KEY IS A LABEL, not the identity: a project rename changes it, and

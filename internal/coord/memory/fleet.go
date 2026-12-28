@@ -240,9 +240,6 @@ type Fleet struct {
 	// the grant's name.
 	oauth map[coord.GrantFamily]*grantFamilyRecords
 
-	// googleIdentities are each seat's Google growth identity, by handle.
-	googleIdentities entryRecords[coord.GoogleIdentity, coord.GoogleIdentity]
-
 	// operatorLimits is the company's operator limits, nil until written.
 	operatorLimits *coord.OperatorLimits
 	// limitWatchers are the open watches of the limits record.
@@ -408,7 +405,6 @@ func NewFleet() *Fleet {
 		pushTold:          newPushTold(),
 		companyExports:    newCompanyExports(),
 		oauth:             newGrantFamilies(),
-		googleIdentities:  newGoogleIdentityRecords(),
 		accepted:          newAcceptedRecords(),
 		repoConfigTrusts:  newRepoConfigTrustRecords(),
 		bodies:            map[string]storedBody{},
@@ -1448,7 +1444,7 @@ func (f *Fleet) DeleteIntegrationStatus(_ context.Context, kind string) error {
 	return nil
 }
 
-// ---- the chat thread-follows ------------------------------------------- //
+// ---- who is in which conversation -------------------------------------- //
 
 // followEntry is one follow in the twin.
 //
@@ -1495,22 +1491,6 @@ func (f *Fleet) Follow(_ context.Context, backend, handle, channel, thread strin
 	}
 	f.follows[key] = followEntry{reason: reason, at: at.UTC(), until: until.UTC()}
 	return reason, nil
-}
-
-// Following reports why a seat follows a thread, and whether it does.
-func (f *Fleet) Following(_ context.Context, backend, handle, channel, thread string,
-	at time.Time) (string, bool, error) {
-
-	if backend == "" || handle == "" || thread == "" {
-		return "", false, nil
-	}
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	entry, ok := f.follows[followKey(backend, handle, channel, thread)]
-	if !ok || coord.FollowEnded(entry.until, at) {
-		return "", false, nil
-	}
-	return entry.reason, true, nil
 }
 
 // Followers is every seat that follows a thread, by its reason.

@@ -626,6 +626,11 @@ type Options struct {
 	// integrations the company installed, and a look at one before it is.
 	Modules guardedMounter
 
+	// Knowledge serves /knowledge, normally a knowledgeapi.Service: an
+	// administrator's folder on its way into the company's knowledge base, a
+	// page a request.
+	Knowledge guardedMounter
+
 	// Secrets serves /secrets, normally a secretsapi.Service: the fleet's
 	// credential store.
 	Secrets guardedMounter
@@ -981,7 +986,7 @@ func New(opts Options) (*App, error) {
 	if l, ok := opts.Runtime.(linkRuntime); ok {
 		sources.ModuleLinks = l.ModuleLinks
 	}
-	// And what agents changed on the growth accounts (ADR-0171).
+	// And what agents asked for at a module's app (ADR-0171).
 	if g, ok := opts.Runtime.(growthRuntime); ok {
 		sources.Growth = g.GrowthReads()
 	}
@@ -1352,6 +1357,9 @@ func New(opts Options) (*App, error) {
 		// WHAT AN INTEGRATION FROM OUTSIDE ASKS FOR, before `/config`
 		// installs it (internal/api/modulesapi).
 		{"modules", opts.Modules, logging.Get("api.modules")},
+		// THE COMPANY'S OWN PAGES, written with its own account in the app
+		// that they are in (internal/api/knowledgeapi).
+		{"knowledge", opts.Knowledge, logging.Get("api.knowledge")},
 		// SETTINGS › MCP & TOOLS' OWN ROUTES: its reads, and gestures
 		// that record every call of theirs, refused ones included, as an
 		// `mcp_server_acted`, so no refused write logs a line here.
@@ -1449,7 +1457,7 @@ func New(opts Options) (*App, error) {
 	// Each socket says whether it is HTTPS by its OWN address
 	// ([servedOverHTTPS]): the sides are published apart (private http beside
 	// public TLS), and the public side serves browser pages (a trip's
-	// return, Slack OAuth landing) that need Strict-Transport-Security.
+	// return, a sign-in's landing) that need Strict-Transport-Security.
 	if opts.Bootstrap == nil || !opts.Bootstrap.API.Public.Enabled() {
 		a.handler = servedOn(opts.Bootstrap, false, chain)
 	} else {
@@ -1605,6 +1613,7 @@ func (o Options) missing() error {
 		{"Setup", o.Setup == nil},
 		{"Models", o.Models == nil},
 		{"Modules", o.Modules == nil},
+		{"Knowledge", o.Knowledge == nil},
 		{"Retention", o.Retention == nil},
 		{"Code", o.Code == nil},
 		{"StateLogs", o.StateLogs == nil},
@@ -1727,11 +1736,6 @@ type Inbound struct {
 	// asked for one again, for as long as it can. See [webhooks.Options.Deliveries].
 	Deliveries webhooks.DeliveryMemory
 
-	// SlackInstalls finishes an install a seat's Slack install link began,
-	// on the landing every agent's Slack app redirects to. Nil answers
-	// such an arrival 503. See [webhooks.Options.SlackInstalls].
-	SlackInstalls webhooks.SlackInstaller
-
 	// Keys verifies Forge invocation tokens. Nil uses Atlassian's
 	// published JWKS.
 	Keys webhooks.KeySource
@@ -1759,9 +1763,8 @@ func (a *App) mountWebhooks(mux httpjson.Router, in Inbound, signIns webhooks.OA
 		SettingsAt: in.SettingsAt,
 		Now:        now,
 
-		SlackInstalls: in.SlackInstalls,
-		OAuthSignIns:  signIns,
-		Modules:       in.Modules,
+		OAuthSignIns: signIns,
+		Modules:      in.Modules,
 	})
 	if err != nil {
 		return fmt.Errorf("api: %w", err)

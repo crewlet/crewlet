@@ -13,14 +13,14 @@ import (
 	"github.com/crewlet/crewlet/internal/iam"
 )
 
-// revokePlan is start_plan's call revoking an agent's old key at Meta, then
+// revokePlan is start_plan's call revoking an agent's old key at Google Cloud, then
 // telling the team: two outside steps, neither bringing a file.
 var revokePlan = map[string]any{"title": "Retire the SRE agent's old key", "steps": []any{
-	map[string]any{"id": "revoke-old", "title": "Revoke the old key at Meta", "kind": "outside",
-		"open":   map[string]any{"integration": "meta_ads", "place": "system_users"},
-		"verify": "Only the new key is active under Team Keys."},
+	map[string]any{"id": "revoke-old", "title": "Revoke the old key at Google Cloud", "kind": "outside",
+		"open":   map[string]any{"integration": "google_cloud", "place": "credentials"},
+		"verify": "Only the new key is active under API Keys."},
 	map[string]any{"id": "tell-team", "title": "Tell the team the old key is gone", "kind": "outside",
-		"open":   map[string]any{"integration": "meta_ads", "place": "system_users"},
+		"open":   map[string]any{"integration": "google_cloud", "place": "credentials"},
 		"verify": "The team says so."},
 }}
 
@@ -28,14 +28,13 @@ var revokePlan = map[string]any{"title": "Retire the SRE agent's old key", "step
 // its first turn, and whose model then plays rounds; it answers the plan's card.
 func goalBrowserRig(t *testing.T, plan map[string]any, rounds ...evals.Round) (*assistanttest.Rig, uuid.UUID) {
 	t.Helper()
-	status := "none"
 	admin := evals.Person("ada", "ada", iam.GrantAdmin)
-	f := assistanttest.NewRig(t, evals.RigOptions{Person: &admin, Handler: identityRig(&status),
+	f := assistanttest.NewRig(t, evals.RigOptions{Person: &admin, Handler: (&cloudRig{}).handle,
 		Tools: []catalog.Tool{assistanttest.Tool(t, catalog.StartPlanTool)},
 		Rounds: append([]evals.Round{evals.Call("p1", catalog.StartPlanTool, plan), evals.Say("Planned.")},
 			rounds...)})
 	f.Store.Seed(f.Person.ID, f.Conversation, "Work on the SRE agent's key")
-	accepted, err := f.Ask("plan", "Work on the SRE agent's Meta Ads Manager key", nil)
+	accepted, err := f.Ask("plan", "Work on the SRE agent's Google Cloud key", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -68,7 +67,7 @@ func runStep(t *testing.T, f *assistanttest.Rig, card uuid.UUID, name, step stri
 }
 
 // A STEP WHOSE GOAL ALREADY HOLDS IS ALREADY SO, AND THE PLAN MOVES ON
-// (ADR-0186). A revoke step whose run read Team Keys and found every old key
+// (ADR-0186). A revoke step whose run read API Keys and found every old key
 // already revoked ends `already`: the plan records the run's line, counts the
 // step done, tells the model so, and makes the next step current. A run that
 // read no page cannot say so, and is recorded not done. Mutation: count only
@@ -87,7 +86,7 @@ func TestABrowserStepWhoseGoalAlreadyHoldsIsAlreadySoAndThePlanMovesOn(t *testin
 		t.Errorf("an already with no page read left the step %s with %+v, want not done", s.State, s.Run)
 	}
 	runStep(t, f, card, "revoke", "revoke-old",
-		&wire.BrowserReport{URL: metaUsersURL, Title: "Integrations", Outline: "- main"}, &wire.BrowserReport{})
+		&wire.BrowserReport{URL: cloudKeysURL, Title: "Credentials", Outline: "- main"}, &wire.BrowserReport{})
 	plan := planNow(t, f, card, "r1")
 	s := stepOf(plan, "revoke-old")
 	if s.State != wire.PlanDone || s.Run == nil || s.Run.Outcome != wire.PlanRunAlready || s.Run.Said != said {
@@ -113,7 +112,7 @@ func TestABrowserStepWhoseGoalAlreadyHoldsIsAlreadySoAndThePlanMovesOn(t *testin
 func TestAStepThatBringsAFileIsDecidedByWhetherOneCame(t *testing.T) {
 	t.Parallel()
 	f, card := goalBrowserRig(t, fileKeyPlan,
-		end("e1", wire.PlanRunAlready, "A key already exists for this team."), evals.Say("Already there."),
+		end("e1", wire.PlanRunAlready, "A key already exists for this project."), evals.Say("Already there."),
 		end("e2", wire.PlanRunDone, "Key made."), evals.Say("Made."),
 		end("e3", wire.PlanRunNotDone, "**Not done:**\n- The sign-in was left."), evals.Say("Sign in first."),
 		evals.Call("a1", catalog.BrowserActTool, map[string]any{"snapshot_id": uuid.NewString(),
@@ -134,7 +133,7 @@ func TestAStepThatBringsAFileIsDecidedByWhetherOneCame(t *testing.T) {
 		{"done", []*wire.BrowserReport{{}}, wire.PlanRunNotDone,
 			"No file came from the browser, so the step is not done."},
 		{"not-done", []*wire.BrowserReport{{}}, wire.PlanRunNotDone, "Not done: The sign-in was left."},
-		{"made", []*wire.BrowserReport{{URL: metaUsersURL, Title: "Integrations",
+		{"made", []*wire.BrowserReport{{URL: cloudKeysURL, Title: "Credentials",
 			Ready: []string{"AuthKey_ABCDE12345.p8"}}, {}}, wire.PlanRunDone,
 			"The file came from the browser, so the step is done."},
 	} {

@@ -6,18 +6,13 @@
   - `internal/delegated.TestTheGrowthActsAreNeverDelegated`
   - `internal/config.TestADelegateIsAnAgentThatCannotRequestWhatItDecides`
   - `internal/authz.TestAGrowthActIsAnsweredByAnAdministratorInPerson`
-  - `internal/agent/builtin.TestAGrowthSpendOrAdminCallIsHeldForAnAdministrator`
-  - `internal/agent/builtin.TestAnApprovedGrowthCallIsMadeOnlyOnWhatWasApproved`
-  - `internal/agent/builtin.TestAGrowthWriteIsMadeOnlyWithinItsToolsClass`
   - `internal/engine.TestAGrowthActLapsesADayAfterItWasHeld`
   - `internal/api/mcpapi.TestALapsedGrowthActTakesDenyAlone`
   - `internal/sandbox.TestALapsedGrowthActIsNeverAllowed`
   - `internal/spendguard.TestTheTwinKeepsTheSpendContract`
   - `internal/spendguard.TestAnApplyReadsAndAppliesInsideTheLease`
-  - `internal/agent/builtin.TestAHeldGrowthCallsAskIsRecordedOnceItIsHeld`
   - `internal/accessdomain.TestAGrowthActHoldsOneAnswerAndOneOutcome`
-  - `internal/googlegrowth.TestTwoAppliesOnOneTargetMakeOneCall`
-  - `internal/googlegrowth.TestAHeldCallsAnswerIsRecordedBeforeItActs`
+  - `internal/engine.TestTwoConnectionsToOneAccountWaitForEachOther`
   - `internal/agent/builtin.TestAModulesCallIsHeldForAnAdministrator`
   - `internal/agent/builtin.TestAnAllowedCallIsMadeAsItWasRead`
   - `internal/agent/builtin.TestAnAllowedCallThatChangedIsNotMade`

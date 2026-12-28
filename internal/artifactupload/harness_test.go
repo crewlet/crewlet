@@ -217,6 +217,10 @@ type options struct {
 	// presign makes the object store's backend one that signs direct puts.
 	presign bool
 
+	// left says why the company's files are no longer looked for in the
+	// object store's backend, nil while they are.
+	left func() error
+
 	// noVendor turns the copying of CDN files off.
 	noVendor bool
 
@@ -318,6 +322,9 @@ func newHarness(t *testing.T, o options) *harness {
 		h.backend = b
 	}
 	store, err := objstore.NewStoreAt(h.backend, h.clock.Now)
+	if o.left != nil {
+		store, err = objstore.NewStoreKept(leaving{h.backend, o.left}, h.clock.Now)
+	}
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -956,6 +963,17 @@ func (f *fillableBackend) Put(ctx context.Context, name string, r io.Reader, m o
 	return &objstore.Full{Remedy: caseRemedy, Err: fmt.Errorf(
 		"natsobj: put %s: OBJ_crewlet_files holds as many bytes as it reserves", name)}
 }
+
+// leaving is an object store's backend that the company's files may have been
+// moved out of ([options.left]).
+type leaving struct {
+	objstore.Backend
+	left func() error
+}
+
+func (l leaving) Kept() objstore.Kept { return objstore.Kept{In: l.Backend} }
+
+func (l leaving) Landed(context.Context, objstore.Backend) error { return l.left() }
 
 // signingBackend is the object store's twin as a bucket whose provider proved
 // direct puts: it signs a put, and a test plays the client making it.

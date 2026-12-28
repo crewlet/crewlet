@@ -127,7 +127,8 @@ function connected(): CompanyDocument {
   doc.providers = { llm: { fast: {}, smart: {} }, llm_order: ["smart", "fast"] };
   doc.integrations = {
     ...doc.integrations,
-    slack: {},
+    atlassian: { org_id: "acme" },
+    jira: { url: "https://acme.atlassian.net" },
   };
   doc.units![0]!.roles![1] = {
     name: "Dev",
@@ -136,11 +137,14 @@ function connected(): CompanyDocument {
     sandbox: { env: { KEY: "__redacted__" }, max_turns: 40 },
     code: { access: "review" },
     integrations: {
-      desk: { settings: { token: "${DEV_DESK_KEY}", secret: "__redacted__" } },
-      slack: {
-        bot_token: "Bearer sk-live-${SUFFIX}",
-        signing_secret: "${DEV_SLACK_SECRET}",
+      desk: {
+        settings: {
+          token: "${DEV_DESK_KEY}",
+          header: "Bearer sk-live-${SUFFIX}",
+          secret: "__redacted__",
+        },
       },
+      jira: { enabled: true },
     },
   };
   return doc;
@@ -285,14 +289,14 @@ describe("a lead's draft of one unit", () => {
       /Turning an integration on for an agent, or raising what it may do there, takes Admin access, on the integration's Agents tab\./;
     const company = fixtureCompany();
     company.units![0]!.roles![1]!.integrations = {
-      google_cloud: { enabled: true, level: "operator" },
+      ssh: { enabled: true, level: "operate" },
       jira: { enabled: true },
-      meta_ads: { enabled: false },
+      acme_robots: { enabled: false },
     };
     edit(scopedState(company, "engineering"), "seat:dev");
     tab("Integrations");
     const on = screen.getByRole("list", { name: "Integrations this agent is on at" });
-    expect([...on.children].map((li) => li.textContent)).toEqual(["Atlassian", "Google Cloud"]);
+    expect([...on.children].map((li) => li.textContent)).toEqual(["Atlassian", "SSH"]);
     expect(screen.getByText(reason)).toBeDefined();
     expect(screen.queryByText(/not in use/)).toBeNull();
     cleanup();
@@ -314,7 +318,7 @@ describe("a lead's draft of one unit", () => {
   test("an agent with access at an integration is not replaced by its lead", () => {
     const company = fixtureCompany();
     company.units![0]!.roles![1]!.integrations = {
-      google_cloud: { enabled: true, level: "viewer" },
+      ssh: { enabled: true, level: "read" },
     };
     const button = () => screen.getByRole("button", { name: "Replace this seat…" });
     edit(scopedState(company, "engineering"), "seat:dev");
@@ -398,7 +402,7 @@ describe("the head", () => {
     human.units![0]!.roles![1] = {
       name: "Dev",
       kind: "human",
-      contact: { slack_user_id: "U0DEV" },
+      contact: { atlassian_account_id: "acc-dev" },
     };
     const cases: [CompanyDocument, NodeKey][] = [
       [fixtureCompany(), COMPANY_KEY],
@@ -429,7 +433,7 @@ describe("an agent seat's profile icon", () => {
     human.units![0]!.roles![1] = {
       name: "Dev",
       kind: "human",
-      contact: { slack_user_id: "U0DEV" },
+      contact: { atlassian_account_id: "acc-dev" },
     };
     for (const [doc, key] of [
       [human, "seat:dev"],
@@ -602,10 +606,9 @@ describe("the unsaved-changes prompt", () => {
   test("a link, Back and a push each ask before they leave a changed form", async () => {
     history.replaceState(null, "", "#/company/org");
     const view = edit(keyedState(fixtureCompany()), "seat:dev");
-    // The line naming the tools the company does not use links to where they are connected.
     const link = () => {
       tab("Integrations");
-      return within(screen.getByText(/not in use\./).closest("p")!).getByRole("link");
+      return screen.getByRole("link", { name: "Open Integrations" });
     };
     const prompt = () => screen.findByRole("alertdialog", { name: "Discard your changes?" });
     // Untouched: the link simply goes.
@@ -1111,7 +1114,11 @@ describe("seat fields", () => {
     const doc = fixtureCompany();
     // Hosting its own code, so an agent seat here would be offered a code access.
     doc.code = { backend: "gitlet" };
-    doc.units![0]!.roles![1] = { name: "Dev", kind: "human", contact: { slack_user_id: "U0DEV" } };
+    doc.units![0]!.roles![1] = {
+      name: "Dev",
+      kind: "human",
+      contact: { atlassian_account_id: "acc-dev" },
+    };
     edit(keyedState(doc), "seat:dev");
     expect(screen.getAllByRole("tab").map((t) => t.textContent)).toEqual([
       "Profile",
@@ -1120,7 +1127,7 @@ describe("seat fields", () => {
     ]);
     expect(screen.queryByLabelText(labelled("Behavioral guidelines"))).toBeNull();
     tab("Contact");
-    expect((field("Slack member ID") as HTMLInputElement).value).toBe("U0DEV");
+    expect((field("Atlassian account ID") as HTMLInputElement).value).toBe("acc-dev");
     expect(field("Availability")).toBeDefined();
     // A tier caps nothing a person does — they act on every code host as
     // themselves — so no tab offers one, even where the company hosts code.
@@ -1140,7 +1147,7 @@ describe("seat fields", () => {
         : engineAnswer({}, 404),
     );
     const doc = withDesks(fixtureCompany());
-    const contact = { slack_user_id: "U0DEV", accounts: { desk: "jane", old: "o-1" } };
+    const contact = { atlassian_account_id: "acc-dev", accounts: { desk: "jane", old: "o-1" } };
     doc.units![0]!.roles![1] = { name: "Dev", kind: "human", contact };
     const said = "no member is called that";
     const state = checkWithProblems(keyedState(doc), [
@@ -1160,7 +1167,7 @@ describe("seat fields", () => {
     expect(field("Account at old")).toBeDefined();
     apply();
     expect(seatData(view.state(), "seat:dev").contact).toEqual({
-      slack_user_id: "U0DEV",
+      atlassian_account_id: "acc-dev",
       accounts: { desk: "d-1", desk_eu: "d-2" },
     });
   });
@@ -1256,13 +1263,13 @@ describe("who holds a person's seat", () => {
 });
 
 describe("integrations", () => {
-  test("a tool the company has not connected says so and links to Integrations", () => {
+  test("an agent on at no integration says so and links to Integrations", () => {
     edit(keyedState(fixtureCompany()), "seat:dev");
     tab("Integrations");
-    // ONE LINE for a tool the company does not use, never a section.
-    const unused = screen.getByText("Slack: not in use.").closest("p")!;
-    expect(within(unused).getByRole("link").getAttribute("href")).toBe("#/company/integrations");
-    expect(screen.queryByRole("region", { name: "Slack" })).toBeNull();
+    expect(screen.getByText("This agent is on at no integration.")).toBeDefined();
+    expect(screen.getByRole("link", { name: "Open Integrations" }).getAttribute("href")).toBe(
+      "#/company/integrations",
+    );
     // Nothing reads a seat's code access here: the company runs no Gitlet.
     expect(screen.queryByLabelText(labelled("Code access"))).toBeNull();
     // WHAT A SEAT OWNS IS NO TOOL'S. The tracker project and the knowledge
@@ -1284,7 +1291,7 @@ describe("integrations", () => {
       name: "Dev",
       handle: "dev",
       kind: "human",
-      contact: { slack_user_id: "U0DEV" },
+      contact: { atlassian_account_id: "acc-dev" },
     };
     edit(keyedState(doc), "seat:dev");
     // Every tab draws its own panel, so every one of them is looked in.
@@ -1295,50 +1302,36 @@ describe("integrations", () => {
     }
   });
 
-  test("with the tools connected, each field is there and says what it changes", () => {
-    edit(keyedState(connected()), "seat:dev");
+  // WHAT AN AGENT IS ON AT, each by its app's name: a tool of the engine's own,
+  // and a connection to a module by the module's title. Mutation: list the
+  // engine's own alone, and an agent on at the desk reads as on at nothing.
+  test("the integrations an agent is on at are listed by name, a module's among them", async () => {
+    stubEngine((call) =>
+      call.path === "/modules"
+        ? engineAnswer({ modules: [PEOPLED_DESK] }, 200)
+        : engineAnswer({}, 404),
+    );
+    const doc = withDesks(connected());
+    doc.units![0]!.roles![1]!.integrations = {
+      jira: { enabled: true },
+      confluence: { enabled: false },
+      desk_eu: { enabled: true },
+    };
+    edit(keyedState(doc), "seat:dev", {
+      viewer: ADMIN_VIEWER as unknown as NonNullable<HarnessOptions["viewer"]>,
+    });
     tab("Integrations");
-    // A CONNECTED TOOL IS A CARD named for the tool, with its real mark.
-    const slack = screen.getByRole("region", { name: "Slack" });
-    // A seat's Slack app has no channel of its own: the seat speaks in its
-    // unit's, so the section says so rather than offering a box the engine
-    // refuses on every save.
+    const on = screen.getByRole("list", { name: "Integrations this agent is on at" });
+    await within(on).findByText("Acme Desk (desk_eu)");
     expect(
-      within(slack).getByText(/speaks as its own Slack app, in its unit's channel/),
-    ).toBeDefined();
-    expect(screen.queryByLabelText(labelled("Slack channel ID"))).toBeNull();
+      within(on)
+        .getAllByRole("listitem")
+        .map((li) => li.textContent),
+    ).toEqual(["Atlassian", "Acme Desk (desk_eu)"]);
     // GITLET ALONE READS A CODE ACCESS. The seat holds a tier, but the company
     // runs no Gitlet, so none is offered as though something took it.
     expect(screen.queryByRole("heading", { name: "Code", level: 2 })).toBeNull();
     expect(screen.queryByLabelText(labelled("Code access"))).toBeNull();
-  });
-
-  // ONE STATUS VOCABULARY: a tool's card carries the Integrations screen's own
-  // roll-up, word and tone, and a seat's own app state is a row inside it.
-  test("a connected tool's card says its company-wide state in the Integrations screen's words", async () => {
-    edit(keyedState(connected()), "seat:dev", {
-      tools: [
-        {
-          key: "slack",
-          surfaces: ["slack"],
-          state: "attention",
-          label: "Action needed",
-          reason: "",
-        },
-        { key: "jira", surfaces: ["jira"], state: "connected", label: "Connected", reason: "" },
-      ],
-    });
-    tab("Integrations");
-    const slack = screen.getByRole("region", { name: "Slack" });
-    expect(await within(slack).findByText("Action needed")).toBeDefined();
-    expect(within(slack).queryByText("Connected")).toBeNull();
-    cleanup();
-    // A tool the engine has not rolled up yet says nothing rather than guess.
-    edit(keyedState(connected()), "seat:dev", { tools: [] });
-    tab("Integrations");
-    expect(
-      within(screen.getByRole("region", { name: "Slack" })).queryByText(/Connected|needed/),
-    ).toBeNull();
   });
 
   // THE ACCESS IS GITLET'S: choosing one writes `code.access` and none of the
@@ -1363,16 +1356,13 @@ describe("integrations", () => {
     doc.code = { backend: "gitlet" };
     const view = edit(keyedState(doc), "seat:dev");
     tab("Integrations");
-    expect(screen.getByText("Slack: not in use.")).toBeDefined();
     choose("Code access", "Full access");
     apply();
     expect(seatData(view.state(), "seat:dev").code).toEqual({ access: "full_access" });
   });
 
-  test("a seat with no chat app of its own says so, and a setting that names it is shown on it", () => {
+  test("a setting that names a seat is shown on it", () => {
     edit(keyedState(connected()), "seat:sre");
-    tab("Integrations");
-    expect(screen.getByText(/has no Slack app of its own/)).toBeDefined();
     tab("Advanced");
     const named = screen
       .getByText("Desk: Who gets a ticket nobody owns")
@@ -1388,13 +1378,7 @@ describe("integrations", () => {
     for (const label of screen.getAllByRole("tab").map((t) => t.textContent!)) {
       tab(label);
       const html = view.container.ownerDocument.body.innerHTML;
-      for (const secret of [
-        "__redacted__",
-        "sk-live",
-        "DEV_DESK_KEY",
-        "DEV_SLACK_SECRET",
-        "TRACKER_URL",
-      ]) {
+      for (const secret of ["__redacted__", "sk-live", "DEV_DESK_KEY", "TRACKER_URL"]) {
         expect(html, `${label}: ${secret}`).not.toContain(secret);
       }
     }
@@ -1424,18 +1408,18 @@ describe("problems", () => {
   // A problem about a field this form does not draw must not be attached to
   // one: it would be reported nowhere a reader can see it.
   test("a problem about a field the form does not draw is listed at the top", () => {
-    // A seat's Slack app is a fact here, never a field: a credential the
+    // What an agent is on at is a fact here, never a field: a setting the
     // engine refuses there has no field to sit under.
     const state = checkWithProblems(keyedState(fixtureCompany()), [
       problemAt(
-        ["units", 0, "roles", 1, "integrations", "slack", "bot_token"],
-        "units[0].roles[1].integrations.slack.bot_token: names no secret",
+        ["units", 0, "roles", 1, "integrations", "jira", "project_role"],
+        "units[0].roles[1].integrations.jira.project_role: is not a role ID",
       ),
     ]);
     edit(state, "seat:dev");
     const alerts = screen.getAllByRole("alert");
     expect(alerts).toHaveLength(1);
-    expect(alerts[0]!.textContent).toContain("names no secret");
+    expect(alerts[0]!.textContent).toContain("is not a role ID");
     expect(describesAControl(alerts[0]!)).toBe(false);
     cleanup();
 
@@ -1508,7 +1492,7 @@ describe("problems", () => {
     doc.units![0]!.roles![1] = {
       name: "Dev",
       kind: "human",
-      contact: { slack_user_id: "U0DEV" },
+      contact: { atlassian_account_id: "acc-dev" },
       schedules: [{ name: "digest", cron: "0 8 * * *", task: "Digest" }],
     };
     const state = checkWithProblems(keyedState(doc), [

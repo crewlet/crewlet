@@ -87,6 +87,8 @@ subcommand below is served by it.
 | `crewlet module pack <dir> [-o FILE]` | Write a module's folder as one package file |
 | `crewlet module push <dir\|file> <address> [-check]` | Publish a module to a container registry, under its own version |
 | `crewlet module store <dir> [address]` | Check a store's folder, or sign the list of its modules and publish it |
+| `crewlet knowledge import <folder>` | Publish a folder of Markdown, knowledge pages and [tool skills](../concepts/tool-skills.md), into the app that is the company's knowledge base, through a running node. See [below](#crewlet-knowledge-import) |
+| `crewlet knowledge resync` | Say which tool skills a node reads there now, and which pages it can't read as one: it changes nothing |
 | `crewlet secrets keygen [-key-id ID]` | Generate a fresh encryption-keyring key and the `crewlet.yaml` snippet to install it |
 | `crewlet secrets set <NAME>...` | Store one encrypted secret, or several as one write, in the [secret store](../concepts/secret-store.md); the engine resolves `${NAME}` from it ahead of the environment and a running node re-activates the revision that reads it. `admin` through a node |
 | `crewlet secrets list` | List stored secret names and metadata (never values). `admin` through a node |
@@ -101,9 +103,7 @@ subcommand below is served by it.
 | `crewlet llm logout <KEY>` | Revoke locally and delete the provider's login: credential files, or the login document a CLI like OpenCode 2 exports |
 | `crewlet llm export <KEY> [-secret-store]` | Pack the login into one portable blob: stdout, or the secret store under the name the engine restores from on a fresh host |
 | `crewlet llm import <KEY>` | Restore a bundle from **stdin** onto this host; refuses to overwrite an existing login |
-| `crewlet confluence import <company.yaml> <directory>` | Publish authored markdown into [Confluence](../integrations/confluence.md) spaces (one per directory), plus the tool skills the files declare. Every target space is checked before a page is written |
 | `crewlet confluence provision <company.yaml>` | Register the inbound [Confluence](../integrations/confluence.md) webhooks and mint each one's credential: Cloud one token-bearing hook per event, Data Center one signed hook for all. A rerun converges |
-| `crewlet confluence resync <company.yaml>` | Re-run the engine's tool-skill walk of the Confluence skills space against a throwaway registry and print what loads: read-only diagnostic, changes no running engine |
 | `crewlet jira provision <company.yaml>` | Report a [Jira](../integrations/jira.md) instance against the config: which account each seat's credential authenticates as, whether every org-chart project exists and agrees about its lead, and on Data Center register the inbound webhook with a minted secret. Jira issues no credentials for a provisioner, so it reports far more than it changes |
 | `crewlet mcp-relay <socket>` | Not for people: the MCP server a seat's harness starts, relaying the harness's stdio to the engine's tool socket and back; see [`crewlet mcp-relay`](#crewlet-mcp-relay) |
 | `crewlet caretaker` | Not for people: what `crewlet run` starts to answer for a node whose engine can't run or was stopped; see [When the engine fails](#when-the-engine-fails) |
@@ -141,7 +141,7 @@ subcommand below is served by it.
 ### Where a command reads the company's values
 
 **Every command that reads the Tier B company document** (`crewlet llm`, every
-`crewlet <vendor> provision`, `confluence import` and `confluence resync`) resolves `${VAR}` as the engine does:
+`crewlet <vendor> provision`) resolves `${VAR}` as the engine does:
 **the secret store first, the process environment behind it**. The environment
 alone would give an empty string for every value rotated into the store, and for
 `integrations.jira.webhook_secret` empty means *mint*, so a rerun would replace a
@@ -160,9 +160,6 @@ way: values read, what a `-secret-store` sink records, seat tokens read back, an
 | **This node's engine is stopped, on a member of a cluster** (`stream.cluster`) | **Refused** before the command reads, plans, prints or changes anything, naming `-api URL` with a running member's Tier A token in `CREWLET_API_TOKEN`, or starting this node's engine and rerunning: alone its broker never reaches the quorum the store needs, and beside running peers it would rejoin the cluster as this node for one command |
 | **Another process holds `stream.store_dir`**: another `crewlet` command reaching the store, or an engine part way through a start with `-import-company` (any other start holds the database from the read it decides on, so the run goes through its API) | **Refused**, naming the holder (`pid N (PROGRAM) on HOST since T`): rerun once it has finished or the engine is up. Two brokers on one store directory would corrupt it |
 | **No Tier A file at `-config`, and no `-api`** | The environment alone, said on the first line: how these commands run on a non-node machine |
-
-A command that reads no stored value decides no route, runs anywhere (a stopped
-cluster member included) and starts no broker: `confluence import` with `-dry-run` or nothing to do.
 
 **A run reads its command's values and nothing else.**
 Through a node it lists the node's names (`GET /secrets`, revealing nothing), then
@@ -189,9 +186,8 @@ command reads held there` (`the external broker at <host:port>` on
   `webhook_secret`, and the Jira token spellings and address keys in each
   agent seat's `mcp_env.jira` and `mcp_env.atlassian`, never a
   Confluence-only credential.
-- **`confluence import`** and **`resync`** `integrations.confluence`'s address
-  and account, and **`confluence provision`** those, `.webhook_secret` and
-  `.webhook_token`.
+- **`confluence provision`** `integrations.confluence`'s address and account,
+  `.webhook_secret` and `.webhook_token`.
 
 A signing or webhook secret's whole `${VAR}`, which a provisioner's sink reads
 back before minting, is among those names. They are read **before
@@ -545,7 +541,7 @@ development principal, which would hide the typo.
 For anything reachable from another machine, use an `api.auth.tokens` entry:
 listable, revocable without a restart, and in the audit log.
 
-Publishing knowledge and tool skills is its own command, not a flag on `run`: an engine publishing on every boot would rewrite a company's knowledge base from whatever tree the deploying machine had. Use [`crewlet confluence import`](#crewlet-confluence-import), and [`crewlet config import`](#crewlet-config-import) to load the first company revision.
+Publishing knowledge and tool skills is its own command, not a flag on `run`: an engine publishing on every boot would rewrite a company's knowledge base from whatever tree the deploying machine had. Use [`crewlet knowledge import`](#crewlet-knowledge-import), and [`crewlet config import`](#crewlet-config-import) to load the first company revision.
 
 Press `Ctrl+C` for graceful shutdown; signals escalate in two tiers:
 
@@ -1095,6 +1091,62 @@ The command fetches every version named, checks it as the engine will, and reads
 
 ---
 
+## `crewlet knowledge`
+
+The app that the company's pages are in: a folder of Markdown on its way there, and what a node reads there as [tool skills](../concepts/tool-skills.md). Both commands ask a running node of the company, which has the app's address, its credentials and, where the app is a module's, its program. The company's file is not needed, and a stopped engine answers neither.
+
+| Flag | Description |
+|------|-------------|
+| `-config PATH` | Tier A config of the node to ask (default `./crewlet.yaml`) |
+| `-api URL` | The node's API, where this machine holds no config of it |
+
+The token comes from `CREWLET_API_TOKEN` and needs `admin`.
+
+### `crewlet knowledge import`
+
+```
+crewlet knowledge import <folder> [-prune] [-dry-run] [-config PATH] [-api URL]
+```
+
+Publishes every `.md` file under the folder, dot-folders left out, into [Confluence](../integrations/confluence.md) or [a module's app](../getting-started/configuration.md#knowledge), whichever `knowledge.backend` names. In Doclet [your own assistant](../concepts/knowledge-system.md#on-doclet-your-own-assistant) publishes a folder, and the command says so. A module that has the agents' accounts alone can't be published to.
+
+**The file says what it is, not its folder.** One whose head has a `trigger:` is a tool skill and goes to `knowledge.skills_container`. Every other file is a page of the space that its own folder is named by, with its first `# H1` as the title. Its head may name another `title:` or `space:`, a `parent:` and `labels:` ([Publishing knowledge docs](../concepts/knowledge-system.md#publishing-knowledge-docs)).
+
+**Nothing is written until the whole folder can be.** Two files that are one page, pages that are under each other, a file without a title, a tool skill at a company that has them turned off, and a page of more than 512 KiB each end the run before the node is asked for anything. So does a space that the app doesn't have, or doesn't show to the company's account: all that are missing are named, and none is made.
+
+**A page is known by its title in its space**, in any case. One that is there is changed to what the file says, never moved, and no label is taken from it. **What somebody edited in the app since the last run is replaced**, so take it into the file first. One renamed in the app is made a second time, and a title that two pages of the space have is reported, since which of them the file is can't be told. Somebody's edit in the moment of the import is not written over: that page is reported, and the next run writes it.
+
+**One page's failure costs no other.** Each page is a request of its own. The run says which pages the app didn't write and why, writes the rest, and exits non-zero.
+
+These are notes, not failures:
+- A new page whose `parent:` no page of the space has stands at the top of its space.
+- A label that the app did not take.
+
+| Flag | Description |
+|------|-------------|
+| `-prune` | Afterwards, delete the tool skills that no file is any more. Each has to carry the label `crewlet-skill`, which every skill that this command writes gets, and has to be readable as a skill whose key no file has. So a skill that somebody wrote in the app stays, as does an ordinary page. One that can't be read any more stays and is named. The keys are read from the files, not from what was written: a page that failed this time is not deleted for it. Where the skills there can't be listed, nothing is deleted and the run fails, and a folder without a Markdown file deletes nothing. Knowledge pages are never deleted. |
+| `-dry-run` | Ask the node what it would do, print it, and write or delete nothing. |
+
+### `crewlet knowledge resync`
+
+```
+crewlet knowledge resync [-config PATH] [-api URL]
+```
+
+Has a node read the space of the tool skills now, by the rules it loads them by, and prints what it found, in Doclet too:
+
+```
+TS has 12 pages: 9 tool skills, and 3 pages without one.
+  deploy                       Cutting a release
+  incident-review              Running a post-incident review
+```
+
+A page that has a `trigger:` and can't be read as a tool skill is named, and the command exits non-zero: all that shows of it otherwise is guidance that no agent is given.
+
+It changes nothing. A node needs no telling: an edit reaches it by the app's webhook, and every node reads the space every 10 minutes as well ([Keeping every node current](../concepts/tool-skills.md#keeping-every-node-current)).
+
+---
+
 ## `crewlet validate`
 
 ```
@@ -1124,7 +1176,7 @@ unit keys, bad cron expressions, invalid timezones, two seats declaring one
 contact identity, and a knowledge scope with no backend all fail here rather
 than at run time. A human seat with **no** contact identity is not among them
 (a person who works only through the dashboard has no chat account to name):
-validation admits it, and on a company that talks on Slack, or on a connected
+validation admits it, and on a company that talks on a connected
 chat app whose module says how to mention people, prints a warning at its
 `contact` when it names no account there.
 On the engine's own chat, or no chat, there is no such warning. It reads **no
@@ -2486,6 +2538,25 @@ reserve](../guides/retention.md#the-gate-reserve)); `-` on the usage log.
 `HEADROOM` is what is left of the rest, the ceiling ordinary writes are
 refused at, so a log at `0%` still takes an eviction.
 
+Under the replica line come two tables about the node's embedded broker, each
+left out while it is empty. Neither is an alarm:
+
+```
+OLD BLOCKS (node-1)         DIRECTORY                                                 KEPT AT LEAST UNTIL
+CREWLET_AGENT_INBOX         /data/set-aside/CREWLET_AGENT_INBOX/20310402T031400.000Z  2031-04-05T03:14:00Z
+
+NOT COMPARED (node-1)       BESIDE  SINCE                 WHY
+CREWLET_AGENT_INBOX         node-2  2031-04-02T03:14:00Z  member node-2 is stopped or can't be reached
+```
+
+`OLD BLOCKS` is what a [refill of a short
+copy](../guides/deployment.md#the-old-blocks) set aside. `NOT COMPARED` is, on
+a node whose broker last started after a crash, a stream of which nobody could
+tell for ten minutes whether its copy there is [whole beside another
+member's](../guides/deployment.md#a-member-whose-copy-is-short).
+In the first ten minutes after such a start an absent table says nothing yet: a
+copy is listed only once nobody could tell of it for that long.
+
 A term that does not apply prints `n/a`, not `0`: the identity estate,
 artifacts log, artifact datastore, Ask Crewlet, executor log and usage log
 have no wake feed, and an absent term differs from one that permits nothing.
@@ -3647,51 +3718,6 @@ A hook somebody else registered is reported and never touched.
 The run refuses outright when the org credential in `integrations.jira.token` is rejected, since nothing else it reported would be trustworthy.
 
 See [Jira Integration — Provisioning](../integrations/jira.md#provisioning) for the full walkthrough.
-## `crewlet slack provision` (retired)
-
-The reconcile loop creates and maintains each agent's Slack app, with the app configuration token entered once on Slack's connect form. A person approves each install with **Install** on the Slack integration's **Agents** tab, after which the engine seals the bot token under the name it derives for the seat. The command says this and changes nothing.
-
-An app the command made is adopted by its working bot token, not created again. Its OAuth client stayed unsealed in the command's ledger (`slack-apps.json`), so to let such an app be installed again (after it is turned off, or for a rotate), copy its `client_id` and `client_secret` into the secret store with `crewlet secrets set SLACK_CLIENT_ID_<HANDLE>` and `crewlet secrets set SLACK_CLIENT_SECRET_<HANDLE>`, each value piped on stdin rather than passed with `-value`, then delete `slack-apps.json`. See [Upgrading from `crewlet slack provision`](../integrations/slack.md#upgrading-from-crewlet-slack-provision).
-
-## `crewlet confluence import`
-
-```
-crewlet confluence import <company.yaml> <directory> [-space KEY] [-prune]
-    [-config PATH] [-api URL] [-dry-run]
-```
-
-Publishes a tree of authored markdown into Confluence. **One walk, two destinations, decided by the file**: a file whose frontmatter declares a `trigger:` is a [tool skill](../concepts/tool-skills.md) and goes to `knowledge.skills_container` with the leading code block the engine parses back out; everything else is a knowledge doc, published as prose into the space its parent directory names, titled by its first `# H1`. Routing follows the file, not the directory: a skill filed under `ENG/` is still a skill, and publishing it as prose would put an instruction meant for one phase of one turn into every seat's context.
-
-**Every target space is checked before a single page is written**, so a typo in a directory name cannot leave a half-published tree. The importer never *creates* a space: that names a container the whole company works in.
-
-**A page that already exists is updated in place**, matched by title within its space. Confluence has no external-id field, so a page renamed in the UI is orphaned and a re-import creates a second one. This is the backend's limitation, reported rather than worked around: a marker page or label used as identity would disagree with Confluence the first time somebody moved a page.
-
-**Nesting and labels come from frontmatter.** It may declare a `parent:` (the **title** of a page in the same space to nest under) and `labels:` (the author's own page labels).
-- The plan is ordered parents-first, so a `parent:` naming a page **published by the same run** resolves.
-- A cycle stops the walk naming the files.
-- A parent nobody publishes is a note, and the page goes at the space root.
-- **An existing page is never re-parented**: people move pages deliberately.
-- Labels are attached on every run, not only on create (the call is idempotent, so a label added later reaches the page). A label that will not attach is a note, not a page failure.
-
-**Provenance is recorded.** Every skill page this command writes gets the global label `crewlet-skill`, which says only that the importer wrote it. `-prune` needs that: an orphaned page is deleted only if this tool published it, so a skill a lead authored by hand in the wiki (no local `.md`) is never lost. A label that cannot be written is a note, not a page failure; the page is correct, but it can no longer be pruned.
-
-**Page failures are isolated**: a restricted page or one 403 does not cost the other forty. The run reports what failed and exits non-zero.
-
-| Flag | Description |
-|------|-------------|
-| `-space KEY` | Publish tool skills into this space instead of `knowledge.skills_container`. Empty reads `$CREWLET_TOOL_SKILLS_SPACE`, then the config field. Skill files only: a knowledge doc takes its space from its parent directory. |
-| — | Frontmatter on a knowledge doc may declare `parent:` (the title of a page in the same space to nest under) and `labels:` (the author's own, lower-cased and de-duplicated, as Confluence stores them). See above. |
-| `-prune` | After publishing, delete skill pages in the skills space that carry the `crewlet-skill` label and whose key no local file publishes any more. **Three conditions, all required**: in the skills space, labelled, and parsing as a skill whose key this run's tree does not publish. The label protects a hand-authored page, the parse protects an ordinary page in the same space, and the key comparison makes a renamed skill a delete-and-create rather than a silent duplicate. **A prune that cannot enumerate the space deletes nothing** and fails the run, as a partial read would enlarge the orphan set and delete live pages. The set is taken from the *plan*, not from the writes that landed, so a page whose update 403'd is never deleted as its own orphan. A page that declares a trigger and does not parse has an unknown key and is reported, not deleted. |
-| `-config` | Tier A config naming this node's store and keyring, for resolving the `${VAR}`s in the company's `confluence:` block. |
-| `-api URL` | As in [`crewlet jira provision`](#crewlet-jira-provision), ([Where a command reads the company's values](#where-a-command-reads-the-companys-values)). |
-| `-dry-run` | Print the plan and write or delete nothing. |
-
-A company with tool skills turned off (`knowledge.skills_container: ""`) has no space for a skill file: a tree containing one **stops the walk** naming both the setting and `-space`.
-
-See [Confluence Integration](../integrations/confluence.md#publishing-local-pages-from-your-machine-cli).
-
----
-
 ## `crewlet confluence provision`
 
 ```
@@ -3718,27 +3744,3 @@ A re-run **converges**: hooks are found by the `crewlet:` name prefix this engin
 | `-api URL` | As in [`crewlet jira provision`](#crewlet-jira-provision), ([Where a command reads the company's values](#where-a-command-reads-the-companys-values)). |
 
 See [Confluence Integration — Webhooks](../integrations/confluence.md#webhooks-confluence-pushes-to-agents).
-
----
-
-## `crewlet confluence resync`
-
-```
-crewlet confluence resync <company.yaml> [-space KEY] [-config PATH] [-api URL]
-```
-
-Read-only diagnostic beside the importer. Runs the engine's **own** [tool-skill](../concepts/tool-skills.md) walk of the Confluence skills space against a throwaway registry and prints what admitted, showing what a running node's next walk will see. It exists because a page that fails to admit is **invisible**: the only symptom is guidance that never appears in an executor prompt.
-
-```
-TS holds 12 page(s): 9 skill(s), 3 ordinary page(s).
-  deploy                       Cutting a release
-  incident-review              Running a post-incident review
-```
-
-A page that declares a `trigger:` and does **not** parse is printed separately and exits non-zero: somebody wrote a trigger and got the rest wrong, and counting it as ordinary is how a skill goes missing unnoticed.
-
-`-space` overrides `knowledge.skills_container`, for checking a space the company document does not name yet.
-
-**Skills only.** Knowledge docs are searched live at query time and never loaded into a registry.
-
-**It does not reach into a running engine, and a running engine does not need it.** A page edit reaches every node through the page webhook, and every node also walks its skills space every 10 minutes (give or take a fifth, so a fleet does not walk in lockstep), so a change the webhook missed applies within 12 minutes without a restart. See [Keeping every node current](../concepts/tool-skills.md#keeping-every-node-current).

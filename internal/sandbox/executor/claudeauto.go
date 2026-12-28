@@ -325,14 +325,20 @@ const (
 	claudeAutoPolls   = int(harnessVersionWait / (100 * time.Millisecond))
 )
 
+// claudeAutoVar is the variable that says the run works in auto mode, for the note helper
+// (internal/notehelper's of the same name).
+const claudeAutoVar = "CREWLET_AUTO_MODE"
+
 // claudeAutoAsk is the part of a run's script that asks its harness, before it starts, whether
-// it works in auto mode with the run's model, settings and address: pm, the mode to start it
-// in, and else au, why not, and aw, the harness's words for it. NO TABLE OF MODELS, which each
-// release would outdate. The question is one start of the harness, which sends no request and
-// ends by itself (0.13 s, measured), and is ended like the run's where it doesn't.
+// it works in auto mode with the run's model, settings and address where the script is
+// (`automode`): pm, the mode to start it in, and else au, why not, and aw, the harness's words
+// for it. NO TABLE OF MODELS, which each release would outdate. The question is one start of the
+// harness, which sends no request and ends by itself (0.13 s, measured), and is ended like the
+// run's where it doesn't. ASKED BEFORE THE RUN'S START IS CHOSEN, which goes by it
+// ([claudeAutoVar]), and again in a checkout, whose settings may turn it off ([claudeAutoAgain]).
 func claudeAutoAsk(req sandbox.RunRequest, paths Paths) string {
 	said := shellword.Quote(paths.ClaudeModeSaid())
-	return fmt.Sprintf(`pm=%[1]s au=%[2]s aw=
+	return fmt.Sprintf(`automode() { pm=%[1]s au=%[2]s aw=; unset %[11]s
 if at %[3]s; then au=%[4]s; rm -f %[5]s
 %[6]s <<'CREWLET_ASKS' > %[5]s 2> /dev/null &
 {"type":"control_request","request_id":"%[7]s","request":{"subtype":"set_permission_mode","mode":"%[8]s"}}
@@ -343,14 +349,19 @@ gone "$ap" || end "$ap"
 wait "$ap" 2> /dev/null
 aw=$(grep -a -m 1 -F '"request_id":"%[7]s"' %[5]s 2> /dev/null); rm -f %[5]s
 case $aw in
-*'"subtype":"success"'*) pm=%[8]s au= aw= hk=1 ;;
+*'"subtype":"success"'*) pm=%[8]s au= aw= hk=1; export %[11]s=1 ;;
 '{'*'"subtype":"error"'*'}') au=%[10]s ;;
 *) aw= ;;
-esac; fi
+esac; fi; }
+automode
 `, claudeModeBypass, claudeUnreviewedRelease, floorArgs(claudeAutoFloor), claudeUnreviewedUnanswered, said,
 		claudeToAsk(req.Model), claudeAutoRequest, claudeModeAuto, claudeAutoPolls,
-		claudeUnreviewedRefused)
+		claudeUnreviewedRefused, claudeAutoVar)
 }
+
+// claudeAutoAgain asks for the mode again ([claudeAutoAsk]) in the checkout the run starts in.
+const claudeAutoAgain = `[ -z "${cst-}" ] || automode
+`
 
 // The permission modes a run is started in: every step taken unasked, or reviewed first.
 const (

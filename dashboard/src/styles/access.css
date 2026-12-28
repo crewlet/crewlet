@@ -87,6 +87,14 @@
   flex: none;
   gap: var(--spacing-1);
 }
+/* Whose account the agent works with, over its facts and as wide as the row. */
+.agent-access-identity {
+  flex: 1 0 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--spacing-1);
+}
 /* What is left at the app for one agent, under its facts and as wide as the row. */
 .agent-access-about {
   flex: 1 0 100%;
@@ -145,15 +153,4 @@
   flex-wrap: wrap;
   align-items: baseline;
   gap: var(--spacing-1) var(--spacing-2);
-}
-/* An identity check's verdict in its sheet: what happened, the facts, then
-   what to do; each read is said on its own step. */
-.agent-access-verdict {
-  display: flex;
-  flex-direction: column;
-  gap: var(--spacing-3);
-}
-.agent-access-verdict__headline {
-  margin: 0;
-  font-weight: var(--font-weight-medium);
 }

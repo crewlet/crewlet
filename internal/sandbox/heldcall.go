@@ -94,7 +94,7 @@ const HeldApproversSSH = "ssh"
 // fresh step-up (authz's release.approve).
 const HeldApproversRelease = "release"
 
-// HeldApproversAdmin is [HeldCall.Approvers] for a growth integration's
+// HeldApproversAdmin is [HeldCall.Approvers] for a module's
 // spend, public or admin act: a person holding admin alone, at a fresh
 // step-up, never a lead, a named person or a delegate (ADR-0171; authz's
 // growth.*.approve). Such a call lapses at [HeldCall.LapsesAt].

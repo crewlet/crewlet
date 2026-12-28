@@ -29,7 +29,7 @@ const key: SetupRequirement = {
   field: "federation_key",
   label: "Federation key",
   kind: "secret",
-  config_path: "integrations.google_cloud.provisioning.federation_key",
+  config_path: "integrations.cloud.settings.federation_key",
   required: true,
   present: false,
   resolved: null,
@@ -44,7 +44,7 @@ test("only a mint_first key not yet held is made first", () => {
 });
 
 function Minter({ refresh }: { refresh: () => Promise<void> }) {
-  const failed = useMintFirst([{ kind: "google_cloud", requirements: [key] }], refresh);
+  const failed = useMintFirst([{ kind: "cloud", requirements: [key] }], refresh);
   return <p>{failed ?? "ok"}</p>;
 }
 
@@ -57,7 +57,7 @@ test("the key is made once when the form opens, then the form is refreshed", asy
   expect(spy).toHaveBeenCalledTimes(1);
   const [input, init] = spy.mock.calls[0] ?? [];
   expect(new URL(String(input), "http://engine.test").pathname).toBe(
-    "/setup/integrations/google_cloud/inputs",
+    "/setup/integrations/cloud/inputs",
   );
   expect(JSON.parse(String(init?.body))).toMatchObject({ generate: ["federation_key"] });
 });
@@ -69,7 +69,7 @@ test("the block is redrawn from what is typed, and a refusal says why instead of
       return engineJson(
         {
           error: "invalid_input",
-          detail: "This is not a Google Cloud project ID.",
+          detail: "This is not an Acme Cloud project ID.",
           field: "identity_project",
         },
         400,
@@ -86,7 +86,7 @@ test("the block is redrawn from what is typed, and a refusal says why instead of
   const onRefused = vi.fn();
   const { rerender } = render(
     <LiveBlock
-      kind="google_cloud"
+      kind="cloud"
       field="federation_key"
       view={view}
       typed={{ identity_project: "acme-ids" }}
@@ -99,7 +99,7 @@ test("the block is redrawn from what is typed, and a refusal says why instead of
   );
   rerender(
     <LiveBlock
-      kind="google_cloud"
+      kind="cloud"
       field="federation_key"
       view={view}
       typed={{ identity_project: "Acme IDs" }}
@@ -112,7 +112,7 @@ test("the block is redrawn from what is typed, and a refusal says why instead of
   expect(screen.queryByText(/IDENTITY=/)).toBeNull();
   expect(onRefused).toHaveBeenLastCalledWith(
     "identity_project",
-    "This is not a Google Cloud project ID.",
+    "This is not an Acme Cloud project ID.",
   );
 });
 
@@ -137,7 +137,7 @@ test("a redraw a gateway refused says who answered and names no field", async ()
   const onRefused = vi.fn();
   render(
     <LiveBlock
-      kind="google_cloud"
+      kind="cloud"
       field="federation_key"
       view={{ text: "IDENTITY=crewlet-acme-1a2b", language: "sh", live: true }}
       typed={{ identity_project: "acme-ids" }}

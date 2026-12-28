@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/module"
@@ -35,6 +36,10 @@ const (
 	// MostText is how many bytes of a page are read: twice a skill's own bound
 	// ([skills.MaxBytes]).
 	MostText = 64 << 10
+
+	// titlesAtOnce is how many titles one question looks for: a page and the one it goes
+	// under are two.
+	titlesAtOnce = 50
 )
 
 // KnowledgeSearchQuestion asks for the pages that a text is best found in.
@@ -93,6 +98,11 @@ type KnowledgePagesQuestion struct {
 
 	// Space is its key, in capital letters.
 	Space string `json:"space"`
+
+	// Titles asks for those alone that have one of these, in any case, and Label for those
+	// that carry it. Never both.
+	Titles []string `json:"titles,omitempty"`
+	Label  string   `json:"label,omitempty"`
 }
 
 // KnowledgePagesAnswer is all of them, or that they are more than [MostPages].
@@ -100,6 +110,8 @@ type KnowledgePagesAnswer struct {
 	Pages   []ListedPage `json:"pages"`
 	Over    bool         `json:"over,omitempty"`
 	Refused *Refused     `json:"refused,omitempty"`
+
+	titles []string
 }
 
 // ListedPage is one page of a space.
@@ -196,6 +208,24 @@ var ErrManyPages = fmt.Errorf("it has more than %d pages", MostPages)
 
 // Pages has the program list every page of a space.
 func (a *Asker) Pages(ctx context.Context, space string) ([]ListedPage, error) {
+	return a.pages(ctx, KnowledgePagesQuestion{Space: space})
+}
+
+// PagesTitled has it list those of a space with one of these titles, in any case. A wiki may
+// have more than one of the same.
+func (a *Asker) PagesTitled(ctx context.Context, space string, titles ...string) ([]ListedPage, error) {
+	if len(titles) == 0 || len(titles) > titlesAtOnce {
+		return nil, fmt.Errorf("ask: %d titles to look for, and one question takes 1 to %d", len(titles), titlesAtOnce)
+	}
+	return a.pages(ctx, KnowledgePagesQuestion{Space: space, Titles: titles})
+}
+
+// PagesLabelled has it list those of a space that carry a label.
+func (a *Asker) PagesLabelled(ctx context.Context, space, label string) ([]ListedPage, error) {
+	return a.pages(ctx, KnowledgePagesQuestion{Space: space, Label: label})
+}
+
+func (a *Asker) pages(ctx context.Context, question KnowledgePagesQuestion) ([]ListedPage, error) {
 	may, as, _, err := a.looks(ctx, pagesWithin)
 	if err != nil {
 		return nil, err
@@ -204,8 +234,9 @@ func (a *Asker) Pages(ctx context.Context, space string) ([]ListedPage, error) {
 	if err != nil {
 		return nil, err
 	}
-	answer := &KnowledgePagesAnswer{}
-	if err := a.ask(ctx, DoListPages, may, KnowledgePagesQuestion{Question: asked, Agents: as, Space: space}, answer); err != nil {
+	question.Question, question.Agents = asked, as
+	answer := &KnowledgePagesAnswer{titles: question.Titles}
+	if err := a.ask(ctx, DoListPages, may, question, answer); err != nil {
 		return nil, err
 	}
 	switch {
@@ -300,10 +331,19 @@ func (k *KnowledgePagesAnswer) judge(*module.Definition) error {
 			return fmt.Errorf("lists the page %s twice", p.ID)
 		case p.Version != "" && !isWord(p.Version):
 			return fmt.Errorf("has a version of the page %s that is no word", p.ID)
+		case len(k.titles) > 0 && !slices.ContainsFunc(k.titles, func(t string) bool { return SameTitle(t, p.Title) }):
+			// AN APP'S SEARCH FINDS WHAT IS LIKE IT TOO, and that one would be written over.
+			return fmt.Errorf("lists the page %s, which has none of the titles it was asked for", p.ID)
 		}
 		seen[p.ID] = true
 	}
 	return nil
+}
+
+// SameTitle reports two titles that name one page: a wiki takes no two in a space that
+// differ in nothing but case and the blanks around them.
+func SameTitle(a, b string) bool {
+	return strings.EqualFold(strings.TrimSpace(a), strings.TrimSpace(b))
 }
 
 func (k *KnowledgeReadAnswer) judge(*module.Definition) error {
