@@ -252,7 +252,8 @@ func mailServerOf(ctx context.Context, names mailproof.Resolver, domain string) 
 	}
 	var none *net.DNSError
 	at[1], err = hostAddress(ctx, names, "ip6", first.Host)
-	return at, err != nil && !errors.Is(err, errNoAddress) && !(errors.As(err, &none) && none.IsNotFound), nil
+	hasNone := errors.Is(err, errNoAddress) || errors.As(err, &none) && none.IsNotFound
+	return at, err != nil && !hasNone, nil
 }
 
 // hostAddress is the first address that the DNS has for host over protocol, "ip4" or "ip6".

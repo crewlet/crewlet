@@ -234,7 +234,7 @@ func connectsTo(ctx context.Context, to netip.AddrPort) bool {
 // each time is a visit. Where rules are known to come late, or not to come, it is asked once that is over.
 func lookFromPod(ctx context.Context, pod sandbox.Inside, to podTargets, was emailPodLook, patient bool) (look emailPodLook, err error) {
 	began := time.Now()
-	if err := look.seeksWeb(ctx, pod, to, was, patient); err != nil {
+	if err = look.seeksWeb(ctx, pod, to, was, patient); err != nil {
 		return look, err
 	}
 	var late time.Duration

@@ -96,9 +96,9 @@ func saysWhoComes(conn *net.TCPConn) bool {
 	defer func() { _ = conn.SetReadDeadline(time.Time{}) }()
 	said, n := make([]byte, proxyline.ToKnow), 0
 	err = raw.Read(func(fd uintptr) bool {
-		var err error
-		n, _, err = syscall.Recvfrom(int(fd), said, syscall.MSG_PEEK)
-		return !errors.Is(err, syscall.EAGAIN)
+		var failed error
+		n, _, failed = syscall.Recvfrom(int(fd), said, syscall.MSG_PEEK)
+		return !errors.Is(failed, syscall.EAGAIN)
 	})
 	return err == nil && n > 0 && proxyline.Begins(said[:n])
 }
