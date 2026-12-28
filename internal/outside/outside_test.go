@@ -225,7 +225,6 @@ func TestEveryVendorRefusesItsSignInAndDownloadPaths(t *testing.T) {
 	values["github"]["app"] = []string{"acme-release"}
 	values["github"]["installation"] = []string{"12345"}
 	values["google_cloud"] = outside.Values{"project": {"acme-prod"}}
-	values["aws"] = outside.Values{"region": {"eu-west-1"}}
 	values["jira"] = outside.Values{"site": {"acme.atlassian.net"}}
 	values["confluence"] = outside.Values{"site": {"acme.atlassian.net"}}
 	values["meta_ads"] = outside.Values{"app_id": {"1234"}}

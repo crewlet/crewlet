@@ -10,7 +10,7 @@
  *
  * IN THE VENDOR'S OWN TERMS. A level is the identifier the vendor's API takes
  * (a Jira project role id; a Confluence space role id, or
- * sorted "<op>:<target>" permissions; AWS's `read`, `operate` or `administer`, Crewlet's own
+ * sorted "<op>:<target>" permissions; Google Analytics' `read`, `operate` or `administer`, Crewlet's own
  * customer managed policies; Google Cloud's `viewer`, `operator` or
  * `administer`, Crewlet's own sets of Google's predefined roles) and is drawn
  * under the vendor's exact name, which `options` carries. Jira's and

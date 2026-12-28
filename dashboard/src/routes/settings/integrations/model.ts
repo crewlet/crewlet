@@ -142,20 +142,6 @@ export const STORIES: Record<string, ToolStory> = {
     ],
     identity: "Crewlet makes an Atlassian account for each agent.",
   },
-  aws: {
-    does: [
-      "Read EC2, ECS, EKS, Lambda, RDS, S3 and CloudWatch, log contents included, in the Regions you allow",
-      "Restart and scale instances and services, and manage alarms, where you allow it",
-      "Use the AWS MCP Server and the AWS CLI as themselves, with no access key to keep",
-    ],
-    identity:
-      "Crewlet makes an IAM role for each agent, limited by a permissions boundary, so CloudTrail names the agent for every call.",
-    byHand: [
-      {
-        text: "Run the setup block the form gives you in AWS CloudShell. It creates one CloudFormation stack with Crewlet's sign-in, its provisioner role, the boundary and the level policies, and prints the line you paste back.",
-      },
-    ],
-  },
   google_cloud: {
     does: [
       "Read VMs, GKE, Cloud Run, Cloud SQL, metrics and logs in the projects you choose",

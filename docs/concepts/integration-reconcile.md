@@ -163,7 +163,6 @@ Every `crewlet-<handle>` below is one rule, `internal/seatname`: lowercase lette
 | App | The account's name | What follows the document instead |
 |---|---|---|
 | Google Cloud | the service account's ID, `crewlet-<handle, at most 17 characters>-<4 characters>`, display name `Crewlet <company> <handle>`, beside the unique ID recorded at creation | Nothing |
-| AWS | the IAM role's name, `crewlet-<short name>-<seat>` under the path `/crewlet/<short name>/seat/`, beside the role ID recorded at creation; a role of that name the engine has no record of is refused, never adopted | Nothing |
 | Atlassian | the marker inside the display name, `{role} (crewlet:<handle>)` | the `{role}` label in front of the marker |
 
 ## What the loop does, and what it leaves alone

@@ -236,7 +236,6 @@ func TestTheCuratedTableCannotBeChangedThroughACopy(t *testing.T) {
 // key is one seat credential as the binding table it replaces spelled it.
 type key struct {
 	field, env, header, prefix string
-	sign                       bool
 }
 
 // replaced is the binding table recognition replaces (SeatToolBindings in
@@ -246,25 +245,24 @@ var replaced = []struct {
 	vendor, server string
 	keys           []key
 }{
-	{"github", "github", []key{{"APP_TOKEN", "GITHUB_PERSONAL_ACCESS_TOKEN", "Authorization", "Bearer ", false}}},
-	{"slack", "slack", []key{{"BOT_TOKEN", "SLACK_MCP_XOXB_TOKEN", "Authorization", "Bearer ", false}}},
-	{"atlassian", "atlassian", []key{{"TOKEN", "JIRA_API_TOKEN", "", "", false}, {"EMAIL", "JIRA_USERNAME", "", "", false},
-		{"TOKEN", "CONFLUENCE_API_TOKEN", "", "", false}, {"EMAIL", "CONFLUENCE_USERNAME", "", "", false}}},
-	{"aws", "aws", []key{{"CREDENTIALS", "", "", "", true}}},
-	{"google_cloud", "google-cloud-monitoring", []key{{"ACCESS_TOKEN", "", "Authorization", "Bearer ", false}}},
-	{"google_cloud", "google-cloud-monitoring", []key{{"ACCESS_TOKEN", "", "Authorization", "Bearer ", false}}},
-	{"google_cloud", "google-cloud-monitoring", []key{{"ACCESS_TOKEN", "", "Authorization", "Bearer ", false}}},
-	{"google_cloud", "google-cloud-monitoring", []key{{"ACCESS_TOKEN", "", "Authorization", "Bearer ", false}}},
-	{"google_cloud", "google-cloud-monitoring", []key{{"ACCESS_TOKEN", "", "Authorization", "Bearer ", false}}},
-	{"google_cloud", "google-cloud-monitoring", []key{{"ACCESS_TOKEN", "", "Authorization", "Bearer ", false}}},
-	{"google_cloud", "google-cloud-monitoring", []key{{"ACCESS_TOKEN", "", "Authorization", "Bearer ", false}}},
-	{"google_cloud", "google-cloud-monitoring", []key{{"ACCESS_TOKEN", "", "Authorization", "Bearer ", false}}},
+	{"github", "github", []key{{"APP_TOKEN", "GITHUB_PERSONAL_ACCESS_TOKEN", "Authorization", "Bearer "}}},
+	{"slack", "slack", []key{{"BOT_TOKEN", "SLACK_MCP_XOXB_TOKEN", "Authorization", "Bearer "}}},
+	{"atlassian", "atlassian", []key{{"TOKEN", "JIRA_API_TOKEN", "", ""}, {"EMAIL", "JIRA_USERNAME", "", ""},
+		{"TOKEN", "CONFLUENCE_API_TOKEN", "", ""}, {"EMAIL", "CONFLUENCE_USERNAME", "", ""}}},
+	{"google_cloud", "google-cloud-monitoring", []key{{"ACCESS_TOKEN", "", "Authorization", "Bearer "}}},
+	{"google_cloud", "google-cloud-monitoring", []key{{"ACCESS_TOKEN", "", "Authorization", "Bearer "}}},
+	{"google_cloud", "google-cloud-monitoring", []key{{"ACCESS_TOKEN", "", "Authorization", "Bearer "}}},
+	{"google_cloud", "google-cloud-monitoring", []key{{"ACCESS_TOKEN", "", "Authorization", "Bearer "}}},
+	{"google_cloud", "google-cloud-monitoring", []key{{"ACCESS_TOKEN", "", "Authorization", "Bearer "}}},
+	{"google_cloud", "google-cloud-monitoring", []key{{"ACCESS_TOKEN", "", "Authorization", "Bearer "}}},
+	{"google_cloud", "google-cloud-monitoring", []key{{"ACCESS_TOKEN", "", "Authorization", "Bearer "}}},
+	{"google_cloud", "google-cloud-monitoring", []key{{"ACCESS_TOKEN", "", "Authorization", "Bearer "}}},
 }
 
 func keysOf(in []catalogue.SeatKey) []key {
 	out := make([]key, 0, len(in))
 	for _, k := range in {
-		out = append(out, key{k.Field, k.Env, k.Header, k.Prefix, k.Sign})
+		out = append(out, key{k.Field, k.Env, k.Header, k.Prefix})
 	}
 	return out
 }
@@ -310,13 +308,9 @@ func TestRecognitionMatchesTheSeatBindingsItReplaces(t *testing.T) {
 		{"scw serving MCP", stdio("scw", "mcp", "server", "serve"), "", nil},
 		{"scw by its path", stdio("/usr/local/bin/scw", "mcp", "server", "serve", "namespaces=instance"), "", nil},
 		{"scw doing something else", stdio("scw", "instance", "server", "list"), "", nil},
-		{"AWS's server in us-east-1", remote("https://aws-mcp.us-east-1.api.aws/mcp"), "aws", bound(3)},
-		{"AWS's server in eu-west-1", remote("https://aws-mcp.eu-west-1.api.aws/mcp"), "aws", bound(3)},
-		{"another AWS endpoint under api.aws", remote("https://sts.us-east-1.api.aws/"), "", nil},
-		{"a lookalike of AWS's server", remote("https://aws-mcp.us-east-1.api.aws.example.net/mcp"), "", nil},
-		{"Google's Monitoring server", remote("https://monitoring.googleapis.com/mcp"), "google_cloud", bound(4)},
-		{"Google's Storage server", remote("https://storage.googleapis.com/storage/mcp"), "google_cloud", bound(10)},
-		{"Google's Resource Manager server", remote("https://cloudresourcemanager.googleapis.com/mcp"), "google_cloud", bound(11)},
+		{"Google's Monitoring server", remote("https://monitoring.googleapis.com/mcp"), "google_cloud", bound(3)},
+		{"Google's Storage server", remote("https://storage.googleapis.com/storage/mcp"), "google_cloud", bound(9)},
+		{"Google's Resource Manager server", remote("https://cloudresourcemanager.googleapis.com/mcp"), "google_cloud", bound(10)},
 		{"a host under a Google server's", remote("https://x.monitoring.googleapis.com/mcp"), "", nil},
 		{"a lookalike of a Google server", remote("https://monitoring.googleapis.com.example.net/mcp"), "", nil},
 		{"a Google API nobody recognises", remote("https://bigquery.googleapis.com/mcp"), "", nil},

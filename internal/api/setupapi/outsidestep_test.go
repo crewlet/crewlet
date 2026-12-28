@@ -8,7 +8,6 @@ import (
 	"testing"
 
 	"github.com/crewlet/crewlet/internal/api/setupapi"
-	"github.com/crewlet/crewlet/internal/aws"
 	"github.com/crewlet/crewlet/internal/googlecloud"
 	"github.com/crewlet/crewlet/internal/httpx/httpxtest"
 	"github.com/crewlet/crewlet/internal/integration"
@@ -17,13 +16,8 @@ import (
 
 // The values an outside step's case saves and pastes. Obviously fake.
 const (
-	gcpIdentity   = "acme-crewlet-id"
-	gcpProvider   = "projects/123456789012/locations/global/workloadIdentityPools/crewlet/providers/crewlet-engine"
-	awsConnection = "arn:aws:rolesanywhere:us-east-2:123456789012:trust-anchor/0f0e0d0c-0b0a-4908-8706-050403020100," +
-		"arn:aws:rolesanywhere:us-east-2:123456789012:profile/00010203-0405-4607-8809-0a0b0c0d0e0f," +
-		"arn:aws:iam::123456789012:role/crewlet/acme/crewlet-acme-provisioner," +
-		"arn:aws:rolesanywhere:us-east-2:123456789012:profile/10010203-0405-4607-8809-0a0b0c0d0e0f," +
-		"arn:aws:iam::123456789012:role/crewlet/acme/crewlet-acme-broker"
+	gcpIdentity = "acme-crewlet-id"
+	gcpProvider = "projects/123456789012/locations/global/workloadIdentityPools/crewlet/providers/crewlet-engine"
 )
 
 // outsideStep is one integration whose last field a block prints: the save that
@@ -39,8 +33,6 @@ type outsideStep struct {
 var outsideSteps = []outsideStep{
 	{integration.KindGoogleCloud, `{"values": {"enabled": "true", "identity_project": "` + gcpIdentity + `"},
 		"generate": ["federation_key"]}`, "provider", gcpProvider, "federation_key"},
-	{integration.KindAWS, `{"values": {"enabled": "true", "slug": "acme", "home_region": "us-east-2"},
-		"generate": ["certificate_authority"]}`, "connection", awsConnection, "certificate_authority"},
 }
 
 // halfSetUp is a surface whose kind has its first step saved and its key
@@ -56,7 +48,7 @@ func halfSetUp(t *testing.T, step outsideStep) *surface {
 // A FIELD A BLOCK PRINTS IS TESTED THROUGH THE ROUTE, as a key is, though it is
 // no credential: the route hands the integration's probe the pasted value and
 // the minted key from the store. Mutation: refuse a field that is not a secret
-// in the route again, and both kinds answer 400 without asking the probe.
+// in the route again, and it answers 400 without asking the probe.
 func TestAFieldABlockPrintsIsCheckedThroughTheRoute(t *testing.T) {
 	t.Parallel()
 	for _, step := range outsideSteps {
@@ -143,28 +135,6 @@ func TestTheGoogleCloudTestNamesThePartThatFailed(t *testing.T) {
 		!slices.Contains(got.Facts, setup.Fact{Label: "Federation", Value: setup.PartFailed}) ||
 		len(got.Warnings) == 0 || !strings.Contains(got.Warnings[0].Action, "Cloud Shell block") {
 		t.Errorf("answered %+v, want federation named as the part that failed, with its fix", got)
-	}
-}
-
-// THE ROUTE RUNS AWS'S OWN PROBE ON THE STACK OUTPUT, and names the sign-in as
-// the part AWS refused. Mutation: as for Google Cloud.
-func TestTheAWSTestNamesThePartThatFailed(t *testing.T) {
-	t.Parallel()
-	s := halfSetUp(t, outsideSteps[1])
-	amazon := httpxtest.InProcess(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusForbidden)
-		_, _ = w.Write([]byte(`{"message": "Untrusted signing certificate."}`))
-	}))
-	s.withProbe(t, integration.KindAWS, aws.Probe(amazon))
-	res := s.do(t, http.MethodPost, "/setup/integrations/aws/verify", verifyBody("connection", awsConnection, ""), nil)
-	var got setup.Verdict
-	if err := json.Unmarshal(res.Body.Bytes(), &got); err != nil || res.Code != http.StatusOK {
-		t.Fatalf("verify = %d %s", res.Code, res.Body)
-	}
-	if got.Outcome != setup.VerifyRefused || !strings.Contains(got.Summary, "refused Crewlet's sign-in") ||
-		!slices.Contains(got.Facts, setup.Fact{Label: "Sign-in", Value: setup.PartFailed}) || len(got.Warnings) == 0 {
-		t.Errorf("answered %+v, want the sign-in named as the part that failed, with its fix", got)
 	}
 }
 
