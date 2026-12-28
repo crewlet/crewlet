@@ -25,7 +25,8 @@ export function Missing({
   /** Whether the servers are named: where the fleet has more than one. */
   named: boolean;
 }) {
-  const unseen = wayIn !== null && wayIn.answer !== "yes" ? wayIn : null;
+  // THE LAST THING TO DO, which nobody can do before a server's door is open.
+  const unseen = standing.open.length === 0 && wayIn?.answer !== "yes" ? wayIn : null;
   if (standing.open.length === 0 && !unseen) return null;
   return (
     <Section
@@ -64,7 +65,7 @@ export function Missing({
 export function Passed({ things, named }: { things: readonly Thing[]; named: boolean }) {
   if (things.length === 0) return null;
   return (
-    <Disclosure title="What each server tests" count={things.length} lazy>
+    <Disclosure title="Tests that say yes" count={things.length} lazy>
       <ul className="int-issues">
         {things.map((thing) => (
           <ThingRow key={thing.key} thing={thing} named={named} />

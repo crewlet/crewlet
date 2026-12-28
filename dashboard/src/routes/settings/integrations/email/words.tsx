@@ -1,7 +1,7 @@
 /** The sentences and small parts that more than one piece of email's page draws. */
 
 import type { ReactNode } from "react";
-import { Callout, Link, StatusDot, Text } from "@crewlethq/ui";
+import { Callout, Link, StatusDot } from "@crewlethq/ui";
 import { AtSignGlyph } from "@crewlethq/icons/glyphs";
 import { href } from "~/app/router.tsx";
 import { MODELS_PATH, STRUCTURE_PATH } from "~/app/routes.ts";
@@ -49,19 +49,15 @@ export function fileNote(on: boolean): ReactNode {
   );
 }
 
-/** Who stopped email, when and why. */
-export function StopWords({ stop }: { stop: EmailStop }) {
+/** Who stopped email, when and why, as a sentence. */
+export function StopWords({ stop }: { stop: EmailStop }): ReactNode {
   const by = stoppedBy(stop);
-  return (
-    <Text as="p">
-      {stop.reason ? (
-        <>
-          {by} stopped it <AgoTime value={stop.at} />: “{stop.reason}”
-        </>
-      ) : (
-        `${by} stopped it. This server can’t read why: ask one that runs a later Crewlet.`
-      )}
-    </Text>
+  return stop.reason ? (
+    <>
+      {by} stopped it <AgoTime value={stop.at} />: “{stop.reason}”
+    </>
+  ) : (
+    `${by} stopped it. This server can’t read why: ask one that runs a later Crewlet.`
   );
 }
 
@@ -93,7 +89,10 @@ export function Problems({
               {where && (
                 <>
                   {" It is set in "}
-                  <Link href={href([...where.to])}>{where.label}</Link>.
+                  <Link size="inherit" href={href([...where.to])}>
+                    {where.label}
+                  </Link>
+                  .
                 </>
               )}
             </li>

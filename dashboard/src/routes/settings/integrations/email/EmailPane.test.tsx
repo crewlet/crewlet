@@ -174,6 +174,7 @@ describe("the form that sets email up", () => {
     await open(UNSET, {});
     fireEvent.click(await button("Set up email"));
     const domain = await field("Domain");
+    expect(document.activeElement).toBe(domain);
     const sheet = screen.getByRole("dialog", { name: "Set up email" });
     const labels = [...sheet.querySelectorAll("label")].map((l) => l.textContent);
     expect(labels).toEqual([
@@ -233,8 +234,13 @@ describe("the form that sets email up", () => {
     const calls = engine(EMAIL_SETTINGS);
     await open(OFF);
     fireEvent.click(await button("Edit budgets"));
-    const [day] = await screen.findAllByRole("textbox", { name: "A day" });
+    const [day] = await screen.findAllByRole<HTMLInputElement>("textbox", { name: "A day" });
+    // AN EMPTY BUDGET IS THE ENGINE'S OWN, and one figure leaves the other two without a limit.
+    expect(day!.placeholder).toBe("200");
+    expect(screen.getByText("It is 200 a day while all three are empty.")).toBeTruthy();
     type(day!, "50");
+    expect(day!.placeholder).toBe("No limit");
+    expect(screen.queryByText("It is 200 a day while all three are empty.")).toBeNull();
     fireEvent.click(await button("Save"));
     await waitFor(() => expect(saves(calls)).toHaveLength(1));
     const [save] = saves(calls);
@@ -371,6 +377,12 @@ describe("the stop", () => {
     expect(await button("Stop email")).toBeTruthy();
   });
 
+  test("waits for no settings", async () => {
+    engine(EMAIL_SETTINGS, stopped);
+    await open(OPEN, EMAIL_SETTINGS, ADMIN_VIEWER, { config: () => new Promise(() => {}) });
+    expect(await button("Stop email")).toBeTruthy();
+  });
+
   test("is there where how email stands can't be read", async () => {
     engine({ ...EMAIL_SETTINGS, enabled: true }, stopped);
     await open(() => Promise.reject(new QueryError("query_failed")), {
@@ -386,7 +398,7 @@ describe("what is missing", () => {
   beforeEach(() => void engine(EMAIL_SETTINGS));
 
   test("has the no before what nobody can tell, each in words", async () => {
-    await open({ ...WAITING, way_in: null });
+    await open(WAITING);
     const rows = within((await screen.findByText("What is missing")).closest("section")!)
       .getAllByRole("listitem")
       .map((li) => li.textContent!);
@@ -395,6 +407,8 @@ describe("what is missing", () => {
     expect(rows[1]).toMatch(/^The way out.*Can’t tell$/);
     // ONE SERVER IS NOT NAMED, since there is no other.
     expect(rows.join()).not.toContain("node-a");
+    // AN EMAIL FROM OUTSIDE is asked for once these are done, never beside them.
+    expect(screen.queryByText("An email from outside")).toBeNull();
   });
 
   test("names the servers of a fleet that agree in one line", async () => {
@@ -438,6 +452,9 @@ describe("the DNS entries", () => {
     fireEvent.click(await button(/^In 2 pieces/));
     fireEvent.click(await button("Copy piece 2 of TXT, for DKIM"));
     await waitFor(() => expect(written[1]).toBe(dkim.split![1]));
+    // ONLY WHAT IS STILL TO BE MADE IS DRAWN, and the others are one press away.
+    expect(screen.queryByRole("button", { name: "Copy the value of PTR" })).toBeNull();
+    fireEvent.click(await button(/^The other entries/));
     fireEvent.click(await button("Copy the value of PTR"));
     await waitFor(() => expect(written[2]).toBe(SERVER));
     fireEvent.click(await button("Copy all as text"));
@@ -448,7 +465,7 @@ describe("the DNS entries", () => {
 
   test("are folded once every one stands, but for the one that is advice", async () => {
     await open(OPEN);
-    const fold = await button(/^Every entry stands/);
+    const fold = await button(/^Every entry that email needs stands/);
     expect(fold.getAttribute("aria-expanded")).toBe("false");
     fireEvent.click(fold);
     expect(await screen.findByText("Not needed")).toBeTruthy();

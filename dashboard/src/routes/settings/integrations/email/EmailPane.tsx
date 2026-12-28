@@ -103,7 +103,11 @@ export function EmailPane({ reading }: { reading: EmailReading }) {
       }
     />
   );
-  if ((reading.loading && !status) || (config.loading && !config.data))
+  // THE STOP WAITS FOR NO SETTINGS: they are only waited for where the next step rests on them.
+  const read = status
+    ? status.enabled || status.stop || config.data || !config.loading
+    : !reading.loading;
+  if (!read)
     return (
       <>
         {header}
@@ -321,7 +325,9 @@ function Stand({
       };
       more = (
         <>
-          <StopWords stop={standingStop} />
+          <p>
+            <StopWords stop={standingStop} />
+          </p>
           <p>Nothing is lost: what waits, waits.</p>
           {!status.enabled && <p>Email is off in the settings as well.</p>}
         </>
@@ -382,7 +388,7 @@ function Stand({
           </p>
           <p>
             It takes a domain for the agents, a server with a public address and two models.{" "}
-            <Link external href={NEEDS_HREF}>
+            <Link external size="inherit" href={NEEDS_HREF}>
               What you need
             </Link>
           </p>

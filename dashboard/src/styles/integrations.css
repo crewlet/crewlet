@@ -1075,6 +1075,9 @@ a.int-product-name:hover {
   padding: 0;
   border: 0;
 }
+.int-email-budget + .int-email-budget {
+  margin-top: var(--spacing-3);
+}
 .int-email-budget > legend {
   padding: 0;
   margin-bottom: var(--spacing-2);

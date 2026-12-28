@@ -159,7 +159,9 @@ export function LiftDialog({
       onClose={onClose}
       onConfirm={lift}
     >
-      <StopWords stop={stop} />
+      <Text as="p">
+        <StopWords stop={stop} />
+      </Text>
       <Text as="p">
         {on
           ? "Emails come in again, and what waited leaves."

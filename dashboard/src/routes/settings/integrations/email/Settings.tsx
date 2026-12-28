@@ -118,7 +118,11 @@ export function EmailSettings({
       ))}
       <p className="t-caption">
         The systems and sign-ups that agents take emails of, and a budget for one agent alone, are
-        changed in <Link href={href(["settings", "config"])}>the company’s configuration</Link>.
+        changed in{" "}
+        <Link size="inherit" href={href(["settings", "config"])}>
+          the company’s configuration
+        </Link>
+        .
       </p>
     </>
   );
@@ -132,11 +136,11 @@ export function Systems({ systems }: { systems: readonly EmailSystem[] }) {
   const index = useOrgIndex();
   if (systems.length === 0) return null;
   return (
-    <Section
-      spacing="tight"
-      title="Systems that write to an agent"
-      description="Enter each address at its system, as the one its emails go to. Nobody else is to know it: the address starts the system’s job."
-    >
+    <Section spacing="tight" title="Systems that write to an agent">
+      <p className="t-caption">
+        Enter each address at its system, as the one its emails go to. Nobody else is to know it:
+        the address starts the system’s job.
+      </p>
       <DescriptionList
         dense
         termWidth={TERMS}

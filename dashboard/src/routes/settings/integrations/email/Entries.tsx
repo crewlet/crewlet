@@ -1,6 +1,7 @@
 /**
  * The entries that agents' email needs in the DNS, each ready to copy into its provider's form,
- * with whether it stands. The reverse name stands apart: it is set where the server is rented.
+ * with whether it stands. Those still to be made are drawn, the others folded, and the reverse
+ * name apart: it is set where the server is rented.
  */
 
 import {
@@ -20,11 +21,30 @@ import { entriesByPlace, entriesText, entryValue, unknownValue } from "./state.t
 import { ANSWER_WORDS } from "./words.tsx";
 
 export function Entries({ entries }: { entries: readonly EmailEntry[] }) {
-  const { domain, host } = entriesByPlace(entries);
-  const stand = entries.every((e) => e.answer === "yes" || e.test === EMAIL_ADVICE_ENTRY);
-  const list = (
-    <>
-      <EntryList entries={domain} />
+  const owed = entries.filter((e) => e.answer !== "yes" && e.test !== EMAIL_ADVICE_ENTRY);
+  const rest = entries.filter((e) => !owed.includes(e));
+  const { domain, host } = entriesByPlace(owed);
+  return (
+    <Section
+      spacing="tight"
+      title="DNS entries"
+      actions={entries.length > 0 && <CopyAll text={entriesText(entries)} />}
+    >
+      {entries.length === 0 && (
+        <p className="t-caption">
+          They come within a minute: the server that answered has no key yet that your agents’
+          emails are signed with. Look into its log if it stays so.
+        </p>
+      )}
+      {domain.length > 0 && (
+        <>
+          <p className="t-caption">
+            Make them in the DNS of your domain. Some providers put the domain behind each name by
+            themselves, and a new entry can take an hour or longer to be seen.
+          </p>
+          <EntryList entries={domain} />
+        </>
+      )}
       {host.length > 0 && (
         <>
           <p className="t-caption">
@@ -34,26 +54,14 @@ export function Entries({ entries }: { entries: readonly EmailEntry[] }) {
           <EntryList entries={host} />
         </>
       )}
-    </>
-  );
-  return (
-    <Section
-      spacing="tight"
-      title="DNS entries"
-      description="Make them in the DNS of your domain. Some providers put the domain behind each name by themselves, and a new entry can take an hour or longer to be seen."
-      actions={entries.length > 0 && <CopyAll text={entriesText(entries)} />}
-    >
-      {entries.length === 0 ? (
-        <p className="t-caption">
-          They come within a minute: the server that answered has no key yet that your agents’
-          emails are signed with. Look into its log if it stays so.
-        </p>
-      ) : stand ? (
-        <Disclosure title="Every entry stands" count={entries.length} lazy>
-          {list}
+      {rest.length > 0 && (
+        <Disclosure
+          title={owed.length === 0 ? "Every entry that email needs stands" : "The other entries"}
+          count={rest.length}
+          lazy
+        >
+          <EntryList entries={rest} />
         </Disclosure>
-      ) : (
-        list
       )}
     </Section>
   );
@@ -123,7 +131,7 @@ function EntryRow({ entry }: { entry: EmailEntry }) {
           <Disclosure
             size="compact"
             flush
-            title={`In ${entry.split.length} pieces, where the form takes no more than 255 characters`}
+            title={`In ${entry.split.length} pieces of up to 255 characters`}
             headingLevel="none"
             lazy
           >

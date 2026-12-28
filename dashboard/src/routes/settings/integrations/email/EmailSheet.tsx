@@ -145,6 +145,7 @@ export function EmailSheet({
       ? placeProblems(write.state.problems, form)
       : null;
   const fields: Fields = {
+    first: EMAIL_FORMS[form][0]!,
     was: was ?? {},
     draft,
     busy: write.busy,
@@ -262,6 +263,8 @@ export function EmailSheet({
 
 /** What every field of the sheet reads, and how it changes. */
 interface Fields {
+  /** The one that has the focus once the settings are read. */
+  first: EmailField;
   /** What the settings held when the sheet opened. */
   was: EmailDraft;
   draft: EmailDraft;
@@ -298,6 +301,7 @@ function TextField({
           value={fields.draft[field] ?? ""}
           inputMode={kind === "numeric" ? "numeric" : undefined}
           autoComplete="off"
+          autoFocus={field === fields.first}
           spellCheck={false}
           placeholder={placeholder}
           disabled={fields.busy}
@@ -450,6 +454,7 @@ function ModelFields({ fields }: { fields: Fields }) {
               aria-describedby={control.describedBy}
               value={fields.draft[field] || undefined}
               options={options}
+              autoFocus={field === fields.first}
               placeholder={loading ? "Reading the models…" : "Choose a model"}
               disabled={fields.busy}
               onChange={(next) => fields.set(field, String(next))}
@@ -459,7 +464,11 @@ function ModelFields({ fields }: { fields: Fields }) {
       ))}
       {!loading && models.length === 0 && (
         <p className="t-caption">
-          The company has no model yet. <Link href={href([...MODELS_PATH])}>Add one</Link> first.
+          The company has no model yet.{" "}
+          <Link size="inherit" href={href([...MODELS_PATH])}>
+            Add one
+          </Link>{" "}
+          first.
         </p>
       )}
     </>
@@ -517,28 +526,29 @@ function RelayFields({ fields }: { fields: Fields }) {
 function BudgetFields({ fields }: { fields: Fields }) {
   return (
     <>
-      {BUDGET_WAYS.map(({ way, title, unwritten }) => (
-        <fieldset key={way} className="int-email-budget" disabled={fields.busy}>
-          <legend>{title}</legend>
-          <div className="int-email-periods">
-            {EMAIL_PERIODS.map((period) => (
-              <TextField
-                key={period}
-                fields={fields}
-                field={`${way}.${period}`}
-                label={`A ${period}`}
-                kind="numeric"
-                placeholder="No limit"
-              />
-            ))}
-          </div>
-          {unwritten !== null && (
-            <p className="t-caption">
-              With all three empty it is {unwritten.toLocaleString()} a day.
-            </p>
-          )}
-        </fieldset>
-      ))}
+      {BUDGET_WAYS.map(({ way, title, unwritten }) => {
+        // WITH ALL THREE EMPTY A BUDGET IS THE ENGINE'S OWN, so the day's field shows that figure.
+        const empty = EMAIL_PERIODS.every((period) => !fields.draft[`${way}.${period}`]?.trim());
+        const own = empty && unwritten !== null ? unwritten.toLocaleString() : null;
+        return (
+          <fieldset key={way} className="int-email-budget" disabled={fields.busy}>
+            <legend>{title}</legend>
+            <div className="int-email-periods">
+              {EMAIL_PERIODS.map((period) => (
+                <TextField
+                  key={period}
+                  fields={fields}
+                  field={`${way}.${period}`}
+                  label={`A ${period}`}
+                  kind="numeric"
+                  placeholder={(period === "day" && own) || "No limit"}
+                />
+              ))}
+            </div>
+            {own && <p className="t-caption">It is {own} a day while all three are empty.</p>}
+          </fieldset>
+        );
+      })}
     </>
   );
 }
