@@ -608,7 +608,7 @@ func TestAContainerCountsWhereItCouldSendForTheCompany(t *testing.T) {
 	pods := strings.Replace(emailDoc, "    default_run_in: container\n    local: {image: ghcr.io/example/box:1}\n",
 		"    default_run_in: kubernetes\n    kubernetes: {image: ghcr.io/example/box:1, namespace: boxes}\n", 1)
 	double := strings.Replace(emailDoc, "    default_run_in: container\n    local: {image: ghcr.io/example/box:1}\n", "    fake: true\n", 1)
-	none := placement.NodeProfile{Roles: placement.RoleSet{placement.RoleData: {}}}
+	none := placement.NodeProfile{Roles: placement.RoleSet{placement.RoleData: {}, placement.RoleMail: {}}}
 	checks := placement.NodeProfile{Roles: placement.RoleSet{placement.RoleData: {}, placement.RoleGitlet: {}}}
 	const spf = "TXT agents.example.com"
 	for name, c := range map[string]struct {
@@ -943,7 +943,7 @@ func TestWhatHoldsIsTriedEveryHour(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				e, o := aMailServer(t, coordmem.NewFleet(), "node-a")
 				if !boxes {
-					e.profile = placement.NodeProfile{Roles: placement.RoleSet{placement.RoleData: {}}}
+					e.profile = placement.NodeProfile{Roles: placement.RoleSet{placement.RoleData: {}, placement.RoleMail: {}}}
 				}
 				o.is(func(o *mailWorld) { o.takes = time.Second })
 				began := time.Now()
