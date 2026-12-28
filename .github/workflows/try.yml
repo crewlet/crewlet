@@ -14,12 +14,7 @@ jobs:
       fail-fast: false
       matrix:
         what:
-          - 'race ./internal/engine MovedAside|NeverStopped|EvictedComes|StoppedIsStarted|IsEvidenceOnly|BeforeTheRestore|StopsEmail|FirstRecordOpens 1'
-          - 'say ./internal/engine MovedAside|NeverStopped|EvictedComes|StoppedIsStarted|IsEvidenceOnly|BeforeTheRestore|StopsEmail|FirstRecordOpens 2'
-          - 'brksay z34-no-checkpoint-is-recreated'
-          - 'lint ./internal/engine ./internal/statelog'
-          - 'suite ./internal/statelog'
-          - 'say ./internal/chatlet Halfway|OwnRows|Fleet 1'
+          - 'dash'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -28,7 +23,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: tree
-          ref: 70b96c7b231a6556025fb2759dc81994602e8b73
+          ref: 802d7a6d389859bd434efb4c3495c1b18d01e441
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
