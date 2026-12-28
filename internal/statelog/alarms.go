@@ -2184,11 +2184,14 @@ var table = []rule{
 				r.EmailSystemStopped), r.EmailSystemsStopped > 0
 		},
 		remedy: "`crewlet email list -state held` shows the email with the reason, and `crewlet email show` opens " +
-			"it. A stopped one starts no job, and the system was told that it had arrived, so it sends no " +
-			"other one. If it is real, do the job yourself and have the system send emails that keep the " +
-			"rule. If it is not, somebody knows the system's address: give the system another name in " +
-			"`email.systems`, which gives it another address, and enter that at the system. The alarm ends by " +
-			"itself a day after the email came (see docs/concepts/email.md).",
+			"it, with its files. A stopped one starts no job, and whoever sent it was told that it had " +
+			"arrived, so it doesn't come again. If it is real, do the job yourself, and where a rule stopped " +
+			"it have the next ones sent so that they keep it. One of a system's own may carry words of a " +
+			"stranger, as a ticket does, and give an order in them: then nothing has to change. If a system " +
+			"never sent it, somebody knows its address: another `name` in `email.systems` gives the system " +
+			"another one, which you enter there. A site's address changes with nothing, so take the site out " +
+			"of `email.signups` then. The alarm ends by itself a day after the email came (see " +
+			"docs/concepts/email.md).",
 	},
 	{
 		// A day old, either bound at four fifths (a seat's own is what one seat

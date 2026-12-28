@@ -199,7 +199,7 @@ Only what SPF or DKIM proves to come from that very domain, or from a name below
 
 **Nobody answers either of them.** No answer is owed, and Crewlet's fixed sentence never goes there.
 
-**Nobody there reads a refusal either**, and some mailing services never write to an address again that refused them once. So a system or a site hears a no only for an email that the [mail server itself](#what-is-turned-away) can't take. Where a limit is reached it hears "later", however long that lasts. What a rule or the checks stop is held: its agent never sees it, and for a day the alarm [`email_system_stopped`](../reference/alarms.md) says whose it was. `crewlet email list -state held` shows why.
+**Nobody there reads a refusal either**, and some mailing services never write to an address again that refused them once. So a system or a site hears a no only for an email that the [mail server itself](#what-is-turned-away) can't take. Where a limit is reached it hears "later", however long that lasts. What a rule or the checks stop is held: its agent never sees it, and for a day the alarm [`email_system_stopped`](../reference/alarms.md) says whose it was. `crewlet email list -state held` shows why, and `crewlet email show` opens it as it came, with its files. If it is real, do its job yourself, since nobody sends it again.
 
 ### A private address
 
