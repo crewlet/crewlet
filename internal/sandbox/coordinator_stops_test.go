@@ -1667,6 +1667,13 @@ func (s *refusingStore) RecordAsk(ctx context.Context, turnID, launch string, as
 	return s.inner.RecordAsk(ctx, turnID, launch, ask)
 }
 
+func (s *refusingStore) TakeStep(ctx context.Context, turnID, launch, step, call string) (bool, error) {
+	if s.called("TakeStep") {
+		return false, errRefusedCall
+	}
+	return s.inner.TakeStep(ctx, turnID, launch, step, call)
+}
+
 func (s *refusingStore) ClaimPut(ctx context.Context, turnID, launch string) (HeldPut, error) {
 	if s.called("ClaimPut") {
 		return "", errRefusedCall

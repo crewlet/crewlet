@@ -43,6 +43,10 @@ what this model runs, and a setting beside it could only repeat that or contradi
 it. On `direct` there is none: anybody may ask a question, about words that people
 outside the company wrote.
 
+**Amended by [ADR-3957](3957-ask-crewlets-pod-shows-that-it-is-closed-and-one-stands-ready.md).**
+Where they are made in pods there is a box too. A question waits for that one, for
+five seconds at most.
+
 **A question waits for none of it.** A node that answers questions keeps memory for
 one box and fetches the image ahead. Wherever a box cannot be made now, the run is
 made on the host with no tool of the harness's, as before, and the model is told

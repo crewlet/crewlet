@@ -325,7 +325,7 @@ func identityOwn(out *IdentityAnswer, is IdentitySpec, rec *IdentityRecord, agen
 		out.Holds, out.SetUp = HoldsCompany, true
 		switch {
 		case !is.Company && is.Credential != "":
-			// SEALED APART FROM THE LANE (App Store Connect's key): held only once kept.
+			// SEALED APART FROM THE LANE: held only once kept.
 			out.Holds = HoldsNone
 		case !is.Company:
 			out.Holds = HoldsOwn

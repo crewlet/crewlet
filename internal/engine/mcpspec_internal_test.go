@@ -213,8 +213,6 @@ func TestEveryPassThatMintsASeatsCredentialDeclaresItsPlan(t *testing.T) {
 		integration.KindSSH: "no pass mints a seat's SSH credential",
 		// The system user's tokens stay in the engine, which makes every call (ADR-0170).
 		integration.KindMetaAds: "no seat holds a Meta Ads token",
-		// The team's keys stay in the engine, which makes every call (ADR-0170).
-		integration.KindAppStoreConnect: "no seat holds an App Store Connect key",
 		// The API users' keys stay in the engine, which makes every call (ADR-0170).
 		integration.KindAppleAds:        "no seat holds an Apple Ads key",
 		integration.KindGoogleAnalytics: "no pass mints a seat's Google Analytics credential: its tokens are minted at use",

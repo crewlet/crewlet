@@ -20,9 +20,6 @@ type Connection struct {
 	// it reaches whatever its credentials reach at the vendor, which
 	// Accounts lists where the engine read it.
 	Open bool `json:"open"`
-	// Unread is why the engine could not read what the connection reaches,
-	// in words a person acts on; empty where it could.
-	Unread string `json:"unread,omitempty"`
 }
 
 // RoleOffer is one vendor role as setup explains it (the integration's

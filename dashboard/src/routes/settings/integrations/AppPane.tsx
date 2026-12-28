@@ -19,7 +19,7 @@
  * header say what the change left without anybody pressing Check now.
  */
 
-import { GrowthProductSection, growthDetailsOf } from "~/components/growth/GrowthProduct.tsx";
+import { GrowthProductSection } from "~/components/growth/GrowthProduct.tsx";
 import { RecentChanges } from "~/components/growth/RecentChanges.tsx";
 import { SpendCapsSection } from "~/components/growth/SpendCaps.tsx";
 import { billedAccounts } from "~/components/growth/caps.ts";
@@ -31,7 +31,7 @@ import { ObjectHeader, type Fact } from "~/app/frame/ObjectHeader.tsx";
 import { QueryState } from "~/components/common.tsx";
 import { SetupForm, heldReason } from "../SetupForm.tsx";
 import { agentSection, agentSetupFor } from "./AgentSetup.tsx";
-import { asSentence, listed } from "~/lib/format.ts";
+import { listed } from "~/lib/format.ts";
 import { andList } from "~/lib/words.ts";
 import { href, useNavigator, useRoute } from "~/app/router.tsx";
 import type { IntegrationTab } from "~/app/routes.ts";
@@ -316,14 +316,6 @@ export function AppPane({
     const section = askedAgent && agentSection(tool, askedAgent, held, readOnly);
     return section ? [section] : undefined;
   }, [askedAgent, tool, held, readOnly]);
-  // WHY A GROWTH PRODUCT'S ENTRIES SHOW BY ID (its connections' list unread),
-  // said once over the agents and in the chooser, where the IDs are.
-  const row = model.rows.get(tool.entry.key);
-  const scopeNote = useMemo(() => {
-    const unread = growthDetailsOf(row).connections.flatMap((c) => (c.unread ? [c.unread] : []));
-    return unread.length > 0 ? [...new Set(unread)].map(asSentence).join(" ") : undefined;
-  }, [row]);
-
   // THE ACCOUNTS A MODULE'S AGENTS MAY SPEND IN, as its app lists them.
   const billed = useMemo(
     () => billedAccounts((data?.options ?? []).flatMap((lane) => lane.spend_accounts ?? [])),
@@ -618,7 +610,6 @@ export function AppPane({
                       onAnswer={access.adopt}
                       stepFor={stepFor}
                       setupFor={setupFor}
-                      scopeNote={scopeNote}
                       arrive={arrive}
                       settle={settleArrival}
                     />

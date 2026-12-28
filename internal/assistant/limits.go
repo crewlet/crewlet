@@ -17,7 +17,7 @@ const (
 	// BrowserCallsPerTurn is the most browser calls one turn makes across its
 	// segments (ADR-0186): sixty. Each call resumes the turn with fresh rounds,
 	// and reads and ordinary steps need nobody's press, so without it a model
-	// could page through a site for ever. A team key at App Store Connect is
+	// could page through a site for ever. Making a key at a vendor is
 	// six guided steps, about twenty calls with a read after each; sixty is
 	// three times that, room for a sign-in and a wrong turn.
 	BrowserCallsPerTurn = 60

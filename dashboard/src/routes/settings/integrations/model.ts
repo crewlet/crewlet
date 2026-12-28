@@ -111,22 +111,6 @@ export const STORIES: Record<string, ToolStory> = {
       },
     ],
   },
-  app_store_connect: {
-    does: [
-      "Read your apps, listings, reviews, TestFlight builds and sales",
-      "Edit drafts and internal testing at once, where you allow operate",
-      "Ask you before any reply, submission, price or account change customers or testers see",
-    ],
-    identity:
-      "Each agent's calls are signed with its own team key, which Crewlet keeps sealed. The company holds no key.",
-    byHand: [
-      { text: "In App Store Connect, " },
-      { ui: ["Users and Access", "Integrations"] },
-      {
-        text: ", the Account Holder requests API access once; then make a team key for each agent there. Apple has no API that creates them.",
-      },
-    ],
-  },
   slack: {
     does: [
       "Answer mentions and direct messages",
