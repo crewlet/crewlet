@@ -292,7 +292,8 @@ func TestWhatWasReadInAnOpenGenerationIsGivenUpOnce(t *testing.T) {
 
 // ONE ANSWER ENDS IT FOR THE FLEET, however many of its nodes lost their databases. The others come into the generation it
 // opens by themselves, keep every room they held and are asked nothing. Where one stands in the open generation, nobody
-// opens another past it: this node takes its rows first, and then says what only it had read.
+// opens another past it: this node takes its rows first, and then says what only it had read. As long as that one's row
+// doesn't say whether it asks something itself, it may serve the log, so only the force flag goes past it.
 //
 // Mutations: go on in the open generation without what was given up; ask again of a node that took the answered rows;
 // ask apart about a peer that had read the same.
@@ -344,8 +345,20 @@ func TestOneAnswerEndsWhatReplacedDatabasesHadRead(t *testing.T) {
 					w.fails("%s is up %v at %+v with %v, want it in generation 1 with rooms 1 to 3", m.id, m.up(), m.stands(), held[m.id])
 				}
 			}
-			a.staysOutUnasked("this node's database was replaced", "up to record 5 of generation 1", "discard flag")
-			plan, err := a.reanchorsAs(false, false, true)
+			unsaid := lost < 3
+			if unsaid {
+				_, err := a.reanchorsAs(false, false, true)
+				if !errors.Is(err, statelog.ErrReanchorRefused) {
+					w.fails("a goes past c, which may serve the log (%v), want it refused", err)
+				}
+				a.says(err.Error(), `"c" runs, and its row doesn't say whether it asks`, "upgrade it first", "force flag")
+			}
+			_, err := a.reanchorsAs(unsaid, false, false)
+			if !errors.Is(err, statelog.ErrReanchorRefused) {
+				w.fails("a goes on unasked (%v), want it refused", err)
+			}
+			a.says(err.Error(), "this node's database was replaced", "up to record 5 of generation 1", "discard flag")
+			plan, err := a.reanchorsAs(unsaid, false, true)
 			if err != nil || plan.Generation != 2 || plan.ReadBefore == nil || plan.ReadBefore.Seq != 5 {
 				w.fails("a goes on with %+v (%v), want generation 2 opened without record 5", plan, err)
 			}
