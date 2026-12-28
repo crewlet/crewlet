@@ -98,9 +98,10 @@ func (a *App) servedWhileDraining(r *http.Request, git auth.GitOp) bool {
 	// leaves as soon as the engine is back. Its lift is refused like any other write.
 	case r.Method+" "+path == emailapi.StopRoute:
 		return true
-	// Every other read starts nothing and is how an operator watches the drain.
+	// Every other read starts nothing and is how an operator watches the drain, one that is
+	// asked in a body among them.
 	default:
-		return auth.IsRead(r.Method)
+		return auth.IsRead(r.Method) || asksInABody(r.Method, path)
 	}
 }
 

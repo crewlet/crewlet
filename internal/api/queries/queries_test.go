@@ -341,6 +341,9 @@ func TestEveryQuestionDeclaresAPosture(t *testing.T) {
 		"seat_followups": "decided_by:" + string(authz.ActionSeatTrailRead),
 		// AND A PERSON'S OWN, every seat's working for them.
 		"followups_for_me": "decided_by:" + string(authz.ActionFollowUpsForMe),
+		// WHAT AN AGENT GOT AND SENT BY EMAIL, its leads' and administrators'.
+		"email_messages": "decided_by:" + string(authz.ActionEmailRead),
+		"email_message":  "decided_by:" + string(authz.ActionEmailRead),
 		// A SEAT'S BROWSER'S STATE, decided as a watch of it is.
 		"executor_browser": "decided_by:" + string(authz.ActionBrowserWatch),
 

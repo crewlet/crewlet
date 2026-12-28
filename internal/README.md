@@ -221,7 +221,7 @@
 | `api/setupapi` | `/setup`: connecting an integration from the dashboard, admin-only; it writes through `/secrets` and `PATCH /config`, never on its own. |
 | `api/trips` | The two pages of a person's trip to an app and back for an agent's account at a connected module. |
 | `api/llmapi` | The model routes Settings › Models writes through: a credential tested before it is stored, model checks run on the node's own time, retries, host-login checks and Codex device sign-ins, each audited |
-| `api/emailapi` | The stop of agents' email: `PUT` stops it on every node with a reason, `DELETE` lifts the very stop that was read, each audited |
+| `api/emailapi` | What an administrator does about agents' email: stops it everywhere and lifts that stop, and erases emails; and one email's original as a download |
 | `api/repoconfigapi` | Settings › Access's view of the repository configs seats trust: every seat's or one's, and a person's revoke at the version read, audited |
 | `api/mcpapi` | Settings › MCP & tools' own routes: the catalogue, a server's detail, restart, the tests, tool levels, write-only values and the OAuth sign-in, each guarded and audited |
 | `api/modulesapi` | The modules a company installed, and what one would ask for before it is: an address looked up, a file taken in. |

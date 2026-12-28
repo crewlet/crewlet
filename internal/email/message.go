@@ -8,7 +8,9 @@ import (
 	"fmt"
 	"io"
 	"slices"
+	"strings"
 	"time"
+	"unicode"
 
 	"github.com/google/uuid"
 
@@ -352,6 +354,9 @@ type Message struct {
 	// Tries is how often it was tried to deliver it, and Rewrites how often its agent
 	// was asked for other words.
 	Tries, Rewrites int
+	// Size is how many bytes of its file are its own: all of them, or its part where the
+	// rows of one email to several agents have one file between them.
+	Size int64
 	// At is when it came or was written. Due is when somebody has to look at it again,
 	// and zero for one that is at rest. AnswerBy is when whoever wrote it has to have
 	// heard something, and zero once nobody waits for that.
@@ -488,6 +493,9 @@ type Filter struct {
 	BeforeID uuid.UUID
 	// Largest puts the ones that take the most space first. Such a list has no next page.
 	Largest bool
+	// UpToDate has a list hold what another server took a moment ago too, or fail. It costs a
+	// record of the log, so it is for whoever goes by the answer, not for a screen.
+	UpToDate bool
 }
 
 // Used is how much of one limit is used up in one window.
@@ -514,6 +522,28 @@ var refSigns = base32.NewEncoding("0123456789ABCDEFGHJKMNPQRSTVWXYZ").WithPaddin
 // when the email came.
 func Ref(id uuid.UUID) string {
 	sum := sha256.Sum256(id[:])
-	signs := refSigns.EncodeToString(sum[:5])
-	return signs[:4] + "-" + signs[4:]
+	return grouped(refSigns.EncodeToString(sum[:5]))
+}
+
+func grouped(signs string) string { return signs[:4] + "-" + signs[4:] }
+
+// ParseRef is a [Ref] as somebody read it out or typed it: in small letters, with spaces or
+// without its dash, and with the letters that Crockford's alphabet leaves out for the digits
+// they look like. ok is false for what is none.
+func ParseRef(said string) (ref string, ok bool) {
+	signs := strings.Map(func(r rune) rune {
+		switch {
+		case r == '-' || unicode.IsSpace(r):
+			return -1
+		case r == 'O':
+			return '0'
+		case r == 'I' || r == 'L':
+			return '1'
+		}
+		return r
+	}, strings.ToUpper(said))
+	if _, err := refSigns.DecodeString(signs); err != nil || len(signs) != 8 {
+		return "", false
+	}
+	return grouped(signs), true
 }
