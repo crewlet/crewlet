@@ -2,6 +2,7 @@ package jetstream
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
@@ -10,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nats-io/nats-server/v2/server"
 	"github.com/nats-io/nats.go/jetstream"
 	"golang.org/x/sync/errgroup"
 
@@ -52,11 +54,12 @@ type FleetStream struct {
 	Moving bool
 	// Refilling is whether it has the latter's mark.
 	Refilling bool
-	// On are the members that have a copy or are to be given one, by raft peer id. Of the others than its leader,
-	// Behind are those that run and lack some of it, by name, and Away those that don't run. Lacks is how many
-	// messages the former have still to be given between them.
-	On, Behind, Away []string
-	Lacks            uint64
+	// On are the members that have a copy or are to be given one, by raft peer id, the leader first, and Leave those of
+	// them that give theirs up once enough others have it. Of the others than its leader, Behind are those that run and
+	// lack some of it, by name, and Away those that don't run. Lacks is how many messages the former have still to be given
+	// between them.
+	On, Leave, Behind, Away []string
+	Lacks                   uint64
 	// Age is how long it keeps what it holds, 0 for as long as it is wanted.
 	Age time.Duration
 	// Last is the newest message it has held, Bytes what one copy takes, and MaxBytes the most that one may, 0 for
@@ -156,6 +159,12 @@ func fleetStreamOf(info *jetstream.StreamInfo) FleetStream {
 	}
 	if to := info.Cluster.Desired; to != nil {
 		s.Moving, s.Placed = true, max(s.Placed, len(to.Replicas))
+		for _, id := range s.On {
+			stays := func(member *jetstream.DesiredPeerInfo) bool { return member.Peer == id }
+			if len(to.Replicas) > 0 && !slices.ContainsFunc(to.Replicas, stays) { // Else they are still being picked.
+				s.Leave = append(s.Leave, id)
+			}
+		}
 		for _, member := range to.Replicas {
 			if slices.Contains(s.On, member.Peer) {
 				continue
@@ -229,6 +238,59 @@ func (q *Queue) SetStreamSure(ctx context.Context, name string, copies int, left
 	})
 	if err != nil {
 		return fmt.Errorf("jetstream: count %d copies of %s: %w", copies, name, err)
+	}
+	return nil
+}
+
+// ErrNowhereElse is a copy that none of the broker's other servers can be given.
+var ErrNowhereElse = errors.New("none of the broker's other servers can take it")
+
+// MoveCopy has the broker give the copy that the server with the raft peer id keeps of the stream called name to another
+// one, of its own choice, and answers once that has begun: [FleetStream.Leave] tells of it until it is done. THE OLD COPY
+// GOES LAST: the broker keeps it until most of those that are to stay hold all of the stream, and its consumers have moved.
+// One that is moving already answers [ErrNowhereElse] as well, so whoever asks twice goes by the stream.
+//
+// WHETHER THE OTHERS HAVE THE ROOM IS THE CALLER'S TO ASK, as it is for another copy ([Queue.SetStreamCopies]). Asked of
+// the stream and never of the server, which the broker takes too: that lets go of a copy nobody else can be given, and has
+// the server take none of that stream again, somebody having thought better of it or not.
+func (q *Queue) MoveCopy(ctx context.Context, name, peer string) error {
+	err := q.provisioning().Write(ctx, func(ctx context.Context) error { return q.askToMove(ctx, name, peer) }, nil)
+	var said *server.ApiError
+	if errors.As(err, &said) {
+		switch {
+		case server.IsNatsErr(said, server.JSClusterPeerNotMemberErr, server.JSStreamNotFoundErr):
+			return nil // It has none any more.
+		case server.IsNatsErr(said, server.JSPeerRemapErr):
+			err = ErrNowhereElse
+		}
+	}
+	if err != nil {
+		return fmt.Errorf("jetstream: move the copy of %s off the server %s: %w", name, peer, err)
+	}
+	return nil
+}
+
+// askToMove is one request of [Queue.MoveCopy], which the client has no call for.
+func (q *Queue) askToMove(ctx context.Context, name, peer string) error {
+	//metaterm:bound asked by MoveCopy, through jsprovision.Timing.Write
+	subject, err := q.API().Subject(fmt.Sprintf(server.JSApiStreamEvacuatePeerT, name))
+	if err != nil {
+		return err
+	}
+	body, err := json.Marshal(server.JSApiStreamEvacuatePeerRequest{Peer: peer})
+	if err != nil {
+		return err
+	}
+	reply, err := q.nc.RequestWithContext(ctx, subject, body)
+	if err != nil {
+		return err
+	}
+	var answer server.JSApiStreamEvacuatePeerResponse
+	if err = json.Unmarshal(reply.Data, &answer); err != nil {
+		return fmt.Errorf("decode the broker's answer: %w", err)
+	}
+	if answer.Error != nil {
+		return jsapi.ClientError(answer.Error)
 	}
 	return nil
 }
