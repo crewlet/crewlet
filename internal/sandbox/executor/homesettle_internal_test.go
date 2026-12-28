@@ -1251,6 +1251,207 @@ func TestWhatIsTakenOutAfterAKillIsNeverBackUnsaid(t *testing.T) {
 	}
 }
 
+// WHAT WAS SAVED OVER THE LINK AND TAKEN OUT OF THE LINKED FILE AGAIN STAYS OUT, or it is back and the file as they saved
+// it stands beside, named: as the end goes on, or after it was killed anywhere, the file given back whole and the launch's
+// record not gone yet among it, and whether they saved in the file or in its place. The note helper is the real one.
+//
+// Mutation, red: hold the file to the launch once it was given back whole.
+func TestWhatIsTakenOutOfTheLinkedFileAgainStaysOut(t *testing.T) {
+	t.Parallel()
+	helper, err := noteHelperBinary(helperbuild.Platform{OS: runtime.GOOS, Arch: runtime.GOARCH})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const model, behind = "model = \"own\"\n", "\n[mcp_servers.home]\ncommand = \"home-mcp\"\n"
+	const own = model + behind
+	const table = "\n[mcp_servers.crewlet]\nurl = \"http://127.0.0.1:4100/mcp/crewlet_rt1.0123456789abcdef.c2VhdA\"\n"
+	shells := [][]string{{"dash"}, {"bash"}, {"busybox", "sh"}, {"mksh"}}
+	for n, name := range []string{"in its place", "in it", "in its place, the line last", "in it, the line last"} {
+		for m, killed := range []bool{true, false} {
+			t.Run(name+map[bool]string{true: ", the end killed"}[killed], func(t *testing.T) {
+				t.Parallel()
+				h, s, launch := heldCodex(t, shells[(n+m)%len(shells)], helper, true, own, own+table)
+				if code, said := h.runs(launch); code != 0 {
+					t.Fatalf("the launch exited %d saying %q", code, said)
+				}
+				theirs := model + "sandbox_mode = \"mine\"\n" + behind
+				if strings.HasSuffix(name, "last") {
+					theirs = own + "[mcp_servers.mine]\ncommand = \"mine\"\n"
+				}
+				h.savedOver(s.live, theirs+table)
+				save := "grep -v mine " + h.target + " > " + h.root + "/edited; if ! cmp -s " + h.root + "/edited " + h.target + "; then : > " + h.root + "/met; "
+				if strings.HasPrefix(name, "in its") {
+					save += "mv -f " + h.root + "/edited " + h.target + "; fi"
+				} else {
+					save += "cat " + h.root + "/edited > " + h.target + "; fi"
+				}
+				met, out := 0, 0
+				judge := func(at string, said string) {
+					t.Helper()
+					if _, err := os.Stat(h.root + "/met"); err != nil {
+						return // the file had not been given the line yet
+					}
+					met++
+					code, last := h.runs("che=1 chl=1; " + s.putBack())
+					said += last
+					got, beside := readAt(h.target), false
+					for kept, at := range h.kept() {
+						beside = beside || strings.HasPrefix(kept, model) && !strings.Contains(kept, "mine") && strings.Contains(said, at)
+					}
+					if !strings.Contains(got, "mine") {
+						out++
+					} else if !beside {
+						t.Errorf("%s, it is back, and no word is said of the save", at)
+					}
+					if code != 0 || !strings.HasPrefix(got, model) || !strings.Contains(got, strings.TrimSpace(behind)) || strings.Contains(got, "crewlet_rt1") {
+						t.Errorf("%s, the clear exited %d saying %q, the file reading %q", at, code, said, got)
+					}
+				}
+				if killed {
+					finished := map[string]bool{}
+					for _, step := range h.steps(s.putBack()) {
+						h.do(os.RemoveAll(h.root))
+						h.do(os.Rename(step.tree, h.root))
+						left := h.asLeft()
+						if finished[left] {
+							continue
+						}
+						finished[left] = true
+						h.do(os.RemoveAll(h.target + heldShared + ".lock"))
+						h.do(os.RemoveAll(s.live + heldShared + ".lock"))
+						h.do(exec.CommandContext(t.Context(), "sh", "-c", save).Run()) //nolint:gosec // the test's own files
+						judge(fmt.Sprintf("killed as program %d started, %s", step.n, step.program), "")
+					}
+				} else {
+					anew := h.startsAnew()
+					for at, started := 1+n, 1+n; at <= started; at += 4 {
+						anew()
+						var said [2]string
+						_, said, started = whileAt(t, h.argv, at, s.putBack(), save, false)
+						judge(fmt.Sprintf("saved as program %d of %d started", at, started), said[0])
+					}
+				}
+				if t.Logf("taken out %d times, it stayed out %d", met, out); met < 5 || !strings.HasSuffix(name, "last") && out < met/2 {
+					t.Error("it was there too few times to show anything, or stayed out too seldom")
+				}
+			})
+		}
+	}
+}
+
+// AND WITH A SECOND RUN AT WORK on the same linked file, by a link of its own: the first's end, killed anywhere too, takes
+// its own server out and leaves the second's, whose end takes that out. The line saved over the first's link comes into the
+// file with the last end, the first's record long gone: taken out there again, it stays out or is said and kept. The note
+// helper is the real one.
+//
+// Mutation, red: hold the file to the launch once it was given back whole.
+func TestWhatIsTakenOutStaysOutBesideARunAtWork(t *testing.T) {
+	t.Parallel()
+	helper, err := noteHelperBinary(helperbuild.Platform{OS: runtime.GOOS, Arch: runtime.GOARCH})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const model, behind = "model = \"own\"\n", "\n[mcp_servers.home]\ncommand = \"home-mcp\"\n"
+	const own, first, second = model + behind, "crewlet_rt1.0123456789abcdef.c2VhdA", "crewlet_rt1.fedcba9876543210.c2VhdA"
+	table := func(token string) string {
+		return "\n[mcp_servers.crewlet]\nurl = \"http://127.0.0.1:4100/mcp/" + token + "\"\n"
+	}
+	shells := [][]string{{"dash"}, {"bash"}, {"busybox", "sh"}, {"mksh"}}
+	for n := range 2 * len(shells) {
+		for _, killed := range []bool{true, false} {
+			last, argv := n >= len(shells), shells[n%len(shells)]
+			t.Run(map[bool]string{false: "the first's end, ", true: "the last end, "}[last]+argv[0]+map[bool]string{true: ", killed"}[killed], func(t *testing.T) {
+				t.Parallel()
+				h, s, launch := heldCodex(t, argv, helper, true, own, own+table(first))
+				h.holds = h.target
+				must := func(cmd string) string {
+					t.Helper()
+					code, said := h.runs(cmd)
+					if code != 0 {
+						t.Fatalf("it exited %d saying %q", code, said)
+					}
+					return said
+				}
+				must(launch)
+				two := h.settingsOf("two", h.root+"/holds/two/config.toml")
+				two.harness, two.helper, two.live = s.harness, s.helper, h.root+"/two/config.toml"
+				linkTo(t, "../dotfiles/config.toml", two.live)
+				must(holdHomeShell(two.live, two.held, two.box, two.settle()))
+				p := Paths{Home: h.root + "/two", Box: "two"}
+				putAt(t, p.LaunchedSettings(), own+table(second))
+				must(launchedStands(two, p) + "ownhome")
+				if got := readAt(h.target); !strings.Contains(got, second) {
+					t.Fatalf("the second launch left %q", got)
+				}
+				h.savedOver(s.live, model+"sandbox_mode = \"mine\"\n"+behind+table(first))
+				save := "grep -v mine " + h.target + " > " + h.root + "/edited; if ! cmp -s " + h.root + "/edited " + h.target + "; then : > " + h.root + "/met; mv -f " + h.root + "/edited " + h.target + "; fi"
+				met, out, end := 0, 0, s
+				firstOver := func(at, said string) string {
+					t.Helper()
+					said += must("che=1 chl=1; " + s.putBack())
+					if got := readAt(h.target); !strings.Contains(got, second) || strings.Contains(got, first) || strings.Contains(got, "mine") {
+						t.Errorf("%s, the file reads %q beside the second run at work, want its server alone; said %q", at, got, said)
+					}
+					return said
+				}
+				if last {
+					firstOver("the first over", "")
+					end = two
+				}
+				judge := func(at, said string) {
+					t.Helper()
+					if !last {
+						said = firstOver(at, said)
+					}
+					said += must("che=1 chl=1; " + two.putBack())
+					got, beside := readAt(h.target), false
+					for kept, path := range h.kept() {
+						beside = beside || strings.HasPrefix(kept, model) && !strings.Contains(kept, "mine") && strings.Contains(said, path)
+					}
+					if !strings.HasPrefix(got, model) || !strings.Contains(got, strings.TrimSpace(behind)) || strings.Contains(got, "crewlet_rt1") {
+						t.Errorf("%s, both ended, the file reads %q; said %q", at, got, said)
+					}
+					if _, err := os.Stat(h.root + "/met"); err != nil {
+						return // the file had not been given the line yet
+					}
+					if met++; !strings.Contains(got, "mine") {
+						out++
+					} else if !beside {
+						t.Errorf("%s, the line is back, and no word is said of the save: %q", at, said)
+					}
+				}
+				if killed {
+					finished := map[string]bool{}
+					for _, step := range h.steps(end.putBack()) {
+						h.do(os.RemoveAll(h.root))
+						h.do(os.Rename(step.tree, h.root))
+						left := h.asLeft()
+						if finished[left] {
+							continue
+						}
+						finished[left] = true
+						h.do(os.RemoveAll(h.target + heldShared + ".lock"))
+						h.do(os.RemoveAll(end.live + heldShared + ".lock"))
+						h.do(exec.CommandContext(t.Context(), "sh", "-c", save).Run()) //nolint:gosec // the test's own files
+						judge(fmt.Sprintf("killed as program %d started, %s", step.n, step.program), "")
+					}
+				} else {
+					anew := h.startsAnew()
+					for at, started := 1+n%4, 1+n%4; at <= started; at += 4 {
+						anew()
+						var said [2]string
+						_, said, started = whileAt(t, h.argv, at, end.putBack(), save, false)
+						judge(fmt.Sprintf("saved as program %d of %d started", at, started), said[0])
+					}
+				}
+				if t.Logf("taken out %d times, it stayed out %d", met, out); last != (met >= 3) || last && out == 0 {
+					t.Error("it was there too few times to show anything, or never stayed out, or was there before the last end")
+				}
+			})
+		}
+	}
+}
+
 // WHAT SOMEBODY ADDS TO A FILE A KILLED END LEFT HALF WRITTEN COSTS NOTHING OF THEIR OWN: whatever stands there as they add
 // it, the next clear leaves all they had before the run, and what they added too, or the file as they saved it beside, named.
 // An empty file they put in its place is said to be given back. The note helper is the real one.
