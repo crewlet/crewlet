@@ -447,6 +447,16 @@ func (a *App) mountReads(mux httpjson.Router) {
 	}
 }
 
+// asksInABody reports whether a request is a named read whose parameters come in its body.
+func asksInABody(method, path string) bool {
+	for _, route := range namedRoutes {
+		if route.body && route.method == method && route.pattern == path {
+			return true
+		}
+	}
+	return false
+}
+
 // overviewRoute is one of the reads served from the stream service.
 type overviewRoute struct {
 	pattern string
@@ -482,6 +492,12 @@ func (a *App) serveNamed(what string, path map[string]string, body bool) http.Ha
 	return func(w http.ResponseWriter, r *http.Request) {
 		params := queries.FromQuery(r.URL.Query())
 		if body {
+			// NEVER PASSED OVER: whoever narrows a question there gets the answer to a wider one.
+			if r.URL.RawQuery != "" {
+				httpjson.FailWith(w, http.StatusBadRequest, httpjson.CodeBadParams, map[string]string{
+					"detail": "this question is asked in the body alone: send every parameter there, and none in the URL"})
+				return
+			}
 			raw, err := httpjson.ReadBody(w, r, maxQuestionBody)
 			if err != nil {
 				httpjson.Refuse(w, err)
