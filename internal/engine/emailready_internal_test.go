@@ -1201,8 +1201,10 @@ func TestWhatOpensEmailsEndsWithTheNode(t *testing.T) {
 	t.Parallel()
 	for name, before := range map[string]bool{"one that was used": true, "one that never was": false} {
 		e := emailNode(coordmem.NewFleet(), "node-a", emailCompany(t, emailDoc))
-		if before && e.emailProcesses() != e.emailProcesses() {
-			t.Errorf("%s: a node has two", name)
+		if before {
+			if one := e.emailProcesses(); one != e.emailProcesses() {
+				t.Errorf("%s: a node has two", name)
+			}
 		}
 		e.stopEmail()
 		if _, err := e.emailProcesses().Greet(t.Context(), &net.TCPConn{}, "mx.example.com"); !errors.Is(err, mailserver.ErrClosed) {
