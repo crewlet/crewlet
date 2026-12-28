@@ -3066,7 +3066,7 @@ type budgetHost struct {
 	err  error
 }
 
-func (h budgetHost) GrowthBudget(context.Context) (jetstream.StorageBudget, error) {
+func (h budgetHost) GrowthBudget(context.Context, int) (jetstream.StorageBudget, error) {
 	return h.room, h.err
 }
 

@@ -72,7 +72,7 @@ type domainHost interface {
 	// update is checked by the metadata group's leader, not weighed against
 	// a member's own room as a create is. A capacity operation resizes an
 	// existing stream, so it is held to this one.
-	GrowthBudget(ctx context.Context) (jetstream.StorageBudget, error)
+	GrowthBudget(ctx context.Context, copies int) (jetstream.StorageBudget, error)
 
 	// DomainStreamCeiling is the ceiling a domain's stream already holds,
 	// and whether it exists. An existing log reserves what it holds, not

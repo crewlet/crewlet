@@ -142,7 +142,11 @@ func (e *Engine) growthRoom(ctx context.Context) jetstream.StorageBudget {
 	if host == nil {
 		return unstated
 	}
-	room, err := host.GrowthBudget(ctx)
+	copies := 0
+	if e.boot != nil {
+		copies = e.boot.Stream.Replicas
+	}
+	room, err := host.GrowthBudget(ctx, copies)
 	if err != nil {
 		log.WarnContext(ctx, "capacity_growth_room_unread", "error", err.Error(),
 			"detail", "a raise is not checked against the broker before the "+
