@@ -1852,6 +1852,31 @@
             "boolean",
             "null"
           ]
+        },
+        "signups": {
+          "description": "The sites an agent may sign up at with an email address: each by the domain its emails come from, such as tool.example.com. The agent asks for its address there with the sign_up_email tool, and only emails proven to come from that domain, or a name below it, reach the agent at it. At most 100. One that is taken out ends its addresses at once.",
+          "items": {
+            "type": [
+              "string",
+              "number",
+              "boolean",
+              "null"
+            ]
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "systems": {
+          "description": "The systems whose emails start a job: each writes to an address of its own that nobody can guess, which crewlet email status shows an administrator. At most 100. One that is taken out ends its address at once.",
+          "items": {
+            "$ref": "#/$defs/EmailSystem"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
         }
       },
       "type": [
@@ -1912,6 +1937,60 @@
           "description": "The most tokens the two checks together may spend per calendar window on the company clock: day, week and month, each optional. Absent = no ceiling of their own; the company's own budget still applies. A ceiling at or above the company's on a window that holds it is warned of, since the company's is reached first."
         }
       },
+      "type": [
+        "object",
+        "null"
+      ]
+    },
+    "EmailSystem": {
+      "additionalProperties": false,
+      "properties": {
+        "agent": {
+          "description": "The agent, by handle, that each of its emails wakes.",
+          "type": [
+            "string",
+            "number",
+            "boolean",
+            "null"
+          ]
+        },
+        "from": {
+          "description": "The domain the system writes from, such as billing.example.net: what stands behind the @ of its emails' From line. An email counts only where SPF or DKIM proves that domain, or a name below it. A mail service such as gmail.com is refused, since anybody can write from there.",
+          "maxLength": 253,
+          "type": [
+            "string",
+            "number",
+            "boolean",
+            "null"
+          ]
+        },
+        "name": {
+          "description": "What the system is called, such as Bills: the agent and an alarm read it. One line of at most 64 characters, and no other system's name. Its address is made of the name, so another name is another address.",
+          "maxLength": 64,
+          "type": [
+            "string",
+            "number",
+            "boolean",
+            "null"
+          ]
+        },
+        "task": {
+          "description": "The job that each of its emails starts, in your own words, such as: File this bill and tell Jane. The agent reads it above the email. At most 4000 characters. A credential is refused, and so is a ${VAR}, since nothing looks one up here.",
+          "maxLength": 4000,
+          "type": [
+            "string",
+            "number",
+            "boolean",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "name",
+        "from",
+        "agent",
+        "task"
+      ],
       "type": [
         "object",
         "null"
