@@ -116,15 +116,21 @@ func (l LostRead) said(stream string) string {
 		"that", l.By.said(), stream, l.Read, l.LogEnds)
 }
 
+// waysOn is what keeps more than a reanchor that gives the record up, for an operator who reads no further. THE BACKUP IS
+// NAMED because a node on its own takes no snapshot.
+const waysOn = "If you still have the replaced database, stop this node, put that one back and start it again, which loses " +
+	"nothing. If not, this node's own snapshot, its newest backup or another data node may hold more: look there before " +
+	"you give anything up (docs/guides/retention.md, \"A log that ends before what this node had read\")"
+
 // err is the refusal of every read and write while the question is open.
 func (l LostRead) err(stream string) error {
 	way := "re-anchor the stream (`crewlet retention reanchor -stream " + stream + "`), which says what goes for good"
 	if l.Unread != "" {
-		return fmt.Errorf("%w: %s. If you can repair that file, this node reads it by itself. Otherwise %s", ErrReadBefore, l.said(stream), way)
+		return fmt.Errorf("%w: %s. If you can repair that file, this node reads it by itself. If not, its newest backup or "+
+			"another data node may hold more. Otherwise %s", ErrReadBefore, l.said(stream), way)
 	}
-	return fmt.Errorf("%w: %s. Its database was replaced and the log came back from an older copy. If you still have the "+
-		"replaced database, stop this node, put that one back and start it again, which loses nothing. Otherwise %s",
-		ErrReadBefore, l.said(stream), way)
+	return fmt.Errorf("%w: %s. Its database was replaced, and the log came back from an older copy or was built anew. %s. "+
+		"Otherwise %s", ErrReadBefore, l.said(stream), waysOn, way)
 }
 
 // JudgeRead is what this node had read by known that db's rows and the log lack, nil for nothing. db's rows hold stream

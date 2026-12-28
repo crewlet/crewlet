@@ -181,9 +181,8 @@ var stopWords = map[StopCause][2]string{
 		reanchorOnOne + "`crewlet retention reanchor -stream %s`"},
 	StopDiverged: {"the broker was restored from a copy older than this node's rows and written to since",
 		reanchorOnOne + "`crewlet retention reanchor -stream %s`. Or replace this node's rows with a peer's"},
-	StopReadBefore: {"{why}", "If you still have the database that was replaced, stop this node, put that one back and " +
-		"start it again, which loses nothing. Otherwise run `crewlet retention reanchor -stream %s` here: it says " +
-		"what each way on keeps, and what it gives up for good"},
+	StopReadBefore: {"{why}", waysOn + ". Otherwise run `crewlet retention reanchor -stream %s` here: it says " +
+		"whether this node's own snapshot holds more, and what it gives up for good"},
 	StopPassed: {"the log was re-anchored past this node's rows, by a node since evicted or by a reanchor " +
 		"of this node's own that did not finish, so there is no snapshot to adopt",
 		"Re-anchor it: `crewlet retention reanchor -stream %s`, which also finishes one that stopped part-way"},

@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"errors"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -128,6 +129,20 @@ func TestAnEmptyLogIsNeverAskedAbout(t *testing.T) {
 	stood := KnownRead{By: WitnessNode, Stood: coord.StoodIn{StreamCreatedAt: atHour(-1), Seq: 3, StoredAt: atHour(3)}}
 	if lost, err := JudgeRead(t.Context(), estate, stoodLog{}, "PROBE", atHour(0), 1, 0, stood, bad); err != nil || lost == nil {
 		t.Fatalf("of a log that it had read, and that was built anew, it asks %+v (%v)", lost, err)
+	}
+}
+
+// WHOEVER READS THE REFUSAL AND NO FURTHER still learns of all that may hold more, before the way that gives it up.
+func TestTheRefusalNamesWhatMayHoldMoreBeforeTheReanchor(t *testing.T) {
+	t.Parallel()
+	read := LostRead{Read: HeldRecord{Seq: 9}, By: WitnessNode, LogEnds: 4}
+	halt := Halt{Cause: StopReadBefore, At: Position{Stream: "PROBE"}, Why: read.said("PROBE")}
+	for name, said := range map[string]string{"the refusal": read.err("PROBE").Error(), "the alarm": halt.said(),
+		"no witness can be read": LostRead{By: WitnessSnapshot, Unread: "cut short"}.err("PROBE").Error()} {
+		backup, node := strings.Index(said, "newest backup"), strings.Index(said, "another data node")
+		if way := strings.Index(said, "retention reanchor"); backup < 0 || node < 0 || way < max(backup, node) {
+			t.Errorf("%s says %q, want a backup and another data node before the reanchor", name, said)
+		}
 	}
 }
 

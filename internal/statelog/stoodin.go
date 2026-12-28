@@ -138,7 +138,8 @@ func (in ReanchorInputs) losing(refusal error) error {
 			return refusal
 		}
 		return joined(refusal, fmt.Sprintf("this node came up with no rows of %s, and %s, which may say how far it had read, "+
-			"can't be read (%s). If you can repair that file, this node reads it by itself. Otherwise re-run with the discard flag, which "+
+			"can't be read (%s). If you can repair that file, this node reads it by itself. If not, its newest backup or another data "+
+			"node may hold more, so look there first. Otherwise re-run with the discard flag, which "+
 			"follows the log as it is and gives up for good what else this node may have read", in.Stream,
 			in.ReadBy.said(), in.ReadUnread))
 	}
@@ -160,7 +161,8 @@ func (in ReanchorInputs) losing(refusal error) error {
 	}
 	say := fmt.Sprintf("this node's database was replaced. By %s it had read %s up to %s. "+
 		"%s. If you still have the replaced database, stop this node, put "+
-		"that one back and start it again, which loses nothing.%s%s Otherwise re-run with the discard flag, which gives "+
+		"that one back and start it again, which loses nothing. If you don't, this node's newest backup or another data "+
+		"node may hold more, so look there first.%s%s Otherwise re-run with the discard flag, which gives "+
 		"up for good what those rows don't hold of it", cmp.Or(in.ReadBy, WitnessRegister).said(), which, *in.ReadBefore, gone, held, in.lostAsWell())
 	return joined(refusal, say)
 }
