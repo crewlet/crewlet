@@ -40,7 +40,7 @@ export const EMAIL_ADDRESS_TEST = "address";
 export type EmailAnswer = "yes" | "no" | "cant_tell";
 
 /** How a mail server's door stands (`coord.MailState`). */
-export type EmailDoor = "off" | "shut" | "open";
+type EmailDoor = "off" | "shut" | "open";
 
 /**
  * The two reasons for having no email that the page has a control for. It draws every other
@@ -75,7 +75,7 @@ export interface EmailStatusAnswer {
 }
 
 /** One reason why there is no email. */
-export interface EmailOff {
+interface EmailOff {
   why: string;
   said: string;
   do?: string;

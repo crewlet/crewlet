@@ -345,6 +345,10 @@ const NOT_A_DRAFT: Readonly<Record<string, string>> = {
     "modal: the name of a second connection to a module's app, in its dialog",
   "routes/settings/integrations/SshServers.tsx":
     "modal: an SSH server's fields and host keys, in its Add a server and Edit dialog",
+  "routes/settings/integrations/email/EmailSheet.tsx":
+    "modal: one part of the settings of agents' email, in its side sheet",
+  "routes/settings/integrations/email/dialogs.tsx":
+    "modal: why email is stopped, in the Stop email dialog",
   "components/SettingEditor.tsx":
     "saved per change: one setting's value, in the panel its pencil opens, written by that " +
     "panel's own Save",

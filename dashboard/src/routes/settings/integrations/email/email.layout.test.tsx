@@ -14,6 +14,7 @@ import {
   ENTRIES,
   OFF,
   OPEN,
+  refusal,
   SPENT,
   STOPPED,
   UNSET,
@@ -23,9 +24,18 @@ import {
 function open(status: EmailStatusAnswer) {
   const company = companyWith(status === UNSET ? undefined : EMAIL_SETTINGS);
   stubEngine((call) =>
-    call.path === "/config"
-      ? engineAnswer(company, 200, { ETag: '"r1"' })
-      : engineAnswer({ tools: [], modules: [], external_url: null }, 200),
+    call.path.includes("dry_run")
+      ? engineAnswer(
+          refusal([
+            "providers.llm.big.run_in",
+            "conflict",
+            "providers.llm.big.run_in: conflicting settings: email can't be on while the commands of an agent run on the engine's own machine, and `big` says `direct`",
+          ]),
+          400,
+        )
+      : call.path === "/config"
+        ? engineAnswer(company, 200, { ETag: '"r1"' })
+        : engineAnswer({ tools: [], modules: [], external_url: null }, 200),
   );
   mountSettings(
     <Integrations kind="email" />,
@@ -102,6 +112,19 @@ describe.each(SIZES)("at %ipx in %s", (width, theme) => {
     )!;
     await waitFor(() => expect(asked.querySelector("label, p")).toBeTruthy());
     expect(overflowing(asked)).toEqual([]);
+  });
+
+  test("what keeps email off is listed with the way to it, and runs out nowhere", async () => {
+    await page.viewport(width, 1000);
+    document.documentElement.setAttribute("data-theme", theme);
+    open(OFF);
+    fireEvent.click(await screen.findByRole("button", { name: "Turn on email" }));
+    const way = await screen.findByRole("link", { name: "Open the model big" });
+    const listed = way.closest(".crewlet-callout")!;
+    expect(listed.textContent).toContain(
+      "the commands of an agent run on the engine's own machine",
+    );
+    expect(overflowing(listed)).toEqual([]);
   });
 
   test("the key of an entry is drawn whole, in as many lines as it takes", async () => {

@@ -295,3 +295,10 @@ export const SPENT: EmailStatusAnswer = {
     budget("sent", 100, 100, { agent: "maya", setting: "seat_budget.sent.day" }),
   ],
 };
+
+/** The body of a dry run that refuses a change, one problem each. */
+export const refusal = (...problems: [path: string, kind: string, words: string][]) => ({
+  error: "validation_error",
+  detail: "the settings are refused",
+  problems: problems.map(([path, kind, words]) => ({ path, segments: null, kind, message: words })),
+});
