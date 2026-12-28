@@ -117,10 +117,12 @@ func (l LostRead) said(stream string) string {
 }
 
 // waysOn is what keeps more than a reanchor that gives the record up, for an operator who reads no further. THE BACKUP IS
-// NAMED because a node on its own takes no snapshot.
+// NAMED because a node on its own takes no snapshot, and THE COPY because a start by hand, which nothing refuses, can cut
+// down the last whole copy of a stream that the node's broker writes no more.
 const waysOn = "If you still have the replaced database, stop this node, put that one back and start it again, which loses " +
-	"nothing. If not, this node's own snapshot, its newest backup or another data node may hold more: look there before " +
-	"you give anything up (docs/guides/retention.md, \"A log that ends before what this node had read\")"
+	"nothing; where this node raises stream_writes_stopped as well, copy its stream.store_dir before that start. If not, " +
+	"this node's own snapshot, its newest backup or another data node may hold more: look there before you give " +
+	"anything up (docs/guides/retention.md, \"A log that ends before what this node had read\")"
 
 // err is the refusal of every read and write while the question is open.
 func (l LostRead) err(stream string) error {
