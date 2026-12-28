@@ -151,6 +151,7 @@ var (
 	saidLater      = smtptalk.Result{Outcome: smtptalk.Later, Step: smtptalk.StepRcpt, Code: 451, Enhanced: "4.7.1", Text: "Greylisted, come again"}
 	saidLaterAtEnd = smtptalk.Result{Outcome: smtptalk.Later, Step: smtptalk.StepMessage, Code: 451, Text: "no room"}
 	saidNoSuch     = smtptalk.Result{Outcome: smtptalk.Refused, Step: smtptalk.StepRcpt, Code: 550, Enhanced: "5.1.1", Text: "No such user"}
+	saidNever      = smtptalk.Result{Outcome: smtptalk.Refused, Step: smtptalk.StepMessage, Code: 554, Enhanced: "5.7.1", Text: "Not here"}
 	saidNothing    = smtptalk.Result{Outcome: smtptalk.Unsure, Step: smtptalk.StepMessage}
 )
 
@@ -375,7 +376,7 @@ func (m *mortal) Body(ctx context.Context, id uuid.UUID) (email.Body, error) {
 }
 
 func (m *mortal) Claim(ctx context.Context, id uuid.UUID, by string) (got email.Message, err error) {
-	err = m.write(book.VerbClaim, id, by, func() (err error) {
+	err = m.write(ctx, book.VerbClaim, id, by, func() (err error) {
 		got, err = m.Book.Claim(ctx, id, by)
 		return err
 	})
@@ -383,21 +384,23 @@ func (m *mortal) Claim(ctx context.Context, id uuid.UUID, by string) (got email.
 }
 
 func (m *mortal) Ahead(ctx context.Context, id uuid.UUID, by string) error {
-	return m.write(book.VerbAhead, id, by, func() error { return m.Book.Ahead(ctx, id, by) })
+	return m.write(ctx, book.VerbAhead, id, by, func() error { return m.Book.Ahead(ctx, id, by) })
 }
 
 func (m *mortal) End(ctx context.Context, id uuid.UUID, by string, o email.Outcome) error {
-	return m.write(book.VerbEnd, id, by, func() error { return m.Book.End(ctx, id, by, o) })
+	return m.write(ctx, book.VerbEnd, id, by, func() error { return m.Book.End(ctx, id, by, o) })
 }
 
 // write is one change, with nobody else at the book.
-func (m *mortal) write(verb book.Verb, id uuid.UUID, by string, write func() error) error {
+func (m *mortal) write(ctx context.Context, verb book.Verb, id uuid.UUID, by string, write func() error) error {
 	c := m.bookChanges
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	switch {
 	case !m.life.lives():
 		return errKilled
+	case ctx.Err() != nil:
+		return ctx.Err()
 	case c.away:
 		return errors.New("the log is away")
 	}
@@ -1601,6 +1604,17 @@ func TestAChangedAddressHoldsBackOnlySending(t *testing.T) {
 			t.Errorf("minutes after its address fits again the answer arrived %d times", n)
 		}
 
+		goesOn := w.outside.hangs(w.outside.before, "client-2.example")
+		id, words := w.toDana("client-2.example")
+		synctest.Wait()
+		w.address.says(coord.MailNo)
+		time.Sleep(emailEvery / 2)
+		a.e.askEmailTest(t.Context(), a.e.email.tests[1])
+		goesOn()
+		if m := a.message(id); w.outside.has(words) != 0 || m.State != email.StateWaiting || m.Tries != 1 {
+			t.Errorf("as the address changed before its last bytes an email arrived %d times and is %q after %d tries", w.outside.has(words), m.State, m.Tries)
+		}
+
 		w.address.says(coord.MailNo)
 		w.sleeps(emailAgain)
 		w.address = &scriptedTest{answer: coord.MailYes}
@@ -1729,21 +1743,75 @@ func TestAClaimIsWorkedForWhatItIs(t *testing.T) {
 	})
 }
 
-// WHAT CAN NEVER LEAVE IS NOT TRIED FOR DAYS, and its agent hears that the fault is neither
-// theirs nor its own.
+// WHAT CAN NEVER ARRIVE IS NOT TRIED FOR DAYS, and its agent hears why: that nobody has the
+// address, which it may put right, or that the email could not be sent at all, where the fault is
+// neither theirs nor its own.
 //
-// Mutation: take what nobody can send for a server that is away.
-func TestWhatCanNeverLeaveIsNotTriedAgain(t *testing.T) {
+// Mutation: take what nobody can send for a server that is away, or an address that nobody has
+// for one that says no this once.
+func TestWhatCanNeverArriveIsNotTriedAgain(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		said   smtptalk.Result
+		reason string
+		why    emailwake.Why
+	}{
+		"nobody can send it":          {cantLeave, book.ReasonUnfit, emailwake.WhyUnfit},
+		"nobody has the address":      {saidNoSuch, book.ReasonGone, emailwake.WhyAddress},
+		"their server wants it never": {saidNever, "554 5.7.1 (message) Not here", ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				w := wayOutOf(t, "node-a")
+				w.outside.answers(always(c.said))
+				id, _ := w.toDana("client-1.example")
+				if m := w.servers[0].message(id); m.State != email.StateUndelivered || m.Reason != c.reason || m.Tries != 1 {
+					t.Errorf("it is %q for %q after %d tries", m.State, m.Reason, m.Tries)
+				}
+				if woken, _ := w.servers[0].since(); len(woken) != 1 || woken[0].State != email.StateUndelivered || woken[0].Why != c.why {
+					t.Errorf("its agent is told %+v, want %q", woken, c.why)
+				}
+			})
+		})
+	}
+}
+
+// claimsAsEmailEnds is a book in which email goes off while a claim is written down.
+type claimsAsEmailEnds struct {
+	allEmails
+	off context.CancelFunc
+}
+
+func (b claimsAsEmailEnds) Claim(ctx context.Context, id uuid.UUID, by string) (email.Message, error) {
+	m, err := b.allEmails.Claim(ctx, id, by)
+	b.off()
+	if ctx.Err() != nil {
+		return email.Message{}, ctx.Err() // It stands, and whoever made it never hears so.
+	}
+	return m, err
+}
+
+// NO CLAIM IS LEFT BEHIND WHERE EMAIL GOES OFF AS IT IS MADE: the email is due at once, and does
+// not wait for the claim of nobody to run out.
+//
+// Mutation: make the claim in the time that ends with email.
+func TestNoClaimIsLeftBehindAsEmailEnds(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
-		w := wayOutOf(t, "node-a")
-		w.outside.answers(always(cantLeave))
-		id, _ := w.toDana("client-1.example")
-		if m := w.servers[0].message(id); m.State != email.StateUndelivered || m.Reason != book.ReasonUnfit || m.Tries != 1 {
-			t.Errorf("it is %q for %q after %d tries", m.State, m.Reason, m.Tries)
+		w := wayOutOf(t)
+		s := w.starts("node-a", func(e *Engine) { e.email.signing.key = nil }) // So that no lane is faster than the test.
+		id, words := w.toDana("client-1.example")
+		seen, e := s.message(id), s.e
+		if seen.State != email.StateWaiting || seen.Tries != 0 {
+			t.Fatalf("the email is %q after %d tries", seen.State, seen.Tries)
 		}
-		if woken, _ := w.servers[0].since(); len(woken) != 1 || woken[0].Why != emailwake.WhyUnfit {
-			t.Errorf("its agent is told %+v", woken)
+		ctx, off := context.WithCancel(t.Context())
+		if err := e.takeEmail(ctx, t.Context(), claimsAsEmailEnds{e.email.book, off}, e.email.road, seen); err != nil {
+			t.Errorf("a step that email's end broke off: %v", err)
+		}
+		if m := s.message(id); m.Tries != 1 || m.Due.After(w.shared.now()) || w.outside.has(words) != 0 {
+			t.Errorf("the email has %d claims, is due at %s, which is %s, and arrived %d times", m.Tries, m.Due, w.shared.now(), w.outside.has(words))
 		}
 	})
 }

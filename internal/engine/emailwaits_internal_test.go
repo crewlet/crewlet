@@ -97,6 +97,16 @@ func TestAnOperatorHearsWhatHoldsEmailUp(t *testing.T) {
 		w.sleeps(2 * emailEvery)
 		nothing("once the model can be asked again")
 
+		w.changes.goes(true)
+		w.toDana("client-1.example")
+		w.sleeps(32 * time.Minute)
+		if _, detail := s.reads(); !strings.Contains(detail, "ended so: the log is away.") {
+			t.Errorf("after half an hour in which every step failed: %q", detail)
+		}
+		w.changes.goes(false)
+		w.sleeps(2 * emailEvery)
+		nothing("once a step can be written down again")
+
 		goesOn := w.outside.hangs(w.outside.before, "client-1.example")
 		w.toDana("client-1.example")
 		w.toDana("client-1.example")
