@@ -36,7 +36,7 @@ import (
 // once and asks who does.
 type ModuleFollows interface {
 	FollowStore
-	Followers(ctx context.Context, backend, channel, thread string) (map[string]string, error)
+	Followers(ctx context.Context, backend, channel, thread string, at time.Time) (map[string]string, error)
 }
 
 // moduleChannel stands where a chat backend names a channel. What a module's
@@ -200,7 +200,7 @@ func (p *moduleParser) Parse(ctx context.Context, w types.RawWebhook, r *Registr
 		// woken would not be, and nobody would learn why.
 		return nil, &Deferral{Reason: DeferUnreadSetting, Err: unread}
 	}
-	if thread != "" && remembers(hook) {
+	if thread != "" && hook.WakesFollowers() {
 		p.remember(ctx, thread, reading, company, wakes)
 	}
 
@@ -274,7 +274,7 @@ func (p *moduleParser) elsewhere(ctx context.Context, wake uuid.UUID, address st
 // is quiet and the next one arrives, while waking everybody is a burst of
 // turns nothing takes back. Whom the event names is woken either way.
 func (p *moduleParser) followers(ctx context.Context, thread string) []deliver.Follower {
-	held, err := p.Follows.Followers(ctx, p.Connection, moduleChannel, thread)
+	held, err := p.Follows.Followers(ctx, p.Connection, moduleChannel, thread, p.Now())
 	if err != nil {
 		log.WarnContext(ctx, "module_followers_unread", "source", p.Connection, "error", err,
 			"detail", "the agents already in this conversation are not woken by this event")
@@ -289,14 +289,9 @@ func (p *moduleParser) followers(ctx context.Context, thread string) []deliver.F
 	return out
 }
 
-// remembers reports whether any of the module's events wakes those who are in
-// a conversation. For one with none, no record would ever be read.
-func remembers(hook *module.Webhook) bool {
-	return names(hook, func(a module.Audience) bool { return a.Followers })
-}
-
 // remember keeps who is in the conversation from here on: the agent that
-// acted, and each one an entry named.
+// acted, for as long as the event says ([module.Event.Follows]), and each one
+// an entry named.
 //
 // NAMED AND AWAITED IS THE STRONGER REASON ([keep]), and it alone makes a later
 // message one that waits for the agent. The one that acted has only spoken,
@@ -304,8 +299,9 @@ func remembers(hook *module.Webhook) bool {
 func (p *moduleParser) remember(ctx context.Context, thread string, reading deliver.Reading,
 	company deliver.Company, wakes []deliver.Wake) {
 
-	follow := func(handle string, reason FollowReason) {
-		_, err := p.Follows.Follow(ctx, p.Connection, handle, moduleChannel, thread, p.Now(),
+	now := p.Now()
+	follow := func(handle string, reason FollowReason, until time.Time) {
+		_, err := p.Follows.Follow(ctx, p.Connection, handle, moduleChannel, thread, now, until,
 			func(held string, following bool) string {
 				return string(keep(FollowReason(held), following, reason))
 			})
@@ -315,16 +311,16 @@ func (p *moduleParser) remember(ctx context.Context, thread string, reading deli
 		}
 	}
 	actor, acted := reading.Actor(company)
-	if acted {
-		follow(actor, FollowParticipated)
+	if span := reading.Event.Follows; acted && span > 0 {
+		follow(actor, FollowParticipated, now.Add(span))
 	}
 	for _, wake := range wakes {
 		switch {
 		case !wake.Joins || wake.Handle == actor:
 		case wake.Waits:
-			follow(wake.Handle, FollowMention)
+			follow(wake.Handle, FollowMention, time.Time{})
 		default:
-			follow(wake.Handle, FollowCollective)
+			follow(wake.Handle, FollowCollective, time.Time{})
 		}
 	}
 }

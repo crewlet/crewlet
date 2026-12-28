@@ -1453,8 +1453,8 @@ func (f *Fleet) DeleteIntegrationStatus(_ context.Context, kind string) error {
 // same record the real backend does: a test that asserted on a field the twin
 // silently dropped would pass against a backend that never stored it.
 type followEntry struct {
-	reason string
-	at     time.Time
+	reason    string
+	at, until time.Time
 }
 
 // followKey composes one follow's key, through the SAME grammar the real
@@ -1470,7 +1470,7 @@ func followKey(backend, handle, channel, thread string) string {
 // ONE MUTEX ACROSS THE READ, THE CHOICE AND THE WRITE, which is the property
 // the KV backend reaches by binding its write to the revision it read: no
 // other follow can land between what choose was shown and what is written.
-func (f *Fleet) Follow(_ context.Context, backend, handle, channel, thread string, at time.Time,
+func (f *Fleet) Follow(_ context.Context, backend, handle, channel, thread string, at, until time.Time,
 	choose func(held string, following bool) string) (string, error) {
 
 	if backend == "" || handle == "" || thread == "" {
@@ -1480,30 +1480,40 @@ func (f *Fleet) Follow(_ context.Context, backend, handle, channel, thread strin
 	defer f.mu.Unlock()
 	key := followKey(backend, handle, channel, thread)
 	held, following := f.follows[key]
+	if following && coord.FollowEnded(held.until, at) {
+		held, following = followEntry{}, false
+	}
+	if following {
+		until = coord.FollowUntil(held.until, until)
+	}
 	reason := choose(held.reason, following)
 	if err := coord.CheckFollowReason(reason); err != nil {
 		return "", err
 	}
-	f.follows[key] = followEntry{reason: reason, at: at.UTC()}
+	f.follows[key] = followEntry{reason: reason, at: at.UTC(), until: until.UTC()}
 	return reason, nil
 }
 
 // Following reports why a seat follows a thread, and whether it does.
-func (f *Fleet) Following(_ context.Context, backend, handle, channel, thread string) (string, bool, error) {
+func (f *Fleet) Following(_ context.Context, backend, handle, channel, thread string,
+	at time.Time) (string, bool, error) {
+
 	if backend == "" || handle == "" || thread == "" {
 		return "", false, nil
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	entry, ok := f.follows[followKey(backend, handle, channel, thread)]
-	if !ok {
+	if !ok || coord.FollowEnded(entry.until, at) {
 		return "", false, nil
 	}
 	return entry.reason, true, nil
 }
 
 // Followers is every seat that follows a thread, by its reason.
-func (f *Fleet) Followers(_ context.Context, backend, channel, thread string) (map[string]string, error) {
+func (f *Fleet) Followers(_ context.Context, backend, channel, thread string,
+	at time.Time) (map[string]string, error) {
+
 	if backend == "" || channel == "" || thread == "" {
 		return nil, nil
 	}
@@ -1512,7 +1522,8 @@ func (f *Fleet) Followers(_ context.Context, backend, channel, thread string) (m
 	followers := map[string]string{}
 	for key, entry := range f.follows {
 		segments, ok := coord.DocumentSegments(key)
-		if ok && len(segments) == 5 && segments[1] == backend && segments[3] == channel && segments[4] == thread {
+		if ok && len(segments) == 5 && segments[1] == backend && segments[3] == channel && segments[4] == thread &&
+			!coord.FollowEnded(entry.until, at) {
 			followers[segments[2]] = entry.reason
 		}
 	}

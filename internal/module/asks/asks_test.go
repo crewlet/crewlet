@@ -219,7 +219,7 @@ func TestAnUpdateAsksOnlyForWhatIsNew(t *testing.T) {
 		"somebody it wakes":  {[]string{"      for: build.started_by.id\n", "      for: [build.started_by.id, build.owner.id]\n"}, []string{"A build you started failed"}, nil},
 		"another project":    {[]string{"{project: project.key, because", "{project: issue.team.key, because"}, []string{"An issue was opened or changed"}, nil},
 		"another space":      {[]string{"{space: page.space.key", "{space: page.home.key"}, []string{"A page changed"}, nil},
-		"nobody more":        {[]string{"        - {followers: true}\n", ""}, nil, nil},
+		"nobody more":        {[]string{"        - {followers: true}\n", "", "      follows: 168h\n", ""}, nil, nil},
 		"a tool's words":     {[]string{"Comment on an issue.", "Say something on an issue."}, nil, []string{"comment"}},
 		"a check":            {[]string{"  issue_state:", "  issue_status:"}, []string{"issue_status"}, nil},
 		"a check's words":    {[]string{"The state of an issue.", "What an issue has come to."}, nil, []string{"issue_state"}},

@@ -1874,10 +1874,12 @@ func FollowersFilter(backend, channel, thread string) string {
 // handle (ADR-0013); which reason is stronger is internal/notify's vocabulary.
 //
 // Retention is the bucket's age: every re-assert rewrites the record, so the
-// age is a last-activity stamp. Nothing else removes a follow.
+// age is a last-activity stamp. Nothing else removes a follow. One with an end of its
+// own ([FollowEnded]) is over then, though its record is still there; an assertion with
+// an earlier end, or a later one, leaves the later of the two ([FollowUntil]).
 type Follows interface {
-	// Follow records that a seat follows a thread, or refreshes the follow
-	// it has, and answers the reason the record holds afterwards.
+	// Follow records that a seat follows a thread until that time (zero: as long as
+	// the bucket keeps it), or refreshes the one it has, and answers the reason now held.
 	//
 	// The reason is chosen against the record it replaces: choose gets the
 	// reason held and whether a follow is held, and the write lands only on
@@ -1887,10 +1889,10 @@ type Follows interface {
 	//
 	// Every call writes, an unchanged reason included: the write moves the
 	// bucket's age, or an active thread's follow would expire.
-	Follow(ctx context.Context, backend, seat, channel, thread string, at time.Time,
+	Follow(ctx context.Context, backend, seat, channel, thread string, at, until time.Time,
 		choose func(held string, following bool) string) (string, error)
 
-	// Following reports why a seat follows a thread, and whether it does.
+	// Following reports why a seat follows a thread, and whether it does at this instant.
 	//
 	// THREE ANSWERS, not two. A reason and true is a follow; an empty
 	// reason and false is definitively not following; an error is UNKNOWN
@@ -1898,10 +1900,26 @@ type Follows interface {
 	// the third — internal/notify fails closed, because a missed thread
 	// reply is quiet and self-healing where a spurious wake is a burst of
 	// turns that cannot be taken back.
-	Following(ctx context.Context, backend, seat, channel, thread string) (string, bool, error)
+	Following(ctx context.Context, backend, seat, channel, thread string, at time.Time) (string, bool, error)
 
-	// Followers is every seat that follows a thread, and why: what a module's
+	// Followers is every seat that follows a thread at this instant, and why: what a module's
 	// event asks, which reaches the company once and not each seat. No
 	// channel or no thread is nobody. An error is UNKNOWN, as Following's is.
-	Followers(ctx context.Context, backend, channel, thread string) (map[string]string, error)
+	Followers(ctx context.Context, backend, channel, thread string, at time.Time) (map[string]string, error)
+}
+
+// FollowEnded reports whether a follow that lasts until then is over at this instant. A
+// zero until is one that only the bucket's age ends.
+func FollowEnded(until, at time.Time) bool { return !until.IsZero() && !at.Before(until) }
+
+// FollowUntil is when a follow ends that was held until the one instant and is asserted until
+// the other: the later of the two, and none where either has none.
+func FollowUntil(held, asserted time.Time) time.Time {
+	if held.IsZero() || asserted.IsZero() {
+		return time.Time{}
+	}
+	if held.After(asserted) {
+		return held
+	}
+	return asserted
 }

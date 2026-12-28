@@ -106,6 +106,9 @@ type reader struct {
 	addressed []at
 	proof     at
 
+	// following are the events that say for how long whoever acted follows.
+	following []at
+
 	// people is where the file says how the vendor knows a person, and spend which
 	// account the company limits.
 	people at

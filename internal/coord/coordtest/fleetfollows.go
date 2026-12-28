@@ -5,6 +5,9 @@ import (
 	"maps"
 	"slices"
 	"sync"
+	"time"
+
+	"github.com/crewlet/crewlet/internal/coord"
 )
 
 // ---- the chat thread-follows -------------------------------------------- //
@@ -13,7 +16,7 @@ import (
 // cases here are about what it does with a choice, not about which is right.
 func (h *fleetHarness) follow(backend, handle, channel, thread, reason string) {
 	h.t.Helper()
-	got, err := h.f.Follow(h.ctx, backend, handle, channel, thread, h.now(), overwrite(reason))
+	got, err := h.f.Follow(h.ctx, backend, handle, channel, thread, h.now(), time.Time{}, overwrite(reason))
 	if err != nil {
 		h.t.Fatalf("Follow(%s/%s/%s): %v", backend, handle, thread, err)
 	}
@@ -29,7 +32,7 @@ func overwrite(reason string) func(string, bool) string {
 
 func (h *fleetHarness) following(backend, handle, channel, thread string) (string, bool) {
 	h.t.Helper()
-	reason, ok, err := h.f.Following(h.ctx, backend, handle, channel, thread)
+	reason, ok, err := h.f.Following(h.ctx, backend, handle, channel, thread, h.now())
 	if err != nil {
 		h.t.Fatalf("Following(%s/%s/%s): %v", backend, handle, thread, err)
 	}
@@ -69,7 +72,7 @@ var followCases = []fleetCase{{
 		}
 		at := h.now()
 		for _, reason := range []string{"collective", "mention"} {
-			got, err := h.f.Follow(h.ctx, "slack", "agent-pm", "C1", "1700.1", at, record(reason))
+			got, err := h.f.Follow(h.ctx, "slack", "agent-pm", "C1", "1700.1", at, time.Time{}, record(reason))
 			if err != nil {
 				h.t.Fatalf("Follow: %v", err)
 			}
@@ -114,7 +117,7 @@ var followCases = []fleetCase{{
 			wg.Go(func() {
 				if i == 0 {
 					<-named
-					if _, err := node.Follow(h.ctx, "slack", "agent-swe", "C1", "busy", at, keep("mention")); err != nil {
+					if _, err := node.Follow(h.ctx, "slack", "agent-swe", "C1", "busy", at, time.Time{}, keep("mention")); err != nil {
 						h.t.Errorf("Follow(mention): %v", err)
 					}
 					return
@@ -126,7 +129,7 @@ var followCases = []fleetCase{{
 					if i == 1 && n == 2 {
 						name()
 					}
-					if _, err := node.Follow(h.ctx, "slack", "agent-swe", "C1", "busy", at, keep("collective")); err != nil {
+					if _, err := node.Follow(h.ctx, "slack", "agent-swe", "C1", "busy", at, time.Time{}, keep("collective")); err != nil {
 						h.t.Errorf("Follow(collective): %v", err)
 						return
 					}
@@ -180,7 +183,7 @@ var followCases = []fleetCase{{
 			{"slack", "", "t-1"},
 			{"slack", "agent-swe", ""},
 		} {
-			_, err := h.f.Follow(h.ctx, missing.backend, missing.handle, "C1", missing.thread, at, overwrite("mention"))
+			_, err := h.f.Follow(h.ctx, missing.backend, missing.handle, "C1", missing.thread, at, time.Time{}, overwrite("mention"))
 			if err == nil {
 				h.t.Errorf("a follow with backend=%q handle=%q thread=%q was accepted",
 					missing.backend, missing.handle, missing.thread)
@@ -192,7 +195,7 @@ var followCases = []fleetCase{{
 	// ordinary shape of a top-level message, where there is no thread.
 	name: "reading with no thread reports not following rather than failing",
 	fn: func(h *fleetHarness) {
-		reason, ok, err := h.f.Following(h.ctx, "slack", "agent-swe", "C1", "")
+		reason, ok, err := h.f.Following(h.ctx, "slack", "agent-swe", "C1", "", h.now())
 		if err != nil {
 			h.t.Fatalf("Following with no thread: %v", err)
 		}
@@ -215,7 +218,7 @@ var followCases = []fleetCase{{
 
 		read := func(backend, channel, thread string) map[string]string {
 			h.t.Helper()
-			got, err := h.f.Followers(h.ctx, backend, channel, thread)
+			got, err := h.f.Followers(h.ctx, backend, channel, thread, h.now())
 			if err != nil {
 				h.t.Fatalf("Followers(%q, %q, %q): %v", backend, channel, thread, err)
 			}
@@ -232,6 +235,60 @@ var followCases = []fleetCase{{
 			if got := read(none[0], none[1], none[2]); len(got) != 0 {
 				h.t.Errorf("the followers of %q are %v, want nobody", none, got)
 			}
+		}
+	},
+}, {
+	// A FOLLOW CAN SAY WHEN IT ENDS, for one that is shorter than the bucket keeps anybody.
+	// Its record outlives it, so every read and the choice of the next write are held to it.
+	name: "a follow that says when it ends is over then, and a longer one is never cut short",
+	fn: func(h *fleetHarness) {
+		start := h.now()
+		day := func(n int) time.Time { return start.Add(time.Duration(n) * 24 * time.Hour) }
+		var shown []string
+		follow := func(seat string, at, until time.Time) {
+			h.t.Helper()
+			_, err := h.f.Follow(h.ctx, "tracker", seat, "item", "7", at, until, func(held string, following bool) string {
+				shown = append(shown, fmt.Sprintf("%s/%v", held, following))
+				return "participated"
+			})
+			if err != nil {
+				h.t.Fatalf("Follow: %v", err)
+			}
+		}
+		wantAt := func(at time.Time, want ...string) {
+			h.t.Helper()
+			all, err := h.f.Followers(h.ctx, "tracker", "item", "7", at)
+			if err != nil {
+				h.t.Fatalf("Followers: %v", err)
+			}
+			if got := slices.Sorted(maps.Keys(all)); !slices.Equal(got, want) {
+				h.t.Errorf("on day %v the followers are %v, want %v", at.Sub(start).Hours()/24, got, want)
+			}
+			for _, seat := range []string{"always", "later", "week"} {
+				_, ok, err := h.f.Following(h.ctx, "tracker", seat, "item", "7", at)
+				if err != nil || ok != slices.Contains(want, seat) {
+					h.t.Errorf("on day %v %s follows: %v, %v", at.Sub(start).Hours()/24, seat, ok, err)
+				}
+			}
+		}
+		follow("week", day(0), day(7))
+		follow("later", day(0), day(30))
+		follow("later", day(1), day(8)) // An end before the one it has.
+		follow("always", day(0), time.Time{})
+		follow("always", day(1), day(8))
+		wantAt(day(7).Add(-time.Second), "always", "later", "week")
+		wantAt(day(7), "always", "later")
+		wantAt(day(8), "always", "later")
+		wantAt(day(30), "always")
+
+		shown = nil
+		follow("week", day(8), day(9))
+		if want := []string{"/false"}; !slices.Equal(shown, want) {
+			h.t.Errorf("the choice over a follow that ended was shown %v, want %v", shown, want)
+		}
+		wantAt(day(8), "always", "later", "week")
+		if got := coord.FollowUntil(day(1), day(2)); !got.Equal(day(2)) {
+			h.t.Errorf("a follow until day 1 asserted until day 2 ends at %v", got)
 		}
 	},
 }}
