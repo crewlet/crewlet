@@ -180,6 +180,22 @@ func TestAConditionHoldsWhenEveryTestDoes(t *testing.T) {
 		"{closed_at: x}":                            false,
 		`{"labels[].name": {has: UG}}`:              true,
 		`{"labels[].name": {has: [docs, "b g"]}}`:   false,
+
+		// An empty text among the values is a message with nothing there.
+		`{closed_at: ""}`:                   true,
+		`{closed_at: ["", x]}`:              true,
+		`{parent: ""}`:                      true,
+		`{errors: ""}`:                      true,
+		`{body.body: ""}`:                   true,
+		`{header.X-Other: ["", push]}`:      true,
+		`{type: ["", comment]}`:             false,
+		`{type: ["", issue]}`:               true,
+		`{labels: ""}`:                      false, // a list of objects has no text, and is there
+		`{header.X-Event: ["", push]}`:      false,
+		`{closed_at: {not: ["", x]}}`:       false,
+		`{type: {not: ""}}`:                 true,
+		`{type: {not: ["", issue]}}`:        false,
+		`{closed_at: "", type: [x, issue]}`: true,
 	} {
 		if got := read(file).Holds(d); got != want {
 			t.Errorf("%s is %v, want %v", file, got, want)
