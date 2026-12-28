@@ -26,6 +26,10 @@ const (
 	ProductField = "connection.product"
 )
 
+// RedirectField is the row that says where the vendor sends people back to who signed in
+// there, which an app they sign in as has to know. Named as [ModuleField] is.
+const RedirectField = "connection.redirect"
+
 // kinds is the box each kind of setting is asked in.
 var kinds = map[module.SettingKind]setup.Kind{
 	module.SettingText: setup.KindText, module.SettingSecret: setup.KindSecret, module.SettingURL: setup.KindURL,
@@ -119,7 +123,27 @@ func (c *Connection) Requirements(agent string, read Lookup) []setup.Requirement
 		if party.Spent(s.Name) {
 			r.CheckNote = "It works once, so a test would use it up. Crewlet tries it when you save."
 		}
+		if agent == "" {
+			id, secret := c.asApp(s.Name)
+			if id {
+				out = append(out, setup.Requirement{
+					Field: RedirectField, Label: "Redirect URI", Kind: setup.KindRedirect, Connect: r.Connect,
+					Hint: vendortext.Plain("Add it to the app that you register at " + c.Module.Title + "."),
+				})
+			}
+			if secret && !r.Checkable {
+				r.CheckNote = "Signing in proves it."
+			}
+		}
 		out = append(out, r)
+	}
+	if k := c.Module.SignIn(); agent == "" && k != nil {
+		// THE ENGINE HOLDS IT, and no form does: whether somebody signed in is what a
+		// look finds, so it keeps nothing else here waiting ([setup.Kind.AtVendor]).
+		out = append(out, setup.Requirement{
+			Field: k.Name, Label: k.Label, Kind: setup.KindConsent, Connect: !k.SignIn.Optional,
+			Required: !k.SignIn.Optional, Hint: wording(k.SignIn.Hint),
+		})
 	}
 	return out
 }
@@ -240,10 +264,14 @@ func (c *Connection) judge(of *module.Party, s *module.Setting, value string) st
 	return ""
 }
 
-// checked is every setting on the form that its check is made with, in order.
+// checked is every setting on the form that its check is made with, in order. It is none
+// where the check goes out with whoever signs in, which nobody can before the form is saved.
 func (c *Connection) checked(agent string) []*module.Setting {
 	party, half := c.party(agent)
 	needs := c.needs(party.Check)
+	if k := c.needsSignIn(); agent == "" && k != nil && needs[half+k.Name] {
+		return nil
+	}
 	var out []*module.Setting
 	for i := range party.Settings {
 		if s := &party.Settings[i]; needs[half+s.Name] {
@@ -256,7 +284,7 @@ func (c *Connection) checked(agent string) []*module.Setting {
 // needs is every setting and kept value a check is made with, as a place names
 // it: what its request names, what signs it, and what decides whether one of
 // them is asked at all. A program is told every answer and may sign with any, so
-// that is all but what only proves a delivery.
+// that is all but what only proves a delivery, or who asks somebody to sign in.
 func (c *Connection) needs(check *module.Check) map[string]bool {
 	needs := map[string]bool{}
 	if check == nil {
@@ -268,7 +296,7 @@ func (c *Connection) needs(check *module.Check) map[string]bool {
 			half, party = "agent.", vendor{c}.forAgents()
 		}
 		for _, s := range party.Settings {
-			needs[half+s.Name] = !c.proves(half + s.Name)
+			needs[half+s.Name] = !c.proves(half+s.Name) && !c.onlyAsks(half+s.Name)
 		}
 		for _, k := range party.Keeps {
 			needs[half+k.Name] = true

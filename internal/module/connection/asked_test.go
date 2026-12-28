@@ -261,7 +261,9 @@ func TestAProgramsTestIsHeldToWhatEveryTestIs(t *testing.T) {
 	})
 	setuptest.Run(t, setuptest.Vendor{
 		App: "Acme Desk", Requirements: c.Requirements("", nil),
-		Probe: func(*httptest.Server) setup.Probe { return c.Probe("", variables{}.read, p.asks) },
+		Probe: func(*httptest.Server) setup.Probe {
+			return c.Probe("", variables{}.read, connection.Means{Asker: p.asks})
+		},
 		Values: func(srv *httptest.Server) map[string]string {
 			return map[string]string{"url": srv.URL, "plan": "team", "key": "another"}
 		},
@@ -297,7 +299,7 @@ func TestAProgramsTestSaysWhatItFound(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			p := program(func(context.Context, asktest.Question) (any, error) { return c.says, c.err })
-			verdict, err := connected(t, programmed(t), "").Probe("", variables{}.read, p.asks)(t.Context(), setup.Check{
+			verdict, err := connected(t, programmed(t), "").Probe("", variables{}.read, connection.Means{Asker: p.asks})(t.Context(), setup.Check{
 				Field: "key", Value: func(field string) string {
 					return map[string]string{"url": "https://desk.example.com", "plan": "team", "key": "sk-typed"}[field]
 				}})
@@ -345,7 +347,7 @@ func TestAProgramTestsWhatIsTyped(t *testing.T) {
 	}))
 	defer srv.Close()
 	typed := map[string]string{"url": srv.URL, "plan": "team", "key": "sk-typed"}
-	if _, err := c.Probe("", variables{"STORED": "sk-stored"}.read, p.asks)(t.Context(), setup.Check{
+	if _, err := c.Probe("", variables{"STORED": "sk-stored"}.read, connection.Means{Asker: p.asks})(t.Context(), setup.Check{
 		Field: "key", Value: func(field string) string { return typed[field] },
 	}); err != nil {
 		t.Fatal(err)

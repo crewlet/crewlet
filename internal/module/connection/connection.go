@@ -213,10 +213,14 @@ func (c *Connection) stored(read Lookup, agent, place string) (any, bool) {
 
 // caller sends c's requests by stored and shares nothing it fetches, for a look at what is
 // typed or not saved yet. Whoever has the engine's own asks by that ([Reads.Sender]).
-func (c *Connection) caller(read Lookup, stored Stored) (*call.Caller, error) {
+// signedIn is as [Means] has it, and nil for nobody anywhere.
+func (c *Connection) caller(read Lookup, stored Stored, signedIn SignedIn) (*call.Caller, error) {
 	o := call.Options{Definition: c.Module, Connection: c.Name, Stored: stored}
+	if signedIn != nil {
+		o.SignIn = func(ctx context.Context) (*call.SignIn, error) { return signedIn(ctx, c.Name) }
+	}
 	if c.Base != nil {
-		base, err := c.Base.caller(read, c.Base.Stored(read))
+		base, err := c.Base.caller(read, c.Base.Stored(read), signedIn)
 		if err != nil {
 			return nil, err
 		}

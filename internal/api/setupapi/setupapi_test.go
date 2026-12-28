@@ -35,8 +35,6 @@ import (
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/jira"
-	"github.com/crewlet/crewlet/internal/module/ask"
-	"github.com/crewlet/crewlet/internal/module/call"
 	"github.com/crewlet/crewlet/internal/module/connection"
 	"github.com/crewlet/crewlet/internal/module/moduletest"
 	"github.com/crewlet/crewlet/internal/provision"
@@ -380,10 +378,11 @@ func newService(t *testing.T, opts setupapi.Options) *setupapi.Service {
 	if opts.Probes == nil {
 		opts.Probes = inertProbes()
 	}
-	if opts.Asks == nil {
-		opts.Asks = func(*connection.Connection, *call.Caller, connection.Stored) (*ask.Asker, error) {
-			return nil, errors.New("the fixture runs no module's program")
-		}
+	if opts.Means.Asker == nil {
+		opts.Means.Asker = noAsker
+	}
+	if opts.Means.SignedIn == nil {
+		opts.Means.SignedIn = noMeans.SignedIn
 	}
 	if opts.Drawers == nil {
 		opts.Drawers = map[integration.Kind]setup.Drawer{integration.KindGoogleCloud: googlecloud.Draw}
@@ -456,7 +455,7 @@ func TestNewRefusesEveryMissingDependencyByName(t *testing.T) {
 			SSHTests:       coordmemory.NewFleet(),
 			SSH:            &fakeSSHAccess{},
 			FleetTime:      fleettime.New(nil, nil),
-			Asks:           noAsker,
+			Means:          noMeans,
 		}
 	}
 	if _, err := setupapi.New(complete()); err != nil {
@@ -479,7 +478,8 @@ func TestNewRefusesEveryMissingDependencyByName(t *testing.T) {
 		"SSHTests":       func(o *setupapi.Options) { o.SSHTests = nil },
 		"SSH":            func(o *setupapi.Options) { o.SSH = nil },
 		"FleetTime":      func(o *setupapi.Options) { o.FleetTime = fleettime.Clock{} },
-		"Asks":           func(o *setupapi.Options) { o.Asks = nil },
+		"Means.Asker":    func(o *setupapi.Options) { o.Means.Asker = nil },
+		"Means.SignedIn": func(o *setupapi.Options) { o.Means.SignedIn = nil },
 	} {
 		opts := complete()
 		strip(&opts)

@@ -493,7 +493,7 @@ func TestNewRefusesAProbeSetMissingAKind(t *testing.T) {
 	_, err := setupapi.New(setupapi.Options{
 		Config: cfg, Secrets: v, Resolve: v.get, CloudIDs: fixtureSites{},
 		Passes: setup.NewRunner(nil, nil, nil), Probes: probes,
-		Asks:   noAsker,
+		Means:  noMeans,
 		Sink:   func(iam.Actor) (provision.TokenSink, error) { return nil, nil },
 		Status: &statusStore{}, SlackApps: func() map[string]string { return nil },
 		StateCipher: testCipher(t), StateClaims: coordmemory.NewFleet(),
@@ -623,7 +623,12 @@ func TestAVerifyRefusesAMalformedValueBeforeAnyVendorIsAsked(t *testing.T) {
 	}
 }
 
-// noAsker asks no program, for a test whose modules have none.
+// noMeans are for a test whose modules have no program, and that nobody signs in for.
+var noMeans = connection.Means{
+	Asker:    noAsker,
+	SignedIn: func(context.Context, string) (*call.SignIn, error) { return nil, nil },
+}
+
 func noAsker(*connection.Connection, *call.Caller, connection.Stored) (*ask.Asker, error) {
-	return nil, nil
+	return nil, errors.New("the fixture runs no module's program")
 }
