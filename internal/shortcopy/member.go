@@ -146,11 +146,13 @@ func (l lack) left(fullest streamCopy) uint64 {
 }
 
 // again says how a member is started, and how one that runs is restarted, its store copied
-// first or not. WHAT THAT ONE WRITES NO MORE STANDS STILL, so it is copied while it runs.
+// first or not. WHAT THAT ONE WRITES NO MORE STANDS STILL, so it is copied while it runs. When to force it is
+// for the refusal of its restart to say, which knows whether another member is still on its first start.
 func again(copied bool) (start, restart string) {
 	if copied {
 		return "copy its stream.store_dir, then start it",
-			"copy its stream.store_dir while it runs, then restart that member with -force, once its volume is well"
+			"copy its stream.store_dir while it runs, then, once its volume is well, restart that member with " +
+				"crewlet fleet restart, which says when to force it"
 	}
 	return "start it", "restart that member, once its volume is well"
 }

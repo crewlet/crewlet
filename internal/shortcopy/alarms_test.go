@@ -151,14 +151,15 @@ func TestTheAlarmsOfTwoMembersNeverContradictEachOther(t *testing.T) {
 		both  = `members "a" and "c" have short copies: restart member a, which is then filled at its start, and no other until its copy is whole`
 		// stillOnly is the same of the only one that holds the stream whole.
 		stillOnly = "'s broker no longer writes its copy: copy its stream.store_dir while it runs, " +
-			"then restart that member with -force, once its volume is well"
+			"then, once its volume is well, restart that member with crewlet fleet restart, which says when to force it"
 		being = "being refilled since 2026-12-23T12:00:00Z"
 		// allOff is how the alarm of one whose streams are off begins, and off what the others
 		// say of it, or offOnly of the only one that holds the stream whole.
 		allOff = "this node's broker switched all its streams off: it writes and reads none of them" +
 			"; it writes again only once this node is restarted, with its volume well"
 		off     = " switched its streams off: restart that member, once its volume is well"
-		offOnly = " switched its streams off: copy its stream.store_dir while it runs, then restart that member with -force, once its volume is well"
+		offOnly = " switched its streams off: copy its stream.store_dir while it runs, " +
+			"then, once its volume is well, restart that member with crewlet fleet restart, which says when to force it"
 		// halts is what a stream says that nobody leads though all are there.
 		halts = "stream S takes no writes: the broker of %q no longer writes its copy: restart that member, once its volume is well; "
 	)

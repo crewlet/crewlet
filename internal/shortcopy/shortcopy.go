@@ -1443,7 +1443,7 @@ func (r *record) halt(stream string, now time.Time) string {
 	if len(without.away)+len(without.off)+len(without.stopped) == 0 {
 		says := ": restart the member that raises stream_writes_stopped, once its volume is well"
 		if first := toCopy(r.groups[stream]); len(first) > 0 {
-			says += " (if that is " + words.Or(first) + ", copy its stream.store_dir first, while it runs, and restart it with -force after that)"
+			says += " (if that is " + words.Or(first) + ", copy its stream.store_dir first, while it runs: crewlet fleet restart then says when to force it)"
 		}
 		return says
 	}

@@ -219,7 +219,7 @@ func byStarts(settling []shortcopy.Settling) (keep, first []string) {
 }
 
 // copied is how the sentence about the stopped members goes on where the store of one has to be
-// copied before it starts.
+// copied before it starts. FORCE IS LEFT TO THAT NODE'S OWN REFUSAL, which knows whether to wait first ([HoldsMore.Early]).
 func (b *BrokerNeedsNode) copied() string {
 	first := slices.DeleteFunc(slices.Clone(b.Stopped), func(member string) bool { return !slices.Contains(b.CopyFirst, member) })
 	if len(first) == 0 {
@@ -227,9 +227,11 @@ func (b *BrokerNeedsNode) copied() string {
 	}
 	return " (" + words.AndMore(first, namesSaid) + oneOr(first,
 		" may hold the only whole copy of a stream, and what only it holds can be lost as soon as it starts: "+
-			"copy its stream.store_dir while it runs, to be able to read that afterwards, and then restart it with -force)",
+			"copy its stream.store_dir while it runs, to be able to read that afterwards, and then restart it with crewlet fleet restart, "+
+			"which says when to force it)",
 		" may each hold the only whole copy of a stream, and what only one holds can be lost as soon as it starts: "+
-			"copy the stream.store_dir of each while it runs, to be able to read that afterwards, and then restart it with -force)")
+			"copy the stream.store_dir of each while it runs, to be able to read that afterwards, and then restart it with crewlet fleet restart, "+
+			"which says when to force it)")
 }
 
 // others is how the copies of one thing the broker keeps stand on the members
