@@ -287,14 +287,14 @@ B('v-names-nobody','internal/statelog/replaced.go','if word.evicts && !known','i
 
 B('v-goes-on-unasked','internal/statelog/reanchor.go','\tif discards := in.Discarding(); discards != nil && !guard.Discard {\n\t\treturn ReanchorPlan{}, discards\n\t}\n\tplan := ReanchorPlan{Generation: in.Followed','\tplan := ReanchorPlan{Generation: in.Followed','./internal/chatlet ./internal/statelog','.'),
 B('v-says-replaced','internal/statelog/reanchor.go','if which == ReanchorReplaced && in.Followed.undecided() && !in.Followed.Trimmed {','if false {','./internal/chatlet ./internal/statelog','.'),
-B('v-more-unsaid','internal/statelog/reanchor.go','plan.HoldsMore, plan.GivenUp = !in.Followed.Asks(),','plan.HoldsMore, plan.GivenUp = false,','./internal/chatlet ./internal/statelog','.'),
+B('v-more-unsaid','internal/statelog/reanchor.go','plan.HoldsMore, plan.GivenUp = !in.Followed.Asks() && !in.lostRead(),','plan.HoldsMore, plan.GivenUp = false,','./internal/chatlet ./internal/statelog','.'),
 B('o-over-unset','internal/statelog/gone.go','max(own, reg.Over)','own','./internal/chatlet ./internal/statelog','.'),
 B('o-later-counts','internal/statelog/replaced.go','Passing: f.Differs(), Over','Passing: false, Over','./internal/chatlet ./internal/statelog','.'),
 B('n-lost-unsaid','internal/statelog/reanchor.go','\tplan.Gone, plan.Lost = in.Followed.gone(), in.Followed.lost()\n','','./internal/chatlet ./internal/statelog','.'),
 B('n-trim-meanwhile','internal/statelog/replaced.go','spanErr != nil || !Replayable(plan.Cursor, first) {','spanErr != nil {','./internal/chatlet ./internal/statelog','.'),
 B('n-two-open-one','internal/queue/jetstream/domainlog.go','appendMsg(subject, msgID, &first, body)','appendMsg(subject, msgID, func() *uint64 { _ = first; return nil }(), body)','./internal/queue/jetstream','TestAnAppendAfterTheEnd'),
 B('n-zero-unsaid','internal/statelog/reanchor.go','	return append([]uint32{0}, in.Followed.through()...)','	return in.Followed.through()','./internal/chatlet ./internal/statelog','.'),
-B('w-own-of-other-rows-again','internal/statelog/standing.go','len(says.Rows) > 0 && !says.Rows[0].Held.is(heldBy(cp, live)), err','false && len(says.Rows) > 0 && !says.Rows[0].Held.is(heldBy(cp, live)), err','./internal/chatlet ./internal/statelog','.'),
+B('w-own-of-other-rows-again','internal/statelog/standing.go','return these, !these, nil','return these, false, nil','./internal/chatlet ./internal/statelog','.'),
 B('x-engine-own-of-other-rows-again','internal/engine/reanchor.go','if in.OwnOpened > in.Generation && in.ClaimsIdentity {','if false {','./internal/engine','Reanchor|Replaced|Rebuilt|Undecided|Register|Own'),
 B('x-further-evict-alone','internal/statelog/reanchor.go','	if !in.goesOn() {\n		return ""\n	}\n	they, their','	if true {\n		return ""\n	}\n	they, their','./internal/chatlet ./internal/statelog','.'),
 B('x-lost-beginning-unnamed','internal/statelog/reanchor.go','plan.Gone = in.beginning()','plan.Gone = nil','./internal/chatlet ./internal/statelog','.'),
@@ -840,11 +840,11 @@ SV='TestOnlyANodeThatServesTheLogSparesItAGeneration'; GV='TestWhatWasGivenUpAsk
 RW='TestARowIsEvidenceOnlyOfANodeThatRunsAndSaysSo'; M1='TestANodeWhoseRowsWereMovedAsideGoesOnBesideTheOthers'; M2='TestOneNodeChosenForARestoreIsNeverStoppedByTheOther'
 SG='./internal/statelog'; EG='./internal/engine'
 BREAKS+=[
-('v01-counts-one-that-stopped',RR,'p.Live && p.Reads && p.Runs && p.AsksNothing &&','p.Live && p.Reads && p.AsksNothing &&',SG,SV),
-('v02-counts-one-that-asks',RR,'p.Live && p.Reads && p.Runs && p.AsksNothing &&','p.Live && p.Reads && p.Runs &&',SG,SV),
-('v03-counts-another-generation',RR,'p.Seq > 0 && p.Generation == gen','p.Seq > 0',SG,SV),
-('v04-counts-one-with-no-rows',RR,'p.Seq > 0 && p.Generation == gen','p.Generation == gen',SG,SV),
-('v05-counts-rows-past-the-log',RR,'p.Live && p.Reads && p.Runs','p.Live && p.Runs',SG,SV),
+('v01-counts-one-that-stopped',RR,'p.Live && p.Runs && p.AsksNothing && !p.Diverged && p.onLog && p.Generation == gen','p.Live && p.AsksNothing && !p.Diverged && p.onLog && p.Generation == gen',SG,SV),
+('v02-counts-one-that-asks',RR,'p.Live && p.Runs && p.AsksNothing && !p.Diverged && p.onLog && p.Generation == gen','p.Live && p.Runs && !p.Diverged && p.onLog && p.Generation == gen',SG,SV),
+('v03-counts-another-generation',RR,'p.Live && p.Runs && p.AsksNothing && !p.Diverged && p.onLog && p.Generation == gen','p.Live && p.Runs && p.AsksNothing && !p.Diverged && p.onLog',SG,SV),
+('v04-counts-a-diverged-one',RR,'p.Live && p.Runs && p.AsksNothing && !p.Diverged && p.onLog && p.Generation == gen','p.Live && p.Runs && p.AsksNothing && p.onLog && p.Generation == gen',SG,SV),
+('v05-counts-rows-past-the-log',RR,'p.Live && p.Runs && p.AsksNothing && !p.Diverged && p.onLog && p.Generation == gen','p.Live && p.Runs && p.AsksNothing && !p.Diverged && p.Generation == gen',SG,SV),
 ('v06-opens-one-all-the-same',A,'if len(in.servedBy()) > 0 {','if len(in.servedBy()) > 99 {',SG,SV),
 ('v07-past-one-that-may-hold-more',A,'if refusal := in.withReadElsewhere(in.surpassed()); refusal != nil && !guard.Force {\n		return ReanchorPlan{}, refusal','if refusal := in.withReadElsewhere(in.surpassed()); refusal != nil && false {\n		return ReanchorPlan{}, refusal',SG,SV),
 ('v08-gives-up-unasked',A,'	if !guard.Discard {\n		return ReanchorPlan{}, in.losing(nil)\n	}\n	return ReanchorPlan{Generation: in.Generation, Case: ReanchorServed','	return ReanchorPlan{Generation: in.Generation, Case: ReanchorServed',EG,M1),
@@ -862,4 +862,38 @@ BREAKS+=[
 ('v20-chosen-one-stopped',A,'if len(in.servedBy()) > 0 {','if len(in.servedBy()) > 99 {',EG,M2),
 ('v21-unsaid-in-the-row','internal/engine/statelog.go','pos.Asks = new(running.runner.LostRead() != nil)','pos.Asks = nil',EG,M1),
 ('v22-question-unsaid-at-a-move',HA,'then. " + AsksOnce','then. " + ""',SG,'TestEveryTextThatMovesADatabaseNamesItsWAL'),
+]
+AW='TestANodeThatIsAwayIsStartedBeforeAGenerationIsOpened|TestANodeFromBeforeTheRestoreIsNotStartedOnItsRows|TestAPeerWithAnotherHistoryComesBeforeTheAnswer'
+HW='TestAnAnswerThatStoppedHalfwayIsFinished|TestAnAnswerIsFinishedOnlyOverItsOwnRows'; OS='Snapshot'; EV='TestAnEvictionGivesUpWhatWasReadWellBeforeIt'
+E1='TestANodeThatWasEvictedComesBackAndAsksNothing'; E2='TestAnEvictionGivesUpOnlyWhatWasReadBeforeIt'; E3='TestAnEvictionNamesOnlyWhatTheLogLost'
+OW='internal/statelog/ownsnapshot.go'; NG='internal/engine/nodegate.go'
+BREAKS+=[
+('z01-its-own-loss-unseen',RR,'p.onLog, err = p.readAll(ctx, log, first)','p.onLog = true',SG,SV),
+('z02-nobody-is-away',RR,'case !peer.Live || peer.Runs || lost','case true || !peer.Live || peer.Runs || lost',SG,AW),
+('z03-one-that-runs-is-away',RR,'case !peer.Live || peer.Runs || lost','case !peer.Live || lost',SG,AW),
+('z04-one-that-lost-the-same',RR,'peer.Runs || lost ||','peer.Runs || lost && false ||',SG,AW),
+('z05-one-of-another-generation',RR,'|| peer.Generation != in.Generation:',':',SG,AW),
+('z06-away-once-it-is-opened',RR,'which != ReanchorLost || in.OwnOpened > in.Generation {','which != ReanchorLost {',SG,AW),
+('z07-old-rows-started-first',RR,'case peer.parted || peer.Diverged:','case false:',SG,AW),
+('z08-its-own-word-unheard',RR,'case peer.parted || peer.Diverged:','case peer.parted:',SG,AW),
+('z09-by-its-word-alone',RR,'case peer.parted || peer.Diverged:','case peer.Diverged:',SG,AW),
+('z10-halfway-refused',A,'if in.OwnOpened > in.Generation && in.OwnHere && in.lostRead()','if false && in.OwnHere && in.lostRead()',CH,HW),
+('z11-finished-over-any-rows',A,'if in.OwnOpened > in.Generation && in.OwnHere && in.lostRead()','if in.OwnOpened > in.Generation && in.lostRead()',CH,HW),
+('z12-edge-by-the-number',OW,' || !SameRecord(l.Trim.LastAt, storedAt) {',' {',SG,OS),
+('z13-edge-of-another-history',OW,'return HoldsRecord(ctx, l.Log, l.Trim.Below, l.Trim.LeftAt)','return true, nil',SG,OS),
+('z14-edge-of-an-older-trim',OW,'l.Trim.LastAt.IsZero() || l.Trim.Below != l.First ||','l.Trim.LastAt.IsZero() ||',SG,OS),
+('z15-edge-unasked',OW,'(rebuilt || at.Seq+1 >= log.First)','(rebuilt || at.Seq >= log.First)',SG,OS),
+('z16-no-room-for-the-clock',LR,'evicted.After(l.Read.StoredAt.Add(EvictionRoom))','evicted.After(l.Read.StoredAt)',SG,EV),
+('z17-unnamed-given-up',LR,'return l.Unread == "" && !l.Read.StoredAt.IsZero() && evicted','return evicted',SG,EV),
+('z18-any-eviction',EL,'return lost.GivenUpBy(at), nil','return !at.IsZero(), nil',EG,E2),
+('z19-another-nodes',EL,'row.NodeID == s.nodeID && row.At.After(at)','row.At.After(at)',EG,E2),
+('z20-by-the-rows-alone',EL,'at, err := standings.EvictedAt(ctx, s.nodeID)','_, err = standings.EvictedAt(ctx, s.nodeID)\n\tvar at time.Time',EG,E1),
+('z21-evicted-asks-all-the-same',EL,'return lost.GivenUpBy(at), nil','return false, nil',EG,E1),
+('z22-unsaid-to-who-evicts',NG,'d.GivesUp = &read','_ = read',EG,E1),
+('z23-names-what-is-held',EL,'if held || stood.Seq < stats.FirstSeq {','if _ = held; stood.Seq < stats.FirstSeq {',EG,E3),
+('z24-names-what-a-trim-took',EL,'if held || stood.Seq < stats.FirstSeq {','if held {',EG,E3),
+('z25-deleted-log-judged-by-number',EL,'if sameStream(stood.StreamCreatedAt, stats.CreatedAt.UTC()) {\n\t\t\theld','if true {\n\t\t\theld',EG,E3),
+('z26-goes-on-unwritten',EL,'return fmt.Errorf("%w. Nothing changed; re-run the reanchor", err)','_ = err',EG,M2),
+('z27-cli-unsaid','cmd/crewlet/retention.go','if d.GivesUp != "" {','if false {','./cmd/crewlet','TestAGateGestureThatMissedALogSaysHowToFinishIt'),
+('z28-away-row-unseen','internal/engine/reanchor.go','Diverged: at.LogDiverged, Stood','Diverged: false, Stood',EG,RW),
 ]

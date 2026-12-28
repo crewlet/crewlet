@@ -139,6 +139,14 @@ part) # PKG I N: the Ith of N parts of a package's tests, under race, with the g
 	grep -aE '^ *--- (FAIL|SKIP)|^(FAIL|panic)' /tmp/m.log | cut -c1-300 | head -40
 	[ $rc = 0 ] || grep -aE '^ +[a-z0-9_]+_test.go:[0-9]+:' /tmp/m.log | cut -c1-900 | head -60
 	exit $rc ;;
+dash) # the dashboard's formatting, types and unit suite, whole
+	v=$(grep -m1 -oE 'node-version: *[^ ]+' .github/workflows/ci.yml | sed 's/.*: *//' | tr -d "'\""); sudo n "$v" > /tmp/n.log 2>&1 || { tail -5 /tmp/n.log; exit 4; }; hash -r; node --version
+	cd dashboard && npm ci > /tmp/n.log 2>&1 || { tail -20 /tmp/n.log; exit 4; }
+	npm run format:check > /tmp/f.log 2>&1; a=$?; tail -n 8 /tmp/f.log
+	npm run build > /tmp/b.log 2>&1; b=$?; [ $b = 0 ] || tail -n 30 /tmp/b.log
+	npm run typecheck > /tmp/c.log 2>&1; c=$?; tail -n 12 /tmp/c.log
+	npm test > /tmp/m.log 2>&1; d=$?; tail -n 40 /tmp/m.log | cut -c1-300
+	echo "== DASH format $a build $b types $c tests $d"; exit $((a|b|c|d)) ;;
 lint) # PKGS…: the linter of the newest release, as ci.yml runs it
 	GOBIN=/tmp/lintbin go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@latest > /tmp/m.log 2>&1 || { tail -5 /tmp/m.log; exit 4; }
 	/tmp/lintbin/golangci-lint run --timeout 20m "$@" > /tmp/m.log 2>&1; rc=$?
