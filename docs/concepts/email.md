@@ -208,7 +208,7 @@ A fifth of the file store: of what the fleet's own bucket [reserves](object-stor
 An agent's email is read by the people who read [what it did](identity-and-access.md): whoever leads it, and administrators. [`crewlet email list`](../reference/cli.md#crewlet-email) and [`GET /email/messages`](../reference/api-endpoints.md#agents-email) show what an agent got and sent, and every agent's together to an administrator:
 
 - whom Crewlet took the other side for, one of your people, a system or an outsider, and what proves it;
-- how far each email got, and why. Of a refused one that is the rule that refused it, or the word of the checks, and there is nothing else of it: its text is never kept.
+- how far each email got, and why. Of a refused one that is the rule that refused it, or the word of the checks. Beside that there are its writer, its subject and when it came: what it says is never kept.
 
 Whoever was refused by the checks has a few signs from their own mail program, such as `Ref 7K2F-9XQ1`. By those you find the email (`-ref`), who wrote it and what the checks said. To look for an address you don't put it in a URL, which every proxy on the way writes down: the command and the API send it in a body.
 
@@ -223,19 +223,24 @@ An administrator erases emails for good with [`crewlet email erase`](../referenc
 | What | When |
 |---|---|
 | every email to and from one address | at any time |
-| every email older than a date, which lies at least a day back | at any time |
+| every email older than a date, but for those that somebody still waits for | at any time |
 | what waits to go out | while email is off |
 | everything | while email is off |
 
-Somebody may still wait for an answer to an email that is younger than a day, so those go only with their address, or with everything. Off means switched off, [stopped](#stopping-it-at-once) or on hold, and a server that can't tell yet erases neither of the two.
+**A date leaves what somebody still waits for**, however old it is: after a stop of a week a writer has had no word yet, and Crewlet tries for days to deliver an answer. Both go with their address, or with everything.
 
-You are told first how many emails that is, whose, and from when to when, and nothing goes until you agree. An email goes whatever state it is in: one that is just being delivered ends there, although it may have arrived already.
+**What waits to go out is what is written by now.** Crewlet's fixed sentence for somebody who still waits isn't, until their day is over: `crewlet email list -state accepted,handed` shows whom it would go to.
+
+Off means switched off, [stopped](#stopping-it-at-once) or on hold, for the whole company and at this moment. While nobody can tell, neither of the two goes.
+
+You are told first how many emails that is, whose, and from when to when, and nothing goes until you agree. An email that is just being delivered ends there, although it may have arrived already.
 
 **What an erase doesn't reach:**
 
 - [backups made before it](../guides/backup.md#a-purge-and-the-backups-before-it), until each is deleted;
 - the records of the runs that read or wrote an email, which go at [their own time](../guides/retention.md);
 - what an agent took from an email into its memory, a page, a task, a chat or a file. You delete it there;
+- emails to and from others that quote it or name the same person. Each goes by its own address or date;
 - the sealed file and the sealed records of an email, which go as those of [any email that is deleted](#for-how-long);
 - that an address wants no email, or doesn't exist. Crewlet keeps that as a hash which nobody can read back, so that no agent writes there again. What was used up of a budget stays used up too.
 
@@ -272,7 +277,7 @@ So an older Crewlet that joins the fleet shuts email everywhere until it is upgr
 
 An administrator stops email with [`crewlet email stop`](../reference/cli.md#crewlet-email) or [`PUT /email/stop`](../reference/api-endpoints.md#agents-email), and says why. The stop is one record in the [coordination store](coordination.md) that every node watches, so it is in force everywhere a moment later. A change of the switch has to be written and applied instead, which a node can miss and which can't be made here at all where [another system writes the settings](configuration.md#managed-configuration).
 
-**A restore stops it too.** [`crewlet restore`](../guides/backup.md#restoring) stops email where the backup holds any, since the restored company knows nothing of what its emails did after the backup: an answer that arrived long ago would go out once more, and an email that was erased since is back. An administrator looks at both, and lifts the stop.
+**A restore stops it too.** [`crewlet restore`](../guides/backup.md#restoring) stops email where the backup holds any, since the restored company knows nothing of what its emails did after the backup: an answer that arrived long ago would go out once more, whoever got one since would be told that there is none, and an email that was erased since is back. An administrator [looks at them](../guides/backup.md#before-email-goes-on), and lifts the stop.
 
 **It wins over the switch until an administrator lifts it**, and lifting it turns nothing on. The first stop stands: a second one changes nothing and is told who stopped email and why. A lift names the stop it lifts, so nobody lifts one they never saw. A node cut off from the coordination store keeps what it last read.
 

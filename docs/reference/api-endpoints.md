@@ -215,7 +215,7 @@ A node told to [stop or restart](#restarting-and-draining-a-node), or to stop by
 |---|---|---|
 | `GET /health` | `200`, `status: "shutting_down"` | Liveness. An orchestrator that could not reach the node would kill it mid-turn. |
 | `GET /ready` | `503`, `reason: "draining"` | Takes the node out of rotation so traffic moves to a peer. |
-| Every other read (`GET`, `HEAD`, `OPTIONS`): the dashboard, the REST reads, `/query/*`, `/ws/stream`, a check's box's reads of its commit (`/box/gitlet/*`) | Served | A read starts nothing, and it is how the drain is watched. |
+| Every other read (`GET`, `HEAD`, `OPTIONS`, and the list of emails that is asked for in a body, `POST /email/messages/search`): the dashboard, the REST reads, `/query/*`, `/ws/stream`, a check's box's reads of its commit (`/box/gitlet/*`) | Served | A read starts nothing, and it is how the drain is watched. |
 | `/mcp/{token}` (its MCP servers, notes, skill, memory and browser routes included) and `/otlp/{token}/v1/{signal}` | Served | They carry the tool calls, notes and spans of executors launched before the drain. An [executor in its box](../concepts/code-sandbox.md) outlives the turn segment that launched it, so the drain never waits on one; refusing these would shorten no drain and only break an executor mid-flight. A tool call whose executor's seat is held by another node is relayed there, as outside a drain. |
 | A person's hold on a seat's browser: its renewal (`PUT /executors/{turn_id}/browser/control` naming its `epoch`), its release (`DELETE` on that route), its hand-back (`POST …/control/hand-back`) and its input (`POST /executors/{turn_id}/browser/input`) | Served; a take (the `PUT` naming no `epoch`) is `503`, but for the caller's own `take` asked again, which is answered as on any node | They continue a hold taken before the drain and start no turn, as the bridge's calls do; refused, the hold would lapse unrenewed within its 30 seconds. A `take` asked again begins nothing either: while its hold lasts it is kept at its epoch, renewed rather than taken, so it cannot begin another, and once its answered hold has ended it is `409 control_not_held`, as everywhere. Any other take would begin a hold: it shares the renewal's route and is told from it only by its body, so the take's own handler refuses it, with the refusal below, having read only the coordination store. |
 | A git fetch already begun: `POST /git/{repo}/git-upload-pack` | Served, and finished before the listener closes | The upload `POST` continues a fetch whose advertisement was answered before the drain, on this node or a peer (git keeps no state between an exchange's requests); refusing it would break the fetch half done. It is the one request under `/git/` a draining node serves. A box's `POST /box/git/{repo}/git-upload-pack` (a coding box's or a check's) is the same request, served the same. |
@@ -10333,33 +10333,36 @@ Both are `email.stop`, decided as a write of the settings is (`admin`, at the `s
 | `before` | the `next` of the page before. A list of the largest has no next page |
 
 - `party` is the other side: whom Crewlet takes it for (`who`: `person`, `system` or `outsider`, absent where a rule refused an email before anybody could tell), with the `seat` of a person or the name of a system, and what proves the `address`. The `name` is what they call themselves, which nothing proves.
-- `reason` is why the email is in its state: the name of a rule, a word of the checks, or a line of another mail server's. `said` is that in a sentence, and absent where the state says it all.
+- `reason` is why the email is in its state: the name of a rule, a word of the checks, a line of another mail server's, which begins with its code such as `550`, or a few words of Crewlet's own where no server spoke. `said` is that in a sentence, and absent where the state or those words say it all.
 - `kind` is `mail`, `automatic` (an automatic reply) or `returned` (a notice that an email didn't arrive) for one that came in, and `answer`, `sentence` (Crewlet's own, that there is no answer), `first` or `colleague` for one that goes out (`out`).
-- `answer_by` is until when whoever wrote has to have heard something, `late` that this has passed, and `due` when Crewlet looks at the email again, each absent where nothing is to happen. `size` is how many bytes of [the room for emails](../concepts/email.md#how-much-room-the-files-have) it takes.
+- `answer_by` is until when whoever wrote has to have heard something, `late` that this has passed, and `due` when Crewlet looks at the email again, each absent where nothing is to happen. `tries` is how often its delivery was tried, and `rewrites` how often its agent was asked for other words. `size` is how many bytes of [the room for emails](../concepts/email.md#how-much-room-the-files-have) it takes.
 
 #### A list by address
 
 An address stands in no URL, since every proxy on the way writes one down. `GET /email/messages` refuses it (`400 bad_params`) and **`POST /email/messages/search`** takes it, with every other parameter, as one JSON object. It changes nothing and answers the same.
 
+**A slip is refused and never passed over** (`400 bad_params`), since the answer would be everybody's emails: a name that isn't in the table, a list or a number where one text belongs, and a parameter in the URL beside the body. No refusal repeats what stood there.
+
 **`GET /email/messages/{id}`** answers `{email, text, order, original}`. `text` is the email as plain text: of one that came in the very copy its agent reads, and of one that goes out the agent's own words. `order` is who asked for it, and for what. Of a refused email, an automatic reply and a notice nothing is kept of what they say, so `text` is empty. `original` says whether there is one to download. `404 not_found` where there is no such email, or none any more. An email whose file can't be read is never an empty one: `503 unavailable` where the store of files doesn't answer, `500 query_failed` where the file is broken.
 
 **`GET /email/messages/{id}/original`** is the email as it came, or as it was to leave before it was signed: `application/octet-stream`, an attachment named `email-<id>.eml`, kept by no cache. It is a stranger's file, so it is handed out as bytes and never as a page. `404 not_found` where nothing is kept of it, `500 content_corrupt` where its file is broken, `503 content_unavailable` where the store of files doesn't answer. One that breaks off on its way ends the connection without the end of the answer.
 
-All four are `email.read`: a person's or a machine token's, an administrator's for every agent and a lead's for the agents they lead. An agent is refused `seat_refused`, its own email included, and Ask Crewlet `assist_refused`.
+All four are `email.read`: a person's or a machine token's, an administrator's for every agent and a lead's for the agents they lead. A person who took over an agent's seat isn't its lead by that. An agent is refused `seat_refused`, its own email included, and Ask Crewlet `assist_refused`.
 
 **`POST /email/erase`** [erases emails for good](../concepts/email.md#erasing). Its body names one thing:
 
 | Body | Erases |
 |---|---|
 | `{"address": "tom@customer.example"}` | every email to and from that very address. One with a plus tag (`tom+news@…`) is another address |
-| `{"older_than": "2026-01-31T00:00:00Z"}` | every email from before that time, which has to lie a day back or more |
-| `{"waiting": true}` | what waits to go out, while email is off |
+| `{"older_than": "2026-01-31T00:00:00Z"}` | every email from before that time, but for those that somebody still waits for: in the state `accepted`, `handed`, `checking`, `rewrite` or `waiting` |
+| `{"waiting": true}` | what is written and waits to go out, while email is off: in the state `checking`, `rewrite` or `waiting` |
 | `{"all": true}` | everything, while email is off |
 
 - **`?dry_run=true`** erases nothing and answers `{emails, more, agents, oldest, newest}`: how many would go, counted up to 10,000 with `more` behind that, whose they are, and from when to when. It takes no recent proof.
 - **`?confirm=`** repeats `emails`. Without it, and where the number is another one by now, the answer is `422 invalid` with the number, and nothing was erased.
-- It answers `{erased, more, stays}`: how many went, and in `stays` what an erase doesn't reach, a sentence each. `more` says that half a minute was over before all of them went: ask for a dry run and the erase again.
-- `409 conflict` where `waiting` or `all` is asked for while email is on, or while the node can't tell yet. `503 unavailable` where it broke off, with the number `erased` until then. Asking again does no harm.
+- It takes what it counted, and leaves what comes in after that.
+- It answers `{erased, more, stays}`: how many went, and in `stays` what an erase doesn't reach, a sentence each. `more` says that half a minute was over before all of them went: ask for a dry run and the erase again. Without `more` none of them is left, even where `erased` is less than you confirmed, as after another erase that was quicker.
+- `409 conflict` where `waiting` or `all` is asked for while email is on. `503 unavailable` where nobody can tell at the moment, and where the erase broke off, with the number `erased` until then. Asking again does no harm.
 
 It is `email.erase`, decided as [an erase in the chat](#a-chat-erase-prune-or-horizon) is: `admin`, at the `step_up` window, and never an agent's. Ask Crewlet can prepare one for an administrator to approve. Each erase, a refused one included, is one `operator_acted`, without what stood in the body.
 
