@@ -217,14 +217,16 @@ func TestARestoreOverACompanyIsRefusedUnlessForced(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// ITS OWN SNAPSHOT, which reads further than the backup, and a file that isn't of one.
+	// ITS OWN SNAPSHOT, which reads every log further than the backup, and a file that isn't of one.
 	snapshots := target.Store.SnapshotDirFor()
 	snapshot, strange := filepath.Join(snapshots, "snapshot-later.json"), filepath.Join(snapshots, "notes.txt")
 	if err = os.MkdirAll(snapshots, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	tracker, further := worklet.Domain{}, statelog.Manifest{V: statelog.ManifestVersion, TakenAt: time.Now().UTC()}
-	further.Domains = map[string]statelog.DomainPosition{tracker.Name(): {Stream: tracker.Stream().Name, Seq: 1 << 20}}
+	further := statelog.Manifest{V: statelog.ManifestVersion, TakenAt: time.Now().UTC(), Domains: map[string]statelog.DomainPosition{}}
+	for _, d := range registeredDomains() {
+		further.Domains[d.Name()] = statelog.DomainPosition{Stream: d.Stream().Name, Seq: 1 << 20}
+	}
 	taken, err := json.Marshal(further)
 	if err != nil {
 		t.Fatal(err)
@@ -245,10 +247,14 @@ func TestARestoreOverACompanyIsRefusedUnlessForced(t *testing.T) {
 	}
 	_, err = Restore(ctx, target, RestoreOptions{From: dir})
 	if !errors.Is(err, ErrNotEmpty) || !strings.Contains(err.Error(), target.Store.Path) ||
-		!strings.Contains(err.Error(), manifest.Streams[0].Name) ||
-		!strings.Contains(err.Error(), tracker.Stream().Name+" up to 1048576") {
+		!strings.Contains(err.Error(), manifest.Streams[0].Name) {
 		t.Fatalf("a restore onto a node holding a company = %v, want ErrNotEmpty naming "+
-			"its store file, its streams and how far its snapshot reads", err)
+			"its store file and its streams", err)
+	}
+	for _, d := range registeredDomains() {
+		if !strings.Contains(err.Error(), d.Stream().Name+" up to 1048576") {
+			t.Errorf("the refusal %v doesn't say that the snapshot reads %s further", err, d.Stream().Name)
+		}
 	}
 	if after, err := os.Stat(target.Store.Path); err != nil || !os.SameFile(before, after) {
 		t.Fatalf("a refused restore replaced the node's store file (%v)", err)

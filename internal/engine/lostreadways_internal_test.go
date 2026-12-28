@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"fmt"
+	"maps"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -233,6 +234,80 @@ func TestTheAnswerNamesALogThatTheSnapshotDoesNotHelp(t *testing.T) {
 	}
 	if !slices.Contains(got.Decide, other.Stream().Name) {
 		t.Errorf("%v were named, want %s among them", got.Decide, other.Stream().Name)
+	}
+}
+
+// EVERY LOG THIS BUILD REGISTERS IS HELD TO WHAT THE NODE HAD READ OF IT, one registered later too: it asks about each
+// that it had read further, refuses it, reports it stopped, and names it to whoever goes back to a snapshot. All but a
+// log that each node re-anchors for itself, whose rows were never the whole of it.
+//
+// Mutation: go over some of the registered logs, by a list written out by hand.
+func TestEveryRegisteredLogIsHeldToWhatWasRead(t *testing.T) {
+	t.Parallel()
+	ctx, n := t.Context(), readsPastACopy(t)
+	e, back := bootNode(t, &n.node, n.cfg)
+	waitUntil(t, 20*time.Second, "the node to admit seats", hydrated(t, e))
+	s, tracker := e.core.Load().log, worklet.Domain{}
+	further := map[string]coord.StoodIn{}
+	for _, d := range registeredDomains() {
+		running := s.Domain(d.Name())
+		if running == nil {
+			t.Fatalf("the node runs no log of %s", d.Name())
+		}
+		stats, err := running.log.Stats(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if d.Name() != tracker.Name() { // which had read past the copy by itself, and past the snapshot
+			further[d.Name()] = coord.StoodIn{StreamCreatedAt: stats.CreatedAt.UTC(), Seq: stats.LastSeq + 1000,
+				Generation: running.runner.Committed().Generation, StoredAt: time.Now().Add(time.Hour).UTC()}
+		}
+	}
+	s.publishing.Lock()
+	maps.Copy(s.stood, further)
+	s.publishing.Unlock()
+	s.publishPositions(ctx)
+	stopNode(e, back)
+	n.brokerBack(t)
+	n.drops(t, false)
+
+	e, _ = bootNode(t, &n.node, n.cfg)
+	s = e.core.Load().log
+	s.publishPositions(ctx)
+	r := onDutysClock(&retention{fleet: e.backends.Fleet, state: s, nodeID: n.node.Node.ID})
+	report := r.Report(ctx)
+	var asks []string
+	for _, d := range registeredDomains() {
+		running := s.Domain(d.Name())
+		health, err := s.health(ctx, running, s.readFloors(ctx))
+		if err != nil {
+			t.Fatal(err)
+		}
+		i := slices.IndexFunc(report.Domains, func(in statelog.DomainReport) bool { return in.Domain == d.Name() })
+		if i < 0 {
+			t.Fatalf("the report leaves %s out", d.Name())
+		}
+		said := report.Domains[i].NotReady
+		says := said != nil && slices.Contains(said.Causes, statelog.CauseReadBefore)
+		asked, refused := running.runner.LostRead() != nil, health.Refusal(time.Now()) == statelog.RefuseWrongStream
+		if want := d.ClaimsIdentity(); asked != want || refused != want || says != want {
+			t.Errorf("%s: asked %v, refused %v, reported %v (%+v), want %v", d.Name(), asked, refused, says, said, want)
+		}
+		if d.ClaimsIdentity() {
+			asks = append(asks, running.spec.Name)
+		}
+	}
+	_, created, err := e.OwnSnapshotStatus(ctx, tracker.Stream().Name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := e.AdoptOwnSnapshot(ctx, OwnSnapshotRequest{Stream: tracker.Stream().Name, By: reanchorOperator,
+		Confirm: statelog.ConfirmationOf(created)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if slices.Sort(asks); !slices.Equal(slices.Sorted(slices.Values(got.Decide)), asks) {
+		t.Errorf("%v were named to decide, want %v", got.Decide, asks)
 	}
 }
 
