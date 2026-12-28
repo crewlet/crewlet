@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/netip"
 	"strconv"
+	"time"
 
 	"github.com/crewlet/crewlet/internal/email/mailtext"
 )
@@ -136,4 +137,16 @@ func (s *Server) Serve(ctx context.Context, conn net.Conn, client netip.Addr, do
 		return nil
 	}
 	return err
+}
+
+// Refuse says no in place of a greeting, as a [Server] says it whose door has that answer to the
+// connection, and closes that. IT READS NOTHING, so it is also for whoever may not look at what
+// a stranger says. A yes is no answer here, and the client hears 451.
+func Refuse(conn net.Conn, no Answer) {
+	if no = no.fair(); no.Code == yes {
+		no = notNow
+	}
+	_ = conn.SetWriteDeadline(time.Now().Add(lastTime))
+	_, _ = conn.Write(replyLine(no.Code, no.Enhanced, no.Text))
+	_ = conn.Close()
 }
