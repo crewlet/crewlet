@@ -317,9 +317,7 @@ func (s *mailLoop) takes(who email.Who, agent string) uuid.UUID {
 		s.Fatal(err)
 	}
 	party, text := email.Party{Who: who, Address: from, Proof: "DKIM"}, fmt.Sprintf("Text %d.", s.taken)
-	if who == email.WhoPerson {
-		party.Seat = "dana"
-	}
+	party.Seat = map[email.Who]string{email.WhoPerson: "dana", email.WhoSystem: "Bills", email.WhoSite: "tool.example.com"}[who]
 	got, err := s.book.Take(s.Context(), email.Arrival{Case: email.Case{Writer: party, Copy: text}, With: "prompt 1",
 		SPF: true, Kind: email.KindMail, MessageID: fmt.Sprintf("%d@client.example", s.taken), To: []email.Target{{Agent: agent}},
 		Original: strings.NewReader(text), Size: int64(len(text)),
@@ -329,6 +327,22 @@ func (s *mailLoop) takes(who email.Who, agent string) uuid.UUID {
 	}
 	s.book.moved()
 	return got.ID
+}
+
+// pauses has the server know that these agents are paused and no other, or not have read it yet.
+func (s *mailLoop) pauses(known bool, agents ...string) {
+	s.Helper()
+	paused := map[uuid.UUID]coord.SeatPause{}
+	for _, agent := range agents {
+		seat, err := s.e.seatID(agent)
+		if err != nil {
+			s.Fatal(err)
+		}
+		paused[seat] = coord.SeatPause{}
+	}
+	s.e.pauses.mu.Lock()
+	defer s.e.pauses.mu.Unlock()
+	s.e.pauses.known, s.e.pauses.pauses = known, paused
 }
 
 // message is an email as the book has it now, once all there is to do now is done.
@@ -570,18 +584,6 @@ func TestAPausedAgentsEmailWaits(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		s := loopOf(t, coordmem.NewFleet(), newSharedBook(), "node-a", nil)
-		seat, err := s.e.seatID("maya")
-		if err != nil {
-			t.Fatal(err)
-		}
-		pauses := func(known, paused bool) {
-			s.e.pauses.mu.Lock()
-			defer s.e.pauses.mu.Unlock()
-			s.e.pauses.known, s.e.pauses.pauses = known, map[uuid.UUID]coord.SeatPause{}
-			if paused {
-				s.e.pauses.pauses[seat] = coord.SeatPause{}
-			}
-		}
 		woken := func(when string, want ...uuid.UUID) {
 			t.Helper()
 			got, _ := s.since()
@@ -593,10 +595,10 @@ func TestAPausedAgentsEmailWaits(t *testing.T) {
 				t.Errorf("%s %v were handed over, want %v", when, ids, want)
 			}
 		}
-		pauses(false, false)
+		s.pauses(false)
 		first := s.takes(email.WhoPerson, "ben")
 		woken("before the pauses were read")
-		pauses(true, true)
+		s.pauses(true, "maya")
 		hers, bens := s.takes(email.WhoPerson, "maya"), s.takes(email.WhoPerson, "ben")
 		woken("while maya is paused", first, bens)
 		time.Sleep(5 * time.Hour)
@@ -604,11 +606,11 @@ func TestAPausedAgentsEmailWaits(t *testing.T) {
 		if m := s.message(hers); m.State != email.StateAccepted {
 			t.Errorf("while maya is paused her email is %q, want that it waits", m.State)
 		}
-		pauses(true, false)
+		s.pauses(true)
 		time.Sleep(emailEvery)
 		woken("once maya goes on", hers)
 
-		pauses(true, true)
+		s.pauses(true, "maya")
 		late := s.takes(email.WhoOutsider, "maya")
 		time.Sleep(24*time.Hour + emailEvery)
 		got, _ := s.since()

@@ -27,13 +27,24 @@ const (
 	// is not woken with it.
 	ReasonTaken = "taken"
 	// ReasonUnlisted is one of a system or a site that the company had taken off its list before
-	// anybody was woken with it. Nobody is.
+	// anybody was woken with it, or whose agent had left by then. Nobody is.
 	ReasonUnlisted = "unlisted"
 	// ReasonNoAnswer is an email whose agent said that it needs no answer.
 	ReasonNoAnswer = "no_answer"
 	// ReasonSentence is an email that got the fixed sentence, or a draft that came after it.
 	ReasonSentence = "sentence"
 )
+
+// Reasons are all of the book's own that an email can have which came in or, for out, which an agent
+// wrote. Whoever shows emails to people has a sentence for each. Beside them there are the rules of
+// the door, the words of the checks and the lines of other mail servers.
+func Reasons(out bool) []string {
+	if out {
+		return []string{ReasonStopped, ReasonSilent, ReasonBroken, ReasonNotRewritten, ReasonTries, ReasonUnfit, ReasonLeft,
+			ReasonDomain, ReasonGone, ReasonNoAnswer, ReasonSentence}
+	}
+	return []string{ReasonCopy, ReasonSystem, ReasonTaken, ReasonUnlisted, ReasonNoAnswer, ReasonSentence}
+}
 
 // Prints are the two digests an email is known again by.
 //
@@ -52,7 +63,11 @@ func Prints(a email.Arrival) (same, word [32]byte) {
 	text := string(says.Sum[:])
 	tells := []string{string(a.Kind), address, a.MessageID, a.Date.UTC().Format(time.RFC3339Nano), text, string(a.Digest[:])}
 	if len(a.To) > 0 && a.To[0].Private() { // which gets its messages by itself
-		tells = append(tells, a.To[0].Agent, a.To[0].System, a.To[0].Site)
+		to := a.To[0]
+		if to.System != "" {
+			to.Agent = "" // the company may set another one for it, and the email is the same
+		}
+		tells = append(tells, to.Agent, to.System, to.Site)
 	}
 	same = digest(tells...)
 	// The name and the subject are shown to the agent beside the text, so a word is about

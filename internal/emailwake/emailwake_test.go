@@ -304,6 +304,35 @@ func TestTheJobStandsAboveTheEmail(t *testing.T) {
 	}
 }
 
+// THAT AN EMAIL CAN'T BE READ IS SAID SO, since an agent that took it for an empty one would drop the
+// job. It has the job of a system all the same, and where the email is one of several that waited
+// together, that stands beside it.
+//
+// Mutation: tell of it as of an email that says nothing.
+func TestAnEmailThatCantBeReadIsNoEmptyOne(t *testing.T) {
+	t.Parallel()
+	const unreadable = "says can't be read any more"
+	for _, who := range []email.Who{email.WhoSystem, email.WhoSite} {
+		m := mail(t)
+		m.Party.Who, m.Party.Seat, m.AnswerBy = who, "Bills", time.Time{}
+		empty := asked(m, "", "")
+		empty.Task = "File this bill."
+		if got := told(t, empty); !strings.Contains(got, "(It says nothing.)") || strings.Contains(got, unreadable) {
+			t.Errorf("an empty email of a %s is told as:\n%s", who, got)
+		}
+		unread := empty
+		unread.Unread = true
+		got := told(t, unread)
+		if !strings.Contains(got, unreadable) || strings.Contains(got, "nothing.)") || !strings.Contains(got, `"Bills"`) ||
+			strings.Contains(got, unread.Task) != (who == email.WhoSystem) {
+			t.Errorf("an email of a %s that can't be read is told as:\n%s", who, got)
+		}
+		if note := (emailwake.Prompt{}).DigestNote(wakeOf(t, unread).Metadata); !strings.Contains(note, unreadable) {
+			t.Errorf("beside others that waited with it stands %q", note)
+		}
+	}
+}
+
 // OF EMAILS THAT WAIT TOGETHER THE EARLIER ONES KEEP WHAT HOLDS FOR THEM ALONE. One turn works
 // for all of a thread, and only the last is told in full. But each writer waits until a time of
 // their own, which for the first is over first, and has a proof and an original of their own.
@@ -586,7 +615,9 @@ func TestAnAgentIsToldWhatBecameOfItsOwnEmail(t *testing.T) {
 		t.Errorf("an email of its own to a colleague is told as:\n%s", got)
 	}
 	// WHAT BECAME OF IT NEEDS NO TEXT, so an agent hears it also where the text can't be read.
-	if got := told(t, emailwake.Of(draft(t), "", "")); !strings.Contains(got, "(What you wrote can't be read any more") ||
+	unread := emailwake.Of(draft(t), "", "")
+	unread.Unread = true
+	if got := told(t, unread); !strings.Contains(got, "(What you wrote can't be read any more") ||
 		!strings.Contains(got, "- **What to do:** write the answer again") {
 		t.Errorf("an email of its own whose text can't be read is told as:\n%s", got)
 	}
@@ -698,7 +729,7 @@ func TestAnEmailThatGotItsSentenceStartsNoTurn(t *testing.T) {
 	sentence, taken, unlisted := mail(t), mail(t), mail(t)
 	sentence.State, sentence.Reason = email.StateClosed, book.ReasonSentence
 	taken.State, taken.Reason = email.StateClosed, book.ReasonTaken
-	unlisted.State, unlisted.Reason = email.StateClosed, book.ReasonUnlisted
+	unlisted.State, unlisted.Reason = email.StateHeld, book.ReasonUnlisted
 	handed, answered, late, colleague := mail(t), mail(t), mail(t), mail(t)
 	handed.State, answered.State, late.Late = email.StateHanded, email.StateClosed, true
 	colleague.Party.Who, colleague.Party.Seat = email.WhoPerson, "ceo"

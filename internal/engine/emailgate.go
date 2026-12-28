@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -22,6 +23,7 @@ import (
 //     somebody erased it. No turn starts, since its answer would go nowhere.
 //   - WHO WROTE CAN HAVE LEFT THE COMPANY, though the agent would work for them as for a
 //     colleague. No turn starts either, and the fixed sentence goes once their day is over.
+//   - A SYSTEM OR A SITE CAN BE LISTED NO MORE, and with the entry its job is gone. No turn starts.
 //   - EMAIL CAN BE OFF, and the turn would have nothing to answer with. The wake waits aside on
 //     the inbox, whose other mail goes on. To work it now would use it up: a copy starts none.
 //
@@ -34,8 +36,8 @@ import (
 const emailAskedFor = 2 * estate.ReadAttempt
 
 // emailIsOver is said in the log of a wake whose turn is not to start any more.
-const emailIsOver = "the email got the fixed sentence or gets it next, was erased, needs nothing more, or is " +
-	"with a colleague who has left since, so no turn runs for it"
+const emailIsOver = "the email got the fixed sentence or gets it next, was erased, needs nothing more, is with a " +
+	"colleague who has left since, or came from a system or a site that the company lists no more, so no turn runs for it"
 
 // emailWaitsLine is why the wake of an email waits aside.
 const emailWaitsLine = "can't work on email at the moment; this runs as soon as it can"
@@ -53,7 +55,9 @@ func (e *Engine) standingEmails(ctx context.Context, handle string, evs []*event
 	}
 	later := e.emailOn()
 	if later == nil {
-		left, later = askOfEmails(ctx, handle, left, e.stillInTheirSeat)
+		left, later = askOfEmails(ctx, handle, left, func(ctx context.Context, about emailwake.About) (bool, error) {
+			return e.stillTheCompanys(ctx, handle, about)
+		})
 	}
 	wakes := emailWakesIn(left)
 	switch room, known := queue.AsideRoom(ctx); {
@@ -62,16 +66,16 @@ func (e *Engine) standingEmails(ctx context.Context, handle string, evs []*event
 		return left, besideAnswer{}
 	case known && room < len(left):
 		// AN INBOX THAT KEEPS NO MORE ASIDE WOULD BE HELD, and email being off is not to keep an
-		// agent from all its other work. The book hands an email that came over once more, so its
-		// wake is let go. But a listed system's or site's it hands over once, and so it does with
-		// what became of one of the agent's own: those the agent hears now, or never.
-		log.WarnContext(ctx, "email_wake_let_go", "agent", handle, "wakes", len(wakes), "error", later.Error(),
-			"detail", "the inbox holds as many messages aside as it keeps, so these emails don't wait there: one "+
-				"that somebody wrote is handed over again later, and the agent is told of the others now")
-		return slices.DeleteFunc(left, func(ev *events.Event) bool {
-			about, ok := emailOf(ev)
-			return ok && about.State == email.StateAccepted && !about.Who.Program()
-		}), besideAnswer{}
+		// agent from all its other work. So these are let go, and the book sends each of them again.
+		kept, untold := e.letGo(ctx, left)
+		log.WarnContext(ctx, "email_wake_let_go", "agent", handle, "wakes", len(wakes)-len(emailWakesIn(kept)), "error", later.Error(),
+			"detail", "the inbox holds as many messages aside as it keeps, so these emails don't wait there: the agent "+
+				"is told of each once more later")
+		if untold == nil {
+			return kept, besideAnswer{}
+		}
+		// WHAT THE BOOK CAN'T HEAR OF NOW would be lost, so it holds the inbox until it can.
+		left, later, wakes = kept, errors.Join(later, untold), emailWakesIn(kept)
 	}
 	again := true
 	for _, wake := range wakes {
@@ -158,10 +162,15 @@ func (e *Engine) stillAColleague(ctx context.Context, m email.Message) (account 
 	return account, seat == m.Party.Seat, nil
 }
 
-// stillInTheirSeat is asked before its turn starts: whether whoever had the seat as the wake
-// was made has it still, and may act.
-func (e *Engine) stillInTheirSeat(ctx context.Context, about emailwake.About) (bool, error) {
-	if about.Who != email.WhoPerson {
+// stillTheCompanys is asked before the turn of a wake starts, and an outsider's always may: whether
+// whoever had the seat as the wake was made has it still and may act, and whether the company still
+// lists the system or the site.
+func (e *Engine) stillTheCompanys(ctx context.Context, handle string, about emailwake.About) (bool, error) {
+	switch {
+	case about.Who.Program():
+		listed, err := e.listedNow(ctx, targetOf(about.Who, handle, about.Seat))
+		return listed != nil, err
+	case about.Who != email.WhoPerson:
 		return true, nil
 	}
 	account, err := e.emailPeople().In(ctx, about.Seat)
@@ -169,6 +178,38 @@ func (e *Engine) stillInTheirSeat(ctx context.Context, about emailwake.About) (b
 		return false, fmt.Errorf("whether a colleague is still one can't be read: %w", err)
 	}
 	return account == about.Account, nil
+}
+
+// letGo drops the wake of each email of evs, once the book is to send it again. It does so by itself
+// where somebody waits for an answer, and has to hear of every other one, which it sends once. One
+// that it can't be told of stays, and the error is why. All of them have [emailAskedFor].
+func (e *Engine) letGo(ctx context.Context, evs []*events.Event) (left []*events.Event, untold error) {
+	telling, done := context.WithTimeout(ctx, emailAskedFor)
+	defer done()
+	left = slices.DeleteFunc(slices.Clone(evs), func(ev *events.Event) bool {
+		about, ok := emailOf(ev)
+		if !ok || about.State == email.StateAccepted && !about.Who.Program() {
+			return ok
+		}
+		err := e.sendAgain(telling, about)
+		untold = cmp.Or(err, untold)
+		return err == nil
+	})
+	return left, untold
+}
+
+// sendAgain has the book send the wake that about is of once more. One whose email is over by now
+// nobody needs.
+func (e *Engine) sendAgain(ctx context.Context, about emailwake.About) error {
+	book, err := e.allEmails()
+	if err != nil {
+		return err
+	}
+	err = book.End(ctx, about.Email, "", email.Outcome{State: about.State, Again: true})
+	if errors.Is(err, email.ErrLost) {
+		return nil
+	}
+	return err
 }
 
 // emailWaiter is the worker that hands back what waits aside for email: as soon as email is on

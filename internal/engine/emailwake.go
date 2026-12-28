@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"sync"
 	"time"
 
@@ -309,29 +310,57 @@ func (l *emailLaneAtWork) failed() error {
 
 // emailAgentsAway are the agents that nobody is to wake now: those that are paused. Their
 // emails wait where they are, and one that has waited too long gets its sentence all the same.
-// Where nobody has read yet who is paused, that is all of them.
+// Where nobody has read yet who is paused, that is all of them. A listed system's email goes by
+// the agent that the settings name for it now.
 func (e *Engine) emailAgentsAway(context.Context, []emailBegun) (email.Ripe, error) {
 	c := e.Company()
 	if c == nil || c.Config == nil {
 		return email.Ripe{}, errors.New("engine: this server runs no company yet")
 	}
-	var away []string
+	r := email.Ripe{Systems: map[string]string{}}
+	for _, s := range c.Config.Email.Systems {
+		r.Systems[s.Name] = s.Agent
+	}
 	agents := advisor.AgentHandles(c.Config)
 	for _, agent := range agents {
 		switch paused, known := e.pauseOfHandle(agent); {
 		case !known:
-			return email.Ripe{Agents: agents}, errPausesUnread
+			r.Agents = agents
+			return r, errPausesUnread
 		case paused:
-			away = append(away, agent)
+			r.Agents = append(r.Agents, agent)
 		}
 	}
-	return email.Ripe{Agents: away}, nil
+	return r, nil
 }
 
-// emailTextAwaited is how long an agent is not told what became of its own email while what the
-// email says can't be read. A store that is away is back within the hour as a rule, and what is
-// lost or damaged stays so. Nobody has measured it.
+// emailTextAwaited is how long an agent isn't told of an email whose text this server can't read.
+// A store that is away is back within the hour as a rule, and what is lost or damaged stays so.
+// Nobody has measured it.
 const emailTextAwaited = time.Hour
+
+// emailUnread is since when this server has failed to read what an email says. NOT SINCE THE EMAIL
+// IS DUE: that of an agent that was paused is due for days at the first try.
+type emailUnread struct {
+	mu    sync.Mutex
+	since map[uuid.UUID]time.Time
+}
+
+// awaited is whether an email whose text can't be read now may still be read soon. What failed
+// longer ago than two of these times was another trouble, or is another server's by now.
+func (u *emailUnread) awaited(id uuid.UUID, now time.Time) bool {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	maps.DeleteFunc(u.since, func(_ uuid.UUID, first time.Time) bool { return now.Sub(first) >= 2*emailTextAwaited })
+	first, failed := u.since[id]
+	if !failed {
+		if u.since == nil {
+			u.since = map[uuid.UUID]time.Time{}
+		}
+		first, u.since[id] = now, now
+	}
+	return now.Sub(first) < emailTextAwaited
+}
 
 // tellOfEmail wakes an agent with an email: one that came for it, or one of its own that it
 // is told of. It is the same wake each time ([emailwake.WakeID]), so two servers that send it
@@ -355,29 +384,35 @@ func (e *Engine) tellOfEmail(ctx context.Context, book allEmails, m email.Messag
 		log.InfoContext(ctx, "email_wake_over", "agent", m.Agent, "email", m.ID.String(), "detail", emailIsOver)
 		return book.End(ctx, m.ID, "", told)
 	}
-	task := ""
-	if !m.Out && m.Party.Who.Program() {
-		listed, unread := e.listedNow(ctx, targetOf(m))
-		if unread != nil {
+	ofProgram, task := !m.Out && m.Party.Who.Program(), ""
+	if ofProgram {
+		listed, unread := e.listedNewest(ctx, targetOf(m.Party.Who, m.Agent, m.Party.Seat))
+		switch {
+		case unread != nil:
 			return unread
-		}
-		if listed == nil {
-			// TAKEN OUT OF THE SETTINGS SINCE IT CAME, so there is no work for it any more.
-			return book.End(ctx, m.ID, "", email.Outcome{State: email.StateClosed, Reason: emailbook.ReasonUnlisted})
+		case listed == nil:
+			// TAKEN OUT OF THE SETTINGS SINCE IT CAME, as a system or as an agent, so there is no
+			// work for it any more.
+			return book.End(ctx, m.ID, "", email.Outcome{State: email.StateHeld, Reason: emailbook.ReasonUnlisted})
+		case listed.agent != m.Agent:
+			// ANOTHER AGENT HAS THE JOB BY NOW. It is made that one's first and handed over in a step
+			// of its own, since a run is shown only what is its agent's.
+			return book.End(ctx, m.ID, "", email.Outcome{State: email.StateAccepted, Agent: listed.agent})
 		}
 		task = listed.task
 	}
 	body, err := book.Body(ctx, m.ID)
 	if err != nil {
-		if !m.Out || errors.Is(err, email.ErrLost) || e.now().Sub(m.Due) < emailTextAwaited {
+		if !m.Out && !ofProgram || errors.Is(err, email.ErrLost) || e.email.unread.awaited(m.ID, e.now()) {
 			return fmt.Errorf("what an email of %s says can't be read: %w", m.Agent, err)
 		}
-		// WHAT BECAME OF AN EMAIL OF ITS OWN NEEDS NO TEXT, and nobody else will tell it.
+		// WHAT NOBODY ELSE WILL TELL IT, AND NEEDS NO TEXT: what became of an email of its own, or
+		// that one of a system or a site came. Whoever waits for an answer gets the fixed sentence.
 		log.WarnContext(ctx, "email_told_without_text", "agent", m.Agent, "email", m.ID.String(), "error", err.Error(),
-			"detail", "what the agent wrote can't be read, so it is told what became of its email without it")
+			"detail", "what an email says can't be read, so its agent is told of it without the text")
 	}
 	r := emailwake.Of(m, body.Text, e.emailOriginal(m))
-	r.Account, r.Task = account, task
+	r.Account, r.Task, r.Unread = account, task, err != nil
 	w, err := emailwake.Encode(r)
 	if err != nil {
 		return err
@@ -394,12 +429,13 @@ func (e *Engine) tellOfEmail(ctx context.Context, book allEmails, m email.Messag
 	return book.End(ctx, m.ID, "", told)
 }
 
-// targetOf is the listed system or site that sent m.
-func targetOf(m email.Message) email.Target {
-	if m.Party.Who == email.WhoSystem {
-		return email.Target{Agent: m.Agent, System: m.Party.Seat}
+// targetOf is the private address that a listed system or site wrote to, name being what the
+// company calls it.
+func targetOf(who email.Who, agent, name string) email.Target {
+	if who == email.WhoSystem {
+		return email.Target{Agent: agent, System: name}
 	}
-	return email.Target{Agent: m.Agent, Site: m.Party.Seat}
+	return email.Target{Agent: agent, Site: name}
 }
 
 // emailOriginal is where people open m as it came, and nothing on a node that knows no

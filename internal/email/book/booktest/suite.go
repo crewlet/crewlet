@@ -345,6 +345,14 @@ func (w *world) lost(err error, what string) {
 	}
 }
 
+// wrong wants an error to say that a step can't end so, whoever ends it.
+func (w *world) wrong(err error, what string) {
+	w.Helper()
+	if err == nil || errors.Is(err, email.ErrLost) {
+		w.Fatalf("%s: got %v, want a mistake", what, err)
+	}
+}
+
 // draft is an answer to an email, the newest one that its run was given.
 func (w *world) draft(in email.Message) email.Draft {
 	n := w.next()

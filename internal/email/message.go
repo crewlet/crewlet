@@ -474,6 +474,9 @@ type Ripe struct {
 	Agents, Domains []string
 	// Known leaves out every domain that has not taken an email of ours before.
 	Known bool
+	// Systems is whom the company has set for each listed system by now. An email of one goes by
+	// that agent, and not by the one it came for ([Outcome].Agent).
+	Systems map[string]string
 	// Begun are the emails that whoever asks took a step on already. They hide nothing: each
 	// is left out as long as it stands as it did then, also one that has waited too long.
 	Begun []Begun
@@ -505,6 +508,12 @@ type Outcome struct {
 	Dead bool
 	// Due brings the next step forward. It never puts it off.
 	Due time.Time
+	// Agent is whom the company has set for a listed system since its email came. The email stays
+	// accepted, and is that agent's.
+	Agent string
+	// Again is a wake that was let go before its turn began. The book sends most of them once, and
+	// this one once more.
+	Again bool
 }
 
 // Filter picks emails of the book. What is not set picks nothing out.

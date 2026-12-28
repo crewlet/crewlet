@@ -20,6 +20,10 @@ const (
 	// (internal/agent/builtin), so what comes between two questions is still there for the next.
 	// Nobody has measured it.
 	TakenWithin = 5 * time.Minute
+	// SentAgainAfter is how long a wake that was let go waits before it is sent once more. What
+	// fills its agent's inbox waits for email too, which a stop keeps away for longer and a start of
+	// the engine for less. Nobody has measured it.
+	SentAgainAfter = 5 * time.Minute
 	// longestWait is the longest that any step waits, so that nothing which goes wrong is
 	// looked at later than a day after. It is also the longest for which another mail server
 	// is told to come again: that of Microsoft 365 gives up after a day.

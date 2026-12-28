@@ -29,6 +29,7 @@ type emailPart struct {
 	entrance emailEntrance
 	told     emailTold
 	backlog  emailBacklog // what waits for its loop, as it was measured last (emailwaits.go)
+	unread   emailUnread  // the emails whose text its loop fails to read (emailwake.go)
 
 	// workers, tests, book, people, road and world stand in for the lists below, for the company's
 	// book ([Engine.EmailBook]) and its accounts ([Engine.emailPeople]), for the way out

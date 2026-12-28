@@ -96,8 +96,9 @@ type Request struct {
 	Task string `json:"task,omitempty"`
 
 	// Text is what the email says: the reading copy of one that came, and the agent's own
-	// words of one it wrote.
-	Text string `json:"text" untrusted:"fence"`
+	// words of one it wrote. Unread is one whose text can't be read, and that is empty then.
+	Text   string `json:"text" untrusted:"fence"`
+	Unread bool   `json:"unread,omitempty"`
 	// Original is where the company's people open the email as it came, with its files.
 	// Empty on a node that knows no address of the dashboard's.
 	Original string `json:"original,omitempty"`

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strings"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -16,6 +17,7 @@ import (
 	"github.com/crewlet/crewlet/internal/coord"
 	coordmem "github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/email"
+	"github.com/crewlet/crewlet/internal/email/book"
 	"github.com/crewlet/crewlet/internal/emailwake"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/queue"
@@ -116,7 +118,8 @@ func TestAnEmailThatGotItsSentenceStartsNoTurn(t *testing.T) {
 func emailInbox(t *testing.T) (r *routerRig, s *mailLoop, ran func() []string) {
 	t.Helper()
 	r, _ = besideRigCapped(t, 2)
-	c := emailCompany(t, emailDoc)
+	c := emailCompany(t, strings.Replace(emailDoc, "  postmaster: maya\n",
+		"  postmaster: maya\n  systems: [{name: Bills, from: billing.example.net, agent: swe, task: File it.}]\n", 1))
 	c.Org = r.e.Company().Org
 	r.e.epoch.current.Store(c)
 	rec, err := metrics.New()
@@ -232,13 +235,49 @@ func TestWhoHasLeftIsWorkedForNoMore(t *testing.T) {
 	})
 }
 
-// A STOP OF EMAIL STOPS NO AGENT, also where its inbox keeps as many messages aside as it can:
-// one more email would have the inbox held, and everything behind it wait. So it is let go, and
-// not as worked, for the book hands it over again. What became of the agent's own email it is
-// told at once, and so it is of a listed system's, since nobody tells it again of either.
+// WHAT IS LISTED NO MORE STARTS NOTHING, though the wake of its email waits in its agent's inbox: the
+// job is gone with the entry. What is still listed starts its turn. A server that runs older
+// settings can't tell of what they don't list, so the wake waits aside until it can.
 //
-// Mutation: put the email aside as well, start its turn, or let go of the agent's own or of the
-// system's.
+// Mutation: ask for a colleague alone, or read a server that can't tell as a yes or as a no.
+func TestWhatIsListedNoMoreStartsNothing(t *testing.T) {
+	t.Parallel()
+	e, _ := newestServer(t, listedDoc)
+	s := gateOf(t, e)
+	bill, code := s.takes(email.WhoSystem, "maya"), s.takes(email.WhoSite, "maya")
+	batch := []*events.Event{s.wakeOf(bill), s.wakeOf(code), s.wakeOf(s.takes(email.WhoOutsider, "maya"))}
+	outside := batch[2].ID
+	if got := turnsOn(t, e.standingEmails, oneByOne(batch)...); !slices.Equal(got, []uuid.UUID{bill, code, outside}) {
+		t.Errorf("while both are listed turns started on %v, want on all three", got)
+	}
+	since := e.Company().ActivatedAt
+	s.runs(strings.Replace(listedDoc, "Tool.example.com, ", "", 1), since)
+	activate(t, e.backends.Fleet, "rev-2")
+	d := &Dispatcher{Completions: ledgerstore.NewMemoryCompletions(), Ledgered: inbox.Ledgered, StandingEmails: e.standingEmails}
+	if res := d.Dispatch(t.Context(), "maya", batch[1:2]); res.Outcome != queue.OutcomeAside || res.Key != sandbox.EmailKey {
+		t.Errorf("where nobody can tell whether a site is listed its wake is answered %+v, want that it waits aside", res)
+	}
+	s.runs(twoAgentsDoc, activate(t, e.backends.Fleet, "rev-3").At)
+	if got := turnsOn(t, e.standingEmails, oneByOne(batch)...); !slices.Equal(got, []uuid.UUID{outside}) {
+		t.Errorf("once neither is listed turns started on %v, want on the outsider's alone, %s", got, outside)
+	}
+}
+
+// deaf is a book that can't be told how a step ended.
+type deaf struct{ allEmails }
+
+func (deaf) End(context.Context, uuid.UUID, string, email.Outcome) error {
+	return errors.New("the book is away")
+}
+
+// A STOP OF EMAIL STOPS NO AGENT, also where its inbox keeps as many messages aside as it can:
+// one more email would have the inbox held, and everything behind it wait. So each is let go, and
+// not as worked, for the book hands it over again: what somebody waits for an answer to by itself,
+// and a system's email and what became of the agent's own once it hears of it. NO TURN OF AN EMAIL
+// STARTS meanwhile. Where the book can't hear of it the wake holds the inbox, and is not lost.
+//
+// Mutation: put the email aside as well, start the turn of any, tell the book of none, or let go of
+// one that it hasn't heard of.
 func TestAStopOfEmailHoldsNoFullInbox(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
@@ -247,22 +286,58 @@ func TestAStopOfEmailHoldsNoFullInbox(t *testing.T) {
 			r.post(t, "ceo", "chat:C1", "and this", 10+n) // behind the run that works there
 		}
 		emails := s.takesAll(2, "swe")
-		own := s.wakeOf(s.sends(s.takes(email.WhoPerson, "swe"), email.StateUndelivered))
-		bill := s.wakeOf(s.takes(email.WhoSystem, "swe"))
+		failed, bill := s.sends(s.takes(email.WhoPerson, "swe"), email.StateUndelivered), s.takes(email.WhoSystem, "swe")
+		own, theirs := s.wakeOf(failed), s.wakeOf(bill)
+		for id, state := range map[uuid.UUID]email.State{failed: email.StateUndelivered, bill: email.StateHanded} {
+			if err := s.book.End(t.Context(), id, "", email.Outcome{State: state}); err != nil {
+				t.Fatal(err)
+			}
+		}
 		s.stops(true)
-		r.arrive(t, append(emails, own, bill)...)
+		r.arrive(t, append(emails, own, theirs)...)
 		other := r.post(t, "ceo", "chat:C2", "what is the build status", 100)
-		want := []string{own.ID.String(), bill.ID.String(), other.ID.String()}
+		want := []string{other.ID.String()}
 		if got := ran(); !slices.Equal(got, want) {
-			t.Fatalf("beside a full inbox turns started on %v, want on her own email, the system's and the chat message, %v", got, want)
+			t.Fatalf("beside a full inbox turns started on %v, want on the chat message alone, %v", got, want)
 		}
 		s.stops(false)
-		if got := ran(); !slices.Equal(got, append(want, emails[0].ID.String())) {
-			t.Errorf("once email is on again turns started on %v, want on the one that waited too, %s", got, emails[0].ID)
+		if want = append(want, emails[0].ID.String()); !slices.Equal(ran(), want) {
+			t.Errorf("once email is on again turns started on %v, want on the one that waited too, %v", ran(), want)
 		}
-		r.arrive(t, s.wakeOf(emails[1].ID))
-		if got := ran(); !slices.Contains(got, emails[1].ID.String()) {
-			t.Error("the email that was let go starts no turn as it is handed over again")
+		time.Sleep(book.SentAgainAfter)
+		due, err := s.book.Due(t.Context(), email.Ripe{States: []email.State{email.StateAccepted, email.StateUndelivered}, Most: 9})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var again []uuid.UUID
+		for _, m := range due {
+			again = append(again, m.ID)
+		}
+		for _, id := range []uuid.UUID{failed, bill} {
+			if !slices.Contains(again, id) {
+				t.Errorf("due again are %v, and not %s, which was let go and is sent once", again, id)
+			}
+		}
+		for _, wake := range []*events.Event{s.wakeOf(emails[1].ID), own, theirs} {
+			r.arrive(t, wake)
+			if want = append(want, wake.ID.String()); !slices.Equal(ran(), want) {
+				t.Errorf("handed over again it starts %v, want %v", ran(), want)
+			}
+		}
+
+		// WHERE THE BOOK IS AWAY nothing is let go that it would have to hear of.
+		later := s.wakeOf(s.takes(email.WhoSystem, "swe"))
+		r.e.email.book = deaf{s.book}
+		s.stops(true)
+		r.arrive(t, later)
+		if got := ran(); !slices.Equal(got, want) {
+			t.Errorf("while email is stopped turns started on %v, want %v", got, want)
+		}
+		r.e.email.book = s.book
+		s.stops(false)
+		time.Sleep(emailEvery)
+		if want = append(want, later.ID.String()); !slices.Equal(ran(), want) {
+			t.Errorf("a system's email that the book heard nothing of starts %v, want %v", ran(), want)
 		}
 	})
 }

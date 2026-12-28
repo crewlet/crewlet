@@ -245,6 +245,14 @@ func listedLoop(t *testing.T) *mailLoop {
 	})
 }
 
+// runs has the server run the company that doc writes, as it was activated at since.
+func (s *mailLoop) runs(doc string, since time.Time) {
+	s.Helper()
+	c := seatedEmailCompany(s.T, doc)
+	c.ActivatedAt = since
+	s.e.epoch.current.Store(c)
+}
+
 // writes has whoever has the address to get an email in, as the door of this server judges it.
 func (s *mailLoop) writes(to string, p mailproof.Result, text string) uuid.UUID {
 	s.Helper()
@@ -303,27 +311,22 @@ func TestASystemsAutomaticNoticeStartsItsJob(t *testing.T) {
 			t.Errorf("the notice wakes %+v once more", again)
 		}
 
-		runs := func(doc string, since time.Time) {
-			c := seatedEmailCompany(t, doc)
-			c.ActivatedAt = since
-			s.e.epoch.current.Store(c)
-		}
 		s.handed.refuse(true) // so that what comes now waits
 		later := s.writes(systemsAddress(t, s.e, "Bills"), from(t, "noreply@billing.example.net"), text)
 		synctest.Wait()
 		activate(t, s.e.backends.Fleet, "rev-2")
-		runs(twoAgentsDoc, s.e.Company().ActivatedAt)
+		s.runs(twoAgentsDoc, s.e.Company().ActivatedAt)
 		s.handed.refuse(false)
 		time.Sleep(2 * emailEvery)
 		if woken, _ := s.since(); len(woken) > 0 || s.message(later).State != email.StateAccepted {
 			t.Errorf("a server that is behind wakes %+v for a system it doesn't know, and its email is %q", woken, s.message(later).State)
 		}
-		runs(twoAgentsDoc, activate(t, s.e.backends.Fleet, "rev-3").At)
+		s.runs(twoAgentsDoc, activate(t, s.e.backends.Fleet, "rev-3").At)
 		time.Sleep(2 * emailEvery)
 		if woken, _ := s.since(); len(woken) > 0 {
 			t.Errorf("a system that was taken out wakes %+v", woken)
 		}
-		if m := s.message(later); m.State != email.StateClosed || m.Reason != book.ReasonUnlisted {
+		if m := s.message(later); m.State != email.StateHeld || m.Reason != book.ReasonUnlisted {
 			t.Errorf("the email of a system that was taken out is %q for %q", m.State, m.Reason)
 		}
 	})
@@ -336,6 +339,95 @@ func TestASystemsAutomaticNoticeStartsItsJob(t *testing.T) {
 	if n.Writer == nil || n.Writer.WorkingFor != nil || n.Sender != "" {
 		t.Errorf("the turn works for %+v of %q, want for maya herself", n.Writer, n.Sender)
 	}
+}
+
+// WHAT WAITS GOES WITH THE SYSTEM. Its agent was paused, and the company sets another one for it:
+// that one is woken, at once and with its own job, and the first one never. So it is where the
+// first one has left the company. What came to an agent's address at a site is nobody else's, so
+// once that agent has left it is held, and reaches nobody. A server that runs older settings says
+// nothing of all that, and waits for the newer ones.
+//
+// Mutation: hand it to whom it came for; look at that one's pause; go by the settings of a server
+// that is behind; or say that it was handed over where nobody is there to get it.
+func TestASystemsWaitingEmailGoesToItsNewAgent(t *testing.T) {
+	t.Parallel()
+	const hers = "agent: maya, task: File this bill and tell Jane."
+	synctest.Test(t, func(t *testing.T) {
+		s := listedLoop(t)
+		bills, noreply := systemsAddress(t, s.e, "Bills"), from(t, "noreply@billing.example.net")
+		s.pauses(true, "maya")
+		bill := s.writes(bills, noreply, "Your bill.")
+		time.Sleep(5 * time.Hour)
+		since := activate(t, s.e.backends.Fleet, "rev-2").At
+		s.pauses(true)
+		time.Sleep(2 * emailEvery)
+		if woken, _ := s.since(); len(woken) > 0 || s.message(bill).State != email.StateAccepted {
+			t.Fatalf("a server that is behind wakes %+v, and the bill is %q", woken, s.message(bill).State)
+		}
+		s.pauses(true, "maya")
+		s.runs(strings.Replace(listedDoc, hers, "agent: ben, task: Pay it.", 1), since)
+		time.Sleep(2 * emailEvery)
+		woken, _ := s.since()
+		if len(woken) != 1 || woken[0].Email != bill || woken[0].Agent != "ben" || woken[0].Task != "Pay it." || woken[0].Text != "Your bill." {
+			t.Fatalf("while maya is paused the bill wakes %+v, want ben alone, with his job", woken)
+		}
+		if m := s.message(bill); m.Agent != "ben" || m.State != email.StateClosed || m.Reason != book.ReasonSystem {
+			t.Errorf("then the bill is %s's, and %q for %q", m.Agent, m.State, m.Reason)
+		}
+
+		s.pauses(true, "ben")
+		next := s.writes(bills, noreply, "Another bill.")
+		code := s.writes(signUpAt(t, s.e, "ben", "crm.example.net"), from(t, "noreply@crm.example.net"), "Your code is 481516.")
+		time.Sleep(5 * time.Hour)
+		alone := strings.Replace(strings.Replace(listedDoc, hers, "agent: maya, task: Ask Jane.", 1), "  - {name: Ben, llm: big}\n", "", 1)
+		s.runs(alone, activate(t, s.e.backends.Fleet, "rev-3").At)
+		s.pauses(true)
+		time.Sleep(48 * time.Hour)
+		if woken, _ := s.since(); len(woken) != 1 || woken[0].Email != next || woken[0].Agent != "maya" || woken[0].Task != "Ask Jane." {
+			t.Errorf("once ben has left his emails wake %+v, want maya with the bill", woken)
+		}
+		if m := s.message(code); m.State != email.StateHeld || m.Reason != book.ReasonUnlisted {
+			t.Errorf("what a site wrote to ben is %q for %q, want held", m.State, m.Reason)
+		}
+	})
+}
+
+// AN EMAIL OF A SYSTEM OR A SITE THAT CAN'T BE READ WAKES ITS AGENT ALL THE SAME, with its job and
+// told so, for nobody else says that it came. An hour is waited for the text, from when this server
+// failed at it first: a store that is away comes back, however long the email was due by then.
+//
+// Mutation: wait for the text for good, or count the hour from when the email was due.
+func TestAProgramsEmailThatCantBeReadWakesItsAgent(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		s := listedLoop(t)
+		s.pauses(true, "maya")
+		bill := s.writes(systemsAddress(t, s.e, "Bills"), from(t, "noreply@billing.example.net"), "Your bill.")
+		code := s.writes(signUpAt(t, s.e, "maya", "tool.example.com"), from(t, "noreply@tool.example.com"), "Your code.")
+		time.Sleep(5 * time.Hour)
+		s.book.loses(errors.New("the file is damaged"))
+		s.pauses(true)
+		time.Sleep(emailTextAwaited - emailEvery)
+		if woken, _ := s.since(); len(woken) > 0 {
+			t.Errorf("while the text may be read again soon it wakes %+v", woken)
+		}
+		time.Sleep(3 * emailEvery)
+		tasks := map[uuid.UUID]string{bill: "File this bill and tell Jane.", code: ""}
+		woken, _ := s.since()
+		for _, r := range woken {
+			if task, ok := tasks[r.Email]; !ok || !r.Unread || r.Text != "" || r.Task != task {
+				t.Errorf("it wakes %+v, want each once, without its text", r)
+			}
+			delete(tasks, r.Email)
+		}
+		if len(tasks) > 0 {
+			t.Errorf("after an hour %d of the two have woken nobody", len(tasks))
+		}
+		time.Sleep(12 * time.Hour)
+		if woken, _ := s.since(); len(woken) > 0 {
+			t.Errorf("later it wakes %+v once more", woken)
+		}
+	})
 }
 
 // NOBODY ANSWERS A SYSTEM: no answer is owed, no fixed sentence goes out after a day, and nothing
@@ -412,15 +504,18 @@ func TestASignUpsEmailOwesNoAnswer(t *testing.T) {
 // AN ATTACK IN A SYSTEM'S EMAIL IS HELD AND TOLD, since nobody there reads a refusal: the agent
 // never sees it, and the alarm names the system for a day, by the name the company gave it and
 // without its address. An outsider's attack is refused to whoever sent it, and is no alarm. What
-// can't be read keeps the last reading.
+// can't be read keeps the last reading, and what the company took off its list itself is no alarm.
 //
-// Mutation: count every held email, or none that is a day old less a minute; or take a failed
-// reading for none.
+// Mutation: leave the sample out of the collector's turn; count every held email, or none that is a
+// day old less a minute; or take a failed reading for none.
 func TestASystemsAttackIsHeldAndTold(t *testing.T) {
 	t.Parallel()
 	config.RunEmailInTests()
+	turns := collectorTurns{over: make(chan struct{}), next: make(chan struct{})}
 	e := newSandboxNodeWith(t, parseCompany(t, emailSettingsDoc(9)+
-		"  systems: [{name: Bills, from: billing.example.net, agent: swe, task: File it.}]\n"), func(*Options) {})
+		"  systems: [{name: Bills, from: billing.example.net, agent: swe, task: File it.}]\n"),
+		func(o *Options) { o.collectorWait = turns.wait })
+	<-turns.over
 	b, attack := emailBook(t, e), emailToSWE(t, 1)
 	attack.Writer = email.Party{Who: email.WhoSystem, Seat: "Bills", Address: mailAddress(t, "noreply@billing.example.net"), Proof: "DKIM"}
 	attack.To = []email.Target{{Agent: "swe", System: "Bills"}}
@@ -429,10 +524,12 @@ func TestASystemsAttackIsHeldAndTold(t *testing.T) {
 	strangers := emailToSWE(t, 2)
 	strangers.Writer = email.Party{Who: email.WhoOutsider, Address: mailAddress(t, "x@evil.example"), Proof: "DKIM"}
 	strangers.Word, strangers.Looks = attack.Word, attack.Looks
-	duty := &collectorDuty{}
 	told := func() (statelog.Alarm, bool) {
+		t.Helper()
+		turns.next <- struct{}{}
+		<-turns.over
 		var r statelog.Reading
-		duty.emailSystems.into(&r)
+		e.objectsReading(time.Now(), &r)
 		alarms := statelog.Evaluate(r)
 		i := slices.IndexFunc(alarms, func(a statelog.Alarm) bool { return a.Kind == statelog.KindEmailSystemStopped })
 		if i < 0 {
@@ -441,11 +538,10 @@ func TestASystemsAttackIsHeldAndTold(t *testing.T) {
 		return alarms[i], true
 	}
 	takenEmail(t, b, strangers, email.StateRefused)
-	if e.sampleEmailSystems(t.Context(), duty); duty.emailSystems != (emailSystemsStopped{}) {
-		t.Errorf("a stranger's attack is told as %+v", duty.emailSystems)
+	if alarm, fired := told(); fired {
+		t.Errorf("a stranger's attack is told as %+v", alarm)
 	}
 	takenEmail(t, b, attack, email.StateHeld)
-	e.sampleEmailSystems(t.Context(), duty)
 	alarm, fired := told()
 	if !fired || !strings.Contains(alarm.Detail, `"Bills"`) || strings.Contains(alarm.Detail, "@") {
 		t.Errorf("a system's attack is told as %+v (%t), want the alarm with the system's name alone", alarm, fired)
@@ -460,6 +556,13 @@ func TestASystemsAttackIsHeldAndTold(t *testing.T) {
 			t.Errorf("%s after it came the email is told of %d times, want %d", ago, got.count, count)
 		}
 	}
+	unlisted := held[0]
+	unlisted.Reason = book.ReasonUnlisted
+	if got := stoppedLately([]email.Message{unlisted}, unlisted.At); got.count != 0 {
+		t.Errorf("an email of a system that the company took off its list is told of %d times", got.count)
+	}
+	duty := &collectorDuty{}
+	e.sampleEmailSystems(t.Context(), duty)
 	last := duty.emailSystems
 	ended, end := context.WithCancel(t.Context())
 	end()
@@ -472,27 +575,35 @@ func TestASystemsAttackIsHeldAndTold(t *testing.T) {
 }
 
 // THE KEYS ARE THERE BEFORE EMAIL IS ON, so that an administrator can enter a system's address
-// beforehand: the status shows the address that the door knows. A company that lists nobody has
-// no such keys made, and one whose keys can't be read is shown the systems without an address.
+// beforehand: the status of every node shows the address that the door knows, also of one that has
+// no emails and so can't make the keys. A company that lists nobody has no such keys made, and one
+// whose keys can't be read is shown the systems without an address.
 //
-// Mutation: make the keys only with the first email, or fail the status without them.
+// Mutation: make the keys only with the first email or as a node with the emails is asked; or fail
+// the status without them.
 func TestTheStatusShowsASystemsAddressBeforeEmailIsOn(t *testing.T) {
 	t.Parallel()
 	e := newSandboxNodeWith(t, parseCompany(t, emailSettingsDoc(9)), func(*Options) {})
-	if err := e.keepEmailKeys(t.Context()); err != nil || e.emailKeysHeld.Load() != nil {
-		t.Errorf("a company that lists no system has keys: %v", err)
+	keep := func() {
+		t.Helper()
+		if err := e.emailKeeper().run(t.Context(), t.Context()); err != nil {
+			t.Fatalf("keep the keys: %v", err)
+		}
+	}
+	if keep(); e.emailKeysHeld.Load() != nil {
+		t.Error("a company that lists no system has keys")
 	}
 	listed := parseCompany(t, emailSettingsDoc(9)+"  systems: [{name: Bills, from: billing.example.net, agent: swe, task: File it.}]\n")
 	if _, _, err := e.Apply(t.Context(), listed, time.Now()); err != nil {
 		t.Fatal(err)
 	}
-	if err := e.keepEmailKeys(t.Context()); err != nil {
-		t.Fatalf("keepEmailKeys: %v", err)
+	without := emailNode(coordmem.NewFleet(), "node-b", e.Company()) // a node without the emails
+	without.backends, without.cipher = &Backends{Fleet: e.backends.Fleet}, e.cipher
+	if systems := without.emailSystems(t.Context(), e.Company()); len(systems) != 1 || systems[0].Address != "" {
+		t.Errorf("before there are keys a node without the emails shows %+v", systems)
 	}
-	if e.emailKeysHeld.Load() == nil {
-		t.Error("a company that lists a system has no keys to make its address with")
-	}
-	state, err := e.EmailState(t.Context())
+	keep()
+	state, err := without.EmailState(t.Context())
 	if err != nil || state.Enabled || len(state.Systems) != 1 {
 		t.Fatalf("the status is %+v, %v", state, err)
 	}
