@@ -251,6 +251,8 @@ func TestPDFsAreRead(t *testing.T) {
 			"<</Subtype/Stamp/Rect[50 600 150 620]/AP<</N 7 0 R>>>>"), "\u27e6page 1\u27e7\nthe text\n\nas it looks"},
 		"a button that is off": {pageOf(words(50, 700, "the text"), "8 0 R", look,
 			"<</Subtype/Widget/FT/Btn/Rect[50 400 150 420]/AP<</N<</On 7 0 R>>>>>>"), "\u27e6page 1\u27e7\nthe text"},
+		"a line of which a part is covered": {pageOf(words(50, 700, "Thanks, pay \\(now\\) SECRET \\(to me\\) please")+"1 g 154 690 54 40 re f", ""),
+			"\u27e6page 1\u27e7\nThanks, pay (now) | (to me) please \u27e6hidden, covered: SECRET\u27e7"},
 		"links, fields and what people wrote": {pageOf(words(50, 700, "Please pay here today")+words(50, 650, "Name:"), "8 0 R 9 0 R 10 0 R 11 0 R 12 0 R",
 			"null", "<</Subtype/Link/Rect[111 695 139 715]/A<</S/URI/URI(https://pay.example.com/1)>>>>", "<</Subtype/Link/Rect[400 100 500 200]/A<</S/URI/URI(https://example.org)>>>>",
 			"<</Subtype/Widget/FT/Tx/V(Kim Olsen)/Rect[100 648 200 664]>>", "<</Subtype/Highlight/Rect[50 600 90 610]/Contents(is this right?)>>",

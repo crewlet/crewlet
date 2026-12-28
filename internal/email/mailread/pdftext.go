@@ -443,7 +443,7 @@ func (s *sheet) showPDFLine(p *pdfPage, l *pdfLine, number int) {
 		text := asRead(b.String())
 		b.Reset()
 		s.say(text, was.way)
-		if s.blank = s.blank || was.way != ""; was.way != "" || was.link == 0 { // what is hidden leaves a gap
+		if was.way != "" || was.link == 0 {
 			return
 		}
 		link := &p.links[was.link-1]
@@ -454,13 +454,18 @@ func (s *sheet) showPDFLine(p *pdfPage, l *pdfLine, number int) {
 			s.blank = strings.HasSuffix(text, " ")
 		}
 	}
+	seen := -1 // which of the runs so far was the last one that is
 	for at, i := range l.runs {
 		run := &p.runs[i]
 		if run.way != was.way || run.link != was.link {
 			end()
 		}
-		if at > 0 {
-			switch gap := p.startOf(l, at) - p.endOf(l, at-1); {
+		before := at - 1
+		if run.way == "" { // what is hidden leaves a gap
+			before, seen = seen, at
+		}
+		if before >= 0 {
+			switch gap := p.startOf(l, at) - p.endOf(l, before); {
 			case gap > l.size*wideGap:
 				b.WriteString(" | ")
 			case gap > l.size*smallGap:
