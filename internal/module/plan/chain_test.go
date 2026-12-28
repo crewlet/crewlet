@@ -78,7 +78,6 @@ var (
 	refused = &call.Error{Method: "POST", Status: 400, Outcome: module.Wrong}
 	cutOff  = &call.Error{Method: "POST", Outcome: module.Down, Unsure: true, Err: errors.New("cut off")}
 	late    = &call.Error{Method: "POST", Outcome: module.Down, Unsure: true, Err: context.DeadlineExceeded}
-	unsent  = fmt.Errorf("desk_eu: %w", context.DeadlineExceeded)
 	gone    = &call.Error{Method: "DELETE", Status: 404, Outcome: module.Gone}
 )
 
@@ -104,7 +103,7 @@ func TestAStagedPlanIsDoneOrItIsNot(t *testing.T) {
 		"one in the middle refused":    {answers{"write": fails(refused)}, []string{"open", "upload", "write e-1", "delete e-1"}, growth.FailureVendorRefused, ""},
 		"no word of one in the middle": {answers{"write": fails(cutOff)}, []string{"open", "upload", "write e-1", "delete e-1"}, growth.FailureVendorUnavailable, ""},
 		"out of time in the middle":    {answers{"upload": fails(late)}, []string{"open", "upload", "delete e-1"}, growth.FailureTimedOut, ""},
-		"out of time before the last":  {answers{"publish": fails(unsent)}, []string{"open", "upload", "write e-1", "publish e-1", "delete e-1"}, growth.FailureTimedOut, ""},
+		"out of time before the last":  {answers{"publish": fails(fmt.Errorf("desk_eu: %w", context.DeadlineExceeded))}, []string{"open", "upload", "write e-1", "publish e-1", "delete e-1"}, growth.FailureTimedOut, ""},
 		"the last refused":             {answers{"publish": fails(refused)}, []string{"open", "upload", "write e-1", "publish e-1", "delete e-1"}, growth.FailureVendorRefused, ""},
 		"no word of the last":          {answers{"publish": fails(cutOff)}, []string{"open", "upload", "write e-1", "publish e-1"}, growth.FailureUnknownOutcome, ""},
 		"gone already":                 {answers{"write": fails(refused), "delete": fails(gone)}, []string{"open", "upload", "write e-1", "delete e-1"}, growth.FailureVendorRefused, ""},

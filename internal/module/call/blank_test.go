@@ -10,7 +10,7 @@ import (
 // chained is a request that needs the id of an edit, written of pieces: one that begins with
 // an @ names what brings an id, and any other stands as it is.
 func chained(url, body []string) Passed {
-	r, at := Passed{Method: "POST", As: "company"}, []byte{}
+	r := Passed{Method: "POST", As: "company"}
 	put := func(pieces []string) (text []byte, blanks []Blank) {
 		for _, p := range pieces {
 			if of, is := strings.CutPrefix(p, "@"); is {
@@ -21,8 +21,8 @@ func chained(url, body []string) Passed {
 		}
 		return text, blanks
 	}
-	at, r.InURL = put(url)
-	r.URL = string(at)
+	address, inURL := put(url)
+	r.URL, r.InURL = string(address), inURL
 	r.Body, r.InBody = put(body)
 	return r
 }

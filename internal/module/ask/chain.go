@@ -23,7 +23,7 @@ import (
 
 // requests are those of p, in their order, and the one that would undo them last.
 func (p *Plan) requests() []*PlanWrite {
-	out := make([]*PlanWrite, 0, len(p.Writes)+1)
+	var out []*PlanWrite
 	for i := range p.Writes {
 		out = append(out, &p.Writes[i])
 	}
