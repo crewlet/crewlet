@@ -326,8 +326,8 @@ var alarmMeaning = map[Kind]string{
 		"works, hold more than the budget the node sizes for its readings of its runs. It names " +
 		"how many, what they hold and the budget, and clears once they fit.",
 	KindStreamCopyShort: "This node's embedded broker holds fewer messages of a stream than " +
-		"another member. A copy that was short already when the node last stopped, or lost files while it was " +
-		"stopped, is named at once, any other once it has been short for a minute, or for half a minute where the " +
+		"another member. After a clean stop, a copy that was short already then, or has lost files since, is named " +
+		"at once, any other once it has been short for a minute, or for half a minute where the " +
 		"other member stops writing its own copy then. The member compares its count with the others' " +
 		"at every election it wins, when another member is back, and once a minute. The alarm " +
 		"names the stream missing the most, how many messages, who holds them, which members hold it whole " +
