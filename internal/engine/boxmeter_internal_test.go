@@ -97,12 +97,12 @@ func TestTheNodeThatCountsTheBoxesOnKubernetesSaysWhatTheyUse(t *testing.T) {
 	e.mcp = mcp.NewBridge(nil, e.sharedSupervision())
 	defer func() { _, _ = e.mcp.StopAll(context.Background()) }()
 	series := func() map[string]float64 { return seriesUnder(rec, "crewlet.box_pods.") }
-	whole := &coord.BoxPods{Runs: 5, Checks: 1, Measured: 4, Cores: new(1.5), Memory: new(int64(3 << 30)),
+	whole := &coord.BoxPods{Runs: 5, Checks: 1, Questions: 2, Measured: 4, Cores: new(1.5), Memory: new(int64(3 << 30)),
 		Quota: &coord.BoxQuota{Pods: &coord.QuotaTaken{Used: 6, Hard: 8}, RequestsCores: &coord.QuotaTaken{Used: 1, Hard: 4},
 			RequestsMemory: &coord.QuotaTaken{Used: 0, Hard: 1 << 40}, LimitsCores: &coord.QuotaTaken{Used: 12, Hard: 9},
 			LimitsMemory: &coord.QuotaTaken{Used: 1 << 30, Hard: 1 << 31}}}
 	e.sayBoxPods(whole)
-	want := map[string]float64{"open run": 5, "open check": 1, "cpu.used": 1.5, "memory.used_bytes": 3 << 30,
+	want := map[string]float64{"open run": 5, "open check": 1, "open question": 2, "cpu.used": 1.5, "memory.used_bytes": 3 << 30,
 		"quota.taken pods": 0.75, "quota.taken requests.cpu": 0.25, "quota.taken requests.memory": 0,
 		"quota.taken limits.cpu": 1, "quota.taken limits.memory": 0.5}
 	if got := series(); !maps.Equal(got, want) {
@@ -113,7 +113,7 @@ func TestTheNodeThatCountsTheBoxesOnKubernetesSaysWhatTheyUse(t *testing.T) {
 	}
 
 	e.sayBoxPods(&coord.BoxPods{Runs: 2, Quota: &coord.BoxQuota{Pods: &coord.QuotaTaken{Used: 2, Hard: 0}}})
-	want = map[string]float64{"open run": 2, "open check": 0, "quota.taken pods": 1}
+	want = map[string]float64{"open run": 2, "open check": 0, "open question": 0, "quota.taken pods": 1}
 	if got := series(); !maps.Equal(got, want) {
 		t.Errorf("a reading of boxes none is measured of is exported as %v,\nwant %v", got, want)
 	}

@@ -2,6 +2,7 @@ package seataccess
 
 import (
 	"slices"
+	"strings"
 
 	"github.com/crewlet/crewlet/internal/config"
 )
@@ -17,18 +18,27 @@ import (
 // them to its tools itself (D4), so only the seat's own entry may, while a stored
 // document still carries a retired credential field the migration has not rewritten.
 
-// SharedSinks is every sealed name of handle's at cat's kind that something
-// outside the seat's own role entry references, sorted. Non-empty refuses the
-// seat's sync.
-func SharedSinks(cat Catalog, handle string, refs config.VariableReferences) []string {
-	var out []string
+// SharedRefusal is why nothing of handle's at cat's kind is sealed while something
+// outside the seat's own role entry references one of its sealed names, nil where
+// nothing does.
+func SharedRefusal(cat Catalog, handle string, refs config.VariableReferences) *Refusal {
+	var shared []string
 	for _, name := range SinkNames(cat, handle) {
 		if refs.OutsideSeat(name, handle) > 0 {
-			out = append(out, name)
+			shared = append(shared, name)
 		}
 	}
-	slices.Sort(out)
-	return out
+	if len(shared) == 0 {
+		return nil
+	}
+	slices.Sort(shared)
+	names := strings.Join(shared, ", ")
+	return &Refusal{
+		Said: names + " is named elsewhere in the company document, so a credential sealed there " +
+			"would be read by something other than this agent",
+		Remedy: "Remove every reference to " + names + " from the company document; the engine " +
+			"binds the agent's own credential itself",
+	}
 }
 
 // Forgettable is names less every one that something outside handle's own

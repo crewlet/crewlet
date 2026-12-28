@@ -407,20 +407,20 @@ func (s *surface) doPlanStep(ctx context.Context, tool catalog.Tool, args map[st
 	case !ok:
 		return refuse("the plan has no step %q", a.String("step"))
 	case step.Kind != wire.PlanChangeStep:
-		return refuse("%s is the person's own step (%s): the card shows them how", plan.Quoted(card, step), step.Kind)
+		return refuse("%q is the person's own step (%s): the card shows them how", step.Title, step.Kind)
 	case step.Change.Tool == catalog.DoSetupStepTool:
-		return refuse("%s is the setup form's own step: propose it with %s", plan.Quoted(card, step),
+		return refuse("%q is the setup form's own step: propose it with %s", step.Title,
 			catalog.DoSetupStepTool)
 	case step.State != wire.PlanNext && step.State != wire.PlanFailed:
-		return refuse("%s is %s; prepare only the plan's next change", plan.Quoted(card, step), step.State)
+		return refuse("%q is %s; prepare only the plan's next change", step.Title, step.State)
 	case step.Change.ProposalState != "" && !step.Change.ProposalState.Settled():
-		return refuse("%s is already proposed and waits on the person", plan.Quoted(card, step))
+		return refuse("%q is already proposed and waits on the person", step.Title)
 	case step.AwaitsPress:
 		// A STEP HELD FOR THE PERSON'S PRESS (ADR-0186) is prepared only once
 		// they press on it, which lifts the hold.
-		return refuse("%s waits for the person's own press of “%s” on the card: it was made "+
+		return refuse("%q waits for the person's own press of “%s” on the card: it was made "+
 			"current again, or added or changed by a revision, after they chose “%s”, so its "+
-			"change is prepared only at that press; name it", plan.Quoted(card, step), wire.PlanLabelPrepare,
+			"change is prepared only at that press; name it", step.Title, wire.PlanLabelPrepare,
 			wire.PlanLabelAuto)
 	}
 	change, offered := s.byName[step.Change.Tool]
@@ -526,10 +526,13 @@ func (s *surface) reopenPlanStep(ctx context.Context, tool catalog.Tool, args ma
 		return failed(mcp.Classify(mcp.RefusalInvalid, err), "Refused, so the plan is as it was: "+
 			message+"."), nil
 	}
-	title := plan.Called(built, step)
+	title := step
+	if st, ok := plan.Step(built, step); ok {
+		title = st.Title
+	}
 	s.t.stepEnd(ctx, clock, wire.StepDone, "Made current again", nil, 0, 0)
 	s.t.onPlan(&built)
-	return toolloop.ToolResult{Output: title + " is no longer done: the plan " +
+	return toolloop.ToolResult{Output: "“" + oneLine(title) + "” is no longer done: the plan " +
 		"cleared what it recorded of it and of every later step, and nothing outside Crewlet " +
 		"was undone. The plan on the card now: " + plan.Said(built, s.t.boundary) + "\n" +
 		plan.Next(built, s.t.asked(built)) + "\nWhere the step is a change, prepare it with " +
@@ -662,26 +665,29 @@ var chatMoveDone = map[PlanMove]string{PlanResumeStep: "Asked the plan to work i
 // chatMoveSaid is what the model is told a chat move did, in the engine's
 // words: what happens next and what to say, never a press to ask for.
 func chatMoveSaid(move PlanMove, mode wire.PlanMode, built wire.PlanCard, step string) string {
-	title := plan.Called(built, step)
+	title := step
+	if st, ok := plan.Step(built, step); ok {
+		title = st.Title
+	}
 	switch move {
 	case PlanResumeStep:
 		if st, ok := plan.Step(built, step); ok && st.Kind == wire.PlanOutside && st.Browser != nil {
-			return "Recorded as the person's go-ahead on " + title + ": " +
+			return "Recorded as the person's go-ahead on “" + oneLine(title) + "”: " +
 				"the plan's tab in the Crewlet desktop app runs it in their browser once this answer " +
 				"ends, and the app asks them to allow it. Say so in one sentence; nothing is theirs " +
 				"to press."
 		}
-		return "Recorded as the person's “" + wire.PlanLabelContinue + "” on " + title + ": " +
+		return "Recorded as the person's “" + wire.PlanLabelContinue + "” on “" + oneLine(title) + "”: " +
 			"the plan goes on with it once this answer ends."
 	case PlanCheckStep:
 		if st, ok := plan.Step(built, step); ok && st.Check != nil {
-			said := "Checked " + title + " as the person: " + string(st.Check.Outcome)
+			said := "Checked “" + oneLine(title) + "” as the person: " + string(st.Check.Outcome)
 			if st.Check.Authored {
 				return said + "." // the plan below holds what it read, as its author's words
 			}
 			return said + ", " + oneLine(st.Check.Said)
 		}
-		return "Checked " + title + " as the person."
+		return "Checked “" + oneLine(title) + "” as the person."
 	case PlanChooseMode:
 		if mode == wire.PlanAuto {
 			return "Recorded as the person's “" + wire.PlanLabelAuto + "”: the plan's tab in the " +
@@ -691,7 +697,7 @@ func chatMoveSaid(move PlanMove, mode wire.PlanMode, built wire.PlanCard, step s
 		return "Recorded as the person's “" + wire.PlanLabelGuide + "”: any run of the plan in " +
 			"their browser ends, and each step is theirs to do with the card's buttons."
 	case PlanSkipStep:
-		return "Skipped " + title + "."
+		return "Skipped “" + oneLine(title) + "”."
 	}
 	return "The plan is stopped; what was saved stays saved."
 }
@@ -1030,8 +1036,7 @@ func (b *binder) Bound(ctx context.Context, kind, value string) bool {
 
 // Upload implements [plan.Binder]: where step's page takes a file kind's
 // vendor gives, as the person reads that page's setup.
-func (b *binder) Upload(ctx context.Context, kind string, step wire.PlanStep) (string,
-	*wire.PlanBrowserIdentity, bool) {
+func (b *binder) Upload(ctx context.Context, kind string, step wire.PlanStep) (plan.FileTarget, bool) {
 	return b.s.t.svc.uploadOf(ctx, b.s.t.read, kind, step)
 }
 

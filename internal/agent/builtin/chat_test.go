@@ -73,6 +73,9 @@ type fakeChat struct {
 	writeErr error
 	readErr  error
 
+	// members is who is in the one room this holds, as a read of it answers.
+	members []chatlet.ChannelMember
+
 	// postErr, where set, refuses only a post or a reply: the half of a
 	// direct message after its conversation opened.
 	postErr error
@@ -168,7 +171,7 @@ func (f *fakeChat) Channel(_ context.Context, viewer, _ string,
 	if err := f.read(viewer, fresh); err != nil {
 		return chatlet.ChannelDetail{}, err
 	}
-	return chatlet.ChannelDetail{Channel: f.room}, nil
+	return chatlet.ChannelDetail{Channel: f.room, Members: f.members}, nil
 }
 
 // ChannelNamed resolves the one room this fake holds by its name, for any

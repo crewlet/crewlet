@@ -401,11 +401,17 @@ const (
 	// seat and provider; on these it reaches three fields of prose.
 	ActionPrinciplesRead  Action = "config.principles.read"
 	ActionPrinciplesWrite Action = "config.principles.write"
-	ActionSecretList      Action = "secrets.list"
-	ActionSecretReveal    Action = "secrets.reveal"
-	ActionSecretWrite     Action = "secrets.write"
-	ActionSetupRead       Action = "setup.read"
-	ActionSetupConnect    Action = "setup.connect"
+	// ActionEmailStop stops the company's email whatever its settings say, and lifts that
+	// stop (`PUT` and `DELETE /email/stop`). ITS OWN VERB, decided for a person as
+	// [ActionConfigWrite] decides the switch in the settings, because it holds back what
+	// Crewlet's own AI does: Ask Crewlet may prepare a change of the switch and never
+	// takes this ([assistantNever]).
+	ActionEmailStop    Action = "email.stop"
+	ActionSecretList   Action = "secrets.list"
+	ActionSecretReveal Action = "secrets.reveal"
+	ActionSecretWrite  Action = "secrets.write"
+	ActionSetupRead    Action = "setup.read"
+	ActionSetupConnect Action = "setup.connect"
 	// ActionSetupAccessWrite is saving what each agent seat may do on one
 	// integration (`PUT /setup/integrations/{kind}/access`). ITS OWN VERB, NOT
 	// [ActionSetupConnect]: a connect carries vendor credentials and a pass
@@ -1700,7 +1706,9 @@ var rules = map[Action]rule{
 	// The charter is the root, nobody's subtree, so no lead reaches either.
 	ActionPrinciplesRead:  {class: ClassAdmin, recency: iam.RecencyAny, assist: AssistRead},
 	ActionPrinciplesWrite: {class: ClassAdmin, recency: iam.RecencyStepUp, assist: AssistApprove},
-	ActionSecretList:      {class: ClassAdmin, recency: iam.RecencyAny, assist: AssistRead},
+	// THE STOP OF EMAIL, AS THE SWITCH IS, and never an agent's, whose email it holds back.
+	ActionEmailStop:  {class: ClassAdmin, humanOnly: true, recency: iam.RecencyStepUp, assist: AssistApprove},
+	ActionSecretList: {class: ClassAdmin, recency: iam.RecencyAny, assist: AssistRead},
 	// A REVEAL HANDS OVER A CREDENTIAL'S VALUE, a person's to read, never a
 	// pipeline's: the row refuses any request a token presented.
 	ActionSecretReveal: {class: ClassAdmin, recency: iam.RecencyStepUp,
@@ -2239,6 +2247,8 @@ const (
 		"you: use Advisor in Settings."
 	tellTrust = "Who gets in to a node and what it trusts is yours to decide, so this stays with " +
 		"you: use the node's own settings, under Nodes in Settings."
+	tellEmail = "Stopping your agents' email and lifting that stop is how you hold them back, so " +
+		"this stays with you: use the commands crewlet email stop and crewlet email resume."
 	tellSeat     = "Only an agent does this, as part of its own work."
 	tellReady    = "Only an open artifact reports that it has finished drawing."
 	tellApproval = "A call an agent waits on is approved by a person, so this stays with " +
@@ -2256,12 +2266,12 @@ const (
 // never takes, each with a reviewer's reason and the person's sentence
 // (ADR-0052). Every other verb is the person's own (ADR-0050, ADR-0051).
 // SIX KINDS AND NO OTHER; a verb joins only in a reviewed diff that names
-// which: a sign-in or session ceremony; an answer or body carrying a
-// credential in clear (it would sit in a model's context and stored
-// proposal); Crewlet's own AI deciding about itself (the assistant's own verbs,
-// what the Advisor may do unasked, and what a node trusts); a gesture whose effect a grant
-// would falsify (spend outside the turn's meter, a render or check result only
-// its source reports, a hold of an agent's browser in a person's own hands);
+// which: a sign-in or session ceremony; an answer or body carrying a credential
+// in clear (it would sit in a model's context and stored proposal); Crewlet's
+// own AI deciding about itself (the assistant's own verbs, what the Advisor may
+// do unasked, what a node trusts, the stop of email); a gesture whose effect a
+// grant would falsify (spend outside the turn's meter, a render or check result
+// only its source reports, a hold of an agent's browser in a person's own hands);
 // an agent seat's own verb, which no person takes; a person's approval of an
 // agent's call. BUILT AT FIRST USE: Gitlet's push hook pays every init.
 var assistantNever = sync.OnceValue(func() map[Action]neverEntry {
@@ -2294,6 +2304,8 @@ var assistantNever = sync.OnceValue(func() map[Action]neverEntry {
 			"assistant changing it would be Crewlet's own AI widening what its AI does unasked", tellAlone},
 		ActionFleetTrust: {"who gets in to a node and what it trusts holds Crewlet's own AI in, so the " +
 			"assistant changing it would be that AI deciding about itself", tellTrust},
+		ActionEmailStop: {"the stop of email holds back what the company's agents send and what reaches " +
+			"them, so the assistant taking or lifting it would be Crewlet's own AI deciding about itself", tellEmail},
 		ActionArtifactReady: {"render telemetry an open frame reports; a grant renders nothing, " +
 			"so its report would falsify the service objective", tellReady},
 		ActionMeetCall: {"an agent seat's own verb: a person is asked on the work, and calls no meet",

@@ -5,8 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/url"
+	"slices"
 	"sync"
 	"time"
 
@@ -107,6 +109,28 @@ func kubeConfig(in *rest.Config) *rest.Config {
 // so none may be set once a goroutine of client-go's could read it.
 func init() { klog.SetSlogLogger(log) }
 
+// kubeStreamLog is client-go's account of an exec's stream, its errors told at debug. WHAT
+// BECAME OF A STREAM IS THE EXEC'S ERROR, and only its caller knows whether that is one: a run
+// that was stopped and every closed box end theirs themselves, which client-go tells at ERROR.
+type kubeStreamLog struct{ klog.LogSink }
+
+// kubeStreamDebug is [slog.LevelDebug] as klog counts, the other way round.
+const kubeStreamDebug = int(-slog.LevelDebug)
+
+func (l kubeStreamLog) Error(err error, msg string, keysAndValues ...any) {
+	if l.Enabled(kubeStreamDebug) {
+		l.Info(kubeStreamDebug, msg, append(slices.Clip(keysAndValues), "error", err)...)
+	}
+}
+
+func (l kubeStreamLog) WithValues(keysAndValues ...any) klog.LogSink {
+	return kubeStreamLog{l.LogSink.WithValues(keysAndValues...)}
+}
+
+func (l kubeStreamLog) WithName(name string) klog.LogSink {
+	return kubeStreamLog{l.LogSink.WithName(name)}
+}
+
 // kubeWarnings logs the API server's warnings, a deprecation among them.
 type kubeWarnings struct{}
 
@@ -180,6 +204,8 @@ func kubeStreamExec(cfg *rest.Config, core kubernetes.Interface, opening time.Du
 		if err != nil {
 			return 0, err
 		}
+		own := klog.Background()
+		ctx = klog.NewContext(ctx, own.WithSink(kubeStreamLog{own.GetSink()}))
 		err = streamOpened(ctx, opening, stdin, stdout, stderr,
 			func(ctx context.Context, stdin io.Reader, stdout, stderr io.Writer) error {
 				return exec.StreamWithContext(ctx, remotecommand.StreamOptions{Stdin: stdin, Stdout: stdout, Stderr: stderr})

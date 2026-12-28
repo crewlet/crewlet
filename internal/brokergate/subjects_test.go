@@ -50,7 +50,7 @@ func TestNoPackageBuildsASubjectByHand(t *testing.T) {
 		"crewlet.config", "dlq.", ".inbox", ".control", "agent-",
 		"crewlet.tracker.log", "crewlet.pages.log", "crewlet.iam.log",
 		"crewlet.chat.log", "crewlet.executor.log", "crewlet.code.log",
-		"crewlet.access.log", "crewlet.atlas.log", "crewlet.advisor.log", "crewlet.rooms",
+		"crewlet.access.log", "crewlet.atlas.log", "crewlet.advisor.log", "crewlet.email.log", "crewlet.rooms",
 		"crewlet.people.using", "crewlet.browser",
 	} {
 		if !markers[want] {
@@ -74,6 +74,7 @@ func TestNoPackageBuildsASubjectByHand(t *testing.T) {
 		"crewlet.access.log.told.x", "crewlet.access.log.%s.%s",
 		"crewlet.atlas.log.entry.x", "crewlet.atlas.log.%s.%s",
 		"crewlet.advisor.log.finding.x", "crewlet.advisor.log.%s.%s",
+		"crewlet.email.log.book.x", "crewlet.email.log.%s.%s",
 		"crewlet.rooms.artifact.0f3c", "crewlet.rooms.chat.0f3c", "crewlet.rooms.ask", "crewlet.people.using",
 		"crewlet.browser.live.0f3c", "crewlet.browser.view.node-a", "crewlet.browser.input.node-a",
 		// A leaf suffix: the base of a concatenation, and the end of a
@@ -103,6 +104,8 @@ func TestNoPackageBuildsASubjectByHand(t *testing.T) {
 		topics.AtlasLogWildcard,
 		topics.AdvisorLogSubject("finding", "x"),
 		topics.AdvisorLogWildcard,
+		topics.EmailLogSubject("book", "x"),
+		topics.EmailLogWildcard,
 		topics.PresenceSubject("artifact", uuid.New()),
 		topics.PresenceSubject("chat", uuid.New()),
 		topics.PresenceAsk,
@@ -242,8 +245,6 @@ var anotherVocabulary = map[driftKey]string{
 		"record probes (internal/assistant/catalog/interact.go)",
 	{"cards", "integration-agent-form"}: "the link table's screen of the form a module asks of " +
 		"one agent, beside the last",
-	{"catalog", "integration-agent-form"}: "the same screen, where a setup plan links it " +
-		"(internal/assistant/catalog/plan.go)",
 	{"control", "browser.control"}: "the component internal/browser/control's logger names its " +
 		"lines with (logging.Get), as browser.screen names the screen's, which a reader of a " +
 		"node's log filters on and this engine never publishes",

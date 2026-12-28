@@ -148,7 +148,7 @@ func TestAVendorsLongRefusalIsKeptAtItsHead(t *testing.T) {
 	}
 	f := rec.Lanes[robots].Sync.Error
 	if f == nil || !strings.HasPrefix(f.Said, "<<<") || !strings.HasPrefix(f.Remedy, "<<<") {
-		t.Fatalf("the recorded failure = %.120q, want the vendor's sentence at its head", f)
+		t.Fatalf("the recorded failure = %.120v, want the vendor's sentence at its head", f)
 	}
 	for field, text := range map[string]string{"said": f.Said, "remedy": f.Remedy} {
 		encoded, err := json.Marshal(text)

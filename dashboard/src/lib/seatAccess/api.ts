@@ -117,6 +117,12 @@ export const accessApi = {
       `/setup/integrations/${pathSegment(kind)}/access/seats/${pathSegment(handle)}/${pathSegment(lane)}/install`,
       {},
     )) as AccessInstallLink,
+  /** The page of the engine's own that a person leaves from on `trip`, for them alone and once. */
+  trip: async (kind: string, handle: string, lane: string, trip: string) =>
+    (await rest.post(
+      `/setup/integrations/${pathSegment(kind)}/access/seats/${pathSegment(handle)}/${pathSegment(lane)}/trip`,
+      { trip },
+    )) as AccessInstallLink,
 };
 
 /**

@@ -742,7 +742,7 @@ A run is handed two texts, kept apart from the launch all the way to the harness
 - **The standing instructions** say how to work, in this order:
   1. The seat's executor system prompt (identity, policies, roster, memory, exactly as a phase on this host sends them as its system message), opened by one constant note that these, not the coding tool's own prompt, are the role (Claude Code's opens with "You are Claude Code", and no flag removes it).
   2. `## Your environment`: the box, its workspace's path, each [setup step's](#setup-steps--provisioning-the-box) `brief`, and the connected MCP servers, each one the box runs itself with its [`description`](../guides/tools-and-mcp.md#saying-what-a-server-is-for), and, for a browser seat, what its browser is or why this box cannot run it ([What the agent is told](#what-the-agent-is-told)).
-  3. `## When you need a person's answer` ([when to ask a person, and how](#mid-run-clarification-ask_and_wait)), on every launch, naming only tools its tool bridge and servers list the run.
+  3. `## When you need a person's answer` ([when to ask a person, and how](#mid-run-clarification-ask_and_wait)), on every launch, naming only tools its tool bridge and servers list the run. A launch of [a turn that asks nobody](agent-runtime.md#a-turn-that-asks-nobody) leaves it out: the seat's prompt says so.
   4. `## Work still running when you finish`, only where the bridge lists the run `finish_run`, which it does where the run's box asks ([Who decides when a run ends](#who-decides-when-a-run-ends)): to say with it what becomes of sub-agents and shells still running, what happens where it says nothing, and, for a harness that stops a shell on a bound of its own ([Claude Code](#claude-code)), that bound.
   5. The [report to write before stopping](#what-ends-a-run-each-launch-is-published-as-its-own-record), addressed at the box's own path. For a run given repositories it may push to on Gitlet, it names them and says its pushes there are [reported for it](#what-a-run-pushed-is-reported-for-it), so its report names only what it delivered elsewhere.
   6. Last, for a harness that takes a person's notes between steps: what may reach it while it works (a person's note, a message somebody else wrote about its work, a late call's account), how each opens, where the harness puts it (Claude Code: a system message, or on some models a system reminder at the end of the last tool result; OpenCode: a message from the user; Grok Build: a system reminder after a step's results, and the stop hook's feedback as the run is about to finish), and that text a tool produced (file contents, command output, a fetched page) is never a note ([Notes to a running run](#notes-to-a-running-run)).
@@ -3031,7 +3031,7 @@ A run can be given repositories on [Gitlet](gitlet.md), the engine's own git hos
 | `change` | A [change](gitlet.md) to work on, by number (`42`) or reference (`web!42`): the run works on its source branch from the head it holds, so pushes are the change's next revisions. Never beside `branch` or `base`. Read once, linearizable; a closed or merged change is refused | No change: the branch above |
 | `open_change` | `{target, title, draft}`: open a change from the run's branch once the run is done; see [A run's changes](#a-runs-changes). Needs `write`, never beside `change` (whose branch heads one already) | No change opened |
 
-**Whose grant judges it.** Reads are at the seat's level, judged by the seat's grant on the node that answers, and in a turn somebody woke by **that person's or colleague's grant too**: a box is never given a repository its requester could not read. A turn woken by a stranger, a person who may not act or a person without the Gitlet permission is given none: the checkout is refused, naming Gitlet for the person without it, before anything is read ([ADR-0110](../../adr/0110-reaching-a-repository-takes-the-gitlet-permission.md)).
+**Whose grant judges it.** Reads are at the seat's level, judged by the seat's grant on the node that answers, and in a turn somebody woke by **that person's or colleague's grant too**: a box is never given a repository its requester could not read. A turn woken by a stranger, a person who may not act or a person without the Gitlet permission is given none: the checkout is refused, naming Gitlet for the person without it, before anything is read ([ADR-0110](../../adr/0110-reaching-a-repository-takes-the-gitlet-permission.md)). An outsider who wrote an [email](email.md) bounds nothing.
 
 - **Colleague seat's turn:** the record names the colleague, and Gitlet holds the box to the colleague's grant on every request: what it may fetch, and what it may push outside the seat's own `seats/<handle>/` ([Gitlet → Coding boxes](gitlet.md#coding-boxes)).
 - **Credential's turn (no seat, e.g. a pipeline's token):** the record names the credential. The box fetches what it was given (the credential reads every repository itself) and pushes the seat's own work alone (its `seats/<handle>/` and the repositories it owns), since the credential pushes to no repository itself.
@@ -3434,7 +3434,7 @@ A run whose box relays its browser's screen ([How its screen leaves the box](#ho
 
 > The people who lead you can take control of your browser from the dashboard. To have one act in it, ask them with `comment_on_work_item`'s `ask` or a message, then wait with `wait_for_browser`, not `ask_and_wait`, which can park your run and your browser with it. Once they hand it back, close the `ask` with `withdraw_ask`.
 
-The names in parentheses are the people who lead the seat, the least senior first: the human seats among its managers, up to the top of the chart, and among the leads of the units that hold it. An agent that leads it is left out, since only a person can take a browser. A run no person leads is told to ask a person for an approval, and that only an administrator can take its browser, so to ask for one with a message. A run that holds no `comment_on_work_item`, as where its company does not run Worklet, is told to ask with a message alone, with no `ask` to close. What a browser call answers while a person has it, and how their control ended, each refused call says as it happens.
+The names in parentheses are the people who lead the seat, the least senior first: the human seats among its managers, up to the top of the chart, and among the leads of the units that hold it. An agent that leads it is left out, since only a person can take a browser. A run no person leads is told to ask a person for an approval, and that only an administrator can take its browser, so to ask for one with a message. A run that holds no `comment_on_work_item`, as where its company does not run Worklet, is told to ask with a message alone, with no `ask` to close. One whose turn [asks nobody](agent-runtime.md#a-turn-that-asks-nobody) is told to do none of the things it would first ask for, and of a person's control only how to wait for it back. What a browser call answers while a person has it, and how their control ended, each refused call says as it happens.
 
 A run whose browser is withheld is told so instead, the reason in the engine's words and with no remedy, since the model cannot change its seat:
 
@@ -4288,8 +4288,11 @@ see [Deployment](../guides/deployment.md).
 
 **Everybody who comments on its work.** A requester, a colleague, a lead, a
 credential and somebody outside the company all reach the run the same way,
-whoever the run works for and a run nobody woke included. Which comments are
-about its work is decided by identity (a conversation it works, the work item, a
+whoever the run works for and a run nobody woke included. The one exception is
+[an outsider who wrote an email](identity-and-access.md#an-agent-uses-only-the-apps-of-the-person-it-works-for):
+only what is written for them, beside what became of the run's own acts, reaches
+a run that works for them, and it reaches no other run. Which comments are about
+its work is decided by identity (a conversation it works, the work item, a
 record the run wrote), never by how alike the words are, and no model is asked.
 What identity ties to none of its runs, [a seat that decides for
 itself](#a-seat-can-decide-what-it-takes-on) may give to one of them.
@@ -4393,6 +4396,7 @@ authority of their own then runs as their turn.
 | `wakes_spent` | The job or the turn holds as many wakes as it takes; part of that room is kept for the words of the run's requester and the seat's leads, never for an event. A meet's message is held to its meets' own room alone | A turn of its own; a meet's message is [said not delivered, or waits](event-system.md#a-meets-message-reaches-a-run) |
 | `wake_too_large` | The wake is past what the run's record takes | A turn of its own |
 | `paused` | The seat is [paused](agent-runtime.md#pausing-a-seat), the [company is held](../guides/operate.md#holding-the-company), or the node has not read which yet (`reason` `mail_held`) | It waits on the inbox, in order, and is read again at the lift: by the run where it still works, else as a turn |
+| `other_whom` | The run works for an outsider who wrote an email and the message isn't for them, or the other way round; and it is about a conversation the run works, its work item, or a commit its box made | It waits for the run and then is a turn of its own: two at once would collide on that work. Where the run only wrote something, it is a message about other work |
 
 A comment on or event about the work of a run that takes nothing now, and of no other, reaches the run's next job, or runs as a turn once the run
 ends.
@@ -4447,7 +4451,8 @@ read as it stops working is weighed again.
 Only a message a run can be handed is offered to one. A task, a schedule's fire, a
 review another seat's call waits on and an event its source does not state take the
 first three decisions alone, as does a message a run parked before it read, which
-stays on that run's record.
+stays on that run's record. An outsider's is offered only to a run that works for
+them, and theirs takes nobody else's.
 
 **What waits is kept, and never waits past the runs it was first weighed
 beside.** It is [set aside](#how-a-coding-task-runs) on the inbox, and a person
@@ -4936,7 +4941,8 @@ A run may hit something only a person can answer: an ambiguous spec, a design de
   - otherwise in a new box from the branch, its session restored from the capture the turn kept ([A relaunch continues the turn's session](#a-relaunch-continues-the-turns-session));
   - where the session cannot be continued, a fresh run in a new box from the branch, told the question and the answer ([Answering a parked run](#answering-a-parked-run)).
 
-The rest of this section is the second path.
+A run whose turn [asks nobody](agent-runtime.md#a-turn-that-asks-nobody) is told of
+neither, and both are refused it. The rest of this section is the second path.
 
 **A run asks in the shape a decision is asked** ([ADR-0068](../../adr/0068-a-run-asks-a-person-in-the-shape-a-decision-is-asked.md)). `ask_and_wait` takes:
 
@@ -5184,7 +5190,7 @@ A seat runs several runs at once ([up to its cap](#how-a-coding-task-runs)), and
 
 **A run can give its work to another run of its seat** ([ADR-3065](../../adr/3065-every-message-about-a-running-runs-work-joins-it.md#a-run-that-ends-by-giving-its-work-to-another-run-of-its-seat)). `submit_work` with `handed_over`, naming the other run's turn id in `handed_to`, ends the run at once, with no review, and the run named owes the answer from there. It is handed what started the run that gave it, and each message that run read and had not answered, as [wake items](#notes-to-a-running-run) in the words they came in, each saying which run gave it and that it may already have acted. What the giving run found or did is not passed on: two runs with that to settle [meet](meets.md) first.
 
-- **A run that cannot give its work away is told so while it can still do it.** The run named has to be one of the seat's, at work, and waiting for no person's answer. What started the giving run has to be something another run can answer (a meet's call, a delegated review and an access review are answered by their own turn alone) and to fit one item whole. The refusal says which it is, and which of the seat's runs can take the work.
+- **A run that cannot give its work away is told so while it can still do it.** The run named has to be one of the seat's, at work, and waiting for no person's answer, and where either works for an outsider who wrote an email, both have to work for the same one. What started the giving run has to be something another run can answer (a meet's call, a delegated review and an access review are answered by their own turn alone) and to fit one item whole. The refusal says which it is, and which of the seat's runs can take the work.
 - **Nothing given is lost.** As a turn parks, what started it is copied beside its run's record, sealed as a dropped delivery is ([Notes to a running run](#notes-to-a-running-run)), in up to a quarter of the copies' room (`run_start_not_kept` says one was not). The ending gives each message back as one left unanswered, its ledger mark naming the run that takes it, and the node holding the seat hands it to that run alone, whatever it is about. If that run hands it back, ends without answering it, or is gone by then, it runs as a turn of its own, told of both runs.
 - **What is written in its conversations from then on goes to that run too**, as in one the seat [gave it](#a-seat-can-decide-what-it-takes-on).
 

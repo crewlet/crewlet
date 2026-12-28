@@ -48,6 +48,16 @@ test("an install asks for a fresh link and answers it", async () => {
   expect(link.url).toBe("https://slack.com/oauth/v2/authorize?state=one-use");
 });
 
+test("a trip is begun by its name, and answers the page to leave from", async () => {
+  const calls = stub(200, { url: "https://crewlet.example.com/trips/desk/go?state=one-use" });
+  const page = await accessApi.trip("desk", "pm", "desk", "create");
+  const call = calls.at(-1)!;
+  expect(call.url).toContain("/setup/integrations/desk/access/seats/pm/desk/trip");
+  expect(call.init.method).toBe("POST");
+  expect(JSON.parse(String(call.init.body))).toEqual({ trip: "create" });
+  expect(page.url).toBe("https://crewlet.example.com/trips/desk/go?state=one-use");
+});
+
 test("each refusal the access routes answer reads in the reader's words", async () => {
   for (const [code, words] of [
     ["revision_advanced", /Somebody changed these agents/],
