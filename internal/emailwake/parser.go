@@ -71,6 +71,9 @@ func (Parser) Parse(_ context.Context, w types.RawWebhook, reg *notify.Registry)
 	r.stateWriter(&in)
 	return []notify.Routed{{
 		Inbound: in, To: notify.Recipient{Handle: r.Agent}, WakeID: WakeID(r), WakeAt: r.At,
+		// By the budgets of email, and by the book, which hands an agent three of its new
+		// writers at a time.
+		Bounded: true,
 	}}, nil
 }
 
@@ -180,15 +183,14 @@ func AboutOf(n *types.ExternalNotification) (About, bool) {
 }
 
 // Stands is whether a turn is still to start for the wake, m being the email as the book has
-// it now and found whether it has it at all. There is none for an email that somebody erased,
-// for one whose writer has got the fixed sentence, which nothing goes after, and for one whose
-// other words were written meanwhile or are wanted no longer.
-func (a About) Stands(m email.Message, found bool) bool {
-	switch {
-	case !found:
-		return false
-	case a.State == email.StateRewrite:
-		return m.State == a.State && m.Rewrites == a.Rewrites
+// it now. There is none for an email whose writer has got the fixed sentence, which nothing
+// goes after, and for one whose other words were written meanwhile or are wanted no longer.
+//
+// The rows that m was read from can be a moment behind the wake. They count fewer rewrites
+// then, and the turn starts: one that was thrown away here would be told nobody again.
+func (a About) Stands(m email.Message) bool {
+	if a.State == email.StateRewrite {
+		return m.Rewrites < a.Rewrites || m.Rewrites == a.Rewrites && m.State == a.State
 	}
 	return m.Out || m.Reason != book.ReasonSentence
 }

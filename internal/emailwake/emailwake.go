@@ -169,7 +169,6 @@ func WakeID(r Request) uuid.UUID {
 }
 
 // OriginalPath is where, below the company's own address, people open an email as it came.
-// The server lets nobody read it there who may not read that agent's emails.
 func OriginalPath(id uuid.UUID) string { return "/email/messages/" + id.String() + "/original" }
 
 // Why is why an agent is told of an email of its own. The list is closed, since what the

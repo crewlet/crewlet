@@ -461,9 +461,9 @@ func TestAnEmailWakesOnlyAnAgent(t *testing.T) {
 	}
 }
 
-// AN EMAIL THAT GOT ITS SENTENCE STARTS NO TURN, and neither does one that somebody erased, or
-// a rewrite that was written meanwhile or is asked for anew. Everything else does, a wake that
-// is asked for again too.
+// AN EMAIL THAT GOT ITS SENTENCE STARTS NO TURN, and neither does a rewrite that was written
+// meanwhile or is asked for anew. Everything else does, a wake that is asked for again too,
+// and one whose rewrite hasn't reached the rows that were asked.
 func TestAnEmailThatGotItsSentenceStartsNoTurn(t *testing.T) {
 	t.Parallel()
 	about := func(m email.Message) emailwake.About {
@@ -479,27 +479,26 @@ func TestAnEmailThatGotItsSentenceStartsNoTurn(t *testing.T) {
 	sentence.State, sentence.Reason = email.StateClosed, book.ReasonSentence
 	handed, answered := mail(t), mail(t)
 	handed.State, answered.State = email.StateHanded, email.StateClosed
-	twice, written, stopped := draft(t), draft(t), draft(t)
-	twice.Rewrites, written.State, stopped.State = 2, email.StateDropped, email.StateStopped
+	twice, unasked, written, stopped := draft(t), draft(t), draft(t), draft(t)
+	twice.Rewrites, written.State, stopped.State = 2, email.StateChecking, email.StateStopped
+	unasked.Rewrites, unasked.State = 0, email.StateChecking
 	for name, c := range map[string]struct {
-		a     emailwake.About
-		m     email.Message
-		found bool
-		want  bool
+		a    emailwake.About
+		m    email.Message
+		want bool
 	}{
-		"it waits":                       {in, mail(t), true, true},
-		"it was handed":                  {in, handed, true, true},
-		"it is over, but by no sentence": {in, answered, true, true},
-		"the sentence has gone":          {in, sentence, true, false},
-		"it was erased":                  {in, email.Message{}, false, false},
-		"other words are wanted":         {out, draft(t), true, true},
-		"and wanted once more":           {out, twice, true, false},
-		"the other words are written":    {out, written, true, false},
-		"nobody wants them any more":     {out, stopped, true, false},
-		"it was stopped":                 {about(stopped), stopped, true, true},
-		"what was stopped was erased":    {about(stopped), email.Message{}, false, false},
+		"it waits":                       {in, mail(t), true},
+		"it was handed":                  {in, handed, true},
+		"it is over, but by no sentence": {in, answered, true},
+		"the sentence has gone":          {in, sentence, false},
+		"other words are wanted":         {out, draft(t), true},
+		"these rows don't know it yet":   {out, unasked, true},
+		"and wanted once more":           {out, twice, false},
+		"the other words are written":    {out, written, false},
+		"nobody wants them any more":     {out, stopped, false},
+		"it was stopped":                 {about(stopped), stopped, true},
 	} {
-		if got := c.a.Stands(c.m, c.found); got != c.want {
+		if got := c.a.Stands(c.m); got != c.want {
 			t.Errorf("%s: a turn starts is %v, want %v", name, got, c.want)
 		}
 	}
