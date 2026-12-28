@@ -619,7 +619,7 @@ func (a at) certificate(s spot) *Certificate {
 	a.object(keys{
 		"by":    func(v at) { c.By = v.signingSecret(by) },
 		"name":  func(v at) { c.Name = v.template(maxText, name) },
-		"lasts": func(v at) { c.Lasts = v.span(time.Hour) },
+		"lasts": func(v at) { c.Lasts = v.span(time.Minute, time.Hour) },
 	}, "by", "name", "lasts")
 	return &c
 }
@@ -637,7 +637,7 @@ func (a at) jwt(s spot) *JWT {
 		"subject":   func(v at) { j.Subject = v.template(maxText, open) },
 		"audience":  func(v at) { j.Audience = v.template(maxText, open) },
 		"claims":    func(v at) { j.Claims = v.fields(open) },
-		"lasts":     func(v at) { j.Lasts = v.span(time.Hour) },
+		"lasts":     func(v at) { j.Lasts = v.span(time.Minute, time.Hour) },
 		"request":   func(v at) { j.Request = v.requestClaim() },
 	}, "algorithm", "key", "lasts")
 	if key != nil {
