@@ -126,7 +126,7 @@ func TestEveryVendorChatSurfaceIsReadFromOneStatement(t *testing.T) {
 			if !cfg.DeclaresIntegration(vendor.name) {
 				t.Errorf("a company declaring only %s does not declare it", vendor.name)
 			}
-			if got, on := cfg.VendorChat(); !on || got != (VendorChat{Name: vendor.name, Title: vendor.title}) {
+			if got, on := cfg.VendorChat(); !on || got != (VendorApp{Name: vendor.name, Title: vendor.title}) {
 				t.Errorf("a company declaring only %s names its chat %+v, %v",
 					vendor.name, got, on)
 			}
@@ -146,7 +146,7 @@ func TestEveryVendorChatSurfaceIsReadFromOneStatement(t *testing.T) {
 	// A COMPANY ON ITS OWN CHAT, OR ON NONE, names no vendor's, whatever it
 	// declares: what is asked is where the company talks.
 	for _, doc := range []string{"name: Acme\n", "name: Acme\nchat: {backend: none}\n" + slackBlock} {
-		if got, on := mustCompany(t, doc).VendorChat(); on || got != (VendorChat{}) {
+		if got, on := mustCompany(t, doc).VendorChat(); on || got != (VendorApp{}) {
 			t.Errorf("a company on no vendor's chat names %+v, %v:\n%s", got, on, doc)
 		}
 	}

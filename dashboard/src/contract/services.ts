@@ -1,9 +1,12 @@
 /**
- * The tracker a company runs: the engine's own (`worklet`), Jira, or none.
- * COPIES of `config.TrackerBackends`, held to them both ways by
+ * The tracker a company runs: the engine's own (`worklet`), Jira, an app that
+ * an installed module connects (`vendor`), or none. COPIES of
+ * `config.TrackerBackends` and `api.VendorService`, held to them both ways by
  * `internal/api`'s `TestTheDashboardKnowsExactlyTheServicesTheEngineSends`.
+ * Which app a `vendor` is, a reader holding Worklet is told on the `viewer`
+ * answer (`tracker_vendor`).
  */
-type TrackerBackend = "worklet" | "jira" | "none";
+type TrackerBackend = "worklet" | "jira" | "vendor" | "none";
 
 /**
  * The knowledge base a company runs: the engine's own (`doclet`), Confluence,

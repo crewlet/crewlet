@@ -1281,7 +1281,9 @@ test("a finding with no ready fix lists what changed before it", async () => {
   expect(within(rows[2]!).getByRole("link", { name: "maya" }).getAttribute("href")).toContain(
     "/settings/config/revisions/rev-2",
   );
-  expect(within(rows[3]!).getByRole("link").getAttribute("href")).toMatch(/\/settings\/nodes$/);
+  expect(within(rows[3]!).getByRole("link").getAttribute("href")).toMatch(
+    /\/settings\/nodes\?view=settings$/,
+  );
   expect(askedWith["changes"]).toEqual({ until: engine.finding.opened_at });
 });
 

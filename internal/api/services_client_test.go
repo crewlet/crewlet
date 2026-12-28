@@ -29,7 +29,7 @@ func TestTheDashboardKnowsExactlyTheServicesTheEngineSends(t *testing.T) {
 		union  string
 		engine []string
 	}{
-		{"TrackerBackend", backendNames(config.TrackerBackends)},
+		{"TrackerBackend", append(backendNames(config.TrackerBackends), api.VendorService)},
 		{"KnowledgeBackend", backendNames(config.KnowledgeBackends)},
 		{"ChatBackend", backendNames(config.ChatBackends)},
 		{"CodeBackend", backendNames(config.CodeBackends)},

@@ -66,6 +66,17 @@ var Forge string
 //go:embed lounge.yaml
 var Lounge string
 
+// Backlog is the desk as an app that keeps work: each ticket is an item, with a page of
+// its own.
+func Backlog() string {
+	return strings.Replace(Desk, "      about: ticket.id\ntools:\n", `      about: ticket.id
+      work: {id: ticket.id}
+jobs:
+  tracker: {items: "{company.url}/tickets/{key}"}
+tools:
+`, 1)
+}
+
 // Apps is the robots' service where each robot is an app, with a webhook of its own whose
 // secret comes with the robot. Beside those the company has one. The program registers them all.
 func Apps() string {

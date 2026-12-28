@@ -93,7 +93,7 @@ const ASKS: ModuleAsks = {
     example: "",
     note: "Stripe may pay out more on a Monday.",
   },
-  jobs: ["chat", "chat_thread", "code_host", "code_files"],
+  jobs: ["chat", "chat_thread", "code_host", "code_files", "tracker"],
   products: [
     {
       name: "stripe_tax",
@@ -383,7 +383,7 @@ test("an update asks only for what the installed version didn't", async () => {
           { name: "contents", label: "Contents" },
           { name: "issues", label: "Issues" },
         ],
-        jobs: ["chat", "chat_thread", "code_host", "code_files"],
+        jobs: ["chat", "chat_thread", "code_host", "code_files", "tracker"],
         products: ASKS.products,
       },
       reworded: [{ of: "find", was: ["Find a customer."], now: ["Look a customer up."] }],
@@ -401,6 +401,7 @@ test("an update asks only for what the installed version didn't", async () => {
   expect(asked.textContent).toContain("Also becomes your company's chat");
   expect(asked.textContent).toContain("Also reads threads for your agents");
   expect(asked.textContent).toContain("Also answers for your company's code");
+  expect(asked.textContent).toContain("Also can keep your company's work");
   expect(asked.textContent).toContain(
     "Also adds to your atlasWhat your repositories' deploy and dependency files say",
   );

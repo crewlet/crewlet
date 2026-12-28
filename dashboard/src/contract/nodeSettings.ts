@@ -1,7 +1,8 @@
 /**
  * A node's settings, as the engine sends them: the ones there are, what a node
  * runs with and what gives it, what would keep Crewlet from changing them, and
- * what became of the last change.
+ * what became of the last change. And those that the whole fleet has one value
+ * of: what is set, and how far the fleet has come to it.
  *
  * Each is a COPY of something the engine owns, held to the engine's in both
  * directions by `internal/api`'s `nodesettings_client_test.go`.
@@ -148,4 +149,59 @@ export interface NodeSettingsByHand {
   give?: string;
   /** The path of each setting that it is to lose. */
   remove?: string[];
+}
+
+/** `GET /fleet/settings`: the settings there are. */
+export interface FleetSettings {
+  settings: FleetSetting[];
+  /** The last change of those that the whole fleet has one value of, null where that can't be read now. */
+  fleet: FleetSettingsSet | null;
+  /** Why it can't. */
+  fleet_error?: string;
+}
+
+/** One of them, and how it stands where the whole fleet has one value of it. */
+export interface FleetSetting extends NodeSetting {
+  fleet?: FleetSettingSaid;
+}
+
+/** How a setting of the whole fleet stands, `engine.FleetSettingSaid`. */
+export interface FleetSettingSaid {
+  /** What every stream it is about is to have, null where nobody set it: each stays as it is. */
+  value: unknown;
+  /** Whether a node has looked at the streams yet: until one has, nothing below is known. */
+  looked: boolean;
+  /** What the stream furthest from `value` has, or where nobody set it, the least that one has; null for nothing. */
+  is: unknown;
+  /** How many streams it is about, and how many of them have `value`, or else what `is` says. */
+  streams: number;
+  done: number;
+  /** Every stream has what is set. */
+  met: boolean;
+  /** When one more of them last came to have it, null where no node has begun, or nothing is left to come. */
+  since: string | null;
+  /** What the others wait for, "" while they are on their way. */
+  waits: string;
+  /** They wait to hold less than they do, which needs nobody. */
+  holds_more: boolean;
+}
+
+/** The last change of what the whole fleet has one value of. */
+export interface FleetSettingsSet {
+  /** What a change made from this answer names in `If-Match`. */
+  tag: string;
+  /** Who made it and when, "" and null where nobody ever has. */
+  by: string;
+  at: string | null;
+}
+
+/** What a change of them does, or a check says that it would: `PATCH /fleet/settings`. */
+export interface FleetSettingsChanged {
+  changed: boolean;
+  moves: NodeSettingMove[];
+  /** What is deleted for good by it, in a sentence, "" for nothing. */
+  deletes: string;
+  /** What else is worth knowing about it, each a `ConfigWarning`. */
+  warnings: unknown[];
+  tag: string;
 }
