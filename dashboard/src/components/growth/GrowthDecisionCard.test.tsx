@@ -24,12 +24,12 @@ const later = () => new Date(Date.now() + 23 * 3_600_000).toISOString();
 function spend(extra: Partial<GrowthCard> = {}): GrowthCard {
   return {
     act: "spend",
-    product: "google_ads",
-    app: "Google Ads",
-    tool: "google_ads_raise_budget",
+    product: "meta_ads",
+    app: "Meta Ads",
+    tool: "meta_ads_raise_budget",
     does: "",
     account: {
-      product: "google_ads",
+      product: "meta_ads",
       account: "123-456-7890",
       account_name: "Nimbus Ads",
       currency: "EUR",
@@ -114,7 +114,7 @@ test("a spend card says the budget before and after, and the account's capacity 
 test("a spend card says how the vendor may spend past a budget", () => {
   draw(spend());
   expect(
-    screen.getByText(/one change may add\. Caps limit [^.]*\. Google may spend up to twice/),
+    screen.getByText(/one change may add\. Caps limit [^.]*\. Meta may spend more than a daily/),
   ).toBeTruthy();
   cleanup();
   const money = { ...spend().money!, overdelivery: "Acme Desk may spend more on a Monday." };
@@ -127,7 +127,7 @@ test("a spend card says how the vendor may spend past a budget", () => {
 test("money keeps every digit an int64 of micros can hold, and each currency its own digits", () => {
   const card = spend({
     account: {
-      product: "google_ads",
+      product: "meta_ads",
       account: "act_1",
       account_name: "Big",
       currency: "JPY",
@@ -184,7 +184,7 @@ test("a batch of ten replies shows every reply whole, under the review it answer
     app: "Google Play",
     tool: "google_play_reply_to_reviews",
     account: {
-      product: "google_ads",
+      product: "meta_ads",
       account: "com.example.notes",
       account_name: "Nimbus Notes",
       currency: "USD",
@@ -262,7 +262,7 @@ test("an account named as its own ID is said once, and the rows end with the rea
     accountLine(
       spend({
         account: {
-          product: "google_ads",
+          product: "meta_ads",
           account: "act_9",
           account_name: "act_9",
           currency: "KWD",

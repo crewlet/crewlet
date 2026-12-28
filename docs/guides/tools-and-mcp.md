@@ -16,6 +16,10 @@ Registered into each epoch's tool registry with origin `builtin`. A tool whose d
 | `schedule_followup` | Schedule a later turn of the agent's own: `task`, and `at` (an instant, a date or a relative word on the company's clock) or `after` (`45m`, `2h`, `3d`) for one turn, or a five-field `cron` (on the company's clock unless `timezone` names one) until `until`. It continues the conversation this turn is on and works for whoever this turn works for, never an argument; every fault is told at once, and nothing is written for a refused call. The way to come back to work later: a harness's own scheduling tools start no turn of the agent's ([A seat's follow-ups](../concepts/scheduling.md#a-seats-follow-ups)). Registered on a node with the executor log |
 | `list_followups` | List the agent's own pending follow-ups, soonest first: each one's task (fenced as the model's words it is), next fire, recurrence, end and the conversation it continues. Registered beside `schedule_followup` |
 | `cancel_followup` | Take off one of the agent's own follow-ups by its id: the same tool a person cancels one with, and an agent's call is about its own seat alone. Registered beside `schedule_followup` |
+| `send_email` | Answer the [email](../concepts/email.md#how-an-agent-answers) this turn is about: `text`, the `sources` that the agent read outside Crewlet's tools, and `another` for one more answer. It takes no receiver, since an answer goes to whoever wrote. The call waits up to four minutes for the check and says whether the answer is on its way, needs other words, was stopped, or is saved and leaves by itself. Registered while the company has email |
+| `read_email` | Read the email conversation this turn is about, the newest email first, each one's words fenced as its writer's; `from` reads on where an answer ended. Nothing is shown of an email that the checks stopped. Registered beside `send_email` |
+| `close_email` | Say that the email this turn is about gets no answer: `reason` is `needs_no_answer`, or `wants_no_email` where its writer asks the company to write no more. Registered beside `send_email` |
+| `sign_up_email` | Get the agent's own address to [sign up at a site](../concepts/email.md#systems-and-sign-ups) with, and then what the site sends there: `site` is one that the company's settings list. The first call answers with the address, and a later one waits up to four minutes for the site's email. Its answer is kept in no record of the run's calls. Registered beside `send_email` where `email.signups` lists a site |
 | `search_knowledge` | Search the company knowledge base by the words of a query the agent writes; no turn starts with pages searched for it (see [Search](search.md#how-words-match)). Registered wherever the company has a knowledge backend |
 | `load_tool_skill` | Load the full body of a [Tool Skill](../concepts/tool-skills.md) by key. An unpublished key is answered with near keys ("did you mean") and the keys that exist, at most 30 |
 
@@ -948,6 +952,7 @@ and has a **gate**, which its authority row decides:
 | Projects | `projects` | Each project's settings and files |
 | Knowledge | `knowledge` | The company's Doclet pages, and search over its knowledge |
 | Chat | `chat` | Chatlet rooms and direct messages |
+| Email | `email` | The agent's own email: answering it, reading a conversation, closing one ([How an agent answers](../concepts/email.md#how-an-agent-answers)) |
 | Artifacts | `artifacts` | Documents, slides, sheets and dashboards agents make and share, and their data |
 | Code | `code` | The company's Gitlet repositories: files, history, branches, changes, reviews, checks ([The company's code](#the-companys-code)); and `ask_to_merge` and `ask_to_deploy`, which hold a merge or deploy for approval ([Delegated Decisions](delegated-decisions.md#asking-to-merge-and-to-deploy)) |
 | Health | `health` | `fleet_health` and `code_status` ([The deployment's health](#the-deployments-health)) |
@@ -960,7 +965,7 @@ and has a **gate**, which its authority row decides:
 | `gate` | Who may call it |
 |---|---|
 | `everybody` | Any agent: `ask_to_merge` and `ask_to_deploy` among them, each call waiting for the company's delegate or a person who may approve it |
-| `self` | The calling agent, about its own sessions, follow-ups and skills only |
+| `self` | The calling agent, about its own sessions, follow-ups, email and skills only |
 | `worklet` | An agent that uses Worklet. `my_work` is here too: it reads the caller's own day only |
 | `worklet_asked` | An agent that uses Worklet, or one an open ask on the item names |
 | `project_lead` | The lead of the project the work item or file is in |
@@ -2165,12 +2170,13 @@ An argument that merely *names* something missing (a `parent`, a `waiting_on` it
 Crewlet ships as one binary, and nothing under `internal/` is importable from outside its Go module, so an extension is never a library the engine loads. There are two other ways in, and neither changes the engine:
 
 - **A tool server** brings tools, over MCP. It is a separate process (or a remote URL), carries its own credentials, can be written in any language, and a server that crashes takes down a tool group rather than the engine. Everything above about `mcp_servers` is that surface.
-- **[A module](../getting-started/configuration.md#modules)** brings an integration: its settings, each agent's access, the webhook it receives and whom an event wakes, its tools, its checks and what the atlas reads. It is a file, with a WebAssembly program for what a file can't say, and an administrator installs it. Crewlet's own are in [crewlet/integrations](https://github.com/crewlet/integrations).
+- **[A module](../getting-started/configuration.md#modules)** brings an integration: its settings, each agent's access, the webhook it receives and whom an event wakes, its tools, its checks and what the atlas reads. It is a file, with a WebAssembly program for what a file can't say, and an administrator installs it. [Writing an Integration](writing-an-integration.md) shows how to make one.
 
-Two things they do not cover, and what to do instead:
+A company's [chat](../getting-started/configuration.md#a-chat-from-a-module), its [work tracker](../getting-started/configuration.md#tracker) and its [knowledge base](../getting-started/configuration.md#knowledge) can come from a module too.
 
-- **A new tracker or knowledge backend.** What a company keeps its work and pages in is an in-tree Go interface, so another one is a pull request, not a config entry. (A chat can come [from a module](../getting-started/configuration.md#a-chat-from-a-module).) The integrations below are the engine's own, in its code. Those whose events it routes are [Jira](../integrations/jira.md) and [Confluence](../integrations/confluence.md), plus Atlassian's own Forge relay, and every one routes end to end. [Google Cloud](../integrations/google-cloud.md) and [SSH](../integrations/ssh.md) receive nothing yet: they provision each agent's credential and its tool only. A config block the engine cannot honour is refused rather than ignored, because a silently dropped integration block looks like a working one until somebody notices the messages never arrived.
-- **Company-wide periodic work.** An MCP server is called by an agent; it gets no tick of its own. Schedule it as [cron work](../concepts/scheduling.md) against a seat, which gives it an agent, a turn, and the engine's at-most-once delivery across a fleet, rather than a loop that would run once per node.
+The integrations below are the engine's own, in its code. Those whose events it routes are [Jira](../integrations/jira.md) and [Confluence](../integrations/confluence.md), plus Atlassian's own Forge relay, and every one routes end to end. [Google Cloud](../integrations/google-cloud.md) and [SSH](../integrations/ssh.md) receive nothing yet: they provision each agent's credential and its tool only. A config block the engine cannot honour is refused rather than ignored, because a silently dropped integration block looks like a working one until somebody notices the messages never arrived.
+
+Neither covers **company-wide periodic work**. An MCP server is called by an agent; it gets no tick of its own. Schedule it as [cron work](../concepts/scheduling.md) against a seat, which gives it an agent, a turn, and the engine's at-most-once delivery across a fleet, rather than a loop that would run once per node.
 
 ---
 

@@ -101,7 +101,7 @@ It must be **stable across restarts**, so it comes from the deployment rather th
 
 #### `node.roles`
 
-What this process is willing to do. Five roles; the default is all five, one node running a whole company, which is every single-node deployment:
+What this process is willing to do. Six roles; the default is all six, one node running a whole company, which is every single-node deployment:
 
 ```yaml
 node:
@@ -112,15 +112,16 @@ node:
 ```
 | Role | What it does | What a fleet loses without it |
 |---|---|---|
-| `data` | Keeps the company's durable state on this node's disk: a copy of the replicated estate and the event log. The company's files are not under it: they are in the [object store](object-store.md), which on the default `nats` backend is a stream the broker's members keep. It says nothing about the broker (see below). `ingress` and `workers` require it | Every seat's tracker, knowledge and chat tools, which a node without `data` answers through one that has it |
+| `data` | Keeps the company's durable state on this node's disk: a copy of the replicated estate and the event log. The company's files are not under it: they are in the [object store](object-store.md), which on the default `nats` backend is a stream the broker's members keep. It says nothing about the broker (see below). `ingress`, `mail` and `workers` require it | Every seat's tracker, knowledge and chat tools, which a node without `data` answers through one that has it |
 | `gitlet` | Serves the company's git repositories where its company sets [`code.backend: gitlet`](gitlet.md): keeps a disposable [cache](gitlet.md#the-cache-on-a-gitlet-node) of them on this node's disk (`gitlet.cache_dir`, below) and runs git for their clones, fetches and pushes. Its routes are the API's, so it requires `ingress`. It does nothing for a company that hosts no code | Nobody can clone, fetch or push the company's repositories — said only where the company sets `code.backend: gitlet` |
 | `ingress` | Serves the HTTP API: webhooks, the dashboard, the REST endpoints, and the tool bridge (`/mcp/{token}`) every seat's executor reaches its tools through from its box, which relays each call to the node holding the run's seat — served where the node is given `CREWLET_MCP_BRIDGE_URL`, or, for its own `direct` boxes alone, where it runs `seats` too ([Running a Fleet](../guides/fleet.md#what-a-fleet-needs)). A node without it serves the network only its [probes](../reference/api-endpoints.md#probes-on-a-node-without-ingress) on `api.port` | No integration can reach the company, no executor run can reach its tools, and there is nothing to look at |
+| `mail` | Makes the node a mail server: it takes the [agents' email](email.md) from other mail servers, at an address and a port of its own (`mail`, below), and sends what agents write. It says that it has taken an email only once its own copy holds it, so it requires `data`. It does nothing for a company without email, and takes none unless [`email.server_name` points to it](email.md#a-servers-tests) | Nobody can write to an agent, and no agent can write to anybody — said only where the company has email on |
 | `seats` | Claims seat leases and runs agents, and answers their executor runs' tool calls: a `container` box reaches it through an `ingress` node's tool bridge at the fleet's `CREWLET_MCP_BRIDGE_URL`, and a `direct` box dials its own node's listener on loopback — on a node without `ingress`, `api.port`, where the node serves its own host the bridge beside its probes | Every trigger queues up unread |
 | `workers` | The company-wide [singleton duties](seat-ownership.md#singleton-duties): the scheduler tick, the maintenance sweep (retention, removed-seat mailbox retirement, and forgetting the chat read state and Home board of a human seat the company no longer has), the state logs' trim, the launch-node watch, the integration reconcile loop, the atlas collect duty, the atlas wake duty, the object store's collector, the storage count, the fleet settings duty, the trash reaper, the identity sweep, Chatlet's message horizon, the code-retention duty, the box meter, the machine history, and the delegated decisions sweep | Nothing fires on a schedule, no node that left for good has its launches ended (a box is its launching node's own, polled there under no duty), no table is swept, no state log is trimmed (each grows until its ordinary writes are refused `log_full`), no integration is reconciled, no unnamed object is collected, nothing in a trash is purged past its term, the identity estate's retention never runs, no chat message is pruned at its room's horizon, no deleted repository is purged, and nothing is kept of what each node's machine did |
 
-Subtracting a role subtracts it from **this node, never from the company**, so the fleet still needs every role somewhere. The engine checks this against live node presence and logs `fleet_role_unmanned` when nobody does a job. `gitlet` is checked only where the company sets `code.backend: gitlet`. A role that stops being needed while nobody held it is logged as `fleet_role_unneeded`, never as a node coming back. A node that does not run seats is left out of the denominator its peers divide the seats by; counting it would strand the difference.
+Subtracting a role subtracts it from **this node, never from the company**, so the fleet still needs every role somewhere. The engine checks this against live node presence and logs `fleet_role_unmanned` when nobody does a job. `gitlet` is checked only where the company sets `code.backend: gitlet`, and `mail` only where it has email on. A role that stops being needed while nobody held it is logged as `fleet_role_unneeded`, never as a node coming back. A node that does not run seats is left out of the denominator its peers divide the seats by; counting it would strand the difference.
 
-**A node that lists its roles serves git only if it names `gitlet`.** An undeclared node has every role, so a single-node deployment, and every fleet that never wrote `node.roles`, serves git as soon as its company sets `code.backend: gitlet`; a node whose list leaves `gitlet` out serves none.
+**A node that lists its roles serves git only if it names `gitlet`, and is a mail server only if it names `mail`.** An undeclared node has every role, so a single-node deployment, and every fleet that never wrote `node.roles`, serves git as soon as its company sets `code.backend: gitlet`; a node whose list leaves `gitlet` out serves none.
 
 **`data` is the one role that promises something about the disk.** A node without it keeps nothing that must outlive it, and Tier A holds it to that whatever its broker: `store.scratch: true` is required (its store is deleted at every boot), and `store.replicated_path` and `store.snapshot_dir` are refused. `store.objects` is not refused: it names the one store the whole fleet keeps its files in, and a node without `data` uploads and downloads through it directly. See [Running a Fleet](../guides/fleet.md#nodes-that-hold-no-data).
 
@@ -138,7 +139,7 @@ build's unknown kind shows as `unknown`. Broker rules are asked of the kind, wha
 - A member (a solo node included) must set `stream.store_dir`: it holds every reaching node's streams, its own state logs among them, and an in-memory stream leaves a node unable to serve after its first restart.
 - A leaf carries no cluster block, no store directory, no leaf listener and no declined `stream.sync`: it runs no JetStream, so has no file store.
 
-Three pairings are **refused**, each refusal naming both ways out: a data node on a leaf, a broker member without `data`, and `ingress` or `workers` without `data`. A node without `data` on an embedded stream joins as a leaf through `stream.leaf.urls`. `gitlet` without `ingress` is refused on every broker: its routes are served on the API listener, which only an ingress node mounts.
+Three pairings are **refused**, each refusal naming both ways out: a data node on a leaf, a broker member without `data`, and `ingress`, `mail` or `workers` without `data`. A node without `data` on an embedded stream joins as a leaf through `stream.leaf.urls`. `gitlet` without `ingress` is refused on every broker: its routes are served on the API listener, which only an ingress node mounts.
 
 Two valid shapes are warned about, by `crewlet validate` and at every node start (logged as `config_advisory`):
 - a member whose peer list names more than four other members (no stream keeps more than five copies, so a sixth member votes and holds nothing; add leaves instead);
@@ -171,6 +172,21 @@ gitlet:
   - The certificate authorities git trusts are the process's: `SSL_CERT_FILE`, and the one directory `SSL_CERT_DIR` names; a list of several is refused at the dial, since libcurl reads one.
 
 A `gitlet` block on a node whose roles name no `gitlet` is read by nothing, and `crewlet validate` warns about it.
+
+#### `mail`
+
+Where a node with the `mail` role takes the [agents' email](email.md) from other mail servers. Everything else of email is the company's, in Tier B.
+
+```yaml
+mail:
+  host: 203.0.113.7   # default: every address of this machine
+  port: 25            # the default
+```
+
+- **`host`**: one IP address of this machine. Name it where another mail program of the machine has port 25 at another address, as the one that many Linux systems come with has at `127.0.0.1`. A name is refused, since what it leads to can change.
+- **`port`**: other mail servers come to port 25 and no other. Set another one only where a firewall [leads port 25 to it](../guides/deployment.md#a-mail-server), on a machine where Crewlet may not open 25 itself.
+
+The port is open only while the company has email on and [every test of the server](email.md#a-servers-tests) says yes. One that is taken, or that Crewlet may not open, keeps no node from starting: the server's test `port` says so. A `mail` block on a node whose roles name no `mail` is read by nothing, and `crewlet validate` warns about it.
 
 #### Warnings across the two tiers
 

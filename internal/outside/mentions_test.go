@@ -19,7 +19,6 @@ func TestAnAnswerThatTellsAVendorsRouteInWordsIsAMiss(t *testing.T) {
 		"Click Create project in Jira.":                                                {"jira"},
 		"Visit https://admin.atlassian.com/o/x to see it.":                             {"atlassian"},
 		"In Jira, Settings and administration > Manage apps holds it.":                 {"jira"},
-		"Under Settings, Users and permissions in Search Console, add the reader.":     {"search_console"},
 		"Open the Variables tab in Jira. Then in Play Console click Internal testing.": {"google_play", "jira"},
 		"Your Jira connection is working.":                                             nil,
 		"Google Play has 3 apps connected, and Jira holds 2 projects.":                 nil,

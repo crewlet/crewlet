@@ -41,7 +41,6 @@ func TestTheDashboardReadsAccessAsTheEngineWritesIt(t *testing.T) {
 		{"AccessGuideCopy", reflect.TypeFor[seataccess.GuideCopy]()},
 		{"AccessGuideLink", reflect.TypeFor[seataccess.GuideLink]()},
 		{"AccessIdentityEntry", reflect.TypeFor[seataccess.IdentityEntry]()},
-		{"AccessGuideWider", reflect.TypeFor[seataccess.GuideWider]()},
 		{"AccessGuideBack", reflect.TypeFor[seataccess.GuideBack]()},
 		{"AccessGuideMake", reflect.TypeFor[seataccess.GuideMake]()},
 		{"AccessGuideCheck", reflect.TypeFor[seataccess.GuideCheck]()},

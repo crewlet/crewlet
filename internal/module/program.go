@@ -212,9 +212,9 @@ func (r *reader) settleProgram(d *Definition) {
 		switch {
 		case d.Agent == nil:
 			r.looksAs.fail("is with accounts that nobody has: the file says nothing of an agent")
-		case len(d.Atlas.Parts) == 0 && !d.Offers() && d.Spend == nil && !slices.ContainsFunc(d.Checks, func(c Probe) bool { return c.By == ByProgram }):
-			r.looksAs.fail("is how it looks at things for the atlas, for a check, for what an agent can be given and for the accounts to spend in, " +
-				"and it does none of these")
+		case !d.looks():
+			r.looksAs.fail("is how it looks at things for the atlas, for a check, for what an agent can be given, for the accounts to spend in, " +
+				"for a tracker's projects and for the company's pages, and it does none of these")
 		case d.ListsLevels():
 			r.looksAs.fail("can't be agents where the program lists the levels: the first agent needs one before anybody is on. Write them in the file")
 		}
@@ -226,6 +226,14 @@ func (r *reader) settleProgram(d *Definition) {
 				map[half]string{companyHalf: "the company's", agentHalf: "an agent's"}[k.half])
 		}
 	}
+}
+
+// looks reports whether the program is asked anything that it looks with the company's
+// credential for, or with the agents' ([Program.AsAgents]).
+func (d *Definition) looks() bool {
+	return len(d.Atlas.Parts) > 0 || d.Offers() || d.Spend != nil || d.Jobs.Knowledge != nil ||
+		d.Jobs.Tracker != nil && d.Jobs.Tracker.Projects ||
+		slices.ContainsFunc(d.Checks, func(c Probe) bool { return c.By == ByProgram })
 }
 
 // Sent is a request of the program's, as far as the definition judges one.

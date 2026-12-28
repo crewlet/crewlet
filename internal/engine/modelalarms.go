@@ -290,8 +290,8 @@ type entryJob struct {
 
 // entryJobs is every use the company makes of a model: each agent seat's phases,
 // by their chains, wherever the seat may be placed; and each helper
-// ([config.Company.HelperModels]), by the entry or the fleet it names, wherever the
-// API is served ([Engine.AdvisorClaim]).
+// ([config.Company.HelperModels]), by the entry or the fleet it names, where that
+// helper runs ([helperRuns]).
 func entryJobs(c *Company) []entryJob {
 	var out []entryJob
 	if c.Models != nil && c.Org != nil {
@@ -319,10 +319,22 @@ func entryJobs(c *Company) []entryJob {
 	}
 	for _, h := range c.Config.HelperModels() {
 		if ref, err := c.Config.HelperModel(h.Job); err == nil {
-			out = append(out, entryJob{entries: c.Config.FleetMembers(ref), runs: placement.NodeProfile.RunsIngress})
+			out = append(out, entryJob{entries: c.Config.FleetMembers(ref), runs: helperRuns(h.Job)})
 		}
 	}
 	return out
+}
+
+// helperRuns is which nodes ask a helper's model: a mail server each check of an email,
+// which it has just taken or is about to send, and whatever serves the API every other
+// ([Engine.AdvisorClaim]).
+func helperRuns(job config.ProviderJob) func(placement.NodeProfile) bool {
+	switch job {
+	case config.JobEmailCheck, config.JobEmailSecondCheck:
+		return placement.NodeProfile.RunsMail
+	default:
+		return placement.NodeProfile.RunsIngress
+	}
 }
 
 // entriesOn is every entry one of jobs would run on node: one that nothing would

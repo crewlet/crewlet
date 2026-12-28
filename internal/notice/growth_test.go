@@ -13,116 +13,129 @@ import (
 
 var growthNow = time.Date(2026, 11, 21, 12, 0, 0, 0, time.UTC)
 
-// catalog is a growth catalog of kind calling api at version, retiring on
-// retires (zero for none announced).
-func catalog(kind, api, version string, retires time.Time) growth.Catalog {
-	return growth.Catalog{Kind: kind, API: api, Version: version, Retires: retires}
+// catalogs names the APIs of two products.
+var catalogs = []growth.Catalog{{Kind: "fakeads", API: "Fake Ads API", Version: "v1"},
+	{Kind: "steadyads", API: "Steady Ads API", Version: "v3"}}
+
+// heardBy is what node heard its products' vendors call deprecated.
+func heardBy(node string, heard ...coord.GrowthDeprecation) notice.NodeGrowth {
+	return notice.NodeGrowth{Node: node, Signals: coord.GrowthSignals{Deprecations: heard}}
 }
 
-// AN API VERSION THIS BUILD CALLS IS A NOTICE FROM NINETY DAYS BEFORE ITS
-// VENDOR RETIRES IT, keyed by its kind and version and worded with the date: a
-// retirement further off, or none announced, is no notice, and one already
-// past says so.
+// A VENDOR SAYING A VERSION IS DEPRECATED OPENS A NOTICE, one per product and
+// version, on every node that heard it and since the first did: in the
+// catalog's name for the API where the build has one, with the date where the
+// vendor gave one, and saying so once it is past; a node that stops hearing it
+// closes it.
 //
-// Mutation: open the notice at any announced date, or compare the window the
-// wrong way, and a retirement a year off reaches the administrators today.
-func TestAnAPIVersionIsANoticeFromNinetyDaysBeforeItRetires(t *testing.T) {
+// Mutation: key the notice on its kind alone and two versions of one product
+// read as one.
+func TestAVendorsDeprecationOpensANotice(t *testing.T) {
 	t.Parallel()
-	soon := growthNow.Add(notice.RetiringWithin - time.Hour)
-	got := notice.FromCatalogs([]growth.Catalog{
-		catalog("fakeads", "Fake Ads API", "v1", soon),
-		catalog("laterads", "Later Ads API", "v2", growthNow.Add(notice.RetiringWithin+time.Hour)),
-		catalog("steadyads", "Steady Ads API", "v3", time.Time{}),
-		catalog("goneads", "Gone Ads API", "v4", growthNow.Add(-48*time.Hour)),
-	}, nil, growthNow)
+	retires, gone := growthNow.Add(90*24*time.Hour), growthNow.Add(-48*time.Hour)
+	heard := growthNow.Add(-time.Hour)
+	got := notice.FromDeprecations(catalogs, []notice.NodeGrowth{
+		heardBy("n1", coord.GrowthDeprecation{Product: "fakeads", Version: "v1", Retires: retires, Since: heard.Add(time.Minute)}),
+		heardBy("n2",
+			coord.GrowthDeprecation{Product: "fakeads", Version: "v1", Retires: retires, Since: heard},
+			coord.GrowthDeprecation{Product: "fakeads", Version: "v0", Retires: gone, Since: heard},
+			coord.GrowthDeprecation{Product: "steadyads", Version: "v3", Since: heard},
+			coord.GrowthDeprecation{Product: "unlisted", Version: "v2", Since: heard}),
+	}, growthNow)
+	names := map[string]notice.Notice{}
+	for _, n := range got {
+		names[n.Subject.Name] = n
+	}
+	if len(got) != 4 || len(names) != 4 {
+		t.Fatalf("the notices are %+v, want one per kind and version", got)
+	}
+	want := notice.Notice{Class: notice.ClassAPIVersionRetiring, Since: heard, Nodes: []string{"n1", "n2"},
+		Subject: advisor.Subject{Kind: advisor.SubjectIntegration, Name: "fakeads/v1"},
+		Title:   "Fake Ads API v1 is retiring",
+		Person:  "This Crewlet build calls Fake Ads API v1, which the vendor retires on 19 February 2027. Update Crewlet before then."}
+	if n := names["fakeads/v1"]; !equalNotice(n, want) {
+		t.Errorf("a retirement two nodes heard reads as %+v, want %+v", n, want)
+	}
+	for name, person := range map[string]string{
+		"fakeads/v0": "This Crewlet build calls Fake Ads API v0, which the vendor retired on 19 November 2026. Update Crewlet now.",
+		"steadyads/v3": "This Crewlet build calls Steady Ads API v3, which the vendor has deprecated. Update Crewlet " +
+			"before the vendor retires it.",
+		"unlisted/v2": "This Crewlet build calls unlisted v2, which the vendor has deprecated. Update Crewlet " +
+			"before the vendor retires it.",
+	} {
+		if n := names[name]; n.Person != person || !n.Since.Equal(heard) || !slices.Equal(n.Nodes, []string{"n2"}) {
+			t.Errorf("%s reads as %+v, want %q", name, n, person)
+		}
+	}
+	if got := notice.FromDeprecations(catalogs, nil, growthNow); len(got) != 0 {
+		t.Errorf("a deprecation no node hears any more is still %+v", got)
+	}
+}
+
+// WHAT AN INSTALLED MODULE CALLS IS A NOTICE FROM THE SAME NINETY DAYS BEFORE ITS VENDOR
+// TAKES IT AWAY, on the connection's page and for an update of the module, never of
+// Crewlet: no build of the engine changes what a module calls.
+//
+// Mutation: word it as the build's own, and an administrator updates the wrong thing.
+func TestWhatAModuleCallsIsANoticeFromNinetyDaysBeforeItRetires(t *testing.T) {
+	t.Parallel()
+	soon, past := growthNow.Add(notice.RetiringWithin), growthNow
+	got := notice.FromModules([]notice.ModuleRetirement{
+		{Connection: "acme_ads", Module: "Acme Suite", What: "Acme Ads API v26", Day: soon},
+		{Connection: "acme_mail", Module: "Acme Suite", What: "Acme Mail API v1", Day: soon.Add(time.Second)},
+		{Connection: "desk", Module: "Acme Desk", What: "Acme Desk API v3", Day: past},
+	}, growthNow)
 	want := []notice.Notice{
-		{Class: notice.ClassAPIVersionRetiring, Since: growthNow.Add(-48 * time.Hour).Add(-notice.RetiringWithin),
-			Subject: advisor.Subject{Kind: advisor.SubjectIntegration, Name: "goneads/v4"},
-			Title:   "Gone Ads API v4 is retiring",
-			Person:  "This Crewlet build calls Gone Ads API v4, which the vendor retired on 19 November 2026. Update Crewlet now."},
-		{Class: notice.ClassAPIVersionRetiring, Since: soon.Add(-notice.RetiringWithin),
-			Subject: advisor.Subject{Kind: advisor.SubjectIntegration, Name: "fakeads/v1"},
-			Title:   "Fake Ads API v1 is retiring",
-			Person:  "This Crewlet build calls Fake Ads API v1, which the vendor retires on 19 February 2027. Update Crewlet before then."},
+		{Class: notice.ClassAPIVersionRetiring, Since: past.Add(-notice.RetiringWithin),
+			Subject: advisor.Subject{Kind: advisor.SubjectIntegration, Name: "desk"},
+			Title:   "Acme Desk API v3 has retired",
+			Person: "The module Acme Desk calls Acme Desk API v3, which ended on " + past.Format("2 January 2006") +
+				". Update the module now."},
+		{Class: notice.ClassAPIVersionRetiring, Since: growthNow,
+			Subject: advisor.Subject{Kind: advisor.SubjectIntegration, Name: "acme_ads"},
+			Title:   "Acme Ads API v26 is retiring",
+			Person: "The module Acme Suite calls Acme Ads API v26, which ends on " + soon.Format("2 January 2006") +
+				". Update the module before then."},
 	}
 	if !slices.EqualFunc(got, want, equalNotice) {
 		t.Errorf("the notices are\n%+v\nwant\n%+v", got, want)
 	}
 }
 
-// A VENDOR SAYING A VERSION IS DEPRECATED OPENS THE SAME NOTICE, on the nodes
-// that heard it: one heard for a version the catalog already retires is that
-// notice, naming the node; one the catalog announces nothing for is its own,
-// in the catalog's API name where the build has one and without a date where
-// the vendor gave none; and a node that stops hearing it closes it.
+// A CLOCK THAT AN APP REFUSES IS ONE NOTICE FOR THE CONNECTION, naming every node it stands on,
+// in the words of the one furthest off and with which way that is.
 //
-// Mutation: key the signal's notice on its kind alone and two versions of one
-// product read as one.
-func TestAVendorsDeprecationOpensTheSameNotice(t *testing.T) {
-	t.Parallel()
-	retires := growthNow.Add(30 * 24 * time.Hour)
-	catalogs := []growth.Catalog{catalog("fakeads", "Fake Ads API", "v1", retires),
-		catalog("steadyads", "Steady Ads API", "v3", time.Time{})}
-	heard := growthNow.Add(-time.Hour)
-	nodes := []notice.NodeGrowth{
-		{Node: "n2", Signals: coord.GrowthSignals{Deprecations: []coord.GrowthDeprecation{
-			{Product: "fakeads", Version: "v1", Retires: retires, Since: heard},
-			{Product: "steadyads", Version: "v3", Since: heard},
-			{Product: "fakeads", Version: "v0", Since: heard}}}},
-	}
-	got := notice.FromCatalogs(catalogs, nodes, growthNow)
-	names := map[string]notice.Notice{}
-	for _, n := range got {
-		names[n.Subject.Name] = n
-	}
-	if len(got) != 3 || len(names) != 3 {
-		t.Fatalf("the notices are %+v, want one per kind and version", got)
-	}
-	if n := names["fakeads/v1"]; !slices.Equal(n.Nodes, []string{"n2"}) || !n.Since.Equal(retires.Add(-notice.RetiringWithin)) {
-		t.Errorf("the catalog's and the vendor's retirement of one version read as %+v", n)
-	}
-	if n := names["steadyads/v3"]; n.Person != "This Crewlet build calls Steady Ads API v3, which the vendor has "+
-		"deprecated. Update Crewlet before the vendor retires it." || !n.Since.Equal(heard) {
-		t.Errorf("a deprecation with no date reads %+v", n)
-	}
-	if got := notice.FromCatalogs(catalogs[1:], nil, growthNow); len(got) != 0 {
-		t.Errorf("a deprecation no node hears any more is still %+v", got)
-	}
-}
-
-// A CLOCK SKEW IS A NOTICE WHILE A NODE REPORTS IT, one per product naming
-// every node it stands on, worded for the node furthest off and which way;
-// once no node reports it, it is closed.
-//
-// Mutation: word it for the first node rather than the furthest off, or drop
-// the sign, and an administrator fixes the wrong clock in the wrong direction.
-func TestAClockSkewIsANoticeWhileANodeReportsIt(t *testing.T) {
+// Mutation: word it for the first node, or drop the sign, and an administrator sets the wrong
+// clock, or sets it the wrong way.
+func TestAClockThatAnAppRefusesIsOneNotice(t *testing.T) {
 	t.Parallel()
 	since := growthNow.Add(-10 * time.Minute)
-	one := notice.FromClockSkews([]notice.NodeGrowth{{Node: "n1", Signals: coord.GrowthSignals{
-		ClockSkews: []coord.GrowthClockSkew{{Product: "appleads", Vendor: "Apple", OffsetSeconds: 75,
-			Since: since}}}}})
-	want := notice.Notice{Class: notice.ClassClockSkew, Since: since, Nodes: []string{"n1"},
-		Subject: advisor.Subject{Kind: advisor.SubjectIntegration, Name: "appleads"},
-		Title:   "Apple refuses the tokens Crewlet signs",
-		Person: "This node's clock is 1m 15s ahead of Apple's, so Apple refuses the tokens Crewlet signs. " +
-			"Fix the node's time synchronisation."}
-	if len(one) != 1 || !equalNotice(one[0], want) {
-		t.Errorf("one node's skew is %+v, want %+v", one, want)
+	on := func(node, connection string, ahead time.Duration, since time.Time) notice.RefusedClock {
+		return notice.RefusedClock{Node: node, App: "Acme Stores", RefusedClock: coord.RefusedClock{Connection: connection, Ahead: ahead, Since: since}}
 	}
-	two := notice.FromClockSkews([]notice.NodeGrowth{
-		{Node: "n1", Signals: coord.GrowthSignals{ClockSkews: []coord.GrowthClockSkew{
-			{Product: "appleads", Vendor: "Apple", OffsetSeconds: 75, Since: since}}}},
-		{Node: "n2", Signals: coord.GrowthSignals{ClockSkews: []coord.GrowthClockSkew{
-			{Product: "appleads", Vendor: "Apple", OffsetSeconds: -120, Since: since.Add(time.Minute)}}}},
+	got := notice.FromClocks([]notice.RefusedClock{
+		on("n1", "stores", 2*time.Minute, since.Add(time.Minute)),
+		on("n2", "stores", -7*time.Minute, since),
+		on("n3", "stores", 3*time.Minute, since.Add(time.Hour)),
+		on("n1", "stores_eu", 2*time.Minute, since.Add(time.Second)),
 	})
-	if len(two) != 1 || !slices.Equal(two[0].Nodes, []string{"n1", "n2"}) || two[0].Person != "The clocks of 2 "+
-		"nodes are up to 2m behind Apple's, so Apple refuses the tokens Crewlet signs. Fix their time "+
-		"synchronisation." {
-		t.Errorf("two nodes' skews are %+v", two)
+	want := []notice.Notice{
+		{Class: notice.ClassClockSkew, Since: since, Nodes: []string{"n1", "n2", "n3"},
+			Subject: advisor.Subject{Kind: advisor.SubjectIntegration, Name: "stores"},
+			Title:   "Acme Stores refuses what Crewlet signs",
+			Person: "The clocks of 3 servers are up to 7m behind Acme Stores's, so it refuses what Crewlet signs there. " +
+				"Have their clocks set by a time server (NTP)."},
+		{Class: notice.ClassClockSkew, Since: since.Add(time.Second), Nodes: []string{"n1"},
+			Subject: advisor.Subject{Kind: advisor.SubjectIntegration, Name: "stores_eu"},
+			Title:   "Acme Stores refuses what Crewlet signs",
+			Person: "The clock of the server n1 is about 2m ahead of Acme Stores's, so it refuses what Crewlet signs there. " +
+				"Have it set by a time server (NTP)."},
 	}
-	if got := notice.FromClockSkews([]notice.NodeGrowth{{Node: "n1"}}); len(got) != 0 {
-		t.Errorf("a node reporting no skew raised %+v", got)
+	if !slices.EqualFunc(got, want, equalNotice) {
+		t.Errorf("the notices are\n%+v\nwant\n%+v", got, want)
+	}
+	if none := notice.FromClocks(nil); len(none) != 0 {
+		t.Errorf("no node's clock is refused, and it says %+v", none)
 	}
 }
 
@@ -133,8 +146,8 @@ func TestAClockSkewIsANoticeWhileANodeReportsIt(t *testing.T) {
 // never said.
 func TestTheGrowthNoticesAreReadWithEveryOther(t *testing.T) {
 	t.Parallel()
-	vendors := notice.FromCatalogs([]growth.Catalog{catalog("fakeads", "Fake Ads API", "v1",
-		growthNow.Add(24*time.Hour))}, nil, growthNow)
+	vendors := notice.FromDeprecations(catalogs, []notice.NodeGrowth{
+		heardBy("n1", coord.GrowthDeprecation{Product: "fakeads", Version: "v1", Since: growthNow})}, growthNow)
 	got := notice.Read(nil, notice.Alarms{}, nil, vendors, nil, growthNow)
 	if len(got) != 1 || got[0].Class != notice.ClassAPIVersionRetiring {
 		t.Errorf("the notices read are %+v", got)

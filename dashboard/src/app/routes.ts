@@ -342,15 +342,7 @@ export type IntegrationTab = (typeof INTEGRATION_TABS)[number];
 /** The Google page's tabs, and the products its `product=` may name. */
 export const GOOGLE_TABS = ["products", "settings"] as const;
 export type GoogleTab = (typeof GOOGLE_TABS)[number];
-export const GOOGLE_PRODUCTS = [
-  "google_cloud",
-  "google_analytics",
-  "search_console",
-  "google_ads",
-  "admob",
-  "adsense",
-  "google_play",
-] as const;
+export const GOOGLE_PRODUCTS = ["google_cloud", "admob", "adsense", "google_play"] as const;
 export type GoogleProduct = (typeof GOOGLE_PRODUCTS)[number];
 
 /**

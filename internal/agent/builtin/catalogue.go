@@ -53,6 +53,8 @@ const (
 	GroupAtlas Group = "atlas"
 	// GroupServers is the company's servers, reached over SSH.
 	GroupServers Group = "servers"
+	// GroupEmail is the agent's own email: what somebody wrote to it, and its answer.
+	GroupEmail Group = "email"
 	// GroupColleagues is finding a colleague and asking another agent.
 	GroupColleagues Group = "colleagues"
 	// GroupMemory is the agent's own sessions and follow-ups, and skills.
@@ -62,9 +64,9 @@ const (
 	GroupGrowth Group = "growth"
 )
 
-// Groups are the twelve, in the order the catalogue shows them.
+// Groups are the thirteen, in the order the catalogue shows them.
 var Groups = []Group{
-	GroupWork, GroupProjects, GroupKnowledge, GroupChat, GroupArtifacts,
+	GroupWork, GroupProjects, GroupKnowledge, GroupChat, GroupEmail, GroupArtifacts,
 	GroupCode, GroupHealth, GroupAtlas, GroupServers, GroupGrowth, GroupColleagues, GroupMemory,
 }
 
@@ -82,6 +84,8 @@ var groupWords = map[Group]struct{ label, description string }{
 		"The company's pages in Doclet, and the search over its knowledge."},
 	GroupChat: {"Chat",
 		"Chatlet rooms and direct messages."},
+	GroupEmail: {"Email",
+		"What somebody wrote to the agent's own address, and its answer to them."},
 	GroupArtifacts: {"Artifacts",
 		"Documents, slides, sheets and dashboards agents make and share, and the data behind them."},
 	GroupCode: {"Code",
@@ -93,7 +97,7 @@ var groupWords = map[Group]struct{ label, description string }{
 	GroupServers: {"Servers",
 		"The company's servers over SSH: allowlisted reads, and commands a person or a delegate approves first."},
 	GroupGrowth: {"Growth",
-		"The company's analytics, ad, store and earnings accounts: reads, recorded changes, and acts an administrator approves first."},
+		"The company's ad, store and earnings accounts: reads, recorded changes, and acts an administrator approves first."},
 	GroupColleagues: {"Colleagues",
 		"Finding a colleague, and asking another agent a question."},
 	GroupMemory: {"Memory and skills",
@@ -356,6 +360,11 @@ var filed = []struct {
 	{SSHAskOperateTool, GroupServers, GateSSHOperate, reachesNoVendor},
 
 	{LookupColleagueTool, GroupColleagues, GateEverybody, reachesNoVendor},
+
+	{ReadEmailTool, GroupEmail, GateSelf, reachesNoVendor},
+	{SendEmailTool, GroupEmail, GateSelf, reachesNoVendor},
+	{CloseEmailTool, GroupEmail, GateSelf, reachesNoVendor},
+	{SignUpEmailTool, GroupEmail, GateSelf, reachesNoVendor},
 
 	{ListSessionsTool, GroupMemory, GateSelf, reachesNoVendor},
 	{ReadSessionTool, GroupMemory, GateSelf, reachesNoVendor},

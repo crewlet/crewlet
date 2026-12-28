@@ -96,12 +96,8 @@ const SURFACE_NAMES: Record<string, string> = {
   google_cloud: "Google Cloud",
   ssh: "SSH",
   meta_ads: "Meta Ads Manager",
-  apple_ads: "Apple Ads",
-  google_analytics: "Google Analytics",
   admob: "AdMob",
   adsense: "AdSense",
-  google_ads: "Google Ads",
-  search_console: "Search Console",
   google_play: "Google Play",
 };
 
@@ -139,15 +135,6 @@ export const CATALOG: Entry[] = [
     doc: "meta-ads",
   },
   {
-    key: "apple_ads",
-    name: "Apple Ads",
-    description:
-      "Campaigns, ad groups, keywords, budgets and reports for App Store and Apple Maps ads.",
-    vendor: INTEGRATION_VENDORS.apple_ads,
-    surfaces: surfacesOf("apple_ads"),
-    doc: "apple-ads",
-  },
-  {
     key: "google_play",
     name: "Google Play",
     description: "Store listings, reviews and replies, releases, products, prices and vitals.",
@@ -174,14 +161,6 @@ export const CATALOG: Entry[] = [
     doc: "ssh",
   },
   {
-    key: "google_analytics",
-    name: "Google Analytics",
-    description: "Properties, traffic and conversion reports, and every setting.",
-    vendor: INTEGRATION_VENDORS.google_analytics,
-    surfaces: surfacesOf("google_analytics"),
-    doc: "google-analytics",
-  },
-  {
     key: "admob",
     name: "AdMob",
     description: "App earnings, ad units and mediation, and every setting the API offers.",
@@ -197,23 +176,6 @@ export const CATALOG: Entry[] = [
     vendor: INTEGRATION_VENDORS.adsense,
     surfaces: surfacesOf("adsense"),
     doc: "adsense",
-  },
-  {
-    key: "google_ads",
-    name: "Google Ads",
-    description: "Campaigns, budgets, bids, ads and reports, spend held to your caps.",
-    vendor: INTEGRATION_VENDORS.google_ads,
-    surfaces: surfacesOf("google_ads"),
-    doc: "google-ads",
-  },
-  {
-    key: "search_console",
-    name: "Search Console",
-    description:
-      "Search performance, sitemaps, URL inspection, verification and Indexing API notices.",
-    vendor: INTEGRATION_VENDORS.search_console,
-    surfaces: surfacesOf("search_console"),
-    doc: "google-search-console",
   },
 ];
 

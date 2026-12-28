@@ -3558,6 +3558,8 @@ test("a surface held by a Crewlet service is left off the form and said once", a
     ...tool,
     key: "confluence",
     held_by: "doclet",
+    held_by_title: "Doclet",
+    held_as: "knowledge",
     requirements: [
       req({
         field: "space",
@@ -3705,7 +3707,17 @@ test("an empty connect form marks its required fields before anything is sent", 
     <SetupForm
       sections={[
         { name: "Atlassian", tool: org },
-        { name: "Jira", tool: { ...tool, key: "jira", held_by: "worklet", requirements: [] } },
+        {
+          name: "Jira",
+          tool: {
+            ...tool,
+            key: "jira",
+            held_by: "worklet",
+            held_by_title: "Worklet",
+            held_as: "tracker",
+            requirements: [],
+          },
+        },
       ]}
       title="Atlassian"
       onClose={() => {}}

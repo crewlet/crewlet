@@ -379,13 +379,15 @@ write a `${VAR}` for that token anywhere in the document: a seat's variable
 that a company block or another seat also names is refused.
 
 **The knowledge base and the tracker are each single-homed, and each is
-named.** `knowledge.backend` is `doclet` (the default), `confluence` or
-`none`; `tracker.backend` is `worklet` (the default), `jira` or `none`. Two knowledge
+named.** `knowledge.backend` is `doclet` (the default), `confluence`,
+`none` or the name of a connection to an installed module that keeps pages;
+`tracker.backend` is `worklet` (the default), `jira`, `none` or the name of a
+connection to an installed module that keeps work. Two knowledge
 bases would make an agent's answer to "what do we already know about
 this" depend on which was asked, so naming `doclet` beside an
 `integrations.confluence` block is refused, and the same for the
-tracker. Leaving a backend unset **derives** it from whether the vendor
-block is there, so an existing config keeps what it had. The two axes are
+tracker. Leaving a backend unset **derives** it from whether the Jira or
+Confluence block is there (a module's connection is only ever named), so an existing config keeps what it had. The two axes are
 independent: Worklet against a Confluence wiki is ordinary. Put
 the org-wide read scope in `knowledge.scope`, and note a scope on a
 backend switched off is refused, because it reads as a working narrowing

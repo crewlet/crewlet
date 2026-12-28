@@ -75,12 +75,8 @@ var Tools = []Tool{
 	{Key: "google_cloud", Name: "Google Cloud", Surfaces: []ToolSurface{{string(KindGoogleCloud), "Google Cloud"}}},
 	{Key: "ssh", Name: "SSH", Surfaces: []ToolSurface{{string(KindSSH), "SSH"}}},
 	{Key: "meta_ads", Name: "Meta Ads Manager", Surfaces: []ToolSurface{{string(KindMetaAds), "Meta Ads Manager"}}},
-	{Key: "apple_ads", Name: "Apple Ads", Surfaces: []ToolSurface{{string(KindAppleAds), "Apple Ads"}}},
-	{Key: "google_analytics", Name: "Google Analytics", Surfaces: []ToolSurface{{string(KindGoogleAnalytics), "Google Analytics"}}},
 	{Key: "admob", Name: "AdMob", Surfaces: []ToolSurface{{string(KindAdMob), "AdMob"}}},
 	{Key: "adsense", Name: "AdSense", Surfaces: []ToolSurface{{string(KindAdSense), "AdSense"}}},
-	{Key: "google_ads", Name: "Google Ads", Surfaces: []ToolSurface{{string(KindGoogleAds), "Google Ads"}}},
-	{Key: "search_console", Name: "Search Console", Surfaces: []ToolSurface{{string(KindSearchConsole), "Search Console"}}},
 	{Key: "google_play", Name: "Google Play", Surfaces: []ToolSurface{{string(KindGooglePlay), "Google Play"}}},
 }
 

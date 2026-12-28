@@ -51,6 +51,15 @@ const FORGE: LinkHost = {
     ],
   },
 };
+const TRACKER: LinkHost = {
+  kind: "module",
+  url: "https://tracker.example.com/acme/issue",
+  app: {
+    title: "Acme Tracker",
+    logo: "<svg/>",
+    forms: [{ address: "https://tracker.example.com/acme/issue/{key}", shown: "{key}" }],
+  },
+};
 const JIRA: LinkHost = { kind: "jira", url: "https://jira.example.com" };
 const WIKI: LinkHost = { kind: "confluence", url: "https://wiki.example.com/confluence" };
 
@@ -231,6 +240,76 @@ describe("what an address is", () => {
       place: null,
     });
     expect(describeLink("https://forge.example.com/acme/web/changes/41", [])?.app).toBeNull();
+  });
+
+  // AN ITEM OF ANOTHER WORKSPACE IS NOT THE COMPANY'S, and is never drawn as one.
+  test("an item of a module's tracker reads as its key, and opens with nothing else it carried", () => {
+    const app = { name: "Acme Tracker", vendor: null, logo: "<svg/>" };
+    const item = {
+      app,
+      label: "ENG-42",
+      code: true,
+      canonical: "https://tracker.example.com/acme/issue/ENG-42",
+      place: null,
+    };
+    for (const url of [
+      "https://tracker.example.com/acme/issue/ENG-42",
+      "https://tracker.example.com/acme/issue/ENG-42/sign-in-here?next=evil#x",
+    ]) {
+      expect(describeLink(url, [FORGE, TRACKER])).toEqual(item);
+    }
+    for (const url of [
+      "https://tracker.example.com/other/issue/ENG-42",
+      "https://tracker.example.com/acme/issue",
+      "https://tracker.example.com/acme/issue/a%2Fb",
+      "https://tracker.example.com/acme/issue/Sign%20in",
+      `https://tracker.example.com/acme/issue/${"a".repeat(37)}`,
+      "https://tracker.example.com.evil.net/acme/issue/ENG-42",
+    ]) {
+      expect(describeLink(url, [FORGE, TRACKER]), url).toMatchObject({
+        canonical: null,
+        code: false,
+      });
+    }
+  });
+
+  // THE LABEL IS WHAT THE ADDRESS IS REBUILT FROM, never the title a writer put behind it.
+  test("a page of a module's wiki reads as its space and id, and one without a space as its id", () => {
+    const shelf = (address: string, shown: string): LinkHost => ({
+      kind: "module",
+      url: "https://acme.shelf.example.com",
+      app: { title: "Acme Shelf", logo: "<svg/>", forms: [{ address, shown }] },
+    });
+    const spaced = shelf(
+      "https://acme.shelf.example.com/s/{space}/pages/{id}",
+      "{space} page {id}",
+    );
+    for (const [space, id] of [
+      ["ENG", "7"],
+      ["~5b10ac8d", "7f0c"],
+    ]) {
+      const page = `https://acme.shelf.example.com/s/${space}/pages/${id}`;
+      expect(describeLink(`${page}/Sign+in+here?next=evil`, [spaced])).toEqual({
+        app: { name: "Acme Shelf", vendor: null, logo: "<svg/>" },
+        label: `${space} page ${id}`,
+        code: false,
+        canonical: page,
+        place: null,
+      });
+    }
+    for (const url of [
+      "https://acme.shelf.example.com/s/ENG",
+      "https://acme.shelf.example.com/s/Sign%20in/pages/7",
+      "https://acme.shelf.example.com/s/ENG/pages/Sign%20in",
+      "https://other.shelf.example.com/s/ENG/pages/7",
+    ]) {
+      expect(describeLink(url, [spaced]), url).toMatchObject({ canonical: null });
+    }
+    const flat = shelf("https://acme.shelf.example.com/p/{id}", "page {id}");
+    expect(describeLink("https://acme.shelf.example.com/p/7", [flat])).toMatchObject({
+      label: "page 7",
+      canonical: "https://acme.shelf.example.com/p/7",
+    });
   });
 
   test("a self-hosted app is the company's only where its own hosts say so, path prefix and all", () => {

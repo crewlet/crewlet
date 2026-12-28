@@ -363,6 +363,8 @@ is for, and what turning email on asks for.
 | `contact` | none | Where somebody turns when an email went wrong, on the public internet: an https address, or an email address at neither `domain` nor `server_name`. At most 254 characters. |
 | `footer` | none | The company's details, below every email an agent sends. At most 1000 characters, never a credential, and no `${VAR}`: nothing looks one up here. |
 | `postmaster` | none | The agent, by handle, who reads what is written to `postmaster` and `abuse`. |
+| `systems` | none | The programs whose emails start a job, such as whoever sends the bills: at most 100, each with the four fields [below](#a-system-that-sends-email). |
+| `signups` | none | The sites that agents may sign up at by themselves, each by the domain its emails come from, such as `tool.example.com` ([Systems and sign-ups](../concepts/email.md#systems-and-sign-ups)). At most 100, each held to the rules of a system's `from`. |
 | `checks.model` | none | The model that reads every email, in and out: a `providers.llm` key or `fleet:<key>`, held to the rule of [Ask Crewlet's model](#ask-crewlet). |
 | `checks.second_model` | none | The model that has to agree before an email is refused, held to the same rule. It shares no entry with `checks.model`, and one model on both, or two from one provider, bring a warning. |
 | `checks.token_budget` | none | What the two checks together may spend, in the shape of [a token budget](#token-budgets), on top of the company's. Writers no agent has answered yet may have [half of it](../concepts/email.md#who-goes-first). |
@@ -374,6 +376,17 @@ An email budget is `received` and `sent`, each with the windows of a token
 budget (`day`, `week`, `month`), under the same rules and the same warnings. A
 direction with no figure keeps its default, and one with a figure replaces it
 whole ([Email budgets](../concepts/email.md#email-budgets)).
+
+#### A system that sends email
+
+Each entry of `systems` has all four:
+
+| Field | Meaning |
+|---|---|
+| `name` | What the system is called, such as `Bills`: one line of at most 64 characters, and no other system's name. Its [address](../concepts/email.md#a-private-address) is made of the name, so another name is another address. |
+| `from` | The domain it writes from, such as `billing.example.net`: what stands behind the @ of its `From` line. An email counts only where SPF or DKIM proves that domain or a name below it. Refused are a mail service such as `gmail.com`, an ending that many owners share, a domain below which a service gives each customer a name, such as `zendesk.com` (name the one customer's, `acme.zendesk.com`), and a name at your agents' own `domain`. |
+| `agent` | The agent, by handle, that each of its emails wakes. |
+| `task` | The job that each of its emails starts, in your own words. At most 4000 characters, never a credential, and no `${VAR}`: nothing looks one up here. |
 
 ---
 ## Providers
@@ -1928,11 +1941,8 @@ integrations:
 - **`check_interval_seconds`**: how often a **converged** integration is read back, hence how long access revoked by hand at a vendor goes unnoticed; it is the only thing that finds a revoked credential. Unset takes **600**; the floor is **60**, and a shorter value is refused naming the field, not clamped. Zero means unset, never "off". A converged pass costs one vendor read per seat and per project, per surface, per interval, so a small company can afford `60` and a large one should lengthen it. See [Integration Reconcile](../concepts/integration-reconcile.md#the-cadence-follows-who-has-to-act).
 - **`google_cloud`**: one service account per agent seat, which the engine creates in an identity project kept for Crewlet's accounts, grants the seat's level on its projects, disables and deletes, through a provisioner service account it reaches by Workload Identity Federation with its own ES256 key; no service account key is made. `provisioning` holds `identity_project` (the identity project's ID; the provisioner is `crewlet-provisioner` there), `provider` (the workload identity provider's full name, as the dashboard's Cloud Shell block prints it), `federation_key` (the engine's key, as a `${VAR}`; the dashboard makes it and seals it as `GOOGLE_CLOUD_FEDERATION_KEY`) and `atlas_read` (off by default; lets the [atlas](../concepts/atlas.md#what-integrations-read) search what each project runs as a service account of its own, which the Cloud Shell block makes). There is no project list: the engine reads the prepared projects from the provisioner's grants. Each seat's access is `roles[].integrations.google_cloud`, with `enabled`, `level` (`viewer`, the default, `operator` or `administer`) and `projects` (at least one when enabled). The seat's token, `GOOGLE_CLOUD_ACCESS_TOKEN_<HANDLE>`, is issued at use for an hour and never sealed. See [Google Cloud Integration](../integrations/google-cloud.md).
 - **`ssh`**: the company's servers, reached with short-lived OpenSSH user certificates the engine signs with its own certificate authority. `provisioning` holds `certificate_authority` (the unencrypted Ed25519 OpenSSH private key, as a `${VAR}`; the dashboard makes it and seals it as `SSH_CERTIFICATE_AUTHORITY`; servers trust only its public line), `next_certificate_authority` (a staged authority during rotation, never signed with until promoted) and `source_addresses` (up to 16 ranges written into every certificate). `approvers` names the people who may approve an operate command beside administrators. `always_escalate` adds the company's own patterns (up to 64 RE2 expressions) to the engine's list of commands no [delegate](../guides/delegated-decisions.md) may allow. `commands` bounds a command's run time and returned output. `hosts` lists up to 200 servers, each with an `id`, an `address`, an optional `port`, one to eight pinned `host_keys`, `users.read`, an optional `users.operate`, a `description`, and `inventory` (off by default), which lets the engine read the server's listening ports and containers for the atlas ([let the atlas read a server](../integrations/ssh.md#let-the-atlas-read-a-server)). Each seat's access is `roles[].integrations.ssh`, with `enabled`, `level` (`read`, the default, or `operate`) and `hosts` (at least one when enabled). The seat's certificate is issued at use for minutes and never sealed. See [SSH Integration](../integrations/ssh.md).
-- **`google_analytics`**: Google Analytics 4, reached through engine tools as each agent seat's own Google growth identity, which the engine makes in the Google Cloud connection's identity project; it needs `google_cloud` on with its `provisioning` block, and holds no secret. `properties` (optional, numeric IDs) narrows the properties agents may be given; `approvers` (optional) routes an agent's held admin acts to those people first, though only an administrator answers one. Each seat's access is `roles[].integrations.google_analytics`, with `enabled`, `level` (`read`, the default, `operate` or `administer`) and `properties` (at least one when enabled). See [Google Analytics](../integrations/google-analytics.md).
 - **`adsense`**: AdSense, reached through engine tools as the company's consent grant: a person who manages the AdSense account signs in with Google once, as the company's own OAuth client (`oauth.client_id`, at most 2,048 bytes as every Google consent client's is, and `oauth.client_secret`, the secret a `${VAR}`; AdMob may share both). `accounts` (optional, publisher IDs) narrows the accounts agents may be given; `approvers` (optional) routes an agent's held public and admin acts to those people first, though only an administrator answers one. Each seat's access is `roles[].integrations.adsense`, with `enabled`, `level` (`read`, the default, `operate` or `administer`) and `accounts` (at least one when enabled). See [AdSense](../integrations/adsense.md).
-- **`google_ads`**: Google Ads, reached through engine tools as each agent seat's own Google growth identity, like `google_analytics`; it needs `google_cloud` on with its `provisioning` block, and holds no secret. `customers` (optional) lists the 10-digit accounts agents may be given, each with the `manager` account it is reached through where it is not added directly; `spend.accounts` caps each account's spend (`account`, `currency`, `per_change`, `daily`), and an account without both caps refuses every spend call; `approvers` (optional) routes held acts first. Each seat's access is `roles[].integrations.google_ads`, with `enabled`, `level` (`read`, the default, `operate` or `administer`) and `customers` (at least one when enabled). See [Google Ads](../integrations/google-ads.md).
-- **`search_console`**: Google Search Console, with Site Verification and the Indexing API, reached through engine tools as each agent seat's own Google growth identity, which the engine makes in the Google Cloud connection's identity project; it needs `google_cloud` on with its `provisioning` block, and holds no secret. `sites` (optional, at most 1,000) narrows the properties agents may be given, each as Search Console writes it: a URL prefix with its scheme and trailing slash (`https://www.example.com/`) or a domain (`sc-domain:example.com`); `approvers` (optional) routes an agent's held admin acts to those people first, though only an administrator answers one. Each seat's access is `roles[].integrations.search_console`, with `enabled`, `level` (`read`, the default, `operate` or `administer`) and `sites` (at least one when enabled). See [Google Search Console](../integrations/google-search-console.md).
-- **`google_play`**: Google Play, reached through engine tools as each agent seat's own Google growth identity, like `google_analytics`; it needs `google_cloud` on with its `provisioning` block, and holds no secret. `apps` (optional) lists the package names agents may be given; `developer_accounts` (optional) names the developer accounts whose users and permissions may be asked about; `reports_buckets` (optional) names each account's monthly reports bucket, read by the company reader; `console_apps` (optional) maps each package name to its Play Console `<developer account>/<app>` IDs, so Ask Crewlet can link the app's console pages; `approvers` (optional) routes held acts first. Each seat's access is `roles[].integrations.google_play`, with `enabled`, `level` (`read`, the default, `operate` or `administer`) and `apps` (at least one when enabled). See [Google Play](../integrations/google-play.md).
+- **`google_play`**: Google Play, reached through engine tools as each agent seat's own Google growth identity, which the engine makes in the Google Cloud connection's identity project; it needs `google_cloud` on with its `provisioning` block, and holds no secret. `apps` (optional) lists the package names agents may be given; `developer_accounts` (optional) names the developer accounts whose users and permissions may be asked about; `reports_buckets` (optional) names each account's monthly reports bucket, read by the company reader; `console_apps` (optional) maps each package name to its Play Console `<developer account>/<app>` IDs, so Ask Crewlet can link the app's console pages; `approvers` (optional) routes held acts first. Each seat's access is `roles[].integrations.google_play`, with `enabled`, `level` (`read`, the default, `operate` or `administer`) and `apps` (at least one when enabled). See [Google Play](../integrations/google-play.md).
 - **`transports`**: outbound delivery transports (e.g. `email`). Jira and Confluence are inbound-only: an agent's writes go through its own MCP tools under its own credential, never the engine.
 
 ## Modules
@@ -2036,6 +2046,7 @@ roles:
 - **A person's account at the app stands on their seat**, for a module that asks people for one: `contact: {accounts: {stripe: jane-f}}`, by the connection's name. The seat's editor asks for it in the module's words. An event then says which colleague acted or wrote, and agents are told how to mention them there ([Human seat fields](../concepts/humans-in-the-org.md#human-seat-fields)).
 - **Its events arrive at `/webhooks/<connection>`**, at `/webhooks/<connection>/<agent>` for a module whose agents have addresses of their own, or at both, and wake [whom the module's file says](../concepts/event-system.md#a-modules-event-wakes-agents). A connection taken out of the settings takes none from then on: its address answers `404` until you remove it at the app.
 - **Its tools are the agents' that are on**, each named `<connection>_<tool>`: see [A connected module's tools](../guides/tools-and-mcp.md#a-connected-modules-tools). So are those of [the app's own MCP servers](../guides/tools-and-mcp.md#an-apps-own-mcp-servers), where the module names some.
+- **The vendor's own MCP server may have to go.** Where the module's file names one under `replaces`, it reaches the same accounts around what an administrator allows and what each agent may reach. A change that leaves both the connection and that server in [`mcp_servers`](#mcp-servers) is refused, and says which server to take out.
 - **A name under `integrations`** that is neither an integration of the engine's own nor an installed module's is refused. A second connection to one module takes a name of its own and says which `module` it is. No connection is called `google` or `store`, which are pages of the dashboard already, nor `access_review`, `alarms`, `artifact`, `atlas_drift`, `chat`, `code`, `email`, `native`, `page` or `work`, which the engine calls things of its own.
 
 ### Connecting a module's products
@@ -2072,7 +2083,9 @@ integrations:
 
 ```yaml
 knowledge:
-  backend: confluence                    # doclet (default) | confluence | none
+  backend: confluence                    # doclet (default) | confluence | none, or
+                                         #   the name of a connection to an app
+                                         #   that keeps pages
   scope: ["ENG", "HANDBOOK"]             # org-wide containers every agent can search (optional)
   skills_container: TS                   # tool-skill pages; excluded from routing and search
   root_space: HOME                       # the organisation's own pages
@@ -2084,16 +2097,36 @@ knowledge:
 
 `knowledge.skills_container` (default `TS`) holds [tool-skill](../concepts/tool-skills.md) pages; `knowledge.root_space` (default `HOME`) holds the organisation's own pages. Both are **reserved**: refused as a unit's own `space` and held back from agents' writes, but differently ([who may write where](../concepts/knowledge-system.md#who-may-write-where)). The skills container is machinery: excluded from knowledge search and routing, closed to every agent write, written by a person only with `admin`. The root is the company's canon: searched and routed like any container, closed only to an agent adding a new page. `skills_container` is three-valued: absent takes the default, a name takes that container, and an explicit `""` turns tool skills **off**.
 
+**A knowledge base from a module.** An installed [module](#modules) can hold the company's pages; the question before its install says so. Write the name of the connection (`knowledge: {backend: acme_wiki}`), or choose it under **Knowledge base** on the app's page in **Company › Integrations**. It is never derived: a wiki may be connected for its tools alone, beside Doclet. What changes once it is the knowledge base:
+
+- `search_knowledge` asks the app, through the module's program, as the agent that searches where it has an account there. One without an account searches as the company, and only within `scope`.
+- [Tool skills](../concepts/tool-skills.md#a-modules-wiki) come from the app's space of the `skills_container` key.
+- A `space` anywhere in the settings names one there. A key it lacks is a problem on the connection's page.
+- Doclet is off, and pages are written with the app's own tools.
+- The connection can't be disconnected until another knowledge base is chosen.
+
+A name that is no connection, or one to an app that keeps no pages, is refused at `knowledge.backend`, and so is a connection beside `integrations.confluence`. Links to its pages are drawn with the app's logo, the space and the page's id, whether or not it is the knowledge base.
+
 ---
 
 ## Tracker
 
 ```yaml
 tracker:
-  backend: worklet                       # worklet (default) | jira | none
+  backend: worklet                       # worklet (default) | jira | none, or the
+                                         #   name of a connection to an app that
+                                         #   keeps work
 ```
 
 Which **work tracker** this company runs, on the same terms as `knowledge.backend`. Unset derives `jira` when an `integrations.jira` block is declared and `worklet` otherwise; `worklet` beside `integrations.jira` is refused (work would be filed in two places and a unit's `project` key would name two trackers). `none` means no work tracker: nothing is filed or routed as a work item, and a seat is woken by everything else (chat, schedules, a [meet](../concepts/meets.md), and connected integrations' webhooks, a code host's issue among them).
+
+**A tracker from a module.** An installed [module](#modules) can be the tracker; the question before its install says so. Write the name of the connection (`tracker: {backend: acme_tracker}`), or choose it under **Work tracker** on the app's page in **Company › Integrations**. It is never derived: an app that keeps work may be connected for its tools alone, beside Worklet. What changes once it is the tracker:
+
+- A unit's or a person's `project` names one there. If the app says which projects it has, a key it lacks is a problem on the connection's page.
+- Worklet is off, and work is filed with the app's own tools. An event that says which item it is about makes the turn that item's, as on Jira.
+- The connection can't be disconnected until another tracker is chosen.
+
+A name that is no connection, or one to an app that keeps no work, is refused at `tracker.backend`, and so is a connection beside `integrations.jira`. Its links are drawn with the app's logo and the item's key, whether or not it is the tracker.
 
 The two axes are **separate**: Worklet against a Confluence wiki, or Jira against Doclet, is an ordinary arrangement, with separate routing and lead maps.
 

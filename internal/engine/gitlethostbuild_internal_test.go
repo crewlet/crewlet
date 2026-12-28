@@ -26,9 +26,10 @@ import (
 )
 
 // THE GITLET ROLE IS NEEDED ONLY WHERE THE COMPANY HOSTS CODE, and every other
-// role always: the fleet's unmanned-role check asks this on every sweep, off
-// the current epoch, so a fleet that declared its roles without gitlet is told
-// nobody serves it only once code is hosted.
+// role but the mail server's always (TestACompanyWithoutEmailMissesNoRole): the
+// fleet's unmanned-role check asks this on every sweep, off the current epoch, so
+// a fleet that declared its roles without gitlet is told nobody serves it only
+// once code is hosted.
 func TestTheGitletRoleIsNeededOnlyWhereCodeIsHosted(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -45,6 +46,9 @@ func TestTheGitletRoleIsNeededOnlyWhereCodeIsHosted(t *testing.T) {
 			e.epoch.current.Store(tc.company)
 		}
 		for _, role := range placement.Vocabulary() {
+			if role == placement.RoleMail {
+				continue
+			}
 			want := role != placement.RoleGitlet || tc.git
 			if got := e.roleNeeded(role); got != want {
 				t.Errorf("%s: roleNeeded(%s) = %t, want %t", tc.name, role, got, want)

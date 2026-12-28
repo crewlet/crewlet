@@ -244,6 +244,20 @@ const (
 	RenderArtifact = "render_artifact"
 )
 
+// The tools of an agent's own email. They are here because the words an email wakes its
+// agent with (internal/emailwake), below the builtins, name them, and the prompt does.
+const (
+	// SendEmail answers whoever wrote the agent an email.
+	SendEmail = "send_email"
+	// ReadEmail reads the conversation that email is part of.
+	ReadEmail = "read_email"
+	// CloseEmail says that an email needs no answer.
+	CloseEmail = "close_email"
+	// SignUpEmail gives the agent an address to sign up at a site with, and what the site
+	// sends there.
+	SignUpEmail = "sign_up_email"
+)
+
 // LookupColleague resolves a name to a seat. The roster and the human
 // colleagues section of a prompt tell a model to call it.
 const LookupColleague = "lookup_colleague"

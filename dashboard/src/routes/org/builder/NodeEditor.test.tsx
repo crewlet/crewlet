@@ -291,7 +291,7 @@ describe("a lead's draft of one unit", () => {
     company.units![0]!.roles![1]!.integrations = {
       google_cloud: { enabled: true, level: "operator" },
       jira: { enabled: true },
-      google_ads: { enabled: false },
+      meta_ads: { enabled: false },
     };
     edit(scopedState(company, "engineering"), "seat:dev");
     tab("Integrations");
@@ -1198,6 +1198,8 @@ describe("who holds a person's seat", () => {
     config_writer: true,
     config_managed_by: [],
     chat_vendor: null,
+    tracker_vendor: null,
+    knowledge_vendor: null,
   });
   const seats = vi.fn((input: RequestInfo | URL) =>
     Promise.resolve(

@@ -275,13 +275,13 @@ type Config struct {
 	PresenceClaimed func(epoch int64)
 
 	// RoleNeeded reports whether the COMPANY needs a role at all right now —
-	// false for git where the company hosts no code. Nil: every role is
-	// needed (every role but gitlet always is).
+	// false for gitlet where the company hosts no code, and for mail where it
+	// has no email on. Nil: every role is needed (every other one always is).
 	//
 	// Asked by the unmanned-role check on every sweep, so it must not block:
-	// read the current epoch, never a store. Without it, adding git to the
-	// vocabulary would warn fleet_role_unmanned on every fleet that does not
-	// host code and declared its roles.
+	// read the current epoch, never a store. Without it, a fleet that declares
+	// its roles and lists neither of the two would hear fleet_role_unmanned of
+	// what its company never uses.
 	RoleNeeded func(placement.NodeRole) bool
 
 	// Hooks is what the engine does with a seat. Nil is legal.

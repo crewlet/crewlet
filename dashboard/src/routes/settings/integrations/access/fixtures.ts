@@ -469,17 +469,17 @@ const NO_ACTIONS = { set_up: false, replace: false, use_company: false };
 /** The setting a seat on its own identity holds, which the route writes before its check. */
 const OWN_MODE: AccessIdentityMode = "own";
 
-/** Apple Ads, which offers no identity per agent: the company's is the finished state. */
-export function appleAdsAnswer(): AccessAnswer {
+/** An app that offers no identity per agent: the company's is the finished state. */
+export function kioskAnswer(): AccessAnswer {
   return {
-    kind: "apple_ads",
-    name: "Apple Ads",
+    kind: "kiosk",
+    name: "Kiosk",
     revision: "rev-7",
     syncing: false,
-    options: [{ lane: "apple_ads", live: false, levels: [{ id: "read", name: "View" }] }],
+    options: [{ lane: "kiosk", live: false, levels: [{ id: "read", name: "View" }] }],
     seats: [
       seat("growth", "Growth", {
-        apple_ads: {
+        kiosk: {
           ...onLane({ variable: "" }),
           desired: { enabled: true, level: "read" },
           observed: { exists: true, enabled: true, account: "crewlet/growth", level: "read" },
@@ -490,7 +490,7 @@ export function appleAdsAnswer(): AccessAnswer {
             holds: "company",
             status: "company",
             status_label: "Company's",
-            said: "Apple Ads sees the company's API user for every agent.",
+            said: "Kiosk sees the company's user for every agent.",
           },
         },
       }),
@@ -1126,41 +1126,40 @@ export function googleCloudAnswer(
   };
 }
 
-/** Google Analytics' property ID shape, as the engine sends it (config.GoogleAnalyticsPropertyPattern). */
-export const GA_PROPERTY_SHAPE = "^[0-9]{1,20}$";
+/** Google Play's package name shape, as the engine sends it (config.GooglePlayPackagePattern). */
+export const PLAY_APP_SHAPE = "^[A-Za-z][A-Za-z0-9_]*(\\.[A-Za-z][A-Za-z0-9_]*)+$";
 
-/** The properties Crewlet's company reader sees: two accounts, by name. */
-export const GA_PROPERTIES: Record<string, { name: string; account: string }> = {
-  "412345678": { name: "Field Notes web", account: "Example Apps" },
-  "412345679": { name: "Field Notes app", account: "Example Apps" },
-  "398765432": { name: "Trail Maps", account: "Trail Co" },
+/** The apps Crewlet's company reader sees: two developer accounts' apps, by name. */
+export const PLAY_APPS: Record<string, { name: string; account: string }> = {
+  "com.example.notes": { name: "Field Notes", account: "Example Apps" },
+  "com.example.notes.lite": { name: "Field Notes Lite", account: "Example Apps" },
+  "com.example.trails": { name: "Trail Maps", account: "Trail Co" },
 };
 
-const GA_ADMIN = "https://analytics.google.com/analytics/web/";
+const PLAY_USERS = "https://play.google.com/console/developers/users-and-permissions";
 
-/** Google Analytics with the reader's listing, or none (`listed` empty), and Marketer's seat. */
-export function googleAnalyticsAnswer(
-  listed: string[] = Object.keys(GA_PROPERTIES),
+/** Google Play with the reader's listing, or none (`listed` empty), and Mobile Lead's seat. */
+export function googlePlayAnswer(
+  listed: string[] = Object.keys(PLAY_APPS),
   unlisted?: string,
 ): AccessAnswer {
   const names: Record<string, string> = {};
   const groups: Record<string, string> = {};
   for (const id of listed) {
-    names[id] = GA_PROPERTIES[id]!.name;
-    groups[id] = GA_PROPERTIES[id]!.account;
+    names[id] = PLAY_APPS[id]!.name;
+    groups[id] = PLAY_APPS[id]!.account;
   }
   return {
-    kind: "google_analytics",
-    name: "Google Analytics",
+    kind: "google_play",
+    name: "Google Play",
     revision: "rev-3",
     syncing: false,
     options: [
       {
-        lane: "google_analytics",
+        lane: "google_play",
         live: false,
         levels: [
           { id: "read", name: "Read" },
-          { id: "operate:marketer", name: "Marketer", administers: true },
           { id: "operate", name: "Operate", administers: true },
           { id: "administer", name: "Administer", administers: true },
         ],
@@ -1168,125 +1167,94 @@ export function googleAnalyticsAnswer(
         scope_required: true,
         scope_live: unlisted === undefined,
         scope_open: true,
-        scope_typed: GA_PROPERTY_SHAPE,
+        scope_typed: PLAY_APP_SHAPE,
         ...(listed.length > 0 ? { scope: listed, scope_names: names, scope_groups: groups } : {}),
         ...(unlisted ? { scope_unlisted: unlisted } : {}),
       },
     ],
-    seats: [seat("marketer", "Digital Marketer", { google_analytics: offLane("read") })],
+    seats: [seat("mobile", "Mobile Lead", { google_play: offLane("read") })],
   };
 }
 
-/** Google Analytics' sheet for Digital Marketer's identity, its entries as the last check found them. */
-export function gaGuide(entries: AccessIdentityEntry[], readyAt?: string): AccessIdentityGuide {
+/** Google Play's sheet for Mobile Lead's identity, its entries as the last check found them. */
+export function playGuide(entries: AccessIdentityEntry[], readyAt?: string): AccessIdentityGuide {
   return {
-    vendor: "Google Analytics",
+    vendor: "Google Play",
     noun: "Google identity",
-    records: "its changes under its own email in the change history",
-    why: "Google Analytics lets Digital Marketer in as its own Google identity and records its changes under its own email in the change history.",
-    name: GA_IDENTITY,
+    records: "its changes under its own email in the activity log",
+    why: "Google Play lets Mobile Lead in as its own Google identity and records its changes under its own email in the activity log.",
+    name: PLAY_IDENTITY,
     name_rule: "Crewlet made it; it cannot be renamed.",
     name_what: "Google identity",
-    role: "Editor",
+    role: "Release to testing tracks",
     steps: [
       {
         text: [
-          { text: "Open each property below with its button, or go to " },
-          { ui: ["Google Analytics", "Admin", "Property access management"], url: GA_ADMIN },
-          { text: " with the property chosen." },
+          { text: "Open " },
+          { ui: ["Play Console", "Users and permissions"], url: PLAY_USERS },
+          { text: "." },
         ],
       },
-      { text: [{ text: "Press " }, { ui: ["+", "Add users"] }, { text: "." }] },
+      { text: [{ text: "Press " }, { ui: ["Invite new users"] }, { text: "." }] },
       {
         text: [{ ui: ["Email address"] }, { text: ":" }],
-        copy: { label: "identity's email", value: GA_IDENTITY },
+        copy: { label: "identity's email", value: PLAY_IDENTITY },
       },
       {
         text: [
-          { text: "Untick " },
-          { ui: ["Notify new users by email"] },
-          { text: ": nobody reads the identity's mail." },
-        ],
-      },
-      {
-        text: [
-          { ui: ["Role"] },
-          { text: ": " },
-          { ui: ["Editor"] },
-          { text: ". Press " },
-          { ui: ["Add"] },
+          { text: "Under " },
+          { ui: ["App permissions"] },
+          { text: ", add each app below and tick " },
+          { ui: ["Release to testing tracks"] },
           { text: "." },
         ],
       },
     ],
     entries,
-    wider: {
-      label: "Add it once to the account instead",
-      does: [
-        { text: "Under " },
-        { ui: ["Account access management"] },
-        {
-          text: ", one add covers every property of the account, now and later. That is broader access: the identity reaches every property there, though Crewlet still holds the agent to its own.",
-        },
-      ],
-      links: [
-        {
-          label: "Example Apps",
-          url: `${GA_ADMIN}#/a301p412345678/admin/suiteusermanagement/account`,
-        },
-      ],
-    },
     ...(readyAt ? { ready_at: readyAt } : {}),
-    note: [{ text: "Only an " }, { ui: ["Administrator"] }, { text: " can add users." }],
+    note: [{ text: "Only a Play Console " }, { ui: ["Admin"] }, { text: " can invite users." }],
     back: {
       kind: "nothing",
-      text: [{ text: "Nothing to bring back: Crewlet checks Google Analytics as the identity." }],
+      text: [{ text: "Nothing to bring back: Crewlet checks Google Play as the identity." }],
     },
     make: {
       label: "Add it for me",
-      does: [{ text: "With a Google Analytics Administrator's sign-in, Crewlet adds it." }],
-      unavailable: "A Google Analytics Administrator signs in on the Settings tab first.",
+      does: [{ text: "With a Play Console admin's sign-in, Crewlet adds it." }],
+      unavailable: "A Play Console admin signs in on the Settings tab first.",
     },
     checks: [
-      { id: "token", label: `Sign in as ${GA_IDENTITY}` },
-      { id: "reach", label: "Find each of the agent's properties" },
-      { id: "role", label: "Read its role on each property" },
+      { id: "token", label: `Sign in as ${PLAY_IDENTITY}` },
+      { id: "reach", label: "Find each of the agent's apps" },
+      { id: "role", label: "Read its role on each app" },
     ],
   };
 }
 
-export const GA_IDENTITY = "crewlet-marketer-0a1b2c@example-crewlet-id.iam.gserviceaccount.com";
+export const PLAY_IDENTITY = "crewlet-mobile-0a1b2c@example-crewlet-id.iam.gserviceaccount.com";
 
-/** One Analytics property row as the engine lists it in the sheet. */
-export function gaEntry(id: string, state: AccessIdentityEntry["state"]): AccessIdentityEntry {
-  const p = GA_PROPERTIES[id]!;
-  return {
-    id,
-    name: p.name,
-    group: p.account,
-    state,
-    add_url: `${GA_ADMIN}#/a301p${id}/admin/suiteusermanagement/property`,
-    group_url: `${GA_ADMIN}#/a301p${id}/admin/suiteusermanagement/account`,
-  };
+/** One app's row as the engine lists it in the sheet. */
+export function playEntry(id: string, state: AccessIdentityEntry["state"]): AccessIdentityEntry {
+  const app = PLAY_APPS[id]!;
+  return { id, name: app.name, group: app.account, state };
 }
 
-/** Digital Marketer at operate on two properties, its identity in one state, its row folded in as the engine folds it. */
-export function googleAnalyticsIdentityAnswer(
+/** Mobile Lead at operate on two apps, its identity in one state, its row folded in as the engine folds it. */
+export function googlePlayIdentityAnswer(
   status: "preparing" | "none" | "unchecked" | "ready",
   entries: AccessIdentityEntry[] = [
-    gaEntry("412345678", "missing"),
-    gaEntry("412345679", "missing"),
+    playEntry("com.example.notes", "missing"),
+    playEntry("com.example.notes.lite", "missing"),
   ],
 ): AccessAnswer {
-  const answer = googleAnalyticsAnswer();
+  const answer = googlePlayAnswer();
   const readyAt = status === "preparing" ? new Date(Date.now() + 70_000).toISOString() : undefined;
   const said: Record<typeof status, string> = {
     preparing:
-      "Getting ready: Crewlet made Digital Marketer's Google identity a moment ago; Google Analytics can find it in about a minute, then add it there.",
-    none: "Needs you: add Digital Marketer's own Google identity in Google Analytics. Until then Google Analytics refuses its calls.",
+      "Getting ready: Crewlet made Mobile Lead's Google identity a moment ago; Google Play can find it in about a minute, then add it there.",
+    none: "Needs you: add Mobile Lead's own Google identity in Google Play. Until then Google Play refuses its calls.",
     unchecked:
-      "Digital Marketer reaches every one of its properties, but its role on Field Notes web (412345678) and Field Notes app (412345679) is not checked: Google Analytics shows it only to a Google Analytics Administrator. Make sure it holds Editor there in Google Analytics. With a Google Analytics Administrator's sign-in on the Settings tab, Crewlet checks it on every pass.",
-    ready: `Google Analytics sees Digital Marketer's own Google identity, ${GA_IDENTITY}.`,
+      "Mobile Lead reaches every one of its apps, but its role on Field Notes (com.example.notes) and Field Notes Lite (com.example.notes.lite) is not checked: Google Play shows it only to a Play Console admin. Make sure it holds Release to testing tracks there in Play Console. With a Play Console admin's sign-in on the Settings tab, Crewlet checks it on every pass.",
+    ready: `Google Play sees Mobile Lead's own Google identity, ${PLAY_IDENTITY}.`,
   };
   const row: Record<typeof status, [AccessSeatLane["status"], string]> = {
     preparing: ["preparing", "Getting ready"],
@@ -1295,15 +1263,19 @@ export function googleAnalyticsIdentityAnswer(
     ready: ["in_sync", "In sync"],
   };
   const works = status === "unchecked" || status === "ready";
-  answer.seats[0]!.lanes.google_analytics = {
+  answer.seats[0]!.lanes.google_play = {
     ...onLane({ variable: "" }),
-    desired: { enabled: true, level: "operate", scope: ["412345678", "412345679"] },
+    desired: {
+      enabled: true,
+      level: "operate",
+      scope: ["com.example.notes", "com.example.notes.lite"],
+    },
     observed: {
       exists: true,
       enabled: true,
-      account: GA_IDENTITY,
+      account: PLAY_IDENTITY,
       level: "operate",
-      scope: ["412345678", "412345679"],
+      scope: ["com.example.notes", "com.example.notes.lite"],
     },
     status: row[status][0],
     status_label: row[status][1],
@@ -1314,11 +1286,11 @@ export function googleAnalyticsIdentityAnswer(
       holds: "own",
       status,
       status_label: IDENTITY_LABEL[status],
-      needs: "Editor",
+      needs: "Release to testing tracks",
       said: said[status],
       set_up: !works,
-      ...(works ? { name: GA_IDENTITY, id: GA_IDENTITY } : {}),
-      guide: gaGuide(entries, readyAt),
+      ...(works ? { name: PLAY_IDENTITY, id: PLAY_IDENTITY } : {}),
+      guide: playGuide(entries, readyAt),
     },
   };
   return answer;

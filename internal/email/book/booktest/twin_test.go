@@ -117,10 +117,10 @@ func (n *noted) Close(ctx context.Context, id uuid.UUID, noMail bool) (err error
 	return err
 }
 
-func (n *noted) Claim(ctx context.Context, id uuid.UUID, by string) (m email.Message, err error) {
+func (n *noted) Claim(ctx context.Context, seen email.Message, by string) (m email.Message, err error) {
 	n.note(ctx, book.VerbClaim, func() (uuid.UUID, error) {
-		m, err = n.Book.Claim(ctx, id, by)
-		return id, err
+		m, err = n.Book.Claim(ctx, seen, by)
+		return seen.ID, err
 	})
 	return m, err
 }

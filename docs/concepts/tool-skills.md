@@ -366,11 +366,31 @@ Runs the engine's walk and admission test against a *throwaway* registry and pri
 
 A page is YAML frontmatter (edit to change `key`, `trigger`, `phases`, `title`) followed by the guidance body (edit to change prose). The skill sync parses the YAML and flattens the body HTML to plain text for the LLM; bullets and headings lose formatting. For exact source fidelity keep the `.md` files in version control and re-run the import; an existing page is updated in place.
 
-Each synced skill records its page in `skills.Skill.SourcePageID` (the registry's identity for the skill) and `SourcePageVersion` (provenance; Confluence's integer page version, 0 for a backend without one).
+Each synced skill records its page in `skills.Skill.SourcePageID` (the registry's identity for the skill) and `SourcePageVersion` (provenance; a text that an edit changes, Confluence's page version for one, and empty on a backend without one).
 
 ### Confluence
 
 A skill page is a leading YAML frontmatter `code` **macro** plus the markdown body as Confluence storage XHTML. A walk lists every page in the space (`Client.PagesIn`, which pages to exhaustion and refuses a space too large to be a skills container) and decodes the macro back into frontmatter (`confluence.DecodeSkillPage`); a single-page read does the same for one page id and reports the space the page lives in now. The auto-generated space home page and other non-skill content declare no trigger, so admission skips them. The `crewlet-skill` label is the importer's provenance marker, read only by `-prune`; a hand-written skill page loads without it.
+
+### A module's wiki
+
+Where the knowledge base is [a module's connection](../getting-started/configuration.md#knowledge), its program lists the pages of the space and hands their text over as Markdown. A skill's head stands first there, bare or in a code block, since most wikis make a line of a `---`:
+
+````markdown
+```yaml
+key: deploy
+title: Deploying
+summary: How this company deploys
+trigger:
+  tool: deploy
+```
+Tag the release, then wait for the checks.
+````
+
+- A walk lists the space and reads only the pages whose version is another than before. A space of more than 1,000 pages, or one that the program can't list, is a walk that failed.
+- A page longer than 64 KiB is not handed over, and is logged as `skill_page_too_long`.
+- Where the module's file has an event for a page that was written, moved or removed, the page is read back at once, as after a Confluence webhook. Without one the periodic walk finds it.
+- Events in that space wake nobody.
 
 ---
 

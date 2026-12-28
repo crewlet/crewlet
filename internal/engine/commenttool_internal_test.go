@@ -60,7 +60,7 @@ var sweptTrackers = map[config.TrackerBackend]struct{ tracker, integration strin
 // sweptCompany is a company on tracker whose one agent seat, web, runs in a
 // container on claude-code, falling back where fallsBack to opencode, and is
 // managed by ana, a person, who so leads it. It is granted Google Cloud,
-// which takes grants beside a level, and Google Analytics at read.
+// which takes grants beside a level, and Google Play at read.
 func sweptCompany(tracker config.TrackerBackend, fallsBack bool) string {
 	on := sweptTrackers[tracker]
 	chain, fallback := "zulu", ""
@@ -83,7 +83,7 @@ name: Acme
       identity_project: acme-crewlet-id
       provider: ` + gcpProvider + `
       federation_key: "${` + googlecloud.FederationKeySecret + `}"
-  google_analytics:
+  google_play:
     enabled: true
 roles:
   - name: Ana
@@ -97,7 +97,7 @@ roles:
     llm: ` + chain + `
     integrations:
       google_cloud: {enabled: true, projects: [acme-prod]}
-      google_analytics: {enabled: true, level: read, properties: ["111"]}
+      google_play: {enabled: true, level: read, apps: ["com.acme.app"]}
 `
 }
 
@@ -480,7 +480,7 @@ func TestARunIsToldOfTheCommentAndAccessToolsOnlyWhereItsCompanyRunsWorklet(t *t
 				said[tool.Name+"'s description"], said[tool.Name+"'s arguments"] = tool.Description, string(schema)
 			}
 			for _, tool := range []string{builtin.AskAndWaitTool, builtin.CommentOnPageTool, builtin.WithdrawAskTool,
-				builtin.CommentOnArtifactTool, "google_analytics_read", builtin.WaitForBrowserTool} {
+				builtin.CommentOnArtifactTool, "google_play_read", builtin.WaitForBrowserTool} {
 				if !slices.Contains(names, tool) {
 					t.Fatalf("the premise: the run's bridge lists no %s: %v", tool, names)
 				}
@@ -500,8 +500,8 @@ func TestARunIsToldOfTheCommentAndAccessToolsOnlyWhereItsCompanyRunsWorklet(t *t
 					"role": "release owner", "options": []any{
 						map[string]any{"id": "grant-admin", "label": "Admin", "detail": "Ship it as an admin."},
 						map[string]any{"id": "hold", "label": "Hold", "detail": "Ship it next week."}}},
-				"google_analytics_read": {"operation": "analyticsadmin.properties.keyEvents.create",
-					"path": map[string]any{"propertiesId": "111"}},
+				"google_play_read": {"operation": "androidpublisher.edits.testers.update",
+					"path": map[string]any{"packageName": "com.acme.app", "editId": "1", "track": "beta"}},
 			} {
 				res, err := run.box.CallTool(ctx, &mcp.CallToolParams{Name: tool, Arguments: args})
 				if err != nil {
@@ -516,7 +516,7 @@ func TestARunIsToldOfTheCommentAndAccessToolsOnlyWhereItsCompanyRunsWorklet(t *t
 				builtin.CommentOnPageTool:     "`asks` is true and this names a person (",
 				builtin.CommentOnArtifactTool: "`asks` is true and this names a person (",
 				builtin.AskAndWaitTool:        "which only an access request the engine builds may use",
-				"google_analytics_read":       "is operate-class, which google_analytics_read does not make",
+				"google_play_read":            "is operate-class, which google_play_read does not make",
 			} {
 				if !strings.Contains(said[tool+"'s refusal"], refused) {
 					t.Fatalf("the premise: %s was not refused as the case asks: %q", tool, said[tool+"'s refusal"])
@@ -542,9 +542,9 @@ func TestARunIsToldOfTheCommentAndAccessToolsOnlyWhereItsCompanyRunsWorklet(t *t
 				builtin.CommentOnWorkTool: {sweptEscalation, sweptAsk, sweptBrowser,
 					builtin.AskAndWaitTool + "'s description", builtin.CommentOnPageTool + "'s description",
 					builtin.WithdrawAskTool + "'s description", builtin.CommentOnPageTool + "'s refusal",
-					builtin.CommentOnArtifactTool + "'s refusal", "google_analytics_read's refusal"},
+					builtin.CommentOnArtifactTool + "'s refusal", "google_play_read's refusal"},
 				builtin.RequestAccessTool: {sweptAccess, sweptGrant, builtin.AskAndWaitTool + "'s refusal",
-					"google_analytics_read's refusal"},
+					"google_play_read's refusal"},
 			}
 			instead := map[string]string{
 				sweptAccess:  "ask one for more in a message.",
@@ -553,7 +553,7 @@ func TestARunIsToldOfTheCommentAndAccessToolsOnlyWhereItsCompanyRunsWorklet(t *t
 				sweptBrowser: "To have one act in it, ask them with a message, then wait",
 				builtin.AskAndWaitTool + "'s refusal": "give the option another id, or ask an administrator " +
 					"for access in a message",
-				"google_analytics_read's refusal": ", in words: they set it under Settings",
+				"google_play_read's refusal": ", in words: they set it under Settings",
 				builtin.CommentOnPageTool + "'s refusal": "A comment here asks agents only: ask a person in a " +
 					"message, or with `" + builtin.AskAndWaitTool + "`",
 				builtin.CommentOnArtifactTool + "'s refusal": "A comment here asks agents only: ask a person in a " +

@@ -5,6 +5,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/agent/builtin"
 	"github.com/crewlet/crewlet/internal/doclet"
+	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/tools"
 	"github.com/crewlet/crewlet/internal/worklet"
 )
@@ -14,7 +15,8 @@ import (
 //
 // The gate compares a delivery's declared surface against the
 // NotificationSource an inbound wake carried, and the native feeds publish
-// under [worklet.Source] and [doclet.Source]. Any other spelling makes every
+// under [worklet.Source], [doclet.Source] and [types.EmailSource], where the
+// end of an email is a word to whoever wrote it too. Any other spelling makes every
 // native obligation unreachable, and the check silently falls back to "any
 // delivery counts".
 func TestTheNativeWritesDeliverToTheirOwnFeedSource(t *testing.T) {
@@ -26,6 +28,7 @@ func TestTheNativeWritesDeliverToTheirOwnFeedSource(t *testing.T) {
 		Work: builtin.WorkDeps{Reader: trk, Writer: trk.as, Merges: trk.merges, Moves: trk.moves,
 			Watches: newFakeWatcher().as, Fleet: watchFleet()},
 		Pages: builtin.PageDeps{Reader: kb, Writer: kb},
+		Email: emailDepsOver(&mails{}),
 	}); err != nil {
 		t.Fatalf("Register: %v", err)
 	}
@@ -36,6 +39,7 @@ func TestTheNativeWritesDeliverToTheirOwnFeedSource(t *testing.T) {
 	}{
 		{builtin.WorkWrites(), worklet.Source},
 		{builtin.PageWrites(), doclet.Source},
+		{[]string{builtin.SendEmailTool, builtin.CloseEmailTool}, types.EmailSource},
 	} {
 		for _, name := range c.names {
 			if got := deliveries[name]; got != c.want {

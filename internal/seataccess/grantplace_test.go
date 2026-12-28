@@ -14,14 +14,10 @@ func TestEveryLanesGrantIsPlacedOnItsIntegrationsCard(t *testing.T) {
 	card := map[seataccess.Lane]string{
 		seataccess.LaneJira: "Atlassian", seataccess.LaneConfluence: "Atlassian",
 		seataccess.LaneGoogleCloud: "Google Cloud", seataccess.LaneSSH: "SSH",
-		seataccess.LaneMetaAds:         "Meta Ads Manager",
-		seataccess.LaneAppleAds:        "Apple Ads",
-		seataccess.LaneGoogleAnalytics: "Google Analytics",
-		seataccess.LaneAdMob:           "AdMob",
-		seataccess.LaneAdSense:         "AdSense",
-		seataccess.LaneGoogleAds:       "Google Ads",
-		seataccess.LaneSearchConsole:   "Search Console",
-		seataccess.LaneGooglePlay:      "Google Play",
+		seataccess.LaneMetaAds:    "Meta Ads Manager",
+		seataccess.LaneAdMob:      "AdMob",
+		seataccess.LaneAdSense:    "AdSense",
+		seataccess.LaneGooglePlay: "Google Play",
 	}
 	for _, lane := range seataccess.Lanes() {
 		name, ok := card[lane]

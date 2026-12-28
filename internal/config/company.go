@@ -342,7 +342,8 @@ func (c *Company) validateAdmission(o *org.Organization) error {
 		c.validateFileRules(), c.validateMCPNames(), c.validateAssistant(), c.validateAdvisor(), c.validateSeatAccess(),
 		c.validateMCPRegistry(), c.validateMCPAccess(o), c.validateMCPRequiredKeys(o), c.validateBoxToolLevels(),
 		c.validateMCPLimits(o), c.Code.validateAdmission(field("code")), c.validateSSHApprovers(),
-		c.validateDelegatedDecisions(o), c.validateGrowth(), c.validatePublicHosts(), c.validateModuleNames(), c.validateConnections(o),
+		c.validateDelegatedDecisions(o), c.validateGrowth(), c.validateReplacedServers(),
+		c.validatePublicHosts(), c.validateModuleNames(), c.validateConnections(o),
 		c.validateEmail())
 }
 
@@ -673,13 +674,11 @@ const ReservedKitVersionVariable = "crewlet_kit_version"
 func (c *Company) validateKnowledgeBackend() error {
 	var p problems
 
-	if b := c.Knowledge.Backend; b != "" && !b.Valid() {
-		p.add(field("knowledge.backend"), ErrShape,
-			"knowledge.backend must be doclet, confluence or none")
+	if name, on := c.KnowledgeConnection(); on {
+		c.judgeNamed(&p, field("knowledge.backend"), name, strs(KnowledgeBackends), "keeps pages", keepsPages)
 	}
-	if b := c.Tracker.Backend; b != "" && !b.Valid() {
-		p.add(field("tracker.backend"), ErrShape,
-			"tracker.backend must be worklet, jira or none")
+	if name, on := c.TrackerConnection(); on {
+		c.judgeNamed(&p, field("tracker.backend"), name, strs(TrackerBackends), "keeps work", keepsWork)
 	}
 
 	// A BACKEND AND ITS VENDOR TOGETHER IS THE MIRROR THE DOCTRINE FORBIDS.
@@ -689,21 +688,25 @@ func (c *Company) validateKnowledgeBackend() error {
 	// no-task-engine decision was written against. Refused at the authored
 	// path so the message names what to delete.
 	if c.ConfluenceHeldBy() != "" && c.Integrations.Confluence != nil {
-		p.add(field("knowledge.backend"), ErrConflict,
-			"Doclet and integrations.confluence can't both run, because "+
-				"pages would be split between them. Remove one")
+		title := c.ConfluenceHeldByTitle()
+		p.addSaying(field("knowledge.backend"), ErrConflict,
+			title+" and Confluence can't both run, because pages would be split between them. Disconnect Confluence first.",
+			"%s and integrations.confluence can't both run, because "+
+				"pages would be split between them. Remove one", title)
 	}
 	if c.Knowledge.Backend == KnowledgeConfluence && c.Integrations.Confluence == nil {
-		p.add(field("knowledge.backend"), ErrConflict,
+		p.addSaying(field("knowledge.backend"), ErrConflict, "Confluence is not connected.",
 			"knowledge.backend: confluence needs integrations.confluence")
 	}
 	if c.JiraHeldBy() != "" && c.Integrations.Jira != nil {
-		p.add(field("tracker.backend"), ErrConflict,
-			"Worklet and integrations.jira can't both run, because work "+
-				"would be split between them. Remove one")
+		title := c.JiraHeldByTitle()
+		p.addSaying(field("tracker.backend"), ErrConflict,
+			title+" and Jira can't both run, because work would be split between them. Disconnect Jira first.",
+			"%s and integrations.jira can't both run, because work "+
+				"would be split between them. Remove one", title)
 	}
 	if c.Tracker.Backend == TrackerJira && c.Integrations.Jira == nil {
-		p.add(field("tracker.backend"), ErrConflict,
+		p.addSaying(field("tracker.backend"), ErrConflict, "Jira is not connected.",
 			"tracker.backend: jira needs integrations.jira")
 	}
 
@@ -722,21 +725,45 @@ func (c *Company) validateKnowledgeBackend() error {
 // ConfluenceHeldBy is the knowledge base the document declares in
 // Confluence's place, so an integrations.confluence block cannot be added
 // beside it ([Company.validateKnowledgeBackend] refuses the pair), or "".
-// An unset backend holds nothing: it derives from the block's presence.
+// A connection that the document names is one, and an unset backend holds
+// nothing: it derives from the block's presence.
 func (c *Company) ConfluenceHeldBy() KnowledgeBackend {
-	if c.Knowledge.Backend == KnowledgeDoclet {
-		return KnowledgeDoclet
+	if _, named := c.KnowledgeConnection(); named || c.Knowledge.Backend == KnowledgeDoclet {
+		return c.Knowledge.Backend
 	}
 	return ""
+}
+
+// ConfluenceHeldByTitle is the knowledge base of [Company.ConfluenceHeldBy] as a sentence
+// names it, or "".
+func (c *Company) ConfluenceHeldByTitle() string {
+	if app, named := c.VendorKnowledge(); named {
+		return app.Title
+	}
+	if c.ConfluenceHeldBy() == "" {
+		return ""
+	}
+	return "Doclet"
 }
 
 // JiraHeldBy is the tracker the document declares in Jira's place, as
 // [Company.ConfluenceHeldBy] is for Confluence, or "".
 func (c *Company) JiraHeldBy() TrackerBackend {
-	if c.Tracker.Backend == TrackerWorklet {
-		return TrackerWorklet
+	if _, named := c.TrackerConnection(); named || c.Tracker.Backend == TrackerWorklet {
+		return c.Tracker.Backend
 	}
 	return ""
+}
+
+// JiraHeldByTitle is the tracker of [Company.JiraHeldBy] as a sentence names it, or "".
+func (c *Company) JiraHeldByTitle() string {
+	if app, named := c.VendorTracker(); named {
+		return app.Title
+	}
+	if c.JiraHeldBy() == "" {
+		return ""
+	}
+	return "Worklet"
 }
 
 // Knowledge is which knowledge base the company runs and how much of it a
@@ -748,11 +775,13 @@ func (c *Company) JiraHeldBy() TrackerBackend {
 // agent unable to read the page it was told to follow.
 //
 // Empty is unscoped. On Doclet that is the whole company: the engine IS the
-// boundary. On Confluence it is whatever the asking seat's own account can
+// boundary. On any other wiki it is whatever the asking seat's own account can
 // read, so a credential-less seat gets nothing: an unscoped query on a shared
 // admin token would show it pages its own user never could.
 type Knowledge struct {
-	// Backend is which knowledge base this company runs.
+	// Backend is which knowledge base this company runs: one of
+	// [KnowledgeBackends], or the name of a connection to an app that keeps
+	// pages ([Company.KnowledgeConnection]).
 	//
 	// Empty DERIVES from what the company connected: one that declares
 	// integrations.confluence gets `confluence`, and one that declares
@@ -762,7 +791,7 @@ type Knowledge struct {
 	// nothing keeping them in step), so requiring `backend: confluence` as
 	// well would be a second spelling of one decision, with a refusal for
 	// the company that wrote only the first.
-	Backend KnowledgeBackend `yaml:"backend,omitempty" json:"backend,omitempty" js:"enum=doclet|confluence|none" desc:"Which knowledge base: doclet, confluence, or none. Empty derives from integrations.confluence."`
+	Backend KnowledgeBackend `yaml:"backend,omitempty" json:"backend,omitempty" desc:"Which knowledge base: doclet, confluence, none, or the name of a connection to an app that keeps pages. Empty derives from integrations.confluence."`
 
 	// KnowledgeScope narrows the search to these containers. Empty is
 	// unscoped — see the type doc for what that means per backend.
@@ -802,13 +831,12 @@ const (
 	KnowledgeNone KnowledgeBackend = "none"
 )
 
-// KnowledgeBackends is every knowledge backend, in the order the docs name
-// them: the closed set the schema offers, the validator accepts and the org
-// projection's `services.knowledge` carries, so each of those reads one list.
+// KnowledgeBackends is every knowledge backend that is no connection, in the order the
+// docs name them.
 var KnowledgeBackends = []KnowledgeBackend{KnowledgeDoclet, KnowledgeConfluence, KnowledgeNone}
 
-// Valid reports whether b is a backend this build serves.
-func (b KnowledgeBackend) Valid() bool { return slices.Contains(KnowledgeBackends, b) }
+// Own reports one of the engine's own words, and not the name of a connection.
+func (b KnowledgeBackend) Own() bool { return slices.Contains(KnowledgeBackends, b) }
 
 // Tracker is which work tracker the company runs.
 //
@@ -817,9 +845,11 @@ func (b KnowledgeBackend) Valid() bool { return slices.Contains(KnowledgeBackend
 // a Confluence wiki, or Jira against Doclet, is an ordinary arrangement rather
 // than a mixture to refuse.
 type Tracker struct {
-	// Backend is which tracker this company runs. Empty derives: `jira`
-	// when integrations.jira is declared, `worklet` otherwise.
-	Backend TrackerBackend `yaml:"backend,omitempty" json:"backend,omitempty" js:"enum=worklet|jira|none" desc:"Which work tracker: worklet, jira, or none. Empty derives from integrations.jira."`
+	// Backend is which tracker this company runs: one of [TrackerBackends], or
+	// the name of a connection to an app that keeps work
+	// ([Company.TrackerConnection]). Empty derives: `jira` when
+	// integrations.jira is declared, `worklet` otherwise.
+	Backend TrackerBackend `yaml:"backend,omitempty" json:"backend,omitempty" desc:"Which work tracker: worklet, jira, none, or the name of a connection to an app that keeps work. Empty derives from integrations.jira."`
 }
 
 // Diagnostics is what this engine may say about its own defects outside the
@@ -963,7 +993,8 @@ func (i Inbox) validate(path Path) error {
 	return p.err()
 }
 
-// TrackerBackend is which work tracker a company runs.
+// TrackerBackend is which work tracker a company runs: one of [TrackerBackends], or a
+// connection's name, which is none of those words (takenNames).
 type TrackerBackend string
 
 // The trackers.
@@ -985,12 +1016,12 @@ const (
 	TrackerNone TrackerBackend = "none"
 )
 
-// TrackerBackends is every tracker, in the order the docs name them, read on
-// [KnowledgeBackends]' terms.
+// TrackerBackends is every tracker that is no connection to a module, in the order the
+// docs name them.
 var TrackerBackends = []TrackerBackend{TrackerWorklet, TrackerJira, TrackerNone}
 
-// Valid reports whether b is a tracker this build serves.
-func (b TrackerBackend) Valid() bool { return slices.Contains(TrackerBackends, b) }
+// Own reports one of the engine's own words, and not a connection's name.
+func (b TrackerBackend) Own() bool { return slices.Contains(TrackerBackends, b) }
 
 // DefaultSkillsContainer is the container tool-skill pages live in when the
 // config names none.
@@ -1052,6 +1083,32 @@ func (c *Company) KnowledgeBackendFor() KnowledgeBackend {
 		return KnowledgeConfluence
 	}
 	return KnowledgeDoclet
+}
+
+// TrackerChoices is each value tracker.backend can have here, with what a person calls it.
+// Jira is one only where the company connected it, which the rules want of it.
+func (c *Company) TrackerChoices() []VendorApp {
+	out := []VendorApp{{Name: string(TrackerWorklet), Title: "Worklet"}}
+	if c.Integrations.Jira != nil {
+		out = append(out, VendorApp{Name: string(TrackerJira), Title: "Jira"})
+	}
+	for _, name := range c.ableTo(keepsWork) {
+		out = append(out, c.vendorApp(name))
+	}
+	return append(out, VendorApp{Name: string(TrackerNone), Title: "None"})
+}
+
+// KnowledgeChoices is each value knowledge.backend can have here, as
+// [Company.TrackerChoices] is of the tracker's.
+func (c *Company) KnowledgeChoices() []VendorApp {
+	out := []VendorApp{{Name: string(KnowledgeDoclet), Title: "Doclet"}}
+	if c.Integrations.Confluence != nil {
+		out = append(out, VendorApp{Name: string(KnowledgeConfluence), Title: "Confluence"})
+	}
+	for _, name := range c.ableTo(keepsPages) {
+		out = append(out, c.vendorApp(name))
+	}
+	return append(out, VendorApp{Name: string(KnowledgeNone), Title: "None"})
 }
 
 // TrackerBackendFor resolves the tracker, deriving an empty one.

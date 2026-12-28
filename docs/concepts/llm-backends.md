@@ -640,8 +640,10 @@ Anthropic's reads the conversation, and refuses a step that nobody asked for or
 allowed. A sub-agent's steps are reviewed like the run's own, whatever
 `permissionMode` its definition sets. It is **off unless turned on**: a run then takes
 every step unasked, and its [cell](code-sandbox.md#where-a-run-happens) is what bounds
-it. To turn it on for one seat, give it an entry of its own. Every other harness refuses
-the field, an admission rule like `effort`'s.
+it. To turn it on for one seat, give it an entry of its own. In the dashboard it is a
+switch on the model's Limits
+([Settings › Models & Fleets](#managing-models-from-the-dashboard)). Every other harness
+refuses the field, an admission rule like `effort`'s.
 
 **Whose words count.** Nobody types to a run, so its reviewer is told who its user is
 ([ADR-4048](../../adr/4048-a-harness-that-reviews-its-agents-steps-is-told-whose-words-count.md)):
@@ -3390,9 +3392,9 @@ made with the harness and adopted with `-from-host`; Claude Code's headless toke
 providers; Codex's device code. Qwen Code takes its key and its OpenAI-compatible endpoint. The
 effort control offers the harness's own levels, or says why it has none
 ([Reasoning effort](#reasoning-effort)). A harness with no box runner says it runs a seat's turns on
-the host; the web tools switch and Ask Crewlet are offered only where the engine allows them. A
-`custom` harness is written in Configuration, since it needs its own profile. The wizard's knowledge
-of each harness is held to its profile by
+the host; the web tools switch, the [auto mode](#auto-mode) switch and Ask Crewlet are offered only
+where the engine allows them. A `custom` harness is written in Configuration, since it needs its own
+profile. The wizard's knowledge of each harness is held to its profile and the engine's rules by
 `internal/config.TestTheModelsScreenKnowsEveryHarnessAsItsProfileReads`.
 
 A seat's field is written as one model or one fleet, never a chain: a fallback it named is dropped,

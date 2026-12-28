@@ -56,8 +56,8 @@ holds](#what-a-satellite-holds) before choosing a host for either.
 ```mermaid
 flowchart LR
     subgraph core["Core network"]
-        C1["node-a<br/><i>data · git · ingress · seats · workers</i>"]
-        C2["node-b<br/><i>data · git · ingress · seats · workers</i>"]
+        C1["node-a<br/><i>data · git · ingress · mail · seats · workers</i>"]
+        C2["node-b<br/><i>data · git · ingress · mail · seats · workers</i>"]
         KV[("Coordination<br/>leases · ledgers")]
         MQ[("Event stream")]
     end

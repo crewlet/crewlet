@@ -12,7 +12,8 @@
 //
 // Where the app is what the company keeps its code at or talks on, the connection is that
 // part of the engine too, under the interface the engine's own have there ([CodeHost],
-// [Chat]).
+// [Chat]). One that keeps the company's work is asked for none of it: the pass checks the
+// projects that the chart names, and [Connection.Items] draws links to what is there.
 //
 // # Where a value is
 //

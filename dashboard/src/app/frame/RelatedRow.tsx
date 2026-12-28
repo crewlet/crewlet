@@ -17,6 +17,7 @@ import { useHeldReading } from "~/lib/viewer.ts";
 
 export function RelatedRow({
   path,
+  query,
   icon,
   title,
   description,
@@ -24,6 +25,8 @@ export function RelatedRow({
 }: {
   /** Where the row goes, as an address. */
   path: readonly string[];
+  /** The view of that page, where it isn't the one that opens. */
+  query?: Record<string, string>;
   /** The destination's own glyph, at the small step. */
   icon: ReactNode;
   /** The place, by its name. */
@@ -37,7 +40,7 @@ export function RelatedRow({
   if (held === null || closedBy(path, held.grants) !== null) return null;
   return (
     <KitRelatedRow
-      href={href(path)}
+      href={href(path, query)}
       icon={icon}
       title={title}
       description={description}

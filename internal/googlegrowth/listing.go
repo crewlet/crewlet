@@ -11,9 +11,9 @@ import (
 	"github.com/crewlet/crewlet/internal/seataccess"
 )
 
-// Listed is one entry a product's listing found (an Analytics property, a
-// Search Console site, a Play app): its ID as the company document writes
-// it, its name, and what holds it.
+// Listed is one entry a product's listing found (a Play app, a
+// publisher account): its ID as the company document writes it, its name, and
+// what holds it.
 type Listed struct {
 	ID string
 	// Name is the product's name for it, "" where it shows none; Parent is

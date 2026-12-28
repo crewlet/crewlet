@@ -377,6 +377,28 @@ func TestADisconnectOfWhatProductsRestOnTakesNothingAway(t *testing.T) {
 	}
 }
 
+// THE COMPANY'S TRACKER AND ITS WIKI ARE NOT TORN DOWN, for the same reason: the settings
+// still name them.
+func TestADisconnectOfWhatTheCompanyUsesTakesNothingAway(t *testing.T) {
+	e, _ := sealingEngine(t, "https://jira.example.com")
+	const connected = "integrations: {desk: {settings: {url: \"https://desk.example.com\"}}}\n"
+	e.UseConfigWriter(noopWriter{})
+	for backend, held := range map[string]bool{"desk": true, "worklet": false} {
+		e.epoch.current.Store(revisedWith(t, e, moduletest.Installed, connected+"tracker: {backend: "+backend+"}\n", moduletest.Backlog()))
+		pass := &removingPass{}
+		_, err := vendorDisconnect{engine: e, kind: "desk", pass: pass}.Disconnect(t.Context(), integration.TeardownRequest{By: testParty})
+		if pass.ran == held || errors.Is(err, integration.ErrBlockNotRemoved) != held || held && !strings.Contains(err.Error(), "tracker.backend") {
+			t.Errorf("with the work in %s: %v, and the teardown ran: %v", backend, err, pass.ran)
+		}
+	}
+	e.epoch.current.Store(revisedWith(t, e, moduletest.Installed, "integrations: {desk: {settings: {site: acme, key: k}}}\nknowledge: {backend: desk}\n", moduletest.Shelf))
+	pass := &removingPass{}
+	_, err := vendorDisconnect{engine: e, kind: "desk", pass: pass}.Disconnect(t.Context(), integration.TeardownRequest{By: testParty})
+	if pass.ran || !errors.Is(err, integration.ErrBlockNotRemoved) || !strings.Contains(err.Error(), "knowledge.backend") {
+		t.Errorf("with the pages in it: %v, and the teardown ran: %v", err, pass.ran)
+	}
+}
+
 // A REVISION THE SETTINGS REFUSED IS NOT THE VENDOR'S FAILURE: the error is
 // [integration.ErrBlockNotRemoved] over the settings' refusal, so the status
 // row says the settings hold it, never the vendor that already let go.

@@ -13,10 +13,7 @@ import type { VendorTextPart } from "~/contract/vendortext.ts";
  * budget on a single day.
  */
 const OVERDELIVERY: Readonly<Record<string, string>> = {
-  google_ads:
-    "Google may spend up to twice a daily budget on a single day, and bills no more than 30.4 times it in a month.",
   meta_ads: "Meta may spend more than a daily budget on a given day.",
-  apple_ads: "Apple bills by the UTC day.",
 };
 
 /** What a product's vendor may still spend, empty for one not named here. */
@@ -45,14 +42,10 @@ export function capWords(kind: string, product: string): CapWords {
 }
 
 /** The products whose agents may ask to spend, each held to its own caps. */
-export const SPEND_PRODUCTS: ReadonlySet<string> = new Set(["google_ads", "apple_ads", "meta_ads"]);
+export const SPEND_PRODUCTS: ReadonlySet<string> = new Set(["meta_ads"]);
 
 /** The marketing, growth and app store products, each drawn with its connections, roles and figures. */
 export const GROWTH_PRODUCTS: ReadonlySet<string> = new Set([
-  "google_analytics",
-  "search_console",
-  "google_ads",
-  "apple_ads",
   "meta_ads",
   "adsense",
   "admob",

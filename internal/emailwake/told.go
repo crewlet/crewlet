@@ -1,6 +1,13 @@
 package emailwake
 
-import "github.com/crewlet/crewlet/internal/email"
+import (
+	"slices"
+
+	"github.com/google/uuid"
+
+	"github.com/crewlet/crewlet/internal/email"
+	"github.com/crewlet/crewlet/internal/toolname"
+)
 
 // fate is what became of an email of an agent's, as the agent is told it.
 type fate struct {
@@ -18,7 +25,7 @@ var fates = map[email.State]fate{
 		because: checked,
 		next: func(_ Why, answer bool) string {
 			if answer {
-				return "write the answer again without that. They still wait for it."
+				return "write the answer again without that, with `" + toolname.SendEmail + "`. Nobody gets it until you do."
 			}
 			return "write it again without that, to the same address, if it is still needed. If not, there is nothing to do."
 		},
@@ -27,8 +34,7 @@ var fates = map[email.State]fate{
 		became:  "will not leave. Nobody gets it.",
 		because: checked,
 		next: func(why Why, _ bool) string {
-			switch why {
-			case WhySilent, WhyBroken:
+			if unchecked(why) {
 				return "write a new one if it is still needed. If not, there is nothing to do."
 			}
 			return "do not write the same again in other words. If they still need something from you that may leave, " +
@@ -43,6 +49,8 @@ var fates = map[email.State]fate{
 				return "the address does not exist."
 			case WhyTried:
 				return "it was tried for days, and their mail server never took it."
+			case WhyUnfit:
+				return "Crewlet could not send it as it was written. That is no fault of theirs or yours."
 			}
 			return "their mail server did not take it."
 		},
@@ -69,7 +77,41 @@ var fates = map[email.State]fate{
 	},
 }
 
-// checked is why the check held an email back.
+// Tells is whether a wake was to tell an agent what became of m, an email of its own. IT WAS SO
+// WHATEVER BECAME OF M SINCE: the agent that is asked for other words writes them, and works on in
+// the same turn.
+func Tells(wake uuid.UUID, m email.Message) bool {
+	return m.Out && slices.ContainsFunc(Told, func(s email.State) bool {
+		for rewrites := range m.Rewrites + 1 {
+			if toldID(m.ID, s, rewrites) == wake {
+				return true
+			}
+		}
+		return false
+	})
+}
+
+// Stopped is why an email of an agent's will not leave, as its agent is told it wherever it
+// asks, and what is then no use.
+func Stopped(s email.Standing) string {
+	why := whyOf(email.Message{Reason: s.Reason})
+	if unchecked(why) {
+		return checked(why)
+	}
+	return checked(why) + " Do not write the same again in other words."
+}
+
+// unchecked is whether no word of a check stopped an email, so that nothing is wrong with what it
+// says.
+func unchecked(why Why) bool {
+	switch why {
+	case WhySilent, WhyBroken, WhyLeft, WhyUnread:
+		return true
+	}
+	return false
+}
+
+// checked is why an email was held back before any server got it.
 func checked(why Why) string {
 	if because := Asks(email.Word(why)); because != "" {
 		return because
@@ -81,6 +123,10 @@ func checked(why Why) string {
 		return "no check gave a word about it, and nothing leaves without one."
 	case WhyBroken:
 		return "it ended every server that was to check it."
+	case WhyLeft:
+		return "it is for a colleague, and nobody active in the company has this address any more."
+	case WhyUnread:
+		return "what it says, or what it answers, can't be read any more."
 	}
 	return "it holds something that must not leave."
 }

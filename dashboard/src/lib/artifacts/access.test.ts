@@ -14,6 +14,8 @@ const PERSON: ViewerState = {
   chatlet: false,
   gitlet: false,
   chatVendor: null,
+  trackerVendor: null,
+  knowledgeVendor: null,
   handle: "maya",
   owner: "maya",
   name: "Maya Ortiz",

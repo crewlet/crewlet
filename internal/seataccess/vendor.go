@@ -782,9 +782,8 @@ type Options struct {
 	// quietly under its name; nil where it gives none.
 	ScopeDetails map[string]string `json:"scope_details,omitempty"`
 
-	// ScopeGroups is what holds each Scope entry where the vendor nests them
-	// (an Analytics property's account), by entry, for a picker's headings;
-	// nil where entries stand alone.
+	// ScopeGroups is what holds each Scope entry where the vendor nests
+	// them, by entry, for a picker's headings; nil where entries stand alone.
 	ScopeGroups map[string]string `json:"scope_groups,omitempty"`
 
 	// ScopeTyped is the shape an entry a person types must have (a property's

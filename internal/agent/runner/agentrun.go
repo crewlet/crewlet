@@ -1591,7 +1591,7 @@ func (r *Runner) rebuiltSurface(state execstate.State,
 	if err != nil {
 		return nil, err
 	}
-	seedCalls(r.cfg.Turn.Context.CallLog(), surface, history, round)
+	seedCalls(r.cfg.Turn.Context, surface, history, round)
 	r.observeLoads(surface, ownCalls(round.bridged, state.BridgeFrom, nil, nil))
 	// AND THE NAMES ITS HARNESS WAS HANDED ITS SKILLS UNDER, so a call the
 	// rebuilt guard refuses names the skill as the run's harness lists it.

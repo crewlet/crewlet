@@ -382,6 +382,38 @@ func TestEveryAlarmFiresOnItsConditionAndOnNothingElse(t *testing.T) {
 			"take 2.2 GiB of the 2.5 GiB they may, and those of new writers 256.0 MiB of their half; " +
 				"the largest takes 24.0 MiB and is an email of swe",
 		},
+		"an email of a listed system that was stopped": {
+			statelog.KindEmailSystemStopped,
+			statelog.Reading{EmailSystemsStopped: 2, EmailSystemStopped: "Bills"},
+			`2 email(s) of systems or sites that the company listed were stopped in the last 24h, the newest of "Bills"`,
+		},
+		"a company whose mail server says no to itself": {
+			statelog.KindEmailNotTaken,
+			statelog.Reading{EmailShutFor: 7 * time.Minute, EmailShutWhy: "Another program has port 25 on this server."},
+			"no server has taken an email for the agents for 7m, though email is on. Another program has port 25 on this server.",
+		},
+		"a mail server behind a load balancer": {
+			statelog.KindEmailNotTaken,
+			statelog.Reading{EmailHiddenFor: 40 * time.Minute, EmailHidden: 12},
+			"everybody who connected to this mail server for 40m, 12 in all, came from an address inside a network",
+		},
+		"a wall that does not hold": {
+			statelog.KindEmailLockOpen,
+			statelog.Reading{EmailLockOpen: "it could read a file (Linux 6.1.0)"},
+			"since a process that does so got past its lock: it could read a file (Linux 6.1.0)",
+		},
+		"a mail server whose address changed": {
+			statelog.KindEmailNotSent,
+			statelog.Reading{EmailHeldBack: "The SPF entry doesn't list 203.0.113.7."},
+			"sends none of the agents' emails. The SPF entry doesn't list 203.0.113.7.",
+		},
+		"emails that wait for a model": {
+			statelog.KindEmailNotSent,
+			statelog.Reading{EmailLateStep: "checks", EmailLateCount: 3, EmailLateFor: 45 * time.Minute,
+				EmailLateWhy: "The model is at its usage limit."},
+			"3 email(s) of the company wait for the check that lets them leave, the first of them for 45m. " +
+				"The model is at its usage limit.",
+		},
 		"harness memory that waits near its bound": {
 			statelog.KindHarnessMemoryHeldUp,
 			statelog.Reading{HarnessMemoryWaits: 27, HarnessMemoryBytes: 2 << 20, HarnessMemoryMaxBytes: 64 << 20,
@@ -1920,6 +1952,69 @@ func TestTheEmailSpaceAlarmFiresBeforeEitherRoomIsFull(t *testing.T) {
 		if fired != c.fires {
 			t.Errorf("%d MiB, %d of new writers, of %d MiB: fired %v, want %v", c.all, c.ofNew, c.may, fired, c.fires)
 		}
+	}
+}
+
+// NOBODY CAN WRITE TO THE AGENTS FOR FIVE MINUTES before an operator is told, whether no server takes
+// an email or none can tell who comes. A lock that is open is told at once, and alone, though it shuts
+// the door too: one fault is one alarm.
+//
+// Mutations: fire within the five minutes, on a node that measured nothing, or both for one lock.
+func TestAnOperatorIsToldThatNobodyCanWriteToTheAgents(t *testing.T) {
+	t.Parallel()
+	const late = statelog.EmailNotTakenAlarm
+	for name, tc := range map[string]struct {
+		r    statelog.Reading
+		want []statelog.Kind
+	}{
+		"nothing measured":                 {},
+		"no server for five minutes":       {r: statelog.Reading{EmailShutFor: late}},
+		"and a second more":                {r: statelog.Reading{EmailShutFor: late + time.Second}, want: []statelog.Kind{statelog.KindEmailNotTaken}},
+		"hidden for five minutes":          {r: statelog.Reading{EmailHiddenFor: late, EmailHidden: 9}},
+		"and hidden for a second more":     {r: statelog.Reading{EmailHiddenFor: late + time.Second, EmailHidden: 9}, want: []statelog.Kind{statelog.KindEmailNotTaken}},
+		"a lock that has just been opened": {r: statelog.Reading{EmailLockOpen: "it could start a program"}, want: []statelog.Kind{statelog.KindEmailLockOpen}},
+		"and for an hour":                  {r: statelog.Reading{EmailLockOpen: "it could start a program", EmailShutFor: time.Hour}, want: []statelog.Kind{statelog.KindEmailLockOpen}},
+	} {
+		var got []statelog.Kind
+		for _, a := range statelog.Evaluate(tc.r) {
+			got = append(got, a.Kind)
+		}
+		if !slices.Equal(got, tc.want) {
+			t.Errorf("%s: %q, want %q", name, got, tc.want)
+		}
+	}
+	if !statelog.Halts(statelog.KindEmailLockOpen) || statelog.Halts(statelog.KindEmailNotTaken) {
+		t.Error("only a lock that is open waits for a person, whatever else is done")
+	}
+}
+
+// AN EMAIL THAT WAITS TELLS AN OPERATOR AFTER HALF AN HOUR, for whichever step it waits, and a
+// server that holds back all it should send tells at once. The step is named in words, and
+// where nothing failed the alarm says that, not nothing.
+//
+// Mutation: fire at any wait, wait before a held server says so, or leave out a step's words.
+func TestAnEmailThatWaitsTellsAnOperator(t *testing.T) {
+	t.Parallel()
+	for step, words := range map[string]string{
+		"agents":     " wait to be handed to their agents, ",
+		"checks":     " wait for the check that lets them leave, ",
+		"deliveries": " wait to be sent, ",
+	} {
+		r := statelog.Reading{EmailLateStep: step, EmailLateCount: 1, EmailLateFor: statelog.EmailLateAlarm}
+		if a, fired := find(statelog.Evaluate(r), statelog.KindEmailNotSent); fired {
+			t.Errorf("%s: half an hour is late already: %s", step, a.Detail)
+		}
+		r.EmailLateFor += time.Second
+		a, fired := find(statelog.Evaluate(r), statelog.KindEmailNotSent)
+		if !fired || !strings.Contains(a.Detail, words) || !strings.Contains(a.Detail, "more to do than this server gets done") {
+			t.Errorf("%s: past half an hour the alarm fires %t and says %q", step, fired, a.Detail)
+		}
+	}
+	if _, fired := find(statelog.Evaluate(statelog.Reading{EmailHeldBack: "It changed."}), statelog.KindEmailNotSent); !fired {
+		t.Error("a server that sends nothing tells nobody")
+	}
+	if _, fired := find(statelog.Evaluate(statelog.Reading{}), statelog.KindEmailNotSent); fired {
+		t.Error("a node with no email at all raises the alarm")
 	}
 }
 
