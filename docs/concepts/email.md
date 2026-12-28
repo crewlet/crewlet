@@ -159,6 +159,39 @@ Every email is signed (DKIM), by which a receiver takes it for the company's own
 
 Then it goes straight to the mail server that the receiver's domain names, over IPv4 and [only to a public address](https://github.com/crewlet/crewlet/blob/main/adr/0072-a-url-a-remote-party-names-is-dialled-only-through-the-public-address-guard.md), encrypted where that server can. Each server sends one email at a time to one receiving domain.
 
+### Until it may leave
+
+What an agent wrote waits until [the check](#the-checks) says that it may leave. That word holds for a day, and an email whose first try comes later is checked again. An email never leaves once
+
+- a check says so, or wants other words for the third time;
+- three checks had [no word](#without-a-word) for it from a model that works;
+- it has ended the server that was checking it, four times in a row.
+
+**Whoever waits for an answer then gets one fixed sentence**, and so does whoever has none after 24 hours: `I can't help with this by email.` Behind it stands your `contact`, or for one of your people that they can ask in chat. No agent wrote it and nobody can change it, so no model checks it.
+
+### Until it has arrived
+
+Each mail server takes on whatever is due. What one had in hand as it broke down another one takes up, a check after five minutes and a delivery after twenty.
+
+| The other mail server | What happens |
+|---|---|
+| takes the email | it has arrived |
+| says no for good | the agent is told. If the address doesn't exist, nobody writes to it again |
+| says later, or can't be reached | it is tried again after 5, 15 and 30 minutes, 1 and 2 hours, and then every 3 hours. After 44 tries, or five days, the agent is told |
+| breaks off before it answers the last bytes | it may have the email. That is sent once more, and never a third time. After the second time the agent is told that nobody knows |
+
+**A second copy arrives only in the last case**, or where a server of yours breaks down at that very moment. Every other delivery is written down before its last bytes leave, so no two servers send the same email.
+
+One server has eight deliveries under way at once, at most four of them to domains that never took an email of your agents'. One try takes 15 minutes at most. So a slow mail server holds up nobody else's email.
+
+### What holds email up
+
+**A server sends only while its address, its DNS entries and its way out are in order** ([its tests](#a-servers-tests)), since others take an email from any other address for a forgery. If its address changes it sends nothing, but still takes email, wakes agents and has emails checked. The company's other mail servers send meanwhile, and so does this one a few minutes after it is mended.
+
+**When email goes off** ([why it can](#whether-there-is-email)), a check or a delivery under way breaks off at once and counts for nothing. Only a delivery whose last bytes are out has a minute left for the answer. Agents can still save emails. Once email is on again, everything goes on, and whoever has waited for more than a day gets the fixed sentence.
+
+The alarm [`email_not_sent`](../reference/alarms.md) says what is in the way: at once where a server sends nothing, and after half an hour where a step waits that this server could take, as while a checking model is at its usage limit. What waits for a paused agent or for its next try is not late. The metrics `crewlet.email.waiting` and `crewlet.email.tries` ([all metrics](../reference/metrics.md)) count what waits for each step and what the tries come to.
+
 ## Email budgets
 
 An email budget counts emails, not tokens, in the calendar windows of a token budget. An email that comes in counts once it has passed the spam rules: what those refuse uses up nobody's share, and one that only the checks refuse has counted. One that goes out counts once, however often its delivery is tried.

@@ -54,7 +54,11 @@ func seatedEmailCompany(t *testing.T, doc string) *Company {
 type sharedBook struct {
 	booktest.Book
 	servers []*Engine
-	ahead   time.Duration
+
+	// at is for the next two, which the book asks for in the middle of a question.
+	at     sync.Mutex
+	ahead  time.Duration
+	domain string // the company's, behind the @ of its agents
 
 	mu     sync.Mutex
 	unread bool   // whether nothing can be read out of it
@@ -63,9 +67,9 @@ type sharedBook struct {
 }
 
 func newSharedBook() *sharedBook {
-	b := &sharedBook{}
+	b := &sharedBook{domain: "agents.example.com"}
 	b.Book = booktest.New(func() book.Limits {
-		l := book.Limits{Now: time.Now().UTC().Add(b.ahead), Domain: "agents.example.com", Space: 1 << 30,
+		l := book.Limits{Now: b.now(), Domain: b.agentsAt(), Space: 1 << 30,
 			Agent:  func(string) (received, sent coord.Caps) { return nil, nil },
 			Agents: func() []string { return []string{"maya", "ben"} }}
 		for i, p := range period.Periods {
@@ -74,6 +78,32 @@ func newSharedBook() *sharedBook {
 		return l
 	})
 	return b
+}
+
+// now is the book's own clock, and passes puts it ahead by d, so that no test has to wait.
+func (b *sharedBook) now() time.Time {
+	b.at.Lock()
+	defer b.at.Unlock()
+	return time.Now().UTC().Add(b.ahead)
+}
+
+func (b *sharedBook) passes(d time.Duration) {
+	b.at.Lock()
+	defer b.at.Unlock()
+	b.ahead += d
+}
+
+// agentsAt is the domain of the company's emails, and moves has it be another one from now on.
+func (b *sharedBook) agentsAt() string {
+	b.at.Lock()
+	defer b.at.Unlock()
+	return b.domain
+}
+
+func (b *sharedBook) moves(domain string) {
+	b.at.Lock()
+	defer b.at.Unlock()
+	b.domain = domain
 }
 
 func (b *sharedBook) moved() {
@@ -156,9 +186,12 @@ type mailLoop struct {
 	taken  int
 }
 
-// loopOf starts the server called node of a fleet, over a book that it shares. lanes stand in
-// for its own, nil for none.
-func loopOf(t *testing.T, fleet *coordmem.Fleet, b *sharedBook, node string, lanes func(allEmails) []emailLane) *mailLoop {
+// loopOf starts the server called node of a fleet, over a book that it shares, once ready has
+// had it. It walks lanes, or where that is nil only the one that wakes agents, so that a test of
+// it can say for itself what became of an answer.
+func loopOf(t *testing.T, fleet *coordmem.Fleet, b *sharedBook, node string, lanes func(allEmails) []emailLane,
+	ready ...func(e *Engine)) *mailLoop {
+
 	t.Helper()
 	s := &mailLoop{T: t, fleet: fleet, book: b, handed: &handedOver{},
 		e: readyEmailNode(t, fleet, node, seatedEmailCompany(t, twoAgentsDoc))}
@@ -171,10 +204,13 @@ func loopOf(t *testing.T, fleet *coordmem.Fleet, b *sharedBook, node string, lan
 	s.e.backends.Queue, s.e.email.book, s.e.externalBase = s.handed, b, "https://crewlet.example.com"
 	s.e.pauses.known, s.e.pauses.pauses = true, map[uuid.UUID]coord.SeatPause{}
 	if lanes == nil {
-		lanes = s.e.emailLanes
+		lanes = func(b allEmails) []emailLane { return s.e.emailLanes(b)[:1] }
 	}
 	s.e.email.tests = []emailTest{(&scriptedTest{answer: coord.MailYes}).test("lock", true, true)}
 	s.e.email.workers = []emailWorker{s.e.emailAsker(s.e.email.tests[0]), s.e.emailLoopWorker(lanes)}
+	for _, of := range ready {
+		of(s.e)
+	}
 	s.e.startEmail(t.Context())
 	t.Cleanup(s.e.stopEmail)
 	synctest.Wait()
@@ -548,7 +584,7 @@ type script struct {
 // lane is the lane over emails in state, of which atOnce are worked at once.
 func (c *script) lane(name string, atOnce int, state email.State, step func(ctx context.Context, m email.Message) error) emailLane {
 	return emailLane{name: name, states: []email.State{state}, most: func() int { return atOnce },
-		step: func(ctx context.Context, m email.Message) error {
+		step: func(_, work context.Context, m email.Message) error {
 			count := func(by int) {
 				c.mu.Lock()
 				defer c.mu.Unlock()
@@ -560,7 +596,7 @@ func (c *script) lane(name string, atOnce int, state email.State, step func(ctx 
 			c.mu.Lock()
 			c.begun = append(c.begun, m.ID)
 			c.mu.Unlock()
-			return step(ctx, m)
+			return step(work, m)
 		}}
 }
 
@@ -667,7 +703,7 @@ func TestALaneIsToldWhatIsInHand(t *testing.T) {
 				}
 				return b.End(ctx, m.ID, "", email.Outcome{State: email.StateHanded})
 			})
-			l.ripe = func(_ context.Context, inHand []email.Message) (r email.Ripe, err error) {
+			l.ripe = func(_ context.Context, inHand []emailBegun) (r email.Ripe, err error) {
 				for _, m := range inHand {
 					r.Agents = append(r.Agents, m.Agent)
 				}
@@ -858,7 +894,7 @@ func TestAnEmailThatGotItsSentenceStartsNoTurn(t *testing.T) {
 	}
 	late, erased := s.takes(email.WhoOutsider, "maya"), s.takes(email.WhoPerson, "maya")
 	hasSentence, isErased := reaches(late), reaches(erased)
-	shared.ahead = 25 * time.Hour
+	shared.passes(25 * time.Hour)
 	if err := shared.End(t.Context(), late, "", email.Outcome{State: email.StateClosed}); err != nil {
 		t.Fatalf("close the email that waited a day: %v", err)
 	}

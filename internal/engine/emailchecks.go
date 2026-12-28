@@ -276,7 +276,7 @@ func (c emailChecker) model(ctx context.Context, company *Company, second bool) 
 	if second {
 		m.setting, m.purpose, job = "email.checks.second_model", types.AuxEmailSecondCheck, config.JobEmailSecondCheck
 	}
-	ref, err := company.Config.HelperModel(job)
+	ref, err := c.e.email.checks.ref(company, job)
 	if err != nil {
 		return m, &emailNoWord{Why: noWordOff}
 	}
