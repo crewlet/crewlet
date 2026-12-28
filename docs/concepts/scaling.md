@@ -670,13 +670,13 @@ company that cannot claim a seat. See
   agent turn, per node, so an org's ceiling is N × the configured value. Size it
   per node, not per company; it is the one knob a fleet changes the meaning of.
   (A `providers.llm` entry's own `max_concurrent` is a different knob: it caps
-  that entry's harness processes, also per node.)
+  that entry's harness processes for each kind of caller, also per node.)
 - **A spent plan's sit-out.** An entry whose harness reported a spent plan or a
   rate limit sits out on the node that heard it, until the reset the vendor
   named (never more than an hour away) or, where none, for 1, 2, 5, then 15
   minutes, stepping up with each probe the limit refuses. Other nodes are not
   told: each learns from its own calls once per window, at most `max_concurrent`
-  of them (a call queued behind those is refused once one reports), cheaper than
+  of them for each kind of caller (a call queued behind those is refused once one reports), cheaper than
   a coordination read before every model call.
 - **A seat's MCP subprocesses.** Children of the node that claimed the seat;
   they die with the release.

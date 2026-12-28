@@ -14,6 +14,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/crewlet/crewlet/internal/email/door"
 	"github.com/crewlet/crewlet/internal/email/mailproof"
 	"github.com/crewlet/crewlet/internal/email/mailtext"
 	"github.com/crewlet/crewlet/internal/logging"
@@ -23,18 +24,23 @@ import (
 // Where a platform has such processes, standIn is one in place of the package's own, and left
 // are the ones that still are.
 var (
-	standIn func()
+	standIn func(command string)
 	left    = func() []int { return nil }
 )
+
+// What says yes and no to an email has its texts, its proofs and its readings from here.
+var _ door.Mail = (*Server)(nil)
 
 func TestMain(m *testing.M) {
 	DispatchIfWorker()
 	if len(os.Args) > 1 {
 		switch os.Args[1] {
-		case standInCommand:
-			standIn()
+		case standInCommand, plainCommand:
+			standIn(os.Args[1])
 		case stillbornCommand:
 			panic(stillborn)
+		case keeperCommand:
+			keeper(os.Args[2])
 		}
 	}
 	logging.Configure(slog.LevelError, logging.FormatText, io.Discard)
@@ -47,13 +53,41 @@ func TestMain(m *testing.M) {
 	os.Exit(code)
 }
 
-// standInCommand plays a script in place of a job, and stillbornCommand falls before it is
-// behind its walls.
+// standInCommand plays a script in place of a job, stillbornCommand falls before it is behind
+// its walls, plainCommand does its job but takes email only in the clear, and keeperCommand is
+// an engine that keeps texts until it is killed.
 const (
 	standInCommand   = "email-stand-in"
 	stillbornCommand = "email-stillborn"
+	plainCommand     = "email-plain"
 	stillborn        = "a fault before there is an email"
+	keeperCommand    = "email-keeper"
 )
+
+// keeper keeps one text whole, and as much of another as comes in, and says what it has.
+func keeper(folder string) {
+	s := New(Options{Folder: folder})
+	s.texts.free = 0
+	for _, text := range []io.Reader{strings.NewReader("whole"), os.Stdin} {
+		if _, err := s.Keep(context.Background(), netip.MustParseAddr(client), io.TeeReader(text, os.Stdout)); err != nil {
+			panic(err)
+		}
+	}
+}
+
+// opened is a server for one case.
+func opened(t testing.TB, o Options) *Server {
+	t.Helper()
+	s := New(o)
+	t.Cleanup(func() { _ = s.Close() })
+	return s
+}
+
+// theirs is a word of a stranger's, which a line of the log or an error may never hold.
+const theirs = "a-stranger-wrote-this"
+
+// errHasGone is what the calls of these cases end for.
+var errHasGone = errors.New("the sender has gone")
 
 // client is where the emails of these cases come from. It is on the public internet, unlike
 // the addresses for documentation.

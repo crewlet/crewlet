@@ -10,7 +10,7 @@ import (
 
 // ErrNoWord is a model that answered, and with none of the words it was offered. An [Ask]
 // whose model gave no answer at all returns it too. Any other error of an Ask is a model
-// that nobody could ask now.
+// that nobody could ask now, or one that broke off ([email.Look.Broke]).
 var ErrNoWord = errors.New("the check gave no word")
 
 // Tool is the one call a model answers a [Question] by, so the prompts name it. It takes
@@ -24,9 +24,6 @@ type Question struct {
 	Words []email.Word
 	// Second is whether the company's second model is asked, and not its first.
 	Second bool
-	// New is whether it is about a writer no agent has answered yet, whose question never
-	// takes the last free slot.
-	New bool
 }
 
 // Answer is what a model said to a [Question].
