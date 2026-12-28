@@ -48,7 +48,7 @@ import { HeldCallButtons } from "./HeldCallButtons.tsx";
 import { TokenScope } from "./InlineToken.tsx";
 import { ChoiceFace } from "~/ui/SeatAvatar.tsx";
 import type { ExecutorRow, RunAskedQuestion, RunQuestionAnswer } from "~/protocol/index.ts";
-import { useDictation } from "~/lib/dictation/source.ts";
+import { DICTATION_OPEN, useDictation, useDictationBox } from "~/lib/dictation/source.ts";
 
 /**
  * Hand a task to somebody — or to nobody — with a line saying why.
@@ -780,7 +780,7 @@ function AnswerRunDialog({
 }) {
   // ITS OWN WRITE: a presented dialog is drawn away from the button that opened it.
   const write = useAct("answer_executor");
-  const dictation = useDictation();
+  const { dictation, refusal: dictating } = useDictationBox();
   const onClose = () => {
     write.dismiss();
     close();
@@ -803,7 +803,10 @@ function AnswerRunDialog({
   const [answer, setAnswer] = useState("");
   const notYet = unanswerable(shown);
   const unwritten = answer.trim() ? undefined : "Write the answer first.";
-  const blocked = notYet ?? (asForm ? several.held : unwritten);
+  // THE SEND IS IN THE FOOTER, apart from the field, so it waits for words the
+  // field is still taking down.
+  const blocked =
+    notYet ?? (asForm ? several.held : dictating === null ? unwritten : DICTATION_OPEN);
   const send = async (
     args: { choice: string } | { answer: string } | { answers: RunQuestionAnswer[] },
   ) => {

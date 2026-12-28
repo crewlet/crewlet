@@ -963,6 +963,13 @@ test("a parked run that asks several questions is answered by one form", async (
 // Mutation: send whatever the field is doing, and the answer goes without what was said.
 test.each([
   {
+    of: "a reply",
+    asking: { question: "Which retry ceiling?" },
+    open: () => {},
+    send: "Send answer",
+    said: { answer: "Thirty seconds." },
+  },
+  {
     of: "a form of several questions",
     asking: { question: "2 questions: Database, Checks", questions: TWO_QUESTIONS },
     open: (dialog: HTMLElement) =>
