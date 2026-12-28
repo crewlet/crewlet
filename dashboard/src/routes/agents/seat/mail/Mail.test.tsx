@@ -31,7 +31,7 @@ import { atNoon, MAIL_AT, mailAnswers, mountMaya, reader } from "./rig.tsx";
 
 /** What a reader is told of ⟦ ⟧, beside each text in which it stands. */
 const REMARKS =
-  "Crewlet's remarks stand in ⟦ ⟧. What follows a colon in one is the writer's own words.";
+  "Crewlet's remarks stand in ⟦\u00a0⟧. What follows a colon in one is the writer's own words.";
 
 beforeEach(() => {
   atNoon(NOON);

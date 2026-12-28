@@ -154,7 +154,12 @@ export const LIST: EmailRow[] = [
     state: "closed",
     reason: "system",
     said: "It came from a system or a site, which gets no answer.",
-    party: { who: "system", address: "no-reply@billing.example.net", seat: "Bills" },
+    party: {
+      who: "system",
+      address: "no-reply@billing.example.net",
+      seat: "Bills",
+      proof: "DKIM",
+    },
     subject: "Your invoice for December",
     at: "2026-12-26T06:00:00Z",
   }),

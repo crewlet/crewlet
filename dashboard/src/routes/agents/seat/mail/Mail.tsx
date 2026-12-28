@@ -334,7 +334,9 @@ export function ConversationRow({
           {came.word}
         </Tag>
         {!note && <span>{side.taken}</span>}
-        {side.address !== side.name && <bdi className="truncate">{side.address}</bdi>}
+        {side.address && side.address !== side.name && (
+          <bdi className="truncate">{side.address}</bdi>
+        )}
       </span>
       {why && <span className="t-caption clamp">{why}</span>}
     </>

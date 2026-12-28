@@ -62,7 +62,7 @@ const DRAWN_BYTES = 4 << 10;
  * Crewlet's word.
  */
 const REMARKS =
-  "Crewlet's remarks stand in ⟦ ⟧. What follows a colon in one is the writer's own words.";
+  "Crewlet's remarks stand in ⟦\u00a0⟧. What follows a colon in one is the writer's own words.";
 
 export function Conversation({
   id,
