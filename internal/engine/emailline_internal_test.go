@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"math/rand/v2"
-	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -31,7 +30,10 @@ func keepsWaiting() *heldModel { return &heldModel{on: make(chan error)} }
 func (*heldModel) Model() string { return "held" }
 
 func (m *heldModel) Complete(ctx context.Context, req llm.Request) (*llm.Completion, error) {
-	_, whose, _ := strings.Cut(req.Messages[1].Content, "from:")
+	_, whose, marked := strings.Cut(req.Messages[1].Content, "from:")
+	if !marked { // It is the engine's own, which tests the model.
+		whose = "test"
+	}
 	m.mu.Lock()
 	m.asked = append(m.asked, strings.Fields(whose)[0])
 	m.mu.Unlock()
@@ -183,6 +185,10 @@ func TestTheLineServesTheCompanysOwnFirst(t *testing.T) {
 	})
 }
 
+// oneSlotEach is a company whose first check is on a fleet of two entries that run one each.
+var oneSlotEach = strings.NewReplacer("{model: sonnet}", "{model: sonnet, max_concurrent: 1}",
+	"{model: opus}", "{model: opus, max_concurrent: 1}", "members: [big, b, c]", "members: [big, b]").Replace(fleetEmailDoc)
+
 // A FLEET'S CHECKS GO WHERE A SLOT IS FREE, whichever member the fleet would ask first, and one
 // that goes on to the next member after a failure leaves its slot for whoever comes next.
 //
@@ -190,11 +196,9 @@ func TestTheLineServesTheCompanysOwnFirst(t *testing.T) {
 // failed.
 func TestAFleetsCheckGoesWhereASlotIsFree(t *testing.T) {
 	t.Parallel()
-	doc := strings.NewReplacer("{model: sonnet}", "{model: sonnet, max_concurrent: 1}", "{model: opus}", "{model: opus, max_concurrent: 1}",
-		"members: [big, b, c]", "members: [big, b]").Replace(fleetEmailDoc)
 	synctest.Test(t, func(t *testing.T) {
 		big, b := keepsWaiting(), keepsWaiting()
-		c := checking{checkRig: newCheckRig(t, doc, map[string]llm.Provider{"big": big, "b": b, "other": plays()})}
+		c := checking{checkRig: newCheckRig(t, oneSlotEach, map[string]llm.Provider{"big": big, "b": b, "other": plays()})}
 		c.in(t, "one", email.WhoPerson, false)
 		c.in(t, "two", email.WhoPerson, false)
 		c.in(t, "three", email.WhoPerson, false)
@@ -218,10 +222,74 @@ func TestAFleetsCheckGoesWhereASlotIsFree(t *testing.T) {
 	})
 }
 
-// NO SLOT IS LOST OR GIVEN TWICE, however many come at once, give up in line, or give up in the
-// moment they have one; and a new writer is never the one that fills the entries of a check.
+// A NEW WRITER WHOSE FIRST MEMBER FAILED LEAVES A SLOT OF THE FLEET FREE all the same, also of one
+// whose members run a single check each. Any other slot he has at once, before the new writers
+// who came after him.
 //
-// Mutation: forget the slot of one that gave up as it got it, or count a slot given back twice.
+// Mutation: count the free slots of the member he goes on to alone, or send him to the end of the
+// line.
+func TestANewWriterWhoGoesOnLeavesASlotFree(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		big, b := keepsWaiting(), keepsWaiting()
+		c := checking{checkRig: newCheckRig(t, oneSlotEach, map[string]llm.Provider{"big": big, "b": b, "other": plays()})}
+		broken := &llm.Error{Kind: llm.KindServer, Err: errUnsaid}
+		were := func(what, first, second string) {
+			t.Helper()
+			if got, also := big.had(), b.had(); got != first || also != second {
+				t.Errorf("%s the members were asked for %q and %q, want %q and %q", what, got, also, first, second)
+			}
+		}
+		c.in(t, "new-1", email.WhoOutsider, true)
+		c.in(t, "new-2", email.WhoOutsider, true)
+		big.goesOn(broken)
+		were("as the first new writer goes on", "new-1", "new-1")
+		c.in(t, "colleague", email.WhoPerson, false)
+		were("with a slot left free", "new-1 colleague", "new-1")
+		b.goesOn(nil)
+		were("with one free and one taken", "new-1 colleague", "new-1")
+		big.goesOn(nil)
+		were("with both free", "new-1 colleague new-2", "new-1")
+
+		c.in(t, "known", email.WhoOutsider, false)
+		big.goesOn(broken) // "new-2" goes on to b, and waits there
+		c.in(t, "known-2", email.WhoOutsider, false)
+		b.goesOn(nil)
+		were("as the slot he waits for is the last free one", "new-1 colleague new-2 known-2", "new-1 known")
+		c.out(t, "answer")
+		were("as an answer comes", "new-1 colleague new-2 known-2", "new-1 known answer")
+		b.goesOn(nil)
+		big.goesOn(nil)
+		were("with both free again", "new-1 colleague new-2 known-2", "new-1 known answer new-2")
+		b.goesOn(nil)
+		c.ends.Wait()
+
+		// With five of six slots free he doesn't wait, though one of the two where he goes is taken.
+		var line checkLine
+		among := []checkSlots{{"big", 4}, {"b", 2}}
+		beside, err := line.enter(t.Context(), checkFirst, among[1:])
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer beside.leave()
+		stranger, err := line.enter(t.Context(), checkNew, among)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer stranger.leave()
+		soon, cancel := context.WithTimeout(t.Context(), time.Second)
+		defer cancel()
+		if err := stranger.at(soon, "b"); err != nil {
+			t.Errorf("he waits in front of five free slots with %v taken: %v", line.taken, err)
+		}
+	})
+}
+
+// NO SLOT IS LOST OR GIVEN TWICE, however many come at once, give up in line, or give up in the
+// moment they have one; and new writers never have all of them.
+//
+// Mutation: forget the slot of one that gave up as it got it, count a slot given back twice, or
+// count the free slots of the entry that a check goes on to alone.
 func TestNoSlotOfAModelIsLostOrGivenTwice(t *testing.T) {
 	t.Parallel()
 	among := []checkSlots{{"a", 2}, {"b", 1}}
@@ -229,6 +297,7 @@ func TestNoSlotOfAModelIsLostOrGivenTwice(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			var line checkLine
 			var all sync.WaitGroup
+			fromNew := 0 // how many slots new writers have, never more than they do
 			for i := range 200 {
 				r := rand.New(rand.NewPCG(seed, uint64(i)))
 				rank, comes := checkRank(r.IntN(3)), time.Duration(r.IntN(400))*time.Millisecond
@@ -237,18 +306,27 @@ func TestNoSlotOfAModelIsLostOrGivenTwice(t *testing.T) {
 					time.Sleep(comes)
 					ctx, cancel := context.WithTimeout(t.Context(), patience)
 					defer cancel()
+					has := func(slots int) {
+						line.mu.Lock()
+						defer line.mu.Unlock()
+						if rank == checkNew {
+							fromNew += slots
+						}
+						if line.taken["a"] > 2 || line.taken["b"] > 1 || fromNew > 2 {
+							t.Errorf("the slots taken are %v, and new writers have %d of them", line.taken, fromNew)
+						}
+					}
 					place, err := line.enter(ctx, rank, among)
 					if err != nil {
 						return
 					}
-					line.mu.Lock()
-					if line.taken["a"] > 2 || line.taken["b"] > 1 || !slices.Contains([]string{"a", "b"}, place.entry) {
-						t.Errorf("the slots taken are %v as one is given at %q", line.taken, place.entry)
-					}
-					line.mu.Unlock()
+					has(+1)
 					time.Sleep(lasts)
+					has(-1)
 					if place.at(ctx, "b") == nil {
+						has(+1)
 						time.Sleep(lasts)
+						has(-1)
 					}
 					place.leave()
 					place.leave()

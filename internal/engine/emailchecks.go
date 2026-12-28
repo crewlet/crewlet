@@ -74,7 +74,14 @@ func (c emailChecker) Ready(ctx context.Context) (with string, err error) {
 		with += " " + m.what()
 	}
 	// Nobody knows yet who writes, so this is what holds for everybody.
-	if err := c.meter(company, checkFirst).room(ctx); err != nil {
+	meter := c.meter(company, checkFirst)
+	if err := meter.room(ctx); err != nil {
+		// The email is turned away here, so the full counter says that it refused one, ONCE A MINUTE: how
+		// many emails come is for strangers to say, and each stamp is a write that all nodes share.
+		minute := c.e.now().Unix() / 60
+		if noWordIn(err).Why == noWordSpent && c.e.email.checks.stamped.Swap(minute) != minute {
+			meter.Refused(ctx)
+		}
 		return "", err
 	}
 	return with, nil
@@ -88,9 +95,9 @@ func (c emailChecker) off() error {
 	return nil
 }
 
-// In checks an email that came in ([mailcheck.In]). The looks are those of the models that
-// answered, also beside an error: one that works and gave no word is among them, and one that
-// nobody could ask is not.
+// In checks an email that came in ([mailcheck.In]). The looks are those of the models that were
+// asked, also beside an error: one that gave no word is among them, and one that broke off, whose
+// tokens are spent as well. One that nobody could ask is not.
 func (c emailChecker) In(ctx context.Context, m email.Case) (email.Word, []email.Look, error) {
 	rank := checkKnown
 	switch {
@@ -104,8 +111,8 @@ func (c emailChecker) In(ctx context.Context, m email.Case) (email.Word, []email
 		word, looks, err = mailcheck.In(ctx, a.ask, m)
 		return word, err
 	})
-	if err != nil && !errors.Is(err, mailcheck.ErrNoWord) && len(looks) > 0 {
-		looks = looks[:len(looks)-1]
+	if last := len(looks) - 1; err != nil && last >= 0 && !looks[last].Broke && !errors.Is(err, mailcheck.ErrNoWord) {
+		looks = looks[:last]
 	}
 	return word, looks, err
 }
@@ -190,13 +197,12 @@ func (a checkAsker) ask(ctx context.Context, q mailcheck.Question) (mailcheck.An
 	got, err := askCheck(llm.WithSeat(ctx, emailCheckHome+a.e.nodeID()), decisionDeps{provider: provider,
 		key: place.entry, host: a.e.sessions, budget: meter, now: a.e.now}, q)
 	if err != nil {
-		got.Look.Entry = cmp.Or(got.Look.Entry, place.entry)
 		no := noWordOf(ctx, cmp.Or(got.Look.Entry, m.ref), err)
-		switch {
-		case a.trial:
+		if no.Why == noWordLate || no.Why == noWordFailed {
+			got.Look.Entry, got.Look.Broke = no.Of, true
+		}
+		if a.trial {
 			no.said = err
-		case no.Why == noWordLate || no.Why == noWordFailed: // the others are known without a call
-			a.e.email.checks.of(q.Second).broke.Store(true)
 		}
 		return got, no
 	}
@@ -216,27 +222,37 @@ func askCheck(ctx context.Context, d decisionDeps, q mailcheck.Question) (mailch
 	return mailcheck.Answer{Look: email.Look{Entry: got.entry, Model: got.model, Word: got.answer}, Quote: got.words}, err
 }
 
-// EmailCheckRun is one entry that a check can be asked on: its key, and a helper's run of it
-// ([BuildHelper]).
+// EmailCheckRun is one entry that a check can be asked on: its key, a helper's run of it
+// ([BuildHelper]), and whether it is one of several members of a fleet.
 type EmailCheckRun struct {
 	Entry    string
 	Provider llm.Provider
+	Member   bool
 }
 
-// EmailCheckAsk puts the questions of a check to two runs as a node puts them to the company's
-// models, for whoever tries two models without a node: with no line in front of them, on no
-// budget, and whether or not there is email. ITS ERRORS HOLD WHAT THE MODELS' PROGRAMS SAID, so
-// it is for invented emails alone.
+// EmailCheckAsk puts the questions of one check to two runs as a node puts them to the company's
+// models, for whoever tries two models without a node: in the same time, which begins with this
+// call, but with no line in front of them, on no budget, and whether or not there is email. ITS
+// ERRORS HOLD WHAT THE MODELS' PROGRAMS SAID, so it is for invented emails alone.
 func EmailCheckAsk(host *toolsession.Host, first, second EmailCheckRun) mailcheck.Ask {
+	over := time.Now().Add(emailCheckTime)
 	return func(ctx context.Context, q mailcheck.Question) (mailcheck.Answer, error) {
-		run := first
+		run, until := first, over
 		if q.Second {
 			run = second
 		}
+		if own := time.Now().Add(emailCheckMember); run.Member && own.Before(until) {
+			until = own
+		}
+		ctx, cancel := context.WithDeadline(ctx, until)
+		defer cancel()
 		got, err := askCheck(llm.WithSeat(ctx, emailTryHome), decisionDeps{provider: run.Provider, key: run.Entry,
 			host: host, now: time.Now}, q)
-		if errors.Is(err, errUndecided) {
+		switch {
+		case errors.Is(err, errUndecided):
 			err = mailcheck.ErrNoWord
+		case err != nil && errors.Is(ctx.Err(), context.DeadlineExceeded):
+			err = errTooLate
 		}
 		return got, err
 	}
@@ -260,7 +276,7 @@ func (c emailChecker) model(ctx context.Context, company *Company, second bool) 
 	if second {
 		m.setting, m.purpose, job = "email.checks.second_model", types.AuxEmailSecondCheck, config.JobEmailSecondCheck
 	}
-	ref, err := c.e.email.checks.of(second).ref(company, job)
+	ref, err := c.e.email.checks.ref(company, job)
 	if err != nil {
 		return m, &emailNoWord{Why: noWordOff}
 	}
@@ -305,7 +321,7 @@ type checkMember struct {
 	llm.Provider
 	key   string
 	place *checkPlace
-	most  time.Duration // 0 for what the check has left
+	most  time.Duration // of one of a fleet's several, 0 for what the check has left
 	trial bool
 }
 
@@ -325,10 +341,15 @@ func (m checkMember) Complete(ctx context.Context, req llm.Request) (*llm.Comple
 	case errors.Is(ctx.Err(), context.DeadlineExceeded):
 		// Its program was ended here, and says only that it was.
 		return nil, &llm.Error{Kind: llm.KindTimeout, Key: m.key, Err: errTooLate}
-	case m.trial:
-		return nil, err
+	case !m.trial:
+		err = wordless(m.key, err)
 	}
-	return nil, wordless(m.key, err)
+	if m.most > 0 && errors.Is(err, llm.ErrNotRunnable) {
+		// It would end the fleet's walk ([llm.KindFatal]), and with it whether this server takes email
+		// at all, until somebody installs a program that the other members don't need.
+		err = &llm.Error{Kind: llm.KindServer, Key: m.key, Err: err}
+	}
+	return nil, err
 }
 
 var (
@@ -379,9 +400,11 @@ const (
 	noWordOff noWordWhy = "off"
 )
 
-// noWordWhys is every [noWordWhy].
-var noWordWhys = []noWordWhy{noWordSilent, noWordLate, noWordCrowded, noWordLimited, noWordSignedOut,
-	noWordMissing, noWordFailed, noWordSpent, noWordUncounted, noWordOff}
+// noWordWhys is every [noWordWhy], and of those that an entry can fail for, the one that is over first
+// stands first: whoever was asked can be asked again at once, a limit ends by itself, and a
+// sign-in or a program is somebody's to mend.
+var noWordWhys = []noWordWhy{noWordSilent, noWordFailed, noWordLate, noWordCrowded, noWordLimited, noWordSignedOut,
+	noWordMissing, noWordSpent, noWordUncounted, noWordOff}
 
 // Valid reports one of [noWordWhys].
 func (w noWordWhy) Valid() bool { return slices.Contains(noWordWhys, w) }
@@ -432,10 +455,26 @@ func noWordIn(err error) *emailNoWord {
 	return &emailNoWord{Why: noWordFailed}
 }
 
-// noWordOf is the [emailNoWord] of a question to the model or entry called of that ended with
-// err.
+// noWordOf is the [emailNoWord] of a question that ended with err: of the entry that failed, or of
+// the model called of where the error names none.
+//
+// WHERE EVERY MEMBER OF A FLEET FAILED IT IS THE FAILURE THAT IS OVER FIRST ([noWordWhys]), and not
+// the last one's: a fleet of which one member hung and another is at its limit for hours can be
+// asked again right away.
 func noWordOf(ctx context.Context, of string, err error) *emailNoWord {
+	var fleet *chain.Error
+	if errors.As(err, &fleet) && len(fleet.Failures) > 0 {
+		each := make([]*emailNoWord, len(fleet.Failures))
+		for i, failure := range fleet.Failures {
+			each[i] = noWordOf(ctx, of, failure)
+		}
+		return slices.MinFunc(each, overBefore)
+	}
 	no := &emailNoWord{Why: noWordFailed, Of: of}
+	var failure *llm.Error
+	if errors.As(err, &failure) && failure.Key != "" {
+		no.Of = failure.Key
+	}
 	var spent *toolloop.BudgetError
 	switch {
 	case errors.Is(err, errUndecided):
@@ -445,27 +484,35 @@ func noWordOf(ctx context.Context, of string, err error) *emailNoWord {
 	case errors.Is(err, llm.ErrNotRunnable):
 		no.Why = noWordMissing
 	case errors.Is(err, errNoSlot):
-		no.Why = whyOver(ctx, noWordCrowded)
+		no.Why = noWordCrowded
 	default:
 		switch llm.KindOf(err) {
 		case llm.KindRateLimit:
 			no.Why = noWordLimited
 			no.Until, _, _ = llm.LimitedUntil(err)
-			if limit, all := chain.Limited(err); all {
-				no.Until = limit.RetryAt
-			}
 		case llm.KindAuth:
 			no.Why = noWordSignedOut
 		case llm.KindTimeout:
-			no.Why = whyOver(ctx, noWordLate)
-		case llm.KindCancelled:
-			no.Why = noWordOff
+			no.Why = noWordLate
 		}
 	}
+	no.Why = whyOver(ctx, no.Why)
 	return no
 }
 
-// whyOver is why a wait of a check's came to nothing: whoever asked has gone, or else why.
+// overBefore orders what kept two entries from a word by which is over first, a limit whose end
+// nobody knows behind every other one.
+func overBefore(a, b *emailNoWord) int {
+	if a.Why != b.Why {
+		return cmp.Compare(slices.Index(noWordWhys, a.Why), slices.Index(noWordWhys, b.Why))
+	}
+	if a.Until.IsZero() || b.Until.IsZero() {
+		return b.Until.Compare(a.Until)
+	}
+	return a.Until.Compare(b.Until)
+}
+
+// whyOver is why a check has no word: whoever asked has gone, or else why.
 func whyOver(ctx context.Context, why noWordWhy) noWordWhy {
 	if errors.Is(ctx.Err(), context.Canceled) {
 		return noWordOff
