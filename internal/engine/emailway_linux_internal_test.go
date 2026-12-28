@@ -182,10 +182,10 @@ func TestAnEmailComesAllTheWayIn(t *testing.T) {
 	counted := map[string]uint64{}
 	for _, c := range s.metrics.Read() {
 		if c.Name == metrics.EmailConnections || c.Name == metrics.EmailMessages {
-			counted[c.Attrs["direction"]+c.Attrs["outcome"]] += c.Total
+			counted[c.Attrs["outcome"]] += c.Total
 		}
 	}
-	if len(counted) != 2 || counted[string(door.Open)] != 1 || counted["in"+string(door.Accepted)] != 1 {
+	if len(counted) != 2 || counted[string(door.Open)] != 1 || counted[string(door.Accepted)] != 1 {
 		t.Errorf("one email over one connection is counted as %v", counted)
 	}
 	s.Stop(context.WithoutCancel(t.Context()))

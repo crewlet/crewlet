@@ -240,5 +240,5 @@ func (e *Engine) countEmailAtDoor(o door.Outcome) {
 		e.metrics.Add(metrics.EmailConnections, 1, metrics.Attrs{"outcome": string(o)})
 		return
 	}
-	e.metrics.Add(metrics.EmailMessages, 1, metrics.Attrs{"direction": "in", "outcome": string(o)})
+	e.metrics.Add(metrics.EmailMessages, 1, metrics.Attrs{"outcome": string(o)})
 }
