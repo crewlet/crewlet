@@ -993,7 +993,7 @@ func putBackHomeWord(live, held, box, reap, look, settle string, kind sandbox.Ho
 		`{ [ -z "$crhl" ] || { CLEARRELEASE && SAYLOST; }; } && ` +
 		`{ [ -n "$crkp" ] || { hzstray; if [ -z "$hqt" ] && [ -f "$crm" ] && [ ! -L "$crm" ]; then hunmake "$(cat "$crm")"; fi; MADEGONE; PLACEGONE; hzb=$crh; hzrm; SEENGONE; }; } || ` +
 		// THE LAST LINE OF ONE THAT FAILS NAMES THE FILE AND THE WAY OUT, whichever step it was and whatever that said.
-		`{ echo "crewlet: $crl was not put back whole. Make room on its disk, and let ${hwt:-$crl}, its directory and what is beside it be read and written, for the next launch to put your own back" >&2; false; }; }`)
+		`{ echo "crewlet: $crl was not put back whole, and is looked at again at the next launch. The lines before this say why. Where none does, make room on its disk, and let ${hwt:-$crl}, its directory and what is beside it be read and written" >&2; false; }; }`)
 }
 
 // sharedRelease is the shell releasing the shared hold of "$crl" held at

@@ -414,7 +414,7 @@ func TestALostSharedCopyGivesUpTheRunsHold(t *testing.T) {
 			}
 			leftDir(t, target+heldShared)
 			err := putBackOK(t.Context(), boxes[0], back(0), "putting back")
-			if err == nil || !strings.Contains(err.Error(), paths[0].CopilotSettings()+" was not put back whole. ") {
+			if err == nil || !strings.Contains(err.Error(), paths[0].CopilotSettings()+" was not put back whole, ") {
 				t.Errorf("the run's put-back answered %v, want a failure naming the file", err)
 			}
 			if _, err := os.Lstat(paths[0].CopilotHeldSettings() + heldToken); err != nil {

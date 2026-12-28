@@ -1084,7 +1084,8 @@ func TestAHoldKeepsItsLastLaunches(t *testing.T) {
 }
 
 // A CLEAR THAT FAILS SAYS WHICH FILE AND WHAT TO DO, on its last line, whatever failed: a disk that is full
-// from any of its programs on, or something of the file's or the hold's that can't be read or written.
+// from any of its programs on, or something of the file's or the hold's that can't be read or written, the box's own
+// directory among them.
 //
 // Mutation, red: leave it at what the step that failed said.
 func TestAClearThatFailsSaysWhatToDo(t *testing.T) {
@@ -1112,8 +1113,8 @@ func TestAClearThatFailsSaysWhatToDo(t *testing.T) {
 					}
 					failed++
 					lines := strings.Split(strings.TrimSpace(said), "\n")
-					if last := lines[len(lines)-1]; !strings.HasPrefix(last, "crewlet: "+h.live+" was not put back whole. Make room") ||
-						!strings.HasSuffix(last, "for the next launch to put your own back") {
+					if last := lines[len(lines)-1]; !strings.HasPrefix(last, "crewlet: "+h.live+" was not put back whole, and is looked at again at the next launch. The lines before this say why. Where none does, make room") ||
+						!strings.HasSuffix(last, "be read and written") {
 						t.Errorf("%s: the clear exited %d saying %q", when, code, said)
 					}
 				}
@@ -1128,16 +1129,27 @@ func TestAClearThatFailsSaysWhatToDo(t *testing.T) {
 				if failed == 0 {
 					t.Error("no clear failed on a full disk")
 				}
-				for _, at := range []string{h.live, k, k + heldRan, k + heldWrites, h.held, filepath.Dir(h.target)} {
+				for at, mode := range map[string]os.FileMode{h.live: 0, k: 0, k + heldRan: 0, k + heldWrites: 0, h.held: 0, filepath.Dir(h.target): 0, filepath.Dir(h.held): 0o500} {
 					anew()
 					info, err := os.Stat(at)
 					h.do(err)
-					h.do(os.Chmod(at, 0))
+					h.do(os.Chmod(at, mode))
 					code, said := h.runs(clear)
 					if _, err = os.Lstat(at); err == nil {
 						h.do(os.Chmod(at, info.Mode().Perm()))
 					}
 					told("closed: "+strings.TrimPrefix(at, h.root), code, said)
+				}
+				if name != "a file" {
+					return
+				}
+				anew()
+				lock := k + ".lock"
+				putAt(t, lock, "another-take")
+				bin, _ := countingSleep(t, lock, true)
+				code, said := h.runs("PATH=" + shellword.Quote(bin) + `:"$PATH"; ` + clear)
+				if told("its lock taken", code, said); code == 0 || !strings.Contains(said, lock+" stayed taken") {
+					t.Errorf("with its lock taken the clear exited %d saying %q", code, said)
 				}
 			})
 		})
