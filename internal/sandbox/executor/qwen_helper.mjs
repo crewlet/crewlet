@@ -340,7 +340,8 @@ class Host {
     // counts what it had counted as the newest prompt was answered (countRequests),
     // null from when another's request may be in a later count; and failedAt when
     // the extraction was first seen to have failed. mainEnd is when the main agent's
-    // newest request ended, on mainModel, learntEnd that as learnt's turn was answered,
+    // newest request ended, mainModel the model its newest but a hook's was on, learntEnd
+    // mainEnd as learnt's turn was answered,
     // failedOn each model an announced request has failed on, whoever's, and second what
     // the person's settings named beside the run's model as it began (secondModel).
     this.requestsOut = new Set()
@@ -1132,16 +1133,18 @@ class Host {
 
   // unsigned reports whether failure, past the turn's last request by Qwen Code's own
   // clock, is a refusal the extraction cannot get past: a 401 on the model it asks, the
-  // second where one is set, else the run's own (read: 0.33.1's resolveDefaultModel).
+  // second where one is set, else the run's own (read: 0.33.1's resolveDefaultModel), which
+  // it asks too where it has no row for the second, whose name is then in no count.
   // WHAT ELSE QWEN CODE ASKS THERE UNANNOUNCED, a title or a recall, goes with the same
-  // key, so neither gets through; a 403 may be one request's own. NOT ON A
-  // MODEL AN ANNOUNCED REQUEST HAS FAILED ON, such as a person's Stop hook, which runs
-  // before the prompt's answer: the extraction's is never announced. One announced under
-  // a name that counted, each model Qwen Code has counted for, lacks may be any of them.
+  // key, so its refusal counts too; a 403 may be one request's own. NOT ON A MODEL AN
+  // ANNOUNCED REQUEST HAS FAILED ON, such as a person's Stop hook's: the extraction's is
+  // never announced. One announced under a name that counted, each model Qwen Code has
+  // counted for, lacks may be any of them.
   unsigned(failure, counted) {
-    const seconds = [this.second, secondModel()].filter(Boolean)
-    const asked = seconds.length === 0 ? failure.model === this.mainModel
-      : seconds.some((one) => one === failure.model || String(one).endsWith(`:${failure.model}`))
+    const named = [this.second, secondModel()].filter((one) => typeof one === "string")
+      .flatMap((one) => [one, one.slice(one.indexOf(":") + 1).trim()])
+    const seconds = counted.filter((model) => named.includes(model))
+    const asked = seconds.length > 0 ? seconds.includes(failure.model) : failure.model === this.mainModel
     return failure.kind === "401" && asked &&
       ![...this.failedOn].some((model) => model === failure.model || !counted.includes(model))
   }
@@ -1216,7 +1219,7 @@ class Host {
       if (life.outcome === "error") this.failedOn.add(life.model)
       if (life.subagentId !== undefined) return
       this.mainEnd = Number(life.endedAt)
-      this.mainModel = life.model
+      if (life.promptId !== "prompt_hook") this.mainModel = life.model
     }
   }
 
@@ -2558,10 +2561,11 @@ function defaultsEnv(config) {
 }
 
 // secondModel is the model a person's settings name for Qwen Code to call beside the
-// run's own (`fastModel`), alone or behind its protocol (`openai:name`), the highest file
-// that sets it deciding.
+// run's own (`fastModel`), the highest file that sets it deciding: its name, alone or
+// behind its protocol (`openai:name`), without the address its menu writes past a NUL.
 function secondModel() {
-  return settingsFiles().map((file) => readSettings(file)?.fastModel).findLast((one) => one !== undefined)
+  const set = settingsFiles().map((file) => readSettings(file)?.fastModel).findLast((one) => one !== undefined)
+  return typeof set === "string" ? set.split("\0")[0].trim() : set
 }
 
 // refusal is a refused request (countRequests) in the words of the run's log.

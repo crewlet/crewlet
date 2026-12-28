@@ -15,8 +15,10 @@ import (
 // the harness counts by model, time and status.
 func (c *check) saysWhoRefusedItsMemory(t *testing.T, f *fact) {
 	refuses, box := newEndpoint(t), c.box(t)
-	settings, err := json.Marshal(map[string]any{"fastModel": "other-model", "modelProviders": map[string]any{"openai": []map[string]any{
-		{"id": "other-model", "baseUrl": refuses.URL + "/v1", "envKey": "OTHER_KEY"}}}})
+	settings, err := json.Marshal(map[string]any{
+		"fastModel": "openai:other-model\x00" + refuses.URL + "/v1", // as its own menu writes one
+		"modelProviders": map[string]any{"openai": []map[string]any{
+			{"id": "other-model", "baseUrl": refuses.URL + "/v1", "envKey": "OTHER_KEY"}}}})
 	if err != nil {
 		t.Fatal(err)
 	}

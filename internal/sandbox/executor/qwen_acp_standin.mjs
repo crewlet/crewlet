@@ -121,8 +121,9 @@
 //                     the prompt's answer), a request of agent's started or
 //                     ended (phase) under its id, as a session/update's
 //                     executionLifecycle, as 0.28.4 sends its dream's and skill
-//                     review's, its end's outcome `success` unless given and its
-//                     model as below, none for "unnamed"; each
+//                     review's, its end's outcome `success` unless given, its
+//                     model as below, none for "unnamed", and its promptId
+//                     prompt; each
 //                     logged as {memory, phase} when sent; a step naming a file
 //                     under the memory's directory writes content there
 //                     instead, as a rewrite of a note does, which Qwen Code
@@ -539,7 +540,7 @@ function memoryStep(step) {
   }
   log({ memory: step.id, phase: step.phase })
   update({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "" }, _meta: { executionLifecycle: {
-    v: 1, kind: "request", executionId: step.id, subagentId: step.agent || undefined,
+    v: 1, kind: "request", executionId: step.id, promptId: step.prompt, subagentId: step.agent || undefined,
     model: step.model === "unnamed" ? undefined : step.model ?? "stub-model", phase: step.phase, ...(step.phase === "ended" ? { endedAt: Date.now(), outcome: step.outcome ?? "success" } : {}) } } })
 }
 

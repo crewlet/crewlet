@@ -1312,6 +1312,9 @@ type qwenMemoryStep struct {
 	Agent string `json:"agent"`
 	Phase string `json:"phase"`
 
+	// Prompt is the request's promptId, "prompt_hook" for a hook's.
+	Prompt string `json:"prompt,omitempty"`
+
 	// Outcome is an end's, `success` for "".
 	Outcome string `json:"outcome,omitempty"`
 
@@ -1613,8 +1616,8 @@ func TestAQwenRunWaitsForItsMemorysExtraction(t *testing.T) {
 	// hook is a Stop hook's request of a model, which failed before the prompt's answer:
 	// announced under named, counted under model.
 	hook := func(named, model, status string) []qwenMemoryStep {
-		return []qwenMemoryStep{{When: "turn", ID: "h1", Model: named, Phase: "started"},
-			{When: "turn", ID: "h1", Model: named, Phase: "ended", Outcome: "error"}, {When: "turn", Failed: 1, Status: status, Model: model}}
+		return []qwenMemoryStep{{When: "turn", ID: "h1", Prompt: "prompt_hook", Model: named, Phase: "started"},
+			{When: "turn", ID: "h1", Prompt: "prompt_hook", Model: named, Phase: "ended", Outcome: "error"}, {When: "turn", Failed: 1, Status: status, Model: model}}
 	}
 	refusedToo := qwenMemoryStep{Ms: 300, Failed: 1, Status: "401"}
 	for name, tc := range map[string]struct {
@@ -1664,8 +1667,14 @@ func TestAQwenRunWaitsForItsMemorysExtraction(t *testing.T) {
 		"slow, a hook's refused, its model respelt":         {home: second, steps: append(hook("openai:other", "other", "401"), slow), sent: 4, ended: "done"},
 		"slow, a hook's second model refused":               {home: second, steps: append(hook("other", "other", "401"), slow), sent: 4, ended: "done"},
 		"slow, its recall failed before the answer":         {steps: []qwenMemoryStep{{When: "turn", Failed: 1}, slow}, sent: 2, ended: "done"},
-		"slow, the run's own model refused beside a second": {home: second, steps: []qwenMemoryStep{refusedToo, slow}, sent: 2, ended: "done"},
-		"refused as a hook's was":                           {steps: append(hook("", "", "401"), refusedToo, never), sent: 4, ended: "done", said: "was refused (401)"},
+		"slow, the run's own model refused beside a second": {home: second, steps: []qwenMemoryStep{{Ms: 300, Ended: 1, Model: "other"}, refusedToo, slow}, sent: 3, ended: "done"},
+		"its key refused, no row for the second":            {home: second, steps: []qwenMemoryStep{refusedToo, never}, sent: 1, ended: "done", said: `the model "stub-model" was refused (401)`},
+		"its key refused, the second as Qwen Code's menu writes it": {home: `{"fastModel":"openai:other\u0000https://example.com/v1"}`,
+			steps: []qwenMemoryStep{{Ms: 300, Failed: 1, Status: "401", Model: "other"}, never}, sent: 1, ended: "done", said: `the model "other" was refused (401)`},
+		"refused before the answer, a hook's own model answered": {steps: []qwenMemoryStep{{When: "turn", ID: "h1", Prompt: "prompt_hook", Model: "hook", Phase: "started"},
+			{When: "turn", ID: "h1", Prompt: "prompt_hook", Model: "hook", Phase: "ended"}, {When: "turn", Failed: 1, Status: "401"}, never},
+			sent: 3, ended: "done", said: "was refused (401)"},
+		"refused as a hook's was": {steps: append(hook("", "", "401"), refusedToo, never), sent: 4, ended: "done", said: "was refused (401)"},
 		"refused as a hook's was, with a second model": {home: second, steps: append(hook("", "", "401"), refusedToo, never),
 			config: limited, sent: 4, ended: "cut"},
 		"slow, a title refused, the settings gone since": {home: second, steps: []qwenMemoryStep{{When: "turn", File: "../home/.qwen/settings.json"},
