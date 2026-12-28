@@ -282,6 +282,42 @@ func TestBudgetsShowListsEveryWindowOfEachScope(t *testing.T) {
 	}
 }
 
+// WHAT THE CHECKS OF EMAIL SPENT IS SHOWN with the half of it that writers nobody has answered
+// yet may use, since that half is what has their emails wait. A company whose checks neither
+// spent anything nor have a ceiling has no such rows.
+//
+// Mutation: print the rows of a company without email, or leave out the half.
+func TestBudgetsShowListsWhatTheChecksOfEmailSpent(t *testing.T) {
+	t.Parallel()
+	const day = `{"period":"day","window":"2026-08-01","resets_at":"2026-08-01T22:00:00Z",`
+	node := newFakeNode(t)
+	cfg := bootstrapForNode(t, node)
+	for checks, want := range map[string][2]string{
+		`{"windows":[` + day + `"used":1200,"limit":10000,"state":"ok"}],"new_writers":[` + day +
+			`"used":5000,"limit":5000,"refused_at":"2026-08-01T00:05:00Z","state":"refusing"}]}`: {
+			"email_checks day 2026-08-01 1200 10000 ok 2026-08-01T22:00:00Z -",
+			"email_checks_new day 2026-08-01 5000 5000 refusing 2026-08-01T22:00:00Z 2026-08-01T00:05:00Z"},
+		`{"windows":[` + day + `"used":0,"state":"ok"}],"new_writers":[` + day + `"used":0,"state":"ok"}]}`: {},
+		`{"windows":[],"new_writers":[]}`: {},
+	} {
+		node.budgets = []byte(`{"durable":true,"timezone":"Europe/Berlin","near_fraction":0.9,"org":{"windows":[]},"seats":[],"email_checks":` +
+			checks + `}`)
+		out, _, err := cli(t, "budgets", "show", "-config", cfg)
+		if err != nil {
+			t.Fatalf("budgets show: %v", err)
+		}
+		for i, scope := range []string{"email_checks", "email_checks_new"} {
+			got := ""
+			if rows := rowsFor(out, scope); len(rows) > 0 {
+				got = strings.Join(rows[0], " ")
+			}
+			if got != want[i] {
+				t.Errorf("of %s the row of %s is %q, want %q", checks, scope, got, want[i])
+			}
+		}
+	}
+}
+
 // A REFUSING WINDOW SAYS SO. The state is the engine's word and the refusal
 // stamp is the gate's record of when it said no, and the table prints both:
 // USED against LIMIT is a figure, and a reader should not have to work out

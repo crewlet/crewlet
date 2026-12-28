@@ -51,6 +51,7 @@ func (s Sources) budgets(ctx context.Context, _ Params) (any, error) {
 		"org":           map[string]any{"windows": []types.BudgetWindow{}},
 		"seats":         []any{},
 		"assistant":     map[string]any{"counted": false, "windows": []types.BudgetWindow{}},
+		"email_checks":  map[string]any{"windows": []types.BudgetWindow{}, "new_writers": []types.BudgetWindow{}},
 	}
 	company, roster := s.Company()
 	if company == nil {
@@ -113,6 +114,15 @@ func (s Sources) budgets(ctx context.Context, _ Params) (any, error) {
 	out["assistant"] = map[string]any{
 		"counted": counted,
 		"windows": engine.BudgetWindows(caps, mine),
+	}
+
+	// WHAT THE CHECKS OF AGENTS' EMAIL SPENT, against their own ceiling, and the
+	// part of it spent on writers no agent has answered yet, against the half
+	// that has their emails wait ([engine.EmailCheckCaps]).
+	checks, newWriters := engine.EmailCheckCaps(company)
+	out["email_checks"] = map[string]any{
+		"windows":     engine.BudgetWindows(checks, read(coord.EmailChecksScope)),
+		"new_writers": engine.BudgetWindows(newWriters, read(coord.EmailChecksNewScope)),
 	}
 	return out, nil
 }

@@ -124,6 +124,8 @@ func (t *talk) broke(ctx context.Context, err error) error {
 		return t.bye("4.5.2", "This line is too long")
 	case errors.Is(err, errBareLF):
 		return t.bye("4.5.2", "A line ends in CR and LF")
+	case errors.Is(err, errWordless):
+		return t.bye("4.5.2", "Too much of TLS came without a word of SMTP")
 	}
 	return errGone
 }
@@ -182,7 +184,7 @@ func (t *talk) alone(ctx context.Context, word string) error {
 	case "RSET":
 		// Postfix asks with it whether a connection can carry one more message, and opens a
 		// new one where it cannot. At MAIL it would put that message off for minutes.
-		if t.mails == maxMails && !t.open {
+		if t.mails == MaxMails && !t.open {
 			return t.enough()
 		}
 		t.reset()
@@ -204,7 +206,7 @@ func (t *talk) reset() {
 // hello answers EHLO and HELO, which forget the message under way too (RFC 5321
 // section 4.1.4). To say it twice brings nothing nearer.
 func (t *talk) hello(word, name string) error {
-	if name == "" || len(name) > maxHelo || strings.Contains(name, " ") {
+	if name == "" || len(name) > MaxHelo || strings.Contains(name, " ") {
 		return t.aside(501, "", word+" takes the name of your server, which is one word")
 	}
 	if t.envelope.Helo != "" {
@@ -240,12 +242,13 @@ func (t *talk) startTLS(ctx context.Context) error {
 	if err := t.say(220, "2.0.0", "Go ahead"); err != nil {
 		return err
 	}
-	conn := tls.Server(timed{t.wire.raw}, t.server.TLS)
+	under := &scant{timed: timed{t.wire.raw}, left: maxWordless}
+	conn := tls.Server(under, t.server.TLS)
 	t.wire.readUntil(time.Now().Add(commandTime)) // the answer gave the writes theirs
 	if err := conn.HandshakeContext(ctx); err != nil {
 		return errNoTLS
 	}
-	t.wire.encrypt(conn)
+	t.wire.encrypt(worded{Conn: conn, under: under})
 	state := conn.ConnectionState()
 	t.reset()
 	t.envelope.Helo = ""
@@ -291,7 +294,7 @@ func (t *talk) mail(ctx context.Context, rest string) error {
 			return t.aside(a.Code, a.Enhanced, a.Text)
 		}
 	}
-	if t.mails++; t.mails > maxMails {
+	if t.mails++; t.mails > MaxMails {
 		return t.enough()
 	}
 	t.envelope.From = from
@@ -344,7 +347,7 @@ func (t *talk) rcpt(ctx context.Context, rest string) error {
 	switch t.rcpts++; {
 	case t.rcpts > maxAnswered:
 		return t.bye("4.5.3", "Far too many recipients")
-	case t.rcpts > maxAsked:
+	case t.rcpts > MaxRecipients:
 		return t.say(452, "4.5.3", "Too many recipients, send the rest in another message")
 	case slices.ContainsFunc(t.envelope.To, func(taken mailtext.Address) bool { return taken.Key() == to.Key() }):
 		return t.say(yes, "2.1.5", "This recipient is taken already")

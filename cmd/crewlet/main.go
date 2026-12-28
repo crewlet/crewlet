@@ -373,7 +373,8 @@ Usage:
                               long a room keeps them
   crewlet email <cmd>         Your agents' email: status says whether there is any
                               and why not, stop stops it on every server at once,
-                              resume lifts that stop
+                              resume lifts that stop, eval tries the two models
+                              that check it on invented emails
   crewlet secrets <cmd>       Read and rotate the encrypted secret store
   crewlet config <cmd>        Import, inspect and activate company revisions
   crewlet module <cmd>        Install integrations from outside the engine, and
@@ -398,8 +399,8 @@ Usage:
                               runs as a child process
   crewlet module-worker       Not for people: the process the engine runs a module's
                               program in
-  crewlet email-worker        Not for people: the walled-off process that opens an
-                              email for the engine, or takes one to another mail server
+  crewlet email-worker        Not for people: the walled-off process that takes emails in
+                              for the engine, opens one, or takes one to another mail server
   crewlet github <cmd>        Report a GitHub deployment's seat accounts and hook it
   crewlet jira <cmd>          Report a Jira instance's seat accounts and projects
   crewlet slack <cmd>         Retired: each agent's Slack app is the reconcile loop's
