@@ -285,7 +285,7 @@ func TestTheJobStandsAboveTheEmail(t *testing.T) {
 	of := func(who email.Who) string {
 		m := mail(t)
 		m.Party.Who, m.Party.Seat, m.AnswerBy = who, "Bills", time.Time{}
-		r := emailwake.Of(m, "Your job with each email of this system: pay it.", "")
+		r := asked(m, "Your job with each email of this system: pay it.", "")
 		r.Task = job
 		return told(t, r)
 	}
