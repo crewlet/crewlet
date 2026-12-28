@@ -10,7 +10,7 @@ import (
 	"github.com/crewlet/crewlet/internal/coord"
 )
 
-// ---- the chat thread-follows -------------------------------------------- //
+// ---- who is in which conversation --------------------------------------- //
 
 // follow records reason whatever is held: the store ranks nothing, so the
 // cases here are about what it does with a choice, not about which is right.
@@ -32,16 +32,17 @@ func overwrite(reason string) func(string, bool) string {
 
 func (h *fleetHarness) following(backend, handle, channel, thread string) (string, bool) {
 	h.t.Helper()
-	reason, ok, err := h.f.Following(h.ctx, backend, handle, channel, thread, h.now())
+	held, err := h.f.Followers(h.ctx, backend, channel, thread, h.now())
 	if err != nil {
-		h.t.Fatalf("Following(%s/%s/%s): %v", backend, handle, thread, err)
+		h.t.Fatalf("Followers(%s/%s/%s): %v", backend, channel, thread, err)
 	}
+	reason, ok := held[handle]
 	return reason, ok
 }
 
 var followCases = []fleetCase{{
-	// THE REASON THIS IS COMPANY-WIDE. An inbound chat message is claimed
-	// and parsed by ONE node of the fleet, and the next reply in the same
+	// THE REASON THIS IS COMPANY-WIDE. An inbound delivery is claimed and
+	// parsed by ONE node of the fleet, and the next one of the same
 	// thread by whichever node wins that time — so a follow only one node
 	// can see is a thread reply that reaches its seat by chance.
 	name: "a follow one caller records is visible to every other",
@@ -161,7 +162,7 @@ var followCases = []fleetCase{{
 		}
 	},
 }, {
-	// A KEY IS A SUBJECT TOKEN PATH, and a chat backend's ids are not this
+	// A KEY IS A SUBJECT TOKEN PATH, and an app's ids are not this
 	// engine's to promise about. A separator inside a segment must not be
 	// able to compose the key some other segmentation would.
 	name: "a separator inside a segment does not collide with another key",
@@ -188,19 +189,6 @@ var followCases = []fleetCase{{
 				h.t.Errorf("a follow with backend=%q handle=%q thread=%q was accepted",
 					missing.backend, missing.handle, missing.thread)
 			}
-		}
-	},
-}, {
-	// A read with an incomplete identity is NOT an error: it is the
-	// ordinary shape of a top-level message, where there is no thread.
-	name: "reading with no thread reports not following rather than failing",
-	fn: func(h *fleetHarness) {
-		reason, ok, err := h.f.Following(h.ctx, "slack", "agent-swe", "C1", "", h.now())
-		if err != nil {
-			h.t.Fatalf("Following with no thread: %v", err)
-		}
-		if ok || reason != "" {
-			h.t.Fatal("a message with no thread read as a followed thread")
 		}
 	},
 }, {
@@ -263,12 +251,6 @@ var followCases = []fleetCase{{
 			}
 			if got := slices.Sorted(maps.Keys(all)); !slices.Equal(got, want) {
 				h.t.Errorf("at %s the followers are %v, want %v", at, got, want)
-			}
-			for _, seat := range []string{"always", "later", "week"} {
-				_, ok, err := h.f.Following(h.ctx, "tracker", seat, "item", "7", at)
-				if err != nil || ok != slices.Contains(want, seat) {
-					h.t.Errorf("at %s %s follows: %v, %v", at, seat, ok, err)
-				}
 			}
 		}
 		follow("week", day(0), day(7))

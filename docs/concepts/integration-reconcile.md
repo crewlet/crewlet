@@ -92,9 +92,9 @@ A module's webhook heals where its program registers it, the company's and each 
 
 Where a person made an agent's account, its webhook goes before the pass forgets what the agent signs in with: once the agent is turned off, leaves the company, or you disconnect. The program is asked for it once. A webhook the app won't let go keeps none of that from happening: it is a `registration_orphaned` note for a week, and at a disconnect, which leaves no row to say it on, a line in the node's log (`seat_access_left_at_vendor`).
 
-So the address is **recorded and compared**. Every pass stamps the base it ran against onto the surface's status row, and a surface no pass converges is stamped when its setup form is saved. A row whose recorded address is not the one in force is an **ingress fault**: the card reads *Action needed*, the surface carries an `address moved` badge, and the note names both addresses, because the fix is to replace one with the other at the app.
+So the address is **recorded and compared**. A pass that registers the hook stamps the base it ran against onto the surface's status row, and an address that a person pasted is stamped when the setup form is saved. A row whose recorded address is not the one in force is an **ingress fault**: the card reads *Action needed*, the surface carries an `address moved` badge, and the note names both addresses, because the fix is to replace one with the other at the app.
 
-It clears itself: a surface with a pass is re-stamped on the next tick. A surface with no recorded address reports `null` rather than `false` ("nothing here can say" is not "the address moved"), so a fresh company does not open with a warning on every card.
+It clears itself where a pass registers the hook, which is re-stamped on the next tick, and on the next save of the form where a person pasted it. A surface with no recorded address reports `null` rather than `false` ("nothing here can say" is not "the address moved"), so a fresh company does not open with a warning on every card.
 
 ---
 
