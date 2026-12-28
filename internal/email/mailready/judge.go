@@ -198,6 +198,10 @@ func (j judge) lead(ctx context.Context, test string) (at []netip.Addr, settled 
 	return nil, &said
 }
 
+// behindAProxy is for whoever has made the very entry that is asked for. Some providers of DNS
+// put a proxy for web pages before each address by themselves, which takes no email.
+const behindAProxy = "If it is there already, a proxy hides it, such as Cloudflare's: turn that off for this name."
+
 // a is whether the mail server's name leads to where the company's email is sent from.
 func (j judge) a(ctx context.Context) coord.MailTest {
 	at, settled := j.lead(ctx, TestA)
@@ -214,7 +218,7 @@ func (j judge) a(ctx context.Context) coord.MailTest {
 			"address it sends from.", j.Server, said(at))
 	case len(ours) == 0:
 		return no(TestA, "%s points to %s, and your agents' email is sent from %s. Large mail servers want the two to be "+
-			"one. Put this in its place: %s", j.Server, said(at), said(j.Addresses), j.enter(TestA))
+			"one. Put this in its place: %s. %s", j.Server, said(at), said(j.Addresses), j.enter(TestA), behindAProxy)
 	default:
 		return yes(TestA, "%s points to %s.", j.Server, said(ours))
 	}
@@ -239,7 +243,7 @@ func Here(ctx context.Context, w Want, dns mailproof.Resolver) coord.MailTest {
 			"public address, and no mail server outside has told it which one it is seen at.", j.Server, said(at))
 	case len(ours) == 0:
 		return no(TestA, "%s points to %s, and this server is %s, so it takes no email and is asked for nothing else. If it "+
-			"is to be the mail server, put this in its place: %s", j.Server, said(at), said(j.Addresses), j.enter(TestA))
+			"is to be the mail server, put this in its place: %s. %s", j.Server, said(at), said(j.Addresses), j.enter(TestA), behindAProxy)
 	default:
 		return yes(TestA, "%s points to this server, %s.", j.Server, said(ours))
 	}
