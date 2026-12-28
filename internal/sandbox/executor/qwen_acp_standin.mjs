@@ -115,7 +115,10 @@
 //                     before its reply;
 //                     cancelQuiet, a task's cancel told of in no turn, the
 //                     session beaten at rest at once ("together", in the
-//                     answer's own write, so the helper reads both at once)
+//                     answer's own write, so the helper reads both at once);
+//                     cancelEnds, how the turn telling of a cancel ends
+//                     (end_turn where unset), and cancelDrains, a person's
+//                     note going into that turn, which answers it
 //   QWEN_FAKE_MEMORY  memory's own agents at work past the turn, as JSON: each
 //                     step, after ms from the one before it (the first from
 //                     the prompt's answer), a request of agent's started or
@@ -149,7 +152,7 @@
 // for (acp-notice-refused.jsonl). A prompt after the brief's is a turn of its
 // own, its request started under the prompt's id and answered with one reply; a
 // task's cancel is answered as 0.28.4 answers one, and a turn telling of it
-// follows. A NOTICE'S TURN REFUSED is handled as 0.28.4 handled one on the
+// follows, its request answered with words of its own. A NOTICE'S TURN REFUSED is handled as 0.28.4 handled one on the
 // build VM (acp-notice-refused.jsonl): asked again under the same turn id
 // after the capture's gaps between its refused asks, then retained with the
 // capture's message, its hold beaten on, until a prompt's turn ends, when it
@@ -287,6 +290,12 @@ function hookRan(agentId) {
 // the turn open (QWEN_FAKE_TURN_MARK), asks until it is handed a note, records
 // it and tells of the block.
 async function drainKept() {
+  if (await drained()) return blockSay()
+}
+
+// drained is such a turn's ask for a note, and whether it was handed one: it marks
+// the turn open for the bridge (QWEN_FAKE_TURN_MARK), asks until then, and records it.
+async function drained() {
   if (env.QWEN_FAKE_TURN_MARK) fs.writeFileSync(env.QWEN_FAKE_TURN_MARK, "")
   for (let tries = 0; tries < 200; tries++) {
     const { m } = await ask("craft/drainMidTurnQueue", { sessionId: session, todoStopGuardWatchQueuedPrompt: true })
@@ -294,11 +303,13 @@ async function drainKept() {
     if (notes.length > 0) {
       log({ drain: notes })
       record(notes)
-      return blockSay()
+      return true
     }
     await new Promise((resolve) => setTimeout(resolve, 50))
   }
+  return false
 }
+
 // notices is the notification hold of each notice not yet told, busy whether a
 // cron turn holds the session.
 const notices = new Set()
@@ -552,9 +563,10 @@ function beat(before) {
 }
 
 // notify opens a notification turn telling of about, and runs it whole once
-// accepted; one refused is asked again, and then retained, as 0.28.4 does. A
-// task's end is shown first (shown), but for a notice retained, asked anew.
-async function notify(turnId, about, text, shown = true) {
+// accepted, by work where given (cancelTurn); one refused is asked again, and then
+// retained, as 0.28.4 does. A task's end is shown first (shown), but for a notice
+// retained, asked anew.
+async function notify(turnId, about, text, shown = true, work = undefined) {
   const hold = about.taskId ?? turnId
   notices.add(hold)
   beat()
@@ -565,16 +577,33 @@ async function notify(turnId, about, text, shown = true) {
     if (told.m.result?.accepted !== false) break
     if (tries === retryGaps.length) {
       update(retained)
-      deferred.push(() => notify(turnId + "-again", about, text, false))
+      deferred.push(() => notify(turnId + "-again", about, text, false, work))
       return
     }
     await new Promise((resolve) => setTimeout(resolve, retryGaps[tries]))
   }
   notice(about, text)
-  usage()
-  send({ jsonrpc: "2.0", method: "_qwencode/end_turn", params: { sessionId: session, reason: "end_turn", turnId } })
+  let reason = "end_turn"
+  if (work) reason = await work(turnId)
+  else usage()
+  send({ jsonrpc: "2.0", method: "_qwencode/end_turn", params: { sessionId: session, reason, turnId } })
   notices.delete(hold)
   beat()
+}
+
+// cancelTurn is the turn turnId, which tells of about's cancel, as the model answers
+// it: a request and its words, in the capture's order (acp-notice-refused.jsonl), and
+// once more where a person's note goes into it. It answers how the turn ends.
+async function cancelTurn(turnId, about) {
+  const says = (text) => {
+    request(turnId, "started")
+    request(turnId, "ended")
+    notice(about, text, "background_notification_response")
+    usage()
+  }
+  says("CANCEL-HEARD")
+  if (background?.cancelDrains && (await drained())) says("NOTE-HEARD")
+  return background?.cancelEnds ?? "end_turn"
 }
 
 // held answers a held run's prompt after the brief: its turn, with the fold
@@ -830,8 +859,9 @@ process.stdin.on("data", (chunk) => {
         }
         const agent = m.params?.taskKind === "agent"
         const call = agent ? String(m.params.taskId).replace(/^general-purpose-/, "") : undefined
-        notify(`${session}########cancel-${m.params?.taskId}`, { kind: m.params?.taskKind, toolUseId: call,
-          taskId: m.params?.taskId, status: "cancelled" }, agent ? "Background agent was cancelled." : "Shell command was cancelled.")
+        const about = { kind: m.params?.taskKind, toolUseId: call, taskId: m.params?.taskId, status: "cancelled" }
+        notify(`${session}########cancel-${m.params?.taskId}`, about,
+          agent ? "Background agent was cancelled." : "Shell command was cancelled.", true, (turnId) => cancelTurn(turnId, about))
         break
       }
       case "session/cancel":

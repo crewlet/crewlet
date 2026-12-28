@@ -138,8 +138,6 @@ func TestAnAgentsIdentityAnswersTheEnginesRefusals(t *testing.T) {
 		code int
 		said string
 	}{
-		{&setupapi.AccessRefusal{Status: http.StatusBadRequest, Reason: "not a key", Remedy: "choose the file"},
-			http.StatusBadRequest, "not a key"},
 		{setupapi.ErrAgentOff, http.StatusConflict, ""},
 		{setupapi.ErrAccessSyncInFlight, http.StatusConflict, ""},
 		{setupapi.ErrNoIdentity, http.StatusNotFound, ""},

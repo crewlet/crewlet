@@ -169,7 +169,7 @@ func kimiShell(t *testing.T) (*exec.Cmd, chan struct{}) {
 // Mutations: name it otherwise, or leave the steps out: red.
 func TestACappedHeldKimiRunSaysWhatItsCapLeaves(t *testing.T) {
 	t.Parallel()
-	shell, ended := kimiShell(t)
+	shell, _ := kimiShell(t)
 	helper, log := holdHelper(t, `{"do":"end","why":"chosen"}`)
 	records := kimiHeldRecords(shell.Process.Pid)
 	step := `{"type":"context.append_loop_event","agentId":"main","event":{"type":"step.begin","uuid":"s%d","turnId":"0","step":%d},"time":1}` + "\n"
@@ -183,9 +183,6 @@ func TestACappedHeldKimiRunSaysWhatItsCapLeaves(t *testing.T) {
 	cmd, stdout := kimiDriverRun(t, probe, "")
 	if code := kimiDriverEnds(t, cmd); code != 0 {
 		t.Fatalf("the driver exited %d, want 0:\n%s\n%s", code, stdout, probe.stderr.String())
-	}
-	if strings.Contains(stdout.String(), `"type":"`+kimiShellStopped+`"`) {
-		<-ended
 	}
 	_, lines := holdHeard(t, log)
 	var first map[string]any
@@ -205,12 +202,12 @@ func TestACappedHeldKimiRunSaysWhatItsCapLeaves(t *testing.T) {
 // the engine's note goes to `/prompts`, never `/steer`, under the run's own
 // hold id, and is told delivered as its turn steps in the main agent's record
 // and heard as it ends. Told to end, it stops the sub-agent by a `:cancel`
-// naming its agent, never the main agent's turn, kills the shell's group and
-// names it, and ends once the turn Kimi opens to tell of the stop is over.
+// naming its agent, never the main agent's turn, leaves the shell to Kimi's own
+// end, and ends once the turn Kimi opens to tell of the stop is over.
 //
 // Mutations: steer the note; post it without what the run is refused; tell it
 // delivered off the post; cancel the session's turn, or the sub-agent by its task
-// id; leave the shell running; end the run before Kimi's own turn is read over.
+// id; end the shell, or wait for it; end the run before Kimi's own turn is read over.
 func TestAHeldKimiRunAsksTheEngineAndEndsOnItsWord(t *testing.T) {
 	t.Parallel()
 	shell, ended := kimiShell(t)
@@ -249,10 +246,13 @@ func TestAHeldKimiRunAsksTheEngineAndEndsOnItsWord(t *testing.T) {
 		t.Errorf("calls:\n%s\nwant the session looked at again after the stop, for the turn Kimi opens on it",
 			strings.Join(probe.calls, "\n"))
 	}
-	if !strings.Contains(stdout.String(), `{"type":"`+kimiShellStopped+`","task":"bash-pjx2t8hn","command":"make soak"}`) {
-		t.Errorf("the stream does not name the shell stopped:\n%s", stdout)
-	} else {
-		<-ended
+	select {
+	case <-ended:
+		t.Error("the driver ended the shell the run left, which Kimi tells its agent of in a turn")
+	default:
+		if strings.Contains(stdout.String(), `"type":"`+kimiShellStopped+`"`) {
+			t.Errorf("the stream says the driver ended the shell the run left:\n%s", stdout)
+		}
 	}
 	started, lines := holdHeard(t, log)
 	wantArgs := []any{"-adapter", "hold-stdio", "-hold-env", holdEnv, "-tries", tries, "-tells"}
@@ -280,6 +280,168 @@ func TestAHeldKimiRunAsksTheEngineAndEndsOnItsWord(t *testing.T) {
 	if want := []any{map[string]any{"given": true}, map[string]any{"delivered": 1.0}}; !reflect.DeepEqual(answers, want) &&
 		!reflect.DeepEqual(answers, []any{want[1], want[0]}) {
 		t.Errorf("it told the helper %v, want %v", answers, want)
+	}
+}
+
+// kimiStarted is at as Kimi dates a turn's start.
+func kimiStarted(at time.Time) string { return at.UTC().Format("2006-01-02T15:04:05.000Z") }
+
+// kimiTurnEvents is the events of the main agent's turn id, begun at started and
+// opened by the item opener: a message of words, then its end with outcome.
+func kimiTurnEvents(id string, started time.Time, opener, words, outcome string) []string {
+	const of = `,"session_id":"session_probe","agent_id":"main"}`
+	return []string{
+		`{"type":"turn.started","turn":{"turn_id":"` + id + `","kind":"agent","status":"running","started_at":"` + kimiStarted(started) +
+			`","steps":[]}` + of,
+		`{"type":"item.ended","turn_id":"` + id + `","item":` + opener + of,
+		`{"type":"item.ended","turn_id":"` + id + `","item":{"type":"assistant_message","item_id":"` + id +
+			`:0","step_index":1,"status":"ended","outcome":"completed","text":"` + words + `"}` + of,
+		`{"type":"turn.ended","turn":{"turn_id":"` + id + `","kind":"agent","status":"ended","outcome":"` + outcome + `"}` + of,
+	}
+}
+
+// What opens a turn: the run's brief, a person's note, Kimi's notice of a sub-agent's
+// end and a cron job's fire (2.7.2's and 2.11.1's items, measured).
+const (
+	kimiOpenedByBrief  = `{"type":"user_message","item_id":"crewlet-brief-x","placement":"opener","origin":{"kind":"user"},"text":"Fix the flake."}`
+	kimiOpenedByNote   = `{"type":"user_message","item_id":"crewlet-note-inbox1","placement":"opener","origin":{"kind":"user"},"text":"ship it"}`
+	kimiOpenedByNotice = `{"type":"notification","item_id":"task:agent-l90zd02w:failed","title":"Background agent failed"}`
+	kimiOpenedByCron   = `{"type":"user_message","item_id":"msg_01MAYZ5SFDE14R30511DA2GRJA","placement":"opener","origin":{"kind":"cron"},"text":"tick"}`
+)
+
+// A KIMI RUN THE ENGINE ENDED IS AS ITS AGENT LEFT IT: a turn Kimi opens itself after
+// that, to tell of the sub-agent the end stopped or on a cron job's fire, is none of the
+// run's work, so its words are not the run's answer and its failure not the run's. A
+// person's note's turn is the run's work as before, and so is one begun before the end.
+//
+// Mutations, each red: say no end on the stream, or date it at 0; judge the run by its
+// last turn whoever opened it, or by none begun after the end; go by who opened a turn
+// alone, or by when it began alone, in the driver or in the decoder.
+func TestAKimiRunTheEngineEndedIsAsItsAgentLeftIt(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name, opener string
+		// before has the turn begin before the engine's end, not after.
+		before bool
+		text   string
+	}{
+		{"a turn on what the end stopped", kimiOpenedByNotice, false, "LEAVE IT"},
+		{"a cron job's fire", kimiOpenedByCron, false, "LEAVE IT"},
+		{"a person's note", kimiOpenedByNote, false, "OTHER WORDS"},
+		{"a turn begun before the end", kimiOpenedByNotice, true, "OTHER WORDS"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			shell, _ := kimiShell(t)
+			helper, _ := holdHelper(t, `{"do":"end","why":"chosen"}`)
+			listed := func(id, opener, outcome string, started time.Time) map[string]any {
+				return map[string]any{"turn_id": id, "started_at": kimiStarted(started), "outcome": outcome,
+					"items": []json.RawMessage{json.RawMessage(opener)}, "steps": []any{map[string]any{"index": 1}}}
+			}
+			begun := time.Now()
+			probe := &kimiProbe{t: t, idle: make(chan struct{}, 64), grows: []map[string]string{kimiHeldRecords(shell.Process.Pid)},
+				early: []map[string]any{kimiNote(1, "inbox1", "ship it")}, lastFailed: true,
+				events: kimiTurnEvents("t_1", begun, kimiOpenedByBrief, "LEAVE IT", "completed"),
+				turns:  []map[string]any{listed("t_1", kimiOpenedByBrief, "completed", begun)},
+				hold: map[string]any{"url": "https://engine.example.com/mcp/t/hold", "helper": helper,
+					"tries": filepath.Join(t.TempDir(), "tries")}}
+			probe.onCancel = func(string) {
+				<-probe.sent
+				started := begun
+				if !tc.before {
+					started = time.Now()
+				}
+				probe.mu.Lock()
+				probe.turns = append(probe.turns, listed("t_2", tc.opener, "failed", started))
+				tell := probe.tell
+				probe.mu.Unlock()
+				for _, event := range kimiTurnEvents("t_2", started, tc.opener, "OTHER WORDS", "failed") {
+					tell(event)
+				}
+				probe.grow(kimiStoppedRecords())
+			}
+			probe.idle <- struct{}{}
+			cmd, stdout := kimiDriverRun(t, probe, "")
+			code := kimiDriverEnds(t, cmd)
+			dec := &kimiEvents{}
+			if err := eachLine(strings.NewReader(stdout.String()), dec, maxLineBytes); err != nil {
+				t.Fatal(err)
+			}
+			res, asLeft := dec.Result(), tc.text == "LEAVE IT"
+			if res.Text != tc.text || res.Success != asLeft || (code == 0) != asLeft {
+				t.Errorf("the run exited %d with success %v (%s) and the answer %q, want %q and success %v:\n%s\n%s",
+					code, res.Success, res.Error, res.Text, tc.text, asLeft, stdout, &probe.stderr)
+			}
+		})
+	}
+}
+
+// A KIMI RUN'S RECORDED TURNS AFTER THE ENGINE'S END LEAVE ITS ANSWER ALONE
+// (bgtwo.stream.jsonl, the two turns Kimi opened on its sub-agents' ends made to say
+// other words, the last to fail): the first of them answers only a run that had said
+// nothing, and what follows a person's note steered into one answers the note. Nor is
+// a run stopped at its turn cap where that kept its main agent from hearing of what
+// the engine's end stopped.
+//
+// Mutations, each red: take each turn's words; take none, whatever the run had said; take
+// every such turn's of a run that had said nothing; go on leaving out a turn a note
+// joined; read the cap's end off the sub-agent it left unheard, whoever ended the run.
+func TestAKimiRunsRecordedTurnsAfterTheEnginesEndLeaveItsAnswerAlone(t *testing.T) {
+	t.Parallel()
+	const first, second, capped = `"t_07509cf28900"`, `"t_43a19444fc35"`, `"t_ef7b603ada92"`
+	lines := func(recording string) []string {
+		return strings.Split(strings.TrimSpace(string(kimiFixture(t, "2.7.2", "subagents/"+recording+".stream.jsonl"))), "\n")
+	}
+	recorded := lines("bgtwo")
+	for i, line := range recorded {
+		switch {
+		case strings.Contains(line, first):
+			recorded[i] = strings.Replace(line, `"text":"MAIN-DONE"`, `"text":"FIRST"`, 1)
+		case strings.Contains(line, second):
+			recorded[i] = strings.Replace(strings.Replace(line, `"text":"MAIN-DONE"`, `"text":"SECOND"`, 1),
+				`},"outcome":"completed","ended_at"`, `},"outcome":"failed","ended_at"`, 1)
+		}
+	}
+	// endedAs is a recording with the engine's end said as turn began, and the line it is.
+	endedAs := func(recorded []string, turn string) (ended []string, at int) {
+		at = slices.IndexFunc(recorded, func(l string) bool {
+			return strings.Contains(l, `"type":"turn.started"`) && strings.Contains(l, turn)
+		})
+		var opened kimiFrame
+		if at < 0 || json.Unmarshal([]byte(recorded[at]), &opened) != nil {
+			t.Fatalf("the recording holds no turn %s on a sub-agent's end", turn)
+		}
+		started, err := time.Parse(time.RFC3339, opened.Turn.StartedAt)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return slices.Insert(slices.Clone(recorded), at, fmt.Sprintf(`{"type":"%s","at":%d}`, kimiEngineEnd, started.UnixMilli())), at
+	}
+	ended, at := endedAs(recorded, first)
+	note := `{"type":"item.ended","turn_id":` + first + `,"item":` + kimiOpenedByNote + `}`
+	cut := lines("bgtwocapped")
+	cutEnded, _ := endedAs(cut, capped)
+	for _, tc := range []struct {
+		name    string
+		stream  []string
+		text    string
+		success bool
+	}{
+		{"as recorded", recorded, "SECOND", false},
+		{"ended by the engine", ended, "MAIN-DONE", true},
+		{"ended with nothing said", slices.DeleteFunc(slices.Clone(ended),
+			func(l string) bool { return strings.Contains(l, `"text":"MAIN-DONE"`) }), "FIRST", true},
+		{"ended, and a note steered in after", slices.Insert(slices.Clone(ended), at+3, note), "FIRST", true},
+		{"stopped at its turn cap, as recorded", cut, "MAIN-DONE", false},
+		{"ended, and at its turn cap after", cutEnded, "MAIN-DONE", true},
+	} {
+		dec := &kimiEvents{}
+		for _, line := range tc.stream {
+			dec.Line([]byte(line))
+		}
+		if res := dec.Result(); res.Text != tc.text || res.Success != tc.success {
+			t.Errorf("%s: the run answers %q, success %v (%s); want %q, %v", tc.name, res.Text, res.Success, res.Error, tc.text, tc.success)
+		}
 	}
 }
 

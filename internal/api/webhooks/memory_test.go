@@ -48,11 +48,15 @@ func robots(t *testing.T, file string) func(*webhooks.Options) {
 	return (&connections{made: map[string]*module.Definition{"robots": d}, places: map[string]string{"ana/agent.hook": "the-secret-of-anas-app"}}).option
 }
 
-// postRobots sends a delivery of it to Ana's address.
-func postRobots(t *testing.T, e *edge) *httptest.ResponseRecorder {
+// The part of the made-up module's file that says its app is asked to send a delivery again,
+// and one that says instead that the app gives up on an address.
+const missed, givesUp = "  missed: {by: program, horizon: 72h}\n", "  gives_up: {after: 5h, remedy: Switch it on again.}\n"
+
+// postRobots sends the delivery with this id to Ana's address.
+func postRobots(t *testing.T, e *edge, id string) *httptest.ResponseRecorder {
 	t.Helper()
 	body := []byte(`{"type": "comment", "text": "@ana look", "by": "u-x", "on": "7"}`)
-	return e.post(t, "/webhooks/robots/ana", body, map[string]string{"X-Robots-Delivery": "d-1",
+	return e.post(t, "/webhooks/robots/ana", body, map[string]string{"X-Robots-Delivery": id,
 		"X-Robots-Signature": "sha256=" + hexMAC("the-secret-of-anas-app", body)})
 }
 
@@ -61,12 +65,11 @@ func postRobots(t *testing.T, e *edge) *httptest.ResponseRecorder {
 // keeps its id, long past the claim's five minutes.
 func TestAModulesDeliverySentAgainDaysLaterIsADuplicate(t *testing.T) {
 	t.Parallel()
-	const missed = "  missed: {by: program, horizon: 72h}\n"
 	for keeps, taken := range map[string]int{missed: 1, "": 2} {
 		e, _, clock := rememberingEdge(t, robots(t, strings.Replace(moduletest.Apps(), missed, keeps, 1)))
 		for _, at := range []time.Time{pinned, pinned.Add(days3)} {
 			*clock = at
-			if code := postRobots(t, e).Code; code != http.StatusOK {
+			if code := postRobots(t, e, "d-1").Code; code != http.StatusOK {
 				t.Errorf("the delivery is answered %d", code)
 			}
 		}
@@ -85,7 +88,7 @@ func TestADeliveryAnotherRequestHoldsAndNobodyTookIsAnswered503(t *testing.T) {
 	if won, err := e.claims.Claim(t.Context(), key, coord.ClaimTTL); err != nil || !won {
 		t.Fatalf("the other request's claim: %v, %v", won, err)
 	}
-	res := postRobots(t, e)
+	res := postRobots(t, e, "d-1")
 	if res.Code != http.StatusServiceUnavailable || res.Header().Get("Retry-After") != "300" {
 		t.Fatalf("answered %d with Retry-After %q, want 503 and 300: %s",
 			res.Code, res.Header().Get("Retry-After"), res.Body)
@@ -93,26 +96,11 @@ func TestADeliveryAnotherRequestHoldsAndNobodyTookIsAnswered503(t *testing.T) {
 	if err := memory.RememberDelivery(t.Context(), key); err != nil {
 		t.Fatal(err)
 	}
-	if res := postRobots(t, e); res.Code != http.StatusOK {
+	if res := postRobots(t, e, "d-1"); res.Code != http.StatusOK {
 		t.Fatalf("once taken, it answered %d, want 200 duplicate", res.Code)
 	}
 	if e.published.count() != 0 {
 		t.Fatalf("%d deliveries were published by requests that did not hold the claim", e.published.count())
-	}
-}
-
-// A SLACK APP'S DELIVERY IS REMEMBERED, which is what tells an app taking
-// events from one whose events Slack switched off.
-func TestASlackAppsDeliveryIsRemembered(t *testing.T) {
-	t.Parallel()
-	e, memory, clock := rememberingEdge(t)
-	body := []byte(`{"type":"event_callback","event_id":"Ev1","event":{"type":"message"}}`)
-	if got := e.post(t, "/webhooks/slack/ceo", body, slackDelivery(body, "slack-secret", *clock)).Code; got != http.StatusOK {
-		t.Fatalf("the delivery answered %d", got)
-	}
-	at, ok, err := memory.DeliveryTaken(t.Context(), redeliver.AppKey("slack", "ceo"))
-	if err != nil || !ok || !at.Equal(coord.StoredOn[coord.InDeliveries](pinned)) {
-		t.Fatalf("the app's delivery read (%v, %v, %v), want remembered at %v", at, ok, err, pinned)
 	}
 }
 
@@ -122,7 +110,7 @@ func TestASlackAppsDeliveryIsRemembered(t *testing.T) {
 func TestAnAddressIsWrittenDownNowAndThen(t *testing.T) {
 	t.Parallel()
 	clock, memory := pinned, &refusingMemory{Fleet: coordmemory.NewFleet()}
-	e := newEdge(t, func(o *webhooks.Options) {
+	e := newEdge(t, robots(t, strings.Replace(moduletest.Apps(), missed, givesUp, 1)), func(o *webhooks.Options) {
 		o.Deliveries = memory
 		o.Now = func() time.Time { return clock }
 	})
@@ -137,8 +125,7 @@ func TestAnAddressIsWrittenDownNowAndThen(t *testing.T) {
 		{11 * time.Minute, false, 3},
 	} {
 		clock, memory.refuse = pinned.Add(step.after), step.refuse
-		body := fmt.Appendf(nil, `{"type":"event_callback","event_id":"Ev%d","event":{"type":"message"}}`, i)
-		if got := e.post(t, "/webhooks/slack/ceo", body, slackDelivery(body, "slack-secret", clock)).Code; got != http.StatusOK {
+		if got := postRobots(t, e, fmt.Sprintf("d-%d", i)).Code; got != http.StatusOK {
 			t.Fatalf("the delivery after %v answered %d", step.after, got)
 		}
 		if memory.writes != step.writes {
@@ -167,7 +154,6 @@ func (m *refusingMemory) RememberDelivery(ctx context.Context, key string) error
 // is never asked to send one again.
 func TestThatAnAddressTookADeliveryIsRememberedWhereItsAppGivesUp(t *testing.T) {
 	t.Parallel()
-	const missed, givesUp = "  missed: {by: program, horizon: 72h}\n", "  gives_up: {after: 5h, remedy: Switch it on again.}\n"
 	for says, noted := range map[string]bool{givesUp: true, "": false} {
 		d, err := module.Parse([]byte(strings.Replace(moduletest.Apps(), missed, says, 1)))
 		if err != nil {
@@ -228,7 +214,7 @@ func TestAnUnreadableMemoryTakesTheDelivery(t *testing.T) {
 		o.Deliveries = unreadableMemory{coordmemory.NewFleet()}
 		o.Now = func() time.Time { return pinned }
 	})
-	res := postRobots(t, e)
+	res := postRobots(t, e, "d-1")
 	if res.Code != http.StatusOK || e.published.count() != 1 {
 		t.Fatalf("with the memory unreadable the delivery answered %d with %d published, want 200 and 1: %s",
 			res.Code, e.published.count(), res.Body)

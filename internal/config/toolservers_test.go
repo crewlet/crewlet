@@ -3,7 +3,6 @@ package config
 import (
 	"bytes"
 	"errors"
-	"flag"
 	"fmt"
 	"io"
 	"io/fs"
@@ -27,9 +26,9 @@ import (
 // operator are held here because each failure is SILENT: the server starts and
 // reports healthy while the company loses something. A floating version is a
 // build nobody can name afterwards; a renamed tool disarms every skill
-// triggered on the old name; slack-mcp-server answers no post unless its entry
-// asks, so a seat built from a page that forgot reads everything and answers
-// none. Running a server catches neither, so each launch is checked where written.
+// triggered on the old name; mcp-atlassian given a token and no username starts
+// with none of its tools. Running a server catches neither, so each launch is
+// checked where written.
 //
 // A PAGE PINS AND AN EXAMPLE DOES NOT. A page states what one release does. A
 // shipped example is run long after it was written and nothing moves a pin in
@@ -482,11 +481,11 @@ func TestTheRunnerGrammarFindsWhatACommandFetches(t *testing.T) {
 		{"pip install -e git+https://github.com/sooperset/mcp-atlassian", []string{"git+https://github.com/sooperset/mcp-atlassian"}, "", nil},
 		{"pip install --editable=../mcp-atlassian", nil, "", nil},
 		{"uv pip install mcp-server-fetch", []string{"mcp-server-fetch"}, "", nil},
-		{"npx -y slack-mcp-server --transport stdio", []string{"slack-mcp-server"}, "slack-mcp-server", []string{"--transport", "stdio"}},
+		{"npx -y chat-mcp-server --transport stdio", []string{"chat-mcp-server"}, "chat-mcp-server", []string{"--transport", "stdio"}},
 		{"npx -p tavily-mcp@0.2.22 tavily-mcp", []string{"tavily-mcp@0.2.22"}, "tavily-mcp@0.2.22", nil},
 		{"npx -c 'tavily-mcp'", nil, "", nil},
-		{"npm exec --yes -- slack-mcp-server@1.3.0 --transport stdio", []string{"slack-mcp-server@1.3.0"}, "slack-mcp-server@1.3.0", []string{"--transport", "stdio"}},
-		{"npm exec slack-mcp-server", []string{"slack-mcp-server"}, "slack-mcp-server", nil},
+		{"npm exec --yes -- chat-mcp-server@1.3.0 --transport stdio", []string{"chat-mcp-server@1.3.0"}, "chat-mcp-server@1.3.0", []string{"--transport", "stdio"}},
+		{"npm exec chat-mcp-server", []string{"chat-mcp-server"}, "chat-mcp-server", nil},
 		{"npm install", nil, "", nil},
 		{"npm i @scope/pkg@1.0.0 ./local", []string{"@scope/pkg@1.0.0"}, "", nil},
 		{"pip install -q -- uv mcp-server-fetch==2025.4.7", []string{"uv", "mcp-server-fetch==2025.4.7"}, "", nil},
@@ -523,7 +522,7 @@ func TestALaunchBehindAWrapperIsReadAsWhatItRuns(t *testing.T) {
 		{[]string{"env", "-S", "uvx mcp-atlassian==0.23.1"}, [][]string{{"uvx", "mcp-atlassian==0.23.1"}}},
 		{[]string{"sh", "-c", "cd /srv && exec uvx mcp-atlassian"}, [][]string{{"cd", "/srv"}, {"uvx", "mcp-atlassian"}}},
 		{[]string{"bash", "-lc", "pip install uv; FOO=1 uvx mcp-server-fetch"}, [][]string{{"pip", "install", "uv"}, {"uvx", "mcp-server-fetch"}}},
-		{[]string{"sh", "-c", "env A=b npx -y slack-mcp-server"}, [][]string{{"npx", "-y", "slack-mcp-server"}}},
+		{[]string{"sh", "-c", "env A=b npx -y chat-mcp-server"}, [][]string{{"npx", "-y", "chat-mcp-server"}}},
 		{[]string{"glab", "mcp", "serve"}, [][]string{{"glab", "mcp", "serve"}}},
 	} {
 		if got := commandsOf(c.line); !slices.EqualFunc(got, c.want, slices.Equal) {
@@ -694,10 +693,10 @@ type docBlock struct {
 var configLabels = []string{"", "yaml", "yml", "json"}
 
 // documentedBlocks is every documented configuration read the way the loader
-// reads one. A configuration block that names one of the pinned servers or a
-// slack-mcp-server variable but cannot be read is a failure rather than a
-// skip: it is exactly the block nobody would check. A shell or log block that
-// names one is prose about it, and its commands are documentedCommands'.
+// reads one. A configuration block that names one of the pinned servers but
+// cannot be read is a failure rather than a skip: it is exactly the block
+// nobody would check. A shell or log block that names one is prose about it,
+// and its commands are documentedCommands'.
 func documentedBlocks(t *testing.T) []docBlock {
 	t.Helper()
 	var found []docBlock
@@ -715,11 +714,7 @@ func documentedBlocks(t *testing.T) []docBlock {
 }
 
 func namesAPinnedServer(text string) bool {
-	names := strings.Contains(text, "SLACK_MCP_")
-	for _, pkg := range pinnedToolServers() {
-		names = names || strings.Contains(text, pkg.name)
-	}
-	return names
+	return slices.ContainsFunc(pinnedToolServers(), func(pkg pin) bool { return strings.Contains(text, pkg.name) })
 }
 
 // launch is one stdio launch a document spells: a mapping carrying a
@@ -1047,9 +1042,8 @@ func TestThePinnedToolServersRunOneReleaseEverywhere(t *testing.T) {
 			for version := range releases {
 				if version != pkg.readAt {
 					t.Errorf("the docs run %s %s, but what they and the curated catalogue say about it "+
-						"was read from %s's source: read %s's (its tools, its variables, and for "+
-						"slack-mcp-server the rules slackRefusal restates), correct whatever moved, then set "+
-						"its catalogue entry's Release to %s",
+						"was read from %s's source: read %s's (its tools and its variables), "+
+						"correct whatever moved, then set its catalogue entry's Release to %s",
 						pkg.name, version, pkg.readAt, version, version)
 				}
 			}
@@ -1200,202 +1194,6 @@ func TestTheShippedExamplesRunTheNewestRelease(t *testing.T) {
 	}
 }
 
-// slackWriteTool is one of slack-mcp-server's write tools: what registers it
-// and what lets a call through, at the release readAt names.
-type slackWriteTool struct {
-	name string
-	// gate is the variable that switches it on, and that the call path reads
-	// as a channel policy.
-	gate string
-	// listedAs are the names whose presence ANYWHERE in SLACK_MCP_ENABLED_TOOLS
-	// lets a call through when the gate is unset: the call path tests the
-	// variable's text with strings.Contains, and either reaction tool's name
-	// admits both.
-	listedAs []string
-}
-
-var slackWriteTools = []slackWriteTool{
-	{"conversations_add_message", "SLACK_MCP_ADD_MESSAGE_TOOL", []string{"conversations_add_message"}},
-	{"reactions_add", "SLACK_MCP_REACTION_TOOL", []string{"reactions_add", "reactions_remove"}},
-	{"reactions_remove", "SLACK_MCP_REACTION_TOOL", []string{"reactions_add", "reactions_remove"}},
-}
-
-// slackSeatChannel stands for whichever channel a seat is addressed in: an id
-// no document names, since a seat answers wherever it was woken and its entry
-// cannot know where that will be.
-const slackSeatChannel = "C0SEATCHANNEL"
-
-// slackRefusal is why slack-mcp-server, started from an entry with this env
-// and these arguments, would NOT carry out tool in the channel a seat was
-// addressed in, or "" when it would. Both places it decides must say yes:
-//   - REGISTRATION (pkg/server/server.go shouldAddTool): the enabled tools list
-//     (`-e` / `--enabled-tools`, else SLACK_MCP_ENABLED_TOOLS) decides alone
-//     when it names anything; with none, the gate variable must be set.
-//   - THE CALL (pkg/handler/conversations.go): the ENVIRONMENT ALONE, the gate
-//     read as a channel policy (isChannelAllowedForConfig).
-//
-// So a list only on the command line registers a tool that refuses every call,
-// and a gate of "false" allowlists a channel that does not exist. A config the
-// server refuses to START with is the engine's to report.
-func slackRefusal(env map[string]string, argv []string, tool slackWriteTool) string {
-	flags := flag.NewFlagSet("slack-mcp-server", flag.ContinueOnError)
-	flags.SetOutput(io.Discard)
-	var transport, enabledFlag string
-	flags.StringVar(&transport, "t", "stdio", "")
-	flags.StringVar(&transport, "transport", "stdio", "")
-	flags.StringVar(&enabledFlag, "e", "", "")
-	flags.StringVar(&enabledFlag, "enabled-tools", "", "")
-	flags.Bool("no-cache", false, "")
-	if err := flags.Parse(argv); err != nil {
-		return "the server refuses its own command line and exits: " + err.Error()
-	}
-
-	list := enabledFlag
-	if list == "" {
-		list = env["SLACK_MCP_ENABLED_TOOLS"]
-	}
-	var enabled []string
-	for item := range strings.SplitSeq(list, ",") {
-		if item = strings.TrimSpace(item); item != "" {
-			enabled = append(enabled, item)
-		}
-	}
-	switch {
-	case len(enabled) > 0 && !slices.Contains(enabled, tool.name):
-		return "never registers " + tool.name + ": the enabled-tools list leaves it out"
-	case len(enabled) == 0 && env[tool.gate] == "":
-		return "never registers " + tool.name + ": set " + tool.gate + ` to "true" in its env`
-	}
-
-	policy := env[tool.gate]
-	if policy == "" {
-		if !slices.ContainsFunc(tool.listedAs, func(name string) bool {
-			return strings.Contains(env["SLACK_MCP_ENABLED_TOOLS"], name)
-		}) {
-			return "registers " + tool.name + " and refuses every call: the call reads SLACK_MCP_ENABLED_TOOLS " +
-				"from the environment and never the --enabled-tools flag, so set " + tool.gate + ` to "true" in its env`
-		}
-		policy = "true"
-	}
-	if !slackChannelAllowed(slackSeatChannel, policy) {
-		return "registers " + tool.name + " and refuses it in any channel " + tool.gate + "=" + policy +
-			` does not name, which is wherever a seat is addressed: set it to "true"`
-	}
-	return ""
-}
-
-// slackChannelAllowed is the server's isChannelAllowedForConfig: a gate of
-// "", "true" or "1" admits every channel; otherwise it is a comma-separated
-// list of channel ids admitted, or, when its first entry is `!`-prefixed,
-// excluded.
-func slackChannelAllowed(channel, policy string) bool {
-	if policy == "" || policy == "true" || policy == "1" {
-		return true
-	}
-	items := strings.Split(policy, ",")
-	negated := strings.HasPrefix(strings.TrimSpace(items[0]), "!")
-	for _, item := range items {
-		item = strings.TrimSpace(item)
-		if negated && strings.TrimPrefix(item, "!") == channel {
-			return false
-		}
-		if !negated && item == channel {
-			return true
-		}
-	}
-	return negated
-}
-
-// THE MODEL READS THE SERVER'S RULES, NOT A CONVENTION. Each case is one the
-// server's own source decides (pkg/server/server.go, pkg/handler/
-// conversations.go at readAt) and the documents could plausibly write; the
-// ones that refuse are the shapes that list the tool and post nothing.
-func TestTheSlackModelReadsTheServersRules(t *testing.T) {
-	t.Parallel()
-	post := slackWriteTools[0]
-	for _, c := range []struct {
-		name  string
-		env   map[string]string
-		argv  []string
-		posts bool
-	}{
-		{"the gate switched on", map[string]string{post.gate: "true"}, nil, true},
-		{"the gate as 1", map[string]string{post.gate: "1"}, nil, true},
-		{"nothing switched on", nil, nil, false},
-		{"a list naming it in the environment", map[string]string{"SLACK_MCP_ENABLED_TOOLS": "conversations_history,conversations_add_message"}, nil, true},
-		{"a list naming it only on the command line", nil, []string{"--enabled-tools", "conversations_history,conversations_add_message"}, false},
-		{"a list naming it only on the command line, short", nil, []string{"-e=conversations_add_message"}, false},
-		{"a list on the command line and the gate", map[string]string{post.gate: "true"}, []string{"--enabled-tools", "conversations_add_message"}, true},
-		{"a list leaving it out, with the gate", map[string]string{post.gate: "true", "SLACK_MCP_ENABLED_TOOLS": "conversations_history"}, nil, false},
-		{"the gate as false", map[string]string{post.gate: "false"}, nil, false},
-		{"the gate listing other channels", map[string]string{post.gate: "C0123456789,D0987654321"}, nil, false},
-		{"the gate excluding another channel", map[string]string{post.gate: "!C0123456789"}, nil, true},
-		{"the gate excluding the seat's channel", map[string]string{post.gate: "!" + slackSeatChannel}, nil, false},
-		{"a flag the server does not define", map[string]string{post.gate: "true"}, []string{"--read-only"}, false},
-		{"the transport flags", map[string]string{post.gate: "true"}, []string{"--transport", "stdio", "-no-cache"}, true},
-	} {
-		if got := slackRefusal(c.env, c.argv, post) == ""; got != c.posts {
-			t.Errorf("%s: model says posts=%v (%q), the server's rules say %v",
-				c.name, got, slackRefusal(c.env, c.argv, post), c.posts)
-		}
-	}
-	// Either reaction's name in the environment's list lets both through.
-	react := slackWriteTools[2]
-	if r := slackRefusal(map[string]string{"SLACK_MCP_ENABLED_TOOLS": "reactions_remove,reactions_add"}, nil, react); r != "" {
-		t.Errorf("a list naming both reactions: %s", r)
-	}
-}
-
-// EVERY SLACK TOOL SERVER A DOCUMENT CONFIGURES CAN POST, AND REACT, wherever
-// its seat is addressed.
-//
-// conversations_add_message is the one tool an agent on Slack answers with;
-// reactions_add and reactions_remove are what the manifest's reactions:write
-// is requested for. Each is off unless the entry switches it on, and a page
-// that switches it on the wrong way builds a seat that reads every message
-// and answers none, with the server reporting itself healthy throughout. The
-// switches are read from the server entry and not from a seat's mcp_env: they
-// are not credentials, and one set in a single seat's mcp_env leaves every
-// other seat mute.
-func TestEverySlackToolServerCanPost(t *testing.T) {
-	t.Parallel()
-	entries := 0
-	for _, block := range documentedBlocks(t) {
-		for _, s := range block.MCPServers {
-			spec, argv, ok := launchedPackage(s)
-			if !ok {
-				continue
-			}
-			if name, _ := splitRelease(spec); name != "slack-mcp-server" {
-				continue
-			}
-			entries++
-			for _, tool := range slackWriteTools {
-				if why := slackRefusal(s.Env, argv, tool); why != "" {
-					t.Errorf("%s: mcp_servers %q %s", block.where, s.Name, why)
-				}
-			}
-		}
-	}
-	catalogued := 0
-	for where, s := range catalogueServers() {
-		spec, argv, ok := launchedPackage(s)
-		if name, _ := splitRelease(spec); !ok || name != "slack-mcp-server" {
-			continue
-		}
-		catalogued++
-		for _, tool := range slackWriteTools {
-			if why := slackRefusal(s.Env, argv, tool); why != "" {
-				t.Errorf("%s: the drafted entry %s", where, why)
-			}
-		}
-	}
-	if entries == 0 || catalogued == 0 {
-		t.Fatalf("%d documents and %d catalogue entries configure slack-mcp-server: this check was "+
-			"certifying nothing for one of them", entries, catalogued)
-	}
-}
-
 // underAnnotatedReads are the pinned servers that advertise no annotation on
 // a tool at readAt, with every tool each lists — all of which only read.
 // tavily-mcp 0.2.22, run through initialize and tools/list, lists these five
@@ -1467,12 +1265,6 @@ func TestEveryUnderAnnotatedServerHasItsReadsMarked(t *testing.T) {
 			"annotations: this check was certifying nothing for one of them", entries, catalogued)
 	}
 }
-
-// slackTokenVars are the variables slack-mcp-server authenticates with at
-// readAt (pkg/provider/api.go): a bot token, a user token, or a browser
-// session's pair. A seat's mcp_env block carrying one is that server's
-// credential, whatever the server entry is called.
-var slackTokenVars = []string{"SLACK_MCP_XOXB_TOKEN", "SLACK_MCP_XOXP_TOKEN", "SLACK_MCP_XOXC_TOKEN", "SLACK_MCP_XOXD_TOKEN"}
 
 // seatServer is one tool server one agent seat starts, with the environment
 // it starts with: the entry's, under the seat's unit's mcp_env for it, under
@@ -1548,51 +1340,6 @@ func seatServers(block docBlock) []seatServer {
 		}
 	}
 	return out
-}
-
-// EVERY SLACK SEAT A DOCUMENT CONFIGURES KEEPS A CHANNEL CACHE OF ITS OWN.
-//
-// slack-mcp-server keeps the channels its token can see in a file named after
-// the WORKSPACE alone and serves it for a day, and every seat's server on a
-// node inherits one environment, so seats that name no cache share one file:
-// whichever bot wrote it last tells the others its private channels and DMs
-// and hides their own. What is held is the property that leak needs broken —
-// no cache file is read by two Slack identities — over the env each seat's
-// server actually starts with: the entry's, under its unit's, under its own.
-func TestEverySlackSeatKeepsItsOwnChannelCache(t *testing.T) {
-	t.Parallel()
-	seats := 0
-	for _, block := range documentedBlocks(t) {
-		readers := map[string]string{} // cache path -> the identity reading it
-		for _, s := range seatServers(block) {
-			var identity []string
-			for _, v := range slackTokenVars {
-				if s.env[v] != "" {
-					identity = append(identity, v+"="+s.env[v])
-				}
-			}
-			if len(identity) == 0 {
-				continue
-			}
-			seats++
-			cache := s.env["SLACK_MCP_CHANNELS_CACHE"]
-			if cache == "" {
-				t.Errorf("%s: seat %q starts slack-mcp-server (mcp_env.%s) with no SLACK_MCP_CHANNELS_CACHE, "+
-					"so it shares the workspace's one channel cache with every other Slack seat on its node",
-					block.where, s.seat.Name, s.server)
-				continue
-			}
-			who := strings.Join(identity, " ")
-			if other, ok := readers[cache]; ok && other != who {
-				t.Errorf("%s: seat %q reads the channel cache %s that another Slack identity (%s) writes",
-					block.where, s.seat.Name, cache, other)
-			}
-			readers[cache] = who
-		}
-	}
-	if seats == 0 {
-		t.Fatal("no document configures a Slack seat — this check was certifying nothing")
-	}
 }
 
 // atlassianProducts are the two products mcp-atlassian serves and the pair it

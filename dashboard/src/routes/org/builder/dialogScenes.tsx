@@ -21,22 +21,23 @@ import { keyedState, scopedState } from "./testState.ts";
 export const LONG_SEAT =
   "Senior Site Reliability Engineer, Payments Platform and Regional Failover";
 export const LONG_UNIT = "Platform Reliability and Regional Failover Engineering";
-export const LONG_SECRET = "DEV_SLACK_APP_SIGNING_SECRET_FOR_THE_PAYMENTS_PLATFORM_REPOSITORIES";
+export const LONG_SECRET = "DEV_WIKI_DEPLOY_SIGNING_SECRET_FOR_THE_PAYMENTS_PLATFORM_REPOSITORIES";
 
 /** The fixture company with a long seat, unit and secret name, and vendor identities. */
 export function longCompany(): CompanyDocument {
   const doc = fixtureCompany();
   doc.integrations = {
     ...doc.integrations,
-    slack: { enabled: true },
+    jira: { url: "https://jira.example.com" },
   };
   const engineering = doc.units![0]!;
   engineering.roles![1] = {
     name: "Dev",
     handle: "dev",
     goal: "Build",
-    integrations: {
-      slack: { bot_token: "${DEV_SLACK_TOKEN}", signing_secret: `\${${LONG_SECRET}}` },
+    integrations: { jira: { enabled: true } },
+    mcp_env: {
+      wiki: { WIKI_TOKEN: "${DEV_WIKI_TOKEN}", WIKI_SIGNING_SECRET: `\${${LONG_SECRET}}` },
     },
   };
   engineering.children![0]!.name = LONG_UNIT;
@@ -52,9 +53,9 @@ function ledState(): BuilderState {
   const doc = longCompany();
   const on = { enabled: true };
   doc.units![0]!.roles![1]!.integrations = {
-    slack: on,
     jira: on,
     google_cloud: on,
+    ssh: on,
     google_play: on,
   };
   return scopedState(doc, "engineering");

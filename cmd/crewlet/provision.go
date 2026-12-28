@@ -6,7 +6,6 @@ import (
 	"flag"
 	"fmt"
 	"io"
-	"maps"
 	"net/http"
 	"slices"
 	"strings"
@@ -298,11 +297,10 @@ func (s sinkFlags) describe() string {
 // store outranks" for why.
 //
 // It asks the store by its listing alone, through the run's route: a
-// provisioner that has read the company has decided that route already, and
-// one that reads nothing else — Slack with no `-secret-store` — decides it
-// here, before it prints anything. A run with no store (no Tier A file and no
-// -api) has nothing to be outranked by, and a run that mints into nothing has
-// nothing to ask.
+// provisioner that has read the company has decided that route already, and one
+// that reads nothing else decides it here, before it prints anything. A run
+// with no store (no Tier A file and no -api) has nothing to be outranked by,
+// and a run that mints into nothing has nothing to ask.
 func (s sinkFlags) refuseOutranked(ctx context.Context, companySecrets *companyStore,
 	vendor string, mintsInto []string, notes io.Writer) error {
 
@@ -492,31 +490,8 @@ var vendorCommands = map[string][]vendorCommand{
 	"jira": {
 		{"provision", "<company.yaml>", runJiraProvision},
 	},
-	// EVERY SLACK COMMAND IS RETIRED ([retiredCommands]); the vendor stays
-	// routed so a command line copied from an older guide says where its
-	// work went.
-	"slack": {},
 	"confluence": {
 		{"provision", "<company.yaml>", runConfluenceProvision},
-	},
-}
-
-// retiredCommands are the subcommands a release removed, each with what an
-// operator does instead. Answered in place of the generic unknown-command
-// error, so a command line copied from an older guide says where its work
-// went rather than that it never existed.
-//
-//nolint:gochecknoglobals // a fixed table, not state
-var retiredCommands = map[string]map[string]string{
-	"slack": {
-		"provision": "each agent's Slack app is now created and kept by the reconcile loop " +
-			"with the app configuration token entered on Slack's connect form, and " +
-			"installed with Install on the Slack integration's Agents tab. An app the " +
-			"command made is adopted by its bot token. To let it be installed again, " +
-			"store its OAuth client from slack-apps.json with `crewlet secrets set " +
-			"SLACK_CLIENT_ID_<HANDLE>` and `crewlet secrets set SLACK_CLIENT_SECRET_<HANDLE>`, " +
-			"each value piped on stdin rather than passed with -value, then delete " +
-			"slack-apps.json; the Slack guide's upgrade notes show the commands",
 	},
 }
 
@@ -532,7 +507,7 @@ var errUnknownSub = errors.New("unknown command")
 func runIntegration(inv invocation, vendor string, args []string, stdout, stderr io.Writer) error {
 	sub, rest := splitSubject(args)
 	commands := vendorCommands[vendor]
-	if len(commands) == 0 && len(retiredCommands[vendor]) == 0 {
+	if len(commands) == 0 {
 		// Unreachable through run(), whose case list and this table are
 		// asserted equal. Answered rather than panicked because a caller
 		// inside the process is not an operator to be crashed at.
@@ -542,9 +517,6 @@ func runIntegration(inv invocation, vendor string, args []string, stdout, stderr
 		if command.sub == sub {
 			return command.run(inv, rest, stdout, stderr)
 		}
-	}
-	if instead, retired := retiredCommands[vendor][sub]; retired {
-		return fmt.Errorf("`crewlet %s %s` is retired: %s", vendor, sub, instead)
 	}
 	if sub != "" && sub != "help" {
 		return fmt.Errorf("%w: %s %q", errUnknownSub, vendor, sub)
@@ -561,10 +533,6 @@ func printVendorUsage(w io.Writer, vendor string, commands []vendorCommand) {
 			lead = "      "
 		}
 		fmt.Fprintf(w, "%s crewlet %s %s %s\n", lead, vendor, command.sub, command.args)
-	}
-	retired := retiredCommands[vendor]
-	for _, sub := range slices.Sorted(maps.Keys(retired)) {
-		fmt.Fprintf(w, "retired: crewlet %s %s: %s\n", vendor, sub, retired[sub])
 	}
 }
 

@@ -7,7 +7,6 @@ import (
 
 	"github.com/crewlet/crewlet/internal/api/webhooks"
 	"github.com/crewlet/crewlet/internal/config"
-	"github.com/crewlet/crewlet/internal/org"
 )
 
 // ONE served config, where this file used to need two.
@@ -41,14 +40,6 @@ integrations:
 roles:
   - name: CEO
     handle: ceo
-    llm: primary
-    integrations:
-      slack:
-        enabled: true
-        bot_token: xoxb-1
-        signing_secret: ceo-signing
-  - name: CTO
-    handle: cto
     llm: primary
 `
 
@@ -103,11 +94,7 @@ func secretsFor(t *testing.T, yaml string) webhooks.Secrets {
 	if err != nil {
 		t.Fatalf("parse: %v", err)
 	}
-	organization, err := company.Organization()
-	if err != nil {
-		t.Fatalf("organization: %v", err)
-	}
-	return webhooks.SecretsOf(company, organization, literal)
+	return webhooks.SecretsOf(company, literal)
 }
 
 func TestSecretsComeFromTheEpoch(t *testing.T) {
@@ -122,16 +109,6 @@ func TestSecretsComeFromTheEpoch(t *testing.T) {
 		if tc.got != tc.want {
 			t.Errorf("%s = %q, want %q", tc.name, tc.got, tc.want)
 		}
-	}
-
-	// PER SEAT, keyed by handle: Slack gives each agent its own app, and
-	// the handle is what the URL path carries.
-	if served.Slack["ceo"] != "ceo-signing" {
-		t.Errorf("ceo's signing secret = %q", served.Slack["ceo"])
-	}
-	if _, present := served.Slack["cto"]; present {
-		t.Error("a seat with no Slack app got an entry, which would open a route " +
-			"that answers 401 instead of saying nothing is configured")
 	}
 }
 
@@ -148,43 +125,14 @@ func TestAnIntegrationLeftOutIsNotHalfConfigured(t *testing.T) {
 		t.Errorf("a config naming only Jira produced other integrations' "+
 			"secrets: %+v", got)
 	}
-	if got.Slack != nil {
-		t.Errorf("a company with no Slack apps produced a map: %v", got.Slack)
-	}
-}
-
-func TestAHumanSeatGetsNoWebhookRoute(t *testing.T) {
-	t.Parallel()
-	// A human seat is addressable and never spawned, so nothing delivers
-	// Events API traffic to one. Config refuses a seat's Slack app outright
-	// now, human seat or agent seat, so this organization is built directly
-	// — which is what an embedder does anyway, and this function's contract
-	// is over an ORGANIZATION, so the rule is enforced where it is read.
-	organization := &org.Organization{
-		Name: "Acme",
-		Roles: []*org.Role{
-			{Name: "CEO", DeclaredHandle: "ceo",
-				Slack: org.SlackIdentity{SigningSecret: "agent-secret"}},
-			{Name: "Founder", Kind: org.KindHuman, DeclaredHandle: "founder",
-				Slack: org.SlackIdentity{SigningSecret: "human-secret"}},
-		},
-	}
-	got := webhooks.SecretsOf(nil, organization, literal)
-	if got.Slack["ceo"] != "agent-secret" {
-		t.Errorf("the agent seat lost its secret: %v", got.Slack)
-	}
-	if _, present := got.Slack["founder"]; present {
-		t.Error("a human seat got a webhook route, so a delivery there would " +
-			"be published addressed at a seat no node runs")
-	}
 }
 
 func TestSecretsOfNothingIsEmptyRatherThanAPanic(t *testing.T) {
 	t.Parallel()
 	// Reached on a node mid-boot, and the answer must be "cannot verify"
 	// rather than a crash on the request path.
-	got := webhooks.SecretsOf(nil, nil, literal)
-	if got.Jira != "" || got.Slack != nil || got.ForgeAppID != "" {
+	got := webhooks.SecretsOf(nil, literal)
+	if got.Jira != "" || got.Confluence != "" || got.ForgeAppID != "" {
 		t.Errorf("an empty epoch produced secrets: %+v", got)
 	}
 }
@@ -243,23 +191,6 @@ func TestVerifiableNamesWhatCouldActuallyAcceptADelivery(t *testing.T) {
 			webhooks.Secrets{},
 			nil,
 		},
-		{
-			// SLACK IS PER SEAT AND STILL A ROUTE. One seat whose signing
-			// secret resolved means a delivery addressed to that seat would
-			// be accepted, which is the question this answers. Leaving it
-			// out told every working Slack company its deliveries were
-			// being refused.
-			"one slack seat whose signing secret resolved",
-			webhooks.Secrets{Slack: map[string]string{"ceo": "s", "cto": ""}},
-			[]string{"slack"},
-		},
-		{
-			// And a map of seats that all hold an unresolved reference
-			// verifies nothing, exactly as an unresolved one does.
-			"slack seats whose secrets did not resolve",
-			webhooks.Secrets{Slack: map[string]string{"ceo": "", "cto": ""}},
-			nil,
-		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -286,7 +217,6 @@ func TestEveryVerifierGetsAResolvedSecret(t *testing.T) {
 	t.Parallel()
 	values := map[string]string{
 		"${JR}": "jr-value", "${CF}": "cf-value", "${FORGE}": "forge-value",
-		"${SLACK_CEO}": "slack-value",
 	}
 	resolve := func(v string) string {
 		if got, ok := values[v]; ok {
@@ -298,12 +228,8 @@ func TestEveryVerifierGetsAResolvedSecret(t *testing.T) {
 	if err != nil {
 		t.Fatalf("parse: %v", err)
 	}
-	organization, err := company.Organization()
-	if err != nil {
-		t.Fatalf("organization: %v", err)
-	}
 
-	got := webhooks.SecretsOf(company, organization, resolve)
+	got := webhooks.SecretsOf(company, resolve)
 	for label, value := range map[string]string{
 		"confluence": got.Confluence, "jira": got.Jira,
 		"forge app id": got.ForgeAppID,
@@ -326,7 +252,7 @@ func TestWithoutAResolverNothingVerifies(t *testing.T) {
 	if err != nil {
 		t.Fatalf("parse: %v", err)
 	}
-	got := webhooks.SecretsOf(company, nil, nil)
+	got := webhooks.SecretsOf(company, nil)
 	if got.Jira != "" || got.ForgeAppID != "" ||
 		got.Confluence != "" {
 		t.Errorf("secrets appeared with nothing to resolve them: %+v", got)

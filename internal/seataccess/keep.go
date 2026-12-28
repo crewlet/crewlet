@@ -20,13 +20,12 @@ var ErrNoGoogleCloudLevel = errors.New("the agent's roles are not one Google Clo
 // what the vendor shows. EACH VENDOR'S SETTING IN ITS OWN TERMS:
 //   - an account turned off is kept off with the access the document names, so
 //     turning it back on restores that rather than nothing;
-//   - Slack keeps only on or off (its scopes are its app's);
 //   - an app keeps its permissions, and an account its level;
 //   - a lane that narrows by scope keeps the vendor's scope.
 func KeptAccess(lane Lane, want Desired, have Observed) (Desired, error) {
 	kept := want.Normalized()
 	kept.Enabled = have.Exists && have.Enabled
-	if !kept.Enabled || lane == LaneSlack {
+	if !kept.Enabled {
 		return kept, nil
 	}
 	switch lane {

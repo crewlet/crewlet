@@ -191,7 +191,7 @@
 | Package | What it is for |
 |---|---|
 | `api` | REST, the sockets and the dashboard, served inside the engine's process over its own store, broker and coordination plane; every request is guarded, and each surface states its authority where it mounts. |
-| `api/webhooks` | Inbound vendor webhooks (Jira, Confluence, Slack, Forge) and the OAuth landings, each verified before the delivery is recorded |
+| `api/webhooks` | Inbound vendor webhooks (Jira, Confluence, Forge) and the OAuth landings, each verified before the delivery is recorded |
 | `redeliver` | Webhook catch-up: has each vendor that can redeliver what failed while the edge was away, and the edge serving record of apps that gave up (ADR-0193) |
 | `redeliver/redelivertest` | TEST-ONLY: what every vendor that keeps missed deliveries is held to, a hook the engine registers and a module's address alike, at a made-up vendor each stands up its own way. |
 | `runtoken` | The signed, self-describing per-run credential (OTLP receiver, tool bridge, Gitlet box git, artifact view ticket) that any node of a fleet can mint and verify; its key derivation also feeds the broker credentials. |
@@ -263,7 +263,7 @@
 | `maintenance` | The retention sweep for short-horizon tables, state-log operation ledgers, coordination removal markers, removed seats' chat read state and Home boards, and mailbox retirement; a fleet singleton, never a replicated row |
 | `codehost` | A company's code host in words no host owns: its repositories and changes, the one rule for how a required check stands, and the company's hosts as the engine reads and merges through them. |
 | `codehost/codehosttest` | TEST-ONLY: what every code host is held to, at a made-up host each stands up its own way. |
-| `slack`, `jira`, `confluence`, `googlecloud`, `atlassian`, `ssh` | The vendor integrations: each vendor's client, inbound parsing, prompt, seat access and atlas read. |
+| `jira`, `confluence`, `googlecloud`, `atlassian`, `ssh` | The vendor integrations: each vendor's client, inbound parsing, prompt, seat access and atlas read. |
 | `issued` | The credentials an issuer gave out, held while each is good and dropped for every reader on its vendor's clear no. |
 | `googleauth` | Every way the engine gets a Google token: the company's Google identity by federation, impersonation by scope, the token caches and the one call path to Google. |
 | `googlegrowth` | What every Google growth product shares: a request held to its operation's resource, sent as the seat's growth identity, bound to its live target and recorded on the access log. |

@@ -14,7 +14,7 @@ providers:
     main: {model: m}
   sandbox: {fake: true}
 roles:
-  - {name: Owner, handle: owner, kind: human, contact: {slack_user_id: U0OWNER}}
+  - {name: Owner, handle: owner, kind: human, contact: {atlassian_account_id: acc-owner}}
   - {name: SRE, handle: sre, llm: main}
 `
 

@@ -40,7 +40,7 @@ type contactAccount struct {
 }
 
 // contactAccounts is every account the company's people have at a connection, an
-// account of nobody's left out as an empty `slack_user_id` is.
+// account of nobody's left out as an empty `atlassian_account_id` is.
 func (c *Company) contactAccounts(apps map[string]org.PeopleApp) []contactAccount {
 	var out []contactAccount
 	for role, path := range c.EachRole() {

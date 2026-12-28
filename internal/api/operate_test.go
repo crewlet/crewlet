@@ -574,7 +574,7 @@ roles:
     handle: founder
     email: jane.founder@example.com
     contact:
-      slack_user_id: U0JANEFOUNDER
+      atlassian_account_id: acc-janefounder
 integrations:
   jira:
     url: https://acme-example.atlassian.net
@@ -598,7 +598,7 @@ integrations:
 		}
 		for _, secret := range []string{operateCredential, digestOf(operateCredential),
 			fixtureToken, literal, "jane.doe", "Jane Founder", "jane.founder@example.com",
-			"U0JANEFOUNDER", "ops-bot@example.com", "acme-example.atlassian.net"} {
+			"acc-janefounder", "ops-bot@example.com", "acme-example.atlassian.net"} {
 			if strings.Contains(got.body, secret) {
 				t.Errorf("GET %s carries %q: %s", route.path, secret, got.body)
 			}

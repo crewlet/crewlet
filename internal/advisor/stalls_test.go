@@ -28,11 +28,11 @@ roles:
   - name: Owner
     handle: owner
     kind: human
-    contact: {slack_user_id: U0OWNER}
+    contact: {atlassian_account_id: acc-owner}
   - name: Admin
     handle: admin
     kind: human
-    contact: {slack_user_id: U0ADMIN}
+    contact: {atlassian_account_id: acc-admin}
   - name: Dev
     handle: dev
     llm: p

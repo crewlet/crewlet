@@ -45,6 +45,8 @@ var kimiDriverCases = []func(*testing.T){
 	TestAKimiRunHeldByASubAgentEndsOnRequest,
 	TestAKimiRunIsHeldToItsTurnCapAcrossAGoalsTurns,
 	TestAKimiRunIsOverThoughAShellStillRuns,
+	TestAKimiRunTheEngineEndedIsAsItsAgentLeftIt,
+	TestAKimiRunTheEngineEndedIsHandedNoCheckout,
 	TestAKimiRunWorksOnWhereItsEventsCannotBeHeard,
 	TestAKimiRunsCapIsKimisWithinOneTurnAndTheDriversAcrossTurns,
 	TestAKimiShellThatKeepsASubAgentsAnswerBackIsEnded,

@@ -77,7 +77,7 @@ func TestAProductIsReadWithItsModule(t *testing.T) {
 			stored["base.region"] = region
 		}
 		values := module.Values(func(place string) (any, bool, error) { return mail.Value(place, answers(stored)) })
-		if address, _, err := mail.Hosts[0].Base(values); err != nil || address != want {
+		if address, err := mail.Hosts[0].Base(values); err != nil || address != want {
 			t.Errorf("with the region %q a product goes to %q, %v; want %s", region, address, err, want)
 		}
 	}

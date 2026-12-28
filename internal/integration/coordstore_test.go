@@ -84,7 +84,7 @@ func TestCoordStoreSkipsAnUndecodableStatus(t *testing.T) {
 		t.Fatalf("PutIntegrationStatus: %v", err)
 	}
 	store := newCoordStore(t, fleet)
-	if err := store.SaveIntegration(ctx, State{Kind: KindSlack, Report: Ready()}); err != nil {
+	if err := store.SaveIntegration(ctx, State{Kind: KindJira, Report: Ready()}); err != nil {
 		t.Fatalf("SaveIntegration: %v", err)
 	}
 
@@ -92,8 +92,8 @@ func TestCoordStoreSkipsAnUndecodableStatus(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LoadIntegrations: %v", err)
 	}
-	if len(rows) != 1 || rows[0].Kind != KindSlack {
-		t.Fatalf("read back %+v, want only the slack row", rows)
+	if len(rows) != 1 || rows[0].Kind != KindJira {
+		t.Fatalf("read back %+v, want only the jira row", rows)
 	}
 }
 
@@ -103,7 +103,7 @@ func TestCoordStoreSkipsAnUndecodableStatus(t *testing.T) {
 func TestCoordStoreTrustsTheKeyOverTheDocument(t *testing.T) {
 	fleet := memory.NewFleet()
 	ctx := context.Background()
-	if err := fleet.PutIntegrationStatus(ctx, "slack", []byte(`{"kind":"confluence"}`)); err != nil {
+	if err := fleet.PutIntegrationStatus(ctx, "jira", []byte(`{"kind":"confluence"}`)); err != nil {
 		t.Fatalf("PutIntegrationStatus: %v", err)
 	}
 
@@ -111,7 +111,7 @@ func TestCoordStoreTrustsTheKeyOverTheDocument(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LoadIntegrations: %v", err)
 	}
-	if len(rows) != 1 || rows[0].Kind != KindSlack {
+	if len(rows) != 1 || rows[0].Kind != KindJira {
 		t.Fatalf("read back %+v, want the row named by its key", rows)
 	}
 }

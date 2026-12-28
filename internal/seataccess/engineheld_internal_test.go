@@ -15,8 +15,8 @@ import (
 func TestAnEngineHeldLanesToolIsBuiltin(t *testing.T) {
 	t.Parallel()
 	none := &config.Company{}
-	held := LaneSpec{Lane: LaneSlack, EngineHeld: true}
-	sealed := LaneSpec{Lane: LaneSlack}
+	held := LaneSpec{Lane: LaneGoogleCloud, EngineHeld: true}
+	sealed := LaneSpec{Lane: LaneGoogleCloud}
 	on := Desired{Enabled: true, Level: "read"}
 	have := Observed{Exists: true, Enabled: true}
 	for _, c := range []struct {
@@ -29,7 +29,7 @@ func TestAnEngineHeldLanesToolIsBuiltin(t *testing.T) {
 		{"engine-held, off", held, Desired{}, ToolOff},
 		{"not engine-held, on", sealed, on, ToolNoServer},
 	} {
-		if got := toolState(none, LaneSlack, c.spec, c.want, have); got != c.tool {
+		if got := toolState(none, LaneGoogleCloud, c.spec, c.want, have); got != c.tool {
 			t.Errorf("%s: %q, want %q", c.name, got, c.tool)
 		}
 	}

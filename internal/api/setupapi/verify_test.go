@@ -318,30 +318,20 @@ func TestAnUncheckableFieldAnswersItsNoteAndAsksNoVendor(t *testing.T) {
 	s := newSurface(t)
 	s.seed(t)
 	probe := &recordingProbe{verdict: setup.Works("Works.")}
-	s.withProbe(t, integration.KindSlack, probe.probe)
+	s.withProbe(t, integration.KindJira, probe.probe)
 
-	res := s.do(t, http.MethodPost, "/setup/integrations/slack/verify",
-		verifyBody("signing_secret", "a-typed-secret", `"seat": "sre-lead"`), nil)
+	res := s.do(t, http.MethodPost, "/setup/integrations/jira/verify",
+		verifyBody("webhook_secret", "a-typed-secret", ""), nil)
 	if res.Code != http.StatusOK {
 		t.Fatalf("status = %d: %s", res.Code, res.Body)
 	}
 	got := decode(t, res)
 	if got["outcome"] != string(setup.VerifyUnchecked) ||
-		got["summary"] != "Slack proves it with the first event it signs for this agent." {
+		got["summary"] != "Jira proves it with the first delivery it signs." {
 		t.Errorf("answered %v", got)
 	}
 	if len(probe.calls) != 0 {
 		t.Errorf("a vendor was asked about a field it cannot check: %+v", probe.calls)
-	}
-
-	// AND A SEAT'S CHECKABLE FIELD IS ASKED OF THE PROBE.
-	res = s.do(t, http.MethodPost, "/setup/integrations/slack/verify",
-		verifyBody("bot_token", "xoxb-typed", `"seat": "sre-lead"`), nil)
-	if res.Code != http.StatusOK || decode(t, res)["outcome"] != string(setup.VerifyWorks) {
-		t.Fatalf("a seat's bot token: %d %s", res.Code, res.Body)
-	}
-	if seen := probe.seen(t); seen.field != "bot_token" || seen.values["bot_token"] != "xoxb-typed" {
-		t.Errorf("the probe was handed %+v", seen)
 	}
 }
 
@@ -398,10 +388,10 @@ func TestAVerifyRefusesWhatItCannotCheck(t *testing.T) {
 		{"a form value the kind does not take", "/setup/integrations/jira/verify",
 			verifyBody("token", "x", `"values": {"region": "eu"}`),
 			http.StatusBadRequest, httpjson.CodeInvalidInput},
-		{"a per-seat field asked of the company", "/setup/integrations/slack/verify",
-			verifyBody("bot_token", "xoxb-1", ""), http.StatusBadRequest, httpjson.CodeInvalidInput},
-		{"a seat that takes no setup", "/setup/integrations/slack/verify",
-			verifyBody("bot_token", "xoxb-1", `"seat": "nobody"`), http.StatusNotFound,
+		{"a per-seat field asked of the company", "/setup/integrations/desk/verify",
+			verifyBody("token", "pat-1", ""), http.StatusBadRequest, httpjson.CodeInvalidInput},
+		{"a seat that takes no setup", "/setup/integrations/desk/verify",
+			verifyBody("token", "pat-1", `"seat": "nobody"`), http.StatusNotFound,
 			httpjson.CodeInvalidInput},
 		{"an unknown key", "/setup/integrations/jira/verify",
 			`{"field": "token", "value": "x", "store": true}`,
@@ -409,8 +399,7 @@ func TestAVerifyRefusesWhatItCannotCheck(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
-			s := newSurface(t)
-			s.seed(t)
+			s := staffed(t, "false")
 			probe := &recordingProbe{verdict: setup.Works("Works.")}
 			s.withProbe(t, integration.KindJira, probe.probe)
 			res := s.do(t, http.MethodPost, c.path, c.body, nil)
@@ -492,9 +481,9 @@ func TestNewRefusesAProbeSetMissingAKind(t *testing.T) {
 	_, err := setupapi.New(setupapi.Options{
 		Config: cfg, Secrets: v, Resolve: v.get, CloudIDs: fixtureSites{},
 		Passes: setup.NewRunner(nil, nil, nil), Probes: probes,
-		Means:  noMeans,
-		Sink:   func(iam.Actor) (provision.TokenSink, error) { return nil, nil },
-		Status: &statusStore{}, SlackApps: func() map[string]string { return nil },
+		Means:       noMeans,
+		Sink:        func(iam.Actor) (provision.TokenSink, error) { return nil, nil },
+		Status:      &statusStore{},
 		StateCipher: testCipher(t), StateClaims: coordmemory.NewFleet(),
 		WebhookBaseKey: oneListener, Access: &fakeAccess{}, SSHTests: coordmemory.NewFleet(), SSH: &fakeSSHAccess{},
 		FleetTime: fleettime.New(nil, nil),

@@ -332,11 +332,10 @@ type MCPServerReference struct {
 	// ["units", 1, "children", 0, "mcp_env", "linear"] or
 	// ["units", 0, "roles", 2, "sandbox", "mcp", "servers", 1].
 	Segments Path
-	// EngineRead is an `mcp_env` block the engine reads by its name whether
-	// or not a server of that name is declared ([org.EngineReadMCPEnv]): a
-	// Slack app's per-seat token, an Atlassian account. Such a
-	// block names something with no server at all, so it is never a
-	// server's alone, and removing the server leaves it in place.
+	// EngineRead is an `mcp_env` block the engine reads by its name whether or
+	// not a server of that name is declared ([org.EngineReadMCPEnv]): an
+	// Atlassian account. Such a block names something with no server at all, so
+	// it is never a server's alone, and removing the server leaves it in place.
 	EngineRead bool
 }
 

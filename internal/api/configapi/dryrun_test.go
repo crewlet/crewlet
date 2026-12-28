@@ -17,6 +17,7 @@ import (
 	"github.com/crewlet/crewlet/internal/coord"
 	coordmemory "github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/events"
+	"github.com/crewlet/crewlet/internal/module/moduletest"
 	"github.com/crewlet/crewlet/internal/store"
 )
 
@@ -75,7 +76,7 @@ type counted struct {
 	queue     *countingQueue
 }
 
-func newCountedSurface(t *testing.T) *counted {
+func newCountedSurface(t *testing.T, more ...func(*configapi.Options)) *counted {
 	t.Helper()
 	c := &counted{
 		revisions: &countingRevisions{},
@@ -84,6 +85,9 @@ func newCountedSurface(t *testing.T) *counted {
 	}
 	c.surface = newSurfaceWith(t, func(o *configapi.Options) {
 		o.Plane, o.Queue = c.plane, c.queue
+		for _, with := range more {
+			with(o)
+		}
 	})
 	c.svc.WrapRevisions(func(real configapi.RevisionStore) configapi.RevisionStore {
 		c.revisions.RevisionStore = real
@@ -272,7 +276,7 @@ func TestADryRunAnswersTheBaseTheWarningsAndTheDerivedHierarchy(t *testing.T) {
 	empty := newCountedSurface(t)
 	created := empty.do(t, http.MethodPut, "/config?dry_run=true", strings.Replace(
 		companyJSONDoc, `"name":"Acme",`, `"name":"Acme","roles":[{"name":"Founder",`+
-			`"kind":"human","contact":{"slack_user_id":"U0FOUNDER"}}],`, 1),
+			`"kind":"human","contact":{"atlassian_account_id":"acc-founder"}}],`, 1),
 		map[string]string{"If-None-Match": "*"})
 	if created.Code != http.StatusOK {
 		t.Fatalf("create dry run = %d, want 200: %s", created.Code, created.Body)
@@ -594,13 +598,16 @@ func TestAnEntityDryRunChecksTheWholeCompanyAndStoresNothing(t *testing.T) {
 // one, even though it moves every seat after it down the list. Mutation:
 // compare by path, or mark every warning introduced, and this fails.
 //
-// ON A VENDOR SURFACE (Slack here), the one chat a person's seat can be
-// unreachable on: on the engine's own chat nobody is warned about, since a
-// person reads its rooms as their seat.
+// ON A VENDOR'S CHAT, the one chat a person's seat can be unreachable on: on
+// the engine's own chat nobody is warned about, since a person reads its rooms
+// as their seat.
 func TestADryRunMarksTheWarningsItIntroduces(t *testing.T) {
 	t.Parallel()
-	s := newCountedSurface(t)
-	s.seed(t, heldDoc+"integrations:\n  slack: {}\n")
+	s := newCountedSurface(t, func(o *configapi.Options) {
+		o.Modules = moduletest.Packages{moduletest.Digest: moduletest.Lounge}
+	})
+	s.seedStored(t, heldDoc+strings.ReplaceAll(moduletest.Installed, "desk", "lounge")+"integrations: {lounge: {}}\n",
+		func(map[string]any) {})
 	introduced := func(body string) map[string]bool {
 		t.Helper()
 		res := s.do(t, http.MethodPatch, "/config?dry_run=true", body, nil)

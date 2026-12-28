@@ -443,7 +443,7 @@ units:
     roles:
       - name: Lead
         kind: human
-        contact: {slack_user_id: U0LEAD}
+        contact: {atlassian_account_id: acc-lead}
         integrations:
           jira: {enabled: false}
 `

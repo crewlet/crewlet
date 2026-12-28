@@ -45,8 +45,7 @@ const oauthDomain = "mcp-oauth"
 // The bounds of a sign-in and a renewal.
 const (
 	// SignInTTL is how long a sign-in's state is accepted: a consent page,
-	// an account chosen and a second factor. Fifteen minutes, as a Slack
-	// install link's.
+	// an account chosen and a second factor.
 	SignInTTL = 15 * time.Minute
 
 	// oauthRenewAhead is how long before an access token runs out the engine

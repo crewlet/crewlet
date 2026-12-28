@@ -1,11 +1,10 @@
 /**
- * A tool's company-wide state, as the engine rolls it up, drawn the one way
- * every screen draws it: the Integrations screen's cards and the org builder's
- * integration cards say the same word in the same tone.
+ * A tool's company-wide state, as the engine rolls it up, drawn in the one tone
+ * every screen draws it in.
  */
 
 import type { Tone } from "@crewlethq/ui";
-import type { IntegrationTool, IntegrationToolState } from "~/contract/integrations.ts";
+import type { IntegrationToolState } from "~/contract/integrations.ts";
 
 /**
  * The tone each state is drawn in.
@@ -22,11 +21,3 @@ export const TOOL_TONE: Record<IntegrationToolState, Tone> = {
   connected: "success",
   not_in_use: "neutral",
 };
-
-/** A tool's roll-up out of an `integrations` answer, or undefined where it carries none. */
-export function toolRollup(
-  tools: readonly IntegrationTool[] | undefined,
-  key: string,
-): IntegrationTool | undefined {
-  return tools?.find((tool) => tool.key === key);
-}

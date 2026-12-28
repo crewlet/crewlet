@@ -40,12 +40,12 @@ roles:
     handle: founder
     kind: human
     contact:
-      slack_user_id: U0FOUNDER
+      atlassian_account_id: acc-founder
   - name: Designer
     handle: designer
     kind: human
     contact:
-      slack_user_id: U0DESIGNER
+      atlassian_account_id: acc-designer
 `))
 	if err != nil {
 		t.Fatalf("parse: %v", err)

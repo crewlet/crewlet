@@ -29,10 +29,9 @@ func TestARegistrationIsJudgedAgainstTheVendorsAddress(t *testing.T) {
 	if err != nil {
 		t.Fatalf("parse: %v", err)
 	}
-	// A SURFACE TO HAVE A ROW. Slack's request URL is the one a person
-	// types at the vendor, so nothing re-points it and this comparison is
-	// the only thing that can say it moved.
-	company.Integrations.Slack = &config.Slack{}
+	// A SURFACE TO HAVE A ROW. The engine is not started, so no pass points
+	// it back.
+	company.Integrations.Jira = &config.Jira{URL: "https://jira.example.com", Token: "t", WebhookSecret: "s"}
 	e := testEngineWith(t, engine.Options{Company: company})
 
 	boot := bootstrapFor(t, reservePort(t))
@@ -61,11 +60,11 @@ func TestARegistrationIsJudgedAgainstTheVendorsAddress(t *testing.T) {
 		{"registered on the person's address, which answers webhooks 404", boot.API.ExternalBase(), false},
 	} {
 		if err := statuses.SaveIntegration(t.Context(), integration.State{
-			Kind: integration.KindSlack, Endpoint: tc.endpoint,
+			Kind: integration.KindJira, Endpoint: tc.endpoint,
 		}); err != nil {
 			t.Fatalf("%s: record the endpoint: %v", tc.name, err)
 		}
-		row := integrationRow(t, getJSON(t, admin+"/integrations"), "slack")
+		row := integrationRow(t, getJSON(t, admin+"/integrations"), "jira")
 		if got := row["endpoint"]; got != tc.endpoint {
 			t.Fatalf("%s: endpoint = %v, want the recorded %q", tc.name, got, tc.endpoint)
 		}

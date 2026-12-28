@@ -163,10 +163,10 @@ func TestALeaseHeldElsewhereIsInFlight(t *testing.T) {
 // than reported as a pass that did nothing.
 func TestAVendorWithNoPassIsRefused(t *testing.T) {
 	r := NewRunner(nil, nil, pinnedNow)
-	if _, err := runPass(t, r, integration.KindSlack, PassInput{}, "run-1"); !errors.Is(err, ErrNoPass) {
+	if _, err := runPass(t, r, integration.KindGoogleCloud, PassInput{}, "run-1"); !errors.Is(err, ErrNoPass) {
 		t.Fatalf("err = %v, want ErrNoPass", err)
 	}
-	if r.Serves(integration.KindSlack) {
+	if r.Serves(integration.KindGoogleCloud) {
 		t.Error("Serves says a third-party app with no pass is servable")
 	}
 }
@@ -204,10 +204,10 @@ func TestARunnerServesTheCompanysConnections(t *testing.T) {
 	if of := r.Module(integration.KindJira); of != "" {
 		t.Errorf("the engine's own is said to be of the module %q", of)
 	}
-	if by, own := r.Ingress("tracker"), r.Ingress(integration.KindSlack); by != integration.IngressEngine || own != integration.IngressOperator {
-		t.Errorf("its address is kept by %q, and Slack's by %q", by, own)
+	if by, own := r.Ingress("tracker"), r.Ingress(integration.KindGoogleCloud); by != integration.IngressEngine || own != integration.IngressNone {
+		t.Errorf("its address is kept by %q, and Google Cloud's by %q", by, own)
 	}
-	if r = nil; r.Module("tracker") != "" || r.Ingress(integration.KindSlack) != integration.IngressOperator {
+	if r = nil; r.Module("tracker") != "" || r.Ingress(integration.KindJira) != integration.IngressEngine {
 		t.Error("no runner names a module, or knows nothing of the engine's own")
 	}
 }

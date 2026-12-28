@@ -37,7 +37,7 @@ describe("suggestAvatar", () => {
 
   test("a person wears no character and moves no colour along", () => {
     const draft = draftOf([
-      { name: "Founder", kind: "human", contact: { slack_user_id: "U0FOUNDER" } },
+      { name: "Founder", kind: "human", contact: { atlassian_account_id: "acc-founder" } },
       { name: "CEO", avatar: { character: "foxlet" } },
     ]);
     expect(suggestAvatar(draft)).toEqual({ character: "crewlet", color: "cyan" });

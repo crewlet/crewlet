@@ -29,7 +29,7 @@ function stubFetch(sent: Sent[], status = 202) {
         path: new URL(String(input), "http://engine.test").pathname,
         body: init?.body ? JSON.parse(String(init.body)) : null,
       });
-      return new Response(JSON.stringify({ key: "slack", disconnecting: true }), { status });
+      return new Response(JSON.stringify({ key: "jira", disconnecting: true }), { status });
     }),
   );
 }
@@ -47,20 +47,20 @@ afterEach(() => {
 test("the accounts are kept unless the box is ticked", async () => {
   const sent: Sent[] = [];
   stubFetch(sent);
-  render(<DisconnectDialog name="Slack" kinds={["slack"]} onClose={() => {}} onDone={() => {}} />);
+  render(<DisconnectDialog name="Jira" kinds={["jira"]} onClose={() => {}} onDone={() => {}} />);
 
   fireEvent.click(screen.getByRole("button", { name: "Disconnect" }));
   await waitFor(() => expect(sent.length).toBe(1));
 
   expect(sent[0]!.method).toBe("DELETE");
-  expect(sent[0]!.path).toBe("/setup/integrations/slack");
+  expect(sent[0]!.path).toBe("/setup/integrations/jira");
   expect(sent[0]!.body).toEqual({ remove_seats: false, force: false });
 });
 
 test("ticking the box asks for the accounts too", async () => {
   const sent: Sent[] = [];
   stubFetch(sent);
-  render(<DisconnectDialog name="Slack" kinds={["slack"]} onClose={() => {}} onDone={() => {}} />);
+  render(<DisconnectDialog name="Jira" kinds={["jira"]} onClose={() => {}} onDone={() => {}} />);
 
   fireEvent.click(screen.getByRole("checkbox"));
   fireEvent.click(screen.getByRole("button", { name: "Disconnect" }));
@@ -71,7 +71,7 @@ test("ticking the box asks for the accounts too", async () => {
 // WHAT DISCONNECTING DOES is one group: the one destructive choice, and what
 // stays whichever way it is answered.
 test("the accounts choice and what stays are said under When you disconnect", () => {
-  render(<DisconnectDialog name="Slack" kinds={["slack"]} onClose={() => {}} onDone={() => {}} />);
+  render(<DisconnectDialog name="Jira" kinds={["jira"]} onClose={() => {}} onDone={() => {}} />);
   const group = screen.getByRole("group", { name: "When you disconnect" });
   const box = screen.getByRole("checkbox", { name: "Also remove the accounts Crewlet created" });
   expect(group.contains(box)).toBe(true);
@@ -86,7 +86,7 @@ test("the accounts choice and what stays are said under When you disconnect", ()
 test("forcing is offered only after a failure", async () => {
   const sent: Sent[] = [];
   stubFetch(sent, 503);
-  render(<DisconnectDialog name="Slack" kinds={["slack"]} onClose={() => {}} onDone={() => {}} />);
+  render(<DisconnectDialog name="Jira" kinds={["jira"]} onClose={() => {}} onDone={() => {}} />);
 
   expect(screen.queryByRole("button", { name: /anyway/i })).toBeNull();
 
@@ -142,16 +142,16 @@ test("a disconnect the settings hold names the setting and offers no force", asy
   stubFetch(sent);
   render(
     <DisconnectDialog
-      name="Slack"
-      kinds={["slack"]}
-      stuck="engine: remove the slack block: roles[0].integrations.slack.signing_secret: conflicting settings"
+      name="Jira"
+      kinds={["jira"]}
+      stuck="engine: remove the jira block: roles[0].integrations.jira.project_role: conflicting settings"
       stuckOn="settings"
       onClose={() => {}}
       onDone={() => {}}
     />,
   );
   expect(screen.getByText("The company’s settings refused it")).toBeTruthy();
-  expect(screen.getByText("roles[0].integrations.slack.signing_secret")).toBeTruthy();
+  expect(screen.getByText("roles[0].integrations.jira.project_role")).toBeTruthy();
   expect(screen.getByRole("link", { name: "Open Configuration" }).getAttribute("href")).toBe(
     "#/settings/config",
   );
@@ -171,61 +171,6 @@ test("a disconnect in flight does not offer forcing", () => {
   stubFetch(sent);
   render(<DisconnectDialog name="Jira" kinds={["jira"]} onClose={() => {}} onDone={() => {}} />);
   expect(screen.queryByRole("button", { name: /anyway/i })).toBeNull();
-});
-
-// WHO IS LEFT, AND WHERE.
-//
-// The engine uninstalls each agent's app, which stops it acting at once, and
-// cannot delete the app itself: no vendor offers that at any
-// permission this engine could hold. So the agents are named, as agents rather
-// than as handles inside a sentence, each with the page that finishes it off
-// and one line saying what to click when it opens.
-test("removing the accounts names each agent and where to delete its app", () => {
-  render(
-    <DisconnectDialog
-      name="Slack"
-      kinds={["slack"]}
-      apps={[
-        {
-          handle: "swe",
-          name: "Agent SWE",
-          url: "https://api.slack.com/apps/A0SWE",
-        },
-        {
-          handle: "sre",
-          name: "SRE Lead",
-          url: "https://api.slack.com/apps/A0SRE",
-        },
-      ]}
-      appPath="Delete App"
-      onClose={() => {}}
-      onDone={() => {}}
-    />,
-  );
-  // NOTHING UNTIL IT IS ASKED FOR. The checkbox is the decision; the roster
-  // is what that decision leaves an operator holding.
-  expect(screen.queryByText("Agent SWE")).toBeNull();
-
-  fireEvent.click(screen.getByRole("checkbox"));
-  expect(screen.getByText("Agent SWE")).toBeDefined();
-  expect(screen.getByText("SRE Lead")).toBeDefined();
-  expect(screen.getAllByText("Link to delete").length).toBe(2);
-  // THE AGENT, not the handle: a colleague is a name, and "swe" is a config
-  // key.
-  expect(screen.queryByText(/Delete swe's app/)).toBeNull();
-  // AND THE LAST CLICK, because the link lands on a settings page whose
-  // delete control is at the bottom under a heading named nothing like it.
-  expect(screen.getByText(/Delete App/)).toBeDefined();
-
-  const links = screen.getAllByRole("link");
-  expect(links[0]!.getAttribute("href")).toBe("https://api.slack.com/apps/A0SWE");
-});
-
-// AN APP THE ENGINE REMOVES ITSELF HANDS OVER NOTHING.
-test("an integration with nothing to hand over renders no roster", () => {
-  render(<DisconnectDialog name="Slack" kinds={["slack"]} onClose={() => {}} onDone={() => {}} />);
-  fireEvent.click(screen.getByRole("checkbox"));
-  expect(screen.queryByText("Link to delete")).toBeNull();
 });
 
 /**
@@ -371,7 +316,7 @@ test("a disconnect that leaves nothing behind closes", async () => {
   const sent: Sent[] = [];
   stubFetchWithOrphans(sent, {});
   const closed = vi.fn();
-  render(<DisconnectDialog name="Slack" kinds={["slack"]} onClose={closed} onDone={() => {}} />);
+  render(<DisconnectDialog name="Jira" kinds={["jira"]} onClose={closed} onDone={() => {}} />);
 
   fireEvent.click(screen.getByRole("button", { name: "Disconnect" }));
 
