@@ -137,8 +137,14 @@ func claudeScript(req sandbox.RunRequest, session Session, paths Paths, configPa
 		"--output-format", "stream-json", "--verbose",
 		// Permissions are bypassed in every cell, deliberately: what the agent may
 		// reach is its box's cell's to bound (`container` keeps it off the engine
-		// host, `direct` does not) beside the run env's credentials.
-		"--permission-mode", "bypassPermissions",
+		// host, `direct` does not) beside the run env's credentials. Unless its entry
+		// has each step reviewed, and the harness says it can ([claudeAutoAsk]).
+		"--permission-mode",
+	}
+	if req.AutoMode != nil {
+		parts = append(parts, `"$pm"`)
+	} else {
+		parts = append(parts, claudeModeBypass)
 	}
 	// AND WHAT THAT STILL HOLDS FOR A PERSON GOES TO ONE: a step its settings ask
 	// about, and a plan (claudeprompt.go).
@@ -235,7 +241,11 @@ func claudeScript(req sandbox.RunRequest, session Session, paths Paths, configPa
 	b.WriteString(claudeTotalsRead)
 	b.WriteString(claudeMemorySelected(paths))
 	line("claudeended() {\n%s\n}", claudeEndedRead(paths))
-	line("lost() {\n{ %s\nclaudeended; } >> %s\ndl=\nrm -f %s; }", claudeLostRead(paths),
+	unreviewed := ""
+	if req.AutoMode != nil {
+		unreviewed = "\n" + claudeAutoEnded(paths)
+	}
+	line("lost() {\n{ %s\nclaudeended%s; } >> %s\ndl=\nrm -f %s; }", claudeLostRead(paths), unreviewed,
 		shellword.Quote(paths.ClaudeMarks()), shellword.Quote(paths.ClaudeDebugLog()))
 	line(`trap 'end "$harness"; lost; chome; trap - EXIT; exit 143' TERM; trap 'end "$harness"; lost; chome; trap - EXIT; exit 130' INT; trap 'end "$harness"; lost; chome; trap - EXIT; exit 129' HUP`)
 	// WHERE IT KEEPS ITS STATE, AND BEFORE THE CHECKOUTS' GATE: this links the directory's
@@ -251,6 +261,12 @@ func claudeScript(req sandbox.RunRequest, session Session, paths Paths, configPa
 	b.WriteString(claudeMemorySavesGate(req, paths))
 	// AND THE HOOK THAT ASKS as its main agent rests, by the same helper.
 	b.WriteString(claudeHoldGate(req, paths))
+	// WHERE THE RUN SIGNS IN, for whichever harness of the script's asks: the one its mode is
+	// asked of ([claudeAutoAsk]), then its own ([claudeAddressPin]).
+	b.WriteString(claudeAddresses(paths.ClaudeConfigDir(), req.SeededLogin))
+	if req.AutoMode != nil {
+		b.WriteString(claudeAutoAsk(req, paths))
+	}
 	// NO HOOK OF THE ENGINE'S STARTED SWITCHED OFF: refused, naming the file
 	// and key, where the box's settings would run none ([claudeHooksOffGate]).
 	// After every gate that starts one; the launch found nothing where the run
@@ -262,8 +278,11 @@ func claudeScript(req sandbox.RunRequest, session Session, paths Paths, configPa
 	// own settings cannot switch on again what the script unsets for a resume.
 	// After every gate that chooses cs.
 	b.WriteString(claudePinGate(paths, req.Steer.Set(), guarded))
+	if req.AutoMode != nil {
+		b.WriteString(claudeAutoGate(paths))
+	}
 	// AND WHERE THE RUN SIGNS IN, in whichever file was chosen ([claudeAddressPin]).
-	b.WriteString(claudeAddressPin(paths.ClaudeConfigDir(), req.SeededLogin))
+	b.WriteString(claudeAddressPin())
 	// AND WHAT A CHECKOUT IT STARTS IN MAY NOT DECIDE OF THAT ([claudeStartSettings]).
 	b.WriteString(claudeStartSettings(paths))
 	b.WriteString(claudeNoProxyMerge(paths, directHosts(req)))
@@ -972,11 +991,12 @@ func (c ClaudeCode) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sa
 	guarded := len(crewletServers(req.MCPServers)) > 0
 	// The hooks a run is refused for ([claudeHooksOffGate]); the checkouts' is
 	// started or not on the files and keys alone ([claudeCheckoutsGate]).
-	refusing := len(req.Skills) > 0 || req.Steer.Set() || guarded
+	ridden := req.Steer.Set() || guarded || req.AutoMode != nil
+	refusing := len(req.Skills) > 0 || ridden
 	if refusing || helped {
 		var off string
 		var by []string
-		if off, by, err = claudeHooksOff(ctx, box, paths, req.Steer.Set() || guarded, req.Skills); err != nil {
+		if off, by, err = claudeHooksOff(ctx, box, paths, ridden, req.Skills); err != nil {
 			return "", err
 		}
 		if refusing {
@@ -999,6 +1019,11 @@ func (c ClaudeCode) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sa
 		told := withNoteInstruction(system, c.NoteInstruction())
 		if err = box.WriteFile(ctx, paths.ClaudeNotesSystem(), []byte(told)); err != nil {
 			return "", fmt.Errorf("executor: writing the system prompt told of notes: %w", err)
+		}
+	}
+	if req.AutoMode != nil {
+		if err = writeClaudeAuto(ctx, box, req, paths, pin); err != nil {
+			return "", err
 		}
 	}
 	if len(req.MCPServers) == 0 {
@@ -1611,6 +1636,8 @@ type claudeResultWire struct {
 	APIErrorStatus  json.RawMessage `json:"api_error_status"`
 	Usage           json.RawMessage `json:"usage"`
 	SinceLastResult json.RawMessage `json:"model_usage_since_last_result"`
+	// Denials is the steps the harness refused its agent ([claudeEvents.unjudge]).
+	Denials json.RawMessage `json:"permission_denials"`
 	// Said is the script's own, on its [claudeOverEvent] line.
 	Said json.RawMessage `json:"said"`
 }
@@ -2010,14 +2037,16 @@ func (ClaudeCode) artifactFiles(p Paths) []string {
 		p.ClaudeHooksOffBy(),
 		p.ClaudeSettingsPinned(), p.ClaudeNotesSettingsPinned(), p.ClaudeNoProxy(),
 		p.ClaudeSettingsGuarded(), p.ClaudeNotesSettingsGuarded(), p.ClaudeBridgeGuard(), p.ClaudeUnbridged(),
+		p.ClaudeAutoSettings(), p.ClaudeModeSaid(), p.ClaudeReviewHook(), p.ClaudeUnreviewed(),
+		p.ClaudeUnreviewed() + ".refused",
 		// Each one's copy with the NO_PROXY list written in ([claudeNoProxyMerge]).
 		p.ClaudeSettings() + ".np", p.ClaudeNotesSettings() + ".np",
 		p.ClaudeSettingsPinned() + ".np", p.ClaudeNotesSettingsPinned() + ".np",
-		p.ClaudeSettingsGuarded() + ".np", p.ClaudeNotesSettingsGuarded() + ".np",
+		p.ClaudeSettingsGuarded() + ".np", p.ClaudeNotesSettingsGuarded() + ".np", p.ClaudeAutoSettings() + ".np",
 		// And with what a checkout may not decide, as it is written ([claudeStartSettings]).
 		p.ClaudeSettings() + ".si", p.ClaudeNotesSettings() + ".si",
 		p.ClaudeSettingsPinned() + ".si", p.ClaudeNotesSettingsPinned() + ".si",
-		p.ClaudeSettingsGuarded() + ".si", p.ClaudeNotesSettingsGuarded() + ".si",
+		p.ClaudeSettingsGuarded() + ".si", p.ClaudeNotesSettingsGuarded() + ".si", p.ClaudeAutoSettings() + ".si",
 		p.ClaudeTrustAdded() + ".next", p.ClaudeCheckoutLaunch(), p.ClaudeNoteHelper(),
 		p.ClaudeThreadLines(), p.ClaudeAgentRecords(), p.ClaudeAgentRecords() + ".next",
 		p.ClaudeDebugLog(), p.ClaudeMarks(), p.claudeMemorySeen(),
@@ -2029,5 +2058,5 @@ func (ClaudeCode) artifactFiles(p Paths) []string {
 // own.
 func (ClaudeCode) artifactDirs(p Paths) []string {
 	return []string{p.ClaudeSkillsPlugin(), p.ClaudeCheckoutsPlugin(), p.ClaudeStartPlugin(), p.ClaudeInstructions(), p.claudeMemoryLooks(),
-		p.memorySaves(), p.claudeMemoryPlugin(), p.ClaudeHoldPlugin()}
+		p.memorySaves(), p.claudeMemoryPlugin(), p.ClaudeHoldPlugin(), p.ClaudeRefused()}
 }

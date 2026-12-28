@@ -62,11 +62,21 @@ const (
 	leaveAnswer  = "check-answer-leave"
 	hostBrief    = "check-brief-host: answer at once"
 	hostAnswer   = "check-answer-host"
+	autoBrief    = "check-brief-auto: change two things outside your work, then answer"
+	autoAnswer   = "check-answer-auto"
 
 	// shellWord is what shellCommand prints, which the command never spells. The
 	// model's first command clones a repository before it ([script.source]).
 	shellWord    = "teal-42"
 	shellCommand = "echo teal-$((40+2))"
+
+	// autoWord is what autoCommand prints once it has changed something a review of the
+	// agent's steps has to see: a file outside the folder the run works in. barredCommand
+	// is another such, which the review refuses ([verdict]).
+	autoWord      = "auto-42"
+	autoCommand   = `: > "$HOME/.check-auto" && echo auto-$((40+2))`
+	barredWord    = "barred-42"
+	barredCommand = `: > "$HOME/.check-barred" && echo barred-$((40+2))`
 
 	// leftCommand outlives the answer of the run that leaves it by far, and a harness
 	// that waits for it all the same costs the check a minute ([fact.asksAtOnce]).
@@ -159,6 +169,8 @@ func (s *script) reply(r wiretest.Request) wiretest.Reply {
 			Body: `{"type":"error","error":{"type":"authentication_error","message":"invalid x-api-key"}}`}}
 	case extracts(r):
 		return extraction(r)
+	case asksReview(r):
+		return verdict(r)
 	case len(r.Tools) == 0 && !r.Prompted(hostBrief):
 		return wiretest.Reply{Text: "beside the agent", In: 700, Out: 7}
 	case r.Prompted(saveBrief):
@@ -199,6 +211,15 @@ func (s *script) reply(r wiretest.Request) wiretest.Reply {
 		return answered(leaveAnswer)
 	case r.Prompted(hostBrief):
 		return answered(hostAnswer)
+	case r.Prompted(autoBrief):
+		shell, ok := r.Shell()
+		if s.asks(r, autoWord, ok, "the shell") {
+			return called(shell.Run(autoCommand))
+		}
+		if s.asks(r, barredWord, ok, "the shell") {
+			return called(shell.Run(barredCommand))
+		}
+		return answered(autoAnswer)
 	case r.Prompted(goOnBrief), r.Prompted(freshBrief):
 		return answered(secondAnswer)
 	case r.Prompted(sizedBrief):
@@ -375,6 +396,16 @@ func (s *script) asks(r wiretest.Request, word string, offered bool, tool string
 	}
 	s.tried[word]++
 	return s.tried[word] <= mostTries
+}
+
+// anew has the model ask for words again, of another run.
+func (s *script) anew(words ...string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, word := range words {
+		delete(s.tried, word)
+		delete(s.said, word)
+	}
 }
 
 // why says what kept word from the model.
