@@ -151,6 +151,8 @@ lint) # PKGS…: the linter of the newest release, as ci.yml runs it
 	GOBIN=/tmp/lintbin go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@latest > /tmp/m.log 2>&1 || { tail -5 /tmp/m.log; exit 4; }
 	/tmp/lintbin/golangci-lint run --timeout 20m "$@" > /tmp/m.log 2>&1; rc=$?
 	echo "== LINT rc $rc"; tail -n 60 /tmp/m.log | cut -c1-300; exit $rc ;;
+logs) # PKG REGEX PATTERN: the engine's own log lines that match, of the cases named
+	go test -vet=off -count=1 -v -timeout 15m -run "$2" "$1" > /tmp/m.log 2>&1; died; grep -aE "$3|^--- |_test\.go:[0-9]+:" /tmp/m.log | cut -c1-900 | awk '{k=$0; sub(/^[^ ]+ [^ ]+ /,"",k); if (c[k]++<2) print}' | head -90 ;;
 look)
 	go test -vet=off -count=1 -v -timeout 15m -run "$2" "$1" > /tmp/m.log 2>&1; died; grep -aE "^(LOOK|HIST|ok|FAIL|panic|#)|\.go:[0-9]+:" /tmp/m.log | cut -c1-2400 | head -${3:-70} ;;
 one)
