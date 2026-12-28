@@ -101,7 +101,7 @@ func TestTheCompanysTrackerStays(t *testing.T) {
 		}
 		said := decode(t, res)
 		if res.Code != http.StatusConflict || !strings.Contains(fmt.Sprint(said["detail"]), "is the company's work tracker") ||
-			!strings.Contains(fmt.Sprint(said["hint"]), `"tracker.backend"`) {
+			!strings.Contains(fmt.Sprint(said["hint"]), "tracker.backend") {
 			t.Errorf("a disconnect answered %d: %s", res.Code, res.Body)
 		}
 		if row := s.status.states["backlog"]; row.TearingDown() || s.block(t, "backlog") == nil {
@@ -120,7 +120,7 @@ func TestTheCompanysWikiStays(t *testing.T) {
 	res := s.do(t, http.MethodDelete, "/setup/integrations/shelf", `{"force": true}`, nil)
 	said := decode(t, res)
 	if res.Code != http.StatusConflict || !strings.Contains(fmt.Sprint(said["detail"]), "is the company's knowledge base") ||
-		!strings.Contains(fmt.Sprint(said["hint"]), `"knowledge.backend"`) {
+		!strings.Contains(fmt.Sprint(said["hint"]), "knowledge.backend") {
 		t.Errorf("a disconnect answered %d: %s", res.Code, res.Body)
 	}
 	if s.block(t, "shelf") == nil {

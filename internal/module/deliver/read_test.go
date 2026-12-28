@@ -224,7 +224,7 @@ func TestAnEventSaysWhichPageItIsAbout(t *testing.T) {
 		"changed, and not which": {`{"type": "page_changed", "page": {"space": "TS"}}`, "", "TS", false, true},
 		"a comment on one":       {`{"type": "comment", "page": {"id": "7", "space": "TS"}}`, "", "", false, true},
 	} {
-		r := read(t, &d.Webhook, c.body)
+		r := read(t, d.Webhook, c.body)
 		if id, space, told := r.Page(); id != c.id || space != c.space || told != c.told {
 			t.Errorf("%s: the page is %q in %q (%v), want %q in %q (%v)", name, id, space, told, c.id, c.space, c.told)
 		}

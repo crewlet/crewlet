@@ -774,10 +774,9 @@ func (c *Company) JiraHeldByTitle() string {
 // agent unable to read the page it was told to follow.
 //
 // Empty is unscoped. On Doclet that is the whole company: the engine IS the
-// boundary. On Confluence, or a wiki that a module connects, it is whatever the
-// asking seat's own account can read, so a credential-less seat gets nothing: an
-// unscoped query on a shared admin token would show it pages its own user never
-// could.
+// boundary. On any other wiki it is whatever the asking seat's own account can
+// read, so a credential-less seat gets nothing: an unscoped query on a shared
+// admin token would show it pages its own user never could.
 type Knowledge struct {
 	// Backend is which knowledge base this company runs: one of
 	// [KnowledgeBackends], or the name of a connection to an app that keeps

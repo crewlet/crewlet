@@ -167,7 +167,8 @@ func TestASettingIsAnsweredOnlyWhereItConfiguresSomething(t *testing.T) {
 	t.Parallel()
 	rows := settingsOf(t, "name: Acme\nknowledge:\n  backend: none\n")
 	for key := range rows {
-		if strings.HasPrefix(key, "code.") || strings.HasPrefix(key, "knowledge.") {
+		// WHICH KNOWLEDGE BASE is a choice of every company's, and none is one of its values.
+		if strings.HasPrefix(key, "code.") || strings.HasPrefix(key, "knowledge.") && key != "knowledge.backend" {
 			t.Errorf("%s is answered on a company with no Gitlet and no knowledge base", key)
 		}
 	}
@@ -214,6 +215,7 @@ func TestEverySettingsRefusalIsSaidInAPersonsWords(t *testing.T) {
 		"knowledge.skills_container": "knowledge:\n  skills_container: \"S-K\"\n",
 		"knowledge.scope":            "knowledge:\n  scope: [\"9X\"]\n",
 		"tracker.backend":            "tracker:\n  backend: linear\n",
+		"knowledge.backend":          "knowledge:\n  backend: wiki\n",
 	}
 	rows := settingsOf(t, hosted)
 	for key := range rows {
