@@ -163,6 +163,7 @@ var fieldsRead = map[string][]string{
 		"End.Served: (end) mutation.served",
 		"End.WorkItem: (end) mutation.work_item",
 		"End.WorkedFor: (end) mutation.worked_for",
+		"FollowUpSet.Asked: (followup_set) mutation.asked",
 		"FollowUpSet.WorkItem: (followup_set) mutation.work_item",
 		"Generation.Gates: (generation) mutation.gates gate",
 		"Generation.Rows: (generation) mutation.rows gate",
@@ -277,9 +278,9 @@ var fieldsRead = map[string][]string{
 	},
 }
 
-// nearMaxReadFields is where a table is near its bound: past it there is still
+// nearMaxReadFieldsBytes is where a table is near its bound: past it there is still
 // room for the fields of a few changes while somebody makes more.
-const nearMaxReadFields = 48
+const nearMaxReadFieldsBytes = coord.MaxReadFieldsBytes / 4 * 3
 
 // tableRow is a row of a field table as fieldsRead lists it: its name, then the op it is
 // narrowed to, the keys, the value, and whether a gate may carry it or it is retired.
@@ -316,12 +317,12 @@ func TestEveryLogReadsEveryFieldItsRecordsMayName(t *testing.T) {
 	for _, domain := range registeredDomains() {
 		name := domain.Name()
 		registered[name] = true
-		if got := len(domain.RecordFields()); got > nearMaxReadFields {
-			t.Errorf("the %s log's table holds %d versioned fields, past %d of the %d a node's "+
-				"record holds, and no row may go, a retired one either: raise coord.MaxReadFields "+
-				"with the room its readers have measured again, or bring what the records gain "+
-				"together under one new field, which is one row, before a change that adds one is "+
-				"refused", name, got, nearMaxReadFields, coord.MaxReadFields)
+		if got := coord.ReadFieldsBytes(domain.RecordFields().Names()); got > nearMaxReadFieldsBytes {
+			t.Errorf("the names of the %s log's versioned fields take %d bytes, past %d of the %d a "+
+				"node's record holds, and no row may go, a retired one either: raise "+
+				"coord.MaxReadFieldsBytes with the room its readers have measured again, or bring what "+
+				"the records gain together under one new field, which is one row, before a change that "+
+				"adds one is refused", name, got, nearMaxReadFieldsBytes, coord.MaxReadFieldsBytes)
 		}
 		want, listed := fieldsRead[name]
 		if !listed {

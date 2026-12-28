@@ -18,110 +18,6 @@
         "null"
       ]
     },
-    "AdMob": {
-      "additionalProperties": false,
-      "properties": {
-        "accounts": {
-          "description": "Publisher IDs agents may be given (pub- and 16 digits), at most 50. Absent: every AdMob account the person who signs in reaches. Optional.",
-          "items": {
-            "type": [
-              "string",
-              "number",
-              "boolean",
-              "null"
-            ]
-          },
-          "type": [
-            "array",
-            "null"
-          ]
-        },
-        "approvers": {
-          "description": "Handles of human seats an agent's admin acts are routed to first. Only an administrator answers one, at a fresh step-up; without approvers every administrator is asked. Optional.",
-          "items": {
-            "type": [
-              "string",
-              "number",
-              "boolean",
-              "null"
-            ]
-          },
-          "type": [
-            "array",
-            "null"
-          ]
-        },
-        "enabled": {
-          "description": "Turn the integration on. Needs the company's own OAuth client (integrations.google_cloud.sign_in_client, or oauth here) and a person's Google sign-in, made on the Google page.",
-          "pattern": "^(?:y|Y|yes|Yes|YES|n|N|no|No|NO|on|On|ON|off|Off|OFF)$",
-          "type": [
-            "boolean",
-            "string",
-            "null"
-          ]
-        },
-        "oauth": {
-          "$ref": "#/$defs/GoogleOAuthClient",
-          "description": "The OAuth client AdMob alone signs in as, in place of integrations.google_cloud.sign_in_client. Optional."
-        }
-      },
-      "type": [
-        "object",
-        "null"
-      ]
-    },
-    "AdSense": {
-      "additionalProperties": false,
-      "properties": {
-        "accounts": {
-          "description": "Publisher IDs agents may be given (pub- and 16 digits), at most 50. Absent: every AdSense account the person who signs in reaches. Optional.",
-          "items": {
-            "type": [
-              "string",
-              "number",
-              "boolean",
-              "null"
-            ]
-          },
-          "type": [
-            "array",
-            "null"
-          ]
-        },
-        "approvers": {
-          "description": "Handles of human seats an agent's public and admin acts are routed to first. Only an administrator answers one, at a fresh step-up; without approvers every administrator is asked. Optional.",
-          "items": {
-            "type": [
-              "string",
-              "number",
-              "boolean",
-              "null"
-            ]
-          },
-          "type": [
-            "array",
-            "null"
-          ]
-        },
-        "enabled": {
-          "description": "Turn the integration on. Needs the company's own OAuth client (integrations.google_cloud.sign_in_client, or oauth here) and a person's Google sign-in, made on the Google page.",
-          "pattern": "^(?:y|Y|yes|Yes|YES|n|N|no|No|NO|on|On|ON|off|Off|OFF)$",
-          "type": [
-            "boolean",
-            "string",
-            "null"
-          ]
-        },
-        "oauth": {
-          "$ref": "#/$defs/GoogleOAuthClient",
-          "description": "The OAuth client AdSense alone signs in as, in place of integrations.google_cloud.sign_in_client. Optional."
-        }
-      },
-      "type": [
-        "object",
-        "null"
-      ]
-    },
     "Advisor": {
       "additionalProperties": false,
       "properties": {
@@ -351,7 +247,7 @@
       "additionalProperties": false,
       "properties": {
         "backend": {
-          "description": "Which chat surface: chatlet, vendor, or none. Empty derives from integrations.slack, the seats' Slack apps and any connection to a module that is a chat.",
+          "description": "Which chat surface: chatlet, vendor, or none. Empty is vendor for a company with a connection to a module that is a chat, and chatlet for every other.",
           "enum": [
             "chatlet",
             "vendor",
@@ -1910,132 +1806,6 @@
         "null"
       ]
     },
-    "GoogleAds": {
-      "additionalProperties": false,
-      "properties": {
-        "approvers": {
-          "description": "Handles of human seats an agent's spend, publish and admin acts are routed to first. Only an administrator answers one, at a fresh step-up; without approvers every administrator is asked. Optional.",
-          "items": {
-            "type": [
-              "string",
-              "number",
-              "boolean",
-              "null"
-            ]
-          },
-          "type": [
-            "array",
-            "null"
-          ]
-        },
-        "customers": {
-          "description": "The Google Ads accounts agents may be given, at most 200, each with the manager account it is reached through. Absent: every account an agent's identity is added to directly. Optional.",
-          "items": {
-            "$ref": "#/$defs/GoogleAdsCustomer"
-          },
-          "type": [
-            "array",
-            "null"
-          ]
-        },
-        "enabled": {
-          "description": "Turn the integration on. Needs integrations.google_cloud on with its provisioning block, whose identity agents sign in through.",
-          "pattern": "^(?:y|Y|yes|Yes|YES|n|N|no|No|NO|on|On|ON|off|Off|OFF)$",
-          "type": [
-            "boolean",
-            "string",
-            "null"
-          ]
-        },
-        "spend": {
-          "$ref": "#/$defs/GrowthSpend",
-          "description": "Each account's spending caps, in its own currency. An account without both caps refuses every spend call; reads, operate calls and pausing still work. Optional."
-        }
-      },
-      "type": [
-        "object",
-        "null"
-      ]
-    },
-    "GoogleAdsCustomer": {
-      "additionalProperties": false,
-      "properties": {
-        "id": {
-          "description": "The account's 10-digit customer ID, without hyphens.",
-          "type": [
-            "string",
-            "number",
-            "boolean",
-            "null"
-          ]
-        },
-        "manager": {
-          "description": "The 10-digit customer ID of the manager account the identity is added to, where it reaches this account through a manager. Optional.",
-          "type": [
-            "string",
-            "number",
-            "boolean",
-            "null"
-          ]
-        }
-      },
-      "type": [
-        "object",
-        "null"
-      ]
-    },
-    "GoogleAnalytics": {
-      "additionalProperties": false,
-      "properties": {
-        "approvers": {
-          "description": "Handles of human seats an agent's admin acts are routed to first. Only an administrator answers one, at a fresh step-up; without approvers every administrator is asked. Optional.",
-          "items": {
-            "type": [
-              "string",
-              "number",
-              "boolean",
-              "null"
-            ]
-          },
-          "type": [
-            "array",
-            "null"
-          ]
-        },
-        "enabled": {
-          "description": "Turn the integration on. Needs integrations.google_cloud on with its provisioning block, whose identity agents sign in through.",
-          "pattern": "^(?:y|Y|yes|Yes|YES|n|N|no|No|NO|on|On|ON|off|Off|OFF)$",
-          "type": [
-            "boolean",
-            "string",
-            "null"
-          ]
-        },
-        "oauth": {
-          "$ref": "#/$defs/GoogleOAuthClient",
-          "description": "The OAuth client Google Analytics' admin sign-in alone is made as, in place of integrations.google_cloud.sign_in_client. Optional."
-        },
-        "properties": {
-          "description": "Numeric Google Analytics property IDs agents may be given, at most 200. Absent: every property an agent's identity is added to. Optional.",
-          "items": {
-            "type": [
-              "string",
-              "number",
-              "boolean",
-              "null"
-            ]
-          },
-          "type": [
-            "array",
-            "null"
-          ]
-        }
-      },
-      "type": [
-        "object",
-        "null"
-      ]
-    },
     "GoogleCloud": {
       "additionalProperties": false,
       "properties": {
@@ -2051,10 +1821,6 @@
         "provisioning": {
           "$ref": "#/$defs/GoogleCloudProvisioning",
           "description": "The provisioner service account, the Workload Identity Federation provider and the engine's federation key the agents' service accounts are made with. Required when enabled."
-        },
-        "sign_in_client": {
-          "$ref": "#/$defs/GoogleOAuthClient",
-          "description": "The company's own OAuth client (a Web application, in a Google Cloud project it controls) every Google sign-in is made as: AdMob's and AdSense's, and the admin sign-ins of Google Analytics and Google Play. A product's own oauth overrides it for that product. Optional."
         }
       },
       "type": [
@@ -2099,140 +1865,6 @@
             "string",
             "number",
             "boolean",
-            "null"
-          ]
-        }
-      },
-      "type": [
-        "object",
-        "null"
-      ]
-    },
-    "GoogleOAuthClient": {
-      "additionalProperties": false,
-      "properties": {
-        "client_id": {
-          "description": "The OAuth client's ID: <project number>-<id>.apps.googleusercontent.com.",
-          "type": [
-            "string",
-            "number",
-            "boolean",
-            "null"
-          ]
-        },
-        "client_secret": {
-          "description": "The OAuth client's secret, usually ${GOOGLE_OAUTH_CLIENT_SECRET}; shown back as __redacted__. Every consent product signing in as this client may name the same variable.",
-          "type": [
-            "string",
-            "number",
-            "boolean",
-            "null"
-          ],
-          "x-crewlet-secret": true
-        },
-        "project": {
-          "description": "The Google Cloud project ID the client was made in, such as acme-signin. Lets Ask Crewlet link the client's Credentials and Audience pages and that project's API pages. Optional.",
-          "type": [
-            "string",
-            "number",
-            "boolean",
-            "null"
-          ]
-        }
-      },
-      "type": [
-        "object",
-        "null"
-      ]
-    },
-    "GooglePlay": {
-      "additionalProperties": false,
-      "properties": {
-        "approvers": {
-          "description": "Handles of human seats an agent's publish, spend and admin acts are routed to first. Only an administrator answers one, at a fresh step-up; without approvers every administrator is asked. Optional.",
-          "items": {
-            "type": [
-              "string",
-              "number",
-              "boolean",
-              "null"
-            ]
-          },
-          "type": [
-            "array",
-            "null"
-          ]
-        },
-        "apps": {
-          "description": "Package names of the apps agents may be given, at most 200. Absent: every app an agent's identity is invited to. Optional.",
-          "items": {
-            "type": [
-              "string",
-              "number",
-              "boolean",
-              "null"
-            ]
-          },
-          "type": [
-            "array",
-            "null"
-          ]
-        },
-        "console_apps": {
-          "additionalProperties": {
-            "type": [
-              "string",
-              "number",
-              "boolean",
-              "null"
-            ]
-          },
-          "description": "Each app's Play Console address as the two numbers in it, by package name: com.acme.mobile: <developer account ID>/<app ID>, the digits after /developers/ and /app/. The developer account must be one of developer_accounts. Lets Ask Crewlet link the app's own console pages. Optional.",
-          "type": [
-            "object",
-            "null"
-          ]
-        },
-        "developer_accounts": {
-          "description": "Google Play developer account IDs (the digits after /developers/ in a Play Console address), at most 20, whose users and permissions an administer agent may ask to change. Optional.",
-          "items": {
-            "type": [
-              "string",
-              "number",
-              "boolean",
-              "null"
-            ]
-          },
-          "type": [
-            "array",
-            "null"
-          ]
-        },
-        "enabled": {
-          "description": "Turn the integration on. Needs integrations.google_cloud on with its provisioning block, whose identity agents sign in through.",
-          "pattern": "^(?:y|Y|yes|Yes|YES|n|N|no|No|NO|on|On|ON|off|Off|OFF)$",
-          "type": [
-            "boolean",
-            "string",
-            "null"
-          ]
-        },
-        "oauth": {
-          "$ref": "#/$defs/GoogleOAuthClient",
-          "description": "The OAuth client Google Play's admin sign-in alone is made as, in place of integrations.google_cloud.sign_in_client. Optional."
-        },
-        "reports_buckets": {
-          "description": "Each developer account's monthly reports bucket, as Play Console's Download reports page copies it (pubsite_prod_rev_ followed by digits), at most 20. The company reader reads them. Optional.",
-          "items": {
-            "type": [
-              "string",
-              "number",
-              "boolean",
-              "null"
-            ]
-          },
-          "type": [
-            "array",
             "null"
           ]
         }
@@ -2381,14 +2013,6 @@
             "boolean",
             "null"
           ]
-        },
-        "slack_user_id": {
-          "type": [
-            "string",
-            "number",
-            "boolean",
-            "null"
-          ]
         }
       },
       "type": [
@@ -2460,14 +2084,6 @@
         "$ref": "#/$defs/Connection"
       },
       "properties": {
-        "admob": {
-          "$ref": "#/$defs/AdMob",
-          "description": "AdMob: agents read and change app monetization through one Google sign-in by a person who manages the account, made as the company's own OAuth client. Absent = disabled."
-        },
-        "adsense": {
-          "$ref": "#/$defs/AdSense",
-          "description": "AdSense: agents read and change website monetization through one Google sign-in by a person who manages the account, made as the company's own OAuth client. Absent = disabled."
-        },
         "atlassian": {
           "$ref": "#/$defs/Atlassian",
           "description": "Atlassian organization and its unscoped API key, used to create one service account per agent. Absent = accounts are made by hand."
@@ -2492,21 +2108,9 @@
             "null"
           ]
         },
-        "google_ads": {
-          "$ref": "#/$defs/GoogleAds",
-          "description": "Google Ads: agents read and manage accounts as their own Google growth identity, through the Google Cloud connection's identity, spend held to each account's caps. Absent = disabled."
-        },
-        "google_analytics": {
-          "$ref": "#/$defs/GoogleAnalytics",
-          "description": "Google Analytics 4: agents read and manage properties as their own Google growth identity, through the Google Cloud connection's identity. Absent = disabled."
-        },
         "google_cloud": {
           "$ref": "#/$defs/GoogleCloud",
           "description": "Google Cloud provisioner service account and federation key, used to create one service account per agent and grant it on the projects prepared for Crewlet. Absent = disabled."
-        },
-        "google_play": {
-          "$ref": "#/$defs/GooglePlay",
-          "description": "Google Play: agents read and manage apps as their own Google growth identity, through the Google Cloud connection's identity, publishing held for an administrator. Absent = disabled."
         },
         "jira": {
           "$ref": "#/$defs/Jira",
@@ -2515,14 +2119,6 @@
         "meta_ads": {
           "$ref": "#/$defs/MetaAds",
           "description": "The company's Meta app and one system user's tokens, through which the engine makes every Marketing API call for the agents. Absent = disabled."
-        },
-        "search_console": {
-          "$ref": "#/$defs/SearchConsole",
-          "description": "Google Search Console, with Site Verification and the Indexing API: agents read and manage properties as their own Google growth identity, through the Google Cloud connection's identity. Absent = disabled."
-        },
-        "slack": {
-          "$ref": "#/$defs/Slack",
-          "description": "Slack, where each seat has its own app under role.integrations.slack. Absent = disabled."
         },
         "ssh": {
           "$ref": "#/$defs/SSH",
@@ -2892,7 +2488,7 @@
           "$ref": "#/$defs/HarnessAuth"
         },
         "auto_mode": {
-          "description": "Run executor runs on this entry in the harness's own auto mode: a step that nobody asked for or allowed is held back, and the agent asks a person (default off: every step is taken unasked). claude-code only: refused on every other harness. A run that nothing can review takes every step, and its report says so.",
+          "description": "Run executor runs on this entry in the harness's own auto mode: a step that nobody asked for or allowed is held back, and the agent asks a person. Unset = true on claude-code, the only harness it is turned on for; true is refused on every other. false = every step is taken unasked. A run that nothing can review takes every step, and its report says so.",
           "pattern": "^(?:y|Y|yes|Yes|YES|n|N|no|No|NO|on|On|ON|off|Off|OFF)$",
           "type": [
             "boolean",
@@ -4204,92 +3800,6 @@
         "null"
       ]
     },
-    "RoleAdMob": {
-      "additionalProperties": false,
-      "properties": {
-        "accounts": {
-          "description": "Publisher IDs this agent may reach, within integrations.admob.accounts when that is set. Required when the agent is on.",
-          "items": {
-            "type": [
-              "string",
-              "number",
-              "boolean",
-              "null"
-            ]
-          },
-          "type": [
-            "array",
-            "null"
-          ]
-        },
-        "enabled": {
-          "description": "Whether this agent may reach AdMob.",
-          "pattern": "^(?:y|Y|yes|Yes|YES|n|N|no|No|NO|on|On|ON|off|Off|OFF)$",
-          "type": [
-            "boolean",
-            "string",
-            "null"
-          ]
-        },
-        "level": {
-          "description": "read (the default): accounts, apps, ad units, mediation and reports. operate: also creates apps, ad units and mappings, and changes mediation groups and A/B experiments, at once. administer: also asks an administrator to approve what cannot be undone: linking an app to its store listing, removing a mediation line.",
-          "enum": [
-            "read",
-            "operate",
-            "administer",
-            "",
-            null
-          ]
-        }
-      },
-      "type": [
-        "object",
-        "null"
-      ]
-    },
-    "RoleAdSense": {
-      "additionalProperties": false,
-      "properties": {
-        "accounts": {
-          "description": "Publisher IDs this agent may reach, within integrations.adsense.accounts when that is set. Required when the agent is on.",
-          "items": {
-            "type": [
-              "string",
-              "number",
-              "boolean",
-              "null"
-            ]
-          },
-          "type": [
-            "array",
-            "null"
-          ]
-        },
-        "enabled": {
-          "description": "Whether this agent may reach AdSense.",
-          "pattern": "^(?:y|Y|yes|Yes|YES|n|N|no|No|NO|on|On|ON|off|Off|OFF)$",
-          "type": [
-            "boolean",
-            "string",
-            "null"
-          ]
-        },
-        "level": {
-          "description": "read (the default): accounts, sites, ad clients, ad units, channels, alerts, policy issues, payments, ad code and reports. operate: also creates ad units and custom channels and renames, archives or turns them on at once, and asks an administrator to approve a live ad unit's size or type, or a site's review. administer: also asks an administrator to approve what cannot be undone: deleting a custom channel, a platform's sub-accounts, their sites and events, and moving a site to another revenue group.",
-          "enum": [
-            "read",
-            "operate",
-            "administer",
-            "",
-            null
-          ]
-        }
-      },
-      "type": [
-        "object",
-        "null"
-      ]
-    },
     "RoleAvatar": {
       "additionalProperties": false,
       "properties": {
@@ -4447,6 +3957,15 @@
             "null"
           ]
         },
+        "identity": {
+          "description": "Who the agent works there as, where the module lets a company choose. own: an account of its own, which Crewlet makes. company: the company's account; one it had of its own is turned off and kept. Absent: what the module says of an agent that nobody chose for, which another version of it may say differently.",
+          "enum": [
+            "own",
+            "company",
+            "",
+            null
+          ]
+        },
         "level": {
           "description": "What the agent may do there: one of the levels the module has. Absent: the module's first, which is the least.",
           "maxLength": 200,
@@ -4493,100 +4012,6 @@
           "type": [
             "object",
             "null"
-          ]
-        }
-      },
-      "type": [
-        "object",
-        "null"
-      ]
-    },
-    "RoleGoogleAds": {
-      "additionalProperties": false,
-      "properties": {
-        "customers": {
-          "description": "10-digit customer IDs this agent may reach, within integrations.google_ads.customers when that is set. Required when the agent is on.",
-          "items": {
-            "type": [
-              "string",
-              "number",
-              "boolean",
-              "null"
-            ]
-          },
-          "type": [
-            "array",
-            "null"
-          ]
-        },
-        "enabled": {
-          "description": "Whether this agent may reach Google Ads. Off turns its Google growth identity off once no other Google growth product is on for it.",
-          "pattern": "^(?:y|Y|yes|Yes|YES|n|N|no|No|NO|on|On|ON|off|Off|OFF)$",
-          "type": [
-            "boolean",
-            "string",
-            "null"
-          ]
-        },
-        "level": {
-          "description": "read (the default): reports, planning and settings, nothing changed. operate: also pausing, lowering budgets and bids, negatives and other changes that spend nothing more. administer: also asks an administrator to approve each change that spends, publishes ad text, removes or touches users, links and billing.",
-          "enum": [
-            "read",
-            "operate",
-            "administer",
-            "",
-            null
-          ]
-        }
-      },
-      "type": [
-        "object",
-        "null"
-      ]
-    },
-    "RoleGoogleAnalytics": {
-      "additionalProperties": false,
-      "properties": {
-        "enabled": {
-          "description": "Whether this agent may reach Google Analytics. Off turns its Google growth identity off once no other Google growth product is on for it.",
-          "pattern": "^(?:y|Y|yes|Yes|YES|n|N|no|No|NO|on|On|ON|off|Off|OFF)$",
-          "type": [
-            "boolean",
-            "string",
-            "null"
-          ]
-        },
-        "level": {
-          "description": "read (the default): reports and settings, nothing changed. operate: also reversible changes such as key events, custom definitions and links' settings. administer: also asks an administrator to approve account, access, key and other irreversible changes, one each.",
-          "enum": [
-            "read",
-            "operate",
-            "administer",
-            "",
-            null
-          ]
-        },
-        "properties": {
-          "description": "Numeric property IDs this agent may reach, within integrations.google_analytics.properties when that is set. Required when the agent is on.",
-          "items": {
-            "type": [
-              "string",
-              "number",
-              "boolean",
-              "null"
-            ]
-          },
-          "type": [
-            "array",
-            "null"
-          ]
-        },
-        "role": {
-          "description": "At operate only: marketer runs the agent at Google Analytics' Marketer role, its changes held to audiences, key events, attribution and event create rules; absent is Editor's, every reversible change. Optional.",
-          "enum": [
-            "marketer",
-            "",
-            null
           ]
         }
       },
@@ -4648,81 +4073,18 @@
         "null"
       ]
     },
-    "RoleGooglePlay": {
-      "additionalProperties": false,
-      "properties": {
-        "apps": {
-          "description": "Package names of the apps this agent may reach, within integrations.google_play.apps when that is set. Required when the agent is on.",
-          "items": {
-            "type": [
-              "string",
-              "number",
-              "boolean",
-              "null"
-            ]
-          },
-          "type": [
-            "array",
-            "null"
-          ]
-        },
-        "enabled": {
-          "description": "Whether this agent may reach Google Play. Off turns its Google growth identity off once no other Google growth product is on for it.",
-          "pattern": "^(?:y|Y|yes|Yes|YES|n|N|no|No|NO|on|On|ON|off|Off|OFF)$",
-          "type": [
-            "boolean",
-            "string",
-            "null"
-          ]
-        },
-        "level": {
-          "description": "read (the default): reviews, listings, releases, products, vitals and reports, nothing changed. operate: also draft releases, halted rollouts, tester groups and draft products made at once, and asks an administrator to approve each reply, listing change, release, price and refund. administer: also asks for user, access, key, deletion and other irreversible changes.",
-          "enum": [
-            "read",
-            "operate",
-            "administer",
-            "",
-            null
-          ]
-        }
-      },
-      "type": [
-        "object",
-        "null"
-      ]
-    },
     "RoleIntegrations": {
       "additionalProperties": {
         "$ref": "#/$defs/RoleConnection"
       },
       "properties": {
-        "admob": {
-          "$ref": "#/$defs/RoleAdMob",
-          "description": "This seat's AdMob access: whether it is on, its level and its publisher accounts."
-        },
-        "adsense": {
-          "$ref": "#/$defs/RoleAdSense",
-          "description": "This seat's AdSense access: whether it is on, its level and its publisher accounts."
-        },
         "confluence": {
           "$ref": "#/$defs/RoleConfluence",
           "description": "This seat's Confluence access: whether it is on, its space role and its spaces."
         },
-        "google_ads": {
-          "$ref": "#/$defs/RoleGoogleAds",
-          "description": "This seat's Google Ads access: whether it is on, its level and its accounts."
-        },
-        "google_analytics": {
-          "$ref": "#/$defs/RoleGoogleAnalytics",
-          "description": "This seat's Google Analytics access: whether it is on, its level and its properties."
-        },
         "google_cloud": {
           "$ref": "#/$defs/RoleGoogleCloud",
           "description": "This seat's own Google Cloud service account: whether it is on, its level and its projects."
-        },
-        "google_play": {
-          "$ref": "#/$defs/RoleGooglePlay",
-          "description": "This seat's Google Play access: whether it is on, its level and its apps."
         },
         "jira": {
           "$ref": "#/$defs/RoleJira",
@@ -4731,14 +4093,6 @@
         "meta_ads": {
           "$ref": "#/$defs/RoleMetaAds",
           "description": "This seat's Meta Ads access: whether it is on, its level, its ad accounts and whether it reaches what no ad account owns."
-        },
-        "search_console": {
-          "$ref": "#/$defs/RoleSearchConsole",
-          "description": "This seat's Search Console access: whether it is on, its level and its sites."
-        },
-        "slack": {
-          "$ref": "#/$defs/RoleSlack",
-          "description": "This seat's own Slack app: whether it is on."
         },
         "ssh": {
           "$ref": "#/$defs/RoleSSH",
@@ -5058,87 +4412,6 @@
             "array",
             "null"
           ]
-        }
-      },
-      "type": [
-        "object",
-        "null"
-      ]
-    },
-    "RoleSearchConsole": {
-      "additionalProperties": false,
-      "properties": {
-        "enabled": {
-          "description": "Whether this agent may reach Search Console. Off turns its Google growth identity off once no other Google growth product is on for it.",
-          "pattern": "^(?:y|Y|yes|Yes|YES|n|N|no|No|NO|on|On|ON|off|Off|OFF)$",
-          "type": [
-            "boolean",
-            "string",
-            "null"
-          ]
-        },
-        "level": {
-          "description": "read (the default): search performance, sitemaps, URL inspection and verification reads, nothing changed. operate: also submitting and removing sitemaps and Indexing API notifications. administer: also asks an administrator to approve adding or removing a property, verifying a site and changing its owners, one each.",
-          "enum": [
-            "read",
-            "operate",
-            "administer",
-            "",
-            null
-          ]
-        },
-        "sites": {
-          "description": "Search Console properties this agent may reach, within integrations.search_console.sites when that is set, each as Search Console writes it (https://www.example.com/ or sc-domain:example.com). Required when the agent is on.",
-          "items": {
-            "type": [
-              "string",
-              "number",
-              "boolean",
-              "null"
-            ]
-          },
-          "type": [
-            "array",
-            "null"
-          ]
-        }
-      },
-      "type": [
-        "object",
-        "null"
-      ]
-    },
-    "RoleSlack": {
-      "additionalProperties": false,
-      "properties": {
-        "bot_token": {
-          "description": "Bot token for outbound Web API calls.",
-          "type": [
-            "string",
-            "number",
-            "boolean",
-            "null"
-          ],
-          "x-crewlet-secret": true
-        },
-        "enabled": {
-          "description": "Whether this agent has its own Slack app. Off revokes the bot token and keeps the app.",
-          "pattern": "^(?:y|Y|yes|Yes|YES|n|N|no|No|NO|on|On|ON|off|Off|OFF)$",
-          "type": [
-            "boolean",
-            "string",
-            "null"
-          ]
-        },
-        "signing_secret": {
-          "description": "Verifies inbound webhooks for this seat's app.",
-          "type": [
-            "string",
-            "number",
-            "boolean",
-            "null"
-          ],
-          "x-crewlet-secret": true
         }
       },
       "type": [
@@ -5731,54 +5004,6 @@
         "null"
       ]
     },
-    "SearchConsole": {
-      "additionalProperties": false,
-      "properties": {
-        "approvers": {
-          "description": "Handles of human seats an agent's admin acts are routed to first. Only an administrator answers one, at a fresh step-up; without approvers every administrator is asked. Optional.",
-          "items": {
-            "type": [
-              "string",
-              "number",
-              "boolean",
-              "null"
-            ]
-          },
-          "type": [
-            "array",
-            "null"
-          ]
-        },
-        "enabled": {
-          "description": "Turn the integration on. Needs integrations.google_cloud on with its provisioning block, whose identity agents sign in through.",
-          "pattern": "^(?:y|Y|yes|Yes|YES|n|N|no|No|NO|on|On|ON|off|Off|OFF)$",
-          "type": [
-            "boolean",
-            "string",
-            "null"
-          ]
-        },
-        "sites": {
-          "description": "Search Console properties agents may be given, at most 1000, each as Search Console writes it: a URL prefix with its scheme and trailing slash (https://www.example.com/) or a domain (sc-domain:example.com). Absent: every property an agent's identity is added to. Optional.",
-          "items": {
-            "type": [
-              "string",
-              "number",
-              "boolean",
-              "null"
-            ]
-          },
-          "type": [
-            "array",
-            "null"
-          ]
-        }
-      },
-      "type": [
-        "object",
-        "null"
-      ]
-    },
     "SeatCredential": {
       "additionalProperties": false,
       "properties": {
@@ -5814,7 +5039,6 @@
           "enum": [
             "atlassian",
             "google_cloud",
-            "slack",
             "",
             null
           ]
@@ -6019,25 +5243,6 @@
             "number",
             "null"
           ]
-        }
-      },
-      "type": [
-        "object",
-        "null"
-      ]
-    },
-    "Slack": {
-      "additionalProperties": false,
-      "properties": {
-        "app_config_token": {
-          "description": "Reference to the sealed Slack app-configuration token the engine creates agents' apps with; a whole ${VAR}.",
-          "type": [
-            "string",
-            "number",
-            "boolean",
-            "null"
-          ],
-          "x-crewlet-secret": true
         }
       },
       "type": [

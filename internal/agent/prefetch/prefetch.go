@@ -126,6 +126,10 @@ type Blocks struct {
 	// a message that asks the seat for something still gets a turn of its own, and
 	// one that asks nothing is not told twice (ADR-0120). Never one a bound dropped.
 	ThreadContextShown []ShownMessage
+
+	// Heard is what the thread said before the message that woke the turn, and
+	// the one part that is FOR NO PROMPT ([Heard]).
+	Heard Heard
 }
 
 // ShownMessage is one message a thread block showed its turn: the backend's own
@@ -186,6 +190,10 @@ type Request struct {
 	// say which of the messages it showed came before the trigger only if
 	// it knows which one the trigger is.
 	Message string
+
+	// Requester is whose message woke this turn, by handle
+	// ([turnctx.Turn.Requester]), and empty where that is no seat's.
+	Requester string
 
 	// WorkingFor is whom this turn works for (ADR-0109): the carrier the
 	// turn's own ceiling is composed from, handed over by the caller rather
@@ -402,6 +410,7 @@ func (f *Fetcher) Fetch(ctx context.Context, r Request) Blocks {
 		blocks.ThreadContextRead = block.read
 		blocks.ThreadContextStoppedShort = block.stoppedShort
 		blocks.ThreadContextAnswered, blocks.ThreadContextShown = block.answered, block.shown
+		blocks.Heard = block.heard
 	})
 	wg.Wait()
 	return blocks
@@ -440,5 +449,6 @@ func recoverThread(b *Blocks) {
 		// nothing, and a message recorded as answered by a turn that never
 		// saw it would be dropped unanswered.
 		b.ThreadContextAnswered, b.ThreadContextShown = nil, nil
+		b.Heard = Heard{}
 	}
 }

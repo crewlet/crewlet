@@ -117,7 +117,7 @@ func linkedEntriesOf(ctx context.Context, work taskReads, seat string, item *typ
 // epoch: a prefetch resolved against a revision the turn is not running would
 // surface another company's chart.
 func (e *Engine) prefetchFor(ctx context.Context, company *Company, req Request,
-	task string, ask prefetch.Ask, boundary provenance.Boundary,
+	task string, ask prefetch.Ask, boundary provenance.Boundary, requester string,
 	workingFor *types.WorkingFor, readsAtlas bool, item *types.WorkItem,
 ) prefetch.Blocks {
 	seat := company.Org.AgentSeatByHandle(req.Handle)
@@ -144,7 +144,8 @@ func (e *Engine) prefetchFor(ctx context.Context, company *Company, req Request,
 		// AND WHICH MESSAGE IN IT WOKE THE TURN, so the block can say which
 		// shown messages were waiting for it
 		// ([prefetch.Blocks.ThreadContextAnswered], workedthrough.go).
-		Message: triggerMessageOf(req.Ask()),
+		Message:   triggerMessageOf(req.Ask()),
+		Requester: requester,
 		// WHOM THIS TURN WORKS FOR, its own carrier, from which its ceiling
 		// is composed: never re-derived from the notification, whose message
 		// keeps its post's carrier across an edit made for somebody else.

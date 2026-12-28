@@ -11,9 +11,7 @@ import "slices"
 // An END STATE, not a delta: a retry after a failed secret deletion finds the
 // accounts gone, so "already absent" counts as removed or the credentials stay.
 // Only what is genuinely dead is named: a DISABLED account's token works again
-// on re-enable. Slack's seats qualify though their apps cannot be deleted, as
-// the owner can read back anything deleted here; a show-once key
-// does not.
+// on re-enable.
 
 // Removal is one seat whose account a teardown removed.
 type Removal struct {

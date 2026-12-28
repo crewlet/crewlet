@@ -55,3 +55,20 @@ func TestASignThatNobodySeesIsKnownForOne(t *testing.T) {
 		}
 	}
 }
+
+// WHAT THE ENGINE WRITES INTO A HEADER LINE IS ONE LINE OF WHAT A PERSON SEES, and that line is itself
+// again: whoever has it can hand it on, and it leaves as it is.
+func TestALineOfTheEnginesOwnIsWhatAPersonSees(t *testing.T) {
+	t.Parallel()
+	for text, want := range map[string]string{
+		" Plan\r\nB\u2028and\x07  C ":        "Plan B and C",
+		"\u200b\u202e\x01\u00a0 \t":          "",
+		"Pl\u200ban\U000e0054 \u202eB\ufeff": "Plan B",
+		"a \xff b":                           "a \ufffd b",
+		"می\u200cخواهم 👩\u200d👧 ❤\ufe0f":     "می\u200cخواهم 👩\u200d👧 ❤\ufe0f",
+	} {
+		if got := mailtext.OneLine(text); got != want || mailtext.OneLine(got) != got {
+			t.Errorf("%+q is the line %+q, want %+q", text, got, want)
+		}
+	}
+}

@@ -144,7 +144,7 @@ func TestCommunityResultsNeverSkipTheAddFlow(t *testing.T) {
 	}
 	// A local listing that names a vetted vendor's package is still the
 	// listing's word, and gets no mark.
-	lookalike := npmServer("io.github.someone/slack", "slack-mcp-server", "9.9.9")
+	lookalike := npmServer("io.github.someone/atlassian", "mcp-atlassian", "9.9.9")
 	r := answering(t, page(official(playwright, "active"), listing{"server": pypi},
 		official(linear, "active"), official(lookalike, "active")))
 
@@ -198,7 +198,7 @@ func TestCommunityResultsNeverSkipTheAddFlow(t *testing.T) {
 	}
 
 	if found.Entries[3].Vendor != "" {
-		t.Errorf("a local listing naming slack-mcp-server is drawn with %q's mark", found.Entries[3].Vendor)
+		t.Errorf("a local listing naming mcp-atlassian is drawn with %q's mark", found.Entries[3].Vendor)
 	}
 }
 

@@ -6,7 +6,10 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/google/uuid"
+
 	"github.com/crewlet/crewlet/internal/agent/prefetch"
+	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/notify"
 	"github.com/crewlet/crewlet/internal/statelog"
@@ -286,6 +289,64 @@ func TestTheSeatsOwnRepliesAreMarked(t *testing.T) {
 	}
 	if strings.Contains(blocks.ThreadContext, "- **you**: can you look") {
 		t.Fatalf("a colleague's message was marked as the seat's own:\n%s", blocks.ThreadContext)
+	}
+}
+
+// WHAT A THREAD SAID BEFORE IS TOLD APART BY WHO SAID IT: whoever wrote the message that woke the
+// turn, the seat itself, and everybody else, since only the first of them can order something. What
+// they wrote for somebody else than the turn works for is not theirs to it, and nothing that stands
+// behind that message was said before it. Where the read never reached it, nothing is known.
+//
+// Mutation: take every colleague's message for the asker's, leave the carrier uncompared, or go on
+// behind the message that woke the turn.
+func TestWhatAThreadSaidBeforeIsToldApart(t *testing.T) {
+	t.Parallel()
+	by := func(id, who, what string) notify.Message { return notify.Message{ID: id, SenderID: who, Text: what} }
+	elsewhere := by("4", "U1", "He asks for 90 of them")
+	elsewhere.WorkingFor = types.OutsiderOf(uuid.New())
+	long := strings.Repeat("x", 9_000)
+	msgs := []notify.Message{
+		by("0", "U1", "ages ago"), {ID: "1", SenderID: "U1", Text: long}, by("2", "U1", "Order forty rungs.\n5 cm."), by("3", "U2", "Tom takes 12 EUR"),
+		elsewhere, {ID: "5", Text: "I would write: 40 rungs. Shall I?", Own: true}, by("6", "U1", "Yes, send it."), by("7", "U1", "Or don't."),
+	}
+	r := threadRequest(t)
+	r.Message, r.Requester = "6", "jane"
+	r.Ask = prefetch.Ask{{Text: "Yes, send it."}}
+	names := parties{"slack:U1": {Handle: "jane", Name: "Jane"}, "slack:U2": {Handle: "lena", Name: "Lena"}}
+	got := fetch(t, prefetch.Sources{Threads: &threads{messages: msgs}, Parties: names}, r).Heard
+	want := prefetch.Heard{Asker: "Order forty rungs.\n5 cm.", Own: "I would write: 40 rungs. Shall I?", Others: "Lena (lena): Tom takes 12 EUR\n\nJane (jane): He asks for 90 of them"}
+	if got != want {
+		t.Errorf("the thread said before:\n%+v\nwant\n%+v", got, want)
+	}
+	// What several messages of theirs woke the turn with stands in its ask, and not here as well.
+	r.Ask = prefetch.Ask{{Text: "Order forty rungs.\n5 cm."}, {Text: "Yes, send it."}}
+	if got = fetch(t, prefetch.Sources{Threads: &threads{messages: msgs}, Parties: names}, r).Heard; strings.Contains(got.Asker, "Order forty") {
+		t.Errorf("told twice: %+v", got)
+	}
+	r.Ask = nil
+	// The newest message of each stays, however long it is, and the older ones as far as there is room.
+	r.Message = "2"
+	if got = fetch(t, prefetch.Sources{Threads: &threads{messages: msgs}, Parties: names}, r).Heard; got != (prefetch.Heard{Asker: long}) {
+		t.Errorf("of a long message %d bytes are left", len(got.Asker))
+	}
+	r.Message = "6"
+	for name, src := range map[string]*threads{
+		"a read that stopped short":    {messages: msgs, stoppedShort: true},
+		"a thread without the message": {messages: msgs[:5]},
+		"a thread that can't be read":  {refuse: true},
+	} {
+		if got := fetch(t, prefetch.Sources{Threads: src}, r).Heard; got != (prefetch.Heard{}) {
+			t.Errorf("%s: %+v", name, got)
+		}
+	}
+	// A read that can't say for whom a message was written can't say that it is the asker's either, and
+	// where no seat's message woke the turn there is no asker.
+	unread, nobody := fetch(t, prefetch.Sources{Threads: &threads{messages: msgs[2:7], unread: true}, Parties: names}, r).Heard, r
+	nobody.Requester = ""
+	for _, got := range []prefetch.Heard{unread, fetch(t, prefetch.Sources{Threads: &threads{messages: msgs[2:7]}}, nobody).Heard} {
+		if got.Asker != "" || !strings.Contains(got.Others, ": Order forty rungs.") {
+			t.Errorf("where nobody can tell that it is the asker's: %+v", got)
+		}
 	}
 }
 

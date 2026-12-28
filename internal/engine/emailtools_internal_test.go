@@ -12,13 +12,16 @@ import (
 
 	"github.com/crewlet/crewlet/internal/agent/builtin"
 	"github.com/crewlet/crewlet/internal/agent/prompts"
+	"github.com/crewlet/crewlet/internal/agent/steer"
 	"github.com/crewlet/crewlet/internal/agent/turnctx"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/configplane"
 	coordmem "github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/email"
+	"github.com/crewlet/crewlet/internal/estate"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/fleetsecrets"
+	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/secrets"
 	"github.com/crewlet/crewlet/internal/tools"
 )
@@ -50,7 +53,7 @@ func TestAnAgentHasItsEmailToolsWhileItsCompanyHasEmail(t *testing.T) {
 		}
 		c := e.Company()
 		shown, told := shownExecutor(t, c, "swe", c.Tools)
-		for _, name := range []string{builtin.SendEmailTool, builtin.ReadEmailTool, builtin.CloseEmailTool} {
+		for _, name := range []string{builtin.SendEmailTool, builtin.ReadEmailTool, builtin.ListEmailsTool, builtin.CloseEmailTool} {
 			if slices.Contains(shown, name) != on {
 				t.Errorf("with email on %t an agent is shown %s: %t", on, name, !on)
 			}
@@ -67,9 +70,10 @@ func TestAnAgentHasItsEmailToolsWhileItsCompanyHasEmail(t *testing.T) {
 // WHAT AN AGENT ANSWERS STANDS IN THE COMPANY'S BOOK AS IT WILL LEAVE: from the agent under its
 // name, to whoever wrote, in their conversation, with the company's name above it. Where a
 // setting is missing, so that no email goes yet, it is saved all the same, and a second call
-// makes no other one.
+// makes no other one. Beside it stands who asked for it, with what a colleague wrote to its run since.
 //
-// Mutation: hand the tools another book, or let the text stand there alone.
+// Mutation: hand the tools another book, let the text stand there alone, or give them no way to what
+// was written to a run.
 func TestAnAnswerStandsInTheBookAsItWillLeave(t *testing.T) {
 	t.Parallel()
 	e := newSandboxNodeWith(t, companyWithEmail(t, true), func(*Options) {})
@@ -89,6 +93,8 @@ func TestAnAnswerStandsInTheBookAsItWillLeave(t *testing.T) {
 	in := of(email.Filter{ID: came.ID})[0]
 	turn := &turnctx.Turn{RunID: "run-1", Seat: c.Org.AgentSeatByHandle("swe"), Org: c.Org, Requester: in.Party.Seat,
 		ConversationKey: types.EmailConversation(in.Thread), WakeIDs: []string{in.ID.String()}, Seen: turnctx.NewSeen()}
+	workingRun(t, e.runSteers.store, e.runSteers, turn.RunID)
+	fileSealed(t, e.runSteers, turn.RunID, steer.Note{ID: "note-1", Text: "Say that it is on its way.", By: "jane", ByKind: iam.ActorHuman})
 	entry, ok := c.Tools.Lookup(builtin.SendEmailTool)
 	if !ok {
 		t.Fatal("the agent has no tool to answer with")
@@ -123,6 +129,9 @@ func TestAnAnswerStandsInTheBookAsItWillLeave(t *testing.T) {
 		!bytes.Contains(kept.Bytes, []byte(kept.Text)) {
 		t.Errorf("%q is saved as %q", kept.Text, kept.Bytes)
 	}
+	if !strings.HasSuffix(kept.Order, "jane, one of the company's people, wrote to it: Say that it is on its way.") {
+		t.Errorf("who asked for it is saved as %q, without what jane wrote", kept.Order)
+	}
 	send("your answer is saved and waits")
 	if again := of(email.Filter{Thread: in.Thread}); len(again) != 2 {
 		t.Errorf("the same call twice made %d emails, want one", len(again)-1)
@@ -135,8 +144,8 @@ func TestAnAnswerStandsInTheBookAsItWillLeave(t *testing.T) {
 // there, nor is a word that is too short to be one. A line of a longer one is as much of a secret:
 // an agent that quotes a key from a file rarely has all of it.
 //
-// Mutation: read the secrets once, go on without them, count the contact, ask for no length, or look
-// for a secret of many lines as a whole.
+// Mutation: read the secrets once, go on without them, count the contact, ask for no length, look
+// for a secret of many lines as a whole, or leave a subject out, of the email to a colleague alone too.
 func TestNoSecretOfTheCompanyLeavesInAnEmail(t *testing.T) {
 	t.Parallel()
 	_, cipher := testKeyring(t)
@@ -175,6 +184,15 @@ func TestNoSecretOfTheCompanyLeavesInAnEmail(t *testing.T) {
 		}
 	}
 
+	// Of an email that answers nobody the agent wrote the subject as well.
+	for _, kind := range []email.Kind{email.KindFirst, email.KindColleague} {
+		begins := answer
+		begins.Kind, begins.Subject = kind, "Try correct horse battery"
+		if finished, faults, err := e.finishEmail(t.Context(), begins, "It is on its way.", nil); err != nil || finished != nil || len(faults) != 1 {
+			t.Errorf("a subject with the password is made into %q in an email of the kind %q, with the faults %q, %v", finished, kind, faults, err)
+		}
+	}
+
 	keep("SHOP_PASSWORD", "another long password")
 	for text, isSecret := range map[string]bool{"It is another long password.": true, "It was correct horse battery.": false} {
 		if _, faults, err := e.finishEmail(t.Context(), answer, text, nil); err != nil || (len(faults) > 0) != isSecret {
@@ -185,5 +203,55 @@ func TestNoSecretOfTheCompanyLeavesInAnEmail(t *testing.T) {
 	e.backends.Fleet = &silentFleet{fleetUnderTest: fleet, fails: 1}
 	if finished, faults, err := e.finishEmail(t.Context(), answer, "It is on its way.", nil); err == nil || finished != nil || faults != nil {
 		t.Errorf("without the store an email is made: %q, %q, %v", finished, faults, err)
+	}
+}
+
+// WHOM AN AGENT WRITES TO IS WHOEVER HAS THAT VERY ADDRESS, on a server that has the accounts and on
+// one that asks another for them. The address with a tag is no colleague's, since a list can stand
+// behind it. AT THE AGENTS' OWN DOMAIN IT IS NOBODY, however that is written. Where the accounts can't
+// be read the agent hears so, and not that somebody is outside.
+//
+// Mutation: look for the accounts on a server that has none, ask them about the agents' domain, or
+// take "can't be read" for nobody.
+func TestTheReceiverOfAnEmailIsWhoeverHasTheAddress(t *testing.T) {
+	t.Parallel()
+	holds, _ := companyOfPeople(t, map[string]string{"dana": "dana@example.com"})
+	without := func(served estate.LocalBackends, through func(estate.Asker) estate.Asker) *Engine {
+		e := statelessWithDirectoryOver(t, served, through)
+		e.cipher, e.backends = holds.cipher, holds.backends
+		e.epoch.current.Store(holds.Company())
+		return e
+	}
+	asks := without(holds.local, func(q estate.Asker) estate.Asker { return q })
+	for name, e := range map[string]*Engine{"with the accounts": holds, "without them": asks} {
+		for to, want := range map[string]email.Party{
+			"dana@example.com":               {Who: email.WhoPerson, Seat: "dana"},
+			"Dana@Example.com":               {Who: email.WhoPerson, Seat: "dana"},
+			"dana+list@example.com":          {Who: email.WhoOutsider},
+			"tom@parts.example":              {Who: email.WhoOutsider},
+			"tom@mail.agents.example.com":    {Who: email.WhoOutsider},
+			"maya@agents.example.com":        {},
+			"nobody.here@Agents.Example.com": {},
+		} {
+			address := mailAddress(t, to)
+			var got email.Party
+			waitFor(t, "the accounts to be read", func() bool {
+				var err error
+				got, err = e.emailReceiver(t.Context(), address)
+				return err == nil
+			})
+			if want.Who != "" {
+				want.Address = address
+			}
+			if got != want {
+				t.Errorf("on a server %s an agent that writes to %s writes to %+v, want %+v", name, to, got, want)
+			}
+		}
+	}
+	nobody := without(&directoryCopy{}, servedByNobody)
+	for name, e := range map[string]*Engine{"that reaches no accounts": nobody, "with no company": {}} {
+		if got, err := e.emailReceiver(t.Context(), mailAddress(t, "dana@example.com")); err == nil || got != (email.Party{}) {
+			t.Errorf("a server %s takes dana@example.com for %+v, want an error", name, got)
+		}
 	}
 }

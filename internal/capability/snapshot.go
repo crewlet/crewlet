@@ -348,7 +348,9 @@ func integrationOf(c *config.Company, lane seataccess.Lane, want seataccess.Desi
 	}
 	if v, ok := seataccess.VendorOf(c, lane.Kind()); ok {
 		spec, _ := v.Catalog().Lane(lane)
-		out.Shared = spec.EngineHeld
+		// ONE THAT WORKS AS THE COMPANY has what it needs there, whatever became of its own.
+		shares := spec.SharesAccount(want)
+		out.Shared, out.On = spec.EngineHeld || shares, out.On || shares
 		if spec.Grants && !lane.Valid() {
 			out.GrantTerms = &spec.GrantTerms
 		}

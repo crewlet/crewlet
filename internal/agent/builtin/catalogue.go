@@ -97,7 +97,7 @@ var groupWords = map[Group]struct{ label, description string }{
 	GroupServers: {"Servers",
 		"The company's servers over SSH: allowlisted reads, and commands a person or a delegate approves first."},
 	GroupGrowth: {"Growth",
-		"The company's analytics, ad, store and earnings accounts: reads, recorded changes, and acts an administrator approves first."},
+		"The company's ad, store and earnings accounts: reads, recorded changes, and acts an administrator approves first."},
 	GroupColleagues: {"Colleagues",
 		"Finding a colleague, and asking another agent a question."},
 	GroupMemory: {"Memory and skills",
@@ -361,6 +361,7 @@ var filed = []struct {
 
 	{LookupColleagueTool, GroupColleagues, GateEverybody, reachesNoVendor},
 
+	{ListEmailsTool, GroupEmail, GateSelf, reachesNoVendor},
 	{ReadEmailTool, GroupEmail, GateSelf, reachesNoVendor},
 	{SendEmailTool, GroupEmail, GateSelf, reachesNoVendor},
 	{CloseEmailTool, GroupEmail, GateSelf, reachesNoVendor},

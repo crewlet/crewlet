@@ -127,6 +127,10 @@ type turnTelemetry struct {
 	// resume, the line its run is already listed under.
 	title string
 
+	// asked is who asked for the turn's work and for what ([askedOf],
+	// [turnctx.Turn.Asked]), read off the park on a resume.
+	asked types.TurnAsked
+
 	// senders is who spoke to this seat ([sendersSpoken] over the
 	// interactions, on every segment), whom a tool's ceiling is judged over
 	// ([turnctx.Turn.Senders]).
@@ -404,6 +408,7 @@ func (t turnTelemetry) runnerTurn(company *Company,
 			// What a run it launches is listed under, where the brief above
 			// would show a person its fence lines.
 			Title: t.title,
+			Asked: t.asked,
 			// And who woke it, for a question a run it detaches puts to
 			// "the requester" long after this frame is gone.
 			Requester: t.requester, WorkingFor: t.workingFor,
@@ -861,6 +866,7 @@ func (e *Engine) describeResume(ctx context.Context, company *Company, in resume
 		// wrote, for the same reason: a run this segment launches is listed
 		// as that one is.
 		title: in.Run.TaskDescription,
+		asked: in.State.Asked,
 		// AND WHO SAID IT, off the park for the same reason — and who
 		// asked, read off them as a dispatch reads it.
 		interactions: in.State.Interactions,

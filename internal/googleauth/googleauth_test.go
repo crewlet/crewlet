@@ -1,12 +1,12 @@
 package googleauth_test
 
 import (
-	"bytes"
 	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
 	"errors"
+	"io"
 	"net"
 	"net/http"
 	"slices"
@@ -78,10 +78,10 @@ func TestAnIssuedTokenIsKeyedByItsScopeSet(t *testing.T) {
 	}
 }
 
-// A FEDERATED ACCOUNT'S TOKEN IS CACHED PER SCOPE SET AND RENEWED BEFORE IT
-// ENDS: a second call within the hour is the cached token, a call within five
-// minutes of its end mints afresh, and another scope set never shares it.
-func TestAFederatedTokenIsHeldPerScopeSetAndRenewedEarly(t *testing.T) {
+// A FEDERATED ACCOUNT'S TOKEN IS CACHED AND RENEWED BEFORE IT ENDS: a second
+// call within the hour is the cached token, a call within five minutes of its
+// end mints afresh, and another account never shares it.
+func TestAFederatedTokenIsHeldPerAccountAndRenewedEarly(t *testing.T) {
 	t.Parallel()
 	f, conn := newFake(t)
 	first, err := conn.FederatedToken(t.Context(), provisioner)
@@ -92,13 +92,34 @@ func TestAFederatedTokenIsHeldPerScopeSetAndRenewedEarly(t *testing.T) {
 	if again, _ := conn.FederatedToken(t.Context(), provisioner); again != first {
 		t.Error("a token with ten minutes left was minted afresh")
 	}
-	other, err := conn.FederatedToken(t.Context(), provisioner, analytics)
+	other, err := conn.FederatedToken(t.Context(), atlasReader)
 	if err != nil || other == first {
-		t.Errorf("another scope set shared the cloud-platform token (%v)", err)
+		t.Errorf("another account shared the provisioner's token (%v)", err)
 	}
 	f.clock.advance(6 * time.Minute)
 	if renewed, _ := conn.FederatedToken(t.Context(), provisioner); renewed == first {
 		t.Error("a token four minutes from its end was handed out")
+	}
+}
+
+// A HELD TOKEN THAT GOOGLE REFUSES IS MINTED AFRESH, ONCE: the call goes again
+// under a new token rather than failing until the held one ends.
+//
+// Mutation: keep the refused token held, and the call answers Google's 401.
+func TestAHeldTokenThatGoogleRefusesIsMintedAfresh(t *testing.T) {
+	t.Parallel()
+	f, conn := newFake(t)
+	held, err := conn.FederatedToken(t.Context(), provisioner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.edit(func(f *fakeGoogle) { f.revoked = held })
+	if err := conn.CallAs(t.Context(), provisioner, http.MethodGet,
+		"https://analyticsdata.googleapis.com/v1beta/x", nil, nil); err != nil {
+		t.Errorf("the call under a revoked token = %v, want it made under a new one", err)
+	}
+	if n := len(f.mintsFor(provisioner)); n != 2 {
+		t.Errorf("%d tokens were minted, want the held one and one more", n)
 	}
 }
 
@@ -141,7 +162,7 @@ func TestARefusalNeverCarriesATokenOn(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.edit(func(f *fakeGoogle) { f.pub = &other.PublicKey })
-	_, err = conn.FederatedToken(t.Context(), "crewlet-atlas@acme-crewlet-id.iam.gserviceaccount.com")
+	_, err = conn.FederatedToken(t.Context(), atlasReader)
 	if !errors.Is(googleauth.Reject(err), integration.ErrCredentialRejected) || strings.Contains(err.Error(), "eyJ") {
 		t.Fatalf("an untrusted federation token answered %q, want the credential refused without the JWT", err)
 	}
@@ -170,13 +191,6 @@ func TestAReadWaitsOutARateLimitAndAWriteDoesNot(t *testing.T) {
 	err = conn.Do(t.Context(), http.MethodPost, "https://analyticsdata.googleapis.com/v1beta/x", token, map[string]any{}, nil)
 	if googleauth.Status(err) != http.StatusTooManyRequests || len(f.clock.waits()) != 0 {
 		t.Errorf("a limited write answered %v after waits %v, want its 429 at once", err, f.clock.waits())
-	}
-	// A READ TAKEN IN A POST BODY (a report) changes nothing, so it waits as a GET does.
-	f.edit(func(f *fakeGoogle) { f.limited = 1 })
-	f.clock.resetWaits()
-	err = conn.DoRead(t.Context(), http.MethodPost, "https://analyticsdata.googleapis.com/v1beta/x", token, map[string]any{}, nil)
-	if err != nil || !slices.Equal(f.clock.waits(), []time.Duration{3 * time.Second}) {
-		t.Errorf("a limited report answered %v after waits %v, want one wait and its answer", err, f.clock.waits())
 	}
 }
 
@@ -220,49 +234,13 @@ func TestACallersMistakeIsNeverHeldAsAGoogleRefusal(t *testing.T) {
 	}
 }
 
-// AN API'S OWN HEADER RIDES THE CALL AND NEVER STANDS IN FOR THE ENGINE'S: a
-// manager's login-customer-id reaches Google, and an Authorization header a
-// product sets is dropped for the bearer the engine minted.
-//
-// Mutation: set the product's headers after the engine's, and the forged
-// bearer is sent.
-func TestAnAPIsHeaderRidesTheCallButNeverTheBearer(t *testing.T) {
-	t.Parallel()
-	f, conn := newFake(t)
-	token, _, err := conn.SeatToken(t.Context(), seatAccount, []string{analytics}, time.Hour)
-	if err != nil {
-		t.Fatal(err)
-	}
-	err = conn.Send(t.Context(), googleauth.Call{Method: http.MethodGet,
-		Address: "https://analyticsdata.googleapis.com/v1beta/x", Bearer: token, Reads: true,
-		Header: http.Header{"Login-Customer-Id": {"9876543210"}, "Authorization": {"Bearer forged"}}}, nil)
-	if err != nil {
-		t.Fatalf("a call carrying an API's header answered %v", err)
-	}
-	// A CALL WITH NO BEARER sends no Authorization, whatever the API's headers say.
-	_ = conn.Send(t.Context(), googleauth.Call{Method: http.MethodGet,
-		Address: "https://analyticsdata.googleapis.com/v1beta/x", Reads: true,
-		Header: http.Header{"Authorization": {"Bearer forged"}}}, nil)
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	seen := f.seen[len(f.seen)-2]
-	if seen.Get("Login-Customer-Id") != "9876543210" || seen.Get("Authorization") != "Bearer "+token {
-		t.Errorf("Google read login-customer-id %q and authorization %q", seen.Get("Login-Customer-Id"),
-			seen.Get("Authorization"))
-	}
-	if bare := f.seen[len(f.seen)-1]; bare.Get("Authorization") != "" {
-		t.Errorf("a call with no bearer sent authorization %q", bare.Get("Authorization"))
-	}
-}
-
 // roundTrip is a transport answering every request with what it says.
 type roundTrip func(*http.Request) (*http.Response, error)
 
 func (f roundTrip) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
 // A REQUEST THAT FAILED NAMES ITS PATH ALONE: a credential in the address's
-// query (a Measurement Protocol secret, which no redaction knows by name)
-// reaches no error, whether the request was never built or never answered,
+// query, which no redaction knows by name, reaches no error, whether the request was never built or never answered,
 // and the failure's cause is kept, so a deadline is still told.
 //
 // Mutation: format the transport's error whole, or drop its cause, and the
@@ -296,33 +274,19 @@ func TestAFailedRequestNeverQuotesItsQuery(t *testing.T) {
 	}
 }
 
-// A FILE RIDES AS ITSELF AND A DOWNLOAD IS STREAMED: a Bytes body reaches
-// Google with its own content type and nothing re-encoded, and an answer read
-// into a writer arrives there whole, never decoded.
+// AN ANSWER PAST THE BOUND A CALL READS IS REFUSED WHOLE, never handed on cut.
 //
-// Mutation: JSON-encode every body, and the upload's content type is
-// application/json.
-func TestAFileRidesAsItselfAndADownloadIsStreamed(t *testing.T) {
+// Mutation: drop the bound's check, and the cut answer reads as one Google
+// broke.
+func TestAnAnswerPastTheBoundIsRefusedWhole(t *testing.T) {
 	t.Parallel()
-	f, conn := newFake(t)
-	token, _, err := conn.SeatToken(t.Context(), seatAccount, []string{analytics}, time.Hour)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var got bytes.Buffer
-	err = conn.Send(t.Context(), googleauth.Call{Method: http.MethodPost,
-		Address: "https://analyticsdata.googleapis.com/v1beta/x?uploadType=media", Bearer: token,
-		Body: googleauth.Bytes{ContentType: "image/png", Data: []byte("\x89PNG")}}, &got)
-	if err != nil {
-		t.Fatalf("an upload answered %v", err)
-	}
-	f.mu.Lock()
-	seen := f.seen[len(f.seen)-1]
-	f.mu.Unlock()
-	if seen.Get("Content-Type") != "image/png" {
-		t.Errorf("Google read content type %q", seen.Get("Content-Type"))
-	}
-	if !strings.Contains(got.String(), `"rowCount":1`) {
-		t.Errorf("the streamed answer is %q", got.String())
+	conn, _ := connectionOver(t, roundTrip(func(*http.Request) (*http.Response, error) {
+		return &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": {"application/json"}},
+			Body: io.NopCloser(strings.NewReader(`{"rows":"` + strings.Repeat("x", 9<<20) + `"}`))}, nil
+	}))
+	var decoded any
+	err := conn.Do(t.Context(), http.MethodGet, "https://www.googleapis.com/x", "ya29.t", nil, &decoded)
+	if !errors.Is(err, googleauth.ErrTooLarge) || decoded != nil {
+		t.Errorf("an answer past the bound answered %v with %v, want too large and nothing", err, decoded)
 	}
 }

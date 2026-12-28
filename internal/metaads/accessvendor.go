@@ -51,7 +51,7 @@ func (accessVendor) Kind() integration.Kind { return integration.KindMetaAds }
 // Crewlet first, handed in by a person otherwise, the company's by default.
 var identitySpec = seataccess.IdentitySpec{
 	Ways:    []seataccess.IdentityWay{seataccess.WayMade, seataccess.WayHandedIn},
-	Default: seataccess.IdentityCompany, Company: true, Name: seatname.MetaAds, Credential: SeatTokenField,
+	Default: seataccess.IdentityCompany, Company: true, Credential: SeatTokenField,
 	Retiring: RetiringTokenField,
 }
 
@@ -91,13 +91,7 @@ func (accessVendor) Reach(c *config.Company, _ *org.Organization, _ seataccess.L
 }
 
 // SeatUserName is the name Crewlet gives seat handle's own system user.
-func SeatUserName(c *config.Company, handle string) string {
-	var company string
-	if c != nil {
-		company = c.Name
-	}
-	return seatname.For(seatname.MetaAds, company, handle)
-}
+func SeatUserName(handle string) string { return seatname.For(seatname.MetaAds, handle) }
 
 // seatScope is a seat's level and ad accounts as the document writes them.
 func seatScope(want seataccess.Desired) (growth.Level, []string) {
@@ -121,7 +115,7 @@ func canMake(b *config.MetaAds) bool {
 func (accessVendor) IdentityGuide(c *config.Company, seat seataccess.SeatRef, _ seataccess.Lane,
 	want seataccess.Desired) seataccess.IdentityGuide {
 	level, accounts := seatScope(want)
-	name := SeatUserName(c, seat.Handle)
+	name := SeatUserName(seat.Handle)
 	var block *config.MetaAds
 	if c != nil {
 		block = c.Integrations.MetaAds
@@ -160,7 +154,7 @@ func (accessVendor) IdentityGuide(c *config.Company, seat seataccess.SeatRef, _ 
 		},
 		Note: vendortext.Of(vendortext.W("Meta allows a business 10 system users at "), vendortext.UI("Full access"),
 			vendortext.W(" and 1 at "), vendortext.UI("Limited"), vendortext.W(", shared with every integration there.")),
-		Back: seataccess.GuideBack{Kind: seataccess.BackToken, Label: "Token",
+		Back: seataccess.GuideBack{Label: "Token",
 			Hint: vendortext.Plain("Crewlet checks it with Meta and seals it.")},
 		Checks: []seataccess.GuideCheck{
 			{ID: "token", Label: "Read the token: the company's app, its permissions"},
@@ -361,7 +355,7 @@ func (s *accessSession) KeepIdentity(ctx context.Context, in seataccess.Identity
 		if old := s.sealed(in); old != "" && in.Record.Kept() && in.Record.Way == seataccess.WayMade {
 			had = s.graph.accountsOf(ctx, old)
 		}
-		made, err := s.graph.make(ctx, SeatUserName(s.company, in.Seat.Handle), level, accounts, had,
+		made, err := s.graph.make(ctx, SeatUserName(in.Seat.Handle), level, accounts, had,
 			seatScopes(level, s.companyScopes(ctx)))
 		if capErr, ok := errors.AsType[*CapError](err); ok {
 			return seataccess.IdentityKept{Check: seataccess.IdentityCheck{Status: seataccess.IdentityNone,
@@ -404,7 +398,7 @@ func (s *accessSession) KeepIdentity(ctx context.Context, in seataccess.Identity
 	}
 	kept.Minted[0].CredentialID = read.UserID
 	if in.Way == seataccess.WayMade {
-		kept.Check.Reads = append(madeReads(level, accounts, SeatUserName(s.company, in.Seat.Handle)),
+		kept.Check.Reads = append(madeReads(level, accounts, SeatUserName(in.Seat.Handle)),
 			kept.Check.Reads...)
 	}
 	old := s.sealed(in)

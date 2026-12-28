@@ -873,19 +873,21 @@ func anAgentsBudgetIsItsOwn(w *world) {
 }
 
 // NOBODY GETS TWO EMAILS THAT HE DID NOT ASK FOR, whichever agents write them: one that still
-// waits for other words stands there too, and what the check stopped is no answer of his.
+// waits for other words stands there too, and what the check stopped is no answer of his. That one
+// has not left, so its limit is another: whoever asked is not told to wait for an answer to it.
 func oneFirstEmailUntilTheyAnswer(w *world) {
 	to := outsider("new@fresh.example")
-	bens := func(what string, want email.May) {
+	bens := func(what string, want email.May, limit ...string) {
 		w.Helper()
-		if s := w.write(w.unasked("ben", outsider("new+again@fresh.example"))); s.Room.May != want || want != email.MayYes && s.Room.Limit != book.LimitUnanswered {
+		if s := w.write(w.unasked("ben", outsider("new+again@fresh.example"))); s.Room.May != want ||
+			want != email.MayYes && s.Room.Limit != append(limit, book.LimitUnanswered)[0] {
 			w.Errorf("%s, ben writes first as well: %s", what, words(s))
 		}
 	}
 	id := w.written(w.unasked("maya", to))
 	bens("in its check", email.MayNo)
 	w.check(id, email.WordRewriteAdvertising)
-	bens("while maya is to write other words", email.MayNo)
+	bens("while maya is to write other words", email.MayNo, book.LimitUnsent)
 	if got := w.written(w.unasked("maya", to)); got != id {
 		w.Error("maya's other words are another email")
 	}

@@ -105,6 +105,7 @@ From it the engine makes:
 |---|---|---|
 | Each agent has an account that a person makes | Few agents, or an app without an API for accounts | `agent.settings` with a `secret`, and `agent.check` with its `account` |
 | Each agent has an account that the program makes | The app has service accounts, robots or apps | `agent.access: {by: program}` |
+| An administrator chooses for each agent: an account that the program makes, or the company's | Accounts at the app are few, cost money or have to be approved first | `agent.access: {by: program, company: default}` |
 | All agents work as the company | The app knows no other account | Nothing but `access.levels` under `agent` |
 
 An account of an agent's own is worth the work: the app then shows who did what, an event can name one agent, and turning an agent off ends what only it had. Give every module `levels` or `permissions` if the app has them, least first, since an agent without a level gets the first.
@@ -119,7 +120,7 @@ Say in `agent.leaves` what stays at the app of an agent that is turned off. If a
 - **`about` is an id that stays**, not a title. Events about one thing are handled together.
 - **An edit wakes only whom it newly names**: `except` takes the path to who was named before, and `when: {changes.body: {present: true}}` leaves out an edit of something else.
 - **A mention is written as the app writes it.** `"@{account}"` holds the account's name, `"<@{id}>"` its id.
-- **An event goes to somebody.** Where nobody is named, `{followers: true}` tells those who were in the conversation, and an entry with `otherwise: true` whoever looks after it.
+- **An event goes to somebody.** Where nobody is named, `{followers: true}` tells those who were in the conversation, and an entry with `otherwise: true` whoever looks after it. A person of the company counts as named.
 - **What a message leaves out**, the program can look up: `fetch: {by: program}`.
 
 Replay a few recorded deliveries of the app before you publish. Most mistakes are a path that one kind of event doesn't have.
@@ -130,6 +131,7 @@ Replay a few recorded deliveries of the app before you publish. Most mistakes ar
 - **`answer` what is needed next**, not the app's whole reply.
 - **`asks` for whatever reaches customers, spends money or administers the account**, and set `final` where nobody can undo it.
 - **Few tools, each for one thing.** An agent has to read about every one it has. An app's whole API comes as a [server](../reference/module-format.md#servers) or a command in the [box](../reference/module-format.md#box), if the app has one.
+- **Name the vendor's own MCP servers that reach the same accounts** under [`replaces`](../reference/module-format.md#replaced-servers). An agent that has one of them gets around `asks` and its own level.
 
 ## When it takes a program
 
@@ -145,7 +147,7 @@ A program is for what the file can't say. Each such place says `by: program`:
 | Says what is at the app | `atlas.parts`, `checks` |
 | Shows a change's state and merges it; reads a chat's thread; says which projects a tracker has | `jobs` |
 
-It is WebAssembly for WASI, so any language that builds to it will do. It reads one question, asks the engine for the requests it needs, and writes one answer. [The protocol](https://github.com/crewlet/integrations/blob/main/sdk/protocol.md) has all of them. In Go there is a library for it:
+It is WebAssembly for WASI, so [any language that builds to it](#in-another-language) will do. It reads one question, asks the engine for the requests it needs, and writes one answer. [The protocol](https://github.com/crewlet/integrations/blob/main/sdk/protocol.md) has all of them. In Go there is a library for it:
 
 ```go
 package main
@@ -185,6 +187,21 @@ What the engine holds a program to, and what it leaves to you:
 - **A secret that the app gives out once** is kept with `once: true`, by the request that brings it. A request keeps all of its values or none.
 - **A plan shows all that will change.** The administrator allows exactly that, the engine asks again before it sends anything, and a plan that differs by then is void. Judge a bulk request by its worst item.
 - **An empty scope is everything**, as its `empty` text says to the person.
+- **What a plan adds to a day's spending may not grow while a person reads it**: a plan that adds more than what they allowed is void. A budget for a whole run costs more a day with less time left, so count whole days, and the days of the schedule alone.
+
+### In another language
+
+There is a library for Go alone. A program in another language speaks [the protocol](https://github.com/crewlet/integrations/blob/main/sdk/protocol.md) itself, and [two examples](https://github.com/crewlet/integrations/tree/main/sdk/examples) show how, with what builds each of them into its one file:
+
+| | Built by | The program | One run |
+|---|---|---|---|
+| TypeScript | [Javy](https://github.com/bytecodealliance/javy), after `esbuild` | 1.4 MB | 13 ms |
+| Python | [py2wasm](https://pypi.org/project/py2wasm/), with Python 3.11 | 27 MB | 40 ms |
+
+A run is one call of a tool that reads 200 KB in two requests, on a node where the module is loaded, without the time the app takes. Two things that the library does for a program in Go are left to one in another language:
+
+- **A long answer comes in pieces** of at most 64 KiB, and the program asks for each further one.
+- **Requests go side by side** only where the program writes all of them before it reads an answer. The answers come in any order.
 
 ## Several products
 
@@ -229,4 +246,4 @@ A package holds `module.yaml`, `README.md`, `LICENSE`, `logo.svg`, and `module.w
 2. **Push it** to a public container registry with [`crewlet module push`](../reference/cli.md#crewlet-module-push). A published version keeps its bytes, so any change is a new `version`.
 3. **List it in the store**, if you want others to find it, with [a pull request](https://github.com/crewlet/integrations/blob/main/store/README.md).
 
-A company that has it installed is asked again when a new version can do or reach something more. An app that retires the API you call needs a new version of the module, never of Crewlet.
+A company that has it installed is asked again when a new version can do or reach something more. An app that retires the API you call needs a new version of the module, never of Crewlet: name the day under [`retires`](../reference/module-format.md#retirements), and every company that has the module is told in time.

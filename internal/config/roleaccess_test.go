@@ -170,8 +170,10 @@ func TestAnExternalSeatIsOnWithNoLevel(t *testing.T) {
 	t.Parallel()
 	if _, err := ParseCompany([]byte(`
 name: Acme
+integrations:
+  jira: {url: "https://jira.example.com", token: t, webhook_secret: s}
 roles:
-  - {name: SRE, handle: sre, integrations: {slack: {enabled: true}}}
+  - {name: SRE, handle: sre, integrations: {jira: {enabled: true}}}
 `)); err != nil {
 		t.Fatalf("an external seat that is on with no level was refused: %v", err)
 	}
@@ -180,20 +182,21 @@ roles:
 // A DISCONNECT TURNS OFF THE AGENTS ON THROUGH THE CONNECTION IT REMOVES, and
 // nothing else: each keeps the rest of its block for a reconnect, a seat
 // already off or with no block is left alone, a lane whose connection stays
-// (Slack, which needs no company block) is untouched, and the result is a
-// document the per-seat rules accept. The CONTROL is the same document with
-// the block gone and nothing turned off, which those rules refuse.
+// (Confluence) is untouched, and the result is a document the per-seat rules
+// accept. The CONTROL is the same document with the block gone and nothing
+// turned off, which those rules refuse.
 //
-// Mutation: turn off every lane, not only the disconnected ones, and the Slack
-// seat is turned off too; leave the seats on and the document is refused.
+// Mutation: turn off every lane, not only the disconnected ones, and the
+// seat is turned off at Confluence too; leave the seats on and the document is refused.
 func TestADisconnectTurnsOffOnlyTheAgentsOnThroughIt(t *testing.T) {
 	t.Parallel()
 	const doc = `
 name: Acme
 integrations:
   jira: {url: "https://acme.example.com", token: t, webhook_secret: s}
+  confluence: {url: "https://wiki.example.com", token: t, webhook_secret: s}
 roles:
-  - {name: SRE, handle: sre, project: ENG, integrations: {jira: {enabled: true, project_role: "10101", projects: [ENG]}, slack: {enabled: true}}}
+  - {name: SRE, handle: sre, project: ENG, integrations: {jira: {enabled: true, project_role: "10101", projects: [ENG]}, confluence: {enabled: true}}}
   - {name: Builder, handle: builder, integrations: {jira: {enabled: true}}}
   - {name: Writer, handle: writer, integrations: {jira: {enabled: false}}}
   - {name: Reviewer, handle: reviewer}
@@ -220,8 +223,8 @@ roles:
 		!slices.Contains(jira.Projects, "ENG") {
 		t.Errorf("sre's Jira block is %+v, want it off with its projects kept", jira)
 	}
-	if !SeatAccessOn(roles["sre"].Integrations.Slack.Enabled) {
-		t.Error("sre was turned off at Slack, whose connection the disconnect did not touch")
+	if !SeatAccessOn(roles["sre"].Integrations.Confluence.Enabled) {
+		t.Error("sre was turned off at Confluence, whose connection the disconnect did not touch")
 	}
 	if roles["reviewer"].Integrations.Jira != nil {
 		t.Error("the reviewer, who had no block, was given one")

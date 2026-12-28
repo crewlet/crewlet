@@ -106,9 +106,6 @@ var links = sync.OnceValue(func() map[string]screen {
 		ScreenAgentForm: {address: "#/company/integrations/{connection}",
 			query: "tab=agents&seat={handle}&edit=agent", app: iam.GrantAdmin, setup: true,
 			title: unread(agentForm), named: agentForm},
-		// THE GOOGLE PAGE: the connection, reader and sign-in client every Google
-		// product shares, and a switch per product.
-		"google":           {address: "#/company/integrations/google", app: iam.GrantAdmin, label: "Google"},
 		"live":             {address: "#/live", label: "Now running"},
 		"turns":            {address: "#/live/turns", label: "Turns"},
 		"turn":             {address: "#/live/turns/{id}", noun: "turn"},

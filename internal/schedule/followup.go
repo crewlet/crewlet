@@ -93,8 +93,9 @@ func FollowUpEventID(key FireKey) uuid.UUID {
 // followUpDispatch is f's fire under key to its seat, standing for at: the
 // follow-up's own partition, the conversation its scheduling turn was on
 // (notify.FollowUpConversation), and its task as the seat's own words beside
-// whom that turn worked for. A schedule's wall-clock cap bounds it
-// (org.DefaultScheduleTimeout), as it is the floor between its fires.
+// whom that turn worked for and who had asked for its work. A schedule's
+// wall-clock cap bounds it (org.DefaultScheduleTimeout), as it is the floor
+// between its fires.
 func followUpDispatch(f executordomain.FollowUp, seat *org.Role, agentID uuid.UUID, key FireKey,
 	at time.Time) dispatch {
 	id := f.ID.String()
@@ -106,7 +107,7 @@ func followUpDispatch(f executordomain.FollowUp, seat *org.Role, agentID uuid.UU
 			ScopeType: types.ScheduleScopeFollowUp, ScopeID: id,
 			TimeoutSeconds: int(org.DefaultScheduleTimeout / time.Second),
 			FollowUp: &types.FollowUpFire{ID: id, Seat: f.Handle, Turn: f.Turn, SetAt: f.ScheduledAt,
-				Task: f.Task, Cron: f.Cron, WorkingFor: f.WorkingFor, WorkItem: f.WorkItem},
+				Task: f.Task, Cron: f.Cron, WorkingFor: f.WorkingFor, WorkItem: f.WorkItem, Asked: f.Asked},
 		}}
 }
 

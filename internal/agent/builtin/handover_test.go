@@ -98,6 +98,7 @@ var handsOverWords = map[string]string{
 	builtin.ReadArtifactDataTool:     "TestEveryDataToolResultIsFenced",
 	builtin.ReadChannelTool:          "TestEveryUntrustedReadIsFenced/read_channel",
 	builtin.ReadEmailTool:            "TestEachEmailOfAConversationSaysWhoseItIs",
+	builtin.ListEmailsTool:           "TestTheListOfConversationsSaysWhoseWordsItHolds",
 	builtin.SignUpEmailTool:          "TestWhatASiteSentIsNobodysOrder",
 	builtin.ReadMeetTool:             "TestAMeetsWordsReachAModelFencedAsTheirWritersWords/read_meet",
 	builtin.ReadSessionTool:          "TestEveryUntrustedReadIsFenced/read_session",

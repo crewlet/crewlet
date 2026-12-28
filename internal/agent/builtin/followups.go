@@ -33,7 +33,7 @@ const (
 
 // harnessScheduling is what schedule_followup tells a seat's model of its
 // harness's own scheduling. Some harnesses offer theirs in a run
-// (internal/sandbox/executor: Kimi Code's allowlist, Claude Code's refusals),
+// (internal/sandbox/executor: Kimi Code's cron tools, Claude Code's refusals),
 // and what it sets starts no turn: only the engine starts one.
 const harnessScheduling = "Your harness's own scheduling, cron and loop tools start no turn of yours."
 
@@ -111,6 +111,7 @@ var followUpNamespace = uuid.MustParse("8d4f2b61-7c3e-4a95-b0d8-2e6f1a9c3b57")
 type scheduleFollowUp struct {
 	deps       FollowUpDeps
 	requesters Requesters
+	said       SaidSince
 }
 
 var _ tools.SeatCallable = (*scheduleFollowUp)(nil)
@@ -190,9 +191,14 @@ func (t *scheduleFollowUp) CallForTurn(ctx context.Context, turn *turnctx.Turn,
 			fmt.Sprintf("%s could not establish who this turn's work is for, which each fire works "+
 				"for. Nothing was scheduled. Try again shortly.", tool)), nil
 	}
+	asked := turn.Asked
+	if err = t.said.goOn(ctx, turn, &asked); err != nil {
+		return nodeFailure(ctx, tool, err, "Could not read who asked for this", "Nothing was scheduled."), nil
+	}
 	n := executordomain.NewFollowUp{ID: id, Handle: handle, Turn: turn.RunID,
 		ConversationKey: turn.ConversationKey, Task: argString(args, "task"),
-		WorkingFor: followUpWorkingFor(ceiling), WorkItem: turn.WorkItem}
+		WorkingFor: followUpWorkingFor(ceiling), WorkItem: turn.WorkItem,
+		Asked: carriedAsked(asked.Asked, argString(args, "task"))}
 	var fires executordomain.FollowUpFires
 	faults := readFollowUpTiming(args, now, loc, &n)
 	if faults == nil {

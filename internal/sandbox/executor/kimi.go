@@ -450,13 +450,12 @@ type kimiSettings struct {
 	// ServerStartMs is each server's startupTimeoutMs ([kimiServerStartMs]),
 	// which bounds the driver's wait for their tools before the brief.
 	ServerStartMs int `json:"serverStartMs"`
-	// WebDenied has the driver post the brief with Kimi's web tools on the
-	// session's disabled_tools ([kimiWebTools]).
-	WebDenied bool `json:"webDenied,omitempty"`
+	// DisabledTools is what the run is refused of Kimi's own tools ([kimiDenied]),
+	// which the driver posts with every prompt as the session's disabled_tools.
+	DisabledTools []string `json:"disabledTools"`
 	// TurnCap is the run's cap on its model requests, every turn's together
 	// ([sandbox.Limits.MaxTurns], 0 none): the driver holds the run to it
-	// across a goal's turns, and offers no goal tool where there is none
-	// ([kimiGoalTools]).
+	// across a goal's turns.
 	TurnCap int `json:"turnCap,omitempty"`
 	// Checkouts is the driver's hand of a checkout cloned during the run
 	// ([kimiNested]), nil in a box with no note helper for its machine.
@@ -524,7 +523,8 @@ func (k Kimi) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandbox.
 	if err != nil {
 		return "", err
 	}
-	profile := []byte(kimiProfile(name, system, req.WebDenied, req.Limits.MaxTurns <= 0))
+	denied := kimiDenied(req)
+	profile := []byte(kimiProfile(name, system, denied))
 	file := agents + "/" + kimiProfileDir + "/" + name + ".md"
 	if sides[agents] == homeInside {
 		err = box.WriteFile(ctx, file, profile)
@@ -558,7 +558,7 @@ func (k Kimi) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandbox.
 	}
 	settings := kimiSettings{Profile: name, ProfileFile: file, Sections: paths.KimiCheckoutSections(), Thinking: req.Effort, Report: paths.SessionReport(),
 		Staging: paths.sessionReportStaging(), ServerPid: paths.KimiServerPid(),
-		Servers: slices.Sorted(maps.Keys(req.MCPServers)), MCPConfig: paths.KimiMCPConfig(), WebDenied: req.WebDenied,
+		Servers: slices.Sorted(maps.Keys(req.MCPServers)), MCPConfig: paths.KimiMCPConfig(), DisabledTools: denied,
 		TurnCap:       max(req.Limits.MaxTurns, 0),
 		ServerStartMs: kimiServerStartMs}
 	// THE NOTE HELPER IN EVERY BOX ITS MACHINE HAS A BUILD FOR, which hands
@@ -626,13 +626,14 @@ func (k Kimi) homeLeft(paths Paths, kind sandbox.HomeLeftKind) (string, string, 
 	return "Kimi Code", at, ok
 }
 
-// kimiWebTools is Kimi Code's own web tools, which a web-denied run turns off
-// twice (sandbox.RunRequest.WebDenied): left out of its profile's allowlist, so
-// its main agent is not offered them, and posted with its brief as the
-// session's disabled_tools (kimi_driver.js), which holds every agent of the
-// session, a subagent of its own profile included, and its later turns.
-// Measured on 2.7.2: the allowlist alone left a coder subagent both, and it
-// fetched; disabled_tools refused both to the subagent and the main agent.
+// kimiAskingTools is Kimi Code's own tools that put a question to the person at its
+// terminal, its agent's (AskUserQuestion) and whether a plan may be carried out
+// (ExitPlanMode): off in every run, which has nobody there. The bridge's ask_and_wait
+// asks the seat's people.
+var kimiAskingTools = []string{"AskUserQuestion", "ExitPlanMode"}
+
+// kimiWebTools is Kimi Code's own web tools, off in a web-denied run
+// (sandbox.RunRequest.WebDenied).
 var kimiWebTools = []string{"FetchURL", "WebSearch"}
 
 // kimiWebServices is the environment that points Kimi's web tools at a
@@ -641,82 +642,58 @@ var kimiWebServices = []string{
 	"KIMI_WEB_SEARCH_BASE_URL", "KIMI_WEB_SEARCH_API_KEY", "KIMI_WEB_FETCH_BASE_URL", "KIMI_WEB_FETCH_API_KEY",
 }
 
-// kimiDefaultTools is every tool Kimi Code offers a session by default, as
-// 2.7.2 lists them (`tool_select.initialized`), less AskUserQuestion
-// (a headless run has nobody to answer; ask_and_wait is on the bridge),
-// ExitPlanMode (it asks for a plan's approval the same way) and
-// [kimiWorkflowTools]; with WebSearch, which a login's search service
-// registers. An allowlist, so a tool a later release adds is left out rather
-// than let in unread; a name Kimi does not know is only warned about.
-var kimiDefaultTools = []string{
-	"Agent", "Bash", "CreateGoal", "CronCreate", "CronDelete", "CronList", "Edit", "FetchURL",
-	"GetGoal", "Glob", "Grep", "Read", "ReadMediaFile", "SetGoalBudget", "Skill", "TaskList", "TaskOutput",
-	"TaskStop", "TodoList", "UpdateGoal", "WaitFor", "WebSearch", "Write", "select_tools",
-}
-
 // kimiWorkflowTools is Kimi Code's multi-agent workflow, off in every run
-// (docs/concepts/llm-backends.md, "Workflows"): left out of every run's
-// allowlist and posted as the session's disabled_tools (kimi_driver.js), which
-// holds an agent whose own profile lists a tool as well (measured with the web
-// tools, not with this one). Kimi's own refusal is not enough: it stands only
-// while the session's swarm mode is off, and a continued session keeps the mode
-// it was left in (measured on 2.7.2: with it on, the swarm ran).
+// (docs/concepts/llm-backends.md, "Workflows"). Kimi's own refusal is not enough: it
+// stands only while the session's swarm mode is off, and a continued session keeps the
+// mode it was left in (measured on 2.7.2: with it on, the swarm ran). Its tower mode
+// needs no name here: only a person's command turns it on (2.7.2's bundle).
 var kimiWorkflowTools = []string{"AgentSwarm"}
 
-// kimiGoalTools is Kimi's goal tools, offered only to a run with a turn cap:
-// Kimi Code 2.7.2 continues a goal turn after turn until the model completes
-// it, with no bound of its own a run can set (a goal's budget is the model's,
-// SetGoalBudget), and an uncapped run (providers.sandbox.default_max_turns is
-// 0 by default) would go on until a person stopped it (measured: 553 requests
-// in 30 s, still going). A capped run is held to its cap across the goal's
-// turns (kimi_driver.js). The driver posts them as disabled_tools likewise.
+// kimiGoalTools is Kimi's goal tools, off in a run with no turn cap: Kimi Code
+// 2.7.2 continues a goal turn after turn until the model completes it, with no
+// bound of its own a run can set (a goal's budget is the model's, SetGoalBudget),
+// and an uncapped run (providers.sandbox.default_max_turns is 0 by default) would
+// go on until a person stopped it (measured: 553 requests in 30 s, still going). A
+// capped run is held to its cap across the goal's turns (kimi_driver.js).
 var kimiGoalTools = []string{"CreateGoal", "GetGoal", "SetGoalBudget", "UpdateGoal"}
 
-// kimiProfile is a run's agent profile: its name, the allowlist
-// ([kimiDefaultTools] and every MCP server's tools, the run's, the home's and
-// the repository's alike, as a person's session offers them), and the body
-// `${base_prompt}` then the run's standing instructions, word for word
+// kimiDenied is what a run is refused of Kimi Code's own tools, BY NAME, everything
+// else its release offers being the run's: a tool a later release adds comes with it.
+// Refused twice. Its profile leaves each out of what its main agent is offered
+// ([kimiProfile]), and the driver posts them as the session's disabled_tools, which
+// holds every agent of the session, a subagent of its own profile included (measured
+// on 2.7.2 with the web tools: the profile alone left a coder subagent both, and it
+// fetched).
+func kimiDenied(req sandbox.RunRequest) []string {
+	denied := slices.Concat(kimiAskingTools, kimiWorkflowTools)
+	if req.WebDenied {
+		denied = append(denied, kimiWebTools...)
+	}
+	if req.Limits.MaxTurns <= 0 {
+		denied = append(denied, kimiGoalTools...)
+	}
+	return denied
+}
+
+// kimiProfile is a run's agent profile: its name, what it is refused ([kimiDenied]),
+// and the body `${base_prompt}` then the run's standing instructions, word for word
 // ([harnessprofile.EscapeKimi]), so they are APPENDED to Kimi's own prompt; the
-// driver adds the checkouts' sections behind them ([kimiSettings.Sections]). A
-// web-denied run's allowlist leaves out [kimiWebTools], an uncapped run's
-// (goalDenied) [kimiGoalTools].
-func kimiProfile(name, system string, webDenied, goalDenied bool) string {
+// driver adds the checkouts' sections behind them ([kimiSettings.Sections]). NO
+// `tools:`, whose absence is every tool Kimi has and every MCP server's, the run's, the
+// home's and the repository's alike, as a person's session offers them.
+func kimiProfile(name, system string, denied []string) string {
 	var b strings.Builder
 	b.WriteString("---\nname: " + name + "\n")
 	b.WriteString("description: The Crewlet seat this run serves. Its own tools are the crewlet MCP server's.\n")
-	b.WriteString("tools:\n")
-	for _, tool := range kimiDefaultTools {
-		if (!webDenied || !slices.Contains(kimiWebTools, tool)) && (!goalDenied || !slices.Contains(kimiGoalTools, tool)) {
-			b.WriteString("  - " + tool + "\n")
-		}
+	b.WriteString("disallowedTools:\n")
+	for _, tool := range denied {
+		b.WriteString("  - " + tool + "\n")
 	}
-	b.WriteString("  - " + kimiYAMLString(kimiMCPTools) + "\n")
 	b.WriteString("---\n${base_prompt}\n")
 	if system = strings.TrimSpace(system); system != "" {
 		b.WriteString("\n" + harnessprofile.EscapeKimi.Write(system) + "\n")
 	}
 	return b.String()
-}
-
-// kimiMCPTools is every MCP server's tools as a profile's allowlist names
-// them: Kimi names a server's tool `mcp__<server>__<tool>`.
-const kimiMCPTools = "mcp__*"
-
-// kimiYAMLString is s as one YAML double-quoted scalar, which a server's name
-// never ends early: JSON's escaping is YAML's.
-func kimiYAMLString(s string) string {
-	quoted := []byte{'"'}
-	for _, r := range s {
-		switch {
-		case r == '"' || r == '\\':
-			quoted = append(quoted, '\\', byte(r))
-		case r < 0x20:
-			quoted = fmt.Appendf(quoted, `\u%04x`, r)
-		default:
-			quoted = append(quoted, string(r)...)
-		}
-	}
-	return string(append(quoted, '"'))
 }
 
 // kimiMCPOver is home, the home's own MCP servers file, with servers over it

@@ -24,17 +24,16 @@ const later = () => new Date(Date.now() + 23 * 3_600_000).toISOString();
 function spend(extra: Partial<GrowthCard> = {}): GrowthCard {
   return {
     act: "spend",
-    product: "google_ads",
-    app: "Google Ads",
-    tool: "google_ads_raise_budget",
+    product: "meta_ads",
+    app: "Meta Ads",
+    tool: "meta_ads_raise_budget",
     does: "",
     account: {
-      product: "google_ads",
+      product: "meta_ads",
       account: "123-456-7890",
       account_name: "Nimbus Ads",
       currency: "EUR",
       time_zone: "Europe/Berlin",
-      state: "serving",
     },
     acts: [
       {
@@ -114,7 +113,7 @@ test("a spend card says the budget before and after, and the account's capacity 
 test("a spend card says how the vendor may spend past a budget", () => {
   draw(spend());
   expect(
-    screen.getByText(/one change may add\. Caps limit [^.]*\. Google may spend up to twice/),
+    screen.getByText(/one change may add\. Caps limit [^.]*\. Meta may spend more than a daily/),
   ).toBeTruthy();
   cleanup();
   const money = { ...spend().money!, overdelivery: "Acme Desk may spend more on a Monday." };
@@ -127,12 +126,11 @@ test("a spend card says how the vendor may spend past a budget", () => {
 test("money keeps every digit an int64 of micros can hold, and each currency its own digits", () => {
   const card = spend({
     account: {
-      product: "google_ads",
+      product: "meta_ads",
       account: "act_1",
       account_name: "Big",
       currency: "JPY",
       time_zone: "Asia/Tokyo",
-      state: "serving",
     },
     acts: [
       {
@@ -180,16 +178,15 @@ test("a batch of ten replies shows every reply whole, under the review it answer
   const card: GrowthCard = {
     ...spend(),
     act: "public_post",
-    product: "google_play",
-    app: "Google Play",
-    tool: "google_play_reply_to_reviews",
+    product: "acme_shop",
+    app: "Acme Shop",
+    tool: "acme_shop_reply_to_reviews",
     account: {
-      product: "google_ads",
+      product: "meta_ads",
       account: "com.example.notes",
       account_name: "Nimbus Notes",
       currency: "USD",
       time_zone: "America/Los_Angeles",
-      state: "serving",
     },
     money: null,
     acts: Array.from({ length: 10 }, (_, index) => ({
@@ -210,7 +207,7 @@ test("a batch of ten replies shows every reply whole, under the review it answer
   expect(screen.getAllByRole("img", { name: "Rated 3 out of 5" })).toHaveLength(2);
   expect(screen.getByText("Reader 9")).toBeTruthy();
   expect(screen.getByText("Reply to a review, 10 of 10")).toBeTruthy();
-  expect(screen.getByText(/All 10 are published on Google Play,/)).toBeTruthy();
+  expect(screen.getByText(/All 10 are published on Acme Shop,/)).toBeTruthy();
 });
 
 test("an irreversible admin act is drawn in danger and held until the person confirms it", () => {
@@ -262,12 +259,11 @@ test("an account named as its own ID is said once, and the rows end with the rea
     accountLine(
       spend({
         account: {
-          product: "google_ads",
+          product: "meta_ads",
           account: "act_9",
           account_name: "act_9",
           currency: "KWD",
           time_zone: "Asia/Kuwait",
-          state: "serving",
         },
       }),
     ),
@@ -324,8 +320,8 @@ test("a public act without text is drawn as the fields it changes, and a live de
   const live: GrowthCard = {
     ...spend(),
     act: "public_post",
-    product: "google_play",
-    app: "Google Play",
+    product: "acme_shop",
+    app: "Acme Shop",
     money: null,
     acts: [
       {
@@ -357,7 +353,7 @@ test("a public act without text is drawn as the fields it changes, and a live de
   draw(live);
   expect(screen.getByText("Notes that sync")).toBeTruthy();
   expect(screen.getByText("Notes for teams")).toBeTruthy();
-  expect(screen.getByText(/Customers see all 2 on Google Play/)).toBeTruthy();
+  expect(screen.getByText(/Customers see all 2 on Acme Shop/)).toBeTruthy();
   expect(screen.queryByText(/where anyone can read/)).toBeNull();
   expect(screen.getByText("What will change (2)")).toBeTruthy();
   expect(screen.getByRole("checkbox", { name: /cannot be undone/ })).toBeTruthy();

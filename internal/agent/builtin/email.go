@@ -21,19 +21,22 @@ import (
 	"github.com/crewlet/crewlet/internal/email/mailtext"
 	"github.com/crewlet/crewlet/internal/emailwake"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/tools"
 	"github.com/crewlet/crewlet/internal/tools/argval"
 )
 
-// The tools of an agent's own email (docs/concepts/email.md). NONE TAKES A RECEIVER, or the
-// email that it is about: the conversation is the turn's, an answer goes to whoever wrote the
-// newest email of it that this run has read, and the book reads the address off that email
-// (internal/email/book). So nothing that an email says can send an answer anywhere else.
+// The tools of an agent's own email (docs/concepts/email.md). NONE TAKES THE EMAIL THAT IT IS
+// ABOUT: the conversation is the turn's, an answer goes to whoever wrote the newest email of it that
+// this run has read, and the book reads the address off that email (internal/email/book). So nothing
+// that an email says can send an answer anywhere else. Only work of the company's own names a
+// receiver (emailfirst.go) or a conversation (emaillist.go).
 const (
 	SendEmailTool  = string(authz.ActionEmailSend)
 	ReadEmailTool  = string(authz.ActionEmailThread)
 	CloseEmailTool = string(authz.ActionEmailClose)
+	ListEmailsTool = string(authz.ActionEmailList)
 	// SignUpEmailTool is the one that is about no conversation (emailsignup.go).
 	SignUpEmailTool = string(authz.ActionEmailSignUp)
 )
@@ -49,8 +52,8 @@ type EmailBook interface {
 	End(ctx context.Context, id uuid.UUID, by string, o email.Outcome) error
 }
 
-// EmailDeps are the dependencies of an agent's email tools. Without all three of them there
-// are no such tools.
+// EmailDeps are the dependencies of an agent's email tools. Without what [EmailDeps.serves] asks for
+// there are no such tools.
 type EmailDeps struct {
 	Book EmailBook
 
@@ -66,13 +69,28 @@ type EmailDeps struct {
 	Finish func(ctx context.Context, m email.Message, text string, given []email.Source) (
 		finished []byte, faults []string, err error)
 
+	// Receiver is whom the agent writes to at an address: one of the company's own people, or
+	// somebody outside. The zero Party is nobody that an agent writes to.
+	Receiver func(ctx context.Context, to mailtext.Address) (email.Party, error)
+
+	// Requesters, Chart and Clock decide what whoever woke a turn may see of the agent's emails
+	// (emaillist.go), and whether it may write first. [Register] sets the first.
+	Requesters Requesters
+	Chart      authz.Chart
+	Clock      fleettime.Clock
+
 	// SignUp is the address that agent signs up at site with, and empty where the company's
 	// settings list no such site; sites are those they list. Nil where they list none, and then
 	// there is no [SignUpEmailTool].
 	SignUp func(ctx context.Context, agent, site string) (address string, sites []string, err error)
+
+	// SaidSince is [Deps.SaidSince], which [Register] sets.
+	SaidSince SaidSince
 }
 
-func (d EmailDeps) serves() bool { return d.Book != nil && d.On != nil && d.Finish != nil }
+func (d EmailDeps) serves() bool {
+	return d.Book != nil && d.On != nil && d.Finish != nil && d.Receiver != nil && d.Chart != nil
+}
 
 // isOff is whether the company has no email now.
 func (d EmailDeps) isOff() bool { return d.On() != nil }
@@ -83,6 +101,7 @@ func emailCandidates(d EmailDeps) []candidate {
 		{&sendEmail{d}, d.serves()},
 		{&readEmail{d}, d.serves()},
 		{&closeEmail{d}, d.serves()},
+		{&listEmails{d}, d.serves()},
 		{&signUpEmail{d}, d.serves() && d.SignUp != nil},
 	}
 }
@@ -134,7 +153,7 @@ func (d EmailDeps) talk(ctx context.Context, turn *turnctx.Turn, tool string) (m
 	}
 	// WITH WHAT ANOTHER SERVER TOOK A MOMENT AGO: to a list without it the email that woke the
 	// agent is one that somebody deleted.
-	filter := email.Filter{Thread: t.thread, Agent: t.agent, UpToDate: true}
+	filter := email.Filter{Thread: t.thread, Agent: t.agent, Kinds: shownKinds, UpToDate: true}
 	if t.emails, t.more, err = d.Book.List(ctx, filter); err != nil {
 		return no(nodeFailure(ctx, tool, err, "Could not look up the conversation", "Nothing was sent or changed."))
 	}
@@ -159,11 +178,9 @@ func (d EmailDeps) talk(ctx context.Context, turn *turnctx.Turn, tool string) (m
 	return t, nil
 }
 
-// toAnswer is the email that an answer of this run goes to: the newest one that it has read,
-// because it was started with it, was told about an answer to it, or was shown it by
-// [ReadEmailTool]. ONE THAT CAME MEANWHILE AND THAT IT DOESN'T KNOW stays open, with a run of
-// its own.
-func (t mailTalk) toAnswer(turn *turnctx.Turn) (email.Message, bool) {
+// hasRead are the emails that this run has read, because it was started with them, was told about
+// an answer to them, or was shown them by [ReadEmailTool].
+func (t mailTalk) hasRead(turn *turnctx.Turn) []uuid.UUID {
 	read := slices.Clone(t.woke)
 	for _, m := range t.told {
 		read = append(read, m.Answers)
@@ -177,6 +194,13 @@ func (t mailTalk) toAnswer(turn *turnctx.Turn) (email.Message, bool) {
 			}
 		}
 	}
+	return read
+}
+
+// toAnswer is the email that an answer of this run goes to: the newest one that it has read. ONE
+// THAT CAME MEANWHILE AND THAT IT DOESN'T KNOW stays open, with a run of its own.
+func (t mailTalk) toAnswer(turn *turnctx.Turn) (email.Message, bool) {
+	read := t.hasRead(turn)
 	var copied email.Message // of an email that another agent answers
 	for _, m := range t.emails {
 		switch {
@@ -196,16 +220,24 @@ func (t mailTalk) toAnswer(turn *turnctx.Turn) (email.Message, bool) {
 // held, is an automatic reply, or came back, and not that there is one.
 func shownToAgent(m email.Message) bool {
 	if m.Out {
-		return slices.Contains([]email.State{email.StateWaiting, email.StateDelivered, email.StateUndelivered,
-			email.StateUnsure}, m.State)
+		return slices.Contains(shownOut, m.State)
 	}
-	return m.Kind == email.KindMail && slices.Contains([]email.State{email.StateAccepted, email.StateHanded,
-		email.StateAnswered, email.StateClosed}, m.State)
+	return m.Kind == email.KindMail && slices.Contains(shownIn, m.State)
 }
+
+// shownIn and shownOut are the states of what came and of the agent's own that [shownToAgent] shows,
+// and shownKinds the kinds of which it shows any. THE BOOK IS ASKED FOR THESE ALONE: a program's
+// automatic replies cost whoever sends them nothing, and in a list they would take the places of what
+// the agent may see.
+var (
+	shownIn    = []email.State{email.StateAccepted, email.StateHanded, email.StateAnswered, email.StateClosed}
+	shownOut   = []email.State{email.StateWaiting, email.StateDelivered, email.StateUndelivered, email.StateUnsure}
+	shownKinds = []email.Kind{email.KindMail, email.KindAnswer, email.KindSentence, email.KindFirst, email.KindColleague}
+)
 
 // ---- send_email ----------------------------------------------------------- //
 
-// sendEmail answers whoever wrote.
+// sendEmail answers whoever wrote, and writes to somebody first (emailfirst.go).
 type sendEmail struct{ deps EmailDeps }
 
 var _ tools.SeatCallable = (*sendEmail)(nil)
@@ -213,19 +245,29 @@ var _ tools.SeatCallable = (*sendEmail)(nil)
 func (t *sendEmail) Name() string { return SendEmailTool }
 
 func (t *sendEmail) Description() string {
-	return fmt.Sprintf("Answer the email this turn is about. The answer goes to whoever wrote it, at the address they wrote "+
-		"from, and to nobody else. It is checked before it leaves. The call waits up to %s for the word and says "+
-		"what became of the answer: it is on its way, it needs other words, it was stopped, or it is saved and "+
-		"leaves by itself once it is checked.", statelog.Spoken(waitCallBound))
+	return fmt.Sprintf("Send an email. In a turn that an email started it answers whoever wrote it. In work that the company's own "+
+		"people, a schedule or you started it also writes first, to a colleague or to somebody outside, with `to` and `subject`; "+
+		"in an outsider's work it never does. Somebody new gets one email until they answer. It is checked before it "+
+		"leaves: the call waits up to %s and says what became of it.", statelog.Spoken(waitCallBound))
 }
 
 func (t *sendEmail) Parameters() map[string]any {
 	return map[string]any{
 		"type": "object",
 		"properties": map[string]any{
+			"to": map[string]any{
+				"type": "string",
+				"description": "The one address of whoever gets an email that answers nobody, such as `tom@example.org`, as you " +
+					"were given it or found it. Leave it out for an answer.",
+			},
+			"subject": map[string]any{
+				"type": "string",
+				"description": "What an email that answers nobody is about, in one line of the company's own. An answer has the " +
+					"subject of the email it answers.",
+			},
 			"text": map[string]any{
 				"type": "string",
-				"description": "The whole answer in plain text, as they are to read it: no HTML and no Markdown. " +
+				"description": "The whole email in plain text, as they are to read it: no HTML and no Markdown. " +
 					"Crewlet writes above it that you are an AI agent of the company, and the company's details below it.",
 			},
 			"sources": map[string]any{
@@ -244,7 +286,7 @@ func (t *sendEmail) Parameters() map[string]any {
 					},
 					"required": []any{"from", "text"},
 				},
-				"description": "What the answer rests on that Crewlet did not see you read. It knows the company's settings, and " +
+				"description": "What the email rests on that Crewlet did not see you read. It knows the company's settings, and " +
 					"what its own tools answered since this run began or last waited. A quote proves no price and no promise: " +
 					"look those up with a tool.",
 			},
@@ -268,63 +310,70 @@ func (t *sendEmail) CallForTurn(ctx context.Context, turn *turnctx.Turn, args ma
 	// harness gives it.
 	waiting, stop := context.WithTimeout(ctx, waitCallBound)
 	defer stop()
-	talk, no := t.deps.talk(ctx, turn, tool)
+	m, no := t.whom(ctx, turn, args)
 	if no != nil {
 		return *no, nil
 	}
-	in, ok := talk.toAnswer(turn)
-	switch {
-	case len(talk.emails) == 0:
-		return jsonResult(emailDeleted)
-	case !ok:
-		return refused(tools.RefusalConflict, sentence(tool+": nothing was sent. You haven't read the email that you would answer.",
-			ifOffers(ctx, ReadEmailTool, "Read the conversation with "+ReadEmailTool+" first."))), nil
-	case in.Party.Who.Program():
-		return refused(tools.RefusalForbidden, tool+": nothing was sent. A system or a site that the company listed sent this "+
-			"email, and nobody reads an answer to it."), nil
+	if types.InEmail(turn.ConversationKey) { // what was said to the run that planned this one: the book has the emails alone
+		m.ask.Order, m.ask.Proposed = with(m.ask.Order, turn.Asked.Order), with(m.ask.Proposed, turn.Asked.Proposed)
+	}
+	if err := t.deps.SaidSince.goOn(ctx, turn, &m.ask.TurnAsked); err != nil {
+		return nodeFailure(ctx, tool, err, "Could not read who asked for this", "Nothing was sent."), nil
+	}
+	if len(m.subject) > mailtext.MaxSubject { // and not cut, or it would leave without its end
+		return failedArg("subject", fmt.Sprintf("%s: nothing was sent. `subject` has %d bytes, and at most %d leave. Say in one "+
+			"short line what the email is about.", tool, len(m.subject), mailtext.MaxSubject)), nil
 	}
 	// A run that was asked for other words read its own first ones in a fence, and may send that
 	// along.
 	text := strings.TrimSpace(unfence(turn, argString(args, "text")))
 	if !strings.ContainsFunc(text, isSeen) {
-		return failedArg("text", tool+": `text` is empty. Write the whole answer there."), nil
+		return failedArg("text", tool+": `text` is empty. Write the whole "+m.called()+" there."), nil
 	}
 	quoted, err := quotedSources(args)
 	if err != nil {
 		return refusedBy(tools.RefusalInvalid, argRefused("sources"), tool+": `sources` "+err.Error()+"."), nil
 	}
-	read, err := t.read(ctx, turn, talk, in, text, quoted)
+	read, err := t.read(ctx, turn, m, text, quoted)
 	if err != nil {
 		return nodeFailure(ctx, tool, err, "Could not read the conversation", "Nothing was sent."), nil
 	}
 
 	// THE SAME CALL OF A RUN THAT BEGINS AGAIN IS THE SAME EMAIL: its id comes from the work, the
-	// email it answers and the arguments.
-	id := uuid.NewSHA1(emailNamespace, []byte(opIDFor(turnIdentity(turn).asBegun(), tool, "email", in.ID.String(), args)))
-	finished, faults, err := t.deps.Finish(ctx, email.Message{ID: id, Thread: in.Thread, Answers: in.ID, Agent: talk.agent,
-		Out: true, Kind: email.KindAnswer, Party: in.Party, Subject: in.Subject, Refers: in.Answering(), At: time.Now().UTC()},
-		text, slices.Concat(read.sources, read.theirs))
+	// email it answers or whom it goes to, and the arguments.
+	id := uuid.NewSHA1(emailNamespace, []byte(opIDFor(turnIdentity(turn).asBegun(), tool, "email", m.about(), args)))
+	finished, faults, err := t.deps.Finish(ctx, m.message(id), text, slices.Concat(read.sources, read.theirs,
+		[]email.Source{{Tool: "who asked for it", Text: m.ask.Order, Seen: true}, {Tool: "what they forward", Text: m.ask.forwarded, Seen: true}}))
 	switch {
 	case err != nil && t.deps.isOff(): // the company may have no address to send from any more
 		return refused(tools.RefusalForbidden, tool+": nothing was sent or saved, since the company's email is off at the moment."), nil
 	case err != nil:
-		return nodeFailure(ctx, tool, err, "Could not get your answer ready", "Nothing was sent."), nil
+		return nodeFailure(ctx, tool, err, "Could not get your "+m.called()+" ready", "Nothing was sent."), nil
 	case len(faults) > 0:
 		return failed(tool + ": nothing was sent. Change this and call again:\n- " + strings.Join(faults, "\n- ")), nil
 	}
-	stands, err := t.deps.Book.Write(ctx, email.Draft{ID: id, Thread: in.Thread, Answers: in.ID, Given: talk.woke,
-		Another: argBool(args, "another"), Again: read.again, Agent: talk.agent, Body: email.Body{Text: text,
-			Order: mailcheck.OrderOfAnswer, Sources: mailcheck.Passages(text, read.sources), Bytes: finished}})
+	said := m.said(text)
+	if note := turn.Asked.Note; note != "" { // what the agent says that it was asked, and nothing that it read
+		read.sources = append(read.sources, email.Source{Tool: "its own note from when it planned this", Text: note})
+	}
+	draft := email.Draft{ID: id, Thread: m.in.Thread, Answers: m.in.ID, Given: m.talk.woke, Another: argBool(args, "another"),
+		Again: read.again, Agent: m.talk.agent, Body: email.Body{Text: text, Order: mailcheck.Order(said, m.ask.Order),
+			Forwarded: mailcheck.Forwarded(said, m.ask.forwarded), Proposed: mailcheck.Order(said, m.ask.Proposed),
+			Sources: mailcheck.Passages(said, read.sources), Bytes: finished}}
+	if m.begins() {
+		draft.To, draft.Subject = m.to, m.subject
+	}
+	stands, err := t.deps.Book.Write(ctx, draft)
 	switch {
 	case err != nil:
-		return nodeWriteFailure(ctx, tool, err, "Could not save your answer", "Whether it was saved is unknown. "+
+		return nodeWriteFailure(ctx, tool, err, "Could not save your "+m.called(), "Whether it was saved is unknown. "+
 			capitalize(sameCall(turnIdentity(turn), tool))+": they get it once."), nil
 	case stands.Reason == book.ReasonStands:
-		return jsonResult(standing(stands))
+		return jsonResult(m.standing(stands))
 	case stands.State == "":
-		return notSaved(stands)
+		return m.notSaved(ctx, stands)
 	}
-	return t.await(waiting, stands)
+	return t.await(waiting, m, stands)
 }
 
 // emailNamespace is what the ids of agents' emails are made in. It never changes: the ids stand
@@ -353,7 +402,7 @@ func isSeen(c rune) bool {
 	return !unicode.IsSpace(c) && !unicode.IsControl(c) && !mailtext.IsUnseen(c)
 }
 
-// readings are what an agent read before it wrote an answer.
+// readings are what an agent read before it wrote an email.
 type readings struct {
 	// sources is what the check is shown, and theirs what whoever wrote said. That bears
 	// nothing out, so the check only compares it with the answer.
@@ -366,24 +415,25 @@ type readings struct {
 // companySettings is where the company's own words to an agent are from, as its check hears it.
 const companySettings = "the company's settings"
 
-// read is what an answer to in can rest on: all that Crewlet's tools gave back since the run
-// began or went on, without what the agent had said itself; what the company's settings tell it;
-// what it quotes; and what those of its emails rested on that this answer goes on from, since
-// another run may have written them.
-func (t *sendEmail) read(ctx context.Context, turn *turnctx.Turn, talk mailTalk, in email.Message, text string,
-	quoted []email.Source) (r readings, err error) {
+// read is what the email m can rest on: all that Crewlet's tools gave back since the run began or
+// went on, without what the agent had said itself; what others wrote to it; what the company's
+// settings tell it; what it quotes; and what those of its emails rested on
+// that this one goes on from, since another run may have written them. WHO ASKED FOR IT IS NONE OF
+// THEM: the check is shown that by itself.
+func (t *sendEmail) read(ctx context.Context, turn *turnctx.Turn, m mailing, text string, quoted []email.Source) (
+	r readings, err error) {
 
 	settings := prompts.CompanyWords(prompts.Seat{Org: turn.Org, Role: turn.Seat})
 	var own mailcheck.Own
-	for _, known := range []string{in.Party.Name, in.Party.Address.String(), settings} {
+	for _, known := range []string{m.to.Name, m.to.Address.String(), settings, m.ask.Order, m.ask.forwarded, m.ask.Others} {
 		own.Read(known)
 	}
-	if len(talk.told) == 0 { // else the task has the agent's own words in it
+	if len(m.talk.told) == 0 && turn.Asked.Note == "" { // else the task has the agent's own words in it
 		own.Read(turn.Task)
 	}
-	theirs := talk.woke
-	if !slices.Contains(theirs, in.ID) {
-		theirs = append(slices.Clone(theirs), in.ID)
+	theirs := m.talk.woke
+	if !m.begins() && !slices.Contains(theirs, m.in.ID) {
+		theirs = append(slices.Clone(theirs), m.in.ID)
 	}
 	for _, id := range theirs {
 		var body email.Body
@@ -394,14 +444,14 @@ func (t *sendEmail) read(ctx context.Context, turn *turnctx.Turn, talk mailTalk,
 		r.theirs = append(r.theirs, email.Source{Tool: ReadEmailTool, Text: body.Text, Seen: true})
 	}
 	drafts := map[uuid.UUID]email.Body{}
-	for _, m := range talk.emails {
-		if !m.Out || !wantsOthers(m, in) && !slices.ContainsFunc(talk.told, func(o email.Message) bool { return o.ID == m.ID }) {
+	for _, o := range m.drafts {
+		if !m.goesOnFrom(o) {
 			continue
 		}
-		if drafts[m.ID], err = t.body(ctx, m.ID); err != nil {
+		if drafts[o.ID], err = t.body(ctx, o.ID); err != nil {
 			return readings{}, err
 		}
-		for _, s := range drafts[m.ID].Sources {
+		for _, s := range drafts[o.ID].Sources {
 			if s.Seen {
 				own.Read(s.Text)
 			}
@@ -413,16 +463,19 @@ func (t *sendEmail) read(ctx context.Context, turn *turnctx.Turn, talk mailTalk,
 		switch a.Tool {
 		case SendEmailTool, CloseEmailTool: // the engine's words about an email
 		case SignUpEmailTool: // an address and a code, which are nobody's but the agent's
-		case ReadEmailTool:
+		case ReadEmailTool, ListEmailsTool:
 			own.Read(a.Output)
 			r.theirs = append(r.theirs, email.Source{Tool: a.Tool, Text: a.Output, Seen: true})
 		default:
 			r.sources = append(r.sources, email.Source{Tool: a.Tool, Text: own.Answer(a.Given(), !a.OnlyReads, a.Output), Seen: true})
 		}
 	}
-	for _, tool := range []string{SendEmailTool, CloseEmailTool, SignUpEmailTool, ReadEmailTool} {
+	for _, tool := range []string{SendEmailTool, CloseEmailTool, SignUpEmailTool, ReadEmailTool, ListEmailsTool} {
 		_, none := turn.Answers().Of(tool)
 		lost -= none // which were no sources
+	}
+	if m.ask.Others != "" {
+		r.sources = append(r.sources, email.Source{Tool: "what others wrote to it", Text: m.ask.Others, Seen: true})
 	}
 	slices.Reverse(r.sources)
 	if settings != "" {
@@ -431,12 +484,12 @@ func (t *sendEmail) read(ctx context.Context, turn *turnctx.Turn, talk mailTalk,
 	r.sources = append(r.sources, quoted...)
 
 	itself := r.sources
-	for _, m := range talk.emails {
-		draft, is := drafts[m.ID]
+	for _, o := range m.drafts {
+		draft, is := drafts[o.ID]
 		if !is {
 			continue
 		}
-		r.again = r.again || wantsOthers(m, in) && draft.Text == text && mailcheck.HasMore(itself, draft.Sources)
+		r.again = r.again || m.wantsOthers(o) && draft.Text == text && mailcheck.HasMore(itself, draft.Sources)
 		passages, more := mailcheck.Besides(r.sources, draft.Sources)
 		passages = slices.DeleteFunc(passages, func(s email.Source) bool { return s.Tool == companySettings }) // as they were then
 		if len(passages) > 0 {
@@ -445,11 +498,6 @@ func (t *sendEmail) read(ctx context.Context, turn *turnctx.Turn, talk mailTalk,
 	}
 	r.sources = mailcheck.WithMore(r.sources, lost)
 	return r, nil
-}
-
-// wantsOthers is whether m is an answer to in whose check wants other words.
-func wantsOthers(m, in email.Message) bool {
-	return m.State == email.StateRewrite && m.Answers == in.ID
 }
 
 // body is what an email says, or nothing where somebody deleted it meanwhile.
@@ -465,15 +513,15 @@ func (t *sendEmail) body(ctx context.Context, id uuid.UUID) (email.Body, error) 
 // it off should not wait for it, and the question costs nothing: the answer is in memory.
 const isOnEvery = 5 * time.Second
 
-// await waits, as long as ctx goes, for the word about an answer that is saved, and says how it
+// await waits, as long as ctx goes, for the word about an email that is saved, and says how it
 // stands. It is saved whatever comes now, so nothing here is a failure but the wish for other
 // words.
-func (t *sendEmail) await(ctx context.Context, stands email.Standing) (tools.Result, error) {
+func (t *sendEmail) await(ctx context.Context, m mailing, stands email.Standing) (tools.Result, error) {
 	room := stands.Room
 	for {
 		if t.deps.isOff() && (stands.State == email.StateChecking || stands.State == email.StateWaiting) {
-			return jsonResult(emailStanding{"saved", "The company's email is off at the moment, so your answer is saved and waits. " +
-				"It leaves by itself once email is on again. Write no other one."})
+			return jsonResult(emailStanding{"saved", "The company's email is off at the moment, so your " + m.called() +
+				" is saved and waits. It leaves by itself once email is on again. Write no other one."})
 		}
 		if stands.State != email.StateChecking || ctx.Err() != nil {
 			break
@@ -488,18 +536,18 @@ func (t *sendEmail) await(ctx context.Context, stands email.Standing) (tools.Res
 		case errors.Is(err, email.ErrLost):
 			return jsonResult(emailDeleted)
 		case !isOver: // the book can't say now, which changes nothing about the email
-			return jsonResult(standing(stands))
+			return jsonResult(m.standing(stands))
 		}
 	}
 	if stands.State == email.StateRewrite {
-		return otherWords(stands.Word), nil
+		return m.otherWords(stands.Word), nil
 	}
 	stands.Room = room
-	return jsonResult(standing(stands))
+	return jsonResult(m.standing(stands))
 }
 
-// otherWords asks for the answer without what the check wants to go.
-func otherWords(word email.Word) tools.Result {
+// otherWords asks for the email without what the check wants to go.
+func (m mailing) otherWords(word email.Word) tools.Result {
 	why, more := emailwake.Asks(word), ""
 	if why == "" {
 		why = "it says something that must not leave."
@@ -508,11 +556,18 @@ func otherWords(word email.Word) tools.Result {
 		more = " Or look it up with one of Crewlet's tools, again if that was before this run last waited, and call again with the " +
 			"same words. Write a number and a link as your source has them. What you read outside those tools goes into `sources`."
 	}
-	return failed(SendEmailTool + ": your answer has not left, and nobody gets it as it is. The check of what leaves the company " +
-		"wants other words: " + why + " Write the answer again without that, and call again." + more)
+	again := " Write the answer again without that, and call again."
+	if m.begins() { // the book knows the draft by its address, and a colleague's by the subject too
+		again = " Write it again without that, and call again with the same `to` and `subject`."
+		if word == email.WordRewriteAdvertising {
+			more = " If nothing is left without it, leave the email: the company sends nobody an advertisement."
+		}
+	}
+	return failed(SendEmailTool + ": your " + m.called() + " has not left, and nobody gets it as it is. The check of what leaves " +
+		"the company wants other words: " + why + again + more)
 }
 
-// emailStanding is how an answer stands, for the agent that wrote it.
+// emailStanding is how an email stands, for the agent that wrote it.
 type emailStanding struct {
 	Status string `json:"status"`
 	Said   string `json:"said"`
@@ -521,10 +576,10 @@ type emailStanding struct {
 var emailDeleted = emailStanding{"deleted", "Somebody of the company deleted this conversation. Nothing is sent, and nobody " +
 	"waits for an answer any more."}
 
-// standing puts into words how an answer stands: the one that was just written, or one that
+// standing puts into words how an email stands: the one that was just written, or an answer that
 // was there before.
-func standing(s email.Standing) emailStanding {
-	is, more := "Your answer", ""
+func (m mailing) standing(s email.Standing) emailStanding {
+	is, more := "Your "+m.called(), ""
 	if s.Reason == book.ReasonStands {
 		is, more = "You have answered this email before, and this one was not sent. That answer", " If they need one more, call "+
 			"again with `another`."
@@ -554,6 +609,9 @@ func standing(s email.Standing) emailStanding {
 		return emailStanding{"unsure", is + " may have arrived, and nobody can tell: the mail server it went to gave no answer. It is " +
 			"not sent again."}
 	case email.StateStopped:
+		if m.begins() {
+			return emailStanding{"stopped", is + " will not leave, and nobody gets it: " + emailwake.Stopped(s) + tellWhoAsked}
+		}
 		return emailStanding{"stopped", is + " will not leave, and nobody gets it: " + emailwake.Stopped(s) + " Whoever still waits " +
 			"for an answer gets a fixed sentence of the company's instead."}
 	}
@@ -564,7 +622,10 @@ func standing(s email.Standing) emailStanding {
 func spokenTime(at time.Time) string { return at.UTC().Format("2 January, 15:04 UTC") }
 
 // notSaved is why nothing was saved. Where nobody waits any more that is an end like any other.
-func notSaved(s email.Standing) (tools.Result, error) {
+func (m mailing) notSaved(ctx context.Context, s email.Standing) (tools.Result, error) {
+	if m.begins() {
+		return notBegun(ctx, s), nil
+	}
 	switch s.Reason {
 	case book.ReasonErased:
 		return jsonResult(emailDeleted)
@@ -575,6 +636,12 @@ func notSaved(s email.Standing) (tools.Result, error) {
 		return refused(tools.RefusalForbidden, SendEmailTool+": nothing was sent. This email is not yours to answer: another agent "+
 			"got it too and answers it."), nil
 	}
+	return overTheLimit("answer", s), nil
+}
+
+// overTheLimit is an email that was not saved since one of the company's limits is used up: which one,
+// and until when.
+func overTheLimit(what string, s email.Standing) tools.Result {
 	why := "a limit of the company's email is used up"
 	switch s.Room.Limit {
 	case book.LimitThread:
@@ -585,7 +652,7 @@ func notSaved(s email.Standing) (tools.Result, error) {
 	if !s.Room.Until.IsZero() {
 		why += ", until " + spokenTime(s.Room.Until)
 	}
-	return refused(tools.RefusalQuotaExceeded, SendEmailTool+": nothing was sent, and your answer was not saved: "+why+"."), nil
+	return refused(tools.RefusalQuotaExceeded, SendEmailTool+": nothing was sent, and your "+what+" was not saved: "+why+".")
 }
 
 // ---- close_email ---------------------------------------------------------- //

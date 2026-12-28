@@ -29,15 +29,19 @@ var _ tools.SeatCallable = (*readEmail)(nil)
 func (t *readEmail) Name() string { return ReadEmailTool }
 
 func (t *readEmail) Description() string {
-	return "Read the email conversation this turn is about, the newest email first: what they wrote, and what you answered. An " +
-		"answer goes to the newest email that you have read, so read here before you answer where this turn didn't begin " +
-		"with their email. An email that the check of the company's email stopped is not shown."
+	return "Read an email conversation, the newest email first: what they wrote, and what you wrote. In a turn that an email " +
+		"started it is that one, and an answer goes to the newest email that you have read. In any other turn name one in " +
+		"`conversation`. An email that the check of the company's email stopped is not shown."
 }
 
 func (t *readEmail) Parameters() map[string]any {
 	return map[string]any{
 		"type": "object",
 		"properties": map[string]any{
+			"conversation": map[string]any{
+				"type":        "string",
+				"description": "Only in a turn that no email started: the `conversation` as `" + ListEmailsTool + "` has it.",
+			},
 			"from": map[string]any{
 				"type":        "string",
 				"description": "To read on where an answer ended: its `next`.",
@@ -62,8 +66,10 @@ type emailRead struct {
 	ID uuid.UUID `json:"id"`
 	// From is who wrote it: they, the agent or the company. Of them Colleague is the seat of
 	// one of the company's own people.
-	From      string    `json:"from"`
-	Address   string    `json:"address,omitempty" untrusted:"name"`
+	From    string `json:"from"`
+	Address string `json:"address,omitempty" untrusted:"name"`
+	// To is whom one of the agent's own went to that answers nobody.
+	To        string    `json:"to,omitempty" untrusted:"name"`
 	Name      string    `json:"name,omitempty" untrusted:"name"`
 	Colleague string    `json:"colleague,omitempty"`
 	At        time.Time `json:"at"`
@@ -92,7 +98,7 @@ func (t *readEmail) Call(ctx context.Context, args map[string]any) (tools.Result
 
 func (t *readEmail) CallForTurn(ctx context.Context, turn *turnctx.Turn, args map[string]any) (tools.Result, error) {
 	const tool = ReadEmailTool
-	talk, no := t.deps.talk(ctx, turn, tool)
+	talk, no := t.talk(ctx, turn, strings.TrimSpace(argString(args, "conversation")))
 	if no != nil {
 		return *no, nil
 	}
@@ -125,6 +131,39 @@ func (t *readEmail) CallForTurn(ctx context.Context, turn *turnctx.Turn, args ma
 		return labelFault(ctx, tool, err), nil
 	}
 	return compactAnswer(rendered, "Read on with `from`.")
+}
+
+// talk is the conversation of a call: that of the turn, or the one named among all that the agent
+// has, for whom [EmailDeps.maySee] lets see them. ONE THAT SHOWS NOTHING IS NOT THERE.
+func (t *readEmail) talk(ctx context.Context, turn *turnctx.Turn, named string) (mailTalk, *tools.Result) {
+	const tool = ReadEmailTool
+	no := func(r tools.Result) (mailTalk, *tools.Result) { return mailTalk{}, &r }
+	lists := ifOffers(ctx, ListEmailsTool, "`"+ListEmailsTool+"` lists yours.")
+	if named == "" {
+		if turn.Handle() != "" && t.deps.serves() {
+			if _, _, isMail := mailThread(turn); !isMail {
+				return no(failedArg("conversation", sentence(tool+" didn't run: this turn is about no email, so say in `conversation` "+
+					"which one to read.", lists)))
+			}
+		}
+		return t.deps.talk(ctx, turn, tool)
+	}
+	if refusal := t.deps.maySee(ctx, turn, tool); refusal != nil {
+		return mailTalk{}, refusal
+	}
+	talk := mailTalk{agent: turn.Handle()}
+	var err error
+	if talk.thread, err = uuid.Parse(named); err == nil {
+		filter := email.Filter{Thread: talk.thread, Agent: talk.agent, Kinds: shownKinds, UpToDate: true}
+		if talk.emails, talk.more, err = t.deps.Book.List(ctx, filter); err != nil {
+			return no(nodeFailure(ctx, tool, err, "Could not look up the conversation", ""))
+		}
+	}
+	talk.emails = slices.DeleteFunc(talk.emails, func(m email.Message) bool { return !isLookedUp(m) })
+	if len(talk.emails) == 0 {
+		return no(failedArg("conversation", sentence(tool+": you have no such conversation.", lists)))
+	}
+	return talk, nil
 }
 
 // texts are the texts of the first emails of shown, as many as one answer can hold, and their
@@ -237,6 +276,9 @@ func asRead(m email.Message) emailRead {
 		e.From = "the company"
 	default:
 		e.From = "you"
+		if m.Kind != email.KindAnswer {
+			e.To, e.Subject = m.Party.Address.String(), m.Subject
+		}
 	}
 	return e
 }

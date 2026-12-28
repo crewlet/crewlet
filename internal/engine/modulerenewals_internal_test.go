@@ -29,7 +29,7 @@ func depotNodes(t *testing.T) (a, b *Engine, shelves *moduletest.Shelves) {
 	t.Helper()
 	shelves = &moduletest.Shelves{}
 	shelves.Make("pasted-1")
-	a, _ = sealingEngine(t, "https://jira.example.com")
+	a, _ = sealingEngine(t, "https://desk.example.com")
 	a.UseConfigWriter(&reloadingWriter{})
 	a.backends.Coord, a.testNode = coordmem.New(), "node-a"
 	b = &Engine{backends: a.backends, cipher: a.cipher, testNode: "node-b"}

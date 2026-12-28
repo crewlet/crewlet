@@ -443,10 +443,10 @@ func TestNoTrailerValueCanInject(t *testing.T) {
 
 		// HOSTILE KEYS: one safe word each, back whole, and four trailers on
 		// the commit whatever the key held.
-		prefix := executor.WorkItemTrailer + ": jira "
+		prefix := executor.WorkItemTrailer + ": desk "
 		for _, key := range keys {
 			run := boxRun{seat: "swe", run: thisRun.run,
-				item: &types.WorkItem{Backend: types.WorkJira, ID: "1", Key: key}}
+				item: &types.WorkItem{Backend: "desk", ID: "1", Key: key}}
 			in(t, client, run).Run(t, dir, "commit", "--allow-empty", "-m", "a hostile key")
 			got := trailersOf(t, client, dir, "HEAD")
 			if len(got) != 4 || !strings.HasPrefix(got[3], prefix) {

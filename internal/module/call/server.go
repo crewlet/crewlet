@@ -11,7 +11,6 @@ import (
 	"io"
 	"net/http"
 	"net/url"
-	"strings"
 
 	"github.com/crewlet/crewlet/internal/httpx"
 	"github.com/crewlet/crewlet/internal/module"
@@ -105,6 +104,7 @@ func (s Server) RoundTrip(req *http.Request) (*http.Response, error) {
 		if err != nil {
 			return nil, err
 		}
+		s.caller.compare(p, resp.Header, s.caller.now(), s.caller.def.Answers.Read(resp.StatusCode, module.Doc{}))
 		if resp.StatusCode == http.StatusUnauthorized && !renewed && p.forget(req.Context()) {
 			_ = resp.Body.Close()
 			continue
@@ -120,7 +120,11 @@ func (s Server) signed(ctx context.Context, req *http.Request, body []byte) (*ht
 	if err != nil {
 		return nil, nil, err
 	}
-	p := &prepared{method: out.Method, to: out.URL, header: out.Header, body: body, given: !strings.HasPrefix(s.of.URL.String(), "https://")}
+	given, err := c.def.Theirs(s.of.URL, c.values(ctx, nil, For{Agent: s.agent}))
+	if err != nil {
+		return nil, nil, fmt.Errorf("the address: %w", err)
+	}
+	p := &prepared{method: out.Method, to: out.URL, header: out.Header, body: body, given: given}
 	if a := c.auths[s.of.As]; a != nil {
 		values, query := c.values(ctx, p, For{Agent: s.agent}), url.Values{}
 		if len(a.Query) > 0 {

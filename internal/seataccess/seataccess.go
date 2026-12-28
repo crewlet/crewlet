@@ -5,14 +5,14 @@
 // # Why a contract of its own
 //
 // Several vendor packages create an account per agent: Atlassian (for Jira and
-// Confluence) and Slack among them. Before this package
-// each decided on its own whether a seat was "on" (by finding a `${VAR}` in the
-// seat's `mcp_env`), what it could do (one company-wide role), and what to do
-// when the vendor disagreed (nothing: no pass read an account back). Three
-// failures came from that shape, and the incident that started this work had
-// all three: a seat's credential sealed into a variable a company block also
-// referenced, an access level nobody could set per agent, and an account
-// changed at the vendor that the engine never noticed.
+// Confluence) and Google Cloud among them. Before this package each decided on
+// its own whether a seat was "on" (by finding a `${VAR}` in the seat's
+// `mcp_env`), what it could do (one company-wide role), and what to do when the
+// vendor disagreed (nothing: no pass read an account back). Three failures came
+// from that shape, and the incident that started this work had all three: a
+// seat's credential sealed into a variable a company block also referenced, an
+// access level nobody could set per agent, and an account changed at the vendor
+// that the engine never noticed.
 //
 // So the rules that are the SAME for every vendor live here, once:
 //
@@ -101,47 +101,22 @@ type Lane string
 const (
 	LaneJira        Lane = "jira"
 	LaneConfluence  Lane = "confluence"
-	LaneSlack       Lane = "slack"
 	LaneGoogleCloud Lane = "google_cloud"
 	LaneSSH         Lane = "ssh"
 	// LaneMetaAds is a seat's level and ad accounts at Meta Ads, which the
 	// engine reaches for it with the company's system user.
 	LaneMetaAds Lane = "meta_ads"
-	// LaneGoogleAnalytics is a seat's level and properties at Google
-	// Analytics, which the engine reaches as the seat's growth identity.
-	LaneGoogleAnalytics Lane = "google_analytics"
-
-	// LaneAdMob is a seat's level and publisher accounts at AdMob, which the
-	// engine reaches for it as the company's consent grant.
-	LaneAdMob Lane = "admob"
-
-	// LaneAdSense is a seat's level and publisher accounts at AdSense, which
-	// the engine reaches for it as the company's consent grant.
-	LaneAdSense Lane = "adsense"
-
-	// LaneGoogleAds is a seat's level and accounts at Google Ads, which the
-	// engine reaches as the seat's growth identity.
-	LaneGoogleAds Lane = "google_ads"
-
-	// LaneSearchConsole is a seat's level and sites at Search Console, which
-	// the engine reaches as the seat's growth identity.
-	LaneSearchConsole Lane = "search_console"
-
-	// LaneGooglePlay is a seat's level and apps at Google Play, which the
-	// engine reaches as the seat's growth identity.
-	LaneGooglePlay Lane = "google_play"
 )
 
 // Lanes is every lane of the engine's own integrations, in the order an operator
-// reads them ([integration.Kinds]): chat, then the tracker and its wiki, then the
+// reads them ([integration.Kinds]): the tracker and its wiki, then the
 // code hosts, then observability, the edge, app delivery, the cloud and servers.
 // A company's connections have one each beside them ([LanesIn]).
 func Lanes() []Lane {
 	return []Lane{
-		LaneSlack, LaneJira, LaneConfluence,
+		LaneJira, LaneConfluence,
 		LaneGoogleCloud,
-		LaneSSH, LaneMetaAds, LaneGoogleAnalytics, LaneAdMob, LaneAdSense,
-		LaneGoogleAds, LaneSearchConsole, LaneGooglePlay,
+		LaneSSH, LaneMetaAds,
 	}
 }
 
@@ -277,7 +252,7 @@ type Desired struct {
 	Enabled bool `json:"enabled"`
 
 	// Level is the vendor's identifier for the access held; empty on a lane that
-	// has no levels (Slack). Per lane:
+	// has no levels. Per lane:
 	//
 	//   - jira: the role id.
 	//   - confluence: the space role id, else the space permissions as sorted,
@@ -372,8 +347,8 @@ const (
 // and when and by whom it was sealed. Never the value.
 type Credential struct {
 	// Variable is the sealed name ([SinkName]); for a kind with two (an
-	// Atlassian token and its account address, a Slack token and its signing
-	// secret) the first is the credential and the rest ride in Others.
+	// Atlassian token and its account address) the first is the credential and
+	// the rest ride in Others.
 	Variable string   `json:"variable"`
 	Others   []string `json:"others,omitempty"`
 

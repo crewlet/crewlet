@@ -119,9 +119,7 @@ func TestAPodThatHearsNothingIsKeptIn(t *testing.T) {
 			t.Parallel()
 			f := newKube(t)
 			f.cluster.Bin = t.TempDir()
-			if err := os.WriteFile(filepath.Join(f.cluster.Bin, "git"), []byte(tc.git), 0o700); err != nil { //nolint:gosec // a program, which has to be one that runs
-				t.Fatal(err)
-			}
+			sandbox.WriteExecutable(t, filepath.Join(f.cluster.Bin, "git"), tc.git)
 			boxes, err := sandbox.NewKubeBoxes(f.options("f1eet/node-1", f.uses))
 			if err != nil {
 				t.Fatal(err)
@@ -148,9 +146,7 @@ func TestWhatIsReachedStandsBesideATryThatFails(t *testing.T) {
 	f := newKube(t)
 	f.cluster.Bin = t.TempDir()
 	const git = "#!/bin/sh\ncase \"$2\" in *192.0.2.1:*) exit 1 ;; esac\necho 'packet: ls-remote> git-upload-pack' >&2\n"
-	if err := os.WriteFile(filepath.Join(f.cluster.Bin, "git"), []byte(git), 0o700); err != nil { //nolint:gosec // a program, which has to be one that runs
-		t.Fatal(err)
-	}
+	sandbox.WriteExecutable(t, filepath.Join(f.cluster.Bin, "git"), git)
 	boxes, err := sandbox.NewKubeBoxes(f.options("f1eet/node-1", f.uses))
 	if err != nil {
 		t.Fatal(err)

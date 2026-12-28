@@ -172,15 +172,7 @@ func wireAPI(
 	}
 	// THE SETUP SURFACE AS cmd/crewlet BUILDS IT, through the one
 	// constructor both call, so a seam it requires cannot be missed here.
-	material, err := boot.Secrets.TokenMaterial()
-	if err != nil {
-		return fail("the fleet keyring", err)
-	}
-	installs, err := e.SlackInstalls(material)
-	if err != nil {
-		return fail("slack installs", err)
-	}
-	setupSurface, err := api.NewSetupSurface(boot, e, configSurface, cipher, installs)
+	setupSurface, err := api.NewSetupSurface(boot, e, configSurface, cipher)
 	if err != nil {
 		return fail("setup surface", err)
 	}
@@ -346,6 +338,9 @@ func wireAPI(
 	opts.Models = modelSurface
 	if opts.Modules, err = api.NewModuleSurface(e, boot.Modules); err != nil {
 		return fail("module surface", err)
+	}
+	if opts.Knowledge, err = api.NewKnowledgeSurface(e); err != nil {
+		return fail("knowledge surface", err)
 	}
 	api.ModelSources(&opts.Sources, e)
 	if amend != nil {

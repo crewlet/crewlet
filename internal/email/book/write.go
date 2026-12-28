@@ -11,7 +11,6 @@ import (
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/email"
 	"github.com/crewlet/crewlet/internal/email/mailtext"
-	"github.com/crewlet/crewlet/internal/textcut"
 )
 
 // Why an email of an agent's was not saved, where no limit was the reason. The Standing
@@ -57,8 +56,11 @@ func Write(v View, l Limits, d email.Draft) (Change, email.Standing, error) {
 	if err != nil {
 		return Change{}, email.Standing{}, err
 	}
-	if d.ID == uuid.Nil || d.Agent == "" {
+	switch {
+	case d.ID == uuid.Nil || d.Agent == "":
 		return Change{}, email.Standing{}, errors.New("book: a draft needs the id of its call and its agent")
+	case len(d.Subject) > mailtext.MaxSubject: // a cut one would hide from its check what leaves
+		return Change{}, email.Standing{}, errors.New("book: the subject of a draft is longer than one that leaves")
 	}
 	w := &writing{decision: dec, d: d}
 	s, err := w.write()
@@ -222,8 +224,7 @@ func (w *writing) unasked() (email.Standing, error) {
 			return s, err
 		}
 	}
-	r := Row{Message: email.Message{ID: w.d.ID, Thread: w.d.ID, Kind: email.KindColleague,
-		Subject: textcut.Within(w.d.Subject, maxSubject)}}
+	r := Row{Message: email.Message{ID: w.d.ID, Thread: w.d.ID, Kind: email.KindColleague, Subject: w.d.Subject}}
 	w.party(&r, to)
 	before := Pick{Column: ColumnWriter, Key: r.Keys.Writer, States: []email.State{email.StateRewrite}}
 	if to.Who == email.WhoOutsider {
@@ -242,8 +243,8 @@ func (w *writing) unasked() (email.Standing, error) {
 	if r.Kind == email.KindColleague {
 		return w.save(r)
 	}
-	if unanswered(rows) {
-		return email.Standing{Room: email.Room{May: email.MayNo, Limit: LimitUnanswered}}, nil
+	if limit := unanswered(rows); limit != "" {
+		return email.Standing{Room: email.Room{May: email.MayNo, Limit: limit}}, nil
 	}
 	return w.first(r)
 }
@@ -256,19 +257,22 @@ func replaces(r, o Row) bool {
 	return o.Kind == r.Kind && o.Keys.Address == r.Keys.Address && (r.Kind == email.KindFirst || o.Subject == r.Subject)
 }
 
-// unanswered is whether the last first email to somebody still waits for an answer, or for
-// other words of its agent. rows are all emails to and from him, the newest first. What the
-// check stopped is no answer.
-func unanswered(rows []Row) bool {
+// unanswered is the limit that the last first email to somebody holds another one to, while it
+// waits for their answer or for other words of its agent, and empty where neither is so. rows are
+// all emails to and from him, the newest first. What the check stopped is no answer.
+func unanswered(rows []Row) string {
 	for _, r := range rows {
-		if !r.Out && r.Kind == email.KindMail && r.Word == email.WordFine && r.State != email.StateChecked {
-			return false
-		}
-		if r.Kind == email.KindFirst && (standsThere(r) || r.State == email.StateRewrite) {
-			return true
+		switch {
+		case !r.Out && r.Kind == email.KindMail && r.Word == email.WordFine && r.State != email.StateChecked:
+			return ""
+		case r.Kind != email.KindFirst:
+		case r.State == email.StateRewrite:
+			return LimitUnsent
+		case standsThere(r):
+			return LimitUnanswered
 		}
 	}
-	return false
+	return ""
 }
 
 // first saves a first email, of which an agent and the company have a few a day. One is
@@ -304,7 +308,7 @@ func (w *writing) save(r Row) (email.Standing, error) {
 		return email.Standing{Room: room}, err
 	}
 	if w.d.Subject != "" {
-		r.Subject = textcut.Within(w.d.Subject, maxSubject)
+		r.Subject = w.d.Subject
 	}
 	if r.Return.Domain() != w.l.Domain { // it is new, or of a domain that the company has no longer
 		if r.Return, err = w.returnAddress(r.ID); err != nil {

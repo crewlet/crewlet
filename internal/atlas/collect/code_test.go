@@ -15,7 +15,7 @@ import (
 // fakeHost is a source that also hosts repositories.
 type fakeHost struct{ fakeSource }
 
-func (*fakeHost) Kind() integration.Kind { return integration.KindGoogleCloud }
+func (*fakeHost) Kind() integration.Kind { return integration.KindSSH }
 
 func (*fakeHost) OpenCode(context.Context, collect.Input) (collect.CodeSession, error) {
 	return nil, nil
@@ -67,7 +67,7 @@ func TestAForgesRepositoriesAreReadAsAVisitOfTheirOwn(t *testing.T) {
 		t.Fatal(err)
 	}
 	company := &config.Company{Name: "acme"}
-	company.Integrations.GoogleCloud = &config.GoogleCloud{Enabled: true}
+	company.Integrations.SSH = &config.SSH{Enabled: true}
 	company.Integrations.Jira = &config.Jira{URL: "https://acme.atlassian.net"}
 	host, plain, pass := &fakeHost{}, &fakeSource{}, &fakePass{due: true}
 	clock, held, claims := t0, true, 0
@@ -93,7 +93,7 @@ func TestAForgesRepositoriesAreReadAsAVisitOfTheirOwn(t *testing.T) {
 	}
 	// Both sources are due and read; the forge's pass follows its read.
 	tick(0)
-	if !slices.Equal(pass.asked, []string{"pass google_cloud"}) || host.reads != 1 || plain.reads != 1 || claims != 4 {
+	if !slices.Equal(pass.asked, []string{"pass ssh"}) || host.reads != 1 || plain.reads != 1 || claims != 4 {
 		t.Fatalf("the first tick asked %v after %d and %d reads and %d claims", pass.asked, host.reads, plain.reads, claims)
 	}
 	// Five minutes on, no source is due and the pass is: it runs alone.
@@ -143,9 +143,9 @@ func TestAForgeIsKeptAsLongAsTheCompanyHasIt(t *testing.T) {
 		t.Fatal(err)
 	}
 	company := &config.Company{Name: "acme"}
-	company.Integrations.GoogleCloud = &config.GoogleCloud{Enabled: true}
+	company.Integrations.SSH = &config.SSH{Enabled: true}
 	company.Integrations.Connections = map[string]config.Connection{"forge": {}, "desk": {}, "unread": {}}
-	pass := &fakePass{forges: []integration.Kind{"desk", "forge", "gone", "google_cloud", "hub", "unread"}}
+	pass := &fakePass{forges: []integration.Kind{"desk", "forge", "gone", "hub", "ssh", "unread"}}
 	worker, err := collect.New(collect.Options{
 		Sources: []collect.Source{&fakeHost{}},
 		More: func() []collect.Source {
@@ -161,10 +161,10 @@ func TestAForgeIsKeptAsLongAsTheCompanyHasIt(t *testing.T) {
 		t.Fatal(err)
 	}
 	worker.Tick(t.Context())
-	if want := []integration.Kind{"forge", "google_cloud", "unread"}; !slices.Equal(pass.retained, want) {
+	if want := []integration.Kind{"forge", "ssh", "unread"}; !slices.Equal(pass.retained, want) {
 		t.Errorf("the forges kept are %v, want %v", pass.retained, want)
 	}
-	company.Integrations.GoogleCloud = nil
+	company.Integrations.SSH = nil
 	delete(company.Integrations.Connections, "unread")
 	worker.Tick(t.Context())
 	if want := []integration.Kind{"forge"}; !slices.Equal(pass.retained, want) {

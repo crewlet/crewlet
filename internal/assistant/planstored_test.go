@@ -60,7 +60,7 @@ func TestAMoveDecidesOnThePlanAsStored(t *testing.T) {
 				t.Fatal(err)
 			}
 			raceOn(t, f, evals.Key("check"), race)
-			checked, err := f.MovePlan(t.Context(), "check", assistant.PlanCheckStep, "reader", "")
+			checked, err := f.MovePlan(t.Context(), "check", assistant.PlanCheckStep, "token", "")
 			after, readErr := f.MovePlan(t.Context(), "after", assistant.PlanRead, "", "")
 			if readErr != nil {
 				t.Fatal(readErr)

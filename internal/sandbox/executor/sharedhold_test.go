@@ -14,9 +14,10 @@ import (
 	"github.com/crewlet/crewlet/internal/sandbox/executor"
 )
 
-// waitGo is a stand-in's line that keeps its run working until `$HOME/.go`
-// stands, so a case ends each run in the order it means.
-const waitGo = `while [ ! -e "$HOME/.go" ]; do sleep 0.05; done
+// waitGo is a stand-in's line that says at `$HOME/.up` that its harness is at
+// work, and keeps it there until `$HOME/.go` stands, so a case ends each run in
+// the order it means.
+const waitGo = `: > "$HOME/.up"; while [ ! -e "$HOME/.go" ]; do sleep 0.05; done
 `
 
 // sharedHolder is a runner holding a home file through the shared hold: its
@@ -181,8 +182,8 @@ const heldUp = `if [ -e "$HOME/.slow" ] && [ -e "$(cat "$HOME/.slow")" ]; then :
 	`while [ ! -e "$HOME/.start" ]; do sleep 0.05; done; fi; `
 
 // watched is r whose harness, as it starts, copies the held file as it reads
-// it to `$HOME/.saw` and says so at `$HOME/.up`, and whose stand-ins wait as
-// [heldUp] at each of stops, a stand-in's text it goes before.
+// it to `$HOME/.saw` before it says that it is up ([waitGo]), and whose
+// stand-ins wait as [heldUp] at each of stops, a stand-in's text it goes before.
 func (r sharedHolder) watched(stops ...string) sharedHolder {
 	standIns := map[string]string{}
 	for name, script := range r.standIns {
@@ -190,7 +191,7 @@ func (r sharedHolder) watched(stops ...string) sharedHolder {
 			script = strings.Replace(script, stop, stop+heldUp, 1)
 		}
 		standIns[name] = strings.Replace(script, waitGo,
-			`cp "$HOME/`+r.entry+`" "$HOME/.saw"; : > "$HOME/.up"`+"\n"+waitGo, 1)
+			`cp "$HOME/`+r.entry+`" "$HOME/.saw"`+"\n"+waitGo, 1)
 	}
 	r.standIns = standIns
 	return r

@@ -150,7 +150,7 @@ const DOCUMENT: CompanyDocument = {
       handle: "jane",
       kind: "human",
       email: "jane@example.com",
-      contact: { slack_user_id: "U0FOUNDER" },
+      contact: { atlassian_account_id: "acc-founder" },
     },
   ],
   // EVERY STORED UNIT CARRIES ITS KEY — the engine mints one from the name for
@@ -3290,13 +3290,13 @@ test("a person's settings carry their contacts and no model, budget or credentia
   mount("#/company/org/seats/jane?tab=settings", {
     answers: { viewer: OPERATOR, config: DOCUMENT },
   });
-  await waitFor(() => expect(screen.getByText("U0FOUNDER")).toBeTruthy());
+  await waitFor(() => expect(screen.getByText("acc-founder")).toBeTruthy());
   expect(screen.queryByText("Tool credentials")).toBeNull();
   expect(screen.queryByText("Model and budget")).toBeNull();
   // A CONTACT IS NAMED AS A PERSON NAMES IT, never its config key with the
   // underscores swapped for spaces.
-  expect(screen.getByText("Slack member id")).toBeTruthy();
-  expect(screen.queryByText("slack user id")).toBeNull();
+  expect(screen.getByText("Atlassian account id")).toBeTruthy();
+  expect(screen.queryByText("atlassian account id")).toBeNull();
 });
 
 // AN ACCOUNT AT A CONNECTED APP IS A CONTACT LIKE ANY OTHER, called what the app calls
@@ -3329,13 +3329,13 @@ test("a person with no contact identity is said to be reached through the dashbo
   });
   expect(
     await screen.findByText(
-      "Reached only through the dashboard: their Slack or tracker activity is not attributed to them. Add a contact identity in Structure.",
+      "Reached only through the dashboard: their activity in other apps is not attributed to them. Add a contact identity in Structure.",
     ),
   ).toBeTruthy();
 });
 
 test("a contact key is labelled by the table, and one a newer engine added in sentence case", () => {
-  expect(contactLabel("slack_user_id")).toBe("Slack member id");
+  expect(contactLabel("atlassian_account_id")).toBe("Atlassian account id");
   expect(contactLabel("teams_user_id")).toBe("Teams user id");
 });
 

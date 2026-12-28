@@ -226,7 +226,7 @@ one deciding none its arrival (the reply at the floor in brackets):
 | `home_board` | `coord.MaxHomeBoardRecordBytes`, the board and 256 bytes | deciding (20.1 s) |
 | `assistant_instructions` | `coord.MaxAssistantInstructionsRecordBytes`, the instructions and 256 bytes | deciding (0.3 s) |
 | `llm_check` | `coord.MaxModelCheckBytes`, its answer and 4 KiB | deciding (2.7 s) |
-| `mcp_oauth`, `integration_grant` | `coord.MaxOAuthGrantBytes`, 208 KiB | deciding (8.2 s) |
+| `mcp_oauth`, `integration_grant` | `coord.MaxOAuthGrantBytes`, 132 KiB | deciding (5.2 s) |
 | `mcp_sign_in`, `integration_sign_in` | `coord.MaxOAuthSignInBytes`, its sealed half and 8 KiB | deciding (2.2 s) |
 | `nodes_away` | `coord.MaxNodesAwayBytes`, 32 KiB | deciding (1.3 s) |
 | `atlas_wake`, `llm_device_sign_in`, `grant_request` and every other family | `coord.SmallValueBytes` | the term |
@@ -257,7 +257,7 @@ Every class a boot reads (a node's positions, a floor, an admission) is small,
 read at the term, so no boot window moves. Two readers that cannot wait a
 crossing read less: the atlas lists the MCP listings from the node's watched
 copy, never the store, and one seat's access record (a turn's, a Google Cloud
-token's, a Slack install link's) is read by its key, never its integration's
+token's) is read by its key, never its integration's
 ledger. The MCP beat reads the definitions a moved catalogue names on its
 loop's context, each under its own read's crossing, since a few at their bound
 outlast the beat's 15 s.

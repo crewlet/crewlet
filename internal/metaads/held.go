@@ -335,12 +335,12 @@ func (p *Product) Card(ctx context.Context, call growth.Call, approved string) (
 	m := pr.m
 	card := growth.Card{Act: pr.class.Act(), Product: Kind, Tool: call.Tool, Money: pr.money,
 		Reason: reasonOf(call.Args), Moved: !growth.BindingHolds(approved, pr.binding())}
-	card.Account = growth.Account{Kind: Kind, Connection: connection, ID: m.account, State: growth.AccountUnknown}
+	card.Account = growth.Account{Kind: Kind, Connection: connection, ID: m.account}
 	currency := ""
 	if m.account != "" {
 		if a, err := p.accountOf(ctx, m.conn, m.account); err == nil {
 			card.Account.Name, card.Account.Currency, card.Account.TimeZone = a.Name, a.Currency, a.TimeZone
-			card.Account.State, currency = a.state(), a.Currency
+			currency = a.Currency
 		}
 	}
 	for i, t := range m.targets {

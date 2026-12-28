@@ -87,12 +87,13 @@ func loungeMessage(id, from, said string) map[string]any {
 		"channel": "C0ENG", "message": id}
 }
 
-// loungeEvent is the event of a delivery that wakes swe, stamped as the parser stamps it.
+// loungeEvent is the event of a delivery that wakes swe, stamped as the parser and the service stamp it.
 func loungeEvent(delivery map[string]any) *events.Event {
 	in := loungeRouted(delivery).Inbound
 	ev := events.New(types.ExternalNotification{
 		NotificationSource: in.Source, SourceEventType: in.EventType,
 		Sender: in.Sender, Subject: in.Subject, Body: in.Body, Metadata: in.Metadata,
+		SubjectIsLabel: loungePrompt().SubjectIsLabel(in),
 	}, events.TraceContext{})
 	ev.Source = "notify." + in.Source
 	return ev

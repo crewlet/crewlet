@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"reflect"
 	"slices"
 	"strings"
@@ -71,6 +72,13 @@ func (p *peopleRows) Person(_ context.Context, id string) (iamdomain.PersonRow, 
 func (p *peopleRows) PersonByLogin(_ context.Context, login string) (iamdomain.Sighting, error) {
 	return iamdomain.Sighting{ID: "p-1", Kind: iam.KindPerson, Login: login, Seat: "jane",
 		Credentials: []iamdomain.Credential{{ID: "c-1", Verifier: verifier}}}, nil
+}
+
+func (p *peopleRows) PersonAtAddress(_ context.Context, blind string, end uint64) (iamdomain.PersonRow, error) {
+	if end != 0 {
+		return iamdomain.PersonRow{}, errors.New("held to an end that nobody read")
+	}
+	return iamdomain.PersonRow{ID: "p-1", EmailSealed: []byte("of " + blind)}, nil
 }
 
 func (p *peopleRows) SeatHoldersHeld(context.Context) ([]iamdomain.SeatHolder, error) {
@@ -214,8 +222,15 @@ func TestANodeBeforeThePeopleReadsIsPassedOver(t *testing.T) {
 		"identity.holdings":        func(ctx context.Context, p People) error { _, err := p.Holdings(ctx, ""); return err },
 		"identity.person":          func(ctx context.Context, p People) error { _, err := p.Person(ctx, "p-1"); return err },
 		"identity.person_by_login": func(ctx context.Context, p People) error { _, err := p.PersonByLogin(ctx, "jane.doe"); return err },
-		"identity.credentials":     func(ctx context.Context, p People) error { _, err := p.Credentials(ctx, "p-1"); return err },
-		"identity.sessions":        func(ctx context.Context, p People) error { _, err := p.Sessions(ctx, "p-1"); return err },
+		"identity.person_at_address": func(ctx context.Context, p People) error {
+			row, err := p.PersonAtAddress(ctx, "a-blind")
+			if err == nil && string(row.EmailSealed) != "of a-blind" {
+				return fmt.Errorf("the row of another address came: %q", row.EmailSealed)
+			}
+			return err
+		},
+		"identity.credentials": func(ctx context.Context, p People) error { _, err := p.Credentials(ctx, "p-1"); return err },
+		"identity.sessions":    func(ctx context.Context, p People) error { _, err := p.Sessions(ctx, "p-1"); return err },
 		"identity.invitations": func(ctx context.Context, p People) error {
 			_, err := p.Invitations(ctx, iamdomain.InvitationsQuery{})
 			return err

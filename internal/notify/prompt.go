@@ -33,7 +33,9 @@ type Prompt interface {
 	// n.Body ARRIVES FENCED: [Render], the one caller, has already put it
 	// inside a fence of the wake's token labelled by [Prompt.Provenance]
 	// (ADR-0040), so a prompt renders it where it likes and cannot hand a
-	// seat somebody's words bare. A blank body arrives as it is.
+	// seat somebody's words bare. A blank body arrives as it is. What a prompt
+	// fences of its own AHEAD of the body is what the conversation began with,
+	// which a merged trigger tells once ([Coalesce]).
 	//
 	// Parties resolves external ids to colleagues; a nil one is valid and
 	// means the raw ids are rendered, which is what a node with no org

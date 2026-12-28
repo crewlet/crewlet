@@ -85,10 +85,8 @@ func richSeat() Seat {
 					Name:           "Sarah Chen",
 					DeclaredHandle: "sarah-chen",
 					Kind:           org.KindHuman,
-					Contact: &org.HumanContact{
-						SlackUserID: "U0HUMAN",
-					},
-					Availability: "CET business hours",
+					Contact:        &org.HumanContact{AtlassianAccountID: "acc-human"},
+					Availability:   "CET business hours",
 				},
 			},
 		}},

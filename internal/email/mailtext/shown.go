@@ -8,6 +8,7 @@ import (
 	"sync"
 	"unicode"
 	"unicode/utf16"
+	"unicode/utf8"
 )
 
 // Shown is what a program answered as a person would read it, or its words, numbers and links
@@ -81,4 +82,30 @@ func IsNeeded(before, c rune) bool {
 		return unicode.IsSymbol(before) || strings.ContainsRune("0123456789#*\u203c\u2049\u2139\u3030", before)
 	}
 	return false
+}
+
+// WithoutUnseen is text without the signs that nobody sees and nothing needs, and with a sign that
+// says so for what is no character in it. They could carry past everybody's eyes what an agent
+// knows.
+func WithoutUnseen(text string) string {
+	var before rune
+	return strings.Map(func(c rune) rune {
+		needless := IsUnseen(c) && !IsNeeded(before, c)
+		if before = c; needless {
+			return -1
+		}
+		return c
+	}, strings.ToValidUTF8(text, string(utf8.RuneError)))
+}
+
+// MaxSubject is how many bytes of a subject the engine keeps and sends: a quarter of what a header
+// line may hold (RFC 5322 section 2.1.1), and more than a mail program shows.
+const MaxSubject = 255
+
+// OneLine is text as the engine writes it into a header line: [WithoutUnseen], and with one blank for
+// each line end, control character and run of blanks.
+func OneLine(text string) string {
+	return strings.Join(strings.FieldsFunc(WithoutUnseen(text), func(c rune) bool {
+		return unicode.IsSpace(c) || unicode.IsControl(c)
+	}), " ")
 }

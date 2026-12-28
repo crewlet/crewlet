@@ -117,6 +117,36 @@ type FollowUpFire struct {
 	// WorkItem is the work item the scheduling turn was on, which the woken
 	// turn is charged to (ADR-0022), nil for none.
 	WorkItem *WorkItem `json:"work_item,omitempty"`
+	// Asked is who asked for the work of the scheduling turn and for what, as
+	// the engine had it then: Task is the seat's word, and nobody's order.
+	Asked Asked `json:"asked,omitzero"`
+}
+
+// Asked is who asked for a turn's work and for what, as the engine wrote it down
+// when the turn began. THE CHECK OF AN EMAIL THAT THE TURN BEGINS GOES BY IT: what
+// the turn's own model says about its order is what the check is there to doubt.
+// Of a turn in an email conversation it holds only what was written to its run, and
+// none of the emails' words, which the book of emails alone keeps.
+type Asked struct {
+	// Order is who asked, and their own words.
+	Order string `json:"order,omitempty" untrusted:"fence"`
+	// Proposed is what the seat itself had said to them before, such as the
+	// email that a "Yes, send it" is about.
+	Proposed string `json:"proposed,omitempty" untrusted:"fence"`
+}
+
+// TurnAsked is what a turn was asked as that turn has it: Asked, which a follow-up
+// takes along, and what counts in the turn alone.
+type TurnAsked struct {
+	Asked
+	// Others is what everybody else had said in the chat thread that woke it,
+	// each with their name, and what of its wake somebody else wrote or may
+	// have written, such as a ticket that a colleague handed on.
+	Others string `json:"others,omitempty" untrusted:"fence"`
+	// Planned is when the seat planned the turn itself, zero where it did not,
+	// and Note what it wrote down for it then ([FollowUpFire]).
+	Planned time.Time `json:"planned,omitzero"`
+	Note    string    `json:"note,omitempty" untrusted:"fence"`
 }
 
 // WorkPickup hands an idle agent seat its next ready work item (ADR-0112). A
@@ -379,11 +409,26 @@ func (e TaskAssigned) followUpLead() string {
 	return b.String()
 }
 
+// scheduledWork is how the brief of a schedule's fire begins, before the schedule's name.
+const scheduledWork = "Scheduled work: "
+
+// ScheduleOf is the schedule whose fire a turn was asked by, and what that asked, ask being the
+// turn's own as [TaskAssigned.Brief] writes it. It is false for every other ask. WHOEVER GOES BY IT
+// KNOWS THAT NOBODY'S MESSAGE IS THE ASK: anybody can write a line that begins so.
+func ScheduleOf(ask string) (schedule, task string, ok bool) {
+	rest, ok := strings.CutPrefix(ask, scheduledWork)
+	if !ok {
+		return "", "", false
+	}
+	schedule, task, _ = strings.Cut(rest, "\n\n")
+	return schedule, task, true
+}
+
 // brief is a schedule's fire as the engine says it.
 func (e TaskAssigned) brief() string {
 	var b strings.Builder
 	if e.Schedule != "" {
-		b.WriteString("Scheduled work: " + e.Schedule + "\n\n")
+		b.WriteString(scheduledWork + e.Schedule + "\n\n")
 	}
 	b.WriteString(e.Description)
 	if e.RequestedBy != "" {

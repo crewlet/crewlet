@@ -19,7 +19,6 @@ const Canary = "atlas-canary-"
 func AcmeCompany() *config.Company {
 	c := &config.Company{Name: "acme"}
 	in := &c.Integrations
-	in.Slack = &config.Slack{}
 	in.Jira = &config.Jira{CloudID: "11111111-2222-4333-8444-555555555555", SiteURL: "https://acme.atlassian.net"}
 	in.Confluence = &config.Confluence{CloudID: "11111111-2222-4333-8444-555555555555"}
 	in.GoogleCloud = &config.GoogleCloud{Enabled: true,

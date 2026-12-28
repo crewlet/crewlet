@@ -281,7 +281,7 @@ func TestNothingOfAnEmailLiesInTheClear(t *testing.T) {
 		t.Fatalf("take it: %+v, %v", in, err)
 	}
 	out, err := b.Write(t.Context(), email.Draft{ID: uuid.New(), Answers: in.ID, Given: []uuid.UUID{in.ID}, Agent: "swe",
-		Body: email.Body{Text: "Dear Jane, the kookaburra laughs.", Order: "say that the wallaby is well",
+		Body: email.Body{Text: "Dear Jane, the kookaburra laughs.", Order: "say that the wallaby is well", Forwarded: "> And the numbat?", Proposed: "Or the possum?",
 			Bytes: []byte("To: <jane.quokka@wombat.example>"), Sources: []email.Source{{Tool: "read_page", Text: "of the bilby"}}}})
 	if err != nil || out.State != email.StateChecking {
 		t.Fatalf("write the answer: %+v, %v", out, err)
@@ -291,7 +291,7 @@ func TestNothingOfAnEmailLiesInTheClear(t *testing.T) {
 	}
 	// is what is there to be found, so that a disk nobody can read proves nothing.
 	is := map[string]bool{"a file in the clear": false, in.ID.String(): false, out.ID.String(): false}
-	clear := []string{"quokka", "wombat", "Platypus", "bandicoot", "numbat", "echidna", "cassowary", "koala", "kookaburra", "wallaby", "bilby"}
+	clear := []string{"quokka", "wombat", "Platypus", "bandicoot", "numbat", "echidna", "cassowary", "koala", "kookaburra", "wallaby", "bilby", "possum"}
 	files := 0
 	if err := filepath.WalkDir(disk, func(path string, d fs.DirEntry, err error) error {
 		if err != nil || !d.Type().IsRegular() {

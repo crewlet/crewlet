@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"maps"
 	"math"
@@ -11,6 +12,7 @@ import (
 	"github.com/crewlet/crewlet/internal/agent/builtin"
 	"github.com/crewlet/crewlet/internal/email"
 	"github.com/crewlet/crewlet/internal/email/mailout"
+	"github.com/crewlet/crewlet/internal/email/mailtext"
 	"github.com/crewlet/crewlet/internal/redact"
 )
 
@@ -30,11 +32,33 @@ func (e *Engine) emailToolDeps(c *Company) builtin.EmailDeps {
 			"the agents it runs can't answer theirs; the error names what it lacks")
 		return builtin.EmailDeps{}
 	}
-	deps := builtin.EmailDeps{Book: book, On: e.emailOn, Finish: e.finishEmail}
+	deps := builtin.EmailDeps{Book: book, On: e.emailOn, Finish: e.finishEmail, Receiver: e.emailReceiver,
+		Chart: ChartAuthorityOf(e), Clock: e.FleetTime()}
 	if len(c.Config.Email.Signups) > 0 {
 		deps.SignUp = e.signUpAddress
 	}
 	return deps
+}
+
+// emailReceiver is whom an agent writes to at an address: one of the company's own people, whose
+// very address it is, and otherwise somebody outside. AT THE AGENTS' OWN DOMAIN IT IS NOBODY: an
+// agent is asked where the work is, and the other addresses there are the engine's.
+func (e *Engine) emailReceiver(ctx context.Context, to mailtext.Address) (email.Party, error) {
+	c := e.Company()
+	switch {
+	case c == nil || c.Config == nil:
+		return email.Party{}, errors.New("engine: this server runs no company yet")
+	case strings.EqualFold(to.Domain(), c.Config.Email.Domain):
+		return email.Party{}, nil
+	}
+	_, seat, err := e.emailPeople().At(ctx, to)
+	switch {
+	case err != nil:
+		return email.Party{}, fmt.Errorf("engine: whether one of the company's people has an address can't be read: %w", err)
+	case seat != "":
+		return email.Party{Who: email.WhoPerson, Address: to, Seat: seat}, nil
+	}
+	return email.Party{Who: email.WhoOutsider, Address: to}, nil
 }
 
 // finishEmail makes the email that leaves of what an agent wrote, or says what keeps the text
@@ -50,7 +74,11 @@ func (e *Engine) finishEmail(ctx context.Context, m email.Message, text string, 
 		return nil, nil, err
 	}
 	given = append(slices.Clone(given), email.Source{Tool: "the company's settings", Text: house.Contact + "\n" + house.Footer, Seen: true})
-	if faults = mailout.Faults(text, given, held); len(faults) > 0 {
+	written := text
+	if m.Kind != email.KindAnswer { // whose subject is the other side's
+		written = m.Subject + "\n" + text
+	}
+	if faults = mailout.Faults(written, given, held); len(faults) > 0 {
 		return nil, faults, nil
 	}
 	finished, err = mailout.Compose(house, m, text)

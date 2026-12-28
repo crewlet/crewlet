@@ -61,12 +61,14 @@ type reader struct {
 	problems []Problem
 
 	// file is the product's it reads, whose module's own reader is base. products are
-	// the names of its products that a module's own file has, and askedToo is that one of
-	// them has the program asked something.
-	file     string
-	base     *reader
-	products []named
-	askedToo bool
+	// the names of its products that a module's own file has, askedToo is that one of them
+	// has the program asked something, and peopleToo that one's events name the people whom
+	// the module knows.
+	file      string
+	base      *reader
+	products  []named
+	askedToo  bool
+	peopleToo bool
 
 	// values is every value a place can name, by whose it is ([reader.declareAll]).
 	values map[half]map[string]*held

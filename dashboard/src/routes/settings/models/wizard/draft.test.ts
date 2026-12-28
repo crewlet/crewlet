@@ -78,7 +78,7 @@ function view(patch: Partial<ModelView> & { raw: Record<string, unknown> }): Mod
     maxConcurrent: null,
     effort: null,
     webDenied: false,
-    autoMode: false,
+    autoMode: true,
     ...patch,
   };
 }
@@ -114,15 +114,25 @@ describe("the entry", () => {
     });
   });
 
-  // OFF IS THE ENGINE'S DEFAULT, so only a model turned on says anything of it.
-  test("says auto mode only where it is on, and an edit reads it back", () => {
-    const written = { harness: "claude-code", model: "sonnet", auto_mode: true };
-    const model = view({ raw: written, autoMode: true });
-    const d = draftOf(model, EXECUTORS);
-    expect(d.autoMode).toBe(true);
-    expect(entityOf(d, baseOf(model)).auto_mode).toBe(true);
-    expect(entityOf({ ...d, autoMode: false }, baseOf(model))).not.toHaveProperty("auto_mode");
+  // ON IS WHAT CLAUDE CODE'S ENTRY HAS UNSAID, so a new model says only that it is off.
+  test("says auto mode where it is not its harness's own way, and keeps what was written", () => {
     expect(entityOf(draft())).not.toHaveProperty("auto_mode");
+    expect(entityOf(draft({ autoMode: false })).auto_mode).toBe(false);
+    for (const on of [true, false]) {
+      const raw = { harness: "claude-code", model: "sonnet", auto_mode: on };
+      const model = view({ raw, autoMode: on });
+      const d = draftOf(model, EXECUTORS);
+      expect(d.autoMode).toBe(on);
+      expect(entityOf(d, baseOf(model)).auto_mode).toBe(on);
+      expect(entityOf({ ...d, autoMode: !on }, baseOf(model)).auto_mode).toBe(
+        on ? false : undefined,
+      );
+    }
+    // ONE THAT HAS NONE says nothing of it, whatever the model it was before said.
+    const codex = { ...draft(), harness: "codex", autoMode: false };
+    expect(entityOf(codex, { raw: { auto_mode: true }, method: "api-key" })).not.toHaveProperty(
+      "auto_mode",
+    );
   });
 
   test("a cloud provider signs in through env, its secret by reference", () => {
@@ -262,13 +272,22 @@ describe("a changed choice", () => {
     expect([back.uses, back.intent, back.runIn]).toEqual([original.uses, "assistant", "direct"]);
   });
 
-  // THE ENGINE REFUSES AUTO MODE ON EVERY OTHER HARNESS, so a changed harness turns it off.
-  test("of harness drops auto mode where the new one has none, and gives it back", () => {
-    const original = draft({ autoMode: true });
-    const editing = { original, taken: [], named: true };
-    const away = withChoices(original, { harness: "codex" }, editing).draft;
-    expect(away.autoMode).toBe(false);
-    expect(withChoices(away, { harness: "claude-code" }, editing).draft.autoMode).toBe(true);
+  // THE ENGINE REFUSES AUTO MODE ON EVERY OTHER HARNESS, so a changed harness takes the new one's
+  // own way, and an edited model's own choice comes back with its harness.
+  test("of harness takes the new one's auto mode, and gives the model's own back", () => {
+    for (const on of [true, false]) {
+      const original = draft({ autoMode: on });
+      const editing = { original, taken: [], named: true };
+      const away = withChoices(original, { harness: "codex" }, editing).draft;
+      expect(away.autoMode).toBe(false);
+      expect(withChoices(away, { harness: "claude-code" }, editing).draft.autoMode).toBe(on);
+    }
+    const added = withChoices(
+      draft({ harness: "codex", autoMode: false }),
+      { harness: "claude-code" },
+      adding,
+    );
+    expect(added.draft.autoMode).toBe(true);
   });
 
   test("of harness drops the uses the new harness cannot run", () => {

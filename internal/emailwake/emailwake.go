@@ -17,6 +17,10 @@
 // will not leave or did not arrive. The reason is one of a closed list and said in the
 // engine's words, never in those of a model or of the other mail server.
 //
+// WHERE THE AGENT BEGAN THE CONVERSATION, the turn that hears of an answer never had it: what the
+// agent wrote and who had asked it to stands in the session of other work. So the wake brings both
+// ([Begun]), until the agent has answered once.
+//
 // # An email starts one turn at most
 //
 // The wake of an email that came has the email's own id, so every copy of it is that one
@@ -50,6 +54,7 @@ import (
 	"github.com/crewlet/crewlet/internal/email/book"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/notify"
+	"github.com/crewlet/crewlet/internal/textcut"
 )
 
 // Source is the inbound source an email's wake is delivered under.
@@ -102,6 +107,34 @@ type Request struct {
 	// Original is where the company's people open the email as it came, with its files.
 	// Empty on a node that knows no address of the dashboard's.
 	Original string `json:"original,omitempty"`
+
+	// Begun is the agent's own email that the conversation began with. It is zero where
+	// somebody wrote to the agent first, and once the agent has answered in it.
+	Begun Begun `json:"begun,omitzero"`
+}
+
+// Begun is an email that an agent wrote to somebody who had not written to it, or to a colleague.
+type Begun struct {
+	At      time.Time `json:"at"`
+	Subject string    `json:"subject,omitempty" untrusted:"name"`
+	// Text is what the agent wrote, and empty in a wake that tells of this very email.
+	Text string `json:"text,omitempty" untrusted:"fence"`
+	// Order is who asked for it and for what ([email.Body]).
+	Order string `json:"order,omitempty" untrusted:"fence"`
+}
+
+// maxBegun is how much of what the agent wrote a wake brings: more than a person writes to somebody
+// they don't know, and a small part of what a turn reads. The agent's tool reads the rest.
+const maxBegun = 8 << 10
+
+// BegunWith is what a conversation of the agent's own began with: the email m, which says body. In a
+// wake about m itself its text stands already.
+func BegunWith(m email.Message, body email.Body, itself bool) Begun {
+	b := Begun{At: m.At, Subject: m.Subject, Order: body.Order}
+	if !itself {
+		b.Text = textcut.Within(body.Text, maxBegun)
+	}
+	return b
 }
 
 // Of is the wake for m, whose Text is text. original is where people open it, if anywhere.

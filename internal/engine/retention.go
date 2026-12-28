@@ -173,6 +173,10 @@ type retention struct {
 	// copy of ([Engine.shortCopiesReading]). Nil reads as nothing to report.
 	shortCopies func(now time.Time, out *statelog.Reading)
 
+	// brokerCopies is what the report says of that broker's copies beside the alarm
+	// ([Engine.brokerCopiesReport]). Nil has nothing to say.
+	brokerCopies func() ([]statelog.SetAsideReport, []statelog.UncomparedReport)
+
 	// stoppedWrites fills what this node's embedded broker no longer writes
 	// ([Engine.stoppedWritesReading]). Nil reads as nothing to report.
 	stoppedWrites func(out *statelog.Reading)
@@ -354,6 +358,7 @@ func (e *Engine) startRetention(ctx context.Context, boot *config.Bootstrap, s *
 		objects:       e.objectsReading,
 		waiting:       e.harnessPendingReading,
 		shortCopies:   e.shortCopiesReading,
+		brokerCopies:  e.brokerCopiesReport,
 		stoppedWrites: e.stoppedWritesReading,
 		code:          e.codeReading,
 		refs:          e.refsNearLimit,

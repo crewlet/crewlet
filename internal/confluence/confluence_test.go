@@ -493,7 +493,7 @@ func TestASkillPageRoundTripsIntoSomethingTheParserAccepts(t *testing.T) {
 	t.Parallel()
 	frontmatter := "key: deploy\ntitle: Deploying\nsummary: How we deploy.\n" +
 		"phases: [execute]\ntrigger:\n  tool: run_pipeline"
-	storage := confluence.EncodeSkillPage(frontmatter, "Always tag the release.")
+	storage := skillPage(t, frontmatter, "Always tag the release.")
 	got := confluence.DecodeSkillPage(storage)
 	if !skills.IsSkill(got) {
 		t.Fatalf("the parser does not see a skill in:\n%s", got)
@@ -520,7 +520,7 @@ func TestAnOrdinaryPageIsNotAdmittedAsASkill(t *testing.T) {
 	}
 	// A leading code block that is NOT frontmatter is still not a skill:
 	// the parser decides, and it wants a trigger.
-	storage := confluence.EncodeSkillPage("just: some yaml", "Notes.")
+	storage := skillPage(t, "just: some yaml", "Notes.")
 	if skills.IsSkill(confluence.DecodeSkillPage(storage)) {
 		t.Error("a triggerless page was admitted as a skill")
 	}

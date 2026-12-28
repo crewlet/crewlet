@@ -154,5 +154,19 @@
         "researcher"
       ]
     }
+  ],
+  "seat_settings": [
+    {
+      "path": [
+        "email",
+        "postmaster"
+      ],
+      "per_seat": false,
+      "subject": "Email",
+      "label": "Who reads mail to postmaster and abuse",
+      "holds": "agent",
+      "list": false,
+      "needs": 0
+    }
   ]
 }

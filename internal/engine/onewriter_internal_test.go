@@ -32,9 +32,9 @@ func TestAReplysWriterIsTheSeatTheRegistryNames(t *testing.T) {
 		Name: "Eng", Type: org.UnitTypeTeam, Lead: "lead",
 		Roles: []*org.Role{{Name: "Lead", DeclaredHandle: "lead"}, {
 			Name: "Sarah Chen", DeclaredHandle: "sarah", Kind: org.KindHuman,
-			Contact: &org.HumanContact{SlackUserID: "U0SARAH"},
+			Contact: &org.HumanContact{Accounts: map[string]string{lounge: "u-sarah"}},
 		}},
-	}}}
+	}}, PeopleApps: map[string]org.PeopleApp{lounge: {Title: "Acme Lounge"}}}
 	o.Normalize()
 	nobody := func(string) (string, bool) { return "", false }
 	registry := func(holders ...notify.Holder) *notify.Registry {
@@ -46,7 +46,7 @@ func TestAReplysWriterIsTheSeatTheRegistryNames(t *testing.T) {
 		return []*events.Event{events.New(n, events.TraceContext{})}
 	}
 	chat := func(actor, sender string) []*events.Event {
-		return notice(types.ExternalNotification{NotificationSource: "slack", Sender: sender,
+		return notice(types.ExternalNotification{NotificationSource: lounge, Sender: sender,
 			Metadata: map[string]string{notify.ActorField: actor}})
 	}
 	firstParty := func(w types.NotificationWriter) []*events.Event {
@@ -58,11 +58,11 @@ func TestAReplysWriterIsTheSeatTheRegistryNames(t *testing.T) {
 		evs     []*events.Event
 		want    string
 	}{
-		"a person's chat":                   {active, chat("U0SARAH", "Sarah Chen"), "sarah"},
-		"a notice naming her as its sender": {active, chat("", "U0SARAH"), "sarah"},
-		"a stranger calling themselves her": {active, chat("U0NOBODY", "Sarah Chen"), ""},
+		"a person's chat":                   {active, chat("u-sarah", "Sarah Chen"), "sarah"},
+		"a notice naming her as its sender": {active, chat("", "u-sarah"), "sarah"},
+		"a stranger calling themselves her": {active, chat("u-nobody", "Sarah Chen"), ""},
 		"a suspended person's chat": {registry(notify.Holder{Seat: "sarah", Stage: iam.StageSuspended}),
-			chat("U0SARAH", "Sarah Chen"), ""},
+			chat("u-sarah", "Sarah Chen"), ""},
 		"a person's comment, as their seat": {active,
 			firstParty(types.NotificationWriter{Kind: iam.ActorHuman, Seat: "sarah"}), "sarah"},
 		"a colleague seat's comment": {active,
@@ -73,7 +73,7 @@ func TestAReplysWriterIsTheSeatTheRegistryNames(t *testing.T) {
 			Kind: iam.ActorOperator, Login: "token:ci", Apps: []iam.Grant{iam.GrantWorklet}}), ""},
 		"the engine itself": {active,
 			firstParty(types.NotificationWriter{Kind: iam.ActorSystem}), ""},
-		"no registry": {nil, chat("U0SARAH", "Sarah Chen"), ""},
+		"no registry": {nil, chat("u-sarah", "Sarah Chen"), ""},
 	} {
 		if got := replyWriter(tc.parties, tc.evs); got != tc.want {
 			t.Errorf("%s: the reply is written by %q, want %q", name, got, tc.want)

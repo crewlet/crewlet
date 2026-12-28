@@ -12,8 +12,8 @@ import (
 )
 
 // holds fails where what is read of a message is not what the package promises of every one:
-// what passes the checks, no mark but ours among them, is as short as it says, and is the
-// same each time.
+// what passes the checks, no mark but ours among them, is as short as it says, is the same
+// each time, and has nothing that it quotes among its writer's own words.
 func holds(t *testing.T, message []byte) mailread.Message {
 	t.Helper()
 	m := mailread.Read(message)
@@ -26,6 +26,9 @@ func holds(t *testing.T, message []byte) mailread.Message {
 	}
 	if again, _ := json.Marshal(mailread.Read(message)); !bytes.Equal(again, data) {
 		t.Errorf("it is read as\n%s\nand then as\n%s", data, again)
+	}
+	if own, _ := mailread.OwnWords(m.Text, false); strings.Contains("\n"+own, "\n>") {
+		t.Errorf("among their own words is what they quote:\n%s", own)
 	}
 	return m
 }

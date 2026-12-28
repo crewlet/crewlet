@@ -45,8 +45,9 @@ var kimiDriverCases = []func(*testing.T){
 	TestAKimiRunHeldByASubAgentEndsOnRequest,
 	TestAKimiRunIsHeldToItsTurnCapAcrossAGoalsTurns,
 	TestAKimiRunIsOverThoughAShellStillRuns,
+	TestAKimiRunTheEngineEndedIsAsItsAgentLeftIt,
+	TestAKimiRunTheEngineEndedIsHandedNoCheckout,
 	TestAKimiRunWorksOnWhereItsEventsCannotBeHeard,
-	TestAKimiRunsBriefDisablesWorkflowsTheWebOfADeniedRunAndTheGoalsOfAnUncappedOne,
 	TestAKimiRunsCapIsKimisWithinOneTurnAndTheDriversAcrossTurns,
 	TestAKimiShellThatKeepsASubAgentsAnswerBackIsEnded,
 	TestAKimiSteerThatLostTheRaceIsSaid,
@@ -58,6 +59,7 @@ var kimiDriverCases = []func(*testing.T){
 	TestTheKimiDriverReportsOnceAndSteersEachNoteUnderItsInboxID,
 	TestTheKimiDriverWaitsOutAPromptStillActiveAtIdle,
 	TestTheKimiGuardRefusesARunARepositoryDisplacesTheServersOf,
+	TestWhatAKimiRunIsRefusedGoesWithEveryPrompt,
 }
 
 // THE DRIVER HOLDS ON THE NODE A BOX CARRIES, the floor's, as on the machine's

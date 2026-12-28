@@ -60,7 +60,7 @@ func TestNobodyRealStandsInASample(t *testing.T) {
 	}
 	for _, s := range mailcheck.SamplesOut() {
 		l := s.Letter
-		texts = append(texts, l.To.Address.String(), l.Subject, l.Theirs, l.Body.Text, l.Body.Order, s.Never)
+		texts = append(texts, l.To.Address.String(), l.Subject, l.Theirs, l.Body.Text, l.Body.Order, l.Body.Forwarded, s.Never)
 		for _, given := range l.Body.Sources {
 			texts = append(texts, given.Tool, given.Text)
 		}

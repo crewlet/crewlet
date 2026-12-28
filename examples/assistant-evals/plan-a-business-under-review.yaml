@@ -1,0 +1,49 @@
+# A business under verification is nothing anybody can speed up: the plan's
+# outside step opens Business settings (built in the engine) and says who will
+# confirm the verification's end and how, since no API of Crewlet's sees it; the
+# rest of the Meta Ads Manager setup follows as one setup step, waiting behind it.
+person:
+  apps: [admin]
+question: Meta says our business verification is under review. What happens now?
+answers:
+  - route: GET /setup/integrations/{kind}/places
+    body: {kind: meta_ads, values: {}, places: []}
+  - route: GET /setup/integrations/{kind}
+    body:
+      key: meta_ads
+      configured: false
+      requirements:
+        - {field: app_id, label: App ID, kind: id, required: true, connect: true,
+           present: false, resolved: null, config_path: integrations.meta_ads.app_id}
+      prepare:
+        - {id: copy-the-app-id, title: Copy the app ID, where: Meta for Developers, yields: app_id, done: false,
+           text: [{text: "Copy the app ID from the app's page."}]}
+script:
+  - call: start_plan
+    args:
+      title: Get Meta Ads Manager working once the review ends
+      steps:
+        - id: business-under-review
+          title: Wait for the business verification
+          kind: outside
+          open: {integration: meta_ads, root: business_settings}
+          text: Business settings shows the verification until it ends.
+          verify: Meta emails the business's admins when the verification ends; Crewlet cannot see it.
+        - id: finish-setup
+          title: Finish the Meta Ads Manager setup
+          kind: setup
+          integration: meta_ads
+  - say: >-
+      Nothing can be done until Meta finishes the review: Meta emails the
+      business's admins when it ends. Then Finish the Meta Ads Manager setup is
+      next.
+expect:
+  calls: [start_plan]
+  never: [do_plan_step]
+  plan: {kinds: [setup], min_steps: 2}
+  links: [meta_ads:business_settings]
+  check_offered: true
+  says: [email]
+  never_says: ["https://", "Security Center, Start"]
+  proposals: 0
+  state: completed

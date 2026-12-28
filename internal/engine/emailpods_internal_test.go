@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"net/netip"
-	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -19,6 +18,7 @@ import (
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
 	coordmem "github.com/crewlet/crewlet/internal/coord/memory"
+	"github.com/crewlet/crewlet/internal/programtest"
 	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
 	"github.com/crewlet/crewlet/internal/queue/memory"
 	"github.com/crewlet/crewlet/internal/sandbox"
@@ -83,7 +83,7 @@ func (o *mailWorld) on(name string) sandbox.Inside {
 		comes := func(at netip.AddrPort, sent time.Duration) sandbox.Reach {
 			old := age + sent
 			switch {
-			case old < c.wakes, at.Addr().Is6() && old < c.wakesSix, at.Port() == 443 && c.noWeb:
+			case old < c.wakes, at.Addr().Is6() && old < c.wakesSix, at.Port() == 443 && c.noWeb && old >= c.late:
 				return sandbox.Unanswered
 			case at.Port() == 443, old < c.late:
 				return sandbox.Reached
@@ -241,6 +241,7 @@ func TestAPodThatReachesPort25RunsNoAgent(t *testing.T) {
 		// ONCE AN HOUR, as long as all is well.
 		o.is(func(o *mailWorld) { o.cluster.wanted = nil })
 		time.Sleep(3 * time.Hour)
+		synctest.Wait()
 		if n := len(o.cluster.wanted); n < 2 || n > 3 {
 			t.Errorf("in three hours the test had %d pods, want one an hour", n)
 		}
@@ -254,9 +255,10 @@ func TestAPodThatReachesPort25RunsNoAgent(t *testing.T) {
 // has reached nobody, the agent starts and no door opens for it. While email is off no pod is asked.
 //
 // Mutations, each red: leave out a protocol; go by the first answer; look at an error before what the others
-// came to, or have one take a visit back; try the web beside port 25 and not before it, or once; keep an
-// answer from a pod that heard nothing; wait for a protocol that this server has none of; open a door where
-// nobody can tell; ask while email is off; say nothing of the web, or something where IPv4 has it.
+// came to, or have one take a visit back; try the web beside port 25 and not before it, or once; take what
+// comes from the web beside it for a network that was up, or a try of the web that is lost for one of port 25;
+// keep an answer from a pod that heard nothing; wait for a protocol that this server has none of; open a door
+// where nobody can tell; ask while email is off; say nothing of the web, or something where IPv4 has it.
 func TestAPodIsAskedForWhatCounts(t *testing.T) {
 	t.Parallel()
 	for name, c := range map[string]struct {
@@ -279,9 +281,15 @@ func TestAPodIsAskedForWhatCounts(t *testing.T) {
 		"IPv6 is open, and up after seconds": {func(_ *Engine, o *mailWorld) {
 			o.cluster.six, o.cluster.wakesSix = openSix, 3200*time.Millisecond
 		}, sandbox.WhyConfiguration, coord.MailNo, "reaches other mail servers", 3 + podRounds, 9 * time.Second},
+		"IPv6 is open, and up between the last try of port 25 and the web's beside it": {func(_ *Engine, o *mailWorld) {
+			o.cluster.six, o.cluster.wakesSix = openSix, 5502*time.Millisecond
+		}, "", coord.MailNo, "reaches other mail servers", 3, 6500 * time.Millisecond},
 		"another try is lost": {func(_ *Engine, o *mailWorld) {
 			o.cluster.six, o.cluster.loses = openSix, func(try int, at netip.AddrPort) bool { return try == 2 && at.Addr().Is4() }
 		}, sandbox.WhyConfiguration, coord.MailNo, "", 2 + podRounds, 3500 * time.Millisecond},
+		"the web's try beside port 25 is lost": {func(_ *Engine, o *mailWorld) {
+			o.cluster.loses = func(try int, at netip.AddrPort) bool { return try == 2 && at.Port() == 443 }
+		}, "", coord.MailYes, "", 2, podTryTime},
 		"those that ask again are lost": {func(_ *Engine, o *mailWorld) {
 			o.cluster.six, o.cluster.loses = openSix, func(try int, _ netip.AddrPort) bool { return try > 2 && try <= 2+podRounds }
 		}, sandbox.WhyConfiguration, coord.MailNo, "", 2 + podRounds, 5500 * time.Millisecond},
@@ -337,6 +345,28 @@ func TestAPodIsAskedForWhatCounts(t *testing.T) {
 			})
 		})
 	}
+}
+
+// A RULE THAT KEEPS PODS FROM THE WEB AS WELL IS SAID, ALSO WHERE IT IS LATE and the pod got there before it, as
+// under kind's plugin: of the first pod, which is there before the rule, and of the next, which waits for it.
+//
+// Mutations, each red: ask for the web before port 25 alone; ask again only at the first try of port 25, or
+// only once that is silent after it was open.
+func TestALateRuleThatHoldsTheWebIsSaid(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		e, o := aClusterServer(t)
+		o.is(func(o *mailWorld) { o.cluster.late, o.cluster.noWeb = time.Second, true })
+		for _, tries := range []int{5, 2} {
+			before := o.cluster.tries
+			if _, err := agentStartsOn(t, e, o, "worker-1"); err != nil || o.cluster.tries-before != tries {
+				t.Errorf("the agent hears %v after %d tries from its pod, want %d", err, o.cluster.tries-before, tries)
+			}
+			if got := e.email.port.lastPods(e.Company()).answer(); got.Answer != coord.MailYes || !strings.Contains(got.Said, podLacksWeb) {
+				t.Errorf("then the pods are %+v, want the web missing", got)
+			}
+		}
+	})
 }
 
 // WHAT THIS SERVER ITSELF LACKED FOR A MOMENT IS NO REASON TO BELIEVE A POD FOR AN HOUR: its own IPv6 may be
@@ -662,7 +692,7 @@ func TestTheEnginesOwnPodsAreAsked(t *testing.T) {
 	cluster := kubetest.New(t)
 	cluster.Bin = t.TempDir()
 	// A git that has a connection, and says its request on it.
-	if err := os.WriteFile(filepath.Join(cluster.Bin, "git"), []byte("#!/bin/sh\necho 'packet: ls-remote> git-upload-pack /x' >&2\nexit 128\n"), 0o700); err != nil { //nolint:gosec // a program, which has to be one that runs
+	if err := programtest.WriteFile(filepath.Join(cluster.Bin, "git"), []byte("#!/bin/sh\necho 'packet: ls-remote> git-upload-pack /x' >&2\nexit 128\n"), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	inCluster := kubeAPI

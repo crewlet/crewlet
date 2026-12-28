@@ -39,18 +39,18 @@ func handedOnly(t *testing.T, variable, value string) func(string) (string, bool
 // the reference resolves to nothing and nobody is found.
 func TestAColleagueIsFoundThroughTheLookupTheNodeHandsIn(t *testing.T) {
 	t.Parallel()
-	const variable = "CREWLET_QUERIES_TEST_HANDED_SLACK"
+	const variable = "CREWLET_QUERIES_TEST_HANDED_ACCOUNT"
 	cfg, err := config.ParseCompany([]byte(strings.Replace(colleagueCompany,
-		"slack_user_id: U07XK2PQ", "slack_user_id: ${"+variable+"}", 1)))
+		"atlassian_account_id: U07XK2PQ", "atlassian_account_id: ${"+variable+"}", 1)))
 	if err != nil {
 		t.Fatalf("parse: %v", err)
 	}
 	r := queries.NewRegistry()
 	queries.Register(r, queries.Sources{FleetTime: fleettime.New(nil, nil),
 		Company: companySource(t, cfg),
-		Env:     handedOnly(t, variable, "U0HANDED"),
+		Env:     handedOnly(t, variable, "acc-handed"),
 	})
-	answered, err := r.Answer(everyGrant(t), "colleague", map[string]any{"q": "U0HANDED"})
+	answered, err := r.Answer(everyGrant(t), "colleague", map[string]any{"q": "acc-handed"})
 	if err != nil {
 		t.Fatalf("colleague: %v", err)
 	}

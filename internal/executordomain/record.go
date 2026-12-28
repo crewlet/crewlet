@@ -46,6 +46,7 @@ const (
 	opFollowUpCancelField  = "RecordEnvelope.Op followup_cancel"
 	opFollowUpFiredField   = "RecordEnvelope.Op followup_fired"
 	fieldFollowUpItem      = "FollowUpSet.WorkItem"
+	fieldFollowUpAsked     = "FollowUpSet.Asked"
 )
 
 // MediaCaptureNeeds is what a capture naming media needs: its media and the
@@ -88,7 +89,7 @@ func BoxArchiveNeeds() []string {
 func PlanResetNeeds() []string { return []string{opPlansResetField} }
 
 // FollowUpNeeds is what any record of a seat's follow-ups may need but one naming
-// its work item, all of it for [HarnessRecordNeeds]' reason.
+// its work item or its order, all of it for [HarnessRecordNeeds]' reason.
 func FollowUpNeeds() []string {
 	return []string{opFollowUpSetField, opFollowUpCancelField, opFollowUpFiredField}
 }
@@ -96,6 +97,10 @@ func FollowUpNeeds() []string {
 // FollowUpItemNeeds is what a follow-up naming its work item may need: any other's
 // record's and the item, so a writer that read this set need not ask for the other.
 func FollowUpItemNeeds() []string { return append(FollowUpNeeds(), fieldFollowUpItem) }
+
+// FollowUpAskedNeeds is what a follow-up naming its order may need: any other's
+// record's, its work item among it, and the order.
+func FollowUpAskedNeeds() []string { return append(FollowUpItemNeeds(), fieldFollowUpAsked) }
 
 // harnessNarrowFiles and harnessNarrowEntries are the most files a record writes, or
 // removes, and the most keyed entries it holds, that a build before
@@ -192,6 +197,7 @@ var versionedFields = statelog.RecordFields{
 	{Name: opFollowUpFiredField, Path: []string{"op"},
 		Equals: string(OpFollowUpFired)},
 	{Name: fieldFollowUpItem, Op: string(OpFollowUpSet), Path: []string{"mutation", "work_item"}},
+	{Name: fieldFollowUpAsked, Op: string(OpFollowUpSet), Path: []string{"mutation", "asked"}},
 	statelog.GatesField(string(OpGeneration)),
 	statelog.RowsField(string(OpGeneration)),
 }

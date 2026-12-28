@@ -21,7 +21,7 @@ import (
 // installed and the integrations given, and whose DESK_KEY is sealed.
 func connectedEngine(t *testing.T, integrations string) *Engine {
 	t.Helper()
-	e, _ := sealingEngine(t, "https://jira.example.com")
+	e, _ := sealingEngine(t, "https://desk.example.com")
 	e.UseConfigWriter(&reloadingWriter{})
 	sink, err := e.SetupSink(testParty)
 	if err != nil {
@@ -145,7 +145,7 @@ func TestAConnectionsPassSealsAndItsTeardownForgets(t *testing.T) {
 // the same moment, the second is told that another stands.
 func TestASecretIsMadeOnce(t *testing.T) {
 	t.Parallel()
-	e, _ := sealingEngine(t, "https://jira.example.com")
+	e, _ := sealingEngine(t, "https://desk.example.com")
 	var made []bool
 	for _, value := range []string{"first", "second"} {
 		seal, err := e.sealer(testParty)
@@ -175,7 +175,7 @@ func TestTheLoopsConnectionsAreTheCompanysAndTheOnesThatLeft(t *testing.T) {
 	e := connectedEngine(t, "integrations: {desk: {}, desk_eu: {module: desk}}\n")
 	var got []string
 	for _, r := range e.connectionPasses([]integration.State{
-		{Kind: "desk", Module: "desk"}, {Kind: "desk_us", Module: "desk"}, {Kind: "from_a_newer_build"}, {Kind: integration.KindJira},
+		{Kind: "desk", Module: "desk"}, {Kind: "desk_us", Module: "desk"}, {Kind: "from_a_newer_build"}, {Kind: integration.KindSSH},
 	}) {
 		got = append(got, string(r.Reconciler.Kind())+" of "+r.Module)
 		if r.Disconnector == nil {
@@ -268,7 +268,7 @@ func TestAConnectionsSenderOutlivesARevision(t *testing.T) {
 // them. One made for another package, or for another connection, is not signed with again.
 func TestAProductsSenderRestsOnItsModules(t *testing.T) {
 	t.Parallel()
-	e, _ := sealingEngine(t, "https://jira.example.com")
+	e, _ := sealingEngine(t, "https://desk.example.com")
 	new(standInHost).on(e)
 	connected := func(adsAt string) string {
 		return `integrations:
@@ -317,7 +317,7 @@ func TestAProductsSenderRestsOnItsModules(t *testing.T) {
 // of an agent's, and it learns from the ledger who has one at the others.
 func TestAProductsPassIsHeldWithItsModules(t *testing.T) {
 	t.Parallel()
-	e, _ := sealingEngine(t, "https://jira.example.com")
+	e, _ := sealingEngine(t, "https://desk.example.com")
 	new(standInHost).on(e)
 	company := func(domain string) *Company {
 		t.Helper()

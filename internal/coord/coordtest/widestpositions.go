@@ -205,7 +205,7 @@ func WidestPositionsRecords() []PositionsWidest {
 
 	reads := coord.RecordReads{Log: plain(coord.MaxDomainNameBytes), NodeID: plain(coord.MaxNodeIDBytes),
 		At: widestAt}
-	for i := range coord.MaxReadFields {
+	for i := 0; coord.ReadFieldsBytes(reads.Fields) < coord.MaxReadFieldsBytes; i++ {
 		reads.Fields = append(reads.Fields, numbered(i, coord.MaxReadFieldBytes))
 	}
 	slices.Sort(reads.Fields)
@@ -834,21 +834,6 @@ func WidestPositionsRecords() []PositionsWidest {
 		},
 	})
 
-	identity := coord.GoogleIdentity{Handle: plain(coord.MaxActorBytes), UniqueID: escaped(128),
-		Email: escaped(coord.MaxEmailBytes), Disabled: true, Delegated: true, CreatedAt: widestAt}
-	add(PositionsWidest{Class: coord.GoogleIdentityClass, Key: coord.GoogleIdentityKey(identity.Handle),
-		Bound: coord.SmallValueBytes, Record: identity,
-		Write: func(ctx context.Context, f coord.Fleet) error {
-			_, _, err := f.CreateGoogleIdentity(ctx, identity)
-			return err
-		},
-		Past: func(ctx context.Context, f coord.Fleet) error {
-			past := identity
-			past.Email += "<"
-			_, _, err := f.CreateGoogleIdentity(ctx, past)
-			return err
-		}})
-
 	for _, fam := range coord.GrantFamilies {
 		grant, signIn := widestGrant(), widestSignIn()
 		add(PositionsWidest{Class: fam.GrantClass, Key: fam.GrantKey(grant.Name), Bound: coord.MaxOAuthGrantBytes,
@@ -890,9 +875,6 @@ func widestGrant() coord.OAuthGrant {
 		Expiry: &widestAt, Rolls: true, Fixed: true, Failure: escaped(coord.MaxGrantWords), FailedAt: &widestAt}
 	for range coord.MaxGrantScopes {
 		g.Scopes = append(g.Scopes, escaped(coord.MaxGrantScopeBytes))
-	}
-	for range coord.MaxGrantAccounts {
-		g.Accounts = append(g.Accounts, escaped(coord.MaxGrantAccount))
 	}
 	return g
 }

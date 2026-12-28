@@ -77,7 +77,7 @@ func (m *memFiles) Keep(_ context.Context, f emaildomain.File) (objstore.Object,
 			return objstore.Object{}, err
 		}
 	}
-	size := int64(len(f.Body.Text) + len(f.Body.Order) + len(f.Body.Bytes) + len(k.original))
+	size := int64(len(f.Body.Text) + len(f.Body.Order) + len(f.Body.Forwarded) + len(f.Body.Proposed) + len(f.Body.Bytes) + len(k.original))
 	o := objstore.Object{Key: objstore.KeyAt(time.Now()), Hash: objstore.HashOf(k.original), Size: size}
 	if m.kept == nil {
 		m.kept = map[objstore.Key]kept{}

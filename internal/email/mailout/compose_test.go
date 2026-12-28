@@ -89,14 +89,14 @@ func TestAnEmailArrivesAsItWasWritten(t *testing.T) {
 func TestNothingLeavesThatNobodySees(t *testing.T) {
 	t.Parallel()
 	const hidden, shown = "Pl\u200ban\U000e0054\U000e006f\U000e006d \u202eB\u202c\ufeff ❤\ufe0f", "Plan B ❤\ufe0f"
-	h, m := house, letter(email.KindFirst)
+	h, m := house, letter(email.KindAnswer)
 	h.Agent = func(string) string { return hidden }
 	h.Company, h.Footer, m.Subject = hidden, hidden, hidden
 	header, got := read(t, compose(t, h, m, hidden))
 	if want := "I am an AI agent of " + shown + ".\n\n" + shown + "\n\n-- \n" + shown + "\n"; got != want {
 		t.Errorf("the text is %+q, want %+q", got, want)
 	}
-	if header.Get("Subject") != shown || header.Get("From") != shown+" <maya@agents.example.com>" {
+	if header.Get("Subject") != "Re: "+shown || header.Get("From") != shown+" <maya@agents.example.com>" {
 		t.Errorf("the subject is %+q, and the writer %+q", header.Get("Subject"), header.Get("From"))
 	}
 }
@@ -235,9 +235,10 @@ func TestASubjectAndANameArriveAsTheyAre(t *testing.T) {
 	// own would write a line of ours into that.
 	h, m := house, letter(email.KindFirst)
 	h.Agent = func(string) string { return "\tMaya\r\n of\x00 sales" }
-	m.Subject = " Plan\r\nB\u2028and\x07  C "
-	header, _ := read(t, compose(t, h, m, "Hello"))
-	if from := header.Get("From"); header.Get("Subject") != "Plan B and C" || from != `"Maya of sales" <maya@agents.example.com>` {
+	theirs := letter(email.KindAnswer)
+	theirs.Subject = " Plan\r\nB\u2028and\x07  C "
+	header, _ := read(t, compose(t, h, theirs, "Hello"))
+	if from := header.Get("From"); header.Get("Subject") != "Re: Plan B and C" || from != `"Maya of sales" <maya@agents.example.com>` {
 		t.Errorf("a subject and a name of several lines arrive as %q and %q", header.Get("Subject"), from)
 	}
 	// An agent nobody gave a name goes by its handle.
@@ -247,11 +248,20 @@ func TestASubjectAndANameArriveAsTheyAre(t *testing.T) {
 			t.Errorf("an agent without a name writes as %q", header.Get("From"))
 		}
 	}
-	long := letter(email.KindFirst)
-	long.Subject = strings.Repeat("é ", 4_000)
-	header, _ = read(t, compose(t, house, long, "Hello"))
+	theirs.Subject = strings.Repeat("é ", 4_000)
+	header, _ = read(t, compose(t, house, theirs, "Hello"))
 	if got := header.Get("Subject"); len(got) > 255 || !strings.HasSuffix(got, "…") {
 		t.Errorf("a subject of 12,000 bytes goes out with %d and ends in %q", len(got), got[len(got)-6:])
+	}
+	// One of the agent's own leaves as it was handed over, which is how its check read it, or not at all.
+	for _, kind := range []email.Kind{email.KindFirst, email.KindColleague} {
+		for _, other := range []string{" Plan B", "Plan\nB", "Plan \x07B", "\u200bPlan B", strings.Repeat("Plan B, ", 32) + "C"} {
+			own := letter(kind)
+			own.Subject = other
+			if message, err := mailout.Compose(house, own, "Hello"); err == nil {
+				t.Errorf("the subject %.20q of a %s leaves, as\n%s", other, kind, message)
+			}
+		}
 	}
 }
 

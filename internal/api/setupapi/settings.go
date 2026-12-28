@@ -26,8 +26,7 @@ type settingsRequest struct {
 // company's document holds as written, never a credential, a minted value or
 // a step taken at the vendor.
 func Settable(r setup.Requirement) bool {
-	return r.Kind != setup.KindSecret && !r.Mintable && !r.Kind.AtVendor() && r.PrintedBy == "" &&
-		r.Group == ""
+	return r.Kind != setup.KindSecret && !r.Mintable && !r.Kind.AtVendor() && r.PrintedBy == ""
 }
 
 // settings serves the settings route: the inputs route's write, held to values

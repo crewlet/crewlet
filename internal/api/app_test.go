@@ -575,6 +575,9 @@ func withRequired(opts api.Options) api.Options {
 	if opts.Modules == nil {
 		opts.Modules = noRoutes{}
 	}
+	if opts.Knowledge == nil {
+		opts.Knowledge = noRoutes{}
+	}
 	if opts.Retention == nil {
 		opts.Retention = fleet
 	}

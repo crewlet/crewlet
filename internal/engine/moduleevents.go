@@ -146,7 +146,7 @@ func (e *Engine) routeModules(parsers []notify.Parser) []string {
 
 // verifiableConnections are c's connections a delivery could be proven for on
 // this node right now, sorted. One with an address per agent is among them once
-// a single agent's secret is there, as Slack is.
+// a single agent's secret is there.
 func (e *Engine) verifiableConnections(c *Company) []string {
 	var out []string
 	for _, conn := range eventConnections(c.Config) {

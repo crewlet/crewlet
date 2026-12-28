@@ -140,6 +140,25 @@ func TestWhoMaySearchAWikiAndWhere(t *testing.T) {
 	}
 }
 
+// ONE THAT WORKS AS THE COMPANY SEARCHES AS IT, with an account of its own still on record.
+func TestWhoWorksAsTheCompanySearchesAsIt(t *testing.T) {
+	for use, own := range map[string]bool{"allowed": true, "default": false} {
+		definition := strings.Replace(moduletest.Shelf, `  settings:
+    token: {kind: secret, label: Token}
+  check: {by: program}
+`, `  keeps:
+    token: {label: Token, secret: true, by: program}
+  access: {by: program, company: `+use+`}
+`, 1)
+		var asked []ask.KnowledgeSearchQuestion
+		s := shelfOf(t, definition, ", scope: [eng]", finds(&asked), adaOn)
+		s.Search(t.Context(), knowledge.Query{Text: "deploy", Seat: s.seat("ada"), Org: s.org, Limit: 3})
+		if len(asked) != 1 || (asked[0].Agent != nil) != own {
+			t.Errorf("%s: it is asked %+v", use, asked)
+		}
+	}
+}
+
 // An app whose agents have no key of their own is searched with the company's, which is in
 // the company's own spaces alone: nothing would sign as the agent.
 func TestAWikiThatNoAgentSignsAtIsSearchedAsTheCompany(t *testing.T) {
@@ -275,6 +294,23 @@ func TestTheSkillsSpaceIsReadWholeAndOnce(t *testing.T) {
 	look("2=two 3=three", "3")
 	if got, err := s.SkillPage(t.Context(), "9"); err != nil || !got.Gone {
 		t.Errorf("a page nobody has is %+v, %v", got, err)
+	}
+}
+
+// A PAGE THAT WENT, OR WAS MOVED AWAY, since the label was looked for is none of them: what is
+// listed there may be deleted.
+func TestThePagesWithALabelAreReadAsTheyAreNow(t *testing.T) {
+	at := &space{pages: []ask.WikiPage{
+		{ID: "1", Space: "ts", Title: "Deploy", Text: "one"}, {ID: "2", Space: "OLD", Title: "Moved", Text: "two"}, {ID: "3", Title: "Went", Gone: true},
+	}}
+	s := shelfAt(t, "", at.program(), adaOn)
+	pages, err := s.Labelled(t.Context(), "TS", "crewlet-skill")
+	if err != nil || len(pages) != 1 || pages[0].ID != "1" || pages[0].Text != "one" {
+		t.Errorf("they are %+v, %v", pages, err)
+	}
+	at.fails = true
+	if pages, err := s.Labelled(t.Context(), "TS", "crewlet-skill"); err == nil {
+		t.Errorf("pages that were not read are %+v", pages)
 	}
 }
 

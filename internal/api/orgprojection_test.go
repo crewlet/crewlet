@@ -29,6 +29,7 @@ import (
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/module"
+	"github.com/crewlet/crewlet/internal/module/moduletest"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/provenance"
 )
@@ -1061,8 +1062,8 @@ func TestTheOrgProjectionNamesTheServicesTheCompanyRuns(t *testing.T) {
 			Integrations: config.Integrations{
 				Jira:       &config.Jira{URL: "https://jira.example.com"},
 				Confluence: &config.Confluence{URL: "https://wiki.example.com"},
-				Slack:      &config.Slack{},
-			}}, "jira", "confluence", "vendor", "none"},
+			}}, "jira", "confluence", "chatlet", "none"},
+		{"a module's chat connected", onTheLounge(t), "worklet", "doclet", "vendor", "none"},
 		{"all named none", &config.Company{Name: "Acme",
 			Tracker:   config.Tracker{Backend: config.TrackerNone},
 			Knowledge: config.Knowledge{Backend: config.KnowledgeNone},
@@ -1241,19 +1242,26 @@ func TestTheOrgServicesAreTheBackendsClosedSets(t *testing.T) {
 	}
 	for _, b := range config.ChatBackends {
 		got := projectionOf(t, newApp(t, api.Options{Sources: queries.Sources{FleetTime: fleettime.New(nil, nil),
-			Company: companySource(t, &config.Company{Name: "Acme",
-				Chat: config.Chat{Backend: b},
-				Integrations: config.Integrations{Slack: func() *config.Slack {
-					if b == config.ChatVendor {
-						return &config.Slack{}
-					}
-					return nil
-				}()}}),
+			Company: companySource(t, &config.Company{Name: "Acme", Chat: config.Chat{Backend: b}}),
 		}}), overviewReader)
 		if got.Services == nil || got.Services.Chat != string(b) {
 			t.Errorf("a company running chat %q is projected as %+v", b, got.Services)
 		}
 	}
+}
+
+// onTheLounge is a company with a connection to the made-up chat.
+func onTheLounge(t *testing.T) *config.Company {
+	t.Helper()
+	c, err := config.ParseCompanyDocument([]byte("name: Acme\n" +
+		strings.ReplaceAll(moduletest.Installed, "desk", "lounge") + "integrations: {lounge: {}}\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := c.AttachModules(t.Context(), moduletest.Packages{moduletest.Digest: moduletest.Lounge}); err != nil {
+		t.Fatal(err)
+	}
+	return c
 }
 
 // deskModule is a module with one tool, whichever is asked for.
@@ -1298,7 +1306,7 @@ func TestTheOrgProjectionPublishesWhatASeatRunsOn(t *testing.T) {
 				TokenBudget: config.TokenBudget{Day: ceiling(2_000_000)},
 				MCPEnv:      org.MCPEnv{"jira": {"JIRA_TOKEN": "${CTO_JIRA}"}},
 			},
-			{Name: "Founder", Kind: org.KindHuman, Contact: &org.HumanContact{SlackUserID: "U0FOUNDER"}},
+			{Name: "Founder", Kind: org.KindHuman, Contact: &org.HumanContact{AtlassianAccountID: "acc-founder"}},
 		},
 		Units: []config.Unit{{
 			Name:   "Engineering",
@@ -1426,7 +1434,7 @@ func TestTheOrgProjectionPublishesHowEachAgentIsDrawn(t *testing.T) {
 			{Name: "CTO", Avatar: &config.RoleAvatar{Character: "hexlet", Color: config.AvatarCyan}},
 			{Name: "PM", Avatar: &config.RoleAvatar{Color: config.AvatarRose}},
 			{Name: "SWE"},
-			{Name: "Founder", Kind: org.KindHuman, Contact: &org.HumanContact{SlackUserID: "U0FOUNDER"}},
+			{Name: "Founder", Kind: org.KindHuman, Contact: &org.HumanContact{AtlassianAccountID: "acc-founder"}},
 		},
 	}
 	a := newApp(t, api.Options{

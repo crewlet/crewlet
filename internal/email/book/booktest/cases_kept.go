@@ -49,6 +49,8 @@ func theListFindsWhatAFilterNames(w *world) {
 		"an address, in any spelling":  {email.Filter{Address: address("Tom@Customer.example")}, []uuid.UUID{ours.ID, first.ID}},
 		"a state":                      {email.Filter{States: []email.State{email.StateDelivered, email.StateRefused}}, []uuid.UUID{refused.ID, ours.ID}},
 		"every state but one":          {email.Filter{States: most}, []uuid.UUID{second.ID, ours.ID, first.ID}},
+		"a kind":                       {email.Filter{Kinds: []email.Kind{email.KindAnswer}}, []uuid.UUID{ours.ID}},
+		"a kind of an agent's":         {email.Filter{Agent: "maya", Kinds: []email.Kind{email.KindMail, email.KindFirst}}, []uuid.UUID{refused.ID, first.ID}},
 		"older than":                   {email.Filter{Before: second.At}, []uuid.UUID{ours.ID, first.ID}},
 		"two things at once":           {email.Filter{Agent: "maya", Before: ours.At}, []uuid.UUID{first.ID}},
 		"a refusal by its signs":       {email.Filter{Ref: email.Ref(refused.ID)}, []uuid.UUID{refused.ID}},
@@ -185,7 +187,7 @@ func anErasedAddressIsNowhere(w *world) {
 func aDeletionNamesSomething(w *world) {
 	in := w.taken(tom, "maya")
 	for _, f := range []email.Filter{{}, {Largest: true}, {States: []email.State{}}, {Before: time.Time{}.In(time.FixedZone("east", 3600))},
-		{States: []email.State{}, Largest: true}} {
+		{States: []email.State{}, Kinds: []email.Kind{}, Largest: true}} {
 		if n, err := w.book.Delete(w.Context(), f); !errors.Is(err, book.ErrNoFilter) || n != 0 {
 			w.Errorf("a deletion that names nothing took %d: %v", n, err)
 		}

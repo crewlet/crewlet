@@ -71,13 +71,15 @@ func TestEveryRootAndShortcutIsAClosedAddress(t *testing.T) {
 	}
 }
 
-// company is a company connecting Google Play.
+// company is a company connecting Google Cloud, with an agent in a project beside
+// the identity project.
 func company() *config.Company {
-	return &config.Company{Integrations: config.Integrations{
-		GooglePlay: &config.GooglePlay{Enabled: true, DeveloperAccounts: []string{"5678901234567890123", "1111"},
-			Apps:        []string{"com.acme.mobile"},
-			ConsoleApps: map[string]string{"com.acme.mobile": "5678901234567890123/4975123456789012345"}},
-	}}
+	return &config.Company{
+		Integrations: config.Integrations{GoogleCloud: &config.GoogleCloud{Enabled: true,
+			Provisioning: &config.GoogleCloudProvisioning{IdentityProject: "acme-crewlet-id"}}},
+		Roles: []config.Role{{Name: "SRE", Handle: "sre", Integrations: config.RoleIntegrations{
+			GoogleCloud: &config.RoleGoogleCloud{Projects: []string{"acme-prod"}}}}},
+	}
 }
 
 // hub is a made-up code host a company may run itself: a repository of the company's
@@ -121,27 +123,26 @@ func vendor(t *testing.T, kind string) outside.Vendor {
 // Mutation: write the pick into the address, or drop a grammar check.
 func TestAPagesValuesAreOnlyTheCompanys(t *testing.T) {
 	t.Parallel()
-	c := company()
-	play := vendor(t, "google_play")
-	values := play.Values(c, nil)
-	got, err := play.Resolve(outside.Target{Place: "app_list", Which: "5678901234567890123"}, values)
-	if err != nil || got.URL != "https://play.google.com/console/developers/5678901234567890123/app-list" {
-		t.Fatalf("app_list = %+v, %v", got, err)
+	cloud := vendor(t, "google_cloud")
+	values := cloud.Values(company(), nil)
+	got, err := cloud.Resolve(outside.Target{Place: "quotas", Which: "acme-prod"}, values)
+	if err != nil || got.URL != "https://console.cloud.google.com/iam-admin/quotas?project=acme-prod" {
+		t.Fatalf("quotas = %+v, %v", got, err)
 	}
-	for _, pick := range []string{"9999", "../../evil", "5678901234567890123/../x"} {
-		if l, err := play.Resolve(outside.Target{Place: "app_list", Which: pick}, values); !errors.Is(err, outside.ErrNotOne) {
+	for _, pick := range []string{"evil-prod", "../../evil", "acme-prod/../x"} {
+		if l, err := cloud.Resolve(outside.Target{Place: "quotas", Which: pick}, values); !errors.Is(err, outside.ErrNotOne) {
 			t.Errorf("a pick of %q built %+v (%v), want it refused as not the company's", pick, l, err)
 		}
 	}
-	if _, err := play.Resolve(outside.Target{Place: "app_list"}, values); !errors.Is(err, outside.ErrAmbiguous) {
-		t.Errorf("two developer accounts and no pick built a page (%v), want the choice asked", err)
+	if _, err := cloud.Resolve(outside.Target{Place: "quotas"}, values); !errors.Is(err, outside.ErrAmbiguous) {
+		t.Errorf("two projects and no pick built a page (%v), want the choice asked", err)
 	}
-	evil := outside.Values{"developer_account": {"1/../../x?y=1"}}
-	if l, err := play.Resolve(outside.Target{Place: "app_list"}, evil); !errors.Is(err, outside.ErrRefused) {
+	evil := outside.Values{"project": {"acme/../../x?y=1"}}
+	if l, err := cloud.Resolve(outside.Target{Place: "quotas"}, evil); !errors.Is(err, outside.ErrRefused) {
 		t.Errorf("a config value outside the grammar built %+v (%v)", l, err)
 	}
-	if _, err := play.Resolve(outside.Target{Place: "app_list"}, outside.Values{}); !errors.Is(err, outside.ErrNoValue) {
-		t.Errorf("no developer account built a page (%v)", err)
+	if _, err := cloud.Resolve(outside.Target{Place: "quotas"}, outside.Values{}); !errors.Is(err, outside.ErrNoValue) {
+		t.Errorf("no project built a page (%v)", err)
 	}
 	repo, err := hub.Resolve(outside.Target{Root: "repo", Which: "ACME/web"}, atHub("hub.example.com"))
 	if err != nil || repo.URL != "https://hub.example.com/acme/web" || !slices.Contains(repo.Label, "acme/web") {
@@ -201,10 +202,6 @@ func TestAPathCannotLeaveTheCompanysRoot(t *testing.T) {
 	if l, err := hub.Resolve(outside.Target{Root: "home", Path: "evil/x"}, values); !errors.Is(err, outside.ErrPath) {
 		t.Errorf("a path under the bare host built %+v (%v); home takes none", l, err)
 	}
-	play := vendor(t, "google_play")
-	if l, err := play.Resolve(outside.Target{Root: "listing", Path: "reviews"}, play.Values(company(), nil)); !errors.Is(err, outside.ErrPath) {
-		t.Errorf("a path on a root whose pages need a query built %+v (%v)", l, err)
-	}
 }
 
 // A MODEL NEVER SUPPLIES A QUERY: a root's query takes only bound values, and
@@ -251,7 +248,6 @@ func TestEveryVendorRefusesItsSignInAndDownloadPaths(t *testing.T) {
 	values["meta_ads"] = outside.Values{"app_id": {"1234"}}
 	values["atlassian"] = outside.Values{"org_id": {"abc-123"}}
 	want := map[string][]string{
-		"google_play":  {"signup", "api-access/consent"},
 		"google_cloud": {"apis/credentials/oauthclient", "iam-admin/serviceaccounts/*/keys"},
 	}
 	for _, v := range outside.BuiltIn() {
@@ -292,17 +288,17 @@ func TestAnAddressOffTheVendorsHostsIsRefused(t *testing.T) {
 		t.Errorf("built %+v (%v), want refused", l, err)
 	}
 	for address, want := range map[string]bool{
-		"https://play.google.com/console":       true,
-		"http://play.google.com/console":        false,
-		"https://play.google.com.evil.example/": false,
-		"https://user@play.google.com/console":  false,
-		"https://evil.example/play.google.com":  false,
-		"javascript:alert(1)//play.google.com":  false,
-		"https://play.google.com:8443/console":  false,
-		"https://console.cloud.google.com/":     false,
+		"https://admin.atlassian.com/o":             true,
+		"http://admin.atlassian.com/o":              false,
+		"https://admin.atlassian.com.evil.example/": false,
+		"https://user@admin.atlassian.com/o":        false,
+		"https://evil.example/admin.atlassian.com":  false,
+		"javascript:alert(1)//admin.atlassian.com":  false,
+		"https://admin.atlassian.com:8443/o":        false,
+		"https://console.cloud.google.com/":         false,
 	} {
-		if got := vendor(t, "google_play").Allows(address, nil); got != want {
-			t.Errorf("Allowed(google_play, %s) = %v, want %v", address, got, want)
+		if got := vendor(t, "atlassian").Allows(address, nil); got != want {
+			t.Errorf("Allowed(atlassian, %s) = %v, want %v", address, got, want)
 		}
 	}
 	if !hub.Allows("https://hub.acme.example/", atHub("hub.acme.example")) || hub.Allows("https://hub.acme.example/", nil) {
@@ -319,26 +315,6 @@ func TestASelfHostedCodeHostOpensAtItsOwnHost(t *testing.T) {
 		if want := "https://" + host + "/acme/web/settings"; err != nil || got.URL != want {
 			t.Errorf("at %s = %+v, %v, want %s", host, got, err, want)
 		}
-	}
-}
-
-// A PLAY CONSOLE APP IS ITS PACKAGE BESIDE ITS TWO NUMBERS, under a developer
-// account the company names. Mutation: pair by position across lists that
-// differ, or accept an account the company does not hold.
-func TestAPlayConsoleAppIsItsPackageBesideItsNumbers(t *testing.T) {
-	t.Parallel()
-	play := vendor(t, "google_play")
-	c := company()
-	c.Integrations.GooglePlay.ConsoleApps["com.acme.other"] = "999/1"
-	values := play.Values(c, nil)
-	got, err := play.Resolve(outside.Target{Root: "app", Which: "com.acme.mobile", Path: "tracks/internal-testing"}, values)
-	if err != nil || got.URL !=
-		"https://play.google.com/console/developers/5678901234567890123/app/4975123456789012345/tracks/internal-testing" ||
-		strings.Join(got.Label, " › ") != "Play Console › com.acme.mobile › Test and release › Internal testing" {
-		t.Fatalf("internal testing = %+v, %v", got, err)
-	}
-	if l, err := play.Resolve(outside.Target{Root: "app", Which: "com.acme.other"}, values); err == nil {
-		t.Errorf("an app under an account the company does not name built %+v", l)
 	}
 }
 

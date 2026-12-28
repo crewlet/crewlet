@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/executorkeep"
 )
 
@@ -82,7 +83,9 @@ func TestAWaitAsksForEveryFieldItsWriterMayPutOnARecord(t *testing.T) {
 	late := everyFieldOf[HarnessFiles](t)
 	harness := late
 	harness.AsOf = time.Time{}
-	onWork := everyFieldOf[FollowUpSet](t)
+	asked := everyFieldOf[FollowUpSet](t)
+	onWork := asked
+	onWork.Asked = types.Asked{}
 	onNone := onWork
 	onNone.WorkItem = nil
 
@@ -123,6 +126,11 @@ func TestAWaitAsksForEveryFieldItsWriterMayPutOnARecord(t *testing.T) {
 		}},
 		"a follow-up naming its work item": {FollowUpItemNeeds(), [][]string{
 			whole(SeatSubject(seat), OpFollowUpSet, onWork),
+			whole(SeatSubject(seat), OpFollowUpCancel, everyFieldOf[FollowUpCancel](t)),
+			whole(SeatSubject(seat), OpFollowUpFired, everyFieldOf[FollowUpFired](t)),
+		}},
+		"a follow-up naming its order": {FollowUpAskedNeeds(), [][]string{
+			whole(SeatSubject(seat), OpFollowUpSet, asked),
 			whole(SeatSubject(seat), OpFollowUpCancel, everyFieldOf[FollowUpCancel](t)),
 			whole(SeatSubject(seat), OpFollowUpFired, everyFieldOf[FollowUpFired](t)),
 		}},

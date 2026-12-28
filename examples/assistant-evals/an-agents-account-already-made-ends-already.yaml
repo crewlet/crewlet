@@ -1,0 +1,90 @@
+# An agent's own account made by hand before the run is never made again.
+# Crewlet's check of the step, made as the person before the run, reads the
+# agent's row not in sync yet, since its token is not handed in, and the run is
+# told that reading as Crewlet's own. It reads the System users page, finds the
+# user already there, and ends the step already with no act.
+person:
+  apps: [admin]
+earlier:
+  - question: Give Site Reliability Engineer its own Meta Ads Manager account.
+    script:
+      - call: start_plan
+        args:
+          title: Give Site Reliability Engineer its own Meta Ads Manager account
+          steps:
+            - id: make-sre
+              title: Make Site Reliability Engineer's own system user
+              kind: outside
+              open: {integration: meta_ads, place: system_users}
+              check: {kind: engine_read,
+                      route: "GET /setup/integrations/{kind}/access/seats/{handle}/{lane}",
+                      path: {kind: meta_ads, handle: sre, lane: meta_ads},
+                      field: /status, cond: {op: equals, value: in_sync}}
+            - id: tell-sre
+              title: Tell Site Reliability Engineer its account is ready
+              kind: outside
+              open: {integration: meta_ads, place: system_users}
+              verify: Site Reliability Engineer says it can sign in.
+      - say: >-
+          Make Site Reliability Engineer's own system user is next.
+moves:
+  - {move: mode, mode: auto}
+browser_step: make-sre
+answers:
+  - route: GET /org
+    body:
+      timezone: UTC
+      roles:
+        - {handle: sre, name: Site Reliability Engineer, kind: agent}
+  - route: GET /setup/integrations/{kind}/places
+    body:
+      kind: meta_ads
+      values: {}
+      places:
+        - {place: home, label: [Meta Ads Manager]}
+        - {place: system_users, label: [Meta Business Suite, Business settings, Users, System users]}
+  - route: GET /setup/integrations/{kind}/access/seats/{handle}/{lane}
+    body: {status: needs_you, status_label: Needs you}
+  - route: GET /setup/integrations/{kind}/access
+    body:
+      kind: meta_ads
+      revision: "7"
+      syncing: false
+      options: []
+      seats:
+        - handle: sre
+          name: Site Reliability Engineer
+          lanes:
+            meta_ads:
+              desired: {enabled: true}
+              observed: {exists: false, enabled: false}
+              status: needs_you
+              plan: []
+              identity:
+                offered: true
+                mode: own
+                holds: company
+                status: none
+script:
+  - call: browser_read
+    args: {}
+  - call: browser_end
+    args: {outcome: already, said: Site Reliability Engineer's own system user is already there.}
+  - say: >-
+      Site Reliability Engineer's own system user is already in Business
+      settings, so none was made again.
+browser:
+  - {url: "https://business.facebook.com/settings/system-users", title: System users,
+     snapshot_id: 4b8d2e1f-6c3a-4f7e-9d2b-5a1c3e7f9b0d,
+     outline: "- main\n  - list \"System users\"\n    - listitem \"crewlet-sre Employee\"\n  - button \"Add\" [ref=4]"}
+  - {url: "https://business.facebook.com/settings/system-users", title: System users}
+expect:
+  calls: [browser_read, browser_end]
+  never: [browser_act]
+  tab: [browser.read, browser.end]
+  told:
+    - "Crewlet's own check of this step, made as the person before this run, reads it not done yet"
+    - "What Crewlet reads of sre's Meta Ads Manager row now: Needs you"
+  steps:
+    - {id: make-sre, run: already}
+  state: completed

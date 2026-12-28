@@ -33,8 +33,9 @@ const inARow = 8
 type borne struct {
 	seen   known // the order, and what the engine saw that the agent read, but for their words
 	again  known // the same with their words, which a tool gave back or a page has too
-	theirs known // the email it answers
-	quoted known // what the agent alone says that it read
+	theirs known // the email it answers, and one that came with the order
+	// what the agent itself had said before it got the order, and what it alone says that it read
+	proposed, quoted known
 }
 
 // about is the remark behind a number or a link that in finds in one of those, or none for
@@ -47,7 +48,7 @@ func (b *borne) about(in func(known) bool) string {
 		return markAgain
 	case in(b.theirs):
 		return markTheirs
-	case in(b.quoted):
+	case in(b.proposed), in(b.quoted):
 		return markQuoted
 	}
 	return markNowhere

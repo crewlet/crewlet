@@ -108,10 +108,9 @@ func TestLoweringAnAgentIsNoRaiseWhateverTheOffer(t *testing.T) {
 	at := func(level string) *config.Company {
 		on := true
 		return &config.Company{
-			Integrations: config.Integrations{GooglePlay: &config.GooglePlay{Enabled: true}},
+			Integrations: config.Integrations{MetaAds: &config.MetaAds{Enabled: true}},
 			Roles: []config.Role{{Name: "SRE", Handle: "sre", Integrations: config.RoleIntegrations{
-				GooglePlay: &config.RoleGooglePlay{Enabled: &on, Level: level,
-					Apps: []string{"com.example.app"}}}}},
+				MetaAds: &config.RoleMetaAds{Enabled: &on, Level: level, AdAccounts: []string{"act_1234"}}}}},
 		}
 	}
 	unread := func(kind integration.Kind) map[seataccess.Lane]seataccess.Options {
@@ -130,9 +129,9 @@ func TestLoweringAnAgentIsNoRaiseWhateverTheOffer(t *testing.T) {
 // KEEPING THE VENDOR'S SETTING WRITES EACH VENDOR'S OWN TERMS (D2, D3).
 //
 // An account turned off at the vendor is kept off with the role the document
-// names, so turning it back on restores that; an account at another role
-// keeps that role; Slack keeps on or off alone.
-// Mutation: keep the observed state wholesale, and a case here fails.
+// names, so turning it back on restores that; an account at another role keeps
+// that role. Mutation: keep the observed state wholesale, and a case here
+// fails.
 func TestKeepingTheVendorsSettingWritesItsOwnTerms(t *testing.T) {
 	t.Parallel()
 	want := seataccess.Desired{Enabled: true, Level: "role-std"}
@@ -145,11 +144,6 @@ func TestKeepingTheVendorsSettingWritesItsOwnTerms(t *testing.T) {
 		seataccess.Observed{Exists: true, Enabled: true, Level: "role-ro"})
 	if err != nil || !got.Enabled || got.Level != "role-ro" {
 		t.Errorf("kept the vendor's role = %+v, %v; want on at role-ro", got, err)
-	}
-	got, err = seataccess.KeptAccess(seataccess.LaneSlack, seataccess.Desired{Enabled: true},
-		seataccess.Observed{Exists: true, Enabled: true, Level: "bot", Scope: []string{"x"}})
-	if err != nil || !got.Enabled || got.Level != "" || len(got.Scope) != 0 {
-		t.Errorf("Slack kept = %+v, %v; want on and nothing else", got, err)
 	}
 }
 

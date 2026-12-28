@@ -210,5 +210,124 @@
         "agent-ai-systems-engineer"
       ]
     }
+  ],
+  "seat_settings": [
+    {
+      "path": [
+        "email",
+        "postmaster"
+      ],
+      "per_seat": false,
+      "subject": "Email",
+      "label": "Who reads mail to postmaster and abuse",
+      "holds": "agent",
+      "list": false,
+      "needs": 0
+    },
+    {
+      "path": [
+        "code",
+        "repos",
+        0,
+        "owner",
+        "unit"
+      ],
+      "per_seat": false,
+      "subject": "Repository nimbuscore",
+      "label": "Owner",
+      "holds": "unit",
+      "list": false,
+      "needs": 1
+    },
+    {
+      "path": [
+        "code",
+        "repos",
+        1,
+        "owner",
+        "unit"
+      ],
+      "per_seat": false,
+      "subject": "Repository nimbusk0s",
+      "label": "Owner",
+      "holds": "unit",
+      "list": false,
+      "needs": 1
+    },
+    {
+      "path": [
+        "code",
+        "repos",
+        2,
+        "owner",
+        "unit"
+      ],
+      "per_seat": false,
+      "subject": "Repository console",
+      "label": "Owner",
+      "holds": "unit",
+      "list": false,
+      "needs": 1
+    },
+    {
+      "path": [
+        "code",
+        "repos",
+        3,
+        "owner",
+        "unit"
+      ],
+      "per_seat": false,
+      "subject": "Repository website",
+      "label": "Owner",
+      "holds": "unit",
+      "list": false,
+      "needs": 1
+    },
+    {
+      "path": [
+        "code",
+        "repos",
+        4,
+        "owner",
+        "unit"
+      ],
+      "per_seat": false,
+      "subject": "Repository nimbusflow",
+      "label": "Owner",
+      "holds": "unit",
+      "list": false,
+      "needs": 1
+    },
+    {
+      "path": [
+        "code",
+        "repos",
+        5,
+        "owner",
+        "unit"
+      ],
+      "per_seat": false,
+      "subject": "Repository docs",
+      "label": "Owner",
+      "holds": "unit",
+      "list": false,
+      "needs": 1
+    },
+    {
+      "path": [
+        "code",
+        "repos",
+        6,
+        "owner",
+        "seat"
+      ],
+      "per_seat": false,
+      "subject": "Repository infra",
+      "label": "Owner",
+      "holds": "seat",
+      "list": false,
+      "needs": 1
+    }
   ]
 }

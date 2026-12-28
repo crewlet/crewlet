@@ -125,6 +125,7 @@ func widestRecord(unlisted int) coord.NodeStatusRecord {
 		Infra: coord.NodeInfra{Address: long, Cluster: long, BrokerServers: servers, ObjectsBackend: long,
 			Bucket: long, Region: long, Endpoint: long, RestsOnCopies: math.MaxInt},
 		ResumesBlocked: &coord.ResumesBlocked{Runs: math.MaxInt, Seat: long, Kind: long, Since: widestInstant},
+		Clock:          &coord.RefusedClock{Connection: long, Ahead: math.MinInt64, Since: widestInstant},
 		Growth:         growth,
 		Machine:        reading,
 		Errors:         errs,
@@ -185,6 +186,7 @@ func TestEveryNodeStatusRowsWidestRecordFitsItsBound(t *testing.T) {
 	for what, got := range map[string][2]int{
 		"an MCP error":        {len(read.MCP[0].Error), coord.MaxMCPErrorBytes},
 		"a sit-out's words":   {len(read.Models[0].SittingOut.Said), coord.MaxModelSaidBytes},
+		"a refused clock":     {len(read.Clock.Connection), coord.MaxClockConnectionBytes},
 		"a growth product":    {len(read.Growth.Deprecations[0].Product), coord.MaxGrowthSignalBytes},
 		"an infra address":    {len(read.Infra.Address), coord.MaxInfraText},
 		"a runner cell's fix": {len(read.Runners.Container.Fix), coord.MaxModelSaidBytes},
@@ -494,6 +496,7 @@ func TestANodeStatusRowsKeyRoundTripsAndRefusesEveryOtherShape(t *testing.T) {
 		{Class: coord.NodeStatusErrors, Node: "pod.example.com"},
 		{Class: coord.NodeStatusAlarms, Node: "pod.example.com"},
 		{Class: coord.NodeStatusMail, Node: "pod.example.com"},
+		{Class: coord.NodeStatusRefusedClock, Node: "pod.example.com"},
 		{Class: coord.NodeStatusMCP, Node: "n1", Name: "jira.cloud"},
 		{Class: coord.NodeStatusMCP, Node: "n1", Name: coord.ConnectionServer("desk", "search")},
 		{Class: coord.NodeStatusModel, Node: "n1.x", Name: "gpt-5.1"},

@@ -415,6 +415,9 @@ func (e *Engine) tellOfEmail(ctx context.Context, book allEmails, m email.Messag
 	}
 	r := emailwake.Of(m, body.Text, e.emailOriginal(m))
 	r.Account, r.Task, r.Unread = account, task, err != nil
+	if r.Begun, err = e.emailBegun(ctx, book, m, body); err != nil {
+		return fmt.Errorf("what the conversation of an email of %s began with can't be looked up: %w", m.Agent, err)
+	}
 	w, err := emailwake.Encode(r)
 	if err != nil {
 		return err
@@ -429,6 +432,40 @@ func (e *Engine) tellOfEmail(ctx context.Context, book allEmails, m email.Messag
 		return fmt.Errorf("an email could not be handed to %s: %w", m.Agent, err)
 	}
 	return book.End(ctx, m.ID, "", told)
+}
+
+// emailBegun is what the conversation of m, which says body, began with, where its agent began it
+// and has answered nothing in it yet. Nothing the agent wrote or went by then is in a session that
+// this wake goes to.
+func (e *Engine) emailBegun(ctx context.Context, book allEmails, m email.Message, body email.Body) (emailwake.Begun, error) {
+	switch {
+	case m.Kind == email.KindFirst || m.Kind == email.KindColleague:
+		return emailwake.BegunWith(m, body, true), nil
+	case m.Out || m.ID == m.Thread:
+		return emailwake.Begun{}, nil
+	}
+	began, _, err := book.List(ctx, email.Filter{ID: m.Thread, Agent: m.Agent})
+	if err != nil || len(began) == 0 || !began[0].Out {
+		return emailwake.Begun{}, err
+	}
+	// ONLY WHAT THE AGENT ANSWERED COUNTS. An automatic reply, a copy and an email that came while
+	// the agent was paused are closed too, and the agent was never told of any of them.
+	answered, _, err := book.List(ctx, email.Filter{Thread: m.Thread, Agent: m.Agent,
+		States: []email.State{email.StateAnswered}})
+	if err != nil || len(answered) > 0 {
+		return emailwake.Begun{}, err
+	}
+	switch body, err = book.Body(ctx, began[0].ID); {
+	case errors.Is(err, email.ErrLost): // deleted a moment ago
+		return emailwake.Begun{}, nil
+	case err != nil:
+		// THE STORE IS THERE, since what m says was read a moment ago. So this one is damaged, and
+		// whoever wrote m waits for an answer.
+		log.WarnContext(ctx, "email_told_without_its_beginning", "agent", m.Agent, "email", m.ID.String(), "error", err.Error(),
+			"detail", "what the agent wrote first can't be read, so it hears of the answer without it")
+		return emailwake.Begun{}, nil
+	}
+	return emailwake.BegunWith(began[0], body, false), nil
 }
 
 // targetOf is the private address that a listed system or site wrote to, name being what the

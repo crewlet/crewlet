@@ -463,6 +463,7 @@ func followUpOf(handle string) executordomain.FollowUp {
 		Until: crossedAt.Add(48 * time.Hour), WorkingFor: &types.WorkingFor{Kind: types.WorkingForCredential,
 			Seat: "ci", Login: "ci-bot", Apps: []iam.Grant{"github"}, Grants: &[]iam.Grant{"github"}},
 		WorkItem: &types.WorkItem{Backend: types.WorkWorklet, ID: "t-1", Key: "ENG-1", Project: "ENG"},
+		Asked:    types.Asked{Order: "ada, in chat: Ask Tom.", Proposed: "Shall I ask Tom?"},
 		ByKind:   string(iam.ActorAgent), By: handle, ScheduledAt: crossedAt, Position: atLog(8),
 		Next: crossedAt.Add(2 * time.Hour), LastFire: crossedAt.Add(time.Minute), LastLabel: "20231114T2214Z"}
 }
@@ -1142,7 +1143,8 @@ func TestEveryExecutorOperationCrossesWhole(t *testing.T) {
 		Cron: "0 9 * * *", Timezone: "Europe/Paris", Until: crossedAt.Add(48 * time.Hour),
 		WorkingFor: &types.WorkingFor{Kind: types.WorkingForSeat, Seat: "founder",
 			Grants: &[]iam.Grant{iam.GrantWorklet}},
-		WorkItem: &types.WorkItem{Backend: types.WorkWorklet, ID: "t-1", Key: "ENG-1", Project: "ENG"}}
+		WorkItem: &types.WorkItem{Backend: types.WorkWorklet, ID: "t-1", Key: "ENG-1", Project: "ENG"},
+		Asked:    types.Asked{Order: "founder, in chat: Ask Tom."}}
 	whole(t, "the case's follow-up", newFollowUp)
 	scheduled, err := writes.SetFollowUp(ctx, seat, newFollowUp)
 	if err != nil || !scheduled.Recorded || scheduled.Outcome != statelog.OutcomeApplied ||

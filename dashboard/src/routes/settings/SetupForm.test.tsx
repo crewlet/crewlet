@@ -48,7 +48,6 @@ const tool: SetupToolState = {
   configured: false,
   enabled: false,
   satisfied: false,
-  form_complete: false,
   agents_waiting: [],
   inbound_path: "/webhooks/pager",
   public_url: "https://engine.example.com/webhooks/pager",
@@ -1765,369 +1764,28 @@ test("a link built from an unresolved reference is not drawn", () => {
   expect(screen.queryByRole("link", { name: "API keys" })).toBeNull();
 });
 
-/**
- * A per-seat app: each agent has its own app at the vendor, so each has its
- * own credentials and its own delivery route. Slack's shape, and the reason
- * this form has more than one section.
- */
-const perSeatTool: SetupToolState = {
-  key: "slack",
-  configured: false,
-  enabled: false,
-  satisfied: false,
-  form_complete: false,
-  agents_waiting: [],
-  seats_required: true,
-  can_provision: false,
-  requirements: [
-    req({
-      field: "chat.typing_status",
-      label: "Working indicator",
-      kind: "choice",
-      required: false,
-      config_path: "chat.typing_status",
-      choices: [{ value: "always", label: "On every message it takes up" }],
-    }),
-  ],
-  seats: [
-    {
-      handle: "sre-lead",
-      name: "SRE Lead",
-      satisfied: false,
-      public_url: "https://engine.example.com/webhooks/slack/sre-lead",
-      requirements: [
-        req({
-          field: "bot_token",
-          label: "Bot token",
-          kind: "secret",
-          connect: true,
-          seat: "sre-lead",
-        }),
-        req({
-          field: "channel",
-          label: "Default channel",
-          required: false,
-          seat: "sre-lead",
-        }),
-      ],
-    },
-    {
-      handle: "builder",
-      name: "Builder",
-      satisfied: true,
-      public_url: "https://engine.example.com/webhooks/slack/builder",
-      requirements: [
-        req({
-          field: "bot_token",
-          label: "Bot token",
-          kind: "secret",
-          connect: true,
-          seat: "builder",
-          present: true,
-          resolved: true,
-          value: "${BUILDER_SLACK_BOT_TOKEN}",
-        }),
-      ],
-    },
-  ],
-};
-
-function perSeatSections() {
-  return [
-    { name: "Slack", tool: perSeatTool },
-    { name: "SRE Lead", tool: perSeatTool, seat: "sre-lead" },
-    { name: "Builder", tool: perSeatTool, seat: "builder" },
-  ];
-}
-
-// ONE FOLDED BLOCK PER AGENT.
-//
-// A per-seat app asks for the same credentials once per agent, so a company
-// with ten agents opened a form with twenty inputs in one scroll and no way
-// to see how many were left. Folded, the form opens as the roster it is:
-// every agent named, each saying whether it is done.
-test("a per-seat app gives every agent its own collapsible block", () => {
-  const { baseElement } = render(
-    <SetupForm sections={perSeatSections()} title="Slack" onClose={() => {}} onDone={() => {}} />,
-  );
-  const blocks = [...baseElement.querySelectorAll("details.int-seat-form")];
-  expect(blocks.length).toBe(2);
-  expect(screen.getByText("SRE Lead")).toBeDefined();
-  expect(screen.getByText("Builder")).toBeDefined();
-
-  // AND EACH SAYS WHETHER IT IS DONE, which is the answer a reader wants
-  // before opening anything.
-  expect(screen.getByText("Needs setup")).toBeDefined();
-  expect(screen.getByText("Configured")).toBeDefined();
-
-  // THE UNFINISHED ONE IS OPEN. A single-agent company opens straight into
-  // its fields; a larger one opens on the agent with work left rather than
-  // on all of them at once.
-  expect((blocks[0] as HTMLDetailsElement).open).toBe(true);
-  expect((blocks[1] as HTMLDetailsElement).open).toBe(false);
-});
-
-// NOBODY IS COMING TO DO THIS FOR YOU, said once, at the top.
-//
-// Where the seats are mandatory and this build has no pass that can create
-// them, every block below is manual work, and a card with no roster looks
-// exactly like an app with nothing to do.
-test("an app the engine cannot provision says so before the blocks", () => {
-  render(
-    <SetupForm sections={perSeatSections()} title="Slack" onClose={() => {}} onDone={() => {}} />,
-  );
-  expect(
-    screen.getByText(/Slack does not support automatic agent provisioning at the moment/),
-  ).toBeDefined();
-  // ONE LINE. What follows it is the roster of agents to configure, which
-  // says the rest by being there.
-  expect(screen.queryByText(/Configure a dedicated seat/)).toBeNull();
-});
-
-// THE DELIVERY ADDRESS IS IN THE MANIFEST, not beside it.
-//
-// A per-seat app's request URL is part of the app definition, so pasting the
-// manifest sets it. A banner telling somebody to paste the same address by
-// hand is a second instruction for a step the first one already did, and two
-// instructions for one step is how one of them goes stale.
-test("an agent's block does not ask for its delivery address twice", () => {
-  const { baseElement } = render(
-    <SetupForm sections={perSeatSections()} title="Slack" onClose={() => {}} onDone={() => {}} />,
-  );
-  const blocks = [...baseElement.querySelectorAll("details.int-seat-form")];
-  expect(blocks[0]!.textContent).not.toContain("Paste that address");
-  expect(blocks[0]!.textContent).not.toContain("/webhooks/slack/sre-lead");
-});
-
-// A SEAT'S OPTIONAL FIELD STAYS WITH ITS SEAT.
-//
-// Gathered into the form's shared "More settings" fold, an agent's optional
-// fields lost the one thing that said whose they were: a three-agent company
-// showed three identical "Default channel" boxes in one list.
-test("an agent's optional field is inside that agent's block", () => {
-  const { baseElement } = render(
-    <SetupForm sections={perSeatSections()} title="Slack" onClose={() => {}} onDone={() => {}} />,
-  );
-  const blocks = [...baseElement.querySelectorAll("details.int-seat-form")];
-  expect(blocks[0]!.textContent).toContain("Default channel");
-  // ONCE, AND ONLY THERE. Gathered at the foot of the form it appeared per
-  // agent with nothing saying whose each one was.
-  expect(screen.getAllByText("Default channel").length).toBe(1);
-  expect(blocks[1]!.textContent).not.toContain("Default channel");
-
-  // AND THE COMPANY'S OWN FIELD IS NOT INSIDE ANYBODY'S BLOCK: it is one
-  // setting for the whole app, not a question about an agent.
-  expect(screen.getByText("Working indicator")).toBeDefined();
-  for (const block of blocks) {
-    expect(block.textContent).not.toContain("Working indicator");
-  }
-});
-
-// A CLOSED BLOCK IS STILL A BLOCK SOMEBODY CAN OPEN.
-test("an agent's block opens when its summary is clicked", () => {
-  const { baseElement } = render(
-    <SetupForm sections={perSeatSections()} title="Slack" onClose={() => {}} onDone={() => {}} />,
-  );
-  const blocks = [...baseElement.querySelectorAll("details.int-seat-form")];
-  const closed = blocks[1] as HTMLDetailsElement;
-  expect(closed.open).toBe(false);
-  closed.open = true;
-  fireEvent(closed, new Event("toggle"));
-  expect(
-    (baseElement.querySelectorAll("details.int-seat-form")[1] as HTMLDetailsElement).open,
-  ).toBe(true);
-});
-
-// THE APP AN AGENT IS BUILT FROM, offered rather than described.
-//
-// Slack issues the credential that creates an app by hand, so an operator
-// usually builds each agent's app themselves. Told only where to click, they
-// were reproducing seventeen scopes and five event subscriptions from a
-// documentation table, and one of them wrong is a bot that installs, reports
-// success and sees an empty workspace.
-test("an agent's block offers the manifest its app is built from", () => {
-  const withManifest = {
-    ...perSeatTool,
-    seats: [{ ...perSeatTool.seats![0]!, manifest: '{\n  "display_information": {}\n}' }],
-  };
-  const { baseElement } = render(
-    <SetupForm
-      sections={[{ name: "SRE Lead", tool: withManifest, seat: "sre-lead" }]}
-      title="Slack"
-      onClose={() => {}}
-      onDone={() => {}}
-    />,
-  );
-  const block = baseElement.querySelector("details.int-seat-form");
-  // NOT "for SRE Lead": the block this sits in is that agent's and carries
-  // their name two lines above, so repeating it says nothing and pushes the
-  // words that do off the end of a narrow form.
-  expect(block?.textContent).toContain("App manifest");
-  expect(block?.textContent).not.toContain("App manifest for");
-  expect(baseElement.querySelector(".int-manifest-text")?.textContent).toContain(
-    "display_information",
-  );
-  // INSIDE THE AGENT'S OWN BLOCK, because a per-seat app has one manifest
-  // per agent and they differ by exactly the request URL that decides whose
-  // mentions arrive where.
-  expect(block?.querySelector(".int-manifest")).not.toBeNull();
-});
-
-// A SEAT WITH NO MANIFEST OFFERS NOTHING, rather than an empty box to paste.
-// The request URL is built from the company's public address, so without one
-// there is no app definition worth pasting.
-test("an agent with no manifest is offered no manifest", () => {
-  const { baseElement } = render(
-    <SetupForm
-      sections={[{ name: "SRE Lead", tool: perSeatTool, seat: "sre-lead" }]}
-      title="Slack"
-      onClose={() => {}}
-      onDone={() => {}}
-    />,
-  );
-  expect(baseElement.querySelector(".int-manifest")).toBeNull();
-  expect(screen.queryByText(/App manifest/)).toBeNull();
-});
-
-// COPYING IT IS ONE CLICK, because it is forty lines nobody selects by hand.
-test("the manifest can be copied", async () => {
-  const written: string[] = [];
-  Object.defineProperty(navigator, "clipboard", {
-    configurable: true,
-    value: { writeText: (t: string) => (written.push(t), Promise.resolve()) },
-  });
-  const manifest = '{\n  "display_information": {"name": "SRE Lead"}\n}';
-  const withManifest = {
-    ...perSeatTool,
-    seats: [{ ...perSeatTool.seats![0]!, manifest }],
-  };
-  render(
-    <SetupForm
-      sections={[{ name: "SRE Lead", tool: withManifest, seat: "sre-lead" }]}
-      title="Slack"
-      onClose={() => {}}
-      onDone={() => {}}
-    />,
-  );
-  fireEvent.click(screen.getByText("Copy"));
-  expect(written).toEqual([manifest]);
-});
-
-// A MISSING MANIFEST SAYS WHY.
-//
-// The field below it tells the operator to paste one, so a block with nothing
-// in it is an instruction pointing at what is not there. Both causes, a
-// company with no public address and a role name past Slack's app-name cap,
-// are one edit away from fixed and neither is guessable.
-test("an agent with no manifest is told why not", () => {
-  const noted = {
-    ...perSeatTool,
-    seats: [
-      {
-        ...perSeatTool.seats![0]!,
-        manifest_note:
-          "no manifest yet: set `api.external_url` in this node's Tier A file to the address this agent's app delivers to, and restart the node",
-      },
-    ],
-  };
-  const { baseElement } = render(
-    <SetupForm
-      sections={[{ name: "SRE Lead", tool: noted, seat: "sre-lead" }]}
-      title="Slack"
-      onClose={() => {}}
-      onDone={() => {}}
-    />,
-  );
-  expect(screen.getByText(/No app manifest for SRE Lead yet/)).toBeDefined();
-  expect(screen.getByText(/api.external_url/)).toBeDefined();
-  // AND NO EMPTY BOX to copy nothing out of.
-  expect(baseElement.querySelector(".int-manifest")).toBeNull();
-});
-
-// A MANIFEST OUTRANKS ITS OWN ABSENCE. Both rendered would be a block saying
-// it has nothing while showing it.
-test("a seat carrying a manifest shows no missing-manifest note", () => {
-  const both = {
-    ...perSeatTool,
-    seats: [
-      {
-        ...perSeatTool.seats![0]!,
-        manifest: '{\n  "display_information": {}\n}',
-        manifest_note: "should not be shown",
-      },
-    ],
-  };
-  render(
-    <SetupForm
-      sections={[{ name: "SRE Lead", tool: both, seat: "sre-lead" }]}
-      title="Slack"
-      onClose={() => {}}
-      onDone={() => {}}
-    />,
-  );
-  expect(screen.queryByText(/No app manifest/)).toBeNull();
-  expect(screen.getByText(/App manifest/)).toBeDefined();
-});
-
-// COPYING THE MANIFEST DOES NOT OPEN IT.
-//
-// The button sits in the disclosure's summary, where copying is one click
-// from a folded block rather than two. A click there toggles the disclosure on
-// its way through, so an operator who only wanted the text got the forty
-// lines they were copying instead of it.
-test("copying the manifest does not toggle its disclosure", () => {
-  const written: string[] = [];
-  Object.defineProperty(navigator, "clipboard", {
-    configurable: true,
-    value: { writeText: (t: string) => (written.push(t), Promise.resolve()) },
-  });
-  const manifest = '{\n  "display_information": {"name": "SRE Lead"}\n}';
-  const withManifest = {
-    ...perSeatTool,
-    seats: [{ ...perSeatTool.seats![0]!, manifest }],
-  };
-  const { baseElement } = render(
-    <SetupForm
-      sections={[{ name: "SRE Lead", tool: withManifest, seat: "sre-lead" }]}
-      title="Slack"
-      onClose={() => {}}
-      onDone={() => {}}
-    />,
-  );
-  const fold = baseElement.querySelector("details.int-manifest") as HTMLDetailsElement;
-  expect(fold.open).toBe(false);
-  // THE DEFAULT IS CANCELLED, which is the actual mechanism: fireEvent
-  // reports what dispatchEvent did, and jsdom does not implement a
-  // summary's toggle, so asserting `fold.open` afterwards would pass
-  // whether or not anything prevented it.
-  const dispatched = fireEvent.click(screen.getByText("Copy"));
-  expect(written).toEqual([manifest]);
-  expect(dispatched).toBe(false);
-});
-
 // ONE SAVE IS ONE WRITE, and only for what changed.
 //
 // seed() fills the form from what the engine reports, and payloadFor sent
 // every value it found, so every configured section was submitted whether or
 // not anybody touched it. Each POST is a revision and an epoch: nothing on
 // the write path compares a submitted value against what is stored, and the
-// activation advances unconditionally. Editing one seat of a three-seat app
-// wrote three revisions.
+// activation advances unconditionally. Editing one agent's of three
+// sections wrote three revisions.
 test("only the section that changed is written", async () => {
   const writes: string[] = [];
   const spy = stubFetch((url, init) => {
     if (init?.method === "POST") writes.push(url);
     return new Response(JSON.stringify({ revision_id: "r", wrote_secrets: [] }), { status: 201 });
   });
-  const seat = (handle: string) => ({
+  const own = (handle: string) => ({
     name: handle,
     seat: handle,
     tool: {
       ...tool,
       configured: true,
       requirements: [],
-      // A PER-SEAT APP asks its questions per seat, so the requirements
-      // live on the seat rather than on the tool.
+      // AN AGENT'S OWN QUESTIONS live on the agent rather than on the tool.
       seats: [
         {
           handle,
@@ -2147,8 +1805,8 @@ test("only the section that changed is written", async () => {
   });
   render(
     <SetupForm
-      sections={[seat("ceo"), seat("cto"), seat("swe")]}
-      title="Slack"
+      sections={[own("ceo"), own("cto"), own("swe")]}
+      title="Pager"
       onClose={() => {}}
       onDone={() => {}}
     />,
@@ -2841,33 +2499,6 @@ test("a rotation names itself and says why, over the same fields", () => {
   expect(screen.queryByText(reason)).toBeNull();
 });
 
-// A SURFACE'S HEADING ONLY TELLS SURFACES APART. A per-seat app's one company
-// group sits under the form's own "Connect Slack", so a heading naming
-// Slack again said the vendor twice; a sheet setting up two surfaces names
-// each, as a real subheading in the words as written.
-test("a sheet names its company group only when it holds more than one", () => {
-  const companyField = req({
-    field: "signing_secret",
-    label: "Signing secret",
-    kind: "secret",
-    connect: true,
-  });
-  const slack = { ...perSeatTool, requirements: [...perSeatTool.requirements, companyField] };
-  const one = render(
-    <SetupForm
-      sections={[
-        { name: "Slack", tool: slack },
-        { name: "SRE Lead", tool: slack, seat: "sre-lead" },
-      ]}
-      title="Slack"
-      onClose={() => {}}
-      onDone={() => {}}
-    />,
-  );
-  expect(one.baseElement.querySelector(".int-section")).toBeNull();
-  // Mutation: drop the group count from the condition and the heading is back.
-});
-
 /**
  * A tool with one checkable key and the site it is checked against.
  *
@@ -2941,41 +2572,31 @@ test("a key check posts the typed value and the form's other values, and shows t
   expect(verdict.closest(".crewlet-status")?.classList.contains("crewlet-status--wrap")).toBe(true);
 });
 
-// A SEAT'S KEY IS CHECKED AS THAT SEAT'S. A per-seat app's credential belongs
+// AN AGENT'S KEY IS CHECKED AS THAT AGENT'S: its own form's credential belongs
 // to one agent, so the engine has to be told which one to read the rest from.
-test("a key check in an agent's section names the seat", async () => {
-  const { checks } = stubCheck({ outcome: "works", summary: "Slack accepted the token." });
-  const slack: SetupToolState = {
-    ...perSeatTool,
-    seats: perSeatTool.seats?.map((seat) =>
-      seat.handle === "sre-lead"
-        ? {
-            ...seat,
-            requirements: seat.requirements.map((r) =>
-              r.field === "bot_token" ? { ...r, checkable: true } : r,
-            ),
-          }
-        : seat,
-    ),
+test("a key check in an agent's own form names the seat", async () => {
+  const { checks } = stubCheck({ outcome: "works", summary: "Pager accepted the key." });
+  const token = req({ field: "token", label: "Token", kind: "secret", checkable: true });
+  const pager: SetupToolState = {
+    ...tool,
+    requirements: [],
+    seats: [{ handle: "sre-lead", name: "SRE Lead", satisfied: false, requirements: [token] }],
   };
   render(
     <SetupForm
-      sections={[
-        { name: "Slack", tool: slack },
-        { name: "SRE Lead", tool: slack, seat: "sre-lead" },
-      ]}
-      title="Slack"
+      sections={[{ name: "SRE Lead", tool: pager, seat: "sre-lead" }]}
+      title="Pager"
       onClose={() => {}}
       onDone={() => {}}
     />,
   );
-  fireEvent.change(screen.getByLabelText("Bot token"), { target: { value: "xoxb-1" } });
+  fireEvent.change(screen.getByLabelText("Token"), { target: { value: "key-1" } });
   fireEvent.click(screen.getByRole("button", { name: "Test key" }));
-  await screen.findByText("Slack accepted the token.");
+  await screen.findByText("Pager accepted the key.");
   expect(checks).toEqual([
     {
-      path: "/setup/integrations/slack/verify",
-      body: { field: "bot_token", value: "xoxb-1", seat: "sre-lead" },
+      path: "/setup/integrations/pager/verify",
+      body: { field: "token", value: "key-1", seat: "sre-lead" },
     },
   ]);
 });
@@ -3124,7 +2745,7 @@ test("a requirement that is not checkable has no key check", () => {
 // and it belongs in the field's own help rather than nowhere.
 test("a requirement's check note is said after its More", () => {
   stubCheck({ outcome: "works", summary: "unused" });
-  const note = "Slack proves it with the first event it sends.";
+  const note = "Pager proves it with the first event it sends.";
   render(
     <SetupForm
       sections={[
@@ -3247,7 +2868,7 @@ function stepsTool(configured: boolean, finished = configured): SetupToolState {
     ...tool,
     key: "gitlab",
     configured,
-    form_complete: finished,
+    satisfied: finished,
     agents_waiting: [],
     prepare: [
       {
@@ -4194,13 +3815,12 @@ test("answering a marked field clears its error and the banner counts what is le
   expect(baseElement.textContent).not.toContain("not filled in yet");
 });
 
-/** Google Cloud before anything is saved: a key Crewlet makes first, and a live block. */
-const googleCloud: SetupToolState = {
-  key: "google_cloud",
+/** Acme Cloud before anything is saved: a key Crewlet makes first, and a live block. */
+const cloud: SetupToolState = {
+  key: "cloud",
   configured: false,
   enabled: false,
   satisfied: false,
-  form_complete: false,
   agents_waiting: [],
   inbound_path: "",
   requirements: [
@@ -4208,7 +3828,7 @@ const googleCloud: SetupToolState = {
       field: "identity_project",
       label: "Identity project ID",
       kind: "id",
-      config_path: "integrations.google_cloud.provisioning.identity_project",
+      config_path: "integrations.cloud.settings.identity_project",
       default: "crewlet-nimbus-cda2",
       connect: true,
     }),
@@ -4218,7 +3838,7 @@ const googleCloud: SetupToolState = {
       kind: "secret",
       mintable: true,
       mint_first: true,
-      config_path: "integrations.google_cloud.provisioning.federation_key",
+      config_path: "integrations.cloud.settings.federation_key",
       connect: true,
     }),
   ],
@@ -4250,8 +3870,8 @@ test.each([
   );
   render(
     <SetupForm
-      sections={[{ name: "Google Cloud", tool: googleCloud }]}
-      title="Google Cloud"
+      sections={[{ name: "Acme Cloud", tool: cloud }]}
+      title="Acme Cloud"
       onClose={() => {}}
       onDone={() => {}}
     />,
@@ -4262,10 +3882,10 @@ test.each([
   expect(callout?.textContent).toContain(said);
 });
 
-test("Google Cloud's key is made as the form opens, and its block follows the typed project", async () => {
+test("Acme Cloud's key is made as the form opens, and its block follows the typed project", async () => {
   const held: SetupToolState = {
-    ...googleCloud,
-    requirements: googleCloud.requirements.map((r) =>
+    ...cloud,
+    requirements: cloud.requirements.map((r) =>
       r.field === "federation_key"
         ? {
             ...r,
@@ -4288,7 +3908,7 @@ test("Google Cloud's key is made as the form opens, and its block follows the ty
         return engineJson(
           {
             error: "invalid_input",
-            detail: "This is not a Google Cloud project ID.",
+            detail: "This is not an Acme Cloud project ID.",
             field: "identity_project",
           },
           400,
@@ -4303,11 +3923,11 @@ test("Google Cloud's key is made as the form opens, and its block follows the ty
     return new Response(JSON.stringify({ secrets: [] }), { status: 200 });
   });
   function Page() {
-    const [tool, setTool] = useState(googleCloud);
+    const [tool, setTool] = useState(cloud);
     return (
       <SetupForm
-        sections={[{ name: "Google Cloud", tool }]}
-        title="Google Cloud"
+        sections={[{ name: "Acme Cloud", tool }]}
+        title="Acme Cloud"
         onClose={() => {}}
         onDone={() => setTool(held)}
       />
@@ -4326,7 +3946,7 @@ test("Google Cloud's key is made as the form opens, and its block follows the ty
     target: { value: "Nimbus-IDs" },
   });
   await eventually(() =>
-    expect(screen.getByText("This is not a Google Cloud project ID.")).toBeTruthy(),
+    expect(screen.getByText("This is not an Acme Cloud project ID.")).toBeTruthy(),
   );
   expect(screen.queryByText(/IDENTITY=/)).toBeNull();
 });

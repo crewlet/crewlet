@@ -21,6 +21,7 @@ func Picks(v View, f email.Filter, r Row) bool {
 		(f.Ref == "" || r.Keys.Ref == f.Ref) &&
 		(f.Address.IsZero() || r.Keys.Address == keyOf(v, ColumnAddress, f.Address.Key())) &&
 		(len(f.States) == 0 || slices.Contains(f.States, r.State)) &&
+		(len(f.Kinds) == 0 || slices.Contains(f.Kinds, r.Kind)) &&
 		(f.Before.IsZero() || r.At.Before(f.Before) || r.At.Equal(f.Before) && bytes.Compare(r.ID[:], f.BeforeID[:]) < 0)
 }
 
@@ -28,7 +29,7 @@ func Picks(v View, f email.Filter, r Row) bool {
 // that is there and empty, or a zero time of another zone, names nothing either.
 func namesNothing(f email.Filter) bool {
 	return f.ID == uuid.Nil && f.Thread == uuid.Nil && f.Agent == "" && f.Ref == "" && f.Address.IsZero() &&
-		len(f.States) == 0 && f.Before.IsZero()
+		len(f.States) == 0 && len(f.Kinds) == 0 && f.Before.IsZero()
 }
 
 // ErrNoFilter is a deletion that names nothing, which would delete everything. Whoever

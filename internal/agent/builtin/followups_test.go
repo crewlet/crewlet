@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -183,6 +184,60 @@ func TestAFollowUpIsOnTheSchedulingTurnsWorkItem(t *testing.T) {
 				t.Errorf("recorded %+v, want one follow-up on %+v", w, item)
 			}
 		})
+	}
+}
+
+// A FOLLOW-UP TAKES ALONG WHO ASKED FOR THE WORK OF ITS SCHEDULING TURN, AS THE ENGINE HAS IT. An
+// email that it writes is checked against that, and its task is the agent's own word. What others
+// said stays behind, and so does what is longer than the check is shown.
+//
+// Mutation: leave the order out, take the task for it, or take along all of a long one, which the
+// record refuses.
+func TestAFollowUpTakesTheOrderOfItsSchedulingTurnAlong(t *testing.T) {
+	t.Parallel()
+	ledger := &followUpLedger{}
+	turn := followUpTurn(t, "agent-cto")
+	run := turn.RunID
+	since := func(_ context.Context, turn string) ([]builtin.Said, error) {
+		if turn != run {
+			return nil, errors.New("the store is away")
+		}
+		return []builtin.Said{{By: []string{"founder"}, Orders: true, Question: "And if he is away?", Words: "Then Eva."}}, nil
+	}
+	tool := registered(t, builtin.Deps{FollowUps: ledger.deps(), SaidSince: since}, builtin.ScheduleFollowUpTool)
+	want := types.Asked{Order: "jane: Yes, on Monday.", Proposed: "Shall I ask Tom on Monday?"}
+	turn.Asked = types.TurnAsked{Asked: want, Others: "bo: Never.", Planned: followUpsAt, Note: "I ask Tom."}
+	long := turn.Asked
+	long.Order, long.Proposed = strings.Repeat("jane: Ask Tom. ", 1000), strings.Repeat("Shall I ask Tom? ", 1000)
+	for _, asked := range []types.TurnAsked{turn.Asked, long} {
+		turn.Asked = asked
+		if got := callAsTurn(t, tool, turn, map[string]any{"task": "ask Tom for " + strconv.Itoa(len(asked.Order)),
+			"after": "2h"}); got.Failed {
+			t.Fatalf("schedule_followup refused: %s", got.Output)
+		}
+	}
+	want.Order += "\n\nWhile the agent worked on it, founder, one of the company's people, answered its question: Then Eva."
+	want.Proposed += "\n\nAnd if he is away?"
+	w := ledger.written()
+	if len(w) != 2 || w[0].Asked != want {
+		t.Fatalf("recorded %+v, want two that take along %+v", w, want)
+	}
+	if a := w[1].Asked; !strings.HasPrefix(a.Order, "jane: Ask Tom. jane: ") || !strings.HasPrefix(a.Proposed, "Shall I ask Tom? Shall") {
+		t.Errorf("of a long order it takes along %+v", a)
+	}
+	// Of a turn that an email started it takes along what was written to its run, and nothing else: the
+	// book of emails has the rest.
+	turn.Asked, turn.ConversationKey = types.TurnAsked{}, types.EmailConversation(uuid.New())
+	if got := callAsTurn(t, tool, turn, map[string]any{"task": "answer Ben", "after": "2h"}); got.Failed {
+		t.Fatalf("schedule_followup refused: %s", got.Output)
+	}
+	want = types.Asked{Order: "While the agent worked on it, founder, one of the company's people, answered its question: Then Eva.", Proposed: "And if he is away?"}
+	if w = ledger.written(); len(w) != 3 || w[2].Asked != want {
+		t.Errorf("of a turn that an email started it takes along %+v, want %+v", w[len(w)-1].Asked, want)
+	}
+	turn.RunID = uuid.NewString()
+	if got := callAsTurn(t, tool, turn, map[string]any{"task": "ask Tom", "after": "2h"}); !got.Failed || len(ledger.written()) != 3 {
+		t.Errorf("a follow-up was scheduled though nobody can tell who asked for it: %s", got.Output)
 	}
 }
 

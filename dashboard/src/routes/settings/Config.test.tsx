@@ -64,7 +64,7 @@ const diff = {
   changes: [
     { path: "integrations.pager.settings.owner", kind: "added", to: "sre-lead" },
     { path: "integrations.jira.url", kind: "changed", from: "a", to: "b" },
-    { path: "integrations.slack", kind: "removed", from: {} },
+    { path: "integrations.jira", kind: "removed", from: {} },
   ],
   changes_total: 3,
 };
@@ -198,7 +198,7 @@ test("a change is drawn as its setting's lines, each kind said in words", async 
     "integrations.pager.settings.owner",
     "integrations.jira.url",
     "integrations.jira.url",
-    "integrations.slack",
+    "integrations.jira",
   ]);
   // AND THE VALUE OF THE SIDE EACH LINE IS: the new for an addition, the old
   // for a removal, and both halves of the change on their own lines.

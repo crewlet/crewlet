@@ -8,7 +8,6 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
-	"strconv"
 	"time"
 
 	"github.com/google/uuid"
@@ -678,8 +677,6 @@ func (s *Service) checkStep(ctx context.Context, read exec.Grant, card wire.Plan
 	switch {
 	case err != nil:
 		return wire.PlanCheck{}, err
-	case resp.Status == http.StatusTooManyRequests:
-		return wire.PlanCheck{}, &PlanThrottled{RetryAfter: retryAfter(resp)}
 	case !cards.Permitted(resp.Status):
 		return wire.PlanCheck{}, &PlanRefused{Status: resp.Status, Body: resp.Body}
 	}
@@ -691,14 +688,6 @@ func (s *Service) checkStep(ctx context.Context, read exec.Grant, card wire.Plan
 		return wire.PlanCheck{}, fmt.Errorf("assistant: the check of %s answered no outcome", step.Field)
 	}
 	return wire.PlanCheck{Outcome: answer.Outcome, Said: answer.Said, At: now}, nil
-}
-
-// retryAfter is the wait a 429 names, a second where it names none.
-func retryAfter(resp exec.Response) time.Duration {
-	if n, err := strconv.Atoi(resp.Header.Get("Retry-After")); err == nil && n > 0 {
-		return time.Duration(n) * time.Second
-	}
-	return time.Second
 }
 
 // PlanRefused is a setup read or check the route refused the person, with

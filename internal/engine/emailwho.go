@@ -245,10 +245,9 @@ func (a emailAccounts) In(ctx context.Context, seat string) (string, error) {
 	return person.ID.String(), nil
 }
 
-// At implements [emailPeople] from this server's own copy of the accounts, held to the end of
-// their log: a mail server has one, and one that is wrong rather than behind is an error.
+// At implements [emailPeople], on the rows that [emailAccounts.rowAt] says.
 func (a emailAccounts) At(ctx context.Context, address mailtext.Address) (account, seat string, err error) {
-	reader, sealer, err := a.copy(ctx)
+	sealer, err := iamdomain.NewSealer(a.engine.cipher)
 	if err != nil {
 		return "", "", err
 	}
@@ -268,11 +267,7 @@ func (a emailAccounts) At(ctx context.Context, address mailtext.Address) (accoun
 	if err != nil {
 		return "", "", err
 	}
-	end, err := a.engine.IdentityLogEnd(ctx) // BEFORE the rows, which are held to it.
-	if err != nil {
-		return "", "", err
-	}
-	row, err := reader.PersonAtAddress(ctx, blind, end)
+	row, err := a.rowAt(ctx, blind)
 	if err != nil || row.Kind != iam.KindPerson || row.Stage != iam.StageActive {
 		return "", "", err
 	}
@@ -299,6 +294,26 @@ func (a emailAccounts) At(ctx context.Context, address mailtext.Address) (accoun
 		return "", "", nil
 	}
 	return row.ID, row.Seat, nil
+}
+
+// rowAt is the row of whoever has an address that blinds so, from this server's own copy of the
+// accounts, held to the end of their log: a mail server has one, and one that is wrong rather than
+// behind is an error. AN AGENT ALSO WORKS ON A NODE THAT HAS NONE, and writes to somebody from
+// there. That one asks another node, whose rows can be a moment behind. Nothing rests on it: the
+// server that checks the email and delivers it asks its own rows again ([Engine.stillAColleague]).
+func (a emailAccounts) rowAt(ctx context.Context, blind string) (iamdomain.PersonRow, error) {
+	if a.engine.router != nil && a.engine.local == nil {
+		return a.engine.router.AnyPeople(nil).PersonAtAddress(ctx, blind)
+	}
+	reader, _, err := a.copy(ctx)
+	if err != nil {
+		return iamdomain.PersonRow{}, err
+	}
+	end, err := a.engine.IdentityLogEnd(ctx) // BEFORE the rows, which are held to it.
+	if err != nil {
+		return iamdomain.PersonRow{}, err
+	}
+	return reader.PersonAtAddress(ctx, blind, end)
 }
 
 // parsedAddress is the address somebody's account has, and false for none.

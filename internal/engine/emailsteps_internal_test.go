@@ -1442,8 +1442,8 @@ func TestTheFixedSentenceIsMadeAsItLeaves(t *testing.T) {
 		s.takes(email.WhoPerson, "ben")
 		synctest.Wait()
 		w.shared.moves("agents.example.net")
-		settings := &s.e.Company().Config.Email
-		settings.Domain, settings.Footer = "agents.example.net", "Acme Inc., 1 Example Street"
+		const footer = "Acme Inc., 1 Example Street"
+		hasEmail(s.e, func(m *config.Email) { m.Domain, m.Footer = "agents.example.net", footer })
 		w.bookPasses(25 * time.Hour)
 		if len(w.outside.messages) != 2 {
 			t.Fatalf("%d emails arrived, want a sentence for each of the two who wrote", len(w.outside.messages))
@@ -1463,7 +1463,7 @@ func TestTheFixedSentenceIsMadeAsItLeaves(t *testing.T) {
 					t.Errorf("the sentence of %s has no %q: %s", from, line, head)
 				}
 			}
-			for _, line := range []string{"I am an AI agent of Acme.", words, settings.Footer} {
+			for _, line := range []string{"I am an AI agent of Acme.", words, footer} {
 				if !strings.Contains(string(text), line) {
 					t.Errorf("the sentence of %s doesn't say %q: %s", from, line, text)
 				}

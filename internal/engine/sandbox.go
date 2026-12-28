@@ -2446,6 +2446,7 @@ func (e *Engine) persistSuspension(ctx context.Context, r *runner.Runner, turnID
 	suspension.State.Ask = tel.ask
 	suspension.State.AskProvenance = tel.askLabel
 	suspension.State.Interactions = tel.interactions
+	suspension.State.Asked = tel.asked
 	suspension.State.Deadline = tel.deadline
 	// HELD TO ITS SHARE OF THE RUN'S ROW ([sandbox.ExecuteStateBytes]): the
 	// closed rounds condensed where the state is past it — down to one count
@@ -4528,7 +4529,7 @@ type executorRun struct {
 	webDenied bool
 	// workflows is the entry's `workflows` ([sandbox.RunRequest.Workflows]).
 	workflows bool
-	// autoMode is the entry's `auto_mode` ([sandbox.RunRequest.AutoMode]).
+	// autoMode is whether the entry has auto mode on ([sandbox.RunRequest.AutoMode]).
 	autoMode bool
 
 	// logins is, by its path under the box's home, each login file the box is

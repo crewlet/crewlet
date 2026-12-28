@@ -758,7 +758,7 @@ func TestConfirmingAContestedValueSettlesIt(t *testing.T) {
 	service := atlas.MustRef(atlas.KindService, "checkout-api")
 	mustWrite(t, w[builtin.AtlasAddEntryTool], map[string]any{"kind": "service", "key": "checkout-api",
 		"name": "Checkout"})
-	reported, err := atlas.Says(service, atlas.FactName, "Checkout API", atlas.IntegrationSource("google_cloud"),
+	reported, err := atlas.Says(service, atlas.FactName, "Checkout API", atlas.IntegrationSource("cloud"),
 		atlasWriteAt.Add(time.Hour))
 	if err != nil {
 		t.Fatal(err)

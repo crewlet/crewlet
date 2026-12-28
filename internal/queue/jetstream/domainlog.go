@@ -295,12 +295,9 @@ func (l *DomainLog) newest(ctx context.Context, subject string) (seq uint64, fou
 	// THE WHOLE RECORD COMES BACK for its sequence, so the asks past an election's
 	// are spaced by what the largest takes to handle ([jsprovision.Timing.Easing]).
 	timing := l.q.provisioning().Easing(jsapi.Handling(l.largest))
-	msg, err := jsprovision.ReadWith(ctx, timing,
-		func(ctx context.Context) (*jetstream.RawStreamMsg, error) {
-			return l.stream.GetLastMsgForSubject(ctx, subject)
-		}, nil)
+	msg, err := l.leader.Read(ctx, server.JSApiMsgGetRequest{LastFor: subject}, timing)
 	switch {
-	case errors.Is(err, jetstream.ErrMsgNotFound):
+	case errors.Is(err, jsapi.ErrNoMessage):
 		return 0, false, nil
 	case err != nil:
 		return 0, false, err
@@ -399,16 +396,11 @@ func (l *DomainLog) At(ctx context.Context, seq uint64) (subject string,
 	timing := l.leader.Timed(l.q.provisioning(), bytes, l.q.link.pace)
 	ctx, cancel := timing.Ceiling(ctx, timing.Lookup)
 	defer cancel()
-	msg, err := jsprovision.ReadWith(ctx, timing,
-		func(ctx context.Context) (*jetstream.RawStreamMsg, error) {
-			return l.stream.GetMsg(ctx, seq)
-		}, nil)
-	if errors.Is(err, jetstream.ErrMsgNotFound) {
-		held, heldErr := unfound(ctx)
-		if errors.Is(heldErr, jsapi.ErrNoMessage) {
+	msg, err := l.leader.Read(ctx, server.JSApiMsgGetRequest{Seq: seq}, timing)
+	if errors.Is(err, jsapi.ErrNoMessage) {
+		if msg, err = unfound(ctx); errors.Is(err, jsapi.ErrNoMessage) {
 			return "", nil, time.Time{}, false, nil
 		}
-		msg, err = &jetstream.RawStreamMsg{Subject: held.Subject, Data: held.Data, Time: held.Time}, heldErr
 	}
 	if err != nil {
 		return "", nil, time.Time{}, false,

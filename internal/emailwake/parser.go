@@ -39,6 +39,11 @@ const (
 	originalField = "email_original"
 	taskField     = "email_task"
 	unreadField   = "email_unread"
+
+	begunField        = "email_begun"
+	begunSubjectField = "email_begun_subject"
+	begunTextField    = "email_begun_text"
+	begunOrderField   = "email_begun_order"
 )
 
 // Parser turns one request into the wake of the agent it names. Where the company has no
@@ -147,6 +152,7 @@ func (r Request) metadata() map[string]string {
 	for key, value := range map[string]string{
 		whyField: string(r.Why), addressField: r.Address, nameField: r.Name, seatField: r.Seat,
 		accountField: r.Account, proofField: r.Proof, originalField: r.Original, taskField: r.Task,
+		begunSubjectField: r.Begun.Subject, begunTextField: r.Begun.Text, begunOrderField: r.Begun.Order,
 	} {
 		if value != "" {
 			out[key] = value
@@ -163,6 +169,9 @@ func (r Request) metadata() map[string]string {
 	}
 	if !r.AnswerBy.IsZero() {
 		out[answerByField] = r.AnswerBy.UTC().Format(time.RFC3339)
+	}
+	if !r.Begun.At.IsZero() {
+		out[begunField] = r.Begun.At.UTC().Format(time.RFC3339)
 	}
 	return out
 }

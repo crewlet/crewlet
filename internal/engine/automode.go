@@ -19,7 +19,7 @@ import (
 // asked of the seat once and for all ([standingJob]).
 
 // launchAutoMode is what the run of turn in seat is started with where the entry it runs on
-// sets auto_mode (on), nil for any other.
+// has auto mode on, nil for any other.
 func (e *Engine) launchAutoMode(on bool, o *org.Organization, seat *org.Role, turn *turnctx.Turn) *sandbox.AutoMode {
 	if !on {
 		return nil

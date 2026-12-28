@@ -19,9 +19,9 @@ afterEach(() => {
 });
 
 /** One app that works, so that the home has something to call good. */
-const SLACK = {
-  key: "slack",
-  name: "Slack",
+const SSH = {
+  key: "ssh",
+  name: "SSH",
   configured: true,
   provisions: true,
   reconcile: {
@@ -103,7 +103,7 @@ describe("while how email stands isn't known", () => {
   const good = () => screen.queryByText(/^All good/);
 
   test("a question that fails is said, with the way to its page and the stop there", async () => {
-    await at("", refused, [SLACK]);
+    await at("", refused, [SSH]);
     const look = (await screen.findByText("Needs a look")).closest("section")!;
     expect(look.textContent).toContain("How agents’ email stands can’t be read now");
     expect(within(look).getByRole("link", { name: "Open Email" })).toBeTruthy();
@@ -117,7 +117,7 @@ describe("while how email stands isn't known", () => {
   test("nothing is called good, or empty, before the first answer", async () => {
     let answer: (status: EmailStatusAnswer) => void = () => {};
     const pending = () => new Promise((resolve) => (answer = resolve));
-    await at("", pending, [SLACK]);
+    await at("", pending, [SSH]);
     expect(await screen.findByText("In use")).toBeTruthy();
     expect(good()).toBeNull();
     expect(inList(/^Email/)).toBeNull();
@@ -132,7 +132,7 @@ describe("while how email stands isn't known", () => {
 
   test("an older answer stays, and is no reason to say that nothing waits", async () => {
     let asked = 0;
-    await at("", () => (asked++ === 0 ? OPEN : refused()), [SLACK]);
+    await at("", () => (asked++ === 0 ? OPEN : refused()), [SSH]);
     expect(await screen.findByText(/^All good/)).toBeTruthy();
     await act(async () => void document.dispatchEvent(new Event("visibilitychange")));
     expect(await screen.findByText("How agents’ email stands can’t be read now")).toBeTruthy();

@@ -108,6 +108,10 @@ func (e *Engine) equip(ctx context.Context, c *Company) error {
 	// AND THE SEAT'S OWN SESSIONS, which its executor lists and reads back,
 	// where this epoch keeps them — see [Engine.sessionDeps].
 	deps.Sessions = e.sessionDeps(c)
+	// AND WHAT WAS WRITTEN TO A RUN SINCE IT BEGAN, off its record.
+	deps.SaidSince = func(ctx context.Context, turn string) ([]builtin.Said, error) {
+		return e.runSteers.said(ctx, turn, e.leads)
+	}
 	// AND ITS OWN FOLLOW-UPS, on the company's clock (ADR-0212).
 	deps.FollowUps = FollowUpToolDeps(e)
 	// AND ITS OWN EMAIL, where this epoch has email on: see [Engine.emailToolDeps].

@@ -486,7 +486,7 @@ func (t *arriving) of(agent string) Row {
 		r.ID = arrivalID(t.l.Now, t.print, agent)
 	}
 	r.Agent, r.Kind, r.At = agent, t.a.Kind, t.l.Now
-	r.Subject = textcut.Within(t.a.Subject, maxSubject)
+	r.Subject = textcut.Within(t.a.Subject, mailtext.MaxSubject)
 	r.SPF, r.New = r.SPF || t.a.SPF, t.isNew // whoever sends a copy on takes nothing back
 	r.Keys.Agent, r.Keys.Same, r.Keys.Word = agent, t.sameKey, t.wordKey
 	t.party(&r, t.a.Writer)

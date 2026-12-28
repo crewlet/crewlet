@@ -11,6 +11,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/email"
 	"github.com/crewlet/crewlet/internal/email/book"
+	"github.com/crewlet/crewlet/internal/email/mailtext"
 )
 
 // answerCases are about the promise of an answer: what ends it, and what an agent may
@@ -513,7 +514,7 @@ func anEmailGoesToWhomItWasWritten(w *world) {
 	german, french := outsider("sales+de@far.example"), outsider("sales+fr@far.example")
 	first := w.written(to(german, "Prices"))
 	w.check(first, email.WordRewriteUnsourced)
-	if s := w.write(to(french, "Prices")); s.State != "" || s.Room.Limit != book.LimitUnanswered {
+	if s := w.write(to(french, "Prices")); s.State != "" || s.Room.Limit != book.LimitUnsent {
 		w.Errorf("a first email to another address of whom one waits for: %s", words(s))
 	}
 	if m := w.message(first); m.State != email.StateRewrite || m.Party.Address != german.Address {
@@ -541,6 +542,10 @@ func anEmailGoesToWhomItWasWritten(w *world) {
 	w.is(old, email.StateRewrite)
 	if got := w.written(to(ada, "The plan")); got != old {
 		w.Error("the other words that its check asked for are another email")
+	}
+	// And under the subject that it leaves with: a cut one would hide the end of it from its check.
+	if s, err := w.book.Write(w.Context(), to(ada, strings.Repeat("s", mailtext.MaxSubject+1))); err == nil {
+		w.Errorf("an email whose subject is too long to be kept: %s", words(s))
 	}
 }
 

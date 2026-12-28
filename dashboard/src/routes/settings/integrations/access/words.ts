@@ -1,4 +1,4 @@
-import type { AccessOptions } from "~/contract/access.ts";
+import type { AccessIdentityMode, AccessOptions } from "~/contract/access.ts";
 import type { DocSection } from "../docs.ts";
 
 /**
@@ -20,8 +20,6 @@ export interface LaneWords {
   name: string;
   /** What the details call the access a seat holds there, in the vendor's word. */
   access: string;
-  /** The access every seat holds where the vendor offers no choice (Slack's bot token scopes). */
-  fixed?: string;
   /** What a seat that is off and has no account reads as, after "Off.". */
   turnOn: string;
   /** What turning a seat off does there, said in the review. */
@@ -41,10 +39,6 @@ export interface LaneWords {
     empty: string;
     none?: string;
     noneLink?: DocSection & { label: string };
-    /** Where the picker's entries come from, said under its list. */
-    listed?: string;
-    /** What a typed entry must be, said where the text typed is not one (the shape is the engine's). */
-    typedHint?: string;
   };
   /** The tool a seat uses its credential through, in a few words. */
   tool: string;
@@ -58,8 +52,6 @@ export interface LaneWords {
    * where the CLI they serve has to come with the box image.
    */
   boxNote?: string;
-  /** Where a person approves a seat's install at the vendor through a fresh link, its button label. */
-  install?: string;
 }
 
 /** What a credential the account still holds besides the sealed one is called: one of them, and several. */
@@ -101,19 +93,6 @@ export const LANE_WORDS: Record<string, LaneWords> = {
       "Crewlet mints a new API token for the service account and revokes the old one, for Jira and Confluence alike.",
     scope: { noun: "Spaces", singular: "space", empty: "No space" },
     tool: "Crewlet's own Confluence tools",
-  },
-  slack: {
-    name: "Slack",
-    access: "Scopes",
-    fixed: "The bot token scopes every agent's app holds",
-    turnOn: "Turning it on creates its Slack app, and a person approves the install in Slack.",
-    off: "Crewlet revokes the app's bot token, so the agent stops reading and posting. The app stays in your workspace, and turning it back on needs a person to approve the install.",
-    remove:
-      "Slack has no API to delete an app, so a person deletes it at Slack under Basic Information.",
-    rotate:
-      "Crewlet revokes the app's bot token. The agent stays off Slack until a person approves the install again.",
-    tool: "Slack MCP server, one per agent",
-    install: "Install in Slack",
   },
   google_cloud: {
     name: "Google Cloud",
@@ -181,160 +160,6 @@ export const LANE_WORDS: Record<string, LaneWords> = {
     tool: "meta_ads tools, built in",
     issued: "never: Crewlet makes every call",
   },
-  google_analytics: {
-    name: "Google Analytics",
-    access: "Level on its properties",
-    turnOn:
-      "Turning it on gives the agent its own Google identity, if it has none, and lets it reach the chosen properties at the chosen level. Add the identity's email to each property in Google Analytics at the role its level needs.",
-    off: "Crewlet stops minting the agent's tokens at once, and turns its Google identity off once no other Google growth product is on for it. Its roles in Google Analytics stay, so turning it back on restores them.",
-    remove:
-      "There is nothing to remove here: the agent's Google identity is kept off with its roles.",
-    rotate:
-      "Crewlet mints the agent's tokens for an hour at a time, so there is nothing to rotate.",
-    scope: {
-      noun: "Properties",
-      singular: "property",
-      listed: "What Crewlet's company reader sees in Google Analytics, by account.",
-      typedHint: "A property ID is its digits, under Admin, Property details",
-      empty: "No property",
-      none: "No properties are listed yet",
-      noneLink: {
-        label: "Connecting Crewlet",
-        doc: "google-analytics",
-        anchor: "connecting-crewlet",
-      },
-    },
-    tool: "google_analytics tools, built in",
-    issued: "an hour",
-  },
-  admob: {
-    name: "AdMob",
-    access: "Level on its publisher accounts",
-    turnOn:
-      "Turning it on lets the agent reach the chosen publisher accounts at the chosen level, through the company's Google sign-in. Nothing is made at Google.",
-    off: "Crewlet refuses the agent's AdMob calls at once. The company's sign-in stays for the other agents.",
-    remove: "There is nothing to remove here: the agent holds no account or token at Google.",
-    rotate:
-      "The agent holds no credential: Crewlet renews the company's sign-in, so there is nothing to rotate.",
-    scope: {
-      noun: "Accounts",
-      singular: "account",
-      listed: "What the company's Google sign-in reaches in AdMob.",
-      typedHint: "A publisher ID is pub- and 16 digits",
-      empty: "No account",
-      none: "No publisher accounts are listed yet",
-      noneLink: {
-        label: "Connecting Crewlet",
-        doc: "admob",
-        anchor: "connecting-crewlet",
-      },
-    },
-    tool: "admob tools, built in",
-    issued: "never: Crewlet makes every call",
-  },
-  adsense: {
-    name: "AdSense",
-    access: "Level on its publisher accounts",
-    turnOn:
-      "Turning it on lets the agent reach the chosen publisher accounts at the chosen level, through the company's Google sign-in. Nothing is made at Google.",
-    off: "Crewlet refuses the agent's AdSense calls at once. The company's sign-in stays for the other agents.",
-    remove: "There is nothing to remove here: the agent holds no account or token at Google.",
-    rotate:
-      "The agent holds no credential: Crewlet renews the company's sign-in, so there is nothing to rotate.",
-    scope: {
-      noun: "Accounts",
-      singular: "account",
-      listed: "What the company's Google sign-in reaches in AdSense.",
-      typedHint: "A publisher ID is pub- and 16 digits",
-      empty: "No account",
-      none: "No publisher accounts are listed yet",
-      noneLink: {
-        label: "Connecting Crewlet",
-        doc: "adsense",
-        anchor: "connecting-crewlet",
-      },
-    },
-    tool: "adsense tools, built in",
-    issued: "never: Crewlet makes every call",
-  },
-  google_ads: {
-    name: "Google Ads",
-    access: "Level on its accounts",
-    turnOn:
-      "Turning it on gives the agent its own Google identity, if it has none, and lets it reach the chosen accounts at the chosen level. Add the identity's email to each account in Google Ads at the access level its level needs.",
-    off: "Crewlet stops minting the agent's tokens at once, and turns its Google identity off once no other Google growth product is on for it. Its access in Google Ads stays, so turning it back on restores it.",
-    remove:
-      "There is nothing to remove here: the agent's Google identity is kept off with its access.",
-    rotate:
-      "Crewlet mints the agent's tokens for an hour at a time, so there is nothing to rotate.",
-    scope: {
-      noun: "Accounts",
-      singular: "account",
-      listed: "What Crewlet's company reader sees in Google Ads, under each manager account.",
-      typedHint: "A customer ID is its ten digits, without dashes",
-      empty: "No account",
-      none: "No accounts are listed yet",
-      noneLink: {
-        label: "Connecting Crewlet",
-        doc: "google-ads",
-        anchor: "connecting-crewlet",
-      },
-    },
-    tool: "google_ads tools, built in",
-    issued: "an hour",
-  },
-  search_console: {
-    name: "Search Console",
-    access: "Level on its sites",
-    turnOn:
-      "Turning it on gives the agent its own Google identity, if it has none, and lets it reach the chosen sites at the chosen level. Add the identity's email to each property in Search Console at the permission its level needs.",
-    off: "Crewlet stops minting the agent's tokens at once, and turns its Google identity off once no other Google growth product is on for it. Its permissions in Search Console stay, so turning it back on restores them.",
-    remove:
-      "There is nothing to remove here: the agent's Google identity is kept off with its permissions.",
-    rotate:
-      "Crewlet mints the agent's tokens for an hour at a time, so there is nothing to rotate.",
-    scope: {
-      noun: "Sites",
-      singular: "site",
-      listed: "What Crewlet's company reader sees in Search Console.",
-      typedHint: "A property is sc-domain: and a domain, or a URL prefix ending in a slash",
-      empty: "No site",
-      none: "No sites are listed yet",
-      noneLink: {
-        label: "Connecting Crewlet",
-        doc: "google-search-console",
-        anchor: "connecting-crewlet",
-      },
-    },
-    tool: "search_console tools, built in",
-    issued: "an hour",
-  },
-  google_play: {
-    name: "Google Play",
-    access: "Level on its apps",
-    turnOn:
-      "Turning it on gives the agent its own Google identity, if it has none, and lets it reach the chosen apps at the chosen level. Invite the identity's email in Play Console with the app permissions its level needs.",
-    off: "Crewlet stops minting the agent's tokens at once, and turns its Google identity off once no other Google growth product is on for it. Its permissions in Play Console stay, so turning it back on restores it.",
-    remove:
-      "There is nothing to remove here: the agent's Google identity is kept off with its permissions.",
-    rotate:
-      "Crewlet mints the agent's tokens for an hour at a time, so there is nothing to rotate.",
-    scope: {
-      noun: "Apps",
-      singular: "app",
-      listed: "What Crewlet's company reader sees in Play Console.",
-      typedHint: "An app is its package name, such as com.example.app",
-      empty: "No app",
-      none: "No apps are listed yet",
-      noneLink: {
-        label: "Connecting Crewlet",
-        doc: "google-play",
-        anchor: "connecting-crewlet",
-      },
-    },
-    tool: "google_play tools, built in",
-    issued: "an hour",
-  },
 };
 
 /** What is said where an installed module's own program makes the agent's account. */
@@ -370,6 +195,12 @@ export function laneWords(
     },
   };
 }
+
+/** Whose account an agent works with, as the choice names each. */
+export const IDENTITY_NAMES: Record<AccessIdentityMode, string> = {
+  own: "Its own account",
+  company: "The company's account",
+};
 
 /** What each level of a permission is called. */
 export const PERMISSION_LEVEL_NAMES = {

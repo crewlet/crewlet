@@ -36,14 +36,8 @@ func listingCompany() *config.Company {
 		Integrations: config.Integrations{
 			SSH: &config.SSH{Enabled: true, Hosts: []config.SSHHost{{ID: "api-1"}},
 				Provisioning: &config.SSHProvisioning{CertificateAuthority: "${SSH_CA}"}},
-			GoogleCloud:     &config.GoogleCloud{Enabled: true, Provisioning: &config.GoogleCloudProvisioning{IdentityProject: "acme-identity"}},
-			MetaAds:         &config.MetaAds{Enabled: true, AdAccounts: []string{"act_1234"}},
-			AdSense:         &config.AdSense{Enabled: true, Accounts: []string{"pub-1234567890123456"}},
-			AdMob:           &config.AdMob{Enabled: true, Accounts: []string{"pub-6543210987654321"}},
-			GoogleAnalytics: &config.GoogleAnalytics{Enabled: true, Properties: []string{"123456789"}},
-			GoogleAds:       &config.GoogleAds{Enabled: true, Customers: []config.GoogleAdsCustomer{{ID: "1234567890"}}},
-			GooglePlay:      &config.GooglePlay{Enabled: true, Apps: []string{"com.example.app"}},
-			SearchConsole:   &config.SearchConsole{Enabled: true, Sites: []string{"sc-domain:example.com"}},
+			GoogleCloud: &config.GoogleCloud{Enabled: true, Provisioning: &config.GoogleCloudProvisioning{IdentityProject: "acme-identity"}},
+			MetaAds:     &config.MetaAds{Enabled: true, AdAccounts: []string{"act_1234"}},
 		},
 		Roles: []config.Role{{Name: "SRE", Handle: "sre", Project: "ENG", Space: "OPS"}},
 	}
@@ -53,9 +47,7 @@ func listingCompany() *config.Company {
 // reach the document writes reaches whatever its vendor accepts.
 func openCompany() *config.Company {
 	c := listingCompany()
-	i := &c.Integrations
-	i.MetaAds.AdAccounts, i.AdSense.Accounts, i.AdMob.Accounts, i.GoogleAnalytics.Properties = nil, nil, nil, nil
-	i.GoogleAds.Customers, i.GooglePlay.Apps, i.SearchConsole.Sites = nil, nil, nil
+	c.Integrations.MetaAds.AdAccounts = nil
 	c.Roles = []config.Role{{Name: "SRE", Handle: "sre"}}
 	return c
 }

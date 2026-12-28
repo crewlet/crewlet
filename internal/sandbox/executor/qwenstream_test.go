@@ -3,6 +3,7 @@ package executor_test
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -32,6 +33,69 @@ func qwenFixture(t *testing.T, release, name string) []byte {
 		t.Fatal(err)
 	}
 	return raw
+}
+
+// A QWEN RUN'S RECORDED TURN AFTER THE ENGINE'S END LEAVES ITS ANSWER ALONE
+// (acp-notice-refused.jsonl, where Qwen Code tells the main agent of its sub-agent's
+// end in a turn of its own, and answers a prompt of the client's): its words and its
+// calls touch no answer the run has, and they answer a run that had said nothing. A
+// turn that takes a person's note answers that, and so does one of a prompt of the run's
+// own, here the engine's note it had sent as the end was said.
+//
+// Mutations, each red: take the turn's words, or its call for the answer's end; go by a
+// notice's name alone; leave the turn out whatever went into it, or where the run had
+// said nothing; leave out a turn the run asked for.
+func TestAQwenRunsRecordedTurnAfterTheEnginesEndLeavesItsAnswerAlone(t *testing.T) {
+	t.Parallel()
+	const turnID = "notificationa5ba3ed1-b962-4496-aad8-f7a851005000"
+	var brief, prompt, notice []string
+	asked, prompted := false, false // for a turn on the sub-agent's end, which this run refused until its prompt
+	for _, line := range strings.Split(strings.TrimSpace(string(qwenFixture(t, "0.28.4", "acp-notice-refused.jsonl"))), "\n") {
+		asked = asked || strings.Contains(line, `"method":"_qwencode/start_turn"`)
+		prompted = prompted || strings.Contains(line, "HOLDNOTE-1 a client prompt")
+		switch {
+		case !strings.Contains(line, `"method":"session/update"`):
+		case strings.Contains(line, turnID):
+			notice = append(notice, line)
+		case prompted:
+			prompt = append(prompt, line)
+		case !asked:
+			brief = append(brief, line)
+		}
+	}
+	const (
+		end  = `{"type":"crewlet_qwen_engine_end"}`
+		note = `{"type":"crewlet_qwen_note","id":"n-1","message":"ship it"}`
+		said = `{"type":"crewlet_qwen_said","number":1,"message":"What becomes of it?"}`
+		call = `{"jsonrpc":"2.0","method":"session/update","params":{"update":{"sessionUpdate":"tool_call","toolCallId":"call_x",` +
+			`"title":"Shell","_meta":{"toolName":"run_shell_command"}}}}`
+	)
+	named := func(id string) []string {
+		var out []string
+		for _, line := range notice {
+			out = append(out, strings.ReplaceAll(line, turnID, id))
+		}
+		return out
+	}
+	silent := slices.DeleteFunc(slices.Clone(brief), func(l string) bool { return strings.Contains(l, `"text":"MAIN-DONE"`) })
+	for _, tc := range []struct {
+		name   string
+		stream [][]string
+		want   string
+	}{
+		{"as recorded", [][]string{brief, notice}, "NOTIFY-HEARD"},
+		{"ended by the engine", [][]string{brief, {end}, notice}, "MAIN-DONE"},
+		{"a call in that turn", [][]string{brief, {end}, notice[:2], {call}, notice[2:]}, "MAIN-DONE"},
+		{"a cron job's fire", [][]string{brief, {end}, named("cron1798483444122")}, "MAIN-DONE"},
+		{"nothing said before", [][]string{silent, {end}, notice}, "NOTIFY-HEARD"},
+		{"a person's note in that turn", [][]string{brief, {end}, notice[:2], {note}, notice[2:]}, "NOTIFY-HEARD"},
+		{"the engine's note, sent before", [][]string{brief, {said, end}, prompt}, "NOTE-1-HEARD"},
+	} {
+		stream := append(slices.Concat(tc.stream...), `{"type":"crewlet_qwen_end","stop_reason":"end_turn","brief_reason":"end_turn"}`)
+		if res := (executor.QwenCode{}).Parse([]byte(strings.Join(stream, "\n"))); res.Text != tc.want || !res.Success {
+			t.Errorf("%s: the run answers %q, success %v (%s); want %q", tc.name, res.Text, res.Success, res.Error, tc.want)
+		}
+	}
 }
 
 // A QWEN RUN'S ANSWER IS ITS LAST REPLY, AND ITS TRANSCRIPT SHOWS EACH CALL

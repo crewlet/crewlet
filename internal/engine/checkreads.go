@@ -13,15 +13,14 @@ import (
 	"github.com/crewlet/crewlet/internal/atlasdomain"
 	"github.com/crewlet/crewlet/internal/check"
 	"github.com/crewlet/crewlet/internal/check/reads"
-	"github.com/crewlet/crewlet/internal/googleplay"
 	"github.com/crewlet/crewlet/internal/module/connection"
 	"github.com/crewlet/crewlet/internal/statelog"
 )
 
-// checkReads is the one constructor of a check's reads, for a plan as the
-// person ([reads.Person]) and a watch as its seat, one atlas read shared per
-// returned func; held asks each prober whether it holds each probe.
-func (e *Engine) checkReads() func(ctx context.Context, seat string, held bool) (reads.Reads, error) {
+// checkReads is the one constructor of a check's reads, for a plan and for a
+// watch, one atlas read shared per returned func; held asks each prober whether
+// it holds each probe.
+func (e *Engine) checkReads() func(ctx context.Context, held bool) (reads.Reads, error) {
 	c, env, deps := e.runningConfig(), e.resolver(), e.checkReadDeps()
 	read := deps.Atlas
 	var once sync.Once
@@ -31,38 +30,32 @@ func (e *Engine) checkReads() func(ctx context.Context, seat string, held bool) 
 		once.Do(func() { atlasHeld, atlasErr = read(ctx) })
 		return atlasHeld, atlasErr
 	}
-	return func(ctx context.Context, seat string, held bool) (reads.Reads, error) {
+	return func(ctx context.Context, held bool) (reads.Reads, error) {
 		if held {
-			return reads.For(ctx, c, env, seat, deps)
+			return reads.For(ctx, c, env, deps)
 		}
-		return reads.ForRuns(ctx, c, env, seat, deps)
+		return reads.ForRuns(ctx, c, env, deps)
 	}
 }
 
-// AssistantCheckReads is what a plan's checks read with as the person, built
-// by the constructor a watch's are.
+// AssistantCheckReads is what a plan's checks read with, built by the
+// constructor a watch's are.
 func AssistantCheckReads(e *Engine) assistant.CheckReads {
 	return func(ctx context.Context, held bool) (check.Bounds, map[string]check.Prober, error) {
-		r, err := e.checkReads()(ctx, reads.Person, held)
+		r, err := e.checkReads()(ctx, held)
 		return r.Bounds, r.Probers, err
 	}
 }
 
-// watchRunReads is a tick's reads per seat, one atlas read every seat shares.
-func (e *Engine) watchRunReads() func(ctx context.Context, seat string) (reads.Reads, error) {
+// watchRunReads is a tick's reads, one atlas read every watch shares.
+func (e *Engine) watchRunReads() func(ctx context.Context) (reads.Reads, error) {
 	build := e.checkReads()
-	return func(ctx context.Context, seat string) (reads.Reads, error) { return build(ctx, seat, false) }
+	return func(ctx context.Context) (reads.Reads, error) { return build(ctx, false) }
 }
 
 // checkReadDeps is what this node hands a check's reads.
 func (e *Engine) checkReadDeps() reads.Deps {
-	var play *googleplay.Product
-	for _, p := range e.growthProducts() {
-		if gp, ok := p.(*googleplay.Product); ok {
-			play = gp
-		}
-	}
-	return reads.Deps{GooglePlay: play, Atlas: e.checkAtlas, Connections: e.connectionChecks}
+	return reads.Deps{Atlas: e.checkAtlas, Connections: e.connectionChecks}
 }
 
 // connectionChecks is what each of the company's connections lets a check look

@@ -237,17 +237,10 @@ export interface IntegrationRow {
  * its own body cannot account for.
  */
 export const INTEGRATION_TOOLS = {
-  slack: ["slack"],
   atlassian: ["atlassian", "confluence", "jira", "forge"],
   google_cloud: ["google_cloud"],
   ssh: ["ssh"],
   meta_ads: ["meta_ads"],
-  google_analytics: ["google_analytics"],
-  admob: ["admob"],
-  adsense: ["adsense"],
-  google_ads: ["google_ads"],
-  search_console: ["search_console"],
-  google_play: ["google_play"],
 } as const;
 
 /**
@@ -256,17 +249,10 @@ export const INTEGRATION_TOOLS = {
  * place named off its own page (an Ask Crewlet card) reads its name, not its key.
  */
 export const INTEGRATION_TOOL_NAMES: Record<keyof typeof INTEGRATION_TOOLS, string> = {
-  slack: "Slack",
   atlassian: "Atlassian",
   google_cloud: "Google Cloud",
   ssh: "SSH",
   meta_ads: "Meta Ads Manager",
-  google_analytics: "Google Analytics",
-  admob: "AdMob",
-  adsense: "AdSense",
-  google_ads: "Google Ads",
-  search_console: "Search Console",
-  google_play: "Google Play",
 };
 
 /**

@@ -419,16 +419,22 @@ type Body struct {
 	// Text is the copy the agent read of an email that came in, and the agent's own
 	// words in one that goes out.
 	Text string `untrusted:"fence"`
-	// Order is who asked for an email that goes out, and for what.
-	Order   string `untrusted:"fence"`
-	Sources []Source
+	// Order is who asked for an email that goes out, and for what. NONE OF IT IS AN OUTSIDER'S:
+	// what whoever asked only quoted or forwarded is in Forwarded, which its check compares the
+	// email with and never reads.
+	Order     string `untrusted:"fence"`
+	Forwarded string `untrusted:"fence"`
+	// Proposed is what the agent itself had said to whoever asked before they did, such as the email
+	// that a "Yes, send it" is about. It bears out nothing but what Order agrees to.
+	Proposed string `untrusted:"fence"`
+	Sources  []Source
 	// Bytes is the finished email that goes out, before it is signed.
 	Bytes []byte
 }
 
 // Size is how many bytes b has, as room is kept for them.
 func (b Body) Size() int64 {
-	n := len(b.Text) + len(b.Order) + len(b.Bytes)
+	n := len(b.Text) + len(b.Order) + len(b.Forwarded) + len(b.Proposed) + len(b.Bytes)
 	for _, s := range b.Sources {
 		n += len(s.Tool) + len(s.Text)
 	}
@@ -535,6 +541,7 @@ type Filter struct {
 	Ref     string
 	Address mailtext.Address
 	States  []State
+	Kinds   []Kind
 	// Before leaves out what came or was written at that moment or later. With BeforeID it is
 	// a place in a list: of the emails of that very moment, those behind the one with this id
 	// stay. The next page of a list is what is behind the last email of this one, and an
