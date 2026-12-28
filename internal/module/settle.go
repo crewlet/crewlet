@@ -52,6 +52,10 @@ type spot struct {
 	// value for it, so an option may lack one of the others' further values.
 	optional bool
 
+	// rests says that an option may lack one of the others' further values here too, since
+	// what it stands in is then never used: [reader.settleOutgoing] holds that.
+	rests bool
+
 	// alone says the same of a template that is this place and nothing else.
 	alone bool
 
@@ -414,7 +418,7 @@ func (r *reader) settleUse(u use, values map[half]map[string]*held) {
 	if v == nil && u.spot.shown && u.spot.half == agentHalf && scope == agentHalf.String() && slices.Contains(r.levelPlaces, name) {
 		return
 	}
-	if v == nil || isFurther && !v.hasFurther(further, u.spot.optional) {
+	if v == nil || isFurther && !v.hasFurther(further, u.spot.optional || u.spot.rests) {
 		u.at.fail("names {%s}, which nothing here fills%s", u.place, known(u, values))
 		return
 	}
@@ -601,6 +605,9 @@ func (r *reader) settleOutgoing(d *Definition, perAgent map[string]bool) {
 			if names := d.Auths[i].HostLabels(); len(names) > 0 {
 				o.at.fail("goes out as %q, which signs for {%s.%s}: a program chooses that, and this request's address is the file's", o.as, hostLabel, names[0])
 			}
+			if place := d.lacks(d.Auths[i].SigV4); place != "" && !strings.Contains(o.host, "{"+place+"}") {
+				o.at.fail("goes out as %q, which signs for {%s}, and not every option has one: only a request whose host names that too does", o.as, place)
+			}
 			o.settleBody(d.Auths[i])
 		}
 	}
@@ -618,6 +625,21 @@ func (r *reader) settleOutgoing(d *Definition, perAgent map[string]bool) {
 				"name fewer choices in it", maxComesTo)
 		}
 	}
+}
+
+// lacks is the further value of a choice that s signs for and that not every option has.
+func (d *Definition) lacks(s *SigV4) string {
+	if s == nil {
+		return ""
+	}
+	for _, place := range s.Region.Places() {
+		further, isFurther := strings.CutPrefix(place, valuePlace(place)+".")
+		if of, _ := d.Find(place); isFurther && of != nil && of.Kind == SettingChoice &&
+			slices.ContainsFunc(of.Options, func(o Option) bool { _, has := o.with(further); return !has }) {
+			return place
+		}
+	}
+	return ""
 }
 
 // maxComesTo is the most hosts one entry may come to as its choices are

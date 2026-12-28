@@ -607,7 +607,7 @@ func (a at) auth(name string) Auth {
 func (a at) sigv4(s spot) *SigV4 {
 	var out SigV4
 	open, left := s, s
-	open.secrets, open.hosted, left.alone = false, true, true
+	open.secrets, open.hosted, open.rests, left.alone = false, true, true, true
 	a.object(keys{
 		"service": func(v at) {
 			out.Service = v.template(maxLabel, spot{half: s.half, hosted: true})

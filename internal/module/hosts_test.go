@@ -88,3 +88,22 @@ func TestAHostWithAPartToChooseIsHeldToItsRules(t *testing.T) {
 		}
 	}
 }
+
+// WHAT SOME ANSWERS HAVE NO VALUE FOR IS SIGNED FOR ONLY WHERE THE REQUEST ISN'T THERE EITHER,
+// so that no module works for one company and fails for the next.
+func TestASignatureRestsOnWhatItsRequestsHostDoes(t *testing.T) {
+	t.Parallel()
+	replace := []string{
+		"with: {tools: eu-1, end: cloud.example.us}", "with: {end: cloud.example.us}",
+		`cloud.example/mcp", meta:`, `cloud.example/mcp", as: tools, meta:`,
+		"  anywhere:\n", "  tools:\n    sigv4: {service: tools, region: \"{company.region.tools}\", key_id: \"{agent.broker.id}\", secret: \"{agent.broker.key}\"}\n  anywhere:\n",
+	}
+	if _, err := cloud(t, replace...); err != nil {
+		t.Errorf("a server that is not there says %v", err)
+	}
+	const tool = `get: "https://api.{company.region}.cloud.example/servers"`
+	want := "goes out as \"tools\", which signs for {company.region.tools}, and not every option has one"
+	if _, err := cloud(t, append(replace, tool, tool+"\n    as: tools")...); err == nil || !strings.Contains(err.Error(), want) {
+		t.Errorf("a request that is always there says %v, want %q", err, want)
+	}
+}
