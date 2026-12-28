@@ -193,15 +193,19 @@ func (in ReanchorInputs) mayServe() (may mayServe) {
 	return may
 }
 
-// mayServeFirst is the refusal over [ReanchorInputs.mayServe], which the force flag accepts, "" for none.
+// mayServeFirst is the refusal over [ReanchorInputs.mayServe], which the force flag accepts, "" for none. NO EVICTION IS
+// NAMED where the log begins past these rows, since this node's is refused there ([ReanchorInputs.below]).
 func (in ReanchorInputs) mayServeFirst() string {
 	may := in.mayServe()
 	nodes, parted := may.away, may.parted
-	evict := func(nodes []string) string {
-		if len(nodes) > 1 {
-			return "`crewlet retention evict <node> -confirm <node>` for each"
+	evict := func(nodes []string, before, after string) string {
+		switch {
+		case in.below():
+			return ""
+		case len(nodes) > 1:
+			return before + "evict it (`crewlet retention evict <node> -confirm <node>` for each)" + after
 		}
-		return fmt.Sprintf("`crewlet retention evict %s -confirm %s`", nodes[0], nodes[0])
+		return before + fmt.Sprintf("evict it (`crewlet retention evict %s -confirm %s`)", nodes[0], nodes[0]) + after
 	}
 	var said []string
 	if len(nodes) > 0 {
@@ -212,8 +216,8 @@ func (in ReanchorInputs) mayServeFirst() string {
 		said = append(said, fmt.Sprintf("%s %s, and may serve %s as it is. A reanchor here opens a new generation, in which "+
 			"the log stays refused there until %s. So start %s FIRST and re-run in a minute: beside a node that serves the "+
 			"log no generation is opened. One that was away since before the restore is started without its old rows "+
-			"instead: %s before that start. If that isn't coming back, evict it (%s) and re-run, or re-run with the force "+
-			"flag", words.And(nodes), have, in.Stream, its, them, MoveAside, evict(nodes)))
+			"instead: %s before that start. If that isn't coming back, %sre-run with the force flag",
+			words.And(nodes), have, in.Stream, its, them, MoveAside, evict(nodes, "", " and re-run, or ")))
 	}
 	if len(parted) > 0 {
 		have := "isn't running, and its rows end"
@@ -222,19 +226,21 @@ func (in ReanchorInputs) mayServeFirst() string {
 		}
 		said = append(said, fmt.Sprintf("%s %s at a record that %s doesn't hold: they are from before the restore. Started on "+
 			"them, a node refuses the log, and one that serves it stops writing there. So unless you re-anchor there "+
-			"instead, %s before it starts, or evict it (%s), and re-run then, or re-run with the force flag",
-			words.And(parted), have, in.Stream, MoveAside, evict(parted)))
+			"instead, %s before it starts%s, and re-run then, or re-run with the force flag",
+			words.And(parted), have, in.Stream, MoveAside, evict(parted, ", or ", "")))
 	}
 	if len(may.silent) > 0 {
-		// A NODE THAT TOOK A SNAPSHOT JUST NOW says it with its next heartbeat, and an older build never does.
+		// A NODE THAT TOOK A SNAPSHOT JUST NOW says it with its next heartbeat, one that can't read its own rows or database
+		// once it can, and an older build never does.
 		run := "runs, and its row doesn't say whether it asks"
 		if len(may.silent) > 1 {
 			run = "run, and the row of each doesn't say whether it asks"
 		}
 		said = append(said, fmt.Sprintf("%s %s about what it had read itself, so it may serve %s as it is. A reanchor here opens "+
 			"a new generation, in which the log stays refused there until it takes a snapshot of this node's rows. So re-run in "+
-			"a minute: beside a node that serves the log no generation is opened. One that still doesn't say it then runs an "+
-			"older version, so upgrade it first, or re-run with the force flag", words.And(may.silent), run, in.Stream))
+			"a minute: beside a node that serves the log no generation is opened. If one still doesn't say so by then, it is "+
+			"taking a long snapshot (wait for that), can't settle it (its log says why, `statelog_read_before_unjudged`), or runs "+
+			"an older version (upgrade it). Only where none of that ends it, re-run with the force flag", words.And(may.silent), run, in.Stream))
 	}
 	return strings.Join(said, ". Besides, ")
 }

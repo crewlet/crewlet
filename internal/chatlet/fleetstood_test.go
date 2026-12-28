@@ -351,7 +351,7 @@ func TestOneAnswerEndsWhatReplacedDatabasesHadRead(t *testing.T) {
 				if !errors.Is(err, statelog.ErrReanchorRefused) {
 					w.fails("a goes past c, which may serve the log (%v), want it refused", err)
 				}
-				a.says(err.Error(), `"c" runs, and its row doesn't say whether it asks`, "upgrade it first", "force flag")
+				a.says(err.Error(), `"c" runs, and its row doesn't say whether it asks`, "(upgrade it)", "force flag")
 			}
 			_, err := a.reanchorsAs(unsaid, false, false)
 			if !errors.Is(err, statelog.ErrReanchorRefused) {
