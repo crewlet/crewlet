@@ -14,13 +14,12 @@ jobs:
       fail-fast: false
       matrix:
         what:
-          - 'lint ./internal/statelog ./internal/engine ./internal/chatlet ./internal/api ./internal/coord/... ./cmd/crewlet ./internal/fixedwait'
-          - 'suite ./internal/statelog ./internal/api ./cmd/crewlet ./internal/coord/... ./internal/store/... ./internal/fixedwait'
-          - 'suite ./internal/chatlet'
-          - 'race ./internal/engine MovedAside|NeverStopped|EvictedComes|GivesUpOnly|NamesOnlyWhat|StoppedIsStarted|IsEvidenceOnly|BeforeTheRestore 1'
-          - 'say ./internal/engine MovedAside|NeverStopped|EvictedComes|GivesUpOnly|NamesOnlyWhat|StoppedIsStarted|IsEvidenceOnly|BeforeTheRestore|Reanchor|ReadBefore|Snapshot 1'
+          - 'lint ./internal/statelog ./internal/engine ./internal/chatlet ./internal/api ./cmd/crewlet'
+          - 'suite ./internal/statelog ./internal/api ./cmd/crewlet ./internal/fixedwait'
+          - 'race ./internal/engine MovedAside|NeverStopped|EvictedComes|GivesUpOnly|NamesOnlyWhat|StoppedIsStarted|IsEvidenceOnly|BeforeTheRestore|StopsEmail 1'
+          - 'say ./internal/engine MovedAside|NeverStopped|EvictedComes|GivesUpOnly|NamesOnlyWhat|StoppedIsStarted|IsEvidenceOnly|BeforeTheRestore|StopsEmail|Reanchor|ReadBefore|Snapshot 1'
           - 'gates'
-          - 'dash'
+          - 'say ./internal/chatlet Halfway|OwnRows|Fleet 1'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -29,7 +28,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: tree
-          ref: 2b707f7e1499e07d9a27c0204a32ed7d8afa1810
+          ref: b6643d828dbfd433e508c2de01d85a0191b7eb14
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
