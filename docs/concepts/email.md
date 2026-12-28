@@ -167,7 +167,8 @@ What an agent wrote waits until [the check](#the-checks) says that it may leave.
 
 - a check says so, or wants other words for the third time;
 - three checks had [no word](#without-a-word) for it from a model that works;
-- it has ended the server that was checking it, four times in a row.
+- it has ended the server that was checking it, four times in a row;
+- it is for one of your people who has left the company since it was written, or has another address.
 
 **Whoever waits for an answer then gets one fixed sentence**, and so does whoever has none after 24 hours: `I can't help with this by email.` Behind it stands your `contact`, or for one of your people that they can ask in chat. No agent wrote it and nobody can change it, so no model checks it.
 

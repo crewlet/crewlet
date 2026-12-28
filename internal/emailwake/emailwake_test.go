@@ -485,7 +485,7 @@ func TestAnAgentIsToldWhatBecameOfItsOwnEmail(t *testing.T) {
 	t.Parallel()
 	reasons := map[email.State][]string{
 		email.StateStopped:     {book.ReasonStopped, book.ReasonSilent, book.ReasonBroken},
-		email.StateUndelivered: {book.ReasonGone, book.ReasonTries, book.ReasonUnfit, "450 later"},
+		email.StateUndelivered: {book.ReasonGone, book.ReasonTries, book.ReasonLeft, book.ReasonUnfit, "450 later"},
 		email.StateUnsure:      {""},
 		email.StateDropped:     {book.ReasonDomain},
 	}

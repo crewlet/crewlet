@@ -471,8 +471,8 @@ func (c *bookChanges) goes(away bool) {
 	c.away = away
 }
 
-// loses has nobody read the email with these words any more.
-func (c *bookChanges) loses(words string) {
+// wipes has nobody read the email with these words any more.
+func (c *bookChanges) wipes(words string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.gone = words
@@ -1005,7 +1005,7 @@ func TestADraftThatEndsTheEngineIsStopped(t *testing.T) {
 			t.Parallel()
 			synctest.Test(t, func(t *testing.T) {
 				w := wayOutOf(t, "node-a")
-				w.changes.loses(c.gone)
+				w.changes.wipes(c.gone)
 				w.judge.looksAs(func(ctx context.Context, words string, asks *life) error {
 					if words == "Answer A." {
 						return c.breaks(ctx, asks)
@@ -1316,6 +1316,51 @@ func TestTheFixedSentenceIsMadeAsItLeaves(t *testing.T) {
 			if back := w.outside.envelopes[i].From; !back.IsZero() {
 				t.Errorf("the sentence of %s can be answered at %s", from, back)
 			}
+		}
+		w.holds()
+	})
+}
+
+// WHO HAS LEFT THE COMPANY GETS NOTHING MORE THAT WAS WRITTEN FOR A COLLEAGUE, though a model let
+// it through: that lets them read what stays inside. The fixed sentence tells nothing, and so it
+// reaches them. While nobody can tell whether somebody has left nothing is claimed, and it all
+// leaves once somebody can.
+//
+// Mutation: don't ask, ask after the claim, or hold back the sentence too.
+func TestWhoHasLeftGetsNothingMore(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		w := wayOutOf(t, "node-a")
+		s := w.servers[0]
+		s.takes(email.WhoPerson, "ben") // whom nobody answers
+		w.changes.since()
+		s.people.says("", "", errors.New("the accounts can't be read"))
+		_, words := w.toDana("client-8.example")
+		w.sleeps(10 * time.Minute)
+		if made := w.changes.since(); len(made) > 0 || w.outside.has(words) != 0 {
+			t.Errorf("while the accounts can't be read: %+v, and it arrived %d times", made, w.outside.has(words))
+		}
+		s.people.says("account of dana", "dana", nil)
+		w.sleeps(2 * emailEvery)
+		if n := w.outside.has(words); n != 1 {
+			t.Errorf("once the accounts can be read it arrived %d times", n)
+		}
+
+		w.address.says(coord.MailNo)
+		w.sleeps(emailAgain)
+		id, words := w.toDana("client-8.example")
+		if m := s.message(id); m.State != email.StateWaiting {
+			t.Fatalf("premise: the email is %q, want one that a model let through", m.State)
+		}
+		s.people.says("", "", nil)
+		w.address.says(coord.MailYes)
+		w.sleeps(2 * emailEvery)
+		if m := s.message(id); m.State != email.StateUndelivered || m.Reason != book.ReasonLeft || w.outside.has(words) != 0 {
+			t.Errorf("the email to whoever has left is %q for %q and arrived %d times", m.State, m.Reason, w.outside.has(words))
+		}
+		w.bookPasses(25 * time.Hour)
+		if n := w.outside.has(theSentence); n != 1 {
+			t.Errorf("the fixed sentence reached whoever has left %d times", n)
 		}
 		w.holds()
 	})

@@ -203,11 +203,13 @@ func OriginalPath(id uuid.UUID) string { return "/email/messages/" + id.String()
 type Why string
 
 // WhyAddress is an address that does not exist, WhyTried one whose mail server never took the
-// email, and WhyUnfit an email that Crewlet itself could not send. Every other reason is a word
-// of the check ([email.Rewrites]), or one of the book's own.
+// email, WhyLeft one that was a colleague's and is none's any more, and WhyUnfit an email that
+// Crewlet itself could not send. Every other reason is a word of the check ([email.Rewrites]),
+// or one of the book's own.
 const (
 	WhyAddress Why = book.ReasonGone
 	WhyTried   Why = book.ReasonTries
+	WhyLeft    Why = book.ReasonLeft
 	WhyUnfit   Why = book.ReasonUnfit
 	WhyStopped Why = book.ReasonStopped
 	WhySilent  Why = book.ReasonSilent
@@ -218,7 +220,7 @@ const (
 // Valid reports a reason of the list.
 func (w Why) Valid() bool {
 	return email.Word(w).Rewrite() ||
-		slices.Contains([]Why{WhyAddress, WhyTried, WhyUnfit, WhyStopped, WhySilent, WhyBroken, WhyDomain}, w)
+		slices.Contains([]Why{WhyAddress, WhyTried, WhyLeft, WhyUnfit, WhyStopped, WhySilent, WhyBroken, WhyDomain}, w)
 }
 
 // whyOf is why m stands where it does, and nothing where that would be somebody else's words.
