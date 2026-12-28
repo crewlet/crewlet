@@ -125,39 +125,6 @@ func githubSummary(event string, body map[string]any) string {
 	return join("GitHub", sender, what, where)
 }
 
-func gitlabSummary(event string, body map[string]any) string {
-	attrs := object(body, "object_attributes")
-	kind := str(body, "object_kind")
-	if kind == "" {
-		kind = event
-	}
-	if kind == "" {
-		kind = "event"
-	}
-	action := str(attrs, "action")
-
-	var what string
-	switch kind {
-	case "merge_request":
-		what = join(orElse(action, "updated")+" MR !"+num(attrs, "iid"),
-			quoted(str(attrs, "title")))
-	case "issue":
-		what = join(orElse(action, "updated")+" issue #"+num(attrs, "iid"),
-			quoted(str(attrs, "title")))
-	case "note":
-		what = "commented on " + orElse(str(attrs, "noteable_type"), "item")
-	case "pipeline":
-		what = join("pipeline", str(attrs, "status"))
-	default:
-		what = join(kind, action)
-	}
-	where := ""
-	if path := str(object(body, "project"), "path_with_namespace"); path != "" {
-		where = "on " + path
-	}
-	return join("GitLab", str(object(body, "user"), "username"), what, where)
-}
-
 func confluenceSummary(body map[string]any) string {
 	event := firstOf(body, "event", "webhookEvent", "eventType")
 	page := object(body, "page")

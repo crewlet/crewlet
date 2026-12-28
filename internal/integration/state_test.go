@@ -150,8 +150,8 @@ func TestTheDisconnectIntentIsVisibleBeforeAPassHasRun(t *testing.T) {
 //
 // The findings on a row are statements about a world the operator is
 // dismantling, and an actor is not owed a step in it. Measured: pressing
-// Disconnect on GitLab left the card carrying that pass's "re-enable it at
-// GitLab: this pass will not" underneath the word Disconnecting — so the one
+// Disconnect on Confluence left the card carrying that pass's "re-enable it at
+// Confluence: this pass will not" underneath the word Disconnecting — so the one
 // thing on the screen told the operator they had work to do at a third-party
 // app they had just asked to be let go of.
 //
@@ -160,23 +160,23 @@ func TestTheDisconnectIntentIsVisibleBeforeAPassHasRun(t *testing.T) {
 func TestAskingForATeardownDropsWhatTheLastPassFound(t *testing.T) {
 	t.Parallel()
 	settled := State{
-		Kind: KindGitLab,
+		Kind: KindConfluence,
 		Findings: []Finding{{
 			Kind:   FindingApprovalRequired,
-			Detail: "re-enable it at GitLab: this pass will not",
+			Detail: "re-enable it at Confluence: this pass will not",
 		}},
 		LastError:     "the last pass could not read the organization",
 		Attempts:      4,
 		NextAttemptAt: time.Now().Add(9 * time.Minute),
 		Report: Report{
 			Phase: PhaseDegraded, Actor: ActorAdmin,
-			Detail: "re-enable it at GitLab: this pass will not",
+			Detail: "re-enable it at Confluence: this pass will not",
 		},
 	}
 
 	asker := iam.Actor{Name: "ana.admin", Kind: iam.ActorOperator,
 		OperatorID: "pat:0192f00d-0000-7000-8000-00000000000a"}
-	got := AskTeardown(settled, KindGitLab, true, asker)
+	got := AskTeardown(settled, KindConfluence, true, asker)
 
 	if len(got.Findings) != 0 {
 		t.Errorf("findings = %+v, which describe a world being taken apart", got.Findings)

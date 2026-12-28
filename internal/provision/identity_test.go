@@ -8,7 +8,7 @@ import (
 
 // THE FAN-OUT IS BOUNDED, and nothing bounded it.
 //
-// Five call sites — internal/engine's GitHub, GitLab and Jira credential
+// Four call sites — internal/engine's GitHub and Jira credential
 // resolvers, plus internal/github's and internal/jira's reconcile — each open
 // one HTTPS call per seat credential. A company of thirty seats therefore
 // opened thirty simultaneous connections to one third-party app at every

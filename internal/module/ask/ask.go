@@ -195,9 +195,9 @@ type allowed struct {
 	// keep seals what a request brings, nil where the question keeps nothing.
 	keep Keeper
 
-	// tells is the place of the secret a request's body may hold, so that the vendor
-	// has it, and empty where there is none to tell.
-	tells string
+	// tells is the secret a request's body may hold, so that the vendor has it, and empty
+	// where there is none to tell.
+	tells proving
 
 	// within bounds the run, the time it waits for the vendor included.
 	within time.Duration

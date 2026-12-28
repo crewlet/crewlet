@@ -16,16 +16,16 @@ import (
 )
 
 // A FAILURE FROM BEFORE THE MEMORY BEGAN IS NOT ASKED FOR: a person may have
-// resent it while nothing remembered, and GitLab lists failures only.
+// resent it while nothing remembered, and a vendor may list failures only.
 func TestAFailureFromBeforeTheMemoryBeganIsNotAsked(t *testing.T) {
 	t.Parallel()
 	store := coordmemory.NewFleet()
 	target := &fakeTarget{name: "hook", failures: []redeliver.Failure{
-		{Key: "gitlab|before", Attempt: "1", At: t0.Add(-time.Minute)},
-		{Key: "gitlab|after", Attempt: "2", At: t0.Add(time.Minute)},
+		{Key: "desk|before", Attempt: "1", At: t0.Add(-time.Minute)},
+		{Key: "desk|after", Attempt: "2", At: t0.Add(time.Minute)},
 	}}
 	out := catchUp(t, store).Drain(t.Context(), t0, target)[0]
-	if got := target.asks(); !slices.Equal(got, []string{"gitlab|after"}) || out.Older != 1 {
+	if got := target.asks(); !slices.Equal(got, []string{"desk|after"}) || out.Older != 1 {
 		t.Fatalf("asked for %v with %d older, want only the failure after the memory began", got, out.Older)
 	}
 }
@@ -38,7 +38,7 @@ func TestARoundWithNoRecordOfTheMemoryAsksForNothingOlderThanItself(t *testing.T
 		store := coordmemory.NewFleet()
 		failed := time.Now().Add(-time.Hour)
 		target := &fakeTarget{name: "hook", failures: []redeliver.Failure{
-			{Key: "gitlab|resent-by-a-person", Attempt: "1", At: failed},
+			{Key: "desk|resent-by-a-person", Attempt: "1", At: failed},
 		}}
 		c := &redeliver.CatchUp{
 			Targets: func(context.Context) []redeliver.Target { return []redeliver.Target{target} },
@@ -144,8 +144,8 @@ func TestOnePaceSpacesTheAsksOfEveryHookOfACredential(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		store := coordmemory.NewFleet()
-		a := &fakeTarget{name: "a", credential: "token", pace: 13 * time.Second, failures: failures("gitlab|a1", "gitlab|a2")}
-		b := &fakeTarget{name: "b", credential: "token", pace: 13 * time.Second, failures: failures("gitlab|b1", "gitlab|b2")}
+		a := &fakeTarget{name: "a", credential: "token", pace: 13 * time.Second, failures: failures("desk|a1", "desk|a2")}
+		b := &fakeTarget{name: "b", credential: "token", pace: 13 * time.Second, failures: failures("desk|b1", "desk|b2")}
 		start := time.Now()
 		catchUp(t, store).Drain(t.Context(), remembering, a, b)
 		got := make([]time.Duration, 0, 4)

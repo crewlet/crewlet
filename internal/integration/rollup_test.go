@@ -47,7 +47,7 @@ func TestTheRollupTable(t *testing.T) {
 	degraded := Report{Phase: PhaseDegraded, Actor: ActorAdmin, Detail: "swe has no Jira account"}
 	activating := Report{Phase: PhaseActivating, Actor: ActorEngine, Detail: "coming up"}
 	expiry := Finding{
-		Kind: FindingCredentialExpiring, Subject: "integrations.gitlab.provisioning.admin_token",
+		Kind: FindingCredentialExpiring, Subject: "integrations.github.provisioning.admin_token",
 		Detail:    "the group Owner token expires on 2026-10-01",
 		ExpiresAt: time.Date(2026, 10, 1, 0, 0, 0, 0, time.UTC),
 	}
@@ -72,19 +72,19 @@ func TestTheRollupTable(t *testing.T) {
 	}, {
 		// Configured with no report behind it is NOT connected: that is
 		// the window of one interval after connecting, and it says so.
-		name: "configured and unreported is connecting", tool: "gitlab",
-		present: []SurfaceStatus{{Key: "gitlab", Enabled: true, Known: true, Converges: yes()}},
-		state:   ToolNotConnected, label: "Connecting", surface: "gitlab",
+		name: "configured and unreported is connecting", tool: "github",
+		present: []SurfaceStatus{{Key: "github", Enabled: true, Known: true, Converges: yes()}},
+		state:   ToolNotConnected, label: "Connecting", surface: "github",
 	}, {
 		// A coordination store that did not answer is not evidence about
 		// anybody's integration, so it is neither connecting nor broken.
-		name: "an unreadable status is unavailable, not connecting", tool: "gitlab",
-		present: []SurfaceStatus{{Key: "gitlab", Enabled: true, Known: false, Converges: yes()}},
-		state:   ToolNotConnected, label: "Status unavailable", surface: "gitlab",
+		name: "an unreadable status is unavailable, not connecting", tool: "github",
+		present: []SurfaceStatus{{Key: "github", Enabled: true, Known: false, Converges: yes()}},
+		state:   ToolNotConnected, label: "Status unavailable", surface: "github",
 	}, {
-		name: "a ready surface is connected", tool: "gitlab",
-		present: []SurfaceStatus{reported("gitlab", ready)},
-		state:   ToolConnected, label: "Connected", surface: "gitlab",
+		name: "a ready surface is connected", tool: "github",
+		present: []SurfaceStatus{reported("github", ready)},
+		state:   ToolConnected, label: "Connected", surface: "github",
 	}, {
 		// The loop says nothing about deliveries, so ready and "every
 		// delivery is refused" answer different questions.
@@ -97,9 +97,9 @@ func TestTheRollupTable(t *testing.T) {
 		state: ToolAttention, label: "Action needed", surface: "github",
 		reasonHas: "delivery secret did not resolve",
 	}, {
-		name: "a ready surface nothing routes needs action", tool: "gitlab",
+		name: "a ready surface nothing routes needs action", tool: "github",
 		present: []SurfaceStatus{func() SurfaceStatus {
-			s := reported("gitlab", ready)
+			s := reported("github", ready)
 			s.Routes = no()
 			return s
 		}()},
@@ -191,19 +191,19 @@ func TestTheRollupTable(t *testing.T) {
 	}, {
 		// The one ready note with a date on it: it becomes an outage on
 		// its own, so it needs a person although the phase says ready.
-		name: "a credential about to expire needs attention", tool: "gitlab",
-		present: []SurfaceStatus{reported("gitlab", ready, expiry)},
+		name: "a credential about to expire needs attention", tool: "github",
+		present: []SurfaceStatus{reported("github", ready, expiry)},
 		state:   ToolAttention, label: "Credential expiring", reasonHas: "2026-10-01",
 	}, {
-		name: "an expiring credential is a deadline whatever the engine is doing", tool: "gitlab",
-		present: []SurfaceStatus{reported("gitlab", activating, expiry)},
+		name: "an expiring credential is a deadline whatever the engine is doing", tool: "github",
+		present: []SurfaceStatus{reported("github", activating, expiry)},
 		state:   ToolAttention, label: "Credential expiring",
 	}, {
 		// FINDINGS UNREAD OR CUT ARE NOT NONE: the status counts the
 		// deadline, and every read of the status holds it. Mutation: judge
 		// the deadline from the findings alone, and this reads connected.
-		name: "a deadline the status counts holds while its findings are unread", tool: "gitlab",
-		present: []SurfaceStatus{unreadWithExpiry(reported("gitlab", ready))},
+		name: "a deadline the status counts holds while its findings are unread", tool: "github",
+		present: []SurfaceStatus{unreadWithExpiry(reported("github", ready))},
 		state:   ToolAttention, label: "Credential expiring", reasonHas: "expires soon",
 	}, {
 		// The other advisories are notes on a working integration.

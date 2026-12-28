@@ -494,8 +494,8 @@ export function AppPane({
   );
   const wrong = issues.length > 0 && (
     <div className="int-issues">
-      {issues.map((issue) => (
-        <IssueRow key={issue.key} tool={tool} issue={issue} onFix={setOpen} />
+      {issues.map((issue, at) => (
+        <IssueRow key={`${issue.key}:${at}`} tool={tool} issue={issue} onFix={setOpen} />
       ))}
     </div>
   );

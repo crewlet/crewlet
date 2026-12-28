@@ -53,6 +53,23 @@ const VIEWER = {
   acts: [],
 };
 
+/** A module's code host whose people write an issue as GitHub's do. */
+const numbered = (owners?: string[]): LinkHost => ({
+  kind: "module",
+  url: "https://tickets.example.com",
+  owners,
+  app: {
+    title: "Acme Tickets",
+    logo: "<svg/>",
+    forms: [
+      {
+        address: "https://tickets.example.com/{repository}/issues/{number}",
+        shown: "{repository}#{number}",
+      },
+    ],
+  },
+});
+
 /** Drawn as the frame draws it: inside the client and the frame's readings. */
 async function draw(
   node: ReactNode,
@@ -266,21 +283,18 @@ describe("references, keys and seats", () => {
     const el = await draw(md("PR acme/backend#14 and platform/api#3."), {
       hosts: [
         { kind: "github", url: "https://github.com", owners: ["acme"] },
-        { kind: "gitlab", url: "https://gitlab.example.com", owners: ["platform"] },
+        numbered(["platform"]),
       ],
     });
     expect([...el.querySelectorAll("a")].map((a) => a.getAttribute("href"))).toEqual([
       "https://github.com/acme/backend/issues/14",
-      "https://gitlab.example.com/platform/api/-/issues/3",
+      "https://tickets.example.com/platform/api/issues/3",
     ]);
   });
 
   test("with two code hosts a reference either could own is words", async () => {
     const el = await draw(md("PR acme/backend#14."), {
-      hosts: [
-        { kind: "github", url: "https://github.com" },
-        { kind: "gitlab", url: "https://gitlab.example.com" },
-      ],
+      hosts: [{ kind: "github", url: "https://github.com" }, numbered()],
     });
     expect(el.querySelector("a")).toBeNull();
     expect(el.querySelector("[data-vendor]")).toBeNull();
@@ -440,7 +454,7 @@ describe.each([
     ["a look-alike host", "https://github.com.login.example.net/acme/backend/pull/14"],
     ["a credential before the host", "https://github.com@login.example.net/acme/backend"],
     ["a tenant anybody can register", "https://evil.slack.com/archives/C1/p1"],
-    ["a code host the company did not configure", "https://gitlab.com/g/app/-/issues/3"],
+    ["a code host the company did not configure", "https://forge.example.com/g/app/issues/3"],
   ])("%s is its words and no link", async (__, address) => {
     const el = await draw(md(`Open ${address} now.`, options), { hosts: COMPANY });
     expect(el.querySelector("a")).toBeNull();

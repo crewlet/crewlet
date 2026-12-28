@@ -68,13 +68,13 @@ func placeOfSchedule(c *config.Company, k scheduleKey) (place, bool) {
 
 // writesUnseen reports a seat granted a vendor home for work, where the engine
 // keeps no record of what each turn wrote: GitHub with a write permission,
-// GitLab, Jira or Confluence.
+// Jira or Confluence.
 func writesUnseen(in config.RoleIntegrations) bool {
 	on := func(enabled *bool) bool { return enabled == nil || *enabled }
 	if g := in.GitHub; g != nil && on(g.Enabled) && slices.Contains(slices.Collect(maps.Values(g.Permissions)), config.PermissionWrite) {
 		return true
 	}
-	return in.GitLab != nil && on(in.GitLab.Enabled) || in.Jira != nil && on(in.Jira.Enabled) ||
+	return in.Jira != nil && on(in.Jira.Enabled) ||
 		in.Confluence != nil && on(in.Confluence.Enabled)
 }
 

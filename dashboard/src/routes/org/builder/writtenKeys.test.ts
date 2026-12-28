@@ -37,7 +37,7 @@ const base = (): CompanyDocument => ({
   name: "Acme",
   integrations: {
     github: {},
-    gitlab: { provisioning: {} },
+    aws: { provisioning: {} },
     desk: { settings: { triage: "seat" } },
   },
 });
@@ -102,7 +102,6 @@ const CHANGED_SEAT: SeatForm = {
     slack_user_id: "U0FOUNDER",
     atlassian_account_id: "account",
     github_login: "dev",
-    gitlab_username: "dev",
   },
   accounts: { desk: "d-1" },
   availability: "Weekdays",
@@ -194,10 +193,10 @@ test("the check names a key the engine does not take, at any depth", () => {
   expect(
     keysRefused({
       nope: 1,
-      integrations: { gitlab: { provisioning: { access_levels: { dev: "developer" } } } },
+      integrations: { aws: { provisioning: { levels: { dev: "operate" } } } },
       units: [
         { name: "U", roles: [{ name: "S", nope: true, placement: { labels: { any: "x" } } }] },
       ],
     }),
-  ).toEqual(["nope", "integrations.gitlab.provisioning.access_levels", "units.0.roles.0.nope"]);
+  ).toEqual(["nope", "integrations.aws.provisioning.levels", "units.0.roles.0.nope"]);
 });

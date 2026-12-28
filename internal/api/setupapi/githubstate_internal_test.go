@@ -133,7 +133,7 @@ func TestAStateIsRefusedUnlessThisFleetSealedItForThisFlow(t *testing.T) {
 		// sealed by the same keys, under its own name, and the context is
 		// what stops one opening as the other.
 		"another purpose": sealAs(ring(t, map[string][]byte{"k1": key}, "k1"),
-			"GITLAB_TOKEN", valid),
+			"GITHUB_TOKEN", valid),
 		"lapsed": sealAs(ring(t, map[string][]byte{"k1": key}, "k1"), stateAAD,
 			appState{Seat: "sre-lead", ExpiresAt: fleettime.StoredDeadline(now), By: began.Name,
 				ByKind: string(began.Kind)}),

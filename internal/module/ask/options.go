@@ -120,7 +120,7 @@ type GrantOffer struct {
 //
 // WHERE ONE AGENT'S ACCOUNT COULD NOT BE READ, the scope may have more than is listed.
 func (a *Asker) Offer(ctx context.Context) (*OptionsAnswer, error) {
-	may, as, all, err := a.looks(ctx, shareOf(ctx, optionsWithin))
+	may, as, all, err := a.looks(ctx, ShareOf(ctx, optionsWithin))
 	if err != nil {
 		return nil, err
 	}
