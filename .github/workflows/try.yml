@@ -14,8 +14,15 @@ jobs:
       fail-fast: false
       matrix:
         what:
-          - 'suite ./internal/chatlet'
-          - 'on 62d8530211571f249b83d9bf1b597fe0f1098e00 suite ./internal/chatlet'
+          - 'seeds 14000196 14000141 14000548 14000441 14000532 14000096 14000263 14000101 11000073 11000013 12000413 12000208 13000147'
+          - 'on 62d8530211571f249b83d9bf1b597fe0f1098e00 histp 14000512 11000443'
+          - 'suite ./internal/statelog'
+          - 'suite ./internal/estate'
+          - 'say ./internal/chatlet Given|Read|Stood|Replaced|Evicted|Goes|Opens 1'
+          - 'seeds 11000000-11000500'
+          - 'seeds 12000000-12000500'
+          - 'seeds 13000000-13000500'
+          - 'seeds 14000000-14000600'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -24,7 +31,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: tree
-          ref: f26a56232f4b03acb52a84e9349637095cd3a69b
+          ref: cb11b6c573b6b5d6df81e5b998c4abadfd02c09b
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:

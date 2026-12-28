@@ -380,7 +380,7 @@ B('zm-counts-a-generation-record','internal/statelog/rowsmissed.go','if opener, 
 B('zm-dropped-is-regained','internal/statelog/rowsmissed.go','\t\t\t\tif _, void := dropped.voids(env.Gen, seq, false); void {','\t\t\t\tif _, void := dropped.voids(env.Gen, seq, false); false && void {','./internal/chatlet ./internal/statelog','.'),
 B('zm-better-copy-voids','internal/statelog/replaced.go','\t\t\tr.missed = nil // the first says it','\t\t\t// the first says it','./internal/chatlet ./internal/statelog','.'),
 B('y-row-before-read','internal/engine/statelog.go','\tif unpublished == nil {\n\t\tunpublished = s.fleet','\tif true {\n\t\tunpublished = s.fleet','./internal/engine','TestANodesRowSays'),
-B('y-row-forgets','internal/engine/statelog.go','s.stood[name] = at.Stood','_, _ = name, at.Stood','./internal/engine','TestANodesRowSays'),
+B('y-row-forgets','internal/engine/statelog.go','\treturn s.stood[name]\n}','\treturn coord.StoodIn{}\n}','./internal/engine','TestANodesRowSays'),
 B('y-row-never-again','internal/engine/statelog.go','\tcase errors.Is(err, coord.ErrPositionsUnreadable):\n\t\trow = coord.NodePositions{}','\tcase s.nodeID == "" && errors.Is(err, coord.ErrPositionsUnreadable):\n\t\trow = coord.NodePositions{}','./internal/engine','TestANodeWritesOverARowOfItsOwn'),
 B('r-put-back-nothing','internal/engine/restore.go','if err = restorePositions(ctx, b, broker, v.Manifest().Positions); err != nil {','if err = restorePositions(ctx, b, broker, nil); false && err != nil {','./internal/engine','TestARestoreOfABusyFleets'),
 B('r-as-on-main','internal/coord/kv/positions.go','\theld := map[string]time.Time{} // by node\n','\tif ctx != nil {\n\t\treturn 0, nil\n\t}\n\theld := map[string]time.Time{} // by node\n','./internal/engine','TestARestoreOfABusyFleets'),
@@ -780,4 +780,12 @@ BREAKS+=[
 ('x25-usage-judged',EL,'	if !domain.ClaimsIdentity() {\n		return nil\n	}\n	name, stream := domain.Name()','	name, stream := domain.Name()',EN,ET),
 ('x26-a-log-unlisted',OE,'case !follows || one.runner.LostRead() != nil:','case !follows || one.runner.LostRead() != nil && name != "email":',EN,ET),
 ('x27-restore-leaves-one-out','internal/engine/restorecopy.go','		held := m.Domains[at.Stream]\n','		if at.Stream == "CREWLET_EMAIL_LOG" {\n			continue\n		}\n		held := m.Domains[at.Stream]\n',EN,'TestARestoreOverACompanyIsRefusedUnlessForced'),
+]
+RO='internal/statelog/replaced.go'; SO='TestWhatWasReadThereOpensTheNextGeneration'; GO='TestWhatWasReadInAnOpenGenerationIsGivenUpOnce'
+BREAKS+=[
+('y01-goes-on-in-the-open-one',RO,'		read != nil && SameRecord(read','		read != nil && read.Seq == 0 && SameRecord(read','./internal/chatlet',GO),
+('y02-an-older-generation-opens',RO,'read.Generation >= in.Followed.Generation\n','read.Generation >= 0\n','./internal/statelog',SO),
+('y03-another-log-opens',RO,'read != nil && SameRecord(read.StreamCreatedAt, in.StreamCreatedAt) && read.Generation >= in.Followed','read != nil && read.Generation >= in.Followed','./internal/statelog',SO),
+('y04-unread-goes-on-in-it',RO,'in.Followed.Differs() || in.ReadUnread != "" ||','in.Followed.Differs() ||','./internal/statelog',SO),
+('y05-says-nothing-is-lost',A,'plan.HoldsMore, plan.GivenUp = !in.Followed.Asks() && !in.lostRead(),','plan.HoldsMore, plan.GivenUp = !in.Followed.Asks(),','./internal/chatlet',GO),
 ]
