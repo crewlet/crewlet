@@ -530,7 +530,7 @@ func setAside(path string, text []byte) (at string, before bool, err error) {
 		// KEPT BEFORE, or begun by a put-back that was killed over it: finished then.
 		stands, readErr := os.ReadFile(at) //nolint:gosec // as above
 		if readErr != nil || len(stands) >= len(text) || !bytes.HasPrefix(text, stands) {
-			return at, true, nil
+			return at, true, nil //nolint:nilerr // it stands, readable or not; who goes by its text reads it back
 		}
 		file, err = os.OpenFile(at, os.O_WRONLY|os.O_TRUNC, 0o600) //nolint:gosec // as above
 	}
