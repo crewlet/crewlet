@@ -520,16 +520,15 @@ func TestAnAgentIsToldWhatBecameOfItsOwnEmail(t *testing.T) {
 			}
 			said[why] = reason
 			asked := state == email.StateRewrite
-			if strings.Contains(before, "still wait") != asked || strings.Contains(before, "`"+toolname.SendEmail+"`") != asked {
-				t.Errorf("%s: that somebody still waits, and how they get their answer, is told otherwise than %v:\n%s", state,
-					asked, before)
+			if strings.Contains(before, "Nobody gets it until you do.") != asked || strings.Contains(before, "`"+toolname.SendEmail+"`") != asked {
+				t.Errorf("%s: how whoever wrote gets their answer is told otherwise than %v:\n%s", state, asked, before)
 			}
 		}
 	}
 	m := draft(t)
 	m.Kind, m.Party.Who, m.Party.Seat = email.KindColleague, email.WhoPerson, "ceo"
 	if got := told(t, emailwake.Of(m, "x", "")); !strings.Contains(got, "An email of yours has not left.") ||
-		!strings.Contains(got, `"ben@client.example", ceo.`) || strings.Contains(got, "still wait") ||
+		!strings.Contains(got, `"ben@client.example", ceo.`) || strings.Contains(got, "until you do") ||
 		!strings.Contains(got, "whom you wrote to. They may get what they may see in the Crewlet apps.") ||
 		strings.Contains(got, "had written it in chat") {
 		t.Errorf("an email of its own to a colleague is told as:\n%s", got)
@@ -538,6 +537,66 @@ func TestAnAgentIsToldWhatBecameOfItsOwnEmail(t *testing.T) {
 	if got := told(t, emailwake.Of(draft(t), "", "")); !strings.Contains(got, "(What you wrote can't be read any more") ||
 		!strings.Contains(got, "- **What to do:** write the answer again") {
 		t.Errorf("an email of its own whose text can't be read is told as:\n%s", got)
+	}
+}
+
+// WHY AN EMAIL WAS STOPPED IS ONE SENTENCE, whether the agent waits for the word or is woken with it,
+// for each reason that the book can have for that.
+//
+// Mutation: answer any of them as if nothing were known of it.
+func TestAStopIsTheSameSentenceWhereverItIsTold(t *testing.T) {
+	t.Parallel()
+	said := map[string]string{}
+	for _, reason := range append([]string{book.ReasonStopped, book.ReasonSilent, book.ReasonBroken, string(email.WordRewriteSecret),
+		string(email.WordRewriteUnsourced)}, "of_tomorrow") {
+		m := draft(t)
+		m.State, m.Reason = email.StateStopped, reason
+		got := emailwake.Stopped(email.Standing{ID: m.ID, State: m.State, Reason: reason})
+		wake := told(t, emailwake.Of(m, "Our price is 40.", ""))
+		why, rest, _ := strings.Cut(got, " Do not write the same again")
+		if woken := lineOf(wake, "- **Why:** "); why != woken || (rest != "") != strings.Contains(wake, "do not write the same again") {
+			t.Errorf("%s: an agent that waits hears %q, and one that is woken reads\n%s", reason, got, wake)
+		}
+		if other, taken := said[got]; taken {
+			t.Errorf("%q and %q have the same sentence %q", reason, other, got)
+		}
+		said[got] = reason
+	}
+}
+
+// A WAKE IS KNOWN BY THE EMAIL THAT IT TOLD OF, whatever became of it since: an agent that was asked
+// for other words writes them in that turn, and works on where the check wants others once more. No
+// other email's is taken for it.
+//
+// Mutation: compare the wake with how the email stands now alone.
+func TestAWakeIsKnownByTheEmailItToldOf(t *testing.T) {
+	t.Parallel()
+	for _, state := range emailwake.Told {
+		m := draft(t)
+		m.State, m.Rewrites = state, 1
+		wake := emailwake.WakeID(emailwake.Of(m, "", ""))
+		for _, now := range email.States {
+			for rewrites := 1; rewrites < 4; rewrites++ {
+				m.State, m.Rewrites = now, rewrites
+				if !emailwake.Tells(wake, m) {
+					t.Errorf("told of when it was %s, it is unknown now that it is %s after %d times", state, now, rewrites)
+				}
+			}
+		}
+		other, came := m, mail(t)
+		other.ID = uuid.New()
+		m.Rewrites = 0
+		for name, tells := range map[string]bool{
+			"another email's wake":           emailwake.Tells(wake, other),
+			"one of what comes later":        emailwake.Tells(wake, m),
+			"an email that came by its own":  emailwake.Tells(came.ID, came),
+			"no wake of email":               emailwake.Tells(uuid.New(), other),
+			"an email of ours by its own id": emailwake.Tells(m.ID, m),
+		} {
+			if tells {
+				t.Errorf("%s is taken for one that told of it", name)
+			}
+		}
 	}
 }
 
