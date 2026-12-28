@@ -209,7 +209,7 @@ const maxSteps = 16
 // ParsePath takes a path apart. Its error says what is wrong with s after the words
 // "it is no path: it".
 func ParsePath(s string) (Path, error) {
-	p, rest := Path{text: s}, s
+	p := Path{text: s}
 	for _, r := range []root{inHeader, inQuery} {
 		if name, ok := strings.CutPrefix(s, string(r)+"."); ok {
 			if name == "" || strings.ContainsAny(name, " []\"") {
@@ -219,11 +219,9 @@ func ParsePath(s string) (Path, error) {
 			return p, nil
 		}
 	}
-	inside := false
+	rest, inside := strings.CutPrefix(s, "body")
 	if inner, ok := strings.CutPrefix(s, string(inFetched)+"."); ok {
 		p.root, rest = inFetched, inner
-	} else {
-		rest, inside = strings.CutPrefix(s, "body")
 	}
 	switch {
 	case p.root == inFetched && rest == "":
