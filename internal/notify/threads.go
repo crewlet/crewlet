@@ -123,11 +123,12 @@ type MentionGrammar interface {
 // lands on, so no choice is made over a reason another node wrote a moment
 // before; [ThreadTracker] thus keeps the STRONGER of two reasons parsed at
 // once, and the store ranks nothing. Every call writes, an unchanged reason
-// included: the write is the follow's activity stamp.
+// included: the write is the follow's activity stamp. A follow ends at until, or
+// where that is zero when the thread has been quiet for the store's own while.
 type FollowStore interface {
-	Follow(ctx context.Context, backend, seat, channel, thread string, at time.Time,
+	Follow(ctx context.Context, backend, seat, channel, thread string, at, until time.Time,
 		choose func(held string, following bool) string) (string, error)
-	Following(ctx context.Context, backend, seat, channel, thread string) (string, bool, error)
+	Following(ctx context.Context, backend, seat, channel, thread string, at time.Time) (string, bool, error)
 }
 
 // ChatMessage is one inbound chat message, in backend-neutral terms.
@@ -276,7 +277,7 @@ func (t *ThreadTracker) Reaches(ctx context.Context, seat, selfIdentity string, 
 		return Delivery{Deliver: true}, nil
 	}
 
-	held, following, err := t.store.Following(ctx, t.Backend(), seat, m.Channel, m.Thread)
+	held, following, err := t.store.Following(ctx, t.Backend(), seat, m.Channel, m.Thread, at)
 	if err != nil {
 		return Delivery{}, err
 	}
@@ -296,7 +297,7 @@ func (t *ThreadTracker) Reaches(ctx context.Context, seat, selfIdentity string, 
 func (t *ThreadTracker) assert(ctx context.Context, seat, channel, thread string,
 	reason FollowReason, at time.Time) (FollowReason, error) {
 
-	held, err := t.store.Follow(ctx, t.Backend(), seat, channel, thread, at,
+	held, err := t.store.Follow(ctx, t.Backend(), seat, channel, thread, at, time.Time{},
 		func(held string, following bool) string {
 			return string(keep(FollowReason(held), following, reason))
 		})

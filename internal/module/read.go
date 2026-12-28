@@ -106,6 +106,9 @@ type reader struct {
 	addressed []at
 	proof     at
 
+	// following are the events that say for how long whoever acted follows.
+	following []at
+
 	// headers are those of a message that the file reads, and fetched the places that read
 	// what the program looked up for one.
 	headers []string

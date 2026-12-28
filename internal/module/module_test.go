@@ -93,6 +93,14 @@ func TestADefinitionSaysWhatItsFileSays(t *testing.T) {
 	if !slices.Equal(w.Addresses, []Address{AddressCompany}) || w.Proof.Kind != ProofHMAC || w.Proof.Part != "v1" || w.Proof.Time.Within != 5*time.Minute {
 		t.Errorf("the webhook is %+v", w)
 	}
+	for i, want := range []time.Duration{MostFollows, MostFollows, MostFollows, MostFollows, 168 * time.Hour} {
+		if got := w.Events[i].Follows; got != want {
+			t.Errorf("whoever acted in %q follows for %v, want %v", w.Events[i].Did, got, want)
+		}
+	}
+	if e := mustParse(t, tracker(t, "follows: 168h", "follows: false")).Webhook.Events[4]; e.Follows != 0 {
+		t.Errorf("a file whose page events nobody follows by has them follow for %v", e.Follows)
+	}
 	if len(w.Events) != 5 || !w.Events[1].Whole || !w.Events[2].TellAuthor || !w.Events[3].By.IsZero() {
 		t.Errorf("the events are %+v", w.Events)
 	}

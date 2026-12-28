@@ -955,6 +955,9 @@ func (r *reader) settleWebhook(d *Definition, values map[half]map[string]*held) 
 			a.fail("needs an address per agent: write address: agent")
 		}
 	}
+	if len(r.following) > 0 && !d.Webhook.WakesFollowers() {
+		r.following[0].fail("says for how long whoever acted follows, and no event here has {followers: true}: nobody would hear of it")
+	}
 	for _, whose := range d.Webhook.Addresses {
 		if place := d.Webhook.Proof.Secret[whose]; place != "" {
 			r.settleProof(d, whose, place, values)

@@ -50,6 +50,14 @@ type Webhook struct {
 // Has reports whether w has such an address. A module without a webhook has none.
 func (w *Webhook) Has(a Address) bool { return w != nil && slices.Contains(w.Addresses, a) }
 
+// WakesFollowers reports whether any of the events wakes those who are in a conversation
+// already ([Audience.Followers]), without which nobody has to be remembered.
+func (w *Webhook) WakesFollowers() bool {
+	return slices.ContainsFunc(w.Events, func(e Event) bool {
+		return slices.ContainsFunc(e.For, func(a Audience) bool { return a.Followers })
+	})
+}
+
 // Fetches reports whether the program looks up more about any of w's events.
 func (w *Webhook) Fetches() bool {
 	return w != nil && slices.ContainsFunc(w.Events, func(e Event) bool { return e.Fetch != "" })
