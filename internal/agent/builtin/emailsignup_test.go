@@ -142,7 +142,7 @@ func TestASignUpIsForAListedSiteAlone(t *testing.T) {
 		change func(m *mails)
 		says   string
 	}{
-		"a site that nobody listed":   {func(m *mails) { m.sites = []string{"crm.example.net"} }, "They list `crm.example.net`."},
+		"a site that nobody listed":   {func(m *mails) { m.sites = []string{"crm.example.net"} }, `They list "crm.example.net".`},
 		"no site at all":              {func(m *mails) { m.sites = nil }, "They list none any more."},
 		"email that somebody stopped": {func(m *mails) { m.off = errors.New("off") }, "the company's email is off at the moment"},
 	} {

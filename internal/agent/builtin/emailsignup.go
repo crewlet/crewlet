@@ -16,6 +16,7 @@ import (
 	"github.com/crewlet/crewlet/internal/provenance"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/tools"
+	"github.com/crewlet/crewlet/internal/words"
 )
 
 // signUpEmail lets an agent sign up by itself at a site that the company listed: it has the
@@ -152,7 +153,7 @@ func listedSites(sites []string) string {
 	if len(sites) == 0 {
 		return "They list none any more."
 	}
-	return "They list `" + strings.Join(sites, "`, `") + "`."
+	return "They list " + words.And(sites) + "."
 }
 
 // came is the answer with the newest email of the site that still waits, or about one that
