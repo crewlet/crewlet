@@ -950,6 +950,46 @@ func TestTheAnswerNamesWhomTheWritesWaitOn(t *testing.T) {
 	}
 }
 
+// A NODE THAT DOESN'T SAY YET WHETHER IT ASKS, as one that took a snapshot since its last heartbeat, is waited for: the
+// answer opens nothing past it, and once it says that it asks nothing, the same answer goes on beside it.
+//
+// Mutation: take a row that doesn't say it for one that says that its node asks.
+func TestANodeThatDoesNotSayYetIsWaitedFor(t *testing.T) {
+	t.Parallel()
+	stream := worklet.Domain{}.Stream().Name
+	n := readsPastACopy(t)
+	n.brokerBack(t)
+	n.together(t)
+	a, _ := bootPresent(t, &n.aged, n.cfg)
+	quietRetention(t, a)
+	servesEveryLog(t, "the other node", a)
+	stood := generations(a)
+	n.drops(t, false)
+	b, _ := bootPresent(t, &n.node, n.cfg)
+	quietRetention(t, b)
+
+	s := a.core.Load().log
+	s.recovering.Lock() // as while it takes its snapshot, so that no beat judges
+	s.Domain(worklet.Domain{}.Name()).unjudged.Store(true)
+	publishAll(t, []*Engine{a, b})
+	done, err := answersWith(t, b, stream, false)
+	s.recovering.Unlock()
+	if said, _ := statelog.Tell(err); !errors.Is(err, statelog.ErrReanchorRefused) ||
+		!strings.Contains(said, `"node-aged" runs, and its row doesn't say whether it asks`) {
+		t.Fatalf("beside a node that doesn't say it yet, the answer is %+v, %q (%v), want it waited for", done, said, err)
+	}
+	waitUntil(t, 20*time.Second, "the same answer to go on beside the other node", func() bool {
+		publishAll(t, []*Engine{a, b})
+		done, err = answersWith(t, b, stream, false)
+		return err == nil
+	})
+	if done.Case != statelog.ReanchorServed || !maps.Equal(generations(a), stood) {
+		t.Fatalf("the answer is %+v, and the other node stands at %v, want case %s and %v as before", done, generations(a),
+			statelog.ReanchorServed, stood)
+	}
+	servesEveryLog(t, "the other node, afterwards,", a)
+}
+
 // pastAThird is how the third node's rows are given up, and what became of the node that serves the log.
 type pastAThird struct{ forced, aside, stopped, gone bool }
 

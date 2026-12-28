@@ -1540,8 +1540,8 @@ func (in ReanchorInputs) surpassed() error {
 	if past := in.goingPast(); past.served() {
 		return past.beside(nodes, ahead, own)
 	}
-	if first, _ := in.away(); len(first) > 0 {
-		// WHO MAY SERVE THE LOG IS STARTED FIRST ([ReanchorInputs.awayFirst]): a reanchor on one of nodes would keep it out.
+	if may := in.mayServe(); len(may.away)+len(may.silent) > 0 {
+		// WHO MAY SERVE THE LOG COMES FIRST ([ReanchorInputs.mayServeFirst]): a reanchor on one of nodes would keep it out.
 		return refuseReanchor("%s. What to do about that, this command says once another node serves the log",
 			strings.Join(held(ahead, own), ". Besides, "))
 	}

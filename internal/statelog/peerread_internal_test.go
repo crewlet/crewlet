@@ -369,17 +369,19 @@ func TestForcedPastSomebodysRowsAnEmptyLogIsServedAllTheSame(t *testing.T) {
 	own := HeldRecord{StreamCreatedAt: atHour(0), Seq: 1, StoredAt: atHour(1)}
 	for name, c := range map[string]struct {
 		runs   bool
+		silent bool
 		gen    uint32
 		served bool
 	}{
 		"beside one that serves it":     {runs: true, served: true},
 		"beside one that is stopped":    {},
+		"beside one that doesn't say":   {runs: true, silent: true},
 		"past rows of a later reanchor": {runs: true, gen: 1},
 	} {
 		away := GivenUp{Node: "node-c", Generation: c.gen, Seq: 4, StoredAt: atHour(4)}
 		in := ReanchorInputs{Node: "node-a", Stream: "PROBE", ClaimsIdentity: true, StreamCreatedAt: atHour(0), FirstSeq: 1,
 			RegisterReadable: true, ReadBefore: &own, Ahead: []AheadPeer{{GivenUp: away}}}
-		peers := []PeerStanding{{GivenUp: GivenUp{Node: "node-b"}, Created: atHour(0), Runs: c.runs, AsksNothing: true},
+		peers := []PeerStanding{{GivenUp: GivenUp{Node: "node-b"}, Created: atHour(0), Runs: c.runs, AsksNothing: !c.silent},
 			{GivenUp: away, Live: true, Created: atHour(0)}}
 		if err := in.Weigh(t.Context(), stoodLog{}, peers, nil, nil); err != nil {
 			t.Fatal(err)
@@ -391,6 +393,10 @@ func TestForcedPastSomebodysRowsAnEmptyLogIsServedAllTheSame(t *testing.T) {
 			!strings.Contains(said, "force flag") && strings.Contains(said, "no node can write to it until"); !errors.Is(err, ErrReanchorRefused) ||
 			!strings.Contains(said, "node-c") || beside != c.served {
 			t.Errorf("%s: without the force flag it says %q (%v), want node-c named, and node-b as serving it and no flag: %v", name, said, err, c.served)
+		}
+		// NOR SENT TO RE-ANCHOR ON node-c, where node-b may serve the log.
+		if may := !c.served && c.gen == 0; strings.Contains(said, "this command says once another node serves the log") != may {
+			t.Errorf("%s: it says %q, want what to do about node-c left until another node serves the log: %v", name, said, may)
 		}
 		guard.Force = true
 		plan, err := PermitReanchor(in, guard)
@@ -488,9 +494,10 @@ func TestAPeerWithAnotherHistoryComesBeforeTheAnswer(t *testing.T) {
 }
 
 // WHO IS AWAY COMES FIRST, before a generation is opened that it would come back to: it may serve the log as it is, which
-// nobody knows until it runs. The force flag goes past it, and so does its eviction.
+// nobody knows until it runs. The force flag goes past it, and so does its eviction. ONE THAT RUNS AND DOESN'T SAY whether
+// it asks itself may serve the log just as well, and says it within a minute.
 //
-// Mutations: open the generation past it; name one that runs, that lost the same, or whose rows are of another
+// Mutations: open the generation past either; name one that says it, that lost the same, or whose rows are of another
 // generation; ask for it once the record that opens the generation is on the log.
 func TestANodeThatIsAwayIsStartedBeforeAGenerationIsOpened(t *testing.T) {
 	t.Parallel()
@@ -500,10 +507,19 @@ func TestANodeThatIsAwayIsStartedBeforeAGenerationIsOpened(t *testing.T) {
 		peer  func(*PeerStanding)
 		facts func(*ReanchorInputs)
 		first bool
+		again bool // it runs and says nothing yet, so the command is run again
 	}{
-		"it stopped at the log's end": {first: true},
-		"its row is an older one":     {peer: func(p *PeerStanding) { p.Seq, p.StoredAt = 2, atHour(2) }, first: true},
-		"it runs, and asks":           {peer: func(p *PeerStanding) { p.Runs = true }},
+		"it stopped at the log's end":    {first: true},
+		"its row is an older one":        {peer: func(p *PeerStanding) { p.Seq, p.StoredAt = 2, atHour(2) }, first: true},
+		"it runs, and asks":              {peer: func(p *PeerStanding) { p.Runs, p.Asks = true, true }},
+		"it runs, and doesn't say":       {peer: func(p *PeerStanding) { p.Runs = true }, again: true},
+		"it does, and holds nothing":     {peer: func(p *PeerStanding) { p.Runs, p.Seq = true, 0 }, again: true},
+		"it does, past the log's end":    {peer: func(p *PeerStanding) { p.Runs, p.Seq = true, 9 }},
+		"it does, where it diverged":     {peer: func(p *PeerStanding) { p.Runs, p.Diverged = true, true }},
+		"it does, in another generation": {peer: func(p *PeerStanding) { p.Runs, p.Generation = true, 1 }},
+		"it does, and lost the same": {peer: func(p *PeerStanding) { p.Runs = true }, facts: func(in *ReanchorInputs) {
+			in.PeersRead = []PeerRead{{Node: "node-b", Read: own}}
+		}},
 		"it holds nothing yet":        {peer: func(p *PeerStanding) { p.Seq = 0 }, first: true},
 		"it is of another generation": {peer: func(p *PeerStanding) { p.Generation = 1 }},
 		"it is of a deleted log":      {peer: func(p *PeerStanding) { p.Live = false }},
@@ -528,11 +544,15 @@ func TestANodeThatIsAwayIsStartedBeforeAGenerationIsOpened(t *testing.T) {
 		plan, err := in.permit(answered)
 		said, _ := Tell(err)
 		if named := errors.Is(err, ErrReanchorRefused) && strings.Contains(said, `"node-b" isn't running`) &&
-			strings.Contains(said, "start it FIRST"); named != c.first || !c.first && (err != nil && peer.Generation == 0) {
+			strings.Contains(said, "start it FIRST"); named != c.first || !c.first && !c.again && (err != nil && peer.Generation == 0) {
 			t.Errorf("%s: %+v, %q (%v), want it named first: %v", name, plan, said, err, c.first)
 		}
+		if again := errors.Is(err, ErrReanchorRefused) && strings.Contains(said, `"node-b" runs, and its row doesn't say`) &&
+			strings.Contains(said, "re-run in a minute") && strings.Contains(said, "upgrade it first"); again != c.again {
+			t.Errorf("%s: %+v, %q (%v), want the command run again: %v", name, plan, said, err, c.again)
+		}
 		answered.Force = true
-		if plan, err = in.permit(answered); c.first && (err != nil || plan.Case != ReanchorLost || plan.Generation != 1) {
+		if plan, err = in.permit(answered); (c.first || c.again) && (err != nil || plan.Case != ReanchorLost || plan.Generation != 1) {
 			t.Errorf("%s, forced: %+v (%v), want generation 1", name, plan, err)
 		}
 	}

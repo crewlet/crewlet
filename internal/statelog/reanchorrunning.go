@@ -155,15 +155,19 @@ func (in ReanchorInputs) peersPast() []PeerStanding {
 	return slices.DeleteFunc(slices.Clone(in.Peers), func(p PeerStanding) bool { return p.Seq > 0 && p.Generation == 0 })
 }
 
-// away is, where a reanchor from these facts would open a generation over what this node had read, who counts there and
-// isn't running: EACH MAY SERVE THE LOG AS IT IS, and would come back to a log it has to take this node's rows for. Not
-// one that lost the same as this node ([ReanchorInputs.asWell]), nor once the record that opens it is on the log. parted is
-// those whose rows are from before a restore by the register: STARTED ON THEM, one stops the writes of whoever serves.
-func (in ReanchorInputs) away() (nodes, parted []string) {
+// mayServe is who counts and MAY SERVE THE LOG AS IT IS, though nothing shows it, and would have to take this node's rows
+// for it once a generation is opened. away don't run, and silent do, and their rows don't say whether they ask what they
+// had read themselves. parted don't run either, and their rows are from before a restore by the register: STARTED ON THEM,
+// one stops the writes of whoever serves.
+type mayServe struct{ away, parted, silent []string }
+
+// mayServe is that where a reanchor from these facts would open a generation over what this node had read. Not one that lost
+// the same as this node ([ReanchorInputs.asWell]), nor once the record that opens it is on the log.
+func (in ReanchorInputs) mayServe() (may mayServe) {
 	which, _, err := in.goingPast().Case()
 	asks := which == ReanchorLost || which == ReanchorRecreated && in.asksRowless()
 	if err != nil || !asks || in.OwnOpened > in.Generation {
-		return nil, nil
+		return may
 	}
 	// WITHOUT THE ROWS THAT THE FORCE FLAG GIVES UP, or it would open a generation past who serves the log once started.
 	none := unheld(in.peersPast(), in.ends(), in.at())
@@ -172,21 +176,27 @@ func (in ReanchorInputs) away() (nodes, parted []string) {
 		reads := peer.Live && (peer.Seq > 0 && peer.Generation == in.Generation || peer.atTheStart() && peer.onLog) ||
 			none && peer.readNothing()
 		switch {
-		case peer.Runs || lost || !reads:
+		case lost || !reads || peer.Runs && (peer.Asks || peer.AsksNothing):
 		case peer.parted || peer.Diverged:
-			parted = append(parted, peer.Node)
+			if !peer.Runs {
+				may.parted = append(may.parted, peer.Node)
+			}
+		case peer.Runs:
+			may.silent = append(may.silent, peer.Node)
 		default:
-			nodes = append(nodes, peer.Node)
+			may.away = append(may.away, peer.Node)
 		}
 	}
-	slices.Sort(nodes)
-	slices.Sort(parted)
-	return nodes, parted
+	slices.Sort(may.away)
+	slices.Sort(may.parted)
+	slices.Sort(may.silent)
+	return may
 }
 
-// awayFirst is the refusal over [ReanchorInputs.away], which the force flag accepts, "" for none.
-func (in ReanchorInputs) awayFirst() string {
-	nodes, parted := in.away()
+// mayServeFirst is the refusal over [ReanchorInputs.mayServe], which the force flag accepts, "" for none.
+func (in ReanchorInputs) mayServeFirst() string {
+	may := in.mayServe()
+	nodes, parted := may.away, may.parted
 	evict := func(nodes []string) string {
 		if len(nodes) > 1 {
 			return "`crewlet retention evict <node> -confirm <node>` for each"
@@ -214,6 +224,17 @@ func (in ReanchorInputs) awayFirst() string {
 			"them, a node refuses the log, and one that serves it stops writing there. So unless you re-anchor there "+
 			"instead, %s before it starts, or evict it (%s), and re-run then, or re-run with the force flag",
 			words.And(parted), have, in.Stream, MoveAside, evict(parted)))
+	}
+	if len(may.silent) > 0 {
+		// A NODE THAT TOOK A SNAPSHOT JUST NOW says it with its next heartbeat, and an older build never does.
+		run := "runs, and its row doesn't say whether it asks"
+		if len(may.silent) > 1 {
+			run = "run, and the row of each doesn't say whether it asks"
+		}
+		said = append(said, fmt.Sprintf("%s %s about what it had read itself, so it may serve %s as it is. A reanchor here opens "+
+			"a new generation, in which the log stays refused there until it takes a snapshot of this node's rows. So re-run in "+
+			"a minute: beside a node that serves the log no generation is opened. One that still doesn't say it then runs an "+
+			"older version, so upgrade it first, or re-run with the force flag", words.And(may.silent), run, in.Stream))
 	}
 	return strings.Join(said, ". Besides, ")
 }

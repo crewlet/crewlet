@@ -102,10 +102,10 @@ func (in ReanchorInputs) ReadElsewhere() error { return in.withReadElsewhere(nil
 // withReadElsewhere is refusal, which may be nil and which the force flag accepts, and [ReanchorInputs.ReadElsewhere]:
 // ONE FLAG ACCEPTS BOTH, so one refusal says both.
 //
-// AND WHO IS AWAY ([ReanchorInputs.awayFirst]), whom it accepts going past as well.
+// AND WHO MAY SERVE THE LOG ([ReanchorInputs.mayServeFirst]), whom it accepts going past as well.
 func (in ReanchorInputs) withReadElsewhere(refusal error) error {
-	if away := in.awayFirst(); away != "" {
-		refusal = joined(refusal, away)
+	if first := in.mayServeFirst(); first != "" {
+		refusal = joined(refusal, first)
 	}
 	peers := in.readFurther(false)
 	if len(peers) == 0 {
