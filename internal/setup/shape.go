@@ -63,15 +63,6 @@ const (
 	// never minted.
 	ShapeMetaToken Shape = "meta_token"
 
-	// ShapeAppleAdsKey is an Apple Ads API user's private key, the P-256 key
-	// whose public half the person uploaded: one PEM block, SEC 1 as
-	// `openssl ecparam` writes it or PKCS #8, pasted whole, never minted.
-	ShapeAppleAdsKey Shape = "apple_ads_key"
-
-	// ShapeAppleAdsID is an Apple Ads API user's client or team ID:
-	// SEARCHADS. and an identifier.
-	ShapeAppleAdsID Shape = "apple_ads_id"
-
 	// ShapePlayConsoleApp is an app's package name, then its Play Console
 	// address; only the address's two numbers are kept ([Shape.Value]).
 	ShapePlayConsoleApp Shape = "play_console_app"
@@ -109,14 +100,14 @@ var (
 // judges whole ([Shape.Problem]) in place of a credential's one-line rule.
 func (s Shape) Multiline() bool {
 	return s == ShapeES256Key || s == ShapeCertificateAuthority || s == ShapeSSHCertificateAuthority ||
-		s == ShapeAppleAdsKey || s == ShapeLines || s == ShapePEM
+		s == ShapeLines || s == ShapePEM
 }
 
 // Accept is the file types a pasted value of this shape comes in, as a file
 // picker's accept list takes them, "" for a value that is never a file.
 func (s Shape) Accept() string {
 	switch s {
-	case ShapeAppleAdsKey, ShapeES256Key:
+	case ShapeES256Key:
 		return ".pem,.key"
 	case ShapePEM:
 		return ".pem,.key,.p8"
@@ -131,7 +122,7 @@ func (s Shape) Accept() string {
 // other shape keeps value as it came.
 func (s Shape) Canonical(value string) string {
 	switch s {
-	case ShapeES256Key, ShapeAppleAdsKey, ShapePEM:
+	case ShapeES256Key, ShapePEM:
 		return es256.NormalisePEM(value)
 	default:
 		return value
@@ -213,18 +204,6 @@ func (s Shape) Problem(noun, value string) string {
 				"line.", noun)
 		}
 		return ""
-	case ShapeAppleAdsKey:
-		if _, err := es256.ParseKey(value); err != nil {
-			return fmt.Sprintf("This %s is not a P-256 private key: paste the whole file openssl wrote, from "+
-				"BEGIN EC PRIVATE KEY to END EC PRIVATE KEY.", noun)
-		}
-		return ""
-	case ShapeAppleAdsID:
-		if config.AppleAdsID(value) {
-			return ""
-		}
-		return fmt.Sprintf("This %s is not an Apple Ads ID: it is SEARCHADS. followed by an identifier, as "+
-			"Account Settings, API shows it.", noun)
 	case ShapePlayConsoleApp:
 		if _, _, ok := playConsoleApp(value); ok {
 			return ""
@@ -285,9 +264,8 @@ func opaqueTokenRune(r rune) bool {
 // bits of entropy, URL-safe and safe to paste into a third-party app's header
 // field, which is where a shared token ends up.
 //
-// A VENDOR-ISSUED IDENTIFIER IS NEVER MINTED: a value of
-// [ShapeGoogleProject], [ShapeGoogleProvider], [ShapeAppleAdsKey] or
-// [ShapeAppleAdsID] names something the vendor or the person made, and one Crewlet made up would name nothing.
+// A VENDOR-ISSUED IDENTIFIER IS NEVER MINTED: a value of [ShapeGoogleProject] or
+// [ShapeGoogleProvider] names something the vendor made, and one Crewlet made up would name nothing.
 func (s Shape) Mint(token func() string) (string, error) {
 	switch s {
 	case ShapeCertificateAuthority:
@@ -299,8 +277,7 @@ func (s Shape) Mint(token func() string) (string, error) {
 	case ShapeMetaToken:
 		// MINTED BY META ALONE: one Crewlet made up would sign nothing in.
 		return "", fmt.Errorf("setup: a %s value is issued by the vendor and cannot be minted", s)
-	case ShapeGoogleProject, ShapeGoogleProvider,
-		ShapeAppleAdsKey, ShapeAppleAdsID:
+	case ShapeGoogleProject, ShapeGoogleProvider:
 		return "", fmt.Errorf("setup: a %s value is issued by the vendor and cannot be minted", s)
 	default:
 		return token(), nil

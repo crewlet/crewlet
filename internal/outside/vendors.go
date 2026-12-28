@@ -31,8 +31,6 @@ const (
 	MetaSystemUsersURL = "https://business.facebook.com/settings/system-users"
 	MetaAppsURL        = "https://developers.facebook.com/apps"
 
-	AppleAdsURL = "https://ads.apple.com"
-
 	GoogleAnalyticsURL    = "https://analytics.google.com/analytics/web/"
 	GoogleAdsAccessURL    = "https://ads.google.com/aw/accountaccess/users"
 	SearchConsoleUsersURL = "https://search.google.com/search-console/users"
@@ -199,10 +197,6 @@ var vendors = sync.OnceValue(func() Set {
 				}
 				return Values{"app_id": one(deref, c.Integrations.MetaAds.AppID)}
 			},
-		},
-		{
-			Kind: "apple_ads", Hosts: []string{"ads.apple.com"}, Values: none,
-			Roots: []Root{{ID: "home", Label: []string{"Apple Ads"}, URL: AppleAdsURL}},
 		},
 		{
 			Kind: "google_analytics", Hosts: []string{"analytics.google.com"}, Values: none,

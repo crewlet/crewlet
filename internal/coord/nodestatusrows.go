@@ -39,8 +39,8 @@ const (
 	// `model_status.<node>.<entry>`.
 	NodeStatusModel NodeStatusClass = "model_status"
 	// NodeStatusGrowth keys a node's growth signals, `growth_status.<node>`:
-	// a row of their own, since two lists of [MaxGrowthSignals] at their
-	// widest take most of [MaxNodeStatusRowBytes] alone.
+	// a row of their own, since a node's own row has no room for
+	// [MaxGrowthSignals] of them at their widest.
 	NodeStatusGrowth NodeStatusClass = "growth_status"
 	// NodeStatusMachine keys what a node's machine is doing,
 	// `machine_status.<node>`: a row of its own, since it moves with every

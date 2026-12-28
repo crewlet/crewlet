@@ -134,8 +134,7 @@ func (s IdentityStatus) Keeps() bool { return s == IdentityReady || s == Identit
 type IdentitySpec struct {
 	// Ways are how the seat's own identity is made, the first the one the
 	// sheet leads with; empty where the vendor offers no identity per seat,
-	// and the company's is the lane's normal state (Apple Ads, AdSense,
-	// AdMob).
+	// and the company's is the lane's normal state (AdSense, AdMob).
 	Ways []IdentityWay
 
 	// Default is what an unset `identity` reads as.
@@ -201,7 +200,7 @@ func (s IdentitySpec) Offered() bool { return len(s.Ways) > 0 || s.Account }
 func (s IdentitySpec) Declared() bool { return s.Offered() || s.Company }
 
 // CompanyOnly is the spec of a lane whose vendor offers no identity per
-// seat, so the company's is its normal state (Apple Ads, AdSense, AdMob).
+// seat, so the company's is its normal state (AdSense, AdMob).
 var CompanyOnly = IdentitySpec{Default: IdentityCompany, Company: true}
 
 // ModeOf is the mode d asks for on a lane with spec s: the company's where the
