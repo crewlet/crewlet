@@ -298,20 +298,29 @@ func TestAnAgentWaitsForItsAccountWhereItMayHaveTheCompanys(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			e := connectedEngine(t, "")
+			(&standInHost{}).on(e)
 			identity := ""
 			if tc.identity != "" {
 				identity = ", identity: " + tc.identity
 			}
 			runs(t, e, `integrations: {desk: {settings: {key: "${DESK_KEY}"}}}
 roles: [{name: Ada, integrations: {desk: {enabled: true, level: build`+identity+`}}}]
-`, strings.Replace(tc.module, "\nauth:\n", `
+`, strings.NewReplacer("  keeps:\n", "  keeps:\n    account_id: {label: Account, by: program}\n", "\nauth:\n", `
   servers:
     notes: {url: "https://api.robots.example.com/notes"}
     board: {url: "https://api.robots.example.com/board", as: company}
-    mine: {url: "https://api.robots.example.com/board", as: company, meta: {who: "{agent.token}"}}
+    mine: {url: "https://api.robots.example.com/board", as: company, meta: {who: "{agent.account_id}"}}
 
 auth:
-`, 1))
+`).Replace(tc.module))
+			// Held for it whoever it works as, so what leaves a server out is not that it lacks one.
+			sink, err := e.SetupSink(testParty)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := errors.Join(sink.Record(t.Context(), "MODULE_DESK__ACCOUNT_ID__ADA", "rob-1"), sink.Flush(t.Context())); err != nil {
+				t.Fatal(err)
+			}
 			ledger, err := e.SeatAccessLedger()
 			if err != nil {
 				t.Fatal(err)
