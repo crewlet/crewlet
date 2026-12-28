@@ -149,24 +149,32 @@ func (b provingBucket) Purge(ctx context.Context, key string, opts ...jetstream.
 	return b.writes(func() error { return b.KeyValue.Purge(ctx, key, opts...) })
 }
 
-// copiesReadAgain is when a stream's number of copies is read again. It changes with
-// `stream.replicas`, on a restart of the members, and one reading is about a KiB of a satellite's link:
+// copiesReadAgain is when a stream's number of copies is read again. It changes with what the whole
+// fleet has set, which [Queue.CopiesSet] tells of, and one reading is about a KiB of a satellite's link:
 // some thirty streams in this time take a third of what the probe does.
 const copiesReadAgain = 10 * time.Minute
+
+// copiesHeardFor is how long a node goes by what the whole fleet has set once it hears no more of it:
+// it is told every half minute, and four times in vain is a node that is cut off.
+const copiesHeardFor = 2 * time.Minute
 
 // copiesAskAgain is when a stream that nobody answered for is asked about again: each such asking takes
 // a whole [dataPathBound], and what it waits for is a member's start or a stopped copy's repair.
 const copiesAskAgain = time.Minute
 
 // streamCopies is how many copies each stream keeps that this node writes to, AS ITS LEADER SAYS: a
-// satellite's own `stream.replicas` says nothing of the members'. Zero until it was read, so that a
+// node's own `stream.replicas` says nothing of a stream that is there. Zero until it was read, so that a
 // node which never heard proves its links by the probe alone. While the list of streams answers
-// nobody, what was read last stands.
+// nobody, what was read last stands, but never for more copies than the whole fleet has set.
 type streamCopies struct {
 	mu sync.Mutex
 	of map[string]copiesSaid
 	// voters is how many members this node's own server counts, zero where it is none of them.
 	voters int
+	// set is how many copies the whole fleet has set for every stream, zero for none, and heard when this
+	// node was told so last, zero where nobody tells it.
+	set   int
+	heard time.Time
 }
 
 type copiesSaid struct {
@@ -195,7 +203,42 @@ func (c *streamCopies) prove(stream string) bool {
 		}
 		c.of[stream] = said
 	}
-	return said.copies > 0 && provesReach(said.copies, c.members())
+	if !c.heard.IsZero() && time.Since(c.heard) >= copiesHeardFor {
+		return false
+	}
+	copies := c.atMost(said.copies)
+	return copies > 0 && provesReach(copies, c.members())
+}
+
+// atMost is copies, or what the whole fleet has set where that is fewer.
+func (c *streamCopies) atMost(copies int) int {
+	if c.set > 0 {
+		return min(copies, c.set)
+	}
+	return copies
+}
+
+// CopiesSet says how many copies the whole fleet has set for every stream, zero for nothing. Whoever
+// says it once says it again, well within [copiesHeardFor].
+//
+// FEWER ARE GONE BY BEFORE THEY ARE READ: a member that is cut off reads none, and going by what it read
+// last it would take a write to the one copy left, its own, for a proof that it reaches the others.
+func (q *Queue) CopiesSet(copies int) { q.copies.goBy(copies) }
+
+// goBy has each stream be read again where set is another number than before. WHAT WAS READ STANDS UNTIL
+// THEN, cut to what was set meanwhile: while the list of streams answers nobody, none can be read, and
+// every node of the fleet would prove nothing from then on.
+func (c *streamCopies) goBy(set int) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.heard = time.Now()
+	if set == c.set {
+		return
+	}
+	for stream, said := range c.of {
+		c.of[stream] = copiesSaid{copies: c.atMost(said.copies), on: said.on}
+	}
+	c.set = set
 }
 
 // provesReach reports whether most of a stream's copies are always on a side that has most of the
@@ -277,15 +320,35 @@ func (q *Queue) learnCopies(ctx context.Context) {
 		if err != nil {
 			return copiesSaid{}, err
 		}
-		said := copiesSaid{copies: info.Config.Replicas}
-		if on := info.Cluster; on != nil {
-			said.on = append(said.on, on.Leader)
-			for _, other := range on.Replicas {
-				said.on = append(said.on, other.Name)
+		return copiesSaidBy(info), nil
+	})
+}
+
+// copiesSaidBy is the copies of a stream whose leader gave info: those that acknowledge a write, or as
+// many as it is to keep where it still gives some up.
+func copiesSaidBy(info *jetstream.StreamInfo) copiesSaid {
+	said := copiesSaid{copies: min(info.Config.Replicas, votingCopies(info.Cluster))}
+	if on := info.Cluster; on != nil {
+		said.on = append(said.on, on.Leader)
+		for _, other := range on.Replicas {
+			said.on = append(said.on, other.Name)
+		}
+	}
+	return said
+}
+
+// votingCopies is how many copies of a stream there are, as its leader says. One that is still being made
+// is pending: it is given what the others have, and acknowledges nothing until it has it all.
+func votingCopies(on *jetstream.ClusterInfo) int {
+	copies := 1
+	if on != nil {
+		for _, other := range on.Replicas {
+			if !other.Pending {
+				copies++
 			}
 		}
-		return said, nil
-	})
+	}
+	return copies
 }
 
 // DataWrites is js, a client of this queue's own connection, with each write acknowledged through it

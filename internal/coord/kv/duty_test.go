@@ -104,7 +104,8 @@ func TestEveryCallerClaimIsHonouredBesideTheProductionSeatTTL(t *testing.T) {
 }
 
 // The duty bucket's age is raised to cover the longest duty and never lowered,
-// because a lowered age would have the broker reap a peer's live long duty.
+// because a lowered age would have the broker reap a peer's live long duty. The
+// raise changes nothing else: what the bucket carries of its copies stays on it.
 func TestTheDutyBucketAgeIsOnlyEverRaised(t *testing.T) {
 	t.Parallel()
 	nc := embeddedNATS(t)
@@ -125,7 +126,7 @@ func TestTheDutyBucketAgeIsOnlyEverRaised(t *testing.T) {
 			ctx := context.Background()
 			prefix := fmt.Sprintf("t%d", bucketSeq.Add(1))
 			if _, err := js.CreateKeyValue(ctx, jetstream.KeyValueConfig{
-				Bucket: prefix + dutiesSuffix, TTL: tc.existing,
+				Bucket: prefix + dutiesSuffix, TTL: tc.existing, Metadata: map[string]string{"crewlet.said": "by somebody"},
 			}); err != nil {
 				t.Fatalf("pre-create the duty bucket: %v", err)
 			}
@@ -139,6 +140,9 @@ func TestTheDutyBucketAgeIsOnlyEverRaised(t *testing.T) {
 			}
 			if got := status.TTL(); got != tc.want {
 				t.Fatalf("duty bucket age after Open = %v, want %v", got, tc.want)
+			}
+			if stream, err := js.Stream(ctx, "KV_"+s.duties.kv.Bucket()); err != nil || stream.CachedInfo().Config.Metadata["crewlet.said"] != "by somebody" {
+				t.Fatalf("what the duty bucket carried is gone after Open (%v)", err)
 			}
 		})
 	}

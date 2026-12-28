@@ -67,11 +67,12 @@ func TestEverySettingHasARule(t *testing.T) {
 		if rule.Class == SettingOpen && !setting {
 			t.Errorf("%s is a block, so its open rule opens whatever is added to it", path)
 		}
-		if !rule.Class.Valid() || (rule.Class == SettingProcedure) != (rule.How != "") {
-			t.Errorf("%s has the rule %+v: a procedure says where its steps are, and nothing else does", path, rule)
+		if told := rule.Class == SettingProcedure || rule.Class == SettingFleet; !rule.Class.Valid() || told != (rule.How != "") {
+			t.Errorf("%s has the rule %+v: one that no change of a node's file is for says where to read how it is changed, "+
+				"and no other does", path, rule)
 		}
 	}
-	named := slices.Concat(openSettings, personSettings)
+	named := slices.Concat(openSettings, personSettings, fleetSettings)
 	for _, paths := range procedureSettings {
 		named = append(named, paths...)
 	}
