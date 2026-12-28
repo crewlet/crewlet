@@ -19,7 +19,7 @@ import (
 // taken.
 //
 // A SERVER THAT NOBODY MADE A MAIL SERVER is asked for its address and hardly anything else
-// ([emailWhere]): in a fleet each that holds the company's data could be one.
+// ([emailWhere]): each with the role `mail` could be one, and a node that lists no roles has it.
 
 const (
 	// emailAgain is how often a test is asked again while the door is open, but for one that
