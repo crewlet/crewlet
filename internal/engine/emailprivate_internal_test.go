@@ -303,22 +303,22 @@ func TestASystemsAutomaticNoticeStartsItsJob(t *testing.T) {
 			t.Errorf("the notice wakes %+v once more", again)
 		}
 
-		runs := func(doc string) {
+		runs := func(doc string, since time.Time) {
 			c := seatedEmailCompany(t, doc)
-			c.ActivatedAt = s.e.Company().ActivatedAt
+			c.ActivatedAt = since
 			s.e.epoch.current.Store(c)
 		}
 		s.handed.refuse(true) // so that what comes now waits
 		later := s.writes(systemsAddress(t, s.e, "Bills"), from(t, "noreply@billing.example.net"), text)
 		synctest.Wait()
 		activate(t, s.e.backends.Fleet, "rev-2")
-		runs(twoAgentsDoc)
+		runs(twoAgentsDoc, s.e.Company().ActivatedAt)
 		s.handed.refuse(false)
 		time.Sleep(2 * emailEvery)
 		if woken, _ := s.since(); len(woken) > 0 || s.message(later).State != email.StateAccepted {
 			t.Errorf("a server that is behind wakes %+v for a system it doesn't know, and its email is %q", woken, s.message(later).State)
 		}
-		s.e.Company().ActivatedAt = activate(t, s.e.backends.Fleet, "rev-3").At
+		runs(twoAgentsDoc, activate(t, s.e.backends.Fleet, "rev-3").At)
 		time.Sleep(2 * emailEvery)
 		if woken, _ := s.since(); len(woken) > 0 {
 			t.Errorf("a system that was taken out wakes %+v", woken)
