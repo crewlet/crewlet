@@ -291,12 +291,13 @@ func partyOf(t *testing.T, who email.Who) email.Party {
 	return p
 }
 
-// written is an email that says text, from who to agents.
+// written is an email that says text, from who to agents, with the reading copy that agents get.
 func (m *mails) written(who email.Who, text string, agents ...string) email.Arrival {
 	m.Helper()
 	m.came++
-	a := email.Arrival{Case: email.Case{Writer: partyOf(m.T, who), Copy: text}, With: "prompt 1, model a, model b", SPF: true,
-		Kind: email.KindMail, Subject: fmt.Sprintf("Subject %d", m.came), MessageID: fmt.Sprintf("%d@client.example", m.came),
+	subject := fmt.Sprintf("Subject %d", m.came)
+	a := email.Arrival{Case: email.Case{Writer: partyOf(m.T, who), Copy: "\u27e6subject\u27e7 " + subject + "\n\n\u27e6text\u27e7\n" + text},
+		With: "prompt 1, model a, model b", SPF: true, Kind: email.KindMail, Subject: subject, MessageID: fmt.Sprintf("%d@client.example", m.came),
 		Date: time.Now().UTC(), Original: strings.NewReader(text), Size: int64(len(text)), Word: email.WordFine,
 		Looks: []email.Look{{Entry: "a", Word: email.WordFine}}}
 	for _, agent := range agents {

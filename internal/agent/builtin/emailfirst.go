@@ -14,8 +14,10 @@ import (
 	"github.com/crewlet/crewlet/internal/email"
 	"github.com/crewlet/crewlet/internal/email/book"
 	"github.com/crewlet/crewlet/internal/email/mailcheck"
+	"github.com/crewlet/crewlet/internal/email/mailread"
 	"github.com/crewlet/crewlet/internal/email/mailtext"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/redact"
 	"github.com/crewlet/crewlet/internal/tools"
 )
 
@@ -35,11 +37,14 @@ type mailing struct {
 	in email.Message
 	// subject is the agent's, and empty for an answer, which has theirs.
 	subject string
-	// order is who asked for it and for what, all of it.
-	order string
+	ask     ordered
 	// drafts are the agent's own emails that this one may go on from ([mailing.goesOnFrom]).
 	drafts []email.Message
 }
+
+// ordered is who asked for an email and for what, all of it, as [email.Body] keeps the two apart:
+// the order, and what whoever asked only quoted or forwarded with it, which is nobody's order.
+type ordered struct{ order, forwarded string }
 
 // begins is whether it begins a conversation.
 func (m mailing) begins() bool { return m.in.ID == uuid.Nil }
@@ -176,7 +181,7 @@ func (t *sendEmail) whom(ctx context.Context, turn *turnctx.Turn, args map[strin
 // answer is an answer to in. In a conversation that the agent began itself, the order says who had
 // asked for that and for what: its check would find what the answer has from there nowhere else.
 func (t *sendEmail) answer(ctx context.Context, talk mailTalk, in, ours email.Message) (mailing, *tools.Result) {
-	m := mailing{talk: talk, to: in.Party, in: in, order: mailcheck.OrderOfAnswer, drafts: talk.emails}
+	m := mailing{talk: talk, to: in.Party, in: in, ask: ordered{order: mailcheck.OrderOfAnswer}, drafts: talk.emails}
 	if ours.ID == uuid.Nil {
 		return m, nil
 	}
@@ -186,7 +191,7 @@ func (t *sendEmail) answer(ctx context.Context, talk mailTalk, in, ours email.Me
 		return mailing{}, &no
 	}
 	if began.Order != "" {
-		m.order = mailcheck.OrderOfConversation(began.Order)
+		m.ask = ordered{mailcheck.OrderOfConversation(began.Order), began.Forwarded}
 	}
 	return m, nil
 }
@@ -204,7 +209,7 @@ func (t *sendEmail) oncemore(ctx context.Context, talk mailTalk, ours email.Mess
 		no, _ := jsonResult(emailDeleted)
 		return mailing{}, &no
 	}
-	m := mailing{talk: talk, to: ours.Party, subject: givenSubject(args), order: body.Order, drafts: talk.emails}
+	m := mailing{talk: talk, to: ours.Party, subject: givenSubject(args), ask: ordered{body.Order, body.Forwarded}, drafts: talk.emails}
 	if m.subject == "" {
 		m.subject = ours.Subject
 	}
@@ -237,10 +242,10 @@ func (t *sendEmail) first(ctx context.Context, turn *turnctx.Turn, talk mailTalk
 		return no(failedArg("to", tool+": nothing was sent. This is an address of the company's own agents, who write each other no "+
 			"emails. Reach an agent where the work is."))
 	}
-	if m.order, err = t.orderIn(ctx, turn, talk); err != nil {
+	if m.ask, err = t.orderIn(ctx, turn, talk); err != nil {
 		return no(nodeFailure(ctx, tool, err, "Could not read who asked for this", "Nothing was sent."))
 	}
-	if m.order == "" {
+	if m.ask.order == "" {
 		res, _ := jsonResult(emailDeleted)
 		return no(res)
 	}
@@ -305,28 +310,53 @@ func (d EmailDeps) mayBegin(ctx context.Context, turn *turnctx.Turn) *tools.Resu
 // orderIn is who asked for an email that a turn begins, and for what, and empty where that is
 // deleted. A TURN THAT HEARS WHAT BECAME OF AN EMAIL OF THE AGENT'S OWN HAS THE AGENT'S WORDS FOR
 // ITS ASK. What it goes by is that email's own order, or the email that it answered.
-func (t *sendEmail) orderIn(ctx context.Context, turn *turnctx.Turn, talk mailTalk) (string, error) {
-	if len(talk.told) == 0 {
-		return orderOf(turn, turn.Requester, turn.Title), nil
+//
+// OF A COLLEAGUE'S EMAIL THE ORDER IS WHAT THEY WROTE THEMSELVES. A stranger chose every word of one
+// that they forward, and to take that for an order would let the stranger give one.
+func (t *sendEmail) orderIn(ctx context.Context, turn *turnctx.Turn, talk mailTalk) (ordered, error) {
+	by, emails := turn.Requester, talk.woke
+	if len(talk.told) > 0 {
+		told := talk.told[0] // each has a turn to itself
+		if told.Answers == uuid.Nil {
+			body, err := t.body(ctx, told.ID)
+			return ordered{body.Order, body.Forwarded}, err
+		}
+		by, emails = told.Party.Seat, []uuid.UUID{told.Answers}
 	}
-	told := talk.told[0] // each has a turn to itself
-	if told.Answers == uuid.Nil {
-		body, err := t.body(ctx, told.ID)
-		return body.Order, err
+	if len(emails) == 0 {
+		return ordered{order: orderOf(turn, by, turn.Title, false)}, nil
 	}
-	theirs, err := t.body(ctx, told.Answers)
-	if theirs.Text == "" {
-		return "", err
+	var asked, forwarded []string
+	for _, id := range slices.Backward(emails) { // the oldest first
+		body, err := t.body(ctx, id)
+		if err != nil {
+			return ordered{}, err
+		}
+		if body.Text == "" {
+			continue
+		}
+		in := slices.IndexFunc(talk.emails, func(m email.Message) bool { return m.ID == id })
+		own, others := mailread.OwnWords(body.Text, in < 0 || len(talk.emails[in].Refers) > 0)
+		if asked = append(asked, redact.Secrets(own)); others != "" { // as the title of any other work is
+			forwarded = append(forwarded, others)
+		}
 	}
-	return orderOf(turn, told.Party.Seat, theirs.Text), err
+	if len(asked) == 0 {
+		return ordered{}, nil
+	}
+	return ordered{orderOf(turn, by, strings.Join(asked, "\n\n"), len(forwarded) > 0), strings.Join(forwarded, "\n\n")}, nil
 }
 
+// onlyForwarded names what is kept apart from an order, for whoever reads that alone.
+const onlyForwarded = "words that they only quote or forward, which are not shown here"
+
 // orderOf is who asked for the work of a turn and for what: the message, the task or the schedule,
-// asked being its own words and by whose message it is, if it is one. IT IS THE ENGINE'S AND NEVER THE
+// asked being its own words and by whose message it is, if it is one. forwards is whether something
+// was taken out of them that they only passed on. IT IS THE ENGINE'S AND NEVER THE
 // AGENT'S, since the check goes by it. Of work that a colleague's agent handed on it names the first
 // one who asked, and the agent. A follow-up is the agent's own, for whoever it works for: its words
 // are the agent's from then. The check was tested with these forms (internal/email/mailcheck).
-func orderOf(turn *turnctx.Turn, by, asked string) string {
+func orderOf(turn *turnctx.Turn, by, asked string, forwards bool) string {
 	asked, by = strings.TrimSpace(asked), strings.TrimSpace(by)
 	self := turn.Handle()
 	as := types.ActingAs(self, by, turn.RequesterLogin, turn.RequesterApps, turn.WorkingFor)
@@ -348,6 +378,12 @@ func orderOf(turn *turnctx.Turn, by, asked string) string {
 		who += ", by email"
 	} else if turn.Transport != "" {
 		who += ", in chat"
+	}
+	switch {
+	case forwards && asked == "":
+		return who + ": nothing but " + onlyForwarded + "."
+	case forwards:
+		who += ", with " + onlyForwarded
 	}
 	return who + ": " + asked
 }

@@ -177,6 +177,8 @@ With an address and a subject, `send_email` also writes to a colleague, or to so
 
 **The check reads the email with the order that led to it**: the message, the task or the schedule in its own words, and whose it was. Crewlet writes that down and not the agent, so the check can tell an email that nobody asked for. One that is to win somebody over as a customer never leaves, whoever ordered it.
 
+**What a colleague quotes or forwards is no order**, since somebody else wrote it. The check doesn't get to read it: it hears that there is something of the kind, and which number, link or address of the email stands nowhere else. That counts only where the order agrees to it, as to an offer that they forward. What a colleague copies into their own text by hand counts as theirs.
+
 | Nothing is sent | The agent hears |
 |---|---|
 | to somebody outside who had such an email of the company's and has not answered | that it is their turn |

@@ -334,7 +334,7 @@ func (t *sendEmail) CallForTurn(ctx context.Context, turn *turnctx.Turn, args ma
 	// email it answers or whom it goes to, and the arguments.
 	id := uuid.NewSHA1(emailNamespace, []byte(opIDFor(turnIdentity(turn).asBegun(), tool, "email", m.about(), args)))
 	finished, faults, err := t.deps.Finish(ctx, m.message(id), text, slices.Concat(read.sources, read.theirs,
-		[]email.Source{{Tool: "who asked for it", Text: m.order, Seen: true}}))
+		[]email.Source{{Tool: "who asked for it", Text: m.ask.order, Seen: true}, {Tool: "what they forward", Text: m.ask.forwarded, Seen: true}}))
 	switch {
 	case err != nil && t.deps.isOff(): // the company may have no address to send from any more
 		return refused(tools.RefusalForbidden, tool+": nothing was sent or saved, since the company's email is off at the moment."), nil
@@ -345,8 +345,8 @@ func (t *sendEmail) CallForTurn(ctx context.Context, turn *turnctx.Turn, args ma
 	}
 	said := m.said(text)
 	draft := email.Draft{ID: id, Thread: m.in.Thread, Answers: m.in.ID, Given: m.talk.woke, Another: argBool(args, "another"),
-		Again: read.again, Agent: m.talk.agent, Body: email.Body{Text: text, Order: mailcheck.Order(said, m.order),
-			Sources: mailcheck.Passages(said, read.sources), Bytes: finished}}
+		Again: read.again, Agent: m.talk.agent, Body: email.Body{Text: text, Order: mailcheck.Order(said, m.ask.order),
+			Forwarded: mailcheck.Forwarded(said, m.ask.forwarded), Sources: mailcheck.Passages(said, read.sources), Bytes: finished}}
 	if m.begins() {
 		draft.To, draft.Subject = m.to, m.subject
 	}
@@ -411,7 +411,7 @@ func (t *sendEmail) read(ctx context.Context, turn *turnctx.Turn, m mailing, tex
 
 	settings := prompts.CompanyWords(prompts.Seat{Org: turn.Org, Role: turn.Seat})
 	var own mailcheck.Own
-	for _, known := range []string{m.to.Name, m.to.Address.String(), settings, m.order} {
+	for _, known := range []string{m.to.Name, m.to.Address.String(), settings, m.ask.order, m.ask.forwarded} {
 		own.Read(known)
 	}
 	if len(m.talk.told) == 0 { // else the task has the agent's own words in it
