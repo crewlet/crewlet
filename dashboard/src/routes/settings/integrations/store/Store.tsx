@@ -88,6 +88,7 @@ export function offersOf(
       title: m.title,
       summary: m.summary,
       publisher: m.publisher,
+      products: m.newest?.asks.products ?? [],
       status: installed.some((i) => i.name === m.name)
         ? { tone: "success", label: "Installed" }
         : undefined,

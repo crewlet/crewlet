@@ -2047,6 +2047,36 @@ roles:
 - **Its tools are the agents' that are on**, each named `<connection>_<tool>`: see [A connected module's tools](../guides/tools-and-mcp.md#a-connected-modules-tools). So are those of [the app's own MCP servers](../guides/tools-and-mcp.md#an-apps-own-mcp-servers), where the module names some.
 - **A name under `integrations`** that is neither an integration of the engine's own nor an installed module's is refused. A second connection to one module takes a name of its own and says which `module` it is. No connection is called `google` or `store`, which are pages of the dashboard already, nor `access_review`, `alarms`, `artifact`, `atlas_drift`, `chat`, `code`, `email`, `native`, `page` or `work`, which the engine calls things of its own.
 
+### Connecting a module's products
+
+Some vendors have several products behind one sign-in. One module then holds them all, and you connect each product you use by itself. First connect the module: that connection is the **base**, and holds what its products share. A product then asks only for what is its own. In the dashboard, press **Connect** beside a product on the base's **Products** tab. The company's settings hold the same:
+
+```yaml
+modules:
+  acme: {version: 1.4.0, digest: "sha256:…"}
+
+integrations:
+  acme:                                    # the base: a connection to the module itself
+    settings: {project: acme-main, key: "${ACME_KEY}"}
+  acme_ads:                                # its product of that name
+    base: acme
+    settings: {customer: "123-456"}
+  acme_eu:                                 # a second account, with the same product
+    module: acme
+    settings: {project: acme-eu, key: "${ACME_EU_KEY}"}
+  ads_eu:
+    base: acme_eu
+    product: acme_ads
+    settings: {customer: "987-654"}
+```
+
+- **A product is a connection like any other**, with a page, a form, agents, tools and an address for its events under its own name. An agent is turned on at each by itself, with its own level there.
+- **`base` is the connection it rests on**, which is always one to the module itself. `product` says which of the module's products it is, where the connection isn't called that. A base has one connection to each product.
+- **It uses the base's answers and the company's credential there**, as the module's file says, and nothing that an agent has there. No secret of the base's is put in an agent's box. Until the base is set up, the product's row says so and nothing is asked of its app.
+- **What a base's products rest on stays.** You can't disconnect the base while one of them is connected, nor update the module to a version that no longer has it. Disconnect the product first.
+- **Installing a module connects none of its products.** Before you install it you are told what each would ask for once you connect it.
+- **What the engine keeps for a product** is sealed under a name of its own too, such as `PRODUCT_ADS_EU__ACME__ACME_ADS__TOKEN__ADA`.
+
 ## Knowledge
 
 ```yaml

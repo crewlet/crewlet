@@ -18,6 +18,7 @@ import {
   type BROWSER_HAND_BACK_RESULTS,
   type BROWSER_NOTE_DELIVERIES,
 } from "~/contract/browser.ts";
+import { DICTATION_OPEN } from "~/lib/dictation/source.ts";
 import { fmtSetting, plural, possessive } from "~/lib/format.ts";
 import type { BrowserControl, BrowserControlTaken } from "~/protocol/types.ts";
 
@@ -228,7 +229,7 @@ export const NOTE_HELPER =
  * it would leave out, no answer chosen, or a note past the contract's bound.
  */
 export const HAND_BACK_HELD = {
-  dictating: "Accept or cancel the dictation first.",
+  dictating: DICTATION_OPEN,
   unanswered: "Choose Done or Couldn't first.",
   long: `Shorten the note to ${BROWSER_NOTE_MAX_CHARS} characters.`,
 } as const;

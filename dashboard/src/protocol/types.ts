@@ -966,6 +966,9 @@ export interface ExecutorEntry {
   /** The options the question offers, where it asks to choose. Absent,
    *  never null, on an open question. */
   decision?: WorkDecision;
+  /** The several questions it asks at once, in `decision`'s place. Absent,
+   *  never null, on any other. */
+  questions?: RunAskedQuestion[];
   audience?: string;
   /** Whether the question waits on a person: the run is parked on it, or held
    *  with it put while it still works (ADR-0213), which `status` alone does not
@@ -1093,6 +1096,10 @@ export interface ExecutorRow {
    *  ask's shape, never with an `inform` (body). Absent, never null, on an
    *  open question, which is answered in words. */
   decision?: WorkDecision;
+  /** The several questions the run asks at once, which `question` then names in
+   *  a line (body). In `decision`'s place, never beside it, and absent, never
+   *  null, on any other. */
+  questions?: RunAskedQuestion[];
   /** What reached the waiting party, where something did — body. */
   reply?: string;
   audience: string;
@@ -6810,6 +6817,30 @@ export interface WorkDecisionOption {
   detail?: string;
 }
 
+/** One of the several questions a run asks at once, as its harness's own
+ *  question tool puts them (`decision.Question`). Its options are a decision's. */
+export interface RunAskedQuestion {
+  /** What its answer names it by. */
+  id: string;
+  /** What it is about, in a word or two. */
+  header?: string;
+  question: string;
+  options: WorkDecisionOption[];
+  /** Whether several of its options may be chosen. */
+  multiple: boolean;
+  /** The options the asker would choose, by id: one at most, unless
+   *  `multiple`. */
+  recommended?: string[];
+}
+
+/** What a person gave one of them (`decision.Answer`): options, words or both,
+ *  as `answer_executor` takes it in `answers`. */
+export interface RunQuestionAnswer {
+  question: string;
+  options?: string[];
+  words?: string;
+}
+
 /** One thing a decision cites. A task's `ref` is its id — resolved at write,
  *  because a key moves with the task — and a url's is https. */
 export interface WorkDecisionEvidence {
@@ -7888,6 +7919,8 @@ export interface AnsweredRunAsk {
   /** The options the run asked a person to choose between. Absent, never
    *  null, on an open question, which was answered in words. */
   decision?: WorkDecision;
+  /** The several questions it asked at once, in `decision`'s place. */
+  questions?: RunAskedQuestion[];
   asked_at: string;
   /** The task the run was on, where it was on one. */
   work_item?: WorkItemRef;
@@ -7903,6 +7936,9 @@ export interface AnsweredRun {
   /** `body` is the person's words, or the chosen option's label where nothing
    *  else was written, as a work item's answer is. */
   answer: WorkAskAnswer;
+  /** What they gave each of its several questions; absent where it asked one,
+   *  or where they answered the lot in words. */
+  answers?: RunQuestionAnswer[];
 }
 
 /** One question put to a person and closed lately: a work item's ask, or a

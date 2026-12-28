@@ -3,11 +3,9 @@ package setup
 import (
 	"crypto/ecdsa"
 	"crypto/elliptic"
-	"crypto/rand"
 	"crypto/x509"
 	"encoding/pem"
 	"errors"
-	"fmt"
 	"strings"
 
 	"github.com/crewlet/crewlet/internal/es256"
@@ -26,23 +24,10 @@ import (
 // pemPrivateKey is the PEM type of a PKCS#8 private key.
 const pemPrivateKey = "PRIVATE KEY"
 
-// mintES256 is a fresh P-256 private key, PKCS#8 in PEM.
-func mintES256() (string, error) {
-	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-	if err != nil {
-		return "", fmt.Errorf("generate an ES256 key: %w", err)
-	}
-	der, err := x509.MarshalPKCS8PrivateKey(key)
-	if err != nil {
-		return "", fmt.Errorf("encode an ES256 key: %w", err)
-	}
-	return string(pem.EncodeToMemory(&pem.Block{Type: pemPrivateKey, Bytes: der})), nil
-}
-
 // errNotES256 is a value that is not one PKCS#8 PEM block holding a P-256 key.
 var errNotES256 = errors.New("not an ES256 private key: one PKCS#8 PEM block holding a P-256 key")
 
-// parseES256 reads value as [mintES256] writes it, its line breaks as
+// parseES256 reads value as [es256.NewKey] writes it, its line breaks as
 // [es256.NormalisePEM] restores them.
 func parseES256(value string) (*ecdsa.PrivateKey, error) {
 	block, rest := pem.Decode([]byte(es256.NormalisePEM(value)))

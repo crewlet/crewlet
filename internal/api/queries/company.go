@@ -481,11 +481,14 @@ func (s Sources) integrations(ctx context.Context, _ Params) (any, error) {
 		add("forge", true, nil, map[string]any{"app_id": in.ForgeAppID})
 	}
 	for name, c := range modules {
-		made, connected := in.Connections[name]
-		if !connected {
+		if _, connected := in.Connections[name]; !connected {
 			continue
 		}
-		detail := map[string]any{"module": cmp.Or(made.Module, name)}
+		of := company.ConnectionOf(name)
+		detail := map[string]any{"module": of.Installed}
+		if of.Product != "" {
+			detail["product"] = of.Product
+		}
 		if c != nil {
 			detail["title"], detail["version"] = c.Module.Title, c.Module.Version
 		}

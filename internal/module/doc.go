@@ -30,6 +30,14 @@
 // and a signature over all that is sent ([SigV4]). An [HMAC] beside a credential
 // shows that its sender has a second secret, which never goes out itself.
 //
+// Some vendors hold no key of a company's, and trust what its own key signs. The engine
+// makes that key and keeps it ([Make]): [MakeES256] signs a token, and [MakeAuthority]
+// vouches for the [Certificate] a request is signed with. The private half stands nowhere
+// but there. The public half, which the vendor is given once, is read as any other value
+// is ([Make.Publics]), so a page can show it and a program can be told it. Where a person
+// gives it to the vendor by running something there, the program writes that text
+// ([Run]), and what it prints answers a setting.
+//
 // # What a definition cannot do
 //
 // [Parse] refuses a definition that does any of these, so whoever installs a
@@ -40,11 +48,16 @@
 //     an event it is refused.
 //   - HAND AN AGENT THE COMPANY'S. A box holds only that agent's own secrets
 //     (ADR-0102), and its git signs in with one of them, to one host ([Git]).
+//   - SIGN IN AS SOMEBODY ELSE. A certificate's name is who signs in, so it is made of
+//     the definition's words, the company's settings and the agent's own handle
+//     ([Certificate]), and one that is too long is refused and never cut.
 //   - SEND ANYTHING ELSEWHERE. Every request names a host that [Definition.Hosts]
 //     lists, compared as the file wrote it. A setting may be part of a host as
 //     a closed choice, as one label of a name the definition finishes itself,
 //     or as a whole address a person gave ([reader.settleHost]), and what fills
-//     a place in an address never adds to it ([Template.Address]). The engine sends
+//     a place in an address never adds to it ([Template.Address]). A program may
+//     choose a label of a host among the words, or by the pattern, that the file
+//     has for it, and never the name's end ([Host]). The engine sends
 //     a [Page] nothing, so its host need not be listed, and is held to the same. A
 //     person on a [Trip] is led to a host of either.
 //   - ASK FOR WHAT IT DOES NOT USE. A setting, a host, an auth or a person's
@@ -86,6 +99,16 @@
 // the seat of whoever has it, a project with the unit that works in it. So an
 // event reaches a unit's lead, and what a colleague wrote is known as theirs, by
 // a file that names neither.
+//
+// # What several products share
+//
+// A vendor may have several products behind one sign-in, and one module then holds
+// them all (ADR-3980): [Definition.Products], each a definition in a file of its own,
+// connected by itself. What it takes from its module's own connection it names as
+// {base.…}, wherever {company.…} may stand, and by the same rules: the company's half
+// alone, and no secret of it in a box. [ParseAll] reads the files together, because a
+// setting of the module's that only a product uses is used. Two of them may share an
+// agent's account at the vendor, so the program is told where else the agent is.
 //
 // # Strict on purpose
 //

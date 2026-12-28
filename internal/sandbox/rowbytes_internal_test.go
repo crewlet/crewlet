@@ -1625,6 +1625,9 @@ var zeroInTheWorstRow = func() map[string]string {
 			"MaxMeetWakes), each carry theirs at their bound",
 		"WaitsFor": "a wait is the job's one question, never beside a held call (RecordAsk takes one per job, " +
 			"and a wait holds no call), and the held call, which the worst row sets, weighs more",
+		"Questions": "several questions are the job's one ask, its harness's, never beside a held call or a decision " +
+			"(RecordAsk takes one ask per job, and HarnessPrompt.validate refuses the two on one), and those, which " +
+			"the worst row sets, weigh more (TestSeveralQuestionsWeighLessThanAHeldCall)",
 		"HarnessPrompt": "a prompt of the job's harness is its one question, never beside a held call (RecordAsk " +
 			"takes one per job, and Ask.Validate refuses the two on one), and the held call, which the worst row " +
 			"sets, weighs more",

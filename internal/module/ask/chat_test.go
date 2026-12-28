@@ -23,7 +23,7 @@ func TestAThreadIsReadAsTheAgent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	const want = `"agent":{"handle":"ada","name":"Ada","settings":{"token":true}},"channel":"C-1","thread":"1.0","most":100}`
+	const want = `"agent":{"handle":"ada","name":"Ada","short":"ada-fdee43","settings":{"token":true}},"channel":"C-1","thread":"1.0","most":100}`
 	if !strings.HasPrefix(asked, `{"do":"chat_thread"`) || !strings.HasSuffix(asked, want) {
 		t.Errorf("the question is\n%s\nand should end with\n%s", asked, want)
 	}

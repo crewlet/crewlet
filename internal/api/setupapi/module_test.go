@@ -249,6 +249,21 @@ func TestAModulesTestAsksItsVendor(t *testing.T) {
 	}
 }
 
+// programmedBy has asked answer for the program of every module.
+func (s *surface) programmedBy(t *testing.T, asked asktest.Program) {
+	t.Helper()
+	s.setup = newService(t, setupapi.Options{
+		Config: s.config, Secrets: s.vault, Access: s.access, Resolve: s.vault.get, Status: s.status,
+		Now: func() time.Time { return pinned }, WebhookBase: s.webhookBase, WebhookBaseKey: s.webhookBaseKey,
+		Asks: func(c *connection.Connection, sender *call.Caller, stored connection.Stored) (*ask.Asker, error) {
+			return ask.New(ask.Options{Definition: c.Module, Connection: c.Name, Program: host.Program{Module: c.Module.Name},
+				Runner: asked, Sender: sender, Stored: stored})
+		},
+	})
+	s.mux = http.NewServeMux()
+	mount(t, s.mux, s.setup, s.config)
+}
+
 // A MODULE'S OWN PROGRAM ANSWERS THE TEST where the module says so, from what is typed.
 func TestAModulesTestAsksItsProgram(t *testing.T) {
 	t.Parallel()
@@ -272,16 +287,7 @@ func TestAModulesTestAsksItsProgram(t *testing.T) {
 		}
 		return map[string]any{"facts": []map[string]string{{"label": "Tickets", "value": "12"}}}, nil
 	}}
-	s.setup = newService(t, setupapi.Options{
-		Config: s.config, Secrets: s.vault, Access: s.access, Resolve: s.vault.get, Status: s.status,
-		Now: func() time.Time { return pinned }, WebhookBase: s.webhookBase, WebhookBaseKey: s.webhookBaseKey,
-		Asks: func(c *connection.Connection, sender *call.Caller, stored connection.Stored) (*ask.Asker, error) {
-			return ask.New(ask.Options{Definition: c.Module, Connection: c.Name, Program: host.Program{Module: c.Module.Name},
-				Runner: asked, Sender: sender, Stored: stored})
-		},
-	})
-	s.mux = http.NewServeMux()
-	mount(t, s.mux, s.setup, s.config)
+	s.programmedBy(t, asked)
 	res := s.do(t, http.MethodPost, "/setup/integrations/desk/verify",
 		`{"field": "key", "value": "sk-typed", "values": {"url": "`+vendor.URL+`"}}`, nil)
 	body := decode(t, res)
@@ -486,12 +492,14 @@ var (
 	registeredDigest   = strings.ReplaceAll(moduletest.Digest, "1", "6")
 	pagedDigest        = strings.ReplaceAll(moduletest.Digest, "1", "9")
 	robotsDigest       = strings.ReplaceAll(moduletest.Digest, "1", "7")
+	cloudDigest        = strings.ReplaceAll(moduletest.Digest, "1", "d")
 	visitsDigest       = strings.ReplaceAll(moduletest.Digest, "1", "b")
 	levelledDigest     = strings.ReplaceAll(moduletest.Digest, "1", "8")
 	endingDigest       = strings.ReplaceAll(moduletest.Digest, "1", "a")
 	appsDigest         = strings.ReplaceAll(moduletest.Digest, "1", "c")
-	loungeDigest       = strings.ReplaceAll(moduletest.Digest, "1", "d")
-	silentDigest       = strings.ReplaceAll(moduletest.Digest, "1", "e")
+	suiteDigest        = strings.ReplaceAll(moduletest.Digest, "1", "e")
+	loungeDigest       = strings.ReplaceAll(moduletest.Digest, "1", "f")
+	silentDigest       = strings.ReplaceAll(moduletest.Digest, "1", "0")
 )
 
 // A CHAT FROM A MODULE ASKS WHEN AN AGENT SHOWS THAT IT WORKS, as Slack's form does, beside

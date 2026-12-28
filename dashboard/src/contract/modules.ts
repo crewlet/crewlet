@@ -107,6 +107,12 @@ interface ModulePermission {
   label: string;
 }
 
+/** A text the module writes for a person to run at the app, by the setting it answers. */
+interface ModuleRun {
+  name: string;
+  label: string;
+}
+
 /** One way a person is sent to the app and back, by what its button says. */
 interface ModuleTrip {
   name: string;
@@ -139,12 +145,28 @@ export interface ModuleAsks {
   permissions: ModulePermission[];
   /** What an agent signs in with is ended there once it is turned off or gets another. */
   ends: boolean;
+  /** What a person runs there with their own rights, to set the app up. */
+  runs: ModuleRun[];
   /** What a person is sent there for, to approve what an agent then works with. */
   trips: ModuleTrip[];
   /** What agents may ask to spend there, null for nothing. */
   spend: ModuleSpend | null;
   /** What the engine takes its word on. */
   jobs: ModuleJob[];
+  products: ModuleProduct[];
+}
+
+/**
+ * One product of a module, connected by itself where the module is, and what it asks for
+ * then. In what is new of an update it is one the version before had not, or what one asks
+ * for beyond that.
+ */
+interface ModuleProduct {
+  name: string;
+  title: string;
+  summary: string;
+  category: ModuleCategory;
+  asks: ModuleAsks;
 }
 
 /** One version of a module, and how the settings name it. */

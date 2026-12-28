@@ -133,7 +133,7 @@ func (a *Asker) Trip(ctx context.Context, trip string, agent Member, state strin
 
 // leads holds where an answer leads to the definition, and to bringing them back.
 func (a *Asker) leads(ctx context.Context, t *TripAnswer, state string) error {
-	leads, err := a.Definition.Leads(t.to, func(place string) (any, bool, error) { return a.Stored(ctx, "", place) })
+	leads, err := a.Definition.Leads(t.to, func(place string) (any, bool, error) { return a.value(ctx, "", place) })
 	switch {
 	case err != nil:
 		return fmt.Errorf("%s: the hosts: %w", a.Connection, err)

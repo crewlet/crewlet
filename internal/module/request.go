@@ -116,11 +116,32 @@ func (a *Auth) Places() []string {
 	}
 	if s := a.SigV4; s != nil {
 		more = append(more, s.Region, s.KeyID, s.Secret, s.Token)
+		if c := s.Certificate; c != nil {
+			more = append(more, c.By, c.Name)
+		}
 	}
 	for _, t := range more {
 		out = append(out, t.Places()...)
 	}
-	return slices.DeleteFunc(out, func(place string) bool { return place == placeJWT || place == placeHMAC })
+	return slices.DeleteFunc(out, func(place string) bool {
+		return place == placeJWT || place == placeHMAC || strings.HasPrefix(place, hostLabel+".") // which each request fills itself
+	})
+}
+
+// HostLabels are the labels of a request's host that it is signed for, by name.
+func (a *Auth) HostLabels() []string {
+	if a.SigV4 == nil {
+		return nil
+	}
+	var out []string
+	for _, t := range []Template{a.SigV4.Service, a.SigV4.Region} {
+		for _, place := range t.Places() {
+			if name, ok := strings.CutPrefix(place, hostLabel+"."); ok && !slices.Contains(out, name) {
+				out = append(out, name)
+			}
+		}
+	}
+	return out
 }
 
 // Bound reports whether what signs a request says which one it is for, so that it is no
@@ -143,6 +164,8 @@ func (a *Auth) signature() (headers []string, key string) {
 	switch {
 	case a.SigV4 != nil && a.SigV4.S3():
 		return []string{"Authorization", "X-Amz-Date", "X-Amz-Security-Token", "X-Amz-Content-Sha256"}, "sigv4"
+	case a.SigV4 != nil && a.SigV4.Certificate != nil:
+		return []string{"Authorization", "X-Amz-Date", "X-Amz-X509"}, "sigv4"
 	case a.SigV4 != nil:
 		return []string{"Authorization", "X-Amz-Date", "X-Amz-Security-Token"}, "sigv4"
 	case a.Basic != nil:
@@ -206,7 +229,10 @@ func (r *RequestClaim) Of(method, path string, query url.Values) string {
 type SigV4 struct {
 	// Service and Region are what the signature is good for, by the vendor's own
 	// names.
-	Service string
+	//
+	// ONE AUTH SIGNS FOR ALL THE HOSTS OF A CLOUD where the two are labels of the host the
+	// request goes to (`{host.service}`, `{host.region}`), which only a program chooses.
+	Service Template
 	Region  Template
 
 	// KeyID says whose the Secret is. Token goes out beside them where the vendor
@@ -214,11 +240,27 @@ type SigV4 struct {
 	KeyID  Template
 	Secret Template
 	Token  Template
+
+	// Certificate signs in place of the three, nil where a key does. This is how one
+	// signs in with IAM Roles Anywhere, whose answer is such three.
+	Certificate *Certificate
+}
+
+// Certificate is one that the engine makes for each request, of a company's own authority
+// ([MakeAuthority]), with a fresh key that signs the request.
+//
+// NAME IS WHO SIGNS IN: the vendor holds each of its roles to one. So only the definition,
+// the company's settings and an agent's own handle make it up, and never a program or a
+// vendor's answer, which could so be any agent.
+type Certificate struct {
+	By    Template
+	Name  Template
+	Lasts time.Duration
 }
 
 // S3 reports whether the request is one of S3's, which signs a path another way, knows
 // one slash only, a place's own included, and is sent the hash of the body.
-func (s *SigV4) S3() bool { return s.Service == "s3" }
+func (s *SigV4) S3() bool { return s.Service.String() == "s3" }
 
 // Algorithm is how a [JWT] is signed.
 type Algorithm string
@@ -565,29 +607,56 @@ func (a at) auth(name string) Auth {
 func (a at) sigv4(s spot) *SigV4 {
 	var out SigV4
 	open, left := s, s
-	open.secrets, left.alone = false, true
+	open.secrets, open.hosted, open.rests, left.alone = false, true, true, true
 	a.object(keys{
 		"service": func(v at) {
-			out.Service = v.phrase(MaxName)
-			if strings.ContainsFunc(out.Service, func(r rune) bool { return (r < 'a' || r > 'z') && (r < '0' || r > '9') && r != '-' }) {
-				v.fail("is no name that a signature gives a service: small letters, digits and dashes, such as s3")
+			out.Service = v.template(maxLabel, spot{half: s.half, hosted: true})
+			if place, only := out.Service.Only(); only && strings.HasPrefix(place, hostLabel+".") {
+				v.r.services = append(v.r.services, service{at: v, label: strings.TrimPrefix(place, hostLabel+".")})
+				return
+			}
+			if name := out.Service.String(); len(name) > MaxName || strings.ContainsFunc(name, func(r rune) bool { return (r < 'a' || r > 'z') && (r < '0' || r > '9') && r != '-' }) {
+				v.fail("is no name that a signature gives a service: small letters, digits and dashes, such as s3, or {host.<label>}")
 			}
 		},
-		"region": func(v at) { out.Region = v.template(maxLabel, open) },
-		"key_id": func(v at) { out.KeyID = v.template(maxText, s) },
-		"secret": func(v at) { out.Secret = v.signingSecret(s) },
-		"token":  func(v at) { out.Token = v.template(maxText, left) },
-	}, "service", "region", "key_id", "secret")
+		"region":      func(v at) { out.Region = v.template(maxLabel, open) },
+		"key_id":      func(v at) { out.KeyID = v.template(maxText, s) },
+		"secret":      func(v at) { out.Secret = v.signingSecret(s) },
+		"token":       func(v at) { out.Token = v.template(maxText, left) },
+		"certificate": func(v at) { out.Certificate = v.certificate(s) },
+	}, "service", "region")
+	switch keyed := !out.KeyID.IsZero() || !out.Secret.IsZero(); {
+	case out.Certificate == nil && (out.KeyID.IsZero() || out.Secret.IsZero()):
+		a.fail("needs key_id and secret, or a certificate")
+	case out.Certificate != nil && (keyed || !out.Token.IsZero()):
+		a.fail("signs with a certificate or with a key, not both: leave out key_id, secret and token")
+	case out.Certificate != nil && out.S3():
+		a.fail("signs with a certificate, which is how one signs in with rolesanywhere: s3 takes the key that brings")
+	}
 	return &out
+}
+
+func (a at) certificate(s spot) *Certificate {
+	var c Certificate
+	by, name := s, s
+	by.signer = MakeAuthority
+	name.secrets, name.identity = false, true
+	a.object(keys{
+		"by":    func(v at) { c.By = v.signingSecret(by) },
+		"name":  func(v at) { c.Name = v.template(maxText, name) },
+		"lasts": func(v at) { c.Lasts = v.span(time.Minute, time.Hour) },
+	}, "by", "name", "lasts")
+	return &c
 }
 
 func (a at) jwt(s spot) *JWT {
 	var j JWT
 	open := s
 	open.secrets, open.alone = false, true
+	var key *at
 	a.object(keys{
 		"algorithm": func(v at) { j.Algorithm = oneOf(v, Algorithms) },
-		"key":       func(v at) { j.Key = v.template(maxText, s) },
+		"key":       func(v at) { key = &v },
 		"key_id":    func(v at) { j.KeyID = v.template(maxText, open) },
 		"issuer":    func(v at) { j.Issuer = v.template(maxText, open) },
 		"subject":   func(v at) { j.Subject = v.template(maxText, open) },
@@ -596,6 +665,12 @@ func (a at) jwt(s spot) *JWT {
 		"lasts":     func(v at) { j.Lasts = v.span(time.Minute, time.Hour) },
 		"request":   func(v at) { j.Request = v.requestClaim() },
 	}, "algorithm", "key", "lasts")
+	if key != nil {
+		if j.Algorithm == ES256 {
+			s.signer = MakeES256
+		}
+		j.Key = key.template(maxText, s)
+	}
 	switch r := j.Request; {
 	case r == nil:
 	case slices.Contains(engineClaims, r.Name):

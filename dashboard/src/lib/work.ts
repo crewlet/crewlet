@@ -43,6 +43,7 @@ import type {
   WorkChange,
   WorkChecklistRow,
   WorkDecision,
+  WorkDecisionOption,
   WorkFieldDef,
   WorkFieldValue,
   WorkGroup,
@@ -3607,5 +3608,10 @@ const TARGET_DAY: DateShape = Object.freeze({ day: "numeric", month: "short", ye
  */
 export function decisionTexts(decision: WorkDecision | undefined): string[] {
   if (!decision) return [];
-  return [decision.rationale ?? "", ...decision.options.flatMap((o) => [o.label, o.detail ?? ""])];
+  return [decision.rationale ?? "", ...optionTexts(decision.options)];
+}
+
+/** What options a person chooses among say, each its label then its detail. */
+export function optionTexts(options: readonly WorkDecisionOption[]): string[] {
+  return options.flatMap((o) => [o.label, o.detail ?? ""]);
 }

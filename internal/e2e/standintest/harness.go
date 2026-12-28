@@ -162,6 +162,10 @@ const (
 	// step, its harness asking about it again and let through, and does the
 	// work.
 	ModePrompt = "prompt"
+	// ModeQuestions has its agent ask a person two questions at once through its
+	// harness's own question tool (prompt.go): it is told they are put to one and
+	// ends without submitting. The run carrying it on does the work.
+	ModeQuestions = "questions"
 )
 
 // CutCalls is how many calls a [ModeCutAsk] run makes before it
@@ -229,7 +233,7 @@ type codingArgs struct {
 	model    string
 	maxTurns int
 	// prompter is the tool `--permission-prompt-tool` names, which Claude Code
-	// hands what it would ask at its terminal ([codingStep]).
+	// hands what it would ask at its terminal ([codingPrompted]).
 	prompter string
 }
 
@@ -585,11 +589,11 @@ func Run(endpoint string) int {
 		// leaves its run.
 		return fail("cut off after asking, its session holding %d of the %d calls it made before",
 			CutKept, CutCalls)
-	case ModePrompt:
-		if err := codingAskStep(context.Background(), parsed, hooks, thread, stream); err != nil {
+	case ModePrompt, ModeQuestions:
+		if err := codingAskPerson(context.Background(), parsed, promptedBy(mode), hooks, thread, stream); err != nil {
 			return fail("%v", err)
 		}
-		stream.result("success", "waiting on a person to allow a step", 1, ReplyUsage{})
+		stream.result("success", "waiting on a person's answer", 1, ReplyUsage{})
 		return 0
 	default:
 		// A MODE THIS STAND-IN DOES NOT KNOW SAYS SO. Falling through would

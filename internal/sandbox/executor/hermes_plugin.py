@@ -375,9 +375,13 @@ class _Hooks:
 _HELD_LOOK_SECONDS = 0.5
 # How long a turn Hermes had queued as the agent came to rest is waited for: it opens at once (measured), so two looks.
 _OPENS_SECONDS = 1.0
-# What follows a shell's id in a message that does not tell of its end: Hermes's own words for a heartbeat and a match,
-# and the engine's for one that still runs (holdMessage).
-_TELLS_OF_AN_END = r"(?! heartbeat #| matched watch pattern | \(shell\))"
+# What follows a shell's id in a message that does not tell of its end: Hermes's own words for a heartbeat, a match and
+# watch patterns it disabled, and the engine's for one that still runs (holdMessage).
+_TELLS_OF_AN_END = r"(?! heartbeat #| matched watch pattern | — | \(shell\))"
+# Hermes's tool for a background command, whose answer says how the one it names stands.
+_READS_A_COMMAND = "process_manage"
+# That tool's statuses for a command that is over; the second answers a kill, or a write to its input.
+_SAYS_IT_ENDED = ("exited", "already_exited")
 # How long nothing was heard of a turn of Hermes's own before the gateway is asked whether it is over: an unsaid end
 # follows the last thing heard at once. Each ask after that waits twice as long, for a turn at work may be silent for
 # as long as a command runs and each ask carries the history; the longest wait is as late as an end can be told.
@@ -439,7 +443,8 @@ class _Held:
     (notify_on_complete): Hermes looks every five seconds, and the run could be over first. Those are "ended" in the
     state until a turn opens with a message that names them, the engine's note or one Hermes had queued. ONE THAT ENDS
     IN THE REST IS JUDGED AS THE NEXT TURN OPENS (_unmark): the message tells of its end, or it is "ended" too, for the
-    next rest to tell of. What still runs then loses its mark: in a turn Hermes tells of an end as it always does.
+    next rest to tell of, unless the agent reads it in that turn (_read). What still runs then loses its mark: in a
+    turn Hermes tells of an end as it always does.
     Where a release has no such field, the agent may be told twice, and the state says so. ONE THE AGENT POLLED ONCE
     IT HAD ENDED IS TOLD OF BY NOBODY (_poll_observed, of the registry's too): another turn would only put its answer
     in place of the one with the result. A release that keeps no polls tells of it.
@@ -494,14 +499,29 @@ class _Held:
 
     def called(self, kw):
         with self.guard:
+            name, call, args = kw.get("tool_name"), kw.get("tool_call_id"), kw.get("args")
+            if name == _READS_A_COMMAND and isinstance(args, dict):
+                self._read(args.get("session_id"), kw.get("result"))
             if not self.own or not self.running:
                 return
             self._hears()
-            name, call, args = kw.get("tool_name"), kw.get("tool_call_id"), kw.get("args")
             output = str(kw.get("result") or "")
             self._tell("tool_use", name=name, tool_call_id=call, input=args if isinstance(args, dict) else {})
             self._tell("tool_result", name=name, tool_call_id=call, is_error=kw.get("status") == "error",
                        output=output if len(output) <= _STREAM_SHOWS else output[:_STREAM_SHOWS] + "...")
+
+    def _read(self, shell, result):
+        """The agent read how shell stands: one that is over is told of. BY THE TOOL'S ANSWER, not by Hermes's own mark
+        of a read, which the plugin set itself as the agent rested. That mark stays, or Hermes would tell of the end
+        too. guard held."""
+        if not isinstance(result, str):
+            return
+        try:
+            said, _ = json.JSONDecoder().raw_decode(result)
+        except ValueError:
+            return
+        if isinstance(said, dict) and said.get("status") in _SAYS_IT_ENDED:
+            self.unheard = [s for s in self.unheard if s != shell]
 
     def ended(self, answer):
         with self.guard:
