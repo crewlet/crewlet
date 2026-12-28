@@ -127,7 +127,7 @@ export const LANES: Readonly<
   code: {
     label: "Code and delivery",
     empty:
-      "Repositories appear from Gitlet and from the repositories the GitHub and GitLab integrations name, with the checks Gitlet runs.",
+      "Repositories appear from Gitlet and from your code integrations, with the checks Gitlet runs.",
   },
   observability: {
     label: "Observability",

@@ -11,15 +11,16 @@ import (
 
 // Missed are the addresses of c's whose vendor is asked for what was not taken there, each
 // a [redeliver.Target]: those where a delivery sent again could be proven now, of the agents
-// that are on. address is where this deployment takes an agent's own, and the company's
-// where none is named. seal is what each time one is sent again keeps its values with.
+// that are on and have what they sign in with. address is where this deployment takes an
+// agent's own, and the company's where none is named. seal is what each time one is sent again
+// keeps its values with.
 func (c *Connection) Missed(asker *ask.Asker, read Lookup, seal func() (Sealer, error), address func(agent string) string) []redeliver.Target {
 	if c.Module.Webhook == nil || c.Module.Webhook.Missed == nil {
 		return nil
 	}
 	var out []redeliver.Target
 	for _, agent := range c.Proven(read) {
-		if agent == "" || c.On(agent) {
+		if agent == "" || c.On(agent) && (vendor{c}).signsIn(agent, read) {
 			out = append(out, &missed{of: c, agent: agent, address: address(agent), asker: asker, seal: seal})
 		}
 	}
@@ -47,13 +48,6 @@ func (m *missed) Credential() string {
 
 func (m *missed) Pace() time.Duration { return m.of.Module.Webhook.Missed.Pace }
 
-// Synchronous is false: of a vendor that waits for what it is answered, the program says it.
-func (m *missed) Synchronous() bool { return false }
-
-// Wake is the program's to do, which knows what switches a webhook on: at every pass, and
-// before it has a delivery sent again.
-func (m *missed) Wake(context.Context) (bool, error) { return false, nil }
-
 func (m *missed) Failed(ctx context.Context) ([]redeliver.Failure, error) {
 	since := time.Now().Add(-m.of.Module.Webhook.Missed.Horizon)
 	tries, err := m.asker.Missed(ctx, m.agent, m.address, since)
@@ -65,6 +59,8 @@ func (m *missed) Failed(ctx context.Context) ([]redeliver.Failure, error) {
 	return slices.DeleteFunc(owed, func(f redeliver.Failure) bool { return f.At.Before(since) }), nil
 }
 
+// Redeliver has the program send it again, which first switches a webhook on that its vendor
+// stopped calling, and says whether it was taken where the vendor tells.
 func (m *missed) Redeliver(ctx context.Context, f redeliver.Failure) error {
 	seal, err := m.seal()
 	if err != nil {

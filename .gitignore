@@ -111,7 +111,7 @@ __pycache__/
 
 .env
 # Minted-credential env files the provisioning CLIs write from the repo
-# root (.env.gitlab, any operator variant) — never
+# root (.env.github, any operator variant) — never
 # committable.
 .env.*
 # ...except the committed template.
@@ -134,7 +134,7 @@ slack-apps.json
 
 # Locally-pointed copies of the example company config that the integration
 # guides' local-testing recipes create (and that operators then personalize
-# with real contact IDs) — see docs/integrations/gitlab.md.
+# with real contact IDs).
 *.local.company.yaml
 
 # Git worktrees an AI coding assistant creates to isolate parallel work

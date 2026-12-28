@@ -10,7 +10,6 @@ export const INTEGRATION_VENDORS: Record<keyof typeof INTEGRATION_TOOLS, Vendor>
   slack: "slack",
   atlassian: "atlassian",
   github: "github",
-  gitlab: "gitlab",
   meta_ads: "meta-ads",
   apple_ads: "apple-ads",
   google_play: "google-play",

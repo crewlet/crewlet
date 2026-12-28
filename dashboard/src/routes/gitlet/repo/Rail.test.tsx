@@ -658,7 +658,7 @@ test("the Mirror card links the push mirror with its host's mark and says what i
   stubEngine(
     {},
     mirrored({
-      mirror_from: { url: "https://gitlab.com/acme/web.git" },
+      mirror_from: { url: "https://github.com/acme/web.git" },
       mirror_synced_at: "2026-11-16T07:00:00Z",
     }),
   );
@@ -667,7 +667,7 @@ test("the Mirror card links the push mirror with its host's mark and says what i
   expect(within(pull).getByText(/^Follows it/).textContent).toBe(
     "Follows it; last synced 3 hours ago.",
   );
-  expect(pull.querySelector('[data-vendor="gitlab"]')).toBeTruthy();
+  expect(pull.querySelector('[data-vendor="github"]')).toBeTruthy();
 
   cleanup();
   stubEngine();

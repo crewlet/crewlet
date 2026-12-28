@@ -75,7 +75,7 @@ configured, and only under an owner that host names (`link_hosts`' `owners`),
 so a host that names none links no reference at all; and an address on a host
 the company configured (a code host, Jira, Confluence) opens as it
 is rebuilt from what it names (`<host>/<owner>/<repo>/pull/14`), a rebuilt
-GitHub or GitLab address only under an owner its host names, as a reference
+GitHub address only under an owner its host names, as a reference
 is, with no query, fragment or anything else the model wrote, and is labelled
 only from those rebuilt parts. Every other address, an app route the model
 spelled among them, is drawn inert: its words and the host it names, readable

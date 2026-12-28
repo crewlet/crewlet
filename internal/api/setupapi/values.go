@@ -82,8 +82,8 @@ func mintInto(values map[string]string, reqs []setup.Requirement, generate []str
 // NOT EVERY MINTABLE FIELD TAKES ONE. A field the app accepts in exactly one
 // form says so with [setup.Requirement.Shape], and this is what the rest get.
 // Config validation cannot check the shape of the `${VAR}` the document gets,
-// so a token minted into GitLab's signing secret would be no HMAC key for any
-// delivery and nothing else would catch it.
+// so a token minted where a signing key belongs would verify nothing, and nothing
+// else would catch it.
 func mint() string { return rand.Text() }
 
 // refuseEmpty rejects a submission that clears a required field.

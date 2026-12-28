@@ -195,8 +195,8 @@ func seatOf(t *testing.T, ev *events.Event) string {
 // every accepted delivery therefore arrives carrying the secret itself, not a
 // value derived from it. Copied into the published delivery, it is written to
 // the broker, kept in the dead-letter stream for the retention window, and
-// rendered on the dashboard beside the payload. It is the same shape as the
-// GitLab key the denylist was created for, in this engine's own header.
+// rendered on the dashboard beside the payload. It is a
+// plaintext hook token, in this engine's own header.
 func TestTheSharedWebhookTokenIsRedactedBeforeADeliveryIsStored(t *testing.T) {
 	t.Parallel()
 	e := newEdge(t)

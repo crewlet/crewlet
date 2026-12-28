@@ -416,14 +416,15 @@ func (g granting) GrantCatalogue(ctx context.Context, _ seataccess.Lane) ([]seat
 	return out, scope, nil
 }
 
-// member is what the engine knows of an agent, for a question about its account.
+// member is what the engine knows of an agent, for a question about its account. One that a
+// person makes is nobody's yet until the program said whose it is ([noAccount]).
 func (c *Connection) member(seat seataccess.SeatRef, want seataccess.Desired, rec *seataccess.Record) ask.Member {
 	m := ask.Member{Agent: ask.Agent{Handle: seat.Handle, Name: seat.Name}, On: want.Enabled, Access: accessOf(want)}
 	if rec == nil {
 		return m
 	}
 	m.Tried = rec.Tried
-	if rec.Held() {
+	if rec.Held() && Known(*rec) {
 		m.Account = &ask.Account{ID: rec.Account.ID, Name: rec.Account.Name, Also: rec.Account.Also}
 	}
 	m.Credential = credentialOf(rec.Credential)

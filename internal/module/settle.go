@@ -901,11 +901,12 @@ func (r *reader) settleProof(d *Definition, whose Address, place string, values 
 		proof.fail("is proven with {%s}, and an address per %s with a secret of the %s's own", place, of, of)
 	case v != nil && v.keep != nil && v.keep.Issued != nil:
 		proof.fail("is proven with {%s}, which ends and is fetched again: a webhook's secret is one that stays", place)
-	case v != nil && v.keep != nil && v.keep.Make != "" && whose == AddressAgent && !d.Pasted(whose):
+	case v != nil && v.keep != nil && v.keep.Make != "" && whose == AddressAgent && !d.Pasted(whose) && !d.Webhook.Registers(whose):
 		// THE SECRET SAYS WHICH ACCOUNT CAME WITH A WEBHOOK (internal/module/connection),
 		// and the engine's own is there before the vendor heard of one.
-		proof.fail("is proven with {%s}, which the engine makes: where the program makes the account and its webhook, "+
-			"the program or a handshake brings the secret, and an account without it has no webhook", place)
+		proof.fail("is proven with {%s}, which the engine makes: where the webhook comes with the account that the program "+
+			"makes, the program or a handshake brings the secret, and an account without it has no webhook. Write "+
+			"register: {by: program} where the program can set the webhook up later too", place)
 	}
 }
 

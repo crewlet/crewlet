@@ -42,10 +42,7 @@ var pinned = time.Date(2026, 8, 23, 15, 0, 0, 0, time.UTC)
 // outcome names as holding the revision it stored.
 const thisNode = "core-1"
 
-// The webhook signing tokens the fixture company carries. Both are REAL
-// values in GitLab's own shape — whsec_ over standard base64 of a 32-byte
-// key — because config validation refuses anything else, so a fixture that
-// merely looked the part would never parse.
+// The webhook signing secrets the fixture company carries.
 const (
 	signingSecret        = "whsec_YS1maXh0dXJlLXNpZ25pbmcta2V5LW9mLTMyYnl0ZXM="
 	rotatedSigningSecret = "whsec_YS1yb3RhdGVkLXNpZ25pbmcta2V5LW9mLTMyYnl0ZXM="
@@ -53,9 +50,7 @@ const (
 
 // companyDoc is a company carrying one credential of each kind this surface
 // has to keep out of a response: a literal subscription token, a ${VAR}
-// reference that must survive an edit, and an integration secret. The
-// integration is GitLab because its signing secret has a SHAPE the validator
-// checks, which makes it the one whose redaction cannot be faked by a fixture.
+// reference that must survive an edit, and an integration secret.
 //
 // IT HAS NO ORG CHART: the cases written over it are about the settings
 // around one, and the seats and units have a fixture of their own (orgDoc, in
@@ -71,10 +66,10 @@ providers:
         token: sk-literal
         credential_bundle: "${ROTATED}"
 integrations:
-  gitlab:
+  github:
     enabled: true
-    url: https://gitlab.example.com
-    signing_secret: ` + signingSecret + `
+    url: https://github.example.com/api/v3
+    webhook_secret: ` + signingSecret + `
 `
 
 // surface is the service plus everything a test needs to look at.
@@ -774,7 +769,7 @@ func TestAMaskedDocumentCanBeSentBack(t *testing.T) {
 	if got := stored.Providers.LLM["zulu"].Auth.Token; got != "sk-literal" {
 		t.Errorf("token = %q, want the one the previous revision held", got)
 	}
-	if got := stored.Integrations.GitLab.SigningSecret; got != signingSecret {
+	if got := stored.Integrations.GitHub.WebhookSecret; got != signingSecret {
 		t.Errorf("signing secret = %q", got)
 	}
 }

@@ -13,8 +13,6 @@
 //
 //   - GitHub keeps an app's, an organization's and a repository's hook
 //     deliveries for three days, and redelivers one through the REST API.
-//   - GitLab keeps a group's and a project's hook events for seven days, and
-//     resends one through the REST API (GitLab 17.4 and later).
 //   - An installed module says it of its app, with for how long (`webhook.missed`),
 //     and its program reads the log and has one sent again
 //     (internal/module/connection). Each address of the connection is a [Target],
@@ -39,7 +37,7 @@
 // A failure whose newest attempt came before the memory began is left too
 // ([coord.EdgeRecord.RememberedSince], set when the edge record is first
 // written, so also when the bucket was lost): a person may have resent it
-// while nothing remembered, and GitLab lists failures only, so no success
+// while nothing remembered, and a vendor may list failures only, so no success
 // of it would show.
 //
 // # Who asks, and when
@@ -59,25 +57,21 @@
 //
 // Not in the integration loop's pass: a pass runs on the one node holding
 // the loop under a deadline its lease is not renewed past, and a node that
-// restarts cannot wake another node's pass. GitLab's resend allows five asks
-// a minute for every hook of a group, so a drain takes minutes.
+// restarts cannot wake another node's pass. A vendor may allow only a few asks
+// a minute, so a drain takes minutes.
 //
-// A round stops a hook at its first failed ask, and no other. GitLab counts
-// every failed delivery toward switching the hook off (four in a row for a
-// minute at first, forty for good), so a catch-up that kept asking a hook that
-// still fails would switch it off itself. A synchronous vendor (GitLab answers a
-// resend once the engine has) is held to the memory: a resend the fleet did
-// not take is a failed ask.
+// A round stops a hook at its first failed ask, and no other. A vendor may count
+// every failed delivery toward switching the hook off, so a catch-up that kept
+// asking a hook that still fails would switch it off itself. Of a vendor that says
+// how a redelivery was answered, one the fleet did not take is a failed ask
+// ([ErrStillFailing]).
 //
 // # A hook its vendor switched off
 //
-// GitLab stops calling a hook that failed four times in a row, for a minute
-// at first and longer with every failure, and for good after forty. A round
-// wakes such a hook first, with a test delivery, the one call that switches
-// it back on, because GitLab refuses to resend through a hook it holds off.
-// What GitLab did not send while the hook was off it never logged, and no
-// API reads it back: the engine reports the span instead of inventing the
-// events.
+// Switching one on again is the target's own, which knows what its vendor allows:
+// a module's program does it as it has a delivery sent again. What was not sent
+// while the hook was off no API reads back, so nothing here invents the events; the
+// program reports the span (internal/module/connection).
 //
 // # The memory
 //
@@ -89,11 +83,6 @@
 // nobody remembers yet is a delivery in flight, or one whose node stopped
 // before it published: the edge answers 503 with a Retry-After, never
 // `duplicate`, so a delivery is never lost to a node that died holding it.
-//
-// GitLab's delivery id is the signed `webhook-id`, the same value as its
-// `Idempotency-Key` and the same on a resend. `X-Gitlab-Event-UUID` is not
-// signed and names the request that caused the event, so two events of one
-// request share it while a resend of one event does not.
 //
 // # Slack
 //
@@ -112,7 +101,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"slices"
-	"strconv"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/coord"
@@ -143,10 +131,6 @@ func DeliveryKey(source, agent, id string) string {
 
 // AppKey is the memory key of the last delivery a per-seat app took.
 func AppKey(source, handle string) string { return "app|" + source + "|" + handle }
-
-// WokenKey is the memory key of when the hook named hookID at source was
-// last switched back on after its vendor stopped calling it.
-func WokenKey(source, hookID string) string { return "woken|" + source + "|" + hookID }
 
 // Attempt is one try a vendor logged at sending a delivery.
 type Attempt struct {
@@ -225,13 +209,3 @@ func Taken(status int) bool { return status >= 200 && status < 400 }
 // Retryable reports whether a delivery answered status may succeed when sent
 // again: no answer at all, or a 5xx.
 func Retryable(status int) bool { return status == 0 || status >= 500 }
-
-// ParseStatus reads a vendor's recorded status: a number, or zero for a
-// recorded failure to get any answer (GitLab writes "internal error").
-func ParseStatus(s string) int {
-	n, err := strconv.Atoi(s)
-	if err != nil || n < 100 || n > 599 {
-		return 0
-	}
-	return n
-}

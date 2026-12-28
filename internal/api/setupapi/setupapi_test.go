@@ -31,7 +31,6 @@ import (
 	"github.com/crewlet/crewlet/internal/fleetsecrets"
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/github"
-	"github.com/crewlet/crewlet/internal/gitlab"
 	"github.com/crewlet/crewlet/internal/googlecloud"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/integration"
@@ -46,7 +45,6 @@ import (
 	"github.com/crewlet/crewlet/internal/slack"
 	"github.com/crewlet/crewlet/internal/store"
 	"github.com/crewlet/crewlet/internal/store/storetest"
-	"github.com/crewlet/crewlet/internal/whsec"
 	"github.com/crewlet/crewlet/internal/words"
 )
 
@@ -74,13 +72,13 @@ func testCipher(t *testing.T) secrets.Cipher {
 const thisNode = "core-1"
 
 // plainSigningSecret is a signing secret an operator wrote into the document
-// itself: 32 bytes in the shape GitLab takes, and nobody's.
+// itself, and nobody's.
 const plainSigningSecret = "whsec_YS1maXh0dXJlLXNpZ25pbmcta2V5LW9mLTMyYnl0ZXM="
 
 // testAuthor is who a row a case seeds directly records.
 var testAuthor = secrets.Author{Name: "test", Kind: string(iam.ActorOperator)}
 
-// A company with no GitLab block at all: the state an operator pressing
+// A company with no GitHub block at all: the state an operator pressing
 // Connect for the first time is in.
 const companyDoc = `{
   "name": "Acme",
@@ -669,13 +667,14 @@ func (s *surface) seedDocument(t *testing.T, document string) {
 	}
 }
 
-// gitlabConnect is a whole GitLab connect: every field it requires, and
-// the signing secret minted, so the slot ends up holding
-// `${GITLAB_SIGNING_SECRET}` and a later `{"generate": ["signing_secret"]}` is
+// githubConnect is a whole GitHub connect: every field it requires, and
+// the webhook secret minted, so the slot ends up holding
+// `${GITHUB_WEBHOOK_SECRET}` and a later `{"generate": ["webhook_secret"]}` is
 // a rotation.
-const gitlabConnect = `{
-	"values": {"enabled": "true", "url": "https://gitlab.com", "provisioning.group": "acme", "admin_token": "glpat-admin"},
-	"generate": ["signing_secret"]
+const githubConnect = `{
+	"values": {"enabled": "true", "url": "https://github.example.com/api/v3", "provisioning.org": "acme",
+		"provisioning.org_webhook": "true", "token": "ghp-admin"},
+	"generate": ["webhook_secret"]
 }`
 
 // connect submits body to kind's inputs and requires it to land: the state a
@@ -737,7 +736,7 @@ func TestAnUnconfiguredVendorSaysWhatItNeeds(t *testing.T) {
 	s := newSurface(t)
 	s.seed(t)
 
-	res := s.do(t, http.MethodGet, "/setup/integrations/gitlab", "", nil)
+	res := s.do(t, http.MethodGet, "/setup/integrations/github", "", nil)
 	if res.Code != http.StatusOK {
 		t.Fatalf("status = %d: %s", res.Code, res.Body)
 	}
@@ -747,7 +746,7 @@ func TestAnUnconfiguredVendorSaysWhatItNeeds(t *testing.T) {
 			state["configured"], state["satisfied"])
 	}
 	reqs := requirements(t, state)
-	for _, field := range []string{"enabled", "signing_secret", "url"} {
+	for _, field := range []string{"enabled", "webhook_secret", "provisioning.org"} {
 		if _, ok := reqs[field]; !ok {
 			t.Errorf("the list omits %q", field)
 		}
@@ -755,16 +754,16 @@ func TestAnUnconfiguredVendorSaysWhatItNeeds(t *testing.T) {
 	// THE TOKEN IS MINTABLE, so a person is never asked to invent a
 	// password, and it says which finding it clears so a reconcile row can
 	// offer exactly this field.
-	if reqs["signing_secret"]["mintable"] != true {
+	if reqs["webhook_secret"]["mintable"] != true {
 		t.Error("the shared token is not mintable")
 	}
-	if reqs["signing_secret"]["blocks"] != "credential_missing" {
-		t.Errorf("blocks = %v", reqs["signing_secret"]["blocks"])
+	if reqs["webhook_secret"]["blocks"] != "ingress_blocked" {
+		t.Errorf("blocks = %v", reqs["webhook_secret"]["blocks"])
 	}
 	// EVERY FIELD ON A CONNECT FORM IS REQUIRED: one that is optional to the
 	// integration reads as optional to the person filling the form in, who
 	// then connects an app that does half of what they asked for.
-	for _, field := range []string{"url", "provisioning.group", "admin_token"} {
+	for _, field := range []string{"enabled", "webhook_secret", "provisioning.org"} {
 		if reqs[field]["required"] != true {
 			t.Errorf("%s is reported as optional", field)
 		}
@@ -909,9 +908,10 @@ func TestASubmissionSealsTheSecretAndPointsTheConfigAtIt(t *testing.T) {
 	s := newSurface(t)
 	s.seed(t)
 
-	res := s.do(t, http.MethodPost, "/setup/integrations/gitlab/inputs", `{
-		"values": {"enabled": "true", "url": "https://gitlab.com", "provisioning.group": "acme", "admin_token": "glpat-admin"},
-		"generate": ["signing_secret"]
+	res := s.do(t, http.MethodPost, "/setup/integrations/github/inputs", `{
+		"values": {"enabled": "true", "url": "https://github.example.com/api/v3", "provisioning.org": "acme",
+		"provisioning.org_webhook": "true", "token": "ghp-admin"},
+		"generate": ["webhook_secret"]
 	}`, nil)
 	if res.Code != http.StatusCreated {
 		t.Fatalf("status = %d, want 201: %s", res.Code, res.Body)
@@ -922,12 +922,12 @@ func TestASubmissionSealsTheSecretAndPointsTheConfigAtIt(t *testing.T) {
 	// answer names it without carrying it.
 	names, _ := body["wrote_secrets"].([]any)
 	// Every credential the submission carried, named and not carried. The
-	// administrator's token is part of connecting GitLab, so a complete
-	// submission seals two.
-	if len(names) != 2 || !slices.Contains(names, any("GITLAB_SIGNING_SECRET")) {
+	// token an organization hook takes is typed and the webhook secret made, so
+	// this one seals two.
+	if len(names) != 2 || !slices.Contains(names, any("GITHUB_WEBHOOK_SECRET")) {
 		t.Fatalf("wrote_secrets = %v", names)
 	}
-	minted, ok := s.vault.get("GITLAB_SIGNING_SECRET")
+	minted, ok := s.vault.get("GITHUB_WEBHOOK_SECRET")
 	if !ok || minted == "" {
 		t.Fatal("nothing was sealed")
 	}
@@ -941,7 +941,7 @@ func TestASubmissionSealsTheSecretAndPointsTheConfigAtIt(t *testing.T) {
 	if strings.Contains(doc.Body.String(), minted) {
 		t.Fatal("the company document holds the credential itself")
 	}
-	if !strings.Contains(doc.Body.String(), "${GITLAB_SIGNING_SECRET}") {
+	if !strings.Contains(doc.Body.String(), "${GITHUB_WEBHOOK_SECRET}") {
 		t.Fatalf("the document does not point at the secret: %s", doc.Body)
 	}
 
@@ -950,7 +950,7 @@ func TestASubmissionSealsTheSecretAndPointsTheConfigAtIt(t *testing.T) {
 	if state["satisfied"] != true {
 		t.Fatalf("satisfied = %v after a complete submission", state["satisfied"])
 	}
-	token := requirements(t, state)["signing_secret"]
+	token := requirements(t, state)["webhook_secret"]
 	if token["present"] != true || token["resolved"] != true {
 		t.Errorf("present/resolved = %v/%v", token["present"], token["resolved"])
 	}
@@ -963,14 +963,14 @@ func TestAFieldCannotBeBothSuppliedAndGenerated(t *testing.T) {
 	s := newSurface(t)
 	s.seed(t)
 
-	res := s.do(t, http.MethodPost, "/setup/integrations/gitlab/inputs", `{
-		"values": {"signing_secret": "mine", "url": "https://gitlab.com", "enabled": "true"},
-		"generate": ["signing_secret"]
+	res := s.do(t, http.MethodPost, "/setup/integrations/github/inputs", `{
+		"values": {"webhook_secret": "mine", "provisioning.org": "acme", "enabled": "true"},
+		"generate": ["webhook_secret"]
 	}`, nil)
 	if res.Code != http.StatusBadRequest {
 		t.Fatalf("status = %d, want 400: %s", res.Code, res.Body)
 	}
-	if _, sealed := s.vault.get("GITLAB_SIGNING_SECRET"); sealed {
+	if _, sealed := s.vault.get("GITHUB_WEBHOOK_SECRET"); sealed {
 		t.Error("a refused submission sealed a value")
 	}
 }
@@ -983,12 +983,12 @@ func TestOnlyAMintableFieldCanBeGenerated(t *testing.T) {
 	s := newSurface(t)
 	s.seed(t)
 
-	res := s.do(t, http.MethodPost, "/setup/integrations/gitlab/inputs",
-		`{"generate": ["admin_token"]}`, nil)
+	res := s.do(t, http.MethodPost, "/setup/integrations/github/inputs",
+		`{"generate": ["token"]}`, nil)
 	if res.Code != http.StatusBadRequest {
 		t.Fatalf("status = %d, want 400: %s", res.Code, res.Body)
 	}
-	if !strings.Contains(res.Body.String(), "admin_token") {
+	if !strings.Contains(res.Body.String(), "Token is not something") {
 		t.Errorf("the refusal does not name the field: %s", res.Body)
 	}
 }
@@ -1001,8 +1001,8 @@ func TestClearingARequiredFieldIsRefused(t *testing.T) {
 	s := newSurface(t)
 	s.seed(t)
 
-	res := s.do(t, http.MethodPost, "/setup/integrations/gitlab/inputs",
-		`{"values": {"url": ""}}`, nil)
+	res := s.do(t, http.MethodPost, "/setup/integrations/github/inputs",
+		`{"values": {"provisioning.org": ""}}`, nil)
 	if res.Code != http.StatusBadRequest {
 		t.Fatalf("status = %d, want 400: %s", res.Code, res.Body)
 	}
@@ -1012,19 +1012,19 @@ func TestClearingARequiredFieldIsRefused(t *testing.T) {
 }
 
 // THE WHOLE DOCUMENT IS VALIDATED, so a field that is fine on its own is
-// still refused when it leaves the company invalid. GitLab's own rule is
-// that an enabled block must name the instance.
+// still refused when it leaves the company invalid. GitHub's own rule is
+// that one organization hook needs the organization named.
 func TestASubmissionIsValidatedAsTheWholeCompany(t *testing.T) {
 	t.Parallel()
 	s := newSurface(t)
 	s.seed(t)
 
-	res := s.do(t, http.MethodPost, "/setup/integrations/gitlab/inputs", `{
-		"values": {"provisioning.group": "acme", "enabled": "true"},
-		"generate": ["signing_secret"]
+	res := s.do(t, http.MethodPost, "/setup/integrations/jira/inputs", `{
+		"values": {"url": "https://jira.example.com"},
+		"generate": ["webhook_secret"]
 	}`, nil)
-	// The block comes into existence with a secret and a group and no
-	// address, which the config validator refuses.
+	// The block comes into existence with a secret and an
+	// address and no token, which the config validator refuses.
 	if res.Code != http.StatusBadRequest {
 		t.Fatalf("status = %d, want 400: %s", res.Code, res.Body)
 	}
@@ -1041,8 +1041,8 @@ func TestASubmissionIsValidatedAsTheWholeCompany(t *testing.T) {
 		path, _ := problem["path"].(string)
 		paths = append(paths, path)
 	}
-	if !slices.Contains(paths, "integrations.gitlab.url") {
-		t.Errorf("problems name %v, want integrations.gitlab.url: %s", paths, res.Body)
+	if !slices.Contains(paths, "integrations.jira.token") {
+		t.Errorf("problems name %v, want integrations.jira.token: %s", paths, res.Body)
 	}
 	// AND THE HIERARCHY THE REFUSED DOCUMENT DERIVES, so the screen can
 	// place the problems on the company it would have produced.
@@ -1053,8 +1053,8 @@ func TestASubmissionIsValidatedAsTheWholeCompany(t *testing.T) {
 	// activation builds it, after the token is in the store, so the refusal
 	// names what it left there. Mutation: drop the sealed names from refuse's
 	// validation arm.
-	if named, _ := body["wrote_secrets"].([]any); !slices.Contains(named, any("GITLAB_SIGNING_SECRET")) {
-		t.Errorf("wrote_secrets = %v, want the sealed GITLAB_SIGNING_SECRET named", named)
+	if named, _ := body["wrote_secrets"].([]any); !slices.Contains(named, any("JIRA_WEBHOOK_SECRET")) {
+		t.Errorf("wrote_secrets = %v, want the sealed JIRA_WEBHOOK_SECRET named", named)
 	}
 }
 
@@ -1067,10 +1067,11 @@ func TestAStaleRevisionIsRefused(t *testing.T) {
 	s := newSurface(t)
 	s.seed(t)
 
-	res := s.do(t, http.MethodPost, "/setup/integrations/gitlab/inputs", `{
+	res := s.do(t, http.MethodPost, "/setup/integrations/github/inputs", `{
 		"if_match": "01JSOMETHINGELSE",
-		"values": {"enabled": "true", "url": "https://gitlab.com", "provisioning.group": "acme", "admin_token": "glpat-admin"},
-		"generate": ["signing_secret"]
+		"values": {"enabled": "true", "url": "https://github.example.com/api/v3", "provisioning.org": "acme",
+		"provisioning.org_webhook": "true", "token": "ghp-admin"},
+		"generate": ["webhook_secret"]
 	}`, nil)
 	if res.Code != http.StatusConflict {
 		t.Fatalf("status = %d, want 409: %s", res.Code, res.Body)
@@ -1082,7 +1083,7 @@ func TestAStaleRevisionIsRefused(t *testing.T) {
 	if body["current_revision_id"] == nil || body["your_base"] != "01JSOMETHINGELSE" {
 		t.Errorf("the refusal does not carry both sides: %v", body)
 	}
-	if _, sealed := s.vault.get("GITLAB_SIGNING_SECRET"); sealed {
+	if _, sealed := s.vault.get("GITHUB_WEBHOOK_SECRET"); sealed {
 		t.Error("a refused submission sealed a value")
 	}
 }
@@ -1121,16 +1122,16 @@ func TestASetupWriteWhileTheFleetCannotBeReadIsRetryable(t *testing.T) {
 			t.Parallel()
 			s := newSurface(t)
 			s.seed(t)
-			submission := gitlabConnect
+			submission := githubConnect
 			if tc.rotation {
-				s.connect(t, "gitlab", gitlabConnect)
-				submission = `{"generate": ["signing_secret"]}`
+				s.connect(t, "github", githubConnect)
+				submission = `{"generate": ["webhook_secret"]}`
 			}
-			before, _ := s.vault.get("GITLAB_SIGNING_SECRET")
+			before, _ := s.vault.get("GITHUB_WEBHOOK_SECRET")
 			s.gate.allow.Store(tc.reads)
 			s.gate.down.Store(true)
 
-			res := s.do(t, http.MethodPost, "/setup/integrations/gitlab/inputs", submission, nil)
+			res := s.do(t, http.MethodPost, "/setup/integrations/github/inputs", submission, nil)
 			if res.Code != http.StatusServiceUnavailable {
 				t.Fatalf("status = %d, want 503: %s", res.Code, res.Body)
 			}
@@ -1141,15 +1142,15 @@ func TestASetupWriteWhileTheFleetCannotBeReadIsRetryable(t *testing.T) {
 			if got := res.Header().Get("Retry-After"); got != strconv.Itoa(authz.RetryUndecidedSeconds) {
 				t.Errorf("Retry-After = %q, want %d", got, authz.RetryUndecidedSeconds)
 			}
-			if after, _ := s.vault.get("GITLAB_SIGNING_SECRET"); (after != before) != tc.sealed {
+			if after, _ := s.vault.get("GITHUB_WEBHOOK_SECRET"); (after != before) != tc.sealed {
 				t.Fatalf("the webhook token was sealed: %v, want %v", after != before, tc.sealed)
 			}
 			named, _ := body["wrote_secrets"].([]any)
 			if !tc.sealed && named != nil {
 				t.Errorf("a write refused before anything was sealed names %v", named)
 			}
-			if tc.sealed && !slices.Contains(named, any("GITLAB_SIGNING_SECRET")) {
-				t.Errorf("wrote_secrets = %v, want the sealed GITLAB_SIGNING_SECRET named", named)
+			if tc.sealed && !slices.Contains(named, any("GITHUB_WEBHOOK_SECRET")) {
+				t.Errorf("wrote_secrets = %v, want the sealed GITHUB_WEBHOOK_SECRET named", named)
 			}
 		})
 	}
@@ -1178,15 +1179,15 @@ func TestASetupWriteStoredAndThenUnansweredIsAnUnknownOutcome(t *testing.T) {
 			t.Parallel()
 			s := newSurface(t)
 			s.seed(t)
-			submission := gitlabConnect
+			submission := githubConnect
 			if tc.rotation {
-				s.connect(t, "gitlab", gitlabConnect)
-				submission = `{"generate": ["signing_secret"]}`
+				s.connect(t, "github", githubConnect)
+				submission = `{"generate": ["webhook_secret"]}`
 			}
-			before, _ := s.vault.get("GITLAB_SIGNING_SECRET")
+			before, _ := s.vault.get("GITHUB_WEBHOOK_SECRET")
 			s.gate.unanswered.Store(true)
 
-			res := s.do(t, http.MethodPost, "/setup/integrations/gitlab/inputs", submission, nil)
+			res := s.do(t, http.MethodPost, "/setup/integrations/github/inputs", submission, nil)
 			if res.Code != http.StatusServiceUnavailable {
 				t.Fatalf("status = %d, want 503: %s", res.Code, res.Body)
 			}
@@ -1199,11 +1200,11 @@ func TestASetupWriteStoredAndThenUnansweredIsAnUnknownOutcome(t *testing.T) {
 				t.Errorf("the fleet is on %s (err %v), want the stored %s the lost answer was about",
 					target.RevisionID, err, stored)
 			}
-			if after, _ := s.vault.get("GITLAB_SIGNING_SECRET"); after == before {
+			if after, _ := s.vault.get("GITHUB_WEBHOOK_SECRET"); after == before {
 				t.Fatal("the webhook token was not sealed before the activation")
 			}
-			if named, _ := body["wrote_secrets"].([]any); !slices.Contains(named, any("GITLAB_SIGNING_SECRET")) {
-				t.Errorf("wrote_secrets = %v, want the sealed GITLAB_SIGNING_SECRET named", named)
+			if named, _ := body["wrote_secrets"].([]any); !slices.Contains(named, any("GITHUB_WEBHOOK_SECRET")) {
+				t.Errorf("wrote_secrets = %v, want the sealed GITHUB_WEBHOOK_SECRET named", named)
 			}
 			// THE NODE WHOSE HISTORY HOLDS IT, and the hint sends the diff and
 			// the revert there: no other node holds the stored revision unless
@@ -1257,8 +1258,8 @@ func TestASetupWriteLandsOnTheRevisionItWasReadFrom(t *testing.T) {
 				t.Fatal(err)
 			}
 			patch := s.do(t, http.MethodPatch, "/config",
-				`{"integrations":{"gitlab":{"enabled":true,"signing_secret":"`+plainSigningSecret+`",`+
-					`"url":"https://gitlab.com","provisioning":{"group":"acme","admin_token":"glpat-admin"}}}}`,
+				`{"integrations":{"github":{"enabled":true,"webhook_secret":"`+plainSigningSecret+`",`+
+					`"provisioning":{"org":"acme"}}}}`,
 				map[string]string{"Content-Type": "application/merge-patch+json", "X-Summary": "by hand"})
 			if patch.Code != http.StatusCreated {
 				t.Fatalf("the literal's patch = %d: %s", patch.Code, patch.Body)
@@ -1300,8 +1301,8 @@ func TestASetupWriteLandsOnTheRevisionItWasReadFrom(t *testing.T) {
 				s.gate.meanwhile.Store(&meanwhile)
 			}
 
-			res := s.do(t, http.MethodPost, "/setup/integrations/gitlab/inputs",
-				`{"generate": ["signing_secret"]}`, nil)
+			res := s.do(t, http.MethodPost, "/setup/integrations/github/inputs",
+				`{"generate": ["webhook_secret"]}`, nil)
 			body := decode(t, res)
 			if res.Code != http.StatusConflict || body["error"] != "revision_advanced" {
 				t.Fatalf("status = %d, want 409 revision_advanced: %s", res.Code, res.Body)
@@ -1310,15 +1311,15 @@ func TestASetupWriteLandsOnTheRevisionItWasReadFrom(t *testing.T) {
 				t.Errorf("the fleet is on %s (err %v), want the operator's %s untouched",
 					after.RevisionID, err, held.ID)
 			}
-			if _, sealed := s.vault.get("GITLAB_SIGNING_SECRET"); sealed != tc.sealed {
+			if _, sealed := s.vault.get("GITHUB_WEBHOOK_SECRET"); sealed != tc.sealed {
 				t.Fatalf("the webhook token is sealed: %v, want %v", sealed, tc.sealed)
 			}
 			named, _ := body["wrote_secrets"].([]any)
 			if !tc.sealed && named != nil {
 				t.Errorf("a write refused before anything was sealed names %v", named)
 			}
-			if tc.sealed && !slices.Contains(named, any("GITLAB_SIGNING_SECRET")) {
-				t.Errorf("wrote_secrets = %v, want the sealed GITLAB_SIGNING_SECRET named", named)
+			if tc.sealed && !slices.Contains(named, any("GITHUB_WEBHOOK_SECRET")) {
+				t.Errorf("wrote_secrets = %v, want the sealed GITHUB_WEBHOOK_SECRET named", named)
 			}
 			// THE REVISION KEPT, AND WHERE: named only by a write that stored
 			// one, beside the one node whose history holds it.
@@ -1364,8 +1365,8 @@ func TestASetupRotationReloadsOnlyTheRevisionItWasReadFrom(t *testing.T) {
 		// seat's read on the per-seat path.
 		reads int64
 	}{
-		{name: "company-wide", kind: "gitlab", connect: gitlabConnect,
-			rotate: `{"generate": ["signing_secret"]}`, secret: "GITLAB_SIGNING_SECRET",
+		{name: "company-wide", kind: "github", connect: githubConnect,
+			rotate: `{"generate": ["webhook_secret"]}`, secret: "GITHUB_WEBHOOK_SECRET",
 			reads: 2},
 		{name: "a seat's", kind: "slack",
 			connect: `{"seat": "sre-lead", "values": {"bot_token": "xoxb-one", "signing_secret": "sig-one"}}`,
@@ -1440,7 +1441,7 @@ func TestASealTheStoreDidNotAnswerIsSaidAsOne(t *testing.T) {
 	s.vault.fail = fmt.Errorf("%w: no leader", coord.ErrUnavailable)
 	s.vault.failAfter = 1
 
-	res := s.do(t, http.MethodPost, "/setup/integrations/gitlab/inputs", gitlabConnect, nil)
+	res := s.do(t, http.MethodPost, "/setup/integrations/github/inputs", githubConnect, nil)
 	if res.Code != http.StatusServiceUnavailable {
 		t.Fatalf("status = %d, want 503: %s", res.Code, res.Body)
 	}
@@ -1464,8 +1465,8 @@ func TestASealTheStoreDidNotAnswerIsSaidAsOne(t *testing.T) {
 		t.Errorf("wrote_secrets names %s, which is not in the store", first)
 	}
 	unanswered, _ := body["unanswered_secret"].(string)
-	if !strings.HasPrefix(unanswered, "GITLAB_") || unanswered == first {
-		t.Fatalf("unanswered_secret = %v, want the GitLab credential written after %s",
+	if !strings.HasPrefix(unanswered, "GITHUB_") || unanswered == first {
+		t.Fatalf("unanswered_secret = %v, want the GitHub credential written after %s",
 			body["unanswered_secret"], first)
 	}
 	if _, sealed := s.vault.get(unanswered); sealed {
@@ -1492,8 +1493,8 @@ func TestALiteralInTheConfigIsRefusedByPath(t *testing.T) {
 	// Put a literal there the way an operator would have: through the
 	// config surface itself.
 	patch := s.do(t, http.MethodPatch, "/config",
-		`{"integrations":{"gitlab":{"enabled":true,"signing_secret":"`+plainSigningSecret+`",`+
-			`"url":"https://gitlab.com","provisioning":{"group":"acme","admin_token":"glpat-admin"}}}}`,
+		`{"integrations":{"github":{"enabled":true,"webhook_secret":"`+plainSigningSecret+`",`+
+			`"provisioning":{"org":"acme"}}}}`,
 		map[string]string{
 			"Content-Type": "application/merge-patch+json",
 			"X-Summary":    "by hand",
@@ -1502,8 +1503,8 @@ func TestALiteralInTheConfigIsRefusedByPath(t *testing.T) {
 		t.Fatalf("seed patch = %d: %s", patch.Code, patch.Body)
 	}
 
-	res := s.do(t, http.MethodPost, "/setup/integrations/gitlab/inputs",
-		`{"generate": ["signing_secret"]}`, nil)
+	res := s.do(t, http.MethodPost, "/setup/integrations/github/inputs",
+		`{"generate": ["webhook_secret"]}`, nil)
 	if res.Code != http.StatusConflict {
 		t.Fatalf("status = %d, want 409: %s", res.Code, res.Body)
 	}
@@ -1511,7 +1512,7 @@ func TestALiteralInTheConfigIsRefusedByPath(t *testing.T) {
 	if body["error"] != "literal_in_config" {
 		t.Fatalf("error = %v", body["error"])
 	}
-	if body["path"] != "integrations.gitlab.signing_secret" {
+	if body["path"] != "integrations.github.webhook_secret" {
 		t.Errorf("path = %v", body["path"])
 	}
 	// AND THE REFUSAL DOES NOT ECHO THE VALUE, which is the leak a
@@ -1529,15 +1530,16 @@ func TestRotatingASecretPublishesAnyway(t *testing.T) {
 	s := newSurface(t)
 	s.seed(t)
 
-	first := s.do(t, http.MethodPost, "/setup/integrations/gitlab/inputs",
-		`{"values": {"enabled": "true", "url": "https://gitlab.com", "provisioning.group": "acme", "admin_token": "glpat-admin"}, "generate": ["signing_secret"]}`, nil)
+	first := s.do(t, http.MethodPost, "/setup/integrations/github/inputs",
+		`{"values": {"enabled": "true", "url": "https://github.example.com/api/v3", "provisioning.org": "acme",
+		"provisioning.org_webhook": "true", "token": "ghp-admin"}, "generate": ["webhook_secret"]}`, nil)
 	if first.Code != http.StatusCreated {
 		t.Fatalf("connect = %d: %s", first.Code, first.Body)
 	}
-	before, _ := s.vault.get("GITLAB_SIGNING_SECRET")
+	before, _ := s.vault.get("GITHUB_WEBHOOK_SECRET")
 
-	second := s.do(t, http.MethodPost, "/setup/integrations/gitlab/inputs",
-		`{"generate": ["signing_secret"]}`, nil)
+	second := s.do(t, http.MethodPost, "/setup/integrations/github/inputs",
+		`{"generate": ["webhook_secret"]}`, nil)
 	if second.Code != http.StatusCreated {
 		t.Fatalf("rotate = %d: %s", second.Code, second.Body)
 	}
@@ -1548,7 +1550,7 @@ func TestRotatingASecretPublishesAnyway(t *testing.T) {
 	if body["revision_id"] == decode(t, first)["revision_id"] {
 		t.Fatal("the rotation did not advance the pointer, so no seat re-reads the store")
 	}
-	after, _ := s.vault.get("GITLAB_SIGNING_SECRET")
+	after, _ := s.vault.get("GITHUB_WEBHOOK_SECRET")
 	if after == before {
 		t.Fatal("the rotation minted the same value")
 	}
@@ -1568,13 +1570,14 @@ func TestADisconnectUnderAStaleIfMatchIsAFailedPrecondition(t *testing.T) {
 	t.Parallel()
 	s := newSurface(t)
 	s.seed(t)
-	connect := s.do(t, http.MethodPost, "/setup/integrations/gitlab/inputs",
-		`{"values": {"enabled": "true", "url": "https://gitlab.com", "provisioning.group": "acme", "admin_token": "glpat-admin"}, "generate": ["signing_secret"]}`, nil)
+	connect := s.do(t, http.MethodPost, "/setup/integrations/github/inputs",
+		`{"values": {"enabled": "true", "url": "https://github.example.com/api/v3", "provisioning.org": "acme",
+		"provisioning.org_webhook": "true", "token": "ghp-admin"}, "generate": ["webhook_secret"]}`, nil)
 	if connect.Code != http.StatusCreated {
 		t.Fatalf("connect = %d: %s", connect.Code, connect.Body)
 	}
 
-	res := s.do(t, http.MethodDelete, "/setup/integrations/gitlab", `{"force": true}`,
+	res := s.do(t, http.MethodDelete, "/setup/integrations/github", `{"force": true}`,
 		map[string]string{"If-Match": `"a-revision-that-moved-on"`})
 	if res.Code != http.StatusPreconditionFailed {
 		t.Fatalf("status = %d, want 412: %s", res.Code, res.Body)
@@ -1583,7 +1586,7 @@ func TestADisconnectUnderAStaleIfMatchIsAFailedPrecondition(t *testing.T) {
 		body["current_revision_id"] == nil {
 		t.Errorf("refusal = %v, want revision_advanced naming the current revision", body)
 	}
-	after := decode(t, s.do(t, http.MethodGet, "/setup/integrations/gitlab", "", nil))
+	after := decode(t, s.do(t, http.MethodGet, "/setup/integrations/github", "", nil))
 	if after["configured"] != true {
 		t.Errorf("configured = %v after a refused disconnect", after["configured"])
 	}
@@ -1591,9 +1594,10 @@ func TestADisconnectUnderAStaleIfMatchIsAFailedPrecondition(t *testing.T) {
 	// AND ONLY THE HEADER A WRITE READS: a connect reads no If-Match, so
 	// one that carries a header and loses on its body's base stated no
 	// condition the server evaluated.
-	ignored := s.do(t, http.MethodPost, "/setup/integrations/gitlab/inputs", `{
+	ignored := s.do(t, http.MethodPost, "/setup/integrations/github/inputs", `{
 		"if_match": "01JSOMETHINGELSE",
-		"values": {"enabled": "true", "url": "https://gitlab.com", "provisioning.group": "acme", "admin_token": "glpat-admin"}
+		"values": {"enabled": "true", "url": "https://github.example.com/api/v3", "provisioning.org": "acme",
+		"provisioning.org_webhook": "true", "token": "ghp-admin"}
 	}`, map[string]string{"If-Match": `"01JSOMETHINGELSE"`})
 	if ignored.Code != http.StatusConflict {
 		t.Errorf("a connect with a header it does not read = %d, want 409: %s",
@@ -1612,13 +1616,14 @@ func TestDisconnectRemovesTheBlockAndNamesTheOrphans(t *testing.T) {
 	t.Parallel()
 	s := newSurface(t)
 	s.seed(t)
-	connect := s.do(t, http.MethodPost, "/setup/integrations/gitlab/inputs",
-		`{"values": {"enabled": "true", "url": "https://gitlab.com", "provisioning.group": "acme", "admin_token": "glpat-admin"}, "generate": ["signing_secret"]}`, nil)
+	connect := s.do(t, http.MethodPost, "/setup/integrations/github/inputs",
+		`{"values": {"enabled": "true", "url": "https://github.example.com/api/v3", "provisioning.org": "acme",
+		"provisioning.org_webhook": "true", "token": "ghp-admin"}, "generate": ["webhook_secret"]}`, nil)
 	if connect.Code != http.StatusCreated {
 		t.Fatalf("connect = %d: %s", connect.Code, connect.Body)
 	}
 
-	res := s.do(t, http.MethodDelete, "/setup/integrations/gitlab", `{"force": true}`, nil)
+	res := s.do(t, http.MethodDelete, "/setup/integrations/github", `{"force": true}`, nil)
 	if res.Code != http.StatusOK {
 		t.Fatalf("status = %d: %s", res.Code, res.Body)
 	}
@@ -1627,16 +1632,16 @@ func TestDisconnectRemovesTheBlockAndNamesTheOrphans(t *testing.T) {
 		t.Fatalf("removed = %v", body["removed"])
 	}
 	orphans, _ := body["orphaned_secrets"].([]any)
-	if !slices.Contains(orphans, any("GITLAB_SIGNING_SECRET")) {
+	if !slices.Contains(orphans, any("GITHUB_WEBHOOK_SECRET")) {
 		t.Errorf("orphaned_secrets = %v, want the sealed token named", orphans)
 	}
 	// The value is still sealed. Naming it is the point; deleting it is
 	// the operator's call.
-	if _, ok := s.vault.get("GITLAB_SIGNING_SECRET"); !ok {
+	if _, ok := s.vault.get("GITHUB_WEBHOOK_SECRET"); !ok {
 		t.Error("disconnect deleted the sealed value")
 	}
 	// And the block is gone.
-	after := decode(t, s.do(t, http.MethodGet, "/setup/integrations/gitlab", "", nil))
+	after := decode(t, s.do(t, http.MethodGet, "/setup/integrations/github", "", nil))
 	if after["configured"] != false {
 		t.Errorf("configured = %v after a disconnect", after["configured"])
 	}
@@ -1649,7 +1654,7 @@ func TestDisconnectingWhatIsAbsentIsNotAnError(t *testing.T) {
 	s := newSurface(t)
 	s.seed(t)
 
-	res := s.do(t, http.MethodDelete, "/setup/integrations/gitlab", "", nil)
+	res := s.do(t, http.MethodDelete, "/setup/integrations/github", "", nil)
 	if res.Code != http.StatusOK {
 		t.Fatalf("status = %d: %s", res.Code, res.Body)
 	}
@@ -2221,7 +2226,7 @@ func TestAVendorWithNoPassSaysSo(t *testing.T) {
 	s.seed(t)
 	s.withPass(t, &recordingPass{})
 
-	res := s.do(t, http.MethodPost, "/setup/integrations/gitlab/provision", `{}`, nil)
+	res := s.do(t, http.MethodPost, "/setup/integrations/atlassian/provision", `{}`, nil)
 	if res.Code != http.StatusConflict {
 		t.Fatalf("status = %d, want 409: %s", res.Code, res.Body)
 	}
@@ -2266,22 +2271,22 @@ func TestTheOperatorCredentialReachesThePassAndIsNotKept(t *testing.T) {
 	s.seedGitHub(t)
 
 	res := s.do(t, http.MethodPost, "/setup/integrations/github/provision",
-		`{"operator_credential":"glpat-owner-token"}`, nil)
+		`{"operator_credential":"ghp-owner-token"}`, nil)
 	if res.Code != http.StatusOK {
 		t.Fatalf("status = %d: %s", res.Code, res.Body)
 	}
 	in, _ := pass.last()
-	if in.Operator != "glpat-owner-token" {
+	if in.Operator != "ghp-owner-token" {
 		t.Fatalf("the pass got operator %q", in.Operator)
 	}
-	if strings.Contains(res.Body.String(), "glpat-owner-token") {
+	if strings.Contains(res.Body.String(), "ghp-owner-token") {
 		t.Fatal("the answer echoes the administrator credential")
 	}
 	// And nothing sealed it: it is a grant with an end, not a stored one.
 	s.vault.mu.Lock()
 	defer s.vault.mu.Unlock()
 	for name, value := range s.vault.values {
-		if value == "glpat-owner-token" {
+		if value == "ghp-owner-token" {
 			t.Fatalf("the administrator credential was sealed as %s", name)
 		}
 	}
@@ -2480,12 +2485,13 @@ func TestASetupWriteThroughATokenIsItsOwners(t *testing.T) {
 	}
 
 	// A SETTINGS WRITE is the same party on the revision it stores.
-	res = s.do(t, http.MethodPost, "/setup/integrations/gitlab/inputs", `{
-		"values": {"enabled": "true", "url": "https://gitlab.com", "provisioning.group": "acme", "admin_token": "glpat-admin"},
-		"generate": ["signing_secret"]
+	res = s.do(t, http.MethodPost, "/setup/integrations/github/inputs", `{
+		"values": {"enabled": "true", "url": "https://github.example.com/api/v3", "provisioning.org": "acme",
+		"provisioning.org_webhook": "true", "token": "ghp-admin"},
+		"generate": ["webhook_secret"]
 	}`, nil)
 	if res.Code != http.StatusCreated {
-		t.Fatalf("gitlab status = %d: %s", res.Code, res.Body)
+		t.Fatalf("github status = %d: %s", res.Code, res.Body)
 	}
 	if got := s.activeAuthor(t); got != want {
 		t.Errorf("the revision records %+v, want %+v", got, want)
@@ -2666,66 +2672,28 @@ func TestDisconnectNamesOnlyTheSecretsThatExist(t *testing.T) {
 	t.Parallel()
 	s := newSurface(t)
 	s.seed(t)
-	// GitLab also declares a routing token, and nobody has set one: what
-	// this pins is that the disconnect
-	// names the secrets that EXIST rather than every name the app declares.
-	connect := s.do(t, http.MethodPost, "/setup/integrations/gitlab/inputs",
-		`{"values": {"enabled": "true", "url": "https://gitlab.com", "provisioning.group": "acme", "admin_token": "glpat-admin"}, `+
-			`"generate": ["signing_secret"]}`, nil)
+	// GitHub also declares an organization token, and nobody has set one:
+	// the disconnect names the secrets that EXIST, not every name the app
+	// declares.
+	connect := s.do(t, http.MethodPost, "/setup/integrations/github/inputs",
+		`{"values": {"enabled": "true", "provisioning.org": "acme"}, "generate": ["webhook_secret"]}`, nil)
 	if connect.Code != http.StatusCreated {
 		t.Fatalf("connect = %d: %s", connect.Code, connect.Body)
 	}
 
-	res := s.do(t, http.MethodDelete, "/setup/integrations/gitlab", `{"force": true}`, nil)
+	res := s.do(t, http.MethodDelete, "/setup/integrations/github", `{"force": true}`, nil)
 	if res.Code != http.StatusOK {
 		t.Fatalf("status = %d: %s", res.Code, res.Body)
 	}
 	orphans, _ := decode(t, res)["orphaned_secrets"].([]any)
-	want := []string{"GITLAB_ADMIN_TOKEN", "GITLAB_SIGNING_SECRET"}
+	want := []string{"GITHUB_WEBHOOK_SECRET"}
 	if got := orphansOf(orphans); !slices.Equal(got, want) {
 		t.Fatalf("orphaned = %v, want only the secrets that were actually stored", got)
 	}
 }
 
-// A MINTED SECRET IS ONE THE ENGINE'S OWN VERIFIER ACCEPTS.
-//
-// GitLab computes its HMAC over the DECODED bytes of a `whsec_` value and
-// accepts no other shape, so a plain token there is a secret that cannot
-// match any delivery. Every check that would have caught it is closed by
-// construction: the mint writes into the secret store and the document gets a
-// `${VAR}`, which is the one thing config validation cannot check the shape
-// of, because the reference is all that layer ever sees.
-//
-// So GitLab was connected from the dashboard, its route answered 503 to every
-// delivery for ever, and the only thing on screen was "secret unresolved"
-// against a secret that was present and had been minted seconds earlier.
-func TestAMintedSigningSecretIsOneGitLabCouldHaveSigned(t *testing.T) {
-	t.Parallel()
-	s := newSurface(t)
-	s.seed(t)
-
-	res := s.do(t, http.MethodPost, "/setup/integrations/gitlab/inputs", `{
-		"values": {"url": "https://gitlab.com", "provisioning.group": "acme",
-		           "admin_token": "glpat-x"},
-		"generate": ["signing_secret"]
-	}`, nil)
-	if res.Code != http.StatusCreated {
-		t.Fatalf("connect = %d: %s", res.Code, res.Body)
-	}
-
-	minted, held := s.vault.get("GITLAB_SIGNING_SECRET")
-	if !held {
-		t.Fatal("nothing was sealed for the signing secret")
-	}
-	if !whsec.Valid(minted) {
-		t.Fatalf("the engine minted a signing secret its own verifier rejects, "+
-			"so every delivery would be refused: %d characters, prefix %q",
-			len(minted), firstRunes(minted, 6))
-	}
-}
-
-// AND EVERY OTHER MINTABLE FIELD STILL GETS A PLAIN TOKEN, which is what a
-// third-party app comparing a shared secret verbatim wants: a shape nobody
+// A MINTABLE FIELD GETS A PLAIN TOKEN, which is what a third-party app
+// comparing a shared secret verbatim wants: a shape nobody
 // asked for would be this engine inventing a contract.
 func TestAMintedTokenIsAPlainSharedSecret(t *testing.T) {
 	t.Parallel()
@@ -2744,17 +2712,8 @@ func TestAMintedTokenIsAPlainSharedSecret(t *testing.T) {
 		t.Fatal("nothing was sealed for the webhook secret")
 	}
 	if strings.HasPrefix(minted, "whsec_") {
-		t.Errorf("a shared token was minted in GitLab's signing shape: %q", minted)
+		t.Errorf("a shared token was minted in a signing shape: %q", minted)
 	}
-}
-
-// firstRunes is the head of a value, for an error that must not carry the
-// whole of a credential even when that credential is unusable.
-func firstRunes(s string, n int) string {
-	if len(s) <= n {
-		return s
-	}
-	return s[:n]
 }
 
 // A SEAT OPTS IN BY BEING TURNED ON, and the roster says which side of that
@@ -2775,23 +2734,23 @@ func TestAProvisionedSeatSaysWhichSideOfOptingInItIsOn(t *testing.T) {
 	s.seedDocument(t, `{
 	  "name": "Acme",
 	  "providers": {"sandbox": {"fake": true}, "llm": {"zulu": {"model": "claude-sonnet-5"}}},
-	  "integrations": {"gitlab": {"enabled": true, "url": "https://gitlab.com",
-	    "signing_secret": "whsec_YS1maXh0dXJlLXNpZ25pbmcta2V5LW9mLTMyYnl0ZXM=",
-	    "provisioning": {"group": "acme", "admin_token": "glpat-x"}}},
-	  "mcp_servers": [{"name": "gitlab", "command": "glab", "args": ["mcp", "serve"], "shared": false}],
+	  "integrations": {
+	    "atlassian": {"org_id": "org-1", "api_key": "org-key"},
+	    "jira": {"cloud_id": "c1", "site_url": "https://acme.atlassian.net", "email": "ops@example.com", "token": "t"}},
+	  "mcp_servers": [{"name": "atlassian", "command": "uvx", "args": ["mcp-atlassian"], "shared": false}],
 	  "roles": [
 	    {"name": "Coder", "handle": "coder", "llm": "zulu",
-	     "integrations": {"gitlab": {"enabled": true, "access_level": 30}}},
+	     "integrations": {"jira": {"enabled": true, "project_role": "10101"}}},
 	    {"name": "Writer", "handle": "writer", "llm": "zulu"}
 	  ]
 	}`)
 
 	// A SURFACE THAT PROVISIONS, which is what makes the two states above
 	// different from each other at all.
-	s.withPass(t, &recordingPass{kind: integration.KindGitLab})
+	s.withPass(t, &recordingPass{kind: integration.KindAtlassian})
 
 	seats := map[string]map[string]any{}
-	state := decode(t, s.do(t, http.MethodGet, "/setup/integrations/gitlab", "", nil))
+	state := decode(t, s.do(t, http.MethodGet, "/setup/integrations/atlassian", "", nil))
 	for _, row := range state["seats"].([]any) {
 		seat, _ := row.(map[string]any)
 		seats[seat["handle"].(string)] = seat
@@ -2881,7 +2840,7 @@ func TestASetupWriteOnAStaleRevisionIsRefused(t *testing.T) {
 //
 // Requirement.Blocks is documented as "the join": a status row reporting a
 // finding offers exactly the fields whose Blocks names it, so the join must
-// point at the credential: claimed by an instance URL, or by a signing secret
+// point at the credential: claimed by an account id, or by a signing secret
 // the engine mints for itself, a row asking for a credential would offer
 // every field except the one that clears it.
 func TestACredentialFindingIsClearedByACredentialField(t *testing.T) {
@@ -2891,7 +2850,7 @@ func TestACredentialFindingIsClearedByACredentialField(t *testing.T) {
 		kind string
 		reqs []setup.Requirement
 	}{
-		{"gitlab", gitlab.Requirements(nil, resolve)},
+		{"slack", slack.Requirements("ceo", nil, resolve)},
 	} {
 		t.Run(tc.kind, func(t *testing.T) {
 			var claimed bool
@@ -2928,7 +2887,6 @@ func TestEachFormTestsItsCredentialsOnTheirOwn(t *testing.T) {
 		{"confluence", confluence.Requirements(nil, true, resolve), "token"},
 		{"confluence data center", confluence.Requirements(nil, false, resolve), "token"},
 		{"github", github.Requirements(nil, resolve), "token"},
-		{"gitlab", gitlab.Requirements(nil, resolve), "token,admin_token"},
 		{"jira", jira.Requirements(nil, true, resolve), "token"},
 		{"jira data center", jira.Requirements(nil, false, resolve), "token"},
 		{"slack", slack.Requirements("ceo", nil, resolve), "bot_token"},
@@ -2968,7 +2926,6 @@ func TestEveryChoiceOpensOnAnAnswer(t *testing.T) {
 		{"atlassian", atlassian.Requirements(nil, resolve)},
 		{"confluence", confluence.Requirements(nil, true, resolve)},
 		{"github", github.Requirements(nil, resolve)},
-		{"gitlab", gitlab.Requirements(nil, resolve)},
 		{"jira", jira.Requirements(nil, true, resolve)},
 		{"slack", slack.Requirements("ceo", nil, resolve)},
 	} {
@@ -3033,7 +2990,6 @@ func TestAGatedFieldFollowsTheAnswerThatRevealsIt(t *testing.T) {
 		{"atlassian", atlassian.Requirements(nil, resolve)},
 		{"confluence", confluence.Requirements(nil, true, resolve)},
 		{"github", github.Requirements(nil, resolve)},
-		{"gitlab", gitlab.Requirements(nil, resolve)},
 		{"jira", jira.Requirements(nil, true, resolve)},
 		{"slack", slack.Requirements("ceo", nil, resolve)},
 	} {
@@ -3085,8 +3041,9 @@ func (v *vault) forget(names ...string) {
 func TestEverySetupRouteIsAdmins(t *testing.T) {
 	t.Parallel()
 	sealing := `{
-		"values": {"enabled": "true", "url": "https://gitlab.com", "provisioning.group": "acme", "admin_token": "glpat-admin"},
-		"generate": ["signing_secret"]
+		"values": {"enabled": "true", "url": "https://github.example.com/api/v3", "provisioning.org": "acme",
+		"provisioning.org_webhook": "true", "token": "ghp-admin"},
+		"generate": ["webhook_secret"]
 	}`
 	for _, c := range []struct {
 		name         string
@@ -3094,23 +3051,23 @@ func TestEverySetupRouteIsAdmins(t *testing.T) {
 		body         string
 	}{
 		{"the listing", http.MethodGet, "/setup/integrations", ""},
-		{"a credential", http.MethodPost, "/setup/integrations/gitlab/inputs", sealing},
-		{"no credential", http.MethodPost, "/setup/integrations/gitlab/inputs",
-			`{"values": {"provisioning.group": "acme"}}`},
+		{"a credential", http.MethodPost, "/setup/integrations/github/inputs", sealing},
+		{"no credential", http.MethodPost, "/setup/integrations/github/inputs",
+			`{"values": {"provisioning.org": "acme"}}`},
 		// A PASS IS HANDED A SINK THAT MINTS AND SEALS, so it is a
 		// credential write whether or not this one mints anything — and
 		// it is refused before its body is read.
 		{"a provisioning pass", http.MethodPost,
-			"/setup/integrations/gitlab/provision", `{}`},
+			"/setup/integrations/github/provision", `{}`},
 		{"a GitHub App", http.MethodPost, "/setup/integrations/github/app",
 			`{"seat": "sre-lead"}`},
 		// A CHECK SPENDS A CREDENTIAL AT A VENDOR, on a person's hand.
-		{"a credential check", http.MethodPost, "/setup/integrations/gitlab/verify",
-			`{"field": "admin_token", "value": "glpat-admin"}`},
+		{"a credential check", http.MethodPost, "/setup/integrations/github/verify",
+			`{"field": "token", "value": "ghp-admin"}`},
 		// A CONSENT SIGN-IN MAKES A CREDENTIAL THE ENGINE SEALS, and a
 		// sign-out ends one.
-		{"a consent sign-in", http.MethodPost, "/setup/integrations/gitlab/consent", `{}`},
-		{"a consent sign-out", http.MethodDelete, "/setup/integrations/gitlab/consent", ""},
+		{"a consent sign-in", http.MethodPost, "/setup/integrations/github/consent", `{}`},
+		{"a consent sign-out", http.MethodDelete, "/setup/integrations/github/consent", ""},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
@@ -3133,7 +3090,7 @@ func TestEverySetupRouteIsAdmins(t *testing.T) {
 			if len(grants) != 1 || grants[0] != string(iam.GrantAdmin) {
 				t.Errorf("refused naming %v, want [admin]", grants)
 			}
-			if _, sealed := s.vault.get("GITLAB_SIGNING_SECRET"); sealed {
+			if _, sealed := s.vault.get("GITHUB_WEBHOOK_SECRET"); sealed {
 				t.Error("a refused submission sealed a value")
 			}
 		})
@@ -3153,7 +3110,7 @@ func TestASubmissionThatDoesNotDecodeIsToldInWords(t *testing.T) {
 		{`{"valuez": {}}`, `In the body, "valuez" isn't a field this takes.`},
 		{`{"values": "url"}`, `In the body, "values" holds text where an object belongs.`},
 	} {
-		res := s.do(t, http.MethodPost, "/setup/integrations/gitlab/inputs", tc.body, nil)
+		res := s.do(t, http.MethodPost, "/setup/integrations/github/inputs", tc.body, nil)
 		body := decode(t, res)
 		if res.Code != http.StatusBadRequest || body["detail"] != tc.says {
 			t.Errorf("%s answered %d %v, want 400 saying %q", tc.body, res.Code,
@@ -3172,8 +3129,8 @@ func TestASubmissionThatDoesNotDecodeIsToldInWords(t *testing.T) {
 	}
 	// THE CHECK OF A TYPED VALUE TOO, which reads its body as a submission
 	// does.
-	res = s.do(t, http.MethodPost, "/setup/integrations/gitlab/verify",
-		`{"field": "admin_token", "value": "x", "store": true}`, nil)
+	res = s.do(t, http.MethodPost, "/setup/integrations/github/verify",
+		`{"field": "token", "value": "x", "store": true}`, nil)
 	body = decode(t, res)
 	if res.Code != http.StatusBadRequest ||
 		body["detail"] != `In the body, "store" isn't a field this takes.` {
@@ -3204,10 +3161,10 @@ func TestARefusedValueIsAnsweredAtItsField(t *testing.T) {
 	for _, tc := range []struct {
 		name, kind, body, field, path string
 	}{
-		{"a wrapped credential", "gitlab", `{"values": {"signing_secret": "EXAMPLETOKEN0000 0000000000"}}`,
-			"signing_secret", "integrations.gitlab.signing_secret"},
-		{"an address with a space", "gitlab", `{"values": {"url": "https://gitlab example.com"}}`,
-			"url", "integrations.gitlab.url"},
+		{"a wrapped credential", "github", `{"values": {"webhook_secret": "EXAMPLETOKEN0000 0000000000"}}`,
+			"webhook_secret", "integrations.github.webhook_secret"},
+		{"an address with a space", "github", `{"values": {"url": "https://github example.com"}}`,
+			"url", "integrations.github.url"},
 	} {
 		res := s.do(t, http.MethodPost, "/setup/integrations/"+tc.kind+"/inputs", tc.body, nil)
 		if res.Code != http.StatusBadRequest {

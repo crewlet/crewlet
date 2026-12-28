@@ -195,6 +195,7 @@ describe("outside the chart", () => {
     doc.integrations = {
       ...doc.integrations,
       atlassian: { org_id: "acme" },
+      aws: { provisioning: { slug: "acme" } },
       slack: { enabled: true },
     };
     doc.units![0]!.roles![1] = {
@@ -202,7 +203,7 @@ describe("outside the chart", () => {
       integrations: {
         github: { app_slug: "acme-dev", private_key: "${DEV_GITHUB_KEY}" },
         slack: { bot_token: "${DEV_SLACK_TOKEN}" },
-        gitlab: { enabled: true, access_level: 30 },
+        aws: { enabled: true, level: "operate" },
         jira: { enabled: true },
       },
       mcp_env: { jira: { JIRA_API_TOKEN: "__redacted__" } },
@@ -211,7 +212,7 @@ describe("outside the chart", () => {
     expect(screen.getByText(/These stay until you decommission them./)).toBeDefined();
     const entry = screen.getByText(/the GitHub App acme-dev/);
     expect(entry.textContent).toContain("its Slack app");
-    expect(entry.textContent).toContain("its GitLab service account");
+    expect(entry.textContent).toContain("its AWS IAM role");
     expect(entry.textContent).toContain("its Atlassian account");
     expect(entry.textContent).toContain("DEV_GITHUB_KEY");
     expect(entry.textContent).toContain("DEV_SLACK_TOKEN");
@@ -235,22 +236,27 @@ describe("outside the chart", () => {
     doc.integrations = {
       ...doc.integrations,
       atlassian: { org_id: "acme" },
+      aws: { provisioning: { slug: "acme" } },
     };
-    // Dev holds only the unit's tracker credential; GitLab provisioning and
-    // Atlassian are connected in this company all the same.
+    // Dev holds only the unit's tracker credential; AWS and Atlassian are
+    // connected in this company all the same.
     open(keyedState(doc), "seat:dev");
-    expect(screen.queryByText(/service account|Atlassian account/)).toBeNull();
+    expect(screen.queryByText(/IAM role|Atlassian account/)).toBeNull();
     cleanup();
 
     const unitDoc = fixtureCompany();
-    unitDoc.units![1]!.mcp_env = { gitlab: { GITLAB_TOKEN: "${SALES_GITLAB}" } };
+    unitDoc.integrations = {
+      ...unitDoc.integrations,
+      aws: { provisioning: { slug: "acme" } },
+    };
+    unitDoc.units![1]!.mcp_env = { aws: { AWS_PROFILE: "${SALES_AWS}" } };
     open(keyedState(unitDoc), "seat:account-executive");
-    expect(screen.queryByText(/its GitLab service account/)).toBeNull();
+    expect(screen.queryByText(/its AWS IAM role/)).toBeNull();
     cleanup();
 
-    unitDoc.units![1]!.roles![0]!.integrations = { gitlab: { enabled: true, access_level: 30 } };
+    unitDoc.units![1]!.roles![0]!.integrations = { aws: { enabled: true, level: "operate" } };
     open(keyedState(unitDoc), "seat:account-executive");
-    expect(screen.getByText(/its GitLab service account/)).toBeDefined();
+    expect(screen.getByText(/its AWS IAM role/)).toBeDefined();
     cleanup();
 
     const added = builderReducer(keyedState(unitDoc), {
@@ -262,7 +268,7 @@ describe("outside the chart", () => {
         data: {
           name: "Closer",
           handle: "closer",
-          integrations: { gitlab: { enabled: true, access_level: 30 } },
+          integrations: { aws: { enabled: true, level: "operate" } },
         },
       },
     });

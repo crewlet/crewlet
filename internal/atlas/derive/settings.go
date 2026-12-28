@@ -156,7 +156,6 @@ var integrationRows = map[integration.Kind]func(b *builder, c *config.Company){
 	integration.KindJira:            jira,
 	integration.KindConfluence:      confluence,
 	integration.KindGitHub:          github,
-	integration.KindGitLab:          gitlab,
 	integration.KindAWS:             aws,
 	integration.KindGoogleCloud:     googleCloud,
 	integration.KindSSH:             sshHosts,
@@ -329,19 +328,6 @@ func github(b *builder, c *config.Company) {
 		org, repos = p.Org, p.Repos
 	}
 	forge(b, "integrations.github", atlas.VendorGitHub, g.WebURL(), org, "GitHub", g.Enabled, repos)
-}
-
-func gitlab(b *builder, c *config.Company) {
-	g := c.Integrations.GitLab
-	if g == nil {
-		return
-	}
-	var group string
-	var projects []string
-	if p := g.Provisioning; p != nil {
-		group, projects = p.Group, p.Projects
-	}
-	forge(b, "integrations.gitlab", atlas.VendorGitLab, g.URL, group, "GitLab", g.Enabled, projects)
 }
 
 // metaAds records the connected Meta business portfolio, keyed by its ID

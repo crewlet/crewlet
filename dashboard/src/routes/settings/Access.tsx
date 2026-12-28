@@ -432,7 +432,6 @@ const CONTACT_SURFACES: Record<string, string> = {
   slack_user_id: "Slack",
   atlassian_account_id: "Atlassian",
   github_login: "GitHub",
-  gitlab_username: "GitLab",
 };
 
 /**

@@ -21,9 +21,7 @@ import {
 } from "./codeHosts.ts";
 
 const GITHUB: LinkHost = { kind: "github", url: "https://github.com", owners: ["acme"] };
-const GITLAB: LinkHost = { kind: "gitlab", url: "https://code.example.com/scm", owners: ["g"] };
 const ONGITHUB: LinkedApp = { name: "GitHub", vendor: "github" };
-const ONGITLAB: LinkedApp = { name: "GitLab", vendor: "gitlab" };
 
 /** A module's code host whose people write its pages so, under its own address. */
 function moduleHost(
@@ -156,12 +154,11 @@ describe("where a bare reference points", () => {
       app: ONGITHUB,
       href: "https://github.com/acme/backend/issues/14",
     });
-    expect(referenceTarget("g/sub/app", "!", "7", [GITLAB])).toEqual({
-      app: ONGITLAB,
-      href: "https://code.example.com/scm/g/sub/app/-/merge_requests/7",
-    });
-    expect(referenceTarget("g/app", "@", "b5362d2", [GITLAB])?.href).toBe(
-      "https://code.example.com/scm/g/app/-/commit/b5362d2",
+    expect(referenceTarget("acme/sub/web", "!", "7", [FORGE])?.href).toBe(
+      "https://forge.example.com/code/acme/sub/web/changes/7",
+    );
+    expect(referenceTarget("acme/web", "@", "b5362d2", [FORGE])?.href).toBe(
+      "https://forge.example.com/code/acme/web/commits/b5362d2",
     );
     expect(referenceTarget("acme/web", "#", "7", [FORGE])).toEqual({
       app: ONFORGE,
@@ -169,17 +166,16 @@ describe("where a bare reference points", () => {
     });
   });
 
-  test("with no code host, the spelling names the vendor and nothing links", () => {
+  test("with no code host, a number reads as GitHub's, no other sign names a vendor, and nothing links", () => {
     expect(referenceTarget("a/b", "#", "1", [])).toEqual({ app: ONGITHUB, href: null });
-    expect(referenceTarget("a/b", "!", "1", [])).toEqual({ app: ONGITLAB, href: null });
+    expect(referenceTarget("a/b", "!", "1", [])).toBeNull();
     expect(referenceTarget("a/b", "@", "b5362d2", [])).toBeNull();
   });
 
   test("with several, it is the one whose owner it is, and one either could own stays text", () => {
-    expect(referenceTarget("a/b", "#", "1", [GITHUB, GITLAB])).toBeNull();
-    expect(referenceTarget("a/b", "@", "b5362d2", [GITHUB, GITLAB])).toBeNull();
-    expect(referenceTarget("a/b", "!", "1", [GITHUB, GITLAB])?.app).toEqual(ONGITLAB);
-    expect(referenceTarget("g/app", "#", "1", [GITHUB, GITLAB])?.app).toEqual(ONGITLAB);
+    expect(referenceTarget("a/b", "#", "1", [GITHUB, FORGE])).toBeNull();
+    expect(referenceTarget("a/b", "@", "b5362d2", [GITHUB, FORGE])).toBeNull();
+    expect(referenceTarget("a/b", "!", "1", [GITHUB, FORGE])?.app).toEqual(ONFORGE);
     // BOTH HOLD ACME.
     expect(referenceTarget("acme/web", "#", "1", [GITHUB, FORGE])).toBeNull();
     expect(referenceTarget("labs/web/api", "#", "1", [GITHUB, FORGE])?.app).toEqual(ONFORGE);
@@ -213,9 +209,7 @@ describe("where a repository points", () => {
       app: ONDEPOT,
       href: "https://depot.example.com/code/acme/web",
     });
-    expect(
-      repositoryTarget("acme", "backend", [GITHUB, { ...GITLAB, owners: ["acme"] }]),
-    ).toBeNull();
+    expect(repositoryTarget("acme", "backend", [GITHUB, FORGE])).toBeNull();
     expect(repositoryTarget("other", "backend", [GITHUB])).toBeNull();
   });
 
