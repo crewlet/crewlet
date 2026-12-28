@@ -91,8 +91,8 @@ type companyWork struct {
 //
 // NEITHER EMAIL NOR A MODULE NOR ASK CREWLET KEEPS A NODE FROM STARTING, which would be
 // somebody's setting read as a node gone: one whose memory does not hold a line for one of
-// them beside what it cannot do without keeps none. EMAIL COMES FIRST, since a node without
-// that line takes none ([Engine.testEmailMemory]), while the other two run all the same.
+// them beside what it cannot do without keeps none. EMAIL COMES FIRST, since a node too small
+// for its line takes none ([Engine.testEmailMemory]), while the other two run all the same.
 func (e *Engine) holdCompanyWork(boot *config.Bootstrap, c *config.Company) {
 	m, err := e.readMemory()
 	n, gitlet := e.budgetNode(boot), e.hostsGit(builtFrom(c))
