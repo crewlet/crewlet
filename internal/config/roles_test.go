@@ -112,8 +112,10 @@ name: Acme
 providers:
   sandbox:
     fake: true
+integrations:
+  jira: {url: "https://jira.example.com", token: "${JIRA_TOKEN}", webhook_secret: "${JIRA_WEBHOOK_SECRET}"}
 mcp_servers:
-  - {name: gitlab, command: glab, args: [mcp, serve], shared: false, tools: {default: allow}}
+  - {name: tracker, command: tracker-mcp, args: [serve], shared: false, tools: {default: allow}}
 roles:
   - name: Agent SWE
     handle: swe
@@ -122,15 +124,15 @@ roles:
     manages: [junior]
     token_budget: {day: 1000, month: 20000}
     mcp_env:
-      gitlab:
-        GITLAB_TOKEN: "${GL_SWE}"
+      tracker:
+        TRACKER_TOKEN: "${TRACKER_SWE}"
     placement:
       node: node-2
       labels: {zone: eu}
     project: ENGP
     integrations:
       slack: {enabled: false, bot_token: "${SLACK_SWE}", signing_secret: "${SLACK_SWE_SIGNING}"}
-      gitlab: {enabled: true}
+      jira: {enabled: true}
     sandbox:
       max_turns: 40
       hold_check_seconds: 900
@@ -138,7 +140,7 @@ roles:
       concurrency: auto
       pause_ttl_seconds: 0
       env: {GITHUB_TOKEN: "${GH}"}
-      mcp: {servers: [gitlab]}
+      mcp: {servers: [tracker]}
       browser: true
   - name: Junior
 `)
@@ -165,7 +167,7 @@ roles:
 	}
 	if seat.Sandbox == nil || seat.Sandbox.MaxTurns == nil || *seat.Sandbox.MaxTurns != 40 ||
 		seat.Sandbox.PauseTTLSeconds == nil || *seat.Sandbox.PauseTTLSeconds != 0 ||
-		seat.Sandbox.Env["GITHUB_TOKEN"] != "${GH}" || !slices.Equal(seat.Sandbox.MCP.Servers, []string{"gitlab"}) {
+		seat.Sandbox.Env["GITHUB_TOKEN"] != "${GH}" || !slices.Equal(seat.Sandbox.MCP.Servers, []string{"tracker"}) {
 		t.Fatalf("sandbox = %+v", seat.Sandbox)
 	}
 	if n := seat.Sandbox.HoldCheckSeconds; n == nil || *n != 900 {
@@ -183,7 +185,7 @@ roles:
 		t.Fatal("the seat's browser is gone: the engine reads the runtime seat, so a browser the " +
 			"conversion drops is one no launch readies")
 	}
-	if seat.MCPEnv["gitlab"]["GITLAB_TOKEN"] != "${GL_SWE}" {
+	if seat.MCPEnv["tracker"]["TRACKER_TOKEN"] != "${TRACKER_SWE}" {
 		t.Fatalf("mcp_env = %v", seat.MCPEnv)
 	}
 	// The windows the seat names and ONLY those: an absent week is no
@@ -259,17 +261,19 @@ func TestOrganizationNormalisesTheHierarchy(t *testing.T) {
 	t.Parallel()
 	cfg := mustCompany(t, `
 name: Acme
+mcp_servers:
+  - {name: tracker, command: tracker-mcp, shared: false}
 roles:
   - name: Contractor
     unit: core
     mcp_env:
-      gitlab: {GITLAB_HOST: contractor.example}
+      tracker: {TRACKER_HOST: contractor.example}
 units:
   - name: Core
     id: core
     lead: cto
     mcp_env:
-      gitlab: {GITLAB_TOKEN: "${SHARED}", GITLAB_HOST: gitlab.com}
+      tracker: {TRACKER_TOKEN: "${SHARED}", TRACKER_HOST: tracker.example.com}
     roles:
       - name: CTO
       - name: Engineer
@@ -290,10 +294,10 @@ units:
 	// Inheritance merges per VARIABLE: a seat overriding one entry must
 	// not silently drop the token beside it.
 	contractor := o.Role("contractor")
-	if got := contractor.MCPEnv["gitlab"]["GITLAB_TOKEN"]; got != "${SHARED}" {
+	if got := contractor.MCPEnv["tracker"]["TRACKER_TOKEN"]; got != "${SHARED}" {
 		t.Fatalf("the moved seat missed the unit's shared credential: %q", got)
 	}
-	if got := contractor.MCPEnv["gitlab"]["GITLAB_HOST"]; got != "contractor.example" {
+	if got := contractor.MCPEnv["tracker"]["TRACKER_HOST"]; got != "contractor.example" {
 		t.Fatalf("the seat's own override lost: %q", got)
 	}
 
@@ -312,13 +316,15 @@ func TestOrganizationDoesNotMutateTheConfig(t *testing.T) {
 	t.Parallel()
 	cfg := mustCompany(t, `
 name: Acme
+mcp_servers:
+  - {name: tracker, command: tracker-mcp, shared: false}
 roles:
   - {name: Contractor, unit: core}
 units:
   - name: Core
     id: core
     lead: cto
-    mcp_env: {gitlab: {GITLAB_TOKEN: "${SHARED}"}}
+    mcp_env: {tracker: {TRACKER_TOKEN: "${SHARED}"}}
     roles:
       - {name: CTO}
 `)
@@ -352,31 +358,6 @@ func TestDanglingReferencesAreReportedNotRejected(t *testing.T) {
 	cfg := mustCompany(t, "name: Acme\nunits:\n  - {name: Core, id: core, lead: not-yet-hired}\n")
 	if len(cfg.DanglingRefs()) == 0 {
 		t.Fatal("a dangling lead should be reported")
-	}
-}
-
-// THE COMPANY-WIDE GITLAB ACCESS LEVELS ARE REFUSED BY NAME: each agent's
-// GitLab role is on its own seat now, so a file that still carries one is told
-// where the setting went rather than that it misspelled a key.
-func TestTheCompanyGitLabAccessLevelsAreRefusedByName(t *testing.T) {
-	t.Parallel()
-	for _, key := range []string{"access_level: developer", "access_levels: {sre: maintainer}", "token_scopes: [api]"} {
-		_, err := ParseCompany([]byte(`
-name: Acme
-integrations:
-  gitlab:
-    enabled: true
-    url: https://gitlab.example.com
-    signing_secret: "${GITLAB_SIGNING_SECRET}"
-    provisioning:
-      group: acme
-      ` + key + `
-roles:
-  - {name: SRE, handle: sre}
-`))
-		if err == nil || !strings.Contains(err.Error(), "was removed") {
-			t.Errorf("%s: ParseCompany = %v, want it refused by name", key, err)
-		}
 	}
 }
 
@@ -613,7 +594,7 @@ func TestPlacementAndTheNodeBlockAgreeOnEveryShape(t *testing.T) {
 func TestReadingTheOrgLeavesTheAuthoredContactAlone(t *testing.T) {
 	t.Parallel()
 	c, err := ParseCompany([]byte("name: Acme\nroles:\n  - name: Sarah\n    kind: human\n" +
-		"    contact: {github_login: \" SarahDev \"}\n"))
+		"    contact: {slack_user_id: \" U0SARAH \"}\n"))
 	if err != nil {
 		t.Fatalf("parse: %v", err)
 	}
@@ -623,12 +604,12 @@ func TestReadingTheOrgLeavesTheAuthoredContactAlone(t *testing.T) {
 	}
 	var got string
 	for role := range o.AllRoles() {
-		got = role.Contact.GitHubLogin
+		got = role.Contact.SlackUserID
 	}
-	if got != "sarahdev" {
-		t.Errorf("the seat's login = %q, want it normalised", got)
+	if got != "U0SARAH" {
+		t.Errorf("the seat's account = %q, want it normalised", got)
 	}
-	if authored := c.Roles[0].Contact.GitHubLogin; authored != " SarahDev " {
-		t.Errorf("the authored login = %q: reading the org rewrote the document", authored)
+	if authored := c.Roles[0].Contact.SlackUserID; authored != " U0SARAH " {
+		t.Errorf("the authored account = %q: reading the org rewrote the document", authored)
 	}
 }

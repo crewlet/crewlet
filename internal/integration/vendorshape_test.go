@@ -6,17 +6,10 @@ import (
 	"testing"
 
 	"github.com/crewlet/crewlet/internal/atlassian"
-	"github.com/crewlet/crewlet/internal/aws"
-	"github.com/crewlet/crewlet/internal/cloudflare"
 	"github.com/crewlet/crewlet/internal/confluence"
-	"github.com/crewlet/crewlet/internal/datadog"
-	"github.com/crewlet/crewlet/internal/expo"
-	"github.com/crewlet/crewlet/internal/github"
-	"github.com/crewlet/crewlet/internal/gitlab"
 	"github.com/crewlet/crewlet/internal/googleauth"
 	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/jira"
-	"github.com/crewlet/crewlet/internal/scaleway"
 )
 
 // EVERY VENDOR READS A REFUSAL THE SAME WAY.
@@ -34,17 +27,9 @@ func TestEveryVendorReportsARefusalStatus(t *testing.T) {
 	accessors := map[string]func(error) int{
 		"jira":       jira.Status,
 		"confluence": confluence.Status,
-		"github":     github.Status,
-		"gitlab":     gitlab.Status,
-		// Atlassian is where an agent's account is CREATED and Datadog is
-		// where its alerts come from: neither is a tracker or a code host,
-		// and both are held to the rule all the same.
+		// Atlassian is where an agent's account is CREATED: no
+		// tracker, and held to the rule all the same.
 		"atlassian":  atlassian.Status,
-		"datadog":    datadog.Status,
-		"cloudflare": cloudflare.Status,
-		"expo":       expo.Status,
-		"scaleway":   scaleway.Status,
-		"aws":        aws.Status,
 		"googleauth": googleauth.Status,
 	}
 	for name, status := range accessors {
@@ -75,14 +60,7 @@ func TestEveryVendorReadsItsOwnRefusal(t *testing.T) {
 	}{
 		"jira":       {jira.Status, &jira.APIError{Status: 401}},
 		"confluence": {confluence.Status, &confluence.APIError{Status: 401}},
-		"github":     {github.Status, &github.APIError{Status: 401}},
-		"gitlab":     {gitlab.Status, &gitlab.APIError{Status: 401}},
 		"atlassian":  {atlassian.Status, &atlassian.APIError{Status: 401}},
-		"datadog":    {datadog.Status, &datadog.APIError{Status: 401}},
-		"cloudflare": {cloudflare.Status, &cloudflare.APIError{Status: 401}},
-		"expo":       {expo.Status, &expo.APIError{Status: 401}},
-		"scaleway":   {scaleway.Status, &scaleway.APIError{Status: 401}},
-		"aws":        {aws.Status, &aws.APIError{Status: 401}},
 		"googleauth": {googleauth.Status, &googleauth.APIError{Status: 401}},
 	}
 	for name, tc := range refusals {

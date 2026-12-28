@@ -216,6 +216,14 @@ const (
 	// opposite: a starting node is about to serve, a draining one is going away.
 	CodeStarting Code = "starting"
 
+	// CodeEngineFailed is a request that reached a node whose engine can't run: what
+	// stands in for it answers until another is started, which the Retry-After says.
+	CodeEngineFailed Code = "engine_failed"
+
+	// CodeEngineStopped is a request that reached a node that somebody stopped: what stands
+	// in for its engine answers until somebody has it started.
+	CodeEngineStopped Code = "engine_stopped"
+
 	// CodeNoRoute is a path nothing on this node serves: an unregistered route, a
 	// surface this build or configuration does not mount, an asset not in the
 	// build. Answered by [Mux] for the mux's own 404.
@@ -348,9 +356,8 @@ const (
 
 	// CodeUnknownKind is an integration this build does not know.
 	CodeUnknownKind Code = "unknown_kind"
-	// CodeSeatRequired is a per-seat gesture that named no seat: a GitHub App, or
-	// (a person holds a human seat as long as they exist, ADR-0032) a person's
-	// create or invitation naming none or an edit clearing it. ONE CODE for all.
+	// CodeSeatRequired is a person's create or invitation that named no seat, or an
+	// edit clearing it: a person holds a human seat as long as they exist (ADR-0032).
 	CodeSeatRequired Code = "seat_required"
 	// CodeNoSuchSeat is a seat the company does not hold.
 	CodeNoSuchSeat Code = "no_such_seat"
@@ -532,7 +539,9 @@ const (
 // and a way to test it. The specific ones below disclose nothing a stranger did
 // not know, or leave a person stuck without the detail.
 const (
-	// CodeSignInRefused is EVERY failed sign-in, whatever went wrong.
+	// CodeSignInRefused is EVERY failed sign-in, whatever went wrong, on a node
+	// that can check every password ([CodeIdentityUnavailable] is every one's on
+	// a node that can't).
 	//
 	// ONE CODE FOR ALL, paired with the cost defence in internal/iam/credential
 	// (every arm spends one argon2id derivation, a miss against a dummy
@@ -684,11 +693,12 @@ const (
 	// CodeNotesFull is a note to a running turn that already holds as many
 	// notes as may wait unread; it clears once the turn reads them.
 	CodeNotesFull Code = "notes_full"
-	// CodeNotesSpent is a note to a running turn that has taken as many notes
-	// as a turn takes — the class that must not invite another attempt.
+	// CodeNotesSpent is a message from a person to a running turn or a meet that
+	// has taken as many as one takes: the class that must not invite another
+	// attempt.
 	CodeNotesSpent Code = "notes_spent"
-	// CodeNotRunning is a run or turn that is not running, or not waiting
-	// for what the call supplies.
+	// CodeNotRunning is a run, turn or meet that is not running, or not
+	// waiting for what the call supplies.
 	CodeNotRunning Code = "not_running"
 	// CodeNoBrowser is a run with no browser to show: none, withheld by its
 	// launch, or below the live view's floor; 409, its detail saying which.
@@ -835,12 +845,12 @@ const (
 	// CodeInvalidGate is an eviction or readmission naming a node id no node could
 	// run under. 400, nothing judged or written.
 	CodeInvalidGate Code = "invalid_gate"
-	// CodeEvictionRefused is an eviction of a node still holding a live presence
-	// lease. 409, nothing written; `detail`, `hint` and `actions` say what to do.
+	// CodeEvictionRefused is an eviction of a node that still runs or comes back.
+	// 409, nothing written; `detail`, `hint` and `actions` say what to do.
 	CodeEvictionRefused Code = "eviction_refused"
-	// CodeEvictionUnjudged is an eviction this node could not judge because the
-	// presence leases could not be read. 503 (this node's condition) carrying
-	// `actions`, one of which forces it past the leases.
+	// CodeEvictionUnjudged is an eviction this node could not judge because it could
+	// not read which nodes are live or away. 503 (this node's condition) carrying
+	// `actions`, one of which forces it.
 	CodeEvictionUnjudged Code = "eviction_unjudged"
 	// CodeReadmissionUnjudged is a readmission this node could not judge because a
 	// read it is decided on failed. 503: this node's condition; the body names the
@@ -916,6 +926,105 @@ const (
 	// lost.
 	CodeBrokerRemoveFailed Code = "broker_remove_failed"
 
+	// A NODE TOLD TO RESTART, TO DRAIN, TO STOP OR TO START (/fleet/restart, /fleet/drain,
+	// /fleet/stop, /fleet/start). Each refusal carries `detail` and `hint`; the four
+	// `crewlet fleet` commands read them.
+
+	// CodeNodeOrderInvalid is an order naming no node id, or a mode no node runs in. 400.
+	CodeNodeOrderInvalid Code = "node_order_invalid"
+	// CodeNodeNotRunning is an order for a node no process answers for. 404.
+	CodeNodeNotRunning Code = "node_not_running"
+	// CodeNodeStarting is an order for a node that hasn't started yet. 409.
+	CodeNodeStarting Code = "node_starting"
+	// CodeNodeRestarting is a drain or a start of a node that is restarting. 409.
+	CodeNodeRestarting Code = "node_restarting"
+	// CodeNodeRunning is a start of a node whose engine runs. 409: nothing was done.
+	CodeNodeRunning Code = "node_running"
+	// CodeNodeDrained is a start of a node that was told to drain. 409: its engine runs, and
+	// only a restart has it take work again.
+	CodeNodeDrained Code = "node_drained"
+	// CodeNodeStopping is an order for a node that is on its way down, by what runs it or
+	// since somebody stopped it. 409.
+	CodeNodeStopping Code = "node_stopping"
+	// CodeNodeStopped is a drain of a node that was stopped. 409: it takes no work as it is.
+	CodeNodeStopped Code = "node_stopped"
+	// CodeNodeKeptRunning is a stop of a node that what runs it would start again at once
+	// (`crewlet engine` under systemd or Kubernetes). 409: only that can leave it down.
+	CodeNodeKeptRunning Code = "node_kept_running"
+	// CodeNodeRestarted is an order for a node that restarted while it was asked, so
+	// that the process it was for is gone. 409: nothing was done, and asking again is
+	// the caller's to decide.
+	CodeNodeRestarted Code = "node_restarted"
+	// CodeNodesAway is an order refused because another node takes no work now, one
+	// going at a time. 409: do what the hint says ends that, or force the node to go.
+	CodeNodesAway Code = "nodes_away"
+	// CodeNodeNeeded is a restart or a stop refused because the fleet's broker would lose
+	// its majority with the node, or messages that another copy lacks, and a stop because
+	// no other node has a role the company needs. 409: put right what the detail names, or
+	// force the node to go where the body's `actions` offer that.
+	CodeNodeNeeded Code = "node_needed"
+	// CodeNodeLastCopies is a restart, or a change of a node's settings, refused because its broker no longer
+	// writes some of its copies and those may be the last whole ones: a start can cut them down to what the
+	// others hold. 409: do what the hint says, which names force behind the copying of the node's store.
+	CodeNodeLastCopies Code = "node_last_copies"
+	// CodeNodeWouldNotStart is a restart refused because the node wouldn't come back: the
+	// release its next start is from says what it would fail at. 409: put that right, or
+	// force it.
+	CodeNodeWouldNotStart Code = "node_would_not_start"
+	// CodeNodeUndecided is an order nobody could judge: who else is away, what the broker
+	// needs, or whether the node would start again couldn't be told. 503, Retry-After of
+	// one election.
+	CodeNodeUndecided Code = "node_undecided"
+	// CodeNodeNotAsked is an order that never reached its node, or that it didn't take.
+	// 503, Retry-After of one election.
+	CodeNodeNotAsked Code = "node_not_asked"
+	// CodeNodeUnanswered is an order the node gave no answer to. 504: it may be doing
+	// it, so read GET /fleet first.
+	CodeNodeUnanswered Code = "node_unanswered"
+	// CodeNodeOrderFailed is an order that failed otherwise. 500.
+	CodeNodeOrderFailed Code = "node_order_failed"
+
+	// A NODE'S OWN SETTINGS FILE: reading it (GET /fleet/settings/{node}) is refused as an order is, and
+	// the answer's `refusal` says why nothing in the file is changed, with `detail` and `hint`. A change
+	// of it (PATCH) is refused for that, 409 or for an undecided one 503, as a restart is, or for what it asks.
+
+	// CodeNodeSettingsFailed is a node's settings that couldn't be read or changed otherwise. 500.
+	CodeNodeSettingsFailed Code = "node_settings_failed"
+	// CodeNodeSettingsManaged is a file that another tool writes (`node.managed_by`).
+	CodeNodeSettingsManaged Code = "node_settings_managed"
+	// CodeNodeSettingsUnreadable is a file that can't be read as it is now.
+	CodeNodeSettingsUnreadable Code = "node_settings_unreadable"
+	// CodeNodeSettingsUnwritable is a file the node's process can't put another in the place of.
+	CodeNodeSettingsUnwritable Code = "node_settings_unwritable"
+	// CodeNodeSettingsShared is a file that other nodes of the machine read too.
+	CodeNodeSettingsShared Code = "node_settings_shared"
+	// CodeNodeSettingsChanging is a file whose last change isn't settled.
+	CodeNodeSettingsChanging Code = "node_settings_changing"
+	// CodeNodeSettingsEdited is a file that was edited since the node started, and so was never tried.
+	CodeNodeSettingsEdited Code = "node_settings_edited"
+	// CodeNodeSettingsUndecided is a file of which it couldn't be told whether it can be changed.
+	CodeNodeSettingsUndecided Code = "node_settings_undecided"
+	// CodeNodeSettingsByHand is a change that only a person can make in the file, the way that is written.
+	CodeNodeSettingsByHand Code = "node_settings_by_hand"
+	// CodeNodeSettingsProcedure is a change of a setting that takes more than a new value and a restart. 409.
+	CodeNodeSettingsProcedure Code = "node_settings_procedure"
+	// CodeNodeSettingsNothingToKeep is a node that waits for nobody to have it keep a change. 409.
+	CodeNodeSettingsNothingToKeep Code = "node_settings_nothing_to_keep"
+	// CodeNodeSettingsFleet is a change for one node of what the whole fleet has one value of. 409.
+	CodeNodeSettingsFleet Code = "node_settings_fleet"
+
+	// WHAT THE WHOLE FLEET HAS ONE VALUE OF (PATCH /fleet/settings), refused with `detail` and `hint`.
+
+	// CodeFleetSettingsNode is a change for the whole fleet of what each node has one of its own of. 409.
+	CodeFleetSettingsNode Code = "fleet_settings_node"
+	// CodeFleetSettingsNeeded is a change that takes what a node that runs goes by: `nodes` says which. 409.
+	CodeFleetSettingsNeeded Code = "fleet_settings_needed"
+	// CodeFleetSettingsFailed is a change that failed otherwise. 500.
+	CodeFleetSettingsFailed Code = "fleet_settings_failed"
+
+	// CodeNodeUnread is a node that couldn't read what it was asked of itself, as its log. 503.
+	CodeNodeUnread Code = "node_unread"
+
 	// THE WAKE FEEDS' DEAD LETTERS: an operator's discard of one entry under
 	// /feeds/dead-letters. Refusals carry `detail` and `hint` (`crewlet feeds
 	// discard` reads them); an unlistable feed is `unavailable`, never read as empty.
@@ -981,7 +1090,7 @@ const (
 	CodeNoWebhookSecret Code = "no_webhook_secret"
 	// CodeUnusableWebhookSecret is a route whose configured secret cannot do its
 	// check: a shared token too short to be a signing-less provider's whole
-	// authentication, or a GitLab signing key in a form GitLab never signs with. The
+	// authentication, or a signing key in a form its vendor never signs with. The
 	// same 503 as an absent secret, under its own code because an operator told no
 	// secret is set hunts for one they can see.
 	CodeUnusableWebhookSecret Code = "unusable_webhook_secret"
@@ -1236,6 +1345,10 @@ const (
 	// CodeDeviceSignInUnavailable is a device sign-in whose harness printed no code
 	// in time, its first line beside it. 502.
 	CodeDeviceSignInUnavailable Code = "device_sign_in_unavailable"
+	// CodeModuleUnusable is a module looked up or handed over that can't be
+	// installed: its registry has none or didn't answer, or the package is no
+	// module this engine reads. The detail says which. 422.
+	CodeModuleUnusable Code = "module_unusable"
 	// CodeNoHostLogin is a host login check of a model that signs in with no
 	// harness login. 422.
 	CodeNoHostLogin Code = "no_host_login"
@@ -1310,10 +1423,13 @@ var codes = map[Code]string{
 		"segment in it. Send the path it resolves to instead.",
 	CodeInternalError: "Something went wrong inside the engine. The reason is " +
 		"in this node's log.",
-	CodeDraining: "This node is shutting down and is not taking new work. " +
-		"Try another node, or this one once it has restarted.",
+	CodeDraining: "This node is draining and takes no new work. Try another " +
+		"node, or this one once it has restarted.",
 	CodeStarting: "This node is still starting and is not serving yet. " +
 		"Try again in a moment.",
+	CodeEngineFailed: "This node's engine can't run. It is started again by itself.",
+	CodeEngineStopped: "This node was stopped. Try another node, or this one once " +
+		"somebody has started it.",
 	CodeNoRoute: "Nothing here at that path. Check the address, or whether " +
 		"this node runs it.",
 	CodeMethodNotAllowed: "That path does not take this method. The Allow " +
@@ -1409,9 +1525,9 @@ var codes = map[Code]string{
 	CodeNotesFull: "The turn already holds as many notes as it may before it " +
 		"reads them, so nothing was sent. Send it again once the turn has read " +
 		"them, at its next step.",
-	CodeNotesSpent: "The turn has taken as many notes as a turn takes, so " +
-		"nothing was sent, and sending it again changes nothing. Put the rest on " +
-		"the work item.",
+	CodeNotesSpent: "The turn or meet has taken as many messages from people as " +
+		"one takes, so nothing was sent, and sending it again changes nothing. " +
+		"Put the rest on the work item.",
 	CodeNotRunning:         "It is not running any more, or not waiting for this.",
 	CodeNoBrowser:          "This run has no browser to show. The detail says why.",
 	CodeBrowserHeld:        "Somebody else is controlling this browser.",
@@ -1503,10 +1619,10 @@ var codes = map[Code]string{
 		"written: the detail says what is wrong with it and what to send instead.",
 	CodeInvalidGate: "That is not a node id any node can run under, so " +
 		"nothing was judged or written. The detail says what a node id may hold.",
-	CodeEvictionRefused: "That node is still reaching the fleet, so it was " +
+	CodeEvictionRefused: "That node still runs or comes back, so it was " +
 		"not evicted and nothing was written. The hint says what to do.",
-	CodeEvictionUnjudged: "This node could not tell whether that node is still " +
-		"running, so nothing was written. The hint says how to go on.",
+	CodeEvictionUnjudged: "This node could not tell whether that node still " +
+		"runs or comes back, so nothing was written. The hint says how to go on.",
 	CodeReadmissionUnjudged: "This node could not read what a readmission is " +
 		"decided on, so nothing was written. The hint says how to go on.",
 	CodeNotPublishing: "This node is in a capacity window and writes nothing " +
@@ -1552,6 +1668,72 @@ var codes = map[Code]string{
 		"one, or ask again once one answers.",
 	CodeBrokerRemoveFailed: "The removal failed. Read the broker listing before " +
 		"asking again: it may have been made although its answer was lost.",
+
+	CodeNodeOrderInvalid: "That order names no node, or a mode no node runs in, " +
+		"so nothing was asked of anything. The detail says which.",
+	CodeNodeNotRunning: "No process answers for that node, so there was nothing " +
+		"to tell. Read who is live from the fleet view.",
+	CodeNodeStarting: "That node hasn't finished starting, so it takes no order " +
+		"yet. Ask again once it has, or once this start has failed.",
+	CodeNodeRestarting: "That node is already restarting, so it was told nothing " +
+		"else. Wait until it is back.",
+	CodeNodeRunning: "That node's engine runs already, so nothing was done.",
+	CodeNodeDrained: "That node was told to drain, so it takes no work until it is " +
+		"restarted. Its engine runs, so there was nothing to start.",
+	CodeNodeStopping: "That node is stopping, so it takes no order now.",
+	CodeNodeStopped: "That node is stopped, so there was nothing to drain. Start " +
+		"it to have it take work again.",
+	CodeNodeKeptRunning: "What runs that node starts it again whenever it ends, so it " +
+		"wasn't stopped. The hint says where to stop it.",
+	CodeNodeRestarted: "That node restarted while it was asked, so nothing was " +
+		"done. Read the fleet view, and ask again if you still want it.",
+	CodeNodesAway: "Another node takes no work now, and nodes go one at a time. " +
+		"The detail says which, and the hint what ends that.",
+	CodeNodeNeeded: "The rest of the fleet can't do without that node now, so nothing " +
+		"was done. The detail says what for.",
+	CodeNodeLastCopies: "That node may hold the last whole copies of some streams, and its " +
+		"next start can cut them, so it was not restarted. The hint says what to do first.",
+	CodeNodeWouldNotStart: "That node wouldn't start again, so it was not restarted. " +
+		"The detail says what to put right.",
+	CodeNodeUndecided: "Couldn't read whether that node can go now, so nothing " +
+		"was done. Ask again in a moment.",
+	CodeNodeNotAsked: "That node wasn't reached, or didn't take what it was asked, " +
+		"so nothing was done. Ask again in a moment.",
+	CodeNodeUnanswered: "That node gave no answer. If it was told to do something, " +
+		"it may be doing it: read the fleet view before asking again.",
+	CodeNodeOrderFailed: "The order failed, and this node's log says why. Read " +
+		"the fleet view before asking again.",
+	CodeNodeSettingsFailed: "That node's settings couldn't be read or changed. The detail says why.",
+	CodeNodeSettingsManaged: "Another tool writes that node's settings file, so " +
+		"nothing in it is changed from here.",
+	CodeNodeSettingsUnreadable: "That node's settings file can't be read as it is now, " +
+		"so nothing in it is changed from here.",
+	CodeNodeSettingsUnwritable: "That node can't replace its settings file, so nothing in " +
+		"it is changed from here. The detail says why.",
+	CodeNodeSettingsShared: "Another node reads that node's settings file too, so nothing " +
+		"in it is changed for one of them.",
+	CodeNodeSettingsChanging: "The last change of that node's settings isn't settled yet, " +
+		"so nothing more in them is changed until it is.",
+	CodeNodeSettingsEdited: "Somebody edited that node's settings file since the node " +
+		"started, so nothing in it is changed until the node has started with it.",
+	CodeNodeSettingsUndecided: "Couldn't tell whether that node's settings file can be " +
+		"changed, so nothing in it is.",
+	CodeNodeSettingsByHand: "This change can't be made in that node's settings file from " +
+		"here, so nothing was changed. The detail says why.",
+	CodeNodeSettingsProcedure: "This change takes more than a new value and a restart, so " +
+		"nothing was changed. The detail says where its steps are.",
+	CodeNodeSettingsNothingToKeep: "That node isn't waiting to be told to keep a change of " +
+		"its settings.",
+	CodeNodeSettingsFleet: "The whole fleet has one value of that, so it isn't changed on " +
+		"one node. Nothing was changed.",
+	CodeFleetSettingsNode: "Each node has its own value of that, so it isn't changed for " +
+		"the whole fleet. Nothing was changed.",
+	CodeFleetSettingsNeeded: "A node that runs relies on what this would take away, so " +
+		"nothing was changed. The detail says which.",
+	CodeFleetSettingsFailed: "The change failed, and this node's log says why. Read the " +
+		"fleet's settings before asking again.",
+
+	CodeNodeUnread: "That node couldn't read what it was asked of itself. The detail says why.",
 
 	CodeDeadLetterInvalid: "That is not a dead letter's id, so nothing was " +
 		"discarded. Name the entry by the id the dead-letter listing shows.",
@@ -1817,6 +1999,7 @@ var codes = map[Code]string{
 		"then check again.",
 	CodeNoDeviceSignIn:          "This model can't sign in with a device code.",
 	CodeDeviceSignInUnavailable: "The harness didn't print a sign-in code in time. Try again.",
+	CodeModuleUnusable:          "This module can't be installed. The detail says why.",
 	CodeNoHostLogin:             "This model signs in without a harness login, so there is none to check.",
 	CodeUnknownProvider:         "The model catalogue lists no provider by that name.",
 }

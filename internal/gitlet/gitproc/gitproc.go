@@ -258,7 +258,7 @@
 // [Cmd.Repairer] names the caller repairing what its own run failed with.
 //
 // A CRASH IS REPORTED TOO, and is no kind: a pack-objects reusing entries by a
-// damaged reverse index dies of SIGSEGV, and no format names the file.
+// damaged reverse index can die of SIGSEGV, no format naming the file.
 // [Result.Crashed] is that a process of the run's tree died of a signal the
 // POOL DID NOT SEND (never SIGPIPE); the cache hashes what it read, and takes
 // no damage of a part from it.

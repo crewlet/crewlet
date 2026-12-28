@@ -123,6 +123,7 @@ var settingRanges = map[string]Range{
 	SignInSessionLifetimeKey: {Min: SessionLifetimeFloor.Seconds(), Max: atMost(SessionLifetimeCeiling.Seconds())},
 	SignInIdleTimeoutKey:     {Min: IdleTimeoutFloor.Seconds(), Max: atMost(IdleTimeoutCeiling.Seconds())},
 	SignInStepUpKey:          {Min: StepUpFloor.Seconds(), Max: atMost(StepUpCeiling.Seconds())},
+	SignInIssuerGraceKey:     {Min: 0, Max: atMost(IssuerGraceCeiling.Seconds())},
 
 	"notification_rate_limit":         {Min: 0},
 	"notification_coalesce_max_batch": {Min: 1, Max: atMost(coalesceMaxBatchMax)},

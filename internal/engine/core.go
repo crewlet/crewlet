@@ -180,7 +180,7 @@ func (e *Engine) startCore(ctx context.Context, boot *config.Bootstrap) error {
 	if err = e.keepHarnessPending(ctx); err != nil {
 		return err
 	}
-	if c.gate, err = newNodeGate(sl, e.backends.Coord); err != nil {
+	if c.gate, err = newNodeGate(sl, e.nodeSeen); err != nil {
 		return err
 	}
 	// The identity estate has no backend setting and no other home, so its
@@ -219,9 +219,9 @@ func (e *Engine) startCore(ctx context.Context, boot *config.Bootstrap) error {
 
 	// THE DIRECTORY TRIGGER, started after the publish since it reads through
 	// it, and handed the directory before its loop and the boot publish, so
-	// the first registry already reads it. Not a duty: the registry derives
-	// from this node's own rows, and a lease flap must not stop that.
-	e.useDirectory(iamDirectory{reader: c.iamReader}, c.iamReader.At)
+	// the first registry already reads it. Not a duty: each node's registry is
+	// its own, and a lease flap must not stop its rebuilds.
+	e.useDirectory(e.seatDirectory())
 	c.done.Add(1)
 	go func() {
 		defer c.done.Done()
@@ -338,8 +338,9 @@ func (c *core) openIAM(e *Engine, sl *stateLog, nodeID string) error {
 			"stream failed to come up")
 	}
 	reader, err := iamdomain.NewReader(iamdomain.ReaderOptions{
-		DB:      sl.estate().Reader(),
-		Reached: running.runner.Reached,
+		DB:        sl.estate().Reader(),
+		Reached:   running.runner.Reached,
+		ReachedOn: running.runner.ReachedOn,
 		// The lag makes the session table's `stalled` row reachable: past
 		// the stall grace a node answers 503 to every arm, where without it a
 		// node behind answered as caught up.
@@ -410,7 +411,7 @@ var errNoCoreRuntime = errors.New("engine: this engine runs no core runtime, " +
 
 // IAM is this node's identity read side, or nil on an engine with no core
 // runtime — a node without `data`, which reaches the directory through a data
-// node ([Engine.identityDirectory]), or one built by hand.
+// node ([Engine.callerRows]), or one built by hand.
 func (e *Engine) IAM() *iamdomain.Reader {
 	c := e.core.Load()
 	if c == nil {
@@ -423,12 +424,12 @@ func (e *Engine) IAM() *iamdomain.Reader {
 // for the node: it holds the company's push key and the tokens signed under it.
 func (c *core) openDevices(e *Engine) error {
 	opts := pushdevice.Options{
-		Records: e.backends.Fleet, Identity: c.iamReader, Cipher: e.cipher, External: e.externalBase,
+		Records: e.backends.Fleet, Identity: judgedDirectory{c.iamReader, e}, Cipher: e.cipher, External: e.externalBase,
 		Secret: func(ctx context.Context) (string, error) {
 			// MINTED WHEREVER IT IS MISSING: no row is derived under it that a
 			// new one would orphan, and the devices made for a lost one come
 			// back as their browsers do (internal/pushdevice).
-			return e.companyKey(ctx, pushdevice.SecretName, func(context.Context) error { return nil })
+			return e.companyKey(ctx, pushdevice.SecretName, randomKey, func(context.Context) error { return nil })
 		},
 	}
 	// A NIL RECORDER STAYS A NIL INTERFACE, as the presence hub's does.
@@ -453,16 +454,15 @@ func (e *Engine) PushDevices() *pushdevice.Devices {
 	return c.devices
 }
 
-// People pages this node's identity directory ([iamdomain.Reader.People]), or
+// People pages the identity directory as the people pages do ([PeopleRows]), or
 // answers [store.ErrNoEstate] on a node that holds none: a node without `data`
 // reaches the directory's bindings through a data node, never its pages.
 func (e *Engine) People(ctx context.Context, q iamdomain.PeopleQuery) (iamdomain.PeoplePage, error) {
-	reader := e.IAM()
-	if reader == nil {
+	if e.IAM() == nil {
 		return iamdomain.PeoplePage{}, fmt.Errorf("engine: this node holds no identity "+
 			"directory; ask a node with the data role: %w", store.ErrNoEstate)
 	}
-	return reader.People(ctx, q)
+	return e.PeopleRows().People(ctx, q)
 }
 
 // PeopleCount is how many people the company has ([iamdomain.Reader.PeopleCount]),
@@ -503,26 +503,30 @@ func (e *Engine) AnyPerson(ctx context.Context) (bool, error) {
 	return c.iamReader.AnyPerson(ctx, end)
 }
 
-// SessionStanding is who holds one named session and whether this node's rows
-// hold it live (a named sign-out's question), with "nobody holds it" PROVED
-// against the identity log's end, read first ([iamdomain.Reader.SessionStanding]).
+// SessionStanding is who holds one named session, what ends it and how far the
+// rows that say so are vouched for, with "nobody holds it" PROVED
+// against the identity log's end, read first ([iamdomain.Reader.SessionStanding]),
+// from this node's rows or a data node's ([callerRows]).
 //
 // Proved for [Engine.AnyPerson]'s reason: a session opened through a peer is
 // absent here until the applier catches up, and read bare it would tell an
 // administrator a stolen laptop's session had ended. An unreadable log end is
 // unknown too.
-func (e *Engine) SessionStanding(ctx context.Context, lineage string,
-	fleet fleettime.Clock) (string, bool, error) {
+//
+// THE VOUCH IS THE CALLER'S TO WEIGH: a named sign-out ends a session on old
+// rows too, and whoever acts AS the session does not (auth's Lineages).
+func (e *Engine) SessionStanding(ctx context.Context, lineage string) (
+	iamdomain.HeldSession, error) {
 
-	c := e.core.Load()
-	if c == nil {
-		return "", false, errNoCoreRuntime
+	rows, ok := e.callerRows(ctx)
+	if !ok || rows.own == nil {
+		return iamdomain.HeldSession{}, errNoCoreRuntime
 	}
 	end, err := e.IdentityLogEnd(ctx)
 	if err != nil {
-		return "", false, fmt.Errorf("%w: %w", statelog.ErrUnavailable, err)
+		return iamdomain.HeldSession{}, fmt.Errorf("%w: %w", statelog.ErrUnavailable, err)
 	}
-	return c.iamReader.SessionStanding(ctx, lineage, fleet, end)
+	return rows.standing(ctx, lineage, end)
 }
 
 // SessionsToSignOut is the sessions a back-channel logout ends, proved at the
@@ -723,6 +727,22 @@ func (e *Engine) WaitReached(ctx context.Context, at statelog.Position) error {
 	return running.runner.WaitReached(ctx, at)
 }
 
+// beyondEnd reports whether at lies past the end of the log it names, and where that
+// is ([statelog.Reader.Beyond]).
+func (e *Engine) beyondEnd(ctx context.Context, at statelog.Position, asked time.Time) (
+	statelog.Position, bool, error) {
+
+	s, err := e.stateLogOf()
+	if err != nil {
+		return statelog.Position{}, false, err
+	}
+	running := s.logOf(at.Stream)
+	if running == nil || running.reader == nil {
+		return statelog.Position{}, false, fmt.Errorf("engine: this node follows no log %s", at.Stream)
+	}
+	return running.reader.Beyond(ctx, at, asked)
+}
+
 // stateLogOf is the core runtime's state log, or [errNoCoreRuntime].
 func (e *Engine) stateLogOf() (*stateLog, error) {
 	c := e.core.Load()
@@ -732,51 +752,20 @@ func (e *Engine) stateLogOf() (*stateLog, error) {
 	return c.log, nil
 }
 
-// identityDirectory is the identity directory as THIS node reads a login's
-// binding: its own rows on a data node, a data node's through the estate's
-// router on one without `data` ([routedIdentity]); false on an engine with
-// neither, one built by hand. One answer for both, because its callers — a
-// seat's tools ([Engine.HolderRecord]) and the request guard
-// ([Engine.BoundSeat]) — run on either kind; the chart, this node's Tier A
-// tokens and the vouch are applied by the caller, here.
-func (e *Engine) identityDirectory() (bindingDirectory, bool) {
-	if c := e.core.Load(); c != nil && c.iamReader != nil {
-		return c.iamReader, true
-	}
-	if e.router != nil && e.local == nil {
-		return routedIdentity{identity: e.router.Identity()}, true
-	}
-	return nil, false
-}
-
-// routedIdentity is the identity directory on a node without `data`: the row
-// a login binds and who holds each seat, asked of a data node through the
-// estate's router, floored on the identity log (internal/estate). FACTS, never
-// verdicts, cross: the row narrowed to the binding and its vouch; the verdict
-// is formed here, through this node's chart and Tier A tokens, by the
-// functions a data node uses on its own rows ([holderRecordOf], [boundRowOf],
-// [notify.Standing]).
-type routedIdentity struct{ identity estate.Identity }
-
-// PersonByLoginVouched is the row a login binds, as the serving data node
-// holds it, and its vouch. A login nobody holds is the zero row and no error,
-// as the directory answers it.
-func (r routedIdentity) PersonByLoginVouched(ctx context.Context, login string) (
-	iamdomain.Sighting, iamdomain.Vouch, error) {
-
-	bound, vouch, err := r.identity.BindingByLogin(ctx, login)
-	if err != nil {
-		return iamdomain.Sighting{}, iamdomain.Vouch{}, err
-	}
-	return iamdomain.Sighting{ID: bound.ID, Kind: bound.Kind, Stage: bound.Stage,
-		Login: bound.Login, Seat: bound.Seat}, vouch, nil
-}
+// routedIdentity is the party registry's directory on a node without `data`: who
+// holds each seat, asked of a data node through the estate's router, floored on
+// the identity log (internal/estate). FACTS, never verdicts, cross: the verdict
+// is formed here, by the function a data node uses on its own rows
+// ([notify.Standing]). What one login names is [callerRows]'s.
+type routedIdentity struct{ router *estate.Router }
 
 // SeatHolders is every seat binding the directory holds, in notify's
 // vocabulary, read in one snapshot on the data node that answered. An error is
 // UNKNOWN, never an empty directory — see [Engine.readStandingLocked].
 func (r routedIdentity) SeatHolders(ctx context.Context) ([]notify.Holder, error) {
-	holders, err := r.identity.SeatHolders(ctx)
+	// OF WHICHEVER NODE: this one holds no rows an answer could be older than, and
+	// the router lets no answer go back behind the last about who may act.
+	holders, err := r.router.AnyPeople(nil).SeatHolders(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -812,7 +801,7 @@ func (e *Engine) startRoutedDirectory(ctx context.Context) {
 	if e.router == nil || e.local != nil || e.routedDirectory != nil {
 		return
 	}
-	e.useDirectory(routedIdentity{identity: e.router.Identity()}, nil)
+	e.useDirectory(routedIdentity{router: e.router}, nil)
 	runCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	w := &directoryWatch{stop: cancel}
 	w.done.Add(1)

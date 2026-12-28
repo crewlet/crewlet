@@ -13,6 +13,8 @@ import (
 	"github.com/crewlet/crewlet/internal/atlas"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/integration"
+	"github.com/crewlet/crewlet/internal/module"
+	"github.com/crewlet/crewlet/internal/module/connection"
 )
 
 // Settings is the company settings as the atlas reads them: ALWAYS the
@@ -21,8 +23,34 @@ import (
 // bug in a derivation that reads the wrong field.
 type Settings struct {
 	company    *config.Company
+	connected  []connected
 	revision   string
 	deployment Deployment
+}
+
+// connected is one connection to an installed module, and the account it is. It
+// is read off the live document, since the redacted copy holds no definition, by
+// a method that reaches no secret ([connection.Connection.AtlasAccount]).
+type connected struct {
+	name    string
+	to      module.Ref
+	title   string
+	account connection.AtlasAccount
+}
+
+// connections are c's to installed modules. One whose definition this node has not
+// read is left out until it has.
+func connections(c *config.Company) []connected {
+	if c == nil {
+		return nil
+	}
+	var out []connected
+	for _, name := range connection.Names(c) {
+		if conn, err := connection.Of(c, name); err == nil && conn.Made {
+			out = append(out, connected{name: name, to: conn.Ref, title: conn.Module.Title, account: conn.AtlasAccount()})
+		}
+	}
+	return out
 }
 
 // Deployment is the node settings the atlas reads beside the company's: the
@@ -39,7 +67,7 @@ type Deployment struct {
 // FromSettings is the settings the atlas reads from c at revision, redacted
 // here and nowhere else.
 func FromSettings(c *config.Company, revision string, d Deployment) Settings {
-	return Settings{company: c.Redact(), revision: revision, deployment: d}
+	return Settings{company: c.Redact(), connected: connections(c), revision: revision, deployment: d}
 }
 
 // Revision is the settings revision the claims are read from.
@@ -77,9 +105,9 @@ func (s Settings) SSHHost(id string) (config.SSHHost, bool) {
 }
 
 // Claims is every claim the settings make, as of at: the accounts of the
-// integrations they connect, the zones they declare, the servers, the tool
-// servers, the models and the addresses the deployment answers at. The code
-// sandbox claims nothing: its boxes run on the engine's own nodes.
+// integrations they connect, the servers, the tool servers, the models and the
+// addresses the deployment answers at. The code sandbox claims nothing: its
+// boxes run on the engine's own nodes.
 func (s Settings) Claims(at time.Time) Derived { return s.derive(at).out }
 
 // Accounts is the account each connected integration is, as of at: where the
@@ -94,19 +122,22 @@ func (s Settings) derive(at time.Time) *builder {
 	if c == nil {
 		return b
 	}
-	zones := map[string]atlas.Ref{}
 	for _, kind := range integration.Kinds {
 		if derive := integrationRows[kind]; derive != nil {
 			b.kind = kind
-			derive(b, c, zones)
+			derive(b, c)
 		}
+	}
+	for _, of := range s.connected {
+		b.kind = integration.Kind(of.name)
+		b.connection(of)
 	}
 	b.kind = ""
 	for _, address := range []struct{ where, raw, name string }{
 		{"api.external_url", s.deployment.APIAddress, "Crewlet"},
 		{"api.public.external_url", s.deployment.PublicAddress, "Crewlet for vendors"},
 	} {
-		deploymentAddress(b, address.where, address.raw, address.name, zones)
+		deploymentAddress(b, address.where, address.raw, address.name)
 	}
 	models(b, c)
 	toolServers(b, c)
@@ -120,22 +151,13 @@ func (s Settings) derive(at time.Time) *builder {
 // integrationRows derives each integration's claims from its settings. Every
 // integration kind has a row: an integration the engine connects is an
 // account the company holds, or for SSH the servers it declares.
-var integrationRows = map[integration.Kind]func(b *builder, c *config.Company, zones map[string]atlas.Ref){
+var integrationRows = map[integration.Kind]func(b *builder, c *config.Company){
 	integration.KindSlack:           slack,
 	integration.KindJira:            jira,
 	integration.KindConfluence:      confluence,
-	integration.KindGitHub:          github,
-	integration.KindGitLab:          gitlab,
-	integration.KindDatadog:         datadog,
-	integration.KindCloudflare:      cloudflare,
-	integration.KindScaleway:        scaleway,
-	integration.KindExpo:            expo,
-	integration.KindDigitalOcean:    digitalocean,
-	integration.KindAWS:             aws,
 	integration.KindGoogleCloud:     googleCloud,
 	integration.KindSSH:             sshHosts,
 	integration.KindMetaAds:         metaAds,
-	integration.KindAppStoreConnect: appStoreConnect,
 	integration.KindAppleAds:        appleAds,
 	integration.KindGoogleAnalytics: googleAnalytics,
 	integration.KindAdMob:           adMob,
@@ -146,10 +168,7 @@ var integrationRows = map[integration.Kind]func(b *builder, c *config.Company, z
 	integration.KindAtlassian:       atlassian,
 }
 
-var (
-	errUnreadConnection = errors.New("not the stack's connection: five ARNs joined by commas")
-	errNoHost           = errors.New("not an address with a host")
-)
+var errNoHost = errors.New("not an address with a host")
 
 // account claims the company's account at vendor: keyed by name, the most
 // specific identifier the settings carry, or by the vendor alone where they
@@ -177,6 +196,34 @@ func (b *builder) account(where string, vendor atlas.Vendor, name, id, label str
 	return r, true
 }
 
+// connection claims the account a connection to an installed module is.
+func (b *builder) connection(of connected) {
+	a := of.account
+	b.account("integrations."+of.name, a.Vendor, a.Called, a.Name, a.Title, true, a.Does...)
+}
+
+// VendorTitles is how people call each vendor the engine does not know, by its
+// word: the title of the installed module that goes by it.
+func (s Settings) VendorTitles() map[atlas.Vendor]string {
+	out := map[atlas.Vendor]string{}
+	for _, of := range s.connected {
+		if v := of.account.Vendor; !v.Known() && string(v) == of.to.Own() {
+			out[v] = of.title
+		}
+	}
+	return out
+}
+
+// SourceTitles is how people call each connection to an installed module, by the
+// name a claim its program made is in.
+func (s Settings) SourceTitles() map[string]string {
+	out := map[string]string{}
+	for _, of := range s.connected {
+		out[of.name] = module.ConnectionName(of.title, of.to, of.name)
+	}
+	return out
+}
+
 // hostOf is the host an address names, "" where it names none.
 func hostOf(raw string) string {
 	u, err := url.Parse(strings.TrimSpace(raw))
@@ -186,7 +233,7 @@ func hostOf(raw string) string {
 	return strings.ToLower(u.Hostname())
 }
 
-func slack(b *builder, c *config.Company, _ map[string]atlas.Ref) {
+func slack(b *builder, c *config.Company) {
 	if c.Integrations.Slack == nil {
 		return
 	}
@@ -206,13 +253,13 @@ func atlassianSite(b *builder, where, site, cloudID, label string, capability at
 	}
 }
 
-func jira(b *builder, c *config.Company, _ map[string]atlas.Ref) {
+func jira(b *builder, c *config.Company) {
 	if j := c.Integrations.Jira; j != nil {
 		atlassianSite(b, "integrations.jira", j.ShareableBaseURL(), j.CloudID, "Jira", atlas.CapabilityTracker)
 	}
 }
 
-func confluence(b *builder, c *config.Company, _ map[string]atlas.Ref) {
+func confluence(b *builder, c *config.Company) {
 	f := c.Integrations.Confluence
 	if f == nil {
 		return
@@ -224,141 +271,16 @@ func confluence(b *builder, c *config.Company, _ map[string]atlas.Ref) {
 	atlassianSite(b, "integrations.confluence", site, f.CloudID, "Confluence", atlas.CapabilityKnowledge)
 }
 
-func atlassian(b *builder, c *config.Company, _ map[string]atlas.Ref) {
+func atlassian(b *builder, c *config.Company) {
 	if a := c.Integrations.Atlassian; a != nil {
 		b.account("integrations.atlassian.org_id", atlas.VendorAtlassian, a.OrgID, a.OrgID, "Atlassian", true,
 			atlas.CapabilityIdentity)
 	}
 }
 
-// forge claims a code host's account and the repositories the settings name
-// on it: host is the forge's, group the organisation or group, paths each
-// repository's path on the host.
-func forge(b *builder, where string, vendor atlas.Vendor, web, group, label string, on bool, paths []string) {
-	host := hostOf(web)
-	name := host
-	if group = strings.ToLower(strings.TrimSpace(group)); group != "" {
-		name += "/" + group
-	}
-	account, ok := b.account(where, vendor, name, group, label, on, atlas.CapabilityCodeHosting, atlas.CapabilityCI)
-	if !ok {
-		return
-	}
-	b.says(where, account, atlas.FactSite, web)
-	for i, p := range paths {
-		at := where + ".repos[" + strconv.Itoa(i) + "]"
-		if !strings.Contains(p, "/") && group != "" {
-			p = group + "/" + p
-		}
-		// THE KEY THE FORGE'S OWN READ AND A MIRROR'S ADDRESS REDUCE TO, so a
-		// forge served under a path of its host still names one entry.
-		key, err := atlas.ForgeRepositoryKey(web, p)
-		if err != nil {
-			if !b.reference(at, p) {
-				b.withhold(at, err)
-			}
-			continue
-		}
-		if r, ok := b.ref(at, atlas.KindRepository, key); ok {
-			b.relates(at, r, atlas.RelationBelongsTo, account)
-		}
-	}
-}
-
-func github(b *builder, c *config.Company, _ map[string]atlas.Ref) {
-	g := c.Integrations.GitHub
-	if g == nil {
-		return
-	}
-	var org string
-	var repos []string
-	if p := g.Provisioning; p != nil {
-		org, repos = p.Org, p.Repos
-	}
-	forge(b, "integrations.github", atlas.VendorGitHub, g.WebURL(), org, "GitHub", g.Enabled, repos)
-}
-
-func gitlab(b *builder, c *config.Company, _ map[string]atlas.Ref) {
-	g := c.Integrations.GitLab
-	if g == nil {
-		return
-	}
-	var group string
-	var projects []string
-	if p := g.Provisioning; p != nil {
-		group, projects = p.Group, p.Projects
-	}
-	forge(b, "integrations.gitlab", atlas.VendorGitLab, g.URL, group, "GitLab", g.Enabled, projects)
-}
-
-func datadog(b *builder, c *config.Company, _ map[string]atlas.Ref) {
-	d := c.Integrations.Datadog
-	if d == nil {
-		return
-	}
-	var site string
-	if d.Provisioning != nil {
-		site = d.Provisioning.Site
-	}
-	b.account("integrations.datadog.provisioning.site", atlas.VendorDatadog, site, "", "Datadog", d.Enabled,
-		atlas.CapabilityMonitoring, atlas.CapabilityAlerting)
-}
-
-func cloudflare(b *builder, c *config.Company, zones map[string]atlas.Ref) {
-	f := c.Integrations.Cloudflare
-	if f == nil {
-		return
-	}
-	var id string
-	if f.Provisioning != nil {
-		id = f.Provisioning.AccountID
-	}
-	account, ok := b.account("integrations.cloudflare.provisioning.account_id", atlas.VendorCloudflare, id, id,
-		"Cloudflare", f.Enabled, atlas.CapabilityDNS, atlas.CapabilityCDN)
-	if !ok {
-		return
-	}
-	for i, zone := range f.ZoneNames() {
-		where := "integrations.cloudflare.provisioning.zones[" + strconv.Itoa(i) + "]"
-		r, ok := b.ref(where, atlas.KindDomain, config.CloudflareZoneKey(zone))
-		if !ok {
-			continue
-		}
-		zones[r.Key] = r
-		b.relates(where, r, atlas.RelationServedBy, account)
-		b.relates(where, r, atlas.RelationBelongsTo, account)
-	}
-}
-
-func scaleway(b *builder, c *config.Company, _ map[string]atlas.Ref) {
-	s := c.Integrations.Scaleway
-	if s == nil {
-		return
-	}
-	var id string
-	if s.Provisioning != nil {
-		id = config.ScalewayID(s.Provisioning.OrganizationID)
-	}
-	b.account("integrations.scaleway.provisioning.organization_id", atlas.VendorScaleway, id, id, "Scaleway",
-		s.Enabled, atlas.CapabilityCompute)
-}
-
-func expo(b *builder, c *config.Company, _ map[string]atlas.Ref) {
-	e := c.Integrations.Expo
-	if e == nil {
-		return
-	}
-	var name string
-	if e.Provisioning != nil {
-		name = strings.ToLower(e.Provisioning.AccountName)
-	}
-	b.account("integrations.expo.provisioning.account_name", atlas.VendorExpo, name, name, "Expo", e.Enabled,
-		atlas.CapabilityAppDelivery)
-}
-
 // metaAds records the connected Meta business portfolio, keyed by its ID
 // where the document names it, else by its app's ID; neither is a secret.
-func metaAds(b *builder, c *config.Company, _ map[string]atlas.Ref) {
+func metaAds(b *builder, c *config.Company) {
 	m := c.Integrations.MetaAds
 	if m == nil {
 		return
@@ -370,24 +292,10 @@ func metaAds(b *builder, c *config.Company, _ map[string]atlas.Ref) {
 	b.account(where, atlas.VendorMeta, key, key, "Meta Ads Manager", m.Enabled)
 }
 
-// appStoreConnect records each connected App Store Connect team, keyed by its
-// issuer ID, which is not a secret.
-func appStoreConnect(b *builder, c *config.Company, _ map[string]atlas.Ref) {
-	a := c.Integrations.AppStoreConnect
-	if a == nil {
-		return
-	}
-	for _, id := range a.ConnectionIDs() {
-		issuer := strings.ToLower(a.Connections[id].IssuerID)
-		b.account("integrations.app_store_connect.connections."+id+".issuer_id", atlas.VendorApple, issuer, issuer,
-			"App Store Connect", a.Enabled, atlas.CapabilityAppDelivery)
-	}
-}
-
 // appleAds records each connected Apple Ads organization, keyed by its ID
 // where the document names it, else by its API user's client ID; neither is a
 // secret.
-func appleAds(b *builder, c *config.Company, _ map[string]atlas.Ref) {
+func appleAds(b *builder, c *config.Company) {
 	a := c.Integrations.AppleAds
 	if a == nil {
 		return
@@ -404,7 +312,7 @@ func appleAds(b *builder, c *config.Company, _ map[string]atlas.Ref) {
 
 // googleAnalytics records each Google Analytics property the company narrows
 // agents to, keyed by its ID, or the vendor alone where it names none.
-func googleAnalytics(b *builder, c *config.Company, _ map[string]atlas.Ref) {
+func googleAnalytics(b *builder, c *config.Company) {
 	g := c.Integrations.GoogleAnalytics
 	if g == nil {
 		return
@@ -422,7 +330,7 @@ func googleAnalytics(b *builder, c *config.Company, _ map[string]atlas.Ref) {
 
 // adMob records each AdMob publisher account the company narrows agents to,
 // keyed by its ID, or the vendor alone where it names none.
-func adMob(b *builder, c *config.Company, _ map[string]atlas.Ref) {
+func adMob(b *builder, c *config.Company) {
 	a := c.Integrations.AdMob
 	if a == nil {
 		return
@@ -440,7 +348,7 @@ func adMob(b *builder, c *config.Company, _ map[string]atlas.Ref) {
 
 // adSense records each AdSense publisher account the company narrows agents
 // to, keyed by its ID, or the vendor alone where it names none.
-func adSense(b *builder, c *config.Company, _ map[string]atlas.Ref) {
+func adSense(b *builder, c *config.Company) {
 	a := c.Integrations.AdSense
 	if a == nil {
 		return
@@ -458,7 +366,7 @@ func adSense(b *builder, c *config.Company, _ map[string]atlas.Ref) {
 
 // googleAds records each Google Ads account the company names, keyed by its
 // customer ID, or the vendor alone where it names none.
-func googleAds(b *builder, c *config.Company, _ map[string]atlas.Ref) {
+func googleAds(b *builder, c *config.Company) {
 	g := c.Integrations.GoogleAds
 	if g == nil {
 		return
@@ -481,7 +389,7 @@ func googleAds(b *builder, c *config.Company, _ map[string]atlas.Ref) {
 // holds no scheme's `//`, and one host holds several properties (a path, http
 // beside https), each its own account; the digest also keeps its account
 // reference from joining another Google account named by the host.
-func searchConsole(b *builder, c *config.Company, _ map[string]atlas.Ref) {
+func searchConsole(b *builder, c *config.Company) {
 	g := c.Integrations.SearchConsole
 	if g == nil {
 		return
@@ -513,7 +421,7 @@ const siteDigestBytes = 6
 
 // googlePlay records each Google Play app the company narrows agents to,
 // keyed by its package name, or the vendor alone where it names none.
-func googlePlay(b *builder, c *config.Company, _ map[string]atlas.Ref) {
+func googlePlay(b *builder, c *config.Company) {
 	g := c.Integrations.GooglePlay
 	if g == nil {
 		return
@@ -529,24 +437,7 @@ func googlePlay(b *builder, c *config.Company, _ map[string]atlas.Ref) {
 	}
 }
 
-func digitalocean(b *builder, c *config.Company, _ map[string]atlas.Ref) {
-	d := c.Integrations.DigitalOcean
-	if d == nil {
-		return
-	}
-	var team string
-	if d.Provisioning != nil {
-		// A NAME WITH A SPACE IS NO KEY: a team is keyed by its name's slug,
-		// as the read of the team keys it. A reference stays one, unresolved.
-		if team = d.Provisioning.Team; !strings.Contains(team, "${") {
-			team = config.DigitalOceanTeamRef(team)
-		}
-	}
-	b.account("integrations.digitalocean.provisioning.team", atlas.VendorDigitalOcean, team, team, "DigitalOcean",
-		d.Enabled, atlas.CapabilityCompute)
-}
-
-func googleCloud(b *builder, c *config.Company, _ map[string]atlas.Ref) {
+func googleCloud(b *builder, c *config.Company) {
 	g := c.Integrations.GoogleCloud
 	if g == nil {
 		return
@@ -556,31 +447,7 @@ func googleCloud(b *builder, c *config.Company, _ map[string]atlas.Ref) {
 		"Google Cloud", g.Enabled, atlas.CapabilityCompute)
 }
 
-func aws(b *builder, c *config.Company, _ map[string]atlas.Ref) {
-	a := c.Integrations.AWS
-	if a == nil {
-		return
-	}
-	const where = "integrations.aws.provisioning.connection"
-	var id string
-	if p := a.Provisioning; p != nil && p.Connection != "" && !b.reference(where, p.Connection) {
-		conn, err := config.ParseAWSConnection(p.Slug, p.HomeRegion, p.Connection)
-		if err != nil {
-			b.withhold(where, errUnreadConnection)
-		} else {
-			id = conn.Account
-		}
-	}
-	r, ok := b.account(where, atlas.VendorAWS, id, id, "AWS", a.Enabled, atlas.CapabilityCompute)
-	if !ok {
-		return
-	}
-	for _, region := range a.RegionList() {
-		b.says("integrations.aws.provisioning.regions", r, atlas.FactRegion, region)
-	}
-}
-
-func sshHosts(b *builder, c *config.Company, _ map[string]atlas.Ref) {
+func sshHosts(b *builder, c *config.Company) {
 	s := c.Integrations.SSH
 	if s == nil {
 		return
@@ -598,9 +465,9 @@ func sshHosts(b *builder, c *config.Company, _ map[string]atlas.Ref) {
 	}
 }
 
-// deploymentAddress claims the host name the deployment answers at, in the
-// zone the settings declare above it.
-func deploymentAddress(b *builder, where, raw, label string, zones map[string]atlas.Ref) {
+// deploymentAddress claims the host name the deployment answers at. The zone it
+// is in is the DNS vendor's to say.
+func deploymentAddress(b *builder, where, raw, label string) {
 	host := hostOf(raw)
 	if strings.TrimSpace(raw) == "" || b.reference(where, raw) {
 		return
@@ -615,20 +482,6 @@ func deploymentAddress(b *builder, where, raw, label string, zones map[string]at
 	}
 	b.says(where, r, atlas.FactName, label)
 	b.says(where, r, atlas.FactURL, raw)
-	if zone, ok := zoneOf(r.Key, zones); ok {
-		b.relates(where, r, atlas.RelationInZone, zone)
-	}
-}
-
-// zoneOf is the declared zone a host name sits in: the longest one it ends with.
-func zoneOf(host string, zones map[string]atlas.Ref) (atlas.Ref, bool) {
-	var best atlas.Ref
-	for name, r := range zones {
-		if (host == name || strings.HasSuffix(host, "."+name)) && len(name) > len(best.Key) {
-			best = r
-		}
-	}
-	return best, best.Key != ""
 }
 
 // harnessVendors is the vendor whose models each harness reaches. A harness

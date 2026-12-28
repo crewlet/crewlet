@@ -731,10 +731,12 @@ func (b *Bridge) release(name string) {
 // still served, still live — never came back. Deriving the index means the
 // loser simply wins the next rebuild, and the Change says so.
 //
-// The winner is the first server by name, so it does not depend on the order
-// servers happened to be added.
+// The winner is the first server by its place and then its name ([Spec.Place]),
+// so it does not depend on the order servers happened to be added.
 func (b *Bridge) reindexLocked(before map[string]*Tool) Change {
-	names := slices.Sorted(maps.Keys(b.servers))
+	names := slices.SortedFunc(maps.Keys(b.servers), func(x, y string) int {
+		return cmp.Or(cmp.Compare(b.servers[x].spec().Place, b.servers[y].spec().Place), cmp.Compare(x, y))
+	})
 
 	next := make(map[string]*Tool, len(b.tools))
 	for _, server := range names {
@@ -742,7 +744,7 @@ func (b *Bridge) reindexLocked(before map[string]*Tool) Change {
 			if incumbent, taken := next[t.Name()]; taken {
 				b.log.Warn("tool_name_collision", "tool", t.Name(),
 					"serving", incumbent.Instance(), "shadowed", t.Instance(),
-					"detail", ShadowSentence(t.Name(), ServerName(incumbent.Instance())))
+					"detail", ShadowSentence(t.Name(), incumbent.Server()))
 				continue
 			}
 			next[t.Name()] = t

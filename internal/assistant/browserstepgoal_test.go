@@ -13,14 +13,14 @@ import (
 	"github.com/crewlet/crewlet/internal/iam"
 )
 
-// revokePlan is start_plan's call revoking an agent's old key at Apple, then
+// revokePlan is start_plan's call revoking an agent's old key at Meta, then
 // telling the team: two outside steps, neither bringing a file.
 var revokePlan = map[string]any{"title": "Retire the SRE agent's old key", "steps": []any{
-	map[string]any{"id": "revoke-old", "title": "Revoke the old key at Apple", "kind": "outside",
-		"open":   map[string]any{"integration": "app_store_connect", "place": "api_keys"},
+	map[string]any{"id": "revoke-old", "title": "Revoke the old key at Meta", "kind": "outside",
+		"open":   map[string]any{"integration": "meta_ads", "place": "system_users"},
 		"verify": "Only the new key is active under Team Keys."},
 	map[string]any{"id": "tell-team", "title": "Tell the team the old key is gone", "kind": "outside",
-		"open":   map[string]any{"integration": "app_store_connect", "place": "api_keys"},
+		"open":   map[string]any{"integration": "meta_ads", "place": "system_users"},
 		"verify": "The team says so."},
 }}
 
@@ -30,12 +30,12 @@ func goalBrowserRig(t *testing.T, plan map[string]any, rounds ...evals.Round) (*
 	t.Helper()
 	status := "none"
 	admin := evals.Person("ada", "ada", iam.GrantAdmin)
-	f := assistanttest.NewRig(t, evals.RigOptions{Person: &admin, Handler: identityRig(true, &status, nil),
+	f := assistanttest.NewRig(t, evals.RigOptions{Person: &admin, Handler: identityRig(&status),
 		Tools: []catalog.Tool{assistanttest.Tool(t, catalog.StartPlanTool)},
 		Rounds: append([]evals.Round{evals.Call("p1", catalog.StartPlanTool, plan), evals.Say("Planned.")},
 			rounds...)})
 	f.Store.Seed(f.Person.ID, f.Conversation, "Work on the SRE agent's key")
-	accepted, err := f.Ask("plan", "Work on the SRE agent's App Store Connect key", nil)
+	accepted, err := f.Ask("plan", "Work on the SRE agent's Meta Ads Manager key", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -87,7 +87,7 @@ func TestABrowserStepWhoseGoalAlreadyHoldsIsAlreadySoAndThePlanMovesOn(t *testin
 		t.Errorf("an already with no page read left the step %s with %+v, want not done", s.State, s.Run)
 	}
 	runStep(t, f, card, "revoke", "revoke-old",
-		&wire.BrowserReport{URL: ascKeysURL, Title: "Integrations", Outline: "- main"}, &wire.BrowserReport{})
+		&wire.BrowserReport{URL: metaUsersURL, Title: "Integrations", Outline: "- main"}, &wire.BrowserReport{})
 	plan := planNow(t, f, card, "r1")
 	s := stepOf(plan, "revoke-old")
 	if s.State != wire.PlanDone || s.Run == nil || s.Run.Outcome != wire.PlanRunAlready || s.Run.Said != said {
@@ -112,7 +112,7 @@ func TestABrowserStepWhoseGoalAlreadyHoldsIsAlreadySoAndThePlanMovesOn(t *testin
 // already so, and this fails.
 func TestAStepThatBringsAFileIsDecidedByWhetherOneCame(t *testing.T) {
 	t.Parallel()
-	f, card := goalBrowserRig(t, keyPlan,
+	f, card := goalBrowserRig(t, fileKeyPlan,
 		end("e1", wire.PlanRunAlready, "A key already exists for this team."), evals.Say("Already there."),
 		end("e2", wire.PlanRunDone, "Key made."), evals.Say("Made."),
 		end("e3", wire.PlanRunNotDone, "**Not done:**\n- The sign-in was left."), evals.Say("Sign in first."),
@@ -134,7 +134,7 @@ func TestAStepThatBringsAFileIsDecidedByWhetherOneCame(t *testing.T) {
 		{"done", []*wire.BrowserReport{{}}, wire.PlanRunNotDone,
 			"No file came from the browser, so the step is not done."},
 		{"not-done", []*wire.BrowserReport{{}}, wire.PlanRunNotDone, "Not done: The sign-in was left."},
-		{"made", []*wire.BrowserReport{{URL: ascKeysURL, Title: "Integrations",
+		{"made", []*wire.BrowserReport{{URL: metaUsersURL, Title: "Integrations",
 			Ready: []string{"AuthKey_ABCDE12345.p8"}}, {}}, wire.PlanRunDone,
 			"The file came from the browser, so the step is done."},
 	} {

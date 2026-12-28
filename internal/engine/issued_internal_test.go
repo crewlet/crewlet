@@ -4,13 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"maps"
-	"net/http"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/config"
@@ -98,6 +98,8 @@ func (f *fakeIssuer) refusal(err error) (string, bool) {
 	return err.Error(), f.passes
 }
 
+func (f *fakeIssuer) withdrawn(err error) bool { return f.refuse != nil && errors.Is(err, f.refuse) }
+
 func (*fakeIssuer) words() issuedWords {
 	return issuedWords{
 		source:  "the fake cloud token the engine issues for this seat",
@@ -120,45 +122,54 @@ type issuerRig struct {
 }
 
 // issuerCases is every issuer the shared paths serve, each built fresh by its
-// rig: refused builds it with the vendor refusing every issue. GitHub's and
-// Google Cloud's run through their own fakes; the fake cloud's proves no path
-// keys on a kind.
+// rig: refused builds it with the vendor refusing every issue. Google Cloud's runs
+// through its own fake, a module's through a made-up desk's file; the fake cloud's
+// proves no path keys on a kind.
 var issuerCases = []struct {
 	name string
 	rig  func(t *testing.T, refused bool) issuerRig
 }{
-	{"github", func(t *testing.T, refused bool) issuerRig {
-		gh := newAppGitHub(t)
-		if refused {
-			gh.status = http.StatusForbidden
-		}
-		c := appCompany(t, gh.url, true)
-		return issuerRig{e: appEngine(t, c), c: c, kind: integration.KindGitHub,
-			ready: "builder", waiting: "planner", says: "403"}
-	}},
-	{"aws", awsRig},
 	{"google cloud", googleCloudRig},
+	{"a module", deskRig},
 	{"a second issuer", func(t *testing.T, refused bool) issuerRig {
-		// GITHUB OFF, so the fake is the only issuer that issues anything.
-		c := appCompany(t, "https://github.example.com", false)
-		e := appEngine(t, c)
+		// CONNECTED TO NOTHING, so the fake is the only issuer that issues anything.
+		c := specCompany(t, issuedFromNowhere)
+		e := &Engine{}
+		e.epoch.current.Store(c)
 		fake := newFakeIssuer("builder")
 		if refused {
 			fake.refuse = errors.New("fakecloud: POST /token: 403: the grant is not applied")
 		}
-		e.issuers = append(e.seatIssuers(), fake)
+		e.issuers = append(e.seatIssuers(nil), fake)
 		return issuerRig{e: e, c: c, kind: fakeCloud, ready: "builder", waiting: "planner",
 			says: "the grant is not applied"}
 	}},
 }
 
-// issuerOf is r's issuer as its engine lists it.
+// issuedFromNowhere is a company of two agents and a person, connected to nothing.
+const issuedFromNowhere = `
+name: Acme
+providers:
+  llm:
+    zulu: {model: claude-sonnet-5}
+  sandbox: {fake: true}
+roles:
+  - {name: Owner, handle: owner, kind: human}
+  - {name: Builder, handle: builder, llm: zulu}
+  - {name: Planner, handle: planner, llm: zulu}
+`
+
+// issuerOf is r's issuer as its engine lists it, the last where a kind has several.
 func (r issuerRig) issuerOf(t *testing.T) seatIssuer {
 	t.Helper()
-	for _, issuer := range r.e.seatIssuers() {
+	var last seatIssuer
+	for _, issuer := range r.e.seatIssuers(r.c) {
 		if issuer.kind() == r.kind {
-			return issuer
+			last = issuer
 		}
+	}
+	if last != nil {
+		return last
 	}
 	t.Fatalf("the engine lists no %s issuer", r.kind)
 	return nil
@@ -233,7 +244,7 @@ func TestEveryIssuerMeetsTheContract(t *testing.T) {
 				box.Put(path, "expired")
 				r.e.refreshTokenFiles(t.Context(), defaults, sandbox.PendingRun{TurnID: "t", AgentHandle: r.ready}, box, takesEveryToken)
 				_, tokens := r.e.seatResolver(t.Context(), r.c, r.c.Org.AgentSeatByHandle(r.ready), refreshTokenLife)
-				want, _ := tokens.Lookup(name)
+				want, _ := tokens.link(name).Lookup(name)
 				if held, _ := box.ReadFile(t.Context(), path); want == "" || string(held) != want {
 					t.Errorf("the token file holds %q, want the issued token", held)
 				}
@@ -289,22 +300,18 @@ func TestEveryIssuerMeetsTheContract(t *testing.T) {
 	}
 }
 
-// twoIssuers is a company on GitHub whose `builder` is issued its GitHub App
-// token and the fake cloud's token, and whose `planner` waits on its app.
+// twoIssuers is a company on Google Cloud whose `builder` is issued its token there
+// and the fake cloud's, and whose `idle` waits on a person turning it on there.
 func twoIssuers(t *testing.T) (*Engine, *Company, *fakeIssuer) {
 	t.Helper()
-	gh := newAppGitHub(t)
-	c := appCompany(t, gh.url, true)
-	e := appEngine(t, c)
-	fake := newFakeIssuer("builder", "planner")
-	e.issuers = append(e.seatIssuers(), fake)
+	c := googleCloudCompany(t)
+	e := googleCloudEngine(t, c, newSeatGoogle(t), time.Now().Add(-time.Hour))
+	fake := newFakeIssuer("builder", "planner", "idle")
+	e.issuers = append(e.seatIssuers(nil), fake)
 	return e, c, fake
 }
 
-const (
-	builderGitHub = "GITHUB_APP_TOKEN_BUILDER"
-	builderFake   = "FAKECLOUD_TOKEN_BUILDER"
-)
+const builderFake = "FAKECLOUD_TOKEN_BUILDER"
 
 // TWO ISSUERS ON ONE SEAT ARE ONE RESOLUTION: each variable answered by its
 // own source, both declared as their integrations', in the registry's order.
@@ -312,7 +319,7 @@ func TestTwoIssuersOnOneSeatAreOneResolution(t *testing.T) {
 	t.Parallel()
 	e, c, _ := twoIssuers(t)
 	got := e.mintedFor(c, "builder")
-	if got[builderGitHub] != integration.KindGitHub || got[builderFake] != fakeCloud {
+	if got[builderGoogle] != integration.KindGoogleCloud || got[builderFake] != fakeCloud {
 		t.Fatalf("mintedFor = %v, want both variables, each its integration's", got)
 	}
 	env, tokens := e.seatResolver(t.Context(), c, c.Org.AgentSeatByHandle("builder"), toolTokenLife)
@@ -320,14 +327,14 @@ func TestTwoIssuersOnOneSeatAreOneResolution(t *testing.T) {
 	for link := tokens; link != nil; link = link.next {
 		chain = append(chain, link.name)
 	}
-	if strings.Join(chain, ",") != builderGitHub+","+builderFake {
-		t.Errorf("the resolution chains %v, want GitHub's then the fake's", chain)
+	if strings.Join(chain, ",") != builderGoogle+","+builderFake {
+		t.Errorf("the resolution chains %v, want Google Cloud's then the fake's", chain)
 	}
-	if !strings.HasPrefix(env.Value("${"+builderGitHub+"}"), "ghs_test_") ||
+	if !strings.HasPrefix(env.Value("${"+builderGoogle+"}"), "ya29.seat-") ||
 		!strings.HasPrefix(env.Value("${"+builderFake+"}"), "fake_issued_") {
 		t.Error("one resolution did not answer both of the seat's issued variables")
 	}
-	if tokens.link(builderFake).SourceName() == tokens.link(builderGitHub).SourceName() {
+	if tokens.link(builderFake).SourceName() == tokens.link(builderGoogle).SourceName() {
 		t.Error("the two sources are named alike, so a shadow warning cannot say which hid a value")
 	}
 }
@@ -345,16 +352,16 @@ func TestRenewalArmsAtTheEarliestRenewTime(t *testing.T) {
 			e, c, fake := twoIssuers(t)
 			fake.renewIn = renewIn
 			_, tokens := e.seatResolver(t.Context(), c, c.Org.AgentSeatByHandle("builder"), toolTokenLife)
-			tokens.Lookup(builderGitHub)
+			tokens.Lookup(builderGoogle)
 			tokens.link(builderFake).Lookup(builderFake)
-			gh, _ := tokens.link(builderGitHub).issued()
+			google, _ := tokens.link(builderGoogle).issued()
 			fk, _ := tokens.link(builderFake).issued()
-			want := gh.RenewAt
+			want := google.RenewAt
 			if fk.RenewAt.Before(want) {
 				want = fk.RenewAt
 			}
 			if at, ok := tokens.renewAt(); !ok || !at.Equal(want) {
-				t.Errorf("the resolution renews at %v, want the earlier of %v and %v", at, gh.RenewAt, fk.RenewAt)
+				t.Errorf("the resolution renews at %v, want the earlier of %v and %v", at, google.RenewAt, fk.RenewAt)
 			}
 		})
 	}
@@ -368,19 +375,19 @@ func TestTokenFilesAreRefreshedPerVariable(t *testing.T) {
 	t.Parallel()
 	e, _, fake := twoIssuers(t)
 	delete(fake.ready, "builder")
-	const ghPath, fakePath = ".config/crewlet/github-token", ".config/crewlet/fake-token"
+	const googlePath, fakePath = ".config/crewlet/google-token", ".config/crewlet/fake-token"
 	defaults := []sandbox.SetupStep{{Name: "auth", Files: map[string]string{
-		ghPath: "${" + builderGitHub + "}", fakePath: "${" + builderFake + "}",
+		googlePath: "${" + builderGoogle + "}", fakePath: "${" + builderFake + "}",
 	}}}
 	box := sandbox.NewFakeSandbox("box-1")
-	box.Put(ghPath, "ghs_expired")
+	box.Put(googlePath, "ya29.expired")
 	box.Put(fakePath, "fake_expired")
 	run := sandbox.PendingRun{TurnID: "turn-1", LaunchID: "job-1", AgentHandle: "builder"}
 	job := run.TurnID + "/" + run.LaunchID
 
 	e.refreshTokenFiles(t.Context(), defaults, run, box, takesEveryToken)
-	if held, _ := box.ReadFile(t.Context(), ghPath); !strings.HasPrefix(string(held), "ghs_test_") {
-		t.Errorf("GitHub's file holds %q while the other variable waits, want its issued token", held)
+	if held, _ := box.ReadFile(t.Context(), googlePath); !strings.HasPrefix(string(held), "ya29.seat-") {
+		t.Errorf("Google Cloud's file holds %q while the other variable waits, want its issued token", held)
 	}
 	if held, _ := box.ReadFile(t.Context(), fakePath); string(held) != "fake_expired" {
 		t.Errorf("a file whose variable was not issued was rewritten to %q", held)
@@ -401,27 +408,67 @@ func TestTokenFilesAreRefreshedPerVariable(t *testing.T) {
 	}
 }
 
-// EACH VARIABLE'S STORY IS ITS OWN ISSUER'S: one waiting on GitHub's app and
-// one its vendor refused are told in one sentence, each in its issuer's words,
+// A VENDOR THAT DOES NOT ANSWER HOLDS UP NO REFRESH: what a box is given is issued side by
+// side, so each file whose vendor answers in time is written, and within a launch's bound,
+// since the poll asks only after this whether the job has ended. The one that got no
+// answer keeps what it holds, and is asked again.
+//
+// Not parallel: it reads the process-wide logger. Mutations, each red: issue them one
+// after another; no bound.
+func TestAVendorThatHangsHoldsUpNoRefresh(t *testing.T) {
+	logs := captureEngineLogs(t)
+	synctest.Test(t, func(t *testing.T) {
+		c, _, _ := valuesCompany(t, launchedSandbox)
+		e := &Engine{environ: config.MapSource{}, issuers: []seatIssuer{
+			&vendorIssuer{name: "HANGS", takes: 10 * launchReadBound},
+			&vendorIssuer{name: "SLOW", token: "token-slow", takes: launchReadBound - time.Second},
+			&vendorIssuer{name: "SLOWER", token: "token-slower", takes: launchReadBound - time.Millisecond},
+		}}
+		e.epoch.current.Store(c)
+		box := sandbox.NewFakeSandbox("box-1")
+		files := map[string]string{".tool/hangs": "${HANGS}", ".tool/slow": "${SLOW}", ".tool/slower": "${SLOWER}"}
+		for path := range files {
+			box.Put(path, "held")
+		}
+		began := time.Now()
+		e.refreshTokenFiles(t.Context(), []sandbox.SetupStep{{Name: "auth", Files: files}},
+			sandbox.PendingRun{TurnID: "t", LaunchID: "l", AgentHandle: "builder"}, box, takesEveryToken)
+		if took := time.Since(began); took != launchReadBound {
+			t.Errorf("the refresh took %v, want its bound, %v", took, launchReadBound)
+		}
+		for path, want := range map[string]string{".tool/hangs": "held", ".tool/slow": "token-slow", ".tool/slower": "token-slower"} {
+			if got, _ := box.ReadFile(t.Context(), path); string(got) != want {
+				t.Errorf("%s holds %q, want %q", path, got, want)
+			}
+		}
+	})
+	told := logs.records("sandbox_token_refresh_failed", "builder")
+	if len(told) != 1 || !strings.Contains(fmt.Sprint(told[0]), "no answer came in time") {
+		t.Errorf("the vendor that hangs is told as %v, want one line that no answer came in time", told)
+	}
+}
+
+// EACH VARIABLE'S STORY IS ITS OWN ISSUER'S: one waiting on a person at Google
+// Cloud and one its vendor refused are told in one sentence, each in its issuer's words,
 // and two waits arrive with both issuers' steps.
 func TestEachIssuersStoryIsToldInItsWords(t *testing.T) {
 	t.Parallel()
 	e, c, fake := twoIssuers(t)
 	fake.refuse = errors.New("fakecloud: POST /token: 503: unavailable")
 	fake.passes = true
-	planner := c.Org.AgentSeatByHandle("planner")
-	ghPlanner, fakePlanner := "GITHUB_APP_TOKEN_PLANNER", "FAKECLOUD_TOKEN_PLANNER"
-	env, tokens := e.seatResolver(t.Context(), c, planner, toolTokenLife)
-	if env.Value("${"+ghPlanner+"} ${"+fakePlanner+"}") != " " {
-		t.Fatal("a seat waiting on its app, refused by the other vendor, was issued a credential")
+	idle := c.Org.AgentSeatByHandle("idle")
+	googleIdle, fakeIdle := "GOOGLE_CLOUD_ACCESS_TOKEN_IDLE", "FAKECLOUD_TOKEN_IDLE"
+	env, tokens := e.seatResolver(t.Context(), c, idle, toolTokenLife)
+	if env.Value("${"+googleIdle+"} ${"+fakeIdle+"}") != " " {
+		t.Fatal("a seat waiting on a person, refused by the other vendor, was issued a credential")
 	}
-	m := credentialGap("planner", []string{ghPlanner, fakePlanner}, env,
-		&seatMint{kinds: e.mintedFor(c, "planner"), token: tokens})
+	m := credentialGap("idle", []string{googleIdle, fakeIdle}, env,
+		&seatMint{kinds: e.mintedFor(c, "idle"), token: tokens})
 	says := m.Error()
 	for _, want := range []string{
-		"${" + fakePlanner + "} could not be issued: fakecloud: POST /token: 503: unavailable; " +
+		"${" + fakeIdle + "} could not be issued: fakecloud: POST /token: 503: unavailable; " +
 			fake.words().retried,
-		"waiting for the github integration to issue ${" + ghPlanner + "}",
+		"waiting for the google_cloud integration to issue ${" + googleIdle + "}",
 	} {
 		if !strings.Contains(says, want) {
 			t.Errorf("the sentence does not say %q: %s", want, says)
@@ -432,14 +479,15 @@ func TestEachIssuersStoryIsToldInItsWords(t *testing.T) {
 	}
 
 	fake.refuse = nil
-	delete(fake.ready, "planner")
-	env, tokens = e.seatResolver(t.Context(), c, planner, toolTokenLife)
-	env.Value("${" + ghPlanner + "} ${" + fakePlanner + "}")
-	m = credentialGap("planner", []string{ghPlanner, fakePlanner}, env,
-		&seatMint{kinds: e.mintedFor(c, "planner"), token: tokens})
-	want := "it starts once the agent's fake cloud account is made and the agent's GitHub App is installed"
-	if !m.waiting() || !strings.Contains(m.Error(), want) {
-		t.Errorf("two waits are told as %q, want it to say %q", m.Error(), want)
+	delete(fake.ready, "idle")
+	env, tokens = e.seatResolver(t.Context(), c, idle, toolTokenLife)
+	env.Value("${" + googleIdle + "} ${" + fakeIdle + "}")
+	m = credentialGap("idle", []string{googleIdle, fakeIdle}, env,
+		&seatMint{kinds: e.mintedFor(c, "idle"), token: tokens})
+	for _, want := range []string{"it starts once ", fake.words().arrival, googleCloudSeatIssuer{}.words().arrival} {
+		if !m.waiting() || !strings.Contains(m.Error(), want) {
+			t.Errorf("two waits are told as %q, want it to say %q", m.Error(), want)
+		}
 	}
 }
 
@@ -454,7 +502,7 @@ func TestAVendorsBoxFileIsWrittenAtLaunchAndKeptByThePoll(t *testing.T) {
 	t.Parallel()
 	e, c, fake := twoIssuers(t)
 	const path, setting = ".config/crewlet/fake-token", "FAKE_CLI_TOKEN_FILE"
-	file := &seataccess.BoxFile{Path: path, Ref: "${" + builderFake + "}", PathEnv: setting, Rewritten: true}
+	file := &seataccess.BoxFile{Path: path, Content: seataccess.BoxContent("${" + builderFake + "}"), PathEnv: setting, Rewritten: true}
 	e.boxSupply = func(_ *config.Company, handle string) []seataccess.BoxDefault {
 		if handle != "builder" {
 			return nil
@@ -477,7 +525,7 @@ func TestAVendorsBoxFileIsWrittenAtLaunchAndKeptByThePoll(t *testing.T) {
 			}
 		}
 	}
-	if run.homePaths[setting] != path || run.env[setting] != "" || run.defaults[setting] != "" {
+	if strings.Join(run.homePaths[setting], "~") != "~/"+path || run.env[setting] != "" || run.defaults[setting] != "" {
 		t.Errorf("the file's variable is %q kept, %q in the env, %q in the defaults: want only its "+
 			"path under the home, kept for the launch", run.homePaths[setting], run.env[setting], run.defaults[setting])
 	}
@@ -491,12 +539,12 @@ func TestAVendorsBoxFileIsWrittenAtLaunchAndKeptByThePoll(t *testing.T) {
 	if own.setup[0].Name != integrationFilesStep || !strings.HasPrefix(own.setup[0].Files[path], "fake_issued_") {
 		t.Errorf("setup = %+v, want the vendor's credential file over a person's at its path", own.setup)
 	}
-	if _, kept := own.setup[1].Files["~/"+path]; kept || own.homePaths[setting] != path {
+	if _, kept := own.setup[1].Files["~/"+path]; kept || strings.Join(own.homePaths[setting], "~") != "~/"+path {
 		t.Errorf("a person's file at a credential file's path was kept (%v), or its variable lost (%v)",
 			own.setup[1].Files, own.homePaths)
 	}
 	literal := *file
-	literal.Ref, literal.Rewritten = "[default]\nregion = fr-par\n", false
+	literal.Content, literal.Rewritten = seataccess.BoxContent("[default]\nregion = fr-par\n"), false
 	settingSupply := []seataccess.BoxDefault{{Kind: fakeCloud, File: &literal}}
 	setting2 := launchEnvironment(t.Context(), e, c, builder, nil, mine, settingSupply)
 	if setting2.setup[0].Name == integrationFilesStep || setting2.homePaths != nil {
@@ -540,11 +588,11 @@ func TestABoxFilesVariableNamesAFileTheBoxHolds(t *testing.T) {
 	const text = "[default]\nregion = fr-par\n"
 	e.boxSupply = func(*config.Company, string) []seataccess.BoxDefault {
 		return []seataccess.BoxDefault{
-			{Kind: fakeCloud, File: &seataccess.BoxFile{Path: issued, Ref: "${" + builderFake + "}",
+			{Kind: fakeCloud, File: &seataccess.BoxFile{Path: issued, Content: seataccess.BoxContent("${" + builderFake + "}"),
 				PathEnv: "CLI_TOKEN_FILE", Rewritten: true}},
-			{Kind: fakeCloud, File: &seataccess.BoxFile{Path: unset, Ref: "${FAKECLOUD_NEVER_SET}",
+			{Kind: fakeCloud, File: &seataccess.BoxFile{Path: unset, Content: seataccess.BoxContent("${FAKECLOUD_NEVER_SET}"),
 				PathEnv: "CLI_OTHER_FILE"}},
-			{Kind: fakeCloud, File: &seataccess.BoxFile{Path: literal, Ref: text}},
+			{Kind: fakeCloud, File: &seataccess.BoxFile{Path: literal, Content: seataccess.BoxContent(text)}},
 		}
 	}
 	builder := c.Org.AgentSeatByHandle("builder")
@@ -553,7 +601,7 @@ func TestABoxFilesVariableNamesAFileTheBoxHolds(t *testing.T) {
 	}
 
 	run := launch(nil)
-	if want := map[string]string{"CLI_TOKEN_FILE": issued}; !maps.Equal(run.homePaths, want) {
+	if want := map[string][]string{"CLI_TOKEN_FILE": {"", "/" + issued}}; !reflect.DeepEqual(run.homePaths, want) {
 		t.Errorf("the kept variables are %v, want %v: the written file's alone", run.homePaths, want)
 	}
 	if got := run.setup[0].Files[literal]; got != text {
@@ -580,7 +628,7 @@ func TestABoxFilesVariableNamesAFileTheBoxHolds(t *testing.T) {
 	delete(fake.ready, "builder")
 	fake.mu.Unlock()
 	waiting := launch(nil)
-	if waiting.homePaths["CLI_TOKEN_FILE"] != issued {
+	if strings.Join(waiting.homePaths["CLI_TOKEN_FILE"], "~") != "~/"+issued {
 		t.Errorf("a rewritten file waiting on its token kept %v, want its variable for the poll's write",
 			waiting.homePaths)
 	}
@@ -642,7 +690,7 @@ func TestASettlingIssuersToolGoesLiveOnTheNextRetry(t *testing.T) {
 
 // takesEveryToken is a recorder that takes every token, as the set beside a
 // running job's row does: the refresh writes whatever it is handed.
-func takesEveryToken(context.Context, string, time.Time) error { return nil }
+func takesEveryToken(context.Context, string, time.Time, ...string) error { return nil }
 
 // A TOKEN FILE KEPT AS A LINK IS WRITTEN AT LAUNCH AND KEPT BY THE POLL, in the
 // home and beyond it: both land where the link leads, the link kept, and a
@@ -660,7 +708,7 @@ func TestATokenFileKeptAsALinkIsKeptByThePoll(t *testing.T) {
 	defaults := []sandbox.SetupStep{{Name: "auth", Files: map[string]string{path: "${" + builderFake + "}"}}}
 	run := sandbox.PendingRun{TurnID: "turn-1", LaunchID: "job-1", AgentHandle: "builder"}
 	records := 0
-	record := func(context.Context, string, time.Time) error { records++; return nil }
+	record := func(context.Context, string, time.Time, ...string) error { records++; return nil }
 	for at, target := range map[string]string{"in the home": sandbox.DefaultHome + "/dotfiles/token",
 		"beyond": "/srv/secrets/token"} {
 		box := sandbox.NewFakeSandbox("box-1")
@@ -713,7 +761,7 @@ func TestATokenFileKeptAsALinkIsKeptByThePoll(t *testing.T) {
 // file of the box does. A poll that finds the files current records nothing.
 //
 // Mutation: write a file before its token is recorded, record the token once
-// per file, record it with no expiry, or record it on a poll that writes
+// per file, record it with no expiry or no file, or record it on a poll that writes
 // nothing, and a check below goes red.
 func TestATokenThePollRenewsIsRecordedBeforeItIsWritten(t *testing.T) {
 	t.Parallel()
@@ -733,15 +781,16 @@ func TestATokenThePollRenewsIsRecordedBeforeItIsWritten(t *testing.T) {
 		value   string
 		expires time.Time
 		held    []string
+		files   []string
 	}
 	var records []recorded
-	record := func(ctx context.Context, value string, expires time.Time) error {
+	record := func(ctx context.Context, value string, expires time.Time, files ...string) error {
 		var held []string
 		for _, path := range paths {
 			got, _ := box.ReadFile(ctx, path)
 			held = append(held, string(got))
 		}
-		records = append(records, recorded{value: value, expires: expires, held: held})
+		records = append(records, recorded{value: value, expires: expires, held: held, files: files})
 		return nil
 	}
 
@@ -750,6 +799,9 @@ func TestATokenThePollRenewsIsRecordedBeforeItIsWritten(t *testing.T) {
 		t.Fatalf("the renewed token was recorded %d times, want once for both its files", len(records))
 	}
 	got := records[0]
+	if !slices.Equal(got.files, paths) {
+		t.Errorf("recorded as going into %q, want each file it is written into, %q", got.files, paths)
+	}
 	for i, path := range paths {
 		if written, _ := box.ReadFile(t.Context(), path); string(written) != got.value {
 			t.Errorf("%s holds %q, want the token recorded, %q", path, written, got.value)
@@ -790,7 +842,7 @@ func TestARenewalTheStoreDidNotTakeIsNotWritten(t *testing.T) {
 	box := sandbox.NewFakeSandbox("box-1")
 	box.Put(path, "fake_expired")
 	run := sandbox.PendingRun{TurnID: "turn-1", LaunchID: "job-1", AgentHandle: "builder"}
-	unanswered := func(context.Context, string, time.Time) error {
+	unanswered := func(context.Context, string, time.Time, ...string) error {
 		return errors.New("sandbox: record what run turn-1's box is handed: coord: the store did not answer")
 	}
 
@@ -820,7 +872,7 @@ func TestARenewalTheStoreDidNotTakeIsNotWritten(t *testing.T) {
 	}
 
 	box.Put(path, "fake_expired")
-	moved := func(context.Context, string, time.Time) error { return sandbox.ErrJobNotRunning }
+	moved := func(context.Context, string, time.Time, ...string) error { return sandbox.ErrJobNotRunning }
 	e.refreshTokenFiles(t.Context(), defaults, run, box, moved)
 	if held, _ := box.ReadFile(t.Context(), path); string(held) != "fake_expired" {
 		t.Errorf("a token was written into the box of a job its row no longer holds running: %q", held)

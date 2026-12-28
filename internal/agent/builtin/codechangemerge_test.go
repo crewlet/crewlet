@@ -3,6 +3,7 @@ package builtin_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"sync"
@@ -11,7 +12,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/crewlet/crewlet/internal/agent/builtin"
-	"github.com/crewlet/crewlet/internal/agent/prompts"
+	"github.com/crewlet/crewlet/internal/estate"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/gitlet"
@@ -175,6 +176,8 @@ func TestCloseTaskIsStepTwo(t *testing.T) {
 	}{
 		"closed":         {},
 		"a failed close": {fail: errors.New("Worklet refused it"), residue: "merged; ENG-42 not closed"},
+		"a close nobody answered for": {fail: fmt.Errorf("%w: data-a", estate.ErrOutcomeUnknown),
+			residue: "merged; ENG-42 not closed: nobody can say whether its close landed"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -321,21 +324,6 @@ func TestAMergeOfAnEndedChangeIsAConflict(t *testing.T) {
 			!errors.As(got.Cause, &host) || host.Refusal != string(gitlet.MergeRefusalChangeNotOpen) {
 			t.Errorf("a merge of a %s change answered %q (%s, %v) after %d writes, want conflict under "+
 				"change_not_open and none sent", state, got.Output, tools.RefusalOf(got), got.Cause, len(writes))
-		}
-	}
-}
-
-// THE MERGING GUIDANCE NAMES THE MERGE: every tool the executor's guidance on
-// merging a change is gated on is one this package registers as a change
-// write.
-func TestTheCodeMergingGuidanceNamesTheMergeTool(t *testing.T) {
-	t.Parallel()
-	if len(prompts.CodeMergeTools()) == 0 {
-		t.Fatal("the guidance names no tool, so this certifies nothing")
-	}
-	for _, name := range prompts.CodeMergeTools() {
-		if !slices.Contains(builtin.ChangeWrites(), name) {
-			t.Errorf("the executor's merging guidance is gated on %s, which is no change write", name)
 		}
 	}
 }

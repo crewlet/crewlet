@@ -12,8 +12,7 @@ import (
 // PiSteerInstruction is the standing instruction about notes a Pi run is
 // given; where a note lands is pi_extension.mjs's, measured on 1.6.0.
 const PiSteerInstruction = steerInstructionHead +
-	"Pi adds it to the conversation as a message of its own between your steps: after the results of the " +
-	"tools you called, or, when it came as you finished, as a new message you answer before the run ends. " +
+	"Pi adds each as a message of its own, after a step's tool results or once you finish. " +
 	steerInstructionTail
 
 // piExtensionSource is the extension every Pi run loads (pi_extension.mjs).
@@ -75,6 +74,10 @@ type piExtensionSettings struct {
 	// Checkouts is how the extension hands a checkout cloned during the run
 	// its instructions and skills, nil where the box has no note helper.
 	Checkouts *piNestedHand `json:"checkouts,omitempty"`
+	// Sections is the file of the checkouts there at launch ([Paths.PiCheckoutSections]),
+	// which the extension adds to Pi's context files behind AgentDir's own.
+	Sections string `json:"sections,omitempty"`
+	AgentDir string `json:"agentDir,omitempty"`
 	// Record is where the script says which session the run continues
 	// ([Paths.SessionRecord]), which the extension holds pi to.
 	Record string `json:"record,omitempty"`

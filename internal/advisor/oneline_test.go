@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/codehost"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/integration"
@@ -99,19 +100,17 @@ func TestEveryFindingLeadsWithOneShortLine(t *testing.T) {
 		paused = append(paused, PausedSeat{Handle: "app", Name: "App", Failure: kind})
 	}
 	oom := EndedRun{Seat: "app", Kind: types.ExecutorErrorOutOfMemory}
-	fires := make([]ScheduleFire, minUnproductiveFires)
-	for i := range fires {
-		fires[i] = ScheduleFire{Seat: "pm", Name: "standup"}
-	}
+	fires := []ScheduleFire{{Seat: "pm", Name: "standup", Runs: minUnproductiveFires}}
 	ev := Evidence{Until: now, Backup: Backup{Standing: true, Logs: 3}, Paused: paused,
 		Runs: []EndedRun{oom, oom}, Fires: fires,
-		Skips:    []ScheduleSkip{{Seat: "pm", Name: "standup", Target: "pm"}, {Seat: "pm", Name: "standup", Target: "pm"}},
+		Skips:    []ScheduleSkip{{Seat: "pm", Name: "standup", Target: "pm", Runs: 2}},
 		Unlinked: []OutsideUnlinked{{"github"}, {"github"}, {"github"}},
 		Alarms: FleetAlarms{Settled: []FleetAlarm{{AlarmID: AlarmID{Kind: "volume_low"}, Title: "Disk space is low",
 			Person: "A server's disk is nearly full.", Nodes: []string{"data-0"}}}},
 		Work: worklet.WorkPatterns{
 			Decisions: []worklet.DecisionTally{{Person: "owner", Asker: "app", Decided: minDecided, Recommended: minDecided}},
-			Settled:   []worklet.ChangeSettles{{Source: worklet.SettledByPoll, Count: 2, Newest: now}}}}
+			Settled:   []worklet.ChangeSettles{{Host: "forge", Source: worklet.SettledByPoll, Count: 2, Newest: now}}},
+		CodeHosts: []codehost.Host{{Connection: "forge", Title: "Forge", Noun: "change", Tells: true}}}
 	fs = append(fs, noVerifiedBackup(ev, nil)...)
 	fs = append(fs, engineAlarm(ev, nil)...)
 	fs = append(fs, approvalRubberStamp(ev, nil)...)

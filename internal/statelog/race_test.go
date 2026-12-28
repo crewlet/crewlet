@@ -721,7 +721,7 @@ type ledgerless struct{ probeDomain }
 
 func (ledgerless) OpsTable() string { return "" }
 
-// A DOMAIN WITH NO LEDGER IS ANSWERED FROM THE WAIT AND THE GATES ALONE.
+// A DOMAIN WITH NO LEDGER IS ANSWERED BY ITS OWN RECORD, the wait and the gates.
 //
 // Otherwise every write reads its permanently empty table as "somebody else
 // won" and republishes for sixteen rounds, then reports the object kept
@@ -749,6 +749,101 @@ func TestALedgerlessDomainResolvesFromItsOwnPosition(t *testing.T) {
 	if !errors.As(err, &refusal) || refusal.Reason != statelog.ReasonEvicted {
 		t.Fatalf("a gated write on a ledgerless domain = %v, want an evicted "+
 			"refusal", err)
+	}
+}
+
+// A LOST ANSWER THAT FINDS ANOTHER OPERATION'S RECORD NEWEST IS NOT THIS WRITE'S
+// SUCCESS, where no ledger can say what this one did: decided again, it lands where
+// nothing had, and where its first copy lies below a later record the broker collapses
+// the second onto it.
+//
+// Mutation: answer applied from the wait and the gates, whoever's record it is.
+func TestALedgerlessLostAnswerOverAnothersRecordIsDecidedAgain(t *testing.T) {
+	t.Parallel()
+	noAnswer := errors.New("no response from stream")
+	for name, tc := range map[string]struct {
+		answered error
+		// landed is whether the append landed, a peer's record above it before the
+		// publisher asks what the subject holds.
+		landed  bool
+		want    statelog.Outcome
+		appends int64
+	}{
+		"nothing landed": {answered: noAnswer, want: statelog.OutcomeApplied, appends: 2},
+		"it landed below a later record": {answered: noAnswer, landed: true,
+			want: statelog.OutcomeApplied, appends: 2},
+		"the broker says it may yet land": {answered: &natsjs.APIError{ErrorCode: 10158},
+			want: statelog.OutcomeUnknown, appends: 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			h := newHarnessFor(t, ledgerless{})
+			subject := probeSubject("a")
+			if _, err := h.write(subject, "op-older", "older"); err != nil {
+				t.Fatalf("the older write: %v", err)
+			}
+			// A NODE THAT HAS APPLIED WHATEVER THE LOG HOLDS, and keeps no anchor
+			// of a subject, as a domain that arbitrates no kind.
+			h.applier.mu.Lock()
+			h.applier.auto = false
+			h.applier.mu.Unlock()
+			h.applier.advance(statelog.Position{Stream: probeStream, Generation: 1, Seq: 1_000})
+			h.rows.pin(subject, statelog.Position{})
+			before := h.appends.appends.Load()
+			if tc.landed {
+				peer := sync.OnceFunc(func() {
+					if _, _, err := h.log.Append(t.Context(), probePrefix+"."+subject.String(), "peer-op", nil,
+						signedByPeer(t, h, probeRecord(statelog.Stamp{Gen: 1, Writer: "node-b"}, subject,
+							statelog.ScopeSet{Paths: []string{subject.String()}}, "peer-op", "peer"))); err != nil {
+						t.Errorf("the peer's write: %v", err)
+					}
+				})
+				h.appends.mu.Lock()
+				h.appends.beforeLastSeq = func() {
+					if h.appends.appends.Load() > before {
+						peer()
+					}
+				}
+				h.appends.mu.Unlock()
+			}
+			h.appends.fail(tc.answered, !tc.landed)
+
+			res, err := h.write(subject, "op-1", "mine")
+			if err != nil || res.Outcome != tc.want {
+				t.Fatalf("the write = (%+v, %v), want %s", res, err, tc.want)
+			}
+			if sent := h.appends.appends.Load() - before; sent != tc.appends {
+				t.Errorf("the write was appended %d times, want %d", sent, tc.appends)
+			}
+			if tc.want != statelog.OutcomeApplied {
+				return
+			}
+			log := statelog.VerifiedLog{Log: h.log, Verifier: testVerifier(t, h.deps.Domain)}
+			_, body, _, found, err := log.At(t.Context(), res.Position.Seq)
+			if err != nil || !found {
+				t.Fatalf("applied at %s, where the log holds nothing: %v", res.Position, err)
+			}
+			if env, err := h.deps.Domain.Envelope(body); err != nil || env.OpID != "op-1" {
+				t.Errorf("applied at %s, which is operation %q's record (%v)", res.Position, env.OpID, err)
+			}
+		})
+	}
+}
+
+// A GATE THAT HOLDS THIS NODE AT ANOTHER OPERATION'S RECORD REFUSES NOTHING FOR A
+// DOMAIN WITH NO LEDGER: its own append may have applied below that record, before
+// the gate, and nothing here can say.
+//
+// Mutation: ask [Publisher.vouches] there too, and the write is refused as one that
+// applied nowhere.
+func TestALedgerlessWriteGatedAtAnothersRecordIsUnknown(t *testing.T) {
+	t.Parallel()
+	h := newHarnessFor(t, ledgerless{})
+	heldAfterALostAnswer(t, h, true, statelog.ReasonEvicted)
+
+	res, err := h.write(probeSubject("a"), "op-1", "mine")
+	if err != nil || res.Outcome != statelog.OutcomeUnknown || res.Position != (statelog.Position{}) {
+		t.Fatalf("the write = (%+v, %v), want unknown with no position", res, err)
 	}
 }
 

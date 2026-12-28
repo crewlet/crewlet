@@ -4,9 +4,9 @@
  * removal leaves something with no model.
  *
  * THE ENGINE DRAWS THE LIST. A dry run with no repoints is refused with every
- * written reference (`references`, by a seat's handle and job, Ask Crewlet's
- * chat or the Advisor's findings), so the page never works out on its own
- * which fields name the model. The one choice fills a move for every one of
+ * written reference (`references`, by a seat's handle and job, a helper's work
+ * or a fleet), so the page never works out on its own which fields name the
+ * model. The one choice fills a move for every one of
  * them; "Choose per seat" opens a row per place for the rare split. Each set
  * of moves is checked by another dry run as it changes, and the removal and
  * every move land as one revision under the entry's own tag (`If-Match`).
@@ -39,13 +39,19 @@ import { removedSecretsWords, SECRETS_PLACE, someFailed } from "~/lib/removedSec
 import { useLifetimeSignal } from "~/lib/useLifetimeSignal.ts";
 import { configGuardedReason } from "~/lib/useWriteAccess.ts";
 import { readEntity, type ConfigWriteOutcome } from "~/protocol/configWrite.ts";
-import { managedSentence, unsettledSentence, type ConfigRefusal } from "~/protocol/configAnswer.ts";
+import {
+  managedSentence,
+  notServingSentence,
+  unsettledSentence,
+  type ConfigRefusal,
+} from "~/protocol/configAnswer.ts";
+import type { Fleet } from "~/protocol/fleets.ts";
 import type { ModelReference } from "~/protocol/models.ts";
 import type { RemovalSecrets } from "~/contract/config.ts";
 import { CATEGORY_OF, SEAT_JOBS, type SeatJob } from "~/lib/modelUses.ts";
 import { modelReferences, removeModel, type Removal } from "../api.ts";
 import type { ModelsData, ModelView } from "../data.ts";
-import { seatName } from "../places.ts";
+import { JOB_WORDS, seatName } from "../places.ts";
 import { modelLabel, modelMark } from "../modelPicker.tsx";
 import { CATEGORY_WORDS, HEALTH } from "../words.ts";
 
@@ -60,8 +66,22 @@ const askCrewlets = (ref: Pick<ModelReference, "at">) => ref.at.assistant === "c
 /** Whether a reference is the Advisor's model, which pointing at nothing leaves its checks with no model. */
 const advisors = (ref: Pick<ModelReference, "at">) => ref.at.advisor === "findings";
 
-/** Whether a reference is a helper's (Ask Crewlet's or the Advisor's), company-wide and no seat's. */
-const helpers = (ref: Pick<ModelReference, "at">) => askCrewlets(ref) || advisors(ref);
+/** Whether a reference is a helper's (Ask Crewlet's, the Advisor's or a check of email), company-wide and no seat's. */
+const helpers = (ref: Pick<ModelReference, "at">) =>
+  askCrewlets(ref) || advisors(ref) || ref.at.email !== undefined;
+
+/** The fleets, by the names a place is said by. */
+type FleetNames = readonly Pick<Fleet, "key" | "name">[];
+
+/** What a place that is no seat's is called in a sentence, or null for a seat's. */
+function placeWords(ref: Pick<ModelReference, "at">, fleets: FleetNames): string | null {
+  const { email, fleet } = ref.at;
+  if (askCrewlets(ref)) return "Ask Crewlet";
+  if (advisors(ref)) return "the Advisor";
+  if (email) return JOB_WORDS[email === "check" ? "email_check" : "email_second_check"];
+  if (fleet) return `the fleet ${fleets.find((f) => f.key === fleet)?.name || fleet}`;
+  return null;
+}
 
 /** One reference's identity, as the choices are keyed. */
 export const refId = (ref: Pick<ModelReference, "at">) =>
@@ -70,12 +90,14 @@ export const refId = (ref: Pick<ModelReference, "at">) =>
     ref.at.job ?? "",
     ref.at.assistant ?? "",
     ref.at.advisor ?? "",
+    ref.at.email ?? "",
+    ref.at.fleet ?? "",
   ]);
 
 /**
  * Whether a place may move to a model: a seat's executor needs a harness that
- * can run one, and Ask Crewlet and the Advisor a model a helper can run on, as
- * the engine says of each (`helper_problem`).
+ * can run one, and a helper a model a helper can run on, as the engine says of
+ * each (`helper_problem`).
  */
 function fits(ref: ModelReference, m: ModelView, removing: string): boolean {
   return (
@@ -296,16 +318,21 @@ export function secretsConsequences(
   return out;
 }
 
+/** What a check of email left with no model becomes, one entry for each. */
+const uncheckedOf = (refs: readonly Pick<ModelReference, "at">[]) =>
+  refs.filter((r) => r.at.email).map((r) => `leave ${placeWords(r, [])} with no model`);
+
 /**
  * What a removal does, as the revision's audit summary: "Remove the model
- * sonnet, move 3 uses to default, and turn Ask Crewlet off".
+ * sonnet, move 3 uses to default, and turn Ask Crewlet off". A fleet it leaves
+ * goes on with its other members, which the removal itself says.
  */
 export function summaryOf(key: string, removal: Removal): string {
   const moves = new Map<string, number>();
   let unset = 0;
   for (const r of removal.repoint) {
     if (r.to) moves.set(r.to, (moves.get(r.to) ?? 0) + 1);
-    else if (!helpers(r)) unset += 1;
+    else if (r.at.seat) unset += 1;
   }
   const sentence = listed([
     `remove the model ${key}`,
@@ -317,36 +344,36 @@ export function summaryOf(key: string, removal: Removal): string {
     ...(removal.repoint.some((r) => advisors(r) && r.to === null)
       ? ["run the Advisor with no model"]
       : []),
+    ...uncheckedOf(removal.repoint.filter((r) => r.to === null)),
   ]);
   return `${sentence.charAt(0).toUpperCase()}${sentence.slice(1)}`;
 }
 
 /** "Used by 9 seats, Ask Crewlet, and the Advisor.": counts and names only for what uses it. */
-export function usedByWords(refs: readonly ModelReference[]): string {
-  const seats = new Set(refs.filter((r) => !helpers(r)).map((r) => r.at.seat ?? "")).size;
+export function usedByWords(refs: readonly ModelReference[], fleets: FleetNames = []): string {
+  const seats = new Set(refs.flatMap((r) => r.at.seat ?? [])).size;
   return `Used by ${listed([
     ...(seats > 0 ? [plural(seats, "seat")] : []),
-    ...(refs.some(askCrewlets) ? ["Ask Crewlet"] : []),
-    ...(refs.some(advisors) ? ["the Advisor"] : []),
+    ...refs.flatMap((r) => placeWords(r, fleets) ?? []),
   ])}.`;
 }
 
 /**
  * Each place's name in the per-seat list: a seat by its name alone, its job
- * added only where the seat runs on the model for more than one, and Ask
- * Crewlet and the Advisor by theirs.
+ * added only where the seat runs on the model for more than one, and a helper
+ * and a fleet by theirs.
  */
 export function placeNames(
   refs: readonly ModelReference[],
   seats: ModelsData["seats"],
+  fleets: FleetNames = [],
 ): Map<string, string> {
   const jobs = new Map<string, number>();
-  for (const r of refs)
-    if (!helpers(r)) jobs.set(r.at.seat ?? "", (jobs.get(r.at.seat ?? "") ?? 0) + 1);
+  for (const { at } of refs) if (at.seat) jobs.set(at.seat, (jobs.get(at.seat) ?? 0) + 1);
   return new Map(
     refs.map((r) => {
-      if (askCrewlets(r)) return [refId(r), "Ask Crewlet"];
-      if (advisors(r)) return [refId(r), "The Advisor"];
+      const own = placeWords(r, fleets);
+      if (own) return [refId(r), `${own.charAt(0).toUpperCase()}${own.slice(1)}`];
       const name = seatName(seats, r.at.seat ?? "");
       const several = (jobs.get(r.at.seat ?? "") ?? 0) > 1 && r.at.job;
       return [refId(r), several ? `${name}, ${jobName(refs, r)}` : name];
@@ -378,28 +405,31 @@ const JOB_DETAIL: Record<SeatJob, string> = {
 
 /**
  * What the removal leaves with no model, as the one thing the person confirms:
- * Ask Crewlet left unset is off, the Advisor runs with no model, and a seat
- * stops only where no model is left for it to fall back on. A seat left unset
- * while the company has another model runs on the company's fallback, so it
- * is no loss to confirm. Null where nothing is left with no model.
+ * Ask Crewlet left unset is off, the Advisor and a check of email run with no
+ * model, a fleet whose only member it was has none, and a seat stops only where
+ * no model is left for it to fall back on. A seat left unset while the company
+ * has another model runs on the company's fallback, so it is no loss to confirm.
+ * Null where nothing is left with no model.
  */
 export function leftWithNoModel(
   refs: readonly ModelReference[],
   choices: Record<string, Choice>,
   removing: string,
   models: readonly ModelView[],
+  fleets: FleetNames = [],
 ): string | null {
   // A PLACE NOT YET CHOSEN is no loss to confirm: it is not left unset yet.
   const left = refs.filter(
     (r) => choices[refId(r)] !== undefined && choices[refId(r)]!.to === null,
   );
   const nothingLeft = !models.some((m) => m.key !== removing);
-  const seats = nothingLeft
-    ? new Set(left.filter((r) => !helpers(r)).map((r) => r.at.seat ?? "")).size
-    : 0;
+  const seats = nothingLeft ? new Set(left.flatMap((r) => r.at.seat ?? [])).size : 0;
+  const emptied = left.filter((r) => r.at.fleet && r.chain.every((k) => k === removing));
   const parts = [
     ...(left.some(askCrewlets) ? ["turn Ask Crewlet off"] : []),
     ...(left.some(advisors) ? ["run the Advisor with no model"] : []),
+    ...uncheckedOf(left),
+    ...emptied.map((r) => `leave ${placeWords(r, fleets)} with no model until one is added`),
     ...(seats > 0 ? [`leave ${plural(seats, "seat")} with no model until one is added`] : []),
   ];
   if (parts.length === 0) return null;
@@ -432,9 +462,10 @@ function refusalWords(
         ? "No company is configured any more, so there is no model to remove."
         : `The configuration changed while this was open, so nothing was stored. Choose again and remove ${key} again.`;
     case "draining":
-      return `This node is draining and stored nothing${refusal.detail ? `: ${refusal.detail}` : "."}`;
     case "starting":
-      return `This node is still starting and stored nothing${refusal.detail ? `: ${refusal.detail}` : "."}`;
+    case "engine_failed":
+    case "engine_stopped":
+      return notServingSentence(refusal);
     case "unavailable":
       // CERTAIN, like a drain's: the engine refused before writing, and a wait clears it.
       return `Nothing was removed${refusal.detail ? `: ${refusal.detail}` : "."} Try again in a moment.`;
@@ -630,12 +661,13 @@ export function RemoveDialog({
   }
 
   const common = useMemo(() => commonTargets(refs, key, models), [refs, key, models]);
-  const names = useMemo(() => placeNames(refs, data.seats), [refs, data.seats]);
+  const fleets = data.fleets?.fleets;
+  const names = useMemo(() => placeNames(refs, data.seats, fleets), [refs, data.seats, fleets]);
   const values = refs.map((ref) => valueOf(choices[refId(ref)]));
   // ONE VALUE WHILE EVERY PLACE SHARES IT; a split made in the list reads as one.
   const shared = values.length > 0 && values.every((v) => v === values[0]) ? values[0] : undefined;
   const unchosen = values.every((v) => v === undefined);
-  const consequence = leftWithNoModel(refs, choices, key, models);
+  const consequence = leftWithNoModel(refs, choices, key, models, fleets);
   const confirmed = consequence === null || agreed === consequence;
   const ready = load.kind === "ready" && check.kind === "valid";
   const consequences: ConsequenceItem[] = [
@@ -699,7 +731,7 @@ export function RemoveDialog({
           ) : (
             <>
               <Text as="p" variant="body">
-                {usedByWords(refs)}
+                {usedByWords(refs, fleets)}
               </Text>
               <FormField
                 label={refs.length === 1 ? "Move it to" : "Move them to"}
@@ -712,7 +744,7 @@ export function RemoveDialog({
                       aria-controls={listId}
                       onClick={() => setEach((open) => !open)}
                     >
-                      {refs.some((r) => !helpers(r)) ? "Choose per seat" : "Choose for each"}
+                      {refs.some((r) => r.at.seat) ? "Choose per seat" : "Choose for each"}
                     </Button>
                   ) : undefined
                 }

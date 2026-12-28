@@ -143,18 +143,18 @@ func TestAWakeAboutAKeysDuplicateNamesItByItsID(t *testing.T) {
 
 	dup := comment("t-2")
 	for _, want := range []string{
-		"**Task:** t-2 comment", "**Key:** ENG-1", "Read **t-2** with `get_work_item`",
+		"**Task:** t-2 comment", "**Key:** ENG-1", "read **t-2** with `get_work_item`",
 	} {
 		if !strings.Contains(dup, want) {
 			t.Errorf("the duplicate's wake does not say %q:\n%s", want, dup)
 		}
 	}
-	if strings.Contains(dup, "Read **ENG-1**") {
+	if strings.Contains(dup, "read **ENG-1**") {
 		t.Errorf("the duplicate's wake sends the seat to ENG-1, which opens the "+
 			"claimant:\n%s", dup)
 	}
 	own := comment("t-1")
-	if !strings.Contains(own, "Read **ENG-1** with `get_work_item`") ||
+	if !strings.Contains(own, "read **ENG-1** with `get_work_item`") ||
 		strings.Contains(own, "**Key:**") {
 		t.Errorf("the claimant's wake does not name it by its own key, or "+
 			"explains a collision it does not have:\n%s", own)

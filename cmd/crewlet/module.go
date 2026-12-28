@@ -1,0 +1,672 @@
+package main
+
+import (
+	"bufio"
+	"cmp"
+	"context"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"os"
+	"slices"
+	"strings"
+	"text/tabwriter"
+	"time"
+
+	"github.com/crewlet/crewlet/internal/api/modulesapi"
+	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/module"
+	moduleasks "github.com/crewlet/crewlet/internal/module/asks"
+	"github.com/crewlet/crewlet/internal/module/pack"
+	"github.com/crewlet/crewlet/internal/module/registry"
+	"github.com/crewlet/crewlet/internal/module/storeindex"
+	"github.com/crewlet/crewlet/internal/words"
+)
+
+// `crewlet module`: writing an integration, and installing one.
+//
+// `pack` and `push` are the author's and reach no node. The others go through a
+// running node, since what a company installed is in its settings, and a file on
+// somebody's laptop means nothing to a fleet until a node has it.
+
+const (
+	registryUserEnv  = "CREWLET_REGISTRY_USER"
+	registryTokenEnv = "CREWLET_REGISTRY_TOKEN"
+	storeKeyEnv      = "CREWLET_STORE_SIGNING_KEY"
+)
+
+const moduleUsage = `crewlet module: integrations from outside the engine
+
+Usage:
+  crewlet module list                      What this company installed
+  crewlet module add NAME                  Install one from the store, or update it
+  crewlet module add ADDRESS[:VERSION]     Install one from a public registry, or update it
+  crewlet module add FILE                  Install one from a package file
+  crewlet module remove NAME               Remove one
+  crewlet module pack DIR [-o FILE]        Write a module's folder as one package file
+  crewlet module push FILE|DIR ADDRESS     Publish a module to a registry, under its version;
+                                           with -check, only say whether it could be
+  crewlet module store DIR [ADDRESS]       Check a store's folder; with an address, sign and publish its list
+
+Flags of list, add and remove:
+  -config PATH   Tier A config of the node to ask (default ./crewlet.yaml)
+  -api URL       The node's API, where this machine holds no config of it
+  -name NAME     add: the name to connect it by, instead of its own
+  -yes           add, remove: don't ask
+
+add prints what the module asks for, and asks before it changes the company's
+settings. The node's token comes from ` + apiTokenEnv + `. push signs in to the
+registry with ` + registryUserEnv + ` and ` + registryTokenEnv + `, and so does store, which
+signs with ` + storeKeyEnv + `.
+`
+
+func runModule(environ config.Source, args []string, stdin io.Reader, stdout, stderr io.Writer) error {
+	sub, rest := splitSubject(args)
+	switch sub {
+	case "list":
+		return moduleList(environ, rest, stdout, stderr)
+	case "add":
+		return moduleAdd(environ, rest, stdin, stdout, stderr)
+	case "remove":
+		return moduleRemove(environ, rest, stdin, stdout, stderr)
+	case "pack":
+		return modulePack(rest, stdout, stderr)
+	case "push":
+		return modulePush(environ, rest, stdout, stderr)
+	case "store":
+		return moduleStore(environ, rest, stdout, stderr)
+	case "", "help":
+		fmt.Fprint(stderr, moduleUsage)
+		return flag.ErrHelp
+	default:
+		fmt.Fprint(stderr, moduleUsage)
+		return fmt.Errorf("unknown module command %q", sub)
+	}
+}
+
+// moduleWait is how long a node may take over a package: to fetch the largest
+// one from its registry, and to keep it.
+const moduleWait = 4 * time.Minute
+
+func moduleList(environ config.Source, args []string, stdout, stderr io.Writer) error {
+	client, err := nodeClientFor(environ, args, "module list", stderr, nil)
+	if err != nil {
+		return err
+	}
+	var installed modulesapi.Installed
+	if err := client.get(context.Background(), "/modules", &installed); err != nil {
+		return err
+	}
+	if len(installed.Modules) == 0 {
+		fmt.Fprintln(stdout, "This company installed no module.")
+		return nil
+	}
+	table := tabwriter.NewWriter(stdout, 0, 4, 2, ' ', 0)
+	fmt.Fprintln(table, "NAME\tVERSION\tTITLE\tFROM")
+	for _, m := range installed.Modules {
+		fmt.Fprintf(table, "%s\t%s\t%s\t%s\n", m.Name, m.Version, m.Title, cmp.Or(m.Source, "a file"))
+	}
+	return table.Flush()
+}
+
+func moduleAdd(environ config.Source, args []string, stdin io.Reader, stdout, stderr io.Writer) error {
+	from, args := splitSubject(args)
+	if from == "" {
+		return errors.New("name a module of the store, a module's address, such as ghcr.io/acme/crewlet-stripe, or its package file")
+	}
+	var name string
+	var yes bool
+	client, err := nodeClientFor(environ, args, "module add "+from, stderr, func(fs *flag.FlagSet) {
+		fs.StringVar(&name, "name", "", "the name to connect it by, instead of its own")
+		fs.BoolVar(&yes, "yes", false, "install it without asking")
+	})
+	if err != nil {
+		return err
+	}
+	ctx := context.Background()
+	offer, err := offered(ctx, client.patiently(moduleWait), from, name)
+	if err != nil {
+		return err
+	}
+	m, was := offer.Module, offer.Installed
+	name = m.Name
+	if was != nil && was.Digest == m.Digest && was.Source == m.Source {
+		fmt.Fprintf(stdout, "%s %s is already installed as %s.\n", m.Title, m.Version, name)
+		return nil
+	}
+	describe(stdout, offer, name)
+	question, summary := fmt.Sprintf("Install %s as %s?", m.Title, name), fmt.Sprintf("Install %s %s", m.Title, m.Version)
+	if was != nil {
+		question = fmt.Sprintf("Change %s from %s to %s?", name, was.Version, m.Version)
+		summary = fmt.Sprintf("Change %s from %s to %s", name, was.Version, m.Version)
+	}
+	// AN UPDATE THAT CAN DO NOTHING NEW was asked for by running this. One
+	// from another place is another publisher's, whatever it asks for, and one
+	// that drops an answer or stops the module until somebody answers is a
+	// decision too.
+	known := was != nil && offer.New.None() && was.Source == m.Source && len(offer.Stale)+len(offer.Needed) == 0
+	if err := agree(stdin, stdout, question, yes || known); err != nil {
+		return err
+	}
+	// NULL REMOVES A KEY in a merge patch, so a file's module doesn't keep the
+	// address of the one it replaces.
+	entry := map[string]any{"source": nil, "version": m.Version, "digest": m.Digest}
+	if m.Source != "" {
+		entry["source"] = m.Source
+	}
+	if err := changeModules(ctx, client, name, entry, offer.Stale, summary); err != nil {
+		return err
+	}
+	fmt.Fprintf(stdout, "%s %s is installed as %s.\n", m.Title, m.Version, name)
+	return nil
+}
+
+// offered has the node look at what from names, a file here, an address, or, as
+// one word, a module of the store, to be installed under the name as, or under
+// its own.
+func offered(ctx context.Context, client *nodeClient, from, as string) (modulesapi.Offer, error) {
+	var offer modulesapi.Offer
+	info, err := os.Stat(from)
+	switch {
+	case !strings.Contains(from, "/") && (err != nil || info.IsDir()):
+		return offer, client.sendKeyed(ctx, http.MethodPost, "/modules/look", "", map[string]string{"name": from, "as": as}, &offer)
+	case err == nil && info.IsDir():
+		return offer, fmt.Errorf("%s is a folder; pack it first with `crewlet module pack %s`", from, from)
+	case err == nil:
+		archive, err := os.ReadFile(from)
+		if err != nil {
+			return offer, err
+		}
+		if _, _, err := pack.Open(archive); err != nil {
+			return offer, fmt.Errorf("%s: %w", from, err)
+		}
+		return offer, client.send(ctx, http.MethodPost, "/modules?"+url.Values{"as": {as}}.Encode(), nil, archive, &offer)
+	}
+	if _, err := registry.ParseReference(from); err != nil {
+		return offer, fmt.Errorf("there is no file %s here, and as an address %w", from, err)
+	}
+	return offer, client.sendKeyed(ctx, http.MethodPost, "/modules/look", "", map[string]string{"address": from, "as": as}, &offer)
+}
+
+func installedAs(ctx context.Context, client *nodeClient, name string) (*modulesapi.Module, error) {
+	var installed modulesapi.Installed
+	if err := client.get(ctx, "/modules", &installed); err != nil {
+		return nil, err
+	}
+	for _, m := range installed.Modules {
+		if m.Name == name {
+			return &m, nil
+		}
+	}
+	return nil, nil
+}
+
+// describe prints the module, and what it asks for that the company has not
+// agreed to yet.
+func describe(w io.Writer, offer modulesapi.Offer, name string) {
+	m, now := offer.Module, offer.New
+	fmt.Fprintf(w, "%s %s: %s\nFrom %s\n%s\n", m.Title, m.Version, m.Summary, cmp.Or(m.Source, "a file"), m.Digest)
+	if offer.Installed != nil && now.None() {
+		fmt.Fprintf(w, "\nIt asks for nothing that %s %s doesn't have already.\n", name, offer.Installed.Version)
+	} else if offer.Installed != nil {
+		fmt.Fprintf(w, "\nBeyond what %s %s has, it asks for:\n", name, offer.Installed.Version)
+	}
+	printAsks(w, now)
+	for _, p := range now.Products {
+		fmt.Fprintf(w, "\nOnce you connect %s (%s)\n", p.Title, p.Name)
+		printAsks(w, p.Asks)
+	}
+	var reworded []string
+	for _, r := range offer.Reworded {
+		reworded = append(reworded, r.Of, "  was: "+strings.Join(r.Was, " / "), "  now: "+strings.Join(r.Now, " / "))
+	}
+	section(w, "Words that changed", reworded)
+	section(w, "It no longer asks for these, whose answers are removed", answers(offer.Stale))
+	section(w, "It doesn't work until somebody fills these in", answers(offer.Needed))
+	fmt.Fprintln(w)
+}
+
+// section prints lines under a title, and nothing where there is none.
+func section(w io.Writer, title string, lines []string) {
+	if len(lines) == 0 {
+		return
+	}
+	fmt.Fprintf(w, "\n%s\n", title)
+	for _, line := range lines {
+		fmt.Fprintf(w, "  %s\n", line)
+	}
+}
+
+// printAsks prints what a module asks for, or one of its products, whose own are not in it.
+func printAsks(w io.Writer, now moduleasks.Asks) {
+	section(w, "Sends requests to", now.Hosts)
+	links := slices.Clone(now.Links)
+	if len(links) > 0 {
+		links = append(links, "Ask Crewlet may work on these sites in a person's browser, once they start it.")
+	}
+	section(w, "Links people to pages at", links)
+	var secrets, trips, writes, reads, checks, parts, events []string
+	for _, s := range now.Secrets {
+		whose := "the company's"
+		if s.Agents {
+			whose = "each agent's own"
+		}
+		secrets = append(secrets, s.Label+", "+whose)
+	}
+	for _, t := range now.Tools {
+		line := t.Name + ": " + t.About
+		if said := t.Asks.Said(); said != "" {
+			line += " " + said
+		}
+		if t.From != "" {
+			line += " Only from the access " + t.From + " up."
+		}
+		if t.Writes {
+			writes = append(writes, line)
+		} else {
+			reads = append(reads, line)
+		}
+	}
+	section(w, "Holds these secrets", secrets)
+	if p := now.People; p != nil {
+		people := []string{p.Label}
+		if p.Mention != "" {
+			people = append(people, "Agents name them there as "+p.Mention)
+		}
+		section(w, "Asks each of your people for", people)
+	}
+	section(w, "Puts in each agent's box", now.Box)
+	section(w, "Signs git in, in each agent's box and as that agent, to", now.Git)
+	section(w, "Connects agents to its own tool servers", now.Servers)
+	if now.Program {
+		section(w, "Runs a program of its own on your nodes", []string{"It sees no files and none of your secrets there, " +
+			"and reaches nothing but the hosts this integration sends requests to."})
+	}
+	if now.Accounts {
+		section(w, "Makes an account for each agent", []string{"It changes what the account may do as you choose for " +
+			"the agent, and turns it off or deletes it with the agent."})
+	}
+	var permissions []string
+	for _, p := range now.Permissions {
+		permissions = append(permissions, p.Label)
+	}
+	section(w, "Gives each agent the ones you choose of", permissions)
+	if now.Ends {
+		section(w, "Ends what an agent signs in with", []string{"When you turn the agent off or paste another, it stops " +
+			"working everywhere. Give each agent one of its own."})
+	}
+	for _, t := range now.Trips {
+		trips = append(trips, t.Label)
+	}
+	section(w, "Sends you there to approve", trips)
+	if len(now.Runs) > 0 {
+		var runs []string
+		for _, r := range now.Runs {
+			runs = append(runs, r.Label)
+		}
+		section(w, "Gives you something to run there", append(runs, "It runs with your own rights there. You see all of it first."))
+	}
+	if slices.Contains(now.Jobs, moduleasks.JobChat) {
+		section(w, "Becomes the company's chat", []string{"Your people and your agents talk with each other there, in place " +
+			"of Crewlet's own chat, and it can show there that an agent works."})
+	}
+	if slices.Contains(now.Jobs, moduleasks.JobChatThread) {
+		section(w, "Reads threads for your agents", []string{"An agent is shown what was said before in a thread it answers in. " +
+			"It takes the program's word for what that was, and who said it."})
+	}
+	if now.Spend != nil {
+		section(w, "Lets agents ask to spend money", []string{"An administrator allows each call that does, within the two caps " +
+			"you set for each account: for one change, and for a day. An account without them spends nothing."})
+	}
+	if slices.Contains(now.Jobs, moduleasks.JobCodeHost) {
+		section(w, "Answers for the company's code", []string{"The engine reads repositories, changes and checks through it, " +
+			"as your agents there. What it says decides whether a merge or a deployment they ask for can go ahead, " +
+			"and the merge is made through it."})
+	}
+	section(w, "Lets agents change things with", writes)
+	section(w, "Lets agents read with", reads)
+	for _, c := range now.Checks {
+		checks = append(checks, c.Name+": "+c.About)
+	}
+	section(w, "Lets plans and watches look at", checks)
+	for _, p := range now.Atlas {
+		parts = append(parts, p.Label+", as "+p.As)
+	}
+	if slices.Contains(now.Jobs, moduleasks.JobCodeFiles) {
+		parts = append(parts, "What the deploy and dependency files of your repositories say, which the engine reads through it")
+	}
+	section(w, "Adds to the company's atlas", parts)
+	section(w, "Says which of these there are the company's own", now.Owns)
+	for _, e := range now.Events {
+		events = append(events, strings.Join(append([]string{e.Did}, e.Told...), ". "))
+	}
+	section(w, "Wakes agents, and tells them", events)
+}
+
+// answers names each answer, and whose it is where one agent gave it.
+func answers(all []modulesapi.Answer) []string {
+	var out []string
+	for _, a := range all {
+		if a.Agent != "" {
+			a.Label += ", of " + a.Agent
+		}
+		out = append(out, a.Label)
+	}
+	return out
+}
+
+// errNotAgreed is a question that was not answered with a yes.
+var errNotAgreed = errors.New("nothing was changed")
+
+// agree asks before a change. No answer is a no: a script says -yes.
+func agree(stdin io.Reader, stdout io.Writer, question string, yes bool) error {
+	if yes {
+		return nil
+	}
+	fmt.Fprintf(stdout, "%s [y/N] ", question)
+	line, err := bufio.NewReader(stdin).ReadString('\n')
+	switch strings.ToLower(strings.TrimSpace(line)) {
+	case "y", "yes":
+		return nil
+	}
+	if errors.Is(err, io.EOF) && line == "" {
+		fmt.Fprintln(stdout)
+		return fmt.Errorf("%w: nobody answered; pass -yes to go ahead without the question", errNotAgreed)
+	}
+	return errNotAgreed
+}
+
+// changeModules changes one entry of the company's modules, nil removing it,
+// and takes the stale answers off in the same change.
+func changeModules(ctx context.Context, client *nodeClient, name string, entry any, stale []modulesapi.Answer, summary string) error {
+	header := http.Header{"X-Summary": {summary}}
+	change := map[string]any{"modules": map[string]any{name: entry}}
+	connections, agents := map[string]any{}, map[string][]modulesapi.Answer{}
+	for _, a := range stale {
+		if a.Agent != "" {
+			agents[a.Agent] = append(agents[a.Agent], a)
+			continue
+		}
+		connection, _ := connections[a.Connection].(map[string]any)
+		if connection == nil {
+			connection = map[string]any{}
+			connections[a.Connection] = connection
+		}
+		if a.Setting == "" { // Its spending caps, which no setting asks for.
+			connection["spend"] = nil
+			continue
+		}
+		settings, _ := connection["settings"].(map[string]any)
+		if settings == nil {
+			settings = map[string]any{}
+			connection["settings"] = settings
+		}
+		settings[a.Setting] = nil
+	}
+	if len(connections) > 0 {
+		change["integrations"] = connections
+	}
+	if len(agents) > 0 {
+		// A PATCH REPLACES A LIST WHOLE, so the agents go back as they were
+		// read, less those answers, and only over the settings they were read
+		// from.
+		reading := *client
+		reading.maxAnswer = maxConfigResponseBytes
+		var document map[string]any
+		read, err := reading.exchange(ctx, http.MethodGet, "/config", nil, nil, &document)
+		if err != nil {
+			return err
+		}
+		header.Set("If-Match", read.Get("ETag"))
+		for _, list := range []string{"roles", "units"} {
+			if withoutAnswers(document[list], agents) {
+				change[list] = document[list]
+			}
+		}
+	}
+	patch, err := json.Marshal(change)
+	if err != nil {
+		return err
+	}
+	return client.patiently(moduleWait).send(ctx, http.MethodPatch, "/config", header, patch, nil)
+}
+
+// withoutAnswers takes each agent's answers out of a list of roles or units,
+// at any depth, and says whether there was one.
+func withoutAnswers(list any, agents map[string][]modulesapi.Answer) (changed bool) {
+	entries, _ := list.([]any)
+	for _, e := range entries {
+		entry, _ := e.(map[string]any)
+		handle, _ := entry["handle"].(string)
+		for _, a := range agents[handle] {
+			connections, _ := entry["integrations"].(map[string]any)
+			connection, _ := connections[a.Connection].(map[string]any)
+			settings, _ := connection["settings"].(map[string]any)
+			_, there := settings[a.Setting]
+			delete(settings, a.Setting)
+			changed = changed || there
+		}
+		for _, inner := range []string{"roles", "children"} {
+			changed = withoutAnswers(entry[inner], agents) || changed
+		}
+	}
+	return changed
+}
+
+func moduleRemove(environ config.Source, args []string, stdin io.Reader, stdout, stderr io.Writer) error {
+	name, args := splitSubject(args)
+	if name == "" {
+		return errors.New("name the module to remove, as `crewlet module list` prints it")
+	}
+	var yes bool
+	client, err := nodeClientFor(environ, args, "module remove "+name, stderr, func(fs *flag.FlagSet) {
+		fs.BoolVar(&yes, "yes", false, "remove it without asking")
+	})
+	if err != nil {
+		return err
+	}
+	ctx := context.Background()
+	m, err := installedAs(ctx, client, name)
+	switch {
+	case err != nil:
+		return err
+	case m == nil:
+		return fmt.Errorf("this company installed no module named %s", name)
+	case len(m.Connections) > 0:
+		return fmt.Errorf("%s is connected as %s; disconnect it first, on the dashboard's Integrations page",
+			m.Title, words.And(m.Connections))
+	}
+	if err := agree(stdin, stdout, fmt.Sprintf("Remove %s %s (%s)?", m.Title, m.Version, name), yes); err != nil {
+		return err
+	}
+	if err := changeModules(ctx, client, name, nil, nil, fmt.Sprintf("Remove %s %s", m.Title, m.Version)); err != nil {
+		return err
+	}
+	fmt.Fprintf(stdout, "%s is removed.\n", m.Title)
+	return nil
+}
+
+// ---- the author's half ---------------------------------------------------- //
+
+// packed is a module's package, from its folder or a file packed before.
+func packed(from string) ([]byte, *module.Definition, error) {
+	info, err := os.Stat(from)
+	if err != nil {
+		return nil, nil, err
+	}
+	var archive []byte
+	if info.IsDir() {
+		var files pack.Files
+		if files, err = pack.Folder(os.DirFS(from)); err == nil {
+			archive, err = pack.Write(files)
+		}
+	} else {
+		archive, err = os.ReadFile(from)
+	}
+	if err != nil {
+		return nil, nil, fmt.Errorf("%s: %w", from, err)
+	}
+	d, _, err := pack.Open(archive)
+	if err != nil {
+		return nil, nil, fmt.Errorf("%s: %w", from, err)
+	}
+	return archive, d, nil
+}
+
+func modulePack(args []string, stdout, stderr io.Writer) error {
+	dir, args := splitSubject(args)
+	fs := flag.NewFlagSet("module pack", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	out := fs.String("o", "", "the file to write (default NAME-VERSION.tar.gz here)")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	dir, given := onePositional(fs, dir)
+	if given != 1 {
+		return errors.New("name the one folder that holds the module's " + pack.Definition)
+	}
+	archive, d, err := packed(dir)
+	if err != nil {
+		return err
+	}
+	to := cmp.Or(*out, d.Name+"-"+d.Version+".tar.gz")
+	if err := os.WriteFile(to, archive, 0o644); err != nil { //nolint:gosec // A package is published as it is.
+		return err
+	}
+	fmt.Fprintf(stdout, "%s: %s %s, %d KB\n%s\n", to, d.Title, d.Version, (len(archive)+1023)>>10, pack.Digest(archive))
+	return nil
+}
+
+func modulePush(environ config.Source, args []string, stdout, stderr io.Writer) error {
+	return pushModule(environ, args, stdout, stderr, registry.New())
+}
+
+// publisher is the registry an author publishes to.
+type publisher interface {
+	Push(ctx context.Context, r registry.Reference, archive []byte, login registry.Login) error
+	Published(ctx context.Context, r registry.Reference, login registry.Login) (string, error)
+}
+
+func pushModule(environ config.Source, args []string, stdout, stderr io.Writer, to publisher) error {
+	from, args := splitSubject(args)
+	address, args := splitSubject(args)
+	fs := flag.NewFlagSet("module push", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	check := fs.Bool("check", false, "say whether this version can be published, and publish nothing")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if from == "" || address == "" || fs.NArg() > 0 {
+		return errors.New("name the module's folder or package file, then the address to publish it at, " +
+			"such as ghcr.io/acme/crewlet-stripe")
+	}
+	archive, d, err := packed(from)
+	if err != nil {
+		return err
+	}
+	r, err := registry.ParseReference(address)
+	if err != nil {
+		return err
+	}
+	// THE MODULE'S OWN VERSION, so an address and what is behind it can't
+	// come to say two.
+	if r.Version != "" && r.Version != d.Version {
+		return fmt.Errorf("the address says version %s and the module %s; leave the address without one", r.Version, d.Version)
+	}
+	r.Version = d.Version
+	user, _ := environ.Lookup(registryUserEnv)
+	token, _ := environ.Lookup(registryTokenEnv)
+	login := registry.Login{User: user, Token: token}
+	ctx, digest := context.Background(), pack.Digest(archive)
+	if *check {
+		there, err := to.Published(ctx, r, login)
+		switch {
+		case err != nil:
+			return err
+		case there != "" && there != digest:
+			return fmt.Errorf("%s: %w", r, registry.ErrPublished)
+		case there == "":
+			fmt.Fprintf(stdout, "%s isn't published yet\n%s\n", r, digest)
+		default:
+			fmt.Fprintf(stdout, "%s is published already\n%s\n", r, digest)
+		}
+		return nil
+	}
+	if err := to.Push(ctx, r, archive, login); err != nil {
+		if token == "" {
+			return fmt.Errorf("%w\n%s is not set; it and %s are how this command signs in", err, registryTokenEnv, registryUserEnv)
+		}
+		return err
+	}
+	fmt.Fprintf(stdout, "%s\n%s\n", r, digest)
+	return fetchable(ctx, to, r)
+}
+
+// fetchable reads back what was just published as a node does, which has no
+// sign-in: a registry may keep a new repository to its owner, who would hear of
+// it from the first company that can't install the module.
+func fetchable(ctx context.Context, from publisher, r registry.Reference) error {
+	switch there, err := from.Published(ctx, r, registry.Login{}); {
+	case err != nil:
+		return fmt.Errorf("it is published, and reading it back as a node does failed: %w", err)
+	case there == "":
+		return fmt.Errorf("it is published, and %s shows it to nobody without a sign-in, so no node can fetch it: "+
+			"make %s public there, then run this again", r.Host, r.Repository)
+	}
+	return nil
+}
+
+// moduleStore builds the signed list of modules a store's folder names. Without
+// an address it only checks the folder, which needs no key: a pull request to a
+// store is checked by somebody who doesn't hold it.
+func moduleStore(environ config.Source, args []string, stdout, stderr io.Writer) error {
+	dir, args := splitSubject(args)
+	address, args := splitSubject(args)
+	fs := flag.NewFlagSet("module store", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if dir == "" || fs.NArg() > 0 {
+		return errors.New("name the folder with one file for each module, and the address to publish the list at")
+	}
+	client := registry.New()
+	index, err := storeindex.Build(context.Background(), os.DirFS(dir), client, time.Now())
+	if err != nil {
+		return err
+	}
+	for _, e := range index.Modules {
+		fmt.Fprintf(stdout, "%s: %s, %d versions, the newest %s\n", e.Name, e.Title, len(e.Versions), e.Versions[0].Version)
+	}
+	if address == "" {
+		return nil
+	}
+	r, err := registry.ParseReference(address)
+	if err != nil {
+		return err
+	}
+	r.Version = cmp.Or(r.Version, storeindex.Tag)
+	written, _ := environ.Lookup(storeKeyEnv)
+	if written == "" {
+		return fmt.Errorf("%s is not set; it holds the store's private key, as openssl genpkey -algorithm ed25519 writes it", storeKeyEnv)
+	}
+	key, err := storeindex.ParseSigningKey([]byte(written))
+	if err != nil {
+		return fmt.Errorf("%s: %w", storeKeyEnv, err)
+	}
+	file, err := storeindex.Seal(index, key)
+	if err != nil {
+		return err
+	}
+	user, _ := environ.Lookup(registryUserEnv)
+	token, _ := environ.Lookup(registryTokenEnv)
+	if err := client.Replace(context.Background(), r, file, registry.Login{User: user, Token: token}); err != nil {
+		return err
+	}
+	fmt.Fprintf(stdout, "%s lists %d modules\n", r, len(index.Modules))
+	return fetchable(context.Background(), client, r)
+}

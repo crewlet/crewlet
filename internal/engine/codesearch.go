@@ -78,11 +78,15 @@ func (e *Engine) CodeSearch(ctx context.Context, q codesearch.Query) (codesearch
 // node with no broker, hands it to this node's own answerer.
 func (e *Engine) askCodeSearch(ctx context.Context, request []byte, each func([]byte) bool) error {
 	if e.backends != nil && e.backends.Queue != nil {
-		return e.backends.Queue.AskEach(ctx, topics.CodeSearch, request, each)
+		err := e.backends.Queue.AskEach(ctx, topics.CodeSearch, request, each)
+		if errors.Is(err, queue.ErrNobodyServes) {
+			return nil // As no answerer is below.
+		}
+		return err
 	}
 	srv := e.codeSearchLocal.Load()
 	if srv == nil {
-		// NO ANSWERER IS NO ANSWER, as a scatter nobody serves is: every
+		// NO ANSWERER IS NO ANSWER: every
 		// repository is named in the coverage as unanswered.
 		return nil
 	}

@@ -52,6 +52,7 @@ import { changeLive, changePath, isRepoName, parseChangeRef, shortOID } from "~/
 import { plural } from "~/lib/format.ts";
 import { useAct } from "~/lib/useAct.ts";
 import { useCodeQuery } from "~/lib/useCodeQuery.ts";
+import { WORKLET_ITEM_BACKEND } from "~/lib/work.ts";
 import type {
   CodeCommitAnswer,
   CodeCompareFacts,
@@ -331,14 +332,13 @@ function branchOf(answer: CodeComparisonAnswer, param: "base" | "head"): string 
 }
 
 /**
- * The work item the push that introduced a commit was charged to, as
- * `code_open_change` takes one (`<backend>:<id>`, the tracker's own key as the
- * id), or "" for a push charged to none.
+ * The task the push that introduced a commit was charged to, by its key, or "".
+ * Another tracker's item is left for the reader to name: a push says its key, and
+ * `code_open_change` takes its id, so its key would name an item nothing else does.
  */
 function workItemOf(tip: CodeCommitAnswer | null): string {
   const run = tip?.push?.run ?? tip?.pushed_by?.principal.run;
-  if (!run?.work_key) return "";
-  return run.work_backend ? `${run.work_backend}:${run.work_key}` : run.work_key;
+  return run?.work_backend === WORKLET_ITEM_BACKEND ? (run.work_key ?? "") : "";
 }
 
 /**

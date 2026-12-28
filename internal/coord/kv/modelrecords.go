@@ -40,6 +40,9 @@ type entryClass[T any] struct {
 	// register's leader stamped it ([coord.Stored]); nil for a class that
 	// keeps none.
 	took func(v T, at coord.Stored[coord.InPositions]) T
+	// stands is a class whose record says something by being there: one this build can't read
+	// is answered with whatever of it could be, where any other class raises.
+	stands bool
 }
 
 var (
@@ -89,7 +92,7 @@ func (c entryClass[T]) encode(entry string, v T) ([]byte, error) {
 
 func (c entryClass[T]) decode(entry string, kve jetstream.KeyValueEntry) (T, error) {
 	var v T
-	if err := json.Unmarshal(kve.Value(), &v); err != nil {
+	if err := json.Unmarshal(kve.Value(), &v); err != nil && !c.stands {
 		return v, unavailable(fmt.Sprintf("decode %s record of %s", c.name, entry), err)
 	}
 	v = c.stored(v, entry, kve.Revision())
@@ -101,11 +104,19 @@ func (c entryClass[T]) decode(entry string, kve jetstream.KeyValueEntry) (T, err
 
 // read reads one entry's record from the stream leader.
 func (c entryClass[T]) read(ctx context.Context, f *FleetStore, entry string) (T, bool, error) {
+	return c.readBy(ctx, f, entry, getLatest)
+}
+
+// keyRead is a way to read a key's live value, as [getLatest] is.
+type keyRead func(ctx context.Context, js jetstream.JetStream, kv jetstream.KeyValue, key string) (jetstream.KeyValueEntry, error)
+
+// readBy is [entryClass.read] with get as the way to read the key.
+func (c entryClass[T]) readBy(ctx context.Context, f *FleetStore, entry string, get keyRead) (T, bool, error) {
 	var zero T
 	if entry == "" {
 		return zero, false, fmt.Errorf("coord/kv: %s need an entry key", c.name)
 	}
-	kve, err := f.get(ctx, f.positions, c.key(entry))
+	kve, err := get(ctx, f.js, f.positions, c.key(entry))
 	switch {
 	case errors.Is(err, jetstream.ErrKeyNotFound):
 		return zero, false, nil

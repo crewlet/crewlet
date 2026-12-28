@@ -82,6 +82,15 @@ test("a gesture applied on every log renders as the confirmation", () => {
   expect(screen.getByText(/CREWLET_PAGES_LOG 4410/)).toBeTruthy();
 });
 
+// WHAT AN EVICTION GIVES UP IS SAID on the log it was read from, in the engine's words.
+// So is as of when that is known. Mutation: leave either sentence out.
+test("an eviction names what the node had read and the log doesn't hold", () => {
+  render(<GateOutcome result={answer("gives_up")} evict />);
+  expect(screen.getByRole("status").className).toContain("success");
+  expect(screen.getByText(/node-4 had read CREWLET_PAGES_LOG up to record 4633/)).toBeTruthy();
+  expect(screen.getByText(/is known by its report of 2026-09-21T12:00:05Z/)).toBeTruthy();
+});
+
 // `pending` IS DURABLE AND UNRESOLVED: not success, not a failure, and never
 // something to retry, because a fresh gesture appends a second record.
 test("a gesture pending on a log is not rendered as success and says not to retry", () => {
@@ -313,6 +322,7 @@ test("a refused eviction offers force, and a forced gesture's finish carries it"
   // THE ENGINE'S SENTENCE, WHICH NAMES NO FLAG.
   expect(screen.getByText(String(refusal.body.hint))).toBeTruthy();
   expect(screen.queryByText(/-force/)).toBeNull();
+  expect(screen.getByText("Wait until it shows as not live, then evict again.")).toBeTruthy();
 
   fireEvent.click(screen.getByRole("checkbox", { name: "Force the eviction" }));
   const force = screen.getByRole("button", { name: "Force eviction" });
@@ -404,7 +414,7 @@ test("a gesture refused in a capacity window says it waits on the window", async
     expect(
       screen.getByText(`Wait for normal mode, then ${evict ? "evict" : "readmit"} it again.`),
     ).toBeTruthy();
-    expect(screen.queryByText(/stops showing live/)).toBeNull();
+    expect(screen.queryByText(/shows as not live/)).toBeNull();
     expect(screen.queryByText(/Wait for it to catch up/)).toBeNull();
     cleanup();
   }

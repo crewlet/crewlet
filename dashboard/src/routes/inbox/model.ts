@@ -65,6 +65,7 @@ import {
 } from "~/lib/work.ts";
 import { PERIOD_ADJECTIVE } from "~/lib/budget.ts";
 import { runAskTexts } from "~/lib/runs.ts";
+import { answersLine, chosenOf } from "~/lib/runQuestions.ts";
 import { conditionKey, type Attention } from "~/lib/attention.ts";
 import {
   INBOX_ITEM_KINDS,
@@ -97,6 +98,8 @@ import type {
   InboxAnswer,
   InboxNotice,
   InboxPosition,
+  RunAskedQuestion,
+  RunQuestionAnswer,
   WorkAskRow,
   WorkHoldingAgents,
   WorkInboxNotice,
@@ -565,12 +568,13 @@ export function rowName(row: InboxRow, who: Who | null): string {
 }
 
 /**
- * The work item a row is on, or null, to ADDRESS it ([itemAddress]): a key
- * another task claimed first opens that task, so a row about the task that did
- * not claim it links, threads and replies by its id. The engine says so on
- * every row that carries a key it may not own (`key_collision`,
- * `subject_key_collision`); a turn's reference carries no flag, so a native
- * task a turn was on is addressed by its id ([turnItem]).
+ * The task a row is on, or null, to ADDRESS it ([itemAddress]): a key another
+ * task claimed first opens that task, so a row about the task that did not claim
+ * it links, threads and replies by its id. The engine says so on every row that
+ * carries a key it may not own (`key_collision`, `subject_key_collision`); a
+ * turn's reference carries no flag, so a task a turn was on is addressed by its
+ * id, and another tracker's item is none to address ([turnItem]): the row says
+ * its key ([rowKey]).
  */
 export function rowItem(row: InboxRow): ItemRef | null {
   switch (row.kind) {
@@ -578,24 +582,18 @@ export function rowItem(row: InboxRow): ItemRef | null {
       switch (row.subject.kind) {
         case "ask":
           return row.subject.ask;
-        case "run": {
-          const ref = row.subject.run.work_item;
-          return ref ? turnItem(ref) : null;
-        }
+        case "run":
+          return turnItem(row.subject.run.work_item);
         case "seat": {
           const r = row.subject.seat.row;
-          const ref = turnOf(r)?.work_item ?? callOf(r)?.work_item;
-          return ref ? turnItem(ref) : null;
+          return turnItem(turnOf(r)?.work_item ?? callOf(r)?.work_item);
         }
       }
       break;
     case "condition":
       return null;
-    case "answered": {
-      if (!("run" in row.answered)) return row.answered.ask;
-      const ref = row.answered.run.work_item;
-      return ref ? turnItem(ref) : null;
-    }
+    case "answered":
+      return "run" in row.answered ? turnItem(row.answered.run.work_item) : row.answered.ask;
     case "notice": {
       const item = noticeItem(row.notice);
       return item.id || item.key ? item : null;
@@ -603,18 +601,12 @@ export function rowItem(row: InboxRow): ItemRef | null {
     case "change":
       // THE WORK ITEM THE CHANGE IMPLEMENTS is the row's task, as a turn's is
       // a run's: the intent the change serves, one click from the card.
-      return changeItem(row.notice);
+      return turnItem(row.notice.change?.work_item);
     case "artifact":
       // ABOUT AN ARTIFACT, NEVER A TASK: its card opens the thread instead.
       return null;
   }
   return null;
-}
-
-/** The work item a code notice's change implements, to address it, or null. */
-function changeItem(notice: CodeInboxNotice): ItemRef | null {
-  const work = notice.change?.work_item;
-  return work ? turnItem({ ...work, project: work.project ?? "" }) : null;
 }
 
 /** The work item a row is on, by the key a reader reads, or "". */
@@ -760,7 +752,7 @@ export function changeCard(notice: CodeInboxNotice): ChangeCard {
   return {
     named,
     why: codeReasonPhrase(notice.reason, "short"),
-    item: changeItem(notice),
+    item: turnItem(change?.work_item),
     itemKey: change?.work_item?.key ?? "",
     intent: body && change?.body_cut ? `${body}…` : body,
     findings: findingCounts(change?.agent_findings),
@@ -1402,6 +1394,9 @@ export function answerWords(
     if (a.withdrawn?.replaced_by) words.replaced = a.withdrawn.replaced_by;
     return words;
   }
+  if ("run" in answered && answered.run.questions && answered.answers) {
+    return questionsWords(who, answered.run.questions, answered.answers);
+  }
   const decision = "run" in answered ? answered.run.decision : answered.ask.decision;
   const option = a.choice ? decision?.options.find((o) => o.id === a.choice) : undefined;
   if (option) {
@@ -1415,6 +1410,36 @@ export function answerWords(
     };
   }
   return { who, verb: "replied", said: a.body, note: "", kind: "reply", recommended: false };
+}
+
+/**
+ * What an executor's questions were answered with: of several, what was chosen of
+ * each or said, in a line; of one alone, every option chosen and the words beside
+ * them, as a decision's one choice is said.
+ */
+export function questionsWords(
+  who: string,
+  questions: readonly RunAskedQuestion[],
+  answers: readonly RunQuestionAnswer[],
+): AnswerWords {
+  const [first] = questions;
+  if (!first || questions.length > 1) {
+    const said = answersLine(questions, answers);
+    return { who, verb: "answered", said, note: "", kind: "choice", recommended: false };
+  }
+  const chosen = chosenOf(first, answers[0]);
+  const words = answers[0]?.words ?? "";
+  if (chosen.length === 0) {
+    return { who, verb: "replied", said: words, note: "", kind: "reply", recommended: false };
+  }
+  return {
+    who,
+    verb: "chose",
+    said: chosen.map((o) => o.label).join(", "),
+    note: words,
+    kind: "choice",
+    recommended: chosen.every((o) => o.recommended),
+  };
 }
 
 /**
@@ -1450,9 +1475,9 @@ export function followThrough(
   const f = answered.followed_up;
   if (f) return { state: "acted", at: f.at };
   if (!seat) return null;
-  // ANY OF ITS TURNS ON THE ASKED ITEM: a seat may run several at once.
+  // ANY OF ITS TURNS ON THE ASKED TASK: a seat may run several at once.
   const acting = turnsOf(seat).find((t) => {
-    const on = t.work_item;
+    const on = turnItem(t.work_item);
     return (
       !!on &&
       (on.id === answered.ask.id || (!answered.ask.key_collision && on.key === answered.ask.key))

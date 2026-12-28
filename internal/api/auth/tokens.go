@@ -195,7 +195,8 @@ func (g *Guard) machinePrincipal(ctx context.Context, id string, row credential.
 		// and a token minted on somebody's account could file, edit and
 		// close their work with no row saying a token was used. The
 		// author stays the owner; the operator column names the token.
-		Via: iam.MachineTokenName(id),
+		Via:  iam.MachineTokenName(id),
+		AsOf: iam.RowsAt{Position: row.Applied, Log: row.AppliedOn},
 	}
 	// STEPPED UP BY CONSTRUCTION, as every non-interactive credential is.
 	//

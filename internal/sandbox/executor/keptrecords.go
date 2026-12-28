@@ -25,15 +25,16 @@ type keptRecord struct {
 func keptRecords(p Paths) []keptRecord {
 	files := []string{
 		// Held home files, put back by the clear ([putBackHome]).
-		p.ClaudeHomeInstructions(), p.CodexHomeConfig(), p.CodexHomeInstructions(), p.CopilotHeldInstructions(),
-		p.CopilotHeldSettings(), p.GrokConfigBox(), p.GrokHomeInstructions(), p.KimiHomeMCPConfig(),
-		p.KimiHomeInstructions(), p.MuseHeldSettings(), p.MuseHomeRules(), p.PiHomeInstructions(),
-		p.QwenHomeInstructions(),
+		p.CodexHomeConfig(),
+		p.CopilotHeldSettings(), p.GrokConfigBox(), p.KimiHomeMCPConfig(),
+		p.MuseHeldSettings(),
+		// What the run wrote in its start directory ([startRules.release]).
+		p.MuseStartSum(),
 		// What a run added to the home, taken out by name ([homeKeeper]).
 		p.ClaudeRepoSkills(), p.CodexRepoSkills(),
 		p.CopilotRepoSkills(), p.GrokCheckoutCopied(), p.HermesCheckoutSkillsCopied(), p.KimiCheckoutSkillsCopied(),
 		p.MuseCheckoutCopied(), p.QwenCheckoutSkills(), p.QwenPlaced(),
-		p.CopilotTrustAdded(),
+		p.ClaudeTrustAdded(), p.CopilotTrustAdded(),
 		// What stood where a run wrote its skills, each a held file ([releaseRunSkills]).
 		p.CodexSkillHeld("*"), p.GrokSkillHeld("*"), p.HermesSkillHeld("*"), p.MuseSkillHeld("*"),
 		// The sessions the box holds, the database its last OpenCode run used,
@@ -44,6 +45,7 @@ func keptRecords(p Paths) []keptRecord {
 		p.SessionDigests(), p.OpenCodeDatabase(), p.HermesSessions(), p.HermesPolicy("*"), p.HermesSearchedHeld(),
 		p.HermesLastWord(), // what a save dropped
 		p.CredentialDocument(), p.memoryStated("*"), p.memoryCheckouts("*"),
+		p.memoryLaunchLast(), // for the revert of a box whose launch failed ([setAsideRecord])
 		// The debug logs the clear could not reach ([qwenDebuggedGone]).
 		p.QwenDebugged(),
 	}
@@ -54,14 +56,15 @@ func keptRecords(p Paths) []keptRecord {
 			files = append(files, f+record)
 		}
 	}
-	out := make([]keptRecord, 0, len(files)+4)
+	out := make([]keptRecord, 0, len(files)+5)
 	for _, f := range files {
 		out = append(out, keptRecord{at: f})
 	}
-	// The box's own Hermes home; a link there is the next script's to make
-	// again ([hermesOwnHome]).
+	// The box's own Hermes home and Claude Code's; a link there is the next
+	// script's to make again ([hermesOwnHome], [claudeHome]).
 	return append(out, keptRecord{at: p.memorySetupCopy(), dir: true}, keptRecord{at: p.BinDir(), dir: true},
-		keptRecord{at: p.OpenCodeData(), dir: true}, keptRecord{at: p.HermesRunHome(), dir: true})
+		keptRecord{at: p.OpenCodeData(), dir: true}, keptRecord{at: p.HermesRunHome(), dir: true},
+		keptRecord{at: p.ClaudeRunConfig(), dir: true})
 }
 
 // keptInShape is the shell, run by the clear once its put-backs and mends have

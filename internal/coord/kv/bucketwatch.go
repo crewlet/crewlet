@@ -24,6 +24,7 @@ import (
 	"github.com/nats-io/nats.go/jetstream"
 
 	"github.com/crewlet/crewlet/internal/jsapi"
+	"github.com/crewlet/crewlet/internal/jsprovision"
 )
 
 // headerWatcher is a bucket that watches its keys' headers alone, never
@@ -45,8 +46,8 @@ func (b settledBucket) Watch(ctx context.Context, keys string, opts ...jetstream
 	return b.watch(ctx, []string{keys}, fromLast, b.quiet(keys))
 }
 
-// askTerm is [settledBucket.ask] ([askTermer]).
-func (b settledBucket) askTerm() time.Duration { return b.ask }
+// askTerm is how long one metadata write on the bucket's stream waits ([askTermer]).
+func (b settledBucket) askTerm() time.Duration { return b.timing.AskTerm }
 
 // updateWatcher is a bucket that watches its keys' writes from now on, none
 // of what they hold already: what a lease watch reads ([Store.WatchLive]).
@@ -135,8 +136,11 @@ const (
 // client's does.
 //
 // ctx IS THE WATCH'S LIFE: the client unsubscribes once it ends (nats.go js.go
-// subscribe). The consumer's create waits ctx's deadline, or, with none, the
-// push context's wait: a metadata write's ask term ([settledBucket.ask]).
+// subscribe). Its consumer is asked for by [jsprovision.MakeOwn], so one lost
+// with a member that left costs a read's term, and one a loaded member is still
+// making has a metadata write's. It says whose it is ([jsapi.API.OwnConsumer]);
+// one the client makes in place of a lost one does not, and goes as the client
+// removes it or the broker reaps it.
 func (b settledBucket) watch(ctx context.Context, keys []string, from watchFrom,
 	beat time.Duration) (jetstream.KeyWatcher, error) {
 
@@ -144,12 +148,37 @@ func (b settledBucket) watch(ctx context.Context, keys []string, from watchFrom,
 	if err != nil {
 		return nil, err
 	}
-	push, err := api.Push(b.js.Conn(), b.ask)
+	push, err := api.Push(b.js.Conn(), b.askTerm())
 	if err != nil {
 		return nil, err
 	}
+	w, err := jsprovision.MakeOwn(ctx, b.timing, func(ask context.Context, id string) (*bucketWatcher, error) {
+		return b.subscribe(ctx, ask, push, api.OwnConsumer("bucket", id), keys, from, beat)
+	}, func(id string, w *bucketWatcher) {
+		if w != nil {
+			_ = w.Stop()
+			return
+		}
+		api.DiscardNamed(b.js.Conn(), bucketStream(b), api.OwnConsumer("bucket", id))
+	})
+	if err != nil {
+		return nil, err
+	}
+	return w, nil
+}
+
+// subscribe is one ask of [settledBucket.watch]: a watcher of the consumer it
+// makes as name, living as long as ctx, and given up with ask where nobody had
+// answered for its consumer by then. The watcher's LIFE is a context of its
+// own, the one way it ends: the client removes the consumer once it is over,
+// and a subscription the client closed ends it.
+func (b settledBucket) subscribe(ctx, ask context.Context, push nats.JetStreamContext, name string,
+	keys []string, from watchFrom, beat time.Duration) (*bucketWatcher, error) {
+
+	life, end := context.WithCancel(ctx)
+	answered := context.AfterFunc(ask, end)
 	opts := []nats.SubOpt{nats.BindStream(bucketStream(b)), nats.OrderedConsumer(),
-		nats.Context(ctx), nats.IdleHeartbeat(beat)}
+		nats.ConsumerName(name), nats.Context(life), nats.IdleHeartbeat(beat)}
 	switch from {
 	case fromNow:
 		opts = append(opts, nats.DeliverNew())
@@ -159,7 +188,8 @@ func (b settledBucket) watch(ctx context.Context, keys []string, from watchFrom,
 		opts = append(opts, nats.DeliverLastPerSubject())
 	}
 	w := &bucketWatcher{bucket: b.Bucket(), pre: bucketSubjects(b),
-		updates: make(chan jetstream.KeyValueEntry, watchBuffer)}
+		updates: make(chan jetstream.KeyValueEntry, watchBuffer), end: end, over: life.Done()}
+	context.AfterFunc(life, w.finish)
 	// One filter is the subscription's subject; several are the consumer's
 	// filters, which the client takes only bound to the stream with none.
 	subject := w.pre + keys[0]
@@ -174,16 +204,18 @@ func (b settledBucket) watch(ctx context.Context, keys []string, from watchFrom,
 	// counted against it before it is.
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	//metaterm:bound the push context's wait, the bucket's ask term (jsapi.API.Push), or ctx's deadline
+	//metaterm:bound asked by watch, through jsprovision.MakeOwn, within the bucket's ask term
 	sub, err := push.Subscribe(subject, w.deliver, opts...)
+	if errors.Is(err, nats.ErrJetStreamNotEnabled) {
+		// WHAT THIS CLIENT MAKES OF A REQUEST NOBODY WAS THERE TO HEAR (nats.go
+		// jsm.go upsertConsumer), which is asked again as silence is.
+		err = fmt.Errorf("%w: %w", nats.ErrNoResponders, err)
+	}
 	if err != nil {
+		end()
 		return nil, err
 	}
-	sub.SetClosedHandler(func(string) {
-		w.mu.Lock()
-		defer w.mu.Unlock()
-		close(w.updates)
-	})
+	sub.SetClosedHandler(func(string) { end() })
 	if from == fromNow {
 		w.initDone = true
 	} else if pending, known := sub.InitialConsumerPending(); known == nil {
@@ -195,6 +227,9 @@ func (b settledBucket) watch(ctx context.Context, keys []string, from watchFrom,
 		}
 	}
 	w.sub = sub
+	if !answered() {
+		return nil, ask.Err()
+	}
 	return w, nil
 }
 
@@ -207,8 +242,11 @@ type bucketWatcher struct {
 	bucket, pre string
 	updates     chan jetstream.KeyValueEntry
 	sub         *nats.Subscription
+	end         context.CancelFunc // ends the watcher's life
+	over        <-chan struct{}    // closed once that ended
 
 	mu          sync.Mutex
+	finished    bool // updates is closed
 	initDone    bool
 	initPending uint64
 	received    uint64
@@ -217,8 +255,22 @@ type bucketWatcher struct {
 // Updates is the watcher's entries; a nil one ends the first answer.
 func (w *bucketWatcher) Updates() <-chan jetstream.KeyValueEntry { return w.updates }
 
-// Stop ends the watcher's consumer, closing its updates.
-func (w *bucketWatcher) Stop() error { return w.sub.Unsubscribe() }
+// Stop ends the watcher, closing its updates, and WAITS FOR NOTHING: the client
+// removes the consumer on a goroutine of its own, and the broker one nobody has
+// listened to for five seconds. Waited for, a removal lost with a broker member
+// that left held a listing that had its answer for fifteen seconds more.
+func (w *bucketWatcher) Stop() error {
+	w.end()
+	return nil
+}
+
+// finish closes the watcher's updates, its life over.
+func (w *bucketWatcher) finish() {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.finished = true
+	close(w.updates)
+}
 
 // deliver hands one delivery on as the client's watcher would: its key off
 // the subject, its revision, instant and how many follow off its metadata.
@@ -233,15 +285,28 @@ func (w *bucketWatcher) deliver(m *nats.Msg) {
 	}
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	w.updates <- watchedEntry{leaderEntry: leaderEntry{bucket: w.bucket, key: key, value: m.Data,
+	if w.finished {
+		return
+	}
+	w.hand(watchedEntry{leaderEntry: leaderEntry{bucket: w.bucket, key: key, value: m.Data,
 		revision: meta.Sequence.Stream, created: meta.Timestamp, op: operationOfHeader(m.Header),
-		header: m.Header}, delta: meta.NumPending}
+		header: m.Header}, delta: meta.NumPending})
 	if !w.initDone {
 		w.received++
 		if w.received >= w.initPending || meta.NumPending == 0 {
 			w.initDone = true
-			w.updates <- nil
+			w.hand(nil)
 		}
+	}
+}
+
+// hand waits for the watcher's reader to have room for e, or for the watch to
+// end: a reader that gave up partway reads no more, and a delivery still waiting
+// for it would keep the client's goroutine and the whole buffer for good.
+func (w *bucketWatcher) hand(e jetstream.KeyValueEntry) {
+	select {
+	case w.updates <- e:
+	case <-w.over:
 	}
 }
 

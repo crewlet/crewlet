@@ -59,9 +59,8 @@ has the mechanism):
   ended (where that turn's end said it went on past the session, up to the instant
   the session was kept, with what it did after and how it ended told below, and
   where the turn was then lost; for a lost turn whose end said nothing of going
-  on, through it, the session perhaps not holding the last of what it did); a new
-  message has woken it; what it read above may be stale; skills it loaded were
-  set up anew, so its
+  on, through it, the session perhaps not holding the last of what it did); what
+  it read above may be stale; skills it loaded were set up anew, so its
   [skill guard](tool-skills.md#session-scope--why-per-phase-not-per-turn) starts
   empty.
 - **Which box it is in.** Where the base's turn left its box kept on this node,
@@ -80,8 +79,7 @@ has the mechanism):
 
 A schedule's conversation is told all three in its own words: the block is
 `## How this schedule's earlier fires ended`, and the lead
-`## A new fire of this schedule begins here`, saying the session above is the
-last fire's and the schedule firing again, not a message, woke it
+`## A new fire of this schedule begins here`
 ([Schedules](#schedules)).
 
 **No reply text.** The turn's own reply is in the session that continues it; a
@@ -182,7 +180,7 @@ older session instead, which ends before that work."
 | `context_exhausted` | no | the session ran out of its model's context, and is [retired](#a-session-that-ran-out-of-context-is-retired) |
 | `request_refused` | no | the model's provider refused the request the session makes, and it is [retired](#a-session-its-provider-refuses-is-retired-too) |
 | `resume_refused` | no | the harness refused to resume the session before any model request, or [read nothing of it](#a-session-its-harness-reads-as-empty), and it is [retired](#a-session-its-harness-will-not-resume-is-retired-too) |
-| `resume_unstarted` | no | two runs in a row could not start in the session, and the model of one in a fresh session answered, so it is [retired](#a-session-no-run-starts-in) |
+| `resume_unstarted` | no | no run could start in the session, and the model of one in a fresh session answered, so it is [retired](#a-session-no-run-starts-in) |
 | `roots_withheld` | no | the run's script refused to resume the session because its resume would load a repository's config its start does not, and started a session of its own ([Antigravity CLI](code-sandbox.md#antigravity-cli)) |
 | `history_too_large` | no | the run's script refused to resume the session because its history is past what its harness loads on a resume, and started a session of its own ([Hermes Agent](code-sandbox.md#hermes-agent)) |
 | `harness_changed` | no | the member the launch picked runs another harness: a session is continued only by the harness that wrote it |
@@ -423,6 +421,11 @@ or another node reads it:
 - **The second in a row is carried on at once, in a fresh session**, once, told
   that the earlier session could not be opened and handed the conversation's
   history. The session is set aside, not retired.
+- **One refused for what a person can undo counts as both.** Hermes Agent does not
+  go on in a session begun with a key written in its configuration once that key
+  was replaced there ([Hermes Agent](code-sandbox.md#hermes-agent)). So the round
+  is carried on at once, and a mistyped key costs no conversation: put back before
+  a fresh run was answered, it opens the session again.
 - **What the fresh run does decides**, where it runs under the same
   `providers.llm` entry. Its model answers: the session was at fault, and it is
   retired, its loss `resume_unstarted`. It ends as the two did: the session was
@@ -432,12 +435,15 @@ or another node reads it:
 **Only a run that never began its turn counts.** Its harness exited on a failure
 of its own, and its stream shows no turn begun and no model request. A turn begun
 and not answered, as an outage, a spent quota or a refused key ends, neither
-counts nor clears the count. Nor does a run whose stream this build cannot read,
-one that called one of the seat's tools, one killed from outside, or one that
-ended on a cause its harness or the engine names. Nor does one that Crewlet's own
-script ended before it asked the harness for the session, as where the box's home
-could not be prepared or a file not be written. So a wrong key, an outage or a full
-disk never costs a conversation.
+counts nor clears the count. A run that ended on words of its harness's own
+counts only where it is known that no request was sent, which Hermes Agent's
+runs say; those words are then why it failed, and never its answer. Nor does a
+run whose stream this build cannot read, one that called one of the seat's
+tools, one killed from outside, or one that ended on a cause its harness or the
+engine names. Nor does one that Crewlet's own script ended before it asked the
+harness for the session, as where the box's home could not be prepared or a file
+not be written. So a wrong key, an outage or a full disk never costs a
+conversation.
 
 **A fresh run's session is kept only if its model answered**: the run succeeded,
 wrote tokens, or its stream shows the model's own words or a tool call, the

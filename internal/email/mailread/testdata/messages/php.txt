@@ -1,0 +1,30 @@
+⟦subject⟧ Bestellung 1078 (Größe M, 2 Stück)
+
+⟦text⟧
+Neue Bestellung
+
+Es gibt eine neue Bestellung im Shop.
+
+Nummer | 1078
+Größe | M
+Preis | 49,90 €
+
+Kommentar:
+Bitte an die Tür stellen & klingeln.
+Danke!
+
+Zur Bestellung ⟦link 1: http://shop.example.com/admin/order.php?id=1078&s=1⟧
+
+=====
+{
+  "header": {
+    "message_id": "20261204210109.2B1F41C0A7@web12.example.com",
+    "date": "2026-12-04T21:01:09Z",
+    "subject": "Bestellung 1078 (Größe M, 2 Stück)",
+    "to": [
+      {
+        "address": "orders@agents.example.com"
+      }
+    ]
+  }
+}

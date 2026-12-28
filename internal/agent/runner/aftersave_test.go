@@ -138,7 +138,7 @@ func TestACallInFlightAtTheReadIsToldWhateverTheDroppedMiddle(t *testing.T) {
 			t.Errorf("the continuation is not told %q:\n%s", want, brief)
 		}
 	}
-	if strings.Contains(brief, "slack_post") || strings.Contains(brief, "further call") {
+	if strings.Contains(brief, "slack_post") || strings.Contains(brief, "counted only in the tally") {
 		t.Errorf("the continuation is told a call its session holds, or calls dropped after its save, where "+
 			"none were:\n%s", brief)
 	}
@@ -187,18 +187,18 @@ func TestAContinuationCountsTheDroppedCallsMadeAfterItsSave(t *testing.T) {
 		holds   string
 	}{
 		"saved part way through the dropped middle": {through: 150,
-			dropped: "(+50 further calls this run made after the session above was saved",
+			dropped: "(+50 more calls this run made after the session above was saved",
 			told:    []string{issue(201), issue(300)}, holds: issue(100)},
 		"saved before the last dropped call": {through: 199,
-			dropped: "(+1 further call this run made after the session above was saved",
+			dropped: "(+1 more call this run made after the session above was saved",
 			told:    []string{issue(201)}, holds: issue(100)},
 		"saved before any call": {through: 0,
-			dropped: "(+100 further calls this run made after the session above was saved",
+			dropped: "(+100 more calls this run made after the session above was saved",
 			told:    []string{issue(1), issue(300)}},
 		"saved after the dropped middle":             {through: 250, told: []string{issue(251)}, holds: issue(250)},
 		"saved past every call the round's log took": {through: 400, holds: issue(300)},
 		"a call an older build appended after the save": {bridged: unnumbered, through: 250,
-			dropped: "(+1 further call this run made after the session above was saved",
+			dropped: "(+1 more call this run made after the session above was saved",
 			told:    []string{issue(251), issue(301)}, holds: issue(250)},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -467,7 +467,7 @@ func TestAGuardArmsOnlyTheLoadsThroughItsSavePoint(t *testing.T) {
 func TestAKeptSessionIsToldAnEarlierSubmitWorkDoesNotStand(t *testing.T) {
 	t.Parallel()
 	const (
-		notStanding  = "does NOT stand as this work's submission: the work was carried on after it."
+		notStanding  = "does NOT stand as this work's submission: call it yourself when your work is done."
 		afterHeading = "## Calls made after the session above was saved"
 	)
 	// asking is the asking job's submission, the first call its round's log

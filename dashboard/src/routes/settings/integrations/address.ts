@@ -2,7 +2,7 @@
  * An integration page's address: its tab (`tab=`, an object tab the reader
  * calls, so pushed), its settings form (`edit=`, held by the Settings tab
  * and replaced as Principles' `edit=` is), and on Agents one agent's row
- * (`seat=`) with one of its sheets (`do=`), so Back, a reload, Copy link and
+ * (`seat=`) with one of its sheets (`do=`) or its own form, so Back, a reload, Copy link and
  * Ask Crewlet's links land on the exact tab, form, row or sheet.
  */
 
@@ -23,9 +23,25 @@ import type { Intent } from "./model.ts";
 export const INTEGRATION_FORMS = ["settings", "key"] as const;
 export type IntegrationForm = (typeof INTEGRATION_FORMS)[number];
 
-/** The tab a `tab=` value names, or null for none this page has. */
-export function tabOf(value: string | null): IntegrationTab | null {
-  return INTEGRATION_TABS.find((t) => t === value) ?? null;
+/**
+ * The tab a `tab=` value names, or null for none this page has. Products is a tab only of
+ * a module that has some.
+ */
+export function tabOf(value: string | null, products = false): IntegrationTab | null {
+  return INTEGRATION_TABS.find((t) => t === value && (products || t !== "products")) ?? null;
+}
+
+/**
+ * What a connection that nobody has made yet is to, as its address and the engine's routes
+ * say it: a module, or one of a module's products and the connection that it rests on.
+ */
+export type ConnectionTo = { module: string } | { base: string; product: string };
+
+/** What an address says the connection to make is to, or null. */
+export function connectionTo(query: URLSearchParams): ConnectionTo | null {
+  const [module, base, product] = ["module", "base", "product"].map((key) => query.get(key));
+  if (base && product) return { base, product };
+  return module ? { module } : null;
 }
 
 /** The form an `edit=` value names, or null for none. */
@@ -73,6 +89,19 @@ export function agentAddress(kind: string, seat: string, action?: SeatLinkAction
     seat,
     ...(action ? { do: action } : {}),
   });
+}
+
+/** The form of what a module asks of one agent (`edit=agent`), in the Agents tab's place. */
+const AGENT_FORM = "agent";
+
+/** The address of that form. */
+export function agentFormAddress(kind: string, seat: string): string {
+  return href(["company", "integrations", kind], { tab: "agents", seat, edit: AGENT_FORM });
+}
+
+/** Whether an `edit=` value names it. */
+export function isAgentForm(value: string | null): boolean {
+  return value === AGENT_FORM;
 }
 
 /** Where an issue's fix is made: Replace key, the settings form, or the Agents tab. */

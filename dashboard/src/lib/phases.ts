@@ -1633,6 +1633,11 @@ const DECISIONS: Record<string, Record<string, Meaning>> = {
     delivered: { label: "delivered the work", tone: "positive", word: "delivered" },
     no_action: { label: "nothing to do", tone: "neutral", word: "nothing to do" },
     blocked: { label: "blocked, and said why", tone: "caution", word: "blocked" },
+    handed_over: {
+      label: "gave its work to another run of its seat",
+      tone: "neutral",
+      word: "handed over",
+    },
     incomplete: {
       label: "incomplete, no report",
       // CAUTION, NOT CRITICAL. The reviewer still judges the turn after this;

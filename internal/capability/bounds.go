@@ -165,8 +165,9 @@ func shortenAll(in []string) []string {
 
 // at is s shortened to compaction level: 0 folds every list at its cap; 1
 // also drops the words a renderer can do without (level notes, permission
-// names and scope labels) and folds at four; 2 keeps no list entry and no
-// policy text, only counts and digests. A snapshot is never shortened back.
+// names, scope labels and modules' names) and folds at four; 2 keeps no list
+// entry and no policy text, only counts and digests. A snapshot is never
+// shortened back.
 func (s Snapshot) at(level int) Snapshot {
 	s = s.normal()
 	level = max(level, s.Compact)
@@ -178,6 +179,9 @@ func (s Snapshot) at(level int) Snapshot {
 		c = digestCaps
 	}
 	s.Compact = level
+	if level >= 1 {
+		s.Names = nil
+	}
 	ins := make([]Integration, len(s.Integrations))
 	for i, in := range s.Integrations {
 		if level >= 1 {

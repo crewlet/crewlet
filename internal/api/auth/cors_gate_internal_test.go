@@ -92,6 +92,7 @@ var withheldRequest = map[string]string{
 		"sends and no page can",
 	"Upgrade": "a forbidden header name, read on the socket's handshake, which " +
 		"no preflight guards",
+	"Accept": "CORS-safelisted: a page sends it without its being listed",
 	"Accept-Encoding": "a forbidden header name: the browser negotiates it " +
 		"for the dashboard's own files",
 	"X-Forwarded-For": "a proxy's, honoured only from api.trusted_proxies — " +

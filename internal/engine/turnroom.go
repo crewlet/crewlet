@@ -128,7 +128,8 @@ func (e *Engine) runNeeds(c *Company, handle string, used coord.BoxUse) sandbox.
 
 // tellRoom tells the node's box budget what a reading of its machine found
 // ([sandbox.BoxBudget.Observe]). The memory the engine keeps for itself and has not
-// taken is not free: its runs were never given it.
+// taken is not free: its runs were never given it. Nor is what modules' programs take
+// where no line was kept for them, which reads as the engine's own use.
 func (e *Engine) tellRoom(r machine.Reading) {
 	kept, rt := e.boxMemory.Load(), e.sandbox.Load()
 	if kept == nil || rt == nil {
@@ -142,7 +143,7 @@ func (e *Engine) tellRoom(r machine.Reading) {
 	if m := r.Memory; m != nil {
 		free.Memory = m.Available
 		if own := crewlet.Engine.Memory; own != nil {
-			free.Memory -= max(0, kept.engine-*own)
+			free.Memory -= max(0, kept.engine+e.unreserved(kept)-*own)
 		}
 	}
 	if c := r.CPU; c != nil && c.Used != nil {

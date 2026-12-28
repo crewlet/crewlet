@@ -601,7 +601,7 @@ var _ = holdsScrubTerm("streams", "TestOneStreamHoldsNoMoreThanItsShareOfTheFigu
 // spool and plan blocks. In live bytes ([atLiveBytes]), off a child's GC trace
 // under GODEBUG=gcstoptheworld=1,gctrace=1.
 //
-// Mutation: count the streams' term at 8 MiB a stream.
+// Mutation: count the streams' term at 4 MiB a stream.
 func TestTheScrubHoldsNoMoreThanItsStatedFigure(t *testing.T) {
 	t.Parallel()
 	holdsLiveBytes(t, boundShape{
@@ -700,6 +700,9 @@ func readBoundShape(t *testing.T, sh boundShape) {
 			t.Fatalf("the child reads live bytes only under GODEBUG naming %s, which its env does not", want)
 		}
 	}
+	if n := runtime.GOMAXPROCS(0); n != 1 {
+		t.Fatalf("the child reads live bytes only with GOMAXPROCS=1, and it has %d", n)
+	}
 	defer debug.SetGCPercent(debug.SetGCPercent(liveBytesGOGC))
 	reading := sh.input(t)
 	before := liveNow()
@@ -750,7 +753,10 @@ func runLiveBytesChild(t *testing.T) shapeHeld {
 	}
 	cmd := exec.CommandContext(t.Context(), self, "-test.run=^"+t.Name()+"$", "-test.count=1", "-test.v",
 		"-test.timeout="+liveBytesChildTimeout.String())
-	cmd.Env = append(os.Environ(), liveBytesChild+"=1", "GODEBUG="+strings.TrimPrefix(
+	// ONE PROCESSOR, because Go 1.27.5 counts a live buffer twice where two mark
+	// workers reach it at once (objstore/heldtest's package doc says when this
+	// can go).
+	cmd.Env = append(os.Environ(), liveBytesChild+"=1", "GOMAXPROCS=1", "GODEBUG="+strings.TrimPrefix(
 		os.Getenv("GODEBUG")+",gcstoptheworld=1,gctrace=1", ","))
 	var stdout, stderr strings.Builder
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr

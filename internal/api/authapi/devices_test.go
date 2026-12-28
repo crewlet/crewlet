@@ -59,6 +59,13 @@ type deviceRig struct {
 
 func newDeviceRig(t *testing.T, row session.Row) *deviceRig {
 	t.Helper()
+	return newDeviceRigOver(t, row, nil)
+}
+
+// newDeviceRigOver is [newDeviceRig] whose devices are judged on own, this node's own
+// rows, where its callers are on another's; nil for one and the same.
+func newDeviceRigOver(t *testing.T, row session.Row, own session.Directory) *deviceRig {
+	t.Helper()
 	r := &deviceRig{fleet: memory.NewFleet(), service: &webpushtest.Service{Status: http.StatusCreated},
 		mux: http.NewServeMux()}
 	cipher, err := secrets.NewCipher(secrets.Keyring{ActiveID: "k1",
@@ -67,7 +74,14 @@ func newDeviceRig(t *testing.T, row session.Row) *deviceRig {
 		t.Fatal(err)
 	}
 	r.stepUpRig = newStepUpRigWith(t, row, func(o *authapi.Options) {
-		devices, err := pushdevice.New(pushdevice.Options{Records: r.fleet, Identity: o.Sessions, Cipher: cipher,
+		judged := own
+		if judged == nil {
+			judged = o.Sessions
+		} else {
+			o.Directory = answeredElsewhere{estate: o.Directory.(*estate), t: t}
+			o.OutOfService = func(context.Context) bool { return true }
+		}
+		devices, err := pushdevice.New(pushdevice.Options{Records: r.fleet, Identity: judged, Cipher: cipher,
 			Secret:   func(context.Context) (string, error) { return strings.Repeat("a-company-secret", 4), nil },
 			External: o.Bootstrap.API.ExternalBase(), Client: httpxtest.InProcess(t, r.service)})
 		if err != nil {
@@ -77,6 +91,23 @@ func newDeviceRig(t *testing.T, row session.Row) *deviceRig {
 	}, false)
 	r.svc.Routes(r.mux)
 	return r
+}
+
+// A BROWSER IS TURNED ON AND LISTED ON A NODE WHOSE IDENTITY COPY IS OUT OF SERVICE:
+// its caller is known by another node's rows, and a device this node's own can't judge
+// is on the list. Mutation: leave off the list what the own rows can't say stands.
+func TestABrowserIsTurnedOnWhereTheIdentityCopyIsOut(t *testing.T) {
+	t.Parallel()
+	r := newDeviceRigOver(t, session.RowValid, rows{session.Identity{Generation: 2}})
+	b := webpushtest.NewBrowser(t, "https://push.example.net/one")
+	if code, on := r.ask(t, http.MethodPost, "/auth/push", r.statement(t, b, true), fresh, ""); code != http.StatusOK ||
+		on["on"] != true {
+		t.Fatalf("turning it on answered %d %v", code, on)
+	}
+	code, held := r.ask(t, http.MethodGet, "/auth/push", nil, fresh, "")
+	if devices, _ := held["devices"].([]any); code != http.StatusOK || len(devices) != 1 {
+		t.Errorf("the devices answered %d %v, want the one", code, held)
+	}
 }
 
 // ask makes one request of the person's, on a proof taken at proved, through

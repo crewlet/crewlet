@@ -330,14 +330,16 @@ const (
 	// --- whether a seat works, and what its turn is doing ------------ //
 	//
 	// A PERSON'S DECISION ABOUT A SEAT, never a seat's: pause, resume, a note
-	// to its running turn, an answer to a parked executor. Each is decided on
-	// the SEAT by the owner-or-lead class (holder, whoever leads it, or admin)
-	// INSIDE its tool, because the seat is not what the arguments state: a
-	// handle resolves through the org (`@sre`), a turn names the seat only the
-	// node running it can say, a run names the seat its row recorded.
+	// to its running turn, a message to a meet it is in, an answer to a parked
+	// executor. Each is decided on the SEAT by the owner-or-lead class (holder,
+	// whoever leads it, or admin) INSIDE its tool, because the seat is not what
+	// the arguments state: a handle resolves through the org (`@sre`), a turn
+	// names the seat only the node running it can say, a meet the seats in it,
+	// a run the seat its row recorded.
 	ActionSeatPause      Action = "pause_seat"
 	ActionSeatResume     Action = "resume_seat"
 	ActionTurnSteer      Action = "steer_turn"
+	ActionMeetSteer      Action = "steer_meet"
 	ActionExecutorAnswer Action = "answer_executor"
 	// ActionScheduleRun is the tool `run_schedule`: a person running a schedule
 	// now. It wakes the runner seats, so it is decided on each, as a pause is.
@@ -399,11 +401,21 @@ const (
 	// seat and provider; on these it reaches three fields of prose.
 	ActionPrinciplesRead  Action = "config.principles.read"
 	ActionPrinciplesWrite Action = "config.principles.write"
-	ActionSecretList      Action = "secrets.list"
-	ActionSecretReveal    Action = "secrets.reveal"
-	ActionSecretWrite     Action = "secrets.write"
-	ActionSetupRead       Action = "setup.read"
-	ActionSetupConnect    Action = "setup.connect"
+	// ActionEmailStop stops the company's email whatever its settings say, and lifts that
+	// stop (`PUT` and `DELETE /email/stop`). ITS OWN VERB, decided for a person as
+	// [ActionConfigWrite] decides the switch in the settings, because it holds back what
+	// Crewlet's own AI does: Ask Crewlet may prepare a change of the switch and never
+	// takes this ([assistantNever]).
+	ActionEmailStop Action = "email.stop"
+	// ActionEmailErase erases emails of the company's agents for good (`POST /email/erase`):
+	// those of an address, those older than a date, and with email off those that wait to go
+	// out, or all.
+	ActionEmailErase   Action = "email.erase"
+	ActionSecretList   Action = "secrets.list"
+	ActionSecretReveal Action = "secrets.reveal"
+	ActionSecretWrite  Action = "secrets.write"
+	ActionSetupRead    Action = "setup.read"
+	ActionSetupConnect Action = "setup.connect"
 	// ActionSetupAccessWrite is saving what each agent seat may do on one
 	// integration (`PUT /setup/integrations/{kind}/access`). ITS OWN VERB, NOT
 	// [ActionSetupConnect]: a connect carries vendor credentials and a pass
@@ -411,9 +423,8 @@ const (
 	// so a person's assistant may prepare it for their approval.
 	ActionSetupAccessWrite Action = "setup.access.write"
 	// ActionSetupAccessRaise is that save when it raises a seat to an
-	// administration role at a vendor (Datadog Admin Role, GitLab Maintainer
-	// or Owner, Jira Administrators, Confluence Admin, GitHub write on
-	// Contents or Workflows). Asked ON TOP of
+	// administration role at a vendor (Jira Administrators, Confluence Admin, or a
+	// permission a module says administers). Asked ON TOP of
 	// [ActionSetupAccessWrite] and refused to a machine token: making an agent
 	// a vendor administrator is a person's decision at a keyboard.
 	ActionSetupAccessRaise Action = "setup.access.raise"
@@ -430,6 +441,13 @@ const (
 	// fetch on the node is served from: an operation on the node, as a backup
 	// is, not something a repository's grant decides.
 	ActionFleetOperate Action = "fleet.operate"
+	// ActionFleetTrust changes a setting of a node's own file that only a person
+	// changes (config.SettingPerson): who gets in and at what address, what the
+	// engine trusts, loads into itself or writes over, and where a credential or
+	// the company's data goes. Asked beside [ActionFleetOperate], which any change
+	// of the file takes, because what holds Crewlet's own AI in is a person's to
+	// say, never a pipeline's token's or Ask Crewlet's.
+	ActionFleetTrust Action = "fleet.trust"
 	// ActionFleetRead is those controls READ (maintenance status, the value a
 	// reanchor must echo, dead letters, a verify's outcome). Admin's, and its
 	// own verb because it asks for no step-up: a status an operator cannot see
@@ -587,6 +605,12 @@ const (
 	// can show a credential in clear, which its pixels do not redact, so no
 	// agent and no assistant ever takes it ([assistantNever]).
 	ActionBrowserWatch Action = "executors.browser.watch"
+	// ActionEmailRead is a person's look at ONE AGENT'S EMAIL: the list of what it got and
+	// sent, one email's words and the original of one, refused and held ones included
+	// (`GET /email/messages`). Its trail's class and not its verb: a trail is the agent's own
+	// words, which it reads itself, and an email is a stranger's, which it gets only once the
+	// checks let it through. So no agent and no assistant ever takes it ([assistantNever]).
+	ActionEmailRead Action = "email.read"
 	// ActionBrowserControl is a person TAKING ONE SEAT'S BROWSER, which holds
 	// its agent off it, and acting in it while they hold it
 	// (internal/api/browserapi). DOTTED: no tool takes or acts in a browser.
@@ -1582,6 +1606,10 @@ var rules = map[Action]rule{
 		assist: AssistApprove},
 	ActionTurnSteer: {class: ClassOwnOrLead, humanOnly: true, recency: iam.RecencyAny,
 		assist: AssistApprove},
+	// A MESSAGE TO A MEET reaches a run of every seat in it, as a note reaches one
+	// seat's: the tool asks this row about each, and one that admits is enough.
+	ActionMeetSteer: {class: ClassOwnOrLead, humanOnly: true, recency: iam.RecencyAny,
+		assist: AssistApprove},
 	// RUNNING A SCHEDULE NOW starts a turn on every seat it wakes, the
 	// decision a pause is the other half of: its lead's too. The tool asks this
 	// row about each of those seats.
@@ -1619,6 +1647,10 @@ var rules = map[Action]rule{
 	// assistant never does ([assistantNever]). No presence: a question may not
 	// be decided by a presence verb, and its state is one.
 	ActionBrowserWatch: {class: ClassOwnOrLead, humanOnly: true, recency: iam.RecencyAny, assist: AssistRead},
+	// AN AGENT'S EMAIL IS ITS LEADS' TO READ, and admin's, as its trail is, and A PERSON'S
+	// ALONE. Every agent's at once is this row too, asked of nobody's, which no lead's
+	// relation reaches.
+	ActionEmailRead: {class: ClassOwnOrLead, humanOnly: true, recency: iam.RecencyAny, assist: AssistRead},
 	// A SEAT'S BROWSER IS TAKEN BY THE PEOPLE WHO STEER IT, its leads and
 	// admin, as a steer is, and only BY A PERSON AT A KEYBOARD: never a token
 	// or a credential acting as itself. The routes decide it again on the
@@ -1665,6 +1697,10 @@ var rules = map[Action]rule{
 		recency: iam.RecencyStepUp, assist: AssistApprove},
 	ActionChatRetention: {class: ClassAdmin, humanOnly: true, irreversible: true,
 		recency: iam.RecencyStepUp, assist: AssistApprove},
+	// AN ERASE OF AGENTS' EMAIL IS THE SAME, and for its reasons: an agent could erase what
+	// somebody wrote to it, and what it answered.
+	ActionEmailErase: {class: ClassAdmin, humanOnly: true, irreversible: true,
+		recency: iam.RecencyStepUp, assist: AssistApprove},
 
 	// --- the org chart ------------------------------------------------- //
 	//
@@ -1687,7 +1723,9 @@ var rules = map[Action]rule{
 	// The charter is the root, nobody's subtree, so no lead reaches either.
 	ActionPrinciplesRead:  {class: ClassAdmin, recency: iam.RecencyAny, assist: AssistRead},
 	ActionPrinciplesWrite: {class: ClassAdmin, recency: iam.RecencyStepUp, assist: AssistApprove},
-	ActionSecretList:      {class: ClassAdmin, recency: iam.RecencyAny, assist: AssistRead},
+	// THE STOP OF EMAIL, AS THE SWITCH IS, and never an agent's, whose email it holds back.
+	ActionEmailStop:  {class: ClassAdmin, humanOnly: true, recency: iam.RecencyStepUp, assist: AssistApprove},
+	ActionSecretList: {class: ClassAdmin, recency: iam.RecencyAny, assist: AssistRead},
 	// A REVEAL HANDS OVER A CREDENTIAL'S VALUE, a person's to read, never a
 	// pipeline's: the row refuses any request a token presented.
 	ActionSecretReveal: {class: ClassAdmin, recency: iam.RecencyStepUp,
@@ -1710,7 +1748,11 @@ var rules = map[Action]rule{
 	// A SETTING IS ADMIN'S AT THE STEP-UP, as the connect it is part of.
 	ActionSetupSettingsWrite: {class: ClassAdmin, recency: iam.RecencyStepUp, assist: AssistApprove},
 	ActionFleetOperate:       {class: ClassAdmin, recency: iam.RecencyStepUp, assist: AssistApprove},
-	ActionFleetRead:          {class: ClassAdmin, recency: iam.RecencyAny, assist: AssistRead},
+	// WHAT A NODE TRUSTS is changed as what the Advisor may do unasked is
+	// ([ActionAdvisorAlone]), and for its reason.
+	ActionFleetTrust: {class: ClassAdmin, humanOnly: true, recency: iam.RecencyStepUp,
+		presence: PresenceRequired, assist: AssistApprove},
+	ActionFleetRead: {class: ClassAdmin, recency: iam.RecencyAny, assist: AssistRead},
 	// THE FLEET'S HEALTH IS ADMIN'S, as the `fleet` question is, and A SEAT'S
 	// ONLY BY ITS ROLE'S GRANT: an agent whose role carries `health_tools` reads
 	// both, every other is refused before the class is read ([rule.seatGrant]).
@@ -2220,6 +2262,12 @@ const (
 		"stays with you."
 	tellAlone = "What the Advisor may do without asking is yours to decide, so this stays with " +
 		"you: use Advisor in Settings."
+	tellTrust = "Who gets in to a node and what it trusts is yours to decide, so this stays with " +
+		"you: use the node's own settings, under Nodes in Settings."
+	tellEmail = "Stopping your agents' email and lifting that stop is how you hold them back, so " +
+		"this stays with you: use the commands crewlet email stop and crewlet email resume."
+	tellEmailRead = "An email can carry a way to sign in, and one that the checks stopped is kept from " +
+		"every AI, so reading your agents' email stays with you: use the command crewlet email list."
 	tellSeat     = "Only an agent does this, as part of its own work."
 	tellReady    = "Only an open artifact reports that it has finished drawing."
 	tellApproval = "A call an agent waits on is approved by a person, so this stays with " +
@@ -2237,12 +2285,12 @@ const (
 // never takes, each with a reviewer's reason and the person's sentence
 // (ADR-0052). Every other verb is the person's own (ADR-0050, ADR-0051).
 // SIX KINDS AND NO OTHER; a verb joins only in a reviewed diff that names
-// which: a sign-in or session ceremony; an answer or body carrying a
-// credential in clear (it would sit in a model's context and stored
-// proposal); Crewlet's own AI deciding about itself (the assistant's own verbs,
-// and what the Advisor may do unasked); a gesture whose effect a grant
-// would falsify (spend outside the turn's meter, a render or check result only
-// its source reports, a hold of an agent's browser in a person's own hands);
+// which: a sign-in or session ceremony; an answer or body carrying a credential
+// in clear (it would sit in a model's context and stored proposal); Crewlet's
+// own AI deciding about itself (the assistant's own verbs, what the Advisor may
+// do unasked, what a node trusts, the stop of email); a gesture whose effect a
+// grant would falsify (spend outside the turn's meter, a render or check result
+// only its source reports, a hold of an agent's browser in a person's own hands);
 // an agent seat's own verb, which no person takes; a person's approval of an
 // agent's call. BUILT AT FIRST USE: Gitlet's push hook pays every init.
 var assistantNever = sync.OnceValue(func() map[Action]neverEntry {
@@ -2273,6 +2321,10 @@ var assistantNever = sync.OnceValue(func() map[Action]neverEntry {
 			"administrator's own, recorded beside their name", tellOwn},
 		ActionAdvisorAlone: {"what the Advisor may do with nobody asked is a person's to say, and the " +
 			"assistant changing it would be Crewlet's own AI widening what its AI does unasked", tellAlone},
+		ActionFleetTrust: {"who gets in to a node and what it trusts holds Crewlet's own AI in, so the " +
+			"assistant changing it would be that AI deciding about itself", tellTrust},
+		ActionEmailStop: {"the stop of email holds back what the company's agents send and what reaches " +
+			"them, so the assistant taking or lifting it would be Crewlet's own AI deciding about itself", tellEmail},
 		ActionArtifactReady: {"render telemetry an open frame reports; a grant renders nothing, " +
 			"so its report would falsify the service objective", tellReady},
 		ActionMeetCall: {"an agent seat's own verb: a person is asked on the work, and calls no meet",
@@ -2299,7 +2351,7 @@ var assistantNever = sync.OnceValue(func() map[Action]neverEntry {
 			"and the assistant deciding it would be a model approving a model's call", tellApproval},
 		ActionSSHOperateApprove: {"an agent's command on a production server runs only as a person " +
 			"approved it, and the assistant approving it would be a model approving a model's command", tellApproval},
-		ActionGrowthSpendApprove: {"ad spend an agent asked for starts only as an administrator approved " +
+		ActionGrowthSpendApprove: {"what an agent asked to spend is spent only as an administrator approved " +
 			"it, and the assistant approving it would be a model approving a model's spend", tellApproval},
 		ActionGrowthPublicApprove: {"what an agent asked to publish goes out only as an administrator " +
 			"approved it, and the assistant approving it would be a model approving a model's words", tellApproval},
@@ -2314,6 +2366,8 @@ var assistantNever = sync.OnceValue(func() map[Action]neverEntry {
 		ActionBrowserWatch: {"an agent's browser is shown as its box reports it, unredacted: a page, a title " +
 			"or an address can carry a credential in clear, and pixels are not redacted by shape as live " +
 			"output is", tellBrowser},
+		ActionEmailRead: {"an email can carry a credential in clear, such as a link that signs somebody in or a " +
+			"code, and one that the checks refused or held must reach no model at all", tellEmailRead},
 		ActionBrowserControl: {"taking an agent's browser holds the agent off it for a person's own hands, " +
 			"and the agent, its run's record and its reviewer are told a person held it, which a grant " +
 			"taking it would falsify", tellControl},

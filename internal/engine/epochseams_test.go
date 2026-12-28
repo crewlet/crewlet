@@ -9,6 +9,7 @@ import (
 	"github.com/crewlet/crewlet/internal/artifactsdomain"
 	"github.com/crewlet/crewlet/internal/chatlet"
 	"github.com/crewlet/crewlet/internal/doclet"
+	"github.com/crewlet/crewlet/internal/emaildomain"
 	"github.com/crewlet/crewlet/internal/engine"
 	"github.com/crewlet/crewlet/internal/estate"
 	"github.com/crewlet/crewlet/internal/gitlet"
@@ -89,6 +90,7 @@ var servingSeams = []reflect.Type{
 	reflect.TypeFor[artifactdata.WriterDeps](),
 	reflect.TypeFor[chatlet.Options](),
 	reflect.TypeFor[chatlet.ReaderOptions](),
+	reflect.TypeFor[emaildomain.Options](),
 	reflect.TypeFor[search.ChatIndexer](),
 	reflect.TypeFor[search.ChangeIndexer](),
 	reflect.TypeFor[engine.ItemRanker](),
@@ -140,6 +142,16 @@ var classified = map[string]struct {
 		"iamdomain.ReaderOptions: who holds a login and each human seat, and the row a machine " +
 		"token is checked against, read from the copy's rows; the chart and the Tier A token " +
 		"list an answer is judged against, and whether a token is good, are the ASKING node's"},
+	"estate.Backend.People": {seamNone, "the identity directory as the people pages read it, over " +
+		"the copy's rows and the fleet's time; who may read one was decided at the asking node's door"},
+	"estate.Backend.Ends": {seamNone, "the identity log's two ending writes, decided on the " +
+		"copy's rows alone and only ever taking access away"},
+	"estate.Backend.Opens": {seamNone, "the identity log's two writes a sign-in makes, which " +
+		"give access: judged on the copy's rows in the record's own snapshot, the counters a " +
+		"session opens at read there; whether the password and the code are right is the ASKING " +
+		"node's"},
+	"estate.Backend.Changes": {seamNone, "the people pages' changes, decided on the copy's rows " +
+		"by the asking node's settings, and by no chart: a seat is taken as the rows bind it"},
 	"estate.Backend.Artifacts": {seamNone, "the artifacts reader and writer, built over " +
 		"artifactsdomain.ReaderOptions and artifactsdomain.WriterDeps; a caller's role on an " +
 		"artifact is decided and stamped on the asking side"},
@@ -152,11 +164,14 @@ var classified = map[string]struct {
 	"estate.Backend.Access": {seamNone, "the access log's reader and writer, built over " +
 		"accessdomain.WriterDeps, over the copy's rows and its log; every record carries its whole " +
 		"values from the asking node, which has already judged the fleet's revision"},
+	"estate.Backend.Email": {seamNone, "the email log's reader and writer, built over " +
+		"emaildomain.Options, whose reads are classified there"},
 	"estate.Backend.Atlas": {seamNone, "the atlas log's reader, over the copy's rows and its " +
 		"log, which reads no revision"},
 	"estate.Backend.Advisor": {seamNone, "the advisor log's reader and writer, over the copy's rows " +
 		"and its log, which read no revision"},
 	"estate.Backend.Reached": {seamNone, "the applier's position"},
+	"estate.Backend.Beyond":  {seamNone, "the end of the log the applier follows"},
 	"estate.Backend.Answers": {seamNone, "the copy's distance from its log"},
 	"estate.Backend.Admits":  {seamNone, "the copy's establishment, for a seat's admission"},
 	"estate.Backend.Current": {seamGate, "whether this node serves the company's configuration"},
@@ -324,8 +339,10 @@ var classified = map[string]struct {
 
 	"iamdomain.ReaderOptions.DB":      {seamNone, "the replicated rows an identity read answers from"},
 	"iamdomain.ReaderOptions.Reached": {seamNone, "the applier's position"},
-	"iamdomain.ReaderOptions.Lag":     {seamNone, "the applier's distance from its log"},
-	"iamdomain.ReaderOptions.Await":   {seamNone, "the applier's wait for a position"},
+	"iamdomain.ReaderOptions.ReachedOn": {seamNone, "the applier's position and the creation " +
+		"instant of the log it is on"},
+	"iamdomain.ReaderOptions.Lag":   {seamNone, "the applier's distance from its log"},
+	"iamdomain.ReaderOptions.Await": {seamNone, "the applier's wait for a position"},
 
 	"artifactsdomain.ReaderOptions.DB":  {seamNone, "the replicated rows an artifact read answers from"},
 	"artifactsdomain.ReaderOptions.Log": {seamNone, "the artifacts log's read authority"},
@@ -364,10 +381,19 @@ var classified = map[string]struct {
 	"chatlet.ReaderOptions.Log":       {seamNone, "the chat log's read authority"},
 	"chatlet.ReaderOptions.Committed": {seamNone, "the applier's position"},
 
+	"emaildomain.Options.Publisher": {seamNone, "the email log's write authority"},
+	"emaildomain.Options.Reader":    {seamNone, "the email log's read authority"},
+	"emaildomain.Options.Keys": {seamNone, "the two keys of the company's emails, from its secrets, " +
+		"which never change while it runs"},
+	"emaildomain.Options.Limits": {seamValue, "the budgets, the domain, the time zone and the agents' " +
+		"handles of the epoch: an email that a stale one lets in or out is one that, decided a " +
+		"moment before the revision, would have been too"},
+
 	"search.ChatIndexer.db":          {seamNone, "the node's own file the index is kept in"},
 	"search.ChatIndexer.estate":      {seamNone, "the replicated rows the index walks"},
 	"search.ChatIndexer.pruneCursor": {seamNone, "how far the index's prune has walked"},
 	"search.ChatIndexer.rebuild":     {seamNone, "whether the index must be built again"},
+	"search.ChatIndexer.scan":        {seamNone, "how many of a word's postings one search reads"},
 
 	"search.ChangeIndexer.db":         {seamNone, "the node's own file the index is kept in"},
 	"search.ChangeIndexer.estate":     {seamNone, "the replicated rows the index walks"},

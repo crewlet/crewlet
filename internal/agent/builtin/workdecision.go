@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/crewlet/crewlet/internal/agent/colleague"
+	"github.com/crewlet/crewlet/internal/agent/turnctx"
 	"github.com/crewlet/crewlet/internal/artifacts"
 	"github.com/crewlet/crewlet/internal/decision"
 	"github.com/crewlet/crewlet/internal/doclet"
@@ -30,35 +31,22 @@ func decisionSchema() map[string]any {
 	properties := choiceProperties()
 	properties["question"] = map[string]any{
 		"type": "string",
-		"description": fmt.Sprintf("What is being decided, in one "+
-			"sentence of at most %d bytes. The context goes in `body`.",
+		"description": fmt.Sprintf("One sentence, at most %d bytes; the context goes in `body`.",
 			decision.MaxQuestion),
 	}
 	properties["inform"] = map[string]any{
 		"type": "object",
-		"description": "The chat channel you will report the outcome in " +
-			"once it is decided: a surface you can post on — `chat` is " +
-			"the company's own — and a channel a team in the org chart " +
-			"declares. The person answering is told you will post it " +
-			"there, and your turn woken by their answer is not finished " +
-			"until you have.",
+		"description": "A chat channel a team declares, where you will post the outcome. You owe " +
+			"that post once it is decided.",
 		"properties": map[string]any{
-			"surface": map[string]any{
-				"type": "string",
-				"enum": informSurfaces(),
-			},
 			"channel": map[string]any{"type": "string"},
 		},
-		"required": []any{"surface", "channel"},
+		"required": []any{"channel"},
 	}
 	return map[string]any{
 		"type": "object",
-		"description": "The question as a choice: the options, the one you " +
-			"recommend and why, and what you looked at. Only with `ask`, and " +
-			"REQUIRED of an agent whose `ask` names a person: every question an " +
-			"agent puts to a person offers options they answer with one press, " +
-			"and they can still answer in their own words. The person answers " +
-			"by naming an option in `choice`, and you are woken with their choice.",
+		"description": "The question as options to pick from, with `ask`. Required when an agent " +
+			"asks a person.",
 		"properties": properties,
 		// Not `recommended`: a person asking may have no view, and the
 		// validator requires an agent's.
@@ -75,20 +63,16 @@ func choiceProperties() map[string]any {
 		"type": "object",
 		"properties": map[string]any{
 			"id": map[string]any{
-				"type": "string",
-				"description": "A short slug the answer names in `choice`: 1 " +
-					"to 32 of a-z, 0-9, `_` and `-`.",
+				"type":        "string",
+				"description": "1 to 32 of a-z, 0-9, `_` and `-`.",
 			},
 			"label": map[string]any{
-				"type": "string",
-				"description": fmt.Sprintf("The option as a button would "+
-					"say it, at most %d bytes.", decision.MaxOptionLabel),
+				"type":        "string",
+				"description": fmt.Sprintf("As a button says it, at most %d bytes.", decision.MaxOptionLabel),
 			},
 			"detail": map[string]any{
-				"type": "string",
-				"description": fmt.Sprintf("What choosing it means — its "+
-					"cost, its risk, what happens next. At most %d bytes.",
-					decision.MaxOptionDetail),
+				"type":        "string",
+				"description": fmt.Sprintf("Its cost, its risk, what happens next; at most %d bytes.", decision.MaxOptionDetail),
 			},
 		},
 		"required": []any{"id", "label"},
@@ -106,16 +90,13 @@ func choiceProperties() map[string]any {
 			},
 			"ref": map[string]any{
 				"type": "string",
-				"description": "A work item, a page's id or CONTAINER/Title, " +
-					"a turn, run or artifact id, or an https:// URL (an artifact's " +
-					"`url` from a tool's answer is read as the artifact). For a work item: " +
-					itemRef,
+				"description": "A page's id or CONTAINER/Title, a turn, run or artifact id, an https:// URL, or a work item. " +
+					"For a work item: " + itemRef,
 			},
 			"label": map[string]any{
 				"type": "string",
-				"description": "What it is, as a link would say it. A work " +
-					"item's link says its key first, so its label is what " +
-					"follows the key (\"sitemap fix\", not \"GP-20 sitemap fix\").",
+				"description": "The link's words. A work item's key is shown before them, so " +
+					"leave it out.",
 			},
 		},
 		"required": []any{"kind", "ref"},
@@ -123,35 +104,28 @@ func choiceProperties() map[string]any {
 	return map[string]any{
 		"options": map[string]any{
 			"type": "array",
-			"description": fmt.Sprintf("%d to %d concrete answers the person "+
-				"can give with one press. For a question you would ask in "+
-				"words, offer the answers you expect; \"Something else\" is "+
-				"always theirs to answer in words.", decision.MinOptions,
-				decision.MaxOptions),
+			"description": fmt.Sprintf("%d to %d. They can always answer in words, so offer no \"other\".",
+				decision.MinOptions, decision.MaxOptions),
 			"items": option,
 		},
 		"recommended": map[string]any{
-			"type": "string",
-			"description": "The id of the option you would choose. Required of an " +
-				"agent: the person sees it marked Recommended and accepts it with " +
-				"one press.",
+			"type":        "string",
+			"description": "An option's id. Required of an agent.",
 		},
 		"rationale": map[string]any{
-			"type": "string",
-			"description": fmt.Sprintf("Why you recommend it, in a sentence "+
-				"or two, at most %d bytes. Required of an agent.", decision.MaxRationale),
+			"type":        "string",
+			"description": fmt.Sprintf("Why you recommend it, at most %d bytes. Required of an agent.", decision.MaxRationale),
 		},
 		"evidence": map[string]any{
-			"type": "array",
-			"description": fmt.Sprintf("What you looked at, at most %d. A "+
-				"work item or page must exist.", decision.MaxEvidence),
-			"items": evidence,
+			"type":        "array",
+			"description": fmt.Sprintf("What you looked at, at most %d.", decision.MaxEvidence),
+			"items":       evidence,
 		},
 		"role": map[string]any{
 			"type": "string",
 			"enum": []any{string(decision.RoleApprover), string(decision.RoleContributor)},
-			"description": "`approver` when their answer IS the decision; " +
-				"`contributor` when it is an input to one somebody else makes.",
+			"description": "`approver` when their answer is the decision, `contributor` when it " +
+				"is an input to one.",
 		},
 	}
 }
@@ -163,7 +137,8 @@ func choiceProperties() map[string]any {
 //
 // The world is checked before anything is published: a cited task resolves to
 // its id and a cited page must exist ([worklet.ValidateDecision]). A lookup
-// that FAILS is the node's condition, answered as one.
+// that FAILS is the node's condition, answered as one. The asker names an
+// inform's channel, and [WorkDeps.checkInform] the chat it is on.
 func (d WorkDeps) readDecision(ctx context.Context, tool string, actor Actor,
 	raw any, pageReader PageReader) (*decision.Decision, *tools.Result) {
 
@@ -174,14 +149,19 @@ func (d WorkDeps) readDecision(ctx context.Context, tool string, actor Actor,
 	}
 	decoder := json.NewDecoder(bytes.NewReader(encoded))
 	decoder.DisallowUnknownFields()
-	var asked decision.Decision
+	var asked struct {
+		decision.Decision
+		Inform *struct {
+			Channel string `json:"channel"`
+		} `json:"inform"`
+	}
 	if err = decoder.Decode(&asked); err != nil {
 		return nil, refusalOf(failed(fmt.Sprintf("%s: `decision` does not have "+
 			"the shape its schema describes (%v). It takes question, options "+
 			"[{id, label, detail}], recommended, rationale, evidence [{kind, ref, "+
-			"label}], role and inform {surface, channel}.", tool, err)))
+			"label}], role and inform {channel}.", tool, err)))
 	}
-	checked, err := worklet.ValidateDecision(ctx, asked, actor.Kind, evidenceLookup{
+	checked, err := worklet.ValidateDecision(ctx, asked.Decision, actor.Kind, evidenceLookup{
 		work: d, pages: pageReader,
 	}, tools.Offered(ctx))
 	switch {
@@ -191,8 +171,8 @@ func (d WorkDeps) readDecision(ctx context.Context, tool string, actor Actor,
 	case err != nil:
 		return nil, refusalOf(readFailure(ctx, tool, err))
 	}
-	if checked.Inform != nil {
-		inform, refusal := d.checkInform(tool, actor, *checked.Inform)
+	if asked.Inform != nil {
+		inform, refusal := d.checkInform(tool, actor, asked.Inform.Channel)
 		if refusal != nil {
 			return nil, refusal
 		}
@@ -201,16 +181,22 @@ func (d WorkDeps) readDecision(ctx context.Context, tool string, actor Actor,
 	return &checked, nil
 }
 
-// checkAskOfPerson refuses an agent seat's question to a person that carries
-// no `decision` (ADR-0100), or returns nil. `asked` is the handle as
-// [WorkDeps.resolveHandle] returned it.
+// checkAskOfPerson refuses an agent seat's question to a person in a turn that
+// asks nobody ([nobodyAsked]), and in any other one that carries no `decision`
+// (ADR-0100), or returns nil. `asked` is the handle as [WorkDeps.resolveHandle]
+// returned it.
 //
 // Only an agent asker is held to it: a person may ask in their own words. The
 // asked is anybody the roster does not name as an agent seat: two agents may
 // talk in words, but anyone not known to be an agent is asked as a person.
-func (d WorkDeps) checkAskOfPerson(tool string, actor Actor, asked string, decided bool) *tools.Result {
-	if decided || asked == "" || actor.Kind != worklet.AuthorAgent || d.asksAgentSeat(asked) {
+func (d WorkDeps) checkAskOfPerson(tool string, turn *turnctx.Turn, actor Actor, asked string,
+	decided bool) *tools.Result {
+
+	if asked == "" || actor.Kind != worklet.AuthorAgent || d.asksAgentSeat(asked) {
 		return nil
+	}
+	if refusal := nobodyAsked(tool, turn); refusal != nil || decided {
+		return refusal
 	}
 	return refusalOf(failed(fmt.Sprintf("%s: `ask` puts a question to %s, who is "+
 		"not an agent seat, and every question an agent puts to a person carries a "+
@@ -223,11 +209,17 @@ func (d WorkDeps) checkAskOfPerson(tool string, actor Actor, asked string, decid
 
 // checkAsksOfNamed refuses an agent seat's comment that asks (`asks`) and names a
 // person it does not put the question to as an ask (ADR-0100): what an agent asks
-// a person reaches their decisions only as an ask carrying a decision.
-func (d WorkDeps) checkAsksOfNamed(tool string, actor Actor, asks bool, ask string, named []string) *tools.Result {
+// a person reaches their decisions only as an ask carrying a decision, and in a turn
+// that asks nobody it is asked not at all ([nobodyAsked]).
+func (d WorkDeps) checkAsksOfNamed(tool string, turn *turnctx.Turn, actor Actor, asks bool, ask string,
+	named []string) *tools.Result {
+
 	persons := askedInWords(actor.Kind == worklet.AuthorAgent, asks, ask, named, d.Seats)
 	if len(persons) == 0 {
 		return nil
+	}
+	if refusal := nobodyAskedInWords(tool, "asks", turn); refusal != nil {
+		return refusal
 	}
 	return refusalOf(failed(fmt.Sprintf("%s: `asks` is true and this names a person (%s) "+
 		"outside `ask`. An agent's request to a person, for their approval, a review, their "+
@@ -236,6 +228,22 @@ func (d WorkDeps) checkAsksOfNamed(tool string, actor Actor, asks bool, ask stri
 		"you `recommended`, your `rationale` and the `role` they answer in. Set `asks` to false "+
 		"only when the comment asks them for nothing and just tells them something. Nothing "+
 		"was posted.", tool, words.And(persons), decision.MinOptions, decision.MaxOptions)))
+}
+
+// askedOnItem is whom comment, resolved as thread, puts what it asks to: whom it names,
+// the seat of its `ask`, and who wrote what it replies to and the question it answers.
+func askedOnItem(comment *worklet.Comment, thread worklet.ResolvedThread) []string {
+	asked := slices.Clone(comment.Mentions)
+	if thread.Asked != "" {
+		asked = append(asked, thread.Asked)
+	}
+	if comment.ReplyTo != nil {
+		asked = append(asked, thread.RepliedAuthor)
+	}
+	if thread.Answers != "" {
+		asked = append(asked, thread.AnsweredAuthor)
+	}
+	return asked
 }
 
 // askedInWords is the persons' seats an agent's words that ask (`asks`) name
@@ -291,50 +299,43 @@ func (d WorkDeps) asksAgentSeat(handle string) bool {
 	return false
 }
 
-// informSurfaces is the schema's enum: every surface this build knows, so the
-// list a model is offered is the list the value layer accepts.
-func informSurfaces() []any {
-	out := make([]any, 0, len(decision.InformSurfaces()))
-	for _, surface := range decision.InformSurfaces() {
-		out = append(out, string(surface))
-	}
-	return out
-}
-
 // ChannelDirectory is the chart's answer to WHERE an asker may promise to
 // report a decision, implemented by the engine over the epoch current when
 // the tool runs.
 type ChannelDirectory interface {
-	// ChatSurfaces is the chat surfaces the seat `handle` can post on: ones
-	// the company runs AND the seat has an identity on (a bot on a vendor
-	// surface; the seat itself on [decision.InformChat]). Otherwise the
-	// engine would hold its turn open for a post it can never make.
-	ChatSurfaces(handle string) []decision.InformSurface
+	// ChatOf is the company's chat, by the name its posting tools report a
+	// delivery to ([decision.Inform.Surface]), where the seat `handle` can
+	// post on it: the company runs it AND the seat has an identity there (a
+	// bot on a vendor's; the seat itself on the engine's own). Empty where it
+	// can't, or the engine would hold its turn open for a post it can never
+	// make.
+	ChatOf(handle string) string
 
 	// UnitChannels is every channel a unit of the chart declares, as the
 	// chart spells it.
 	UnitChannels() []string
 }
 
-// checkInform is where an asker's promise to report the outcome is checked
-// against the world, and returns the inform as it is to be stored.
+// checkInform is where an asker's promise to report the outcome in channel is
+// checked against the world, and returns the inform as it is to be stored, with
+// the chat the company is on.
 //
 // Only an agent seat may inform: the engine holds its answered turn open until
-// a tool on the named surface has run ([worklet.Owes]), and a person has no
-// turn to hold, so theirs would be a promise nothing keeps. Refused as
-// FORBIDDEN: no spelling of the argument makes it right for this caller.
+// a tool on that chat has run ([worklet.Owes]), and a person has no turn to
+// hold, so theirs would be a promise nothing keeps. Refused as FORBIDDEN: no
+// spelling of the argument makes it right for this caller.
 //
 // The channel must be one a UNIT declares, the set every seat's prompt names,
 // not one nobody checked the bot is in. A leading `#` is accepted and the
 // chart's spelling stored.
-func (d WorkDeps) checkInform(tool string, actor Actor, inform decision.Inform) (decision.Inform, *tools.Result) {
+func (d WorkDeps) checkInform(tool string, actor Actor, channel string) (decision.Inform, *tools.Result) {
 	if actor.Kind != worklet.AuthorAgent {
 		return decision.Inform{}, refusalOf(refused(tools.RefusalForbidden,
 			fmt.Sprintf("%s: `decision.inform` asks the engine to hold the "+
 				"asker's turn until the outcome is posted in %s, and only an "+
 				"agent seat has a turn to hold. Ask without `inform`, and post "+
 				"the outcome yourself once it is decided. Nothing was posted.",
-				tool, clip(inform.Channel))))
+				tool, clip(channel))))
 	}
 	if d.Channels == nil {
 		return decision.Inform{}, refusalOf(failed(fmt.Sprintf("%s: this "+
@@ -342,28 +343,18 @@ func (d WorkDeps) checkInform(tool string, actor Actor, inform decision.Inform) 
 			"cannot promise a post. Ask without `inform`. Nothing was posted.",
 			tool)))
 	}
-	surfaces := d.Channels.ChatSurfaces(actor.Handle)
-	if !slices.Contains(surfaces, inform.Surface) {
-		held := "none"
-		if len(surfaces) > 0 {
-			names := make([]string, len(surfaces))
-			for i, surface := range surfaces {
-				names[i] = string(surface)
-			}
-			held = strings.Join(names, ", ")
-		}
+	chat := d.Channels.ChatOf(actor.Handle)
+	if chat == "" {
 		return decision.Inform{}, refusalOf(failed(fmt.Sprintf("%s: "+
-			"`decision.inform.surface` is %q, which you cannot post on — the "+
-			"chat surfaces you can post on here are: %s. Name one of them, "+
-			"or ask without `inform`. Nothing was posted.", tool,
-			string(inform.Surface), held)))
+			"`decision.inform` promises a post in a chat channel, and there is no "+
+			"chat here that you can post in. Ask without `inform`. Nothing was "+
+			"posted.", tool)))
 	}
 	declared := d.Channels.UnitChannels()
-	want := strings.TrimPrefix(strings.TrimSpace(inform.Channel), "#")
-	for _, channel := range declared {
-		if strings.TrimPrefix(channel, "#") == want {
-			inform.Channel = channel
-			return inform, nil
+	want := strings.TrimPrefix(strings.TrimSpace(channel), "#")
+	for _, known := range declared {
+		if strings.TrimPrefix(known, "#") == want {
+			return decision.Inform{Surface: chat, Channel: known}, nil
 		}
 	}
 	listed := "none"
@@ -373,7 +364,7 @@ func (d WorkDeps) checkInform(tool string, actor Actor, inform decision.Inform) 
 	return decision.Inform{}, refusalOf(failed(fmt.Sprintf("%s: "+
 		"`decision.inform.channel` is %q, which no team in the org chart "+
 		"declares — the channels it does are: %s. Name one of them, or ask "+
-		"without `inform`. Nothing was posted.", tool, clip(inform.Channel),
+		"without `inform`. Nothing was posted.", tool, clip(channel),
 		listed)))
 }
 

@@ -1,6 +1,11 @@
 package config
 
-import "slices"
+import (
+	"maps"
+	"slices"
+
+	"github.com/crewlet/crewlet/internal/module"
+)
 
 // PER-SEAT ACCESS, IN THE VENDOR'S OWN TERMS.
 //
@@ -26,7 +31,7 @@ func SeatAccessOn(enabled *bool) bool { return enabled != nil && *enabled }
 // SeatAccessLanes is every per-seat block, by its key under
 // `roles[].integrations`.
 func SeatAccessLanes() []string {
-	return append([]string{"slack", "jira", "confluence", "github", "gitlab", "datadog", "cloudflare", "expo", "digitalocean", "scaleway", "aws", "google_cloud", "ssh"}, growthSeatKeys()...)
+	return append([]string{"slack", "jira", "confluence", "google_cloud", "ssh"}, growthSeatKeys()...)
 }
 
 // SeatScope is the key and the entries of r's scope at lane: the containers
@@ -35,10 +40,6 @@ func SeatAccessLanes() []string {
 func (r *Role) SeatScope(lane string) (string, []string) {
 	in := r.Integrations
 	switch lane {
-	case "gitlab":
-		if in.GitLab != nil {
-			return "projects", in.GitLab.Projects
-		}
 	case "jira":
 		if in.Jira != nil {
 			return "projects", in.Jira.Projects
@@ -46,14 +47,6 @@ func (r *Role) SeatScope(lane string) (string, []string) {
 	case "confluence":
 		if in.Confluence != nil {
 			return "spaces", in.Confluence.Spaces
-		}
-	case "github":
-		if in.GitHub != nil {
-			return "repos", in.GitHub.Repos
-		}
-	case "scaleway":
-		if in.Scaleway != nil {
-			return "projects", in.Scaleway.Projects
 		}
 	case "google_cloud":
 		if in.GoogleCloud != nil {
@@ -67,6 +60,9 @@ func (r *Role) SeatScope(lane string) (string, []string) {
 	if s := r.growthSeatOf(lane); s != nil {
 		return s.seatScopeKey(), s.SeatAccess().Scope
 	}
+	if part, ok := in.Connections[lane]; ok {
+		return "scope", part.Scope
+	}
 	return "", nil
 }
 
@@ -79,11 +75,10 @@ func SeatScopeRequired(lane string) bool {
 }
 
 // scopeRequiredLanes is every lane whose agents must name a scope entry:
-// Scaleway's, whose policy names its projects and grants nothing without one,
 // Google Cloud's, whose roles are granted per project and so on none without
 // one, and SSH's, whose certificates name one principal per host. Every growth
 // product's is required too: its engine refuses a call outside the seat's scope.
-var scopeRequiredLanes = []string{"scaleway", "google_cloud", "ssh"}
+var scopeRequiredLanes = []string{"google_cloud", "ssh"}
 
 // checkScopeChosen refuses an agent turned on at lane with no scope entry
 // where required says the lane needs one.
@@ -99,8 +94,17 @@ func checkScopeChosen(p *problems, here Path, role *Role, lane string, required 
 		"An agent turned on with none can reach nothing", lane)
 }
 
+// seatLanes is every lane the seat may hold a block for: the engine's own, then
+// each connected module it has a part in, sorted.
+func (r *Role) seatLanes() []string {
+	return append(SeatAccessLanes(), slices.Sorted(maps.Keys(r.Integrations.Connections))...)
+}
+
 // seatEnabled is a seat's `enabled` for lane, and whether the block is there.
 func (r *Role) seatEnabled(lane string) (*bool, bool) {
+	if part, ok := r.Integrations.Connections[lane]; ok {
+		return part.Enabled, true
+	}
 	field := r.seatEnabledField(lane)
 	if field == nil {
 		return nil, false
@@ -108,20 +112,27 @@ func (r *Role) seatEnabled(lane string) (*bool, bool) {
 	return *field, true
 }
 
-// seatEnabledField is where a seat's `enabled` for lane is kept, nil where
-// the seat carries no block for it: the one place a lane names its block, for
-// the rule that reads it and the disconnect that turns it off.
+// turnOff turns the seat off at lane, and reports whether it was on.
+func (r *Role) turnOff(lane string) bool {
+	if !r.SeatAccessEnabled(lane) {
+		return false
+	}
+	no := false
+	if part, ok := r.Integrations.Connections[lane]; ok {
+		part.Enabled = &no
+		r.Integrations.Connections[lane] = part
+		return true
+	}
+	*r.seatEnabledField(lane) = &no
+	return true
+}
+
+// seatEnabledField is where a seat's `enabled` for one of the engine's own
+// lanes is kept, nil where the seat carries no block for it: the one place a
+// lane names its block, for the rule that reads it and for [Role.turnOff].
 func (r *Role) seatEnabledField(lane string) **bool {
 	in := &r.Integrations
 	switch lane {
-	case "datadog":
-		if in.Datadog != nil {
-			return &in.Datadog.Enabled
-		}
-	case "gitlab":
-		if in.GitLab != nil {
-			return &in.GitLab.Enabled
-		}
 	case "jira":
 		if in.Jira != nil {
 			return &in.Jira.Enabled
@@ -130,33 +141,9 @@ func (r *Role) seatEnabledField(lane string) **bool {
 		if in.Confluence != nil {
 			return &in.Confluence.Enabled
 		}
-	case "github":
-		if in.GitHub != nil {
-			return &in.GitHub.Enabled
-		}
 	case "slack":
 		if in.Slack != nil {
 			return &in.Slack.Enabled
-		}
-	case "cloudflare":
-		if in.Cloudflare != nil {
-			return &in.Cloudflare.Enabled
-		}
-	case "expo":
-		if in.Expo != nil {
-			return &in.Expo.Enabled
-		}
-	case "digitalocean":
-		if in.DigitalOcean != nil {
-			return &in.DigitalOcean.Enabled
-		}
-	case "scaleway":
-		if in.Scaleway != nil {
-			return &in.Scaleway.Enabled
-		}
-	case "aws":
-		if in.AWS != nil {
-			return &in.AWS.Enabled
 		}
 	case "google_cloud":
 		if in.GoogleCloud != nil {
@@ -187,18 +174,10 @@ func (r *Role) seatEnabledField(lane string) **bool {
 // lane not connected before is the document's own finding, not this write's to settle.
 func (c *Company) TurnOffDisconnected(prior *Company) []string {
 	var off []string
-	for _, lane := range SeatAccessLanes() {
-		if prior == nil || !prior.connected(lane) || c.connected(lane) {
-			continue
-		}
-		for role := range c.EachRole() {
-			field := role.seatEnabledField(lane)
-			if field == nil || !SeatAccessOn(*field) {
-				continue
-			}
-			no := false
-			*field = &no
-			if !slices.Contains(off, role.Handle) {
+	for role := range c.EachRole() {
+		for _, lane := range role.seatLanes() {
+			if prior != nil && prior.connected(lane) && !c.connected(lane) &&
+				role.turnOff(lane) && !slices.Contains(off, role.Handle) {
 				off = append(off, role.Handle)
 			}
 		}
@@ -206,112 +185,15 @@ func (c *Company) TurnOffDisconnected(prior *Company) []string {
 	return off
 }
 
-// GitHubAccess is GitHub's grant on one App permission: read or write. Absent
-// is GitHub's "No access".
-type GitHubAccess string
+// PermissionLevel is how much of one of an app's permissions an agent holds. Absent
+// is no access.
+type PermissionLevel = module.PermissionLevel
 
-// GitHub's two grants.
+// The two there are.
 const (
-	GitHubRead  GitHubAccess = "read"
-	GitHubWrite GitHubAccess = "write"
+	PermissionRead  = module.PermissionRead
+	PermissionWrite = module.PermissionWrite
 )
-
-// Valid reports whether a is a grant GitHub knows.
-func (a GitHubAccess) Valid() bool { return a == GitHubRead || a == GitHubWrite }
-
-// Label is a grant as GitHub's settings page names it: "Read-only", "Read and
-// write", or "No access" for an absent grant.
-func (a GitHubAccess) Label() string {
-	switch a {
-	case GitHubRead:
-		return "Read-only"
-	case GitHubWrite:
-		return "Read and write"
-	default:
-		return "No access"
-	}
-}
-
-// Rank is a grant's place in GitHub's order: no access, read, write.
-func (a GitHubAccess) Rank() int {
-	switch a {
-	case GitHubRead:
-		return 1
-	case GitHubWrite:
-		return 2
-	default:
-		return 0
-	}
-}
-
-// The repository permissions a seat's GitHub App can hold, by GitHub's own
-// keys. Metadata is not here: GitHub grants every App read on it.
-const (
-	GitHubPermContents     = "contents"
-	GitHubPermIssues       = "issues"
-	GitHubPermPullRequests = "pull_requests"
-	GitHubPermChecks       = "checks"
-	GitHubPermActions      = "actions"
-	GitHubPermDeployments  = "deployments"
-	GitHubPermWorkflows    = "workflows"
-)
-
-// GitHubPermissionKeys is the closed set, in GitHub's settings-page order.
-func GitHubPermissionKeys() []string {
-	return []string{
-		GitHubPermContents, GitHubPermIssues, GitHubPermPullRequests,
-		GitHubPermChecks, GitHubPermActions, GitHubPermDeployments, GitHubPermWorkflows,
-	}
-}
-
-// GitLab's member roles, by the integer its Members API takes (D6). Security
-// Manager and Minimal Access are deliberately absent: the first is a beta
-// disabled by default outside GitLab.com, and the second grants an agent
-// nothing by itself.
-const (
-	GitLabRoleGuest      = 10
-	GitLabRolePlanner    = 15
-	GitLabRoleReporter   = 20
-	GitLabRoleDeveloper  = 30
-	GitLabRoleMaintainer = 40
-	GitLabRoleOwner      = 50
-)
-
-// GitLabRoles is the closed set, least access first.
-func GitLabRoles() []int {
-	return []int{
-		GitLabRoleGuest, GitLabRolePlanner, GitLabRoleReporter,
-		GitLabRoleDeveloper, GitLabRoleMaintainer, GitLabRoleOwner,
-	}
-}
-
-// RoleDatadog is a seat's Datadog service account.
-type RoleDatadog struct {
-	Enabled *bool `yaml:"enabled,omitempty" json:"enabled,omitempty" desc:"Whether this agent has a Datadog service account. Off disables the account and keeps it."`
-
-	// Role is a role id as Datadog's `GET /api/v2/roles` returns it, managed
-	// or custom (D7). Checked against the organization by the Datadog pass:
-	// an id Datadog no longer has is a finding, never a silent fallback.
-	Role string `yaml:"role,omitempty" json:"role,omitempty" desc:"Datadog role id (GET /api/v2/roles), managed or custom."`
-}
-
-// RoleGitLab is a seat's GitLab service account.
-type RoleGitLab struct {
-	Enabled *bool `yaml:"enabled,omitempty" json:"enabled,omitempty" desc:"Whether this agent has a GitLab service account. Off blocks the account and keeps it."`
-
-	// AccessLevel is GitLab's integer: 10 Guest, 15 Planner, 20 Reporter,
-	// 30 Developer, 40 Maintainer, 50 Owner. Zero is unset.
-	AccessLevel int `yaml:"access_level,omitempty" json:"access_level,omitempty" js:"enum=10|15|20|30|40|50" desc:"GitLab role: 10 Guest, 15 Planner, 20 Reporter, 30 Developer, 40 Maintainer, 50 Owner."`
-
-	// MemberRoleID is a custom role on GitLab Ultimate, held INSTEAD of a
-	// default role. Checked against the group by the GitLab pass.
-	MemberRoleID int64 `yaml:"member_role_id,omitempty" json:"member_role_id,omitempty" desc:"GitLab custom role id (Ultimate), instead of access_level."`
-
-	// Projects narrow the account to these projects, as group/project;
-	// empty is the whole group. Each must be in provisioning.projects where
-	// that list is set.
-	Projects []string `yaml:"projects,omitempty" json:"projects,omitempty" desc:"Projects this agent is a member of; empty means the whole group."`
-}
 
 // RoleJira is a seat's access to Jira, through its Atlassian account.
 type RoleJira struct {

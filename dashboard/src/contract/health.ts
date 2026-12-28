@@ -37,6 +37,25 @@ interface HealthObjects {
 }
 
 /**
+ * What the issuer is asked again about, in sign-ins: `api.HealthIssuerChecks` in Go,
+ * held member for member by the same gate as `EngineHealth`.
+ */
+interface HealthIssuerChecks {
+  /** How many have a live session. */
+  sign_ins: number;
+  /** How many of them the issuer has not confirmed for over an hour. */
+  unanswered: number;
+  /** How many the issuer can't be asked about, no refresh token being kept. */
+  unasked: number;
+  /** How many of its answers the coordination store hasn't taken, for which nobody else is asked about. */
+  unkept: number;
+  /** How many haven't been confirmed for over an hour, while no node has got through them for as long. */
+  waiting: number;
+  /** What to do where some wait, or can't be asked about; absent where none is so. */
+  detail?: string;
+}
+
+/**
  * A node's last concluded apply attempt: `api.ConfigAttempt` in Go, held member
  * for member by the same gate as `EngineHealth`.
  */
@@ -54,6 +73,30 @@ export interface ConfigAttempt {
    * newer engine adds arrives as itself.
    */
   status: "ok" | "error" | "degraded" | (string & {});
+}
+
+/**
+ * A node's engine that can't run: `api.EngineFailed` in Go, held member for
+ * member by the same gate as `EngineHealth`. Never why it failed, which the
+ * engine tells its own administrators alone.
+ */
+export interface EngineFailed {
+  /** How many engines have failed in a row. */
+  tries: number;
+  /** When the first of them did. */
+  since: string;
+  /** When the next one is started. */
+  next_try: string;
+}
+
+/**
+ * A node that somebody stopped: `api.EngineStopped` in Go, held member for member
+ * by the same gate as `EngineHealth`. Never who did, which the node tells its own
+ * administrators alone.
+ */
+export interface EngineStopped {
+  /** When it was told to stop. */
+  since: string;
 }
 
 /**
@@ -85,6 +128,18 @@ export interface EngineHealth {
    * that is serving, so its boot is over and this is absent.
    */
   phase?: "recovering" | "preparing" | (string & {});
+  /**
+   * The engine that can't run, beside `status: "engine_failed"`: what stands in
+   * for it answers this body until the next one is started. Absent for the
+   * reason `phase` is.
+   */
+  failed?: EngineFailed;
+  /**
+   * That somebody stopped the node, beside `status: "engine_stopped"`: what stands in
+   * for its engine answers this body until somebody starts one. Absent for the reason
+   * `phase` is.
+   */
+  stopped?: EngineStopped;
   node: string;
   configured: boolean;
   version: string;
@@ -183,4 +238,9 @@ export interface EngineHealth {
    * engine. Absent on a node running no object store.
    */
   objects?: HealthObjects;
+  /**
+   * How the OpenID Connect issuer's hourly word on the sign-ins through it stands.
+   * Absent on every node but the one that asks the issuer.
+   */
+  issuer_checks?: HealthIssuerChecks;
 }

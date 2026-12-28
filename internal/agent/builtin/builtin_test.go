@@ -634,6 +634,8 @@ func fullDeps(t *testing.T) builtin.Deps {
 			Files:      newFakeFiles(),
 			FileWriter: newFakeFiles().as,
 			Objects:    newFakeObjects(),
+			// AND ASK CREWLET, so its words are measured with the rest.
+			AskCrewlet: func() bool { return true },
 		},
 		Pages: builtin.PageDeps{Reader: &fakeKB{}, Writer: &fakeKB{}},
 		// AND THE ARTIFACTS, all eight of whose tools register only with
@@ -675,6 +677,22 @@ func fullDeps(t *testing.T) builtin.Deps {
 		Sessions: newKeptSessions(t).deps(),
 		// AND ITS OWN FOLLOW-UPS, the three tools over one book.
 		FollowUps: (&followUpLedger{}).deps(),
+	}
+}
+
+// A LOOKUP TELLS HOW TO NAME A PERSON ON A CONNECTED APP, and finds them by their
+// account there.
+func TestALookupTellsHowToNameAPersonOnAConnectedApp(t *testing.T) {
+	t.Parallel()
+	turn := turnFor(t, "agent-ceo")
+	turn.Org.PeopleApps = map[string]org.PeopleApp{"tracker": {Title: "Acme Tracker", Mention: []string{"@[", "]"}}}
+	turn.Org.Role("founder").Contact.Accounts = map[string]string{"tracker": "u-founder"}
+	turn.Org.Normalize()
+	res := callFor(t, registered(t, builtin.Deps{}, builtin.LookupColleagueTool), turn, map[string]any{"query": "u-founder"})
+	for _, want := range []string{"handle: founder", "tracker: u-founder", "to mention them on tracker, write: @[u-founder]"} {
+		if res.Failed || !strings.Contains(res.Output, want) {
+			t.Errorf("output does not say %q:\n%s", want, res.Output)
+		}
 	}
 }
 

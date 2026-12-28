@@ -61,6 +61,9 @@ func (Grok) Name() string { return GrokName }
 // off, and with none an 8-second call finished (measured).
 func (Grok) MCPCallCeiling() time.Duration { return 0 }
 
+// NamesTool is `<server>_<nonce>__<tool>` ([grokServerName]).
+func (Grok) NamesTool(name, server, tool string) bool { return noncedTool(name, server+"_", "__"+tool) }
+
 // ResidentPeak is measured on 2.0.15 (residentpeak.go) as its whole tree:
 // the agent-host daemon a run starts is summed with grok's own process, and
 // the daemon holds the most (2,374 of 2,505 MiB at 256 MiB). Each resume sent
@@ -175,7 +178,7 @@ func grokScript(req sandbox.RunRequest, session Session, paths Paths, stop time.
 
 	var b strings.Builder
 	line := func(format string, args ...any) { fmt.Fprintf(&b, format+"\n", args...) }
-	// THE BOX'S OWN SETTINGS AND ~/.grok/AGENTS.md BACK, the checkouts' copies
+	// THE BOX'S OWN SETTINGS BACK, the checkouts' copies
 	// gone and what a firing left out said, however the script exits, a release
 	// it refuses included ([checkoutHome.ended]); a run killed outright leaves
 	// them to the next run's clear ([homeKeeper]).
@@ -246,7 +249,7 @@ func grokScript(req sandbox.RunRequest, session Session, paths Paths, stop time.
 // back over the run's once grok has exited, by its script or the next run's
 // clear ([putBackHome]).
 func grokPutBackConfig(paths Paths) string {
-	return putBackHome(paths.GrokConfig(), paths.GrokConfigBox(), paths.Box, sandbox.HomeLeftSettings)
+	return putBackHome(paths.GrokConfig(), paths.GrokConfigBox(), paths.Box)
 }
 
 // grokNode is the part of a run's script, and of a pack made on demand, that
@@ -643,10 +646,8 @@ func grokToolsInstruction(servers []string) string {
 		named = append(named, "`"+s+"`")
 	}
 	return "## Your seat's tools\n\nYour seat's tools are on the MCP server" + plural(len(named)) + " " +
-		strings.Join(named, ", ") + ". Grok Build reaches them through two tools of its own: call `GetMcpTools` " +
-		"with the server to read its tools and their input, then `CallMcpTool` with the server, the tool's name " +
-		"and its arguments (for instance `{\"server\": \"" + servers[0] + "\", \"toolName\": \"<tool>\", " +
-		"\"arguments\": {...}}`)."
+		strings.Join(named, ", ") + ": `GetMcpTools` lists a server's tools and their input, and `CallMcpTool` " +
+		"calls one."
 }
 
 // plural is "s" for more than one.
@@ -957,6 +958,12 @@ func grokHookList(v any) ([]map[string]any, bool) {
 // the session first had it and the agent files `--agent` named are refused.
 const grokRuleName = "crewlet-seat.md"
 
+// grokRepoRuleName is the file beside it that checkout-launch writes the run's
+// checkouts' instructions to ([Grok.checkoutHome]), named to be read after it: 2.0.25
+// takes a rules directory's files in name order, behind ~/.grok/AGENTS.md, at a start, a
+// resume and after a compaction (measured).
+const grokRepoRuleName = "crewlet-workspace.md"
+
 // grokRuleFile is the run's rule file: its standing instructions as written.
 func grokRuleFile(system string) []byte { return []byte(system + "\n") }
 
@@ -1185,20 +1192,20 @@ func writeGrokSkills(ctx context.Context, box sandbox.Sandbox, skills []sandbox.
 // artifactFiles is the files a Grok Build run leaves in its box of its own
 // beside its sessions, which a later run must not find ([artifactHolder]): a
 // fresh session's settings, its take configs, the session it names, the note
-// helper, its hooks' ids, its record and its checkouts' launch config and
-// sections ([Grok.checkoutHome]). Never ~/.grok/config.toml, the box's own
+// helper, its hooks' ids, its record and its checkouts' launch config
+// ([Grok.checkoutHome]). Never ~/.grok/config.toml, the box's own
 // settings, which the run puts back ([grokPutBackConfig]), nor the copy kept
 // of them while a run runs, nor its sessions and login.
 func (Grok) artifactFiles(p Paths) []string {
 	return append(launchedArtifacts(p), p.GrokConfigFresh(), p.GrokTakeConfig(), p.GrokTakeConfigFresh(), p.GrokThread(),
 		p.GrokNoteHelper(), p.GrokHookIDs(), p.GrokNestedHookID(), p.GrokRecord(), p.GrokCheckoutLaunch(),
-		p.GrokCheckoutSections(), p.GrokDaemonStart(), p.GrokDaemonStart()+".next", p.GrokHelper(), p.GrokMemoryTemp(),
+		p.GrokDaemonStart(), p.GrokDaemonStart()+".next", p.GrokHelper(), p.GrokMemoryTemp(),
 		p.GrokConfigOurs(), p.GrokRecord()+".read")
 }
 
 // artifactDirs is the directories a Grok Build run leaves in its box of its
-// own, removed whole: its rules directories, whose file names an earlier
-// launch's servers.
+// own, removed whole: its rules directories, whose files name an earlier
+// launch's servers and hold its checkouts' instructions.
 func (Grok) artifactDirs(p Paths) []string {
 	return []string{p.GrokRules(), p.GrokRulesFresh()}
 }

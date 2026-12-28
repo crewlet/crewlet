@@ -134,7 +134,7 @@ import {
   type Seat,
 } from "~/lib/seats.ts";
 import { unitPath } from "~/lib/orgchart.ts";
-import { answersAddress, itemAddress, turnItem } from "~/lib/work.ts";
+import { answersAddress, turnAddress } from "~/lib/work.ts";
 import type { AgentRow, BudgetWindow, LiveCall, LiveTurn } from "~/protocol/types.ts";
 import { useRuns } from "~/lib/runs.ts";
 import { runStanding } from "~/lib/runStanding.ts";
@@ -157,7 +157,7 @@ const toolTag = (t: string) => (
   </Tag>
 );
 
-/** A tool source in the words a reader uses: `mcp:gitlab` is "gitlab". */
+/** A tool source in the words a reader uses: `mcp:sentry` is "sentry". */
 export function toolSourceLabel(source: string): string {
   if (source === "builtin") return "Built-in";
   return source.startsWith("mcp:") ? source.slice(4) : source;
@@ -257,9 +257,9 @@ function SeatPeekBody({
   const turn = turnOf(agent);
   const call = callOf(agent);
   const ref = call?.work_item?.key ? call.work_item : (turn?.work_item ?? null);
-  // ASKED FOR BY ITS ADDRESS ([turnItem]): a key another task claimed first
+  // ASKED FOR BY ITS ADDRESS ([turnAddress]): a key another task claimed first
   // would number this turn on the claimant's list.
-  const item = ref?.key ? itemAddress(turnItem(ref)) : "";
+  const item = ref?.key ? turnAddress(ref) : "";
 
   // THE THREE READS — see the file's doc.
   // WORKLET'S TWO, asked only of a company running Worklet.

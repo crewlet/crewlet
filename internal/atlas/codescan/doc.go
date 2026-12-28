@@ -52,9 +52,10 @@
 //
 // # A forge's repositories are read by the same reader
 //
-// A GitHub or GitLab repository Gitlet does not mirror is read through its
-// forge (ADR-0136): [Forges] is the collect duty's [collect.CodePass], and a
-// forge's source lists a tree and serves a blob ([collect.CodeHost]). Which
+// A repository Gitlet does not mirror is read through its forge: GitHub,
+// GitLab, or a module that hosts the company's code (ADR-0136). [Forges] is
+// the collect duty's [collect.CodePass], and a forge's source lists a tree
+// and serves a blob ([collect.CodeHost]). Which
 // file is listed, read or only counted, and that half a commit is never
 // published, is one function for both hosts ([reader]); the list is held
 // again where a forge is asked for a file's bytes, and the bytes are held to
@@ -65,6 +66,8 @@
 // from (coord.AtlasCodeScanKey): Gitlet's by repository id ([CoordStore]),
 // a forge's by voice beside the forge's own ([ForgeStore]), so each reader
 // lists its own host's alone, and a repository's pass reads its own by key.
+// A forge the company no longer connects is found by its standings, and what
+// its files declared is withdrawn ([Forges.Retain]).
 //
 // # What is not scanned
 //

@@ -73,8 +73,9 @@
  *     A message is what [messageScope] reads. The number has no leading
  *     zero and nothing of a word, a path, an entity (`&#11;`) or a decimal
  *     (`#1.5`) on either side, and a code span is never read at all.
- *  4. A COMMIT is seven to forty lowercase hex characters holding a digit and
- *     a letter, and only where the prose says it is one: after the word
+ *  4. A COMMIT is seven to sixty-four lowercase hex characters (a whole
+ *     SHA-256 id) holding a digit and a letter, and only where the prose says
+ *     it is one: after the word
  *     `commit`, or after `at`, `at head` or `head` following a reference
  *     earlier in the same run ("acme/backend#14 at b5362d2"). A hex word
  *     on its own (`deadbeef1`, `at 1234567`) is a word.
@@ -114,6 +115,16 @@ import { MAX_LOGIN, SEAT_HANDLE } from "~/contract/identity.ts";
 import type { LinkHost, LinkHostKind } from "~/contract/integrations.ts";
 import { REPO_NAME, REPO_NAME_MAX_BYTES } from "~/contract/code.ts";
 import type { NamedRef } from "~/protocol/index.ts";
+import { addressOf, segments, under } from "./addressPath.ts";
+import {
+  codeHostOwners,
+  codeHosts,
+  drawnPage,
+  pageAt,
+  PUBLIC_HOSTS,
+  type LinkedApp,
+  type ReferenceSign,
+} from "./codeHosts.ts";
 import { overlapsAny, writtenOutSpans } from "./writtenOut.ts";
 import { linkSegment } from "./segment.ts";
 
@@ -128,7 +139,7 @@ export type InlineToken =
       text: string;
       path: string;
       /** `#` an issue or a pull request, `!` a merge request, `@` a commit. */
-      sep: "#" | "!" | "@";
+      sep: ReferenceSign;
       id: string;
     }
   | {
@@ -138,7 +149,7 @@ export type InlineToken =
       text: string;
       sha: string;
       /** The reference this commit follows in the run, where it follows one. */
-      after: { path: string; sep: "#" | "!" | "@" } | null;
+      after: { path: string; sep: ReferenceSign } | null;
     }
   | {
       kind: "repository";
@@ -208,7 +219,7 @@ const HANDLE = inner(SEAT_HANDLE);
 const ROOM = new RegExp(String.raw`(?<![\p{L}\p{N}_&#/-])#(${ROOM_NAME})(?![\p{L}\p{N}_-])`, "giu");
 const ADDRESS = /\bhttps?:\/\/[^\s<>"'`]+/giu;
 const REFERENCE =
-  /(?<![\p{L}\p{N}_./@-])((?:[A-Za-z0-9][\w.-]*\/)+[A-Za-z0-9][\w.-]*?)([#!@])([0-9a-f]{7,40}|\d+)(?![\p{L}\p{N}_-])/gu;
+  /(?<![\p{L}\p{N}_./@-])((?:[A-Za-z0-9][\w.-]*\/)+[A-Za-z0-9][\w.-]*?)([#!@])([0-9a-f]{7,64}|\d+)(?![\p{L}\p{N}_-])/gu;
 const REPOSITORY =
   /(?<![\p{L}\p{N}_./@~:#!-])([A-Za-z0-9][A-Za-z0-9-]*)\/([A-Za-z0-9_-]*[A-Za-z0-9_])(?![\p{L}\p{N}_/@#!-]|\.[\p{L}\p{N}])/gu;
 /** What a bound number's repository is spelled as: owner, slash, name, no trailing stop. */
@@ -227,7 +238,7 @@ const BOUND_BEFORE = new RegExp(
   "giu",
 );
 const BARE_NUMBER = new RegExp(`${NUMBER_BEFORE}${NUMBER}`, "gu");
-const COMMIT_AFTER = /\b(commit|at head|at|head)\s+([0-9a-f]{7,40})(?![\p{L}\p{N}_-])/gu;
+const COMMIT_AFTER = /\b(commit|at head|at|head)\s+([0-9a-f]{7,64})(?![\p{L}\p{N}_-])/gu;
 const KEY = /(?<![\p{L}\p{N}_-])(\p{Lu}[\p{Lu}\p{N}]*)-\p{N}+(?![\p{L}\p{N}_-])/gu;
 const MENTION = new RegExp(String.raw`(?<![\p{L}\p{N}_.@/-])@(${HANDLE})(?![\p{L}\p{N}_-])`, "gu");
 /** A repository's whole name, as the engine holds one (`REPO_NAME`). */
@@ -365,7 +376,7 @@ function recognised(
     found.push({ kind: "address", at: m.index, end: m.index + raw.length, text: raw, href });
   }
   for (const m of text.matchAll(REFERENCE)) {
-    const [whole, path, sep, id] = m as unknown as [string, string, "#" | "!" | "@", string];
+    const [whole, path, sep, id] = m as unknown as [string, string, ReferenceSign, string];
     if (sep === "@" ? !mixed(id) || id !== id.toLowerCase() : !/^\d+$/.test(id)) continue;
     found.push({
       kind: "reference",
@@ -597,31 +608,22 @@ export function linkTarget(raw: string): string | null {
 
 // --- what an address is ----------------------------------------------------
 
-/** The vendors an address can be drawn with the mark of (`@crewlethq/icons`' `Vendor`). */
-export type LinkVendor = "github" | "gitlab" | "slack" | "atlassian";
-
 /** A code host's repository an address names, and the issue or pull request number in it. */
 export interface CodePlace {
-  /** `owner/repo` (a GitLab project's whole path), lower case. */
+  /** `owner/repo`, or a longer path where the host has groups, lower case. */
   path: string;
-  /** An issue's or a pull request's number, or null for a repository, a merge request or a commit. */
+  /** What `#` is written before there, or null for a repository, a commit and a change written otherwise (`!7`). */
   number: string | null;
 }
 
 /** What an address is, as a reader is shown it. */
 export interface LinkDescription {
-  /** Whose mark it is drawn with, or null for an address of nobody we know. */
-  vendor: LinkVendor | null;
+  /** The app it belongs to, whose mark it is drawn with, or null for an address of nobody we know. */
+  app: LinkedApp | null;
   /** What it says in place of the whole address: `acme/backend#14`, `~design`. */
   label: string;
   /** Whether the label is an identifier set in mono (a reference, a key). */
   code: boolean;
-  /**
-   * What its mark means, said before its words to a screen reader ("GitHub",
-   * "Jira", "Slack"), or null for an address of nobody we know, whose words
-   * are its host.
-   */
-  kind: string | null;
   /**
    * The address rebuilt from what it is (`<host>/<owner>/<repo>/pull/14`),
    * on a host the company configured, with no query, fragment or anything
@@ -643,106 +645,24 @@ function shortAddress(url: URL): string {
   return shown.length > ADDRESS_LABEL_MAX ? `${shown.slice(0, ADDRESS_LABEL_MAX - 1)}…` : shown;
 }
 
-/**
- * `path` with its trailing slashes taken off, by one walk back. A pattern
- * (`/\/+$/`) searched from every slash in a run of them, each to fail at the
- * next character that is not one.
- */
-function withoutTrailingSlashes(path: string): string {
-  let end = path.length;
-  while (end > 0 && path[end - 1] === "/") end--;
-  return path.slice(0, end);
-}
-
-/** The path under `base` when `url` is at it (host and path prefix), else null. */
-function under(url: URL, base: string): string[] | null {
-  let root: URL;
-  try {
-    root = new URL(base);
-  } catch {
-    return null;
-  }
-  if (url.host.toLowerCase() !== root.host.toLowerCase()) return null;
-  const prefix = withoutTrailingSlashes(root.pathname);
-  if (prefix !== "" && url.pathname !== prefix && !url.pathname.startsWith(`${prefix}/`))
-    return null;
-  return segments(url.pathname.slice(prefix.length));
-}
-
-/**
- * A path's segments, each decoded where it decodes.
- *
- * NEVER INTO A SLASH: `a%2Fevil` is one segment, and decoded it read as two,
- * so `github.com/a%2Fevil/b/pull/1` was labelled `a/evil/b#1`, a repository
- * the address is not. A segment that decodes to a slash stays as written.
- */
-function segments(path: string): string[] {
-  return path
-    .split("/")
-    .filter(Boolean)
-    .map((part) => {
-      try {
-        const decoded = decodeURIComponent(part);
-        return decoded.includes("/") ? part : decoded;
-      } catch {
-        return part;
-      }
-    });
-}
-
-/**
- * A GitHub owner or repository, or a GitLab group or project: letters,
- * digits, `.`, `_` and `-`, starting with a letter or a digit. A label is
- * built from these alone; a segment that is anything else (`a%2Fevil`) makes
- * the address its host and path, which say what it is.
- */
-const CODE_NAME = /^[A-Za-z0-9][\w.-]*$/u;
-
-/** A commit's SHA in an address, as its label shortens it. */
-const SHA = /^[0-9a-f]{7,40}$/iu;
-
 /** A path segment an address is rebuilt from: letters, digits, `.`, `_`, `~` and `-`. */
 const SEGMENT = /^[A-Za-z0-9~_.-]+$/u;
 
 /** Where an address is under an app's hosts: its segments, and the company's host it is under. */
 interface Under {
   parts: string[];
-  /** The configured host it is under, or null under the app's public host alone. */
+  /** The configured host it is under, or null under the app's own domain alone. */
   own: LinkHost | null;
 }
 
-/**
- * Whether a code host takes `owner`'s repositories as the company's: only an
- * owner it names (`link_hosts`' `owners`), in any case. `attacker/exfil#1` on
- * a GitHub the company works on under `acme` is somebody else's
- * repository, and no link is built to it.
- *
- * CLOSED WITHOUT OWNERS: a host that names none (a company that configured
- * no organization, group or repository) vouches for no owner, so every
- * reference to it keeps its mark and links nowhere, rather than every owner
- * a writer spells becoming the company's.
- */
-function ownsOwner(host: LinkHost, owner: string): boolean {
-  return (host.owners ?? []).includes(owner.toLowerCase());
-}
-
-/**
- * Where `url` is under one of an app's hosts: a host the company configured
- * for it first (`link_hosts`, with its path prefix), then its public one.
- */
-function underApp(
-  url: URL,
-  hosts: readonly LinkHost[],
-  kind: LinkHostKind,
-  publicBase?: string,
-): Under | null {
+/** Where `url` is under a host the company configured for an app (`link_hosts`, with its path prefix). */
+function underApp(url: URL, hosts: readonly LinkHost[], kind: LinkHostKind): Under | null {
   for (const host of hosts) {
     if (host.kind !== kind) continue;
     const parts = under(url, host.url);
     if (parts !== null) return { parts, own: host };
   }
-  const parts = publicBase === undefined ? null : under(url, publicBase);
-  return parts === null ? null : { parts, own: null };
+  return null;
 }
 
 /**
@@ -772,66 +692,41 @@ function atDomain(host: string, domain: string): boolean {
   return h === domain || h.endsWith(`.${domain}`);
 }
 
-/** An address of an app whose words it is no reference of: its host and path, after its mark. */
-function hostAndPath(vendor: LinkVendor, kind: string, url: URL): LinkDescription {
-  return { vendor, label: shortAddress(url), code: false, kind, canonical: null, place: null };
+/** An address that names nothing we read: its host and path, after its app's mark. */
+function hostAndPath(app: LinkedApp | null, url: URL): LinkDescription {
+  return { app, label: shortAddress(url), code: false, canonical: null, place: null };
 }
 
-function describeGitHub({ parts, own }: Under, url: URL): LinkDescription {
-  const [owner, repo, what, id] = parts;
-  if (!owner || !repo || !CODE_NAME.test(owner) || !CODE_NAME.test(repo)) {
-    return hostAndPath("github", "GitHub", url);
+/**
+ * A page of a code host's, the company's own before the public ones: the
+ * reference it is, linked where the repository is the company's
+ * (`lib/codeHosts.ts`), and its host and path where it is any other page there.
+ */
+function describeCode(url: URL, hosts: readonly LinkHost[]): LinkDescription | null {
+  const all = [...codeHosts(hosts), ...PUBLIC_HOSTS];
+  for (const host of all) {
+    const page = pageAt(host, url);
+    if (page === null) continue;
+    const { label, href, sign } = drawnPage(host, page);
+    return {
+      app: host.app,
+      label,
+      code: true,
+      canonical: href,
+      place: { path: page.path.toLowerCase(), number: sign === "#" ? page.id : null },
+    };
   }
-  const path = `${owner}/${repo}`.toLowerCase();
-  const said = (label: string, tail: string[], number: string | null = null) => ({
-    vendor: "github" as const,
-    label,
-    code: true,
-    kind: "GitHub",
-    canonical:
-      own !== null && ownsOwner(own, owner) ? rebuilt(own.url, [owner, repo, ...tail]) : null,
-    place: { path, number },
-  });
-  if ((what === "pull" || what === "issues") && id && /^\d+$/.test(id)) {
-    return said(`${owner}/${repo}#${id}`, [what, id], id);
-  }
-  if (what === "commit" && id && SHA.test(id)) {
-    return said(`${owner}/${repo}@${id.slice(0, 7)}`, [what, id]);
-  }
-  if (what === undefined) return said(`${owner}/${repo}`, []);
-  return hostAndPath("github", "GitHub", url);
+  const at = all.find((host) => under(url, host.url) !== null);
+  return at === undefined ? null : hostAndPath(at.app, url);
 }
 
-function describeGitLab({ parts, own }: Under, url: URL): LinkDescription {
-  const dash = parts.indexOf("-");
-  const names = dash < 0 ? parts : parts.slice(0, dash);
-  if (names.length < 2 || !names.every((name) => CODE_NAME.test(name))) {
-    return hostAndPath("gitlab", "GitLab", url);
-  }
-  const project = names.join("/");
-  const path = project.toLowerCase();
-  const [what, id] = dash < 0 ? [] : parts.slice(dash + 1);
-  const said = (label: string, tail: string[], number: string | null = null) => ({
-    vendor: "gitlab" as const,
-    label,
-    code: true,
-    kind: "GitLab",
-    canonical:
-      own !== null && ownsOwner(own, names[0]!) ? rebuilt(own.url, [...names, ...tail]) : null,
-    place: { path, number },
-  });
-  if (what === "merge_requests" && id && /^\d+$/.test(id)) {
-    return said(`${project}!${id}`, ["-", what, id]);
-  }
-  if (what === "issues" && id && /^\d+$/.test(id)) {
-    return said(`${project}#${id}`, ["-", what, id], id);
-  }
-  if (what === "commit" && id && SHA.test(id)) {
-    return said(`${project}@${id.slice(0, 7)}`, ["-", what, id]);
-  }
-  if (dash < 0) return said(project, []);
-  return hostAndPath("gitlab", "GitLab", url);
-}
+const SLACK: LinkedApp = { name: "Slack", vendor: "slack" };
+
+/** One of the apps on an Atlassian site, or the site itself. */
+const atlassian = (name: "Jira" | "Confluence" | "Atlassian"): LinkedApp => ({
+  name,
+  vendor: "atlassian",
+});
 
 /**
  * A Slack address: what it is in the workspace it names. NEVER REBUILT: a
@@ -844,9 +739,9 @@ function describeSlack(url: URL): LinkDescription {
   if (parts[0] === "archives" && parts[1] && team !== "app") {
     const what = parts[2]?.startsWith("p") ? "Message" : "Channel";
     const label = `${what} in ${team}`;
-    return { vendor: "slack", label, code: false, kind: "Slack", canonical: null, place: null };
+    return { app: SLACK, label, code: false, canonical: null, place: null };
   }
-  return hostAndPath("slack", "Slack", url);
+  return hostAndPath(SLACK, url);
 }
 
 /**
@@ -867,10 +762,9 @@ function describeJira({ parts, own }: Under, url: URL): LinkDescription | null {
   const key = at < 0 ? undefined : parts[at + 1];
   if (!key || !/^[A-Z][A-Z0-9]*-\d+$/.test(key)) return null;
   return {
-    vendor: "atlassian",
+    app: atlassian("Jira"),
     label: onTenant(key, own === null ? url.host : null),
     code: own !== null,
-    kind: "Jira",
     canonical: rebuilt(own?.url ?? null, ["browse", key]),
     place: null,
   };
@@ -907,16 +801,15 @@ function describeConfluence({ parts, own }: Under, url: URL): LinkDescription | 
   const page = confluencePage(parts);
   if (page !== null) {
     return {
-      vendor: "atlassian",
+      app: atlassian("Confluence"),
       label: onTenant(`${page.key} page ${page.id}`, own === null ? url.host : null),
       code: false,
-      kind: "Confluence",
       canonical: rebuilt(own?.url ?? null, [...page.lead, "spaces", page.key, "pages", page.id]),
       place: null,
     };
   }
   if (parts.includes("wiki") || parts.includes("spaces") || parts.includes("display")) {
-    return hostAndPath("atlassian", "Confluence", url);
+    return hostAndPath(atlassian("Confluence"), url);
   }
   return null;
 }
@@ -929,143 +822,27 @@ function describeConfluence({ parts, own }: Under, url: URL): LinkDescription | 
  * THE HOST DECIDES, never a label: a link reading "github.com/x" that goes
  * elsewhere is drawn as where it goes. A host is an app's when it is one the
  * company configured for it (`link_hosts`, with its path prefix), the app's
- * public host exactly (github.com, gitlab.com), or a host under the app's own
+ * public host exactly, or a host under the app's own
  * domain on a dot boundary (`*.slack.com`, `*.atlassian.net`). Null for an
  * address that is not a safe web address at all.
  */
 export function describeLink(raw: string, hosts: readonly LinkHost[]): LinkDescription | null {
   const href = safeHref(raw);
   if (href === null || href.startsWith("#") || href.startsWith("mailto:")) return null;
-  let url: URL;
-  try {
-    url = new URL(href);
-  } catch {
-    return null;
-  }
-  if (url.protocol !== "https:" && url.protocol !== "http:") return null;
+  const url = addressOf(href);
+  if (url === null || (url.protocol !== "https:" && url.protocol !== "http:")) return null;
 
-  const gh = underApp(url, hosts, "github", "https://github.com");
-  if (gh !== null) return describeGitHub(gh, url);
-  const gl = underApp(url, hosts, "gitlab", "https://gitlab.com");
-  if (gl !== null) return describeGitLab(gl, url);
+  const code = describeCode(url, hosts);
+  if (code !== null) return code;
   if (atDomain(url.hostname, "slack.com")) return describeSlack(url);
 
   const cloud = atDomain(url.hostname, "atlassian.net");
   const tenant = (): Under | null => (cloud ? { parts: segments(url.pathname), own: null } : null);
   const jira = underApp(url, hosts, "jira") ?? tenant();
   const wiki = underApp(url, hosts, "confluence") ?? tenant();
-  const atlassian = (jira && describeJira(jira, url)) ?? (wiki && describeConfluence(wiki, url));
-  if (atlassian) return atlassian;
-  if (jira !== null || wiki !== null) return hostAndPath("atlassian", "Atlassian", url);
-  return {
-    vendor: null,
-    label: shortAddress(url),
-    code: false,
-    kind: null,
-    canonical: null,
-    place: null,
-  };
-}
-
-/** Where a bare reference lives, and the address it opens, decided from the hosts alone. */
-export interface ReferenceTarget {
-  vendor: "github" | "gitlab";
-  /** Null where no host is configured for it: the mark is drawn, unlinked. */
-  href: string | null;
-}
-
-/**
- * Where a bare reference (or a commit after one) points.
- *
- * FROM THE CODE HOSTS ALONE, since no repository list reaches a reader. One
- * code host configured: that host. None: the vendor the spelling names (`!`
- * is GitLab's merge request, `#` reads as GitHub's), drawn with no link, and
- * a commit names no vendor at all. Both GitHub and GitLab configured: a `#`
- * or `@` is the host's whose `owners` hold the path's first segment, and one
- * neither or both hold could be either, so it is no reference (null) and
- * stays text; `!` is still GitLab's.
- *
- * ONLY TO AN OWNER THE HOST NAMES (`owners`, and none where it names none): a
- * reference to anybody else's repository keeps its mark and links nowhere,
- * since its owner and name are the writer's words, and an agent could spell
- * what it read into them (`attacker/exfil-SECRET#1`). On GitHub a repository
- * is exactly `owner/repo`, so a longer path is words.
- */
-export function referenceTarget(
-  path: string,
-  sep: "#" | "!" | "@",
-  id: string,
-  hosts: readonly LinkHost[],
-): ReferenceTarget | null {
-  const github = hosts.find((h) => h.kind === "github")?.url ?? null;
-  const gitlab = hosts.find((h) => h.kind === "gitlab")?.url ?? null;
-  const claimed = ownerHost(path.split("/")[0] ?? "", hosts);
-  let vendor: "github" | "gitlab";
-  if (sep === "!") vendor = "gitlab";
-  else if (github !== null && gitlab !== null) {
-    // BOTH HOSTS: the one whose owners hold the path's owner, or words.
-    if (claimed === null) return null;
-    vendor = claimed.kind as "github" | "gitlab";
-  } else if (github !== null) vendor = "github";
-  else if (gitlab !== null) vendor = "gitlab";
-  else if (sep === "#") vendor = "github";
-  else return null;
-  const segments = path.split("/");
-  // A GITHUB REPOSITORY IS EXACTLY `owner/repo`: `a/b/c/d#2` names nothing
-  // there, and is words.
-  if (vendor === "github" && segments.length !== 2) return null;
-  const base = vendor === "github" ? github : gitlab;
-  if (base === null) return { vendor, href: null };
-  // SOMEBODY ELSE'S REPOSITORY is its mark and its words, linked nowhere: a
-  // link is built only to an owner the company works under ([ownsOwner]).
-  const host = hosts.find((h) => h.kind === vendor)!;
-  if (!ownsOwner(host, segments[0]!)) return { vendor, href: null };
-  const tail =
-    vendor === "github"
-      ? sep === "@"
-        ? `commit/${id}`
-        : `issues/${id}`
-      : sep === "@"
-        ? `-/commit/${id}`
-        : sep === "!"
-          ? `-/merge_requests/${id}`
-          : `-/issues/${id}`;
-  const encoded = segmentsOf(segments);
-  return { vendor, href: encoded === null ? null : safeHref(`${base}/${encoded}/${tail}`) };
-}
-
-/** The code host whose `owners` hold `owner` (any case), or null for none or two. */
-function ownerHost(owner: string, hosts: readonly LinkHost[]): LinkHost | null {
-  const name = owner.toLowerCase();
-  const holding = hosts.filter(
-    (h) => (h.kind === "github" || h.kind === "gitlab") && (h.owners ?? []).includes(name),
-  );
-  return holding.length === 1 ? holding[0]! : null;
-}
-
-/**
- * Where a bare repository points (rule 3a): its owner's code host, at the
- * repository's page. Null where two hosts name the owner, which could be
- * either, so the words stay words.
- */
-export function repositoryTarget(
-  owner: string,
-  repo: string,
-  hosts: readonly LinkHost[],
-): ReferenceTarget | null {
-  const host = ownerHost(owner, hosts);
-  if (host === null) return null;
-  const path = segmentsOf([owner, repo]);
-  const href = path === null ? null : safeHref(`${host.url}/${path}`);
-  return { vendor: host.kind as "github" | "gitlab", href };
-}
-
-/** Every owner the code hosts name, in lower case: what [inlineTokens] reads rule 3a by. */
-export function codeHostOwners(hosts: readonly LinkHost[]): ReadonlySet<string> {
-  const owners = hosts.flatMap((h) =>
-    h.kind === "github" || h.kind === "gitlab" ? (h.owners ?? []) : [],
-  );
-  return owners.length === 0 ? NO_OWNERS : new Set(owners.map((o) => o.toLowerCase()));
+  const page = (jira && describeJira(jira, url)) ?? (wiki && describeConfluence(wiki, url));
+  if (page) return page;
+  return hostAndPath(jira !== null || wiki !== null ? atlassian("Atlassian") : null, url);
 }
 
 /**

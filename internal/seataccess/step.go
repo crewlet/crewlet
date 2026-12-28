@@ -14,7 +14,7 @@ import (
 // The split is the point. Whether an account somebody disabled by hand may be
 // re-enabled, whether remove is allowed, whether a changed role is drift or an
 // edit: those are decided here, once, so no vendor can answer them
-// differently. How a role is changed at GitLab is GitLab's.
+// differently. How a role is changed at Jira is Jira's.
 type Op string
 
 const (
@@ -62,9 +62,9 @@ const (
 	// request.
 	OpRotate Op = "rotate"
 
-	// OpRetire is a person deleting the credentials an account still holds
-	// besides the sealed one ([Observed.Retired]), planned on every pass
-	// until the vendor no longer shows them.
+	// OpRetire ends the credentials an account still holds besides the sealed
+	// one ([Observed.Retired]), by a person or by the engine, planned on every
+	// pass until there are none.
 	OpRetire Op = "retire"
 )
 
@@ -85,13 +85,6 @@ func (o Op) Valid() bool { return slices.Contains(Ops(), o) }
 // rotate.
 func (o Op) Seals() bool {
 	return o == OpCreate || o == OpEnable || o == OpMint || o == OpRotate
-}
-
-// Retires reports whether a step of o may stop the seat's current credential
-// from working at the vendor: a mint (a vendor may retire the keys it holds
-// for the account), a rotate, a disable, a revoke and a remove.
-func (o Op) Retires() bool {
-	return o == OpMint || o == OpRotate || o == OpDisable || o == OpRevoke || o == OpRemove
 }
 
 // StepVerb is the word a step is drawn with on the dashboard. The values are
@@ -136,8 +129,7 @@ func StepVerbs() []StepVerb {
 // at.
 func (v StepVerb) Valid() bool { return slices.Contains(StepVerbs(), v) }
 
-// StepActor is who takes a step: this engine, or a person at the vendor (a
-// GitHub App's creation and a raise past its registered permissions, a Slack
+// StepActor is who takes a step: this engine, or a person at the vendor (a Slack
 // install, an app registration only a person can delete). The values are the
 // wire's (`by` on a plan step).
 type StepActor string
@@ -199,18 +191,19 @@ type Ask struct {
 	// ("Turn back on"), which no pass does unasked (D3).
 	Reenable bool
 
-	// Release closes a step that waits for a person to delete the account at
-	// the vendor: they keep it there, and Crewlet stops tracking it.
-	Release bool
-
 	// Lane is the lane the person asked on. Reenable applies to it alone,
 	// and to every lane where it is empty. Rotate and Remove act on the
 	// ACCOUNT, which every lane of a kind shares, so they are taken once.
 	Lane Lane
 
-	// HandIn is a credential a person pasted for the seat ([HandsIn]),
-	// which the step that checks it seals. Never logged or marshalled.
-	HandIn string `json:"-"`
+	// Back is a person back from a trip for the seat's account ([Trip]), who may have
+	// made what the ledger knows nothing of: it is looked for as after a create nobody
+	// answered ([Record.Tried]).
+	Back bool
+
+	// Brought is that what the seat signs in with came with them, sealed by now. What the
+	// ledger says of a credential is of the one before it.
+	Brought bool
 
 	// Identity is a person keeping or giving up the seat's own identity on
 	// Lane ([IdentityAsk]); nil where they asked nothing of it.
@@ -254,6 +247,7 @@ type Failure struct {
 	Remedy    string    `json:"remedy"`
 	Actor     StepActor `json:"actor"`
 	ActionURL string    `json:"action_url,omitempty"`
+	Trip      *Trip     `json:"trip,omitempty"`
 }
 
 // SyncResult is what the last sync did for one seat's lane. The wire shape is
@@ -284,6 +278,10 @@ type Refusal struct {
 func (r *Refusal) Error() string {
 	return fmt.Sprintf("%s (%s)", r.Said, r.Remedy)
 }
+
+// ErrUnanswered is wrapped by the error of a step that may have changed the vendor
+// and was never answered. A create that ends so leaves its [Record.Tried].
+var ErrUnanswered = errors.New("nobody knows whether the change was made")
 
 // vendorRefused is a vendor client's error that may be the vendor's definite
 // answer refusing a call (a 4xx about the account, never a 5xx or a rate

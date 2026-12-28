@@ -35,11 +35,16 @@ type boundedMember struct {
 	torn  bool
 }
 
-// boundedArchiveOf is a gzipped tar of members.
+// boundedArchiveOf is a gzipped tar of members, packed at gzip's fastest level:
+// what is under test unpacks it, and at the default level packing a line at the
+// bound was half of these cases' work.
 func boundedArchiveOf(t testing.TB, members ...boundedMember) []byte {
 	t.Helper()
 	var buf bytes.Buffer
-	zw := gzip.NewWriter(&buf)
+	zw, err := gzip.NewWriterLevel(&buf, gzip.BestSpeed)
+	if err != nil {
+		t.Fatal(err)
+	}
 	tw := tar.NewWriter(zw)
 	for _, m := range members {
 		body := strings.Join(m.lines, "\n")

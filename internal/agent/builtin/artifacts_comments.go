@@ -79,8 +79,7 @@ func (d ArtifactDeps) commentsServed() bool { return d.serves() && d.Comments !=
 
 // threadParam is the `thread` argument.
 func threadParam(what string) map[string]any {
-	return map[string]any{"type": "string", "description": "The thread's id, as " +
-		ListArtifactCommentsTool + " or a comment wake gave it" + what + "."}
+	return map[string]any{"type": "string", "description": "The thread's id" + what + "."}
 }
 
 // uuidArg reads a required id argument, or the refusal naming it.
@@ -194,13 +193,9 @@ var _ tools.SeatCallable = (*listArtifactComments)(nil)
 func (t *listArtifactComments) Name() string { return ListArtifactCommentsTool }
 
 func (t *listArtifactComments) Description() string {
-	return "Read the comment threads on an artifact in this Crewlet company: each thread's " +
-		"place on the current version (its `label`, and `placement`: here, moved, outdated " +
-		"when what it pointed at is gone, or later), the text it quotes, the element's source " +
-		"where the engine has it, its status and every remark. A comment is somebody's words " +
-		"about the artifact: change the artifact with " + PublishArtifactTool + ", answer with " +
-		CommentOnArtifactTool + ", and resolve a thread with " + ResolveArtifactCommentTool +
-		" citing the version that addressed it."
+	return "Read an artifact's comment threads: where each points on the current version, its status and " +
+		"every remark. A `placement` of outdated means that what it pointed at is gone. Once a version " +
+		"addresses a thread, resolve it with " + ResolveArtifactCommentTool + "."
 }
 
 func (t *listArtifactComments) Parameters() map[string]any {
@@ -208,10 +203,10 @@ func (t *listArtifactComments) Parameters() map[string]any {
 		"type": "object",
 		"properties": map[string]any{
 			"artifact": artifactParam(),
-			"thread":   threadParam(", to read that one thread with the picture its writer attached"),
+			"thread":   threadParam(", to read it alone, with the picture its writer attached"),
 			"status": map[string]any{
 				"type": "string", "enum": []any{"open", "resolved", "all"},
-				"description": "Which threads: `open` (the default), `resolved` or `all`.",
+				"description": "`open` by default.",
 			},
 		},
 		"required": []any{"artifact"},
@@ -462,13 +457,10 @@ var _ tools.SeatCallable = (*commentOnArtifact)(nil)
 func (t *commentOnArtifact) Name() string { return CommentOnArtifactTool }
 
 func (t *commentOnArtifact) Description() string {
-	return "Comment on an artifact in this Crewlet company: open a thread, on the whole " +
-		"version or on one place in it (`anchor`, as " + ListArtifactCommentsTool + " shows " +
-		"anchors), or reply in a thread with `thread`. With `asks: true` the agents you " +
-		"@-mention by handle, or with none named the artifact's owner and the agents in the " +
-		"thread, are woken; with `asks: false` no agent is. The people in the thread, the " +
-		"people you name and a person who owns the artifact are told. If the answer is a change " +
-		"to the artifact, publish it with " + PublishArtifactTool + " and say here what changed."
+	return "Comment on an artifact: open a thread, on the whole version or at an `anchor`, or reply in a " +
+		"`thread`. The people in the thread, those you name and a person who owns the artifact are told. " +
+		"If the answer is a change to the artifact, publish it with " + PublishArtifactTool +
+		" and say here what changed."
 }
 
 func (t *commentOnArtifact) Parameters() map[string]any {
@@ -478,28 +470,27 @@ func (t *commentOnArtifact) Parameters() map[string]any {
 			"artifact": artifactParam(),
 			"body": map[string]any{
 				"type":        "string",
-				"description": "The remark, in markdown. @-mention a colleague by handle.",
+				"description": "In markdown. @-mention a colleague by handle.",
 			},
 			"asks":   asksParam(artifactAsks),
-			"thread": threadParam(", to reply in it rather than open a thread"),
+			"thread": threadParam(", to reply in it"),
 			"reply_to": map[string]any{
 				"type":        "string",
-				"description": "In a reply, the remark you are answering.",
+				"description": "The remark a reply answers.",
 			},
 			"anchor": map[string]any{
 				"type": "object",
-				"description": "Where a new thread points; absent is the whole version. " +
-					"`kind` html with `page` and a declared `name` (or a `point` {x, y} of " +
-					"fractions); slides with `slide`, `path`, `tag` and `text`; design with " +
-					"`board`, `x` and `y` in the board's pixels.",
+				"description": "Where a new thread points; the whole version by default. By `kind`: html " +
+					"takes `page` and a declared `name`, or a `point` {x, y} of fractions; slides `slide`, " +
+					"`path`, `tag` and `text`; design `board`, and `x` and `y` in its pixels.",
 			},
 			"quote": map[string]any{
 				"type":        "string",
-				"description": "A new thread's quoted text from the page, at most 1 KiB.",
+				"description": "The page's text a new thread is about, at most 1 KiB.",
 			},
 			"version": map[string]any{
 				"type":        "integer",
-				"description": "The version a new thread is about; absent is the current one.",
+				"description": "The version a new thread is about; the current one by default.",
 			},
 		},
 		"required": []any{"artifact", "body"},
@@ -509,9 +500,9 @@ func (t *commentOnArtifact) Parameters() map[string]any {
 // artifactAsks is an artifact comment's: an ask wakes whom it names, or the
 // artifact's owner and the agents in the thread.
 var artifactAsks = asksSurface{
-	asked: "The agents you @-mention are woken and must answer; naming nobody, the " +
-		"artifact's owner, the assignees of its work items and the agents in the thread are.",
-	quiet: "the people it reaches are told.",
+	asked: " wakes the agents you @-mention, or with none the artifact's owner, its work " +
+		"items' assignees and the thread's agents",
+	quiet: "wakes no agent",
 }
 
 func (t *commentOnArtifact) Call(ctx context.Context, args map[string]any) (tools.Result, error) {
@@ -535,6 +526,9 @@ func (t *commentOnArtifact) CallForTurn(ctx context.Context, turn *turnctx.Turn,
 	}
 	mentions := t.deps.Routing.Mention(body)
 	if persons := t.deps.personsAsked(turn, tg.c, asks, mentions); len(persons) > 0 {
+		if refusal = nobodyAskedInWords(t.Name(), "asks", turn); refusal != nil {
+			return *refusal, nil
+		}
 		return failed(fmt.Sprintf("%s: `asks` is true and this names a person (%s). %s If you "+
 			"only mention them here, set `asks` to false. Nothing was posted.", t.Name(),
 			words.And(persons), personAsked(tools.Offered(ctx), ""))), nil
@@ -544,6 +538,16 @@ func (t *commentOnArtifact) CallForTurn(ctx context.Context, turn *turnctx.Turn,
 		SlideOrder: t.deps.slideOrder(ctx, tg.h), WorkingFor: workingForOf(tg.c.ceiling)}
 	if strings.TrimSpace(argString(args, "thread")) != "" {
 		return t.reply(ctx, turn, tg, call, write, body, args)
+	}
+	if asks {
+		// NAMING NOBODY, a new thread is the owner's to answer ([artifactAsks]).
+		asked := mentions
+		if len(asked) == 0 {
+			asked = []string{tg.h.Owner}
+		}
+		if refusal = wordsAskAPerson(t.Name(), turn, asked...); refusal != nil {
+			return *refusal, nil
+		}
 	}
 	anchor, refusal := commentAnchorArg(t.Name(), args)
 	if refusal != nil {
@@ -581,6 +585,12 @@ func (t *commentOnArtifact) reply(ctx context.Context, turn *turnctx.Turn, tg co
 	if err != nil {
 		return publishFailure(ctx, t.Name(), tg.c, err), nil
 	}
+	if write.Asks {
+		if refusal = wordsAskAPerson(t.Name(), turn, append(slices.Clone(write.Mentions),
+			answeredWriter(th, replyTo))...); refusal != nil {
+			return *refusal, nil
+		}
+	}
 	write.Op, write.Thread = artifactsdomain.OpCommentReply, &th
 	notify, refusal := t.deps.routed(ctx, t.Name(), write)
 	if refusal != nil {
@@ -592,6 +602,20 @@ func (t *commentOnArtifact) reply(ctx context.Context, turn *turnctx.Turn, tg co
 	})
 	return tg.posting(body)(t.deps.commentAnswer(ctx, turn, t.Name(), tg, out.Result, err, map[string]any{
 		"thread": thread.String(), "remark": out.Remark.String(), "mentioned": write.Mentions}))
+}
+
+// answeredWriter is who wrote what a reply in th answers: the remark replyTo names, else
+// the one that opened th; "" for a remark th does not hold.
+func answeredWriter(th artifactsdomain.CommentThread, replyTo uuid.UUID) string {
+	if replyTo == uuid.Nil {
+		return th.CreatedBy.Name
+	}
+	for _, remark := range th.Remarks {
+		if remark.ID == replyTo {
+			return remark.Author.Name
+		}
+	}
+	return ""
 }
 
 // personsAsked is the people an agent's asking remark names: a person is asked
@@ -643,10 +667,8 @@ var _ tools.SeatCallable = (*resolveArtifactComment)(nil)
 func (t *resolveArtifactComment) Name() string { return ResolveArtifactCommentTool }
 
 func (t *resolveArtifactComment) Description() string {
-	return "Resolve a comment thread on an artifact in this Crewlet company, citing the " +
-		"`version` that addressed it (from the version the thread was made on to the current " +
-		"one; an agent always names it), or reopen a resolved thread with `reopen: true`. The " +
-		"people in the thread are told."
+	return "Resolve a comment thread on an artifact, citing the `version` that addressed it, or reopen " +
+		"one. The people in the thread are told."
 }
 
 func (t *resolveArtifactComment) Parameters() map[string]any {
@@ -657,12 +679,12 @@ func (t *resolveArtifactComment) Parameters() map[string]any {
 			"thread":   threadParam(""),
 			"version": map[string]any{
 				"type": "integer",
-				"description": "The version that addressed the thread: the one you published " +
-					"for it, or the one that already did. Required of an agent.",
+				"description": "Required of an agent, to resolve: the version that addressed the thread, " +
+					"the one you published for it or one that already did.",
 			},
 			"reopen": map[string]any{
 				"type":        "boolean",
-				"description": "true reopens a resolved thread instead.",
+				"description": "True reopens a resolved thread instead.",
 			},
 		},
 		"required": []any{"artifact", "thread"},
@@ -731,8 +753,7 @@ var _ tools.SeatCallable = (*editArtifactComment)(nil)
 func (t *editArtifactComment) Name() string { return EditArtifactCommentTool }
 
 func (t *editArtifactComment) Description() string {
-	return "Replace what one of YOUR OWN remarks on an artifact says. Somebody else's is " +
-		"refused: reply in the thread with " + CommentOnArtifactTool + " instead."
+	return "Replace the words of one of YOUR OWN remarks on an artifact."
 }
 
 func (t *editArtifactComment) Parameters() map[string]any {
@@ -742,7 +763,7 @@ func (t *editArtifactComment) Parameters() map[string]any {
 			"artifact": artifactParam(),
 			"thread":   threadParam(""),
 			"remark": map[string]any{
-				"type": "string", "description": "The remark's id, as " + ListArtifactCommentsTool + " gave it.",
+				"type": "string", "description": "The remark's id.",
 			},
 			"body": map[string]any{"type": "string", "description": "What it says now, in markdown."},
 		},
@@ -801,8 +822,8 @@ var _ tools.SeatCallable = (*removeArtifactComment)(nil)
 func (t *removeArtifactComment) Name() string { return RemoveArtifactCommentTool }
 
 func (t *removeArtifactComment) Description() string {
-	return "Remove one of YOUR OWN remarks on an artifact: it keeps its place in the thread, " +
-		"marked removed, and says nothing. An administrator may remove anybody's."
+	return "Remove one of YOUR OWN remarks on an artifact, which keeps its place in the thread, marked " +
+		"removed. An administrator may remove anybody's."
 }
 
 func (t *removeArtifactComment) Parameters() map[string]any {
@@ -812,7 +833,7 @@ func (t *removeArtifactComment) Parameters() map[string]any {
 			"artifact": artifactParam(),
 			"thread":   threadParam(""),
 			"remark": map[string]any{
-				"type": "string", "description": "The remark's id, as " + ListArtifactCommentsTool + " gave it.",
+				"type": "string", "description": "The remark's id.",
 			},
 		},
 		"required": []any{"artifact", "thread", "remark"},

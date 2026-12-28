@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -37,6 +38,12 @@ type scriptedConsumer struct {
 	// emptied is the newest pull, by its number, the broker answered with
 	// nothing left ([mailbox.emptiedAfter]).
 	emptied uint64
+
+	// waiting is what an earlier pull left in the mailbox, handed over ahead
+	// of the next take's answer ([scriptedConsumer.leave]). Under mu, as the
+	// loop takes it while the keeper reads it ([attachment.keepHeld]).
+	mu      sync.Mutex
+	waiting []mail
 }
 
 // pullAnswer is the broker's answer to one pull request: the messages it
@@ -56,7 +63,7 @@ type pullAnswer struct {
 // inside the loop rather than hanging.
 const spunPulls = 64
 
-func (c *scriptedConsumer) take(context.Context, int, time.Duration) ([]mail, bool, error) {
+func (c *scriptedConsumer) take(_ context.Context, _, _ int, wait time.Duration) ([]mail, pullEnd, error) {
 	c.fetches = append(c.fetches, time.Now())
 	if len(c.fetches) > spunPulls {
 		c.t.Fatalf("the broker was asked %d times and the loop never rested", len(c.fetches))
@@ -65,23 +72,68 @@ func (c *scriptedConsumer) take(context.Context, int, time.Duration) ([]mail, bo
 		c.clock.Advance(c.step)
 	}
 	answer := c.answers[min(len(c.fetches), len(c.answers))-1]
-	answered := answer.refusal == nil && !answer.presumed
-	if answered && len(answer.delivered) == 0 {
-		c.emptied = uint64(len(c.fetches))
+	end := pullUnanswered
+	if answer.refusal == nil && !answer.presumed {
+		end = pullAnswered
+	}
+	if end.answered() && len(answer.delivered) == 0 && wait <= 0 {
+		// Only a read that waits for nothing is told so.
+		end, c.emptied = pullNone, uint64(len(c.fetches))
 	}
 	if answer.lateEmpty {
 		c.emptied = max(c.emptied, uint64(len(c.fetches)-1))
 	}
-	return slices.Clone(answer.delivered), answered, answer.refusal
+	return append(c.late(), answer.delivered...), end, answer.refusal
 }
 
-func (c *scriptedConsumer) asked() uint64                  { return uint64(len(c.fetches)) }
-func (c *scriptedConsumer) emptiedAfter(asked uint64) bool { return c.emptied > asked }
-func (*scriptedConsumer) late() []mail                     { return nil }
-func (*scriptedConsumer) held() []mail                     { return nil }
-func (*scriptedConsumer) lend(func(mail))                  {}
-func (*scriptedConsumer) release(func(mail))               {}
-func (*scriptedConsumer) end(func(mail))                   {}
+func (c *scriptedConsumer) asked() uint64                   { return uint64(len(c.fetches)) }
+func (c *scriptedConsumer) emptiedAfter(asked uint64) bool  { return c.emptied > asked }
+func (*scriptedConsumer) emptySince() time.Time             { return time.Time{} }
+func (*scriptedConsumer) consumer() string                  { return "" }
+func (*scriptedConsumer) countFrom(*jetstream.ConsumerInfo) {}
+func (*scriptedConsumer) neverArrived(context.Context, uint64) ([]returnedMail, error) {
+	return nil, nil
+}
+func (*scriptedConsumer) accounted(uint64)   {}
+func (*scriptedConsumer) lend(func(mail))    {}
+func (*scriptedConsumer) release(func(mail)) {}
+func (*scriptedConsumer) end(func(mail))     {}
+
+// leave puts left in the mailbox, in place of what waited there.
+func (c *scriptedConsumer) leave(left []mail) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.waiting = left
+}
+
+func (c *scriptedConsumer) held() []mail {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return slices.Clone(c.waiting)
+}
+
+func (c *scriptedConsumer) late() []mail {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	out := c.waiting
+	c.waiting = nil
+	return out
+}
+
+func (c *scriptedConsumer) again(seq uint64) []mail {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	var out []mail
+	c.waiting = slices.DeleteFunc(c.waiting, func(m mail) bool {
+		md, err := m.Metadata()
+		if err != nil || md.Sequence.Stream != seq {
+			return false
+		}
+		out = append(out, m)
+		return true
+	})
+	return out
+}
 
 // eventMsg is a delivered message holding an event, its metadata unreadable
 // (a drain takes a message's stream sequence where it parses), and nothing
@@ -125,11 +177,11 @@ func TestAFetchTheBrokerRefusedIsAFailure(t *testing.T) {
 			}}
 			a := &attachment{cons: cons, fetching: t.Context()}
 			taken := 0
-			answered, err := a.fetch(1, time.Second, func(mail) { taken++ })
+			end, err := a.fetch(1, 0, time.Second, func(mail) { taken++ })
 			if !errors.Is(err, refusal) {
 				t.Errorf("a fetch the broker refused with %v returned %v", refusal, err)
 			}
-			if answered {
+			if end.answered() {
 				t.Errorf("a fetch the broker refused with %v reads as answered: the loop "+
 					"would send what it owes ahead of the mail still waiting", refusal)
 			}

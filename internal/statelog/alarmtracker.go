@@ -63,8 +63,8 @@ type Tracker struct {
 }
 
 // instance is what the tracker writes ONE PAIR OF LOG LINES for: a kind, plus
-// the log it stands on for a per-log kind ([PerLogKinds]) or the configured
-// entry (a model entry or MCP server) for a per-entry one ([PerEntryKinds]).
+// the log it stands on for a per-log kind ([PerLogKinds]) or the one it is
+// about for a per-entry one ([PerEntryKinds]).
 // Keyed on the kind alone, a second log or entry joining a kind already up, or
 // one clearing while another stood, said nothing, and the clear carried the
 // last log's detail against the first one's start. Everywhere else the kind is
@@ -94,7 +94,7 @@ type lapse struct {
 }
 
 // instancesOf is an alarm's instances, each with the detail its lines carry:
-// one per configured entry or log the alarm lists, with that one's own
+// one per model, MCP server, node or log the alarm lists, with that one's own
 // measurement, else one with no log carrying the alarm's. The lists decide,
 // with no second check of the kind: only a per-entry kind lists entries
 // ([Evaluate] alone fills [Alarm.Entries]) and only a per-log kind lists logs
@@ -450,12 +450,15 @@ func (t *Tracker) Standing() ([]Kind, bool) {
 	return slices.Clone(t.said.kinds), t.observed
 }
 
-// Marks is [Tracker.Standing] with each kind's start (its oldest instance's
-// run's first raise) and whether it has settled, and each kind that cleared
-// within [ExplainsFor] and stands nowhere here, for the node's presence heartbeat
-// ([coord.NodeStatus]) every peer reads. ONE COMPUTATION BEHIND BOTH, so the
-// heartbeat cannot name a different set, or a different longest-standing alarm,
-// from the same node's health card.
+// Marks is what [Tracker.Standing] says of this node, for its presence heartbeat
+// ([coord.NodeStatus]) every peer reads: each kind with its start (its oldest instance's
+// run's first raise) and whether it has settled, and each that cleared within
+// [ExplainsFor] and stands nowhere here. ONE COMPUTATION BEHIND BOTH, so the heartbeat
+// cannot name a different set, or a different longest-standing alarm, from the same node's
+// health card.
+//
+// NONE ABOUT A MODEL OR A TOOL SERVER ([AboutOf]), which every data node judges alike and
+// the node has no part in: its status record names each ([Tracker.Runs]).
 func (t *Tracker) Marks() (marks []coord.AlarmMark, lapsed []coord.AlarmLapse, evaluated bool) {
 	t.mu.Lock()
 	said, observed := t.said, t.observed
@@ -465,35 +468,35 @@ func (t *Tracker) Marks() (marks []coord.AlarmMark, lapsed []coord.AlarmLapse, e
 	}
 	marks = make([]coord.AlarmMark, 0, len(said.kinds))
 	for _, kind := range said.kinds {
-		marks = append(marks, coord.AlarmMark{Kind: string(kind), Since: said.since[kind],
-			Settled: said.settled[kind]})
+		if AboutOf(kind) == "" {
+			marks = append(marks, coord.AlarmMark{Kind: string(kind), Since: spokenSince(said.since[kind]),
+				Settled: said.settled[kind]})
+		}
 	}
 	for _, kind := range said.lapsed {
-		lapsed = append(lapsed, coord.AlarmLapse{Kind: string(kind), Settled: said.settled[kind]})
+		if AboutOf(kind) == "" {
+			lapsed = append(lapsed, coord.AlarmLapse{Kind: string(kind), Settled: said.settled[kind]})
+		}
 	}
 	return marks, lapsed, true
 }
 
-// EntryRun is one configured entry's run of a per-entry alarm ([PerEntryKinds]): one that
-// stands, or one that had settled and cleared less than [RelapseWindow] ago, so that a raise
-// would be the same run.
-type EntryRun struct {
-	Kind Kind
-	// Entry is the model entry's key, or the MCP server's name.
-	Entry string
-	// Stands is whether it is up, and Settled whether its run has [lasted].
-	Stands, Settled bool
-}
-
-// EntryRuns is every per-entry alarm the latest evaluation left standing or only just
-// cleared, by kind and entry, and false before an evaluation has run. FOR THIS NODE'S OWN
-// READERS: every data node judges every entry off one listing of the fleet's records, so no
-// peer has more to say of one, and the heartbeat carries the kinds alone ([Tracker.Marks]).
-func (t *Tracker) EntryRuns() ([]EntryRun, bool) {
+// Runs is each per-entry alarm ([PerEntryKinds]) the latest evaluation left standing or
+// only just cleared, by its entry, and nil before one has run: what [Tracker.Marks] leaves
+// out, for the node's status record.
+func (t *Tracker) Runs() *coord.AlarmRuns {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	return slices.Clone(t.said.entries), t.observed
+	if !t.observed {
+		return nil
+	}
+	return &coord.AlarmRuns{Runs: slices.Clone(t.said.entries)}
 }
+
+// spokenSince is an instant as the node tells others of it: to the second, so that every
+// reader of one alarm has one instant for it, whichever node it asked and however often that
+// one has restarted.
+func spokenSince(at time.Time) time.Time { return at.UTC().Truncate(time.Second) }
 
 // stood is what the latest evaluation left standing, by kind.
 type stood struct {
@@ -509,8 +512,8 @@ type stood struct {
 	// inside the relapse window included: a condition that moves from one log to the
 	// next, or comes and goes, is one that stays.
 	settled map[Kind]bool
-	// entries is each per-entry instance's own run, sorted.
-	entries []EntryRun
+	// entries is each per-entry instance's own run, in [coord.CompareAlarmRuns]' order.
+	entries []coord.AlarmRun
 }
 
 // stands is what an evaluation at now leaves standing, order being the kinds it
@@ -530,7 +533,8 @@ func (t *Tracker) stands(order []Kind, now time.Time) stood {
 			out.settled[key.kind] = true
 		}
 		if key.entry != "" {
-			out.entries = append(out.entries, EntryRun{Kind: key.kind, Entry: key.entry, Stands: true, Settled: stays})
+			out.entries = append(out.entries, coord.AlarmRun{Kind: string(key.kind), Entry: key.entry,
+				Since: spokenSince(f.run), Stands: true, Settled: stays})
 		}
 	}
 	for key, l := range t.lapsed {
@@ -538,7 +542,8 @@ func (t *Tracker) stands(order []Kind, now time.Time) stood {
 		if ago < RelapseWindow && lasted(key.kind, l.run, l.cleared) {
 			out.settled[key.kind] = true
 			if key.entry != "" {
-				out.entries = append(out.entries, EntryRun{Kind: key.kind, Entry: key.entry, Settled: true})
+				out.entries = append(out.entries, coord.AlarmRun{Kind: string(key.kind), Entry: key.entry,
+					Since: spokenSince(l.run), Settled: true})
 			}
 		}
 		if ago < ExplainsFor && !slices.Contains(order, key.kind) && !slices.Contains(out.lapsed, key.kind) {
@@ -546,9 +551,7 @@ func (t *Tracker) stands(order []Kind, now time.Time) stood {
 		}
 	}
 	slices.Sort(out.lapsed)
-	slices.SortFunc(out.entries, func(a, b EntryRun) int {
-		return cmp.Or(cmp.Compare(a.Kind, b.Kind), cmp.Compare(a.Entry, b.Entry))
-	})
+	slices.SortFunc(out.entries, coord.CompareAlarmRuns)
 	slices.SortStableFunc(out.kinds, func(a, b Kind) int {
 		return out.since[a].Compare(out.since[b])
 	})

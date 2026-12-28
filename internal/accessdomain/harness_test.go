@@ -138,7 +138,7 @@ func newWriteNodeWith(t *testing.T, log *js.DomainLog, nodeID string, cipher sec
 	}
 	publisher, err := statelog.NewPublisher(statelog.Deps{
 		Domain: d, Spec: spec, Log: log,
-		Standings: log, Records: statelog.VerifiedLog{Log: log, Verifier: verifier},
+		Standings: log, Peers: statelogtest.NoPeers, Records: statelog.VerifiedLog{Log: log, Verifier: verifier},
 		Rows: rows, Fence: fence, Signer: signer,
 		Gates: accessdomain.NewGates(db.Reader()), Waiter: waiter, Voids: waiter,
 		Identity: waiter, NodeID: nodeID, Admission: reserve,
@@ -377,7 +377,7 @@ func engineCall() accessdomain.Call {
 // snapshotOf is a capability snapshot's JSON and its digest.
 func snapshotOf(t *testing.T, level string) (json.RawMessage, string) {
 	t.Helper()
-	raw := json.RawMessage(`{"integrations":[{"kind":"cloudflare","level":"` + level + `","on":true}],"v":1}`)
+	raw := json.RawMessage(`{"integrations":[{"kind":"aws","level":"` + level + `","on":true}],"v":1}`)
 	return raw, "sha256:" + fmt.Sprintf("%064x", len(level)+len(raw))
 }
 
@@ -388,7 +388,7 @@ func told(t *testing.T, seat, turn, level string, baseline bool) accessdomain.Ne
 	n := accessdomain.NewTold{Handle: seat, Turn: turn, Digest: digest, Snapshot: snapshot,
 		Baseline: baseline, RevisionTo: "rev-2", Authors: []string{"ops-lead"}}
 	if !baseline {
-		n.Changes = json.RawMessage(`[{"kind":"level_changed","integration":"cloudflare","to":"` + level + `"}]`)
+		n.Changes = json.RawMessage(`[{"kind":"level_changed","integration":"aws","to":"` + level + `"}]`)
 		n.RevisionFrom = "rev-1"
 	}
 	return n

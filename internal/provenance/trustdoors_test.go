@@ -85,6 +85,11 @@ var trustDoors = map[string]trustDoor{
 		"internal/engine.TestEveryWakeTypeFencesSomebodyElsesWords",
 		"internal/events/types.TestAMeetsStartFencesTheCallersWords",
 	}},
+	// A person's words in a meet, which they are no member of.
+	"internal/events/types/meet.go:PersonLabel": {hosted, []string{
+		"internal/agent/prompts.TestWhatAPersonSaysInAMeetIsToldAsAPersons",
+		"internal/agent/builtin.TestEveryUntrustedReadIsFenced",
+	}},
 	// A due item's wait, in the words of whoever set it on the item.
 	"internal/events/types/task.go:waitLabel": {hosted, []string{
 		"internal/engine.TestEveryWakeTypeFencesSomebodyElsesWords",
@@ -118,6 +123,11 @@ var trustDoors = map[string]trustDoor{
 		"internal/assistant.TestATurnReadsAFewPagesFencedAsTheSites",
 		"internal/assistant.TestAProposalAfterOutsideTextIsTainted",
 	}},
+	// The same page, where the engine's fetch stands in for a harness's own.
+	"internal/providers/llm/harness/enginefetch.go:readPage": {vendor, []string{
+		"internal/providers/llm/harness.TestTheEnginesFetchHandsOverAPageAsItsAuthorsWords",
+		"internal/providers/llm/harness.TestAFetchedPageNeverSpeaksOutsideItsFence",
+	}},
 	// A page the person's desktop browser shows, a vendor's site (ADR-0186).
 	"internal/assistant/catalog/browser.go:buildBrowserTools": {vendor, []string{
 		"internal/assistant/catalog.TestABrowserStepNeverTakesAnAddressACredentialOrTheScope",
@@ -141,6 +151,11 @@ var trustDoors = map[string]trustDoor{
 	"internal/assistant/catalog/browser.go:openTool": {vendor, []string{
 		"internal/assistant/catalog.TestBrowserOpenOpensOnlyAPublicSite",
 		"internal/assistant.TestASiteAskedAfterAPagesTextIsMarkedUntrusted",
+	}},
+	// The sentences of an installed module's file (ADR-0186).
+	"internal/assistant/plan/words.go:authoredTrust": {vendor, []string{
+		"internal/assistant/plan.TestAModulesSentencesAreFencedWhereverAPlanIsTold",
+		"internal/assistant.TestAModulesWordsReachTheModelOnlyAsItsAuthors",
 	}},
 	"internal/assistant/browserlook.go:earlierActsTrust": {vendor, []string{
 		"internal/assistant.TestAnActAfterACancelledActWaitsForARead",
@@ -316,6 +331,16 @@ var trustDoors = map[string]trustDoor{
 	"internal/assistant/recall.go:recallPage": {either, []string{
 		"internal/assistant.TestARecalledAnswerIsFencedAsWhatItsTurnReadAcrossARecall",
 		"internal/assistant.TestRecalledWordsAreReadAsOutsideText",
+	}},
+	// AN EMAIL, as the model that checks it reads it (ADR-3915): one that came in, whose writer is
+	// outside the engine whoever he is, and one an agent wrote, with the order and what it read,
+	// any of which may hold a stranger's words.
+	"internal/email/mailcheck/in.go:questionIn": {vendor, []string{
+		"internal/email/mailcheck.TestAnEmailsWordsStayInTheirFence",
+	}},
+	"internal/email/mailcheck/out.go:partsOf": {vendor, []string{
+		"internal/email/mailcheck.TestNobodyElseWritesARemark",
+		"internal/email/mailcheck.TestTheWritersWordsNeverReachTheOutgoingCheck",
 	}},
 	// A person's note handing a seat's browser back to its agent.
 	"internal/browser/control/words.go:noteLabel": {hosted, []string{

@@ -12,7 +12,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/crewlet/crewlet/internal/accessmigrate"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/integration"
@@ -43,14 +42,14 @@ func TestEveryFlushAfterASealOrAClearRebuilds(t *testing.T) {
 	}
 	_ = sink.Flush(ctx)
 	w.awaitReloads(t, 1)
-	if err := sink.Record(ctx, "DATADOG_APP_KEY_SRE", "value"); err != nil {
+	if err := sink.Record(ctx, "GITLAB_TOKEN_SRE", "value"); err != nil {
 		t.Fatalf("record: %v", err)
 	}
 	_ = sink.Flush(ctx)
 	if !armed() {
 		t.Fatal("a second flush after a seal asked for no re-activation")
 	}
-	if err := sink.Forget(ctx, "DATADOG_APP_KEY_SRE"); err != nil {
+	if err := sink.Forget(ctx, "GITLAB_TOKEN_SRE"); err != nil {
 		t.Fatalf("forget: %v", err)
 	}
 	if !sink.changed {
@@ -121,27 +120,27 @@ func TestAPassHasOneWriterOfASeatsCredential(t *testing.T) {
 	sink := newSealingTestSink()
 
 	mintsTheSeats := func(ctx context.Context, in setup.PassInput) ([]integration.Finding, error) {
-		return nil, in.Sink.Record(ctx, "DATADOG_APP_KEY_OPS", "minted-by-the-company-half")
+		return nil, in.Sink.Record(ctx, "ATLASSIAN_TOKEN_SWE", "minted-by-the-company-half")
 	}
-	_, err := e.withSeatAccess(t.Context(), integration.KindDatadog, setup.PassInput{Sink: sink}, mintsTheSeats)
-	if !errors.Is(err, errSeatCredentialOwned) || !strings.Contains(err.Error(), "ops") {
+	_, err := e.withSeatAccess(t.Context(), integration.KindAtlassian, setup.PassInput{Sink: sink}, mintsTheSeats)
+	if !errors.Is(err, errSeatCredentialOwned) || !strings.Contains(err.Error(), "swe") {
 		t.Fatalf("withSeatAccess = %v, want the seat's own credential refused, naming the agent", err)
 	}
-	if v, ok, _ := sink.Value(t.Context(), "DATADOG_APP_KEY_OPS"); ok || v != "" {
+	if v, ok, _ := sink.Value(t.Context(), "ATLASSIAN_TOKEN_SWE"); ok || v != "" {
 		t.Fatal("the company half sealed the agent's credential")
 	}
 
-	guarded := e.seatCredentialGuard(integration.KindDatadog, sink)
-	if err := guarded.Record(t.Context(), "DATADOG_WEBHOOK_SECRET", "s3cret"); err != nil {
+	guarded := e.seatCredentialGuard(integration.KindAtlassian, sink)
+	if err := guarded.Record(t.Context(), "JIRA_WEBHOOK_SECRET", "s3cret"); err != nil {
 		t.Fatalf("a company credential was refused: %v", err)
 	}
-	if v, _, _ := sink.Value(t.Context(), "DATADOG_WEBHOOK_SECRET"); v != "s3cret" {
+	if v, _, _ := sink.Value(t.Context(), "JIRA_WEBHOOK_SECRET"); v != "s3cret" {
 		t.Error("a company credential did not reach the sink")
 	}
-	if err := guarded.Forget(t.Context(), "DATADOG_APP_KEY_OPS"); !errors.Is(err, errSeatCredentialOwned) {
+	if err := guarded.Forget(t.Context(), "ATLASSIAN_TOKEN_SWE"); !errors.Is(err, errSeatCredentialOwned) {
 		t.Errorf("Forget of a seat's credential = %v, want it refused", err)
 	}
-	if got := e.seatCredentialGuard(integration.KindDatadog, nil); got != nil {
+	if got := e.seatCredentialGuard(integration.KindAtlassian, nil); got != nil {
 		t.Errorf("a dry run's nil sink became %T, which reads as permission to write", got)
 	}
 }
@@ -216,129 +215,49 @@ func TestEveryAccessPassRunsThroughTheSeatAccessWrapper(t *testing.T) {
 // AN INTEGRATION WHOSE CREDENTIALS ARE HANDED IN IS NEVER SYNCED AT THE VENDOR
 // (D4b): the sync opens no session, writes no ledger record, and says once that
 // the agents' accounts are managed outside Crewlet; the same company on a
-// deployment the engine writes is synced. GitHub on a managed deployment is
-// the case: its apps are made outside Crewlet whatever the block says.
+// deployment the engine provisions is synced. Slack without a configuration token is the case.
 //
-// Mutation: drop the mode gate, and the managed deployment's sync reaches the
-// ledger and the vendor.
+// Mutation: drop the mode gate, and the first company's sync reaches the ledger and
+// the vendor.
 func TestAnExternalIntegrationIsNeverSyncedAtTheVendor(t *testing.T) {
 	t.Parallel()
-	company := specCompany(t, `
+	handedIn := specCompany(t, `
 name: Acme
-seat_access_migrated: [github]
 providers:
   sandbox: {fake: true}
   llm:
     zulu:
       model: claude-sonnet-5
 integrations:
-  github:
-    enabled: true
-    webhook_secret: "whsec_Y3Jld2xldC10ZXN0LXNpZ25pbmcta2V5LTMyYnl0ZXM="
-    provisioning: {org: acme}
+  slack: {}
 roles:
   - name: Builder
     handle: builder
     llm: zulu
     integrations:
-      github: {enabled: true}
+      slack: {enabled: true, bot_token: "${BUILDER_BOT}", signing_secret: "${BUILDER_SIGNING}"}
 `)
 	// NO FLEET STORE: a sync that got past the gate would fail reading the
 	// ledger, which is how the test tells the two apart without a vendor.
-	managed := &Engine{companyManaged: true}
-	managed.epoch.current.Store(company)
-	report, err := managed.syncSeatAccess(t.Context(), integration.KindGitHub, seatSync{})
+	managed := &Engine{}
+	managed.epoch.current.Store(handedIn)
+	report, err := managed.syncSeatAccess(t.Context(), integration.KindSlack, seatSync{})
 	if err != nil {
-		t.Fatalf("a managed deployment's GitHub sync = %v, want it answered without the vendor", err)
+		t.Fatalf("the sync of credentials handed in = %v, want it answered without the vendor", err)
 	}
 	if len(report.Findings) != 1 || report.Findings[0].Kind != integration.FindingCoveragePartial ||
 		!strings.Contains(report.Findings[0].Title, "managed outside Crewlet") || len(report.Records) != 0 {
 		t.Fatalf("report = %+v, want the one managed-outside finding and no record", report)
 	}
 	written := &Engine{}
-	written.epoch.current.Store(company)
-	if _, err := written.syncSeatAccess(t.Context(), integration.KindGitHub, seatSync{}); err == nil ||
+	written.epoch.current.Store(googleCloudCompany(t))
+	if _, err := written.syncSeatAccess(t.Context(), integration.KindGoogleCloud, seatSync{}); err == nil ||
 		errors.Is(err, integration.ErrNotConfigured) {
-		t.Fatalf("an engine-written deployment's GitHub sync = %v, want it to reach the ledger", err)
+		t.Fatalf("the sync of a company the engine provisions = %v, want it to reach the ledger", err)
 	}
 	// AN INTEGRATION THE COMPANY DOES NOT CONNECT is not configured, and
 	// says nothing.
-	if _, err := managed.syncSeatAccess(t.Context(), integration.KindDatadog, seatSync{}); !errors.Is(err, integration.ErrNotConfigured) {
+	if _, err := managed.syncSeatAccess(t.Context(), integration.KindGoogleCloud, seatSync{}); !errors.Is(err, integration.ErrNotConfigured) {
 		t.Fatalf("an unconnected integration's sync = %v, want it not configured", err)
-	}
-}
-
-// ONLY A CONNECTED INTEGRATION WAITS ON THE MIGRATION, AND IT SAYS WHY.
-//
-// The company connects Jira (so Atlassian) and not Datadog. Datadog's pass,
-// not configured, reports no migration. Atlassian's pass names Atlassian and
-// says its access migration has not finished, with the reason the last attempt
-// left; once an attempt moves it, the reason is forgotten. Mutation: gate on
-// the marker alone, or drop the reason, and a case here fails.
-func TestOnlyAConnectedIntegrationReportsTheUnfinishedMigration(t *testing.T) {
-	t.Parallel()
-	e, c := sealingEngine(t, "https://jira.example.com")
-	e.epoch.current.Store(c)
-	waiting := func(r seataccess.SyncReport) []string {
-		var said []string
-		for _, f := range r.Findings {
-			if strings.Contains(f.Detail, "access migration has not finished") {
-				said = append(said, f.Detail)
-			}
-		}
-		return said
-	}
-
-	report, err := e.syncSeatAccess(t.Context(), integration.KindDatadog, seatSync{})
-	if err != nil && !errors.Is(err, integration.ErrNotConfigured) {
-		t.Fatalf("an unconnected integration's sync = %v", err)
-	}
-	if said := waiting(report); len(said) != 0 {
-		t.Errorf("Datadog, which the company does not connect, reports %q", said)
-	}
-
-	why := "Atlassian did not answer when its agents' accounts were read: 503 Service Unavailable"
-	e.rememberSeatAccessPending(accessmigrate.Result{
-		Pending: map[integration.Kind]error{integration.KindAtlassian: errors.New(why)}})
-	report, err = e.syncSeatAccess(t.Context(), integration.KindAtlassian, seatSync{})
-	if said := waiting(report); err != nil || len(said) != 1 ||
-		!strings.HasPrefix(said[0], "Atlassian's access migration") || !strings.Contains(said[0], why) {
-		t.Fatalf("Atlassian's pass said %q, %v; want its unfinished migration with the reason", said, err)
-	}
-
-	e.rememberSeatAccessPending(accessmigrate.Result{
-		Migrated: []integration.Kind{integration.KindAtlassian}})
-	if got := e.seatAccessPendingReason(integration.KindAtlassian); got != "" {
-		t.Errorf("a moved integration still waits on %q", got)
-	}
-}
-
-// A CONNECTION STILL WAITING ON ITS SETUP REPORTS ITS NEXT STEP, NOT A
-// MIGRATION: Atlassian, connected and unmigrated, whose own pass says a key is
-// missing, reports that finding alone; once its pass asks nothing of a person,
-// the unfinished migration is reported again. Mutation: drop the gate, or gate
-// on every finding, and a case fails.
-func TestASetupStillWaitingReportsItsStepAndNoMigration(t *testing.T) {
-	t.Parallel()
-	e, c := sealingEngine(t, "https://jira.example.com")
-	e.epoch.current.Store(c)
-	pass := func(found ...integration.Finding) []integration.Finding {
-		got, err := e.withSeatAccess(t.Context(), integration.KindAtlassian, setup.PassInput{},
-			func(context.Context, setup.PassInput) ([]integration.Finding, error) { return found, nil })
-		if err != nil {
-			t.Fatalf("withSeatAccess = %v", err)
-		}
-		return got
-	}
-	step := integration.Finding{Kind: integration.FindingCredentialMissing, Detail: "Add the key"}
-	if got := pass(step); len(got) != 1 || got[0].Detail != "Add the key" {
-		t.Errorf("a setup waiting on a key reported %+v, want its step alone", got)
-	}
-	agent := integration.Finding{Kind: integration.FindingApprovalRequired, Seat: true, Detail: "Accept"}
-	got := pass(agent)
-	if !slices.ContainsFunc(got, func(f integration.Finding) bool {
-		return strings.Contains(f.Detail, "access migration has not finished")
-	}) {
-		t.Errorf("an agent's own wait hid the unfinished migration: %+v", got)
 	}
 }

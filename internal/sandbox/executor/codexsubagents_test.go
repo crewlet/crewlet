@@ -24,11 +24,11 @@ const codexStandInSub = "019a1f62-0000-7000-8000-0000000000a1"
 // else it appends a response to the rollout, adds the thread record/again
 // names, working, and answers `after-subagents`. notify-first and notify-after
 // go to the rollout around a first turn. On a brief opening HOLDNOTE it keeps
-// it in record/stdin-note and, with await-beat, waits up to 10 s for
+// it in record/stdin-note and, with await-beat, waits for
 // record/beat; note-fails fails its turn; else it appends note-notifies and a
 // response, answering `after-note`. <turn>-server-dies fails either turn once the
-// server it kills is gone (else server-outlived-kill); with await-guard, killed
-// after its helper joined (else helper-unjoined), marked since (else guard-unseen).
+// server it kills is gone; with await-guard, killed once its helper has joined, the
+// turn failing once the guard has marked that helper.
 func codexSubAgentBox(t *testing.T, threads []string, active ...string) (*executor.Runner, sandbox.Sandbox, string) {
 	t.Helper()
 	runner, box, record := codexBox(t, "0.171.0")

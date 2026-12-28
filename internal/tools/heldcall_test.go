@@ -5,7 +5,10 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/google/uuid"
+
 	"github.com/crewlet/crewlet/internal/agent/turnctx"
+	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/providers/llm"
 	"github.com/crewlet/crewlet/internal/tools"
 )
@@ -89,6 +92,29 @@ func TestACallToAToolAtNeedsApprovalNeverRunsUntilAPersonApprovesIt(t *testing.T
 	}
 }
 
+// A PHASE THAT CANNOT ASK NEVER SENDS A TURN THAT ASKS NOBODY TO ITS OWN RUN, whose call
+// is refused as well: it is told why nobody is asked, and to carry on without the call.
+//
+// Mutation: say the same to every turn.
+func TestAPhaseOfATurnThatAsksNobodyIsNotSentToItsRun(t *testing.T) {
+	t.Parallel()
+	reg, closer := approvalRegistry(t)
+	const run = "own run, its executor, can ask"
+	for conversation, asks := range map[string]bool{types.EmailConversation(uuid.New()): false, "chat:C1": true} {
+		surface := tools.NewSurface("review", reg.Snapshot(), []string{"close_issue"}).ForTurn(
+			&turnctx.Turn{RunID: "t-1", ConversationKey: conversation})
+		res, err := surface.Execute(t.Context(), llm.ToolCall{Name: "close_issue", Arguments: map[string]any{"id": "7"}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if res.Refusal() != tools.RefusalForbidden || strings.Contains(res.Output, run) != asks ||
+			strings.Contains(res.Output, turnctx.NobodyAsked) == asks || len(closer.seen) != 0 {
+			t.Errorf("a review of a turn in %s is answered %q, want it sent to the seat's run: %v", conversation,
+				res.Output, asks)
+		}
+	}
+}
+
 // AN APPROVED CALL RUNS ONLY A TOOL THE SURFACE STILL FILES: one blocked or
 // removed since it was held is in no universe, and answers not found.
 func TestAnApprovedCallRunsOnlyAToolTheSurfaceStillFiles(t *testing.T) {
@@ -136,5 +162,33 @@ func TestABuiltinWithFixedApprovalIsHeld(t *testing.T) {
 	if res, err := exec.Execute(t.Context(), llm.ToolCall{Name: "ssh_read", Arguments: map[string]any{}}); err != nil ||
 		res.Held || len(plain.seen) != 1 {
 		t.Fatalf("a builtin that does not ask answered %+v, %v", res, err)
+	}
+}
+
+// WHETHER A CALL IS HELD NOW IS THIS MOMENT'S ANSWER, unlike what a tool's record keeps:
+// a tool whose definition may yet change asks first ([tools.Surface.AsksFirst]) and is held
+// only while the change waits for a person. A tool the surface does not know is held by
+// nobody.
+//
+// Mutation: answer HoldsNow with AsksFirst, and a tool nobody holds reads as held.
+func TestACallIsHeldNowOnlyWhileAPersonIsOwed(t *testing.T) {
+	t.Parallel()
+	reg, _ := approvalRegistry(t)
+	changed := false
+	if err := reg.RegisterWith(tool("list_issues"), tools.Origin("tracker"), tools.Annotations{},
+		func(e *tools.Entry) { e.Unreviewed = func() bool { return changed } }); err != nil {
+		t.Fatal(err)
+	}
+	surface := tools.NewSurface("execute", reg.Snapshot(), []string{"close_issue", "list_issues"})
+	if !surface.HoldsNow("close_issue") || surface.HoldsNow("no_such_tool") {
+		t.Errorf("held now: close_issue %v, a tool off the surface %v; want the first alone",
+			surface.HoldsNow("close_issue"), surface.HoldsNow("no_such_tool"))
+	}
+	if !surface.AsksFirst("list_issues") || surface.HoldsNow("list_issues") {
+		t.Errorf("a tool whose definition stands: asks first %v, held now %v; want the first alone",
+			surface.AsksFirst("list_issues"), surface.HoldsNow("list_issues"))
+	}
+	if changed = true; !surface.HoldsNow("list_issues") {
+		t.Error("a tool whose definition changed is not held")
 	}
 }

@@ -2,7 +2,6 @@ package sandbox
 
 import (
 	"fmt"
-	"strings"
 
 	"github.com/crewlet/crewlet/internal/decision"
 	"github.com/crewlet/crewlet/internal/gitref"
@@ -66,6 +65,11 @@ type Ask struct {
 	// resumes the run itself, so no answered turn holds a promise.
 	Decision *decision.Decision
 
+	// Questions are the several questions the job's harness put at once
+	// ([PromptQuestions]), in place of a Decision, Question then naming them in a
+	// line; nil for every other ask.
+	Questions []decision.Question
+
 	// To is who the run puts the question to: [AskToRequester],
 	// [AskToTeam], [AskToManager], or a colleague's handle or name.
 	// Required.
@@ -81,6 +85,12 @@ type Ask struct {
 	// Decision is [HeldDecision]; it is recorded with the question
 	// ([PendingRun.HeldCall]), its LaunchID the job's.
 	Held *HeldCall
+
+	// Prompt is the prompt of the job's harness the question puts to a person,
+	// nil for every other ask: its Decision is [PromptDecision], or its own
+	// questions'. Recorded on the row as [PendingRun.HarnessPrompt], its Job the
+	// job's.
+	Prompt *HarnessPrompt
 
 	// Wait is the run `wait_for_run` parks the job until, nil for a question
 	// put to a person (ADR-0176): its Question is the engine's words, it is put
@@ -102,6 +112,11 @@ type Ask struct {
 	// the engine's ask ([CallWait.Ask]), [CallWaitQuestion] put to nobody and
 	// carried on by the engine once its run is collected.
 	Call *CallWait
+
+	// Unless refuses the ask as the job's mail stands on the row at the write
+	// ([AskMailWaits]): something the job would weigh first is still to be handed
+	// to it. Nil refuses none. Never recorded.
+	Unless func(RunSteer) bool
 }
 
 // Validate is the whole contract of an ask, every fault at once (ADR-0059),
@@ -109,13 +124,13 @@ type Ask struct {
 // carry it (`question`, `options[0].label`, `recommended`): the ask's own
 // fields ([Ask.ValidateOwn]) and its decision's. Nothing is trimmed,
 // defaulted or cut. The run's own question is held to the recommendation
-// ([decision.Decision.ValidateRecommendedAt]); a held call's is the engine's
-// approval, with no view to recommend, held to the shape alone.
+// ([decision.Decision.ValidateRecommendedAt]); a held call's and a prompt's
+// are the engine's, with no view to recommend, held to the shape alone.
 func (a Ask) Validate() error {
 	found := a.ownFaults()
 	if a.Decision != nil {
 		validate := a.Decision.ValidateRecommendedAt
-		if a.Held != nil {
+		if a.Held != nil || a.Prompt != nil {
 			validate = a.Decision.ValidateAt
 		}
 		if err := validate(""); err != nil {
@@ -134,7 +149,7 @@ func (a Ask) ownFaults() []error {
 	if a.Call != nil {
 		found := a.Call.validate()
 		if a.Question != "" || a.Context != "" || a.To != "" || a.Branch != "" || a.Decision != nil ||
-			a.Held != nil || a.Wait != nil || a.Meet != nil {
+			a.Questions != nil || a.Held != nil || a.Prompt != nil || a.Wait != nil || a.Meet != nil {
 			found = append(found, fieldRefusal("call", "is a park on the job's own call, which asks "+
 				"nothing else"))
 		}
@@ -163,6 +178,16 @@ func (a Ask) ownFaults() []error {
 			"accepts (or is not UTF-8, or is past %d bytes): name the branch exactly as you "+
 			"pushed it, or leave it out", a.Branch, gitref.MaxBranchBytes)))
 	}
+	if a.Prompt != nil {
+		found = append(found, a.Prompt.validate(a.Decision, a.Questions)...)
+		if a.Held != nil || a.Wait != nil || a.Meet != nil || a.Branch != "" {
+			note(fieldRefusal("prompt", "is a prompt of the run's harness on an ask that is also another "+
+				"question"))
+		}
+	}
+	if a.Questions != nil && a.Prompt == nil {
+		note(fieldRefusal("questions", "is set, and only a run's harness puts several at once"))
+	}
 	switch {
 	case a.Meet != nil:
 		// A WAIT IN A MEET IS PUT TO NOBODY, as a wait on a run is: the next
@@ -180,6 +205,8 @@ func (a Ask) ownFaults() []error {
 		}
 	case a.Held != nil:
 		found = append(found, a.Held.validate(a.Decision)...)
+	case a.Prompt != nil:
+		// Its decision, or its questions, are checked above.
 	case a.Decision == nil:
 		// THE RUN'S OWN QUESTION IS A CHOICE, always (ADR-0100): the person
 		// answers it with one press, or in words through "Something else".
@@ -217,6 +244,7 @@ func fieldRefusal(field, what string) error {
 func (a Ask) Redacted() Ask {
 	a.Question = redact.Secrets(a.Question)
 	a.Context = redact.Secrets(a.Context)
+	a.Questions = redactedQuestions(a.Questions)
 	// A BRANCH IS AN IDENTIFIER: one a redaction would change is dropped,
 	// since a marker names no branch to check out, and the answer then
 	// tells a re-seeded run in general terms to check out what it pushed.
@@ -231,12 +259,7 @@ func (a Ask) Redacted() Ask {
 	if a.Decision != nil {
 		d := *a.Decision
 		d.Question = a.Question
-		d.Options = make([]decision.Option, len(a.Decision.Options))
-		for i, option := range a.Decision.Options {
-			option.Label = redact.Secrets(option.Label)
-			option.Detail = redact.Secrets(option.Detail)
-			d.Options[i] = option
-		}
+		d.Options = redactedOptions(a.Decision.Options)
 		d.Rationale = redact.Secrets(d.Rationale)
 		d.Evidence = make([]decision.Evidence, len(a.Decision.Evidence))
 		for i, evidence := range a.Decision.Evidence {
@@ -273,11 +296,13 @@ const (
 	// nothing can park on the ask: the job ended, was stopped, or was
 	// replaced.
 	AskNotRunning AskOutcome = "not_running"
+	// AskMailWaits is an ask the job's mail refuses ([Ask.Unless]).
+	AskMailWaits AskOutcome = "mail_waits"
 )
 
 // Valid reports whether o is an outcome this build knows.
 func (o AskOutcome) Valid() bool {
-	return o == AskRecorded || o == AskAlreadyAsked || o == AskNotRunning
+	return o == AskRecorded || o == AskAlreadyAsked || o == AskNotRunning || o == AskMailWaits
 }
 
 // asked reports whether the job the row holds asked a question: the one fact
@@ -297,30 +322,7 @@ func (r PendingRun) AskedBy(launch string) bool {
 // everything the job asked on its way out gone.
 func withoutQuestion(r PendingRun) PendingRun {
 	r.Question, r.QuestionContext, r.Decision, r.Audience, r.Branch = "", "", nil, "", ""
-	r.HeldCall, r.WaitsFor, r.MeetWait, r.ParkedCalls = nil, nil, nil, nil
+	r.HeldCall, r.HarnessPrompt, r.WaitsFor, r.MeetWait, r.ParkedCalls = nil, nil, nil, nil, nil
+	r.Questions = nil
 	return r
-}
-
-// AnswerText is the answer a parked run reads, from what a person gave: the
-// option they chose and their words. A choice the decision does not offer is
-// an error, because the run would be told it chose something nobody offered.
-// The choice reads as the label the run wrote and the id it reasoned with.
-func AnswerText(d *decision.Decision, choice, words string) (string, error) {
-	words = strings.TrimSpace(words)
-	if choice == "" {
-		return words, nil
-	}
-	if d == nil {
-		return "", decision.Refuse("choice is %q, and the question offered no options "+
-			"to choose from; answer it in words", choice)
-	}
-	if err := d.CheckChoice(choice); err != nil {
-		return "", err
-	}
-	option, _ := d.Option(choice)
-	text := fmt.Sprintf("Chosen option: %s (`%s`).", option.Label, option.ID)
-	if words != "" {
-		text += "\n\n" + words
-	}
-	return text, nil
 }

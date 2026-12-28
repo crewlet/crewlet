@@ -1,7 +1,6 @@
 /**
  * The marketing and growth integrations (Google Analytics, Search Console,
- * Google Ads, AdSense, AdMob, Google Play, App Store Connect, Apple Ads and
- * Meta Ads): the classes their tools are filed in, the vendor accounts and
+ * Google Ads, AdSense, AdMob, Google Play, Apple Ads and Meta Ads): the classes their tools are filed in, the vendor accounts and
  * connections a product reaches, the roles a vendor offers, a spending
  * product's caps, and the card a held spend, public or admin call carries
  * for the person who answers it (`internal/growth`, `internal/config`).
@@ -28,7 +27,7 @@ export type GrowthClass = "read" | "operate" | "public" | "spend" | "admin" | "n
  * starting or raising spend, publishing to customers, or managing the vendor
  * account itself. None is ever answered by a delegate.
  */
-export type GrowthAct = "ad_spend" | "public_post" | "account_admin";
+export type GrowthAct = "spend" | "public_post" | "account_admin";
 
 /** A seat's level on a growth lane (`growth.Level`): absent reads `read`. */
 export type GrowthLevel = "read" | "operate" | "administer";
@@ -59,7 +58,16 @@ export interface GrowthAccount {
   roles?: string[];
 }
 
-/** One company connection of a product (`growth.Connection`): an App Store Connect team, an owner of ad accounts, an identity. */
+/** An account an installed app bills for what agents spend, as the app lists it (`seataccess.SpendAccount`). */
+export interface GrowthBilledAccount {
+  id: string;
+  /** Somebody's words; absent where the app gives none. */
+  name?: string;
+  /** The account's ISO 4217 currency; absent where the app did not say. */
+  currency?: string;
+}
+
+/** One company connection of a product (`growth.Connection`): an API user of an organization. */
 export interface GrowthConnection {
   /** The connection's id in the document. */
   id: string;
@@ -69,13 +77,11 @@ export interface GrowthConnection {
   identity: string;
   /** Where the connection stands, in the engine's words. */
   state: string;
-  /** The roles Crewlet holds through it, by id, read from the vendor; none where each agent signs with its own. */
+  /** The roles Crewlet holds through it, by id, read from the vendor; none where they are read at each call. */
   roles_held: string[];
   accounts: GrowthAccount[];
   /** Whether the company narrows it to no named accounts, so it reaches whatever its credentials reach. */
   open: boolean;
-  /** Why Crewlet could not read what it reaches, in words a person acts on. */
-  unread?: string;
 }
 
 /**
@@ -117,13 +123,13 @@ export interface GrowthCardChange {
 export interface GrowthCardAct {
   /** What the act targets, as the vendor names it: a campaign, a review, a listing. Somebody's words. */
   target: string;
-  /** What the act does, in the engine's words: "Raise the daily budget". */
+  /** What the act does, in the engine's words: "Raise the daily budget"; empty where a module's `does` says it. */
   summary: string;
   /** The fields it changes, in the order the vendor lists them. */
   changes: GrowthCardChange[];
   /** Whether the act cannot be undone at the vendor (a deletion, a revoked key). */
   danger: boolean;
-  /** Text it publishes, whole: shown in full and never cut. */
+  /** Text somebody will read, whole: shown in full and never cut. */
   text?: string;
   /** The vendor's limit on that text, in characters; 0 for none. */
   text_limit: number;
@@ -162,16 +168,20 @@ export interface GrowthCardMoney {
  */
 export interface GrowthCard {
   act: GrowthAct;
-  /** The integration's kind: `google_ads`, `meta_ads`. */
+  /** The integration's kind (`google_ads`, `meta_ads`), or the module a company installed. */
   product: string;
+  /** What a person calls it: "Google Ads". */
+  app: string;
   /** The tool the agent called. */
   tool: string;
+  /** The whole call in one line, for a module's tool; empty for a growth product, whose acts are alike. */
+  does: string;
   account: GrowthAccount;
-  /** The acts, each shown whole: one for spend and admin, one to ten for public. */
+  /** The acts, each shown whole: one for spend and admin, one to ten for public and for a module's tool. */
   acts: GrowthCardAct[];
   /** The spend act's money against the caps; null for a public or admin act. */
   money: GrowthCardMoney | null;
-  /** The vendor's own findings from validating the act (policy topics), most serious first. */
+  /** The vendor's own findings from validating the act (policy topics), most serious first, or a module's notes. */
   findings: string[];
   /** Why the agent asks, in its own words. */
   reason: string;
@@ -181,6 +191,41 @@ export interface GrowthCard {
   moved: boolean;
   /** How many other open asks change the same thing: allowing one voids the others. */
   other_open_asks: number;
+  /** The exact requests Allow once sends, for a module's tool; empty for a growth product, whose acts say it. */
+  sends: GrowthCardRequest[];
+  /** The files those requests have in them. */
+  files: GrowthCardFile[];
+}
+
+/** One of an artifact's files that a call sends, to look at before it is allowed (`growth.CardFile`). */
+export interface GrowthCardFile {
+  /** What the tool takes it as: "App icon". */
+  label: string;
+  /** Its content type. */
+  type: string;
+  /** Its length in bytes. */
+  size: number;
+  sha256: string;
+  /** The artifact it is kept in, and where in that. */
+  artifact: string;
+  path: string;
+  /** Which of the artifact's versions has it; 0 for one of its assets, which stand beside them all. */
+  version: number;
+}
+
+/** One request as the vendor gets it, without what signs it (`growth.CardRequest`). */
+export interface GrowthCardRequest {
+  method: string;
+  address: string;
+  /** The way it is signed, as the module names it: `agent`, `company`, or `nobody` for a request without a credential. */
+  as: string;
+  /** Whether it goes out in the agent's own name, and not the company's. */
+  own: boolean;
+  /** The words it is signed for, by name, such as whose project it is for. */
+  where: Record<string, string>;
+  /** The headers the module writes itself, by name. */
+  header: Record<string, string>;
+  body: string;
 }
 
 /**

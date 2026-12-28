@@ -32,6 +32,7 @@ import { SHORTEN_FIRST } from "./Composer.tsx";
 import { EDIT_IN_FLIGHT, NOTHING_CHANGED } from "./Editor.tsx";
 import { MAX_BODY_BYTES, PENDING_REASK_MS } from "~/contract/chat.ts";
 import { plural } from "~/lib/format.ts";
+import { githubHost } from "~/test/codeHost.ts";
 import { afterMicrotasks, runOutConfirmWaits, SENDS_UNCONFIRMED, settled } from "~/test/settle.ts";
 import { Store, type ChatPresencePush, type RoomMember, type QueryName } from "~/protocol/index.ts";
 import { MAX_CHAT_LIVE } from "~/protocol/store.ts";
@@ -676,13 +677,13 @@ test("offline, nothing can be said, and Send says why", async () => {
 
 // A MESSAGE'S LINKS ARE DRAWN BY THE DASHBOARD'S LINK RULES, read `checked`
 // whoever wrote the message: an address on a host the company configured opens
-// as the dashboard rebuilds it, in a new tab, a GitHub or GitLab address only
+// as the dashboard rebuilds it, in a new tab, a code host's address only
 // under an owner that host's `link_hosts` row names; any other is its words,
 // whole, and never a control; and a reply's links are drawn in the thread pane
 // as in the room.
 describe("a message's links", () => {
   /** The company's code host, as the frame's `link_hosts` names it. */
-  const HOSTS = { hosts: [{ kind: "github", url: "https://github.com", owners: ["acme"] }] };
+  const HOSTS = { hosts: [githubHost(["acme"])] };
 
   /** The room inside the frame's reading of the company's hosts. */
   function mountLinked(hosts: unknown = HOSTS) {
@@ -756,7 +757,7 @@ describe("a message's links", () => {
   // own host too: its address is drawn whole and inert beside the one the
   // dashboard rebuilt under the company's owner.
   //
-  // Mutation: drop `ownsOwner` from describeGitHub, and the address under
+  // Mutation: have `ownsPath` answer true, and the address under
   // other-org is a control.
   test("an address on the company's code host under an owner it does not name is its words, whole", async () => {
     const foreign = "https://github.com/other-org/tool/pull/3";
@@ -772,16 +773,13 @@ describe("a message's links", () => {
   // the company's own organization opens nothing there either, while one on
   // the company's Jira opens as rebuilt.
   //
-  // Mutation: drop `ownsOwner` from describeGitHub, and the pull request is a
+  // Mutation: have `ownsPath` answer true, and the pull request is a
   // control.
   test("a code host whose row names no owners opens no address on it", async () => {
     const pull = "https://github.com/acme/backend/pull/14";
     saying([pull, "https://acme.atlassian.net/browse/GP-1?focus=1"]);
     mountLinked({
-      hosts: [
-        { kind: "github", url: "https://github.com" },
-        { kind: "jira", url: "https://acme.atlassian.net" },
-      ],
+      hosts: [githubHost(), { kind: "jira", url: "https://acme.atlassian.net" }],
     });
     expect(await linked()).toEqual(["https://acme.atlassian.net/browse/GP-1"]);
     const found = await row();

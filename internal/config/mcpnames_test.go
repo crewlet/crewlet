@@ -174,10 +174,10 @@ func TestAValuesKeyIsNamedAsItsServerReadsIt(t *testing.T) {
 		{"a seat's header", http, seat("X Seat Token"), "roles[0].mcp_env.docs.X Seat Token"},
 		{"a seat's variable", stdio, seat("SRE-TOKEN"), "roles[0].mcp_env.docs.SRE-TOKEN"},
 		{"a seat credential's header", http +
-			"    seat_credentials:\n      - kind: github\n        key: \"Bearer Token\"\n", "",
+			"    seat_credentials:\n      - kind: slack\n        key: \"Bearer Token\"\n", "",
 			"mcp_servers[0].seat_credentials[0].key"},
 		{"a seat credential's variable", stdio +
-			"    seat_credentials:\n      - kind: github\n        key: GITHUB.TOKEN\n", "",
+			"    seat_credentials:\n      - kind: slack\n        key: SLACK.TOKEN\n", "",
 			"mcp_servers[0].seat_credentials[0].key"},
 	} {
 		err := rejects(t, namedDoc(tc.server, tc.block), tc.path)
@@ -214,6 +214,8 @@ func TestAnAddressIsHTTPSOrPrivate(t *testing.T) {
 		// Shared address space (RFC 6598): no public network routes it, and a
 		// tailnet addresses its machines in it. httpx.Public decides, as for a dial.
 		"http://100.64.1.1/mcp",
+		// A cloud's inside, though a registry calls it public.
+		"http://166.8.0.10/mcp",
 		"http://github-mcp:8080/mcp",
 		"http://github-mcp.tools.svc.cluster.local:8080/mcp",
 		"http://dev.localhost:3000/mcp",

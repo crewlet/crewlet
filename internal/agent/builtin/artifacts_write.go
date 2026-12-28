@@ -39,25 +39,21 @@ const staleTextBudget = 40 << 10
 
 // boxPathRule is where a path in the turn's box counts from, as every parameter
 // taking one says it: a run may work in a checkout, below the workspace.
-const boxPathRule = "relative to its workspace, not to your current directory, or absolute inside it"
+const boxPathRule = "by its path from the workspace, whatever directory you are in"
 
 func filesParam(patch bool) map[string]any {
-	desc := "Files by published path, each `{content}` (with `encoding`: `text`, the " +
-		"default, or `base64`), `{from_sandbox: \"web/dist/app.js\"}` (a file written in this " +
-		"turn's box, " + boxPathRule + "), `{from_project_file: {project, " +
-		"path}}` or `{from_brand: \"logo.primary\"}` (a logo or typeface of your company's " +
-		"adopted brand, copied in; " + CompanyBrandTool + " gives each ready to paste). Inline " +
-		"content is at most 1 MiB in all. " + filesCap
+	desc := "By published path, " + filesCap + ": `{content}` (`encoding: \"base64\"` for binary), " +
+		"`{from_sandbox: \"<path from the box's workspace>\"}`, `{from_project_file: {project, path}}` or " +
+		"`{from_brand: \"logo.primary\"}`."
 	if patch {
-		desc += " Null removes a file; files you leave out are kept."
+		desc += " Null removes a file."
 	}
 	return map[string]any{"type": "object", "description": desc}
 }
 
-// filesCap is the file bounds a publish is refused past, stated where its files
+// filesCap is the new files a publish is refused past, stated where its files
 // are named.
-var filesCap = fmt.Sprintf("A publish uploads at most %d new files, and a version "+
-	"holds at most %d.", artifacts.MaxFilesPerPublish, artifacts.MaxFilesPerVersion)
+var filesCap = fmt.Sprintf("at most %d new files", artifacts.MaxFilesPerPublish)
 
 func sourceParam() map[string]any {
 	return map[string]any{
@@ -65,26 +61,25 @@ func sourceParam() map[string]any {
 		"properties": map[string]any{
 			"sandbox": map[string]any{
 				"type": "string",
-				"description": "A directory built into in this turn's box, " + boxPathRule +
-					" (e.g. `web/dist`): its files become the whole " +
-					"file set, each at its path below the directory.",
+				"description": "A directory of this turn's box, " + boxPathRule + ": its files become the " +
+					"whole set, each at its path below it.",
 			},
 		},
-		"description": "Publish a build's whole output. Not combined with `content`, " +
-			"`edits` or `files`. " + filesCap,
+		"description": "A build's whole output, " + filesCap + ", in place of `content`, `edits` and `files`.",
 	}
 }
 
-func capabilitiesParam() map[string]any {
+func capabilitiesParam(patch bool) map[string]any {
 	caps := make([]any, 0, len(artifacts.Capabilities))
 	for _, c := range artifacts.Capabilities {
 		caps = append(caps, string(c))
 	}
+	desc := "What the page uses of the runtime: `db` is its shared datastore, `state` each viewer's own."
+	if patch {
+		desc += " Omit to keep the current set."
+	}
 	return map[string]any{
-		"type": "array", "items": map[string]any{"type": "string", "enum": caps},
-		"description": "The runtime capabilities the page uses: `db` (the shared " +
-			"datastore), `state` (per-viewer state), `assets`, `identity`, `presence`. On " +
-			"a publish, omit to keep the current set; an empty list declares none.",
+		"type": "array", "items": map[string]any{"type": "string", "enum": caps}, "description": desc,
 	}
 }
 
@@ -177,17 +172,10 @@ var _ tools.SeatCallable = (*createArtifact)(nil)
 func (t *createArtifact) Name() string { return CreateArtifactTool }
 
 func (t *createArtifact) Description() string {
-	return "Create a NEW artifact in this Crewlet company (not claude.ai): an " +
-		"interactive HTML page, a design canvas of HTML artboards, a document, a " +
-		"slide deck, or a sheet, shared with the " +
-		"colleagues who must use it. Load the `" + ArtifactsToolSkillKey + "` tool skill " +
-		"first: it is the design contract every page is held to. Before writing a " +
-		"brand kit, a deck's index, a design's canvas, a dashboard or a doc's index, read " +
-		"its exact format with " + ArtifactFormatTool + ". When a person asked for it, " +
-		"they are made an editor. Begin a deck with `starter` rather than writing every slide. " +
-		"When your company has a brand, read " + CompanyBrandTool + " before writing slides, " +
-		"logos or typefaces. To change an existing artifact use " + PublishArtifactTool + "; the " +
-		"answer carries the `url` to send people."
+	return "Create an artifact in this Crewlet company (not claude.ai) for the colleagues who must use it. " +
+		"Load the `" + ArtifactsToolSkillKey + "` tool skill first: every page is held to it. Read a kind's " +
+		"exact format with " + ArtifactFormatTool + " before you write its index. A person who asked for it " +
+		"is made an editor. " + PublishArtifactTool + " changes an existing one."
 }
 
 func (t *createArtifact) Parameters() map[string]any {
@@ -205,45 +193,42 @@ func (t *createArtifact) Parameters() map[string]any {
 			},
 			"description": map[string]any{
 				"type":        "string",
-				"description": "One sentence for the gallery card.",
+				"description": "One sentence, for its card in the gallery.",
 			},
 			"icon": map[string]any{
 				"type":        "string",
-				"description": "One generic word, e.g. chart, table, calendar.",
+				"description": "One generic word: chart, table, calendar.",
 			},
 			"entry": map[string]any{
 				"type":        "string",
-				"description": "The file the artifact opens on. Default " + entryDefaults() + ".",
+				"description": "The file it opens on, by default " + entryDefaults() + ".",
 			},
 			"content": map[string]any{
 				"type":        "string",
-				"description": "The entry page's whole content.",
+				"description": "The entry file's whole content.",
 			},
 			"files":  filesParam(false),
 			"source": sourceParam(),
 			"label": map[string]any{
 				"type": "string",
-				"description": fmt.Sprintf("Names this first version, at most %d bytes. "+
-					"Labelled versions are kept.", artifacts.MaxLabelBytes),
+				"description": fmt.Sprintf("Names this first version, at most %d bytes; a labelled "+
+					"version is kept.", artifacts.MaxLabelBytes),
 			},
 			"contract": map[string]any{
-				"type": "string",
-				"description": "The page runtime contract, an exact version or `latest` " +
-					"(the default).",
+				"type":        "string",
+				"description": "The page runtime's exact version; `latest` by default.",
 			},
-			"capabilities": capabilitiesParam(),
+			"capabilities": capabilitiesParam(false),
 			"source_key": map[string]any{
 				"type": "string",
-				"description": "A stable name for what this artifact publishes, e.g. " +
-					"`weekly-review`. Creating again with the same key answers the " +
-					"artifact you already made rather than a second one.",
+				"description": "A stable name, such as `weekly-review`: creating again with it answers " +
+					"the artifact you already made.",
 			},
 			"starter": starterParam(),
 			"folder": map[string]any{
 				"type": "string",
-				"description": "The folder to file it in: a folder's id, or its path of names " +
-					"from the top level (`Marketing/Q3`). It must exist and be one you may file " +
-					"in; a missing one is refused, never created. Omit for the top level.",
+				"description": "An existing folder you may file in: its id, or its path of names " +
+					"(`Marketing/Q3`); the top level by default.",
 			},
 		},
 		"required": []any{"kind", "title"},
@@ -267,9 +252,8 @@ func starterParam() map[string]any {
 		"properties": map[string]any{
 			"theme": map[string]any{
 				"type": "string", "enum": themes,
-				"description": "`brand` draws your company's adopted brand (its colours, faces " +
-					"and logo); otherwise one of the engine's themes. Default `" +
-					slideformat.DefaultTheme + "`.",
+				"description": "`brand` draws your company's adopted brand; `" + slideformat.DefaultTheme +
+					"` by default.",
 			},
 			"slides": map[string]any{
 				"type": "array", "maxItems": slideformat.MaxPlanSlides,
@@ -281,13 +265,11 @@ func starterParam() map[string]any {
 						"title":  map[string]any{"type": "string"},
 					},
 				},
-				"description": "The slides it opens with, in order, each a layout and its " +
-					"title (a cover's is the deck's title).",
+				"description": "In order. A cover's title is the deck's.",
 			},
 		},
-		"description": "For a `slides` deck only: begin from the engine's composer, with no " +
-			"`content`, `files`, `source` or `entry`. A plan costs a few lines where writing " +
-			"every slide costs thousands; fill the text in afterwards with `edits`.",
+		"description": "Begins a `slides` deck from a plan, in place of `content`, `files`, `source` and " +
+			"`entry`: far less to write than every slide. Fill the text in afterwards with `edits`.",
 	}
 }
 
@@ -735,15 +717,10 @@ var _ tools.SeatCallable = (*publishArtifact)(nil)
 func (t *publishArtifact) Name() string { return PublishArtifactTool }
 
 func (t *publishArtifact) Description() string {
-	return "Publish a new version of an artifact in this Crewlet company. You MUST " +
-		"pass the `base_version` you read with " + GetArtifactTool + ": a publish over a version " +
-		"somebody else made since is refused and hands you that version to merge onto. " +
-		"Prefer `edits` (exact old_str and new_str pairs) for a change to an existing " +
-		"page; `content` replaces the entry page whole; `files` adds, replaces or " +
-		"removes files; `source` publishes a build's whole output from this turn's box; " +
-		"`restore_version` rolls back. When your company has a brand, read " +
-		CompanyBrandTool + " before writing slides, logos or typefaces. Publishing reaches " +
-		"nobody by itself: send the `url` to whoever is waiting."
+	return "Publish a new version of an artifact, over the version you read. Send `edits` to change a " +
+		"page, `content` to replace the entry page whole, `files` to add, replace or remove files, " +
+		"`source` for a build's whole output, or `restore_version` to roll back. It reaches nobody by " +
+		"itself: send the `url` to whoever is waiting."
 }
 
 func (t *publishArtifact) Parameters() map[string]any {
@@ -753,12 +730,12 @@ func (t *publishArtifact) Parameters() map[string]any {
 			"artifact": artifactParam(),
 			"base_version": map[string]any{
 				"type": "integer",
-				"description": "REQUIRED: the `head_version` you read. A publish over a " +
-					"newer version is refused and hands you that version to merge onto.",
+				"description": "The `head_version` you read with " + GetArtifactTool + ". Over a newer " +
+					"version the publish is refused and answers that one, to merge onto.",
 			},
 			"content": map[string]any{
 				"type":        "string",
-				"description": "Replaces the entry page whole. Prefer `edits`.",
+				"description": "Replaces the entry page whole; prefer `edits`.",
 			},
 			"edits": map[string]any{
 				"type": "array", "maxItems": artifacts.MaxEditsPerPublish,
@@ -767,37 +744,35 @@ func (t *publishArtifact) Parameters() map[string]any {
 					"required": []any{"old_str", "new_str"},
 					"properties": map[string]any{
 						"path": map[string]any{"type": "string",
-							"description": "The file; default the entry page."},
+							"description": "The entry page by default."},
 						"old_str": map[string]any{"type": "string",
 							"description": "Copied exactly from the file's source at " +
-								"base_version; must occur in it exactly once."},
+								"`base_version`, where it occurs once."},
 						"new_str": map[string]any{"type": "string"},
 					},
 				},
-				"description": "Applied in order, all or none, to the files at base_version.",
+				"description": "Applied in order, all or none.",
 			},
 			"files":  filesParam(true),
 			"source": sourceParam(),
 			"entry": map[string]any{
 				"type":        "string",
-				"description": "Moves the page served at the artifact's root.",
+				"description": "Moves the page it opens on.",
 			},
 			"label": map[string]any{
 				"type": "string",
-				"description": fmt.Sprintf("Names this version, at most %d bytes. "+
-					"Labelled versions are kept.", artifacts.MaxLabelBytes),
+				"description": fmt.Sprintf("Names this version, at most %d bytes; a labelled version "+
+					"is kept.", artifacts.MaxLabelBytes),
 			},
 			"contract": map[string]any{
-				"type": "string",
-				"description": "The page runtime contract, an exact version or `latest`. " +
-					"Omit to keep the current one.",
+				"type":        "string",
+				"description": "The page runtime's exact version, or `latest`; the current one by default.",
 			},
-			"capabilities": capabilitiesParam(),
+			"capabilities": capabilitiesParam(true),
 			"restore_version": map[string]any{
 				"type": "integer",
-				"description": "Roll back: publish this retained version's files as the " +
-					"new version. Takes nothing but `label`, `contract` and `capabilities` " +
-					"beside it.",
+				"description": "Publishes a retained version's files again. Takes only `label`, `contract` " +
+					"and `capabilities` beside it.",
 			},
 		},
 		"required": []any{"artifact", "base_version"},
@@ -1126,8 +1101,8 @@ var _ tools.SeatCallable = (*updateArtifact)(nil)
 func (t *updateArtifact) Name() string { return UpdateArtifactTool }
 
 func (t *updateArtifact) Description() string {
-	return "Rename an artifact in this Crewlet company, or change its description, its " +
-		"icon or one version's label. Its content changes with " + PublishArtifactTool + "."
+	return "Rename an artifact, or change its description, its icon or one version's label. " +
+		PublishArtifactTool + " changes its content."
 }
 
 func (t *updateArtifact) Parameters() map[string]any {
@@ -1140,11 +1115,11 @@ func (t *updateArtifact) Parameters() map[string]any {
 			"icon":        map[string]any{"type": "string", "description": "One generic word."},
 			"label": map[string]any{
 				"type":        "string",
-				"description": "A label for `version` (default the head); empty removes it.",
+				"description": "For `version`; empty removes it.",
 			},
 			"version": map[string]any{
 				"type":        "integer",
-				"description": "The version `label` names. Default the head.",
+				"description": "The version `label` names; the head by default.",
 			},
 		},
 		"required": []any{"artifact"},

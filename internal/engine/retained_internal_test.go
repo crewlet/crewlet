@@ -15,6 +15,7 @@ import (
 	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
 	"github.com/crewlet/crewlet/internal/recordseal"
 	"github.com/crewlet/crewlet/internal/secrets"
+	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/statelog/metrics"
 )
 
@@ -110,6 +111,38 @@ func retain(t *testing.T, e *Engine, b config.Bootstrap, why retentionCause,
 	t.Fatalf("the node did not consume and retain the record at %d (checkpoint %s)",
 		seq, running.runner.Committed())
 	return 0
+}
+
+// A NODE THAT STARTS OVER A RECORD IT CAN'T READ KNOWS IT FROM ITS FIRST VERDICT:
+// before its applier's loop has run, and with the log's ends unread, as while its
+// stream has no leader.
+//
+// Mutations, each red here: build the runner without reading what its rows lack;
+// judge an unread log to lack nothing; carry only what the verdict before it held.
+func TestARestartedNodeKnowsTheRecordItLacksFromItsFirstVerdict(t *testing.T) {
+	t.Parallel()
+	e, b := retentionNode(t)
+	retain(t, e, b, retainedFromNewerBuild,
+		enrolRecord(t, uuid.Must(uuid.NewV7()).String(), "a.peer", ""))
+	domain, s := iamdomain.Domain{}, e.core.Load().log
+
+	s.haltApplier(domain.Name())
+	restarted, err := s.start(t.Context(), t.Context(), e.backends.Queue.(domainHost),
+		domain, s.Domain(domain.Name()).log)
+	if err != nil {
+		t.Fatalf("build the log's runner again: %v", err)
+	}
+	defer restarted.consumer.Close()
+	unread := errors.New("the stream has no leader")
+	health, err := s.observeWith(t.Context(), restarted,
+		func(context.Context, statelog.Position) (streamEnds, error) { return streamEnds{}, unread })
+	if !errors.Is(err, unread) {
+		t.Fatalf("the reading came back %v, want the ends' own error", err)
+	}
+	first := judgeReads(time.Now(), []healthRead{{running: restarted, health: health, err: err}})
+	if got := first.carried(copyVerdict{}, false).domains[domain.Name()]; !got.unread || !got.deferred {
+		t.Errorf("the first verdict over a record these rows lack is %+v, want it unread and lacking the record", got)
+	}
 }
 
 // enrolRecord is a peer's enrolment of a person this node has never seen,

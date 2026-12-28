@@ -168,8 +168,8 @@ func (e *Engine) migrateTo(ctx context.Context, final bool, objects config.Store
 	}
 	if !final {
 		report.Next = "Every referenced object the store can give back is in the bucket. " +
-			"To move the fleet, restart every node with `crewlet run -mode maintenance` " +
-			"and run this again with -final."
+			"To move the fleet, restart every node with `crewlet fleet restart <node> " +
+			"-mode maintenance` and run this again with -final."
 		log.InfoContext(ctx, "objects_migration_copied", "to", report.To,
 			"copied", report.Pass.Copied, "present", report.Pass.Present,
 			"unreadable", report.Pass.Unreadable, "derived_copied", report.Pass.Derived.Copied,
@@ -189,7 +189,7 @@ func (e *Engine) migrateTo(ctx context.Context, final bool, objects config.Store
 	}
 	report.Moved = true
 	report.Next = "The fleet's files are in " + report.To + ". Give every node the target " +
-		"file's store.objects block and restart it with `crewlet run` (no -mode); a node still " +
+		"file's store.objects block and restart it with no -mode; a node still " +
 		"naming the old store refuses to start. The old store is left whole for you to delete " +
 		"once the fleet runs on the bucket."
 	log.InfoContext(ctx, "objects_migrated", "from", report.From, "to", report.To,
@@ -295,10 +295,10 @@ func (e *Engine) stillTaking(ctx context.Context) error {
 
 // objectsFit refuses a move to objects that this node could not keep its
 // floors through: its lines sized on the memory it read as it booted, as it
-// sizes them then ([Engine.linesOn]), its work the pass's
-// ([Engine.migrationBudget]), held to the floors it is refused at then
-// ([Engine.floorsHold]), before a byte is copied. A node that sized no lines
-// (its memory unread) is held to none, as it was at boot.
+// sizes them then, its work the pass's ([Engine.migrationBudget]), held to
+// the floors it is refused at then ([Engine.floorsOn]), before a byte is
+// copied. A node that sized no lines (its memory unread) is held to none, as
+// it was at boot.
 func (e *Engine) objectsFit(objects config.StoreObjects) error {
 	sized := e.boxMemory.Load()
 	if sized == nil {
@@ -306,11 +306,7 @@ func (e *Engine) objectsFit(objects config.StoreObjects) error {
 	}
 	budget := e.migrationBudget(objects)
 	m := nodememory.Memory{Bytes: sized.memory, From: sized.from}
-	lines, git, err := e.linesOn(e.boot, budget, m, sized.gitlet)
-	if err == nil {
-		_, err = e.floorsHold(e.boot, budget, m, lines, git)
-	}
-	if err != nil {
+	if err := e.floorsOn(e.boot, budget, m, sized.gitlet); err != nil {
 		return fmt.Errorf("%w: this node's memory cannot keep its floors while it copies its files to %s, "+
 			"holding that store's buffers beside its own store's: %w", ErrMigrationRefused,
 			objects.Identity(), err)
@@ -323,7 +319,9 @@ func (e *Engine) objectsFit(objects config.StoreObjects) error {
 // ([Engine.budgetNode]) with the target's buffers beside its store's
 // ([nodeshape.ObjectBuffers]), since the pass reads through the one and writes through
 // the other, and a seal and its restores where either store is a bucket
-// ([executor.NodeWork.Archives]), since a node running seats seals there.
+// ([executor.NodeWork.Archives]), since a node running seats seals there. No line
+// for its modules' programs or Ask Crewlet's box, without which it starts
+// ([Engine.holdCompanyWork]).
 // Neither the pass nor the moved node holds a term this leaves out, whatever
 // the figures: a check passed here is never refused at the restart, after
 // the final pass has sealed the old store.
@@ -333,6 +331,7 @@ func (e *Engine) migrationBudget(objects config.StoreObjects) nodebudget.Node {
 	moved.Store.Objects = objects
 	budget.Work.ObjectBuffers += nodeshape.ObjectBuffers(objects)
 	budget.Work.Archives = budget.Work.Archives || nodeshape.Work(e.profile, &moved).Archives
+	budget.Programs, budget.Assistant = false, false
 	return budget
 }
 
@@ -346,7 +345,8 @@ func (e *Engine) migrationReferences() (collect.References, error) {
 		return nil, migrationRefused("this node holds no copy of the company's records; run the " +
 			"migration against a data node")
 	}
-	estates := objectEstatesFor(n, e.ArtifactsReader(), e.AssistantReader(), e.ExecutorReader())
+	estates := objectEstatesFor(n, e.ArtifactsReader(), e.AssistantReader(), e.ExecutorReader(),
+		e.EmailLogReader())
 	if len(estates) == 0 {
 		return nil, migrationRefused("this node holds no copy of the company's records; run the " +
 			"migration against a data node")
@@ -363,8 +363,8 @@ func (e *Engine) migrationReferences() (collect.References, error) {
 func (e *Engine) fenced(ctx context.Context) error {
 	if mode := e.Mode(); mode != statelog.ModeMaintenance {
 		return migrationRefused("the final pass runs only where nothing publishes, and this node runs "+
-			"in %s mode: restart every node with `crewlet run -mode maintenance` first "+
-			"(seal mode cannot seal the bucket, which is a stream configuration change)", mode)
+			"in %s mode: restart every node with `crewlet fleet restart <node> -mode "+
+			"maintenance` first (seal mode cannot seal the bucket, which is a stream configuration change)", mode)
 	}
 	if err := e.stillStoring(ctx); err != nil {
 		return err
@@ -376,14 +376,14 @@ func (e *Engine) fenced(ctx context.Context) error {
 	}
 	// WHAT THIS BUILD CANNOT SEE ([Engine.unseen]): the pass copies only what
 	// this build's declarations name, and the operator deletes the old store,
-	// so a newer build's objects would go with it.
+	// so another build's objects would go with it.
 	why, err := e.unseen(ctx)
 	if err != nil {
 		return fmt.Errorf("engine: read what this node cannot see that may name an object: %w", err)
 	}
 	if why != "" {
 		return migrationRefused("the final pass would leave objects behind in the store it is "+
-			"leaving: %s. Run the migration from a build that knows every log the fleet runs", why)
+			"leaving: %s. Run it again once that is settled", why)
 	}
 	return nil
 }

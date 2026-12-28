@@ -7,8 +7,10 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/executordomain"
 	"github.com/crewlet/crewlet/internal/executorkeep"
+	"github.com/crewlet/crewlet/internal/gitlet"
 	"github.com/crewlet/crewlet/internal/objstore"
 	"github.com/crewlet/crewlet/internal/secrets"
 	"github.com/crewlet/crewlet/internal/statelog"
@@ -65,6 +67,7 @@ type ExecutorReader interface {
 		fresh statelog.Freshness) (executordomain.HarnessOpenTexts, error)
 	BoxArchive(ctx context.Context, handle, turn string,
 		fresh statelog.Freshness) (executorkeep.BoxArchiveRow, error)
+	BoxNaming(ctx context.Context, row executorkeep.BoxArchiveRow) (executorkeep.BoxNaming, error)
 	AgedBoxArchives(ctx context.Context, cutoff time.Time, limit int) ([]executorkeep.BoxArchiveRow, error)
 	FollowUps(ctx context.Context, handle string, fresh statelog.Freshness) ([]executordomain.FollowUp, error)
 	DueFollowUps(ctx context.Context, at time.Time,
@@ -98,9 +101,9 @@ type ExecutorWriter interface {
 		handle, harness, path, digest string) (executordomain.HarnessResult, error)
 	NameBoxArchive(ctx context.Context, c executordomain.Call,
 		n executordomain.NewBoxArchive) (statelog.Result, error)
-	TakeBoxArchive(ctx context.Context, c executordomain.Call, handle, conversationKey, turn string,
-		object objstore.Key, by string) (statelog.Result, error)
-	ReleaseBoxArchive(ctx context.Context, c executordomain.Call, handle, conversationKey, turn string,
+	TakeBoxArchive(ctx context.Context, c executordomain.Call, t executordomain.BoxTaker) (statelog.Result, error)
+	ReturnBoxArchive(ctx context.Context, c executordomain.Call, t executordomain.BoxTaker) (statelog.Result, error)
+	ReleaseBoxArchive(ctx context.Context, c executordomain.Call, handle, conversationKey, turn, holder string,
 		object objstore.Key, reason executorkeep.BoxRelease) (statelog.Result, error)
 	ResetPlans(ctx context.Context, c executordomain.Call, handle, conversationKey,
 		turn string) (executordomain.PlanResetResult, error)
@@ -124,6 +127,12 @@ var (
 type ExecutorHalf struct {
 	Reader ExecutorReader
 	Writer ExecutorWriter
+
+	// Evicted is whom the log has evicted by the serving node's rows, the last first and
+	// [MostEvicted] at most, or an error where they couldn't be read. The engine's and not
+	// the reader's: on a log built again its gates say which evictions still hold, and the
+	// engine runs the log.
+	Evicted func(ctx context.Context) ([]string, error)
 }
 
 // executorReader is the half's reader, or [errNoHalf].
@@ -465,6 +474,35 @@ var opExecutorBoxArchive = define("executor.box_archive", opRead, executorDomain
 		return r.BoxArchive(ctx, a.Handle, a.Turn, a.Fresh)
 	}).oneAnswer()
 
+// What came of naming a sealed box, for the node that asked and was not answered.
+var opExecutorBoxNaming = define("executor.box_naming", opRead, executorDomain, false,
+	func(ctx context.Context, b Backend, _ *Actor, row executorkeep.BoxArchiveRow) (executorkeep.BoxNaming, error) {
+		r, err := b.executorReader()
+		if err != nil {
+			return "", err
+		}
+		return r.BoxNaming(ctx, row)
+	}).oneAnswer()
+
+// MostEvicted is how many evicted nodes an answer names: far more than a fleet evicts within
+// the age of a box, which is as long as anybody waits for one (64 KiB of ids at their longest).
+const MostEvicted = 1024
+
+// EvictedAttempt bounds the wait on one node for whom the log has evicted: a second for the few
+// rows it reads, which wait for nothing, and [gitlet.ReplyMargin]. A node silent for longer is
+// asked last from then on, and the caller's time is left for the next one.
+const EvictedAttempt = time.Second + gitlet.ReplyMargin
+
+// Whom the log has evicted, for a node that holds none of its rows and waits for a box on
+// another: as the serving copy stands, since whoever waits asks again.
+var opExecutorEvicted = define("executor.evicted", opRead, executorDomain, false,
+	func(ctx context.Context, b Backend, _ *Actor, _ struct{}) ([]string, error) {
+		if b.Executor.Evicted == nil {
+			return nil, errNoHalf
+		}
+		return b.Executor.Evicted(ctx)
+	}).cappedAt(MostEvicted, coord.MaxNodeIDBytes+len(`"",`)).waitsAtMost(EvictedAttempt)
+
 var opExecutorAgedBoxArchives = define("executor.aged_box_archives", opRead, executorDomain, false,
 	func(ctx context.Context, b Backend, _ *Actor, a executorListingArgs) ([]executorkeep.BoxArchiveRow, error) {
 		r, err := b.executorReader()
@@ -780,14 +818,43 @@ type executorBoxActArgs struct {
 	Handle          string
 	ConversationKey string
 	Turn            string
+	Holder          string
 	Object          string
-	By              string
 	Reason          executorkeep.BoxRelease
 }
 
-// key is a's object as the domain names it, refused where it names none.
-func (a executorBoxActArgs) key() (objstore.Key, error) {
-	key, err := objstore.ParseKey(a.Object)
+// executorBoxTakerArgs is a take or a return of a sealed box.
+type executorBoxTakerArgs struct {
+	Call            executordomain.Call
+	Handle          string
+	Turn            string
+	ConversationKey string
+	Object          string
+	By              string
+	Held            string
+	Seen            int64
+	Tries           int
+}
+
+// takerArgs is t's act as it crosses.
+func takerArgs(c executordomain.Call, t executordomain.BoxTaker) executorBoxTakerArgs {
+	return executorBoxTakerArgs{Call: c, Handle: t.Handle, Turn: t.Turn, ConversationKey: t.ConversationKey,
+		Object: t.Object.String(), By: t.By, Held: t.Held, Seen: t.Seen, Tries: t.Tries}
+}
+
+// taker is a's taker as the domain names it, refused where its object names none.
+func (a executorBoxTakerArgs) taker() (executordomain.BoxTaker, error) {
+	key, err := boxObject(a.Object)
+	if err != nil {
+		return executordomain.BoxTaker{}, err
+	}
+	return executordomain.BoxTaker{Handle: a.Handle, Turn: a.Turn, ConversationKey: a.ConversationKey,
+		Object: key, By: a.By, Held: a.Held, Seen: a.Seen, Tries: a.Tries}, nil
+}
+
+// boxObject is a sealed box's object as the domain names it, refused where it names none.
+func boxObject(object string) (objstore.Key, error) {
+	key, err := objstore.ParseKey(object)
 	if err != nil {
 		return objstore.Key{}, fmt.Errorf("%w: the sealed box's object: %w", executordomain.ErrInvalid, err)
 	}
@@ -795,16 +862,29 @@ func (a executorBoxActArgs) key() (objstore.Key, error) {
 }
 
 var opExecutorTakeBoxArchive = define("executor.take_box_archive", opIdempotentWrite, executorDomain, false,
-	func(ctx context.Context, b Backend, _ *Actor, a executorBoxActArgs) (statelog.Result, error) {
+	func(ctx context.Context, b Backend, _ *Actor, a executorBoxTakerArgs) (statelog.Result, error) {
 		w, err := b.executorWriter()
 		if err != nil {
 			return statelog.Result{}, err
 		}
-		key, err := a.key()
+		t, err := a.taker()
 		if err != nil {
 			return statelog.Result{}, err
 		}
-		return w.TakeBoxArchive(ctx, a.Call, a.Handle, a.ConversationKey, a.Turn, key, a.By)
+		return w.TakeBoxArchive(ctx, a.Call, t)
+	}).byEngine()
+
+var opExecutorReturnBoxArchive = define("executor.return_box_archive", opIdempotentWrite, executorDomain, false,
+	func(ctx context.Context, b Backend, _ *Actor, a executorBoxTakerArgs) (statelog.Result, error) {
+		w, err := b.executorWriter()
+		if err != nil {
+			return statelog.Result{}, err
+		}
+		t, err := a.taker()
+		if err != nil {
+			return statelog.Result{}, err
+		}
+		return w.ReturnBoxArchive(ctx, a.Call, t)
 	}).byEngine()
 
 var opExecutorReleaseBoxArchive = define("executor.release_box_archive", opIdempotentWrite, executorDomain, false,
@@ -813,11 +893,11 @@ var opExecutorReleaseBoxArchive = define("executor.release_box_archive", opIdemp
 		if err != nil {
 			return statelog.Result{}, err
 		}
-		key, err := a.key()
+		key, err := boxObject(a.Object)
 		if err != nil {
 			return statelog.Result{}, err
 		}
-		return w.ReleaseBoxArchive(ctx, a.Call, a.Handle, a.ConversationKey, a.Turn, key, a.Reason)
+		return w.ReleaseBoxArchive(ctx, a.Call, a.Handle, a.ConversationKey, a.Turn, a.Holder, key, a.Reason)
 	}).byEngine()
 
 // ---- the asking half ---------------------------------------------------- //
@@ -830,6 +910,12 @@ type ExecutorReads struct{ r *Router }
 
 // ExecutorReads answers the executor log's reads.
 func (r *Router) ExecutorReads() ExecutorReads { return ExecutorReads{r: r} }
+
+// ExecutorEvicted answers whom the executor log has evicted ([ExecutorHalf.Evicted]): beside
+// its reads and none of them, as the domain's reader answers no such thing.
+func (r *Router) ExecutorEvicted(ctx context.Context) ([]string, error) {
+	return call(ctx, r, opExecutorEvicted, nil, struct{}{})
+}
 
 var _ ExecutorReader = ExecutorReads{}
 
@@ -984,6 +1070,13 @@ func (x ExecutorReads) BoxArchive(ctx context.Context, handle, turn string,
 		Fresh: fresh})
 }
 
+// BoxNaming answers what came of naming row's box, `linearizable`.
+func (x ExecutorReads) BoxNaming(ctx context.Context,
+	row executorkeep.BoxArchiveRow) (executorkeep.BoxNaming, error) {
+
+	return call(ctx, x.r, opExecutorBoxNaming, nil, row)
+}
+
 // AgedBoxArchives answers at most limit sealed boxes the log named strictly
 // before cutoff, an instant on its clock, the oldest first.
 func (x ExecutorReads) AgedBoxArchives(ctx context.Context, cutoff time.Time,
@@ -1121,17 +1214,24 @@ func (x ExecutorWrites) NameBoxArchive(ctx context.Context, c executordomain.Cal
 }
 
 // TakeBoxArchive records the next turn restoring a sealed box.
-func (x ExecutorWrites) TakeBoxArchive(ctx context.Context, c executordomain.Call, handle, conversationKey,
-	turn string, object objstore.Key, by string) (statelog.Result, error) {
-	return x.written(call(ctx, x.r, opExecutorTakeBoxArchive, nil, executorBoxActArgs{Call: c, Handle: handle,
-		ConversationKey: conversationKey, Turn: turn, Object: object.String(), By: by}))
+func (x ExecutorWrites) TakeBoxArchive(ctx context.Context, c executordomain.Call,
+	t executordomain.BoxTaker) (statelog.Result, error) {
+	return x.written(call(ctx, x.r, opExecutorTakeBoxArchive, nil, takerArgs(c, t)))
+}
+
+// ReturnBoxArchive gives a sealed box back from the turn that took it.
+func (x ExecutorWrites) ReturnBoxArchive(ctx context.Context, c executordomain.Call,
+	t executordomain.BoxTaker) (statelog.Result, error) {
+	return x.written(call(ctx, x.r, opExecutorReturnBoxArchive, nil, takerArgs(c, t)))
 }
 
 // ReleaseBoxArchive takes a sealed box's row off, for reason.
 func (x ExecutorWrites) ReleaseBoxArchive(ctx context.Context, c executordomain.Call, handle,
-	conversationKey, turn string, object objstore.Key, reason executorkeep.BoxRelease) (statelog.Result, error) {
+	conversationKey, turn, holder string, object objstore.Key, reason executorkeep.BoxRelease) (statelog.Result,
+	error) {
 	return x.written(call(ctx, x.r, opExecutorReleaseBoxArchive, nil, executorBoxActArgs{Call: c,
-		Handle: handle, ConversationKey: conversationKey, Turn: turn, Object: object.String(), Reason: reason}))
+		Handle: handle, ConversationKey: conversationKey, Turn: turn, Holder: holder, Object: object.String(),
+		Reason: reason}))
 }
 
 // ResetPlans records a person's reset of a conversation's plans.

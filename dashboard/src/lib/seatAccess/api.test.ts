@@ -8,7 +8,7 @@ import { afterEach, expect, test, vi } from "vitest";
 import { ENGINE_HEADERS } from "~/test/engineAnswer.ts";
 import { RestError } from "~/protocol/rest.ts";
 import { accessApi, isStale, placedRefusal, refusalWords } from "./api.ts";
-import { datadogAnswer } from "~/routes/settings/integrations/access/fixtures.ts";
+import { PAGER, pagerAnswer } from "~/routes/settings/integrations/access/fixtures.ts";
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -30,14 +30,14 @@ function stub(status: number, payload: unknown) {
 }
 
 test("a save sends the draft alone, conditional on the revision as an entity tag", async () => {
-  const calls = stub(200, datadogAnswer());
-  await accessApi.save("datadog", { qa: { datadog: { enabled: true } } }, "rev-7");
+  const calls = stub(200, pagerAnswer());
+  await accessApi.save("pager", { qa: { [PAGER]: { enabled: true } } }, "rev-7");
   const call = calls.at(-1)!;
-  expect(call.url).toContain("/setup/integrations/datadog/access");
+  expect(call.url).toContain("/setup/integrations/pager/access");
   expect(call.init.method).toBe("PUT");
   expect(new Headers(call.init.headers).get("If-Match")).toBe('"rev-7"');
   expect(JSON.parse(String(call.init.body))).toEqual({
-    seats: { qa: { datadog: { enabled: true } } },
+    seats: { qa: { pager: { enabled: true } } },
   });
 });
 
@@ -46,6 +46,16 @@ test("an install asks for a fresh link and answers it", async () => {
   const link = await accessApi.install("slack", "pm", "slack");
   expect(calls.at(-1)!.url).toContain("/setup/integrations/slack/access/seats/pm/slack/install");
   expect(link.url).toBe("https://slack.com/oauth/v2/authorize?state=one-use");
+});
+
+test("a trip is begun by its name, and answers the page to leave from", async () => {
+  const calls = stub(200, { url: "https://crewlet.example.com/trips/desk/go?state=one-use" });
+  const page = await accessApi.trip("desk", "pm", "desk", "create");
+  const call = calls.at(-1)!;
+  expect(call.url).toContain("/setup/integrations/desk/access/seats/pm/desk/trip");
+  expect(call.init.method).toBe("POST");
+  expect(JSON.parse(String(call.init.body))).toEqual({ trip: "create" });
+  expect(page.url).toBe("https://crewlet.example.com/trips/desk/go?state=one-use");
 });
 
 test("each refusal the access routes answer reads in the reader's words", async () => {
@@ -57,7 +67,7 @@ test("each refusal the access routes answer reads in the reader's words", async 
     ["config_managed", /managed by the operator through each agent's Seat object/],
   ] as const) {
     stub(409, { error: code, message: "refused" });
-    const err = await accessApi.act("datadog", "sre", "datadog", "remove").catch((e: unknown) => e);
+    const err = await accessApi.act("pager", "sre", "pager", "remove").catch((e: unknown) => e);
     expect(err).toBeInstanceOf(RestError);
     expect(refusalWords(err)).toMatch(words);
   }
@@ -75,10 +85,10 @@ test("a refusal says the vendor's reason, then its remedy", async () => {
 });
 
 test("Keep states the revision it read, and the other seat actions state none", async () => {
-  const calls = stub(200, datadogAnswer());
-  await accessApi.act("datadog", "sre", "datadog", "keep", "rev-7");
+  const calls = stub(200, pagerAnswer());
+  await accessApi.act("pager", "sre", "pager", "keep", "rev-7");
   expect(new Headers(calls.at(-1)!.init.headers).get("If-Match")).toBe('"rev-7"');
-  await accessApi.act("datadog", "sre", "datadog", "retry");
+  await accessApi.act("pager", "sre", "pager", "retry");
   expect(new Headers(calls.at(-1)!.init.headers).get("If-Match")).toBeNull();
 });
 
@@ -143,28 +153,22 @@ test("only the engine's revision_advanced is a save somebody else made in betwee
 test("an identity is handed in to its own route, and given up with a DELETE there", async () => {
   const calls = stub(200, {
     verdict: { outcome: "works", summary: "Works." },
-    access: datadogAnswer(),
+    access: pagerAnswer(),
   });
-  await accessApi.identity("app_store_connect", "growth", "app_store_connect", {
+  await accessApi.identity("storefront", "growth", "storefront", {
     way: "handed_in",
-    value: "-----BEGIN PRIVATE KEY-----",
-    file_name: "AuthKey_TESTKEY001.p8",
-    id: "TESTKEY001",
-    detail: "85012345",
+    value: "a-token",
   });
   const keep = calls.at(-1)!;
   expect(keep.url).toContain(
-    "/setup/integrations/app_store_connect/access/seats/growth/app_store_connect/identity",
+    "/setup/integrations/storefront/access/seats/growth/storefront/identity",
   );
   expect(keep.init.method).toBe("POST");
   expect(JSON.parse(String(keep.init.body))).toEqual({
     way: "handed_in",
-    value: "-----BEGIN PRIVATE KEY-----",
-    file_name: "AuthKey_TESTKEY001.p8",
-    id: "TESTKEY001",
-    detail: "85012345",
+    value: "a-token",
   });
-  // GIVEN UP WHERE THE VENDOR KEEPS A COMPANY IDENTITY: App Store Connect keeps none.
+  // GIVEN UP WHERE THE VENDOR KEEPS A COMPANY IDENTITY.
   await accessApi.useCompany("meta_ads", "growth", "meta_ads");
   const drop = calls.at(-1)!;
   expect(drop.url).toContain("/setup/integrations/meta_ads/access/seats/growth/meta_ads/identity");
@@ -172,7 +176,7 @@ test("an identity is handed in to its own route, and given up with a DELETE ther
 });
 
 test("a save never sends an agent's identity, which only its own route changes", async () => {
-  const calls = stub(200, datadogAnswer());
+  const calls = stub(200, pagerAnswer());
   await accessApi.save(
     "meta_ads",
     { growth: { meta_ads: { enabled: true, level: "read", identity: "own" } } },

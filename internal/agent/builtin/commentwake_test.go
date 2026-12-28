@@ -26,13 +26,9 @@ func TestTheCommentToolSaysACommentWakesOnlyWhomItNames(t *testing.T) {
 	}
 	text := entry.Tool.Description()
 	for _, want := range []string{
-		"wakes a colleague to act on it only when it asks them",
-		"an @-mention with `asks: true`",
-		"a question put to them with `ask`",
-		"in a thread where they asked or were asked something still open",
-		"is a reference and wakes nobody",
-		"wakes nobody, not even the item's assignee or its reporter",
-		"name whoever you need to act",
+		"wakes a colleague only when it asks them",
+		"an @-mention with `asks: true`, an `ask`, or a reply in a thread with a question still open",
+		"Any other comment waits until somebody opens the item",
 	} {
 		if !strings.Contains(text, want) {
 			t.Errorf("the comment tool's description does not say %q:\n%s", want, text)

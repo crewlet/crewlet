@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/advisor"
+	"github.com/crewlet/crewlet/internal/codehost"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/usage"
@@ -369,14 +370,14 @@ func TestASilentServerHidesNoOtherAndClosesNothing(t *testing.T) {
 	in := advisor.Inputs{Company: company(t, stallShape), Revision: "r1", Integrations: []integration.State{}}
 	loud := advisor.Evidence{Until: monday,
 		Own: advisor.OwnBackups{Unproven: []advisor.UnprovenBackups{{Node: "data-1", Failed: 2}},
-			Uncopied: []advisor.UncopiedBackups{{Node: "data-1", Since: monday.Add(-48 * time.Hour)}}, Beside: 2},
+			Uncopied: []advisor.UncopiedBackups{{Node: "data-1", Since: monday.Add(-48 * time.Hour)}}, Beside: []string{"data-1", "data-2"}},
 		Errors: []advisor.EngineError{{Name: "backup_failed", Lines: 9, Nodes: 1}},
-		Gone:   []advisor.GoneNode{{Node: "data-9", Silent: 26 * time.Hour, Logs: 14}}}
+		Gone:   []advisor.GoneNode{{Node: "data-9", Silent: 26 * time.Hour, Member: true}}}
 	waits := []advisor.Class{advisor.ClassBackupNotOffsite, advisor.ClassBackupUncopied, advisor.ClassBackupUnproven,
 		advisor.ClassEngineError}
 	var stored []advisor.Stored
 	for _, f := range advisor.ReadWithEvidence(in, loud).Findings {
-		if slices.Contains(waits, f.Class) || f.Class == advisor.ClassNodeGone {
+		if slices.Contains(waits, f.Class) || f.Class == advisor.ClassRemovalUnfinished {
 			stored = append(stored, storedAs(t, observed(f), advisor.StateOpen))
 		}
 	}
@@ -402,8 +403,8 @@ func TestASilentServerHidesNoOtherAndClosesNothing(t *testing.T) {
 	if !hasClass(a, advisor.ClassEngineError) {
 		t.Error("while one server is silent the error another keeps logging is not found")
 	}
-	if got := closed(a); !slices.Equal(got, []advisor.Class{advisor.ClassNodeGone}) {
-		t.Errorf("while one server is silent the run closes %q, want the gone server's alone", got)
+	if got := closed(a); !slices.Equal(got, []advisor.Class{advisor.ClassRemovalUnfinished}) {
+		t.Errorf("while one server is silent the run closes %q, want the removed server's alone", got)
 	}
 	for _, class := range waits {
 		if !slices.ContainsFunc(a.Silent, func(s advisor.Silence) bool {
@@ -499,14 +500,15 @@ func TestASeatPausedForAFailureIsOneFindingPerKind(t *testing.T) {
 		{Handle: "app", Name: "App", Failure: "sandbox_configuration"},
 		{Handle: "pm", Name: "PM", Failure: "models_refused"},
 		{Handle: "qa", Name: "QA", Failure: "a_later_kind"},
+		{Handle: "dev", Name: "Dev", Failure: "sign_in_address"},
 	}}
 	found := advisor.Detect(ev, kindOf)
 	byClass := map[advisor.Class]advisor.Finding{}
 	for _, f := range found {
 		byClass[f.Class] = f
 	}
-	if len(found) != 2 {
-		t.Fatalf("raised %+v, want one finding for the sandbox and one for the models", found)
+	if len(found) != 3 {
+		t.Fatalf("raised %+v, want one finding for the sandbox, one for the models and one for the address", found)
 	}
 	box := byClass[advisor.ClassSandboxUnstartable]
 	if box.Severity != advisor.SeverityBlocks || box.Actor != advisor.ActorOwner ||
@@ -518,6 +520,11 @@ func TestASeatPausedForAFailureIsOneFindingPerKind(t *testing.T) {
 	if models.Subject.Seat != "pm" || !slices.Equal(models.Names, []string{"PM"}) ||
 		models.Fix.Kind != advisor.FixExternalStep || !strings.Contains(models.Fix.Sentence, "Settings, Models") {
 		t.Errorf("the models finding = %+v, want PM's, its credentials replaced under Settings", models)
+	}
+	address := byClass[advisor.ClassSignInAddress]
+	if address.Subject.Seat != "dev" || address.Fix.Kind != advisor.FixOpenSetting ||
+		address.Fix.Setting != "providers.llm" || !strings.Contains(address.Fix.Sentence, "setup step") {
+		t.Errorf("the address finding = %+v, want Dev's, with the entry and the setup step as its ways out", address)
 	}
 	// ITS WORDS ARE THE KIND'S, whoever it holds: the agents are its Names.
 	for _, f := range found {
@@ -560,47 +567,54 @@ func TestARunStoppedForMemoryTwiceIsTheOwnersToSize(t *testing.T) {
 
 // ONLY THE POLL SETTLING SAYS THE WEBHOOK IS SILENT: a pull request the poll
 // settled after the webhook's newest is the owner's to look into, and a
-// delivery since clears it.
+// delivery since clears it. Each code host is judged by its own, and one whose
+// deliveries never settle anything is not silent.
 func TestOnlyThePollSettlingSaysTheWebhookIsSilent(t *testing.T) {
 	t.Parallel()
 	at := func(h int) time.Time { return time.Date(2026, 3, 6, h, 0, 0, 0, time.UTC) }
-	settled := func(polled, polledAt, delivered, deliveredAt int) []worklet.ChangeSettles {
-		var out []worklet.ChangeSettles
-		if polled > 0 {
-			out = append(out, worklet.ChangeSettles{Source: worklet.SettledByPoll, Count: polled, Newest: at(polledAt)})
-		}
-		if delivered > 0 {
-			out = append(out, worklet.ChangeSettles{Source: worklet.SettledByWebhook, Count: delivered,
-				Newest: at(deliveredAt)})
-		}
-		return out
+	polled := func(host string, n, h int) worklet.ChangeSettles {
+		return worklet.ChangeSettles{Host: host, Source: worklet.SettledByPoll, Count: n, Newest: at(h)}
 	}
-	silent := func(s []worklet.ChangeSettles) []advisor.Finding {
+	delivered := func(host string, n, h int) worklet.ChangeSettles {
+		return worklet.ChangeSettles{Host: host, Source: worklet.SettledByWebhook, Count: n, Newest: at(h)}
+	}
+	hosts := []codehost.Host{{Connection: "forge", Title: "Forge", Noun: "change", Tells: true},
+		{Connection: "forge_eu", Title: "Forge (forge_eu)", Noun: "change", Tells: true},
+		{Connection: "mute", Title: "Mute", Noun: "change"}}
+	silent := func(s ...worklet.ChangeSettles) []advisor.Finding {
 		var out []advisor.Finding
-		for _, f := range advisor.Detect(advisor.Evidence{Work: worklet.WorkPatterns{Settled: s}}, kindOf) {
+		ev := advisor.Evidence{Work: worklet.WorkPatterns{Settled: s}, CodeHosts: hosts}
+		for _, f := range advisor.Detect(ev, kindOf) {
 			if f.Class == advisor.ClassInboundSilent {
 				out = append(out, f)
 			}
 		}
 		return out
 	}
-	found := silent(settled(2, 9, 1, 8))
+	found := silent(delivered("forge", 1, 10), polled("forge", 1, 9), polled("forge_eu", 2, 9), delivered("forge_eu", 1, 8))
 	if len(found) != 1 {
-		t.Fatalf("the poll settled after the webhook's newest and raised %d findings, want one", len(found))
+		t.Fatalf("the poll settled after one host's newest delivery and raised %d findings, want that host's", len(found))
 	}
 	f := found[0]
 	if f.Actor != advisor.ActorOwner || f.Severity != advisor.SeverityCosts ||
-		f.Subject.Kind != advisor.SubjectIntegration || f.Subject.Name != "GitHub" ||
-		f.Fix.Kind != advisor.FixExternalStep || f.Fix.Setting != "github" || len(f.Evidence) != 2 {
-		t.Errorf("the finding is %+v, want the owner's external step on GitHub with its two counts", f)
+		f.Subject != (advisor.Subject{Kind: advisor.SubjectIntegration, Name: "Forge (forge_eu)"}) ||
+		f.Path != "integrations.forge_eu" || f.Item != "2 pull requests" || len(f.Evidence) != 2 ||
+		f.Fix.Kind != advisor.FixExternalStep || f.Fix.Setting != "forge_eu" ||
+		!strings.Contains(f.Fix.Sentence, "Open Forge (forge_eu)'s settings") {
+		t.Errorf("the finding is %+v, want the owner's external step at the silent host with its two counts", f)
+	}
+	if both := silent(polled("forge", 1, 9), polled("forge_eu", 1, 9)); len(both) != 2 {
+		t.Errorf("two silent hosts raised %d findings, want one each", len(both))
 	}
 	for name, s := range map[string][]worklet.ChangeSettles{
-		"a delivery since":               settled(2, 9, 1, 10),
-		"only deliveries":                settled(0, 0, 3, 9),
+		"a delivery since":               {polled("forge", 2, 9), delivered("forge", 1, 10)},
+		"only deliveries":                {delivered("forge", 3, 9)},
 		"nothing settled":                nil,
-		"a delivery at the same instant": settled(1, 9, 1, 9),
+		"a delivery at the same instant": {polled("forge", 1, 9), delivered("forge", 1, 9)},
+		"a host that never tells":        {polled("mute", 2, 9)},
+		"a host the company has no more": {polled("gone", 2, 9)},
 	} {
-		if got := silent(s); len(got) != 0 {
+		if got := silent(s...); len(got) != 0 {
 			t.Errorf("%s raised %+v", name, got)
 		}
 	}

@@ -20,6 +20,7 @@ import (
 	"github.com/crewlet/crewlet/internal/chatlet"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/doclet"
+	"github.com/crewlet/crewlet/internal/emaildomain"
 	"github.com/crewlet/crewlet/internal/executordomain"
 	"github.com/crewlet/crewlet/internal/gitlet"
 	"github.com/crewlet/crewlet/internal/iamdomain"
@@ -142,6 +143,9 @@ func TestABarrierDecisionIsExplicit(t *testing.T) {
 		// A BARRIER, for every strict log's reason: a read may ask for
 		// linearizable, though none does today.
 		advisordomain.Domain{}.Name(): true,
+		// A BARRIER: an email that this node's rows don't hold is asked for
+		// again on rows that hold the whole log.
+		emaildomain.Domain{}.Name(): true,
 	}
 	for name, want := range shipped {
 		if got, held := stated[name]; !held || got != want {
@@ -208,6 +212,9 @@ func TestEveryBarrierDeclaresItsReadModel(t *testing.T) {
 		// No read takes a barrier: the duty decides each write in its own
 		// snapshot and the page reads at session.
 		advisordomain.Domain{}.Name(): new(0),
+		// One for an email as a rule, where a call finds nothing to change, and
+		// half of what a company receives in a day where it sets no budget.
+		emaildomain.Domain{}.Name(): new(100),
 	}
 	for _, entry := range register() {
 		name := entry.Domain.Name()
@@ -425,6 +432,25 @@ func TestEveryGenerationRecordSaysWhoseRowsItDecidedAbout(t *testing.T) {
 	}
 }
 
+// THE LAST NODE NEVER RUNS OUT OF ROOM FOR ITS RECORD, which names every reanchor its rows stand after:
+// the list only starts again on a log built again. Three hundred of one log fit the smallest limit.
+func TestAGenerationRecordHasRoomForEveryReanchorBefore(t *testing.T) {
+	t.Parallel()
+	at := time.Date(2026, 9, 10, 12, 0, 0, 123_456_789, time.UTC)
+	held := statelog.HeldRecord{StreamCreatedAt: at, Generation: statelog.MaxGeneration, Seq: 1 << 40, StoredAt: at}
+	rows := slices.Repeat([]statelog.ReanchoredRows{{Opened: statelog.MaxGeneration, From: statelog.MaxGeneration, Restored: true,
+		Held: held, Lacked: 1 << 40, Seq: 1 << 40, StoredAt: at}}, 300)
+	for _, entry := range register() {
+		spec := entry.Domain.Stream()
+		rec, keeps, err := entry.Generation.GenerationRecord(statelog.GenerationFacts{Generation: statelog.MaxGeneration,
+			Case: statelog.ReanchorRestored, By: "ops-1", Writer: "node-a", At: at, Rows: rows,
+			Inputs: statelog.ReanchorInputs{Stream: spec.Name, StreamCreatedAt: at, KeyedTo: at}})
+		if err != nil || keeps && int64(len(rec.Payload)) > spec.MaxRecordBytes {
+			t.Errorf("%s's record is %d bytes (%v), and its log takes %d", entry.Domain.Name(), len(rec.Payload), err, spec.MaxRecordBytes)
+		}
+	}
+}
+
 // A WAKE FEED THAT DISAGREES WITH ITS DOMAIN'S DECLARATION FAILS THE BOOT CHECK
 // — on every node and before anything is provisioned, since a node that
 // publishes nothing never starts a feed.
@@ -508,7 +534,7 @@ func (identityWithoutListing) ClaimsIdentity() bool { return true }
 func (identityWithoutListing) EvictionSubject(node string) statelog.Subject {
 	return worklet.Domain{}.EvictionSubject(node)
 }
-func (identityWithoutListing) Evicts(payload []byte) (string, bool, error) {
+func (identityWithoutListing) Evicts(payload []byte) (statelog.NodeGate, error) {
 	return worklet.Domain{}.Evicts(payload)
 }
 func (identityWithoutListing) Generations() statelog.GenerationEncoder {
@@ -579,6 +605,7 @@ func TestTheRegisteredOrderIsTheDeclaredOrder(t *testing.T) {
 		accessdomain.Domain{}.Name(),
 		atlasdomain.Domain{}.Name(),
 		advisordomain.Domain{}.Name(),
+		emaildomain.Domain{}.Name(),
 	}
 	got := []string{}
 	for _, domain := range registeredDomains() {

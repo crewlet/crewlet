@@ -85,6 +85,11 @@ type AdoptDeps struct {
 	// (none for a node that never ran, the old one after a reanchor).
 	Hold func(ctx context.Context, at map[string]DomainPosition) (release func(), err error)
 
+	// Keep is handed the verified copy just before it replaces the live rows, for what
+	// only those hold: an error leaves them in place and ends the join, as this node's
+	// own fault. Nil keeps nothing.
+	Keep func(ctx context.Context, copied ReadEstate) error
+
 	// Close and Reopen bracket the install: both databases must be CLOSED for
 	// the rename, because this process's claim is on the path, not the inode.
 	// A failed close is unwound by a Reopen too, since a close may take the
@@ -230,9 +235,13 @@ type NoOffer struct {
 	// it is held against, the transfer or its inspection.
 	Unfit bool
 
-	// NotHeld is the logs whose newest record here some donor's rows were not shown to
-	// hold ([OfferRequest.Holding]), sorted.
+	// NotHeld is the logs of which some donor's rows were not shown to hold what this
+	// node's do ([OfferRequest.Holding], [OfferRequest.Lost]), sorted.
 	NotHeld []string
+
+	// Short is every donor whose artefact stops before what was asked of a log. Its next
+	// one may not, which the register says, as of Unready.
+	Short []string
 
 	// refusals is each donor's own reason.
 	refusals []error
@@ -242,8 +251,8 @@ type NoOffer struct {
 type lost struct{ logs []string }
 
 func (l *lost) Error() string {
-	return "its rows aren't shown to hold the newest record this node has of " + words.And(l.logs) +
-		", which adopting them would lose"
+	return "its rows aren't shown to hold all this node's do of " + words.And(l.logs) +
+		", so adopting them could lose the last copy of a record"
 }
 
 // notHeld files err's logs where it is that refusal.
@@ -385,6 +394,9 @@ func (a *Adopter) Join(ctx context.Context) (Adoption, error) {
 				none.Unready = append(none.Unready, offer.Donor)
 			}
 			none.Unfit = none.Unfit || weighed[i].held
+			if offer.Manifest.short(req) {
+				none.Short = append(none.Short, offer.Donor)
+			}
 			// LOGGED as well as joined: the engine's no-offer branch
 			// does not say what it turned down. This step-2 refusal is
 			// what a rolling upgrade reaches (a donor running fewer
@@ -396,7 +408,10 @@ func (a *Adopter) Join(ctx context.Context) (Adoption, error) {
 				"detail", "refused from the manifest and the logs, before any transfer")
 			continue
 		}
-		release, err := a.adopt(ctx, offer, req, weighed[i].places, began)
+		release, err := a.adopt(ctx, offer, req, weighed[i].places, began,
+			func(ctx context.Context, dest string) (Fetched, error) {
+				return FetchArtefact(ctx, a.deps.Conn, offer, dest, a.log)
+			})
 		if release != nil {
 			// THE ARTEFACT IS THE LIVE DATABASE. Checked before the
 			// cancellation below: a caller that gave up after the rename
@@ -447,12 +462,12 @@ func (a *Adopter) Join(ctx context.Context) (Adoption, error) {
 }
 
 // adopt runs steps 1 and 3 through 10 for one offer, recording each phase
-// under began. A non-nil keep means the rename happened, and is the release of
+// under began, fetch being how the artefact gets to a file. A non-nil keep means the rename happened, and is the release of
 // the pin on its tail, beside any failure; nil means nothing was installed and
 // the pin is released. A failure before the rename that is this node's own is
 // marked [ownFault], which is how [Adopter.Join] tells it from the offer's.
 func (a *Adopter) adopt(ctx context.Context, offer Offer, req OfferRequest, places map[string]Placement,
-	began time.Time) (keep func(), err error) {
+	began time.Time, fetch func(ctx context.Context, dest string) (Fetched, error)) (keep func(), err error) {
 
 	// 1. THE HOLD, BEFORE THE FETCH ([AdoptDeps.Hold]).
 	release, err := a.deps.Hold(ctx, heldFrom(offer.Manifest.Domains, places))
@@ -479,7 +494,7 @@ func (a *Adopter) adopt(ctx context.Context, offer Offer, req OfferRequest, plac
 
 	// 3. TRANSFER. The fetch marks a failure writing the copy as this node's;
 	// anything else is the donor's or the link's.
-	fetched, err := FetchArtefact(ctx, a.deps.Conn, offer, part, a.log)
+	fetched, err := fetch(ctx, part)
 	if err != nil {
 		return nil, err
 	}
@@ -569,6 +584,12 @@ func (a *Adopter) adopt(ctx context.Context, offer Offer, req OfferRequest, plac
 		return nil, stampErr
 	}
 
+	if a.deps.Keep != nil {
+		if err := a.keep(ctx, part); err != nil {
+			return nil, ownFault(err)
+		}
+	}
+
 	// 9. INSTALL, both databases closed ([AdoptDeps.Close]). A failed close
 	// or install is this node's and nothing was renamed, so each unwinds to
 	// the live file and ends the join: the next offer would meet the same.
@@ -631,6 +652,19 @@ func (a *Adopter) adopt(ctx context.Context, offer Offer, req OfferRequest, plac
 			phase, recordErr)
 	}
 	return release, nil
+}
+
+// keep hands the copy at path to [AdoptDeps.Keep], open for as long as that takes.
+func (a *Adopter) keep(ctx context.Context, path string) (err error) {
+	db, err := store.OpenEstate(ctx, store.EstateReplicated, path, store.Options{})
+	if err != nil {
+		return fmt.Errorf("statelog: open %s to keep what it lacks: %w", path, err)
+	}
+	defer func() { err = errors.Join(err, db.Close()) }()
+	if err := a.deps.Keep(ctx, db); err != nil {
+		return fmt.Errorf("statelog: keep what the snapshot lacks: %w", err)
+	}
+	return nil
 }
 
 // WeighBudget is how long a join holds every offer against the logs before the first

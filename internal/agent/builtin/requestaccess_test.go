@@ -1,7 +1,8 @@
 package builtin_test
 
 import (
-	"context"
+	"errors"
+	"maps"
 	"slices"
 	"strings"
 	"testing"
@@ -9,15 +10,36 @@ import (
 	"github.com/crewlet/crewlet/internal/advisor"
 	"github.com/crewlet/crewlet/internal/agent/builtin"
 	"github.com/crewlet/crewlet/internal/agent/turnctx"
+	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/decision"
-	"github.com/crewlet/crewlet/internal/org"
+	_ "github.com/crewlet/crewlet/internal/module/connection" // answers for a company's connections
+	"github.com/crewlet/crewlet/internal/module/moduletest"
 	"github.com/crewlet/crewlet/internal/tools"
 )
 
 // accessDeps is the tracker surface the comment tool, and so request_access,
 // writes through.
-func accessDeps(trk *fakeTracker) builtin.WorkDeps {
-	return builtin.WorkDeps{Reader: trk, Writer: trk.as, Dependencies: trk.depends}
+func accessDeps(t *testing.T, trk *fakeTracker) builtin.WorkDeps {
+	t.Helper()
+	return builtin.WorkDeps{Reader: trk, Writer: trk.as, Dependencies: trk.depends,
+		Grants: &fakeGrantDesk{company: hubCompany(t, "")}}
+}
+
+// hubCompany is the tests' company at a code hub whose module gives its agents
+// permissions one by one; cto is what its CTO's role says beside its name.
+func hubCompany(t *testing.T, cto string) *config.Company {
+	t.Helper()
+	c, err := config.ParseCompanyDocument([]byte("name: Nimbus\n" + strings.ReplaceAll(moduletest.Installed, "desk", "hub") +
+		"integrations: {hub: {}}\nroles:\n  - {name: Agent CEO, handle: agent-ceo}\n" +
+		"  - {name: Agent CTO, handle: agent-cto" + cto + "}\n" +
+		"  - {name: Founder, kind: human, contact: {slack_user_id: U0FOUNDER}}\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := c.AttachModules(t.Context(), moduletest.Packages{moduletest.Digest: moduletest.Hub}); err != nil {
+		t.Fatal(err)
+	}
+	return c
 }
 
 // AN ACCESS REQUEST IS A DECISION THE ENGINE WRITES: the grant option is the
@@ -27,7 +49,7 @@ func accessDeps(trk *fakeTracker) builtin.WorkDeps {
 func TestAnAccessRequestIsADecisionWhoseOptionIsTheGrant(t *testing.T) {
 	t.Parallel()
 	trk := newFakeTracker()
-	got := callIn(t, workRegistry(t, accessDeps(trk)), turnFor(t, "agent-cto"),
+	got := callIn(t, workRegistry(t, accessDeps(t, trk)), turnFor(t, "agent-cto"),
 		builtin.RequestAccessTool, map[string]any{
 			"item": "ENG-1", "ask": "founder", "access": string(advisor.AccessHealth),
 			"why": "The backup alarm fired and no agent is told when an alarm fires.",
@@ -63,7 +85,7 @@ func TestAnAccessRequestIsAskedWhateverTheSeatsName(t *testing.T) {
 	seat := *turn.Seat
 	seat.Name = strings.Repeat("Principal Site Reliability Engineer ", 16)
 	turn.Seat = &seat
-	got := callIn(t, workRegistry(t, accessDeps(trk)), turn, builtin.RequestAccessTool, map[string]any{
+	got := callIn(t, workRegistry(t, accessDeps(t, trk)), turn, builtin.RequestAccessTool, map[string]any{
 		"item": "ENG-1", "ask": "founder", "access": string(advisor.AccessHealth),
 		"why": "The backup alarm fired and no agent is told when an alarm fires.",
 	})
@@ -79,16 +101,28 @@ func TestAnAccessRequestIsAskedWhateverTheSeatsName(t *testing.T) {
 // the catalogue does not name, a person who is not one, or no reason.
 func TestAnAccessRequestNobodyCouldGrantIsRefused(t *testing.T) {
 	t.Parallel()
-	workflows := advisor.GitHubAccessKey("workflows", "write")
 	says := map[string]string{
-		"an unknown access": "Settings, Integrations, then the integration's Agents tab",
-		"no GitHub App":     "Settings, Integrations, GitHub, Agents",
+		"an unknown access":     "Settings, Integrations, then the integration's Agents tab",
+		"off there":             "Settings, Integrations, Acme Hub, Agents",
+		"an unknown permission": "`contents` (Contents), `issues` (Issues) or `workflows` (Workflows)",
+		"no level":              "`level` is `read` or `write`",
+		"never at that level":   "gives Workflows as `write` or not at all",
+		"for some hours":        "leave out `scope`, `hours` and `target`",
+	}
+	hub := func(more map[string]any) map[string]any {
+		out := map[string]any{"item": "ENG-1", "ask": "founder", "integration": "hub", "permission": "issues",
+			"level": "write", "why": "x"}
+		maps.Copy(out, more)
+		return out
 	}
 	for name, args := range map[string]map[string]any{
 		"an unknown access": {"item": "ENG-1", "ask": "founder", "access": "grant-everything",
 			"why": "x"},
-		"no GitHub App": {"item": "ENG-1", "ask": "founder", "access": string(workflows),
-			"why": "x"},
+		"off there":             hub(nil),
+		"an unknown permission": hub(map[string]any{"permission": "secrets"}),
+		"no level":              hub(map[string]any{"level": ""}),
+		"never at that level":   hub(map[string]any{"permission": "Workflows", "level": "read"}),
+		"for some hours":        hub(map[string]any{"hours": 4}),
 		"asked of an agent": {"item": "ENG-1", "ask": "agent-ceo",
 			"access": string(advisor.AccessHealth), "why": "x"},
 		"no reason": {"item": "ENG-1", "ask": "founder",
@@ -97,7 +131,7 @@ func TestAnAccessRequestNobodyCouldGrantIsRefused(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			trk := newFakeTracker()
-			reg := workRegistry(t, accessDeps(trk))
+			reg := workRegistry(t, accessDeps(t, trk))
 			entry, ok := reg.Lookup(builtin.RequestAccessTool)
 			if !ok {
 				t.Fatal("request_access is not registered")
@@ -119,24 +153,58 @@ func TestAnAccessRequestNobodyCouldGrantIsRefused(t *testing.T) {
 	}
 }
 
-// THE TOOL OFFERS EVERY GITHUB PERMISSION A SEAT CAN HOLD, and says the access
-// is the Crewlet grant an administrator sets, so an agent never improvises a
-// path at the vendor for a gap the catalogue names.
+// A PERMISSION A MODULE GIVES ONE BY ONE IS ASKED FOR AS ONE GRANT, by the name the
+// agent reads in Your access or by the vendor's own, and the option carries its key.
+// Nothing is stored: the change is built from the key for whoever asked.
+func TestAModulesPermissionIsAskedForAsOneGrant(t *testing.T) {
+	t.Parallel()
+	for _, named := range []string{"issues", "Issues"} {
+		trk := newFakeTracker()
+		desk := &fakeGrantDesk{company: hubCompany(t, ", integrations: {hub: {enabled: true, permissions: {issues: read}}}")}
+		got := requestOf(t, trk, desk, map[string]any{"integration": "hub", "permission": named, "level": "write"})
+		if got.Failed || len(trk.patched) != 1 || len(desk.filed) != 0 {
+			t.Fatalf("%s: the request = %+v, with %d stored", named, got, len(desk.filed))
+		}
+		d := trk.patched[0].Comment.Decision
+		key := string(advisor.PermissionKey("hub", "issues", config.PermissionWrite))
+		if len(d.Options) != 2 || d.Options[0].ID != key || d.Options[1].ID != "decline" || d.Recommended != key {
+			t.Errorf("%s: the decision offers %+v, want %s and declining", named, d.Options, key)
+		}
+		if want := "Allow Agent CTO to hold the Issues permission on Acme Hub at Read and write?"; d.Question != want {
+			t.Errorf("%s: it asks %q, want %q", named, d.Question, want)
+		}
+		held := requestOf(t, trk, desk, map[string]any{"integration": "hub", "permission": named, "level": "read"})
+		if !held.Failed || !strings.Contains(held.Output, "you can already hold the Issues permission") {
+			t.Errorf("%s: asking for what it holds = %+v", named, held)
+		}
+	}
+}
+
+// THE TOOL SAYS THE ACCESS IS SET IN CREWLET, so an agent never improvises a path at the
+// vendor; a call for one it doesn't offer is refused naming the screen an administrator
+// sets it on.
+//
+// Mutation: drop the vendor sentence, or the health key from the enum, and this goes red.
 func TestRequestAccessOffersWhatASeatCanHoldAndWhereItIsSet(t *testing.T) {
 	t.Parallel()
-	reg := workRegistry(t, accessDeps(newFakeTracker()))
+	reg := workRegistry(t, accessDeps(t, newFakeTracker()))
 	entry, ok := reg.Lookup(builtin.RequestAccessTool)
 	if !ok {
 		t.Fatal("request_access is not registered")
 	}
-	desc := entry.Tool.Description()
-	for _, want := range []string{"`" + string(advisor.GitHubAccessKey("workflows", "write")) + "`",
-		"`" + string(advisor.GitHubAccessKey("deployments", "read")) + "`",
-		"your Crewlet grant, which an administrator sets in Crewlet, never at the vendor",
-		"Settings, Integrations, then the integration's Agents tab"} {
-		if !strings.Contains(desc, want) {
-			t.Errorf("the description lacks %q:\n%s", want, desc)
-		}
+	if desc := entry.Tool.Description(); !strings.Contains(desc, "Your access is set in Crewlet, so never ask "+
+		"anyone to change your credential at the vendor") {
+		t.Errorf("the description does not say where access is set:\n%s", desc)
+	}
+	access := entry.Tool.Parameters()["properties"].(map[string]any)["access"].(map[string]any)
+	offered, _ := access["enum"].([]any)
+	if !slices.Equal(offered, []any{string(advisor.AccessHealth)}) {
+		t.Errorf("`access` offers %v, want the health grant alone", offered)
+	}
+	got := callWork(t, reg, builtin.RequestAccessTool, map[string]any{"item": "ENG-1", "ask": "ana",
+		"access": "root", "why": "the deploy is refused"})
+	if !got.Failed || !strings.Contains(got.Output, "Settings, Integrations, then the integration's Agents tab") {
+		t.Errorf("an access no one can be asked for answered %q, want the screen it is set on", got.Output)
 	}
 }
 
@@ -200,31 +268,36 @@ func TestNoAuthorsDecisionMayOfferAGrant(t *testing.T) {
 // the agent is told yes only when the access is saved.
 func TestAGrantIsAnsweredOnlyOnceItsAskerHoldsIt(t *testing.T) {
 	t.Parallel()
+	holding := string(advisor.PermissionKey("hub", "issues", config.PermissionWrite))
+	at := func(level string) string {
+		return ", integrations: {hub: {enabled: true, permissions: {issues: " + level + "}}}"
+	}
 	for name, tc := range map[string]struct {
-		seat func(context.Context, string) (*org.Role, error)
-		want bool
+		choice string
+		desk   builtin.GrantDesk
+		want   bool
 	}{
-		"not applied yet": {func(context.Context, string) (*org.Role, error) {
-			return &org.Role{}, nil
-		}, false},
-		"applied": {func(context.Context, string) (*org.Role, error) {
-			return &org.Role{HealthTools: true}, nil
-		}, true},
-		"cannot be confirmed": {nil, false},
+		"not applied yet":     {string(advisor.AccessHealth), &fakeGrantDesk{company: hubCompany(t, "")}, false},
+		"applied":             {string(advisor.AccessHealth), &fakeGrantDesk{company: hubCompany(t, ", health_tools: true")}, true},
+		"a level below":       {holding, &fakeGrantDesk{company: hubCompany(t, at("read"))}, false},
+		"at its level":        {holding, &fakeGrantDesk{company: hubCompany(t, at("write"))}, true},
+		"cannot be confirmed": {string(advisor.AccessHealth), nil, false},
+		"cannot be read": {string(advisor.AccessHealth), &fakeGrantDesk{company: hubCompany(t, ", health_tools: true"),
+			fleetErr: errors.New("behind the fleet")}, false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			trk := newFakeTracker()
 			trk.thread.AnswersDecision = &decision.Decision{Options: []decision.Option{
-				{ID: string(advisor.AccessHealth), Label: "Allow it"}, {ID: "decline", Label: "Not now"}}}
+				{ID: tc.choice, Label: "Allow it"}, {ID: "decline", Label: "Not now"}}}
 			trk.thread.AnsweredAuthor = "agent-cto"
 			reg := tools.NewRegistry()
 			if _, err := builtin.Register(reg, gated(builtin.Deps{Work: builtin.WorkDeps{
-				Reader: trk, Writer: trk.as, FleetSeat: tc.seat}})); err != nil {
+				Reader: trk, Writer: trk.as, Grants: tc.desk}})); err != nil {
 				t.Fatal(err)
 			}
 			got := callWork(t, reg, builtin.CommentOnWorkTool, map[string]any{"asks": false,
-				"item": "ENG-1", "answers": "c-ask", "choice": string(advisor.AccessHealth)})
+				"item": "ENG-1", "answers": "c-ask", "choice": tc.choice})
 			if posted := !got.Failed && len(trk.patched) == 1; posted != tc.want {
 				t.Errorf("answer = %+v with %d writes, want posted %v", got, len(trk.patched), tc.want)
 			}
@@ -240,17 +313,15 @@ func TestAGrantIsAnsweredOnlyOnceItsAskerHoldsIt(t *testing.T) {
 // Mutation: admit a reserved choice by its key's validity alone and this posts.
 func TestARetiredGrantIsNeverAnsweredAsAYes(t *testing.T) {
 	t.Parallel()
-	const retired = "grant-github-contents"
+	const retired = "grant-hub-contents"
 	trk := newFakeTracker()
 	trk.thread.AnswersDecision = &decision.Decision{Options: []decision.Option{
 		{ID: retired, Label: "Allow it"}, {ID: "decline", Label: "Not now"}}}
 	trk.thread.AnsweredAuthor = "agent-cto"
 	reg := tools.NewRegistry()
-	holdsEverything := func(context.Context, string) (*org.Role, error) {
-		return &org.Role{HealthTools: true}, nil
-	}
+	holdsEverything := &fakeGrantDesk{company: hubCompany(t, ", health_tools: true")}
 	if _, err := builtin.Register(reg, gated(builtin.Deps{Work: builtin.WorkDeps{
-		Reader: trk, Writer: trk.as, FleetSeat: holdsEverything}})); err != nil {
+		Reader: trk, Writer: trk.as, Grants: holdsEverything}})); err != nil {
 		t.Fatal(err)
 	}
 	got := callWork(t, reg, builtin.CommentOnWorkTool, map[string]any{"asks": false,

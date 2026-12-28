@@ -31,7 +31,6 @@
   - `internal/api/configapi.TestAWriteStoredAndThenUnansweredIsAnUnknownOutcome`
   - `internal/api/setupapi.TestASetupWriteLandsOnTheRevisionItWasReadFrom`
   - `internal/api/setupapi.TestASetupWriteStoredAndThenUnansweredIsAnUnknownOutcome`
-  - `internal/api/setupapi.TestEveryStoppedCreationTellsThePersonWhatToDo`
   - `internal/coord/kv.TestAnExpectationOverARemovedPointerIsARace`
   - `internal/store.TestTheSweepKeepsWhatTheNodeBootsOnAndWhatItSawTheFleetOn`
   - `internal/store.TestASweepDatesTheBootRowByTheFleetsLatestActivation`
@@ -118,8 +117,8 @@ write.
 surface stores a revision before it moves the pointer, and an activation the
 coordination store did not answer may have landed. It is answered `503` with
 `outcome: unknown` and the stored revision's id, never "nothing was written",
-whichever surface the write came through, and a page a person reads, the
-GitHub App return, says the same in words. The setup surface reads the fleet's
+whichever surface the write came through, and a page a person reads says the
+same in words. The setup surface reads the fleet's
 company once per request, with the revision it is, so what each field holds
 decides a write that lands on that revision or is refused as stale.
 

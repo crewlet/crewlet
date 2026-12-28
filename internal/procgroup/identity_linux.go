@@ -38,11 +38,15 @@ var procfs = procTable{
 	statm: func(pid int) ([]byte, error) {
 		return os.ReadFile("/proc/" + strconv.Itoa(pid) + "/statm")
 	},
-	page:     int64(os.Getpagesize()),
-	boot:     bootID,
-	hz:       clockTicks,
-	self:     os.Getpid(),
-	children: childPIDs,
+	page:      int64(os.Getpagesize()),
+	boot:      bootID,
+	hz:        clockTicks,
+	self:      os.Getpid(),
+	children:  childPIDs,
+	file:      procFile,
+	threadsOf: threadsOf,
+	up:        sinceBoot,
+	space:     pidSpace,
 }
 
 // inspect reads /proc/<pid>/stat; see [procTable.inspect].

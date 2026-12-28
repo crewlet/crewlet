@@ -14,22 +14,35 @@ import (
 	"github.com/crewlet/crewlet/internal/sourcetree"
 )
 
-// No harness child is handed a pipe, and only startChild starts one. Both are
-// gates over the source, held by type: a pipe that comes back, or a second
+// No harness child is handed a pipe, and only childrun's Start starts one. Both
+// are gates over the source, held by type: a pipe that comes back, or a second
 // place that starts a harness, would bring back the answer a pipe was measured
-// cutting (capture.go), and nothing about either looks wrong at the call.
+// cutting (package childrun), and nothing about either looks wrong at the call.
 
-// harnessPkg and binaryPkg are the import paths the gates judge by.
+// judgedPkgs are the import paths the gates judge by: the package that starts a
+// child, the one whose providers ask it to, and the one that declares Binary.
+type judgedPkgs struct{ childrun, harness, binary string }
+
+// ours are this module's.
+var ours = judgedPkgs{
+	childrun: "github.com/crewlet/crewlet/internal/providers/llm/harness/childrun",
+	harness:  "github.com/crewlet/crewlet/internal/providers/llm/harness",
+	binary:   "github.com/crewlet/crewlet/internal/providers/llm/harness/harnessprofile",
+}
+
+// The two functions that may start a harness: childrun's Start, the one place
+// a child's output is captured, and this package's runInCredentialHome, the
+// operator's terminal commands, whose stdout and stderr are the CLI's own and
+// which the engine reads nothing of.
 const (
-	harnessPkg = "github.com/crewlet/crewlet/internal/providers/llm/harness"
-	binaryPkg  = harnessPkg + "/harnessprofile"
+	starts = "Start"
+	logsIn = "runInCredentialHome"
 )
 
-// sanctioned are the two functions of this package that may start a harness:
-// startChild, the one place a child's output is captured, and
-// runInCredentialHome, the operator's terminal commands, whose stdout and
-// stderr are the CLI's own and which the engine reads nothing of.
-var sanctioned = []string{"startChild", "runInCredentialHome"}
+// sanctions reports whether fn of pkg is one of the two.
+func (p judgedPkgs) sanctions(pkg, fn string) bool {
+	return pkg == p.childrun && fn == starts || pkg == p.harness && fn == logsIn
+}
 
 // judged is what a walk of the source found.
 type judged struct {
@@ -41,14 +54,14 @@ type judged struct {
 }
 
 // judge walks files, type-checked into info, for the harness gates: starts of
-// a program typed as a profile's Binary outside the sanctioned functions of
-// pkg; and, in pkg itself (pipes), every pipe, os/exec output helper, write to
-// a command's Stdout or Stderr and start outside them.
-func judge(fset *gotoken.FileSet, info *types.Info, files []*ast.File, pkg, harness, binary string, pipes bool,
+// a program typed as a profile's Binary outside the sanctioned functions; and,
+// in the two packages that hold those (pipes), every pipe, os/exec output
+// helper, write to a command's Stdout or Stderr and start outside them.
+func judge(fset *gotoken.FileSet, info *types.Info, files []*ast.File, pkg string, by judgedPkgs, pipes bool,
 	out *judged) {
 	isBinary := func(t types.Type) bool {
 		named, ok := types.Unalias(t).(*types.Named)
-		return ok && named.Obj().Name() == "Binary" && named.Obj().Pkg() != nil && named.Obj().Pkg().Path() == binary
+		return ok && named.Obj().Name() == "Binary" && named.Obj().Pkg() != nil && named.Obj().Pkg().Path() == by.binary
 	}
 	var program func(e ast.Expr) bool
 	program = func(e ast.Expr) bool {
@@ -105,7 +118,7 @@ func judge(fset *gotoken.FileSet, info *types.Info, files []*ast.File, pkg, harn
 			if d, ok := decl.(*ast.FuncDecl); ok {
 				fn = d.Name.Name
 			}
-			allowed := pkg == harness && slices.Contains(sanctioned, fn)
+			allowed := by.sanctions(pkg, fn)
 			ast.Inspect(decl, func(n ast.Node) bool {
 				switch n := n.(type) {
 				case *ast.CallExpr:
@@ -119,12 +132,15 @@ func judge(fset *gotoken.FileSet, info *types.Info, files []*ast.File, pkg, harn
 					case path == "os/exec" && name == "CommandContext":
 						arg = 1
 					}
-					if arg >= 0 && len(n.Args) > arg && program(n.Args[arg]) {
-						if allowed {
+					if arg >= 0 && len(n.Args) > arg {
+						// Start is handed the program as a string, as its caller
+						// resolved it: every command it builds is a harness's.
+						switch typed := program(n.Args[arg]); {
+						case allowed && (typed || fn == starts):
 							out.found[fn]++
-						} else {
+						case typed:
 							out.offences = append(out.offences, fmt.Sprintf("%s starts a harness's binary in %s, "+
-								"outside startChild", at(n), orTop(fn)))
+								"outside childrun.Start", at(n), orTop(fn)))
 						}
 					}
 					if !pipes {
@@ -136,7 +152,7 @@ func judge(fset *gotoken.FileSet, info *types.Info, files []*ast.File, pkg, harn
 							"child's output is a capture, never a pipe", at(n), orTop(fn)))
 					case path == "os/exec" && (name == "Command" || name == "CommandContext") && !allowed:
 						out.offences = append(out.offences, fmt.Sprintf("%s builds a command in %s, "+
-							"outside startChild", at(n), orTop(fn)))
+							"outside childrun.Start", at(n), orTop(fn)))
 					}
 					switch member := cmdMember(n.Fun); member {
 					case "StdoutPipe", "StderrPipe", "Output", "CombinedOutput":
@@ -145,7 +161,7 @@ func judge(fset *gotoken.FileSet, info *types.Info, files []*ast.File, pkg, harn
 					case "Start", "Run":
 						if !allowed {
 							out.offences = append(out.offences, fmt.Sprintf("%s starts a command in %s, "+
-								"outside startChild", at(n), orTop(fn)))
+								"outside childrun.Start", at(n), orTop(fn)))
 						}
 					}
 				case *ast.AssignStmt:
@@ -160,8 +176,8 @@ func judge(fset *gotoken.FileSet, info *types.Info, files []*ast.File, pkg, harn
 						switch {
 						case !allowed:
 							out.offences = append(out.offences, fmt.Sprintf("%s sets a command's %s in %s, "+
-								"outside startChild", at(n), member, orTop(fn)))
-						case fn == "startChild" && len(n.Rhs) == len(n.Lhs):
+								"outside childrun.Start", at(n), member, orTop(fn)))
+						case fn == starts && len(n.Rhs) == len(n.Lhs):
 							if t := info.TypeOf(n.Rhs[i]); t == nil || t.String() != "*os.File" {
 								out.offences = append(out.offences, fmt.Sprintf("%s hands a child's %s a %v, "+
 									"not a capture's *os.File: os/exec would make a pipe for it", at(n), member, t))
@@ -195,10 +211,9 @@ func orTop(fn string) string {
 }
 
 // walkGates type-checks the module under root (patterns, every package when
-// empty) and judges every package's non-test files, harness's for pipes too
-// when pipes is set: binary is the import path of the package declaring
-// Binary.
-func walkGates(t *testing.T, root string, patterns []string, harness, binary string, pipes bool) judged {
+// empty) and judges every package's non-test files by those named, and for
+// pipes too, when pipes is set, the two that hold a sanctioned function.
+func walkGates(t *testing.T, root string, patterns []string, by judgedPkgs, pipes bool) judged {
 	t.Helper()
 	out := judged{found: map[string]int{}}
 	fset := gotoken.NewFileSet()
@@ -208,7 +223,7 @@ func walkGates(t *testing.T, root string, patterns []string, harness, binary str
 	}}.Run(root, func(u *sourcetree.Unit) error {
 		out.units++
 		pkg := u.Package.ImportPath
-		judge(fset, u.Info, u.Files, pkg, harness, binary, pipes && pkg == harness, &out)
+		judge(fset, u.Info, u.Files, pkg, by, pipes && (pkg == by.childrun || pkg == by.harness), &out)
 		return nil
 	})
 	if err != nil {
@@ -217,54 +232,63 @@ func walkGates(t *testing.T, root string, patterns []string, harness, binary str
 	return out
 }
 
-// NO HARNESS CHILD IS HANDED A PIPE. This package's own files make no pipe,
-// call none of os/exec's helpers that make one, set no command's Stdout or
-// Stderr but in startChild — to a capture's *os.File, which os/exec hands over
-// as it is — and in runInCredentialHome, the operator's terminal commands; and
-// build and start a command nowhere else. It fails unless it found both.
+// NO HARNESS CHILD IS HANDED A PIPE. This package's own files and childrun's
+// make no pipe, call none of os/exec's helpers that make one, set no command's
+// Stdout or Stderr but in childrun's Start — to a capture's *os.File, which
+// os/exec hands over as it is — and in runInCredentialHome, the operator's
+// terminal commands; and build and start a command nowhere else. It fails
+// unless it found both.
 //
 // Mutation: make a pipe again anywhere in the package (the device sign-in's
 // os.Pipe), and it fails naming the line.
 func TestNoHarnessChildIsHandedAPipe(t *testing.T) {
 	t.Parallel()
-	got := walkGates(t, sourcetree.Root(t), []string{"./internal/providers/llm/harness"}, harnessPkg, binaryPkg, true)
+	got := walkGates(t, sourcetree.Root(t),
+		[]string{"./internal/providers/llm/harness", "./internal/providers/llm/harness/childrun"}, ours, true)
 	for _, o := range got.offences {
 		t.Error(o)
 	}
-	for _, fn := range sanctioned {
+	for _, fn := range []string{starts, logsIn} {
 		if got.found[fn] == 0 {
 			t.Errorf("found no harness started in %s, so this gate is certifying nothing", fn)
 		}
 	}
 }
 
-// ONLY startChild STARTS A HARNESS, across the whole module. A program typed as
+// ONLY childrun STARTS A HARNESS, across the whole module. A program typed as
 // a profile's Binary keeps its type through every field and variable that
 // holds it, so a harness started from any package, through any name, is seen:
 // os/exec's Command and CommandContext, os.StartProcess, syscall's Exec,
-// ForkExec and StartProcess, and unix.Exec, outside startChild and
-// runInCredentialHome. The matcher is held to known verdicts on a sample
+// ForkExec and StartProcess, and unix.Exec, outside runInCredentialHome.
+// childrun's Start is handed the program as a string, and is seen by the
+// command that it builds. The matcher is held to known verdicts on a sample
 // module first, and the gate fails unless it found both sanctioned sites.
 //
 // Mutation: a package outside harness that runs exec.CommandContext(ctx,
 // string(p.Binary)) is refused, named by its line; Binary made a plain string
-// again leaves the gate finding no sanctioned site.
-func TestOnlyStartChildStartsAHarness(t *testing.T) {
+// again leaves the gate finding no login command.
+func TestOnlyChildrunStartsAHarness(t *testing.T) {
 	t.Parallel()
 	sample := t.TempDir()
 	for name, src := range map[string]string{
 		"go.mod":                          "module example.com/m\n\ngo 1.25\n",
 		"harnessprofile/binary_sample.go": "package harnessprofile\n\ntype Binary string\n\ntype Profile struct{ Binary Binary }\n",
-		"harness/start_sample.go": `package harness
+		"childrun/start_sample.go": `package childrun
 
 import (
 	"context"
 	"os/exec"
+)
+
+func Start(ctx context.Context, binary string) { _ = exec.CommandContext(ctx, binary) }
+`,
+		"harness/login_sample.go": `package harness
+
+import (
+	"os/exec"
 
 	"example.com/m/harnessprofile"
 )
-
-func startChild(ctx context.Context, b harnessprofile.Binary) { _ = exec.CommandContext(ctx, string(b)) }
 
 func runInCredentialHome(p harnessprofile.Profile) { _ = exec.Command(string(p.Binary)) }
 `,
@@ -297,7 +321,8 @@ func f()                                             { _ = exec.Command("git") }
 			t.Fatal(err)
 		}
 	}
-	got := walkGates(t, sample, nil, "example.com/m/harness", "example.com/m/harnessprofile", false)
+	got := walkGates(t, sample, nil, judgedPkgs{childrun: "example.com/m/childrun", harness: "example.com/m/harness",
+		binary: "example.com/m/harnessprofile"}, false)
 	want := []string{"a", "b", "c", "d"}
 	var flagged []string
 	for _, o := range got.offences {
@@ -311,15 +336,15 @@ func f()                                             { _ = exec.Command("git") }
 	if !slices.Equal(flagged, want) || len(got.offences) != len(want) {
 		t.Errorf("on the sample the gate refused %q, want exactly the starts in %v", got.offences, want)
 	}
-	if got.found["startChild"] != 1 || got.found["runInCredentialHome"] != 1 {
+	if got.found[starts] != 1 || got.found[logsIn] != 1 {
 		t.Errorf("on the sample the gate found the sanctioned sites %v, want one each", got.found)
 	}
 
-	tree := walkGates(t, sourcetree.Root(t), nil, harnessPkg, binaryPkg, false)
+	tree := walkGates(t, sourcetree.Root(t), nil, ours, false)
 	for _, o := range tree.offences {
 		t.Error(o)
 	}
-	for _, fn := range sanctioned {
+	for _, fn := range []string{starts, logsIn} {
 		if tree.found[fn] == 0 {
 			t.Errorf("found no harness started in %s across %d packages, so this gate is certifying nothing",
 				fn, tree.units)

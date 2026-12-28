@@ -500,7 +500,7 @@ func TestAConditionThatEndedIsResolvedWithoutAnybodyAsking(t *testing.T) {
 // A SURFACE THE READING HOLDS IN PART KEEPS WHAT IT MAY HAVE DROPPED OPEN:
 // the duty hands the reader's cut records to the run, so a stored finding of
 // Slack's, whose record dropped findings nobody owes, stays open unobserved,
-// while Datadog's, read whole, resolves.
+// while GitLab's, read whole, resolves.
 //
 // Mutation: drop the reading's Cuts from the run, and Slack's resolves.
 func TestASurfaceTheReadingHoldsInPartKeepsItsFindingsOpen(t *testing.T) {
@@ -517,11 +517,11 @@ func TestASurfaceTheReadingHoldsInPartKeepsItsFindingsOpen(t *testing.T) {
 		}
 		return advisor.Stored{ID: id, Version: 1, State: advisor.StateOpen, Observation: o, Body: body}
 	}
-	l := &fakeLog{live: []advisor.Stored{stored("slack", "slack"), stored("datadog", "datadog")}}
+	l := &fakeLog{live: []advisor.Stored{stored("slack", "slack"), stored("gitlab", "gitlab")}}
 	r := &fakeReader{signature: "r1", partial: []advisor.Cut{{Path: "integrations.slack", Unowed: true}}}
 	step(t, newDuty(l, r, nil, &clock{now: start}))
-	if len(l.recorded) != 1 || l.recorded[0].Stored.ID != "datadog" || l.recorded[0].Step != advisor.StepClose {
-		t.Errorf("recorded %+v, want Datadog's resolved alone", l.recorded)
+	if len(l.recorded) != 1 || l.recorded[0].Stored.ID != "gitlab" || l.recorded[0].Step != advisor.StepClose {
+		t.Errorf("recorded %+v, want GitLab's resolved alone", l.recorded)
 	}
 }
 

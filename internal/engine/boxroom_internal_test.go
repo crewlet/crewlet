@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"errors"
+	"fmt"
 	"testing"
 	"time"
 
@@ -36,9 +37,9 @@ func copiedSession(plain int64) *runner.Continuation {
 // its one-turn base. A counted session whose run would need more than it may ever have
 // here is not continued (node_memory); an uncounted one is given the most its harness
 // resumes, held to that, never dropped. A box off the node's machine, or a node
-// keeping no room, is given none. Claude Code's curve (MiB): 216 at none, 514 at 16
-// MiB, 2,737 at 256, with a direct job's supervisor beside it; the room is 2 GiB, and
-// nothing is known of the agent's last runs.
+// keeping no room, is given none. The memory is the measured curve's own, at no session
+// and at its point of 16 MiB, with a direct job's supervisor beside it; the room is
+// 2 GiB, which a session of 200 MiB is past, and nothing is known of the agent's last runs.
 //
 // Mutations, each red: give the base alone; drop an uncounted session; keep a session
 // past the room, or past its container's limit; give a run more than either; give a
@@ -47,7 +48,12 @@ func TestARunIsGivenTheMemoryOfTheSessionItResumes(t *testing.T) {
 	t.Parallel()
 	const has, mib = 2 << 30, int64(1) << 20
 	bare, _ := executor.ResidentPeakOf(executor.ClaudeCodeName)
-	base, resumed := bare.Base()+sandbox.JobMemory(sandbox.Direct), 514*mib+sandbox.JobMemory(sandbox.Direct)
+	at16 := bare.Points[1]
+	if at16.Session != 16*mib {
+		t.Fatalf("the curve's second point is of %d bytes, want 16 MiB", at16.Session)
+	}
+	base, resumed := bare.Base()+sandbox.JobMemory(sandbox.Direct), at16.Resident+sandbox.JobMemory(sandbox.Direct)
+	limit := func(bytes int64) string { return fmt.Sprintf("%dm", bytes/mib) }
 	member := harnessProvider(t, chainMember{key: "head", agent: executor.ClaudeCodeName,
 		model: "claude-opus-5-5", fleet: true})
 	kept := func(plain int64) *runner.SessionContinuation { return keptSession(member.Harness(), plain) }
@@ -74,15 +80,17 @@ func TestARunIsGivenTheMemoryOfTheSessionItResumes(t *testing.T) {
 		"a small copy": {cell: sandbox.Direct, copy: copiedSession(16 * mib), memory: resumed, copyKept: true},
 		"a heavy copy alone": {cell: sandbox.Direct, copy: copiedSession(200 * mib), memory: base,
 			lost: executorkeep.LossNodeMemory},
-		"a container that holds its session": {cell: sandbox.Container, runArgs: []string{"--memory", "600m"},
-			session: kept(16 * mib), memory: 514 * mib, keptKept: true},
-		"a kept session past its container's limit": {cell: sandbox.Container, runArgs: []string{"--memory", "400m"},
+		"a container that holds its session": {cell: sandbox.Container, runArgs: []string{"--memory", limit(at16.Resident)},
+			session: kept(16 * mib), memory: at16.Resident, keptKept: true},
+		"a kept session past its container's limit": {cell: sandbox.Container,
+			runArgs: []string{"--memory", limit(at16.Resident - mib)},
 			session: kept(16 * mib), memory: bare.Base(), lost: executorkeep.LossNodeMemory},
-		"a container held to less than one turn": {cell: sandbox.Container, runArgs: []string{"-m", "128m"},
-			memory: 128 * mib},
+		"a container held to less than one turn": {cell: sandbox.Container,
+			runArgs: []string{"-m", limit(bare.Base() - mib)}, memory: bare.Base() - mib},
 		"an uncounted session in a container": {cell: sandbox.Container, runArgs: []string{"--memory=1g"},
 			session: kept(0), memory: 1 << 30, keptKept: true},
-		"a direct run beside a container's limit": {cell: sandbox.Direct, runArgs: []string{"--memory", "400m"},
+		"a direct run beside a container's limit": {cell: sandbox.Direct,
+			runArgs: []string{"--memory", limit(at16.Resident - mib)},
 			session: kept(16 * mib), memory: resumed, keptKept: true},
 		"a kubernetes box":       {cell: sandbox.Kubernetes, session: kept(200 * mib), keptKept: true},
 		"a node keeping no room": {noRoom: true, cell: sandbox.Direct, session: kept(200 * mib), keptKept: true},

@@ -155,7 +155,7 @@ func entryOf(t *testing.T, answer queries.ModelEntriesAnswer, key string) querie
 // own, never a row of zeros.
 func TestModelStateIsTheFleetsStatusRecords(t *testing.T) {
 	t.Parallel()
-	backend := coordmemory.New()
+	backend := queries.StillLeases()
 	s := modelSources(t, backend)
 	qa := agentIDOf(t, s, "qa")
 	soon, later := pinned.Add(time.Hour), pinned.Add(3*time.Hour)
@@ -228,7 +228,7 @@ func TestModelStateIsTheFleetsStatusRecords(t *testing.T) {
 // token reads a fresh year and the store is listed.
 func TestAModelsExpiryIsTheValueThisNodeResolves(t *testing.T) {
 	t.Parallel()
-	backend := coordmemory.New()
+	backend := queries.StillLeases()
 	presentNode(t, backend, "node-a", &coord.NodeStatusRecord{Models: []coord.ModelStatus{
 		{Key: "default", SignIn: "token", Resolves: true, LastAnswer: pinned.Add(-time.Hour)},
 	}})
@@ -255,7 +255,7 @@ func TestAModelsExpiryIsTheValueThisNodeResolves(t *testing.T) {
 // holds (LocalModel.StoredAt), as its expiry alarm reads it.
 func TestAStoredTokensExpiryIsComputedFromItsRow(t *testing.T) {
 	t.Parallel()
-	backend := coordmemory.New()
+	backend := queries.StillLeases()
 	presentNode(t, backend, "node-a", &coord.NodeStatusRecord{Models: []coord.ModelStatus{
 		{Key: "default", SignIn: "token", Resolves: true, LastAnswer: pinned.Add(-time.Hour)},
 	}})
@@ -284,7 +284,7 @@ func TestAStoredTokensExpiryIsComputedFromItsRow(t *testing.T) {
 // qa writes default for its executor and codex-review for its reviewing.
 func TestAModelsUsersAreTheEnginesResolution(t *testing.T) {
 	t.Parallel()
-	backend := coordmemory.New()
+	backend := queries.StillLeases()
 	presentNode(t, backend, "node-a", &coord.NodeStatusRecord{})
 	got := answer(t, modelSources(t, backend), "llm_entries", nil).(queries.ModelEntriesAnswer)
 
@@ -323,6 +323,43 @@ func TestAModelsUsersAreTheEnginesResolution(t *testing.T) {
 	}
 }
 
+// EVERY HELPER IS NAMED AMONG A MODEL'S USERS, by the name a caller knows it by: a model is
+// removed or kept by who runs on it, and a use that names nobody, or another, misleads.
+//
+// Mutation: leave a helper out of the switch in usedBy, or swap two of its names.
+func TestEveryHelperIsNamedAmongAModelsUsers(t *testing.T) {
+	t.Parallel()
+	backend := queries.StillLeases()
+	presentNode(t, backend, "node-a", &coord.NodeStatusRecord{})
+	known := map[config.ProviderJob]queries.ModelUse{
+		config.JobAssistant:        {Assistant: "chat"},
+		config.JobAdvisor:          {Advisor: "findings"},
+		config.JobEmailCheck:       {Email: "check"},
+		config.JobEmailSecondCheck: {Email: "second_check"},
+	}
+	for _, h := range new(config.Company).HelperModels() {
+		company, err := config.ParseCompany([]byte(modelsCompany))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, other := range company.HelperModels() {
+			company.SetHelperModel(other.Job, "")
+		}
+		company.SetHelperModel(h.Job, "default")
+		sources := modelSources(t, backend)
+		sources.Company = companySource(t, company)
+		var uses []queries.ModelUse
+		for _, u := range entryOf(t, answer(t, sources, "llm_entries", nil).(queries.ModelEntriesAnswer), "default").UsedBy {
+			if u.Seat == "" {
+				uses = append(uses, u)
+			}
+		}
+		if want, listed := known[h.Job]; !listed || len(uses) != 1 || uses[0] != want {
+			t.Errorf("with %s on the model, its helpers are %+v, want that one named as %+v", h.Path, uses, want)
+		}
+	}
+}
+
 // EVERY MODEL SAYS WHETHER A HELPER CAN RUN ON IT, by the engine's one rule:
 // the ordinary Claude Code entry the seats run with its web tools on can, and
 // Codex, whose apply_patch has no switch, cannot, said in a person's words, so
@@ -331,14 +368,14 @@ func TestAModelsUsersAreTheEnginesResolution(t *testing.T) {
 // offered.
 func TestEveryModelEntrySaysWhetherAHelperCanRunOnIt(t *testing.T) {
 	t.Parallel()
-	backend := coordmemory.New()
+	backend := queries.StillLeases()
 	presentNode(t, backend, "node-a", &coord.NodeStatusRecord{})
 	got := answer(t, modelSources(t, backend), "llm_entries", nil).(queries.ModelEntriesAnswer)
 	if p := entryOf(t, got, "default").HelperProblem; p != nil {
 		t.Errorf("an ordinary Claude Code entry cannot run a helper: %q", *p)
 	}
 	p := entryOf(t, got, "codex-review").HelperProblem
-	if p == nil || !strings.Contains(*p, "cannot run Ask Crewlet or the Advisor") ||
+	if p == nil || !strings.Contains(*p, "cannot run Ask Crewlet, the Advisor or a check of email") ||
 		strings.Contains(*p, "providers.llm") {
 		t.Errorf("Codex's helper problem = %v, want a person's sentence", p)
 	}
@@ -351,7 +388,7 @@ func TestEveryModelEntrySaysWhetherAHelperCanRunOnIt(t *testing.T) {
 // are dropped, and the answer says which reading it is.
 func TestAMemberReadsNoCredentialAccountOrSentence(t *testing.T) {
 	t.Parallel()
-	backend := coordmemory.New()
+	backend := queries.StillLeases()
 	presentNode(t, backend, "node-a", &coord.NodeStatusRecord{Models: []coord.ModelStatus{
 		{Key: "default", Plan: "3f9a1c0e22b1", SignIn: "token", Resolves: true,
 			SittingOut: &coord.ModelSitOut{Until: pinned.Add(time.Hour), Left: time.Hour, Window: "session",
@@ -397,7 +434,7 @@ func TestAMemberReadsNoCredentialAccountOrSentence(t *testing.T) {
 // this is red.
 func TestBothReadingsNameTheHarnessesThisBuildRunsAnExecutorOn(t *testing.T) {
 	t.Parallel()
-	backend := coordmemory.New()
+	backend := queries.StillLeases()
 	presentNode(t, backend, "node-a", nil)
 	s := modelSources(t, backend)
 	want := config.ExecutorHarnesses()
@@ -427,7 +464,7 @@ func TestBothReadingsNameTheHarnessesThisBuildRunsAnExecutorOn(t *testing.T) {
 // sit-out marked reached (added where no report named it).
 func TestAnEntrysLimitWindowsAreOneReadingOfTheFleet(t *testing.T) {
 	t.Parallel()
-	backend := coordmemory.New()
+	backend := queries.StillLeases()
 	used := func(f float64) *float64 { return &f }
 	week := pinned.Add(72 * time.Hour)
 	presentNode(t, backend, "node-a", &coord.NodeStatusRecord{Models: []coord.ModelStatus{
@@ -496,7 +533,7 @@ func TestAnEntrysLimitWindowsAreOneReadingOfTheFleet(t *testing.T) {
 // window named after the entry's model is shown reached instead.
 func TestTheWindowShownReachedIsTheOneTheRefusalNamed(t *testing.T) {
 	t.Parallel()
-	backend := coordmemory.New()
+	backend := queries.StillLeases()
 	presentNode(t, backend, "node-a", &coord.NodeStatusRecord{Models: []coord.ModelStatus{{
 		Key: "default", SignIn: "token", Resolves: true,
 		Limits: []coord.ModelLimit{
@@ -544,7 +581,7 @@ func TestAModelsHealthIsTheFirstThatHolds(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			backend := coordmemory.New()
+			backend := queries.StillLeases()
 			presentNode(t, backend, "node-a", &coord.NodeStatusRecord{Models: []coord.ModelStatus{tc.row}})
 			s := modelSources(t, backend)
 			// NO STORED TOKEN, so the expiry plays no part here.
@@ -567,7 +604,7 @@ func TestAModelsHealthIsTheFirstThatHolds(t *testing.T) {
 // out of the wire when false, and this is red.
 func TestRunnersAreEachNodesProbe(t *testing.T) {
 	t.Parallel()
-	backend := coordmemory.New()
+	backend := queries.StillLeases()
 	presentNode(t, backend, "node-a", &coord.NodeStatusRecord{Runners: &coord.RunnerStatus{
 		Direct:    coord.RunnerCell{State: coord.RunnerReady, Detail: "Landlock", CheckedAt: pinned},
 		Container: coord.RunnerCell{State: coord.RunnerNotReady, Detail: "no docker", Fix: "Install Docker"},
@@ -795,7 +832,7 @@ func TestAModelsCheckIsReadByItsEntryFromAnyNode(t *testing.T) {
 // THE ADMIN'S QUESTIONS ARE ADMIN'S, AND THE CONDITION IS EVERYBODY'S.
 func TestTheModelQuestionsTakeTheirGrants(t *testing.T) {
 	t.Parallel()
-	s := modelSources(t, coordmemory.New())
+	s := modelSources(t, queries.StillLeases())
 	s.Catalogue = fakeCatalogue{}
 	r := queries.NewRegistry()
 	queries.Register(r, s)
@@ -815,7 +852,7 @@ func TestTheModelQuestionsTakeTheirGrants(t *testing.T) {
 // a price and the rest do not. Usage is calls and tokens.
 func TestTheModelsAnswerCarriesNoMoney(t *testing.T) {
 	t.Parallel()
-	s := modelSources(t, coordmemory.New())
+	s := modelSources(t, queries.StillLeases())
 	r := queries.NewRegistry()
 	queries.Register(r, s)
 	admin := iam.WithPrincipal(t.Context(), iam.Principal{ID: uuid.New(), Login: "ops",
@@ -888,7 +925,7 @@ func TestTheModelsScreenNamesEveryCheckState(t *testing.T) {
 // show the writer's Until, and this is red.
 func TestAModelsWindowIsJudgedOnTheStatusBucketsClock(t *testing.T) {
 	t.Parallel()
-	backend := coordmemory.New()
+	backend := queries.StillLeases()
 	stamped := pinned.Add(-30 * time.Minute)
 	fleet := coordmemory.NewFleet()
 	fleet.Clock = func() time.Time { return stamped }

@@ -117,6 +117,15 @@ type Server struct {
 	// first byte — and nothing a link's throughput would.
 	Latency time.Duration
 
+	// PartsTogether is how many part uploads the bucket waits to have in hand
+	// at once before it answers the first of them, so a case that needs them
+	// to overlap has it on any machine. Zero waits for none. PartsTogetherOf
+	// is how the names begin whose parts wait: an upload that runs alone, with
+	// fewer parts than that, would wait for good. Set both before the first
+	// request.
+	PartsTogether   int64
+	PartsTogetherOf string
+
 	// ConnBytesPerSecond is the most bytes a second the bucket sends an
 	// object's bytes at (every GetObject body) once [Server.Latency] is waited
 	// out: a provider's per-connection ceiling, about 80-90 MB/s from S3. Zero
@@ -209,6 +218,10 @@ type Server struct {
 	// ([Server.MostPartsAtOnce]), and gets its object gets
 	// ([Server.GetsInHand], [Server.MostGetsAtOnce]).
 	parts, gets inHand
+
+	// together is closed once [Server.PartsTogether] parts were in hand.
+	together     chan struct{}
+	togetherOnce sync.Once
 
 	mu sync.Mutex
 	// asked is how many requests of each kind the bucket has answered
@@ -376,7 +389,7 @@ func (s *Server) untilTheEnd(t testing.TB) {
 }
 
 func newServer(bucket string) *Server {
-	return &Server{bucket: bucket, PageSize: defaultPageSize, closing: make(chan struct{}),
+	return &Server{bucket: bucket, PageSize: defaultPageSize, closing: make(chan struct{}), together: make(chan struct{}),
 		objects: map[string]object{}, uploads: map[string]*upload{}}
 }
 
@@ -895,6 +908,9 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 	switch op {
 	case "UploadPart":
 		defer s.parts.arrive()()
+		if strings.HasPrefix(key, s.PartsTogetherOf) && !s.untilTogether(r) {
+			return
+		}
 	case "GetObject":
 		defer s.gets.arrive()()
 	}
@@ -972,6 +988,23 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusNoContent)
 	default:
 		s.fail(w, r, http.StatusNotImplemented, "NotImplemented")
+	}
+}
+
+// untilTogether holds a part until [Server.PartsTogether] were in hand at once,
+// and answers false for one whose client gave up meanwhile.
+func (s *Server) untilTogether(r *http.Request) bool {
+	if s.PartsTogether <= 0 {
+		return true
+	}
+	if s.parts.most.Load() >= s.PartsTogether {
+		s.togetherOnce.Do(func() { close(s.together) })
+	}
+	select {
+	case <-s.together:
+		return true
+	case <-r.Context().Done():
+		return false
 	}
 }
 

@@ -15,6 +15,8 @@
 //     a settings file's codemode mode leaves its tools out of the request;
 //   - adds the seat's standing instructions as a prompt section of its own,
 //     after pi's own prompt;
+//   - adds the instructions of the checkouts there at launch as a context file
+//     of the run's own, right behind the agent directory's (pirepo.go);
 //   - ends a run that continues a session before its first request where pi
 //     holds no message of it, which pi would answer in without a word;
 //   - holds the run to its turn cap: every turn_start is one model request,
@@ -45,7 +47,7 @@
 
 import { execFile } from "node:child_process"
 import { readFileSync, writeFileSync } from "node:fs"
-import { resolve } from "node:path"
+import { dirname, resolve } from "node:path"
 import { promisify } from "node:util"
 
 import { asking, jobsOf } from "./pi_hold.mjs"
@@ -82,7 +84,7 @@ export default function (pi) {
   arm(pi, config)
 }
 
-function arm(pi, { servers, required, system, notes, cap, skills, skillURL, listed, mcpFiles, settingsFiles, checkouts, record, hold, left }) {
+function arm(pi, { servers, required, system, notes, cap, skills, skillURL, listed, mcpFiles, settingsFiles, checkouts, sections, agentDir, record, hold, left }) {
   let batch = null // the tool calls in flight, as the tool_result handler says
   for (const s of Array.isArray(servers) ? servers : []) pi.registerMcpServer(s.name, s.config)
   const polling = typeof notes === "string" && notes !== ""
@@ -115,6 +117,7 @@ function arm(pi, { servers, required, system, notes, cap, skills, skillURL, list
     note: () => waiting.length > 0,
     warn: (line) => process.stderr.write("crewlet: " + line + "\n"),
   }) : null
+  let called = false // whether the request under way called a tool
   let settling = false // whether pi asked, this run, before it settled
   let completed = false // whether the last turn completed
 
@@ -214,6 +217,7 @@ function arm(pi, { servers, required, system, notes, cap, skills, skillURL, list
   })
   pi.on("before_agent_start", (event) => {
     if (typeof system === "string" && system !== "") event.systemPromptOptions.sections[section] = system
+    addSections(event.systemPromptOptions.contextFiles, sections, agentDir)
     if (!armed) {
       armed = true
       pi.appendEntry(armedType, {})
@@ -254,6 +258,7 @@ function arm(pi, { servers, required, system, notes, cap, skills, skillURL, list
 
   pi.on("turn_start", (_event, ctx) => {
     turns++
+    called = false
     held?.turned()
     if (!checked) {
       // THE SERVERS CONNECT BEFORE THE FIRST TURN (pi waits for them), so a
@@ -304,6 +309,9 @@ function arm(pi, { servers, required, system, notes, cap, skills, skillURL, list
         data: { tokens: Number.isFinite(usage.tokens) ? usage.tokens : null, contextWindow: usage.contextWindow } })
     }
     if (event.outcome !== "completed" || stopped || spent() || waiting.length === 0) return { entries }
+    // AT THE END OF A REQUEST THAT CALLED NOTHING the agent rests, and the note opens
+    // a turn. After a call it goes on with the turn it has, the note in it.
+    if (!called) held?.noted()
     return { entries: [...entries, ...handOver()], continue: true }
   })
 
@@ -322,7 +330,10 @@ function arm(pi, { servers, required, system, notes, cap, skills, skillURL, list
     // A PERSON'S NOTE GOES FIRST, and alone: the agent may well end, or choose,
     // what it would have been asked about.
     const on = (entries) => ({ entries: [...event.entries, ...entries], continue: true })
-    if (waiting.length > 0) return on(handOver())
+    if (waiting.length > 0) {
+      held?.noted()
+      return on(handOver())
+    }
     const word = (await held?.rest()) ?? null
     if (word === null) return
     if (word === "person") return on(handOver())
@@ -350,6 +361,7 @@ function arm(pi, { servers, required, system, notes, cap, skills, skillURL, list
   // at a time, so one refused before it is in pi's usage and counted again,
   // tens of tokens on the safe side. Its last result or turn_end ends it.
   pi.on("tool_execution_start", (event) => {
+    called = true
     if (event.parentToolCallId) return
     batch ??= { open: new Set(), tokens: 0 }
     batch.open.add(event.toolCallId)
@@ -378,6 +390,29 @@ function arm(pi, { servers, required, system, notes, cap, skills, skillURL, list
     if (handed.trim() === "") return
     return { content: [...(Array.isArray(event.content) ? event.content : []), { type: "text", text: handed }] }
   })
+}
+
+// addSections adds file, the instructions of the checkouts there at launch, to
+// files, pi's context files, right behind agentDir's own and before the working
+// directory's: once however often pi asks, nothing where the launch handed none
+// (the file is not there). Read at every ask, so a resumed session is handed
+// this launch's.
+function addSections(files, file, agentDir) {
+  if (!file) return
+  let content
+  try {
+    content = readFileSync(file, "utf8")
+  } catch (err) {
+    if (err.code !== "ENOENT") process.stderr.write(`crewlet: the run's repositories' instructions could not be read: ${err.message}\n`)
+    return
+  }
+  if (!Array.isArray(files)) {
+    process.stderr.write("crewlet: pi named no context files, so the run is not handed its repositories' instructions\n")
+    return
+  }
+  if (files.some((f) => f?.path === file)) return
+  const own = files.findIndex((f) => typeof f?.path === "string" && dirname(f.path) === agentDir)
+  files.splice(own + 1, 0, { path: file, content })
 }
 
 // firingRoom is the characters a pi-nested answer may add to a batch's last

@@ -33,7 +33,7 @@ func placeOf(msg Message, err error) (Place, error) {
 //
 // THE NEXT ON ANY SUBJECT, never the instant alone: asked by instant alone the server
 // loads exactly the sequence its search ends on, which on a stream with holes can
-// hold nothing, and answers "none" over the messages after it (nats-server v2.15.3,
+// hold nothing, and answers "none" over the messages after it (nats-server v2.15.4,
 // jsMsgGetRequest).
 func (l *Leader) Since(ctx context.Context, at time.Time) (Message, error) {
 	ctx, cancel := l.within(ctx)
@@ -63,7 +63,7 @@ func (l *Leader) Since(ctx context.Context, at time.Time) (Message, error) {
 // caller's read through a consumer.
 //
 // THE SERVER'S SEARCH BY TIME TAKES A FILE IT CANNOT READ FOR A GAP (nats-server
-// v2.15.3, GetSeqFromTime): it answers the first message of the next file, and nothing
+// v2.15.4, GetSeqFromTime): it answers the first message of the next file, and nothing
 // in that says older ones were passed over. By sequence it stops at such a file, so what
 // stands before is asked for so ([Leader.NewestBefore]). As new as asked, it was passed
 // over, or written since: read is ASKED ONCE MORE, and one still there is [ErrUnread].

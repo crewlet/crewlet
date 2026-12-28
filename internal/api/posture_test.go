@@ -303,6 +303,11 @@ func TestThePostureMatrix(t *testing.T) {
 			[len(shapes)]int{unath, unath, forbd, forbd, forbd, absent, forbd, absent, unath, forbd, forbd, absent, unath, forbd, absent}},
 		{"re-anchoring a log", "POST", "/worklet/retention/reanchor", "",
 			[len(shapes)]int{unath, unath, forbd, forbd, forbd, bad, forbd, bad, unath, forbd, forbd, bad, unath, forbd, stepUp}},
+		{"the snapshot a node would go back to", "GET",
+			"/worklet/retention/adopt-snapshot?stream=CREWLET_TRACKER_LOG", "",
+			[len(shapes)]int{unath, unath, forbd, forbd, forbd, absent, forbd, absent, unath, forbd, forbd, absent, unath, forbd, absent}},
+		{"going back to a node's own snapshot", "POST", "/worklet/retention/adopt-snapshot", "",
+			[len(shapes)]int{unath, unath, forbd, forbd, forbd, bad, forbd, bad, unath, forbd, forbd, bad, unath, forbd, stepUp}},
 		// THE RECORDS NO NODE COULD READ are the deployment's to read,
 		// whatever app a caller holds: a read, so a stale proof is served.
 		{"the wake feeds' dead letters", "GET", "/feeds/dead-letters", "",
@@ -315,6 +320,15 @@ func TestThePostureMatrix(t *testing.T) {
 		// of a login, a read, so a stale proof is served.
 		{"an instant on the fleet's time", "GET", "/fleet/time", "",
 			[len(shapes)]int{unath, unath, forbd, forbd, forbd, ok, forbd, ok, unath, forbd, forbd, ok, unath, forbd, ok}},
+		// WHAT A NODE'S SETTINGS FILE CAN HOLD is for whoever may change one, and a node's own settings say where the
+		// deployment is reached and what it holds, so both are the deployment's, credentials masked or not.
+		{"the settings there are", "GET", "/fleet/settings", "",
+			[len(shapes)]int{unath, unath, forbd, forbd, forbd, ok, forbd, ok, unath, forbd, forbd, ok, unath, forbd, ok}},
+		{"a node's own settings", "GET", "/fleet/settings/node-a", "",
+			[len(shapes)]int{unath, unath, forbd, forbd, forbd, ok, forbd, ok, unath, forbd, forbd, ok, unath, forbd, ok}},
+		// ADMITTED AS A 400: a word for a check that means none.
+		{"changing what the whole fleet has one value of", "PATCH", "/fleet/settings?dry_run=yes", "",
+			[len(shapes)]int{unath, unath, forbd, forbd, forbd, bad, forbd, bad, unath, forbd, forbd, bad, unath, forbd, stepUp}},
 
 		// --- the company's credentials: admin ------------------------ //
 		{"which credentials the company holds", "GET", "/secrets", "",

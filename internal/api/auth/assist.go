@@ -82,12 +82,12 @@ const assistOperatorMCP = "/operator/mcp"
 //   - both MCP surfaces and Gitlet's git transports (a person's `/git/`, ADR-0085;
 //     a coding box's `/box/git/`, `/box/gitlet/`, ADR-0093): transports with no
 //     route row of their own, whose credential is never a grant;
-//   - telemetry, webhooks and the operate surface, which authenticate by
-//     other means;
+//   - telemetry, webhooks, a trip's pages and the operate surface, which
+//     authenticate by other means;
 //   - the assistant's own routes, so it cannot recurse or approve itself.
 var assistRefusedPrefixes = []string{
 	PathAuthPrefix, "/ws/", assistOperatorMCP, mcpbridge.PathPrefix, OTLPPrefix,
-	WebhookPrefix, GitPrefix, BoxGitPrefix, BoxGitletPrefix, AssistantPrefix, OperatePrefix,
+	WebhookPrefix, TripPrefix, GitPrefix, BoxGitPrefix, BoxGitletPrefix, AssistantPrefix, OperatePrefix,
 }
 
 // AssistRefusedPath reports whether a grant is refused path before routing.

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
 	"net/http"
 	"net/url"
 	"slices"
@@ -547,6 +548,112 @@ func TestAPostIsNamedForWhatItsRouteDeclares(t *testing.T) {
 	}
 }
 
+// WHOEVER APPROVES A NODE'S RESTART READS WHAT IT DOES TO THE COMPANY, and reads that
+// it waits for nothing, or goes in spite of the fleet, where that is what they approve. A
+// drained node keeps serving, so forcing one never stops the company writing, nor loses it
+// a message. A stopped one is down until somebody starts it, with what its agents left on its
+// machine. A restart also starts a node whose engine can't run, and a start does that alone:
+// nobody approves it for fear of what a restart does.
+//
+// Mutations: say one sentence whatever the query asks for; say a drain or a stop as a restart, or
+// its forcing as a restart's; leave out what a stop waits for, or puts out of reach; say a
+// restart's note of none, or of all; say a start as a restart.
+func TestANodeOrdersApprovalSaysWhatTheNodeDoes(t *testing.T) {
+	t.Parallel()
+	table, err := catalog.NewRouteTable([]catalog.Route{
+		{Pattern: "POST /fleet/restart/{node}", Action: authz.ActionFleetOperate,
+			Effect: authz.EffectRewrites},
+		{Pattern: "POST /fleet/drain/{node}", Action: authz.ActionFleetOperate,
+			Effect: authz.EffectRewrites},
+		{Pattern: "POST /fleet/stop/{node}", Action: authz.ActionFleetOperate,
+			Effect: authz.EffectRewrites},
+		{Pattern: "POST /fleet/start/{node}", Action: authz.ActionFleetOperate,
+			Effect: authz.EffectRewrites},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	change := catalog.GenericTools(table, admin, nil)[1] // the table holds no read
+	for _, c := range []struct {
+		op, title string
+		query     map[string]any
+		says      []string
+		not       []string
+		notes     string
+	}{
+		{op: "restart", title: "Restart node node-b",
+			says: []string{"finishes the turns", "goes down and starts again"},
+			not:  []string{"run those again", "although", "boxes"}, notes: "and is started at once"},
+		{op: "restart", title: "Restart node node-b", query: map[string]any{"now": "true"},
+			says: []string{"ends the turns", "run those again"}, not: []string{"although"}, notes: "and is started at once"},
+		{op: "restart", title: "Restart node node-b", query: map[string]any{"force": "true"},
+			says:  []string{"although another node is away", "unable to write", "lose for good", "leave this node down"},
+			notes: "and is started at once"},
+		{op: "drain", title: "Drain node node-b", query: map[string]any{"force": "true"},
+			says: []string{"finishes the turns", "takes no work until it is restarted",
+				"although another node is away"},
+			not: []string{"goes down", "unable to write", "lose for good", "this node down"}},
+		{op: "stop", title: "Stop node node-b",
+			says: []string{"finishes the turns", "what agents run in boxes there", "stays down until somebody starts it"},
+			not:  []string{"starts again", "although", "run those again"}, notes: "uncommitted changes"},
+		{op: "stop", title: "Stop node node-b", query: map[string]any{"now": "true", "force": "true"},
+			says: []string{"ends the turns", "in boxes there where they are", "run those again", "unable to write",
+				"no other node does what it does", "undone until it is started"},
+			not: []string{"wouldn't start again"}, notes: "uncommitted changes"},
+		{op: "start", title: "Start node node-b",
+			says: []string{"If somebody stopped it", "its engine can't run", "started now", "An engine that runs is left as it is"},
+			not:  []string{"goes down", "turns", "seats"}},
+	} {
+		query := map[string]any{"confirm": "node-b"}
+		maps.Copy(query, c.query)
+		p, err := change.Preview(t.Context(), resource("/nowhere", "", nil), wednesday, map[string]any{
+			"route": "POST /fleet/" + c.op + "/{node}", "path": map[string]any{"node": "node-b"},
+			"query": query})
+		if err != nil || p.Title != c.title || p.Risk != "" {
+			t.Errorf("%s with %v reads %q at risk %q (%v)", c.op, c.query, p.Title, p.Risk, err)
+			continue
+		}
+		if note := p.Note.Text(); !strings.Contains(note, c.notes) || c.notes == "" && note != "" {
+			t.Errorf("%s with %v notes %q, want %q in it, or nothing", c.op, c.query, note, c.notes)
+		}
+		for _, words := range c.says {
+			if !strings.Contains(p.Summary.Text(), words) {
+				t.Errorf("%s with %v says %q, want %q in it", c.op, c.query, p.Summary.Text(), words)
+			}
+		}
+		for _, words := range c.not {
+			if strings.Contains(p.Summary.Text(), words) {
+				t.Errorf("%s with %v says %q, want no %q in it", c.op, c.query, p.Summary.Text(), words)
+			}
+		}
+	}
+}
+
+// HAVING A NODE KEEP ITS CHANGED SETTINGS IS TITLED BY THE NODE, before what a card too narrow for the whole cuts off, and says
+// what it has the node do. One whose id no person reads is "the node".
+//
+// Mutations: title it by its path, or with the node at the end; say nothing of what isn't undone then.
+func TestHavingANodeKeepItsSettingsIsTitledByTheNode(t *testing.T) {
+	t.Parallel()
+	table, err := catalog.NewRouteTable([]catalog.Route{{Pattern: "POST /fleet/settings/{node}/keep",
+		Action: authz.ActionFleetOperate, Effect: authz.EffectRewrites}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	change := catalog.GenericTools(table, admin, nil)[1] // the table holds no read
+	for node, title := range map[string]string{
+		"node-b":                               "Keep node-b's changed settings",
+		"7f3c2a9e-4b1d-4c8e-9a6f-2d5e8b1c0a47": "Keep the node's changed settings",
+	} {
+		p, err := change.Preview(t.Context(), resource("/nowhere", "", nil), wednesday, map[string]any{
+			"route": "POST /fleet/settings/{node}/keep", "path": map[string]any{"node": node}, "query": map[string]any{"confirm": node}})
+		if err != nil || p.Title != title || p.ApproveLabel != "Approve and keep" || p.Risk != "" ||
+			!strings.Contains(p.Summary.Text(), "doesn't go back to those it had") {
+			t.Errorf("%s reads %q / %q at risk %q: %q (%v), want %q", node, p.Title, p.ApproveLabel, p.Risk, p.Summary.Text(), err, title)
+		}
+	}
+}
+
 // A CHAT DESTRUCTION SAYS WHAT GOES, AND FROM WHICH ROOM.
 //
 // Erase, prune and horizon are verbs nothing undoes (authz.IrreversibleOf),
@@ -672,6 +779,61 @@ func TestAChatDestructionSaysWhatGoesAndFromWhichRoom(t *testing.T) {
 	}
 }
 
+// AN ERASE OF AGENTS' EMAIL SAYS WHAT GOES AND HOW MUCH OF IT: by an address, by a date, what waits
+// to go out or everything, with the number that its route answered when it was asked to check.
+// The address itself is in the rows alone. What the route refuses is no card at all, such as an
+// erase that doesn't repeat how many emails go.
+//
+// Mutation: title one by its path, or put the address into the title.
+func TestAnEraseOfEmailSaysWhatGoes(t *testing.T) {
+	t.Parallel()
+	table, err := catalog.NewRouteTable([]catalog.Route{
+		{Pattern: "GET /email/status", Action: authz.ActionFleetRead},
+		{Pattern: "POST /email/erase", Action: authz.ActionEmailErase, Effect: authz.EffectDestroys, DryRun: true}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	change := catalog.GenericTools(table, admin, nil)[2]
+	more := false
+	check := func(_ context.Context, r exec.Request) (exec.Response, error) {
+		if r.Query.Get("dry_run") != "true" || r.Query.Get("confirm") != "14" {
+			return exec.Response{Status: http.StatusUnprocessableEntity,
+				Body: []byte(`{"error":"invalid","detail":"14 emails would go: repeat the number"}`)}, nil
+		}
+		return exec.Response{Status: http.StatusOK, Body: []byte(`{"emails":14,"more":` + strconv.FormatBool(more) + `,"agents":["maya"]}`)}, nil
+	}
+	preview := func(body map[string]any, confirm string) (proposal.Preview, error) {
+		return change.Preview(t.Context(), check, wednesday, map[string]any{"route": "POST /email/erase",
+			"query": map[string]any{"confirm": confirm}, "body": body})
+	}
+	for _, c := range []struct {
+		body map[string]any
+		what string
+	}{
+		{map[string]any{"address": "tom@customer.example"}, "every email to and from one address"},
+		{map[string]any{"older_than": "2031-01-01T00:00:00Z"}, "every email from before 1 January 2031 that nobody waits for any more"},
+		{map[string]any{"waiting": true}, "the emails that wait to go out"},
+		{map[string]any{"all": true}, "every email of the company's agents"},
+	} {
+		p, err := preview(c.body, "14")
+		if err != nil || p.Title != "Erase "+c.what || p.ApproveLabel != "Approve and erase" || p.Risk != wire.RiskDestructive ||
+			p.Summary.Text() != "This erases "+c.what+", 14 by now, for good." || !p.StepUp {
+			t.Errorf("an erase of %v reads %q / %q at risk %q: %q (%v)", c.body, p.Title, p.ApproveLabel, p.Risk, p.Summary.Text(), err)
+		}
+		if at, is := c.body["address"]; is && rows(p)["address"].To.Text() != at {
+			t.Errorf("the card doesn't say whose emails go: %+v", rows(p))
+		}
+	}
+	more = true
+	if p, err := preview(map[string]any{"all": true}, "14"); err != nil || !strings.Contains(p.Summary.Text(), ", more than 14 by now, for good.") {
+		t.Errorf("an erase of more than its route counts reads %q (%v)", p.Summary.Text(), err)
+	}
+	var refused *catalog.PreviewRefusal
+	if _, err := preview(map[string]any{"all": true}, "13"); !errors.As(err, &refused) || !strings.Contains(err.Error(), "14 emails would go") {
+		t.Errorf("an erase with another number is previewed: %v", err)
+	}
+}
+
 // proposalOf is the proposal row a preview would be recorded as, for RequestOf.
 func proposalOf(p proposal.Preview) assistantdomain.Proposal {
 	return assistantdomain.Proposal{Method: p.Request.Method, Path: p.Request.Path,
@@ -723,6 +885,42 @@ func TestDescribeAPIListsWhatThePersonMayUse(t *testing.T) {
 	}
 }
 
+// A ROUTE WHOSE ROW ENDS BY POINTING AT A SECTION IS DOCUMENTED BY THAT TOO: the row says what the route is for, and the
+// section what it is sent. One that no answer holds is about far more than the route, and is left where it is.
+//
+// Mutations: answer with the row alone; follow it to a section of any length; take the section another row points at.
+func TestDescribeAPIFollowsARowToItsSection(t *testing.T) {
+	t.Parallel()
+	table, err := catalog.NewRouteTable([]catalog.Route{
+		{Pattern: "GET /fleet/settings/{node}", Action: authz.ActionFleetRead},
+		{Pattern: "PATCH /fleet/settings/{node}", Action: authz.ActionFleetOperate, DryRun: true},
+		{Pattern: "GET /fleet/settings", Action: authz.ActionFleetRead},
+		{Pattern: "PATCH /fleet/settings", Action: authz.ActionFleetOperate, DryRun: true},
+		{Pattern: "GET /worklet"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	docs := catalog.GenericTools(table, admin, nil)[0]
+	for _, tc := range []struct{ route, section, says string }{
+		{"PATCH /fleet/settings/{node}", "Changing a node's settings", `{"settings": {"node": {"max_concurrent": 4}`},
+		{"GET /fleet/settings/{node}", "A node's settings", "Every setting the node runs with"},
+		{"PATCH /fleet/settings", "Changing the whole fleet's settings", `{"settings": {"stream": {"replicas": 3}}}`},
+		{"GET /fleet/settings", "The settings there are", "what the fleet has of those"},
+		{"GET /worklet", "", "a filtered listing of work items"},
+	} {
+		got, err := docs.Docs(catalog.Args{"route": tc.route})
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, section, _ := strings.Cut(got, "\n## ")
+		section, _, _ = strings.Cut(section, "\n")
+		if section != tc.section || !strings.Contains(got, tc.says) {
+			t.Errorf("%s is documented by %q, want the section %q and that it says %q", tc.route, got, tc.section, tc.says)
+		}
+	}
+}
+
 // A GENERIC READ IS HANDED TO THE MODEL WHOLE, REDACTED AND FENCED.
 //
 // The model is handed the answer itself, nested fields included, every string
@@ -754,7 +952,7 @@ func TestAGenericReadIsHandedToTheModelWhole(t *testing.T) {
 		}) {
 		t.Errorf("the person was shown %+v", shaped.Cards)
 	}
-	big := `{"text":"` + strings.Repeat("a", 64<<10) + `"}`
+	big := `{"text":"` + strings.Repeat("a", 32<<10) + `"}`
 	shaped, err = catalog.Shape(read, args, exec.Response{Status: 200, Body: []byte(big)}, b,
 		wednesday, cards.Options{})
 	if err != nil || len(shaped.Model) > 16<<10 || !strings.Contains(shaped.Model, "cut here") {
@@ -948,7 +1146,8 @@ func TestTheRequestIsAnAdministratorsToRead(t *testing.T) {
 // SEAT ALONE: the route answers its call history by default, for the
 // dashboard, so the assistant's read asks for none of it unless the model
 // names history itself. A HARNESS FILE'S TEXT IS ITS OPENING, cut to what one
-// step reads. Mutation: drop any default and the bare reads carry no bound.
+// step reads. THE CHART IS WHO IS WHO, the whole of it where the model asks for
+// that. Mutation: drop any default and the bare reads carry no bound.
 func TestAGenericListReadIsOnePage(t *testing.T) {
 	t.Parallel()
 	table, err := catalog.NewRouteTable([]catalog.Route{
@@ -957,6 +1156,7 @@ func TestAGenericListReadIsOnePage(t *testing.T) {
 		{Pattern: "GET /config", Action: authz.ActionWorkRead},
 		{Pattern: "GET /agents/{id}", Action: authz.ActionWorkRead},
 		{Pattern: "GET /agents/{id}/memory/harness/{harness}/file", Action: authz.ActionWorkRead},
+		{Pattern: "GET /org"},
 		// A WRITE TOO, since the generic tools are built as a set and the
 		// change tool needs a route to name.
 		{Pattern: "POST /worklet/items", Action: authz.ActionWorkCreate},
@@ -979,6 +1179,9 @@ func TestAGenericListReadIsOnePage(t *testing.T) {
 		{map[string]any{"route": "GET /agents/{id}/memory/harness/{harness}/file",
 			"path":  map[string]any{"id": "qa", "harness": "codex"},
 			"query": map[string]any{"path": "AGENTS.md"}}, "parts_bytes=4096&path=AGENTS.md"},
+		{map[string]any{"route": "GET /org"}, "directory=true"},
+		{map[string]any{"route": "GET /org", "query": map[string]any{"directory": "false"}},
+			"directory=false"},
 	} {
 		req, err := read.Request(c.args)
 		if err != nil {

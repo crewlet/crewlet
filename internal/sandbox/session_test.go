@@ -15,6 +15,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -188,6 +189,10 @@ type sessionKeep struct {
 	summaryGate chan struct{}
 	// copied is each summary's text by the key it was put under.
 	copied map[objstore.Key]string
+	// boxSeals is how many boxes' sets were sealed.
+	boxSeals atomic.Int64
+	// openBoxErr, when set, fails every opening of a box's set.
+	openBoxErr error
 }
 
 func (k *sessionKeep) Policy(ctx context.Context) (SessionPolicy, error) {
@@ -224,6 +229,18 @@ func (k *sessionKeep) OpenHanded(turnID, sealed string) ([]byte, error) {
 		return nil, errors.New("sealed for another turn")
 	}
 	return []byte(body), nil
+}
+
+func (k *sessionKeep) SealBoxHanded(box string, handed []byte) (string, error) {
+	sealed, err := k.SealHanded("box/"+box, handed)
+	return fmt.Sprintf("%s|%d", sealed, k.boxSeals.Add(1)), err // NO TWO ALIKE, as a cipher's
+}
+
+func (k *sessionKeep) OpenBoxHanded(box, sealed string) ([]byte, error) {
+	if k.openBoxErr != nil {
+		return nil, k.openBoxErr
+	}
+	return k.OpenHanded("box/"+box, sealed[:max(0, strings.LastIndex(sealed, "|"))])
 }
 
 func (k *sessionKeep) MintedAt(ctx context.Context, _, _ string, _ time.Time) (time.Time, error) {
@@ -486,6 +503,16 @@ func (r *coordRig) handOver(t *testing.T, turnID string, handed HandedSecrets) {
 	}
 }
 
+// handedPart is the record beside turnID's run of what its box was handed, as stored.
+func (r *coordRig) handedPart(t *testing.T, turnID string) handedSet {
+	t.Helper()
+	set, err := r.pending.readHanded(t.Context(), turnID)
+	if err != nil {
+		t.Fatalf("reading what %s's box was handed: %v", turnID, err)
+	}
+	return set
+}
+
 // handedOf reads what turnID's job's box was handed, sealed, as a capture
 // reads it ([PendingStore.Handed]).
 func (r *coordRig) handedOf(t *testing.T, turnID string) string {
@@ -509,6 +536,20 @@ func (r *coordRig) launchKept(t *testing.T, turnID string) PendingRun {
 
 // awaitKeeps waits for every keep under way ([Coordinator.keepLater]).
 func (r *coordRig) awaitKeeps() { r.coordinator.keeping.Wait() }
+
+// restartKeeping replaces the rig's coordinator, which has stopped, with its node's next one, keeping
+// sessions where the one before it did ([keepingRigWith]).
+func (r *coordRig) restartKeeping(t *testing.T) {
+	t.Helper()
+	old := r.coordinator
+	r.restart(t, r.queue, old.node, rigLease, nil)
+	next := r.coordinator
+	next.sessions, next.keep, next.restore = old.sessions, old.keep, old.restore
+	next.sessionRetry, next.recordBudget, next.captureTick = old.sessionRetry, old.recordBudget, old.captureTick
+	next.spoolDir = t.TempDir()
+	next.closeStopped, next.turnLost = old.closeStopped, old.turnLost
+	next.countRun("swe", StatusRunning)
+}
 
 // spools are the spools left in the rig's coordinator's own spool directory.
 func (r *coordRig) spools(t *testing.T) []string {
@@ -535,9 +576,7 @@ func collectLeaving(t *testing.T, rig *coordRig, turnID string) {
 	t.Helper()
 	rig.resumer.failWith(errors.New("held for the case to read the row"))
 	payload, ev := rig.completion(turnID)
-	if err := rig.coordinator.OnCompleted(t.Context(), payload, ev); err == nil {
-		t.Fatal("the refused resume was acknowledged")
-	}
+	spentByAFailedResume(t, rig.coordinator.OnCompleted(t.Context(), payload, ev))
 }
 
 // EVERY LAUNCH OF A TURN IS NUMBERED ONE PAST THE LAUNCH BEFORE IT, in the write
@@ -805,9 +844,7 @@ func TestACollectionsKeepStartsOnceItsTakeIsSpooled(t *testing.T) {
 			t.Errorf("the row keeps %+v while the box's pause blocks, want the capture stamped landed", kept)
 		}
 		close(release)
-		if err := <-collected; err == nil {
-			t.Error("the refused resume was acknowledged")
-		}
+		spentByAFailedResume(t, <-collected)
 		rig.awaitKeeps()
 		if !box.Paused() {
 			t.Error("the collection did not pause the box once its pause was let go")
@@ -882,7 +919,7 @@ type unansweredPauses struct {
 
 func (s *unansweredPauses) RowCrossing() time.Duration { return s.crossing }
 
-func (s *unansweredPauses) MarkBoxPaused(ctx context.Context, _ string, _ time.Time) error {
+func (s *unansweredPauses) MarkBoxPaused(ctx context.Context, _, _ string, _ time.Time) error {
 	<-ctx.Done()
 	return ctx.Err()
 }
@@ -914,6 +951,86 @@ func TestAJobTakenOnceItHadEndedIsNotTakenAgain(t *testing.T) {
 				if putErr == nil && (len(writes.captured()) != 1 || len(keep.uploads()) != 1) {
 					t.Fatalf("recorded %d captures and %d uploads of one finished job, want 1 each",
 						len(writes.captured()), len(keep.uploads()))
+				}
+			})
+		})
+	}
+}
+
+// A SESSION ITS TAKER'S STOP REFUSED IS TAKEN AGAIN by the next read of the ended job, and kept: a node
+// that stops says nothing of the session, which the job's box holds as it did. Whether the node was
+// stopping before the store answered for the session's place or its upload began, cut that upload, or
+// read the box for another node once it had stopped.
+//
+// Mutations, each red: let the refusal stand, as any other of an ended job does, and the agent's next run
+// begins a session of its own though the box still held this one; or leave the stop unsaid on any of them.
+func TestASessionItsTakersStopRefusedIsTakenAgain(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		with    func(*CoordinatorOptions)
+		stopped func(t *testing.T, rig *coordRig, keep *sessionKeep)
+	}{
+		"before the store answered for its place": {stopped: func(t *testing.T, rig *coordRig, _ *sessionKeep) {
+			t.Helper()
+			stamps := &timedStamps{PendingStore: rig.coordinator.pending, late: true}
+			rig.coordinator.pending = stamps
+			rig.runner.Session.Taking = func(context.Context) { rig.coordinator.Stop() }
+			collectLeaving(t, rig, "t1")
+			rig.runner.Session.Taking, stamps.late = nil, false
+		}},
+		"before its upload began": {stopped: func(t *testing.T, rig *coordRig, _ *sessionKeep) {
+			t.Helper()
+			rig.runner.Session.Streaming = func(context.Context) { rig.coordinator.Stop() }
+			collectLeaving(t, rig, "t1")
+			rig.runner.Session.Streaming = nil
+		}},
+		"as it uploaded": {stopped: func(t *testing.T, rig *coordRig, keep *sessionKeep) {
+			t.Helper()
+			keep.gate = make(chan struct{})
+			collectLeaving(t, rig, "t1")
+			rig.coordinator.Stop()
+			keep.gate = nil
+		}},
+		"as it read for another node, stopped itself": {taking(thisProcess, newTakerStore()), func(t *testing.T,
+			rig *coordRig, _ *sessionKeep) {
+			t.Helper()
+			run := rig.get("t1")
+			if _, won, err := rig.pending.ClaimForResume(t.Context(), "t1", CompletionTail(run.LaunchID), rigLease); err != nil ||
+				!won {
+				t.Fatalf("ClaimForResume = %v, %v", won, err)
+			}
+			rig.coordinator.Stop()
+			if _, _, err := rig.coordinator.ReadHostedBox(t.Context(), "t1", run.LaunchID, run.SandboxID, BoxReadCollect,
+				false); err != nil {
+				t.Fatalf("ReadHostedBox: %v", err)
+			}
+			if ok, err := rig.pending.ReleaseClaim(t.Context(), "t1", Release{Launch: run.LaunchID, To: StatusRunning,
+				Fence: rigLease}); err != nil || !ok {
+				t.Fatalf("ReleaseClaim = %v, %v", ok, err)
+			}
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			inBubble(t, func(t *testing.T) {
+				rig, _, keep := keepingRigWith(t, c.with)
+				rig.launchKept(t, "t1")
+				rig.runner.Finish(Result{Success: true, SessionID: "s-1", Captured: &rig.runner.Session.Archive})
+				c.stopped(t, rig, keep)
+				if row := rig.get("t1"); row.Capture == nil || row.Capture.State != CaptureRefused ||
+					!row.Capture.TakerStopped || len(keep.uploads()) != 0 {
+					t.Fatalf("the premise: the stop left the capture %+v and %d uploads, want it refused for the "+
+						"stop and none", row.Capture, len(keep.uploads()))
+				}
+
+				rig.restartKeeping(t)
+				rig.pastItsWait()
+				collectHeld(t, rig, "t1")
+				row := rig.get("t1")
+				if row.Kept == nil || row.Kept.State != CaptureLanded || row.Kept.CaptureSeq != 2 ||
+					row.Kept.TakerStopped || len(keep.uploads()) != 1 {
+					t.Errorf("the next read left the capture %+v, %+v kept in %d uploads, want the session kept in its "+
+						"second place, uploaded once", row.Capture, row.Kept, len(keep.uploads()))
 				}
 			})
 		})
@@ -1045,12 +1162,13 @@ func TestARefusedUploadIsRecordedAsRefusedAndRidesTheEnd(t *testing.T) {
 // THE SWITCH OFF KEEPS NOTHING, SEALS NOTHING, AND STILL ENDS THE TURN — through
 // the run's own ending, as every end is recorded. With
 // `turn_engine.conversation_session.enabled: false` a launch seals nothing for a
-// scrub, a stop's read takes no session and nothing is stamped, while the
+// scrub, naming by digest alone the file it wrote a credential in, a stop's read takes no session and nothing is stamped, while the
 // turn's end — the account, not the session — is owed on the row and recorded
 // by the stop's ending as it is with the switch on, the row deleted after it.
 //
 // Mutation: read the switch after the take, seal a launch's secrets with it
-// off, or let it gate the end anywhere on the ending's path — its owe, its
+// off, keep a value beside the files, or a digest of one
+// no integration issued, or let it gate the end anywhere on the ending's path — its owe, its
 // decision, its record — and a session is taken, a seal is written, or the
 // turn's end goes unrecorded.
 func TestTheSwitchOffKeepsNothingAndStillEndsTheTurn(t *testing.T) {
@@ -1059,12 +1177,37 @@ func TestTheSwitchOffKeepsNothingAndStillEndsTheTurn(t *testing.T) {
 		rig, writes, keep := keepingRig(t)
 		keep.policy.Keep = false
 		ctx := t.Context()
-		if _, err := rig.coordinator.Launch(ctx, rig.manager, launchReq("t1")); err != nil {
+		const file, token, renewed = ".tool/token", "the-launchs-token", "the-renewed-token"
+		const own, chosen = ".tool/password", "a-persons-password"
+		req := launchReq("t1")
+		req.Given = gives(Given{Secrets: []string{token, chosen}, Minted: []string{token}, IssuedFiles: map[string]bool{"~/" + file: true, "~/" + own: true},
+			Setup: []SetupStep{{Name: "login", Files: map[string]string{"~/" + file: token, "~/" + own: chosen}}}})
+		if _, err := rig.coordinator.Launch(ctx, rig.manager, req); err != nil {
 			t.Fatalf("Launch: %v", err)
 		}
 		rig.suspend("t1")
-		if handed := rig.handedOf(t, "t1"); handed != "" {
-			t.Fatalf("the launch sealed %q for a scrub with the switch off", handed)
+		if err := rig.coordinator.RecordHanded(ctx, rig.get("t1"), renewed, rig.now.Add(time.Hour), file); err != nil {
+			t.Fatalf("RecordHanded: %v", err)
+		}
+		if err := rig.coordinator.RecordHanded(ctx, rig.get("t1"), "a-lapsed-token", time.Unix(1, 0), file); err != nil {
+			t.Fatalf("RecordHanded: %v", err)
+		}
+		kept := rig.handedPart(t, "t1")
+		if kept.Sealed != "" || kept.Incomplete != "" {
+			t.Fatalf("the launch sealed %q (%q) for a scrub with the switch off", kept.Sealed, kept.Incomplete)
+		}
+		if !kept.Files.Whole || !kept.Files.names(file, token) || !kept.Files.names(file, renewed) {
+			t.Errorf("the record names the files %+v, want both tokens' file", kept.Files)
+		}
+		if kept.Files.names(file, "a-lapsed-token") {
+			t.Error("the record keeps a token long lapsed")
+		}
+		// A DIGEST OF WHAT A PERSON CHOSE CAN BE GUESSED: no integration issued it.
+		if _, on := kept.Files.Digests[own]; on || len(kept.Files.Digests) != 1 {
+			t.Errorf("the record names %v, want the issued token's file alone", kept.Files.Digests)
+		}
+		if raw, err := json.Marshal(kept); err != nil || bytes.Contains(raw, []byte(token)) || bytes.Contains(raw, []byte(renewed)) {
+			t.Errorf("the record holds a value (%v): %s", err, raw)
 		}
 		rig.runner.Finish(Result{Text: "halfway through"})
 		if err := rig.coordinator.StopSeat(ctx, "swe", RunStop{By: "founder"}); err != nil {

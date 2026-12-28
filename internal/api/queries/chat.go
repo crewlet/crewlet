@@ -576,10 +576,15 @@ type chatSearchAnswer struct {
 	// "nobody said that".
 	Building bool `json:"building,omitempty"`
 
-	// Note says it in words, as the knowledge and the work searches' notes
+	// Cut is what the index left unread, absent for nothing: a message as old
+	// as its instant may be missing, which a screen must say for the same
+	// reason.
+	Cut *chatCut `json:"cut,omitempty"`
+
+	// Note says both in words, as the knowledge and the work searches' notes
 	// do, so a reader that shows the answer's own sentence rather than its
 	// flags (the assistant's card) tells "nobody said that" from "not
-	// indexed yet". Empty over a caught-up index.
+	// indexed yet" and "not read". Empty where neither holds.
 	Note string `json:"note,omitempty"`
 
 	// ReadLevel is what the VISIBLE SET was resolved at — the only half of
@@ -593,10 +598,24 @@ type chatSearchAnswer struct {
 	Position statelog.Position `json:"position"`
 }
 
+// chatCut is what a search left unread ([search.ChatCut]).
+type chatCut struct {
+	// Words is the words said in more messages than one search reads, as they
+	// were typed.
+	Words []string `json:"words"`
+
+	// Since is when the newest message one of them was not looked for in was
+	// posted: every one posted later that says a word looked for was weighed.
+	Since time.Time `json:"since"`
+}
+
 // chatIndexBuilding is what a search over a chat index still catching up says
-// of itself.
-const chatIndexBuilding = "the node that answered is still indexing chat, so a message " +
-	"that says this may not be findable yet"
+// of itself, and chatLookFurther how one that left messages unread reaches them.
+const (
+	chatIndexBuilding = "the node that answered is still indexing chat, so a message " +
+		"that says this may not be findable yet"
+	chatLookFurther = "; search one room or one person, or add a rarer word, to look further back"
+)
 
 // chatSearch ranks the company's chat for the viewer, over the rooms they may
 // read.
@@ -646,9 +665,15 @@ func (s Sources) chatSearch(ctx context.Context, p Params) (any, error) {
 		Hits: make([]chatHit, 0, len(found.Hits)), Searched: found.Searched,
 		Building: found.Building, ReadLevel: fresh.Level, Position: found.Position,
 	}
+	var notes []string
 	if found.Building {
-		out.Note = chatIndexBuilding
+		notes = append(notes, chatIndexBuilding)
 	}
+	if found.Cut != nil {
+		out.Cut = &chatCut{Words: found.Cut.Words, Since: found.Cut.Since}
+		notes = append(notes, found.Cut.String()+chatLookFurther)
+	}
+	out.Note = strings.Join(notes, ". ")
 	for _, hit := range found.Hits {
 		room := found.Rooms[hit.ChannelID]
 		out.Hits = append(out.Hits, chatHit{
@@ -674,15 +699,23 @@ func (s Sources) chatDefaultPrivate() bool {
 	return c.Chat.Chatlet.DefaultPrivate()
 }
 
-// chatVendors is the vendor chat surfaces a company talking on a vendor's
-// chat declares: empty, never nil, on a company that talks on the engine's
-// own chat or on none, and with no company.
-func (s Sources) chatVendors() []string {
+// ChatVendor is the vendor's chat a company is on, as a client is told it.
+type ChatVendor struct {
+	// Name is its key on the integrations answer, and Title what a person
+	// calls it, which a client prints as it stands.
+	Name  string `json:"name"`
+	Title string `json:"title"`
+}
+
+// chatVendor is the vendor's chat the company is on, and false where it talks on
+// the engine's own chat or on none, and with no company.
+func (s Sources) chatVendor() (ChatVendor, bool) {
 	c := s.company()
-	if c == nil || c.ChatBackendFor() != config.ChatVendor {
-		return []string{}
+	if c == nil {
+		return ChatVendor{}, false
 	}
-	return c.ChatVendors()
+	vendor, on := c.VendorChat()
+	return ChatVendor{Name: vendor.Name, Title: vendor.Title}, on
 }
 
 // company is the running company's document, or nil before one is running.

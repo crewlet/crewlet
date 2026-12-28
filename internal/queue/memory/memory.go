@@ -45,9 +45,10 @@
 // the dead-letter subject rather than being destroyed, and EVERY return that
 // puts a message back spends one — a deferral as much as a nak, and the
 // partitions a blocked drain never dispatched as much as the one that blocked
-// it. That last clause is the contract's rather than this backend's
-// convenience: a free handoff here would model a broker nobody runs and
-// certify a bound production does not have. On the only broker this engine
+// it, but for those a hold stopped and those kept already, which the broker's
+// attachment keeps ([subscription.keptBy]). That last clause is the contract's rather than this
+// backend's convenience: a free handoff here would model a broker nobody runs
+// and certify a bound production does not have. On the only broker this engine
 // ships, leaving the mailbox IS the delivery — its counter moves when a
 // message is FETCHED — so nothing it drained can be given back for free, and a
 // twin whose mailbox is a slice has to charge for a take deliberately.
@@ -302,13 +303,35 @@ type subscription struct {
 	// partition handed back leaves it for the mailbox.
 	drained map[*events.Event]struct{}
 
+	// keptBy is the events a consumer took and has not run, and which: what a hold
+	// stopped its drain with, and what a Readmit put back. Unspent, as the broker's
+	// attachment keeps them, and charged should that consumer be dropped before they
+	// run. KEPT UNTIL IT RUNS, not until a drain takes it: one cut off again leaves
+	// it its place ahead of its conversation's lane mail ([queue.Dispatch.Gather]).
+	keptBy map[*events.Event]*consumer
+
 	// arrived is when this subscription received each event it holds, by
 	// lastArrival's count, forgotten as the event leaves: the order a
 	// readmitted aside delivery goes back in ([Queue.Readmit]), the stream
-	// sequence's twin.
-	arrived     map[*events.Event]uint64
+	// sequence's twin. With it, what the event encodes to, which a drain counts
+	// ([queue.Filling]).
+	arrived     map[*events.Event]arrival
 	lastArrival uint64
+
+	// together is which failed partition each event waiting to come back was in,
+	// by lastBatch's count, forgotten as a drain takes it.
+	together  map[*events.Event]uint64
+	lastBatch uint64
 }
+
+// arrival is an event as a subscription received it ([subscription.arrived]).
+type arrival struct {
+	nth   uint64
+	bytes int
+}
+
+// bytesOf is what ev, which s holds, encodes to. Read under the broker's lock.
+func (s *subscription) bytesOf(ev *events.Event) int { return s.arrived[ev].bytes }
 
 func (s *subscription) membersOf(client *Queue) []*consumer {
 	var out []*consumer
@@ -341,6 +364,8 @@ type consumer struct {
 	batched      bool
 	batchKey     queue.BatchKeyFunc
 	options      *queue.BatchOptions
+	// tried is the messages this consumer has tried alone ([queue.Dispatch]).
+	tried queue.TriedAlone
 
 	// window is the open linger window, owned by this consumer and
 	// cancelled with it. Per consumer, not per subscription: two clients
@@ -364,7 +389,7 @@ type consumer struct {
 	// aside is what this consumer holds aside ([queue.OutcomeAside]), and
 	// readmits the keys readmitted since its running handler began (aside.go).
 	aside    []asideEntry
-	readmits map[string]struct{}
+	readmits queue.Readmits
 }
 
 type streamSub struct {
@@ -703,7 +728,7 @@ func (q *Queue) Publish(ctx context.Context, topic string, ev *events.Event) err
 		if sub.topic == topic {
 			copied := decodeWire(wire, &received)
 			sub.lastArrival++
-			sub.arrived[copied] = sub.lastArrival
+			sub.arrived[copied] = arrival{nth: sub.lastArrival, bytes: len(wire)}
 			sub.mail = append(sub.mail, copied)
 			targets = append(targets, sub)
 		}
@@ -863,7 +888,7 @@ func (b *Broker) ensureLocked(topic, group string) *subscription {
 		return sub
 	}
 	sub := &subscription{topic: topic, group: group, redeliveries: map[uuid.UUID]int{},
-		failed: map[uuid.UUID]struct{}{}, arrived: map[*events.Event]uint64{}}
+		failed: map[uuid.UUID]struct{}{}, arrived: map[*events.Event]arrival{}}
 	b.subs[key] = sub
 	return sub
 }

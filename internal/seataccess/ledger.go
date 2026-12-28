@@ -2,8 +2,10 @@ package seataccess
 
 import (
 	"context"
+	"slices"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/integration"
 )
 
@@ -36,13 +38,14 @@ func (s AccountState) Valid() bool {
 // teardown before it walked the current plan, so a seat removed from the
 // document orphaned a live account nothing would ever disable.
 type Account struct {
-	// ID is the vendor's identifier for the account (a Datadog user id, a
-	// GitLab user id, an Atlassian account id, a Slack app id, a GitHub App
-	// id).
+	// ID is the vendor's identifier for the account (an Atlassian account id, a Slack app id).
 	ID string `json:"vendor_account_id"`
 
 	// Name is the vendor's own name for it, for a person to find it there.
 	Name string `json:"name,omitempty"`
+
+	// Also are other ids the vendor's events name it by.
+	Also []string `json:"also,omitempty"`
 
 	// CreatedAt is when the engine created it, and CreatedByPass the sync
 	// that did, for an audit to find the run.
@@ -91,6 +94,16 @@ type LaneRecord struct {
 	// Identity is the seat's own identity at the lane and its last check
 	// ([IdentityRecord]); nil where the seat has never kept or tried one.
 	Identity *IdentityRecord `json:"identity,omitempty"`
+}
+
+// Applying is the setting the vendor is still applying on fleet, nil where none is: the last
+// sync ended well, and what it wrote settles. A vendor that is read before then may answer
+// with what was there before the write, which is nobody's change.
+func (lr LaneRecord) Applying(fleet fleettime.Clock) *Desired {
+	if lr.Sync == nil || lr.Sync.Outcome != OutcomeOK || !lr.Settling.active(fleet) {
+		return nil
+	}
+	return lr.Applied
 }
 
 // GrantWords is one seat's grant at a lane in its vendor's names: the levels
@@ -142,43 +155,59 @@ type Record struct {
 	// Account is the ledger row; nil where no account exists.
 	Account *Account `json:"account,omitempty"`
 
+	// Tried is when a create went out whose end nobody knows, zero where every
+	// one was answered ([Catalog.Looks]). It is written BEFORE the vendor is asked,
+	// so it stands after a node that died, and until the vendor was read again. A
+	// person's trip is one too ([Ask.Back]).
+	Tried time.Time `json:"tried,omitzero"`
+
 	// Credential is the seat's sealed credential for this kind; nil where
 	// nothing is sealed.
 	Credential *Credential `json:"credential,omitempty"`
 
+	// Leftovers is what stayed at the vendor as the seat was turned off, each
+	// under a title of its own, and nothing once the seat is on again.
+	Leftovers []Leftover `json:"leftovers,omitempty"`
+
 	// Lanes are the kind's lanes the seat has a record on.
 	Lanes map[Lane]LaneRecord `json:"lanes,omitempty"`
-
-	// SharedCredential is a company credential this seat's own credential
-	// was kept in before per-seat access (the incident D12 repairs),
-	// recorded by the migration: the integration's Agents tab warns that
-	// the company credential may hold the seat's value until it is
-	// replaced. Nil for every seat that never shared one.
-	SharedCredential *SharedCredential `json:"shared_credential,omitempty"`
 }
 
-// SharedCredential is a company credential a seat once kept its own
-// credential in, by name, and when the migration found it.
-type SharedCredential struct {
-	Variable string    `json:"variable"`
-	RaisedAt time.Time `json:"raised_at"`
-}
+// Leftover is something the engine had at the vendor for a seat, such as a
+// webhook, and could not take away as it turned the seat off.
+//
+// NO LATER PASS CAN LOOK FOR IT, since nothing is left to sign in with, so none
+// can tell that somebody took it away either. The seat's record keeps it, also
+// once the seat has left the document, and every pass tells of it until its
+// time is over ([leftoverFor]).
+type Leftover struct {
+	// Title, Said, Remedy and ActionURL are the finding's ([integration.Finding]).
+	// A record has one of a title.
+	Title     string `json:"title"`
+	Said      string `json:"said" untrusted:"fence"`
+	Remedy    string `json:"remedy" untrusted:"fence"`
+	ActionURL string `json:"action_url,omitempty" untrusted:"name"`
 
-// Written answers when the sealed store last wrote a variable, and whether it
-// holds one at all. Never the value.
-type Written func(ctx context.Context, name string) (at time.Time, held bool, err error)
-
-// Replaced reports whether the company credential was written after the
-// migration found the seat's value in it: somebody replaced it, so it no
-// longer holds the seat's credential. The one test the shared credential's
-// finding ([accessmigrate.SharedFindings]) and the sync's hold both read.
-func (c *SharedCredential) Replaced(at time.Time, held bool) bool {
-	return held && at.After(c.RaisedAt)
+	// Until is when it is told of no more.
+	Until fleettime.Deadline `json:"until"`
 }
 
 // Held reports a record whose account exists and has not been closed.
 func (r Record) Held() bool {
 	return r.Account != nil && r.Account.State != AccountClosed
+}
+
+// Off reports that the seat signs in nowhere: it has no account, or the last sync
+// turned that off in every lane and went through. A create whose end nobody knows
+// may have made one.
+func (r Record) Off() bool {
+	if !r.Held() {
+		return r.Tried.IsZero()
+	}
+	return !slices.ContainsFunc(LanesOf(r.Kind), func(lane Lane) bool {
+		lr := r.Lanes[lane]
+		return lr.Applied == nil || lr.Applied.Enabled || lr.Sync == nil || lr.Sync.Outcome != OutcomeOK
+	})
 }
 
 // Ledger is the fleet's record of the accounts the engine created and each

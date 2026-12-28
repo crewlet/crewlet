@@ -17,7 +17,6 @@ import {
   type ReactNode,
 } from "react";
 import { cx } from "@crewlethq/ui";
-import type { HumanContactKey } from "~/protocol/index.ts";
 import { href } from "~/app/router.tsx";
 import { ConfigField } from "~/components/ConfigField.tsx";
 
@@ -44,6 +43,8 @@ import {
 } from "@crewlethq/ui";
 import { AVATAR_CHARACTERS } from "~/contract/avatar.ts";
 import type { AgentAvatar } from "~/lib/avatar.ts";
+import type { AppAccount } from "~/lib/connectedApps.ts";
+import { VendorWords } from "~/ui/VendorWords.tsx";
 
 /** How deep an [EditorSection] sits inside others; 0 for one directly in a drawer or dialog. */
 const SectionDepth = createContext(0);
@@ -475,31 +476,49 @@ export function AvatarField({
   );
 }
 
+/** An account at a connected app, as a choice among the identities a contact has fields for. */
+export const accountChoice = (connection: string): string => `accounts.${connection}`;
+
 /** One contact identity for a human seat: which surface, and the identity there. */
 export function ContactField({
   identity,
+  accounts,
   value,
   onIdentity,
   onValue,
   error,
 }: {
-  identity: HumanContactKey;
+  /** One of [CONTACT_IDENTITIES], or an account's [accountChoice]. */
+  identity: string;
+  /** The accounts the company's connected apps ask people for. */
+  accounts: readonly AppAccount[];
   value: string;
-  onIdentity: (next: HumanContactKey) => void;
+  onIdentity: (next: string) => void;
   onValue: (next: string) => void;
   error?: string;
 }) {
-  const label = CONTACT_IDENTITIES.find((c) => c.key === identity)?.label ?? identity;
+  const choices = [
+    ...CONTACT_IDENTITIES.map((c) => ({ value: c.key as string, label: c.label })),
+    ...accounts.map((a) => ({ value: accountChoice(a.connection), label: a.label })),
+  ];
+  const hint = accounts.find((a) => accountChoice(a.connection) === identity)?.people?.hint;
   return (
     <div className="builder-pair">
       <ConfigField
         label="Contact"
         kind="choice"
-        choices={CONTACT_IDENTITIES.map((c) => ({ value: c.key, label: c.label }))}
+        choices={choices}
         value={identity}
-        onChange={(next) => onIdentity(next as HumanContactKey)}
+        onChange={onIdentity}
       />
-      <ConfigField label={label} kind="id" value={value} onChange={onValue} error={error} />
+      <ConfigField
+        label={choices.find((c) => c.value === identity)?.label ?? identity}
+        kind="id"
+        value={value}
+        onChange={onValue}
+        help={hint?.length ? <VendorWords text={hint} /> : undefined}
+        error={error}
+      />
     </div>
   );
 }

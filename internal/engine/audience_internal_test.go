@@ -15,6 +15,7 @@ import (
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/recordseal"
 	"github.com/crewlet/crewlet/internal/sandbox"
+	"github.com/crewlet/crewlet/internal/words"
 )
 
 // noAudience resolves every question to nobody: the coordinators built with
@@ -27,7 +28,9 @@ func (noAudience) ResolveAudience(sandbox.PendingRun, string) sandbox.Audience {
 
 // MayAnswer lets every seat's holder answer: these coordinators are about the
 // answer route, not whether its writer may act.
-func (noAudience) MayAnswer(context.Context, string) (bool, error) { return true, nil }
+func (noAudience) MayAnswer(context.Context, sandbox.PendingRun, string) (bool, error) {
+	return true, nil
+}
 
 // testAnswers is the seal a coordinator a case builds by hand seals and opens
 // answers under ([sandbox.CoordinatorOptions.Answers]): one fleet keyring for
@@ -108,6 +111,58 @@ func TestAQuestionIsPutToTheSeatsItsLabelNames(t *testing.T) {
 	}
 }
 
+// WHAT A PERSON HAS TO ALLOW IS PUT TO PEOPLE ALONE, AND ALLOWED BY NO AGENT: the
+// requester where a person asked for the work, else the people who lead the seat, else
+// the administrators. No agent may let a run go on, so a step put to the agent that asked
+// for the work reaches nobody who may. What the run's agent asks with its harness's own
+// question tool is put to that agent, and answered by it, as any question.
+//
+// Mutations, each red: put an approval to whom its label names; hold every prompt to
+// people; leave out the administrators; let the requester answer whatever is asked.
+func TestWhatAPersonHasToAllowIsPutToPeopleAlone(t *testing.T) {
+	t.Parallel()
+	company := &Company{Org: audienceChart(t)}
+	e := &Engine{}
+	e.epoch.current.Store(company)
+	resolver := audienceResolver{engine: e}
+	prompted := func(kind sandbox.PromptKind, requester string) sandbox.PendingRun {
+		return sandbox.PendingRun{TurnID: "t1", AgentHandle: "swe", Requester: requester,
+			HarnessPrompt: &sandbox.HarnessPrompt{Kind: kind}}
+	}
+	for _, c := range []struct {
+		name     string
+		run      sandbox.PendingRun
+		want     []string
+		fallback bool
+	}{
+		{"a step of a person's work", prompted(sandbox.PromptStep, "ada"), []string{"ada"}, false},
+		{"a step of an agent's work", prompted(sandbox.PromptStep, "qa"), []string{"founder"}, true},
+		{"a plan of an agent's work", prompted(sandbox.PromptPlan, "qa"), []string{"founder"}, true},
+		{"a step of work nobody asked for", prompted(sandbox.PromptStep, ""), []string{"founder"}, true},
+		{"a question of the run's agent", prompted(sandbox.PromptQuestions, "qa"), []string{"qa"}, false},
+	} {
+		got := resolver.ResolveAudience(c.run, sandbox.AskToRequester)
+		if !slices.Equal(got.Handles, c.want) || got.Fallback != c.fallback {
+			t.Errorf("%s is put to %v (fallback %v), want %v (fallback %v)", c.name, got.Handles, got.Fallback,
+				c.want, c.fallback)
+		}
+	}
+	alone := &org.Organization{Name: "Nimbus", Roles: []*org.Role{{Name: "SWE", DeclaredHandle: "swe"}}}
+	alone.Normalize()
+	step := prompted(sandbox.PromptStep, "")
+	got := approvalAudience(alone, step, resolveAudience(alone, nil, nil, step, sandbox.AskToRequester),
+		func() []string { return []string{"root"} })
+	if !slices.Equal(got.Handles, []string{"root"}) || !got.Fallback {
+		t.Errorf("a step of a seat no person leads is put to %+v, want the administrators", got)
+	}
+	for kind, want := range map[sandbox.PromptKind]bool{sandbox.PromptStep: false, sandbox.PromptPlan: false,
+		sandbox.PromptQuestions: true} {
+		if may, err := resolver.MayAnswer(t.Context(), prompted(kind, "qa"), "qa"); err != nil || may != want {
+			t.Errorf("the agent qa may answer the %s its work's run asks = %v, %v, want %v", kind, may, err, want)
+		}
+	}
+}
+
 // A RUN OF A SEAT THE CHART NO LONGER HAS is put to nobody, as a fallback,
 // never to a guess.
 func TestAQuestionFromASeatTheChartLostIsPutToNobody(t *testing.T) {
@@ -119,16 +174,38 @@ func TestAQuestionFromASeatTheChartLostIsPutToNobody(t *testing.T) {
 	}
 }
 
-// THE HARNESS IS TOLD HOW TO ASK, WITH NAMES THE PARK RESOLVES, AND TO
-// GIVE ITS OPTIONS AS OPTIONS: the roster, the manager and the people who lead
-// the seat, whom a browser seat's run is told of, are handles, so a `to` copied
-// from any resolves to that seat, and options are answered with a press. A
-// question it can go on without goes on the work item where the run is listed
-// the comment tool, and in a message where it is not, which never reads it;
+// EVERY RUN IS TOLD WHEN TO ASK BEFORE IT IS TOLD HOW: before a change its work doesn't
+// ask for, which its harness, holding no permission back, never stops it at. And when
+// not to, or it asks about every step: one the work itself takes, or one it was told it
+// may.
+//
+// Mutations, each red: drop when to ask, or when not to; say either after how.
+func TestARunIsToldWhenToAskBeforeHow(t *testing.T) {
+	t.Parallel()
+	o := audienceChart(t)
+	told := askBrief(o, o.SeatByHandle("swe"))
+	for _, tools := range [][]string{
+		{builtin.AskAndWaitTool, runner.SubmitWorkTool},
+		{builtin.AskAndWaitTool, runner.SubmitWorkTool, builtin.CommentOnWorkTool},
+	} {
+		text := told.Text(tools)
+		when, how := strings.Index(text, "Ask before you change something this work doesn't ask for."),
+			strings.Index(text, "Nobody is at the terminal")
+		if when < 0 || how < when || !strings.Contains(text[when:how], "need no question") {
+			t.Errorf("a run listed %s is not told when to ask, and when not to, before how:\n%s", words.And(tools), text)
+		}
+	}
+}
+
+// THE HARNESS IS TOLD HOW TO ASK, WITH NAMES THE PARK RESOLVES: the roster, the
+// manager and the people who lead the seat, whom a browser seat's run is told
+// of, are handles, so a `to` copied from any resolves to that seat. A question
+// it can go on without goes on the work item where the run is listed the
+// comment tool, and in a message where it is not, which never reads of it;
 // neither names a place to send one, which a turn a schedule woke lacks.
 //
-// Mutation: name the comment tool to a run listed none, or send either to
-// where it was asked, and this goes red.
+// Mutations, each red: name the comment tool to a run listed none; drop the
+// park, or the way that doesn't wait; send either to where it was asked.
 func TestTheAskBriefNamesWhomTheParkCanResolve(t *testing.T) {
 	t.Parallel()
 	o := audienceChart(t)
@@ -139,27 +216,16 @@ func TestTheAskBriefNamesWhomTheParkCanResolve(t *testing.T) {
 	if !strings.Contains(brief, "`"+builtin.AskAndWaitTool+"`") {
 		t.Fatalf("the brief does not tell the harness how to ask:\n%s", brief)
 	}
-	for _, field := range []string{"`options`", "`recommended`", "`rationale`", "`branch`"} {
-		if !strings.Contains(brief, field) {
-			t.Errorf("the brief does not tell the harness to fill %s:\n%s", field, brief)
-		}
-	}
 	// AND THE WAY THAT DOES NOT WAIT, without which a run parks, holding its
 	// box, on every question.
-	if !strings.Contains(brief, "`"+builtin.CommentOnWorkTool+"` with `ask`") ||
-		!strings.Contains(brief, runner.SubmitWorkTool) {
-		t.Fatalf("the brief does not tell the harness to ask with its tools and "+
-			"finish when it can go on without the answer:\n%s", brief)
+	const finish = ", and finish as usual, saying in `" + runner.SubmitWorkTool + "` what waits on whom"
+	if want := "with `" + builtin.CommentOnWorkTool + "`'s `ask` or a message" + finish; !strings.Contains(brief, want) {
+		t.Fatalf("a run listed the comment tool is not told %q:\n%s", want, brief)
 	}
 	without := told.Text(listed)
-	if strings.Contains(without, builtin.CommentOnWorkTool) ||
-		!strings.Contains(without, "send whoever owes the answer a message. Then "+
-			"finish your turn as usual with `"+runner.SubmitWorkTool+"`") {
-		t.Fatalf("a run listed no comment tool is not told to ask in a message and finish, or is told "+
-			"of the tool:\n%s", without)
-	}
-	if !strings.Contains(brief, "puts the question on the work item, or send them a message. Then") {
-		t.Fatalf("a run listed the comment tool is not told to ask with it or in a message:\n%s", brief)
+	if want := "with a message" + finish; !strings.Contains(without, want) ||
+		strings.Contains(without, builtin.CommentOnWorkTool) {
+		t.Fatalf("a run listed no comment tool is not told %q, or is told of the tool:\n%s", want, without)
 	}
 	for _, text := range []string{brief, without} {
 		if strings.Contains(text, "where you were asked") {

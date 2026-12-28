@@ -83,6 +83,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/api/browserapi"
+	"github.com/crewlet/crewlet/internal/api/emailapi"
 	"github.com/crewlet/crewlet/internal/api/mcpapi"
 	"github.com/crewlet/crewlet/internal/api/queries"
 	"github.com/crewlet/crewlet/internal/api/repoconfigapi"
@@ -311,12 +312,12 @@ type NodeRuntime interface {
 	LatestAlarms() []statelog.Alarm
 	// AlarmsEvaluated reports whether that evaluation has run at all.
 	AlarmsEvaluated() bool
-	// AlarmMarks is that evaluation as this node's heartbeat gives it to its
-	// peers, false before one has run.
+	// AlarmMarks is what that evaluation found on this node, as its heartbeat
+	// gives it to its peers, false before one has run.
 	AlarmMarks() ([]coord.AlarmMark, []coord.AlarmLapse, bool)
-	// AlarmEntries is that evaluation by model entry and MCP server, false
-	// before one has run.
-	AlarmEntries() ([]statelog.EntryRun, bool)
+	// AlarmRuns is what it found of the company ([coord.AlarmRuns]), as this
+	// node's status record gives it to its peers, nil before one has run.
+	AlarmRuns() *coord.AlarmRuns
 
 	// MCPChecker tests an MCP server where it runs and checks an address
 	// before one is added (`POST /mcp-servers/{name}/check`,
@@ -337,6 +338,18 @@ type NodeRuntime interface {
 	// IssueReports reads the company's issue reports and what one would say,
 	// nil on a node with no reporter.
 	IssueReports() queries.IssueReportReader
+
+	// Email is how agents' email stands, as this node has it, for `email_status`.
+	Email() queries.EmailReader
+
+	// EmailIsOff is whether no node of the company has email at this moment, which an
+	// erase of everything asks; an error is that nobody can tell.
+	EmailIsOff(ctx context.Context) (bool, error)
+
+	// EmailBook is the book of all the company's emails, which people read
+	// (`email_messages`, `email_message`) and an administrator erases from
+	// (`/email/erase`).
+	EmailBook() emailapi.Book
 
 	// ExecutorTails reads a running executor's live output from the node
 	// hosting its box (`executor_tail`), nil where the engine built no
@@ -418,6 +431,11 @@ type NodeRuntime interface {
 	// (`/setup/access/repo-config-trusts`); nil on a node that holds no
 	// fleet store.
 	RepoConfigTrusts() repoconfigapi.Store
+
+	// EmailStops is the fleet's record of the stop of agents' email, which an
+	// administrator sets and lifts (`/email/stop`); nil on a node that holds no
+	// fleet store.
+	EmailStops() emailapi.Store
 }
 
 // AcceptedStore writes one tool's accepted definition at a version

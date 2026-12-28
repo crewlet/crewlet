@@ -55,8 +55,8 @@ func TestEveryRunnerDeclaresAPeakUpToTheKeptSession(t *testing.T) {
 // does all it does here. A floor or series moved past the curve turns this red
 // until the curve is measured again.
 //
-// Mutation: declare Grok's curve on 2.0.14, Claude Code's on 2.1.300 (under
-// its carry floor) or 2.2.0, or raise claudeCarryFloor to 2.1.331, and this is
+// Mutation: declare Grok's curve on 2.0.14, Claude Code's on 2.1.330 (under
+// its start floor) or 2.2.0, or raise claudeStartFloor to 2.1.359, and this is
 // red.
 func TestEveryPeakWasMeasuredOnAReleaseItsRunnerDrives(t *testing.T) {
 	t.Parallel()

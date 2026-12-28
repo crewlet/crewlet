@@ -260,8 +260,7 @@ func TestTheFindingsInstructionSaysWhatIsReported(t *testing.T) {
 		{[]string{"web", "api", "docs"}, `Your pushes to "web", "api" and "docs" on Gitlet`},
 	} {
 		instruction := executor.FindingsInstruction("/tmp/findings.md", tc.native)
-		if !strings.Contains(instruction, tc.names+" are recorded and reported for you: write a "+
-			"`Delivered:` line only for what you delivered somewhere else.") {
+		if !strings.Contains(instruction, tc.names+" are reported for you: leave them out.") {
 			t.Errorf("native %q: the instruction does not say the pushes are reported:\n%s", tc.native,
 				instruction)
 		}
@@ -275,7 +274,7 @@ func TestTheFindingsInstructionSaysWhatIsReported(t *testing.T) {
 	_, system, _ := systemOfRun(t, executor.NewClaudeCode(), sandbox.RunRequest{
 		Brief: "fix the flake", ReportedRepos: []string{"web", "api"},
 	})
-	if !strings.Contains(system, `Your pushes to "web" and "api" on Gitlet are recorded`) {
+	if !strings.Contains(system, `Your pushes to "web" and "api" on Gitlet are reported for you`) {
 		t.Errorf("the run's standing instructions do not say its pushes are reported:\n%s", system)
 	}
 }

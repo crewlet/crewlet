@@ -157,6 +157,15 @@ const (
 	// relaunch continues that session told only what it lacks, where a
 	// reading of it says what it holds. The run carrying it on does the work.
 	ModeCutAsk = "cutask"
+	// ModePrompt has its harness ask a person about a step (prompt.go): it is
+	// told no and ends without submitting. The run carrying it on takes the
+	// step, its harness asking about it again and let through, and does the
+	// work.
+	ModePrompt = "prompt"
+	// ModeQuestions has its agent ask a person two questions at once through its
+	// harness's own question tool (prompt.go): it is told they are put to one and
+	// ends without submitting. The run carrying it on does the work.
+	ModeQuestions = "questions"
 )
 
 // CutCalls is how many calls a [ModeCutAsk] run makes before it
@@ -223,13 +232,18 @@ type codingArgs struct {
 	// files name ([codingSessionThread.use]).
 	model    string
 	maxTurns int
+	// prompter is the tool `--permission-prompt-tool` names, which Claude Code
+	// hands what it would ask at its terminal ([codingPrompted]).
+	prompter string
 }
 
 // Invocation is what a run records of how it was started
-// ([ArgvEnv]): its argv, and the brief it read on stdin.
+// ([ArgvEnv]): its argv, the brief it read on stdin, and its environment as
+// [os.Environ] has it.
 type Invocation struct {
 	Argv  []string `json:"argv"`
 	Stdin string   `json:"stdin"`
+	Env   []string `json:"env"`
 }
 
 // RecordWhole writes raw to path so that the path names no file or the whole
@@ -296,6 +310,8 @@ func parseCodingArgs(args []string) (codingArgs, error) {
 			out.session, err = value(i)
 		case "--model":
 			out.model, err = value(i)
+		case "--permission-prompt-tool":
+			out.prompter, err = value(i)
 		case "--max-turns":
 			var raw string
 			if raw, err = value(i); err == nil {
@@ -407,7 +423,7 @@ func Run(endpoint string) int {
 		return fail("reading the brief on stdin: %v", err)
 	}
 	if path := os.Getenv(ArgvEnv); path != "" {
-		raw, _ := json.Marshal(Invocation{Argv: args, Stdin: string(brief)})
+		raw, _ := json.Marshal(Invocation{Argv: args, Stdin: string(brief), Env: os.Environ()})
 		if err = RecordWhole(path, raw); err != nil {
 			return fail("recording the invocation: %v", err)
 		}
@@ -453,6 +469,11 @@ func Run(endpoint string) int {
 				return fail("%v", err)
 			}
 			return 0
+		}
+		if os.Getenv(ModeEnv) == ModePrompt {
+			if err := codingTakeStep(context.Background(), parsed, stream); err != nil {
+				return fail("%v", err)
+			}
 		}
 		if err := codingWork(context.Background(), endpoint, parsed, hooks, thread, stream); err != nil {
 			return fail("%v", err)
@@ -568,6 +589,12 @@ func Run(endpoint string) int {
 		// leaves its run.
 		return fail("cut off after asking, its session holding %d of the %d calls it made before",
 			CutKept, CutCalls)
+	case ModePrompt, ModeQuestions:
+		if err := codingAskPerson(context.Background(), parsed, promptedBy(mode), hooks, thread, stream); err != nil {
+			return fail("%v", err)
+		}
+		stream.result("success", "waiting on a person's answer", 1, ReplyUsage{})
+		return 0
 	default:
 		// A MODE THIS STAND-IN DOES NOT KNOW SAYS SO. Falling through would
 		// run the default and pass a case for the wrong reason.

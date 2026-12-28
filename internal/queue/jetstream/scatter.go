@@ -4,12 +4,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"slices"
 	"sync/atomic"
 	"time"
 
 	"github.com/nats-io/nats.go"
 
+	"github.com/crewlet/crewlet/internal/logging"
 	"github.com/crewlet/crewlet/internal/panics"
 	"github.com/crewlet/crewlet/internal/queue"
 )
@@ -34,6 +36,51 @@ var ErrNilHandler = errors.New("jetstream: answerer is nil")
 func (q *Queue) Serve(ctx context.Context, subject string, answers int,
 	h queue.AnswerFunc) (queue.Unsubscribe, error) {
 
+	return answerClient{nc: q.nc, log: q.log, closed: q.isClosed, failed: q.brokerFailed,
+		stands: q.answer, over: q.unanswer}.serve(ctx, subject, answers, h)
+}
+
+// Serve makes this client one of subject's answerers, as [Queue.Serve] does a queue's.
+// WITHDRAWN, EVERY ANSWER HAS ARRIVED, so that the [Coordination.Close] after it, which may
+// stop the very server they go through, loses none.
+func (c *Coordination) Serve(ctx context.Context, subject string, answers int,
+	h queue.AnswerFunc) (queue.Unsubscribe, error) {
+
+	uncounted := func(string, *queue.AnswerGate) {}
+	return answerClient{nc: c.conn, log: logging.Get("queue.jetstream"), closed: c.conn.IsClosed,
+		failed: func(_ context.Context, err error) error { return err },
+		stands: uncounted, over: uncounted, confirmed: true}.serve(ctx, subject, answers, h)
+}
+
+// answerClient is what an answerer is registered on: a queue's connection, or that of a
+// process with no queue.
+type answerClient struct {
+	nc  *nats.Conn
+	log *slog.Logger
+	// closed is whether nc's owner has let it go, and failed marks an error of nc's with what
+	// it says of the broker.
+	closed func() bool
+	failed func(context.Context, error) error
+	// stands and over are told of each registration's gate as it begins and as it ends.
+	stands, over func(subject string, gate *queue.AnswerGate)
+	// confirmed has an answer be over only once its asker says that it is there.
+	confirmed bool
+}
+
+// respond answers msg with reply. CONFIRMED, IT WAITS FOR THE ASKER'S WORD that the reply is
+// there, which [Queue.AskEach] gives: a flush proves only that nc's own server has it, and that
+// one may hold it still as it is stopped. An asker that has gone is found out at once.
+func (c answerClient) respond(msg *nats.Msg, reply []byte) error {
+	if !c.confirmed {
+		return msg.Respond(reply)
+	}
+	_, err := c.nc.Request(msg.Reply, reply, flushBudget)
+	return err
+}
+
+func (c answerClient) serve(ctx context.Context, subject string, answers int,
+	h queue.AnswerFunc) (queue.Unsubscribe, error) {
+
 	if h == nil {
 		return nil, ErrNilHandler
 	}
@@ -50,7 +97,7 @@ func (q *Queue) Serve(ctx context.Context, subject string, answers int,
 	if gateErr != nil {
 		return nil, fmt.Errorf("serve %s: %w", subject, gateErr)
 	}
-	if q.isClosed() {
+	if c.closed() {
 		return nil, ErrClosed
 	}
 
@@ -70,7 +117,7 @@ func (q *Queue) Serve(ctx context.Context, subject string, answers int,
 	// callback parked for a slot left every later request in the client's
 	// buffer, where nothing counted its wait. The request's arrival is
 	// stamped first, and the gate holds it for a slot ([queue.AnswerGate.Offer]).
-	sub, err := q.nc.Subscribe(subject, func(msg *nats.Msg) {
+	sub, err := c.nc.Subscribe(subject, func(msg *nats.Msg) {
 		arrived := time.Now()
 		if stopped.Load() || msg.Reply == "" {
 			return
@@ -86,22 +133,22 @@ func (q *Queue) Serve(ctx context.Context, subject string, answers int,
 			if err != nil {
 				// AN ERROR ANSWERS NOTHING ([queue.AnswerFunc]): the
 				// asker counts this server as one not running.
-				q.log.Debug("scatter_answer_failed",
+				c.log.Debug("scatter_answer_failed",
 					"subject", subject, "error", err.Error())
 				return
 			}
-			if err := msg.Respond(reply); err != nil {
-				q.log.Debug("scatter_reply_failed",
+			if err := c.respond(msg, reply); err != nil {
+				c.log.Debug("scatter_reply_failed",
 					"subject", subject, "error", err.Error(),
 					"detail", "the asker's reply mailbox is gone, which is what "+
 						"a deadline that passed looks like from here")
 			}
 		}, nil) // a request dropped by the withdrawal holds nothing here
-		queue.LogDropped(q.log, subject, err)
+		queue.LogDropped(c.log, subject, err)
 	})
 	if err != nil {
 		retire()
-		return nil, fmt.Errorf("serve %s: %w", subject, q.brokerFailed(ctx, err))
+		return nil, fmt.Errorf("serve %s: %w", subject, c.failed(ctx, err))
 	}
 	// FLUSHED BEFORE RETURNING, for correctness: the subscription exists
 	// once its interest reaches the SERVER, so an asker on this server
@@ -112,24 +159,24 @@ func (q *Queue) Serve(ctx context.Context, subject string, answers int,
 	// of the interest over their routes later, so an asker connected
 	// elsewhere can miss this answerer for that moment ([queue.EventQueue]
 	// states it). No client flush closes that: it cannot see a peer hear.
-	if err := q.flush(ctx); err != nil {
+	if err := flush(ctx, c.nc); err != nil {
 		retire()
 		_ = sub.Unsubscribe()
 		return nil, fmt.Errorf("serve %s: register the subscription: %w", subject,
-			q.brokerFailed(ctx, err))
+			c.failed(ctx, err))
 	}
-	q.answer(subject, gate)
-	q.log.Debug("scatter_server_added", "subject", subject)
+	c.stands(subject, gate)
+	c.log.Debug("scatter_server_added", "subject", subject)
 
 	return func(ctx context.Context) error {
 		stopped.Store(true)
 		gate.Shut()
-		q.unanswer(subject, gate)
+		c.over(subject, gate)
 		var unsubErr error
 		// A SUBSCRIPTION ALREADY GONE IS NO FAILURE ([queue.Unsubscribe]):
 		// a second withdrawal finds nats.ErrBadSubscription, which Listen's
 		// withdrawal passes over too.
-		if err := sub.Unsubscribe(); err != nil && !q.isClosed() &&
+		if err := sub.Unsubscribe(); err != nil && !c.closed() &&
 			!errors.Is(err, nats.ErrBadSubscription) {
 			unsubErr = fmt.Errorf("stop serving %s: %w", subject, err)
 		}
@@ -140,7 +187,7 @@ func (q *Queue) Serve(ctx context.Context, subject string, answers int,
 			return errors.Join(unsubErr,
 				fmt.Errorf("stop serving %s: answers still in flight: %w", subject, err))
 		}
-		q.log.Debug("scatter_server_removed", "subject", subject)
+		c.log.Debug("scatter_server_removed", "subject", subject)
 		return unsubErr
 	}, nil
 }
@@ -187,7 +234,8 @@ func (q *Queue) Answering(subject string) (running, waiting int) {
 }
 
 // flushBudget bounds the round trip that confirms the broker holds what this
-// connection has sent, where the caller's context sets no shorter deadline.
+// connection has sent, or an asker its answer, where the caller's context sets no
+// shorter deadline.
 //
 // Ten seconds, the client's own Flush() default: on a live connection the
 // round trip is a PING and a PONG, and on a down one it ends when the
@@ -196,12 +244,12 @@ func (q *Queue) Answering(subject string) (running, waiting int) {
 // and cancellation end the wait too.
 const flushBudget = 10 * time.Second
 
-// flush waits for the broker to confirm what this connection has sent, for at
-// most [flushBudget] and never past ctx.
-func (q *Queue) flush(ctx context.Context) error {
+// flush waits for the broker to confirm what nc has sent, for at most
+// [flushBudget] and never past ctx.
+func flush(ctx context.Context, nc *nats.Conn) error {
 	ctx, cancel := context.WithTimeout(ctx, flushBudget)
 	defer cancel()
-	return q.nc.FlushWithContext(ctx)
+	return nc.FlushWithContext(ctx)
 }
 
 // answer runs one answerer, turning a panic into a failure to answer.
@@ -280,17 +328,26 @@ func (q *Queue) AskEach(ctx context.Context, subject string, request []byte, eac
 	// sent — when either may have been served. So collection runs as usual:
 	// what arrives before the deadline is the answer, and a spent deadline
 	// or a connection closed for good ends it at once.
-	if err := q.flush(ctx); err != nil {
+	if err := flush(ctx, q.nc); err != nil {
 		q.log.Debug("scatter_ask_unflushed", "subject", subject,
 			"error", q.brokerFailed(ctx, err).Error())
 	}
 
+	got := func(msg *nats.Msg) bool {
+		if msg.Reply != "" { // An answerer that waits to hear that it is here ([answerClient.respond]).
+			_ = msg.Respond(nil)
+		}
+		return each(msg.Data)
+	}
 	for {
 		msg, err := replies.NextMsgWithContext(ctx)
+		if errors.Is(err, nats.ErrNoResponders) {
+			return unserved(subject)
+		}
 		if err != nil {
 			break
 		}
-		if !each(msg.Data) {
+		if !got(msg) {
 			return nil
 		}
 	}
@@ -305,9 +362,20 @@ func (q *Queue) AskEach(ctx context.Context, subject string, request []byte, eac
 	here, _, _ := replies.Pending()
 	for range here {
 		msg, err := replies.NextMsg(0)
-		if err != nil || !each(msg.Data) {
+		if errors.Is(err, nats.ErrNoResponders) {
+			return unserved(subject)
+		}
+		if err != nil || !got(msg) {
 			break
 		}
 	}
 	return nil
 }
+
+// unserved is an ask the broker answered itself, having handed the request to nobody.
+//
+// THAT ANSWER COMES FROM THE ASKER'S OWN SERVER ALONE, and only where it passed the request to no
+// subscription, no route and no leaf link (nats-server v2.15.4, processInboundClientMsg): one that
+// passed it on says nothing, whatever became of it there. So a subscription the server hasn't heard
+// of yet is never one that got the request (jetstreamtest holds it to that across both).
+func unserved(subject string) error { return fmt.Errorf("ask %s: %w", subject, queue.ErrNobodyServes) }

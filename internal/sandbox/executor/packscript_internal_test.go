@@ -108,7 +108,7 @@ func TestNoPackOrSaveIsAnArgument(t *testing.T) {
 					commands = append(commands, e.Command)
 				}
 				scripts := packScripts(b, b.FakeSandbox)
-				if len(scripts) != 1 || !slices.Contains(commands, "sh -lc "+shellword.Quote(". "+shellword.Quote(scripts[0]))) {
+				if len(scripts) != 1 || !slices.Contains(commands, shellword.Login(". "+shellword.Quote(scripts[0]))) {
 					t.Fatalf("the box holds %d pack script(s), want one its login shell sourced (the pack answered %.300v)", len(scripts), err)
 				}
 				script, err := b.ReadFile(t.Context(), scripts[0])

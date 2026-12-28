@@ -19,25 +19,20 @@ func piCheckouts() checkoutSpec {
 }
 
 // checkoutHome is where a Pi run keeps its checkouts' instructions and
-// skills ([checkoutHome]): the agent directory's instruction file, the one of
-// [piInstructionNames] Pi loads there, the home's own held beside the run;
-// and a skills directory of the run's own, named with one more `--skill`
+// skills ([checkoutHome]): a file of the run's own its extension adds to Pi's
+// context files (pi_extension.mjs), so the agent directory's own is never
+// written; and a skills directory of the run's own, named with one more `--skill`
 // ([piScript]), each skill copied as `<repository>:<skill>`.
 func (Pi) checkoutHome(paths Paths) checkoutHome {
-	agents := make([]string, len(piInstructionNames))
-	for i, name := range piInstructionNames {
-		agents[i] = paths.PiAgentDir() + "/" + name
-	}
 	return checkoutHome{box: paths.Box, state: paths.PiCheckouts(), helper: paths.PiNoteHelper(), launch: paths.PiCheckoutLaunch(),
-		agents: agents, held: paths.PiHomeInstructions(), sections: paths.PiCheckoutSections(),
-		skills: paths.PiCheckoutSkills(), copied: paths.PiCheckoutSkillsCopied(), skillsOwn: true}
+		sections: paths.PiCheckoutSections(), skills: paths.PiCheckoutSkills(),
+		copied: paths.PiCheckoutSkillsCopied(), skillsOwn: true}
 }
 
 var _ homeKeeper = Pi{}
 
-// homeRestore puts the agent directory's own instruction file back where a
-// killed Pi run held it ([checkoutHome.restore]), run by the clear before every
-// run, whichever harness it runs.
+// homeRestore ends the checkout state a killed Pi run left ([checkoutHome.restore]),
+// run by the clear before every run, whichever harness it runs.
 func (p Pi) homeRestore(paths Paths) string { return p.checkoutHome(paths).restore() }
 
 // piNestedTimeout bounds one pi-nested firing, which the tool's result waits

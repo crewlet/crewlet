@@ -20,17 +20,8 @@ import (
 // real third-party app refuses to verify, with its settings page showing a
 // healthy hook. That is what the mapping is held to here.
 
-// gitLabFixtureSecret is whsec_ over standard base64 of a 32-byte key — the
-// only shape GitLab's API accepts, and so the only shape config validation
-// lets past.
-const gitLabFixtureSecret = "whsec_YS1maXh0dXJlLXNpZ25pbmcta2V5LW9mLTMyYnl0ZXM="
-
-// rotatedGitLabSecret is a second, equally real one: a rotation gives the hook
-// a new key, never a new shape.
-const rotatedGitLabSecret = "whsec_YS1yb3RhdGVkLXNpZ25pbmcta2V5LW9mLTMyYnl0ZXM="
-
 // servedYAML is a whole company on the third-party apps this build serves.
-var servedYAML = `
+const servedYAML = `
 name: Acme
 providers:
   sandbox: {fake: true}
@@ -38,10 +29,6 @@ providers:
     primary:
       model: claude-sonnet-5
 integrations:
-  gitlab:
-    enabled: true
-    url: https://gitlab.example.com
-    signing_secret: ` + gitLabFixtureSecret + `
   jira:
     url: https://jira.example.com
     token: t
@@ -50,9 +37,6 @@ integrations:
     url: https://wiki.example.com
     token: t
     webhook_secret: cf
-  github:
-    enabled: true
-    webhook_secret: gh
   forge_app_id: forge-app
 roles:
   - name: CEO
@@ -60,7 +44,7 @@ roles:
     llm: primary
     integrations:
       slack:
-        enabled: false
+        enabled: true
         bot_token: xoxb-1
         signing_secret: ceo-signing
   - name: CTO
@@ -68,9 +52,9 @@ roles:
     llm: primary
 `
 
-// gitLabOnlyYAML names one integration and leaves the others out, which is
-// what a company on a code host and no tracker yet actually looks like.
-var gitLabOnlyYAML = `
+// jiraOnlyYAML names one integration and leaves the others out, which is
+// what a company on a tracker and no wiki yet actually looks like.
+const jiraOnlyYAML = `
 name: Acme
 providers:
   sandbox: {fake: true}
@@ -78,10 +62,10 @@ providers:
     primary:
       model: claude-sonnet-5
 integrations:
-  gitlab:
-    enabled: true
-    url: https://gitlab.example.com
-    signing_secret: ` + gitLabFixtureSecret + `
+  jira:
+    url: https://jira.example.com
+    token: t
+    webhook_secret: jr
 roles:
   - name: CEO
     handle: ceo
@@ -98,10 +82,6 @@ providers:
     primary:
       model: claude-sonnet-5
 integrations:
-  gitlab:
-    enabled: true
-    url: https://gitlab.example.com
-    signing_secret: ${GL}
   jira:
     url: https://jira.example.com
     token: t
@@ -110,9 +90,6 @@ integrations:
     url: https://wiki.example.com
     token: t
     webhook_secret: ${CF}
-  github:
-    enabled: true
-    webhook_secret: ${GH}
   forge_app_id: ${FORGE}
 roles:
   - name: CEO
@@ -138,11 +115,9 @@ func TestSecretsComeFromTheEpoch(t *testing.T) {
 	served := secretsFor(t, servedYAML)
 
 	for _, tc := range []struct{ name, got, want string }{
-		{"gitlab", served.GitLab, gitLabFixtureSecret},
 		{"jira", served.Jira, "jr"},
 		{"confluence", served.Confluence, "cf"},
 		{"forge app id", served.ForgeAppID, "forge-app"},
-		{"github", served.GitHub, "gh"},
 	} {
 		if tc.got != tc.want {
 			t.Errorf("%s = %q, want %q", tc.name, tc.got, tc.want)
@@ -165,13 +140,12 @@ func TestAnIntegrationLeftOutIsNotHalfConfigured(t *testing.T) {
 	// An absent block is what turns an integration OFF, and the secret it
 	// would have carried must come back empty — that is what routes the
 	// endpoint to a 503 rather than to a check against "".
-	got := secretsFor(t, gitLabOnlyYAML)
-	if got.GitLab != gitLabFixtureSecret {
-		t.Fatalf("the one integration this config names lost its secret: %q", got.GitLab)
+	got := secretsFor(t, jiraOnlyYAML)
+	if got.Jira != "jr" {
+		t.Fatalf("the one integration this config names lost its secret: %q", got.Jira)
 	}
-	if got.GitHub != "" || got.Jira != "" ||
-		got.Confluence != "" || got.ForgeAppID != "" {
-		t.Errorf("a config naming only GitLab produced other integrations' "+
+	if got.Confluence != "" || got.ForgeAppID != "" {
+		t.Errorf("a config naming only Jira produced other integrations' "+
 			"secrets: %+v", got)
 	}
 	if got.Slack != nil {
@@ -210,7 +184,7 @@ func TestSecretsOfNothingIsEmptyRatherThanAPanic(t *testing.T) {
 	// Reached on a node mid-boot, and the answer must be "cannot verify"
 	// rather than a crash on the request path.
 	got := webhooks.SecretsOf(nil, nil, literal)
-	if got.GitHub != "" || got.Slack != nil || got.ForgeAppID != "" {
+	if got.Jira != "" || got.Slack != nil || got.ForgeAppID != "" {
 		t.Errorf("an empty epoch produced secrets: %+v", got)
 	}
 }
@@ -221,20 +195,16 @@ func TestARotatedSecretTakesEffectWithoutARestart(t *testing.T) {
 	// startup would keep rejecting deliveries signed with a rotated secret
 	// — a failure that looks exactly like an attack and clears only on
 	// restart.
-	//
-	// Measured on GitLab because GitLab is a route a running company can
-	// have a secret on at all: a third-party app this build does not serve has no
-	// config able to give it one, so nothing there is ever rotated.
 	e := newEdge(t)
-	body := []byte(`{"object_kind":"issue"}`)
+	body := []byte(`{"action":"opened"}`)
 
-	e.secrets.GitLab = rotatedGitLabSecret
-	if got := e.post(t, "/webhooks/gitlab", body,
-		gitlabDelivery(body, gitlabSecret, "msg_before_rotation", pinned)).Code; got != http.StatusUnauthorized {
+	e.secrets.Jira = "jr-rotated"
+	if got := e.post(t, "/webhooks/jira", body,
+		jiraDelivery(body, "jira-secret")).Code; got != http.StatusUnauthorized {
 		t.Errorf("the old secret still verifies: got %d", got)
 	}
-	if got := e.post(t, "/webhooks/gitlab", body,
-		gitlabDelivery(body, rotatedGitLabSecret, "msg_after_rotation", pinned)).Code; got != http.StatusOK {
+	if got := e.post(t, "/webhooks/jira", body,
+		jiraDelivery(body, "jr-rotated")).Code; got != http.StatusOK {
 		t.Errorf("the rotated secret does not verify: got %d", got)
 	}
 }
@@ -255,30 +225,10 @@ func TestVerifiableNamesWhatCouldActuallyAcceptADelivery(t *testing.T) {
 	}{
 		{"nothing configured", webhooks.Secrets{}, nil},
 		{
-			"a resolved gitlab key",
-			webhooks.Secrets{GitLab: "whsec_YS1maXh0dXJlLXNpZ25pbmcta2V5LW9mLTMyYnl0ZXM="},
-			[]string{"gitlab"},
-		},
-		{
-			// THE CASE THIS EXISTS FOR. Non-empty and useless: the
-			// reference reached the verifier verbatim, so a route with a
-			// "configured" secret refuses every delivery.
-			"gitlab holding an unresolved reference",
-			webhooks.Secrets{GitLab: "${GITLAB_SIGNING_SECRET}"},
-			nil,
-		},
-		{
-			// GitLab signs with the DECODED 32 bytes. A value that is not
-			// one cannot be the key for any delivery, however non-empty.
-			"gitlab holding a key the third-party app could not have produced",
-			webhooks.Secrets{GitLab: "whsec_c2hvcnQ="},
-			nil,
-		},
-		{
 			"the surfaces whose secret is any non-empty string",
-			webhooks.Secrets{GitHub: "gh", Jira: "jr", Confluence: "cf", ForgeAppID: "forge",
+			webhooks.Secrets{Jira: "jr", Confluence: "cf", ForgeAppID: "forge",
 				ForgeSites: map[string]string{"jira": "c1"}},
-			[]string{"confluence", "forge", "github", "jira"},
+			[]string{"confluence", "forge", "jira"},
 		},
 		{
 			// Mutation: list forge on its app id alone and this goes red.
@@ -305,33 +255,10 @@ func TestVerifiableNamesWhatCouldActuallyAcceptADelivery(t *testing.T) {
 		},
 		{
 			// And a map of seats that all hold an unresolved reference
-			// verifies nothing, exactly as an unresolved GitLab key does.
+			// verifies nothing, exactly as an unresolved one does.
 			"slack seats whose secrets did not resolve",
 			webhooks.Secrets{Slack: map[string]string{"ceo": "", "cto": ""}},
 			nil,
-		},
-		{
-			// GITHUB IS PER SEAT TOO, and a company can hold nothing but
-			// per-agent apps: one app per agent is the only way an agent
-			// acts as itself, and such a company never configures an
-			// organization-wide one. Answering on the org secret alone
-			// told it every delivery was refused.
-			"one github seat whose app secret resolved",
-			webhooks.Secrets{GitHubSeat: map[string]string{"sre-lead": "s"}},
-			[]string{"github"},
-		},
-		{
-			"github seats whose secrets did not resolve",
-			webhooks.Secrets{GitHubSeat: map[string]string{"sre-lead": ""}},
-			nil,
-		},
-		{
-			// COUNTED ONCE when both are set, because the question is
-			// whether this surface could accept a delivery, not how many
-			// credentials it has.
-			"both a github org secret and a seat's own",
-			webhooks.Secrets{GitHub: "gh", GitHubSeat: map[string]string{"sre-lead": "s"}},
-			[]string{"github"},
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -352,13 +279,12 @@ func literal(value string) string { return value }
 //
 // Secrets are references in the config, resolved at construction. A consumer
 // that did not resolve would verify against the literal string
-// "${GITLAB_SIGNING_SECRET}", refusing every delivery, and a config field the
+// "${JIRA_WEBHOOK_SECRET}", refusing every delivery, and a config field the
 // dashboard renders is no secret: a forged delivery would verify against a
 // string an attacker could read.
 func TestEveryVerifierGetsAResolvedSecret(t *testing.T) {
 	t.Parallel()
 	values := map[string]string{
-		"${GL}": "gl-value", "${GH}": "gh-value",
 		"${JR}": "jr-value", "${CF}": "cf-value", "${FORGE}": "forge-value",
 		"${SLACK_CEO}": "slack-value",
 	}
@@ -379,9 +305,8 @@ func TestEveryVerifierGetsAResolvedSecret(t *testing.T) {
 
 	got := webhooks.SecretsOf(company, organization, resolve)
 	for label, value := range map[string]string{
-		"gitlab": got.GitLab, "confluence": got.Confluence,
-		"jira": got.Jira, "forge app id": got.ForgeAppID,
-		"github": got.GitHub,
+		"confluence": got.Confluence, "jira": got.Jira,
+		"forge app id": got.ForgeAppID,
 	} {
 		if strings.Contains(value, "${") {
 			t.Errorf("%s verifies against the reference %q, not its value", label, value)
@@ -402,109 +327,8 @@ func TestWithoutAResolverNothingVerifies(t *testing.T) {
 		t.Fatalf("parse: %v", err)
 	}
 	got := webhooks.SecretsOf(company, nil, nil)
-	if got.GitLab != "" || got.Jira != "" || got.ForgeAppID != "" ||
-		got.Confluence != "" || got.GitHub != "" {
+	if got.Jira != "" || got.ForgeAppID != "" ||
+		got.Confluence != "" {
 		t.Errorf("secrets appeared with nothing to resolve them: %+v", got)
-	}
-}
-
-// seatAppsYAML is a company whose agents act as themselves on GitHub: one app
-// per agent, each with the signing secret GitHub generated for it, and no
-// organization-wide app at all. It is what the per-agent flow builds.
-const seatAppsYAML = `
-name: Acme
-providers:
-  sandbox: {fake: true}
-  llm:
-    primary:
-      model: claude-sonnet-5
-roles:
-  - name: SRE Lead
-    handle: sre-lead
-    llm: primary
-    code: {access: full_access}
-    integrations:
-      github:
-        enabled: false
-        app_id: 41
-        app_slug: acme-sre-lead
-        installation_id: 7
-        private_key: pem
-        webhook_secret: sre-hook
-  - name: Reviewer
-    handle: reviewer
-    llm: primary
-    code: {access: review}
-    integrations:
-      github:
-        enabled: false
-        app_id: 42
-        app_slug: acme-reviewer
-  - name: Jane Founder
-    handle: founder
-    kind: human
-    contact:
-      github_login: jane
-`
-
-// AN AGENT'S APP SIGNS WITH ITS OWN SECRET, and nothing else could have.
-//
-// GitHub generates a signing secret per app, at conversion time, and returns
-// it once. So a delivery from an agent's app carries a signature over that
-// app's secret, not the organization's, which belongs to a different app or
-// to no app at all in a company like this one. Verified against the
-// organization's, every delivery from every agent was refused with a 503
-// while GitHub's own hook page reported the app healthy.
-func TestAnAgentsAppContributesItsOwnWebhookSecret(t *testing.T) {
-	t.Parallel()
-	s := secretsFor(t, seatAppsYAML)
-
-	if got := s.GitHubSeat["sre-lead"]; got != "sre-hook" {
-		t.Errorf("the seat's own webhook secret is %q, want the app's own", got)
-	}
-	// A HALF-BUILT APP CONTRIBUTES NOTHING, and that is the honest answer:
-	// this seat's app exists but was never converted here, so there is no
-	// secret to check a delivery against and the route must refuse rather
-	// than reach for somebody else's.
-	if secret, listed := s.GitHubSeat["reviewer"]; listed {
-		t.Errorf("a seat with no webhook secret is on the map as %q", secret)
-	}
-	// A HUMAN SEAT HOLDS NO APP. Nothing wakes a person's seat, so a route
-	// keyed on one could only ever be a dead end.
-	if _, listed := s.GitHubSeat["founder"]; listed {
-		t.Error("a human seat contributed a GitHub webhook secret")
-	}
-	// AND THE ORGANIZATION HAS NONE, which is the whole point of the
-	// fixture: this company never configured an org-wide app.
-	if s.GitHub != "" {
-		t.Errorf("the organization secret is %q, and this company has no org app", s.GitHub)
-	}
-	if got := strings.Join(s.Verifiable(), ","); !strings.Contains(got, "github") {
-		t.Errorf("Verifiable() = %v, and a delivery to sre-lead would be accepted", got)
-	}
-}
-
-// THE SEAT'S SECRET IS PREFERRED, AND THE ORGANIZATION'S IS THE FALLBACK.
-//
-// Two deployments address the same path. An agent's own app signs with the
-// secret above. A single organization app pointed at one seat has only the
-// organization's, and it is the only credential its deliveries can carry, so
-// a seat holding none must fall through rather than refuse.
-func TestTheGitHubRouteVerifiesAgainstTheAppThatSigned(t *testing.T) {
-	t.Parallel()
-	s := webhooks.Secrets{GitHub: "org", GitHubSeat: map[string]string{"sre-lead": "seat"}}
-	for _, tc := range []struct{ handle, want string }{
-		{"sre-lead", "seat"},
-		{"reviewer", "org"},
-		{"", "org"},
-	} {
-		if got := webhooks.GitHubSecretForTest(s, tc.handle); got != tc.want {
-			t.Errorf("a delivery to %q verifies against %q, want %q", tc.handle, got, tc.want)
-		}
-	}
-	// NOTHING TO VERIFY WITH IS NOT A REASON TO ACCEPT. With neither
-	// credential the answer is empty, which the route reads as 503.
-	if got := webhooks.GitHubSecretForTest(webhooks.Secrets{}, "sre-lead"); got != "" {
-		t.Errorf("a route with no credential returned %q", got)
 	}
 }

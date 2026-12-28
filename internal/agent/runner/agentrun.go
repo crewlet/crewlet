@@ -71,6 +71,10 @@ type Launched struct {
 	// nothing, whose notes are the turn's still.
 	LaunchID string
 
+	// Fence is the seat's lease the job was launched under
+	// ([sandbox.LaunchResult.Fence]).
+	Fence sandbox.Fence
+
 	// BridgeFrom is the last call the run's record held when the job's
 	// session over the bridge opened — the round's calls before it, which
 	// the job numbers its own after — recorded on the parked state
@@ -136,6 +140,18 @@ type AgentRunRequest struct {
 	// says it was delivered there where the job started. None of them is
 	// among Notes.
 	Retold []string
+
+	// ToldAgain is every read the turn carries that no session is known to hold,
+	// its own having restarted past it (steer.Reading.Restarted), and that no
+	// launch has told again yet, a note's or a wake's item's, by id: every brief
+	// the launch may hand tells each, so its write notes this launch on the read
+	// (sandbox.NoteRead.ToldSince) and no later one tells it for that again.
+	ToldAgain []string
+
+	// Wakes is the record's item of every meet's message no step read, by id
+	// ([HeldWake.Item]): EVERY BRIEF THE LAUNCH MAY HAND ITS RUN TELLS EACH, so the
+	// launch records each read by the job it opens.
+	Wakes []string
 
 	// Surface is what the run may call, bridged; see the package rule
 	// above.
@@ -408,12 +424,12 @@ type SessionContinuation struct {
 	// it made again over its home; Restored for its home restored into a new
 	// box, "" where the log names no sealed box ([BaseBasis.Sealed]). A new
 	// box's, where another turn took it first, is Taken; its home gone, Gone;
-	// its seal unread, Unsealed; the restores busy past the wait, Unrestored;
-	// no longer fitting, Mismatch; its storage mounted by no node in time,
+	// its seal unread, Unsealed; no longer fitting, Mismatch; its storage mounted by no node in time,
 	// Unreachable; naming no setup record to bring its shared memory back to,
-	// SetupUnknown; kept by another node, Elsewhere ([BaseBasis.KeptOn]).
-	Brief, Replaced, Taken, Elsewhere, Recreated, Restored, Gone, Unsealed, Unrestored, Mismatch,
-	Unreachable, SetupUnknown string
+	// SetupUnknown; given up after its launches failed, Unstartable; kept by
+	// another node, Elsewhere ([BaseBasis.KeptOn]).
+	Brief, Replaced, Taken, Elsewhere, Recreated, Restored, Gone, Unsealed, Mismatch,
+	Unreachable, SetupUnknown, Unstartable string
 
 	// Told is what Brief and Replaced told of the round the launch carries
 	// on, which is the same for both: the reads they counted without listing
@@ -593,6 +609,11 @@ type SessionBasis struct {
 	// nothing, on a basis that continues no kept capture of the turn's.
 	WentOn     bool
 	CapturedAt time.Time
+
+	// OwnCalls is the tools of the harness's own whose calls were under way as
+	// the capture ends (sandbox.SessionCapture.OwnCalls), told where it was cut
+	// off ([prompts.CutOffIn]).
+	OwnCalls []string
 
 	// Home is where the session was last worked: absolute paths in its
 	// transcript are under it.
@@ -860,15 +881,12 @@ func (r *Runner) executeAsAgentRun(ctx context.Context, round int, notes string,
 	// The submission tool is on the surface because it is how the executor
 	// says what it did. The harness calls it over the bridge, and the value it
 	// captures here is NEVER READ: every collection, in this process or
-	// another, replays submit_work from the run's durable bridged-call log
-	// into a fresh decoder ([Runner.resumeAgentRun]). What this tool decides
-	// is only what the run is told, and whether the log records the call as
-	// failed, which the replay skips.
+	// another, reads submit_work off the run's durable bridged-call log
+	// ([replaySubmission]). What this tool decides is what the run is told, and
+	// whether the log records the call as failed, which the collection skips.
 	var surface *tools.Surface
-	submit := structured.NewContext(SubmitWorkTool, submitWorkDescription, workSchema,
-		typedPickup(r.cfg.Reply, r.pickupAnswer, keptWhole(makingWork(r.cfg.Reply,
-			func() []ledger.Call { return turn.Record(history, calls(surface)) },
-			func() turn.Surface { return describe(surface) }))))
+	submit := r.liveWork(func() []ledger.Call { return turn.Record(history, calls(surface)) },
+		func() turn.Surface { return describe(surface) })
 
 	// THE NOTES THIS BRIEF IS THE FIRST TO READ, after every one the turn
 	// read before — and the launch's from here: handed back on every way out
@@ -1002,6 +1020,8 @@ func (r *Runner) executeAsAgentRun(ctx context.Context, round int, notes string,
 		RefusedFor: briefs.fresh.refusedUnder,
 		Notes:      fresh,
 		Retold:     r.retold(),
+		ToldAgain:  r.toldAgain(),
+		Wakes:      r.itemsTold(),
 		// A SEND-BACK'S READ, the collection's this segment made, whose round
 		// its opening carries the unread calls of into the new one; none on a
 		// turn's first launch.
@@ -1037,7 +1057,7 @@ func (r *Runner) executeAsAgentRun(ctx context.Context, round int, notes string,
 	}
 	r.steerBriefed(ctx, round, launched.LaunchID, fresh)
 
-	r.recordAgentSuspension(round, surface, history, began, time.Since(began), handed, launched.BridgeFrom,
+	r.recordAgentSuspension(round, surface, history, began, time.Since(began), handed, launched,
 		decided.skills(), beside.through)
 	return turn.Work{Calls: calls(surface), Suspended: true}, describe(surface), nil
 }
@@ -1081,18 +1101,17 @@ func (r *Runner) continueAgentRun(ctx context.Context, history []ledger.Iteratio
 	snapshot := r.seatSnapshot()
 	var surface *tools.Surface
 	// A SUBMISSION CITES THE CARRIED RUN'S CALLS TOO: the relaunched run is
-	// the same round, and the collection judges its submission against
-	// every call the round made ([Runner.resumeAgentRun]) — so the check it
-	// gets as it submits reads them as well, its record's dropped middle
-	// included, or a delivery made before the question, or before the loss,
-	// would be refused here and accepted there.
-	submit := structured.NewContext(SubmitWorkTool, submitWorkDescription, workSchema,
-		typedPickup(r.cfg.Reply, r.pickupAnswer, keptWhole(makingWork(r.cfg.Reply,
-			func() []ledger.Call {
-				carried := append(slices.Clone(logged), ledger.Called(elided)...)
-				return turn.Record(history, append(carried, calls(surface)...))
-			},
-			func() turn.Surface { return describe(surface) }))))
+	// the same round, and the turn's check judges what it submits against
+	// every call the round made ([turn.Check]) — so the check it gets as it
+	// submits reads them as well, its record's dropped middle included, or a
+	// delivery made before the question, or before the loss, would be refused
+	// here and accepted there.
+	submit := r.liveWork(
+		func() []ledger.Call {
+			carried := append(slices.Clone(logged), ledger.Called(elided)...)
+			return turn.Record(history, append(carried, calls(surface)...))
+		},
+		func() turn.Surface { return describe(surface) })
 	// THE TURN'S CALL LOG STARTS FROM WHAT THE TURN ALREADY CALLED, the
 	// carried run's calls included, as the surface is rebuilt and so BEFORE
 	// the launch: the relaunched run's bridged calls are admitted against
@@ -1151,7 +1170,8 @@ func (r *Runner) continueAgentRun(ctx context.Context, history []ledger.Iteratio
 	// not known to have ended its own run, after every note the turn has
 	// read, which such a copy may lack ([Runner.inPlaceNotes]): a copy whose
 	// harness ended its own run holds every note it read, and its brief's,
-	// but a read its record marks unanswered or restarted.
+	// but a read its record marks unanswered, or restarted and told by no
+	// launch since.
 	fresh := r.steerBrief(ctx)
 	system, user := r.executorPrompt(ctx, "", history, built, fresh)
 	// ITS TOOL SKILLS HANDED AGAIN, as every launch hands them: the box's
@@ -1344,6 +1364,8 @@ func (r *Runner) continueAgentRun(ctx context.Context, history []ledger.Iteratio
 		RefusedFor: briefs.fresh.refusedUnder,
 		Notes:      fresh,
 		Retold:     r.retold(),
+		ToldAgain:  r.toldAgain(),
+		Wakes:      r.itemsTold(),
 		Continue: &Continuation{
 			SessionID: inPlaceSession, Brief: continued,
 			SignInReplaced:    isRotated(carry),
@@ -1416,7 +1438,7 @@ func (r *Runner) continueAgentRun(ctx context.Context, history []ledger.Iteratio
 		launchedAt = began
 	}
 	r.recordAgentSuspension(state.Round, surface, history, launchedAt,
-		time.Duration(state.LaunchMS)*time.Millisecond+time.Since(began), handed, launched.BridgeFrom,
+		time.Duration(state.LaunchMS)*time.Millisecond+time.Since(began), handed, launched,
 		decided.skills(), beside.through)
 	// THE ROUND'S CALLS SO FAR, the run's before it asked or was cut off:
 	// they happened and stay on the round's record, as an EARLIER ATTEMPT's
@@ -1431,7 +1453,7 @@ func (r *Runner) continueAgentRun(ctx context.Context, history []ledger.Iteratio
 // skills the launch armed the run's guard with as it decided
 // ([launchDecided.skills]).
 func (r *Runner) recordAgentSuspension(round int, surface *tools.Surface, history []ledger.Iteration,
-	began time.Time, launched time.Duration, handed HandedSkills, bridgeFrom int, armed []string,
+	began time.Time, took time.Duration, handed HandedSkills, job Launched, armed []string,
 	endedThrough int64,
 ) {
 	state := execstate.State{
@@ -1448,7 +1470,7 @@ func (r *Runner) recordAgentSuspension(round int, surface *tools.Surface, histor
 		// job's copy in its box continued after its harness was cut off, or
 		// a capture of it saved before the load.
 		LoadedSkills: armed,
-		BridgeFrom:   bridgeFrom,
+		BridgeFrom:   job.BridgeFrom,
 		// THE NAMES ITS HARNESS WAS HANDED ITS SKILLS UNDER, which every
 		// later opening of its bridge reads a reported load by, and every
 		// rebuild of its guard names a refusal by (handedskills.go).
@@ -1457,7 +1479,7 @@ func (r *Runner) recordAgentSuspension(round int, surface *tools.Surface, histor
 		// THE LAUNCH'S HALF OF THE PHASE, and where it began, for the
 		// record the collection publishes. See [execstate.State.LaunchMS]
 		// and [execstate.State.LaunchedAt].
-		LaunchMS:   int(launched / time.Millisecond),
+		LaunchMS:   int(took / time.Millisecond),
 		LaunchedAt: began.UTC(),
 		// AND THE SEAT'S ENDED TURNS ITS BRIEF TOLD, for the next brief to
 		// begin after. See [execstate.State.EndedThrough].
@@ -1477,7 +1499,7 @@ func (r *Runner) recordAgentSuspension(round int, surface *tools.Surface, histor
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	r.suspension = &Suspension{State: state}
+	r.suspension = &Suspension{State: state, LaunchID: job.LaunchID, Fence: job.Fence}
 }
 
 // ReopenAgentRun rebuilds the tool surface an executor run's box is still
@@ -1498,15 +1520,14 @@ func (r *Runner) ReopenAgentRun(ctx context.Context, state execstate.State,
 
 	snapshot := r.seatSnapshot()
 	var surface *tools.Surface
-	// THE SUBMISSION IT CAPTURES IS NEVER READ: every collection replays
-	// submit_work from the durable log ([Runner.resumeAgentRun]), which skips a
-	// call recorded as failed.
-	submit := structured.NewContext(SubmitWorkTool, submitWorkDescription, workSchema,
-		typedPickup(r.cfg.Reply, r.pickupAnswer, keptWhole(makingWork(r.cfg.Reply,
-			func() []ledger.Call {
-				return turn.Record(history, append(slices.Clone(called), calls(surface)...))
-			},
-			func() turn.Surface { return describe(surface) }))))
+	// THE SUBMISSION IT CAPTURES IS NEVER READ: every collection reads
+	// submit_work off the durable log ([replaySubmission]), which skips a call
+	// recorded as failed.
+	submit := r.liveWork(
+		func() []ledger.Call {
+			return turn.Record(history, append(slices.Clone(called), calls(surface)...))
+		},
+		func() turn.Surface { return describe(surface) })
 
 	// UNFINISHED CALLS ([Resume.Unfinished]) count by identity: one still
 	// running on the node it left is a call made, and a different call made
@@ -1635,10 +1656,10 @@ func thawed(f execstate.Frozen) (prefetch.Blocks, dispatched) {
 // THE RUN'S OWN TOOL CALLS ARE THE RECORD, replayed from the bridge's durable
 // log, not the surface: the resuming process may not be the launching one, so
 // its surface ([Runner.rebuiltSurface]) has served no call. The submission is
-// in that log too; replaying submit_work through a fresh tool recovers the
-// declared outcome. An absent submission is NOT a value: a run that stopped
-// silent is rescued as incomplete and judged on its record, never given a
-// delivery inferred from its closing prose.
+// in that log too, and is read off it as the run made it ([replaySubmission]).
+// An absent submission is NOT a value: a run that stopped silent is rescued as
+// incomplete and judged on its record, never given a delivery inferred from its
+// closing prose.
 //
 // `history` is the closed rounds ([turn.Record]); `bridged` the run's calls in
 // admission order ([inAdmissionOrder]).
@@ -1654,35 +1675,21 @@ func (r *Runner) resumeAgentRun(ctx context.Context, history []ledger.Iteration,
 	// types.ExecutorCollected. See types.AgentPhaseCompleted.
 	began := time.Now()
 	snapshot := r.seatSnapshot()
-	logged := bridgedLedger(bridged)
 	elided := r.cfg.Resume.Elided
 	unfinished := inAdmissionOrder(r.cfg.Resume.Unfinished)
 
-	// THE REPLAY'S DECODER IS NOT HELD TO WHAT THE LOG KEEPS WHOLE
-	// ([keptWhole]), NOR DOES IT REFUSE A NO_ACTION AFTER AN ACT
-	// ([makingWork]): the submission is already made. One a build before
-	// that bound recorded whole is replayed as it stands, and a no_action
-	// the run made before it acted is collected as the run's own account,
-	// which [turn.Check] corrects from the same record.
-	var surface *tools.Surface
-	submit := structured.NewContext(SubmitWorkTool, submitWorkDescription, workSchema,
-		typedPickup(r.cfg.Reply, r.pickupAnswer, decodeWork(r.cfg.Reply,
-			func() []ledger.Call {
-				return turn.Record(history, append(slices.Clone(logged), ledger.Called(elided)...))
-			},
-			func() turn.Surface { return describe(surface) })))
-
 	// THE SURFACE THE RUN LEFT, which the round's record states as what the
-	// run held ([Runner.finishWork]); and the turn's call log, which starts
-	// from what the turn already called.
-	built, err := r.rebuiltSurface(state, snapshot, submit, history,
+	// run held ([Runner.finishWork]), its submission tool among it, which
+	// nothing calls here; and the turn's call log, which starts from what the
+	// turn already called.
+	submit := structured.New(SubmitWorkTool, submitWorkDescription, workSchema, readWork)
+	surface, err := r.rebuiltSurface(state, snapshot, submit, history,
 		roundCalls{of: state.Round, bridged: bridged, unfinished: unfinished, elided: elided})
 	if err != nil {
 		return turn.Work{}, turn.Surface{}, err
 	}
-	surface = built
 
-	replaySubmission(ctx, submit, sinceAnswer(bridged, r.cfg.Resume.Answered))
+	payload, submitted := replaySubmission(ctx, submit, state.Round, sinceAnswer(bridged, r.cfg.Resume.Answered))
 
 	// THE ROUND'S RECORD LISTS ITS CALLS WHOSE OUTCOME IS UNKNOWN after its
 	// calls ([Resume.Unfinished]): the reviewer reads them, and the turn's
@@ -1700,10 +1707,11 @@ func (r *Runner) resumeAgentRun(ctx context.Context, history []ledger.Iteration,
 	res.StartedAt = began.UTC()
 	res.Elapsed = time.Duration(state.LaunchMS)*time.Millisecond + time.Since(began)
 	work, described := r.finishWork(ctx, state.Round, work{
-		submit:  submit,
-		res:     res,
-		surface: surface,
-		run:     run,
+		payload:   payload,
+		submitted: submitted,
+		res:       res,
+		surface:   surface,
+		run:       run,
 	})
 	// The RUN's calls, not this process's surface's — see the doc above —
 	// and every one an EARLIER ATTEMPT's ([turn.Work.Inherited]): the run
@@ -1865,39 +1873,42 @@ func inAdmissionOrder(bridged []BridgedCall) []BridgedCall {
 	return out
 }
 
-// replaySubmission feeds the run's own submit_work call back through a fresh
-// submission tool, so the outcome the harness declared is the one reported.
-// LAST WRITE WINS: a second call is a correction, so calls replay in admission
-// order ([sinceAnswer]'s). A call the decoder rejects is skipped: a malformed
-// submission is the "said nothing" case the rescue path is for.
+// replaySubmission is the report a run made, read off its record by what it says
+// alone ([readWork]), and whether it made one this build reads whole. THE NEWEST
+// SUCCESSFUL CALL ONLY, in admission order ([sinceAnswer]'s): a second call is a
+// correction, so an older one never stands in for it.
 //
-// A SUBMISSION THE RECORD DID NOT KEEP WHOLE IS NEVER REPLAYED, and where it is
-// the newest, nothing is (rescued as incomplete): its marker would read as the
-// whole summary, and an older submission would report a corrected outcome. The
-// log keeps the newest successful one whole (sandbox's MaxSubmissionArgsBytes)
-// and the live tool refuses one past that ([keptWhole]), so this is a run
-// whose own spelling slipped past what the log holds.
-func replaySubmission(ctx context.Context, submit *structured.Tool[workPayload], bridged []BridgedCall) {
-	newest := -1
-	for i, call := range bridged {
-		if call.Name == SubmitWorkTool && !call.Failed {
-			newest = i
-		}
-	}
-	if newest >= 0 && bridged[newest].ArgsBytes > 0 {
-		log.WarnContext(ctx, "agent_run_submission_not_kept", "seq", bridged[newest].Seq,
-			"args_bytes", bridged[newest].ArgsBytes,
-			"detail", "the run's newest submission is not on its record whole, so it is not replayed "+
-				"and the round is collected as one that submitted nothing")
-		return
-	}
-	for _, call := range bridged {
-		if call.Name != SubmitWorkTool || call.Failed || call.ArgsBytes > 0 {
+// NEVER HELD TO WHAT THE TURN OWES: the live tool held it to that and took it
+// ([Runner.liveWork]), and a message the run read since, still unanswered, is
+// [turn.Check]'s and [turn.OverrideDone]'s to find.
+//
+// ONE IT CANNOT REPORT IS LOGGED: one not kept whole leaves nothing, for its
+// marker would read as the whole summary, and one this build cannot read, a
+// later build's shape, leaves the words it can ([wordsOf]).
+func replaySubmission(ctx context.Context, submit tools.Callable, round int, bridged []BridgedCall,
+) (_ workPayload, submitted bool) {
+	for _, call := range slices.Backward(bridged) {
+		if call.Name != SubmitWorkTool || call.Failed {
 			continue
 		}
-		if _, _, err := tools.Invoke(ctx, tools.Invocation{Name: SubmitWorkTool, Tool: submit,
-			Args: tools.ArgsOf(submit, false, call.Args), Where: "replay"}); err != nil {
-			log.WarnContext(ctx, "agent_run_submission_replay_failed", "error", err.Error())
+		if call.ArgsBytes > 0 {
+			log.WarnContext(ctx, "agent_run_submission_not_kept", "round", round, "seq", call.Seq,
+				"args_bytes", call.ArgsBytes,
+				"detail", "the run's newest submission is not on its record whole, so the round is "+
+					"collected as one that submitted nothing")
+			return workPayload{}, false
 		}
+		args := tools.ArgsOf(submit, false, call.Args).Map()
+		w, err := readWork(args)
+		if err != nil {
+			log.WarnContext(ctx, "agent_run_submission_unreadable", "round", round, "seq", call.Seq,
+				"error", err.Error(),
+				"detail", "this build cannot read the submission the run made, so the round is collected "+
+					"as incomplete, with what the submission says that this build can read")
+			return wordsOf(args), false
+		}
+		return w, true
 	}
+	log.WarnContext(ctx, "work_never_submitted", "round", round)
+	return workPayload{}, false
 }

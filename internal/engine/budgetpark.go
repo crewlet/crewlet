@@ -32,7 +32,7 @@ import (
 // [parkSpec.hold].
 //
 // TWO STOPS, EACH WITH ITS OWN OWNER. The quiesce a deferral makes is the seat
-// host's ([Dispatcher.NoteDeferred]): the next lease renew resumes the
+// host's (internal/seat): the next lease renew resumes the
 // attachment. The HOLD is the park's and keeps that attachment from being handed
 // anything. Releasing lifts the hold and never the quiesce: an Unquiesce from
 // here could resume a consumer the seat host stopped because it cannot prove it

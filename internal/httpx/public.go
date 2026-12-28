@@ -6,23 +6,27 @@ import (
 	"net"
 	"net/netip"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
+	"unicode/utf8"
+
+	"golang.org/x/net/idna"
 )
 
-// notGlobal4 are the IPv4 blocks no address on the public internet is in.
-//
-// They are IANA's IPv4 Special-Purpose Address Registry, held whole
+// notGlobal4 are the IPv4 blocks no address on the public internet is in: IANA's
+// IPv4 Special-Purpose Address Registry, held whole
 // (TestEveryReservedRangeIsNotPublic copies it row by row), plus 192.88.99.0/24
 // (retired 6to4 relay anycast, which delivers to the IPv4 address a 6to4
-// packet carries) and multicast, which IANA keeps elsewhere.
+// packet carries), multicast, which IANA keeps elsewhere, and [cloudInside],
+// which IANA knows as ordinary public addresses.
 //
 // 192.0.0.0/24 is refused whole though 192.0.0.9 and .10 are globally
 // reachable: anycast services (PCP, TURN), never a host a dial means to reach.
 //
 // IPv4 is a list of what is reserved, IPv6 a list of what is allocated
 // ([global6]), because IPv4 has no unallocated remainder.
-var notGlobal4 = []netip.Prefix{
+var notGlobal4 = slices.Concat(cloudInside, []netip.Prefix{
 	netip.MustParsePrefix("0.0.0.0/8"),       // "this network" (RFC 791); 0.0.0.0 is in it
 	netip.MustParsePrefix("10.0.0.0/8"),      // private use (RFC 1918)
 	netip.MustParsePrefix("100.64.0.0/10"),   // shared address space, carrier-grade NAT (RFC 6598)
@@ -38,6 +42,25 @@ var notGlobal4 = []netip.Prefix{
 	netip.MustParsePrefix("203.0.113.0/24"),  // documentation (RFC 5737)
 	netip.MustParsePrefix("224.0.0.0/4"),     // multicast (RFC 5771)
 	netip.MustParsePrefix("240.0.0.0/4"),     // reserved (RFC 1112); 255.255.255.255 is in it
+})
+
+// cloudInside are blocks a cloud numbered its inside from though a registry
+// lists them as public: what answers there answers the cloud's own machines
+// alone. Each row names the vendor's own page. NOT A COMPLETE LIST: the pages
+// read for it (2026-12-25) were Microsoft's, IBM's, Google's, Oracle's,
+// Alibaba's and Hetzner's.
+//
+// Google's 199.36.153.4/30 and .8/30, which only its own network routes, are no
+// row: a network may point the ordinary names of Google's public APIs at them,
+// and nothing else answers there.
+var cloudInside = []netip.Prefix{
+	// Azure's platform, under every machine of it:
+	// learn.microsoft.com/azure/virtual-network/what-is-ip-address-168-63-129-16
+	netip.MustParsePrefix("168.63.129.16/32"),
+	// IBM Cloud's service network and service endpoints, on its private network:
+	// cloud.ibm.com/docs/vpc?topic=vpc-service-endpoints-for-vpc
+	netip.MustParsePrefix("161.26.0.0/16"),
+	netip.MustParsePrefix("166.8.0.0/14"),
 }
 
 // global6 is global unicast, the one block IANA allocates IPv6 unicast
@@ -96,6 +119,10 @@ type Rule struct {
 	asked bool
 	nat64 []netip.Prefix
 	err   error
+
+	// own answers the blocks this machine is reached in, asked at each verdict
+	// that would be public; nil in a rule that does not ask ([NewOffHostRule]).
+	own func() ([]netip.Prefix, error)
 }
 
 // NewRule returns the public-address rule on the network r resolves on. r
@@ -104,6 +131,54 @@ type Rule struct {
 // discoverNAT64 says how). It asks r nothing until an address needs it.
 func NewRule(r Resolver) *Rule {
 	return &Rule{resolver: r}
+}
+
+// NewOffHostRule is [NewRule] for an address a MODEL picks, which refuses this
+// machine's own public addresses too: a connection to one never leaves the
+// machine, so it goes round the firewall in front of it and finds whatever
+// listens on every interface. A caller that asks about this very address, as a
+// check of the company's own site does, takes [NewRule]. The refusal wraps
+// [ErrNotPublic] and says which it is.
+func NewOffHostRule(r Resolver) *Rule {
+	return &Rule{resolver: r, own: ownBlocks}
+}
+
+// interfaceAddrs is net's, a variable for this package's test, whose machine has
+// no public address of its own.
+var interfaceAddrs = net.InterfaceAddrs
+
+// ownBlocks is each address of this machine's interfaces, an IPv6 one with the
+// prefix it is on: its neighbours there are reached without passing the
+// router's firewall. NOT SO FOR IPv4, where a provider may put a whole public
+// /20 of strangers on one link.
+func ownBlocks() ([]netip.Prefix, error) {
+	held, err := interfaceAddrs()
+	if err != nil {
+		return nil, err
+	}
+	return blocksOf(held), nil
+}
+
+// blocksOf is [ownBlocks] of the addresses held.
+func blocksOf(held []net.Addr) []netip.Prefix {
+	var out []netip.Prefix
+	for _, a := range held {
+		on, ok := a.(*net.IPNet)
+		if !ok {
+			continue
+		}
+		ip, ok := netip.AddrFromSlice(on.IP)
+		if !ok {
+			continue
+		}
+		ip = ip.Unmap()
+		bits, _ := on.Mask.Size()
+		if ip.Is4() {
+			bits = ip.BitLen()
+		}
+		out = append(out, netip.PrefixFrom(ip, bits).Masked())
+	}
+	return out
 }
 
 // Public reports whether ip is public on the rule's network, or the failure
@@ -118,6 +193,22 @@ func NewRule(r Resolver) *Rule {
 // ControlContext, of the address each connection is made to, so a resolver
 // answering twice cannot slip between judgment and dial.
 func (r *Rule) Public(ctx context.Context, ip netip.Addr) (bool, error) {
+	ok, err := r.onInternet(ctx, ip)
+	if !ok || err != nil || r.own == nil {
+		return ok, err
+	}
+	own, err := r.own()
+	if err != nil {
+		return false, fmt.Errorf("%w: %s, until this machine's own addresses can be listed: %w", ErrUnjudged, ip, err)
+	}
+	if inAny(own, ip.Unmap()) {
+		return false, fmt.Errorf("%w: %s is this machine's own, or beside it on its network", ErrNotPublic, ip)
+	}
+	return true, nil
+}
+
+// onInternet is [Rule.Public] of the address alone, whoever's it is.
+func (r *Rule) onInternet(ctx context.Context, ip netip.Addr) (bool, error) {
 	if r == nil || r.resolver == nil {
 		return false, nil
 	}
@@ -126,9 +217,9 @@ func (r *Rule) Public(ctx context.Context, ip netip.Addr) (bool, error) {
 	}
 	nat64, err := r.named(ctx)
 	if err != nil {
-		return false, fmt.Errorf("httpx: %s cannot be judged until the resolver answers an AAAA lookup of %s, "+
+		return false, fmt.Errorf("%w: %s, until the resolver answers an AAAA lookup of %s, "+
 			"even with no record: it names the NAT64 prefixes this network translates through (RFC 7050): %w",
-			ip, ipv4onlyArpa, err)
+			ErrUnjudged, ip, ipv4onlyArpa, err)
 	}
 	return public(ip, nat64), nil
 }
@@ -238,6 +329,20 @@ func ServerAddress(ip netip.Addr) bool {
 		!ip.IsLinkLocalUnicast() && !ip.IsLinkLocalMulticast() && !ip.IsMulticast()
 }
 
+// metadata are the addresses a cloud answers a machine's metadata, its
+// credentials among it, at: link-local, and AWS's and Google's in IPv6
+// (docs.aws.amazon.com/AWSEC2/latest/UserGuide/instancedata-data-retrieval.html,
+// cloud.google.com/compute/docs/metadata/querying-metadata).
+var metadata = []netip.Prefix{
+	netip.MustParsePrefix("169.254.0.0/16"),
+	netip.MustParsePrefix("fe80::/10"),
+	netip.MustParsePrefix("fd00:ec2::/32"),
+	netip.MustParsePrefix("fd20:ce::254/128"),
+}
+
+// Metadata reports whether ip is one a cloud may answer a machine's metadata at.
+func Metadata(ip netip.Addr) bool { return inAny(metadata, ip.Unmap().WithZone("")) }
+
 // allowlisted reports whether ip is in global unicast and outside every block
 // there that is not on the internet ([notGlobal6]): the allowlist an IPv6
 // address no NAT64 prefix holds is judged by.
@@ -275,4 +380,67 @@ func LoopbackHost(host string) bool {
 func LoopbackURL(raw string) bool {
 	u, err := url.Parse(strings.TrimSpace(raw))
 	return err == nil && u.Host != "" && LoopbackHost(u.Hostname())
+}
+
+// JudgeWritten refuses host, what a proxy would be asked for, where it is an
+// address, in any spelling, and not public on the rule's network: with
+// [ErrNotPublic], or with the failure that kept it from being judged. A name is
+// the proxy's to resolve and passes (ADR-0072); what is neither, and `localhost`
+// or a name under it, is refused.
+func (r *Rule) JudgeWritten(ctx context.Context, host string) error {
+	return judgeWritten(ctx, host, r.Public)
+}
+
+// judgeWritten is [Rule.JudgeWritten] under the judgement public. WHAT IS NO
+// ADDRESS PASSES ONLY AS A NAME: an address in a spelling netip does not read is
+// refused unread, and so is a host no resolver could be asked for, since a proxy
+// may take one for its own machine (ADR-0072).
+func judgeWritten(ctx context.Context, host string, public judgement) error {
+	ip, err := netip.ParseAddr(host)
+	if err != nil {
+		// As the transport spells it, which writes a digit outside ASCII as one.
+		ascii, unreadable := asciiHost(host)
+		name := strings.TrimRight(ascii, ".")
+		if ip, err = netip.ParseAddr(name); err != nil {
+			if unreadable != nil || !isName(name) || LoopbackHost(name) || endsInNumber(name) {
+				return fmt.Errorf("%w: %q is no name of a host there", ErrNotPublic, host)
+			}
+			return nil
+		}
+	}
+	ok, err := public(ctx, ip)
+	if err == nil && !ok {
+		err = fmt.Errorf("%w: %s", ErrNotPublic, ip)
+	}
+	return err
+}
+
+// spelled converts a host outside ASCII as a lookup does, but for the rule that a
+// name holds no underscore, which names in use break.
+var spelled = idna.New(idna.MapForLookup(), idna.BidiRule(), idna.StrictDomainName(false))
+
+// asciiHost is host in ASCII, or the failure to write it so.
+func asciiHost(host string) (string, error) {
+	if strings.IndexFunc(host, func(r rune) bool { return r >= utf8.RuneSelf }) < 0 {
+		return host, nil
+	}
+	return spelled.ToASCII(host)
+}
+
+// isName reports whether host holds what a name does and nothing else.
+func isName(host string) bool {
+	return host != "" && strings.IndexFunc(host, func(r rune) bool {
+		return r != '-' && r != '_' && r != '.' && (r < '0' || r > '9') && (r < 'a' || r > 'z') && (r < 'A' || r > 'Z')
+	}) < 0
+}
+
+// endsInNumber reports whether host's last label is a number, decimal or
+// hexadecimal, which no name's is: the URL Standard's test of an IPv4 address.
+func endsInNumber(host string) bool {
+	last := strings.ToLower(host[strings.LastIndex(host, ".")+1:])
+	digits := "0123456789"
+	if hex, ok := strings.CutPrefix(last, "0x"); ok {
+		last, digits = hex+"0", digits+"abcdef"
+	}
+	return last != "" && strings.Trim(last, digits) == ""
 }

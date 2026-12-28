@@ -15,6 +15,7 @@ import (
 	"github.com/crewlet/crewlet/internal/redact"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/sandbox/executor"
+	"github.com/crewlet/crewlet/internal/statelog/metrics"
 )
 
 // A turn's next launch continues a session (internal/sandbox's restore.go has
@@ -232,6 +233,8 @@ func (l *agentLauncher) probeSession(ctx context.Context) (runner.SessionBasis, 
 		// the run continuing it is told the session ends where it was saved,
 		// not where its job stopped.
 		WentOn: !captured.Final, CapturedAt: captured.At,
+		// AND THE CALLS OF ITS OWN TOOLS IT WAS CUT OFF IN, which no log names.
+		OwnCalls: slices.Clone(captured.OwnCalls),
 		// WHAT THE CAPTURE ITSELF CARRIED AND ITS HARNESS PUT ITS NEXT REQUEST
 		// AT, the kept path's floor, and the same of the job's copy in its
 		// box, the in-place path's.
@@ -281,8 +284,10 @@ func (l *agentLauncher) SessionHoldings(ctx context.Context, basis runner.Sessio
 
 	holdings, err := l.sessionHoldings(ctx, basis, ask)
 	if err != nil {
+		unread, reason := sandbox.HoldingsUnreadOf(err)
+		l.holdingsRead(basis.Harness, unread, reason)
 		log.InfoContext(ctx, "executor_session_holdings_unread", "seat", l.seat.Handle(),
-			"turn_id", l.turn.RunID, "detail", err.Error(),
+			"turn_id", l.turn.RunID, "counted", string(unread), "reason", reason, "detail", err.Error(),
 			"outcome", "the relaunch is told every call after its save point")
 		return sandbox.SessionHoldings{}
 	}
@@ -301,6 +306,11 @@ func (l *agentLauncher) SessionHoldings(ctx context.Context, basis runner.Sessio
 			unreported = append(unreported, under)
 		}
 	}
+	outcome := sandbox.HoldingsPart
+	if held == asked {
+		outcome = sandbox.HoldingsHeld
+	}
+	l.holdingsRead(basis.Harness, outcome, "")
 	log.InfoContext(ctx, "executor_session_holdings_read", "seat", l.seat.Handle(), "turn_id", l.turn.RunID,
 		"asked", asked, "held", held, "told", asked-held, "unreported", len(unreported), "writer", ask.Resumer,
 		"compacted", holdings.Compacted, "outcome", readOutcome(held, len(unreported)))
@@ -311,6 +321,16 @@ func (l *agentLauncher) SessionHoldings(ctx context.Context, basis runner.Sessio
 			"turn_id", l.turn.RunID, "agent", agent, "detail", holdings.Subagents[agent].Why)
 	}
 	return holdings
+}
+
+// holdingsRead counts one reading of a session harness wrote, by what it
+// answered of the calls it was asked about, and by reason where it has one.
+func (l *agentLauncher) holdingsRead(harness string, outcome sandbox.HoldingsOutcome, reason string) {
+	counted := metrics.Attrs{"harness": harness, "outcome": string(outcome)}
+	if reason != "" {
+		counted["reason"] = reason
+	}
+	l.engine.metrics.Add(metrics.ExecutorSessionHoldings, 1, counted)
 }
 
 // readOutcome is what follows a reading that held held of the asked calls and
@@ -550,6 +570,9 @@ func (e *Engine) relaunchCompany(turn string) *Company {
 type boxesLeft interface {
 	KeptBoxOf(ctx context.Context, turn, keptOn string) (sandbox.KeptBox, bool, error)
 	SealedBoxOf(ctx context.Context, handle, turn string) (executorkeep.BoxArchiveRow, bool, error)
+	// WhileAsking runs ask of another node until the launch is over, which the error says;
+	// ask is handed how long the launch's turn has waited for held boxes.
+	WhileAsking(ctx context.Context, ask func(context.Context, *sandbox.HeldWait)) error
 }
 
 // seatBoxesLeft is the coordinator's boxes left as one seat's launch reads them.
@@ -560,6 +583,10 @@ type seatBoxesLeft struct {
 
 func (s seatBoxesLeft) KeptBoxOf(ctx context.Context, turn, keptOn string) (sandbox.KeptBox, bool, error) {
 	return s.Coordinator.KeptBoxOf(ctx, turn, keptOn, s.by)
+}
+
+func (s seatBoxesLeft) WhileAsking(ctx context.Context, ask func(context.Context, *sandbox.HeldWait)) error {
+	return s.Coordinator.WhileAsking(ctx, s.by, ask)
 }
 
 // boxesLeft is coordinator's boxes left as this launch reads them, over the
@@ -580,14 +607,15 @@ func (l *agentLauncher) boxesLeft(coordinator *sandbox.Coordinator, manager *san
 		}
 	}
 	return seatBoxesLeft{coordinator, sandbox.HomeReader{Cells: append(ready, sitting...),
-		Fence: l.fence, Draining: l.draining()}}
+		Fence: l.fence, Draining: l.draining(), Held: l.held}}
 }
 
 // keptBoxBasis is basis with the box its conversation's last turn left, where
 // this node keeps it for the launch to take ([sandbox.Coordinator.KeptBoxOf]),
 // else where the executor log names it sealed to move
 // ([sandbox.Coordinator.SealedBoxOf]), else where its keeper, asked, seals it
-// to move here ([boxMover]): the lead for that box is written only then. One
+// to move here ([boxMover]): the lead for that box is written only then, and
+// one kept elsewhere is looked for only within its age. One
 // this turn's own earlier launch took is its to take back. A box another turn
 // took, or one gone, is said lost, for the leads the launch picks by why, and
 // so is one whose record cannot be read where no sealed box stands in for it:
@@ -612,52 +640,113 @@ func keptBoxBasis(ctx context.Context, coordinator boxesLeft, mover boxMover, as
 		base.Box = &runner.KeptBoxBasis{Removed: kept.Removed, RemovedMore: kept.RemovedMore}
 	case found:
 		base.BoxLost = true
+	case mover.boxPastAge(base.EndedAt):
+		log.InfoContext(ctx, "executor_box_past_age", "turn_id", asker.turn, "base_turn", base.Turn, "node",
+			base.KeptOn, "detail", "the box is past the age one is continued in, so the turn starts in a new box")
+		base.Unmoved = executorkeep.BoxAged
 	default:
-		sealed, named, err := coordinator.SealedBoxOf(ctx, asker.handle, base.Turn)
-		if err != nil {
-			log.WarnContext(ctx, "executor_sealed_box_unread", "turn", base.Turn, "error", err.Error(),
-				"detail", "the launch starts in a new box")
-			break
-		}
-		if !named {
-			moved := mover.moveKept(ctx, keptAsk{keptOn: base.KeptOn, baseTurn: base.Turn, asker: asker})
-			if moved == (movedBox{}) {
-				break
-			}
-			sealed, base.Unmoved = movedRow(ctx, coordinator, asker.handle, base.Turn, moved)
-			if base.Unmoved != "" {
-				break
-			}
-		}
-		base.Sealed, base.BoxLost, base.HomeUnread = &sealed, false, nil
+		base = boxFromElsewhere(ctx, coordinator, mover, asker, base)
 	}
 	basis.Base = &base
 	return basis
 }
 
+// boxFromElsewhere is base with the box the executor log names sealed, or its keeper seals. FOR
+// A TURN THAT MUST START ([boxAsker.mustStart]) what does not answer is asked again for as long
+// as the turn may wait for a box; then it starts in a new one, told so.
+func boxFromElsewhere(ctx context.Context, coordinator boxesLeft, mover boxMover, asker boxAsker,
+	base runner.BaseBasis) runner.BaseBasis {
+
+	if !asker.mustStart {
+		return askedElsewhere(ctx, coordinator, mover, asker, base)
+	}
+	var got runner.BaseBasis
+	answered := false
+	over := coordinator.WhileAsking(ctx, func(waiting context.Context, held *sandbox.HeldWait) {
+		answered = held.Until(waiting, func() bool {
+			got = askedElsewhere(ctx, coordinator, mover, asker, base)
+			return got.HomeUnread == nil || !got.HomeUnread.Sealed
+		})
+	})
+	if answered {
+		return got
+	}
+	if over != nil {
+		errors.As(over, &got.HomeUnread)
+		return got
+	}
+	log.WarnContext(ctx, "executor_box_unanswered", "turn_id", asker.turn, "base_turn", base.Turn, "node",
+		base.KeptOn, "error", got.HomeUnread.Error(), "detail", "the turn's messages cannot wait for its box, so it "+
+			"starts in a new one")
+	got.HomeUnread, got.Unmoved = nil, executorkeep.BoxUnanswered
+	return got
+}
+
+// askedElsewhere is one try of [boxFromElsewhere].
+func askedElsewhere(ctx context.Context, coordinator boxesLeft, mover boxMover, asker boxAsker,
+	base runner.BaseBasis) runner.BaseBasis {
+
+	sealed, named, err := coordinator.SealedBoxOf(ctx, asker.handle, base.Turn)
+	if err != nil {
+		log.WarnContext(ctx, "executor_sealed_box_unread", "turn", base.Turn, "error", err.Error(),
+			"detail", "the turn waits, and the box is asked for later")
+		base.BoxLost, base.HomeUnread = true, &sandbox.HomeUnread{Sealed: true, Err: err}
+		return base
+	}
+	if !named {
+		var moved movedBox
+		over := coordinator.WhileAsking(ctx, func(ctx context.Context, held *sandbox.HeldWait) {
+			moved = mover.moveKept(ctx, keptAsk{keptOn: base.KeptOn, baseTurn: base.Turn,
+				asker: asker, held: held})
+		})
+		if over != nil && moved.object == "" {
+			base.BoxLost = true
+			errors.As(over, &base.HomeUnread)
+			return base
+		}
+		if moved.unread != nil {
+			base.BoxLost, base.HomeUnread = true, &sandbox.HomeUnread{Sealed: true, Err: moved.unread}
+			return base
+		}
+		if moved.object == "" && moved.loss == "" {
+			return base
+		}
+		sealed, base.Unmoved, err = movedRow(ctx, coordinator, asker.handle, base.Turn, moved)
+		if err != nil {
+			base.BoxLost, base.HomeUnread = true, &sandbox.HomeUnread{Sealed: true, Err: err}
+			return base
+		}
+		if base.Unmoved != "" {
+			return base
+		}
+	}
+	base.Sealed, base.BoxLost, base.HomeUnread = &sealed, false, nil
+	return base
+}
+
 // movedRow is the sealed box the keeper's answer names, read at
 // `linearizable` after the answer ([boxArchives.Read]), so it holds the name
 // the keeper waited for; restored only where the row names the answer's
-// object. Else why the launch starts in a new box.
+// object. Else why the launch starts in a new box, or the read's own error.
 func movedRow(ctx context.Context, coordinator boxesLeft, handle, turn string,
-	moved movedBox) (executorkeep.BoxArchiveRow, executorkeep.BoxLoss) {
+	moved movedBox) (executorkeep.BoxArchiveRow, executorkeep.BoxLoss, error) {
 
 	if moved.loss != "" {
-		return executorkeep.BoxArchiveRow{}, moved.loss
+		return executorkeep.BoxArchiveRow{}, moved.loss, nil
 	}
 	row, named, err := coordinator.SealedBoxOf(ctx, handle, turn)
 	switch {
 	case err != nil:
 		log.WarnContext(ctx, "executor_sealed_box_unread", "turn", turn, "error", err.Error(),
-			"detail", "its keeper sealed it, and the launch starts in a new box")
-		return executorkeep.BoxArchiveRow{}, executorkeep.BoxFailed
+			"detail", "its keeper sealed it; the turn waits, and the box is asked for later")
+		return executorkeep.BoxArchiveRow{}, "", err
 	case !named || row.Object.Key.String() != moved.object:
 		log.WarnContext(ctx, "executor_sealed_box_unnamed", "turn", turn, "object", moved.object,
 			"detail", "the log does not name the object its keeper answered with, so the launch "+
 				"starts in a new box")
-		return executorkeep.BoxArchiveRow{}, executorkeep.BoxArchiveMissing
+		return executorkeep.BoxArchiveRow{}, executorkeep.BoxArchiveMissing, nil
 	}
-	return row, ""
+	return row, "", nil
 }
 
 // sandboxSession is the session a launch continues in the sandbox layer's
@@ -676,9 +765,10 @@ func sandboxSession(s *runner.SessionContinuation) *sandbox.SessionContinuation 
 		return nil
 	case s.Basis.ContinuesBase():
 		return &sandbox.SessionContinuation{Base: true, Brief: s.Brief, Replaced: s.Replaced, Taken: s.Taken,
-			Elsewhere: s.Elsewhere, Gone: s.Gone, Unsealed: s.Unsealed, Unrestored: s.Unrestored,
+			Elsewhere: s.Elsewhere, Gone: s.Gone, Unsealed: s.Unsealed,
 			Mismatch: s.Mismatch, Unreachable: s.Unreachable, SetupUnknown: s.SetupUnknown,
-			Recreated: s.Recreated, Restored: s.Restored, Told: s.Told, Handover: s.Handover,
+			Unstartable: s.Unstartable,
+			Recreated:   s.Recreated, Restored: s.Restored, Told: s.Told, Handover: s.Handover,
 			Sealed: s.Basis.Base.Sealed, Unmoved: s.Basis.Base.Unmoved, HomeUnread: s.Basis.Base.HomeUnread}
 	case !s.Basis.Continues():
 		return nil

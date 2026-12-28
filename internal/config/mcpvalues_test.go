@@ -97,8 +97,8 @@ func TestAValueIsRefusedWhereNoValueBelongs(t *testing.T) {
     roles:
       - {name: Bot, handle: bot}
 `)
-	cfg.MCPServers = append(cfg.MCPServers, MCPServer{Name: "github", Transport: TransportHTTP,
-		URL: "https://api.githubcopilot.com/mcp/", Shared: org.Off()})
+	cfg.MCPServers = append(cfg.MCPServers, MCPServer{Name: "slack", Transport: TransportStdio,
+		Command: "slack-mcp-server", Shared: org.Off()})
 	for _, c := range []struct {
 		server, seat, key string
 		want              error
@@ -108,7 +108,7 @@ func TestAValueIsRefusedWhereNoValueBelongs(t *testing.T) {
 		{"tracker", "nobody", "TOKEN", ErrMCPValueNoSeat},
 		{"tracker", "lead", "TOKEN", ErrMCPValueNoSeat},
 		{"tracker", "bot", "TOKEN", ErrMCPValueNotGranted},
-		{"github", "", "authorization", ErrMCPValueBound},
+		{"slack", "", "SLACK_MCP_XOXB_TOKEN", ErrMCPValueBound},
 		{"linear", "", "Bad Key", ErrMCPValueKey},
 		{"linear", "", "", ErrMCPValueKey},
 		{"linear", "", strings.Repeat("K", secrets.MaxNameBytes), ErrMCPValueVariableLong},

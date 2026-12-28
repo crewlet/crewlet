@@ -6,6 +6,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/incarnation"
 )
@@ -146,16 +148,55 @@ func TestARelaunchKeepsTheWakesItsJobReadAndRemovesTheRest(t *testing.T) {
 	served.Served = "job-1"
 	late := RunNote{ID: "call:job-1:1", For: "job-1", LateCall: &LateCall{Round: "job-1"}}
 	notes := []RunNote{read, served, unread, late}
-	if got := idsOf(unreadWakes(notes)); !slices.Equal(got, []string{"w-served", "w-unread"}) {
+	if got := idsOf(unreadWakes(notes, PendingRun{})); !slices.Equal(got, []string{"w-served", "w-unread"}) {
 		t.Errorf("the job's end reports %v, want the wakes it never read", got)
 	}
 	steer := RunSteer{Notes: notes, Reads: 1}
-	openNotes(&steer, PendingRun{}, "job-2", incarnation.Instant{At: at, Clock: rigClock})
+	openNotes(&steer, PendingRun{}, "job-2", 2, incarnation.Instant{At: at, Clock: rigClock})
 	if got := idsOf(steer.Notes); !slices.Equal(got, []string{"w-read"}) {
 		t.Errorf("the next job's record holds %v, want the read wake alone", got)
 	}
 	if steer.Notes[0].IsFor("job-2") {
 		t.Error("the read wake is handed to the next job")
+	}
+}
+
+// THE WRITE THAT OPENS A JOB READS THE MEETS' MESSAGES ITS BRIEF TELLS: each unread one
+// it names, served or not, at a served one's own place among the reads, and no other
+// wake, though named: an ordinary one's delivery still runs as a turn of its own.
+//
+// Mutation: read whatever wake the brief names, or place a served one last, and this goes red.
+func TestTheOpeningReadsTheMeetsMessagesItsBriefTells(t *testing.T) {
+	t.Parallel()
+	at := time.Date(2026, 11, 20, 9, 0, 0, 0, time.UTC)
+	item := func(id string, meet bool) RunNote {
+		return RunNote{ID: id, For: "job-1", Wake: &WakeItem{Meet: meet, Wakes: []SealedWake{{ID: id}}}}
+	}
+	read, served := item("m-read", true), item("m-served", true)
+	read.Read = &NoteRead{At: at, Order: 3, Boundary: "step", Launch: "job-1"}
+	served.Served, served.Place = "job-1", 2
+	notes := []RunNote{read, served, item("m-unread", true), item("m-untold", true), item("w-named", false)}
+	told := func(ids ...string) (out []RunNote) {
+		for _, id := range ids {
+			out = append(out, RunNote{ID: id, Read: &NoteRead{Phase: "execute", Iteration: 2, Round: 1, Boundary: "brief"}})
+		}
+		return out
+	}
+	opening := PendingRun{BriefWakes: told("m-read", "m-served", "m-unread", "w-named", "m-gone")}
+	if got := idsOf(unreadWakes(notes, opening)); !slices.Equal(got, []string{"m-untold", "w-named"}) {
+		t.Errorf("the opening reports %v taken off, want the wakes its brief tells not", got)
+	}
+	steer := RunSteer{Notes: notes, Reads: 3}
+	openNotes(&steer, opening, "job-2", 2, incarnation.Instant{At: at.Add(time.Hour), Clock: rigClock})
+	if got := idsOf(steer.Notes); !slices.Equal(got, []string{"m-read", "m-served", "m-unread"}) || steer.Reads != 4 {
+		t.Fatalf("the record holds %v after %d reads", got, steer.Reads)
+	}
+	for i, want := range []NoteRead{{Launch: "job-1", Order: 3, Boundary: "step"},
+		{Launch: "job-2", Order: 2, Boundary: "brief", Iteration: 2}, {Launch: "job-2", Order: 4, Boundary: "brief", Iteration: 2}} {
+		if got := steer.Notes[i].Read; got.Launch != want.Launch || got.Order != want.Order || got.Boundary != want.Boundary ||
+			got.Iteration != want.Iteration {
+			t.Errorf("%s is read %+v, want %+v", steer.Notes[i].ID, got, want)
+		}
 	}
 }
 
@@ -178,6 +219,12 @@ func TestARunKeepsAWakeUntilItHandsItBack(t *testing.T) {
 		if got := run.KeepsWake(id); got != want {
 			t.Errorf("KeepsWake(%s) = %v, want %v", id, got, want)
 		}
+	}
+	kept, back, meant := uuid.New(), uuid.New(), PendingRun{}
+	meant.Steer.Notes = []RunNote{{ID: "n-1"}, {ID: "wake:job-1:x", Wake: &WakeItem{Wakes: []SealedWake{
+		{ID: kept.String()}, {ID: back.String(), HandedBack: &WakeHandBack{At: at, Launch: "job-1"}}, {ID: "w-3"}}}}}
+	if got := meant.keptWakes(); !slices.Equal(got, []uuid.UUID{kept}) {
+		t.Errorf("the deliveries it keeps are %v, want %s alone", got, kept)
 	}
 	if !run.HoldsWake("w-2") {
 		t.Error("the record no longer says it held the wake the run handed back")

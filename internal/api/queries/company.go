@@ -12,7 +12,6 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/crewlet/crewlet/internal/appleads"
-	"github.com/crewlet/crewlet/internal/appstoreconnect"
 	"github.com/crewlet/crewlet/internal/metaads"
 
 	"github.com/crewlet/crewlet/internal/authz"
@@ -22,6 +21,8 @@ import (
 	"github.com/crewlet/crewlet/internal/growth"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/integration"
+	"github.com/crewlet/crewlet/internal/module"
+	"github.com/crewlet/crewlet/internal/module/connection"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/schedule"
 	"github.com/crewlet/crewlet/internal/store"
@@ -147,6 +148,13 @@ func (s Sources) integrations(ctx context.Context, _ Params) (any, error) {
 		held["forge"] = reason
 	}
 
+	// THE INSTALLED MODULES AND THE CONNECTIONS TO THEM, nil for one whose
+	// package this node has not read, which it lists by name alone.
+	modules := map[string]*connection.Connection{}
+	for _, name := range connection.Names(company) {
+		modules[name], _ = connection.Of(company, name)
+	}
+
 	out := []map[string]any{}
 	// WHAT THE ROLL-UP READS, one per row, built from the same values the
 	// row carries so the tool's state and the row it names cannot disagree.
@@ -177,9 +185,19 @@ func (s Sources) integrations(ctx context.Context, _ Params) (any, error) {
 		// `/webhooks/<kind>` would advertise a path webhooks.go does not
 		// register for an operator to check their settings page against.
 		// See [integration.Kind.Ingests].
+		// A connection's module says itself what it takes.
+		inbound, sources := "", deliversAs(kind)
+		if c, installed := modules[kind]; installed {
+			sources = nil
+			if c != nil && c.Module.Webhook != nil {
+				inbound, sources = cmp.Or(c.Inbound(""), c.Inbound("{handle}")), []string{kind}
+			}
+		} else if integration.Kind(kind).Ingests() {
+			inbound = inboundPath(kind)
+		}
 		row["inbound_path"] = nil
-		if integration.Kind(kind).Ingests() {
-			row["inbound_path"] = inboundPath(kind)
+		if inbound != "" {
+			row["inbound_path"] = inbound
 		}
 		// Rendered as a relative time, so an absent one has to be absent
 		// rather than the zero instant — which would print as 1970.
@@ -194,7 +212,7 @@ func (s Sources) integrations(ctx context.Context, _ Params) (any, error) {
 			row["last_at"] = nil
 		}
 		var routes, secretUsable, endpointCurrent *bool
-		if sources := deliversAs(kind); known && len(sources) > 0 {
+		if known && len(sources) > 0 {
 			routes = boolPtr(slices.ContainsFunc(sources, func(source string) bool {
 				return slices.Contains(routed, source)
 			}))
@@ -293,26 +311,6 @@ func (s Sources) integrations(ctx context.Context, _ Params) (any, error) {
 	if in.Slack != nil {
 		add("slack", true, boolPtr(seatSecrets(company, roster, "slack") > 0), nil)
 	}
-	// GitHub, on the same terms as Slack and for the same reason: the org
-	// block is what turns the surface on, and a company whose agents each
-	// have their own app still needs one — [Engine.reconcileGitHub] retires
-	// the parser on `cfg == nil || !cfg.Enabled`, so without it the seats'
-	// apps deliver to a route that verifies them and routes them nowhere.
-	//
-	// The clause this was widened for — a company holding nothing but
-	// per-agent apps, which had no GitHub row at all while its agents were
-	// receiving deliveries — is answered by [seatSecrets] instead, which
-	// counts a seat app only where the org block enables the surface it
-	// arrives on. Widened here as well, the row outlived a disconnect that
-	// removed every installation, and the card sat on Paused.
-	if in.GitHub != nil {
-		add("github", in.GitHub.Enabled,
-			boolPtr(seatSecrets(company, roster, "github") > 0 || in.GitHub.WebhookSecret != ""), nil)
-	}
-	if in.GitLab != nil {
-		add("gitlab", in.GitLab.Enabled, boolPtr(in.GitLab.SigningSecret != ""),
-			map[string]any{"url": in.GitLab.URL})
-	}
 	if in.Jira != nil {
 		add("jira", true, boolPtr(in.Jira.WebhookSecret != ""),
 			map[string]any{"url": in.Jira.BaseURL()})
@@ -330,70 +328,8 @@ func (s Sources) integrations(ctx context.Context, _ Params) (any, error) {
 				"cloud_path": "/webhooks/confluence/{event}",
 			})
 	}
-	if in.Datadog != nil {
-		// The one row whose secret is not a signing key, and the detail
-		// says so rather than leaving a reader to assume the header is
-		// verified like every other surface's. route_to is reported
-		// because it is where an alert naming no owner goes, which is
-		// the single most consequential thing about this integration
-		// that is invisible from the traffic counts beside it.
-		add("datadog", in.Datadog.Enabled, boolPtr(in.Datadog.WebhookToken != ""),
-			map[string]any{
-				"handle_tag": in.Datadog.HandleTagOrDefault(),
-				"route_to":   in.Datadog.RouteTo,
-			})
-	}
-	if in.Cloudflare != nil {
-		// PROVISIONING ALONE, like the organization below: nothing arrives
-		// from Cloudflare in this build, so there is no delivery secret.
-		detail := map[string]any{}
-		if p := in.Cloudflare.Provisioning; p != nil {
-			detail["account_id"], detail["zones"] = p.AccountID, p.Zones
-		}
-		add("cloudflare", in.Cloudflare.Enabled, nil, detail)
-	}
-	if in.Scaleway != nil {
-		// PROVISIONING ALONE, like Cloudflare's: nothing arrives from
-		// Scaleway, so there is no delivery secret. The organization is
-		// what the row names.
-		var org string
-		if in.Scaleway.Provisioning != nil {
-			org = in.Scaleway.Provisioning.OrganizationID
-		}
-		add("scaleway", in.Scaleway.Enabled, nil, map[string]any{"organization_id": org})
-	}
-	if in.Expo != nil {
-		// PROVISIONING ONLY, like atlassian below: the provisioner token
-		// creates agents' robots and no delivery arrives, so there is no
-		// delivery secret to report. The account is what the row names.
-		var account string
-		if in.Expo.Provisioning != nil {
-			account = in.Expo.Provisioning.AccountName
-		}
-		add("expo", in.Expo.Enabled, nil, map[string]any{"account_name": account})
-	}
-	if in.DigitalOcean != nil {
-		// PROVISIONING ONLY, like expo above: a person pastes each agent's
-		// token, which the engine checks and seals, and no delivery arrives,
-		// so there is no delivery secret to report. The team is what the row
-		// names, as written in the document.
-		var team string
-		if in.DigitalOcean.Provisioning != nil {
-			team = in.DigitalOcean.Provisioning.Team
-		}
-		add("digitalocean", in.DigitalOcean.Enabled, nil, map[string]any{"team": team})
-	}
-	if in.AWS != nil {
-		// NOTHING INBOUND: the row names the stack, by its short name and
-		// home Region, which every name in the account carries.
-		var slug, region string
-		if in.AWS.Provisioning != nil {
-			slug, region = in.AWS.Provisioning.Slug, in.AWS.Provisioning.HomeRegion
-		}
-		add("aws", in.AWS.Enabled, nil, map[string]any{"slug": slug, "home_region": region})
-	}
 	if in.GoogleCloud.Started() {
-		// PROVISIONING ALONE, like Expo's: nothing arrives from Google, so
+		// PROVISIONING ALONE: nothing arrives from Google, so
 		// there is no delivery secret. The identity project, which holds
 		// every agent's account, is what the row names.
 		var project string
@@ -420,25 +356,21 @@ func (s Sources) integrations(ctx context.Context, _ Params) (any, error) {
 		add("meta_ads", m.Enabled, nil, map[string]any{"app_id": m.AppID, "business_id": m.BusinessID,
 			"tokens": tokens, "ad_accounts": len(m.AdAccounts), "permissions": metaads.Catalog().Permissions})
 	}
-	if a := in.AppStoreConnect; a != nil {
-		// THE TEAMS AND THE ROLES: each connection's issuer, the apps this node
-		// last read an agent's key list (never asked of Apple here), and what
-		// each Apple role allows.
-		var held appstoreconnect.Reach
-		if s.AppStoreConnectReach != nil {
-			held = s.AppStoreConnectReach()
-		}
-		add("app_store_connect", a.Enabled, nil, map[string]any{
-			"connections": appstoreconnect.Connections(a, held),
-			"roles":       appstoreconnect.Catalog().RoleOffers()})
-	}
 	if a := in.AppleAds; a != nil {
 		// THE API USERS AND THE ROLES, never a key: each connection's client ID
-		// and organization, and what each Apple Ads role allows.
-		var users []map[string]any
+		// and what each Apple Ads role allows. The company's list of ad accounts
+		// names no connection, so only a lone one is said to reach it; any other
+		// is open, reaching what its sign-in reaches.
+		accounts := []growth.Account{}
+		if len(a.Connections) == 1 {
+			for _, id := range a.AdAccounts {
+				accounts = append(accounts, growth.Account{Kind: "apple_ads", ID: id})
+			}
+		}
+		users := make([]growth.Connection, 0, len(a.Connections))
 		for _, id := range a.ConnectionIDs() {
-			c := a.Connections[id]
-			users = append(users, map[string]any{"id": id, "identity": c.ClientID, "org_id": c.OrgID})
+			users = append(users, growth.Connection{ID: id, Identity: a.Connections[id].ClientID,
+				RolesHeld: []string{}, Accounts: accounts, Open: len(accounts) == 0})
 		}
 		add("apple_ads", a.Enabled, nil, map[string]any{"connections": users, "ad_accounts": len(a.AdAccounts),
 			"roles": appleads.Catalog().RoleOffers()})
@@ -519,6 +451,28 @@ func (s Sources) integrations(ctx context.Context, _ Params) (any, error) {
 		// whole configuration and there is no separate credential.
 		add("forge", true, nil, map[string]any{"app_id": in.ForgeAppID})
 	}
+	for name, c := range modules {
+		if _, connected := in.Connections[name]; !connected {
+			continue
+		}
+		of := company.ConnectionOf(name)
+		detail := map[string]any{"module": of.Installed}
+		if of.Product != "" {
+			detail["product"] = of.Product
+		}
+		if c != nil {
+			detail["title"], detail["version"] = c.Module.Title, c.Module.Version
+		}
+		var secret *bool
+		if c != nil && c.Module.Webhook != nil {
+			if written, inDocument := deliverySecretWritten(c); inDocument {
+				secret = boolPtr(written)
+			} else if verifiableKnown {
+				secret = boolPtr(slices.Contains(verifiable, name))
+			}
+		}
+		add(name, true, secret, detail)
+	}
 	slices.SortFunc(out, func(a, b map[string]any) int {
 		return cmp.Compare(a["key"].(string), b["key"].(string))
 	})
@@ -528,8 +482,17 @@ func (s Sources) integrations(ctx context.Context, _ Params) (any, error) {
 	// to disagree with the surface it named. Every tool is present, a tool
 	// nobody configured included, so a reader never has to invent a state
 	// for a missing one.
-	tools := make([]integration.ToolRollup, 0, len(integration.Tools))
-	for _, tool := range integration.Tools {
+	catalogue := slices.Clone(integration.Tools)
+	for _, name := range connection.Names(company) {
+		title := name
+		if c := modules[name]; c != nil {
+			title = c.Module.Title
+		}
+		catalogue = append(catalogue, integration.Tool{Key: name, Name: title,
+			Surfaces: []integration.ToolSurface{{Key: name, Name: title}}})
+	}
+	tools := make([]integration.ToolRollup, 0, len(catalogue))
+	for _, tool := range catalogue {
 		var present []integration.SurfaceStatus
 		for _, surface := range tool.Surfaces {
 			if status, ok := surfaces[surface.Key]; ok {
@@ -566,6 +529,22 @@ func (s Sources) integrations(ctx context.Context, _ Params) (any, error) {
 		body["traffic_since"] = seen.since.UTC().Format(time.RFC3339Nano)
 	}
 	return body, nil
+}
+
+// deliverySecretWritten reports whether the document has an answer for the
+// secret c's deliveries are proven with. inDocument is false where that secret
+// never stands there: one the engine makes or a vendor brings, and an agent's
+// own, are sealed, so only the node can say whether it holds one. So it is
+// with an agent's address beside the company's, which delivers without it.
+func deliverySecretWritten(c *connection.Connection) (written, inDocument bool) {
+	hook := c.Module.Webhook
+	place := hook.Proof.Secret[module.AddressCompany]
+	if setting, _ := c.Module.Find(place); setting == nil || hook.Has(module.AddressAgent) {
+		return false, false
+	}
+	anything := func(string) (string, bool) { return "set", true }
+	_, written, err := c.Text(anything, "", place)
+	return written && err == nil, true
 }
 
 // deliversAs names the sources a verified delivery at this surface arrives
@@ -609,11 +588,6 @@ func inboundPath(kind string) string {
 	switch kind {
 	case "slack":
 		return "/webhooks/slack/{handle}"
-	case "github":
-		// Both forms are served. The seat one is what a per-agent app
-		// points at, and naming it here is what tells an operator the
-		// path is meant to carry a handle.
-		return "/webhooks/github/{handle}"
 	case "forge":
 		return "/webhooks/forge"
 	default:
@@ -626,7 +600,7 @@ func inboundPath(kind string) string {
 //
 // Grouped BY THE STORE rather than by a live counter: a live counter resets
 // with the process, and the question an operator asks — "is anything arriving
-// from GitLab" — is about recent history rather than about this pod's uptime.
+// from Jira" — is about recent history rather than about this pod's uptime.
 //
 // `known` is the load-bearing field. A store that cannot be read and a store
 // with nothing in it are opposite facts, and a count of 0 expresses both — so
@@ -770,7 +744,7 @@ func (s Sources) countOutcomes(ctx context.Context, out *traffic, listing eventf
 }
 
 // seatsFor lists the handles that carry this surface in their own config:
-// LISTED, not counted, since "which seats reach GitLab" is followed at once by
+// LISTED, not counted, since "which seats reach Slack" is followed at once by
 // "which ones". A seat carries a surface by its OWN field for it (a Slack
 // app, a per-seat project or space); one with none is
 // served by the company-wide account.
@@ -799,8 +773,6 @@ func seatsFor(roster *org.Organization, kind string) []string {
 			// the project is: one key names a Doclet container and a
 			// Confluence one.
 			carries = r.Space != ""
-		case "github":
-			carries = r.GitHub != nil
 		}
 		// THE HANDLE, as this list has always promised, never the
 		// name: a name is prose two seats may share, so a list of names
@@ -830,36 +802,15 @@ func seatSecrets(company *config.Company, roster *org.Organization, kind string)
 		return n
 	}
 	for r := range roster.AllRoles() {
-		var secret string
-		switch kind {
-		case "slack":
-			// AND THE TRANSPORT MARKER. Declaring `integrations.slack` at
-			// all is what turns Slack on; without it the engine retires
-			// the transport (`slack_retired`) and unregisters the parser,
-			// so a delivery to a seat's app is verified at the route and
-			// then turned into work for nobody.
-			//
-			// Counted without it, a disconnect that dropped the block and
-			// left the seats kept the surface alive on two sealed values.
-			if !r.Slack.IsZero() && company.Integrations.Slack != nil {
-				secret = r.Slack.SigningSecret
-			}
-		case "github":
-			// AN INSTALLATION, and the organization block that enables
-			// the surface the delivery arrives on. An app not installed on the
-			// organization sees no repository, mints no token and receives no
-			// delivery, so its signing secret alone reported a live surface
-			// (a disconnect left the row Connecting with `routes nowhere`).
-			// The block is the other half: [Engine.reconcileGitHub] retires the
-			// parser on `cfg == nil || !cfg.Enabled`, so an installed app with
-			// no enabled block delivers to a route that routes nowhere.
-			block := company.Integrations.GitHub
-			if app := r.GitHub; app != nil && app.InstallationID != 0 &&
-				block != nil && block.Enabled {
-				secret = app.WebhookSecret
-			}
-		}
-		if secret != "" {
+		// AND THE TRANSPORT MARKER. Declaring `integrations.slack` at
+		// all is what turns Slack on; without it the engine retires
+		// the transport (`slack_retired`) and unregisters the parser,
+		// so a delivery to a seat's app is verified at the route and
+		// then turned into work for nobody.
+		//
+		// Counted without it, a disconnect that dropped the block and
+		// left the seats kept the surface alive on two sealed values.
+		if kind == "slack" && company.Integrations.Slack != nil && r.Slack.SigningSecret != "" {
 			n++
 		}
 	}
@@ -919,7 +870,8 @@ func agentSeat(organization *org.Organization, handle string) (trailedSeat, bool
 // read as a handle. The authority is [authz.ActionSeatTrailRead], the one verb
 // every trail question asks (the seat, its lead or an admin, ADR-0033),
 // registered as [DecidedBy]: this is the ONLY place the decision is made on
-// the whole trail ([Sources.followUpsFor] decides it per follow-up).
+// what its sessions hold ([Sources.followUpsFor] decides it per follow-up, and
+// [Sources.listedSeat] on a listing of its turns, phases or meets).
 func (s Sources) trailSeat(ctx context.Context, asked string) (trailedSeat, error) {
 
 	principal, how := iam.From(ctx)

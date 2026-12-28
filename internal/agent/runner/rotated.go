@@ -30,25 +30,14 @@ type Rotated struct {
 
 // RotatedContinuation is what the refused job's own session is told when it is
 // continued, in its box or restored into another.
-const RotatedContinuation = "Your previous segment ended because the model's sign-in was " +
-	"replaced while it ran; continue from where you are."
+const RotatedContinuation = "Your previous segment ended because the model's sign-in was replaced while it ran. " +
+	carryOn
 
 // Reseed is what a fresh run carrying the round on is told beside its brief,
 // where the refused job's session could not be continued.
 func (r Rotated) Reseed() string {
-	out := "## A run before you on this task was cut off\n\n" +
-		"It was working on this task when the model's sign-in was replaced, and the vendor " +
-		"refused the credential it had started with, so it stopped before it finished.\n\n"
-	if r.BoxKept {
-		out += "If its working tree is in front of you, read `git status`, `git diff` and " +
-			"`git log` before anything else, and carry on from there. Otherwise look for a " +
-			"work-in-progress branch it may have pushed.\n\n"
-	} else {
-		out += "Look for a work-in-progress branch it may have pushed, and carry on from that " +
-			"if there is one.\n\n"
-	}
-	return out + "What it did through your tools before it stopped did happen: check before " +
-		"doing any of it again. Then finish the task as it asks."
+	return cutOff + "It was working on this task when the model's sign-in was replaced, and stopped before it " +
+		"finished. " + happened + "\n\n" + workLeft(r.BoxKept, "")
 }
 
 // A rotated round's words are the engine's own, which no fence token touches.

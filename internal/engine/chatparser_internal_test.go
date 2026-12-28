@@ -9,6 +9,7 @@ import (
 	"github.com/crewlet/crewlet/internal/artifactsdomain"
 	"github.com/crewlet/crewlet/internal/atlaswake"
 	"github.com/crewlet/crewlet/internal/chatlet"
+	"github.com/crewlet/crewlet/internal/emailwake"
 	"github.com/crewlet/crewlet/internal/notify"
 )
 
@@ -90,8 +91,9 @@ func chatContributesBothHalves(t *testing.T, e *Engine) {
 }
 
 // everyNodeRoutes reports a source every node routes whatever halves it runs:
-// the alarms', the access reviews', the atlas's and the artifacts' comments.
+// the alarms', the access reviews', the atlas's, the artifacts' comments and the
+// emails'.
 func everyNodeRoutes(source string) bool {
 	return slices.Contains([]string{alarmwake.Source, accessreview.Source, atlaswake.Source,
-		artifactsdomain.Source}, source)
+		artifactsdomain.Source, emailwake.Source}, source)
 }

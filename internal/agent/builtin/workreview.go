@@ -20,11 +20,8 @@ import (
 // reviewerParam is update_work_item's `reviewer` argument.
 var reviewerParam = map[string]any{
 	"type": "string",
-	"description": "Who reviews the item, by handle, when it is in `in_review`. Required of an " +
-		"agent moving an item it keeps into review. A colleague seat is handed the item to " +
-		"review. A person is asked: ask them first on this item with " + worklet.CommentOnWorkTool +
-		", `ask` and a `decision` (approve, or what to change), which puts the review in their " +
-		"Inbox, and keep the item until they answer.",
+	"description": "Who reviews it, by handle: required to move an item you keep into `in_review`. A colleague " +
+		"seat is handed the item; a person you ask first, with " + worklet.CommentOnWorkTool + ".",
 }
 
 // holdReview applies `reviewer` to an update, and refuses an agent's move of an

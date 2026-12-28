@@ -68,7 +68,7 @@ func TestACodexRunsGuardJudgesItsHelpersEndByItsServer(t *testing.T) {
 				over := ""
 				if c.overLater {
 					// Ended on the second look, past the first look's reading of it.
-					over = `[ "$n" != 1 ] || { s=$(cat ` + q(rec("apid")) + `); kill "$s"; i=0; until gone "$s" || [ "$i" -ge 500 ]; do sleep 0.01; i=$((i+1)); done; }; `
+					over = `[ "$n" != 1 ] || { s=$(cat ` + q(rec("apid")) + `); kill "$s"; until gone "$s"; do sleep 0.01; done; }; `
 				}
 				executor.WriteHostProgram(t, p.CodexNoteHelper(), "#!/bin/sh\n"+executor.GoneFunction+
 					`case " $* " in *" -interrupt-once "*) : > `+q(rec("interrupted"))+`; exit 0;; `+

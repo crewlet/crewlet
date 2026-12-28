@@ -1,0 +1,415 @@
+package sandbox
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"slices"
+	"testing"
+	"time"
+
+	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/events/types"
+)
+
+// parkAnswers is a run store whose parks meet what the case says: refused while
+// silent is set, landing first where lands is, or answered with err.
+type parkAnswers struct {
+	PendingStore
+	silent, lands bool
+	err           error
+	tries         int
+}
+
+func (s *parkAnswers) MarkSuspended(ctx context.Context, turnID string, sus Suspension) (bool, error) {
+	s.tries++
+	if s.err != nil {
+		return false, s.err
+	}
+	if s.silent {
+		if s.lands {
+			if _, err := s.PendingStore.MarkSuspended(ctx, turnID, sus); err != nil {
+				return false, err
+			}
+		}
+		return false, coord.ErrUnavailable
+	}
+	return s.PendingStore.MarkSuspended(ctx, turnID, sus)
+}
+
+// parkedLate is what a park's frame was told after it ended.
+type parkedLate struct {
+	end   ParkEnd
+	cause error
+}
+
+// parksT1 launches t1 on a store that answers its park as store says, parks it,
+// and hands back what the frame was answered and what it is told later.
+func parksT1(t *testing.T, store *parkAnswers) (*coordRig, ParkEnd, *[]parkedLate) {
+	t.Helper()
+	rig := newCoordRig(t)
+	rig.launching("t1")
+	rig.coordinator.countRun("swe", StatusLaunching)
+	store.PendingStore = rig.pending
+	rig.coordinator.pending = store
+	late := &[]parkedLate{}
+	end, _ := rig.coordinator.Park(t.Context(), parkOf(t, rig, late))
+	return rig, end, late
+}
+
+// parkOf is t1's park on the job its row holds, under the rig's lease.
+func parkOf(t *testing.T, rig *coordRig, late *[]parkedLate) Park {
+	t.Helper()
+	return Park{Turn: "t1", Handle: "swe",
+		Suspension: Suspension{Launch: heldJob(t.Context(), t, rig.pending, "t1"), Fence: rigLease,
+			State: json.RawMessage(`{"version":4,"iteration":1}`), Iteration: 1},
+		Late: func(_ context.Context, end ParkEnd, cause error) {
+			*late = append(*late, parkedLate{end: end, cause: cause})
+		}}
+}
+
+// A PARK THE STORE DID NOT ANSWER IS MADE AGAIN UNTIL IT LANDS, however many tries
+// that takes, spaced as a hand-back's are, with the seat's mail left alone; then
+// the run is open to the poll and the frame is told once.
+//
+// Mutation: keep no park, and the run stays launching with nothing driving it.
+func TestAParkTheStoreDidNotAnswerIsMadeUntilItLands(t *testing.T) {
+	t.Parallel()
+	store := &parkAnswers{silent: true}
+	rig, end, late := parksT1(t, store)
+	if end != ParkOwed {
+		t.Fatalf("a park the store did not answer = %q, want it owed", end)
+	}
+	var waits []time.Duration
+	for range 8 {
+		waits = append(waits, rig.retries.delays()...)
+		if ran := rig.fireRetries(); ran != 1 {
+			t.Fatalf("%d tries armed at once, want one", ran)
+		}
+	}
+	if want := []time.Duration{1, 2, 4, 8, 16, 30, 30, 30}; !slices.EqualFunc(waits, want,
+		func(got, want time.Duration) bool { return got == want*time.Second }) {
+		t.Errorf("the tries waited %v, want %v seconds", waits, want)
+	}
+	if got := rig.get("t1").Status; got != StatusLaunching || len(*late) != 0 || len(rig.failures()) != 0 {
+		t.Fatalf("while the store is silent the run is %s, its frame told %v, lost %v; want it launching",
+			got, *late, rig.failures())
+	}
+
+	store.silent = false
+	rig.fireRetries()
+	run := rig.get("t1")
+	if run.Status != StatusRunning || len(run.ExecuteState) == 0 {
+		t.Errorf("once the store answers the run is %s with %d bytes of state, want it open to the poll",
+			run.Status, len(run.ExecuteState))
+	}
+	if len(*late) != 1 || (*late)[0].end != ParkLanded {
+		t.Errorf("the frame was told %v, want the landing once", *late)
+	}
+	if ran := rig.fireRetries(); ran != 0 {
+		t.Errorf("%d more tries after the park landed", ran)
+	}
+}
+
+// A PARK WHOSE ANSWER ALONE WAS LOST HAS LANDED: the next try finds the run
+// running and reads back that the park is on it.
+//
+// Mutation: take a declined park for one with nowhere to go, and the turn whose
+// run the poll resumes is told its run is over.
+func TestAParkWhoseAnswerWasLostIsReadBackAsLanded(t *testing.T) {
+	t.Parallel()
+	store := &parkAnswers{silent: true, lands: true}
+	rig, end, late := parksT1(t, store)
+	if end != ParkOwed {
+		t.Fatalf("a park whose answer was lost = %q, want it owed", end)
+	}
+	store.silent = false
+	rig.fireRetries()
+	if len(*late) != 1 || (*late)[0].end != ParkLanded {
+		t.Errorf("the frame was told %v, want the landing", *late)
+	}
+	if run := rig.get("t1"); run.Status != StatusRunning || len(rig.failures()) != 0 {
+		t.Errorf("the run is %s, lost %v; want it running", run.Status, rig.failures())
+	}
+}
+
+// A STOP DECIDED WHILE A PARK IS OWED IS TOLD TO ITS FRAME AT ONCE, not on the
+// park's next spacing: only that frame closes the turn the stop ended.
+//
+// Mutation: leave the owed park to its timer, and its next try is thirty seconds off.
+func TestAStopEndsAnOwedParkAtOnce(t *testing.T) {
+	t.Parallel()
+	store := &parkAnswers{silent: true}
+	rig, _, late := parksT1(t, store)
+	for range 6 {
+		rig.fireRetries()
+	}
+	if waits := rig.retries.delays(); !slices.Equal(waits, []time.Duration{answerRetryCeiling}) {
+		t.Fatalf("the premise: the tries armed wait %v, want the park's alone, at the longest", waits)
+	}
+	store.silent = false
+	if err := rig.coordinator.StopSeat(t.Context(), "swe", RunStop{By: "jane"}); err != nil {
+		t.Fatalf("StopSeat: %v", err)
+	}
+	if slices.Contains(rig.retries.delays(), answerRetryCeiling) {
+		t.Fatalf("the tries armed after the stop wait %v, want the park's made at once", rig.retries.delays())
+	}
+	rig.fireRetries()
+	if len(*late) != 1 || (*late)[0].end != ParkDeclined {
+		t.Fatalf("the frame was told %v, want its park declined", *late)
+	}
+	if stop, ok := rig.coordinator.LaunchStopped("t1"); !ok || stop.By != "jane" {
+		t.Errorf("the stop kept for the frame = %+v, %v; want Jane's", stop, ok)
+	}
+}
+
+// A NODE LETTING A SEAT GO MAKES ITS OWED PARKS ONCE MORE, and keeps none after:
+// a store that answers by then saves the turn, and one that does not leaves the run
+// to the seat's next holder.
+//
+// Mutations: make no last try, and the first run stays launching; keep the park
+// past the release, and this node writes on a seat it let go.
+func TestASeatLetGoMakesItsOwedParksOnceMore(t *testing.T) {
+	t.Parallel()
+	for name, answers := range map[string]bool{"the store answers by then": true, "the store is still silent": false} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			store := &parkAnswers{silent: true}
+			rig, _, late := parksT1(t, store)
+			store.silent = !answers
+			rig.coordinator.LastParks(t.Context(), "another")
+			if store.tries != 1 {
+				t.Fatalf("another seat's release made %d tries of this one's park", store.tries-1)
+			}
+			rig.coordinator.LastParks(t.Context(), "swe")
+			rig.coordinator.ReleaseSeat("swe")
+			want, told := StatusLaunching, 0
+			if answers {
+				want, told = StatusRunning, 1
+			}
+			if got := rig.get("t1").Status; got != want || len(*late) != told || store.tries != 2 {
+				t.Errorf("after the release the run is %s, its frame told %v, on %d tries; want %s, told %d "+
+					"times, on 2", got, *late, store.tries, want, told)
+			}
+			store.silent = false
+			rig.fireRetries()
+			if store.tries != 2 {
+				t.Errorf("%d tries on a seat this node let go", store.tries-2)
+			}
+		})
+	}
+}
+
+// A STOPPED NODE'S OWED PARKS ARE FORGOTTEN, their armed tries with them, or its
+// stop would wait for a try nothing makes.
+//
+// Mutation: leave the armed try, and Stop never returns.
+func TestAStoppedNodeForgetsItsOwedParks(t *testing.T) {
+	t.Parallel()
+	store := &parkAnswers{silent: true}
+	rig, end, _ := parksT1(t, store)
+	if end != ParkOwed {
+		t.Fatalf("the premise: the park = %q, want it owed", end)
+	}
+	rig.coordinator.Stop()
+	if ran := rig.fireRetries(); ran != 0 || store.tries != 1 {
+		t.Errorf("%d tries fired after the stop, %d made", ran, store.tries)
+	}
+	if end, _ := rig.coordinator.Park(t.Context(), parkOf(t, rig, &[]parkedLate{})); end != ParkLeft {
+		t.Errorf("a park on a stopped node = %q, want it left to the seat's next holder", end)
+	}
+}
+
+// ONLY SILENCE IS ASKED AGAIN: every other answer ends the park as the store gave
+// it, with no try armed.
+//
+// Mutations: keep whatever failed, and a state past its share is written for good;
+// leave the encoding's error out of what is refused, and so is one that is no JSON.
+func TestAParkIsOwedForSilenceAlone(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		err  error
+		row  func(*coordRig)
+		park func(*Park)
+		want ParkEnd
+	}{
+		"a state past its share":         {err: ErrStateTooLarge, want: ParkRefused},
+		"a row past what a key takes":    {err: coord.ErrValueTooLarge, want: ParkRefused},
+		"a state that is no JSON":        {park: func(p *Park) { p.Suspension.State = json.RawMessage(`{"version":`) }, want: ParkRefused},
+		"a row this build cannot decode": {row: (*coordRig).undecodable, want: ParkOwed},
+		"a write its frame's end cut":    {err: context.Canceled, want: ParkOwed},
+		"a newer lease on the run":       {err: ErrSeatNotHeld, want: ParkLeft},
+		"a failure nobody wrapped":       {err: errors.New("no route to host"), want: ParkOwed},
+		"another launch of the turn":     {park: func(p *Park) { p.Suspension.Launch = "the job before" }, want: ParkLeft},
+		"a run with no record":           {park: func(p *Park) { p.Turn = "never-launched" }, want: ParkDeclined},
+		"a park that names no job":       {park: func(p *Park) { p.Suspension.Launch = "" }, want: ParkRefused},
+		"a store that takes the write":   {want: ParkLanded},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			rig := newCoordRig(t)
+			rig.launching("t1")
+			rig.coordinator.pending = &parkAnswers{PendingStore: rig.pending, err: c.err}
+			park := parkOf(t, rig, &[]parkedLate{})
+			if c.park != nil {
+				c.park(&park)
+			}
+			if c.row != nil {
+				c.row(rig)
+			}
+			end, cause := rig.coordinator.Park(t.Context(), park)
+			if end != c.want || !end.Valid() {
+				t.Fatalf("Park = %q, %v; want %q", end, cause, c.want)
+			}
+			if armed := len(rig.retries.delays()); (armed == 1) != (c.want == ParkOwed) {
+				t.Errorf("%d tries armed for a park that is %s", armed, end)
+			}
+		})
+	}
+}
+
+// A RUN THAT NEVER PARKED IS ENDED THOUGH ITS RECORD COULD NOT BE READ: the
+// ending is kept until the store answers, for the frame's own job alone, still
+// launching.
+//
+// Mutations: give up on the refused read, and the run stays launching for good;
+// license the ending for every status, and it ends the run whose park had landed;
+// license it for every job, and it ends the launch the turn made since; for none
+// where the frame names none, and that run stays launching.
+func TestARunThatNeverParkedIsEndedOnceTheStoreAnswers(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		noJob bool // the turn recorded no conversation, and so no job
+		since func(*coordRig)
+		left  string
+	}{
+		"still launching":                          {},
+		"still launching, its frame naming no job": {noJob: true},
+		"parked after all":                         {since: func(r *coordRig) { r.suspend("t1") }, left: StatusRunning},
+		"launched again":                           {since: (*coordRig).launchedAgain, left: StatusLaunching},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			rig := newCoordRig(t)
+			run := rig.launching("t1")
+			rig.coordinator.countRun("swe", StatusLaunching)
+			store := &refusingStore{inner: rig.pending, refuse: []string{"Get", "DecideEnding"}}
+			rig.coordinator.pending = store
+			job := run.LaunchID
+			if c.noJob {
+				job = ""
+			}
+			if err := rig.coordinator.FailRun(t.Context(), "swe", "t1", job,
+				types.ExecutorFailureSuspensionUnrecorded, "the state could not be written"); err != nil {
+				t.Fatalf("FailRun: %v", err)
+			}
+			rig.fireRetries()
+			if c.since != nil {
+				c.since(rig)
+			}
+			store.refuse = nil
+			for range 4 {
+				rig.fireRetries()
+			}
+			if c.left != "" {
+				rig.leftAlone(rig.get("t1"), c.left)
+				return
+			}
+			rig.finished("t1")
+			if lost := rig.failures(); len(lost) != 1 || lost[0].Reason != types.ExecutorFailureSuspensionUnrecorded {
+				t.Errorf("announced %+v, want the run lost once", lost)
+			}
+			if killed := rig.provider.KilledIDs(); !slices.Contains(killed, run.SandboxID) {
+				t.Errorf("killed %v, want the run's box %s", killed, run.SandboxID)
+			}
+		})
+	}
+}
+
+// A FAILED PARK ENDS NO OTHER JOB, though its record is read at once: the turn
+// launched again before the frame came to end its own, or between the read and
+// the decision.
+//
+// Mutations: settle whatever job the row launches, and the first case's is ended;
+// license the decision for every job, and the second's is.
+func TestAFailedParkEndsNoLaunchButItsOwn(t *testing.T) {
+	t.Parallel()
+	for name, between := range map[string]bool{"before the read": false, "between the read and the decision": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			rig := newCoordRig(t)
+			run := rig.launching("t1")
+			if between {
+				rig.coordinator.pending = &readThen{PendingStore: rig.pending, then: rig.launchedAgain}
+			} else {
+				rig.launchedAgain()
+			}
+			if err := rig.coordinator.FailRun(t.Context(), "swe", "t1", run.LaunchID,
+				types.ExecutorFailureSuspensionUnrecorded, "the state could not be written"); err != nil {
+				t.Fatalf("FailRun: %v", err)
+			}
+			got := rig.get("t1")
+			if got.LaunchID == run.LaunchID {
+				t.Fatal("the turn did not launch again, so this case asserts nothing")
+			}
+			rig.leftAlone(got, StatusLaunching)
+		})
+	}
+}
+
+// readThen is a run store on which something happens right after the first read.
+type readThen struct {
+	PendingStore
+	then func()
+}
+
+func (s *readThen) Get(ctx context.Context, turnID string) (PendingRun, bool, error) {
+	run, found, err := s.PendingStore.Get(ctx, turnID)
+	if then := s.then; then != nil {
+		s.then = nil
+		then()
+	}
+	return run, found, err
+}
+
+// launchedAgain ends t1's launch, as somebody else would, and opens another.
+func (r *coordRig) launchedAgain() {
+	r.t.Helper()
+	ctx := r.t.Context()
+	decided, ok, err := r.pending.DecideEnding(ctx, "t1", Decision{
+		License: License{Fence: rigLease, WhileIn: Active, Launch: EveryLaunch}, Reason: "over"})
+	if err != nil || !ok {
+		r.t.Fatalf("DecideEnding = %v, %v", ok, err)
+	}
+	if _, ok, err := r.pending.Finish(ctx, "t1", decided.Ending.ID); err != nil || !ok {
+		r.t.Fatalf("Finish = %v, %v", ok, err)
+	}
+	r.launching("t1")
+}
+
+// leftAlone fails the case unless got, t1's run, is in status, its box kept and
+// nothing said of it.
+func (r *coordRig) leftAlone(got PendingRun, status string) {
+	r.t.Helper()
+	if got.Status != status || got.Ending != nil || len(r.failures()) != 0 {
+		r.t.Errorf("the run is %s (ending %+v), lost %v; want it %s and nothing announced",
+			got.Status, got.Ending, r.failures(), status)
+	}
+	if killed := r.provider.KilledIDs(); slices.Contains(killed, got.SandboxID) {
+		r.t.Errorf("killed %v, the box of a run that works on", killed)
+	}
+}
+
+// undecodable leaves t1 a record this build cannot read, as a newer one might write.
+func (r *coordRig) undecodable() {
+	r.t.Helper()
+	if _, _, err := r.pending.runs.MutateSandboxRun(r.t.Context(), "t1",
+		func(coord.Record) (coord.SandboxRunChange, error) {
+			return coord.SandboxRunChange{Put: []byte(`{"status":7}`)}, nil
+		}); err != nil {
+		r.t.Fatalf("MutateSandboxRun: %v", err)
+	}
+	if _, _, err := r.pending.Get(r.t.Context(), "t1"); err == nil {
+		r.t.Fatal("this build reads the record, so the case asserts nothing")
+	}
+}

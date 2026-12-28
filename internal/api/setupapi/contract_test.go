@@ -10,6 +10,7 @@ import (
 	"github.com/crewlet/crewlet/internal/api/configapi"
 	"github.com/crewlet/crewlet/internal/api/setupapi"
 	"github.com/crewlet/crewlet/internal/clientsource"
+	"github.com/crewlet/crewlet/internal/module/connection"
 	"github.com/crewlet/crewlet/internal/setup"
 	sshint "github.com/crewlet/crewlet/internal/ssh"
 	"github.com/crewlet/crewlet/internal/vendortext"
@@ -34,6 +35,9 @@ func TestTheSetupFormReadsWhatTheSetupWireSends(t *testing.T) {
 		{"SetupCaution", reflect.TypeFor[setup.Caution](), nil},
 		{"SetupRequirement", reflect.TypeFor[setup.Requirement](), map[string]bool{"value": true, "multiline": true, "accept": true}},
 		{"SetupToolState", reflect.TypeFor[setupapi.ToolState](), nil},
+		{"SetupModule", reflect.TypeFor[setupapi.ModuleState](), nil},
+		{"SetupKept", reflect.TypeFor[connection.Kept](), nil},
+		{"SetupSeatModule", reflect.TypeFor[setupapi.AgentState](), nil},
 		{"SetupSeatState", reflect.TypeFor[setupapi.SeatState](), nil},
 		{"SetupSSHServers", reflect.TypeFor[setupapi.SSHServers](), nil},
 		{"SetupSSHServer", reflect.TypeFor[setupapi.SSHServer](), nil},

@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -15,15 +16,15 @@ import (
 
 // TestNoClientSitsOnTheProcessGlobalPool fails the build when any package
 // under internal/ and cmd/ except httpx names http.DefaultTransport or
-// http.DefaultClient, or calls http.Get, Head, Post or PostForm (the same
-// client). The shared pool is a performance bug in production
+// http.DefaultClient, calls http.Get, Head, Post or PostForm (the same client),
+// or writes an http.Client that names no Transport, which rides it too. The shared pool is a performance bug in production
 // (MaxIdleConnsPerHost 2 for every client) and a CORRECTNESS bug in tests:
 // httptest.Server.Close calls CloseIdleConnections on the default transport
 // for every server in the binary, failing a request the server answered.
 // The match is a selector resolved against the file's net/http import, so doc
 // comments and renamed imports are handled. Not seen: a client handed to an
-// SDK through an unnameable field, reflection, or an &http.Client{} with no
-// Transport (legitimate if it never requests). If the rule goes, DELETE this.
+// SDK through an unnameable field, reflection, new(http.Client), or a Transport
+// written as nil. If the rule goes, DELETE this.
 func TestNoClientSitsOnTheProcessGlobalPool(t *testing.T) {
 	t.Parallel()
 
@@ -47,12 +48,16 @@ func TestNoClientSitsOnTheProcessGlobalPool(t *testing.T) {
 		{`package p; import "net/http"; func f() { http.Get("u") }`, true},
 		{`package p; import "net/http"; func f() { http.Post("u", "", nil) }`, true},
 		{`package p; import nh "net/http"; var _ = nh.DefaultTransport`, true},
+		{`package p; import "net/http"; var _ = http.Client{}`, true},
+		{`package p; import nh "net/http"; var _ = &nh.Client{Timeout: 1}`, true},
 		// Not net/http at all — a local variable, another package's
 		// identically named symbol, and this package's own Transport.
 		{`package p; var http struct{ DefaultTransport int }; var _ = http.DefaultTransport`, false},
 		{`package p; import "example.com/http"; var _ = http.DefaultClient`, false},
 		{`package p; import "net/http"; var _ = http.NewRequest`, false},
 		{`package p; import "net/http"; func f(c *http.Client) { c.Get("u") }`, false},
+		{`package p; import "net/http"; var _ = &http.Client{Transport: &http.Transport{}}`, false},
+		{`package p; import "example.com/http"; var _ = http.Client{}`, false},
 	} {
 		if got := matchesInSource(t, c.src); got != c.want {
 			t.Errorf("control: matcher returned %v for %q, want %v", got, c.src, c.want)
@@ -177,9 +182,9 @@ func walkForGlobalPool(t *testing.T, root string) poolWalk {
 			out.files++
 			for _, use := range globalPoolUses(file, name) {
 				out.hits = append(out.hits, poolHit{
-					pos:     shortPos(root, fset.Position(use.Pos()).String()),
+					pos:     shortPos(root, fset.Position(use.sel.Pos()).String()),
 					pkgPath: file.Name.Name,
-					what:    name + "." + use.Sel.Name,
+					what:    name + "." + use.sel.Sel.Name + use.how,
 				})
 			}
 			return nil
@@ -252,33 +257,57 @@ var globalPoolNames = map[string]bool{
 	"Get": true, "Head": true, "Post": true, "PostForm": true,
 }
 
+// poolUse is one use of the process-global pool: the selector that makes it, and
+// how, where the selector alone does not say.
+type poolUse struct {
+	sel *ast.SelectorExpr
+	how string
+}
+
 // globalPoolUses finds every selector on the net/http import that names the
-// process-global pool.
+// process-global pool, and every http.Client literal with no Transport.
 //
 // It checks the QUALIFIER is the import's own name rather than any identifier
 // spelled "http", so a local variable or another package's symbol is not a
 // hit; it cannot tell a shadowed import apart, which no file in this tree
 // does and which would be caught by the controls if one appeared.
-func globalPoolUses(file *ast.File, name string) []*ast.SelectorExpr {
-	var out []*ast.SelectorExpr
-	ast.Inspect(file, func(n ast.Node) bool {
+func globalPoolUses(file *ast.File, name string) []poolUse {
+	imported := func(n ast.Node) (*ast.SelectorExpr, bool) {
 		sel, ok := n.(*ast.SelectorExpr)
 		if !ok {
-			return true
+			return nil, false
 		}
+		// ident.Obj != nil means the name resolves to something declared in
+		// this file — a variable or parameter — so it is not the import.
 		ident, ok := sel.X.(*ast.Ident)
-		if !ok || ident.Name != name || ident.Obj != nil {
-			// ident.Obj != nil means the name resolves to something
-			// declared in this file — a variable or parameter — so it
-			// is not the import.
+		return sel, ok && ident.Name == name && ident.Obj == nil
+	}
+	var out []poolUse
+	ast.Inspect(file, func(n ast.Node) bool {
+		if lit, ok := n.(*ast.CompositeLit); ok {
+			if sel, ok := imported(lit.Type); ok && sel.Sel.Name == "Client" && !namesField(lit, "Transport") {
+				out = append(out, poolUse{sel, " with no Transport"})
+			}
 			return true
 		}
-		if globalPoolNames[sel.Sel.Name] {
-			out = append(out, sel)
+		if sel, ok := imported(n); ok && globalPoolNames[sel.Sel.Name] {
+			out = append(out, poolUse{sel, ""})
 		}
 		return true
 	})
 	return out
+}
+
+// namesField reports whether the struct literal lit sets field by name.
+func namesField(lit *ast.CompositeLit, field string) bool {
+	return slices.ContainsFunc(lit.Elts, func(e ast.Expr) bool {
+		kv, ok := e.(*ast.KeyValueExpr)
+		if !ok {
+			return false
+		}
+		key, ok := kv.Key.(*ast.Ident)
+		return ok && key.Name == field
+	})
 }
 
 // matchesInSource runs the matcher over one snippet, for the controls.

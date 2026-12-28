@@ -618,6 +618,7 @@ export function GateOutcome({ result, evict }: { result: RetentionGateResult; ev
               <InlineCode>{d.domain}</InlineCode>
               <DomainAnswer d={d} />
             </span>
+            {d.gives_up && <span className="t-caption">{d.gives_up}</span>}
             {d.hint && <span className="t-caption">{d.hint}</span>}
             {!holds(d) &&
               (d.actions ?? []).map((a) => (
@@ -628,6 +629,7 @@ export function GateOutcome({ result, evict }: { result: RetentionGateResult; ev
           </li>
         ))}
       </ul>
+      {result.gives_up && <span className="t-caption">{result.gives_up}</span>}
       <span className="t-caption">
         Operation <InlineCode>{result.op_id}</InlineCode>
       </span>
@@ -721,7 +723,7 @@ function actionWords(
       // a lease nor a position says anything about.
       switch (code) {
         case "eviction_refused":
-          return "Wait until it stops showing live, then evict again.";
+          return "Wait until it shows as not live, then evict again.";
         case "readmission_refused":
           return "Wait for it to catch up, then readmit it.";
         case "not_publishing":

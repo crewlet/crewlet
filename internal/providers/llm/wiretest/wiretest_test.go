@@ -2,13 +2,17 @@ package wiretest_test
 
 import (
 	"bufio"
+	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"reflect"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/crewlet/crewlet/internal/httpx/httpxtest"
 	"github.com/crewlet/crewlet/internal/providers/llm/wiretest"
@@ -284,6 +288,123 @@ func TestARefusalIsSentAsItIsWritten(t *testing.T) {
 	}
 }
 
+// A BROKEN REPLY BEGINS AND NEVER ENDS, over every API, streamed or not, and says no
+// count of tokens: the client reads an answer that was cut off, not a refusal, and
+// the request after it is answered.
+func TestABrokenReplyBeginsAndIsCutOff(t *testing.T) {
+	t.Parallel()
+	for api, s := range spokenAPIs {
+		t.Run(string(api), func(t *testing.T) {
+			t.Parallel()
+			n := 0
+			server := wiretest.Serve(t, "m", func(wiretest.Request) wiretest.Reply {
+				n++
+				return wiretest.Reply{Text: "whole", In: 4321, Out: 8765, Broken: n == 1}
+			})
+			ask := func() (string, error) {
+				res, err := httpxtest.Pool(t).Post(server.URL+s.stream, "application/json", strings.NewReader(s.ask("true")))
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer func() { _ = res.Body.Close() }()
+				if res.StatusCode != http.StatusOK {
+					t.Errorf("answered %d, want a reply that begins", res.StatusCode)
+				}
+				body, err := io.ReadAll(res.Body)
+				return string(body), err
+			}
+			if body, err := ask(); err == nil || body == "" || strings.Contains(body, "8765") {
+				t.Errorf("the broken reply reads %q (%v), want a beginning, an error, and no count", body, err)
+			}
+			if body, err := ask(); err != nil || !strings.Contains(body, "whole") || !strings.Contains(body, "8765") {
+				t.Errorf("the reply after it reads %q (%v), want it whole", body, err)
+			}
+			if asked := server.Asked(); len(asked) != 2 || !asked[0].Reply.Broken || asked[1].Reply.Broken {
+				t.Errorf("kept %+v, want both requests, the first broken", asked)
+			}
+		})
+	}
+}
+
+// A REPLY CUT AT ITS LENGTH LIMIT IS WHOLE BUT FOR ITS END, WHICH SAYS SO, over every
+// API, streamed or not: a harness asks for the rest, or for all of it again, on that word
+// alone.
+func TestACutReplySaysItEndedAtItsLimit(t *testing.T) {
+	t.Parallel()
+	says := map[wiretest.API][2]string{wiretest.Messages: {"stop_reason", "max_tokens"},
+		wiretest.Completions: {"finish_reason", "length"}, wiretest.Responses: {"reason", "max_output_tokens"},
+		wiretest.Gemini: {"finishReason", "MAX_TOKENS"}}
+	for api, s := range spokenAPIs {
+		for _, stream := range []string{"true", "false"} {
+			t.Run(string(api)+", streamed "+stream, func(t *testing.T) {
+				t.Parallel()
+				path := s.path
+				if stream == "true" {
+					path = s.stream
+				}
+				for _, cut := range []bool{true, false} {
+					server := wiretest.Serve(t, "m", func(wiretest.Request) wiretest.Reply {
+						return wiretest.Reply{Text: "the half", In: 11, Out: 5, Cut: cut}
+					})
+					said := post(t, server.URL+path, s.ask(stream))
+					if got := states(said, says[api][0], says[api][1]); got != cut {
+						t.Errorf("a reply cut %t says it ended at its limit: %t, in %v", cut, got, said)
+					}
+					if !states(said, s.out, 5.0) {
+						t.Errorf("a reply cut %t does not say what it took: %v", cut, said)
+					}
+				}
+			})
+		}
+	}
+}
+
+// A LATE REPLY HOLDS UP NO OTHER, AND SAYS WHERE ITS CLIENT WENT FIRST: a harness that
+// ends with a request out is told by that alone.
+//
+// Mutations, each red: hold the server's lock over the wait; keep one gone as answered.
+func TestALateReplyHoldsUpNoOtherAndSaysItsClientWent(t *testing.T) {
+	t.Parallel()
+	s := spokenAPIs[wiretest.Completions]
+	asked := make(chan struct{}, 1)
+	server := wiretest.Serve(t, "m", func(r wiretest.Request) wiretest.Reply {
+		if len(asked) == 0 {
+			asked <- struct{}{}
+			return wiretest.Reply{Text: "late", Late: time.Hour}
+		}
+		return wiretest.Reply{Text: "whole"}
+	})
+	ctx, leave := context.WithCancel(t.Context())
+	defer leave()
+	left := make(chan error, 1)
+	go func() {
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, server.URL+s.path, strings.NewReader(s.ask("false")))
+		if err == nil {
+			var res *http.Response
+			if res, err = httpxtest.Pool(t).Do(req); err == nil {
+				err = res.Body.Close()
+			}
+		}
+		left <- err
+	}()
+	for len(server.Asked()) == 0 {
+		time.Sleep(time.Millisecond) //fixedwait:liveness
+	}
+	if said := post(t, server.URL+s.path, s.ask("false")); !strings.Contains(fmt.Sprint(said), "whole") {
+		t.Errorf("the request beside a late one reads %q, want it answered", said)
+	}
+	leave()
+	if err := <-left; !errors.Is(err, context.Canceled) {
+		t.Errorf("the late request ended %v, want it still out as its client went", err)
+	}
+	for !server.Asked()[0].Gone {
+		time.Sleep(time.Millisecond) //fixedwait:liveness
+	}
+	if server.Asked()[1].Gone {
+		t.Error("an answered request is said to have been left")
+	}
+}
+
 // A REQUEST NO CASE EXPECTED IS REFUSED AND NAMED: answered as something else,
 // a release asking for something new would go unseen.
 func TestARequestItHasNoAnswerForIsNamed(t *testing.T) {
@@ -299,6 +420,29 @@ func TestARequestItHasNoAnswerForIsNamed(t *testing.T) {
 	defer func() { _ = res.Body.Close() }()
 	if want := []string{"POST /v1/something/new"}; res.StatusCode != http.StatusNotFound || !slices.Equal(server.Refused(), want) {
 		t.Errorf("answered %d and named %q, want 404 and %q", res.StatusCode, server.Refused(), want)
+	}
+}
+
+// A REQUEST FOR A WEBSOCKET IS TOLD TO SPEAK HTTP, which is no request left
+// unanswered.
+//
+// Mutation: answer it 404 as any other, and it goes red.
+func TestAWebSocketIsAnsweredThatTheServerSpeaksHTTP(t *testing.T) {
+	t.Parallel()
+	server := wiretest.Serve(t, "m", func(wiretest.Request) wiretest.Reply { return wiretest.Reply{} })
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, server.URL+"/v1/responses", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Connection", "Upgrade")
+	req.Header.Set("Upgrade", "websocket")
+	res, err := httpxtest.Pool(t).Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = res.Body.Close() }()
+	if res.StatusCode != http.StatusUpgradeRequired || len(server.Refused()) > 0 {
+		t.Errorf("answered %d and named %q, want 426 and none", res.StatusCode, server.Refused())
 	}
 }
 

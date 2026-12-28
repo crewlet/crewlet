@@ -9,6 +9,7 @@ import (
 	"github.com/crewlet/crewlet/internal/api/stream"
 	"github.com/crewlet/crewlet/internal/engine"
 	"github.com/crewlet/crewlet/internal/eventfan"
+	"github.com/crewlet/crewlet/internal/issuercheck"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/store"
 	"github.com/crewlet/crewlet/internal/usage"
@@ -23,15 +24,17 @@ import (
 // with no revision it refuses every one, and the posture still travels beside
 // it in its own field.
 //
-// StatusStarting is answered before any of them, by the surface a node's
-// listener serves from its bind until the node hands it its own ([Boot]);
-// shutting_down outranks it there too, and the other three are facts about a
-// running engine, which a starting node has none of yet.
+// All but the first are facts about a running engine. Where a node has none, [Boot]
+// answers: shutting_down before any other there too, StatusStarting until the engine
+// serves, StatusEngineFailed while it can't run, and StatusEngineStopped while it was
+// stopped ([NewStandIn]).
 const (
-	StatusOK           = "ok"
-	StatusUnconfigured = "unconfigured"
-	StatusShuttingDown = "shutting_down"
-	StatusStarting     = "starting"
+	StatusOK            = "ok"
+	StatusUnconfigured  = "unconfigured"
+	StatusShuttingDown  = "shutting_down"
+	StatusStarting      = "starting"
+	StatusEngineFailed  = "engine_failed"
+	StatusEngineStopped = "engine_stopped"
 )
 
 // The phases a starting node's /health names, in the order a boot passes
@@ -109,6 +112,12 @@ type Health struct {
 	// body built here: this one is answered only once the node serves, so
 	// its boot is over, and the absence is that answer.
 	Phase string `json:"phase,omitempty"`
+
+	// Failed is the engine that can't run, beside [StatusEngineFailed], and
+	// Stopped the one somebody stopped, beside [StatusEngineStopped], on the
+	// body what stands in for it answers. ABSENT here for Phase's reason.
+	Failed  *EngineFailed  `json:"failed,omitempty"`
+	Stopped *EngineStopped `json:"stopped,omitempty"`
 
 	// Node names the process that answered — the field that turns "the
 	// config apply failed" into "the config apply failed on node-2" once a
@@ -223,6 +232,68 @@ type Health struct {
 	// Objects is what this node's object store offers beyond streaming
 	// bytes through the engine. ABSENT on a node running no object store.
 	Objects *HealthObjects `json:"objects,omitempty"`
+
+	// IssuerChecks is how the OpenID Connect issuer's hourly word on the sign-ins
+	// through it stands. ABSENT on every node but the one that asks the issuer, unless
+	// none does.
+	IssuerChecks *HealthIssuerChecks `json:"issuer_checks,omitempty"`
+}
+
+// HealthIssuerChecks is that in counts of sign-ins, each a browser's: whose they are,
+// and what the issuer refused with, is the alarm's (`issuer_sign_ins_unconfirmed`).
+type HealthIssuerChecks struct {
+	// SignIns is how many have a live session.
+	SignIns int `json:"sign_ins"`
+	// Unanswered is how many of them the issuer has not confirmed for over an hour.
+	Unanswered int `json:"unanswered"`
+	// Unasked is how many the issuer can't be asked about, no refresh token of its being
+	// kept.
+	Unasked int `json:"unasked"`
+	// Unkept is how many of its answers the coordination store hasn't taken, for which
+	// nobody else is asked about.
+	Unkept int `json:"unkept"`
+	// Waiting is how many haven't been confirmed for over an hour, while no node has got
+	// through the sign-ins for as long: their sessions are answered `503` once the grace
+	// is over too.
+	Waiting int `json:"waiting"`
+	// Detail says what to do where some wait, or can't be asked about.
+	Detail string `json:"detail,omitempty"`
+}
+
+// issuerUnaskedDetail is [HealthIssuerChecks.Detail].
+const issuerUnaskedDetail = "There is no refresh token to ask the issuer with for some sign-ins, so their sessions " +
+	"end an hour and sign_in.issuer_grace_seconds after it last confirmed them. If it gives one only for " +
+	"offline_access, set api.auth.oidc.offline_access to true. After a change of issuer or client, the sign-ins " +
+	"before it are such ones"
+
+// issuerWaitingDetail is that where no node asks the issuer again.
+const issuerWaitingDetail = "No node has got through the sign-ins for over an hour. One that writes, serves the API " +
+	"with api.auth.oidc set and holds sound identity data has to run, the coordination store has to take its writes, " +
+	"and the issuer has to answer"
+
+// issuerChecksHealth is that on the node holding the duty, on one with answers the store
+// hasn't taken, and on every node while sign-ins wait for one to hold it.
+func (a *App) issuerChecksHealth() *HealthIssuerChecks {
+	var stands issuercheck.Standing
+	if a.issuerChecks != nil {
+		stands = a.issuerChecks.Standing()
+	}
+	waiting := 0
+	if a.issuerWatch != nil {
+		waiting = a.issuerWatch.Waiting()
+	}
+	if !stands.Held && stands.Unkept == 0 && waiting == 0 {
+		return nil
+	}
+	out := &HealthIssuerChecks{SignIns: max(stands.SignIns, waiting), Unanswered: stands.Unanswered,
+		Unasked: stands.Unasked, Unkept: stands.Unkept, Waiting: waiting}
+	switch {
+	case waiting > 0:
+		out.Detail = issuerWaitingDetail
+	case out.Unasked > 0:
+		out.Detail = issuerUnaskedDetail
+	}
+	return out
 }
 
 // HealthObjects is the object store's half of a health body.
@@ -297,11 +368,14 @@ type Readiness struct {
 //
 // ReasonStarting is the boot surface's ([Boot]): a node whose listener is
 // bound and whose own surface is not served yet, spelled as the code its
-// other routes answer with for the same reason.
+// other routes answer with for the same reason. So is ReasonEngineFailed, of
+// one whose engine can't run, and ReasonEngineStopped, of one that was stopped.
 const (
-	ReasonDraining     = string(httpjson.CodeDraining)
-	ReasonUnconfigured = StatusUnconfigured
-	ReasonStarting     = string(httpjson.CodeStarting)
+	ReasonDraining      = string(httpjson.CodeDraining)
+	ReasonUnconfigured  = StatusUnconfigured
+	ReasonStarting      = string(httpjson.CodeStarting)
+	ReasonEngineFailed  = string(httpjson.CodeEngineFailed)
+	ReasonEngineStopped = string(httpjson.CodeEngineStopped)
 )
 
 // The reasons only a node WITHOUT the ingress role refuses readiness on — see
@@ -365,6 +439,7 @@ func (a *App) health(ctx context.Context) Health {
 	if coverage, seeded := a.state.SeededFrom(); seeded {
 		body.SeededFrom = &coverage
 	}
+	body.IssuerChecks = a.issuerChecksHealth()
 	if state.DirectUpload != "" {
 		body.Objects = &HealthObjects{DirectUpload: state.DirectUpload}
 	}

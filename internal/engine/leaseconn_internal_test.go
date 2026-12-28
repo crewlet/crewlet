@@ -44,12 +44,12 @@ func externalLeaseNode(t *testing.T) (*Backends, *kv.Store) {
 
 // leaseNodeOf opens b's backends with the KV's leases, closed with the case,
 // and is its lease store as the engine wired it.
-func leaseNodeOf(t *testing.T, b config.Bootstrap) (*Backends, *kv.Store) {
+func leaseNodeOf(t *testing.T, b config.Bootstrap, opts ...queue.Option) (*Backends, *kv.Store) {
 	t.Helper()
 	b.Store.Path = filepath.Join(t.TempDir(), "crewlet.db")
 	b.Coordination.Type = config.CoordinationEmbeddedKV
 	SeedStore(t, &b)
-	back, err := OpenBackends(t.Context(), &b, nil)
+	back, err := OpenBackends(t.Context(), &b, nil, opts...)
 	if err != nil {
 		t.Fatalf("OpenBackends: %v", err)
 	}
@@ -279,8 +279,8 @@ type leafAcross struct {
 }
 
 // openLeafAcross opens a member and a leaf across the link open puts in front
-// of the member's leaf listener, both at ttl, or the bootstrap's default where
-// it is zero; closed with the case.
+// of the member's leaf listener, which the member advertises, both at ttl, or
+// the bootstrap's default where it is zero; closed with the case.
 func openLeafAcross(t *testing.T, ttl time.Duration,
 	open func(t testing.TB, target string) *linktest.Link) leafAcross {
 
@@ -288,11 +288,11 @@ func openLeafAcross(t *testing.T, ttl time.Duration,
 	member := testBootstrap(t)
 	member.Node.ID = "lease-member"
 	brokertest.StoreIn(&member.Stream, filepath.Join(brokertest.TempDir(t), "stream"))
-	member.Stream.Leaf.Host = "127.0.0.1"
+	f := leafAcross{link: open(t, "")}
+	member.Stream.Leaf.Host, member.Stream.Leaf.Advertise = "127.0.0.1", f.link.Addr()
 	if ttl > 0 {
 		member.Coordination.LeaseTTLSeconds = ttl.Seconds()
 	}
-	var f leafAcross
 	for attempt := 1; f.member == nil; attempt++ {
 		// A PORT LOST BETWEEN THE PROBE AND THE BIND says nothing about the case.
 		member.Stream.Leaf.Port = freeLoopbackPort(t)
@@ -302,7 +302,7 @@ func openLeafAcross(t *testing.T, ttl time.Duration,
 			t.Fatalf("open the member: %v", of.err)
 		}
 	}
-	f.link = open(t, fmt.Sprintf("127.0.0.1:%d", member.Stream.Leaf.Port))
+	f.link.To(fmt.Sprintf("127.0.0.1:%d", member.Stream.Leaf.Port))
 
 	leaf := testBootstrap(t)
 	leaf.Node.ID = "lease-leaf"

@@ -1,39 +1,27 @@
 // Package collect is the atlas-collect duty: the fleet singleton that reads
 // each connected integration's vendor whole, under the access the company's
 // own credential already holds, and records on the atlas's log what the read
-// found that the log does not hold yet (ADR-0129). Its first source reads
-// Cloudflare: the account's name, every zone, every A, AAAA and CNAME record
-// and every certificate pack, and its Workers, Pages projects, R2 buckets and
-// Tunnels by name where the token holds their optional read groups. Its second reads Datadog: the organization,
-// its monitors and their states, its service catalogue, its hosts and its
-// Synthetic tests. Its third reads GitHub (ADR-0131): every repository the
-// agents' installations cover, its workflows and its deployment environments.
-// Its fourth reads the company's servers (ADR-0134): on each server that opts
-// in, the ports it listens on and the containers it runs. That one is handed
-// to the worker by the engine rather than registered, since it runs commands
-// through the node's SSH runner. Its fifth reads GitLab (ADR-0135): every
-// project of the company's group, its pipeline and its environments.
-// Its sixth and seventh read Google Cloud and Scaleway (ADR-0137): every
-// project as an account, and what a Google Cloud project's enabled APIs say
-// it is used for; where a company asks, Scaleway's products are read too,
-// under an IAM application made for the atlas (ADR-0144). Its eighth reads
-// Atlassian (ADR-0138): every site of the organization as an account, and
-// each product as what its account does.
-// Its ninth asks Slack (ADR-0139) for the workspace's own id and name, with a
-// bot token one of the agents already holds. Its tenth reads AWS (ADR-0148), as a role of its own that the company adds
-// to its stack by choice: the Regions in use, instances, databases, load
-// balancers, queues, buckets and public DNS. Google Cloud's source also
-// searches what each project runs (ADR-0149), as a service account of its
-// own, where the company asks. Its eleventh and twelfth read DigitalOcean
-// and Expo (ADR-0146), each with a read-only identity a person makes for the
-// atlas alone, since neither vendor gives the company a credential of its
-// own: a team's resources and the names that point at them, and an
-// account's projects and their builds.
+// found that the log does not hold yet (ADR-0129). By integration:
+//   - the company's servers (ADR-0134): on each that opts in, the ports it
+//     listens on and the containers it runs. The engine hands this one to the
+//     worker, since it runs commands through the node's SSH runner.
+//   - Google Cloud (ADR-0137): every project as an account, and what its
+//     enabled APIs say it is used for. Where a company asks, what each runs
+//     (ADR-0149), under an identity made for the atlas.
+//   - Atlassian (ADR-0138): every site of the organization as an account, and
+//     each product as what its account does.
+//   - Slack (ADR-0139): the workspace's own id and name, with a bot token one
+//     of the agents already holds.
+//
+// A connection to an installed module is a source too, where the module's program
+// reads its vendor (internal/module/atlasread). The company's document brings those,
+// so the worker asks for them on every tick (Options.More). ADR-0144, ADR-0146 and ADR-0148
+// are how Scaleway, DigitalOcean and AWS were read before each became a module.
 //
 // # A source may be the company's choice
 //
-// A source that reads under an identity the company adds by choice (AWS's
-// atlas role) is [Optional]: while the company has not asked for it, it is
+// A source that reads only once the company asks for it (a module's, read under an
+// identity the company adds by choice) is [Optional]: while the company has not asked for it, it is
 // not read and not listed among the sources, though its integration is
 // connected ([Connected], the one rule the duty and the report both read).
 //
@@ -49,7 +37,7 @@
 // needs the node's own wiring. The duty's lease is re-claimed before every
 // source and sized from one visit ([VisitDeadline]), and a read is recorded
 // as the engine's own actor. Where the two read the same
-// list (Cloudflare's zones), this one repeats one cheap call an hour, which is
+// list (Google Cloud's projects), this one repeats one cheap call an hour, which is
 // the price of keeping the two contracts apart.
 //
 // # A read is level-triggered, and records only what changed
@@ -128,14 +116,17 @@
 // duty's lease is claimed again for it as for any visit. The seam is here so
 // a vendor implements it without importing the reader of the files.
 //
+// What a forge's files declared goes with the forge ([CodePass.Retain], first
+// in every tick). A connection without a source is not gone: this node could
+// not read its module just now, and what the atlas has of it stands.
+//
 // # Values are typed, and a credential has nowhere to go
 //
 // Every value a source reports goes through the vocabulary's grammars
 // ([Builder]), which refuse a value shaped like a credential and every key
 // so shaped; what is refused is counted and placed ([Read.Withheld]), never
 // shown. A source maps a vendor's answer into closed fields and reads no
-// field nobody mapped: Cloudflare's TXT records, comments and tags are never
-// decoded. A DNS record is read one way, by [Builder.Name]: an A, AAAA or
+// field nobody mapped: a zone's TXT records are never decoded. A DNS record is read one way, by [Builder.Name]: an A, AAAA or
 // CNAME gives its name, its zone and what it points at (a server the same
 // read holds at that address, else one known by the address alone, or
 // another name), and every other type is skipped unread, so two DNS vendors

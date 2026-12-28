@@ -182,6 +182,11 @@ type ChatSearchAnswer struct {
 	// may read none, an answer rather than a refusal.
 	Searched int
 
+	// Cut is what the answering node's index left unread ([search.ChatCut]), nil
+	// for nothing: a hit may be missing, which a caller must say rather than let
+	// a short answer read as "nobody said that".
+	Cut *search.ChatCut
+
 	// Building says the answering node's index was not caught up with its
 	// transcript for the whole search ([ChatSearcher.Ready]): the hits may be
 	// partial or from an index a rebuild will drop, which a seat must not
@@ -231,17 +236,18 @@ var opChatSearch = define("chat.search", opRead, chatDomain, false,
 		if len(visible) == 0 {
 			return out, nil
 		}
-		hits, err := b.ChatSearch.SearchMessages(ctx, search.ChatQuery{
+		found, err := b.ChatSearch.SearchMessages(ctx, search.ChatQuery{
 			Text: q.Text, Channels: visible, Author: q.Author, Limit: q.Limit,
 		})
 		if err != nil {
 			return ChatSearchAnswer{}, err
 		}
 		out.Building = !ready || !chatIndexReady(ctx, b.ChatSearch)
-		if hits != nil {
-			out.Hits = hits
+		out.Cut = found.Cut
+		if found.Hits != nil {
+			out.Hits = found.Hits
 		}
-		for _, hit := range hits {
+		for _, hit := range found.Hits {
 			if out.Rooms == nil {
 				out.Rooms = make(map[string]chatlet.ReadableRoom)
 			}

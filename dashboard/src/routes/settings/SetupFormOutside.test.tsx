@@ -1,6 +1,6 @@
 /**
  * A setup whose last field a block prints, run at the app: Google Cloud's
- * provider and AWS's stack output. The earlier answers save on their own, the
+ * provider. The earlier answers save on their own, the
  * block follows what is saved, and the printed field is needed to finish only.
  */
 
@@ -11,7 +11,8 @@ import { afterEach, expect, test, vi } from "vitest";
 import { SetupForm, checkBlocked, checkLabel, holdsSave, outsideAfterSave } from "./SetupForm.tsx";
 import type { SetupRequirement, SetupToolState, SetupVerdict } from "~/protocol/index.ts";
 import { eventually } from "~/test/settle.ts";
-import { armFile, resetHandoffForTest, waitingFile } from "~/lib/desktop/handoff.ts";
+import { armFile, formSlot, resetHandoffForTest, waitingFile } from "~/lib/desktop/handoff.ts";
+import { staffedSetup } from "./integrations/moduleFixtures.ts";
 import { installDesktop, removeDesktop, routeFile } from "~/test/desktopApp.ts";
 
 afterEach(() => {
@@ -382,6 +383,45 @@ test("a file a browser step downloaded lands in its field's box, and the app hea
   await eventually(() => expect(app.invoke).toHaveBeenCalledWith("file.taken", { fileId: "f-1" }));
   expect(bodies).toHaveLength(1);
   expect(first.bodies).toHaveLength(0);
+  removeDesktop();
+});
+
+// AN AGENT'S FILE GOES ON THAT AGENT'S FORM ALONE (ADR-0186): the company's box of the
+// same name and another agent's stay empty. Mutation: route it by the field alone, or
+// skip an agent's section, and this fails.
+test("a file downloaded for one agent fills that agent's own form and no other", async () => {
+  installDesktop(["file.taken", "file.get"]);
+  const slot = formSlot("token", "dev");
+  routeFile({ kind: "desk", field: slot, name: "key.p8", step: "own-token" }, "the dev key");
+  armFile("desk", slot, "p1", "own-token");
+  const staffed = staffedSetup("desk", { dev: "waiting", qa: "waiting" });
+  // THE COMPANY'S FORM ASKS FOR A TOKEN TOO, under the same name.
+  const company = { ...staffed, requirements: staffed.seats![0]!.requirements };
+  const boxOf = (seat?: string) => {
+    rtlRender(
+      <ToastProvider>
+        <SetupForm
+          sections={[
+            seat ? { name: seat, tool: staffed, seat } : { name: "Acme Desk", tool: company },
+          ]}
+          title="Acme Desk"
+          onClose={() => {}}
+          onDone={() => {}}
+        />
+      </ToastProvider>,
+      { wrapper: LayerHost },
+    );
+    return () =>
+      [...document.querySelectorAll<HTMLInputElement>("input, textarea")].map((el) => el.value);
+  };
+  for (const other of [undefined, "qa"]) {
+    const values = boxOf(other);
+    await eventually(() => expect(values().length).toBeGreaterThan(0));
+    expect(values()).not.toContain("the dev key");
+    cleanup();
+  }
+  const values = boxOf("dev");
+  await eventually(() => expect(values()).toContain("the dev key"));
   removeDesktop();
 });
 

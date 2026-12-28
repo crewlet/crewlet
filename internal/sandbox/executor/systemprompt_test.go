@@ -6,7 +6,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/crewlet/crewlet/internal/agent/prompts"
 	"github.com/crewlet/crewlet/internal/sandbox"
@@ -188,16 +187,7 @@ func TestClaudeCodeIsPointedAtAPrivateFileInsideTheBox(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Start: %v", err)
 	}
-	deadline := time.Now().Add(20 * time.Second)
-	for state := sandbox.JobRunning; !state.Over(); {
-		if state, err = runner.Poll(t.Context(), box, handle); err != nil {
-			t.Fatalf("Poll: %v", err)
-		}
-		if !state.Over() && time.Now().After(deadline) {
-			t.Fatal("the run never finished")
-		}
-		time.Sleep(20 * time.Millisecond)
-	}
+	awaitEnd(t, runner, box, handle)
 
 	args, err := os.ReadFile(argv)
 	if err != nil {

@@ -108,8 +108,12 @@ const HeldLapse = 24 * time.Hour
 // heldApprovers is every [HeldCall.Approvers] a call may name beside empty.
 var heldApprovers = []string{HeldApproversSSH, HeldApproversRelease, HeldApproversAdmin}
 
-// maxHeldBindingBytes bounds [HeldCall.Binding]: a SHA-256 in hex.
-const maxHeldBindingBytes = 64
+// heldDigestBytes is how long a digest a held call carries is: a SHA-256 in hex.
+const heldDigestBytes = 64
+
+// maxHeldBindingBytes bounds [HeldCall.Binding]: a digest, and behind it a space and what a
+// module's spend adds to a day (internal/module/plan), a number of twenty characters at most.
+const maxHeldBindingBytes = 96
 
 // heldMismatch reports whether given is an answer by turn that the run's held
 // call, or its lack of one, refuses: an answer to a held call that does not
@@ -272,9 +276,10 @@ type HeldCall struct {
 	// Empty is the seat's lead or an administrator (tools.approve).
 	Approvers string `json:"approvers,omitempty"`
 
-	// Binding is a digest of what a fixed call's tool binds it to beyond
-	// its arguments, as the person was shown it (an SSH host's address,
-	// port, operate user and keys): the call is made only while it holds.
+	// Binding is what a fixed call's tool binds it to beyond its
+	// arguments, as the person was shown it: a digest (an SSH host's address,
+	// port, operate user and keys), behind which a module's spend has the most
+	// it may add. The call is made only while it holds.
 	Binding string `json:"binding,omitempty"`
 
 	// Acting is the decision the call carries out: the newest question its
@@ -582,9 +587,9 @@ func (h HeldCall) validate(decided *decision.Decision) []error {
 	}
 	if h.Binding != "" && (!h.Fixed || len(h.Binding) > maxHeldBindingBytes) {
 		found = append(found, fieldRefusal("held_call.binding", "is set on a call no tool binds, "+
-			"or is longer than a digest"))
+			"or is longer than a binding may be"))
 	}
-	if h.Subject != "" && (!h.Fixed || len(h.Subject) != maxHeldBindingBytes) {
+	if h.Subject != "" && (!h.Fixed || len(h.Subject) != heldDigestBytes) {
 		found = append(found, fieldRefusal("held_call.subject", "is set on a call no tool names "+
 			"the subject of, or is not a digest"))
 	}
@@ -596,7 +601,7 @@ func (h HeldCall) validate(decided *decision.Decision) []error {
 		case !delegated.Kind(h.Act).Delegable():
 			found = append(found, fieldRefusal("held_call.delegation", "is set on a call whose act is "+
 				"never delegated"))
-		case d.Rule < 1 || len(d.Delegates) < 1 || len(d.Delegates) > 2 || len(d.Digest) != maxHeldBindingBytes:
+		case d.Rule < 1 || len(d.Delegates) < 1 || len(d.Delegates) > 2 || len(d.Digest) != heldDigestBytes:
 			found = append(found, fieldRefusal("held_call.delegation", "names no rule, one or two "+
 				"delegates, or the digest a verdict binds to"))
 		case len(d.Given) > 0 || d.Escalated != nil:
@@ -608,12 +613,12 @@ func (h HeldCall) validate(decided *decision.Decision) []error {
 		found = append(found, fieldRefusal("held_call.approvers", "names approvers this build does "+
 			"not know, or names them on a call that may be allowed always"))
 	}
-	growthAct := slices.Contains([]delegated.Kind{delegated.KindAdSpend, delegated.KindPublicPost,
+	growthAct := slices.Contains([]delegated.Kind{delegated.KindSpend, delegated.KindPublicPost,
 		delegated.KindAccountAdmin}, delegated.Kind(h.Act))
 	switch {
 	case growthAct != (h.Approvers == HeldApproversAdmin):
 		found = append(found, fieldRefusal("held_call.approvers", "is admin exactly for a growth act "+
-			"(ad_spend, public_post, account_admin), which an administrator alone answers"))
+			"(spend, public_post, account_admin), which an administrator alone answers"))
 	case growthAct && !heldLapseShaped(h.HeldAt, h.LapsesAt.Shown()):
 		found = append(found, fieldRefusal("held_call.lapses_at", "is not a day after held_at, and a "+
 			"growth act lapses a day after it is held"))

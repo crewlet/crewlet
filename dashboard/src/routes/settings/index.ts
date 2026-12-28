@@ -22,5 +22,6 @@ export { IntegrationPeek } from "./integrations/catalogue.tsx";
 export { Integrations } from "./integrations/Directory.tsx";
 export { Limits } from "./Limits.tsx";
 export { Models } from "./models/Models.tsx";
+export { NodeSettingsScreen } from "./NodeSettings.tsx";
 export { CredentialPeek, Secrets } from "./Secrets.tsx";
 export { SignInPolicy } from "./SignInPolicy.tsx";

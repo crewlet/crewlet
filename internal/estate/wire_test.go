@@ -74,6 +74,9 @@ var carriedByServer = map[string]string{
 		"asking node; knowledge.search answers from Doclet's index, which refuses no credential",
 	"knowledge.Result.VendorSelf": "set only by the Confluence searcher, which runs on the " +
 		"asking node; knowledge.search answers from Doclet's index, which refuses no credential",
+
+	"email.Arrival.Original": "the asking node stores the email itself, sealed, and names the " +
+		"file beside the arrival, in emailTakeArgs",
 }
 
 // plainlyEncoded are the types an operation carries that decode themselves
@@ -99,14 +102,14 @@ var plainlyEncoded = map[reflect.Type]bool{
 }
 
 // encodesItself reports a type the gates over what an operation takes stop at:
-// one with a MarshalJSON, MarshalJSONTo or UnmarshalJSONFrom on the value or
-// the pointer, so nothing inside it crosses as a struct's field does. Never one
+// one with a MarshalJSON, MarshalJSONTo, MarshalText or UnmarshalJSONFrom on the
+// value or the pointer, so nothing inside it crosses as a struct's field does. Never one
 // of [plainlyEncoded] or a pointer at one, which are walked into.
 func encodesItself(ty reflect.Type) bool {
 	if plainlyEncoded[ty] || (ty.Kind() == reflect.Pointer && plainlyEncoded[ty.Elem()]) {
 		return false
 	}
-	for _, method := range []reflect.Type{reflect.TypeFor[json.Marshaler](),
+	for _, method := range []reflect.Type{reflect.TypeFor[json.Marshaler](), reflect.TypeFor[encoding.TextMarshaler](),
 		reflect.TypeFor[jsonv2.MarshalerTo](), reflect.TypeFor[jsonv2.UnmarshalerFrom]()} {
 		if ty.Implements(method) || reflect.PointerTo(ty).Implements(method) {
 			return true
@@ -411,6 +414,8 @@ var floorless = map[string]string{
 	"usage.person_spend":      "reads the usage domain, as usage.spend does",
 	"usage.seat_days":         "reads the usage domain, as usage.spend does",
 	"usage.schedule_runs":     "reads the usage domain, as usage.spend does",
+	"usage.schedule_history":  "reads the usage domain, as usage.spend does",
+	"usage.schedule_skips":    "reads the usage domain, as usage.spend does",
 	"usage.page_reads":        "reads the usage domain, as usage.spend does",
 	"usage.reads_elided":      "reads the usage domain, as usage.spend does",
 	"usage.server_tool_calls": "reads the usage domain, as usage.spend does",
@@ -439,6 +444,7 @@ func TestEveryOperationSaysWhichLogItsFloorsAreOn(t *testing.T) {
 		accessDomain:       "CREWLET_ACCESS_LOG",
 		atlasDomain:        "CREWLET_ATLAS_LOG",
 		advisorDomain:      "CREWLET_ADVISOR_LOG",
+		emailDomain:        "CREWLET_EMAIL_LOG",
 	}
 	for _, name := range slices.Sorted(maps.Keys(registry)) {
 		spec := registry[name]
@@ -486,7 +492,7 @@ func TestEveryOperationNamesTheCopyItReads(t *testing.T) {
 	t.Parallel()
 	domains := []string{trackerDomain, pagesDomain, usageDomain, codeDomain,
 		identityDomain, artifactsDomain, artifactDataDomain, chatDomain, executorDomain, accessDomain,
-		atlasDomain, advisorDomain}
+		atlasDomain, advisorDomain, emailDomain}
 	for _, name := range slices.Sorted(maps.Keys(registry)) {
 		spec := registry[name]
 		_, seat := seatCopyOps[name]

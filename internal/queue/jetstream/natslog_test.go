@@ -46,6 +46,14 @@ func TestTheBrokersOwnFailuresReachTheOperator(t *testing.T) {
 	}{
 		{"error", func(l natsLogger) { l.Errorf("stream %q: %v", "INBOX", "no space") }, "ERROR"},
 		{"warn", func(l natsLogger) { l.Warnf("slow consumer on %s", "INBOX") }, "WARN"},
+		// A MEMBER THAT IS AWAY is no failure of this node's; that both sentences are
+		// nats-server's own is jetstreamtest's TestAPeerThatIsAwayIsSaidOnceAndIsNoError.
+		{"a member that is away", func(l natsLogger) {
+			l.Errorf("Error trying to connect to route (attempt %v): %v", 1, "refused")
+		}, "WARN"},
+		{"a leaf's member that is away", func(l natsLogger) {
+			l.Errorf("Error trying to connect as leafnode to remote server %q (attempt %v): %v", "a:7422", 1, "refused")
+		}, "WARN"},
 		// Fatal is an Error line (the engine owns this process) and a
 		// declaration, which the next test holds.
 		{"fatal", func(l natsLogger) { l.Fatalf("listen on %d failed", 4222) }, "ERROR"},

@@ -262,7 +262,7 @@ func askEach[Q addressed, R reply, PQ binder[Q]](ctx context.Context, f *Fleet,
 		}
 		return each(rep)
 	})
-	if err != nil && !errors.Is(err, context.DeadlineExceeded) {
+	if err != nil && !errors.Is(err, context.DeadlineExceeded) && !errors.Is(err, queue.ErrNobodyServes) {
 		return fmt.Errorf("live: ask %s: %w", subject, err)
 	}
 	return nil

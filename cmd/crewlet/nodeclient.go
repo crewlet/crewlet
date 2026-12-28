@@ -38,6 +38,8 @@ type nodeClient struct {
 	base  string
 	token string
 	http  *http.Client
+	// moved is where the node that base names may answer by now, nil where nothing says ([nodeClient.movesOn]).
+	moved func() string
 	// maxAnswer is the most one answer may carry, zero for
 	// maxNodeResponseBytes: a client whose routes answer PAGES of a store's
 	// rows reads by the bound those pages are held to — the code reads'
@@ -121,26 +123,25 @@ func nodeClientFor(environ config.Source, args []string, name string, stderr io.
 	// bind of an unreleased binary, a legitimate way to reach these routes.
 	// The 401 from a node that does not is the honest answer, and it names the
 	// variable.
-	base, bearer := *addr, nodeTokenOrEmpty(environ)
-	if base == "" {
-		// The config is read for the ADDRESS only, so an operator who
-		// named one can act on a node whose config file this machine does
-		// not have.
-		boot, err := config.LoadBootstrap(bootstrapPath, config.EnvOnly())
-		if err != nil {
-			return nil, fmt.Errorf("%w\n\nPass -api to reach a node whose config "+
-				"this machine does not hold", err)
-		}
-		base, err = nodeBaseURL(boot, "", "this node")
-		if err != nil {
+	client := &nodeClient{base: *addr, token: nodeTokenOrEmpty(environ), http: httpx.Client(nodeRequestTimeout)}
+	if client.base == "" {
+		var err error
+		if client.base, err = addressIn(bootstrapPath); err != nil {
 			return nil, err
 		}
+		client.moved = func() string { at, _ := addressIn(bootstrapPath); return at }
 	}
-	return &nodeClient{
-		base:  base,
-		token: bearer,
-		http:  httpx.Client(nodeRequestTimeout),
-	}, nil
+	return client, nil
+}
+
+// addressIn is where the node that the config document at path is for serves its API. The document is read for that alone, so
+// whoever names an address can act on a node whose file this machine doesn't have.
+func addressIn(path string) (string, error) {
+	boot, err := config.LoadBootstrap(path, config.EnvOnly())
+	if err != nil {
+		return "", fmt.Errorf("%w\n\nPass -api to reach a node whose config this machine does not hold", err)
+	}
+	return nodeBaseURL(boot, "", "this node")
 }
 
 func (c *nodeClient) get(ctx context.Context, path string, into any) error {
@@ -198,6 +199,30 @@ const maxNodeResponseBytes = 4 << 20
 
 func (c *nodeClient) do(ctx context.Context, method, path string, into any) error {
 	return c.send(ctx, method, path, nil, nil, into)
+}
+
+// movesOn has c go on where a restart may have brought node back, once err is that nothing answers where it was and node is
+// what does there. THE CREDENTIAL GOES THERE NO SOONER: another program may be what has that port.
+func (c *nodeClient) movesOn(ctx context.Context, node string, err error) bool {
+	var lost noAnswer
+	if c.moved == nil || !errors.As(err, &lost) {
+		return false
+	}
+	base := c.moved()
+	if base == "" || base == c.base {
+		return false
+	}
+	ctx, cancel := context.WithTimeout(ctx, followEvery) // Which is when it is asked again.
+	defer cancel()
+	var says struct {
+		Node string `json:"node"`
+	}
+	there := nodeClient{base: base, http: c.http}
+	if err := there.get(ctx, "/health", &says); err != nil || says.Node != node {
+		return false
+	}
+	c.base = base
+	return true
 }
 
 func (c *nodeClient) send(ctx context.Context, method, path string,
@@ -429,6 +454,12 @@ type nodeRefusal struct {
 	// `not_held` beside its `not_found`) without reading the sentence.
 	Reason string
 
+	// Node is the node that answers, where its engine is down.
+	Node string
+
+	// Change is a change of a node's settings that only a person can make, for them to make.
+	Change *config.HandChange
+
 	// RetryAfter is the node's Retry-After, zero where it sent none: the
 	// node's word that waiting clears this refusal, and for how long — what a
 	// command that retries a refusal (a code verify a busy node refused)
@@ -475,19 +506,22 @@ func (e *nodeRefusal) asJudgement() *nodeRefusal {
 func nodeError(status int, body []byte, sentToken bool) error {
 	var payload struct {
 		refusalWords
-		Error     string   `json:"error"`
-		Reason    string   `json:"reason"`
-		Actions   []string `json:"actions"`
-		OpID      string   `json:"op_id"`
-		Outcome   string   `json:"outcome"`
-		Unvouched bool     `json:"unvouched"`
+		Error     string             `json:"error"`
+		Reason    string             `json:"reason"`
+		Node      string             `json:"node"`
+		Change    *config.HandChange `json:"change"`
+		Actions   []string           `json:"actions"`
+		OpID      string             `json:"op_id"`
+		Outcome   string             `json:"outcome"`
+		Unvouched bool               `json:"unvouched"`
 	}
 	_ = json.Unmarshal(body, &payload)
 	if msg, ok := credentialRefusal(status, body, sentToken); ok {
 		return errors.New(msg)
 	}
 	refusal := &nodeRefusal{Status: status, Code: payload.Error, Reason: payload.Reason,
-		Actions: payload.Actions, OpID: payload.OpID, Unvouched: payload.Unvouched,
+		Node: payload.Node, Change: payload.Change, Actions: payload.Actions, OpID: payload.OpID,
+		Unvouched: payload.Unvouched,
 		Unsettled: payload.Outcome == string(statelog.OutcomeUnknown),
 		words:     payload.refusalWords}
 	switch {
@@ -500,7 +534,7 @@ func nodeError(status int, body []byte, sentToken bool) error {
 			withRefusalDetail(payload.Error, payload.refusalWords)
 	case status == http.StatusServiceUnavailable:
 		// TWO DIFFERENT FACTS on this surface: a node built without the
-		// backend a route needs, and a node DRAINING for a shutdown. The
+		// backend a route needs, and one that is DRAINING. The
 		// code says which, and the detail and hint beside it are what say
 		// where to go instead — "draining" on its own names what happened
 		// and not what to do about it. (A gate's 503 is neither, and its

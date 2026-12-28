@@ -21,6 +21,7 @@ import (
 	"unicode"
 
 	"github.com/crewlet/crewlet/internal/hostbox"
+	"github.com/crewlet/crewlet/internal/providers/llm/harness/childrun"
 	"github.com/crewlet/crewlet/internal/providers/llm/harness/harnessprofile"
 	"github.com/crewlet/crewlet/internal/words"
 )
@@ -158,35 +159,29 @@ func (p *Provider) CaptureToken(ctx context.Context, stamp Stamper, in io.Reader
 			// reads the operator's keys, so it cannot be in a group of its
 			// own ([Provider.runInCredentialHome] says why). Only its own
 			// process is ever signalled.
-			ch, err := startChild(ctx, childSpec{
-				binary: p.profile.Binary, args: p.profile.CaptureTokenArgs, dir: home, env: env,
-				stdin: in, outDir: captures, setting: p.stateSetting(),
-				credential: true, foreground: true,
-				out:   streamSpec{kind: oneAnswer, mirror: errOut},
-				err:   streamSpec{kind: readToEnd, mirror: errOut},
-				grace: p.termGrace, hooks: p.hooks, janitor: &p.janitor,
+			ch, err := childrun.Start(ctx, childrun.Spec{
+				Binary: string(p.profile.Binary), Args: p.profile.CaptureTokenArgs, Dir: home, Env: env,
+				Stdin: in, OutDir: captures, Setting: p.stateSetting(),
+				InMemory: true, Foreground: true,
+				Out:   childrun.Stream{Kind: childrun.OneAnswer, Mirror: errOut},
+				Err:   childrun.Stream{Kind: childrun.ReadToEnd, Mirror: errOut},
+				Grace: p.termGrace, Hooks: p.hooks.child(), Janitor: &p.janitor,
 			})
 			if err != nil {
 				return fmt.Errorf("harness: %s: %w", command, err)
 			}
-			waitErr := <-ch.exited
-			res := &rawResult{grace: p.termGrace}
-			ended := ch.end(time.Now().Add(p.termGrace))
-			got := ch.collect(ended)
-			ch.close()
-			res.heldStdout, res.cut = ended.held[0], ch.cut.Load()
-			if s := ch.shrunk.Load(); s != nil {
-				res.shrunk = *s
-			}
+			<-ch.Exited()
+			waitErr, res := ch.Waited(), ch.End(time.Now().Add(p.termGrace))
+			ch.Close()
 			switch {
-			case res.cut != nil:
-				return fmt.Errorf("harness: %s: %s", command, res.unfinished())
+			case res.Cut != nil:
+				return fmt.Errorf("harness: %s: %s", command, res.Unfinished())
 			case waitErr != nil:
 				return fmt.Errorf("harness: %s: %w", command, waitErr)
-			case res.unfinished() != "":
-				return fmt.Errorf("harness: %s exited 0, but %s", command, res.unfinished())
+			case res.Unfinished() != "":
+				return fmt.Errorf("harness: %s exited 0, but %s", command, res.Unfinished())
 			}
-			printed = got.out
+			printed = res.Stdout
 			return nil
 		}); err != nil {
 		return "", err
@@ -436,19 +431,19 @@ func (p *Provider) Logout(ctx context.Context, out, errOut io.Writer) error {
 type logoutWatch struct {
 	markers []string
 	to      io.Writer
-	split   lineSplitter
+	split   childrun.LineSplitter
 	said    string
 }
 
 // newLogoutWatch watches for markers what passes on to to, which may be nil.
 func newLogoutWatch(markers []string, to io.Writer) *logoutWatch {
 	w := &logoutWatch{markers: markers, to: to}
-	w.split.on = w.line
+	w.split.On = w.line
 	return w
 }
 
 func (w *logoutWatch) Write(b []byte) (int, error) {
-	w.split.write(b)
+	w.split.Feed(b)
 	if w.to == nil {
 		return len(b), nil
 	}
@@ -464,7 +459,7 @@ func (w *logoutWatch) line(l string) {
 
 // unconfirmed is the error a marker made of the logout, nil where none was said.
 func (w *logoutWatch) unconfirmed() error {
-	if rest := w.split.rest(); len(rest) > 0 {
+	if rest := w.split.Rest(); len(rest) > 0 {
 		w.line(string(rest))
 	}
 	if w.said == "" {
@@ -1289,7 +1284,7 @@ func (p *Provider) declineAfterLogout(operator bool) error {
 // It holds the login home's lock ([Workspace.lockLoginHome]): a second command
 // pruning the home deleted the first's browser-flow database. It sweeps NO SEAT'S HOME
 // ([Workspace.sweep]), which the engine does at each seat's first call. It is, with
-// [startChild], the one place that starts a harness whose output is NOT CAPTURED: stdout
+// [childrun.Start], the one place that starts a harness, and its output is NOT CAPTURED: stdout
 // and stderr are the operator's terminal, handed down as *os.File with no pipe
 // (childoutput_gate_test.go names this exception); [Provider.CaptureToken] captures.
 func (p *Provider) runInCredentialHome(
@@ -1316,6 +1311,7 @@ func (p *Provider) runInCredentialHome(
 		// blocked on EOF that was never coming: an operator's Ctrl+C left the
 		// command hanging.
 		cmd.WaitDelay = p.termGrace
+		p.hooks.starting(cmd)
 		if err := cmd.Run(); err != nil {
 			return fmt.Errorf("harness: %s %s: %w", p.profile.Binary, strings.Join(args, " "), err)
 		}

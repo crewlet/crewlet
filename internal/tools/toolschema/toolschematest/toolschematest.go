@@ -1,7 +1,8 @@
-// Package toolschematest holds a tool's input schema to what an MCP client
-// can take, for the sweeps over every first-party tool: [toolschema.Faults],
-// and the JSON Schema draft 2020-12 meta-schema, which links a validator
-// into tests alone.
+// Package toolschematest holds a tool's definition to its rules, for the
+// sweeps over every first-party tool: its input schema to what an MCP client
+// can take ([Faults]: [toolschema.Faults], and the JSON Schema draft 2020-12
+// meta-schema, which links a validator into tests alone), and its own words to
+// a length ([Wordy]).
 package toolschematest
 
 import (

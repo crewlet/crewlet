@@ -40,7 +40,6 @@ import type {
 } from "~/contract/atlas.ts";
 import { useNow } from "~/lib/clock.ts";
 import { plural } from "~/lib/format.ts";
-import { useSeatBadgeOf } from "~/lib/seats.ts";
 import { useClient } from "~/lib/store-hooks.ts";
 import { usePaged } from "~/lib/usePaged.ts";
 import { useQuery, withFloor } from "~/lib/useQuery.ts";
@@ -48,7 +47,7 @@ import { andList } from "~/lib/words.ts";
 import { ClaimList, DecisionButtons, decide, useDecisionWrites } from "./Decisions.tsx";
 import { entryPath } from "./entry.tsx";
 import { ATLAS_POLL_MS, knownIn } from "./filters.ts";
-import { Cited, EntryDisc, sourceSetBy } from "./parts.tsx";
+import { Cited, EntryDisc, sourceSetBy, useSourceNamer, type SourceNamer } from "./parts.tsx";
 import { KINDS, RELATIONS, factLabel } from "./words.ts";
 import { reviewDecisions, undecided, type Decision } from "./writes.ts";
 import { ago } from "~/lib/ago.ts";
@@ -92,13 +91,12 @@ export function subjectOf(item: AtlasReviewItem): string {
 export function Review() {
   const now = useNow();
   const { socket } = useClient();
-  const seatBadge = useSeatBadgeOf();
-  const seatName = (handle: string) => seatBadge(handle).name;
   const [named, setKind] = useParam("kind", ALL);
   // A KIND THIS BUILD DOES NOT KNOW is the whole list, never a question the engine refuses.
   const kind = named === ALL || knownIn(REVIEW_KINDS, named) ? named : ALL;
   const asked = useMemo(() => (kind === ALL ? {} : { kind }), [kind]);
   const first = useQuery("atlas_review", asked, { pollMs: ATLAS_POLL_MS });
+  const namer = useSourceNamer(first.data?.source_titles);
   const paged = usePaged(
     first,
     asked,
@@ -217,7 +215,7 @@ export function Review() {
                             <ClaimList
                               shown={item.fact ?? item.relation!}
                               others={(item.fact ?? item.relation!).others ?? []}
-                              seatName={seatName}
+                              namer={namer}
                               now={now}
                             />
                           </>
@@ -227,7 +225,7 @@ export function Review() {
                               {KINDS[item.entry.kind].word}{" "}
                               <span className="mono">{item.entry.key}</span>. {words.why}
                             </Text>
-                            <Reports reports={item.reports ?? []} seatName={seatName} now={now} />
+                            <Reports reports={item.reports ?? []} namer={namer} now={now} />
                           </>
                         )}
                         {undecided(item) && (
@@ -274,11 +272,11 @@ export function Review() {
  */
 function Reports({
   reports,
-  seatName,
+  namer,
   now,
 }: {
   reports: readonly AtlasReport[];
-  seatName: (handle: string) => string;
+  namer: SourceNamer;
   now: number;
 }) {
   if (reports.length === 0) return null;
@@ -286,7 +284,7 @@ function Reports({
     <ul className="atlas-claims" aria-label="What was reported, and the call behind it">
       {reports.map((report) => (
         <li key={`${report.source.name ?? ""}:${report.source.turn ?? ""}`}>
-          <SetByLine setBy={sourceSetBy(report, seatName, now)} className="t-caption muted" />
+          <SetByLine setBy={sourceSetBy(report, namer, now)} className="t-caption muted" />
           <Cited source={report.source} />
         </li>
       ))}
@@ -295,8 +293,8 @@ function Reports({
 }
 
 /** Who reported an entry that waits, for the line a bulk decision lists it on. */
-function reportedBy(item: AtlasReviewItem, seatName: (handle: string) => string): string {
-  const names = [...new Set((item.reports ?? []).map((one) => seatName(one.source.name ?? "")))];
+function reportedBy(item: AtlasReviewItem, namer: SourceNamer): string {
+  const names = [...new Set((item.reports ?? []).map((one) => namer(one.source)))];
   return names.length > 0 ? `, reported by ${andList(names)}` : "";
 }
 
@@ -326,8 +324,7 @@ function BulkDialog({
 }) {
   const writes = useDecisionWrites();
   const toast = useToast();
-  const seatBadge = useSeatBadgeOf();
-  const seatName = (handle: string) => seatBadge(handle).name;
+  const namer = useSourceNamer();
   const [busy, setBusy] = useState(false);
   const planned = items.flatMap((item) => {
     const decision = bulkDecision(item, how);
@@ -405,7 +402,7 @@ function BulkDialog({
         {planned.map(({ item, decision }) => (
           <li key={item.id}>
             <strong>{item.entry.name}</strong>: {decision.label.toLowerCase()}
-            {item.fact || item.relation ? ` (${subjectOf(item)})` : reportedBy(item, seatName)}
+            {item.fact || item.relation ? ` (${subjectOf(item)})` : reportedBy(item, namer)}
           </li>
         ))}
       </ul>

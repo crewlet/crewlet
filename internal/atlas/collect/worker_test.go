@@ -1,6 +1,7 @@
 package collect_test
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"slices"
@@ -21,13 +22,14 @@ import (
 
 // fakeSource is a source whose world the test sets.
 type fakeSource struct {
+	kind   integration.Kind // Jira's, where it is not said
 	mu     sync.Mutex
 	claims []atlas.Claim
 	err    error
 	reads  int
 }
 
-func (*fakeSource) Kind() integration.Kind { return integration.KindCloudflare }
+func (s *fakeSource) Kind() integration.Kind { return cmp.Or(s.kind, integration.KindJira) }
 
 func (s *fakeSource) Collect(_ context.Context, in collect.Input) (collect.Read, error) {
 	s.mu.Lock()
@@ -127,7 +129,7 @@ type harness struct {
 	claims int
 }
 
-func newHarness(t *testing.T) *harness {
+func newHarness(t *testing.T, more ...func(*collect.Options)) *harness {
 	t.Helper()
 	store, err := collect.NewCoordStore(memory.NewFleet())
 	if err != nil {
@@ -135,9 +137,8 @@ func newHarness(t *testing.T) *harness {
 	}
 	h := &harness{t: t, source: &fakeSource{}, log: newFakeLog(), store: store, clock: t0, held: true}
 	company := &config.Company{Name: "acme"}
-	company.Integrations.Cloudflare = &config.Cloudflare{Enabled: true, Provisioning: &config.CloudflareProvisioning{
-		AccountID: "0123456789abcdef0123456789abcdef", APIToken: "${CF_TOKEN}"}}
-	h.worker, err = collect.New(collect.Options{
+	company.Integrations.Jira = &config.Jira{URL: "https://acme.atlassian.net"}
+	opts := collect.Options{
 		Sources:  []collect.Source{h.source},
 		Store:    store,
 		Log:      h.log,
@@ -148,7 +149,11 @@ func newHarness(t *testing.T) *harness {
 			return h.held, nil
 		},
 		Now: func() time.Time { return h.clock },
-	})
+	}
+	for _, with := range more {
+		with(&opts)
+	}
+	h.worker, err = collect.New(opts)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -176,13 +181,13 @@ func (h *harness) standing() collect.Status {
 	if err != nil {
 		h.t.Fatal(err)
 	}
-	return all[integration.KindCloudflare]
+	return all[integration.KindJira]
 }
 
 // misses is the source's standing with its misses, read by their key.
 func (h *harness) misses() collect.Status {
 	h.t.Helper()
-	st, err := h.store.Misses(h.t.Context(), collect.Status{Kind: integration.KindCloudflare})
+	st, err := h.store.Misses(h.t.Context(), collect.Status{Kind: integration.KindJira})
 	if err != nil {
 		h.t.Fatal(err)
 	}
@@ -231,7 +236,7 @@ func TestAFailedReadRecordsAndRetiresNothing(t *testing.T) {
 	h := newHarness(t)
 	h.source.set(world(t, t0, originA), nil)
 	h.tick(0)
-	h.source.set(nil, errors.New("cloudflare: read the zones: 503"))
+	h.source.set(nil, errors.New("jira: read the zones: 503"))
 	h.tick(time.Hour)
 	st := h.standing()
 	if st.Completed || st.LastError == "" || !st.LastCompleteAt.Equal(t0) || h.log.recorded() != 4 {
@@ -290,11 +295,68 @@ func TestOnlyTheDutysHolderReadsAndADisconnectedSourceIsForgotten(t *testing.T) 
 	}
 	h.source.set(nil, integration.ErrNotConfigured)
 	h.tick(time.Hour)
-	if _, kept := mustLoad(t, h)[integration.KindCloudflare]; kept {
+	if _, kept := mustLoad(t, h)[integration.KindJira]; kept {
 		t.Error("a source the company no longer connects keeps its standing")
 	}
 	if h.log.recorded() != 4 {
 		t.Error("a disconnect touched the log")
+	}
+}
+
+// A SOURCE THE COMPANY'S DOCUMENT BRINGS IS READ FROM THE TICK IT IS THERE, and
+// forgotten from the one it is not: a module is connected while the worker runs.
+//
+// Mutation: ask for them once, as the worker is made, and it is never read.
+func TestASourceTheDocumentBringsComesAndGoes(t *testing.T) {
+	t.Parallel()
+	const desk = integration.Kind("desk")
+	brought := &fakeSource{kind: desk}
+	brought.set(world(t, t0, originA), nil)
+	var there []collect.Source
+	h := newHarness(t, func(o *collect.Options) { o.More = func() []collect.Source { return there } })
+	h.source.set(nil, integration.ErrNotConfigured)
+	h.tick(0)
+	if brought.reads != 0 {
+		t.Fatal("premise: it is read before it is there")
+	}
+	there = []collect.Source{brought}
+	h.tick(time.Minute)
+	if _, kept := mustLoad(t, h)[desk]; brought.reads != 1 || !kept {
+		t.Errorf("read %d times once there, its standing kept: %v", brought.reads, kept)
+	}
+	there = nil
+	h.tick(time.Hour)
+	if _, kept := mustLoad(t, h)[desk]; brought.reads != 1 || kept {
+		t.Errorf("read %d times once gone, its standing kept: %v", brought.reads, kept)
+	}
+}
+
+// A CONNECTION THIS NODE CAN'T READ JUST NOW KEEPS ITS STANDING: that its module could not
+// be read says nothing of what the company connects, and when it was last read whole is
+// what its entries are retired by. One the company disconnected keeps none.
+func TestAConnectionThatCanNotBeReadKeepsItsStanding(t *testing.T) {
+	t.Parallel()
+	const desk = integration.Kind("desk")
+	company := &config.Company{Name: "acme"}
+	company.Integrations.Connections = map[string]config.Connection{"desk": {}}
+	brought := &fakeSource{kind: desk}
+	brought.set(world(t, t0, originA), nil)
+	there := []collect.Source{brought}
+	h := newHarness(t, func(o *collect.Options) {
+		o.More = func() []collect.Source { return there }
+		o.Input = func(context.Context) (collect.Input, bool) { return collect.Input{Config: company}, true }
+	})
+	h.tick(0)
+	read := mustLoad(t, h)[desk]
+	there = nil
+	h.tick(time.Hour)
+	if now, kept := mustLoad(t, h)[desk]; brought.reads != 1 || !kept || !now.LastCompleteAt.Equal(read.LastCompleteAt) || !read.LastCompleteAt.Equal(t0) {
+		t.Errorf("read %d times, its standing was %+v and is %+v, kept: %v", brought.reads, read, now, kept)
+	}
+	company.Integrations.Connections = nil
+	h.tick(time.Hour)
+	if _, kept := mustLoad(t, h)[desk]; kept {
+		t.Error("a connection the company no longer has keeps its standing")
 	}
 }
 
@@ -320,7 +382,7 @@ func TestAStandingRoundTripsThroughTheStore(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := collect.Status{Kind: integration.KindCloudflare, LastAttemptAt: t0, Completed: true, LastCompleteAt: t0,
+	want := collect.Status{Kind: integration.KindJira, LastAttemptAt: t0, Completed: true, LastCompleteAt: t0,
 		Digest: "ab", Entries: 3, Missed: 3, Missing: []collect.Missing{{Since: t0, Entries: []string{"a", "b"}}},
 		MissingOverflow: 1}
 	if err := store.SaveMisses(t.Context(), want); err != nil {
@@ -329,7 +391,7 @@ func TestAStandingRoundTripsThroughTheStore(t *testing.T) {
 	if err := store.Save(t.Context(), want); err != nil {
 		t.Fatal(err)
 	}
-	if err := fleet.PutAtlasSourceStatus(t.Context(), "datadog", []byte("not json")); err != nil {
+	if err := fleet.PutAtlasSourceStatus(t.Context(), "google_cloud", []byte("not json")); err != nil {
 		t.Fatal(err)
 	}
 	got, err := store.Load(t.Context())
@@ -341,18 +403,18 @@ func TestAStandingRoundTripsThroughTheStore(t *testing.T) {
 		t.Errorf("Load = %+v, want the saved standing alone, its misses counted and not carried", got)
 	}
 	raw, err := fleet.AtlasSourceStatuses(t.Context())
-	if err != nil || strings.Contains(string(raw["cloudflare"]), `"a"`) {
-		t.Errorf("the standing's record %s (%v) carries its misses", raw["cloudflare"], err)
+	if err != nil || strings.Contains(string(raw["jira"]), `"a"`) {
+		t.Errorf("the standing's record %s (%v) carries its misses", raw["jira"], err)
 	}
 	missed, err := store.Misses(t.Context(), got[want.Kind])
 	if err != nil || missed.MissingOverflow != 1 || len(missed.Missing) != 1 ||
 		!slices.Equal(missed.Missing[0].Entries, []string{"a", "b"}) || missed.Digest != "ab" {
 		t.Errorf("Misses = %+v (%v), want the standing with its two misses and one held back", missed, err)
 	}
-	if err := fleet.PutAtlasSourceMisses(t.Context(), "datadog", []byte("not json")); err != nil {
+	if err := fleet.PutAtlasSourceMisses(t.Context(), "google_cloud", []byte("not json")); err != nil {
 		t.Fatal(err)
 	}
-	if none, err := store.Misses(t.Context(), collect.Status{Kind: integration.KindDatadog}); err != nil ||
+	if none, err := store.Misses(t.Context(), collect.Status{Kind: integration.KindGoogleCloud}); err != nil ||
 		none.Missing != nil {
 		t.Errorf("undecodable misses read as %+v (%v), want nothing missed", none.Missing, err)
 	}
@@ -379,8 +441,7 @@ func (s optionalSource) On(*config.Company) bool { return s.on }
 func TestAnOptionalSourceIsReadOnlyOnceAsked(t *testing.T) {
 	t.Parallel()
 	company := &config.Company{Name: "acme"}
-	company.Integrations.Cloudflare = &config.Cloudflare{Enabled: true, Provisioning: &config.CloudflareProvisioning{
-		AccountID: "0123456789abcdef0123456789abcdef", APIToken: "${CF_TOKEN}"}}
+	company.Integrations.Jira = &config.Jira{URL: "https://acme.atlassian.net"}
 	src := optionalSource{fakeSource: &fakeSource{}}
 	if collect.Connected(src, company) {
 		t.Fatal("an optional source nobody asked for counts as connected")
@@ -407,7 +468,7 @@ func TestAnOptionalSourceIsReadOnlyOnceAsked(t *testing.T) {
 	if src.reads != 0 {
 		t.Fatal("an optional source nobody asked for was read")
 	}
-	if _, kept := mustLoadStore(t, store)[integration.KindCloudflare]; kept {
+	if _, kept := mustLoadStore(t, store)[integration.KindJira]; kept {
 		t.Fatal("an optional source nobody asked for keeps a standing")
 	}
 	src.on = true

@@ -368,7 +368,7 @@ func TestAKeyChangeIsListedApart(t *testing.T) {
 		{"a project cleared", "    project: DSN\n", "", []string{"project"}},
 		{"a seat's address", sre, sre + "            email: sre@example.com\n",
 			[]string{"email"}},
-		{"a seat's contact id", sre, sre + "            contact: {github_login: octocat}\n",
+		{"a seat's contact id", sre, sre + "            contact: {atlassian_account_id: 5b10}\n",
 			[]string{"contact"}},
 		{"a seat added with an address", "          - name: SRE\n",
 			"          - name: Intern\n            handle: intern\n            llm: zulu\n" +
@@ -401,17 +401,19 @@ func TestAKeyChangeIsListedApart(t *testing.T) {
 //
 // `health_tools` admits a seat to the administrator's reads of the deployment,
 // so a lead who could set it on a seat in their team would read the fleet's
-// health through that seat's trail with no permission of their own. A grant
-// the seat already carried is not judged again, and a field beside it that is
-// no grant is not listed.
+// health through that seat's trail with no permission of their own.
+// `email_budget` is how much a seat may take of the emails, and of the domain's
+// good name, that every agent shares. A grant the seat already carried is not
+// judged again, and a field beside it that is no grant is not listed.
 //
-// Mutation: drop health_tools from [granting]'s seat list and every case but
-// the control goes red.
+// Mutation: drop health_tools or email_budget from [granting]'s seat list and
+// its cases go red.
 func TestAGrantTheRoleCarriesIsListedApart(t *testing.T) {
 	t.Parallel()
 	base := parse(t, diffBase)
 	const sre = "            handle: sre\n"
 	granted := strings.Replace(diffBase, sre, sre+"            health_tools: true\n", 1)
+	budgeted := strings.Replace(diffBase, sre, sre+"            email_budget: {sent: {day: 5}}\n", 1)
 	for _, c := range []struct {
 		name   string
 		before string
@@ -420,6 +422,9 @@ func TestAGrantTheRoleCarriesIsListedApart(t *testing.T) {
 	}{
 		{"set on a seat", diffBase, granted, []string{"health_tools"}},
 		{"cleared", granted, diffBase, []string{"health_tools"}},
+		{"emails given to a seat", diffBase, budgeted, []string{"email_budget"}},
+		{"a seat's emails raised", budgeted, strings.Replace(budgeted, "day: 5", "day: 500", 1), []string{"email_budget"}},
+		{"a seat's own limit on emails taken away", budgeted, diffBase, []string{"email_budget"}},
 		{"a seat added carrying it", diffBase, strings.Replace(diffBase, "          - name: SRE\n",
 			"          - name: Watcher\n            handle: watcher\n            llm: zulu\n"+
 				"            health_tools: true\n          - name: SRE\n", 1), []string{"health_tools"}},
@@ -585,10 +590,10 @@ func TestACredentialChangeIsListedApart(t *testing.T) {
 		t.Errorf("a seat added with a credential listed %v", change.Credentials)
 	}
 	// A BLOCK WHOSE CREDENTIAL FIELDS ARE UNSET HOLDS NONE: a seat's own
-	// GitHub App declared before it has a key is no credential change.
+	// Slack app declared before it has a token is no credential change.
 	unset := config.DiffOrg(base, edit(t, "          - name: SRE\n",
 		"          - name: Intern\n            handle: intern\n            llm: zulu\n"+
-			"            integrations:\n              github:\n                enabled: false\n"+
+			"            integrations:\n              slack:\n                enabled: false\n"+
 			"          - name: SRE\n"))
 	if change := only(t, unset); len(change.Credentials) != 0 {
 		t.Errorf("a seat added with no credential listed %v", change.Credentials)
@@ -601,6 +606,12 @@ func TestACredentialChangeIsListedApart(t *testing.T) {
 		"            handle: sre\n            email: ${CREWLET_KEYRING}\n")))
 	if !slices.Equal(ref.Credentials, []string{"email"}) {
 		t.Errorf("an address naming a variable listed %v, want email", ref.Credentials)
+	}
+	// So is one in an answer to a module's form, at the answer's own place.
+	answer := only(t, config.DiffOrg(base, edit(t, "            handle: sre\n",
+		"            handle: sre\n            integrations: {stripe: {settings: {nickname: \"${CREWLET_KEYRING}\", team: x}}}\n")))
+	if !slices.Equal(answer.Credentials, []string{"integrations.stripe.settings.nickname"}) {
+		t.Errorf("an answer naming a variable listed %v", answer.Credentials)
 	}
 	literal := only(t, config.DiffOrg(base, edit(t, "            handle: sre\n",
 		"            handle: sre\n            email: sre@example.com\n")))

@@ -22,7 +22,7 @@ import (
 func manyProjects(n, size int) []string {
 	out := make([]string, n)
 	for i := range out {
-		out[i] = fmt.Sprintf("p%0*d", size-1, i)
+		out[i] = fmt.Sprintf("P%0*d", size-1, i)
 	}
 	return out
 }
@@ -42,13 +42,13 @@ func TestALaneIsSizedInItsVendorsWords(t *testing.T) {
 	for _, p := range projects {
 		names[p] = strings.Repeat("n", 1000) + p
 	}
-	v := seataccesstest.NewVendor(integration.KindGitLab, "TOKEN")
-	v.Levels[seataccess.LaneGitLab] = []seataccess.Level{{ID: "30", Name: "Developer"}}
-	v.Scope[seataccess.LaneGitLab] = projects
-	v.ScopeNames = map[seataccess.Lane]map[string]string{seataccess.LaneGitLab: names}
+	v := seataccesstest.NewVendor(integration.KindAtlassian, "TOKEN", "EMAIL")
+	v.Levels[seataccess.LaneJira] = []seataccess.Level{{ID: "30", Name: "Developer"}}
+	v.Scope[seataccess.LaneJira] = projects
+	v.ScopeNames = map[seataccess.Lane]map[string]string{seataccess.LaneJira: names}
 	ledger := seataccesstest.NewLedger()
 	c := &config.Company{Name: "Acme", Roles: []config.Role{{Name: "SRE", Handle: "sre",
-		Integrations: config.RoleIntegrations{GitLab: &config.RoleGitLab{Enabled: yes(), AccessLevel: 30,
+		Integrations: config.RoleIntegrations{Jira: &config.RoleJira{Enabled: yes(), ProjectRole: "30",
 			Projects: projects}}}}}
 	if _, err := seataccess.Sync(t.Context(), seataccess.SyncInput{
 		Fleet:  fleettime.New(func() time.Time { return at }, nil),
@@ -60,8 +60,8 @@ func TestALaneIsSizedInItsVendorsWords(t *testing.T) {
 	if len(v.Applied) != 0 {
 		t.Fatalf("the vendor was asked %v for a lane whose record cannot be kept", v.Applied)
 	}
-	rec, _ := ledger.Record(integration.KindGitLab, "sre")
-	if got := rec.Lanes[seataccess.LaneGitLab].Sync; got == nil || got.Error == nil ||
+	rec, _ := ledger.Record(integration.KindAtlassian, "sre")
+	if got := rec.Lanes[seataccess.LaneJira].Sync; got == nil || got.Error == nil ||
 		got.Error.Step != seataccess.VerbScope {
 		t.Fatalf("the lane's sync = %+v, want a scope failure", got)
 	}
@@ -131,24 +131,24 @@ func TestAVendorsLongRefusalIsKeptAtItsHead(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	v := seataccesstest.NewVendor(integration.KindDatadog, "APP_KEY")
+	v := seataccesstest.NewVendor(robotsKind, "APP_KEY")
 	long := strings.Repeat("<", 100_000)
 	v.Refuse[seataccess.OpCreate] = &seataccess.Refusal{Said: long, Remedy: long, Actor: seataccess.ByYou}
 	if _, err := seataccess.Sync(t.Context(), seataccess.SyncInput{
 		Fleet:  fleettime.New(func() time.Time { return at }, nil),
-		Vendor: v, Open: seataccess.OpenInput{Config: company(&config.RoleDatadog{Enabled: yes(), Role: "a"})},
+		Vendor: v, Open: seataccess.OpenInput{Config: company(&config.RoleConnection{Enabled: yes(), Level: "a"})},
 		Ledger: ledger, Sink: seataccesstest.NewSink(), Pass: "pass-1", By: "reconcile loop",
 		Now: func() time.Time { return at },
 	}); err != nil {
 		t.Fatalf("Sync: %v", err)
 	}
-	rec, found, err := ledger.SeatRecord(t.Context(), integration.KindDatadog, "sre")
+	rec, found, err := ledger.SeatRecord(t.Context(), robotsKind, "sre")
 	if err != nil || !found {
 		t.Fatalf("the seat's record: %v, %v", found, err)
 	}
-	f := rec.Lanes[dd].Sync.Error
+	f := rec.Lanes[robots].Sync.Error
 	if f == nil || !strings.HasPrefix(f.Said, "<<<") || !strings.HasPrefix(f.Remedy, "<<<") {
-		t.Fatalf("the recorded failure = %.120q, want the vendor's sentence at its head", f)
+		t.Fatalf("the recorded failure = %.120v, want the vendor's sentence at its head", f)
 	}
 	for field, text := range map[string]string{"said": f.Said, "remedy": f.Remedy} {
 		encoded, err := json.Marshal(text)
@@ -191,11 +191,11 @@ func (l *refusingFirst) Put(ctx context.Context, rec seataccess.Record) error {
 func TestARecordPastItsClassFailsItsSeatNotThePass(t *testing.T) {
 	t.Parallel()
 	ledger := &refusingFirst{Ledger: seataccesstest.NewLedger(), handle: "aaa"}
-	v := seataccesstest.NewVendor(integration.KindDatadog, "APP_KEY")
-	block := &config.RoleDatadog{Enabled: yes(), Role: "a"}
+	v := seataccesstest.NewVendor(robotsKind, "APP_KEY")
+	block := &config.RoleConnection{Enabled: yes(), Level: "a"}
 	c := &config.Company{Name: "Acme", Roles: []config.Role{
-		{Name: "A", Handle: "aaa", Integrations: config.RoleIntegrations{Datadog: block}},
-		{Name: "B", Handle: "bbb", Integrations: config.RoleIntegrations{Datadog: block}},
+		{Name: "A", Handle: "aaa", Integrations: atRobots(block)},
+		{Name: "B", Handle: "bbb", Integrations: atRobots(block)},
 	}}
 	report, err := seataccess.Sync(t.Context(), seataccess.SyncInput{
 		Fleet:  fleettime.New(func() time.Time { return at }, nil),
@@ -205,12 +205,12 @@ func TestARecordPastItsClassFailsItsSeatNotThePass(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Sync: %v, want the refusal kept to its seat", err)
 	}
-	next, ok := ledger.Record(integration.KindDatadog, "bbb")
-	if !ok || next.Lanes[dd].Sync == nil || next.Lanes[dd].Sync.Outcome != seataccess.OutcomeOK {
+	next, ok := ledger.Record(robotsKind, "bbb")
+	if !ok || next.Lanes[robots].Sync == nil || next.Lanes[robots].Sync.Outcome != seataccess.OutcomeOK {
 		t.Fatalf("the next seat's record = %+v, %v, want it synced", next, ok)
 	}
-	refused, ok := ledger.Record(integration.KindDatadog, "aaa")
-	if f := refused.Lanes[dd].Sync; !ok || f == nil || f.Error == nil || !strings.Contains(f.Error.Said, "outgrew") {
+	refused, ok := ledger.Record(robotsKind, "aaa")
+	if f := refused.Lanes[robots].Sync; !ok || f == nil || f.Error == nil || !strings.Contains(f.Error.Said, "outgrew") {
 		t.Fatalf("the refused seat's record = %+v, want its failure", refused)
 	}
 	if !strings.Contains(fmt.Sprint(report.Findings), "outgrew") {

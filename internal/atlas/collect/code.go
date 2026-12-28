@@ -38,10 +38,11 @@ type CodeSession interface {
 	// branch that holds none.
 	Tip(ctx context.Context, repo CodeRepository) (string, error)
 
-	// Files lists every regular file of the tree at tip, whatever its
-	// name: no directory, no submodule and no symbolic link, whose blob is
-	// a path and never a file. It answers [ErrCodeTooLarge] for a tree the
-	// forge does not list whole.
+	// Files lists the regular files of the tree at tip: no directory, no
+	// submodule and no symbolic link, whose blob is a path and never a file.
+	// It may leave out one whose name is none of a listed file's
+	// (deployfiles.Names). It answers [ErrCodeTooLarge] for a tree the forge
+	// does not list whole.
 	Files(ctx context.Context, repo CodeRepository, tip string) ([]CodeFile, error)
 
 	// Blob reads the object oid of the repository, at most limit bytes of
@@ -58,7 +59,7 @@ type CodeSession interface {
 // CodeRepository is one repository of a forge.
 type CodeRepository struct {
 	// Key is the repository's key in the atlas: what its forge's address
-	// reduces to ([atlas.ForgeRepositoryKey]), which is also what a mirror's
+	// reduces to ([atlas.RepositoryKeyOf]), which is also what a mirror's
 	// source address reduces to.
 	Key string
 
@@ -105,7 +106,9 @@ type CodePass interface {
 	// Pass runs one pass over host.
 	Pass(ctx context.Context, host CodeHost, in Input, now time.Time)
 
-	// Forget withdraws what the files of every repository of a forge the
-	// company no longer connects declared.
-	Forget(ctx context.Context, kind integration.Kind)
+	// Retain withdraws what the files of every repository declared of each
+	// forge that hosts says the company has no more. It is asked at every tick,
+	// since a forge that goes with its connection's name has no source to be
+	// asked about.
+	Retain(ctx context.Context, hosts func(integration.Kind) bool)
 }

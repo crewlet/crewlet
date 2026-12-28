@@ -49,6 +49,7 @@ const ANSWER: SignInPolicyAnswer = {
     session_absolute_seconds: 7 * DAY,
     session_idle_seconds: 12 * 3600,
     step_up_seconds: 3600,
+    issuer_grace_seconds: 2 * 3600,
   },
   limits: {
     second_factor: "required",
@@ -56,12 +57,14 @@ const ANSWER: SignInPolicyAnswer = {
     max_session_lifetime_seconds: 14 * DAY,
     max_idle_timeout_seconds: 30 * DAY,
     max_step_up_seconds: DAY,
+    max_issuer_grace_seconds: 2 * 3600,
   },
   settings: [
     row("sign_in.min_password_length", 12, 12, 12, 256),
     row("sign_in.session_lifetime_seconds", 7 * DAY, 7 * DAY, 3600, 14 * DAY, true),
     row("sign_in.idle_timeout_seconds", 12 * 3600, 12 * 3600, 900, 30 * DAY),
     row("sign_in.step_up_seconds", 3600, 3600, 300, DAY),
+    row("sign_in.issuer_grace_seconds", 2 * 3600, 4 * 3600, 0, 2 * 3600, true),
   ],
   second_factor_setting: {
     key: "sign_in.require_second_factor",
@@ -106,6 +109,8 @@ test("each setting is drawn with its value, its key and the node's limits", asyn
   const lifetime = within(sessions).getByRole("row", { name: /Longest a session lives/ });
   expect(within(lifetime).getByText("7 days")).toBeTruthy();
   expect(within(lifetime).getByText("Default")).toBeTruthy();
+  const grace = within(sessions).getByRole("row", { name: /Single sign-on lasts unconfirmed for/ });
+  expect(within(grace).getByText("2 hours")).toBeTruthy();
   const signing = screen.getByRole("table", { name: "Signing in" });
   expect(within(signing).getByText("12 characters")).toBeTruthy();
   expect(within(signing).getByText("Required at every sign-in")).toBeTruthy();

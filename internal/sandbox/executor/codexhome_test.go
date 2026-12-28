@@ -2,9 +2,12 @@ package executor_test
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -62,15 +65,15 @@ func TestACodexRunTakesOutOnlyTheSkillsItWrote(t *testing.T) {
 }
 
 // WHAT A CHECKOUT BELOW THE START DIRECTORY BRINGS A CODEX RUN: a real box
-// whose working directory holds its own AGENTS.md and a checkout at ./repo
-// with every layer a repository brings. Its instructions are handed under its
-// root, the working directory's not; its skills come whole as `repo:<skill>`
+// whose working directory holds a checkout at ./repo with every layer. Its
+// instructions are handed under its root, in a file of the run's there that the
+// app-server reads, added to Codex's bound and gone after; its skills come whole as `repo:<skill>`
 // for the turn alone, none left once the run ends; its .codex config, MCP
 // servers, rules and hooks reach neither the Codex home nor the app-server's
 // command line. The run's own trusted hook hands a checkout cloned during the
 // turn its instructions and skills, copied and listed by path, once.
 //
-// Mutation: drop the gate, hand the working directory's own file, filter a
+// Mutation: drop the gate, the file's name or its bytes, or keep it, filter a
 // skill, copy the checkout's config, skip a firing's copy or listing, or
 // leave the copies past the run.
 func TestWhatACheckoutBelowTheStartDirectoryBringsACodexRun(t *testing.T) {
@@ -78,7 +81,6 @@ func TestWhatACheckoutBelowTheStartDirectoryBringsACodexRun(t *testing.T) {
 	runner, box, record := codexBox(t, "0.171.0")
 	p := executor.PathsFor(box)
 	for rel, body := range map[string]string{
-		"workspace/AGENTS.md":                         "WORKDIR-INSTRUCTIONS\n",
 		"workspace/repo/.git/HEAD":                    "ref: refs/heads/main\n",
 		"workspace/repo/.git/refs/heads/main":         strings.Repeat("0", 40) + "\n",
 		"workspace/repo/.git/index":                   "DIRC",
@@ -123,11 +125,20 @@ func TestWhatACheckoutBelowTheStartDirectoryBringsACodexRun(t *testing.T) {
 	}
 
 	// Instructions.
-	if got, _ := os.ReadFile(filepath.Join(record, "AGENTS.md")); string(got) != "for `repo` with root "+work+"/repo\n\nREPO-INSTRUCTIONS\n" {
-		t.Errorf("instructions: Codex started on a CODEX_HOME/AGENTS.md of %q, want the checkout's alone", got)
+	section := "for `repo` with root " + work + "/repo\n\nREPO-INSTRUCTIONS\n"
+	if got := recordedFile(t, record, "start.md"); got != section {
+		t.Errorf("instructions: Codex started beside a file of the run's of %q, want the checkout's %q", got, section)
 	}
-	if _, err := os.Stat(p.CodexHome() + "/AGENTS.md"); !os.IsNotExist(err) {
-		t.Errorf("instructions: the run left a CODEX_HOME/AGENTS.md in a home that had none (%v)", err)
+	argv := strings.Join(recorded(t, record, "server-argv"), "\n")
+	if named := regexp.MustCompile(`(?m)^project_doc_fallback_filenames=\["\.crewlet-run-[0-9a-f]{12}\.md"\]$`); !named.MatchString(argv) ||
+		!strings.Contains(argv+"\n", fmt.Sprintf("\nproject_doc_max_bytes=%d\n", 32<<10+len(section))) {
+		t.Errorf("instructions: the app-server is not told of the file and its bytes:\n%s", argv)
+	}
+	if entries, err := os.ReadDir(work); err != nil || len(entries) != 2 {
+		t.Errorf("instructions: the run left %v in the start directory (%v), want its two checkouts", entries, err)
+	}
+	if _, err := os.Stat(p.CodexHome() + "/AGENTS.md"); !os.IsNotExist(err) || recordedFile(t, record, "AGENTS.md") != "" {
+		t.Errorf("instructions: the run wrote a CODEX_HOME/AGENTS.md in a home that had none (%v)", err)
 	}
 	// Skills.
 	for listed, want := range map[string]string{
@@ -208,37 +219,101 @@ func recordedFile(t *testing.T, record, name string) string {
 // directory's configuration sets project_doc_max_bytes (here as Codex
 // 0.171.0's `config/read` reported a start directory's 4096 over the home's
 // 65536, scaled down), the checkout's file is cut to it, as a session would
-// cut it, and not to Codex's default.
+// cut it, and not to Codex's default; that limit, the run's file added, is
+// what Codex is started with, and the names the configuration adds stay after
+// the run's. A limit too large for a shell of 32-bit integers to add to stays as it is.
 //
-// Mutation: hand the launch Codex's default whatever the answer says, and
-// this goes red.
+// Mutation: hand the launch Codex's default whatever the answer says, drop the
+// configuration's names, or add to any limit, and this goes red.
 func TestACodexRunHandsInstructionsWithinTheLimitCodexReads(t *testing.T) {
 	t.Parallel()
-	runner, box, record := codexBox(t, "0.171.0")
-	plantFile(t, filepath.Join(record, "config-read"), `{"id":2,"result":{"config":{"project_doc_max_bytes":8},"layers":[`+
-		`{"name":{"type":"project","dotCodexFolder":"/w/.codex"},"config":{"project_doc_max_bytes":8}},`+
-		`{"name":{"type":"user","file":"/h/config.toml"},"config":{"project_doc_max_bytes":16}}]}}`)
-	for rel, body := range map[string]string{"workspace/repo/.git/HEAD": "ref: refs/heads/main\n",
-		"workspace/repo/.git/index": "DIRC", "workspace/repo/.git/refs/heads/main": strings.Repeat("0", 40) + "\n",
-		"workspace/repo/AGENTS.md": "0123456789ABCDEF\n"} {
-		plantFile(t, filepath.Join(box.Home(), rel), body)
+	for limit, handed := range map[string]string{"8": "01234567", "5000000000": "0123456789ABCDEF\n"} {
+		t.Run(limit, func(t *testing.T) {
+			t.Parallel()
+			runner, box, record := codexBox(t, "0.171.0")
+			plantFile(t, filepath.Join(record, "config-read"), `{"id":2,"result":{"config":{"project_doc_max_bytes":`+limit+`,"project_doc_fallback_filenames":["PERSON.md"]},"layers":[`+
+				`{"name":{"type":"project","dotCodexFolder":"/w/.codex"},"config":{"project_doc_max_bytes":`+limit+`}},`+
+				`{"name":{"type":"user","file":"/h/config.toml"},"config":{"project_doc_max_bytes":16}}]}}`)
+			for rel, body := range map[string]string{"workspace/repo/.git/HEAD": "ref: refs/heads/main\n",
+				"workspace/repo/.git/index": "DIRC", "workspace/repo/.git/refs/heads/main": strings.Repeat("0", 40) + "\n",
+				"workspace/repo/AGENTS.md": "0123456789ABCDEF\n"} {
+				plantFile(t, filepath.Join(box.Home(), rel), body)
+			}
+			if _, res := runToEnd(t, runner, box, sandbox.RunRequest{Brief: "go"}); !res.Success {
+				t.Fatalf("the run failed: %s", res.Error)
+			}
+			work, err := filepath.EvalSymlinks(filepath.Join(box.Home(), "workspace"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			section := "for `repo` with root " + work + "/repo\n\n" + handed
+			if got := recordedFile(t, record, "start.md"); got != section {
+				t.Errorf("Codex started on instructions of %q, want %q", got, section)
+			}
+			bound := limit
+			if limit == "8" {
+				bound = strconv.Itoa(8 + len(section))
+			}
+			argv := strings.Join(recorded(t, record, "server-argv"), "\n") + "\n"
+			if !strings.Contains(argv, `.md","PERSON.md"]`+"\n") || !strings.Contains(argv, "\nproject_doc_max_bytes="+bound+"\n") {
+				t.Errorf("the app-server is started on\n%s\nwant the configuration's name after the run's, and the limit %s", argv, bound)
+			}
+		})
 	}
-	if _, res := runToEnd(t, runner, box, sandbox.RunRequest{Brief: "go"}); !res.Success {
-		t.Fatalf("the run failed: %s", res.Error)
-	}
-	work, err := filepath.EvalSymlinks(filepath.Join(box.Home(), "workspace"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got, want := recordedFile(t, record, "AGENTS.md"), "for `repo` with root "+work+"/repo\n\n01234567"; got != want {
-		t.Errorf("Codex started on a CODEX_HOME/AGENTS.md of %q, want the checkout's first 8 bytes: %q", got, want)
+}
+
+// A START DIRECTORY WITH INSTRUCTIONS OF ITS OWN STAYS AS IT IS: by each name
+// Codex reads there, one the configuration adds among them, or where it is a
+// repository itself, the run writes no file into it and starts Codex on no
+// name and bound of its own; the standing instructions say in one sentence
+// where the repositories' are, and so does the run's error stream.
+//
+// Mutation: look for one name less, write all the same, or leave out the
+// sentence, and a row goes red.
+func TestAStartDirectoryWithInstructionsOfItsOwnStaysAsItIs(t *testing.T) {
+	t.Parallel()
+	for name, body := range map[string]string{"AGENTS.md": "THEIRS\n", "AGENTS.override.md": "THEIRS\n", "PERSON.md": "THEIRS\n",
+		".git/HEAD": "ref: refs/heads/main\n"} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			runner, box, record := codexBox(t, "0.171.0")
+			p := executor.PathsFor(box)
+			plantFile(t, filepath.Join(record, "config-read"), `{"id":2,"result":{"config":{"project_doc_fallback_filenames":["PERSON.md"]},`+
+				`"layers":[{"name":{"type":"user","file":"/h/config.toml"},"config":{"project_doc_fallback_filenames":["PERSON.md"]}}]}}`)
+			plant(t, box, piCheckout("workspace/repo", map[string]string{"AGENTS.md": "REPO-INSTRUCTIONS\n"}))
+			plant(t, box, map[string]string{"workspace/" + name: body})
+			if _, res := runToEnd(t, runner, box, sandbox.RunRequest{Brief: "go", System: "STANDING"}); !res.Success {
+				t.Fatalf("the run failed: %s", res.Error)
+			}
+			if got := recordedFile(t, record, "start.md"); got != "" {
+				t.Errorf("the run wrote %q into the start directory", got)
+			}
+			if argv := strings.Join(recorded(t, record, "server-argv"), "\n"); strings.Contains(argv, "project_doc") {
+				t.Errorf("the app-server is started on a name or bound of the run's:\n%s", argv)
+			}
+			sentence := "If `" + p.CodexRepoAgents() + "` exists, it holds the instructions of the repositories in `" +
+				filepath.Join(box.Home(), "workspace") + "`: read it before you work in one of them."
+			if config := recordedFile(t, record, "config.toml"); strings.Count(config, sentence) != 1 || !strings.Contains(config, "STANDING") {
+				t.Errorf("the standing instructions do not say once where the repositories' instructions are:\n%s", config)
+			}
+			if got := boxFile(t, box, p.CodexRepoAgents()); !strings.Contains(got, "REPO-INSTRUCTIONS") {
+				t.Errorf("the file they name holds %q, want the repository's instructions", got)
+			}
+			if errs := boxFile(t, box, p.Err()); strings.Count(errs, "which the run's standing instructions name") != 1 {
+				t.Errorf("the run's error stream does not say so once:\n%s", errs)
+			}
+			if got := boxFile(t, box, filepath.Join(box.Home(), "workspace", name)); got != body {
+				t.Errorf("after the run %s holds %q, want its own %q", name, got, body)
+			}
+		})
 	}
 }
 
 // ONLY CREWLET'S SERVERS REFUSE A RUN WHOSE CODEX CANNOT BE ASKED: where the
 // launch's ask of the box's Codex fails (a box whose mkfifo fails), a run with
-// none of Crewlet's servers starts, hands each checkout's instructions within
-// Codex's default 32 KiB and says so on its error stream; a run with them is
+// none of Crewlet's servers starts, keeps each checkout's instructions within
+// Codex's default 32 KiB for the agent to read, since a name the configuration
+// gives the start directory's own is unknown, and says so on its error stream; a run with them is
 // refused, as its bridge cannot be held to its own configuration.
 //
 // Mutation: refuse every run on a failed ask, or start one with Crewlet's
@@ -254,8 +329,11 @@ func TestOnlyCrewletsServersRefuseARunWhoseCodexCannotBeAsked(t *testing.T) {
 	if _, res := runToEnd(t, runner, box, sandbox.RunRequest{Brief: "go"}); !res.Success {
 		t.Fatalf("a run with none of Crewlet's servers failed: %s", res.Error)
 	}
-	if got := recordedFile(t, record, "AGENTS.md"); strings.Contains(got, "PAST-THE-DEFAULT") || !strings.HasSuffix(got, "aaaa") {
-		t.Errorf("Codex started on %d bytes of instructions ending %q, want the checkout's cut at 32 KiB", len(got), got[max(0, len(got)-20):])
+	if got := boxFile(t, box, p.CodexRepoAgents()); strings.Contains(got, "PAST-THE-DEFAULT") || !strings.HasSuffix(got, "aaaa") {
+		t.Errorf("the run keeps %d bytes of instructions ending %q, want the checkout's cut at 32 KiB", len(got), got[max(0, len(got)-20):])
+	}
+	if got := recordedFile(t, record, "start.md"); got != "" {
+		t.Errorf("the run wrote %d bytes beside what may be the start directory's own", len(got))
 	}
 	if errs := boxFile(t, box, p.Err()); !strings.Contains(errs, "could not be asked which project_doc_max_bytes") {
 		t.Errorf("the run's error stream did not say its Codex could not be asked:\n%s", errs)

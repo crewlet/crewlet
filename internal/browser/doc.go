@@ -280,19 +280,6 @@
 // beside it, no Go file of the module names a DevTools method but those in
 // that client's own directory, none beneath it (ADR-0165).
 //
-// TestNoGoFileButTheRendersClientNamesADevToolsMethod holds that. It reads
-// every comment and every string and rune literal of the module's Go files,
-// tests and generated files included and testdata aside; each run of string
-// literals one expression joins by + read together, from the syntax tree, so
-// that a parenthesised operand continues a run and a call's arguments never
-// join the one around the call; and every value again with JSON's \u escapes
-// decoded, since a name reaches a browser as JSON; and the string literals,
-// not the comments, of every package of another module the module's builds
-// and tests link (go list -deps -test), since a third-party DevTools client
-// names its methods in strings. It fails on any command or event either
-// pinned Chromium's own protocol describes (chromiumtest.Protocol): the names
-// come from each pin, so the test spells none, and the floor's arm finds the
-// names the newest has dropped. It is a tripwire on Go text, not a proof: a
-// name built at run time — by Sprintf, Join, a constant joined to a literal,
-// or a byte or rune slice — passes it, and so does every file that is not Go.
+// internal/devtoolsgate holds that, and its doc says what it reads and what
+// passes it.
 package browser

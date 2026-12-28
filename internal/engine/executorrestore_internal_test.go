@@ -194,7 +194,8 @@ func (k keptLaunch) claimed(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Encode: %v", err)
 	}
-	if ok, err := pending.MarkSuspended(k.ctx, "t1", sandbox.Suspension{State: blob, Iteration: 1}); err != nil || !ok {
+	if ok, err := pending.MarkSuspended(k.ctx, "t1", sandbox.Suspension{Launch: sandboxtest.JobOf(t, pending, "t1"),
+		State: blob, Iteration: 1}); err != nil || !ok {
 		t.Fatalf("MarkSuspended: %v %v", ok, err)
 	}
 	row, _, err := pending.Get(k.ctx, "t1")
@@ -375,7 +376,8 @@ func TestALostJobWithItsBoxGoneContinuesItsNewestKeptCapture(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Encode: %v", err)
 	}
-	if ok, err := pending.MarkSuspended(k.ctx, "t1", sandbox.Suspension{State: blob, Iteration: 1}); err != nil || !ok {
+	if ok, err := pending.MarkSuspended(k.ctx, "t1", sandbox.Suspension{Launch: sandboxtest.JobOf(t, pending, "t1"),
+		State: blob, Iteration: 1}); err != nil || !ok {
 		t.Fatalf("MarkSuspended: %v %v", ok, err)
 	}
 	row, _, err := pending.Get(k.ctx, "t1")

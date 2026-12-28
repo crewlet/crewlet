@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strconv"
 	"sync"
 	"sync/atomic"
@@ -13,7 +14,6 @@ import (
 	"github.com/nats-io/nats-server/v2/server"
 	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
-	"github.com/nats-io/nuid"
 
 	"github.com/crewlet/crewlet/internal/backoff"
 	"github.com/crewlet/crewlet/internal/jsapi"
@@ -41,12 +41,11 @@ type DomainLog struct {
 	// peer creating the same name at once ([Queue.ensureDurableConsumer]).
 	q *Queue
 
-	// arrival is what a leader's read by position is given beyond the read
-	// term and the lookup ceiling for its reply to reach this node whole,
-	// where the record's size is unknown: the largest record's arrival
-	// ([Queue.recordArrival]). A log read through its copies gives each
-	// record its own ([DomainLog.replyArrival]). Fixed at open.
-	arrival time.Duration
+	// largest is the largest message the stream may store, by which a leader's
+	// read by position is given its reply's arrival where the record's size is
+	// unknown ([Queue.largestMessage]). A log read through its copies gives each
+	// record its own. Fixed at open.
+	largest int
 
 	// leader asks the stream's leader what the client has no call for
 	// ([DomainLog.Since]), each reply given the largest record's arrival.
@@ -94,7 +93,7 @@ func (q *Queue) DomainLog(ctx context.Context, stream string) (*DomainLog, error
 	if err != nil {
 		return nil, fmt.Errorf("jetstream: open the log %q: %w", stream, err)
 	}
-	l := &DomainLog{js: q.js, stream: s, name: stream, q: q, arrival: q.recordArrival(s),
+	l := &DomainLog{js: q.js, stream: s, name: stream, q: q, largest: q.largestMessage(s),
 		info: func(ctx context.Context) (*jetstream.StreamInfo, error) {
 			// A HANDLE OF THIS REQUEST'S OWN — see [DomainLog.info].
 			//metaterm:bound l.info is asked only through jsprovision.ReadWith (DomainLog.stateInfo)
@@ -121,41 +120,22 @@ func (q *Queue) DomainLog(ctx context.Context, stream string) (*DomainLog, error
 //
 // It is what a barrier that did not commit MEANS ([statelog.NewReadIndex]): on
 // several members, no majority agreed in time; on one, the member's own write
-// did not complete. Read from the stream's info, not Tier A's stream.replicas,
-// a floor the running stream may exceed ([Queue.observeStream]).
+// did not complete. Read from the stream's info: what a node's file says, a
+// running stream needn't have.
 func (l *DomainLog) Members() int { return int(max(l.members.Load(), 1)) }
 
 // noteMembers records the replication factor info states, where it states
 // one.
 func (l *DomainLog) noteMembers(info *jetstream.StreamInfo) {
 	if info != nil && info.Config.Replicas > 0 {
-		l.members.Store(int32(info.Config.Replicas))
+		l.members.Store(int32(jsprovision.Copies(info.Config.Replicas, info.Config.Metadata)))
 	}
-}
-
-// recordArrival is what a leader's read of one of s's records by position is
-// given beyond the read term and the lookup ceiling ([DomainLog.At]), where the
-// record's size is unknown: the arrival of the largest message s stores
-// ([jsapi.Arrival]) — its handling on every connection, plus, across a link,
-// its crossing at the connection's pace ([link.pace]), the one pace this
-// connection's writes and internal/objstore/natsobj's reads and puts use too.
-// s is the handle just opened, whose info nothing writes.
-func (q *Queue) recordArrival(s jetstream.Stream) time.Duration {
-	return jsapi.Arrival(q.largestMessage(s), q.link.pace)
-}
-
-// replyArrival is how long the reply to a leader's read of a record of
-// recordBytes (header block and payload, as [copyRead.at] counted them) takes
-// to reach this connection whole at its pace ([jsapi.Arrival]): what
-// [DomainLog.At] gives in place of [DomainLog.arrival].
-func (l *DomainLog) replyArrival(recordBytes int) time.Duration {
-	return jsapi.Arrival(recordBytes, l.q.link.pace)
 }
 
 // largestMessage is the largest message s may store, its header block and
 // its payload: the largest it states, where it states one, and never more
-// than the transport carries. s is a handle just opened, as
-// [Queue.recordArrival]'s is.
+// than the transport carries. s is a handle just opened, whose info nothing
+// writes.
 func (q *Queue) largestMessage(s jetstream.Stream) int {
 	largest := q.nc.MaxPayload()
 	if info := s.CachedInfo(); info != nil && info.Config.MaxMsgSize > 0 {
@@ -213,7 +193,19 @@ func (q *Queue) openProvisioned(ctx context.Context, stream string) (jetstream.S
 // id inside the duplicate window is answered without a quorum round trip, so
 // its acknowledgement proves nothing about the log's end.
 func (l *DomainLog) Append(ctx context.Context, subject, msgID string, expect *uint64, body []byte) (uint64, bool, error) {
-	msg := appendMsg(subject, msgID, expect, body)
+	return l.append(ctx, subject, len(body), appendMsg(subject, msgID, expect, body))
+}
+
+// AppendAfter publishes the first record of subject, and only as the log's next after end: where any other
+// landed since, nothing does, and the refusal is a rejection as one of [DomainLog.Append]'s expectation is.
+func (l *DomainLog) AppendAfter(ctx context.Context, subject, msgID string, end uint64, body []byte) (uint64, bool, error) {
+	first := uint64(0)
+	msg := appendMsg(subject, msgID, &first, body)
+	msg.Header.Set(jetstream.ExpectedLastSeqHeader, strconv.FormatUint(end, 10))
+	return l.append(ctx, subject, len(body), msg)
+}
+
+func (l *DomainLog) append(ctx context.Context, subject string, size int, msg *nats.Msg) (uint64, bool, error) {
 	// DECIDED BEFORE IT IS ANSWERED: an append the leader refuses because
 	// another write to the subject (maybe this node's own) is in flight was
 	// compared with nothing, and handed up as a rejection it sent the
@@ -240,7 +232,7 @@ func (l *DomainLog) Append(ctx context.Context, subject, msgID string, expect *u
 		// log still classifies it by the sentinel.
 		if errors.Is(err, nats.ErrMaxPayload) {
 			return 0, false, fmt.Errorf("%s: %w",
-				tooLarge(l.js.Conn(), "append to", subject, len(body)), err)
+				tooLarge(l.js.Conn(), "append to", subject, size), err)
 		}
 		return 0, false, err
 	}
@@ -271,7 +263,8 @@ func appendMsg(subject, msgID string, expect *uint64, body []byte) *nats.Msg {
 // Asked as a read, for [DomainLog.stateInfo]'s reasons, and at the read term even
 // where its reply crosses a slow link, unlike [DomainLog.At]: every create and
 // every rejected append waits on it, and a request dropped across an election must
-// be re-asked in seconds. Across a leaf's link (package doc, "A message too large
+// be re-asked in seconds, though not every two once one is over
+// ([jsprovision.Timing.Easing]). Across a leaf's link (package doc, "A message too large
 // for a leader's reply is read raw") it reads headers ([copyRead.last]).
 func (l *DomainLog) LastSeq(ctx context.Context, subject string) (uint64, bool, error) {
 	if l.copies != nil {
@@ -299,7 +292,10 @@ func (l *DomainLog) LastSeq(ctx context.Context, subject string) (uint64, bool, 
 // newest is [DomainLog.LastSeq] on the word of one read, which finds nothing where
 // the server could not read the message too.
 func (l *DomainLog) newest(ctx context.Context, subject string) (seq uint64, found bool, err error) {
-	msg, err := jsprovision.ReadWith(ctx, l.q.provisioning(),
+	// THE WHOLE RECORD COMES BACK for its sequence, so the asks past an election's
+	// are spaced by what the largest takes to handle ([jsprovision.Timing.Easing]).
+	timing := l.q.provisioning().Easing(jsapi.Handling(l.largest))
+	msg, err := jsprovision.ReadWith(ctx, timing,
 		func(ctx context.Context) (*jetstream.RawStreamMsg, error) {
 			return l.stream.GetLastMsgForSubject(ctx, subject)
 		}, nil)
@@ -373,15 +369,15 @@ func (l *DomainLog) Bounds(ctx context.Context) (first, last uint64, err error) 
 // caller that knows the log holds seq takes false for an error ([statelog.UnheldTail]).
 //
 // The leader's read is given its reply's ARRIVAL beyond the read term and the
-// lookup ceiling (jsprovision.Timing.Arriving): the record's own where
-// [copyRead.at] sized it, else [DomainLog.arrival]. So a reply still being built or
-// crossing is never re-asked into a second one queued ahead of the node's lease
-// renewals; its callers can afford a slower re-ask after an election. Across a
+// lookup ceiling ([jsapi.Leader.Timed]): the record's own where [copyRead.at] sized
+// it, else the largest's. So a reply still crossing is never re-asked into a second
+// one queued ahead of the node's lease renewals, and one the leader never sent is
+// asked for again once it answers a small question behind it. Across a
 // leaf's link: package doc, "A message too large for a leader's reply is read raw".
 func (l *DomainLog) At(ctx context.Context, seq uint64) (subject string,
 	payload []byte, storedAt time.Time, ok bool, err error) {
 
-	arrival := l.arrival
+	bytes := l.largest
 	unfound := func(ctx context.Context) (jsapi.Message, error) { return l.leader.At(ctx, ">", seq) }
 	if l.copies != nil {
 		at, atErr := l.copies.at(ctx, seq)
@@ -397,10 +393,10 @@ func (l *DomainLog) At(ctx context.Context, seq uint64) (subject string,
 			}
 			return msg.subject, msg.data, msg.time, held, nil
 		}
-		arrival = l.replyArrival(at.bytes)
+		bytes = at.bytes
 		unfound = func(ctx context.Context) (jsapi.Message, error) { return l.copies.byReply(ctx, seq, at) }
 	}
-	timing := l.q.provisioning().Arriving(arrival)
+	timing := l.leader.Timed(l.q.provisioning(), bytes, l.q.link.pace)
 	ctx, cancel := timing.Ceiling(ctx, timing.Lookup)
 	defer cancel()
 	msg, err := jsprovision.ReadWith(ctx, timing,
@@ -419,6 +415,32 @@ func (l *DomainLog) At(ctx context.Context, seq uint64) (subject string,
 			fmt.Errorf("jetstream: read %q at %d: %w", l.name, seq, err)
 	}
 	return msg.Subject, msg.Data, msg.Time, true, nil
+}
+
+// FirstFrom is the sequence of the first record the log holds at or past seq; false with
+// a nil error where it holds none. FOUND BY SEQUENCE, so a record in a file the server
+// cannot open or read is an error, never passed over; one damaged in a file that reads, or
+// whose file the server lost, is ([jsapi.Leader.At]). Across a leaf's link it reads headers
+// alone. The leader's copy answers: a follower may still hold a record it lacks.
+func (l *DomainLog) FirstFrom(ctx context.Context, seq uint64) (uint64, bool, error) {
+	var first uint64
+	var err error
+	if l.copies != nil {
+		var found copyAt
+		found, err = l.copies.next(ctx, seq)
+		first = found.place.Seq
+	} else {
+		var msg jsapi.Message
+		msg, err = l.leader.Next(ctx, ">", seq)
+		if errors.Is(err, jsapi.ErrNoMessage) {
+			return 0, false, nil
+		}
+		first = msg.Sequence
+	}
+	if err != nil {
+		return 0, false, fmt.Errorf("jetstream: read %q from %d: %w", l.name, seq, err)
+	}
+	return first, first > 0, nil
 }
 
 // Since is the oldest record the log holds that was stored at or after the instant
@@ -502,6 +524,76 @@ type LogStats struct {
 	OldestAge time.Duration
 }
 
+// Lost is how many records are gone from between the log's two ends.
+func (s LogStats) Lost() uint64 {
+	if span := s.LastSeq + 1 - s.FirstSeq; span > s.Messages {
+		return span - s.Messages
+	}
+	return 0
+}
+
+// LostRun is records a log lost from between two it holds: Count of them, the first and
+// the last. Held ones may lie among them. A Last alone is "any up to it, too many to
+// name", and the zero value none.
+type LostRun struct{ First, Last, Count uint64 }
+
+// lostSeqBytes is the most one sequence takes in the leader's list of them: a uint64's
+// twenty digits and a comma.
+const lostSeqBytes = 21
+
+// LostIn is what the log lost from inside it among the sequences from through to, by the
+// leader's own copy: a follower may still hold one. stats is a reading of the log just
+// made, and one that lost nothing is asked nothing more.
+//
+// THE LEADER LISTS THEM IN ONE ANSWER, never found by walking what is left, which can be
+// millions. A list past half the transport's limit is not asked for ([jsapi.Leader.Removed]):
+// that answers to, so a caller takes them all for lost.
+func (l *DomainLog) LostIn(ctx context.Context, stats LogStats, from, to uint64) (LostRun, error) {
+	from, to = max(from, stats.FirstSeq), min(to, stats.LastSeq)
+	lost := stats.Lost()
+	if lost == 0 || from > to {
+		return LostRun{}, nil
+	}
+	if lost > uint64(l.q.nc.MaxPayload())/2/lostSeqBytes {
+		return LostRun{Last: to}, nil
+	}
+	state, err := l.leader.Removed(ctx, int(lost*lostSeqBytes), l.q.link.pace)
+	if err != nil {
+		return LostRun{}, fmt.Errorf("jetstream: read what %q lost: %w", l.name, err)
+	}
+	return lostAmong(state, from, to), nil
+}
+
+// lostAmong is what state lacks among the sequences from through to.
+//
+// WHAT IS COUNTED AND NOT LISTED IS THE LOG'S TAIL: the server lists what is missing up to
+// the last file it holds, so records whose file went, under a last sequence that stayed,
+// are in the count alone (nats-server v2.15.4, fileStore.State).
+func lostAmong(state server.StreamState, from, to uint64) LostRun {
+	gone := slices.DeleteFunc(slices.Clone(state.Deleted), func(seq uint64) bool {
+		return seq < state.FirstSeq || seq > state.LastSeq
+	})
+	slices.Sort(gone)
+	gone = slices.Compact(gone)
+	var run LostRun
+	add := func(first, last uint64) {
+		if first, last = max(first, from), min(last, to); first > last {
+			return
+		}
+		if run.Count == 0 {
+			run.First = first
+		}
+		run.Last, run.Count = last, run.Count+last-first+1
+	}
+	for _, seq := range gone {
+		add(seq, seq)
+	}
+	if span, known := state.LastSeq+1-state.FirstSeq, state.Msgs+uint64(len(gone)); span > known {
+		add(state.LastSeq+1-(span-known), state.LastSeq)
+	}
+	return run
+}
+
 // Clock reads the log's clock now: the timestamp its stream's leader puts on
 // the info it answers, the clock every record's broker time is stamped on, so
 // a cutoff on that time is judged on no node's clock (ADR-0210).
@@ -568,9 +660,9 @@ func (l *DomainLog) Purge(ctx context.Context, upTo uint64) error {
 
 // SetMaxBytes changes the log's byte ceiling.
 //
-// It is the engine's ONE write of a running stream's configuration
-// (TestOnlyOnePlaceWritesARunningStreamsConfiguration): a second could raise a
-// ceiling a capacity operation was lowering. Its one caller,
+// No other write of a running stream's configuration may meet it
+// ([TestOnlyOnePlaceWritesARunningStreamsConfiguration] names each): one could
+// raise a ceiling a capacity operation was lowering. Its one caller,
 // internal/engine/capacity.go, runs only once every node runs a mode that
 // starts no publisher, so the usage a resize is decided against cannot move;
 // nothing here checks it. The update carries the stream's CURRENT config with
@@ -673,7 +765,6 @@ func (l *DomainLog) Watch(ctx context.Context, filter string, h WatchHandler) (*
 	life, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	w := &DomainWatch{
 		l: l, filter: filter, h: h, timing: l.watching(), logger: l.q.log,
-		prefix: "watch_" + nuid.Next() + "_",
 		cancel: cancel,
 		wake:   make(chan struct{}, 1), done: make(chan struct{}),
 	}
@@ -722,12 +813,11 @@ type watchTiming struct {
 	// count, and how soon a read of the log's end that failed is asked
 	// again: every heartbeat, in production.
 	recheck time.Duration
-	// attempt bounds one create of a replacement consumer: in production a
-	// metadata write's term ([jsprovision.AskTerm]). A loaded member takes
-	// seconds over a create's file-store work, and an ask abandoned sooner
-	// queues the next behind the same backlog, so none is ever taken (#2482);
-	// one lost with a member going down is asked again under the SAME name,
-	// answered with the consumer already made. It also bounds
+	// attempt bounds one try at a replacement consumer, every ask it makes
+	// ([jsprovision.MakeOwn]): in production a metadata write's term
+	// ([jsprovision.AskTerm]). A loaded member takes seconds over a create's
+	// file-store work, and a try ended sooner queues the next behind the same
+	// backlog, so none is ever taken (#2482). It also bounds
 	// [DomainWatch.placeGap]'s read of the log's end, hedged like every state
 	// read ([DomainLog.stateInfo]).
 	attempt time.Duration
@@ -790,11 +880,6 @@ type DomainWatch struct {
 	timing watchTiming
 	logger *slog.Logger
 
-	// prefix begins each GENERATION's consumer name, its number after it, so
-	// a create asked again after a lost reply is answered with the consumer
-	// already made rather than a second beside it.
-	prefix string
-
 	// cancel ends the watch's own context, under which the supervisor asks
 	// every create and read; Stop calls it.
 	cancel context.CancelFunc
@@ -849,13 +934,9 @@ type DomainWatch struct {
 // watcher and a proposal a delivery for state one create replaces — so a lost
 // consumer is replaced, never waited for ([DomainWatch.replace]).
 func (w *DomainWatch) config(name string) jetstream.ConsumerConfig {
-	description := "a watch on " + w.filter
-	if node := w.l.q.contract.Node; node != "" {
-		description = "node " + node + "'s watch on " + w.filter
-	}
 	return jetstream.ConsumerConfig{
 		Name:              name,
-		Description:       description,
+		Description:       w.l.q.whose("watch on " + w.filter),
 		FilterSubject:     w.filter,
 		DeliverPolicy:     jetstream.DeliverNewPolicy,
 		AckPolicy:         jetstream.AckNonePolicy,
@@ -867,37 +948,39 @@ func (w *DomainWatch) config(name string) jetstream.ConsumerConfig {
 }
 
 // begin creates generation gen's consumer at the log's end, under ctx, and
-// starts its standing pull.
+// starts its standing pull. It gives up what it made and does not serve, and,
+// once the broker has answered it, its predecessor's consumer.
 func (w *DomainWatch) begin(ctx context.Context, gen uint64) error {
-	name := w.prefix + strconv.FormatUint(gen, 10)
 	// READ BEFORE THE CONSUMER EXISTS, so a reconnect during the create is
 	// noticed at the next recheck. One before it needs no Gap of its own:
 	// what it lost lies at or below where this consumer begins, which the
 	// loss's Gap reaches, or this consumer delivers it.
 	reconnects := w.l.js.Conn().Stats().Reconnects
-	w.l.q.noteConsumerProposal()
-	var cons jetstream.Consumer
-	err := w.l.q.provisioning().Write(ctx, func(ctx context.Context) error {
-		var err error
-		cons, err = w.l.js.CreateConsumer(ctx, w.l.name, w.config(name))
-		return err
-	}, func(int) { w.l.q.noteConsumerProposal() })
+	cons, err := jsprovision.MakeOwn(ctx, w.l.q.provisioning(), func(ctx context.Context, id string) (jetstream.Consumer, error) {
+		w.l.q.noteConsumerProposal()
+		return w.l.js.CreateConsumer(ctx, w.l.name, w.config(w.l.q.ownConsumer("watch", id)))
+	}, func(id string, _ jetstream.Consumer) { w.l.q.discard(w.l.name, w.l.q.ownConsumer("watch", id)) })
 	if err != nil {
-		return fmt.Errorf("create the consumer %s: %w", name, err)
+		return fmt.Errorf("create a consumer: %w", err)
 	}
 	// WHERE IT BEGINS, from the create's own reply: a DeliverNew consumer
 	// reports the log's end at its creation as delivered and delivers every
 	// record after, so that end is how far the rows must reach, at no extra
-	// request. A create asked again returns the earlier attempt's consumer,
-	// whose own beginning is the one that holds.
-	began := cons.CachedInfo().Delivered.Stream
+	// request.
+	name, began := cons.CachedInfo().Name, cons.CachedInfo().Delivered.Stream
+	before, serves := "", false
+	defer func() {
+		w.l.q.discard(w.l.name, before)
+		if !serves {
+			w.l.q.discard(w.l.name, name)
+		}
+	}()
 	w.mu.Lock()
 	if w.stopped {
-		// The consumer stays behind, and the broker reaps it within
-		// [ephemeralInactive]: nothing will ever pull from it.
 		w.mu.Unlock()
 		return errWatchStopped
 	}
+	before = w.name
 	w.gen, w.live, w.name, w.delivered, w.began = gen, true, name, 0, began
 	w.reconnects = reconnects
 	w.mu.Unlock()
@@ -931,6 +1014,7 @@ func (w *DomainWatch) begin(ctx context.Context, gen uint64) error {
 		cc.Stop()
 		return errWatchStopped
 	}
+	serves = true
 	return nil
 }
 
@@ -1210,11 +1294,8 @@ func (w *DomainWatch) replace(life context.Context) bool {
 }
 
 // Stop ends the watch: when it returns, the handler is not being called and
-// never will be again. Safe to call more than once, concurrently.
-//
-// THE CONSUMER IS LEFT for the broker to reap ([ephemeralInactive]): a delete
-// is a metadata proposal on the stopping path, where a node can least wait for
-// one, and an unpulled consumer costs its member little for a minute.
+// never will be again, and its consumer is given up, which waits for no answer
+// ([Queue.discard]). Safe to call more than once, concurrently.
 func (w *DomainWatch) Stop() {
 	w.stop.Do(func() {
 		w.mu.Lock()
@@ -1227,11 +1308,14 @@ func (w *DomainWatch) Stop() {
 			cc.Stop()
 		}
 		<-w.done
+		// Read once no other can begin.
+		name, _ := w.consumer()
+		w.l.q.discard(w.l.name, name)
 	})
 }
 
-// consumer is the watch's current consumer and whether it serves the watch
-// with no Gap still owed, for this package's tests.
+// consumer is the watch's current consumer, and whether it serves the watch
+// with no Gap still owed.
 func (w *DomainWatch) consumer() (name string, serving bool) {
 	w.mu.Lock()
 	defer w.mu.Unlock()

@@ -96,10 +96,10 @@ func (e *Engine) equip(ctx context.Context, c *Company) error {
 	// counter (ADR-0132).
 	deps.AtlasRecord = AtlasRecordToolDeps(e)
 	deps.Delegated = DelegatedToolDeps(e)
-	// AND THE RELEASE REQUESTS' PULL REQUESTS, where the company runs GitHub:
-	// read and merged as the requesting seat's own app (releasepulls.go).
-	if gh := c.Config.Integrations.GitHub; gh != nil && gh.Enabled {
-		deps.Pulls = releasePulls{engine: e}
+	// AND THE RELEASE REQUESTS' CHANGES ON A CODE HOST, where the company has
+	// one: read and merged as the requesting seat's own account there.
+	if c.Config.HasCodeHost() {
+		deps.CodeHosts = &e.codeHosts
 	}
 	// AND THE ROOMS: a zero [builtin.ChatDeps] gates every chat tool off,
 	// leaving a `chat.backend: chatlet` company's seats woken about messages
@@ -111,6 +111,9 @@ func (e *Engine) equip(ctx context.Context, c *Company) error {
 	// AND ITS OWN FOLLOW-UPS, on the company's clock (ADR-0212).
 	deps.FollowUps = FollowUpToolDeps(e)
 	if _, err := builtin.Register(c.Tools, deps); err != nil {
+		return err
+	}
+	if err := e.fileModuleTools(ctx, c); err != nil {
 		return err
 	}
 	// THE EXECUTOR RUN'S ASK, over the same tracker and knowledge base

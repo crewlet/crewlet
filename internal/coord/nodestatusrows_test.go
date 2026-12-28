@@ -112,15 +112,26 @@ func widestRecord(unlisted int) coord.NodeStatusRecord {
 		errs = append(errs, coord.NodeError{Name: long, Component: long, Lines: math.MaxInt, Since: widestInstant,
 			Last: widestInstant, Said: long})
 	}
+	alarms := &coord.AlarmRuns{More: math.MaxInt - 3*coord.MaxAlarmRuns}
+	for range 4 * coord.MaxAlarmRuns {
+		alarms.Runs = append(alarms.Runs, coord.AlarmRun{Kind: long, Entry: long, Since: widestInstant, Stands: true,
+			Settled: true})
+	}
+	mail := &coord.MailStatus{Carries: math.MinInt, State: coord.MailState(long), Since: widestInstant, Address: long}
+	for range 4 * coord.MaxMailTests {
+		mail.Tests = append(mail.Tests, coord.MailTest{Name: long, Answer: coord.MailAnswer(long), Said: long})
+	}
 	return coord.NodeStatusRecord{Node: "node-9", Epoch: math.MaxInt64, At: widestInstant,
 		MCP: []coord.MCPServerStatus{mcp}, Models: []coord.ModelStatus{model},
 		Runners: &coord.RunnerStatus{Direct: cell, Container: cell},
 		Infra: coord.NodeInfra{Address: long, Cluster: long, BrokerServers: servers, ObjectsBackend: long,
-			Bucket: long, Region: long, Endpoint: long},
+			Bucket: long, Region: long, Endpoint: long, RestsOnCopies: math.MaxInt},
 		ResumesBlocked: &coord.ResumesBlocked{Runs: math.MaxInt, Seat: long, Kind: long, Since: widestInstant},
 		Growth:         growth,
 		Machine:        reading,
 		Errors:         errs,
+		Alarms:         alarms,
+		Mail:           mail,
 		HarnessReads:   reads,
 		Backups: &coord.BackupSchedule{Dir: long, Interval: math.MaxInt64, Kept: math.MaxInt, Bytes: math.MaxInt64,
 			Newest: widestInstant, Next: widestInstant, Taking: widestInstant, Owed: long,
@@ -129,7 +140,7 @@ func widestRecord(unlisted int) coord.NodeStatusRecord {
 				Since: widestInstant, Owed: long, Needs: math.MaxInt64, Free: math.MaxInt64, Unproven: true},
 			Copies: &coord.BackupCopies{Where: long, Kept: math.MaxInt, Newest: widestInstant, Copying: widestInstant,
 				Since: widestInstant, Failure: long, Overdue: true}},
-		BoxPods: &coord.BoxPods{At: widestInstant, Runs: math.MinInt, Checks: math.MinInt, Measured: math.MinInt,
+		BoxPods: &coord.BoxPods{At: widestInstant, Runs: math.MinInt, Checks: math.MinInt, Questions: math.MinInt, Measured: math.MinInt,
 			Cores: &widest, Memory: new(int64(math.MinInt64)), Quota: &coord.BoxQuota{Pods: taken, RequestsCores: taken,
 				RequestsMemory: taken, LimitsCores: taken, LimitsMemory: taken}},
 	}
@@ -142,10 +153,11 @@ const widestHarnessKeys = coord.MaxHarnessReadsKeyBytes / (secrets.MaxStreamKeyI
 // own row with every runner cell, infra text and server at what its writer keeps, an
 // MCP row with every count, text and note at its most, a model row likewise, a growth
 // row of two full lists, a machine row of every volume holding every thing and every
-// box it may name, a row of the boxes on Kubernetes under every bound a quota has, and
-// an error row of every name it may hold. Each text is at exactly its bound AS STORED,
-// so the whole row is held to the sum, under coord.MaxNodeStatusRowBytes; an MCP row
-// past it only by its unlisted keys, which are cut by count.
+// box it may name, a row of the boxes on Kubernetes under every bound a quota has, an
+// error row of every name it may hold and an alarm row of every run. Each text is at
+// exactly its bound AS STORED, so the whole row is held to the sum, under
+// coord.MaxNodeStatusRowBytes; an MCP row past it only by its unlisted keys, which are
+// cut by count.
 //
 // Mutation: raise MaxGrowthSignals to 35, and the growth row is refused
 // (16,652 bytes).
@@ -186,6 +198,12 @@ func TestEveryNodeStatusRowsWidestRecordFitsItsBound(t *testing.T) {
 		"a copy's failure":    {len(read.Backups.Copies.Failure), coord.MaxBackupCopyFailureBytes},
 		"an error's name":     {len(read.Errors[0].Name), coord.MaxErrorNameBytes},
 		"an error's words":    {len(read.Errors[0].Said), coord.MaxErrorSaidBytes},
+		"an alarm's kind":     {len(read.Alarms.Runs[0].Kind), coord.MaxAlarmNameBytes},
+		"an alarm's entry":    {len(read.Alarms.Runs[0].Entry), coord.MaxAlarmNameBytes},
+		"the alarms left out": {read.Alarms.More, math.MaxInt},
+		"a mail test's name":  {len(read.Mail.Tests[0].Name), coord.MaxMailWordBytes},
+		"a mail test's words": {len(read.Mail.Tests[0].Said), coord.MaxMailSaidBytes},
+		"a mail address":      {len(read.Mail.Address), coord.MaxMailAddressBytes},
 	} {
 		if got[0] != got[1] {
 			t.Errorf("premise: %s is stored as %d bytes, want its bound %d", what, got[0], got[1])
@@ -476,7 +494,10 @@ func TestANodeStatusRowsKeyRoundTripsAndRefusesEveryOtherShape(t *testing.T) {
 		{Class: coord.NodeStatusMachine, Node: "pod.example.com"},
 		{Class: coord.NodeStatusBoxPods, Node: "pod.example.com"},
 		{Class: coord.NodeStatusErrors, Node: "pod.example.com"},
+		{Class: coord.NodeStatusAlarms, Node: "pod.example.com"},
+		{Class: coord.NodeStatusMail, Node: "pod.example.com"},
 		{Class: coord.NodeStatusMCP, Node: "n1", Name: "jira.cloud"},
+		{Class: coord.NodeStatusMCP, Node: "n1", Name: coord.ConnectionServer("desk", "search")},
 		{Class: coord.NodeStatusModel, Node: "n1.x", Name: "gpt-5.1"},
 	} {
 		got, ok := coord.ParseNodeStatusKey(k.Key())

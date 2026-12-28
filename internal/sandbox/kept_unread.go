@@ -27,6 +27,8 @@ type HomeReader struct {
 	// the lead is read before its launch has one.
 	Fence    func() error
 	Draining func() error
+	// Held is its launch's too ([LaunchRequest.Held]).
+	Held *HeldWait
 }
 
 // launch is by's launch, as far as a wait asks of one.
@@ -39,26 +41,54 @@ func (by HomeReader) launch() LaunchRequest {
 type HomeUnread struct {
 	// Waited says the cell was asked for as long as a take asks it.
 	Waited bool
+	// Over says the launch itself was over as its lead waited, for a box on any cell: it
+	// makes none, and the box waits for its message's next turn.
+	Over bool
+	// Sealed says it could not be told whether the box can move here: the executor log did
+	// not say whether it names it sealed, or the node keeping it could not be asked. No cell
+	// can say either.
+	Sealed bool
 	// Err is what the cell answered, or why the wait for it was ended.
 	Err error
 }
 
 func (u *HomeUnread) Error() string {
+	if u.Sealed {
+		return fmt.Sprintf("the box could not be looked for: %v", u.Err)
+	}
 	return fmt.Sprintf("the home could not be looked for: %v", u.Err)
 }
 
 func (u *HomeUnread) Unwrap() error { return u.Err }
 
 // lostAtLead ends req's launch where its lead waited for the home it would take and
-// was not told of it ([HomeUnread.Waited]), nil for any other: waiting as long again
-// would only hold the turn twice as long. Asked by [Coordinator.Launch] before it reads
-// what its box is given, which nobody would use.
+// was not told of it ([HomeUnread.Waited]), waiting as long again only holding the turn
+// twice as long, or by the log for a box sealed to move ([HomeUnread.Sealed]), or where it
+// was over by then ([HomeUnread.Over]); nil for any other. Asked by [Coordinator.Launch]
+// before it reads what its box is given, which nobody would use.
 func (c *Coordinator) lostAtLead(ctx context.Context, m *Manager, req LaunchRequest, opened PendingRun) error {
 	want := req.Session
-	if hostRecordsIn(m) == nil || want == nil || !want.Base || want.HomeUnread == nil || !want.HomeUnread.Waited {
+	if hostRecordsIn(m) == nil || want == nil || !want.Base || want.HomeUnread == nil {
 		return nil
 	}
+	if want.HomeUnread.Over {
+		return c.homeUnread(ctx, req, want.HomeUnread).err
+	}
 	keeper := keeperIn(m, req.Spec.Placement)
+	if want.HomeUnread.Sealed {
+		if want.Unmoved != "" || c.kept.archives == nil || !c.takesLeft(keeper, opened) ||
+			opened.Base == nil || opened.Base.Session == nil {
+			return nil
+		}
+		if _, off, _ := c.kept.archives.Sealing(ctx); off != "" {
+			return nil // RESTORED BY NONE, wherever the log names it; not known is not off
+		}
+		unread := c.sealedUnread(ctx, req, opened.Base.Session.Turn, want.HomeUnread)
+		return unread.waits.said(unread.err)
+	}
+	if !want.HomeUnread.Waited {
+		return nil
+	}
 	if !c.takesLeft(keeper, opened) || recordsHome(keeper, opened) == nil {
 		return nil
 	}
@@ -71,7 +101,7 @@ func (c *Coordinator) lostAtLead(ctx context.Context, m *Manager, req LaunchRequ
 func (c *Coordinator) homeLeft(ctx context.Context, m *Manager, turn string, by HomeReader) (KeptBox, bool, error) {
 	cells := slices.Concat(by.Cells, m.Placements())
 	for at, placement := range cells {
-		own, ok := keeperIn(m, placement).(selfRecording)
+		own, ok := keeperIn(m, placement).(SelfRecording)
 		if !ok || slices.Index(cells, placement) < at {
 			continue
 		}
@@ -84,7 +114,7 @@ func (c *Coordinator) homeLeft(ctx context.Context, m *Manager, turn string, by 
 
 // homeOf is the record of the home turn left in the cell own at placement, by's
 // at-th, or past its cells where by's launch does not run in it.
-func (c *Coordinator) homeOf(ctx context.Context, own selfRecording, placement Placement, at int, turn string,
+func (c *Coordinator) homeOf(ctx context.Context, own SelfRecording, placement Placement, at int, turn string,
 	by HomeReader) (KeptBox, bool, error) {
 
 	if at >= len(by.Cells) {
@@ -113,7 +143,7 @@ func (c *Coordinator) homeOf(ctx context.Context, own selfRecording, placement P
 // to a launch that runs elsewhere: the store's record says a home was left, and
 // `gone` is what it says until a reason does ([kubeClaims.noteKept]), so the
 // home may well wait. The launch is what no longer fits it.
-func elsewhereLoss(ctx context.Context, own selfRecording, turn string) (executorkeep.BoxLoss, error) {
+func elsewhereLoss(ctx context.Context, own SelfRecording, turn string) (executorkeep.BoxLoss, error) {
 	loss, err := own.KeptLoss(ctx, turn)
 	if loss == executorkeep.BoxGone {
 		loss = executorkeep.BoxMismatch
@@ -126,7 +156,7 @@ func (c *Coordinator) otherCellsLoss(ctx context.Context, m *Manager, placement 
 	turn string) (executorkeep.BoxLoss, error) {
 
 	for _, p := range m.Placements() {
-		own, ok := keeperIn(m, p).(selfRecording)
+		own, ok := keeperIn(m, p).(SelfRecording)
 		if !ok || p == placement {
 			continue
 		}

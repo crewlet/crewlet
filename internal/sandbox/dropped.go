@@ -10,14 +10,15 @@ import (
 	"github.com/crewlet/crewlet/internal/coord"
 )
 
-// DroppedCopy is one delivery the seat's inbox dropped because a step of the
-// run read it as a wake: what the run's ending publishes where the run ends
-// without answering it. Kept beside the record ([coord.RunDropped]), so it
-// lasts as long as the run, however long that is parked; a completion-ledger
-// mark lasts [coord.LedgerRetention].
+// DroppedCopy is one delivery the seat's inbox dropped because it is the run's:
+// one that started its turn, or one a step of the run read as a wake. What the
+// run's ending publishes where the run ends without answering it, or gives its
+// work to another run. Kept beside the record ([coord.RunDropped]), so it lasts as
+// long as the run, however long that is parked; a completion-ledger mark lasts
+// [coord.LedgerRetention].
 type DroppedCopy struct {
-	// Wake is the wake's id ([SealedWake.ID]), in the clear: the store keeps
-	// one copy a wake.
+	// Wake is the delivery's id ([SealedWake.ID], [PendingRun.WakeIDs]), in the
+	// clear: the store keeps one copy of each.
 	Wake string `json:"wake"`
 
 	// Sealed is the delivery's event, sealed by the engine in a domain of its
@@ -46,28 +47,35 @@ func (p droppedPart) holds(wake string) (DroppedCopy, bool) {
 }
 
 // ErrDroppedFull is a copy the part has no room for ([RowBytes], every copy of
-// the run together): the delivery is kept rather than dropped.
+// the run together): the delivery of a joined message is kept rather than dropped,
+// and a run whose own could not all be kept gives its work to no other.
 var ErrDroppedFull = errors.New("sandbox: the run's record has no room for a copy of the delivery")
 
-// KeepDropped keeps c beside turnID's record. See the contract on
-// [PendingStore].
-func (s *CoordStore) KeepDropped(ctx context.Context, turnID string, c DroppedCopy) (bool, error) {
-	if turnID == "" || !validWakeID(c.Wake) || len(c.Sealed) == 0 {
+// KeepDropped keeps copies beside turnID's record, all of them or none. See the
+// contract on [PendingStore].
+func (s *CoordStore) KeepDropped(ctx context.Context, turnID string, copies ...DroppedCopy) (bool, error) {
+	if turnID == "" || len(copies) == 0 || slices.ContainsFunc(copies, func(c DroppedCopy) bool {
+		return !validWakeID(c.Wake) || len(c.Sealed) == 0
+	}) {
 		return false, errors.New("sandbox: a copy of a dropped delivery names its turn, its wake and its seal")
 	}
 	// SET ON EVERY ASK of the decision, which runs again on a lost race.
-	var wrote, stands bool
+	var wrote, stand bool
 	_, changed, err := s.runs.MutateSandboxRunPart(ctx, turnID, coord.RunDropped,
 		func(current coord.Record, found bool) ([]byte, error) {
-			wrote, stands = false, false
+			wrote, stand = false, true
 			part, err := droppedOf(turnID, current, found)
 			if err != nil {
 				return nil, err
 			}
-			if _, stands = part.holds(c.Wake); stands || part.Closed {
+			for _, c := range copies {
+				if _, held := part.holds(c.Wake); !held {
+					part.Copies, stand = append(part.Copies, c), false
+				}
+			}
+			if stand || part.Closed {
 				return nil, nil
 			}
-			part.Copies = append(part.Copies, c)
 			raw, err := json.Marshal(part)
 			if err != nil {
 				return nil, err
@@ -80,9 +88,24 @@ func (s *CoordStore) KeepDropped(ctx context.Context, turnID string, c DroppedCo
 			return raw, nil
 		})
 	if err != nil {
-		return false, fmt.Errorf("sandbox: keep a copy of delivery %s beside run %s: %w", c.Wake, turnID, err)
+		return false, fmt.Errorf("sandbox: keep copies of %d deliveries, the first %s, beside run %s: %w",
+			len(copies), copies[0].Wake, turnID, err)
 	}
-	return stands || wrote && changed, nil
+	return stand || wrote && changed, nil
+}
+
+// HeldDropped reads the copies kept beside turnID's record. See the contract on
+// [PendingStore].
+func (s *CoordStore) HeldDropped(ctx context.Context, turnID string) ([]DroppedCopy, error) {
+	record, found, err := s.runs.SandboxRunPart(ctx, turnID, coord.RunDropped)
+	if err != nil {
+		return nil, fmt.Errorf("sandbox: read the dropped deliveries kept beside run %s: %w", turnID, err)
+	}
+	part, err := droppedOf(turnID, record, found)
+	if err != nil {
+		return nil, fmt.Errorf("sandbox: %w", err)
+	}
+	return part.Copies, nil
 }
 
 // TakeDropped closes the part on the copies of wakes. See the contract on

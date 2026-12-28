@@ -7,17 +7,15 @@
  * previews the very operation it will dispatch, so the references it lists
  * are the ones the operation clears. Outside the chart:
  *
- * - A removed Datadog fallback seat must be replaced, because the engine
- *   refuses a Datadog block whose `route_to` names no agent seat, and
- *   nowhere else in the builder could fix that refusal. So the dialog asks
- *   for the replacement and writes it with the removal.
- * - A removed seat's GitLab access level is removed with it: the entry is
- *   keyed by handle, and left behind it would grant its level to the next
- *   seat the engine gives that handle.
- * - What exists for the seat at the vendors (a GitHub App, a Slack app, the
- *   GitLab, Datadog or Atlassian account it is enrolled for) and the secret
- *   store entries it references stay until someone decommissions them, and
- *   the dialog lists them by name (`vendorIdentities`).
+ * - A setting of an integration that names a removed seat must name another,
+ *   because the engine refuses one that names no agent seat, and nowhere else
+ *   in the builder could fix that refusal. So the dialog asks what each says
+ *   instead and writes it with the removal.
+ * - What exists for the seat at the vendors (a Slack app, the
+ *   Atlassian account it is enrolled for, an account a person made for an installed module) and the secret store entries it
+ *   references stay until someone decommissions them, and the dialog lists
+ *   them by name (`vendorIdentities`, `moduleAccounts`). An account a module's
+ *   own program made is turned off with the seat, which it says apart.
  * - The seat's mailbox is retired 24 hours after the engine applies the
  *   removal, its executor is ended then, and its memory is kept and
  *   reattaches to a seat added later under the same handle
@@ -40,7 +38,8 @@
  */
 
 import { useState, type ReactNode } from "react";
-import { plural } from "~/lib/format.ts";
+import type { ModuleRow } from "~/contract/modules.ts";
+import { listed, plural } from "~/lib/format.ts";
 import { ConfigField, type FieldChoice } from "~/components/ConfigField.tsx";
 import { useAgents, useExecutors } from "~/lib/store-hooks.ts";
 import { useViewer } from "~/lib/viewer.ts";
@@ -66,8 +65,8 @@ import { isRecord } from "./model/json.ts";
 import { COMPANY_KEY, isMintedKey, type NodeKey } from "./model/keys.ts";
 import { kindOf, type Intent, type ReferenceEffect } from "./model/operations.ts";
 import { recordIntent, type BuilderState } from "./model/reducer.ts";
-import { datadogFallback } from "./chartModel.ts";
-import { isWorking, referenceNames, vendorIdentities } from "./nodeFacts.ts";
+import { NO_SEAT, settingsByHandle, settingSubject, type SeatNamed } from "./model/seatSettings.ts";
+import { isWorking, moduleAccounts, referenceNames, vendorIdentities } from "./nodeFacts.ts";
 import { massRemoval, newlyStranded, removedSeats, removedUnits, simulate } from "./preflight.ts";
 import { TrashGlyph } from "@crewlethq/icons/glyphs";
 import {
@@ -84,11 +83,22 @@ import {
   type ConsequenceItem,
 } from "@crewlethq/ui";
 import { Modal } from "~/components/Modal.tsx";
+import { useConnectedModules } from "~/routes/settings/integrations/store/modules.ts";
 import { useServedLook } from "../structureLive.tsx";
 import { ChoiceFace } from "~/ui/SeatAvatar.tsx";
 import { lookOf } from "~/lib/avatar.ts";
 
 type PlacedChoice = "keep" | "remove";
+
+/** A setting that names a seat the removal takes, and what it may say instead. */
+interface Reassignment {
+  readonly key: string;
+  readonly named: SeatNamed;
+  readonly seat: DraftSeat;
+  readonly choices: readonly FieldChoice[];
+  /** The choice made, while it is still on offer; empty for none. */
+  readonly chosen: string;
+}
 
 export function DeleteDialog({ nodeKey, onClose }: { nodeKey: NodeKey; onClose: () => void }) {
   const api = useBuilder();
@@ -97,8 +107,9 @@ export function DeleteDialog({ nodeKey, onClose }: { nodeKey: NodeKey; onClose: 
   const rows = useAgents();
   const executors = useExecutors();
   const { state } = api;
+  const installed = useConnectedModules(state.draft.company);
   const [placedSeats, setPlacedSeats] = useState<PlacedChoice>("keep");
-  const [routeTo, setRouteTo] = useState("");
+  const [answers, setAnswers] = useState<Readonly<Record<string, string>>>({});
   const [acknowledged, setAcknowledged] = useState(false);
   const [refusal, setRefusal] = useState<string | null>(null);
   const found = locate(state.draft, nodeKey);
@@ -125,33 +136,65 @@ export function DeleteDialog({ nodeKey, onClose }: { nodeKey: NodeKey; onClose: 
   }
 
   const name = found.node.data.name;
-  const company = state.draft.company;
 
-  // What the removal takes, before a replacement fallback is chosen: the
-  // replacement cannot be one of the seats it removes.
+  // What the removal takes, before anything takes over from it: what takes over
+  // cannot be one of the seats it removes.
   const bare = simulate(state, { type: "remove", target: nodeKey, placedSeats });
   const removing = bare.ok ? removedSeats(state.draft, bare.after) : [];
-  const fallback = datadogFallback(company);
-  const fallbackSeat =
-    fallback === undefined ? undefined : removing.find((seat) => handleOf(seat) === fallback);
-  const replacements = [...allSeats(state.draft)]
+  const gone = new Set(removing.map((seat) => seat.key));
+  const agentsLeft: FieldChoice[] = [...allSeats(state.draft)]
     .map(({ seat }) => seat)
-    .filter((seat) => kindOf(seat.data) === "agent" && !removing.includes(seat))
-    .map((seat) => ({ seat, handle: handleOf(seat) }));
-  // A CHOICE COUNTS ONLY WHILE IT IS STILL ON OFFER. The replacements follow
-  // the removal, and "Delete them too" can take the seat that was chosen, so
-  // a stale choice would write a fallback naming a seat this very removal
-  // deletes: the next check refuses it, and nothing in the builder fixes it.
-  const replacement = replacements.some((c) => c.handle === routeTo) ? routeTo : "";
+    .filter((seat) => kindOf(seat.data) === "agent" && !gone.has(seat.key))
+    .map((seat) => ({
+      value: handleOf(seat),
+      label: seat.data.name,
+      leading: (
+        <ChoiceFace
+          seat={{
+            name: seat.data.name,
+            kind: "agent",
+            avatar: lookOf(seat.data.avatar, served(handleOf(seat))),
+          }}
+        />
+      ),
+    }));
+  const named = settingsByHandle(state.draft);
+  const reassignments: Reassignment[] = removing.flatMap((seat) =>
+    (named.get(handleOf(seat)) ?? [])
+      .filter(({ holder }) => !gone.has(holder))
+      .map((one) => {
+        const { none, optional } = one.setting;
+        const nobody = none ?? (optional ? "Nobody" : undefined);
+        const choices = [
+          ...(nobody === undefined ? [] : [{ value: NO_SEAT, label: nobody }]),
+          ...agentsLeft,
+        ];
+        const key = `${one.holder} ${one.setting.path.join(".")}`;
+        // A CHOICE COUNTS ONLY WHILE IT IS STILL ON OFFER. The choices follow
+        // the removal, and "Delete them too" can take the seat that was chosen,
+        // so a stale one would write a setting naming a seat this very removal
+        // deletes: the next check refuses it, and nothing in the builder fixes it.
+        const answer = answers[key] ?? "";
+        const chosen = choices.some((c) => c.value === answer) ? answer : "";
+        return { key, named: one, seat, choices, chosen };
+      }),
+  );
 
+  const reassign = reassignments
+    .filter(({ chosen }) => chosen !== "")
+    .map(({ named: { holder, setting }, chosen }) => ({
+      holder,
+      path: setting.path,
+      // "Nobody" where the setting has no word for it is no answer at all.
+      ...(chosen === NO_SEAT && setting.none === undefined ? {} : { handle: chosen }),
+    }));
   const intent: Intent = {
     type: "remove",
     target: nodeKey,
     placedSeats,
-    ...(fallbackSeat && replacement !== "" ? { routeTo: replacement } : {}),
+    ...(reassign.length > 0 ? { reassign } : {}),
   };
   const preview = simulate(state, intent);
-  const op = preview.ok && preview.op.type === "remove" ? preview.op : null;
   const after = preview.ok ? preview.after : state.draft;
   const units = preview.ok ? removedUnits(state.draft, after).filter((u) => u.key !== nodeKey) : [];
   const seats = preview.ok ? removedSeats(state.draft, after) : [];
@@ -178,7 +221,7 @@ export function DeleteDialog({ nodeKey, onClose }: { nodeKey: NodeKey; onClose: 
   const blocked =
     !preview.ok ||
     api.readOnly ||
-    (fallbackSeat !== undefined && replacement === "") ||
+    reassignments.some(({ chosen }) => chosen === "") ||
     !consequencesAnswered(acknowledgement);
 
   function remove() {
@@ -208,7 +251,7 @@ export function DeleteDialog({ nodeKey, onClose }: { nodeKey: NodeKey; onClose: 
        * It keeps the framed shape, unlike the discard prompt, and that is not
        * an oversight. The console's delete is one sentence because its model
        * has no references: this one carries what the removal clears, who
-       * takes over a Datadog fallback, which vendor identities are left
+       * takes over an integration's setting, which vendor identities are left
        * behind, and a mass-removal acknowledgement. Those are sections of a
        * form, and a form with no bands around it is a wall of text.
        */
@@ -265,31 +308,14 @@ export function DeleteDialog({ nodeKey, onClose }: { nodeKey: NodeKey; onClose: 
         </EditorSection>
       )}
 
-      <ClearedReferences
-        state={state}
-        cleared={cleared.filter((c) => c.kind !== "gitlab_access_level")}
-      />
+      <ClearedReferences state={state} cleared={cleared} />
 
       <OutsideTheChart
         state={state}
+        installed={installed}
         agents={agents}
-        fallbackSeat={fallbackSeat}
-        replacements={replacements.map((c) => ({
-          value: c.handle,
-          label: c.seat.data.name,
-          leading: (
-            <ChoiceFace
-              seat={{
-                name: c.seat.data.name,
-                kind: "agent",
-                avatar: lookOf(c.seat.data.avatar, served(c.handle)),
-              }}
-            />
-          ),
-        }))}
-        routeTo={replacement}
-        onRouteTo={setRouteTo}
-        accessLevels={op?.accessLevels ?? []}
+        reassignments={reassignments}
+        onReassign={(key, value) => setAnswers((was) => ({ ...was, [key]: value }))}
       />
 
       <StrandedNotes stranded={stranded} />
@@ -383,43 +409,47 @@ function ClearedReferences({
 
 function OutsideTheChart({
   state,
+  installed,
   agents,
-  fallbackSeat,
-  replacements,
-  routeTo,
-  onRouteTo,
-  accessLevels,
+  reassignments,
+  onReassign,
 }: {
   state: BuilderState;
+  installed: readonly ModuleRow[] | undefined;
   agents: readonly DraftSeat[];
-  fallbackSeat: DraftSeat | undefined;
-  replacements: FieldChoice[];
-  routeTo: string;
-  onRouteTo: (handle: string) => void;
-  accessLevels: readonly { handle: string; before?: string }[];
+  reassignments: readonly Reassignment[];
+  onReassign: (key: string, value: string) => void;
 }) {
   // A seat this draft created was never saved: nothing exists for it at a
   // vendor, no entry was written for it, and it has no mailbox.
   const saved = agents.filter((seat) => !isMintedKey(seat.key));
+  const atModules = saved.map((seat) => moduleAccounts(state, seat, installed));
   const identities = saved
-    .map((seat) => ({
+    .map((seat, i) => ({
       key: seat.key,
       name: seat.data.name,
-      made: vendorIdentities(state, seat),
+      made: [...vendorIdentities(state, seat), ...atModules[i]!.left],
       references: referenceNames(seat.data),
     }))
     .filter((entry) => entry.made.length > 0 || entry.references.length > 0);
+  const turnedOff = [...new Set(atModules.flatMap((at) => at.turnedOff))];
   const parts: ReactNode[] = [];
 
-  if (fallbackSeat) {
-    // NO REPLACEMENT IS A DEAD END, AND IT SAYS SO. Delete stays unavailable
-    // until a fallback is chosen, so with nothing to choose the dialog has to
-    // name the way out rather than leave a button that never becomes
-    // available and a picker with nothing in it.
+  for (const { key, named, seat, choices, chosen } of reassignments) {
+    const { setting, holder } = named;
+    const owner = holder === COMPANY_KEY ? undefined : locate(state.draft, holder);
+    const label =
+      owner?.kind === "seat"
+        ? `${settingSubject(setting)}, for ${owner.node.data.name}`
+        : settingSubject(setting);
+    // NO CHOICE IS A DEAD END, AND IT SAYS SO. Delete stays unavailable until
+    // one is made, so with nothing to choose the dialog has to name the way out
+    // rather than leave a button that never becomes available and a picker with
+    // nothing in it.
     parts.push(
-      replacements.length === 0 ? (
+      choices.length === 0 ? (
         <Callout
-          key="datadog"
+          key={key}
           variant="danger"
           action={
             <ScreenLink to="integrations" standalone>
@@ -427,28 +457,22 @@ function OutsideTheChart({
             </ScreenLink>
           }
         >
-          {fallbackSeat.data.name} is the Datadog fallback and no other agent can take over. Add an
-          agent first, or disconnect Datadog.
+          {`${label} names ${seat.data.name}, and no other agent can take over. Add an agent first, or disconnect ${setting.integration}.`}
         </Callout>
       ) : (
         <ConfigField
-          key="datadog"
-          label="Datadog fallback"
+          key={key}
+          label={label}
           kind="choice"
-          choices={replacements}
-          value={routeTo}
-          onChange={onRouteTo}
-          help="Choose the agent that takes untagged Datadog alerts."
+          choices={[...choices]}
+          value={chosen}
+          onChange={(value) => onReassign(key, value)}
+          help={`${seat.data.name} has this now. Choose who takes over.`}
         />
       ),
     );
   }
-  const facts: ConsequenceFact[] = accessLevels.map((level) => ({
-    kind: "fact",
-    key: `gitlab-${level.handle}`,
-    tone: "danger",
-    text: `${level.handle}’s GitLab access level${level.before ? ` (${level.before})` : ""} is removed.`,
-  }));
+  const facts: ConsequenceFact[] = [];
   if (identities.length > 0) {
     facts.push(
       {
@@ -486,6 +510,21 @@ function OutsideTheChart({
         ),
       })),
     );
+  }
+  if (turnedOff.length > 0) {
+    facts.push({
+      kind: "fact",
+      key: "turned-off",
+      tone: "info",
+      text: (
+        <>
+          Crewlet turns off {saved.length === 1 ? "its" : "their"}{" "}
+          {turnedOff.length === 1 ? "account" : "accounts"} at {listed(turnedOff)}. What is left
+          there to remove is on {turnedOff.length === 1 ? "the" : "each"} app&apos;s Agents tab.{" "}
+          <ScreenLink to="integrations">Open Integrations</ScreenLink>
+        </>
+      ),
+    });
   }
   if (saved.length > 0) {
     facts.push({

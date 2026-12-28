@@ -16,6 +16,7 @@ import {
 } from "~/test/layout.tsx";
 import { laidOut } from "~/test/laidOut.ts";
 import { eventually } from "~/test/settle.ts";
+import { ADMIN_VIEWER } from "~/test/viewer.ts";
 import type { MeetAnswer, MeetMessage, MeetParticipant } from "~/protocol/index.ts";
 import { MeetScreen } from "./Meets.tsx";
 
@@ -45,8 +46,7 @@ const called = (seat: string, over: Partial<MeetParticipant> = {}): MeetParticip
   waiting: "",
   turn_id: `t-${seat}`,
   launch_id: `l-${seat}`,
-  verdict: "",
-  verdict_at: "",
+  done: false,
   ...over,
 });
 
@@ -57,7 +57,7 @@ const said = (seq: number, from: string, over: Partial<MeetMessage> = {}): MeetM
   to: [],
   words: "Keep the old icon until the release notes go out, and take it out after.",
   asks_answer: false,
-  closing: false,
+  kind: "",
   event_id: `e-${seq}`,
   turn_id: `t-${from}`,
   ...over,
@@ -73,6 +73,7 @@ const ANSWER: MeetAnswer = {
     status: "open",
     budget: 16,
     used: 4,
+    outcome: { seq: 2, by: "pm/t-other", at: AT },
     closed_by: "",
     close_reason: "",
     opened_at: AT,
@@ -84,11 +85,9 @@ const ANSWER: MeetAnswer = {
   // message that is not here, whose line is a list's plain item.
   messages: [
     said(1, "pm", { asks_answer: true }),
-    said(2, "app", { to: ["qa"], asks_answer: true, closing: true }),
+    said(2, "app", { to: ["qa"], asks_answer: true, kind: "missing" }),
     said(4, "qa"),
   ],
-  objections: [],
-  outcome: "",
   cut: false,
   coverage: { nodes: [], complete: true },
 };
@@ -117,7 +116,7 @@ async function draw(width: number): Promise<HTMLElement> {
   root = createRoot(host);
   flushSync(() =>
     root!.render(
-      <LayoutClient answers={{ meet: ANSWER }} org={ORG}>
+      <LayoutClient answers={{ meet: ANSWER, viewer: ADMIN_VIEWER }} org={ORG}>
         <MeetScreen id={ID} />
       </LayoutClient>,
     ),

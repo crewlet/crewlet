@@ -95,6 +95,9 @@ const conversation = "review"
 // DigestBody implements [notify.Prompt]: nothing; every review asks the same.
 func (Prompt) DigestBody(string, string) string { return "" }
 
+// DigestNote implements [notify.Prompt]: nothing, its lead says all there is.
+func (Prompt) DigestNote(map[string]string) string { return "" }
+
 // WakesActor implements [notify.Prompt]: never; a review names no actor.
 func (Prompt) WakesActor(notify.Inbound) bool { return false }
 
@@ -115,12 +118,9 @@ func (Prompt) Build(n notify.Inbound, _ notify.Parties) string {
 
 // Task is a review turn's task: the review of what [Work.Section] lists, and
 // nothing else.
-var Task = "**Access review.** Your access changed, and some of your open work was " +
-	"raised or started under your earlier access. This turn is for reviewing that work " +
-	"alone. What changed is under \"" + changesTitle + "\" above, and the work under \"" +
-	SectionTitle + "\" beside it. Check each item against the change, update or withdraw " +
-	"each one the change affects as that section says, and change nothing else: start no " +
-	"new work, and end the turn once every item is checked."
+var Task = "**Access review.** Your access changed (\"" + changesTitle + "\" above). Check each item under \"" +
+	SectionTitle + "\" against the change, and do as that section says with each one it affects. Start no " +
+	"other work: the turn ends once every item is checked."
 
 // changesTitle is the heading the turn is told its change under, as the
 // capability package renders it.

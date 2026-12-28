@@ -1,6 +1,7 @@
 package statelog
 
 import (
+	"cmp"
 	"fmt"
 	"time"
 )
@@ -214,6 +215,13 @@ type Health struct {
 	// meanwhile a strict applier clamped past the hole faults, as `stalled`.
 	FirstSeq *uint64
 
+	// GoneBelow is the sequence below which records these rows lack may be gone from
+	// the log: FirstSeq, but on a log that keeps one record a subject, whose start a
+	// replaced record raises too ([Removed.GoneBelow]). NIL is FirstSeq. ConsumedAt is the
+	// broker's instant of the record at the checkpoint, which age is judged by there.
+	GoneBelow  *uint64
+	ConsumedAt time.Time
+
 	// TrimFloor is the register's published floor for this domain as last
 	// read, and NIL when it could not be. AUTHORITATIVE where FirstSeq is
 	// advisory.
@@ -257,6 +265,10 @@ type Health struct {
 	// state [Health.AheadOfLog] loses once the log is written back past the
 	// checkpoint.
 	LogDiverged bool
+
+	// ReadBefore is a log of which this node had read more than its rows and the log now
+	// hold ([ErrReadBefore]), refused where a recreation is until somebody decides.
+	ReadBefore bool
 
 	// OpenerLost is a log that ends below the generation record of the reanchor that
 	// placed this node's checkpoint, though not below the checkpoint
@@ -306,7 +318,7 @@ func (h Health) Refusal(now time.Time) ReadRefusal {
 		return RefuseFloorUnknown
 	case h.Floor.Effective(now) == FloorBelow:
 		return RefuseBelowFloor
-	case h.AheadOfLog() || h.StreamRecreated || h.GenerationPassed || h.LogDiverged:
+	case h.AheadOfLog() || h.StreamRecreated || h.GenerationPassed || h.LogDiverged || h.ReadBefore:
 		return RefuseWrongStream
 	case h.Err != "" || h.Stalled:
 		return RefuseStalled
@@ -357,7 +369,7 @@ func (h Health) Fault(now time.Time, deferredSince DeferredSince) ReadRefusal {
 		return RefuseFloorUnknown
 	case floor == FloorBelow:
 		return RefuseBelowFloor
-	case h.AheadOfLog() || h.StreamRecreated || h.GenerationPassed || h.LogDiverged:
+	case h.AheadOfLog() || h.StreamRecreated || h.GenerationPassed || h.LogDiverged || h.ReadBefore:
 		return RefuseWrongStream
 	// A FROZEN PREFIX, the one term a lag resembles and is not: a node
 	// owing progress that made none for the stall grace answers from rows
@@ -404,9 +416,9 @@ func (h Health) Established(strict bool) (bool, ReadRefusal) {
 		switch {
 		case h.FirstSeq == nil:
 			return false, RefuseBrokerUnreachable
-		case !Replayable(h.Position.Seq, *h.FirstSeq):
+		case !Replayable(h.Position.Seq, *cmp.Or(h.GoneBelow, h.FirstSeq)):
 			return false, RefuseBelowFloor
-		case h.AheadOfLog() || h.StreamRecreated || h.LogDiverged:
+		case h.AheadOfLog() || h.StreamRecreated || h.LogDiverged || h.ReadBefore:
 			return false, RefuseWrongStream
 		}
 		return false, RefuseBehind
@@ -416,7 +428,7 @@ func (h Health) Established(strict bool) (bool, ReadRefusal) {
 		// is silent, cannot be evaluated.
 		return false, RefuseBrokerUnreachable
 	}
-	if h.AheadOfLog() || h.StreamRecreated || h.GenerationPassed || h.LogDiverged {
+	if h.AheadOfLog() || h.StreamRecreated || h.GenerationPassed || h.LogDiverged || h.ReadBefore {
 		return false, RefuseWrongStream
 	}
 	// THE LAG ITSELF, non-nil by the check above: a node with records left

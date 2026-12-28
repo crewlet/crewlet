@@ -82,17 +82,17 @@ func runPass(
 // of that guard is this one: the fleet lease stops two NODES, and nothing
 // about it stops two goroutines on the same node racing each other.
 func TestASecondPassForOneVendorIsRefusedWhileTheFirstRuns(t *testing.T) {
-	pass := newGate(integration.KindGitHub)
+	pass := newGate(integration.KindJira)
 	r := NewRunner([]Pass{pass}, nil, pinnedNow)
 
 	first := make(chan error, 1)
 	go func() {
-		_, err := runPass(t, r, integration.KindGitHub, PassInput{}, "run-1")
+		_, err := runPass(t, r, integration.KindJira, PassInput{}, "run-1")
 		first <- err
 	}()
 	<-pass.entered
 
-	if _, err := runPass(t, r, integration.KindGitHub, PassInput{}, "run-2"); !errors.Is(err, ErrPassInFlight) {
+	if _, err := runPass(t, r, integration.KindJira, PassInput{}, "run-2"); !errors.Is(err, ErrPassInFlight) {
 		t.Fatalf("second Start returned %v, want ErrPassInFlight", err)
 	}
 	if got := pass.count(); got != 1 {
@@ -107,13 +107,13 @@ func TestASecondPassForOneVendorIsRefusedWhileTheFirstRuns(t *testing.T) {
 	// AND THE GUARD IS RELEASED. A claim that outlived its pass would lock
 	// the third-party app out of every later attempt until the process
 	// restarted.
-	done := newGate(integration.KindGitHub)
+	done := newGate(integration.KindJira)
 	close(done.release)
 	r2 := NewRunner([]Pass{done}, nil, pinnedNow)
-	if _, err := runPass(t, r2, integration.KindGitHub, PassInput{}, "a"); err != nil {
+	if _, err := runPass(t, r2, integration.KindJira, PassInput{}, "a"); err != nil {
 		t.Fatalf("first: %v", err)
 	}
-	if _, err := runPass(t, r2, integration.KindGitHub, PassInput{}, "b"); err != nil {
+	if _, err := runPass(t, r2, integration.KindJira, PassInput{}, "b"); err != nil {
 		t.Fatalf("a second pass after the first finished was refused: %v", err)
 	}
 }
@@ -123,14 +123,14 @@ func TestASecondPassForOneVendorIsRefusedWhileTheFirstRuns(t *testing.T) {
 // would make a two-second store blip look like a conflict — the single most
 // incident-hardened rule in this engine (see internal/coord).
 func TestALeaseThatCannotBeReadIsNotReportedAsInFlight(t *testing.T) {
-	pass := newGate(integration.KindGitHub)
+	pass := newGate(integration.KindJira)
 	close(pass.release)
 	blip := errors.New("coordination store unreachable")
 	r := NewRunner([]Pass{pass}, func(integration.Kind) Duty {
 		return func(context.Context) (func(), bool, error) { return nil, false, blip }
 	}, pinnedNow)
 
-	_, err := runPass(t, r, integration.KindGitHub, PassInput{}, "run-1")
+	_, err := runPass(t, r, integration.KindJira, PassInput{}, "run-1")
 	if errors.Is(err, ErrPassInFlight) {
 		t.Fatal("an unreadable lease was reported as a pass already running")
 	}
@@ -145,13 +145,13 @@ func TestALeaseThatCannotBeReadIsNotReportedAsInFlight(t *testing.T) {
 // A lease another node holds IS in-flight, which is the answer the first test
 // exercises in-process and this one over the fleet.
 func TestALeaseHeldElsewhereIsInFlight(t *testing.T) {
-	pass := newGate(integration.KindGitHub)
+	pass := newGate(integration.KindJira)
 	close(pass.release)
 	r := NewRunner([]Pass{pass}, func(integration.Kind) Duty {
 		return func(context.Context) (func(), bool, error) { return nil, false, nil }
 	}, pinnedNow)
 
-	if _, err := runPass(t, r, integration.KindGitHub, PassInput{}, "run-1"); !errors.Is(err, ErrPassInFlight) {
+	if _, err := runPass(t, r, integration.KindJira, PassInput{}, "run-1"); !errors.Is(err, ErrPassInFlight) {
 		t.Fatalf("err = %v, want ErrPassInFlight", err)
 	}
 	if got := pass.count(); got != 0 {
@@ -171,14 +171,55 @@ func TestAVendorWithNoPassIsRefused(t *testing.T) {
 	}
 }
 
+// modulePass is a connection's, which says what module it is of.
+type modulePass struct{ *gatePass }
+
+func (modulePass) Module() string { return "tracker" }
+
+func (modulePass) Ingress() integration.Ingress { return integration.IngressEngine }
+
+// A CONNECTION IS CONVERGED LIKE A SURFACE THIS BUILD HAS ITSELF, found when it
+// is asked for: the company adds one under a running engine. It never stands in
+// for one of the build's own, whatever a document calls it.
+func TestARunnerServesTheCompanysConnections(t *testing.T) {
+	own, connected := &gatePass{kind: integration.KindJira}, &gatePass{kind: "tracker"}
+	made := false
+	r := NewRunner([]Pass{own}, nil, pinnedNow).WithConnections(func(kind integration.Kind) (Pass, bool) {
+		return modulePass{connected}, made && (kind == "tracker" || kind == integration.KindJira)
+	})
+	if _, err := runPass(t, r, "tracker", PassInput{}, "run-1"); !errors.Is(err, ErrNoPass) {
+		t.Errorf("before it was made, its pass says %v, want ErrNoPass", err)
+	}
+	made = true
+	run, err := runPass(t, r, "tracker", PassInput{}, "run-2")
+	if err != nil || run.State != RunDone || connected.count() != 1 {
+		t.Errorf("it was converged %d times: %+v, %v", connected.count(), run, err)
+	}
+	if !r.Serves("tracker") || r.Needs("tracker") != nil || r.Module("tracker") != "tracker" {
+		t.Errorf("the runner serves it: %t, for the module %q", r.Serves("tracker"), r.Module("tracker"))
+	}
+	if _, err := runPass(t, r, integration.KindJira, PassInput{}, "run-3"); err != nil || own.count() != 1 || connected.count() != 1 {
+		t.Errorf("the engine's own was converged %d times, %v", own.count(), err)
+	}
+	if of := r.Module(integration.KindJira); of != "" {
+		t.Errorf("the engine's own is said to be of the module %q", of)
+	}
+	if by, own := r.Ingress("tracker"), r.Ingress(integration.KindSlack); by != integration.IngressEngine || own != integration.IngressOperator {
+		t.Errorf("its address is kept by %q, and Slack's by %q", by, own)
+	}
+	if r = nil; r.Module("tracker") != "" || r.Ingress(integration.KindSlack) != integration.IngressOperator {
+		t.Error("no runner names a module, or knows nothing of the engine's own")
+	}
+}
+
 // A FAILED PASS IS REMEMBERED AS FAILED, with the fault on the run, because
 // the screen polls this row after the request that started it has returned.
 func TestAFailedPassIsRecordedRatherThanForgotten(t *testing.T) {
 	boom := errors.New("third-party app refused")
-	pass := &gatePass{kind: integration.KindGitHub, err: boom}
+	pass := &gatePass{kind: integration.KindJira, err: boom}
 	r := NewRunner([]Pass{pass}, nil, pinnedNow)
 
-	run, err := runPass(t, r, integration.KindGitHub, PassInput{}, "run-1")
+	run, err := runPass(t, r, integration.KindJira, PassInput{}, "run-1")
 	if !errors.Is(err, boom) {
 		t.Fatalf("err = %v, want the third-party app's own failure", err)
 	}
@@ -231,12 +272,12 @@ func (d *countingDuty) counts() (int, int) {
 // three-second pass would refuse every tick on every other node — and refuse
 // an operator's next press of the button too.
 func TestTheProvisioningLeaseIsGivenBack(t *testing.T) {
-	pass := newGate(integration.KindGitHub)
+	pass := newGate(integration.KindJira)
 	close(pass.release)
 	lease := new(countingDuty)
 	r := NewRunner([]Pass{pass}, lease.duty, pinnedNow)
 
-	if _, err := runPass(t, r, integration.KindGitHub, PassInput{}, "run-1"); err != nil {
+	if _, err := runPass(t, r, integration.KindJira, PassInput{}, "run-1"); err != nil {
 		t.Fatalf("Start: %v", err)
 	}
 	if held, released := lease.counts(); held != 1 || released != 1 {
@@ -247,13 +288,13 @@ func TestTheProvisioningLeaseIsGivenBack(t *testing.T) {
 // AND GIVEN BACK WHEN THE PASS FAILS, which is when holding it hurts most: a
 // surface that just refused is the one an operator retries immediately.
 func TestAFailedPassStillGivesTheLeaseBack(t *testing.T) {
-	pass := newGate(integration.KindGitHub)
+	pass := newGate(integration.KindJira)
 	close(pass.release)
 	pass.err = errors.New("the vendor refused")
 	lease := new(countingDuty)
 	r := NewRunner([]Pass{pass}, lease.duty, pinnedNow)
 
-	if _, err := runPass(t, r, integration.KindGitHub, PassInput{}, "run-1"); err == nil {
+	if _, err := runPass(t, r, integration.KindJira, PassInput{}, "run-1"); err == nil {
 		t.Fatal("a failing pass reported success")
 	}
 	if _, released := lease.counts(); released != 1 {
@@ -267,9 +308,9 @@ func TestAFailedPassStillGivesTheLeaseBack(t *testing.T) {
 // pass would.
 func TestAHoldGivesTheLeaseBack(t *testing.T) {
 	lease := new(countingDuty)
-	r := NewRunner([]Pass{newGate(integration.KindGitHub)}, lease.duty, pinnedNow)
+	r := NewRunner([]Pass{newGate(integration.KindJira)}, lease.duty, pinnedNow)
 
-	_, release, held, err := r.Hold(context.Background(), integration.KindGitHub)
+	_, release, held, err := r.Hold(context.Background(), integration.KindJira)
 	if err != nil || !held {
 		t.Fatalf("Hold = (%v, %v), want held", held, err)
 	}
@@ -287,20 +328,20 @@ func TestAHoldGivesTheLeaseBack(t *testing.T) {
 // what refuses the second, and without it the two run the same pass at one
 // third-party app: both see a seat with no account, both create one.
 func TestAHoldIsRefusedWhileAPassRunsOnThisNode(t *testing.T) {
-	pass := newGate(integration.KindGitHub)
+	pass := newGate(integration.KindJira)
 	r := NewRunner([]Pass{pass}, new(countingDuty).duty, pinnedNow)
 
 	started := make(chan struct{})
 	done := make(chan error, 1)
 	go func() {
 		close(started)
-		_, err := runPass(t, r, integration.KindGitHub, PassInput{}, "run-1")
+		_, err := runPass(t, r, integration.KindJira, PassInput{}, "run-1")
 		done <- err
 	}()
 	<-started
 	<-pass.entered
 
-	_, release, held, err := r.Hold(context.Background(), integration.KindGitHub)
+	_, release, held, err := r.Hold(context.Background(), integration.KindJira)
 	switch {
 	case err != nil:
 		t.Fatalf("Hold reported a fault rather than a busy surface: %v", err)
@@ -315,7 +356,7 @@ func TestAHoldIsRefusedWhileAPassRunsOnThisNode(t *testing.T) {
 	}
 	// AND THE SURFACE IS FREE AGAIN once the pass ends, or the refusal
 	// above would be a deadlock rather than a guard.
-	_, release, held, err = r.Hold(context.Background(), integration.KindGitHub)
+	_, release, held, err = r.Hold(context.Background(), integration.KindJira)
 	if err != nil || !held {
 		t.Fatalf("Hold after the pass ended = (%v, %v), want held", held, err)
 	}
@@ -326,13 +367,13 @@ func TestAHoldIsRefusedWhileAPassRunsOnThisNode(t *testing.T) {
 // discovering the local claim second would leave a peer locked out for the
 // full TTL by a caller that never wrote anything.
 func TestARefusedHoldTakesNoLease(t *testing.T) {
-	pass := newGate(integration.KindGitHub)
+	pass := newGate(integration.KindJira)
 	lease := new(countingDuty)
 	r := NewRunner([]Pass{pass}, lease.duty, pinnedNow)
 
 	done := make(chan error, 1)
 	go func() {
-		_, err := runPass(t, r, integration.KindGitHub, PassInput{}, "run-1")
+		_, err := runPass(t, r, integration.KindJira, PassInput{}, "run-1")
 		done <- err
 	}()
 	<-pass.entered
@@ -340,7 +381,7 @@ func TestARefusedHoldTakesNoLease(t *testing.T) {
 	// The live pass holds one, so the assertion is that the refused hold
 	// took NONE — not that nothing is held at all.
 	beforeHeld, beforeReleased := lease.counts()
-	if _, _, held, _ := r.Hold(context.Background(), integration.KindGitHub); held {
+	if _, _, held, _ := r.Hold(context.Background(), integration.KindJira); held {
 		t.Fatal("a hold was granted while a pass was writing at the same surface")
 	}
 	afterHeld, afterReleased := lease.counts()
@@ -353,6 +394,79 @@ func TestARefusedHoldTakesNoLease(t *testing.T) {
 	close(pass.release)
 	if err := <-done; err != nil {
 		t.Fatalf("Start: %v", err)
+	}
+}
+
+// restingPass is a connection's that rests on another.
+type restingPass struct {
+	*gatePass
+	base integration.Kind
+}
+
+func (p restingPass) RestsOn() integration.Kind { return p.base }
+
+// WHAT RESTS ON ONE CONNECTION IS HELD ONE AT A TIME, that one among them, on this node and
+// in the fleet: two of them may share an account at the vendor. Whoever is refused has
+// given back what it took.
+func TestWhatRestsOnOneConnectionIsHeldTogether(t *testing.T) {
+	passes := map[integration.Kind]Pass{
+		"suite": newGate("suite"), "mail": restingPass{newGate("mail"), "suite"}, "ads": restingPass{newGate("ads"), "suite"},
+		"another": newGate("another"),
+	}
+	var elsewhere integration.Kind // what another node holds
+	leases := map[integration.Kind]int{}
+	duty := func(kind integration.Kind) Duty {
+		return func(context.Context) (func(), bool, error) {
+			if kind == elsewhere {
+				return nil, false, nil
+			}
+			leases[kind]++
+			return func() { leases[kind]-- }, true, nil
+		}
+	}
+	r := NewRunner(nil, duty, pinnedNow).WithConnections(func(kind integration.Kind) (Pass, bool) {
+		pass, ok := passes[kind]
+		return pass, ok
+	})
+	hold := func(kind integration.Kind) (func(), bool) {
+		t.Helper()
+		_, release, held, err := r.Hold(t.Context(), kind)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return release, held
+	}
+	for _, first := range []integration.Kind{"suite", "mail"} {
+		release, held := hold(first)
+		if !held || leases["suite"] != 1 || leases[first] != 1 {
+			t.Fatalf("%s is held: %t, with the leases %v", first, held, leases)
+		}
+		for _, second := range []integration.Kind{"suite", "mail", "ads"} {
+			if _, held := hold(second); held {
+				t.Errorf("%s is held beside %s", second, first)
+			}
+		}
+		if free, held := hold("another"); held {
+			free()
+		} else {
+			t.Errorf("what rests on nothing waits for %s", first)
+		}
+		release()
+	}
+	elsewhere = "suite"
+	if _, held := hold("ads"); held {
+		t.Error("a product is held while another node holds its module")
+	}
+	for kind, taken := range leases {
+		if taken != 0 {
+			t.Errorf("the lease of %s is still held %d times", kind, taken)
+		}
+	}
+	elsewhere = ""
+	if release, held := hold("ads"); held {
+		release()
+	} else {
+		t.Error("what was refused once is never held again")
 	}
 }
 
@@ -387,9 +501,9 @@ func TestThePassDeadlineFitsInsideTheLease(t *testing.T) {
 // this reason since the day it was written.
 func TestAHoldBoundsTheWorkItAdmits(t *testing.T) {
 	t.Parallel()
-	r := NewRunner([]Pass{&gatePass{kind: integration.KindGitHub}}, nil, nil)
+	r := NewRunner([]Pass{&gatePass{kind: integration.KindJira}}, nil, nil)
 
-	ctx, release, held, err := r.Hold(context.Background(), integration.KindGitHub)
+	ctx, release, held, err := r.Hold(context.Background(), integration.KindJira)
 	if err != nil || !held {
 		t.Fatalf("Hold: held=%v err=%v", held, err)
 	}
@@ -414,10 +528,10 @@ func TestAHoldBoundsTheWorkItAdmits(t *testing.T) {
 // and the reconcile loop's Stop would no longer reach a pass in flight.
 func TestAHoldStillCarriesTheCallersCancellation(t *testing.T) {
 	t.Parallel()
-	r := NewRunner([]Pass{&gatePass{kind: integration.KindGitHub}}, nil, nil)
+	r := NewRunner([]Pass{&gatePass{kind: integration.KindJira}}, nil, nil)
 
 	parent, cancel := context.WithCancel(context.Background())
-	ctx, release, held, err := r.Hold(parent, integration.KindGitHub)
+	ctx, release, held, err := r.Hold(parent, integration.KindJira)
 	if err != nil || !held {
 		t.Fatalf("Hold: held=%v err=%v", held, err)
 	}
@@ -437,7 +551,7 @@ func TestANilRunnerStillBoundsThePass(t *testing.T) {
 	t.Parallel()
 	var r *Runner
 
-	ctx, release, held, err := r.Hold(context.Background(), integration.KindGitHub)
+	ctx, release, held, err := r.Hold(context.Background(), integration.KindJira)
 	if err != nil || !held {
 		t.Fatalf("Hold on a nil runner: held=%v err=%v", held, err)
 	}
@@ -462,13 +576,13 @@ func TestANilRunnerStillBoundsThePass(t *testing.T) {
 // did not.
 func TestAPassOnASpentContextIsAFault(t *testing.T) {
 	t.Parallel()
-	pass := &gatePass{kind: integration.KindGitHub}
+	pass := &gatePass{kind: integration.KindJira}
 	r := NewRunner([]Pass{pass}, nil, nil)
 
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 
-	run, err := r.Execute(ctx, integration.KindGitHub, PassInput{}, "run-1")
+	run, err := r.Execute(ctx, integration.KindJira, PassInput{}, "run-1")
 	if err == nil {
 		t.Fatalf("a pass on a dead context reported %+v with no error, which "+
 			"the fold records as ready", run)

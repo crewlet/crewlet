@@ -302,14 +302,14 @@ func holdsKimiAllowlist(t *testing.T, field, front string) {
 		t.Errorf("%s: disallowedTools = %v: the allowlist is the denial here, and a "+
 			"second list is one more thing to keep in step", field, meta.DisallowedTools)
 	}
-	// Web is the one local tool this backend never denies, and these are
-	// what this harness calls its two. The seat's own tools are the crewlet
+	// Web is the one local tool this backend never denies: the harness's search,
+	// and the engine's fetch in place of its FetchURL. The seat's own tools are the crewlet
 	// server's, which this harness offers its model as mcp__crewlet__<name> — and
 	// only where the allowlist names them; a call with no such server (a
 	// text function) matches the entry to nothing.
 	tools := slices.Clone(meta.Tools)
 	slices.Sort(tools)
-	if want := []string{"FetchURL", "WebSearch", "mcp__crewlet__*"}; !slices.Equal(tools, want) {
+	if want := []string{"WebSearch", "mcp__crewlet__*"}; !slices.Equal(tools, want) {
 		t.Errorf("%s: tools = %v, want exactly %v: a subscription seat must not have "+
 			"less reach than the same harness at a terminal, and anything else reaches the "+
 			"filesystem, the shell or another agent — a harness acting on its own is invisible "+

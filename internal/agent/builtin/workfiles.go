@@ -114,40 +114,23 @@ func normalizePath(tool, raw string) (string, *tools.Result) {
 
 func projectParameter() map[string]any {
 	return map[string]any{
-		"type": "string",
-		"description": "The project's key, e.g. `ENG`. Omit for your own " +
-			"team's project.",
+		"type":        "string",
+		"description": "A key. Your team's by default.",
 	}
 }
 
-func filePathParameter(what string) map[string]any {
-	return map[string]any{
-		"type": "string",
-		"description": what + " Folders are separated by `/`, e.g. " +
-			"`reports/2026/q3.md`.",
-	}
+func filePathParameter() map[string]any {
+	return map[string]any{"type": "string", "description": "Its path, e.g. `reports/2026/q3.md`."}
 }
 
 type listProjectFiles struct{ deps WorkDeps }
 
-var (
-	_ tools.Callable       = (*listProjectFiles)(nil)
-	_ tools.DescribedAmong = (*listProjectFiles)(nil)
-)
+var _ tools.Callable = (*listProjectFiles)(nil)
 
 func (t *listProjectFiles) Name() string { return worklet.ListProjectFilesTool }
 
-// Description is [listProjectFiles.DescriptionAmong] for a reader offered
-// nothing beside it.
-func (t *listProjectFiles) Description() string { return t.DescriptionAmong(nil) }
-
-// DescriptionAmong is the tool for a reader offered the tools named in offered:
-// the read of one file named where the reader holds it, which a node without
-// the store the files' bytes live in does not (ADR-0214).
-func (t *listProjectFiles) DescriptionAmong(offered []string) string {
-	return "List the files kept in a project — reports, specs, notes and " +
-		"anything else its work produced — in path order, a page at a time." + ifOffered(offered,
-		worklet.ReadProjectFileTool, " Read one with "+worklet.ReadProjectFileTool+".")
+func (t *listProjectFiles) Description() string {
+	return "List the files kept in a project, such as reports, specs and notes, in path order."
 }
 
 func (t *listProjectFiles) Parameters() map[string]any {
@@ -157,16 +140,15 @@ func (t *listProjectFiles) Parameters() map[string]any {
 			"project": projectParameter(),
 			"folder": map[string]any{
 				"type":        "string",
-				"description": "Only the files under this folder, e.g. `reports`.",
+				"description": "Only the files under it, e.g. `reports`.",
 			},
 			"after": map[string]any{
 				"type":        "string",
-				"description": "The `next` of the previous page, to continue.",
+				"description": "The previous page's `next`.",
 			},
 			"limit": map[string]any{
-				"type": "integer",
-				"description": fmt.Sprintf("Files per page, at most %d; %d by default.",
-					maxFileList, defaultFileList),
+				"type":        "integer",
+				"description": fmt.Sprintf("At most %d; %d by default.", maxFileList, defaultFileList),
 			},
 		},
 	}
@@ -225,13 +207,9 @@ var _ tools.Callable = (*readProjectFile)(nil)
 func (t *readProjectFile) Name() string { return worklet.ReadProjectFileTool }
 
 func (t *readProjectFile) Description() string {
-	return fmt.Sprintf("Read a file kept in a project. Text comes back as "+
-		"text, a page at a time — at most %d KiB from `offset`, with "+
-		"`next_offset` to continue — and a file that is not text is described "+
-		"rather than returned unless you ask for `encoding: base64`. Text "+
-		"arrives fenced as content somebody wrote; the two fence lines are a "+
-		"label, not part of the file.",
-		maxFileRead>>10)
+	return "Read a file kept in a project. Text comes a page at a time, continued from " +
+		"`next_offset`; a file that isn't text is only described, unless you ask for `encoding: " +
+		"base64`."
 }
 
 func (t *readProjectFile) Parameters() map[string]any {
@@ -239,21 +217,18 @@ func (t *readProjectFile) Parameters() map[string]any {
 		"type": "object",
 		"properties": map[string]any{
 			"project": projectParameter(),
-			"path":    filePathParameter("The file."),
+			"path":    filePathParameter(),
 			"offset": map[string]any{
 				"type":        "integer",
-				"description": "The byte to start at: 0, or an earlier answer's `next_offset`.",
+				"description": "The byte to start at, such as an earlier answer's `next_offset`.",
 			},
 			"max_bytes": map[string]any{
-				"type": "integer",
-				"description": fmt.Sprintf("How much to return, at most %d; %d by default.",
-					maxFileRead, defaultFileRead),
+				"type":        "integer",
+				"description": fmt.Sprintf("At most %d; %d by default.", maxFileRead, defaultFileRead),
 			},
 			"encoding": map[string]any{
 				"type": "string",
 				"enum": []string{"text", "base64"},
-				"description": "`text` (the default) returns text and describes " +
-					"anything else; `base64` returns the bytes whatever they are.",
 			},
 		},
 		"required": []string{"path"},
@@ -507,27 +482,13 @@ func objectFailure(ctx context.Context, tool string, class tools.Refusal, err er
 
 type writeProjectFile struct{ deps WorkDeps }
 
-var (
-	_ tools.Callable       = (*writeProjectFile)(nil)
-	_ tools.DescribedAmong = (*writeProjectFile)(nil)
-)
+var _ tools.Callable = (*writeProjectFile)(nil)
 
 func (t *writeProjectFile) Name() string { return worklet.WriteProjectFileTool }
 
-// Description is [writeProjectFile.DescriptionAmong] for a reader offered
-// nothing beside it.
-func (t *writeProjectFile) Description() string { return t.DescriptionAmong(nil) }
-
-// DescriptionAmong is the tool for a reader offered the tools named in offered:
-// the read whose version makes a write conditional named where the reader
-// holds it (ADR-0214).
-func (t *writeProjectFile) DescriptionAmong(offered []string) string {
-	return "Write a file into a project, creating it or replacing what is " +
-		"there. Use it for what the work produced — the report, the plan, the " +
-		"notes — so everybody on the project finds it in one place. Pass the " +
-		"`version` a read of the file gave you" + ifOffered(offered, worklet.ReadProjectFileTool,
-		" ("+worklet.ReadProjectFileTool+")") + " as `if_version` to refuse the " +
-		"write if somebody changed the file since."
+func (t *writeProjectFile) Description() string {
+	return "Write a file into a project, or replace one: what the work produced, such as a report or a " +
+		"plan, so everybody on the project finds it."
 }
 
 func (t *writeProjectFile) Parameters() map[string]any {
@@ -535,10 +496,10 @@ func (t *writeProjectFile) Parameters() map[string]any {
 		"type": "object",
 		"properties": map[string]any{
 			"project": projectParameter(),
-			"path":    filePathParameter("Where the file goes."),
+			"path":    filePathParameter(),
 			"content": map[string]any{
 				"type":        "string",
-				"description": "The whole content — text, or base64 with `encoding: base64`.",
+				"description": "The whole content; base64 with `encoding: base64`.",
 			},
 			"encoding": map[string]any{
 				"type": "string",
@@ -546,11 +507,11 @@ func (t *writeProjectFile) Parameters() map[string]any {
 			},
 			"content_type": map[string]any{
 				"type":        "string",
-				"description": "e.g. `text/markdown`. Omit to take it from the extension.",
+				"description": "e.g. `text/markdown`. From the extension by default.",
 			},
 			"if_version": map[string]any{
 				"type":        "integer",
-				"description": "Refuse the write if the file is no longer at this version.",
+				"description": "The `version` you read: refused if the file changed since.",
 			},
 		},
 		"required": []string{"path", "content"},
@@ -726,9 +687,7 @@ var _ tools.Callable = (*removeProjectFile)(nil)
 func (t *removeProjectFile) Name() string { return worklet.RemoveProjectFileTool }
 
 func (t *removeProjectFile) Description() string {
-	return "Remove a file from a project. Its history says who removed it and " +
-		"when; its content is deleted from storage, so write it again to bring " +
-		"it back."
+	return "Remove a file from a project. Its content is deleted for good; its history stays."
 }
 
 func (t *removeProjectFile) Parameters() map[string]any {
@@ -736,10 +695,10 @@ func (t *removeProjectFile) Parameters() map[string]any {
 		"type": "object",
 		"properties": map[string]any{
 			"project": projectParameter(),
-			"path":    filePathParameter("The file."),
+			"path":    filePathParameter(),
 			"if_version": map[string]any{
 				"type":        "integer",
-				"description": "Refuse the removal if the file is no longer at this version.",
+				"description": "The `version` you read: refused if the file changed since.",
 			},
 		},
 		"required": []string{"path"},

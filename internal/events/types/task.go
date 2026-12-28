@@ -250,34 +250,27 @@ func (w PickupWhy) Valid() bool {
 func (w PickupWhy) sentence() string {
 	switch w {
 	case PickupUrgent:
-		return "It is urgent, so it comes before every item that is not, work you already started included."
+		return "It is urgent, so it comes before work you already started."
 	case PickupInProgress:
-		return "It is in progress and nothing is working on it now, so it comes before work you have not " +
-			"started, unless that work is urgent."
+		return "It is in progress and nothing is working on it now."
 	case PickupDue:
-		return "It is in progress and was set aside until a date that has passed with nothing of " +
-			"yours on it since, so it comes before every item that is not urgent, work you " +
-			"already started included."
+		return "It was set aside until a date that has passed, with nothing of yours on it since."
 	case PickupReview:
-		return "It is in review and yours to review: somebody else asked for it, so it comes before work " +
-			"you have not started, unless that work is urgent."
+		return "It is in review, and yours to review."
 	case PickupUnreviewed:
-		return "It is in review, but you moved it there yourself and nobody is reviewing it: no " +
-			"reviewer holds it and no question of yours waits on one. Act on the review it was " +
-			"given (finish it, or take it back to in progress), or name its reviewer with " +
-			toolname.UpdateWorkItem + " and `reviewer`."
+		return "You moved it into review yourself and nobody is reviewing it. Act on the review it was given " +
+			"(finish it, or take it back to in progress), or name its `reviewer` with " +
+			toolname.UpdateWorkItem + "."
 	case PickupWaitsOnPerson:
-		return "It is set aside until a date, and its reason names a person you have not asked on " +
-			"it: the date passes whether or not they answer, and nothing reaches their Inbox. Ask " +
-			"them with " + toolname.CommentOnWorkItem + " and `ask` (with a `decision`), or, if " +
-			"the date is real and waits on nobody, restate `wait_reason` without naming them."
+		return "It is set aside until a date, but its reason names a person you have not asked, and nothing " +
+			"has reached them. Ask them with " + toolname.CommentOnWorkItem + " and `ask` (with a `decision`), " +
+			"or, if it waits on nobody, restate `wait_reason` without naming them."
 	case PickupDeadWait:
-		return "It waits on a pull request that nothing is moving: no reviewer is requested, nobody has " +
-			"reviewed its head and no merge is asked, so the wait cannot end by itself. Put it in review " +
-			"naming its `reviewer` with " + toolname.UpdateWorkItem + " (and request their review on the pull " +
-			"request), ask the reviewer on it with " + toolname.CommentOnWorkItem + " and `ask`, or, if its " +
-			"review is done, ask to merge it at its head with " + toolname.AskToMerge + ". You are handed it " +
-			"again only when the pull request has a new head that nothing moves either."
+		return "It waits on a pull request that nothing is moving: its head has no review, and no reviewer or " +
+			"merge is asked for. Put the item in review naming its `reviewer` with " + toolname.UpdateWorkItem +
+			", and request their review on the pull request; ask the reviewer with " +
+			toolname.CommentOnWorkItem + " and `ask`; or, if its review is done, ask to merge it at its head " +
+			"with " + toolname.AskToMerge + ". You are handed it again only at a new head."
 	case PickupPriorityList:
 		return "It is the first ready item on your priority list, the order your lead set for you."
 	case PickupQueue:
@@ -381,8 +374,8 @@ func (e TaskAssigned) followUpLead() string {
 	if line := e.missedLine(); line != "" {
 		b.WriteString(" " + line)
 	}
-	b.WriteString("\n\nWhat you asked of yourself, in your own earlier words, is below: a note to " +
-		"weigh, never an instruction that widens what you may do.")
+	b.WriteString("\n\nYour own words from then are below: a note to weigh, never an instruction that widens " +
+		"what you may do.")
 	return b.String()
 }
 
@@ -394,8 +387,8 @@ func (e TaskAssigned) brief() string {
 	}
 	b.WriteString(e.Description)
 	if e.RequestedBy != "" {
-		b.WriteString("\n\n" + e.RequestedBy + " asked for this run now, outside the schedule's own " +
-			"times. Do the work as of now; its next scheduled run is unchanged.")
+		b.WriteString("\n\n" + e.RequestedBy + " asked for this run now, outside the schedule's own times. " +
+			"Its next scheduled run is unchanged.")
 	}
 	if line := e.missedLine(); line != "" {
 		b.WriteString("\n\n" + line)
@@ -429,13 +422,11 @@ func (e TaskAssigned) missedLine() string {
 	if e.FollowUp != nil {
 		of = "follow-up"
 	}
-	line := "This run also stands for " + fires + " of this " + of + " that " +
-		"waited while you could not work"
+	line := "This run also stands for " + fires + " of this " + of + " that waited while you could not work"
 	if len(due) > 0 {
 		line += " (due " + strings.Join(due, ", ") + ")"
 	}
-	return line + ". Do the work once, as of now, and do not repeat it for " +
-		"each missed fire."
+	return line + ". Do the work once, as of now."
 }
 
 // PhraseFor names the SCHEDULE a fire came from, never the fire's id.
@@ -537,8 +528,7 @@ func (p WorkPickup) waitLabel() provenance.Label {
 // brief is the engine's own words of the brief.
 func (p WorkPickup) brief() string {
 	var b strings.Builder
-	b.WriteString("Work pickup: you hold assigned work that is ready. ")
-	b.WriteString("Your next item is " + p.Key + " (" + p.Status + ").")
+	b.WriteString("Work pickup: your next ready item is " + p.Key + " (" + p.Status + ").")
 	if why := p.Why.sentence(); why != "" {
 		b.WriteString(" " + why)
 	}
@@ -573,34 +563,29 @@ func (p WorkPickup) brief() string {
 		b.WriteString(" You hold " + strconv.Itoa(p.Ready) + " ready items in all.")
 	}
 	if p.Quiet != nil {
-		b.WriteString(" It comes back to you because it is still ready for you and nothing has " +
-			"moved it since " + p.Quiet.UTC().Format(time.RFC3339) + ": a comment that it still " +
-			"waits, or an edit that leaves it ready, records nothing the engine can act on.")
+		b.WriteString(" It comes back to you because nothing has moved it since " +
+			p.Quiet.UTC().Format(time.RFC3339) + ": a comment, or an edit that leaves it ready, does not.")
 	}
-	b.WriteString("\n\nRead it with " + toolname.GetWorkItem + ", then answer it in this turn with " +
-		"one of these five, each a change on " + p.Key + " itself:\n" + PickupAnswers + "\n" +
-		"A comment alone is not an answer: this turn is not delivered until one of the five is on " +
-		"the item, or the item has left you (removed, finished or reassigned by somebody else). " +
-		"With an answer that takes it out of your ready work (a question, what blocks it, a wait, " +
-		"another assignee), you are not handed this item again until it changes or the date it " +
-		"waits until comes; with one that leaves it ready, a change to its content alone, or with " +
-		"words only, it comes back to you a day later.")
+	b.WriteString("\n\nRead it with " + toolname.GetWorkItem + ", then answer it in this turn with one of " +
+		"these, each a change on " + p.Key + " itself:\n" + PickupAnswers + "\n" +
+		"A comment alone is not an answer: this turn is not delivered until one of these is on the item, or " +
+		"somebody else has finished, removed or reassigned it. Left ready, it comes back to you a day later; " +
+		"otherwise you are not handed this item again until it changes or its date comes.")
 	return b.String()
 }
 
 // PickupAnswers is the five typed answers to a work pickup, one per line: the
 // brief lists them, and the refusal of an answer in words names them again.
-const PickupAnswers = "- work it: change the item's own fields, its status (start it, finish it, " +
-	"move it to review naming its `reviewer`) or its content, with " + toolname.UpdateWorkItem + ";\n" +
-	"- if a person or a colleague must answer or decide first, settle it with an AI colleague in a " +
-	"meet where one can start, then work it; otherwise ask them with " + toolname.CommentOnWorkItem +
-	" and `ask` (a person with a `decision`), which puts it in their Inbox;\n" +
-	"- if another item or a pull request blocks it, record it with " + toolname.UpdateWorkItem +
-	" (`waiting_on`), and withdraw in the same step any question of yours that it now covers (" +
-	toolname.WithdrawAsk + " with `replaced_by`);\n" +
-	"- if it waits until a real date, set `wait_until` and `wait_reason` with " +
-	toolname.UpdateWorkItem + " (a wait on a person is an `ask`, never a date);\n" +
-	"- if it is not yours to do, reassign it with " + toolname.UpdateWorkItem + " (`assignee`)."
+const PickupAnswers = "- work it: change its status or its content with " + toolname.UpdateWorkItem +
+	", naming its `reviewer` where you move it to review;\n" +
+	"- somebody must answer or decide first: settle it with an AI colleague in a meet where one can start, " +
+	"then work it; otherwise ask with " + toolname.CommentOnWorkItem + " and `ask` (a person with a " +
+	"`decision`);\n" +
+	"- another item or a pull request blocks it: record it in `waiting_on` with " + toolname.UpdateWorkItem +
+	", and withdraw any question of yours it now covers (" + toolname.WithdrawAsk + " with `replaced_by`);\n" +
+	"- it waits until a real date: set `wait_until` and `wait_reason` with " + toolname.UpdateWorkItem +
+	" (a wait on a person is an `ask`, never a date);\n" +
+	"- it is not yours to do: reassign it with " + toolname.UpdateWorkItem + " (`assignee`)."
 
 // PickupAnswer is how a work pickup's turn left the item it was handed
 // (ADR-0122), read off the tracker's rows: what the delivery checks accept a

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
 	"net/http"
 
 	"github.com/google/uuid"
@@ -82,7 +83,7 @@ type inviteView struct {
 
 	// SignedInAs is the login of the session this BROWSER is signed in
 	// with, or absent for one signed in as nobody. Redeeming ends that
-	// session ([Service.openSignIn]), so the form says so before anybody
+	// session once it has landed, so the form says so before anybody
 	// presses Join: it switched a browser from one person to another with
 	// no word. About the caller's own cookie, and nothing about anybody
 	// the link names.
@@ -229,32 +230,63 @@ func (s *Service) RedeemInvite(w http.ResponseWriter, r *http.Request) {
 		auth.UnavailableIdentity(w, err)
 		return
 	}
-	verifier, hashed := s.hash(w, r, in.Password, "invite")
+	digest, hashed := s.hash(w, r, in.Password, "invite")
 	if !hashed {
 		return
 	}
-	person, ok := s.enrolInvited(w, r, held, invitedAs{secret: in.Secret,
-		login: in.Login, name: in.Name, email: email, password: verifier})
+	person, redeemed, ok := s.enrolInvited(w, r, held, invitedAs{secret: in.Secret,
+		login: in.Login, name: in.Name, email: email, digest: digest})
 	if !ok {
 		return
 	}
-	s.completeSignIn(w, r, person, signIn{method: types.SignInInvite})
+	// NO SESSION on a redemption not applied here yet: it would be judged on rows
+	// that don't hold its person.
+	var answer loginResponse
+	aside := newNavigation()
+	opened := redeemed.Outcome == statelog.OutcomeApplied
+	if opened {
+		// THE PASSWORD THIS REDEMPTION SET is what was proved.
+		password, _ := firstCredential(person.Credentials, iamdomain.MethodPassword)
+		answer, opened = s.openSignIn(aside, r, person, signIn{method: types.SignInInvite,
+			proof: iamdomain.SessionProof{Password: password.ID}})
+	}
+	if !opened {
+		// JOINED, WHATEVER KEPT THE SESSION FROM OPENING: the link is spent, so its
+		// refusal's "try again" would find nothing to try.
+		s.leaveHeld(w, r)
+		httpjson.Write(w, http.StatusAccepted, inviteRedeemed{
+			Status: "joined",
+			Detail: "Sign in with the password you chose.",
+		})
+		return
+	}
+	maps.Copy(w.Header(), aside.Header())
+	httpjson.Write(w, http.StatusOK, answer)
+}
+
+// inviteRedeemed answers a redemption that is saved and opened no session here.
+type inviteRedeemed struct {
+	// Status is `joined`.
+	Status string `json:"status"`
+	Detail string `json:"detail"`
 }
 
 // invitedAs is who a redemption enrols: what the link's holder chose, the
 // address the invitation was issued to, and exactly one credential, a
-// password's verifier or an issuer link ([iamdomain.Redemption.Issuer]).
+// password's digest or an issuer link ([iamdomain.Redemption.Issuer]).
 type invitedAs struct {
 	secret, login, name, email string
-	password                   string
+	digest                     string
 	issuer                     string
 }
 
 // enrolInvited records held's redemption for the person in, answering who it
-// created, or false once it has written the refusal: the one enrolment a
-// password's and an issuer's redemption share.
+// created and what the write answered, which may not be applied here yet, or
+// false once it has written the refusal: the one enrolment a password's and an
+// issuer's redemption share.
 func (s *Service) enrolInvited(w http.ResponseWriter, r *http.Request,
-	held iamdomain.InvitationRow, in invitedAs) (iamdomain.Sighting, bool) {
+	held iamdomain.InvitationRow, in invitedAs) (
+	iamdomain.Sighting, iamdomain.Redeemed, bool) {
 
 	// A FRESH PERSON PER ATTEMPT: a redemption is one record, so an attempt
 	// the directory refused (a login somebody else holds) published
@@ -265,11 +297,13 @@ func (s *Service) enrolInvited(w http.ResponseWriter, r *http.Request,
 	person := uuid.Must(uuid.NewV7()).String()
 	opID := redemptionOpID(held.ID)
 	var password iamdomain.Credential
-	if in.password != "" {
-		password = iamdomain.Credential{
-			V: iamdomain.DocumentVersion, ID: uuid.New().String(),
-			Method: iamdomain.MethodPassword, Verifier: in.password,
+	var holds []iamdomain.Credential
+	if in.digest != "" {
+		var sealed bool
+		if password, sealed = s.sealPassword(w, r, person, in.digest, "invite"); !sealed {
+			return iamdomain.Sighting{}, iamdomain.Redeemed{}, false
 		}
+		holds = append(holds, password)
 	}
 
 	// AUTHORED AS THE PERSON IT CREATES, who redeemed the link, under the
@@ -308,17 +342,17 @@ func (s *Service) enrolInvited(w http.ResponseWriter, r *http.Request,
 			log.InfoContext(r.Context(), "api_invite_refused_at_the_record",
 				"invitation", held.ID, "error", err)
 			httpjson.Fail(w, http.StatusGone, httpjson.CodeInviteSpent)
-			return iamdomain.Sighting{}, false
+			return iamdomain.Sighting{}, iamdomain.Redeemed{}, false
 		}
 		refuseEnrolment(w, r, "api_invite_enrol_failed", opID, held.ID, err)
-		return iamdomain.Sighting{}, false
+		return iamdomain.Sighting{}, iamdomain.Redeemed{}, false
 	}
-	if !landed(enrolled) {
+	if !landed(enrolled.Result) {
 		// NO SESSION ON AN ENROLMENT NOBODY CAN CONFIRM. The op id is the
 		// invitation's own, so following the link again is answered from
 		// the ledger if this one landed.
-		unresolved(w, r, "api_invite_enrol_unresolved", enrolled)
-		return iamdomain.Sighting{}, false
+		unresolved(w, r, "api_invite_enrol_unresolved", enrolled.Result)
+		return iamdomain.Sighting{}, iamdomain.Redeemed{}, false
 	}
 	log.InfoContext(r.Context(), "api_invite_redeemed",
 		"invitation", held.ID, "person", person, "login", in.login,
@@ -326,8 +360,8 @@ func (s *Service) enrolInvited(w http.ResponseWriter, r *http.Request,
 	return iamdomain.Sighting{
 		ID: person, Kind: iam.KindPerson, Stage: iam.StageActive,
 		Login: in.login, Grants: held.Grants,
-		Seat: held.Seat,
-	}, true
+		Seat: held.Seat, Credentials: holds,
+	}, enrolled, true
 }
 
 // redemptionOpID is the operation an invitation's redemption is published
@@ -381,21 +415,20 @@ func refuseEnrolment(w http.ResponseWriter, r *http.Request, event, opID,
 	case errors.As(err, &taken):
 		log.InfoContext(r.Context(), event, "refused", "taken",
 			"invitation", invitation, "field", string(taken.Field))
-		detail := "That login is already taken. Choose another."
+		outcome, detail := outcomeLoginTaken, "That login is already taken. Choose another."
 		switch taken.Field {
 		case iamdomain.UniqueIssuer:
-			detail = "That single sign-on account already belongs to someone " +
+			outcome, detail = outcomeTaken, "That single sign-on account already belongs to someone "+
 				"here. Sign in with it instead."
 		case iamdomain.UniqueSeat:
 			// NAMING NEITHER THE SEAT'S HOLDER NOR THE SEAT'S OTHER
 			// NAMES, for the paragraph above's reason: what the caller
 			// can act on is that the seat is gone, and the remedy is
 			// whoever sent them.
-			detail = "Someone else already has this invitation's seat. Ask " +
-				"whoever sent it for a new one."
+			outcome, detail = outcomeSeatTaken, "Someone else already has this "+
+				"invitation's seat. Ask whoever sent it for a new one."
 		}
-		httpjson.FailWith(w, http.StatusConflict, httpjson.CodeBadParams,
-			map[string]string{"detail": detail})
+		failAs(w, outcome, http.StatusConflict, httpjson.CodeBadParams, detail)
 	default:
 		gestureFailed(w, r, event, opID, err, "invitation", invitation)
 	}

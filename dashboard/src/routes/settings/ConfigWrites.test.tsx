@@ -46,7 +46,7 @@ const REVISIONS = [
     created_by_kind: "operator",
     operator_id: "",
     source: "api",
-    summary: "connect datadog",
+    summary: "connect pager",
     is_active: true,
     activated_at: "2026-08-23T15:00:00Z",
   },
@@ -67,7 +67,7 @@ const REVISIONS = [
 const REVERT_DIFF = {
   from: ACTIVE,
   to: EARLIER,
-  changes: [{ path: "integrations.datadog.route_to", kind: "removed", from: "sre-lead" }],
+  changes: [{ path: "integrations.pager.settings.owner", kind: "removed", from: "sre-lead" }],
   changes_total: 1,
 };
 
@@ -135,7 +135,7 @@ test("a revision's page reverts to it after showing what it changes", async () =
   const ask = screen.getByRole("dialog", { name: /Revert to the revision from .+\?/ });
   expect(screen.queryByRole("dialog", { name: /01JCFG/ })).toBeNull();
   expect(asked).toContain("config_diff");
-  expect(within(ask).getByText("integrations.datadog.route_to")).toBeTruthy();
+  expect(within(ask).getByText("integrations.pager.settings.owner")).toBeTruthy();
   expect(calls).toEqual([]);
 
   // A SUMMARY IS ASKED FOR, and nothing is sent without one.
@@ -143,10 +143,10 @@ test("a revision's page reverts to it after showing what it changes", async () =
   expect(calls).toEqual([]);
   expect(within(ask).getByText(/Say why, in one line/)).toBeTruthy();
 
-  type(within(ask).getByLabelText("Summary"), "back to the first import: datadog pages nobody");
+  type(within(ask).getByLabelText("Summary"), "back to the first import: pager pages nobody");
   await press(within(ask).getByRole("button", { name: "Revert" }));
   expect(calls.map(request)).toEqual([`POST /config/revisions/${EARLIER}/revert`]);
-  expect(calls[0]!.headers.get("X-Summary")).toBe("back to the first import: datadog pages nobody");
+  expect(calls[0]!.headers.get("X-Summary")).toBe("back to the first import: pager pages nobody");
   expect(calls[0]!.headers.get("If-Match")).toBeNull();
   expect(screen.queryByRole("dialog", { name: /Revert to the revision from/ })).toBeNull();
 });
@@ -213,10 +213,10 @@ test("a reload is asked first and carries the summary the person wrote", async (
   await show(<ConfigScreen />, "#/settings/config");
   await press(screen.getByRole("button", { name: "Reload" }));
   const ask = screen.getByRole("dialog", { name: "Reload the configuration?" });
-  type(within(ask).getByLabelText("Summary"), "rotate the leaked GitLab token");
+  type(within(ask).getByLabelText("Summary"), "rotate the leaked GitHub token");
   await press(within(ask).getByRole("button", { name: "Reload" }));
   expect(calls.map(request)).toEqual(["POST /config/reload"]);
-  expect(calls[0]!.headers.get("X-Summary")).toBe("rotate the leaked GitLab token");
+  expect(calls[0]!.headers.get("X-Summary")).toBe("rotate the leaked GitHub token");
 });
 
 // THE BREAK-GLASS STAYS OPEN on a managed document: a reload changes nothing

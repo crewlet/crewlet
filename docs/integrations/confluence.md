@@ -126,7 +126,7 @@ Data Center signs one hook with `webhook_secret`; Cloud carries a token in one h
 - **The payload names no event.** Which fired is known only from which hook was registered, so the engine registers one hook per event with the event in the path.
 - **The endpoint validates no event names.** A registration for an event Confluence never emits answers 201 and never fires.
 
-So the Cloud token is exactly what [Datadog's](datadog.md) is: **a shared token doing a signing key's job with none of the guarantees.** A replayed delivery is indistinguishable from a fresh one, and anyone holding the token can forge a page event. Treat `webhook_token` as a signing key, rotate it the same way (`-recreate-webhooks` re-registers every hook with a fresh one), and keep it a `${VAR}`. The engine never logs the query string on this route.
+So the Cloud token is **a shared token doing a signing key's job with none of the guarantees.** A replayed delivery is indistinguishable from a fresh one, and anyone holding the token can forge a page event. Treat `webhook_token` as a signing key, rotate it the same way (`-recreate-webhooks` re-registers every hook with a fresh one), and keep it a `${VAR}`. The engine never logs the query string on this route.
 
 **A value this deployment already sealed is reused, not reminted.** A `${VAR}` that already resolves is used as is; one that resolves to nothing is minted into, **unless** the fleet already holds a value under that name, which is read back instead. The read-back matters to the reconcile loop: a `${VAR}` resolves from a snapshot taken at apply time, so between a pass sealing a value and the snapshot being rebuilt the resolver answers empty, and without the read-back the loop would mint on every tick, re-registering every hook with a token the running engine does not hold (on Cloud, the entire authentication). Every node holds the keyring a minted value is sealed under, so a pass never registers a hook with nothing to authenticate it: a tokenless Cloud hook would be an open endpoint anybody could drive a turn through.
 
@@ -215,7 +215,7 @@ Content-Type: application/json
 }
 ```
 
-Inbound requests are verified with **HMAC-SHA256** against the `X-Hub-Signature` header, at the route, before the delivery is recorded or published, as the GitHub and GitLab webhooks do. `POST /webhooks/confluence` is exempt from the API's bearer token because it authenticates by provider HMAC.
+Inbound requests are verified with **HMAC-SHA256** against the `X-Hub-Signature` header, at the route, before the delivery is recorded or published. `POST /webhooks/confluence` is exempt from the API's bearer token because it authenticates by provider HMAC.
 
 `webhook_secret` is **required** for Data Center webhooks: without one the endpoint answers **503** with a `Retry-After`, as its peers do, rather than accepting deliveries it cannot verify. It is deliberately not a 4xx: the sender's request is fine, and a 4xx would tell it to discard a delivery nobody else has a copy of. The delivery waits at Confluence and flows once the secret is set. Cloud is unaffected: its deliveries arrive on the per-event token route or through the Forge app on `/webhooks/forge`, and neither carries this signature.
 
@@ -368,12 +368,12 @@ Every routing step excludes the user who triggered the webhook. This matters mos
 When the **only** candidate recipient is the trigger user (the sole subscriber, or the sole space lead), the event is **dropped** rather than falling through to a later step. The notification service adds a transport-agnostic backstop: any inbound notification whose `actor_external_id` resolves to the recipient itself is skipped (recorded as a `NotificationSkipped` event). `actor_external_id` is the **one** actor key every integration stamps, and the actor is *resolved* through the handle registry rather than string-matched, so a seat's bot identity and its member identity compare equal. Both layers depend on each agent authenticating as a **distinct Atlassian user** (per-role `CONFLUENCE_API_TOKEN`) so the engine can tell whose action it was. See the per-role-token note below.
 ### Lead-fallback prompt hint
 
-When a lead receives an event via `routed_via = "space_lead"` (no recipient from steps 1-2), the notification prompt says why: nobody is named on the page and no seat has worked on it. Its `## How to handle this` section tells the lead:
+When a lead receives an event via `routed_via = "space_lead"` (no recipient from steps 1-2), the notification prompt says why: the lead's team owns the space, and nobody else follows the page. It tells the lead:
 
-- **Staying silent is the ordinary outcome.** Documentation changing is not a request: act only if the change bears on work in flight, and do not comment to acknowledge it (acknowledgement comments make a wiki's comments unread).
+- **Staying silent is the ordinary outcome.** A page changing is not a request: act only if it bears on work in flight, and do not comment to acknowledge it (acknowledgement comments make a wiki's comments unread).
 - **Delegate by mention.** If the page belongs to a teammate, `@mention` them in a **comment** instead of answering. The mention subscribes them, so the next event reaches them. Commenting does not subscribe the lead; *editing* would, so a lead that answers by hand keeps receiving every later event.
 
-The hint is suppressed for `watcher` / `mention` routings, which carry their own signal of involvement. A **subscriber** is told it follows the page because it edited it or was mentioned on it, and gets the "staying silent" section without the delegation sentence (it stays subscribed, so that sentence would be false for it). A **mention** is the one routing framed as an ask, and the turn engine holds it to an answer (see [Who is waiting](../concepts/turn-engine.md#who-is-waiting-and-how-they-get-an-answer)).
+The hint is suppressed for `watcher` / `mention` routings, which carry their own signal of involvement. A **subscriber** is told it follows the page because it edited it or was mentioned on it, and is told that staying silent is ordinary, without the delegation sentence (it stays subscribed, so that sentence would be false for it). A **mention** is the one routing framed as an ask, and the turn engine holds it to an answer (see [Who is waiting](../concepts/turn-engine.md#who-is-waiting-and-how-they-get-an-answer)).
 
 **Example 1**: Agent SWE edits a page, which subscribes it. A human then comments:
 - Agent SWE gets the notification (`routed_via: watcher`)

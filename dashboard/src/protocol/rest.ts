@@ -37,6 +37,7 @@
  * reader_changed` before it runs, which hands the tab over ([noteSession]).
  */
 
+import type { EngineFailed, EngineStopped } from "../contract/health.ts";
 import {
   confirmStepUp,
   needSession,
@@ -48,6 +49,9 @@ import type { LogRefusal, QueryRefusal } from "./types.ts";
 import { answeredByEngine, markedByEngine } from "./engineAnswer.ts";
 import { remedyOf, type Remedy } from "./remedy.ts";
 import { retryAfterMs } from "./retry.ts";
+
+/** Why a server's engine is down: it can't run, or somebody stopped it. */
+export type EngineDown = { readonly failed: EngineFailed } | { readonly stopped: EngineStopped };
 
 /**
  * What the engine said when it refused.
@@ -224,6 +228,22 @@ export class RestError extends Error {
       detail: this.detail || null,
       retryAfter: hint,
     };
+  }
+
+  /**
+   * Why the server's engine is down, where that is what refused this, or null: what
+   * stands in for an engine answers so until the next one is started.
+   */
+  get engineDown(): EngineDown | null {
+    if (this.unanswered) return null;
+    const said = { engine_failed: this.body.failed, engine_stopped: this.body.stopped }[this.code];
+    if (typeof said !== "object" || said === null) return null;
+    const { tries, since, next_try } = said as Record<string, unknown>;
+    if (typeof since !== "string") return null;
+    if (this.code === "engine_stopped") return { stopped: { since } };
+    return typeof tries === "number" && typeof next_try === "string"
+      ? { failed: { tries, since, next_try } }
+      : null;
   }
 
   /**
@@ -455,16 +475,6 @@ export function streamRefusal(status: number, envelope: Record<string, unknown>)
   const refusal = refusalOf(status, envelope, null, true);
   noteSession(refusal);
   return refusal;
-}
-
-/**
- * [RestError.retryHint] for a refused response read outside this module's
- * paths: the socket's plain-HTTP re-ask of a refused handshake (`socket.ts`),
- * which drives the socket's loop itself. Read as every refusal is
- * ([readRefusal]), which consumes the body.
- */
-export async function retryHintOf(response: Response): Promise<number | null> {
-  return (await readRefusal(response)).retryHint;
 }
 
 /**

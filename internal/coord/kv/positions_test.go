@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -89,6 +90,74 @@ func TestALaterBuildsRecordOfWhatItReadsIsReadPastThisBuildsBounds(t *testing.T)
 		}
 		if got, said, err := store.RecordReadsOf(ctx, later.Log, later.NodeID); err == nil || said {
 			t.Errorf("a record %s reads %+v, %v, want it refused", what, got, said)
+		}
+	}
+}
+
+// A RESTORED REGISTER SAYS WHAT THE BACKUP READ BEFORE ITS FIRST COPY: a row written since is put back as its
+// node stamped it then, with no acknowledgement to measure a clock by, one that can't be read is replaced, and a node
+// that wrote its first since has none. Of the rows that the backup couldn't read, one written again since goes too, and
+// one that still can't be read stays, for its node. A ROW NOBODY WROTE SINCE KEEPS THE STORE'S INSTANT: a new one would say that a
+// retired node had come back.
+//
+// Mutations: write every row; keep the acknowledgement; drop the stamp; leave the newcomer's row, or the one written again; remove the unread.
+func TestARestoredRegisterSaysWhatWasReadBeforeTheCopies(t *testing.T) {
+	t.Parallel()
+	ctx, store := t.Context(), openFleet(t, embeddedNATS(t))
+	at := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	put := func(node string, at time.Time, seq uint64) coord.NodePositions {
+		t.Helper()
+		row := coord.NodePositions{NodeID: node, At: at, AckWithin: time.Millisecond,
+			Domains: map[string]coord.DomainPosition{"iam": {Seq: seq, AppliedThrough: seq}}}
+		if err := store.PutPositions(ctx, row); err != nil {
+			t.Fatal(err)
+		}
+		return row
+	}
+	rows := map[string]coord.NodePositions{}
+	for _, node := range []string{"retired", "busy", "damaged"} {
+		rows[coord.PositionKey(node)] = put(node, at, 3)
+	}
+	retired, _, err := store.PositionsOf(ctx, "retired")
+	if err != nil {
+		t.Fatal(err)
+	}
+	put("busy", at.Add(time.Minute), 9)
+	put("newcomer", at.Add(time.Minute), 9)
+	put("written-again", at.Add(time.Minute), 9)
+	for _, node := range []string{"damaged", "still.unread"} {
+		if _, err := store.positions.Put(ctx, coord.PositionKey(node), []byte("{")); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	unread := []string{"still.unread", "written-again"}
+	if changed, err := store.RestorePositions(ctx, rows, unread); err != nil || changed != 4 {
+		t.Fatalf("the restore changed %d rows (%v), want busy's, damaged's, newcomer's and written-again's", changed, err)
+	}
+	if _, left, err := store.ReadablePositions(ctx); err != nil || !slices.Equal(left, unread[:1]) {
+		t.Errorf("the rows that can't be read are %v's (%v), want %v's", left, err, unread[:1])
+	}
+	if err := store.positions.Purge(ctx, coord.PositionKey(unread[0])); err != nil {
+		t.Fatal(err)
+	}
+	got, err := store.Positions(ctx)
+	if err != nil || len(got) != len(rows) {
+		t.Fatalf("the register holds %+v (%v), want a row for each of %d nodes", got, err, len(rows))
+	}
+	for _, row := range got {
+		if row.Domains["iam"].Seq != 3 {
+			t.Errorf("%s's row stands at %d, want 3", row.NodeID, row.Domains["iam"].Seq)
+		}
+		if !row.At.Equal(at) {
+			t.Errorf("%s's row says that its node stamped it at %v, want %v", row.NodeID, row.At, at)
+		}
+		if row.NodeID == "retired" {
+			if row.StoredAt != retired.StoredAt {
+				t.Errorf("the retired node's row is from %v, want it as it was at %v", row.StoredAt, retired.StoredAt)
+			}
+		} else if row.AckWithin != 0 {
+			t.Errorf("%s's row measures a clock: acknowledged within %v", row.NodeID, row.AckWithin)
 		}
 	}
 }

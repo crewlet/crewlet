@@ -55,6 +55,17 @@ func (f *fact) declined(format string, args ...any) {
 	f.t.Logf("declined: %s", words)
 }
 
+// without records that this build reads none of the fact on this release:
+// declined, and broken where it did on the releases before ([rig.edge]).
+func (f *fact) without(format string, args ...any) {
+	f.t.Helper()
+	if f.check.rig.edge != nil {
+		f.broke(format, args...)
+		return
+	}
+	f.declined(format, args...)
+}
+
 // ended holds a run to have finished, its answer the model's last words.
 func (f *fact) ended(r ran, answer string) {
 	f.t.Helper()
@@ -189,6 +200,9 @@ func (f *fact) confirmed(box sandbox.Sandbox, r ran, take sandbox.AskedTake, res
 		Release: r.HarnessVersion, Takes: []sandbox.AskedTake{take}, Ended: true, Clock: checkClock}).Receipts
 	switch why := cmp.Or(shown.Why, "it reads as never handed over"); {
 	case slices.Contains(shown.Held, take.Take):
+	case !resumeRead && slices.Contains(shown.Restarted, take.Take):
+		f.declined("the session shows its model read the note, and this build has not read how the release resumes one, " +
+			"so a session continued is not known to hold it")
 	case f.check.rig.receiptsByResume && !resumeRead:
 		f.declined("a note the harness never said it read is told again: %s", why)
 	default:

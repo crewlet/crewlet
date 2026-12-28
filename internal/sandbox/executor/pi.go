@@ -64,6 +64,13 @@ func (Pi) Name() string { return PiName }
 // whole (measured on 1.6.0).
 func (Pi) MCPCallCeiling() time.Duration { return 0 }
 
+// NamesTool is `mcp__<server>__<tool>`, the server's name [underscored] (measured on
+// 1.6.0), cut past 64 characters; whether a tool's is was not measured, so both are read.
+func (Pi) NamesTool(name, server, tool string) bool {
+	shown := underscored(server)
+	return name == mcpToolName(shown, tool) || name == mcpToolName(shown, underscored(tool))
+}
+
 // ResidentPeak is measured on 1.6.0 (residentpeak.go): MiB at
 // one turn, then resuming 16, 64, 128 and 256 MiB of session.
 func (Pi) ResidentPeak() ResidentPeak { return measuredPeak("1.6.0", 121, 231, 507, 909, 1511) }
@@ -178,10 +185,9 @@ func piScript(req sandbox.RunRequest, session Session, paths Paths, extension st
 	line(`printf 'id %%s\ncontinued %%s\nwhy %%s\nunchecked %%s\nrelease %%s\n' "$s" "$k" "$w" "$u" "$v" > %s`,
 		q(paths.SessionRecord()))
 	// THE CHECKOUTS IN THE WORKSPACE ([Pi.checkoutHome]), and once
-	// pi has stopped, on a failure before and on a teardown's signal, the
-	// agent directory's own instruction file back and what a firing left out
-	// said, each step whatever came of the other ([everyStep]); a run killed
-	// outright leaves the put-back to the next run's clear ([homeKeeper]).
+	// pi has stopped, on a failure before and on a teardown's signal, their
+	// state ended and what a firing left out said, each step whatever came of
+	// the other ([everyStep]).
 	home := Pi{}.checkoutHome(paths)
 	line(`piput() { %s; }`, home.ended(Pi{}.homeRestore(paths)))
 	line(`piquit() { trap '' USR1; trap - EXIT TERM INT HUP; end "$harness"; harness=; piput; exit "$1"; }`)
@@ -753,6 +759,7 @@ func (p Pi) writeExtension(ctx context.Context, box sandbox.Sandbox, paths Paths
 	settings := piExtensionSettings{System: system, Cap: max(req.Limits.MaxTurns, 0),
 		Required: piRequired(servers), MCPFiles: piMCPFiles(paths), SettingsFiles: piSettingsFiles(paths),
 		Listed: len(skills) > 0, Checkouts: nested, Record: paths.SessionRecord(),
+		Sections: paths.PiCheckoutSections(), AgentDir: paths.PiAgentDir(),
 		Hold: holdSettingsOf(hold, paths.PiNoteHelper(), paths),
 		Left: piLeft{File: paths.PiLeft(), Type: piShellsEvent, Max: sandbox.MaxShellsNamed}}
 	for _, name := range slices.Sorted(maps.Keys(servers)) {

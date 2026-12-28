@@ -21,10 +21,8 @@ import {
   Text,
   type CatalogTileStatus,
 } from "@crewlethq/ui";
-import { VendorMark } from "@crewlethq/icons";
 import { ProductMark } from "@crewlethq/icons/product-mark";
 import { CheckGlyph, InfoGlyph } from "@crewlethq/icons/glyphs";
-import type { ReconcileFinding } from "~/contract/integrations.ts";
 import type { SetupRequirement } from "~/contract/setup.ts";
 import { asSentence, relTime } from "~/lib/format.ts";
 import { marked } from "~/ui/Problems.tsx";
@@ -35,22 +33,27 @@ import { atVendor } from "../SetupForm.tsx";
 // THE SCREEN'S OWN SHEET, with every module of the integrations screen (its
 // directory, panes, setup form and disconnect dialog), which all reach it here.
 import "~/styles/integrations.css";
-import { FindingSubjects, docHref } from "./catalogue.tsx";
+import { FindingSubjects } from "./catalogue.tsx";
+import { integrationDocHref } from "./docs.ts";
+import { EntryMark } from "./EntryMark.tsx";
+import { storeHref } from "./store/modules.ts";
 import {
   BUCKET_WORDS,
   OWNER_WORDS,
+  type About,
   type BuiltInService,
   type DropPlan,
   type Intent,
   type Issue,
   type Model,
+  type Note,
   type Tool,
 } from "./model.ts";
 import { seatBadge } from "~/ui/SeatAvatar.tsx";
 
 /**
  * What an app's action is called to a screen reader: its visible words, then
- * whose it is ("Open Worklet", "Replace key GitLab").
+ * whose it is ("Open Worklet", "Replace key Slack").
  *
  * A COLUMN OF CARDS EACH SAYING "Open" is a list of identical link names, and
  * a reader listing the page's links could not tell one card's from the next.
@@ -116,14 +119,14 @@ export function ServiceDot({ service }: { service: BuiltInService }) {
  * The notes on a working integration: what the loop noticed that is worth
  * reading once (an address the vendor cannot reach, what its events cover),
  * each its own row, led by its title in bold, then what it means, then what
- * would change it at a quieter step.
+ * would change it at a quieter step, then whom it is about.
  *
  * THE ENGINE LAYS THEM OUT, not this screen: a note's lead, sentence and
  * remedy arrive as three fields, so nothing here reads one sentence apart. A
  * config key, a `${VAR}` or a backticked address in one is set as the literal
  * it is ([marked]).
  */
-export function Notes({ notes }: { notes: ReconcileFinding[] }) {
+export function Notes({ notes }: { notes: Note[] }) {
   const heading = useId();
   if (notes.length === 0) return null;
   return (
@@ -132,9 +135,9 @@ export function Notes({ notes }: { notes: ReconcileFinding[] }) {
         Notes
       </h3>
       <List variant="divided" density="compact">
-        {notes.map((n) => (
+        {notes.map((n, at) => (
           <List.Item
-            key={`${n.kind}:${n.subject ?? ""}`}
+            key={`${n.kind}:${n.subject ?? ""}:${at}`}
             leading={<InfoGlyph size="sm" aria-hidden />}
           >
             <span className="int-note">
@@ -147,6 +150,7 @@ export function Notes({ notes }: { notes: ReconcileFinding[] }) {
                   {marked(asSentence(n.remedy))}
                 </Text>
               )}
+              <Subjects about={n} />
             </span>
           </List.Item>
         ))}
@@ -156,21 +160,17 @@ export function Notes({ notes }: { notes: ReconcileFinding[] }) {
 }
 
 /**
- * The things an issue is about: each agent the chart has as its own chip, its
- * name linking to its page, and anything else the engine names (an address,
- * a project) as the plain subject it is.
+ * The things an issue or a note is about: each agent the chart has as its own
+ * chip, its name linking to its page, and anything else the engine names (an
+ * address, a project) as the plain subject it is.
  */
-function IssueSubjects({ issue }: { issue: Issue }) {
-  const agents = new Set(issue.agents.map((a) => a.handle));
+function Subjects({ about }: { about: About }) {
+  const agents = new Set(about.agents.map((a) => a.handle));
   return (
     <>
-      {issue.agents.length > 0 && (
-        <span
-          className="int-issue-agents"
-          role="group"
-          aria-label={`agents, ${issue.agents.length}`}
-        >
-          {issue.agents.map((agent) => (
+      {about.agents.length > 0 && (
+        <span className="int-about" role="group" aria-label={`agents, ${about.agents.length}`}>
+          {about.agents.map((agent) => (
             <EntityChip
               key={agent.handle}
               {...seatBadge(agent.name, agent.kind, agent.avatar)}
@@ -180,7 +180,7 @@ function IssueSubjects({ issue }: { issue: Issue }) {
           ))}
         </span>
       )}
-      <FindingSubjects subjects={issue.subjects.filter((s) => !agents.has(s))} />
+      <FindingSubjects subjects={about.subjects.filter((s) => !agents.has(s))} />
     </>
   );
 }
@@ -191,12 +191,12 @@ function IssueSubjects({ issue }: { issue: Issue }) {
  *
  * THE APP IS NAMED ONCE, by its mark and on the line under the sentence,
  * never in the sentence: the engine's sentence is the finding alone, and a
- * row that led it with the app's name read "GitHub: GitHub: ..." where the
+ * row that led it with the app's name read "Slack: Slack: ..." where the
  * finding named its lane as well.
  *
  * THE BUTTON SAYS THE FIX. A control here that answers it is the fix (Replace
  * key), and in a list across apps it opens on the app's page with that
- * control; a fix only the vendor takes goes there ("Fix on GitHub"); anything
+ * control; a fix only the vendor takes goes there ("Fix on Slack"); anything
  * else in a list across apps sends the reader to the app's page.
  */
 export function IssueRow({
@@ -250,7 +250,7 @@ export function IssueRow({
     <div className="int-issue" data-tone={issue.tone}>
       {showTool && (
         <IconTile size="md" tone="neutral" className="int-issue-mark">
-          <VendorMark vendor={tool.entry.vendor} size="md" />
+          <EntryMark entry={tool.entry} size="md" />
         </IconTile>
       )}
       <div className="int-issue-text">
@@ -271,7 +271,7 @@ export function IssueRow({
             </>
           )}
         </span>
-        <IssueSubjects issue={issue} />
+        <Subjects about={issue} />
       </div>
       {action && <span className="int-issue-act">{action}</span>}
     </div>
@@ -346,20 +346,25 @@ function SettingValue({ r, value }: { r: SetupRequirement; value: string }) {
 export function BeforeYouStart({ tool }: { tool: Tool }) {
   return (
     <div className="int-before">
-      <section aria-label="What your agents can do">
-        <h3 className="t-label">Your agents can</h3>
-        <List variant="plain" className="int-checks">
-          {tool.story.does.map((line) => (
-            <List.Item key={line} leading={<CheckGlyph size="sm" aria-hidden />}>
-              {line}
-            </List.Item>
-          ))}
-        </List>
-      </section>
-      <section aria-label="How each agent gets in">
-        <h3 className="t-label">Each agent</h3>
-        <p className="t-body">{tool.story.identity}</p>
-      </section>
+      {/* A MODULE HAS NO STORY HERE: what it says of itself is on its own page. */}
+      {tool.story.does.length > 0 && (
+        <section aria-label="What your agents can do">
+          <h3 className="t-label">Your agents can</h3>
+          <List variant="plain" className="int-checks">
+            {tool.story.does.map((line) => (
+              <List.Item key={line} leading={<CheckGlyph size="sm" aria-hidden />}>
+                {line}
+              </List.Item>
+            ))}
+          </List>
+        </section>
+      )}
+      {tool.story.identity && (
+        <section aria-label="How each agent gets in">
+          <h3 className="t-label">Each agent</h3>
+          <p className="t-body">{tool.story.identity}</p>
+        </section>
+      )}
       <section aria-label="What you need">
         <h3 className="t-label">Have ready</h3>
         <List variant="numbered">
@@ -385,13 +390,21 @@ export function BeforeYouStart({ tool }: { tool: Tool }) {
   );
 }
 
-/** Docs for a tool, as a quiet link. */
+/** What an app says of itself, as a quiet link: its docs page, or a module's own page. */
 export function DocsLink({ tool }: { tool: Tool }) {
-  return (
-    <ButtonLink size="small" variant="ghost" external href={docHref(tool.entry)}>
-      How {tool.entry.name} works
+  const { doc, module, name } = tool.entry;
+  if (module) {
+    return (
+      <ButtonLink size="small" variant="ghost" href={storeHref(module.name)}>
+        About {name}
+      </ButtonLink>
+    );
+  }
+  return doc ? (
+    <ButtonLink size="small" variant="ghost" external href={integrationDocHref(doc)}>
+      How {name} works
     </ButtonLink>
-  );
+  ) : null;
 }
 
 /**
@@ -418,8 +431,8 @@ export function EngineAddress({ value, loopback }: { value: string; loopback: bo
       />
       {loopback && (
         <Callout variant="warning" title="Only this machine can reach this address">
-          Apps outside it, such as Slack or GitHub, cannot deliver to it. Give the engine the
-          address the internet reaches it on before you connect an app that sends it events.
+          Apps outside it cannot deliver to it. Give the engine the address the internet reaches it
+          on before you connect an app that sends it events.
         </Callout>
       )}
     </div>
@@ -441,6 +454,7 @@ export function useDisconnect(model: Model | null) {
       stuckOn={dropping.stuckOn || undefined}
       apps={dropping.apps}
       appPath={dropping.appPath}
+      module={dropping.module}
       avatarOf={model.avatarOf}
       onClose={() => setDropping(null)}
       onDone={() => model.watch()}

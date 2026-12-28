@@ -21,9 +21,9 @@ import (
 // limit turning a server off; the engine cuts each tool (`grantedSurface`).
 //
 // A LIMIT IS NOT A GRANT: it may precede the grant and holds from the day the
-// grant does. It must name a declared server ([Company.validateMCPServerReferences]),
-// so removing the server clears its limits. A LEAD MAY ONLY NARROW: a write that
-// loosens anything is listed by [DiffOrg] ([OrgDiff.Widened]) and is an administrator's.
+// grant does. It must name a declared server or a module's connection
+// ([Company.validateMCPServerReferences]), so removing either clears it. A LEAD
+// MAY ONLY NARROW: a loosening write is an administrator's ([OrgDiff.Widened]).
 
 // validateMCPLimits holds every `mcp_limits` block to what a limit can say, and
 // refuses an executor box listing of a server some of whose tools a seat's
@@ -130,6 +130,37 @@ func heldBy(limit org.ServerLimit) string {
 	return words.And(named)
 }
 
+// DropDisconnectedLimits takes out every limit on a module's connection that
+// prior held and c no longer holds, and answers the seats and units it took one
+// from. As [Company.RemoveMCPServer] clears a server's: one left behind names
+// nothing, and would hold back whatever takes the name next.
+func (c *Company) DropDisconnectedLimits(prior *Company) (seats, units []string) {
+	drop := func(limits *org.MCPLimits) bool {
+		held := len(*limits)
+		for _, name := range prior.Connections() {
+			if _, still := c.Integrations.Connections[name]; !still {
+				delete(*limits, name)
+			}
+		}
+		dropped := len(*limits) < held
+		if len(*limits) == 0 {
+			*limits = nil
+		}
+		return dropped
+	}
+	for role := range c.EachRole() {
+		if drop(&role.MCPLimits) {
+			seats = append(seats, role.IdentityKey())
+		}
+	}
+	for unit := range c.EachUnit() {
+		if drop(&unit.MCPLimits) {
+			units = append(units, unit.IdentityKey())
+		}
+	}
+	return seats, units
+}
+
 // widened is every limit turning before into after lifts or loosens for an
 // agent seat both hold, judged by the servers after declares
 // ([OrgDiff.Widened]), ONLY WHERE IT CHANGES WHAT THE SEAT GETS:
@@ -149,6 +180,19 @@ func widened(before, after *org.Organization, c *Company) []OrgWidening {
 	for i := range c.MCPServers {
 		servers[c.MCPServers[i].Name] = &c.MCPServers[i]
 	}
+	// A CONNECTION'S TOOLS reach the seats turned on at it, each at allow: no
+	// entry of it holds one back.
+	connected := map[string]map[string]RoleConnection{}
+	for role := range c.EachRole() {
+		connected[role.IdentityKey()] = role.Integrations.Connections
+	}
+	reach := func(name string, seat *org.Role) (holds func(string, org.ToolLimit) bool, reached bool) {
+		if server, declared := servers[name]; declared {
+			_, reached = server.Reach(seat)
+			return server.Tools.holds, reached
+		}
+		return func(string, org.ToolLimit) bool { return false }, SeatAccessOn(connected[seat.Handle()][name].Enabled)
+	}
 	var out []OrgWidening
 	for seat := range after.AllRoles() {
 		was := before.Role(seat.Handle())
@@ -156,11 +200,8 @@ func widened(before, after *org.Organization, c *Company) []OrgWidening {
 			continue
 		}
 		for _, name := range slices.Sorted(maps.Keys(was.Limits)) {
-			server, declared := servers[name]
-			if !declared {
-				continue
-			}
-			if _, reached := server.Reach(seat); !reached {
+			holds, reached := reach(name, seat)
+			if !reached {
 				continue
 			}
 			held, now := was.Limits[name], seat.LimitOn(name)
@@ -176,7 +217,7 @@ func widened(before, after *org.Organization, c *Company) []OrgWidening {
 				if still, ok := now.Tool(tool); ok && !level.Stricter(still) {
 					continue
 				}
-				if server.Tools.holds(tool, level) {
+				if holds(tool, level) {
 					continue
 				}
 				out = append(out, OrgWidening{Seat: seat.Handle(), Server: name, Tool: tool})

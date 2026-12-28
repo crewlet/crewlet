@@ -279,6 +279,11 @@ func (f Fact) Value(raw string) (Value, error) {
 	if !ok {
 		return Value{}, fmt.Errorf("%w: %q is not a fact the atlas keeps", ErrInvalid, f)
 	}
+	if f == FactVendor && Vendor(raw).Valid() {
+		// A MODULE'S VENDOR IS NO MEMBER OF THE SET ([Vendor]), and who may say
+		// it is the claim's to judge ([Claim.Validate]).
+		return Value{Type: s.Type, Text: raw}, nil
+	}
 	v, err := Parse(s.Type, raw, s.Words)
 	if err != nil {
 		return Value{}, fmt.Errorf("%s: %w", f, err)

@@ -21,6 +21,7 @@ import (
 	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
 	"github.com/crewlet/crewlet/internal/queue/topics"
 	"github.com/crewlet/crewlet/internal/sandbox"
+	"github.com/crewlet/crewlet/internal/sandbox/sandboxtest"
 	"github.com/crewlet/crewlet/internal/seat"
 )
 
@@ -518,8 +519,9 @@ func seedRunningRun(t *testing.T, e *Engine, turnID, sandboxID string) {
 	}, sandbox.Fence{}); err != nil {
 		t.Fatalf("AttachSandbox: %v", err)
 	}
-	suspended, err := store.MarkSuspended(ctx, turnID, sandbox.Suspension{State: json.RawMessage(
-		`{"version":4,"iteration":1}`)})
+	suspended, err := store.MarkSuspended(ctx, turnID, sandbox.Suspension{Launch: sandboxtest.JobOf(t, store, turnID),
+		State: json.RawMessage(
+			`{"version":4,"iteration":1}`)})
 	if err != nil || !suspended {
 		t.Fatalf("MarkSuspended = (%v, %v), want the run open to the poll", suspended, err)
 	}

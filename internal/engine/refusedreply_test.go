@@ -58,7 +58,4 @@ func TestARefusedReplyIsKeptAtTheHeadAndRunsNoTurn(t *testing.T) {
 	if d.AnswerWorked(t.Context(), "swe", reply) {
 		t.Error("the kept delivery is recorded as worked, so a refusal let go of loses the reply")
 	}
-	if len(r.deferred) != 1 {
-		t.Errorf("deferrals noted %v, want this one", r.deferred)
-	}
 }

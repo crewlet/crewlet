@@ -14,7 +14,7 @@ import (
 )
 
 // invitePage is a vendor page whose one control sends an invitation.
-var invitePage = &wire.BrowserReport{URL: ascKeysURL, Title: "Users",
+var invitePage = &wire.BrowserReport{URL: metaUsersURL, Title: "Users",
 	Outline: "- main\n  - button \"Send invite\" [ref=7]\n  - button \"Remove\" [ref=8]"}
 
 // click is browser_act's call pressing the control ref on the latest page.
@@ -99,7 +99,7 @@ func TestAnActAfterACancelledActWaitsForARead(t *testing.T) {
 	f.Follow(retry.TurnID, 0)
 	told := requestsText(f.Model.Requests()[asked])
 	if !strings.Contains(told, "1 sent and never confirmed, so it may have been taken") ||
-		!strings.Contains(told, "never repeated on a guess") {
+		!strings.Contains(told, "Never repeat on a guess") {
 		t.Errorf("the retry was not told the last run's unconfirmed act:\n%s", told)
 	}
 	lead, fenced, found := strings.Cut(told, "Crewlet recorded the last run's acts")
@@ -111,7 +111,7 @@ func TestAnActAfterACancelledActWaitsForARead(t *testing.T) {
 	if !answer.Failed || !strings.Contains(answer.Content, "read the page with browser_read first") {
 		t.Fatalf("the retry's act before any read answered %+v, want refused until a read", answer)
 	}
-	resumeBrowser(t, f, retry.TurnID, wire.ProposalApplied, &wire.BrowserReport{URL: ascKeysURL,
+	resumeBrowser(t, f, retry.TurnID, wire.ProposalApplied, &wire.BrowserReport{URL: metaUsersURL,
 		Title: "Users", Outline: "- main\n  - row \"Invitation sent\""}, nil)
 	resumeBrowser(t, f, retry.TurnID, wire.ProposalApplied, &wire.BrowserReport{}, nil)
 	if s := stepOf(planNow(t, f, card, "r1"), "revoke-old"); s.Run == nil || s.Run.Outcome != wire.PlanRunAlready {

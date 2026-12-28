@@ -158,7 +158,7 @@ func (w *Waiter) watchable(run PendingRun, fleet fleettime.Clock) bool {
 		return !p.Collected && p.Over == "" &&
 			(run.Status == StatusRunning || run.Status == StatusResumed || run.Status == StatusFinishing)
 	}
-	return run.Status == StatusRunning && run.Ending == nil && !run.Launch.beingEnded() && !run.Held(fleet)
+	return run.Status == StatusRunning && run.Ending == nil && !run.beingEnded() && !run.Held(fleet)
 }
 
 // listing begins a listing of the runs and answers its number, which

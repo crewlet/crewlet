@@ -147,7 +147,8 @@ export type ModelCheckName =
  * against `config.ProviderJobs` by
  * `internal/config.TestTheModelsScreenReadsAnEntryAsTheEngineDoes`.
  */
-export type ModelJob = "executor" | "review" | "intake" | "assistant" | "advisor";
+export type ModelJob =
+  "executor" | "review" | "intake" | "assistant" | "advisor" | "email_check" | "email_second_check";
 
 /**
  * The seat field each seat job is written in, as the page writes it: the

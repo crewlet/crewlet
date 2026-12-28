@@ -146,7 +146,7 @@ func (s Sources) atlasFindings(ctx context.Context, answer advisor.Answer, now t
 	ev.Interval = time.Duration(report.RefreshIntervalSeconds) * time.Second
 	for _, source := range report.Sources {
 		ev.Sources = append(ev.Sources, advisor.AtlasSource{Kind: string(source.Kind),
-			Name: advisor.SurfaceName(source.Kind), LastCompleteAt: source.LastCompleteAt})
+			Name: cmp.Or(source.Title, advisor.SurfaceName(source.Kind)), LastCompleteAt: source.LastCompleteAt})
 	}
 	return advisor.WithAtlas(answer, ev)
 }
@@ -182,6 +182,9 @@ func (s Sources) advisorEvidence(ctx context.Context, company *config.Company, n
 		ev.WorkUnread = true
 	}
 	ev.Work = work
+	if s.DelegatedCode != nil {
+		ev.CodeHosts = s.DelegatedCode.Connected()
+	}
 	if ev.Ledger, err = s.advisorLedger(ctx, now); err != nil {
 		log.WarnContext(ctx, "advisor_turn_ledger_unreadable", "error", err.Error())
 		ev.LedgerUnread = true
@@ -395,7 +398,7 @@ func (s Sources) ownBackups(ctx context.Context) (advisor.OwnBackups, error) {
 				Due: tests.Since, NoRoom: tests.Owed == string(backupschedule.SkipNoRoom)})
 		}
 		if n.backups.Kept > 0 {
-			out.Beside++
+			out.Beside = append(out.Beside, n.id)
 		}
 		if copies := n.backups.Copies; copies != nil {
 			elsewhere = true
@@ -405,12 +408,12 @@ func (s Sources) ownBackups(ctx context.Context) (advisor.OwnBackups, error) {
 		}
 	}
 	if elsewhere {
-		out.Beside = 0
+		out.Beside = nil
 	}
 	return out, nil
 }
 
-// goneNodes is whom the fleet still counts that is not there, as the engine reads it.
+// goneNodes is the data nodes that are not there, as the engine reads them.
 func (s Sources) goneNodes(ctx context.Context) ([]advisor.GoneNode, error) {
 	if s.GoneNodes == nil {
 		return nil, errors.New("queries: this node can't tell which nodes the fleet still counts are gone")
@@ -433,31 +436,24 @@ type AccessFixAnswer struct {
 // in its own words.
 func (s Sources) advisorAccess(ctx context.Context, p Params) (any, error) {
 	seat, key := strings.TrimSpace(p.String("seat")), advisor.AccessKey(strings.TrimSpace(p.String("access")))
-	if !key.Valid() {
-		return nil, badParams("access", string(key), accessKeyNames())
-	}
 	company, revision, err := s.Config.FleetCompany(ctx)
 	if err != nil {
 		return nil, revisionRefusal("advisor_access", err)
 	}
 	fix, err := advisor.AccessFix(company.Redact(), seat, key)
 	switch {
+	case errors.Is(err, advisor.ErrAccessUnknown):
+		return nil, fmt.Errorf("%w: access %q is no grant an agent of this company may ask for: %s, or "+
+			"%s<integration>-<permission>-<read|write> for a permission of an integration that gives its "+
+			"agents permissions one by one", ErrBadParams, key, advisor.AccessHealth, advisor.AccessPrefix)
 	case errors.Is(err, advisor.ErrAccessHeld):
-		return nil, fmt.Errorf("%w: %s can already %s", ErrBadParams, seat, key.Does())
+		return nil, fmt.Errorf("%w: %s can already %s", ErrBadParams, seat, key.Does(company))
 	case errors.Is(err, advisor.ErrAccessNotTakable):
 		return nil, fmt.Errorf("%w: %s has nothing this access could be added to", ErrBadParams, seat)
 	case err != nil:
 		return nil, fmt.Errorf("%w: %s is not an agent seat of this company", ErrBadParams, seat)
 	}
 	return AccessFixAnswer{Seat: seat, Access: key, Revision: revision, Fix: fix}, nil
-}
-
-func accessKeyNames() []string {
-	out := []string{}
-	for _, k := range advisor.AccessKeys() {
-		out = append(out, string(k))
-	}
-	return out
 }
 
 // advisorLedger is the turn ledger over [advisor.LedgerDays], each seat named

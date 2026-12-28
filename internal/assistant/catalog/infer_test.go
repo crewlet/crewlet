@@ -27,8 +27,11 @@ var readRoutes = []catalog.Route{
 	{Pattern: "GET /config"},
 	{Pattern: "GET /config/revisions"},
 	{Pattern: "GET /config/roles/{id}"},
+	{Pattern: "GET /diagnostics/errors"},
 	{Pattern: "GET /events"},
+	{Pattern: "GET /fleet/log/{node}"},
 	{Pattern: "GET /integrations"},
+	{Pattern: "GET /llm/entries"},
 	{Pattern: "GET /mcp-servers"},
 	{Pattern: "GET /setup/integrations/{kind}/access"},
 	{Pattern: "GET /setup/integrations/{kind}/access/seats/{handle}/{lane}"},
@@ -148,18 +151,29 @@ func realAnswers(t *testing.T) map[string]any {
 					"detail": "Resource not accessible by integration",
 					"label":  "An agent identity could not be created for sre"}}},
 		}}},
-		"GET /setup/integrations/{kind}/access": map[string]any{"kind": "datadog", "revision": "r1",
-			"options": []any{map[string]any{"lane": "datadog", "levels": []any{
-				map[string]any{"id": "90b75548-0002", "name": "Datadog Admin Role"}}}},
+		"GET /setup/integrations/{kind}/access": map[string]any{"kind": "google_analytics", "revision": "r1",
+			"options": []any{map[string]any{"lane": "google_analytics", "levels": []any{
+				map[string]any{"id": "administer", "name": "Administer"}}}},
 			"seats": []any{map[string]any{"handle": "sre", "name": "SRE", "lanes": map[string]any{
-				"datadog": map[string]any{"status": "refused", "status_label": "Refused",
+				"google_analytics": map[string]any{"status": "refused", "status_label": "Refused",
 					"observed": map[string]any{"account": "crewlet-sre@agents.example.com"},
 					"sync": map[string]any{"outcome": "failed",
 						"error": map[string]any{"said": "Forbidden: missing user_access_manage"}}}}}}},
 		"GET /setup/integrations/{kind}/access/seats/{handle}/{lane}": map[string]any{
-			"kind": "datadog", "lane": "datadog", "integration": "Datadog", "handle": "sre", "name": "SRE",
-			"status": "refused", "status_label": "Refused", "grant": "Datadog Admin Role",
+			"kind": "google_analytics", "lane": "google_analytics", "integration": "Google Analytics", "handle": "sre", "name": "SRE",
+			"status": "refused", "status_label": "Refused", "grant": "Administer",
 			"refusal": "Forbidden: missing user_access_manage"},
+		// WHAT WHOEVER ANSWERED A SERVER SAID, in its log and in what it keeps of each failure.
+		"GET /fleet/log/{node}": map[string]any{"node": "core-1", "total": 1, "lines": []any{map[string]any{
+			"at": "2026-10-24T09:00:00Z", "level": "error", "component": "mcp", "name": "mcp_server_down",
+			"error": "402: buy more seats", "said": "server=crm"}}},
+		"GET /diagnostics/errors": map[string]any{"silent": []any{}, "errors": []any{map[string]any{
+			"name": "mcp_server_down", "component": "mcp", "lines": 3, "nodes": []any{map[string]any{
+				"node": "core-1", "lines": 3, "said": `server=crm error="402: buy more seats"`}}}}},
+		"GET /mcp-servers": map[string]any{"servers": []any{map[string]any{"name": "crm",
+			"last_failure": map[string]any{"class": "refused", "said": "402: buy more seats"}}}},
+		"GET /llm/entries": map[string]any{"entries": []any{map[string]any{"key": "claude",
+			"last_failure": map[string]any{"kind": "refused", "said": "Your account was closed."}}}},
 		"GET /worklet/projects/{key}": map[string]any{
 			"key": "ENG", "name": "Engineering", "description": "Everything the platform team ships.",
 			"statuses": []any{
@@ -307,8 +321,8 @@ func TestAGenericReadIsCardedAsTheThingItReads(t *testing.T) {
 // colleague's, by the one rule for a surface the engine hosts; an answer with
 // no body carries nobody's words, and is the read's own trust whatever its
 // route. Mutation: drop the generic read's TrustOf, read the event log by the
-// hosted rule, or drop `/agents/{id}/sessions`, a finding's steps or an integrations route
-// from outsideRoutes, and that route reads as a colleague's; label the read itself
+// hosted rule, or drop `/agents/{id}/sessions`, a finding's steps, an integrations route
+// or a server's log from outsideRoutes, and that route reads as a colleague's; label the read itself
 // external and the empty answer does.
 func TestAGenericReadIsFencedAtTheTrustItsRouteEarns(t *testing.T) {
 	t.Parallel()
@@ -340,6 +354,11 @@ func TestAGenericReadIsFencedAtTheTrustItsRouteEarns(t *testing.T) {
 		{"GET /integrations", true, provenance.TrustExternal},
 		{"GET /setup/integrations/{kind}/access", true, provenance.TrustExternal},
 		{"GET /setup/integrations/{kind}/access/seats/{handle}/{lane}", true, provenance.TrustExternal},
+		// AND WHAT A SERVER, A MODEL OR A TOOL SERVER SAYS OF A FAILURE is said by whoever answered.
+		{"GET /fleet/log/{node}", true, provenance.TrustExternal},
+		{"GET /diagnostics/errors", true, provenance.TrustExternal},
+		{"GET /mcp-servers", true, provenance.TrustExternal},
+		{"GET /llm/entries", true, provenance.TrustExternal},
 	} {
 		resp := exec.Response{Status: 200}
 		if c.body {

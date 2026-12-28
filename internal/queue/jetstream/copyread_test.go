@@ -18,6 +18,7 @@ import (
 	"github.com/crewlet/crewlet/internal/jsapi"
 	"github.com/crewlet/crewlet/internal/jsapi/jsapitest"
 	"github.com/crewlet/crewlet/internal/queue"
+	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
 	"github.com/crewlet/crewlet/internal/queue/jetstream/linktest"
 	"github.com/crewlet/crewlet/internal/queue/topics"
 	"github.com/crewlet/crewlet/internal/statelog"
@@ -357,7 +358,7 @@ func TestAConnectionNoLeafsLinkStandsOnReadsFromTheLeaderAndMakesNoConsumer(t *t
 // no consumer made.
 func readWholeFromTheLeader(t *testing.T, q *Queue) {
 	t.Helper()
-	ctx := t.Context()
+	ctx := brokertest.LargeWrite(t)
 	subject := topics.DeadLetter("whole.letters", "grp")
 	header := []byte(`{"v":1}`)
 	body := incompressible(t, queue.MaxPayloadBytes-queue.LetterFraming-len(header))
@@ -548,18 +549,19 @@ func copiedOn(t *testing.T, q *Queue, body []byte) *copyRead {
 	return q.copiesOf(copiedStream, leader)
 }
 
-// A COPY READ WHOSE FIRST PULL THE CLUSTER DROPS MAKES ITS CONSUMER AGAIN.
+// A COPY READ WHOSE FIRST PULL REACHES NOBODY MAKES ITS CONSUMER AGAIN.
 //
-// A cluster routinely drops a new consumer's first pull, and a read that waits
-// out its pull (minutes, raw at the floor) waits for a delivery never asked
-// for. So a pull quiet for a second asks its consumer, and one holding no pull
-// and having delivered nothing is made again at once. Here a probe's and a raw
-// read's first pulls are dropped, on a link so slow the raw read's message
-// takes hours: each answers within a minute.
+// A cluster routinely drops a new consumer's first pull, or refuses it for want of
+// anybody serving it. A read that waits out its pull (minutes, raw at the floor)
+// waits for a delivery never asked for. So a pull quiet for a second, or refused,
+// asks its consumer, and one holding no pull and having delivered nothing is made
+// again at once. Here a probe's and a raw read's first pulls are lost each way, on a
+// link so slow the raw read's message takes hours: each answers within a minute.
 //
 // Mutation: wait out a quiet pull on the consumer it was asked of, rather
-// than ask the consumer and make it again, and the raw read waits for hours.
-func TestACopyReadWhoseFirstPullTheClusterDropsMakesItsConsumerAgain(t *testing.T) {
+// than ask the consumer and make it again, and the raw read waits for hours; fail a
+// read on a pull nobody received, and each refused one does.
+func TestACopyReadWhoseFirstPullReachesNobodyMakesItsConsumerAgain(t *testing.T) {
 	t.Parallel()
 	ns, q := leafLinkedQueue(t, probeDomain())
 	q.link.pace = time.Hour
@@ -589,23 +591,27 @@ func TestACopyReadWhoseFirstPullTheClusterDropsMakesItsConsumerAgain(t *testing.
 			return err
 		}},
 	} {
-		dropped := jsapitest.DropFirst(t, ns, jsapitest.ConsumerNext(copiedStream), 1,
-			nats.Token(leaderReadsToken))
-		done := make(chan error, 1)
-		go func() { done <- read.read(t.Context()) }()
-		liveness := time.NewTimer(time.Minute) //fixedwait:liveness
-		select {
-		case err := <-done:
-			liveness.Stop()
-			if err != nil {
-				t.Errorf("%s whose first pull was dropped: %v", read.name, err)
+		for _, way := range []struct {
+			name string
+			lose func(testing.TB, *server.Server, string, int, ...nats.Option) *jsapitest.Held
+		}{{"dropped", jsapitest.DropFirst}, {"refused", jsapitest.UnservedFirst}} {
+			lost := way.lose(t, ns, jsapitest.ConsumerNext(copiedStream), 1, nats.Token(leaderReadsToken))
+			done := make(chan error, 1)
+			go func() { done <- read.read(t.Context()) }()
+			liveness := time.NewTimer(time.Minute) //fixedwait:liveness
+			select {
+			case err := <-done:
+				liveness.Stop()
+				if err != nil {
+					t.Errorf("%s whose first pull was %s: %v", read.name, way.name, err)
+				}
+			case <-liveness.C:
+				t.Fatalf("%s whose first pull was %s answered nothing in a minute: it waited "+
+					"on a consumer that never got the pull", read.name, way.name)
 			}
-		case <-liveness.C:
-			t.Fatalf("%s whose first pull was dropped answered nothing in a minute: it waited "+
-				"on a consumer that never got the pull", read.name)
-		}
-		if n := dropped.Count(); n != 1 {
-			t.Errorf("%s: %d pulls were dropped, want the first", read.name, n)
+			if n := lost.Count(); n != 1 {
+				t.Errorf("%s: %d pulls were %s, want the first", read.name, n, way.name)
+			}
 		}
 	}
 }
@@ -935,33 +941,32 @@ func TestARecordAcrossALeafsLinkIsTheLeadersWhereItsReplyCrossesAndRawWhereItDoe
 }
 
 // placingJS is a broker that places each consumer a read makes on the next of
-// its servers in turn, as the consumer's create answer names it, and records
-// the consumers it is asked to delete.
+// its servers in turn, as the consumer's create answer names it: made on the
+// broker behind it, where it has one.
 type placingJS struct {
 	jetstream.JetStream
 	servers []string
 
-	mu      sync.Mutex
-	made    int
-	deleted []string
+	mu   sync.Mutex
+	made int
 }
 
-func (j *placingJS) CreateConsumer(_ context.Context, _ string,
+func (j *placingJS) CreateConsumer(ctx context.Context, stream string,
 	cfg jetstream.ConsumerConfig) (jetstream.Consumer, error) {
 
 	j.mu.Lock()
 	defer j.mu.Unlock()
-	info := &jetstream.ConsumerInfo{Name: fmt.Sprintf("placed-%d", j.made), Config: cfg,
-		Cluster: &jetstream.ClusterInfo{Leader: j.servers[j.made%len(j.servers)]}}
+	placed := placedConsumer{info: &jetstream.ConsumerInfo{Name: cfg.Name, Config: cfg}}
+	if j.JetStream != nil {
+		cons, err := j.JetStream.CreateConsumer(ctx, stream, cfg)
+		if err != nil {
+			return nil, err
+		}
+		placed.Consumer = cons
+	}
+	placed.info.Cluster = &jetstream.ClusterInfo{Leader: j.servers[j.made%len(j.servers)]}
 	j.made++
-	return placedConsumer{info: info}, nil
-}
-
-func (j *placingJS) DeleteConsumer(_ context.Context, _ string, name string) error {
-	j.mu.Lock()
-	defer j.mu.Unlock()
-	j.deleted = append(j.deleted, name)
-	return nil
+	return placed, nil
 }
 
 // placedConsumer is a consumer as [placingJS] placed it.
@@ -975,7 +980,7 @@ func (c placedConsumer) CachedInfo() *jetstream.ConsumerInfo { return c.info }
 // A READ KEEPS THE CONSUMER ITS BROKER PLACED ON THE LEADER, MAKING THE FIRST
 // DRAW BACK TO BACK AND EVERY ONE AFTER A HEARTBEAT APART.
 //
-// A read deletes every consumer placed off the stream's leader and keeps the
+// A read gives up every consumer placed off the stream's leader and keeps the
 // one on it: here member-c, reached on the fifth placement. The first draw, as
 // many as the stream's replicas, is made back to back; the broker prefers
 // replicas its metadata leader counts as caught up, and a passed-over leader
@@ -991,7 +996,7 @@ func TestAReadKeepsTheConsumerItsBrokerPlacedOnTheLeader(t *testing.T) {
 		c := &copyRead{q: &Queue{js: js}, stream: "PLACED", pause: placementPause,
 			leading: func(context.Context) (string, int, error) { return "member-c", 3, nil }}
 		began := time.Now()
-		cons, drop, err := c.onLeader(context.Background(), jetstream.ConsumerConfig{})
+		cons, _, err := c.onLeader(context.Background(), jetstream.ConsumerConfig{})
 		took := time.Since(began)
 		if err != nil {
 			t.Fatalf("a read the broker placed on its leader the fifth time: %v", err)
@@ -1003,23 +1008,52 @@ func TestAReadKeepsTheConsumerItsBrokerPlacedOnTheLeader(t *testing.T) {
 			t.Errorf("the five placements took %v, want the first three back to back and two "+
 				"a heartbeat apart, %v", took, want)
 		}
-		drop()
 		js.mu.Lock()
 		defer js.mu.Unlock()
-		if js.made != 5 || len(js.deleted) != 5 {
-			t.Errorf("the read made %d consumers and deleted %d, want five of each: four "+
-				"misplaced and the one it read", js.made, len(js.deleted))
+		if js.made != 5 {
+			t.Errorf("the read made %d consumers, want four misplaced and the one it reads", js.made)
 		}
 	})
+}
+
+// A READ LEAVES NO CONSUMER IT MADE BEHIND: each one placed off the stream's
+// leader is removed as the next is asked for, and the one it reads once it is
+// dropped. Over a real broker, whose own count says so.
+//
+// Mutation: keep a misplaced consumer, or drop none, and the stream still has it.
+func TestAReadLeavesNoConsumerItMadeBehind(t *testing.T) {
+	t.Parallel()
+	q := domainQueue(t, probeDomain())
+	stream, err := q.js.Stream(t.Context(), probeDomain().Name)
+	if err != nil {
+		t.Fatalf("read the log's stream: %v", err)
+	}
+	left := func() int {
+		info, err := stream.Info(t.Context())
+		if err != nil {
+			t.Fatalf("read the log's stream: %v", err)
+		}
+		return info.State.Consumers
+	}
+	q.js = &placingJS{JetStream: q.js, servers: []string{"member-a", "member-b", "member-c"}}
+	c := &copyRead{q: q, stream: probeDomain().Name,
+		leading: func(context.Context) (string, int, error) { return "member-c", 3, nil }}
+	_, drop, err := c.onLeader(t.Context(), jetstream.ConsumerConfig{})
+	if err != nil {
+		t.Fatalf("a read the broker placed on its leader the third time: %v", err)
+	}
+	waitUntil(t, "the two misplaced consumers to be removed", func() bool { return left() == 1 })
+	drop()
+	waitUntil(t, "the consumer the read had to be removed", func() bool { return left() == 0 })
 }
 
 // A READ NO CONSUMER OF WHICH IS PLACED ON THE LEADER FAILS AFTER ITS
 // PLACEMENTS, AS AN OUTAGE.
 //
 // A broker that never places a consumer on the named leader (it moved, or is
-// never counted caught up) is given [placements] of them, paced as above and
-// every one deleted; then the read fails as queue.ErrUnavailable, to be asked
-// again later, never the answer that the entry is gone. Exact, in a bubble.
+// never counted caught up) is given [placements] of them, paced as above; then
+// the read fails as queue.ErrUnavailable, to be asked again later, never the
+// answer that the entry is gone. Exact, in a bubble.
 //
 // Mutation: keep any consumer, and the read answers from a non-leader copy; or
 // make a placement more or fewer, or none paced, and the count or time differs.
@@ -1043,11 +1077,6 @@ func TestAReadNoConsumerOfWhichIsPlacedOnTheLeaderFailsAfterItsPlacements(t *tes
 		if want := time.Duration(tries-3) * placementPause; took != want {
 			t.Errorf("the placements took %v, want the first three back to back and the rest "+
 				"a heartbeat apart, %v", took, want)
-		}
-		js.mu.Lock()
-		defer js.mu.Unlock()
-		if len(js.deleted) != tries {
-			t.Errorf("the read deleted %d of its %d consumers, want every one", len(js.deleted), tries)
 		}
 	})
 }

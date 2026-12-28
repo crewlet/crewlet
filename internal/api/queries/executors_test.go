@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -135,8 +136,9 @@ func TestTheSuspendedConversationIsNotShipped(t *testing.T) {
 	// The write that carries the conversation is also the one that moves
 	// the run to running, so this leaves the row exactly as a suspended
 	// turn leaves it.
-	suspended, err := store.MarkSuspended(t.Context(), "t1", sandbox.Suspension{State: json.RawMessage(
-		`{"messages":[{"content":"a very long system prompt"}]}`)})
+	suspended, err := store.MarkSuspended(t.Context(), "t1", sandbox.Suspension{Launch: sandboxtest.JobOf(t, store, "t1"),
+		State: json.RawMessage(
+			`{"messages":[{"content":"a very long system prompt"}]}`)})
 	if err != nil || !suspended {
 		t.Fatalf("MarkSuspended: suspended=%v err=%v", suspended, err)
 	}
@@ -170,7 +172,7 @@ func TestTheBoardIsToldWhetherABoxExistsAndWhetherItIsHeld(t *testing.T) {
 	}, sandbox.Fence{}); err != nil {
 		t.Fatalf("AttachSandbox: %v", err)
 	}
-	if err := store.MarkBoxPaused(t.Context(), "t1", runBase); err != nil {
+	if err := store.MarkBoxPaused(t.Context(), "t1", sandboxtest.JobOf(t, store, "t1"), runBase); err != nil {
 		t.Fatalf("MarkBoxPaused: %v", err)
 	}
 	rows = askRuns(t, store)
@@ -235,7 +237,7 @@ func TestARunWhoseEndingIsDecidedSaysSoAndItsBoxIsNotItsAnyMore(t *testing.T) {
 	}, sandbox.Fence{}); err != nil {
 		t.Fatalf("AttachSandbox: %v", err)
 	}
-	if err := store.MarkBoxPaused(t.Context(), "t1", runBase); err != nil {
+	if err := store.MarkBoxPaused(t.Context(), "t1", sandboxtest.JobOf(t, store, "t1"), runBase); err != nil {
 		t.Fatalf("MarkBoxPaused: %v", err)
 	}
 	rows := askRuns(t, store)
@@ -859,8 +861,41 @@ func TestARunsAskHasOneShapeOnTheBoard(t *testing.T) {
 	if string(row["question_context"]) != `""` {
 		t.Errorf("question_context is %s on an open question, want an empty string", row["question_context"])
 	}
-	if d, present := row["decision"]; present {
-		t.Errorf("decision is %s on an open question, want it absent", d)
+	for _, key := range []string{"decision", "questions"} {
+		if d, present := row[key]; present {
+			t.Errorf("%s is %s on an open question, want it absent", key, d)
+		}
+	}
+}
+
+// SEVERAL QUESTIONS ASKED AT ONCE ARE THE QUESTION'S, read by whom it is put to with their
+// options, and by nobody else.
+//
+// Mutation: leave them off the row, or out of the question's class, and this fails.
+func TestARunsSeveralQuestionsReachTheirAudience(t *testing.T) {
+	t.Parallel()
+	run := parkedRun()
+	run.Question, run.Decision = "2 questions: Database, Checks", nil
+	run.Questions = []decision.Question{
+		{ID: "1", Header: "Database", Question: "Which database?",
+			Options: []decision.Option{{ID: "1", Label: "Postgres"}, {ID: "2", Label: "SQLite"}}},
+		{ID: "2", Header: "Checks", Question: "Which checks?", Multiple: true,
+			Options: []decision.Option{{ID: "1", Label: "Lint"}, {ID: "2", Label: "Tests"}}}}
+	r := queries.NewRegistry()
+	queries.Register(r, queries.Sources{FleetTime: fleettime.New(nil, nil), Sandbox: fixedRuns{run}, Chart: flatChart{}})
+	rowFor := func(person string) map[string]any {
+		t.Helper()
+		got, err := r.Answer(asSeat(t, person), "executors", nil)
+		if err != nil {
+			t.Fatalf("executors: %v", err)
+		}
+		return got.(map[string]any)["runs"].([]any)[0].(map[string]any)
+	}
+	if got := rowFor("ana")["questions"]; !reflect.DeepEqual(got, run.Questions) {
+		t.Errorf("the person asked reads %+v, want both questions", got)
+	}
+	if got, shown := rowFor("bo")["questions"]; shown {
+		t.Errorf("somebody they are not put to reads %+v", got)
 	}
 }
 
@@ -903,5 +938,36 @@ func TestAHeldRunsPutQuestionWaitsOnAPerson(t *testing.T) {
 	if got := byTurn["t2"]; got["question_waits"] == true || got["waiting_since"] != "" {
 		t.Errorf("a run asking nothing reads %v, waiting since %v; want it waiting on nobody",
 			got["question_waits"], got["waiting_since"])
+	}
+}
+
+// A BOARD SAYS WHY THE NEXT MESSAGE WAITS while an ended turn's box is still being kept, and
+// no longer once its ending decided on the box.
+//
+// Mutation: read it off the ending alone, and every ended run says it.
+func TestAnEndedRunSaysItsBoxIsStillBeingKept(t *testing.T) {
+	t.Parallel()
+	store := seedRuns(t, sandbox.PendingRun{TurnID: "t1", AgentHandle: "swe", Status: sandbox.StatusRunning,
+		ConversationKey: "chat:C1", CreatedAt: runBase})
+	if err := store.AttachSandbox(t.Context(), "t1", sandbox.BoxRef{SandboxID: "box-1"}, sandbox.Fence{}); err != nil {
+		t.Fatalf("AttachSandbox: %v", err)
+	}
+	keeping := func() any {
+		ending, _ := askRuns(t, store)[0]["ending"].(map[string]any)
+		return ending["keeping_box"]
+	}
+	decided, ok, err := store.DecideEnding(t.Context(), "t1", sandbox.Decision{
+		License: sandbox.License{WhileIn: sandbox.Active, Launch: sandbox.EveryLaunch}, Reclaim: true})
+	if err != nil || !ok {
+		t.Fatalf("DecideEnding = %v, %v", ok, err)
+	}
+	if got := keeping(); got != true {
+		t.Errorf("an ended run whose box is not decided on says keeping_box %v, want true", got)
+	}
+	if marked, err := store.MarkBoxDone(t.Context(), "t1", decided.Ending.ID, ""); err != nil || !marked {
+		t.Fatalf("MarkBoxDone = %v, %v", marked, err)
+	}
+	if got := keeping(); got != false {
+		t.Errorf("a run whose box is kept says keeping_box %v, want false", got)
 	}
 }

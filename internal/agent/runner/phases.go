@@ -107,10 +107,24 @@ type Config struct {
 	// checked against a fact the model does not control ([turn.Reply]).
 	Reply turn.Reply
 
-	// PickupAnswer reads off the tracker's rows how this turn left the item a work
-	// pickup handed it ([turn.Reply.Item], ADR-0122). Required where Reply names an
-	// item; read by the submission check and after every phase.
-	PickupAnswer func(ctx context.Context) (types.PickupAnswer, error)
+	// Joined reads every message handed to the run while it worked that it has not
+	// handed back, in the order they came (ADR-3065): the answers they are owed bind
+	// the run's submission beside Reply, as they bind the turn once the run has ended.
+	// Read at each submission, so one handed over a step before counts. Nil is a run
+	// no message joins (tests, direct runners).
+	Joined func(ctx context.Context) ([]steer.Wake, error)
+
+	// PickupAnswer reads off the tracker's rows how this turn left each item reply
+	// owes a typed answer on ([turn.Reply.Item], ADR-0122). Required where Reply
+	// names an item or a message may join; read by the submission check, and after
+	// every phase for Reply.
+	PickupAnswer func(ctx context.Context, reply turn.Reply) (types.PickupAnswer, error)
+
+	// HandOver answers nil where the seat's run to can take over what this turn
+	// was asked, and otherwise why not, in words for the run: what a submission
+	// of [turn.OutcomeHandedOver] is held to while the run can still carry on
+	// itself. Nil refuses every one.
+	HandOver func(ctx context.Context, to string) error
 
 	// TaskLeft reads how the task the turn works on ended for its seat since the
 	// turn's work began, nil where it did not or the read does not show it. Asked as
@@ -330,6 +344,11 @@ type Resume struct {
 	// round's ([Runner.calledAfter]).
 	HarnessEnd sandbox.HarnessEnd
 
+	// OwnCalls is the tools of the harness's own whose calls were under way as
+	// it was cut off (sandbox.PendingRun.CutOffCalls), told to a session
+	// continued in its box ([prompts.CutOffIn]). Nil where no capture says.
+	OwnCalls []string
+
 	// Owed is the reads of the round the job's brief counted without listing them,
 	// its read cap spent, by place in the round's log
 	// (sandbox.LaunchRecord.OmittedCalls). The box's session copy holds them only
@@ -503,23 +522,34 @@ type Resume struct {
 
 	// Wakes are the wakes on the run's record a session continued from it may
 	// hold (sandbox.RunNote.Wake), in the order filed: each a step read, the
-	// turn's worked, and each its job was served and never shown reading. A
-	// continuation that may lack one tells it again ([Runner.toldWakes]), and a
-	// fresh run is told every one read ([Runner.wakesRead]).
+	// turn's worked, and each its job was served and never shown reading; and each
+	// meet's message no step read ([HeldWake.Item]). A continuation that may lack one
+	// tells it again ([Runner.toldWakes]), and a fresh run is told every one that
+	// starts no turn of its own ([Runner.wakesRead]).
 	Wakes []HeldWake
 }
 
 // HeldWake is a wake a run was handed ([Resume.Wakes]): the wake; its place
 // among the turn's reads, its read's or else its hook serve's, zero for
 // neither; whether a step read it; and whether that read is one no session of
-// its job is known to hold, taken before the session's last restart
-// (Restarted) or at a hook's step (Hook, for a box [UnheldTelling] names).
+// its job is known to hold, marked so (Restarted, steer.Reading's, with its
+// ToldSince) or at a hook's step (Hook, for a box [UnheldTelling] names).
 type HeldWake struct {
 	steer.Wake
 	Place     int
 	Read      bool
 	Restarted bool
+	ToldSince int64
 	Hook      bool
+
+	// Item is the record's item where every brief of the next launch tells the
+	// wake and its launch records so, "" for any other: a meet's message no step
+	// read, whose delivery is spent, recorded read there ([AgentRunRequest.Wakes]),
+	// or a restarted read no launch has told again ([AgentRunRequest.ToldAgain]).
+	// Unserved is whether nothing handed it to the job either, so no session may
+	// show it.
+	Item     string
+	Unserved bool
 }
 
 // ResumeLead is one lead of the turn's, as the resume opened it.
@@ -851,7 +881,7 @@ func (r *Runner) Execute(ctx context.Context, round int, notes string, history [
 	}
 	work, surface, ran := r.executeAsAgentRun(ctx, round, notes, history)
 	if ran == nil && !work.Suspended && r.cfg.Reply.Item != "" {
-		work.Answer = r.pickupAnswer(ctx)
+		work.Answer = r.pickupAnswer(ctx, r.cfg.Reply)
 	}
 	return work, surface, ran
 }
@@ -886,27 +916,26 @@ func withTaskLeft(lead, left string) string {
 	return lead + "\n\n" + left
 }
 
-// pickupAnswer reads how the turn has left the item its reply names
-// (ADR-0122). A failed read answers [types.PickupUnread], LOGGED, which the
-// checks accept: the turn falls back to the delivery every turn owes rather
-// than loop on an unreachable store, and an item left in words comes back on
-// its recheck.
-func (r *Runner) pickupAnswer(ctx context.Context) types.PickupAnswer {
+// pickupAnswer reads how the turn has left the item reply names (ADR-0122). A
+// failed read answers [types.PickupUnread], LOGGED, which the checks accept: the
+// turn falls back to the delivery every turn owes rather than loop on an
+// unreachable store, and an item left in words comes back on its recheck.
+func (r *Runner) pickupAnswer(ctx context.Context, reply turn.Reply) types.PickupAnswer {
 	if r.cfg.PickupAnswer == nil {
 		return types.PickupUnread
 	}
-	answer, err := r.cfg.PickupAnswer(ctx)
+	answer, err := r.cfg.PickupAnswer(ctx, reply)
 	if err == nil && !answer.Valid() {
 		err = fmt.Errorf("the read answered %q, which this build does not know", answer)
 	}
 	if err != nil {
-		log.WarnContext(ctx, "pickup_answer_unread", "item", r.cfg.Reply.Item,
+		log.WarnContext(ctx, "pickup_answer_unread", "item", reply.Item,
 			"error", err.Error(), "detail", "how the pickup's turn left its item could not be "+
 				"read, so any delivery counts for this check")
 		return types.PickupUnread
 	}
 	if answer.Moot() {
-		log.InfoContext(ctx, "pickup_moot", "item", r.cfg.Reply.Item, "answer", string(answer),
+		log.InfoContext(ctx, "pickup_moot", "item", reply.Item, "answer", string(answer),
 			"detail", "the item left the seat while its pickup's turn ran, so no typed "+
 				"answer is owed on it")
 	}
@@ -939,6 +968,7 @@ func (r *Runner) executorSystem(ctx context.Context, built *tools.Surface) promp
 		OpenAsks:      r.cfg.Context.OpenAsks,
 		Systems:       r.cfg.Context.Systems,
 		Access:        r.cfg.Access,
+		AsksNobody:    r.cfg.Turn.Context.AsksNobody(),
 	})
 }
 
@@ -959,8 +989,8 @@ func (r *Runner) executorBrief(notes string, history []ledger.Iteration,
 		// from the turn as corrected, then the notes this brief is first to read: the
 		// run is a fresh session, so its brief carries them ([Runner.steered]). IN
 		// THE ORDER THE RECORD READ THEM, including a lost take's note and a hook's
-		// served one ([Runner.inReadOrder]). Then every wake a step of the turn's
-		// run read, which the turn worked ([Runner.wakesRead]).
+		// served one ([Runner.inReadOrder]). Then every wake that starts no turn of
+		// its own ([Runner.wakesRead]).
 		Steered: append(r.readFirst(fresh), r.wakesRead()...),
 	})
 }
@@ -996,7 +1026,11 @@ func (r *Runner) priorWork(history []ledger.Iteration) string {
 
 // work is one collected executor run, assembled for reporting.
 type work struct {
-	submit  *structured.Tool[workPayload]
+	// payload is the run's own report, and submitted whether it made one this
+	// build read whole ([replaySubmission]).
+	payload   workPayload
+	submitted bool
+
 	res     phaseResult
 	surface *tools.Surface
 
@@ -1007,8 +1041,8 @@ type work struct {
 // finishWork turns a collected executor run into the turn's Work, publishing
 // the phase record on the way.
 func (r *Runner) finishWork(phaseCtx context.Context, round int, w work) (turn.Work, turn.Surface) {
-	payload, submitted := w.submit.Value()
-	if !submitted {
+	payload := w.payload
+	if !w.submitted {
 		// THE RESCUE PATH. A run that ended without submit_work (harness stopped, hit
 		// its turn cap, or answered in prose) has text and no account of itself.
 		// Discarding wastes what it did; calling it delivered puts words in its mouth.
@@ -1016,12 +1050,11 @@ func (r *Runner) finishWork(phaseCtx context.Context, round int, w work) (turn.W
 		// So the outcome is INCOMPLETE and the work marked rescued: the engine wrote
 		// this word, so no fast path may act on it and the reviewer judges the record.
 		//
-		// AND NO SUMMARY: Summary is the INTENT line, rendered whole as "set out to" to
-		// every later round and the reviewer; copying the transcript into it put a
-		// whole run's output into the one unbounded slot, twice per round, under a
-		// heading calling it the executor's own account. Its prose is already Text.
-		log.WarnContext(phaseCtx, "work_never_submitted", "round", round)
-		payload = workPayload{Outcome: string(turn.OutcomeIncomplete)}
+		// AND NO SUMMARY BUT THE RUN'S OWN, where a submission this build could not
+		// read whole holds one: Summary is the INTENT line, rendered whole as "set out
+		// to" to every later round and the reviewer, never the transcript, whose prose
+		// is already Text.
+		payload.Outcome = string(turn.OutcomeIncomplete)
 	}
 
 	// NO PROMPT ON THE RECORD: it went out on the launch's started record, and
@@ -1031,7 +1064,7 @@ func (r *Runner) finishWork(phaseCtx context.Context, round int, w work) (turn.W
 		Phase: phase.Execute, Iteration: round,
 		Result: w.res.Result, Elapsed: w.res.Elapsed,
 		StartedAt: w.res.StartedAt, Caps: w.res.Caps,
-		Decision: payload.Outcome, Rescued: !submitted,
+		Decision: payload.Outcome, Rescued: !w.submitted,
 		Run:       w.run,
 		RunSteers: w.res.RunSteers,
 		RunElided: w.res.RunElided,
@@ -1047,6 +1080,7 @@ func (r *Runner) finishWork(phaseCtx context.Context, round int, w work) (turn.W
 		Deliveries:    payload.Deliveries,
 		Evidence:      payload.Evidence,
 		OpenQuestions: payload.OpenQuestions,
+		HandedTo:      r.taker(payload),
 		Text:          w.res.Text,
 		Calls:         calls(w.surface),
 		Refs:          w.run.DeliveredRefs,
@@ -1062,7 +1096,7 @@ func (r *Runner) finishWork(phaseCtx context.Context, round int, w work) (turn.W
 		// them, which are in no call either.
 		Steps:        w.run.Steps,
 		StepsDropped: w.run.StepsDropped,
-		Rescued:      !submitted,
+		Rescued:      !w.submitted,
 	}, describe(w.surface)
 }
 
@@ -1106,6 +1140,7 @@ func (r *Runner) Review(ctx context.Context, round int, w turn.Work, history []l
 		// The servers the seat's registry holds, not the reviewer's own surface (its
 		// submission alone): a review skill keys on what the work could reach.
 		MCPServers: snapshot.MCPServers(),
+		AsksNobody: r.cfg.Turn.Context.AsksNobody(),
 	})
 	r.emitter().skillsInjected(ctx, phase.Review, offer.Drain())
 	user := reviewTask(r.cfg.Task)
@@ -1332,6 +1367,7 @@ func (r *Runner) runPhase(ctx context.Context, in phaseRun) (_ context.Context, 
 	res, err := toolloop.Run(ctx, toolloop.Config{
 		Provider: provider, Messages: messages, Surface: surface,
 		Host: r.cfg.Sessions, ServerTitle: sessionTitle(r.cfg.Seat, ph),
+		Boundary: r.cfg.Turn.Context.FenceBoundary(),
 		// The chain's head, standing in until a completion names the serving member
 		// (toolloop.Config).
 		ProviderKey: members[0].Key,
@@ -1869,6 +1905,27 @@ func (r *Runner) retold() []string {
 	for _, read := range r.steered {
 		if read.Unanswered {
 			out = append(out, read.ID)
+		}
+	}
+	return out
+}
+
+// toldAgain is every restarted read no launch has told again yet, a note's or a
+// wake's item's ([AgentRunRequest.ToldAgain]).
+func (r *Runner) toldAgain() []string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	var out []string
+	for _, read := range r.steered {
+		if read.Restarted && read.ToldSince == 0 {
+			out = append(out, read.ID)
+		}
+	}
+	if r.cfg.Resume != nil {
+		for _, w := range r.cfg.Resume.Wakes {
+			if w.Read && w.Item != "" && !slices.Contains(out, w.Item) {
+				out = append(out, w.Item)
+			}
 		}
 	}
 	return out

@@ -842,7 +842,10 @@ func (r *Reconciler) applyRevision(ctx context.Context, target coord.Activation)
 	// revision that turns Gitlet on must say it serves none, not that the
 	// company hosts no code ([Engine.CodeUnserved]).
 	r.noteTargetCode(target.Epoch, cfg.CodeBackendFor() == config.CodeGitlet)
-	if invalid := cfg.ValidateRunnable(); invalid != nil {
+	// ITS MODULES ARE READ FIRST, from this node's own folder, else the
+	// company's object store: a revision whose module can't be read is refused
+	// like any other this node can't run, and tried again on the next tick.
+	if invalid := cfg.JudgeModules(ctx, r.engine.modules, (*config.Company).ValidateRunnable); invalid != nil {
 		return configplane.StatusError, store.Revision{}, nil,
 			fmt.Errorf("engine: revision %s is not a runnable company; activate a "+
 				"corrected revision: %w", target.RevisionID, invalid)
@@ -866,7 +869,7 @@ func (r *Reconciler) applyRevision(ctx context.Context, target coord.Activation)
 // node per applied epoch with no record of what was said, since Tick never
 // re-applies a reached epoch; a refused revision is reported by its refusal.
 //
-// One line per violation, saying what to do: the next write keeping it is
+// One line per violation, saying what to do: the next write keeping it may be
 // refused. The violations are [config.Company.AdmissionWarnings], the list a
 // reload's or revert's answer carries, which holds one warning per entity;
 // the lines group them back into one per violation with every path it names.
@@ -875,8 +878,8 @@ func (r *Reconciler) warnAdmission(ctx context.Context, target coord.Activation,
 		r.log.WarnContext(ctx, "org_admission_warning",
 			"revision", target.RevisionID, "epoch", target.Epoch,
 			"detail", violation.message, "paths", violation.paths,
-			"hint", "the revision is applied as it stands, and any configuration "+
-				"write that keeps this is refused; correct it with PUT /config "+
+			"hint", "the revision is applied as it stands, and a configuration "+
+				"write that keeps this may be refused; correct it with PUT /config "+
 				"or PATCH /config")
 	}
 }

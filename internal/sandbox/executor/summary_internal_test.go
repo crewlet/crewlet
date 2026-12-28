@@ -22,6 +22,7 @@ import (
 	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/redact"
 	"github.com/crewlet/crewlet/internal/sandbox"
+	"github.com/crewlet/crewlet/internal/shellword"
 )
 
 // summaryBox is a box holding a session for a harness's main-thread read.
@@ -173,13 +174,23 @@ func TestTheNewestSummaryIsTheMainThreadsLast(t *testing.T) {
 				})
 			},
 			want: func(*testing.T) string { return "NEWEST: the second compaction's summary" }},
-		{name: "claude code, another release",
+		{name: "claude code, a later release",
 			box: func(t *testing.T) summaryBox {
 				b := claudeSummaryBox(t, same)
-				b.release = "2.1.330"
+				b.release = "2.1.358"
 				return b
 			},
-			unread: `the job ran release "2.1.330", and this build reads the summary of release "2.1.310" and "2.1.322" alone`},
+			want: func(t *testing.T) string {
+				_, l := lineWith(t, claudeSummaryFixture(t), `"isCompactSummary":true`)
+				return valueAt(objectOf(t, l), "message", "content").(string)
+			}},
+		{name: "claude code, an older release",
+			box: func(t *testing.T) summaryBox {
+				b := claudeSummaryBox(t, same)
+				b.release = "2.1.309"
+				return b
+			},
+			unread: `the job ran release "2.1.309", and this build reads the summary of release 2.1.310 and later alone`},
 		{name: "codex, two compactions (built from recorded lines)",
 			box: func(t *testing.T) summaryBox {
 				return codexSummaryBox(t, func(lines [][]byte) [][]byte {
@@ -207,7 +218,7 @@ func TestTheNewestSummaryIsTheMainThreadsLast(t *testing.T) {
 				b.release = "0.170.0"
 				return b
 			},
-			unread: `this build reads the summary of release "0.171.0" alone`},
+			unread: `this build reads the summary of release 0.171.0 or newer`},
 		{name: "qwen code, two compactions (built from recorded lines)",
 			box: func(t *testing.T) summaryBox {
 				return qwenSummaryBox(t, func(lines [][]byte) [][]byte {
@@ -240,6 +251,29 @@ func TestTheNewestSummaryIsTheMainThreadsLast(t *testing.T) {
 				})
 			},
 			want: func(*testing.T) string { return "NEWEST: the second compaction's summary" }},
+		{name: "opencode 2.6.7, two compactions",
+			box: func(t *testing.T) summaryBox {
+				return openCodeExportBox(ocFixture(t, "2.6.7", "compacted.json"), "2.6.7")
+			},
+			want: func(t *testing.T) string {
+				raw, err := os.ReadFile("testdata/opencode/2.6.7/compacted.json")
+				if err != nil {
+					t.Fatal(err)
+				}
+				doc := objectOf(t, raw)
+				var newest string
+				for _, m := range doc["messages"].([]any) {
+					if m := m.(map[string]any); m["type"] == "compaction" {
+						newest = m["summary"].(string)
+					}
+				}
+				return newest
+			}},
+		{name: "opencode, a release below the floor",
+			box: func(t *testing.T) summaryBox {
+				return openCodeExportBox(ocFixture(t, "2.6.7", "compacted.json"), "2.3.1")
+			},
+			unread: `this build reads the summary of release 2.3.2 or newer`},
 		{name: "grok build, two compactions (built from recorded lines)",
 			box: func(t *testing.T) summaryBox {
 				return grokSummaryBox(t, func(lines [][]byte) [][]byte {
@@ -424,9 +458,14 @@ func openCodeSummaryBox(t *testing.T, edit func(doc map[string]any)) summaryBox 
 	t.Helper()
 	doc := objectOf(t, []byte(gunzipped(t, "testdata/opencode/2.3.2/holdings/compaction.json.gz")))
 	edit(doc)
+	return openCodeExportBox(gzipOf(t, string(lineOf(t, doc))), openCodeRelease())
+}
+
+// openCodeExportBox is a box whose job, on release, left export.
+func openCodeExportBox(export []byte, release string) summaryBox {
 	box := sandbox.NewFakeSandbox("b")
-	box.Put(PathsFor(box).SessionCapture(), string(gzipOf(t, string(lineOf(t, doc)))))
-	return summaryBox{OpenCode{}, box, "ses_summary", openCodeRelease()}
+	box.Put(PathsFor(box).SessionCapture(), string(export))
+	return summaryBox{OpenCode{}, box, "ses_summary", release}
 }
 
 func grokSummaryBox(t *testing.T, edit func([][]byte) [][]byte) summaryBox {
@@ -472,7 +511,7 @@ func hermesSummaryBox(t *testing.T, edit func([][]byte) [][]byte) summaryBox {
 	box := sandbox.NewFakeSandbox("b")
 	box.Put(PathsFor(box).HermesRecordRead(), string(bytes.Join(
 		edit(fixtureLines(hermesFixture(t, "0.23.3", "session-compacted.jsonl"))), nil)))
-	answering(box, map[string]string{"hcarry dump": "crewlet-carry ok\n"})
+	answering(box, map[string]string{"hcarry dump": shellword.LoginAnswer("crewlet-carry ok\n")})
 	return summaryBox{Hermes{}, box, session, hermesFloor()}
 }
 
@@ -702,7 +741,7 @@ func TestReceiptsAndTheSummaryTakeOneWalkOfTheRecord(t *testing.T) {
 					return sandbox.ExecResult{ExitCode: 1}, nil
 				}
 				box.Put(file, string(record))
-				return sandbox.ExecResult{Stdout: "crewlet-carry ok\n"}, nil
+				return sandbox.ExecResult{Stdout: shellword.LoginAnswer("crewlet-carry ok\n")}, nil
 			}
 			return oneWalkBox{NewHermes(), box, sandbox.MainThreadAsk{Session: hermesFixtureTitle,
 				Release: hermesFloor(), Takes: []sandbox.AskedTake{{Take: "steered",

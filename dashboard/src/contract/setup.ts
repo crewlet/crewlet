@@ -3,6 +3,7 @@
  * `internal/api/setupapi.TestTheSetupFormReadsWhatTheSetupWireSends`.
  */
 
+import type { ModuleCategory } from "./modules.ts";
 import type { VendorTextPart } from "./vendortext.ts";
 
 /** What sort of value a requirement holds (`setup.Kinds`); a toggle is a JSON boolean. */
@@ -93,9 +94,12 @@ export interface SetupRequirement {
   kind: SetupRequirementKind;
   config_path: string;
   secret_name?: string;
+  /** Kept for one agent alone and named nowhere in the document, so it takes the value itself and no `${VAR}`. */
+  sealed_only?: boolean;
+  /** Whether the app cannot work without it, where it is asked. */
   required: boolean;
-  /** Shown and required only while another field of the form holds a value. */
-  required_when?: { field: string; equals: string };
+  /** Asked only while another field of the form holds one of these values. */
+  asked_when?: { field: string; in: string[] };
   /** A field that establishes the connection: these lead the form. */
   connect?: boolean;
   /** One value across every surface of the tool, asked once (Atlassian's account). */
@@ -133,12 +137,15 @@ export interface SetupRequirement {
   hint?: VendorTextPart[];
   /** What a person may want once about the field, behind its disclosure. */
   more?: VendorTextPart[];
-  choices?: { value: string; label: string; hint?: string }[];
+  /** `with` is what else choosing one settles: words that say `{field.name}` say it. */
+  choices?: { value: string; label: string; hint?: string; with?: Record<string, string> }[];
   format?: string;
   /** The one form a value has to take at the app; absent is a token. */
   shape?: string;
-  /** A value that spans lines (a PEM key): a box that keeps line breaks. */
+  /** A value that spans lines (a PEM key, a list): a box that keeps line breaks. */
   multiline?: boolean;
+  /** A value as the vendor writes one, for an empty box. */
+  example?: string;
   /** The file types such a value comes in, for a file picker. */
   accept?: string;
   /** The reconcile finding this input clears; the server's join, not read here. */
@@ -227,6 +234,41 @@ interface SetupSSHServers {
   hosts: SetupSSHServer[];
 }
 
+/** The module a connection is to, and what is left to do at its app once it is made. */
+interface SetupModule {
+  /** Its name under `modules`; more connections than one may be to it. */
+  name: string;
+  /** Which of its products the connection is to, and the connection that one rests on. */
+  product?: string;
+  base?: string;
+  version: string;
+  title: string;
+  category: ModuleCategory;
+  /** What a person does at the app once connected, the address its events arrive at among it. */
+  announce?: SetupStep[];
+  kept?: SetupKept[];
+}
+
+/** A value the engine keeps for a connection that nobody typed. */
+export interface SetupKept {
+  label: string;
+  /** The engine made it, for a person to paste at the app. */
+  made: boolean;
+  /** Absent for a secret, which `secret_name` names. */
+  value?: string;
+  secret_name: string;
+  present: boolean;
+}
+
+/** What a person is told of one agent at a connected module, beside its form. */
+interface SetupSeatModule {
+  /** What to do at the app before the agent's form is filled in. */
+  steps?: SetupStep[];
+  /** What to do there once the agent is on, the address its own events arrive at among it. */
+  announce?: SetupStep[];
+  kept?: SetupKept[];
+}
+
 export interface SetupToolState {
   key: string;
   configured: boolean;
@@ -248,13 +290,15 @@ export interface SetupToolState {
   inbound_path?: string;
   public_url?: string;
   can_provision?: boolean;
-  /** An agent acts here only through its own app, so one turned on without it is waiting (Slack, GitHub). */
+  /** An agent acts here only through its own app, so one turned on without it is waiting (Slack). */
   seats_required?: boolean;
   /** What a person clicks at the app to delete one agent's app. */
   manage_path?: string;
   /** The Crewlet service the document declares in this surface's place, so its block cannot be written beside it. */
   held_by?: "doclet" | "worklet" | (string & {});
   needs_operator?: SetupRequirement | null;
+  /** The installed module this is a connection to; absent for what this build has itself. */
+  module?: SetupModule;
   /** Per-agent setup, for an app whose credentials live on the seat. */
   seats?: SetupSeatState[];
 }
@@ -278,11 +322,10 @@ export interface SetupSeatState {
   /** Why there is no manifest, where there could have been one. */
   manifest_note?: string;
   detail?: string;
-  /** What is outstanding, a closed set widened for a newer node's step. */
-  step?: "create_app" | "install_app" | (string & {});
-  action_url?: string;
-  /** Where a person deletes what the engine cannot (a GitHub App registration). */
+  /** Where a person deletes what the engine cannot (its Slack app). */
   manage_url?: string;
+  /** Its part of a connection to an installed module; absent for what this build has itself. */
+  module?: SetupSeatModule;
 }
 
 /** What a Test of a typed credential found (`setup.VerifyOutcomes`). */

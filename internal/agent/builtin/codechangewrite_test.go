@@ -247,13 +247,14 @@ func opIDsOfConverse(ws []gitlet.ConversationWrite) []string {
 
 // AN OPEN CARRIES THE TURN'S WORK ITEM UNLESS IT NAMES ONE: the item the turn
 // is charged to by default; another tracker's by its identity,
-// `<backend>:<id>`, as named; a Worklet item's key resolved by Worklet's own
-// read to the item's identity; and `none` carrying nothing. A key nothing
-// resolves — no task by it, or no Worklet on this surface — refuses the call
-// before anything is written.
+// `<backend>:<id>`, as named, a connected app's too; a Worklet item's key
+// resolved by Worklet's own read to the item's identity; and `none` carrying
+// nothing. A key nothing resolves — no task by it, or no Worklet on this
+// surface — or a tracker the company has not refuses the call before anything
+// is written.
 //
 // Mutations: an explicit item ignored for the turn's; a key carried
-// unresolved as the item's id → red.
+// unresolved as the item's id; any word taken for a tracker → red.
 func TestAnOpenCarriesTheTurnsWorkItemUnlessItNamesOne(t *testing.T) {
 	t.Parallel()
 	turnItem := types.WorkItem{Backend: types.WorkWorklet, ID: "t-7", Key: "ENG-7", Project: "ENG"}
@@ -268,6 +269,9 @@ func TestAnOpenCarriesTheTurnsWorkItemUnlessItNamesOne(t *testing.T) {
 		{name: "the turn's own", want: &turnItem},
 		{name: "another tracker's by its identity", named: "jira:10042",
 			want: &types.WorkItem{Backend: types.WorkJira, ID: "10042"}},
+		{name: "a connected app's", named: "desk_eu:i-7",
+			want: &types.WorkItem{Backend: "desk_eu", ID: "i-7"}},
+		{name: "an app nobody connected", named: "desk:i-7", tasks: tasks, class: tools.RefusalInvalid},
 		{name: "a Worklet key", named: "ENG-9", tasks: tasks,
 			want: &types.WorkItem{Backend: types.WorkWorklet, ID: "t-9", Key: "ENG-9", Project: "ENG"}},
 		{name: "a Worklet identity", named: "native:t-9", tasks: tasks,
@@ -279,7 +283,9 @@ func TestAnOpenCarriesTheTurnsWorkItemUnlessItNamesOne(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
 			writer := &codeWrites{}
-			reg := codeRegistry(t, changeWriteDeps(newGitletHost(), writer, c.tasks))
+			deps := changeWriteDeps(newGitletHost(), writer, c.tasks)
+			deps.Connected = func(name string) bool { return name == "desk_eu" }
+			reg := codeRegistry(t, deps)
 			turn := writerTurn(t)
 			turn.WorkItem = &turnItem
 			args := map[string]any{"repo": "site", "branch": "feature", "title": "Retry the upload"}

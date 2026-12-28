@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/codehost"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/integration"
@@ -39,7 +40,7 @@ const (
 	// recommendation on almost every decision it asked of them.
 	ClassApprovalRubberStamp Class = "approval.rubber_stamp"
 	// ClassInboundSilent is the owner's: the pull requests work waited on
-	// reached it only through the engine's poll, so GitHub's webhook is not
+	// reached it only through the engine's poll, so their host's webhook is not
 	// reaching the company (ADR-0121).
 	ClassInboundSilent Class = "integration.inbound_silent"
 )
@@ -78,13 +79,15 @@ const LedgerDays = 7
 type Evidence struct {
 	Until time.Time
 	Work  worklet.WorkPatterns
+	// CodeHosts are the company's.
+	CodeHosts []codehost.Host
 	// Ledger is every seat's turns by wake and outcome over [LedgerDays].
 	Ledger []usage.TurnLedgerRow
 	// Backup is the node's backup alarm as its latest evaluation stands.
 	Backup Backup
 	// Own is what the live nodes say of the backups each takes of itself.
 	Own OwnBackups
-	// Gone is every data node the fleet still counts that is not there.
+	// Gone is every data node that is not there.
 	Gone []GoneNode
 	// Defects is every defect the engine found in itself in the last week that the
 	// project has not been told of.
@@ -100,7 +103,8 @@ type Evidence struct {
 	// Runs is every executor run in the window that ended for memory or on
 	// its round cap.
 	Runs []EndedRun
-	// Fires is every schedule fire in the window whose turn could be read.
+	// Fires is each schedule's fires in the window whose turns could be read, one
+	// a schedule, in order of the schedule.
 	Fires []ScheduleFire
 	// Stops is every turn in the window refused on a token budget.
 	Stops []BudgetStop
@@ -279,7 +283,7 @@ var detectors = []detector{
 	{ClassBackupUnproven, sourceOwn, backupUnproven},
 	{ClassBackupUncopied, sourceOwn, backupUncopied},
 	{ClassBackupNotOffsite, sourceOwn, backupNotOffsite},
-	{ClassNodeGone, sourceGone, nodeGone},
+	{ClassRemovalUnfinished, sourceGone, removalUnfinished},
 	{ClassEngineDefect, sourceDefects, engineDefect},
 	{ClassEngineError, sourceErrors, engineError},
 	{ClassEngineAlarm, sourceFleetAlarms, engineAlarm},
@@ -495,11 +499,12 @@ func ReadWithEvidence(in Inputs, ev Evidence) Answer {
 // has said nothing yet ([Cut]): it has just started, cannot write, or has been away for less
 // than [goneSpan], as a restart is, and took back nothing as it left. What the others said
 // opens and refreshes the class's findings, and none closes on a silence. One node that
-// never speaks would otherwise leave the whole fleet unjudged.
+// never speaks would otherwise leave the whole fleet unjudged. One evicted meanwhile has
+// nothing more to say.
 func cutSilent(answer *Answer, ev Evidence) {
 	var away []string
 	for _, n := range ev.Gone {
-		if n.Silent < goneSpan {
+		if n.Silent < goneSpan && n.Logs > 0 {
 			away = append(away, n.Node)
 		}
 	}
@@ -925,35 +930,39 @@ func tokensSaid(n int64) string {
 	return fmt.Sprint(n)
 }
 
-// inboundSilent raises when the poll settled a change in the window and the
-// webhook settled none after it: deliveries have not resumed since.
+// inboundSilent raises for a code host whose changes the poll settled one of in
+// the window and its webhook none after it: deliveries have not resumed since.
+// One that never tells by itself is not silent.
 func inboundSilent(ev Evidence, _ func(string) SeatKind) []Finding {
-	var polled, delivered worklet.ChangeSettles
-	for _, s := range ev.Work.Settled {
-		switch s.Source {
-		case worklet.SettledByPoll:
-			polled = s
-		case worklet.SettledByWebhook:
-			delivered = s
+	out := []Finding{}
+	for _, host := range ev.CodeHosts {
+		var polled, delivered worklet.ChangeSettles
+		for _, s := range ev.Work.Settled {
+			switch {
+			case s.Host != host.Connection:
+			case s.Source == worklet.SettledByPoll:
+				polled = s
+			case s.Source == worklet.SettledByWebhook:
+				delivered = s
+			}
 		}
+		if !host.Tells || polled.Count == 0 || !polled.Newest.After(delivered.Newest) {
+			continue
+		}
+		out = append(out, Finding{
+			Class: ClassInboundSilent, Severity: SeverityCosts, Actor: ActorOwner, Source: SourceEvidence,
+			Area: AreaIntegrations, Subject: Subject{Kind: SubjectIntegration, Name: host.Title},
+			Path:  IntegrationPath(integration.Kind(host.Connection)),
+			Title: "Pull requests reached your work only through the engine's poll.",
+			Why: "Work waiting on a merge or a close hears of it ten minutes or more late. The webhook " +
+				"would tell it within a minute, and no delivery has settled one since the poll did, so " +
+				"the webhook is not reaching this company.",
+			Item:     words.Count(polled.Count, "pull request", "pull requests"),
+			Evidence: []Fact{{Key: "polled", Value: int64(polled.Count)}, {Key: "delivered", Value: int64(delivered.Count)}},
+			Fix: Fix{Kind: FixExternalStep, Options: []Option{}, Setting: host.Connection,
+				Sentence:  "Open " + host.Title + "'s settings and check that its webhook reaches the engine.",
+				Unchanged: "The poll keeps settling what the webhook misses, ten minutes or more late."},
+		})
 	}
-	if polled.Count == 0 || !polled.Newest.After(delivered.Newest) {
-		return nil
-	}
-	kind := integration.KindGitHub
-	name := SurfaceName(kind)
-	return []Finding{{
-		Class: ClassInboundSilent, Severity: SeverityCosts, Actor: ActorOwner, Source: SourceEvidence,
-		Area: AreaIntegrations, Subject: Subject{Kind: SubjectIntegration, Name: name},
-		Path:  "integrations." + string(kind),
-		Title: "Pull requests reached your work only through the engine's poll.",
-		Why: "Work waiting on a merge or a close hears of it ten minutes or more late. The webhook " +
-			"would tell it within a minute, and no delivery has settled one since the poll did, so " +
-			"the webhook is not reaching this company.",
-		Item:     words.Count(polled.Count, "pull request", "pull requests"),
-		Evidence: []Fact{{Key: "polled", Value: int64(polled.Count)}, {Key: "delivered", Value: int64(delivered.Count)}},
-		Fix: Fix{Kind: FixExternalStep, Options: []Option{}, Setting: string(kind),
-			Sentence:  "Open " + name + "'s settings and check that its webhook reaches the engine.",
-			Unchanged: "The poll keeps settling what the webhook misses, ten minutes or more late."},
-	}}
+	return out
 }

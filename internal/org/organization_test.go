@@ -1123,8 +1123,7 @@ roles:
     availability: CET business hours
     contact:
       slack_user_id: U0FOUNDER
-      github_login: JaneDoe
-      gitlab_username: "${GL_FOUNDER_USERNAME}"
+      accounts: {hub: JaneDoe}
   - name: Dev C
     unit: backend
 units:
@@ -1197,11 +1196,8 @@ units:
 	if founder == nil || !founder.IsHuman() {
 		t.Fatalf("founder = %v", founder)
 	}
-	if got := founder.Contact.GitHubLogin; got != "janedoe" {
-		t.Errorf("github_login = %q, want it lowercased", got)
-	}
-	if got := founder.Contact.GitLabUsername; got != "${GL_FOUNDER_USERNAME}" {
-		t.Errorf("gitlab_username = %q, want the reference verbatim", got)
+	if got := founder.Contact.Accounts["hub"]; got != "JaneDoe" {
+		t.Errorf("accounts.hub = %q, want it as written: nothing says of this app that case is nothing", got)
 	}
 	if o.Unit("backend").Role("dev-c") == nil {
 		t.Error("the unit: reference did not move the seat")

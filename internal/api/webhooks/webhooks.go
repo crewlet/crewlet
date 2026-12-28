@@ -19,13 +19,13 @@
 // and the delivery waits at the provider until somebody sets the secret. A
 // signature that does not MATCH is the other case entirely and stays 401.
 //
-// Datadog and Confluence Cloud sign nothing, so a shared token IS the
+// Confluence Cloud signs nothing, so a shared token IS the
 // authentication there and [secrets.CheckSharedToken] gives it a length floor;
 // the other providers verify a signature over the body, except Forge, whose
 // Atlassian-signed token must name the app AND the company's own Cloud site for
 // the event's product (forge_site.go): one app id is shared by every site that
 // installs the app, and a product with no Cloud site is a missing secret. The
-// OAuth landings (Slack, the GitHub App return, the MCP sign-in callback) and
+// OAuth landings (Slack, the MCP sign-in callback) and
 // the engine's client metadata document live here too; mcp_oauth.go says what
 // the callback trusts.
 package webhooks
@@ -86,7 +86,8 @@ const (
 
 // verified is proof that a delivery authenticated.
 //
-// Only [Receiver.authenticate] mints one and [Receiver.accept] requires one, so
+// Only a check mints one ([Receiver.authenticate], Forge's route, and
+// [Receiver.prove] for a module) and [Receiver.accept] requires one, so
 // a handler cannot reach the event store or the queue without having checked a
 // provider credential first. The compiler holds an ordering that was previously
 // a convention, and conventions are what the two regressions in this package's
@@ -100,7 +101,7 @@ type verified struct {
 
 // Options wire the receiver.
 //
-// Secrets, Publisher, Claims, Configured and AppFlow are
+// Secrets, Publisher, Claims, Configured and SettingsAt are
 // REQUIRED, and [New] refuses a missing one by name. The API mounts this beside
 // an engine that supplies every one, so a nil is a wiring mistake, and a
 // receiver that quietly did less around it (refusing every delivery, recording
@@ -118,11 +119,6 @@ type Options struct {
 	// does not fail the delivery.
 	Publisher queue.Publisher
 
-	// AppFlow finishes a GitHub App creation begun on the setup surface.
-	// The redirect URL is baked into every app this engine creates, so the
-	// callback has to be served wherever the setup surface is.
-	AppFlow AppCompleter
-
 	// SlackInstalls finishes an install a seat's install link began. Nil
 	// answers such an arrival 503: the link was minted by an engine that
 	// can finish it, and this one cannot say otherwise.
@@ -134,15 +130,6 @@ type Options struct {
 	// document 404.
 	OAuthSignIns OAuthSignIns
 
-	// Recheck asks the reconcile loop to look at GitHub immediately, for
-	// the moment a person finishes installing an agent's app there.
-	//
-	// Nil waits out the cadence, which is what happened before this
-	// existed: an admin-owed surface backs off from fifteen seconds to ten
-	// minutes ([integration.Schedule]), so the instant somebody DOES the
-	// thing the card is asking for is the instant the wait is longest.
-	Recheck GitHubRechecker
-
 	// Claims is the FLEET-WIDE dedupe.
 	//
 	// It is coordination state rather than store state because a
@@ -152,16 +139,21 @@ type Options struct {
 	// cannot answer fails open; see [Receiver.claim].
 	Claims coord.Claims
 
-	// Deliveries is the fleet's long memory of the GitHub and GitLab
-	// deliveries it took, by the vendor's id ([redeliver.DeliveryKey]): a
-	// redelivery keeps its id for days, far past a claim. Nil keeps the
-	// claim alone (ADR-0193).
+	// Deliveries is the fleet's long memory of the deliveries it took of a
+	// vendor that is asked to send one again, by the vendor's id
+	// ([redeliver.DeliveryKey]): a redelivery keeps its id for days, far past
+	// a claim. Nil keeps the claim alone (ADR-0193).
 	Deliveries DeliveryMemory
 
 	// Configured reports whether a company revision is active here. An
 	// unconfigured node cannot have the secrets a delivery is verified
 	// with, so it answers 503 and the provider retries.
 	Configured func() bool
+
+	// SettingsAt is when the settings this node runs were activated, zero
+	// where no activation named them. Every accepted delivery carries it
+	// (types.RawWebhook.SettingsAt).
+	SettingsAt func() time.Time
 
 	// Now is injectable so a test can pin the replay windows.
 	Now func() time.Time
@@ -174,6 +166,11 @@ type Options struct {
 	// to bind a Forge token to it. REQUIRED, and the engine's own, so the
 	// route and the node's passes share one lookup.
 	CloudIDs CloudIDSource
+
+	// Modules answers for the company's modules, whose deliveries arrive at
+	// `/webhooks/{connection}`. The zero value is a company with none; one
+	// that has a Definition has the rest, or [New] refuses it.
+	Modules Modules
 }
 
 // Receiver serves the inbound edge.
@@ -182,10 +179,11 @@ type Receiver struct {
 	publisher  queue.Publisher
 	claims     coord.Claims
 	configured func() bool
+	settingsAt func() time.Time
 	now        func() time.Time
 	forge      *forgeVerifier
 	cloudIDs   CloudIDSource
-	appFlow    AppCompleter
+	modules    Modules
 
 	slackInstalls SlackInstaller
 	oauthSignIns  OAuthSignIns
@@ -195,14 +193,6 @@ type Receiver struct {
 	memory     DeliveryMemory
 	appNotedMu sync.Mutex
 	appNoted   map[string]time.Time
-
-	// recheck asks the reconcile loop to look at GitHub now, and
-	// recheckedAt is when this route last did. See [recheckEvery]: the
-	// route is unauthenticated, so the ask is rate limited here rather
-	// than at the loop, which cannot tell who asked.
-	recheck     GitHubRechecker
-	recheckMu   sync.Mutex
-	recheckedAt time.Time
 }
 
 // New assembles the receiver, or refuses a missing required dependency by
@@ -217,8 +207,11 @@ func New(opts Options) (*Receiver, error) {
 		{"Publisher", opts.Publisher == nil},
 		{"Claims", opts.Claims == nil},
 		{"Configured", opts.Configured == nil},
-		{"AppFlow", opts.AppFlow == nil},
+		{"SettingsAt", opts.SettingsAt == nil},
 		{"CloudIDs", opts.CloudIDs == nil},
+		{"Modules.Place", opts.Modules.Definition != nil && opts.Modules.Place == nil},
+		{"Modules.Keep", opts.Modules.Definition != nil && opts.Modules.Keep == nil},
+		{"Modules.Address", opts.Modules.Definition != nil && opts.Modules.Address == nil},
 	} {
 		if field.absent {
 			missing = append(missing, "Options."+field.name)
@@ -232,8 +225,6 @@ func New(opts Options) (*Receiver, error) {
 	r := &Receiver{
 		secrets:   opts.Secrets,
 		publisher: opts.Publisher,
-		appFlow:   opts.AppFlow,
-		recheck:   opts.Recheck,
 
 		slackInstalls: opts.SlackInstalls,
 		oauthSignIns:  opts.OAuthSignIns,
@@ -241,8 +232,10 @@ func New(opts Options) (*Receiver, error) {
 		memory:        opts.Deliveries,
 		appNoted:      map[string]time.Time{},
 		configured:    opts.Configured,
+		settingsAt:    opts.SettingsAt,
 		now:           opts.Now,
 		cloudIDs:      opts.CloudIDs,
+		modules:       opts.Modules,
 	}
 	if r.now == nil {
 		r.now = func() time.Time { return time.Now().UTC() }
@@ -258,24 +251,41 @@ func New(opts Options) (*Receiver, error) {
 // everything else — a nested handler would put the exemption and the routes in
 // two places that have to agree.
 func (r *Receiver) Routes(mux httpjson.Router) {
-	mux.HandleFunc("POST /webhooks/github", r.github)
-	// The seat form, for an app belonging to one agent. Same handler:
-	// what differs is only whether the path names a seat.
-	mux.HandleFunc("POST /webhooks/github/{handle}", r.github)
-	mux.HandleFunc("POST /webhooks/gitlab", r.gitlab)
-	mux.HandleFunc("POST /webhooks/jira", r.jira)
-	mux.HandleFunc("POST /webhooks/datadog", r.datadog)
-	mux.HandleFunc("POST /webhooks/confluence", r.confluence)
+	// The built-in addresses, on the caller's mux and by themselves, for a
+	// request at one of their names that none of them takes.
+	builtIn, names := http.NewServeMux(), map[string]bool{}
+	handle := func(pattern string, h http.HandlerFunc) {
+		mux.HandleFunc(pattern, h)
+		builtIn.HandleFunc(pattern, h)
+		names[strings.Split(pattern, "/")[2]] = true
+	}
+	handle("POST /webhooks/jira", r.jira)
+	handle("POST /webhooks/confluence", r.confluence)
 	// The Cloud form, one path per event. Registered after the bare one
 	// so a reader sees the pair together; the mux matches on the pattern,
 	// not the order.
-	mux.HandleFunc("POST /webhooks/confluence/{event}", r.confluenceCloud)
-	mux.HandleFunc("POST /webhooks/slack/{handle}", r.slack)
-	mux.HandleFunc("POST /webhooks/forge", r.forgeWebhook)
-	mux.HandleFunc("GET /webhooks/slack-oauth", r.slackOAuthLanding)
-	mux.HandleFunc("GET /webhooks/github-app", r.githubAppLanding)
-	mux.HandleFunc("GET /webhooks/mcp-oauth", r.mcpOAuthLanding)
-	mux.HandleFunc("GET /webhooks/mcp-oauth/client-metadata.json", r.mcpClientMetadata)
+	handle("POST /webhooks/confluence/{event}", r.confluenceCloud)
+	handle("POST /webhooks/slack/{handle}", r.slack)
+	handle("POST /webhooks/forge", r.forgeWebhook)
+	handle("GET /webhooks/slack-oauth", r.slackOAuthLanding)
+	handle("GET /webhooks/mcp-oauth", r.mcpOAuthLanding)
+	handle("GET /webhooks/mcp-oauth/client-metadata.json", r.mcpClientMetadata)
+	// THE COMPANY'S MODULES, at every name nothing above has. The mux takes the
+	// more exact pattern, but a GET at a built-in's POST address would still
+	// land here: it is answered by the built-ins alone, a 405 as ever, so a
+	// connection of that name gets nothing through either method.
+	own := httpjson.Mux(builtIn)
+	module := func(w http.ResponseWriter, req *http.Request) {
+		if names[req.PathValue("connection")] {
+			own.ServeHTTP(w, req)
+			return
+		}
+		r.module(w, req)
+	}
+	mux.HandleFunc("POST /webhooks/{connection}", module)
+	mux.HandleFunc("POST /webhooks/{connection}/{agent}", module)
+	mux.HandleFunc("GET /webhooks/{connection}", module)
+	mux.HandleFunc("GET /webhooks/{connection}/{agent}", module)
 }
 
 // --- the shared pipeline ---------------------------------------------------
@@ -287,8 +297,7 @@ func (r *Receiver) Routes(mux httpjson.Router) {
 // one function.
 //
 // usable is what a scheme needs OF ITS OWN CONFIGURED SECRET, so it cannot be
-// forgotten per route. Nil for the signing schemes: an HMAC key's shape is
-// refused where it is written (see [whsec]). For the two providers that CANNOT
+// forgotten per route. Nil for the signing schemes. For the two providers that CANNOT
 // SIGN it is the whole of the security: a guessable shared token authenticates
 // nothing, and a ${VAR} pointing at a weak one is refused as a weak literal is.
 type scheme struct {
@@ -302,7 +311,7 @@ func signed(verify func(body []byte, secret, signature string) bool) scheme {
 }
 
 // sharedToken is the scheme for a provider that signs nothing, where the
-// token IS the authentication — Datadog and Confluence Cloud.
+// token IS the authentication — Confluence Cloud.
 //
 //nolint:gochecknoglobals // a value, not state
 var sharedToken = scheme{verify: verifyToken, usable: secrets.CheckSharedToken}
@@ -382,7 +391,7 @@ type delivery struct {
 	// routed is what the transports receive, when that differs from what
 	// arrived. Only Forge sets it: it relays Jira and Confluence events in
 	// its own shape, and the transports read the native one. Nil means the
-	// two are the same, which is the case for the other six.
+	// two are the same, which is the case for the others.
 	routed map[string]any
 
 	raw []byte
@@ -402,6 +411,10 @@ type delivery struct {
 
 	// headers are the request's, credential-bearing ones redacted.
 	headers map[string]string
+
+	// query is what the address carried beyond the path, without the value
+	// that proves the delivery. Only a module's file reads one.
+	query map[string]string
 }
 
 // accept claims, republishes, records and answers one verified delivery.
@@ -462,9 +475,11 @@ func (r *Receiver) accept(w http.ResponseWriter, req *http.Request, v verified, 
 	ev := events.New(types.RawWebhook{
 		Body:             routed,
 		Headers:          d.headers,
+		Query:            d.query,
 		BodyRaw:          d.raw,
 		Handle:           d.handle,
 		ForgeAtlassianID: d.forgeID,
+		SettingsAt:       r.settingsAt(),
 	}, trace)
 	ev.Source = d.source
 
@@ -553,8 +568,11 @@ func (r *Receiver) release(ctx context.Context, d delivery) {
 //
 // The SOURCE is in it, so two third-party apps that happen to mint the same delivery
 // id do not suppress each other — a UUID from one and a sequence number from
-// another collide far more easily than either third-party app's own ids do.
-func claimKey(d delivery) string { return redeliver.DeliveryKey(d.source, d.key) }
+// another collide far more easily than either third-party app's own ids do. And so
+// is the agent whose own address it came to ([redeliver.DeliveryKey]).
+func claimKey(d delivery) string {
+	return redeliver.DeliveryKey(d.source, d.handle, d.key)
+}
 
 // record publishes the delivery's record, best effort: it runs after the wake
 // is safely queued, and cannot fail the delivery.
@@ -617,7 +635,7 @@ const bodyKeyPrefix = "body:"
 // providerKey is the provider's own id for a delivery, or "" when it sent none.
 //
 // NOT the dedupe key whenever that is a hash of the body ([bodyKey]): the
-// Forge relay, Datadog and an Atlassian build without the identifier header
+// Forge relay and an Atlassian build without the identifier header
 // send no id, and this edge claims a hash of the bytes instead. Tagged as the
 // provider's id, that hash drew under "Provider id" on the deliveries panel as
 // though the provider had minted it, beside a dash that exists precisely to
@@ -631,31 +649,23 @@ func providerKey(d delivery) string {
 
 // --- request plumbing ------------------------------------------------------
 
-// sensitiveHeaders are redacted before a delivery's headers travel.
+// sensitiveHeader reports a header, by its lower-case name, whose value is
+// redacted before a delivery's headers travel: they are persisted to the event
+// store and rendered on the dashboard, so a SECRET there is readable by everyone
+// who can read an event and impossible to un-write.
 //
-// Headers are persisted to the event store and rendered on the dashboard, so a
-// SECRET here is at rest in the audit log, readable by everyone who can read
-// an event and impossible to un-write.
-//
-// `x-gitlab-token` is that: GitLab sends a hook's plaintext secret token
-// verbatim whenever one is set. The route never authenticates on it.
+// BY THE NAME'S LAST WORD, no list of the vendors' own: a sender that can send a
+// shared token verbatim does so whether or not its route checks it.
 //
 // SIGNATURE headers are deliberately NOT redacted: a signature is an HMAC
 // OUTPUT, not a key, and it is the evidence an operator needs to tell "the
 // provider did not sign this" from "signed it with the wrong key".
-var sensitiveHeaders = map[string]bool{
-	"authorization": true, "cookie": true, "proxy-authorization": true,
-	"x-gitlab-token": true,
-	// `x-crewlet-token` is this engine's OWN version of the same mistake.
-	// Datadog and Confluence Cloud have no signature to send, so both
-	// routes authenticate on a shared token carried in this header and
-	// compared for EQUALITY: every accepted delivery therefore arrives
-	// carrying the secret itself, not a value derived from it. Copied
-	// through, it is written into the event the receiver publishes, kept
-	// in the dead-letter stream for the retention window, and rendered on
-	// the dashboard beside the payload. A signature header is safe here
-	// and a KEY never is.
-	"x-crewlet-token": true,
+func sensitiveHeader(name string) bool {
+	switch name {
+	case "authorization", "cookie", "proxy-authorization":
+		return true
+	}
+	return strings.HasSuffix(name, "-token") || strings.HasSuffix(name, "-secret")
 }
 
 // safeHeaders flattens the request's headers, lowercased, with the
@@ -664,7 +674,7 @@ func safeHeaders(h http.Header) map[string]string {
 	out := make(map[string]string, len(h))
 	for key, values := range h {
 		name := strings.ToLower(key)
-		if sensitiveHeaders[name] {
+		if sensitiveHeader(name) {
 			out[name] = "REDACTED"
 			continue
 		}
@@ -711,15 +721,7 @@ func parseBody(w http.ResponseWriter, raw []byte) (map[string]any, bool) {
 	return body, true
 }
 
-// headerOr reads a header, falling back when it is absent.
-func headerOr(req *http.Request, name, fallback string) string {
-	if v := req.Header.Get(name); v != "" {
-		return v
-	}
-	return fallback
-}
-
-// statusOK is the answer five of the six routes give.
+// statusOK is the answer every route but Slack's gives.
 var statusOK = map[string]string{"status": "ok"}
 
 // accepted answers 200 with body: a delivery taken, deduplicated or knowingly
@@ -751,8 +753,7 @@ func weakSecret(w http.ResponseWriter, source string, why error) {
 // truth is the same — this route cannot check a delivery — but the two are
 // different misconfigurations with different fixes, and a person reading the
 // body should not have to guess which they hit: told no secret is set, an
-// operator goes looking for a value they can already see. GitLab's malformed
-// key answered exactly that, and logged the absent-secret line beside its own.
+// operator goes looking for a value they can already see.
 func unusableSecret(w http.ResponseWriter) {
 	httpjson.Unavailable(w, httpjson.CodeUnusableWebhookSecret,
 		httpjson.RetrySeconds(NoSecretRetryAfter))

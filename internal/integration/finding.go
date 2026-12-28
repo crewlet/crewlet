@@ -7,13 +7,6 @@ import (
 	"time"
 )
 
-// AwaitsSetup reports a finding on an input the integration's own setup still
-// needs from a person: a credential not given, or a step only they can take.
-// One about a single agent's account ([Finding.Seat]) is that agent's wait.
-func (f Finding) AwaitsSetup() bool {
-	return !f.Seat && (f.Kind == FindingCredentialMissing || f.Kind == FindingApprovalRequired)
-}
-
 // FindingKind is one thing a pass observed that is not "fine".
 //
 // A CLOSED SET, and that is the whole point of this file. Seven third-party apps
@@ -55,20 +48,6 @@ const (
 	// early, and [Rollup] reads it as needing attention though the phase says
 	// ready. The OPERATOR's: the fix is a new value in the secret store.
 	FindingCredentialExpiring FindingKind = "credential_expiring"
-
-	// FindingCredentialShared is a company credential an agent seat once
-	// kept its own credential in (the incident D12 repairs): an engine before
-	// per-seat access minted the seat's key into a variable a company setting
-	// also reads, so that variable may hold the agent's value rather than the
-	// company's. [Finding.Subject] names the variable, never its value, and
-	// [Finding.Subjects] the seats.
-	//
-	// THE OPERATOR'S, like an expiring credential: the fix is a new value
-	// written to that variable, and the finding clears once the variable's
-	// row in the secret store is rewritten after it was raised. DEGRADED
-	// rather than ready, because a credential that may be an agent's is a
-	// security fault, not a note, however well everything else works.
-	FindingCredentialShared FindingKind = "credential_shared"
 
 	// FindingApprovalRequired is an app or scope a person must install or
 	// approve at the third-party app. ActionURL carries where.
@@ -119,23 +98,22 @@ const (
 	FindingLevelUnavailable FindingKind = "level_unavailable"
 
 	// FindingRegistrationOrphaned is something this engine registered at the
-	// third-party app that it no longer manages, because its name changed.
+	// third-party app that it no longer manages: its name changed, or the app
+	// did not let it go with the seat whose it was (a seat's Leftovers in
+	// internal/seataccess).
 	//
-	// ADVISORY, because the orphan still WORKS: a Datadog webhook is addressed
-	// by the name monitors write (`@webhook-crewlet`), so renaming
-	// `webhook_name` leaves the old definition delivering for every monitor
-	// naming it. Deleting it would silence them, and Datadog serves no listing
-	// to find it again. So it is REPORTED: somebody must repoint the monitors
-	// and remove the old definition.
+	// ADVISORY, because the orphan still WORKS: where the app's own settings
+	// name the registration, those that name the old one go on delivering
+	// through it, and deleting it would silence them. So a module's program
+	// REPORTS it: somebody must repoint them and remove the old one.
 	FindingRegistrationOrphaned FindingKind = "registration_orphaned"
 
 	// FindingCoveragePartial is an integration working exactly as it was
 	// asked to, over less than the whole of what it could reach.
 	//
 	// THE MILDEST ADVISORY: a DECISION already taken, reported so nobody infers
-	// it from silence. GitHub is the case: agents each carrying their own app
-	// hear only of the repositories those apps are installed on, as the setup
-	// form recommends. The alternatives are wrong: ingress_blocked reads as
+	// it from silence. A code host is the case: agents each carrying their own app
+	// hear only of the repositories those apps are installed on. The alternatives are wrong: ingress_blocked reads as
 	// Action required over agents receiving events well, and a note the card
 	// does not render tells nobody what the integration sees.
 	FindingCoveragePartial FindingKind = "coverage_partial"
@@ -183,13 +161,8 @@ func (f FindingKind) severity() int {
 		return 7
 	case FindingUnknownTier:
 		return 8
-	case FindingCredentialShared:
-		// Below every fault that stops the integration, and above the
-		// ones about an agent's own access: a credential that may be an
-		// agent's is a security fault on a surface that otherwise works.
-		return 9
 	case FindingGrantShort:
-		return 10
+		return 9
 	case FindingCredentialExpiring:
 		// THE FIRST ADVISORY, and the reason is the whole comment above:
 		// its verdict is ready, so anything it outranks is a problem it
@@ -197,31 +170,31 @@ func (f FindingKind) severity() int {
 		// a kind this build cannot read. First among the notes because it
 		// is the only one with a date on it: the others are loose ends,
 		// and this one becomes an outage if nobody reads it.
-		return 12
+		return 11
 	case FindingDeliveriesMissed:
 		// Beneath the expiring credential and above every other note:
 		// events may already be lost, and switched-off events stay off
 		// until a person acts.
-		return 13
+		return 12
 	case FindingGrantExcess:
 		// Beneath the missed deliveries: a spare permission is a note
 		// that stays a note.
-		return 14
+		return 13
 	case FindingLevelUnavailable:
 		// Beneath the excess grant: a level nobody holds is a choice a
 		// person cannot make yet, not access anybody has.
-		return 15
+		return 14
 	case FindingRegistrationOrphaned:
 		// Beneath the unavailable level. Each reports ready; this one is
 		// the more purely informational, because what it names is still
 		// working.
-		return 16
+		return 15
 	case FindingCoveragePartial:
 		// LAST OF ALL, because it is the only one naming nothing wrong.
 		// The ones above it are loose ends somebody may want to tidy; this
 		// is a decision already taken, reported so a reader does not have
 		// to infer it from silence. Anything else present outranks it.
-		return 17
+		return 16
 	default:
 		// A kind this build does not know, ranked ABOVE the advisory and
 		// below every real problem. A peer on a newer build can write one
@@ -229,7 +202,7 @@ func (f FindingKind) severity() int {
 		// ranking it worst would let an older node report a healthy
 		// company as broken, and ranking it below the advisory would let
 		// one spare permission hide a finding this binary cannot read.
-		return 11
+		return 10
 	}
 }
 
@@ -258,9 +231,6 @@ func (f FindingKind) Verdict() (Phase, Actor) {
 		// it is of an absent one. And the OPERATOR's, not the engine's:
 		// no retry fixes a token the third-party app will not accept.
 		return PhaseUnconfigured, ActorOperator
-	case FindingCredentialShared:
-		// DEGRADED and the OPERATOR's: see [FindingCredentialShared].
-		return PhaseDegraded, ActorOperator
 	case FindingCredentialExpiring:
 		// READY, because the credential works today, and the OPERATOR's,
 		// because the replacement lands in this deployment's secret store.
@@ -304,7 +274,7 @@ func (f FindingKind) Verdict() (Phase, Actor) {
 		// asked; the operator's because widening it is a choice in this
 		// company's own configuration, not a grant somebody at the
 		// third-party app has to make. Reported as the admin's it would
-		// have sent a person to GitHub to fix a decision taken here.
+		// have sent a person to the app to fix a decision taken here.
 		return PhaseReady, ActorOperator
 	default:
 		// A kind this build does not know is reported as degraded rather
@@ -335,8 +305,6 @@ func (f FindingKind) sentence(subject string) string {
 		return "the third-party app refused this integration's credential" + about
 	case FindingCredentialExpiring:
 		return "this integration's credential expires soon" + about
-	case FindingCredentialShared:
-		return "a company credential may hold an agent's own value" + about
 	case FindingApprovalRequired:
 		return "an administrator must approve this integration at the third-party app" + about
 	case FindingIngressBlocked:
@@ -392,7 +360,7 @@ type Finding struct {
 	// directory says somebody is waiting.
 	Seat bool `json:"seat,omitempty"`
 	// Title is the finding's lead: a few words naming it, which a reader
-	// scans before the sentence ("GitHub can't reach this engine").
+	// scans before the sentence ("Jira can't reach this engine").
 	//
 	// A FIELD OF ITS OWN, so a list can set it in bold ahead of [Detail]
 	// without reading the sentence apart in the client. Set on every
@@ -406,10 +374,10 @@ type Finding struct {
 	// which things it is about is [Subjects] — three slots because a reader
 	// wants them in three different moments, and one string cannot be laid
 	// out. Glued together they read as the measured wall this split:
-	// "1 agent(s) have no GitHub App of their own, so nothing they do on
-	// GitHub is theirs: sre-lead. Create one per agent from the Integrations
-	// screen — GitHub offers no API for it, so it is a click there and
-	// nothing else can do it."
+	// "1 agent(s) have no app of their own, so nothing they do there is
+	// theirs: sre-lead. Create one per agent from the Integrations screen —
+	// there is no API for it, so it is a click there and nothing else can do
+	// it."
 	Detail string `json:"detail,omitempty"`
 	// Remedy is what to do about it — one sentence, imperative, addressed
 	// to the same actor.

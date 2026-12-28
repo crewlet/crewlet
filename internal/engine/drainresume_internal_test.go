@@ -29,9 +29,11 @@ import (
 	"github.com/crewlet/crewlet/internal/providers/llm/harness"
 	"github.com/crewlet/crewlet/internal/providers/llm/llmtest"
 	"github.com/crewlet/crewlet/internal/queue"
+	"github.com/crewlet/crewlet/internal/queue/jetstream"
 	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
 	"github.com/crewlet/crewlet/internal/queue/topics"
 	"github.com/crewlet/crewlet/internal/sandbox"
+	"github.com/crewlet/crewlet/internal/sandbox/sandboxtest"
 )
 
 // A DRAINING NODE STARTS NO TURN THROUGH A LAUNCH'S COMPLETION. The drain
@@ -79,6 +81,15 @@ type drainRig struct {
 	// heard, when set, hears each event an engine on the rig publishes, from before
 	// it takes a seat.
 	heard queue.PublishListener
+
+	// broker, when set, wraps the queue each engine on the rig publishes and
+	// consumes on, from before anything runs on it ([Options.wrapQueue]). Handed
+	// by its own type, so a wrapper that embeds it keeps all its methods.
+	broker func(*jetstream.Queue) queue.EventQueue
+
+	// programs, when set, is what each engine on the rig runs the programs of its
+	// company's modules on ([Options.programs]).
+	programs func() programHost
 
 	mu sync.Mutex
 	// controls is each engine's watch on its seats' control handlers
@@ -198,11 +209,17 @@ func (r *drainRig) start(t *testing.T) *Engine {
 	t.Helper()
 	b := r.b
 	watch := &controlWatch{}
+	var wrap func(queue.EventQueue) queue.EventQueue
+	if r.broker != nil {
+		wrap = func(under queue.EventQueue) queue.EventQueue { return r.broker(under.(*jetstream.Queue)) }
+	}
 	e, err := New(t.Context(), Options{
 		Bootstrap: &b, Company: parseCompany(t, cmp.Or(r.doc, companyWithoutSandboxDoc)),
 		SandboxPollInterval: 50 * time.Millisecond,
 		resumeGate:          r.gate,
 		controlHandler:      watch.wrap,
+		wrapQueue:           wrap,
+		programs:            r.programs,
 		Bridge:              r.bridge,
 	})
 	if err != nil {
@@ -278,6 +295,55 @@ var reviewer = phasedHarness{model: "opus", pick: func(offered []string) llmtest
 	}, llm.Usage{})
 }}
 
+// countingReviewer is [reviewer], counting the reviews it was asked for: every
+// call but one that offers no tools, a park's probe.
+//
+// IT DECIDES, so the resume it reviews ends the run. A model that answers in
+// prose never decides: the turn goes to a second round the rig's company cannot
+// launch, the resume fails, and its retry collects and reviews the job again.
+type countingReviewer struct {
+	asked atomic.Int32
+
+	// hold, when set, keeps each review out until it is closed.
+	hold chan struct{}
+}
+
+func (*countingReviewer) Model() string { return "opus" }
+
+func (m *countingReviewer) Complete(ctx context.Context, req llm.Request) (*llm.Completion, error) {
+	if req.Tools != nil {
+		m.asked.Add(1)
+		if m.hold != nil {
+			select {
+			case <-m.hold:
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			}
+		}
+	}
+	return reviewer.Complete(ctx, req)
+}
+
+// settledOnce waits until t1's run is over and holds what brought it back to
+// one resume: the box collected once more than collected, and model, which
+// refused until then, asked for one review.
+//
+// NOT ONE ADMISSION: the gate may let in a copy of the completion that then
+// loses the claim, and does nothing. Only a claim that wins collects the box,
+// and none can win once the run's record is gone, so the counts are final.
+func (r *drainRig) settledOnce(t *testing.T, e *Engine, model *countingReviewer, collected int32) {
+	t.Helper()
+	eventually(t, "the kept completion's resume to settle its run", func() bool {
+		return r.settled(t, e, "t1")
+	})
+	if got := r.collected.Load() - collected; got != 1 {
+		t.Errorf("the kept completion was collected %d times once its wait ended, want once", got)
+	}
+	if got := model.asked.Load(); got != 1 {
+		t.Errorf("the kept completion was reviewed %d times once its wait ended, want once", got)
+	}
+}
+
 // settled reports whether the run of turnID is over: its record is gone, so
 // nothing can claim or collect it again.
 func (r *drainRig) settled(t *testing.T, e *Engine, turnID string) bool {
@@ -295,6 +361,20 @@ func stopWaiter(e *Engine) {
 	if w := e.sandboxWaiter.Load(); w != nil {
 		w.Stop()
 	}
+}
+
+// announcementsAnswered waits until every announcement e's stopped waiter made
+// is answered: the seat's control mail is read from its group's ack floor, so
+// one in a handler still counts. One delivered after a case's signal could
+// bring the job back in the signal's place.
+func announcementsAnswered(t *testing.T, e *Engine) {
+	t.Helper()
+	agentID, _ := org.DeriveAgentID("Nimbus", "swe")
+	eventually(t, "every announcement the stopped waiter made to be answered", func() bool {
+		mail, err := e.backends.Queue.Backlog(t.Context(), topics.AgentControl(agentID),
+			topics.AgentControlGroup(agentID), 8)
+		return err == nil && len(mail) == 0
+	})
 }
 
 // answers is a model that answers every call.
@@ -346,20 +426,27 @@ func withLaunchModels(t *testing.T, e *Engine, entry *harness.Provider) {
 // [sandbox.FakeRunner.Finish].
 func (r *drainRig) seedRun(t *testing.T, e *Engine, turnID string) {
 	t.Helper()
+	r.seedRunOn(t, e, turnID, e.id)
+}
+
+// seedRunOn is [drainRig.seedRun] of a run node launched, its box on that node's
+// host.
+func (r *drainRig) seedRunOn(t *testing.T, e *Engine, turnID, node string) {
+	t.Helper()
 	ctx := t.Context()
 	store := sandbox.NewCoordStore(e.backends.Fleet, e.FleetTime)
 	agentID, _ := org.DeriveAgentID("Nimbus", "swe")
 	if _, err := store.BeginLaunch(ctx, sandbox.PendingRun{
 		TurnID: turnID, AgentID: agentID.String(), AgentHandle: "swe", Role: "SWE",
 		Harness: "claude-code", CreatedAt: time.Now().UTC(),
-		Placement: string(sandbox.Direct), LaunchNode: e.id, Reply: "tool",
+		Placement: string(sandbox.Direct), LaunchNode: node, Reply: "tool",
 		TaskDescription: "fix the flaky test",
 	}, sandbox.Fence{}); err != nil {
 		t.Fatalf("BeginLaunch: %v", err)
 	}
 	if err := store.AttachSandbox(ctx, turnID, sandbox.BoxRef{
 		SandboxID: r.boxID, CommandID: "cmd-1", Harness: "claude-code",
-		Placement: string(sandbox.Direct), Node: e.id,
+		Placement: string(sandbox.Direct), Node: node,
 	}, sandbox.Fence{}); err != nil {
 		t.Fatalf("AttachSandbox: %v", err)
 	}
@@ -367,7 +454,8 @@ func (r *drainRig) seedRun(t *testing.T, e *Engine, turnID string) {
 	if err != nil {
 		t.Fatalf("Encode: %v", err)
 	}
-	if suspended, err := store.MarkSuspended(ctx, turnID, sandbox.Suspension{State: blob, Iteration: 1}); err != nil || !suspended {
+	if suspended, err := store.MarkSuspended(ctx, turnID, sandbox.Suspension{Launch: sandboxtest.JobOf(t, store, turnID),
+		State: blob, Iteration: 1}); err != nil || !suspended {
 		t.Fatalf("MarkSuspended = (%v, %v), want the run open to the poll", suspended, err)
 	}
 }
@@ -855,6 +943,79 @@ func TestADrainWaitsForAResumeAdmittedBeforeIt(t *testing.T) {
 	case <-drained:
 	case <-time.After(30 * time.Second):
 		t.Fatal("the drain never completed once the resume ended")
+	}
+}
+
+// A DRAIN WAITS FOR NO OTHER NODE'S READ OF A BOX, AND GIVES THE CLAIM BACK
+// BEFORE THE SEAT. A collection that waits on another node's host holds a slot, so
+// the drain would wait out the read's whole budget, over an hour. Its claim is back
+// before its slot is, and the seat goes after the last slot
+// ([TestADrainWaitsForAResumeAdmittedBeforeIt]), so the next holder finds a run it
+// may claim.
+//
+// Mutations, each red: say nothing of the drain to the coordinator; give the slot
+// back before the claim.
+func TestADrainGivesBackAClaimThatWaitsOnAnotherNodesHost(t *testing.T) {
+	t.Parallel()
+	r := newDrainRig(t)
+	var e *Engine
+	atRelease := make(chan sandbox.PendingRun, 8)
+	r.gate = func(next sandbox.TurnGate) sandbox.TurnGate {
+		return func(ctx context.Context, handle, conversation string, route sandbox.ResumeRoute) (context.Context, func(), error) {
+			turn, release, err := next(ctx, handle, conversation, route)
+			if err != nil {
+				return turn, release, err
+			}
+			return turn, sync.OnceFunc(func() { atRelease <- r.run(t, e, "t1"); release() }), nil
+		}
+	}
+	e = r.start(t)
+	r.seedRunOn(t, e, "t1", "node-z")
+	asked, end := make(chan struct{}, 8), make(chan struct{})
+	stop, err := e.backends.Queue.Serve(t.Context(), boxReadSubject("node-z"), queue.ConcurrentAnswers,
+		func(context.Context, []byte) ([]byte, error) {
+			asked <- struct{}{}
+			<-end
+			return nil, errors.New("this host answers nothing")
+		})
+	if err != nil {
+		t.Fatalf("serve node-z's reads: %v", err)
+	}
+	t.Cleanup(func() { close(end); _ = stop(context.Background()) })
+	run := r.run(t, e, "t1")
+	agentID, _ := org.DeriveAgentID("Nimbus", "swe")
+	if err := e.backends.Queue.Publish(t.Context(), topics.AgentControl(agentID), events.New(types.ExecutorFinished{
+		Agent: run.AgentID, AgentHandle: "swe", RoleName: run.Role, TurnID: "t1", LaunchID: run.LaunchID,
+		SandboxID: run.SandboxID, Harness: run.Harness}, events.TraceContext{})); err != nil {
+		t.Fatalf("announce the completion: %v", err)
+	}
+	select {
+	case <-asked:
+	case <-time.After(30 * time.Second): //fixedwait:liveness
+		t.Fatal("node-z was never asked for its box")
+	}
+	if got := r.run(t, e, "t1"); got.Status != sandbox.StatusResumed {
+		t.Fatalf("the run is %s while its box is asked for, want it claimed", got.Status)
+	}
+
+	drained := make(chan struct{})
+	go func() { e.Drain(context.Background()); close(drained) }()
+	select {
+	case <-drained:
+	case <-time.After(30 * time.Second): //fixedwait:liveness
+		t.Fatal("the drain waits for another node's read")
+	}
+	select {
+	case got := <-atRelease:
+		if got.Status != sandbox.StatusRunning || got.Launch.CollectFailures != 0 {
+			t.Errorf("as its slot was given back the run was %s with %d failed collections, want it unclaimed and "+
+				"uncounted", got.Status, got.Launch.CollectFailures)
+		}
+	default:
+		t.Error("the drain ended with the collection's slot still held")
+	}
+	if held := e.node.Host().Held(); len(held) != 0 {
+		t.Errorf("the drained node still holds %v", held)
 	}
 }
 

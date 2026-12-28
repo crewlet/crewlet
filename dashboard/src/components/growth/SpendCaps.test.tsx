@@ -17,7 +17,9 @@ import { engineJson } from "~/test/engineAnswer.ts";
 import { afterMicrotasks, settled } from "~/test/settle.ts";
 import { ADMIN_VIEWER } from "~/test/viewer.ts";
 import type { GrowthSpend } from "~/contract/growth.ts";
+import type { CapAccount } from "./caps.ts";
 import { SpendCaps, SpendCapsSection } from "./SpendCaps.tsx";
+import { capWords } from "./words.ts";
 
 const save = vi.hoisted(() => vi.fn());
 const read = vi.hoisted(() => vi.fn());
@@ -60,9 +62,21 @@ function framed(node: ReactNode) {
   );
 }
 
-async function mount(spend: GrowthSpend = SPEND, accounts = ACCOUNTS, onSaved = () => {}) {
+const GOOGLE = capWords("google_ads", "Google Ads");
+
+async function mount(
+  spend: GrowthSpend = SPEND,
+  accounts: CapAccount[] = ACCOUNTS,
+  onSaved = () => {},
+) {
   const view = framed(
-    <SpendCaps kind="google_ads" spend={spend} accounts={accounts} onSaved={onSaved} />,
+    <SpendCaps
+      kind="google_ads"
+      words={GOOGLE}
+      spend={spend}
+      accounts={accounts}
+      onSaved={onSaved}
+    />,
   );
   await settled();
   return view;
@@ -116,7 +130,7 @@ test("the section reads the document again after the wait the engine named", asy
     }),
   );
   vi.useFakeTimers();
-  framed(<SpendCapsSection kind="google_ads" accounts={ACCOUNTS} />);
+  framed(<SpendCapsSection kind="google_ads" words={GOOGLE} accounts={ACCOUNTS} />);
   await afterMicrotasks();
   expect(screen.getByText("Reading the caps.")).toBeTruthy();
   await act(() => vi.advanceTimersByTimeAsync(2_000));
@@ -156,7 +170,7 @@ test("a raise is checked by the engine, then saved as the document stores it", a
     },
   });
   expect(etag).toBe('"rev"');
-  expect(summary).toMatch(/^Set the spending caps of /);
+  expect(summary).toBe("Set the spending caps of Google Ads");
 });
 
 test("a new account takes its currency from the vendor, and half a pair cannot be saved", async () => {
@@ -270,4 +284,105 @@ test("caps the account's currency does not match, or with no currency, are flagg
   // A cap that cannot be drawn as money is never drawn as a bare number.
   expect(screen.queryByText("500")).toBeNull();
   expect(screen.getAllByText(/not readable as an amount/)).toHaveLength(2);
+});
+
+const DESK_ADS = {
+  product: "Acme Desk (desk_eu)",
+  note: "Acme Desk may spend more than a daily budget on a single day.",
+  account: {
+    label: "Ad account",
+    hint: [{ text: "The number after " }, { ui: ["act_"] }],
+    example: "act_1234567890",
+  },
+};
+
+// AN INSTALLED APP'S CAPS ARE SAID IN ITS WORDS and stored under its connection, whatever that
+// is called. Mutation: name the product by its kind, or the account "Account ID", and this is red.
+test("an installed app's caps are drawn in its own words and saved under its connection", async () => {
+  read.mockResolvedValue({
+    kind: "document",
+    document: { integrations: { desk_eu: { module: "desk" } } },
+    etag: '"rev"',
+  });
+  framed(
+    <SpendCaps
+      kind="desk_eu"
+      words={DESK_ADS}
+      spend={{}}
+      accounts={[]}
+      unlisted="Acme Desk did not list its accounts just now."
+      onSaved={() => {}}
+    />,
+  );
+  await settled();
+  expect(
+    screen.getByText(
+      "No account has spending caps, so agents cannot ask to spend on Acme Desk (desk_eu).",
+    ),
+  ).toBeTruthy();
+  expect(screen.getByText(/^Caps limit the budgets agents may set\. Acme Desk may/)).toBeTruthy();
+  expect(
+    screen.getByText(
+      "Acme Desk did not list its accounts just now. You can still type an account.",
+    ),
+  ).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Set spending caps" }));
+  const dialog = await screen.findByRole("dialog", {
+    name: "Spending caps for Acme Desk (desk_eu)",
+  });
+  fireEvent.click(within(dialog).getByRole("button", { name: "Another account" }));
+  const account = within(dialog).getByRole("textbox", { name: "Ad account" });
+  expect(account.getAttribute("placeholder")).toBe("act_1234567890");
+  expect(dialog.textContent).toContain("The number after act_");
+  const type = (name: RegExp | string, value: string) =>
+    fireEvent.change(within(dialog).getByRole("textbox", { name }), { target: { value } });
+  type("Ad account", "act_7");
+  type("Currency", "eur");
+  type(/Per change/, "50");
+  type(/Daily/, "500");
+  fireEvent.click(within(dialog).getByRole("button", { name: "Save caps" }));
+  await waitFor(() => expect(save).toHaveBeenCalled());
+  const [patch, , summary] = save.mock.calls[0]!;
+  expect(patch).toEqual({
+    integrations: {
+      desk_eu: {
+        spend: {
+          accounts: [{ account: "act_7", currency: "EUR", per_change: "50.00", daily: "500.00" }],
+        },
+      },
+    },
+  });
+  expect(summary).toBe("Set the spending caps of Acme Desk (desk_eu)");
+});
+
+// AN AGENCY HAS HUNDREDS OF ACCOUNTS, which are found by name or ID and not a button each.
+// Mutation: draw a button for every account, or leave the ID out of the search, and this is red.
+test("many accounts are searched, and each one found gets its row", async () => {
+  const many = Array.from({ length: 40 }, (_, n) => ({
+    id: `act_${n}`,
+    name: n === 39 ? "" : `Client ${n}`,
+    currency: "EUR",
+  }));
+  await mount({}, many);
+  fireEvent.click(screen.getByRole("button", { name: "Set spending caps" }));
+  const dialog = await screen.findByRole("dialog");
+  expect(within(dialog).queryByRole("button", { name: "Client 7" })).toBeNull();
+  const find = within(dialog).getByRole("combobox", { name: "Find an account" });
+  const options = () =>
+    within(dialog)
+      .queryAllByRole("option")
+      .map((o) => o.textContent);
+  expect(options()).toHaveLength(40);
+  fireEvent.change(find, { target: { value: "client 38" } });
+  expect(options()).toEqual([expect.stringContaining("Client 38")]);
+  fireEvent.click(within(dialog).getByRole("option"));
+  expect(within(dialog).getByRole("heading", { name: "Client 38 (act_38)" })).toBeTruthy();
+
+  fireEvent.change(find, { target: { value: "ACT_39" } });
+  fireEvent.click(within(dialog).getByRole("option"));
+  expect(within(dialog).getByRole("heading", { name: "act_39" })).toBeTruthy();
+  // WHAT HAS A ROW IS NOT FOUND AGAIN, and what nobody has is said.
+  fireEvent.change(find, { target: { value: "act_39" } });
+  expect(options()).toEqual([]);
+  expect(dialog.textContent).toContain("No account matches “act_39”.");
 });

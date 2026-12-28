@@ -155,8 +155,9 @@
 // verb of every family is held to the apps whoever woke the turn uses (ADR-0109).
 // The ceiling is composed in ONE place for every family ([ceilingOf]): the
 // seat's own voice among a turn's senders is no stranger's, and any other sender
-// with no known requester is. A requester this node cannot compose is
-// undecidable, never a turn nobody woke. A read-only builtin is told its turn as
+// with no known requester is, but for an outsider who wrote an email, whom the
+// turn's carrier names and who bounds nothing. A requester this node cannot compose
+// is undecidable, never a turn nobody woke. A read-only builtin is told its turn as
 // a tools.TurnBound, never made seat-scoped. A seat's decision no gate bound is
 // REFUSED as undecidable, the closed end; only the offering question ([Admits],
 // [Withheld]) decides outside any turn, and says so with [OutsideAnyTurn].
@@ -169,6 +170,12 @@
 // node cannot compose refuses the call unavailable ([unattributed]), and the
 // stores refuse an agent's actor that states nothing, so a new site cannot forget
 // it. An engine write made as a seat outside any turn says so ([types.ForNobody]).
+//
+// IN A TURN THAT ASKS NOBODY, one an email started or any for an outsider
+// ([turnctx.Turn.AsksNobody]), a tool that would put a question to a person refuses
+// it at once ([nobodyAsked]), and words that ask go only where agents alone are
+// asked ([wordsAskAPerson]). A test walks the registry, so a tool that takes a
+// question and has no case there fails it.
 //
 // # One operation rule for every family
 //
@@ -357,18 +364,10 @@ func (t *lookupColleague) Description() string { return t.DescriptionAmong(nil) 
 // DescriptionAmong is the tool for a reader offered the tools named in offered:
 // call_meet named where the reader holds it (ADR-0214).
 func (t *lookupColleague) DescriptionAmong(offered []string) string {
-	return "Look up a colleague — AI agent or human teammate — by any " +
-		"identifier: handle, name, title (what the seat does, e.g. " +
-		"'software engineer'), Slack user ID, Jira/Confluence account ID, " +
-		"GitHub or GitLab username. Returns the canonical handle, the " +
-		"title, the seat kind (agent | human), and every known " +
-		"cross-platform identity; human results add what they own and how " +
-		"to reach them (a mention and an asynchronous reply" + ifOffered(offered, CallMeetTool, " — never "+
-		CallMeetTool+", which calls agents only") + "). Matching is " +
-		"case-insensitive and falls back to partial and fuzzy matching, so " +
-		"'ceo' finds the seat 'Agent CEO'; when more than one colleague " +
-		"matches, the candidate list is returned instead of a guess. Use " +
-		"this before " + ifOffered(offered, CallMeetTool, CallMeetTool+" or before ") + "@mentioning anyone."
+	return "Find a colleague, agent or human, by any identifier: a handle, a name, a title such as " +
+		"'software engineer', or an account on a connected platform. Returns their handle, which " +
+		"you @-mention" + ifOffered(offered, CallMeetTool, " or, for an agent, call with "+CallMeetTool) +
+		", what they do and how to reach them. More than one match returns them all."
 }
 
 func (t *lookupColleague) Parameters() map[string]any {
@@ -376,9 +375,8 @@ func (t *lookupColleague) Parameters() map[string]any {
 		"type": "object",
 		"properties": map[string]any{
 			"query": map[string]any{
-				"type": "string",
-				"description": "Any colleague identifier: handle, name or title " +
-					"(or part of one), or an id on any connected platform",
+				"type":        "string",
+				"description": "Any identifier, or part of one.",
 			},
 		},
 		"required": []any{"query"},
@@ -457,7 +455,6 @@ func Corpus(o *org.Organization, lookup org.EnvLookup, withheld func(handle stri
 	for role := range o.AllRoles() {
 		seat := colleague.Seat{
 			Handle: role.Handle(), Name: role.Name, Title: role.Title, Kind: string(role.Kind),
-			External: map[string]string{},
 		}
 		if seat.Kind == "" {
 			seat.Kind = string(org.KindAgent)
@@ -468,11 +465,9 @@ func Corpus(o *org.Organization, lookup org.EnvLookup, withheld func(handle stri
 			continue
 		}
 		for _, id := range role.Contact.ResolvedIdentities(lookup) {
-			// Every transport here is a place a message can be sent: this
-			// map is both the exact-id index and what describe renders.
-			// Keyed by transport, so an exact-id query matches whichever
-			// platform the id came from.
-			seat.External[string(id.Transport)] = id.ExternalID
+			// Both the exact-id index and what describe renders.
+			seat.External = append(seat.External,
+				colleague.Account{At: string(id.Transport), ID: id.ExternalID, Mention: id.Mention})
 		}
 		out = append(out, seat)
 	}
@@ -490,9 +485,10 @@ func describe(s colleague.Seat, notAMeet string) string {
 		fmt.Fprintf(&b, "  title: %s\n", s.Title)
 	}
 	fmt.Fprintf(&b, "  kind: %s\n", s.Kind)
-	if len(s.External) > 0 {
-		for _, transport := range sortedKeys(s.External) {
-			fmt.Fprintf(&b, "  %s: %s\n", transport, s.External[transport])
+	for _, account := range s.External {
+		fmt.Fprintf(&b, "  %s: %s\n", account.At, account.ID)
+		if account.Mention != "" {
+			fmt.Fprintf(&b, "  to mention them on %s, write: %s\n", account.At, account.Mention)
 		}
 	}
 	switch {

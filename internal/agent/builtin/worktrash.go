@@ -72,13 +72,8 @@ var _ tools.SeatCallable = (*removeWorkItem)(nil)
 func (t *removeWorkItem) Name() string { return worklet.RemoveWorkItemTool }
 
 func (t *removeWorkItem) Description() string {
-	return "Put a work item in the trash. It disappears from every list and " +
-		"board, its history is untouched, and it can be restored at any age " +
-		"with " + worklet.RestoreWorkItemTool + " — there is no window. Nothing is destroyed: " +
-		"that is `crewlet worklet purge`, which has no inverse. Pass " +
-		"`subtree: true` to take its children with it; left behind, each " +
-		"stays on every list and board it is on, as the root of what is " +
-		"left, until this item comes back."
+	return "Put a work item in the trash: out of every list and board, its history kept. " +
+		worklet.RestoreWorkItemTool + " brings it back at any age."
 }
 
 func (t *removeWorkItem) Parameters() map[string]any {
@@ -87,14 +82,11 @@ func (t *removeWorkItem) Parameters() map[string]any {
 		"properties": map[string]any{
 			"item": map[string]any{
 				"type":        "string",
-				"description": "The item to put in the trash. " + itemRef,
+				"description": itemRef,
 			},
 			"subtree": map[string]any{
-				"type": "boolean",
-				"description": "Remove its descendants with it. Each one's " +
-					"tombstone names this item, so restoring it brings back " +
-					"exactly what this removal took and nothing that was " +
-					"already in the trash.",
+				"type":        "boolean",
+				"description": "Its subtasks too; otherwise each stays where it is.",
 			},
 		},
 		"required": []any{"item"},
@@ -207,11 +199,8 @@ var _ tools.SeatCallable = (*restoreWorkItem)(nil)
 func (t *restoreWorkItem) Name() string { return worklet.RestoreWorkItemTool }
 
 func (t *restoreWorkItem) Description() string {
-	return "Take a work item out of the trash, at any age — one commit, no " +
-		"window and no rebuild. Anything removed by the same gesture comes " +
-		"back with it; anything that was already in the trash for its own " +
-		"reasons stays there. List the trash with " + ListWorkItemsTool + " and " +
-		"`removed: true`."
+	return "Take a work item out of the trash, with everything the same gesture removed. List the trash with " +
+		ListWorkItemsTool + " and `removed: true`."
 }
 
 func (t *restoreWorkItem) Parameters() map[string]any {
@@ -220,7 +209,7 @@ func (t *restoreWorkItem) Parameters() map[string]any {
 		"properties": map[string]any{
 			"item": map[string]any{
 				"type":        "string",
-				"description": "The item to take out of the trash. " + itemRef,
+				"description": itemRef,
 			},
 		},
 		"required": []any{"item"},

@@ -18,7 +18,7 @@ function req(over: Partial<SetupRequirement>): SetupRequirement {
     field: "f",
     label: "F",
     kind: "text",
-    config_path: "integrations.github.f",
+    config_path: "integrations.slack.f",
     required: false,
     present: true,
     ...over,
@@ -31,9 +31,9 @@ test("a choice reads in words and an identifier in monospace", () => {
   const tool = {
     sections: [
       {
-        name: "GitHub",
+        name: "Slack",
         tool: {
-          key: "github",
+          key: "slack",
           configured: true,
           enabled: true,
           satisfied: true,
@@ -62,10 +62,10 @@ test("a choice reads in words and an identifier in monospace", () => {
   ).not.toContain("mono");
 });
 
-/** App Store Connect as listed: the hidden toggle, and per connection its team's Issuer ID. */
-function appStore(connections: string[]): SetupToolState {
+/** Apple Ads as listed: the hidden toggle, and per connection its API user's client ID. */
+function appleAds(connections: string[]): SetupToolState {
   return {
-    key: "app_store_connect",
+    key: "apple_ads",
     configured: false,
     enabled: true,
     satisfied: false,
@@ -74,36 +74,36 @@ function appStore(connections: string[]): SetupToolState {
     requirements: [
       req({
         field: "enabled",
-        label: "Connect App Store Connect",
+        label: "Connect Apple Ads",
         kind: "toggle",
         hidden: true,
         required: true,
         present: false,
         default: "true",
-        config_path: "integrations.app_store_connect.enabled",
+        config_path: "integrations.apple_ads.enabled",
       }),
       ...connections.map((id) =>
         req({
-          field: `${id}_issuer_id`,
-          label: "Issuer ID",
+          field: `${id}_client_id`,
+          label: "Client ID",
           kind: "id",
           connect: true,
           required: true,
           present: false,
-          config_path: `integrations.app_store_connect.connections.${id}.issuer_id`,
+          config_path: `integrations.apple_ads.connections.${id}.client_id`,
         }),
       ),
     ],
   };
 }
 
-function appStoreTool(state: SetupToolState): Tool {
+function appleAdsTool(state: SetupToolState): Tool {
   return deriveTool(
-    CATALOG.find((e) => e.key === "app_store_connect")!,
+    CATALOG.find((e) => e.key === "apple_ads")!,
     {
       rows: new Map(),
       rollups: undefined,
-      setup: new Map([["app_store_connect", state]]),
+      setup: new Map([["apple_ads", state]]),
       guarded: false,
       trafficKnown: true,
       seatOf: () => undefined,
@@ -114,13 +114,13 @@ function appStoreTool(state: SetupToolState): Tool {
 
 // NO QUESTION IS SAID TWICE in Have ready, however many connections the
 // company names, and a hidden field is never one to have ready. Mutation: list
-// each connection's fields one by one, and Have ready reads Issuer ID twice.
+// each connection's fields one by one, and Have ready reads Client ID twice.
 test("Have ready says each question once, however many connections ask it", () => {
   for (const connections of [["main"], ["main", "eu"]]) {
-    render(<BeforeYouStart tool={appStoreTool(appStore(connections))} />);
+    render(<BeforeYouStart tool={appleAdsTool(appleAds(connections))} />);
     const ready = screen.getByRole("region", { name: "What you need" });
     const items = within(ready).getAllByRole("listitem");
-    expect(items.map((li) => li.textContent)).toEqual(["Issuer ID"]);
+    expect(items.map((li) => li.textContent)).toEqual(["Client ID"]);
     cleanup();
   }
 });

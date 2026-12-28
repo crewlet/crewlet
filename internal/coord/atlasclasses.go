@@ -78,6 +78,13 @@ func AtlasCodeScanKey(host, repo string) string {
 // AtlasCodeScanFilter selects the standing of every repository of host.
 func AtlasCodeScanFilter(host string) string { return DocumentFilter(AtlasCodeRepoClass, host) }
 
+// AtlasCodeHostFilter selects every host's own standing.
+func AtlasCodeHostFilter() string { return DocumentFilter(AtlasCodeHostClass) }
+
+// AtlasCodeHostOf recovers the host whose own standing a key is, reporting false for any
+// other key and one this grammar did not write.
+func AtlasCodeHostOf(key string) (string, bool) { return AtlasSourceOf(key, AtlasCodeHostClass) }
+
 // AtlasCodeRepoOf recovers the repository a key of host's repositories names,
 // reporting false for any other key and one this grammar did not write.
 func AtlasCodeRepoOf(key, host string) (string, bool) {

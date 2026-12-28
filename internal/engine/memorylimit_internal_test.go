@@ -64,13 +64,12 @@ func runtimeOverhead() int64 {
 // at its default transfers (defaultTransfers): Gitlet keeps the runtime's share,
 // the page cache and the read lane from its background work, its serving share
 // giving way for the budget's floor; the limit takes out the page cache, the
-// read lane, git's transfers, that budget and a seats node's rebuilds, so it
-// holds the executor's pools with the heap's room and the runtime's overhead.
+// read lane, git's transfers, that budget, a seats node's rebuilds and the
+// engine's parent process, so it holds the executor's pools with the heap's room
+// and the runtime's overhead.
 //
-// Mutations, each red: drop the read lane, the page cache or the tenth from
-// what Gitlet keeps, or the read lane, the page cache or the rebuilds from what
-// the limit takes out; size the limit by the node's whole memory; boot a shape
-// at the fixture's transfers instead of its default ones.
+// Mutations, each red: drop a line from what Gitlet keeps or the limit takes out;
+// size the limit by the whole memory; boot a shape at the fixture's transfers.
 func TestAGitletNodesReserveAndLimitKeepTheSameLines(t *testing.T) {
 	t.Parallel()
 	every, withoutSeats := []string(nil), []string{"data", "gitlet", "ingress", "workers"}
@@ -87,6 +86,7 @@ func TestAGitletNodesReserveAndLimitKeepTheSameLines(t *testing.T) {
 			var l limitsSet
 			e := bootSizedCodeNode(t, shape.roles, shape.memory, l.option, func(o *Options) {
 				o.Bootstrap.Gitlet.MaxProcesses, o.Bootstrap.Gitlet.MaxTransfers = shape.cores, lane
+				o.HasParent = true // as the page's nodes run
 			})
 			n := e.native.Load()
 			if n == nil || n.gitCache == nil {
@@ -106,10 +106,13 @@ func TestAGitletNodesReserveAndLimitKeepTheSameLines(t *testing.T) {
 				t.Errorf("the background budget is %d, want %d: the memory less every line (%+v), the transfers "+
 					"and the serving share, given way for the floor", budget, want, lines)
 			}
-			limit := (shape.memory - transfers - budget - lines.PageCache - lines.ReadLane - lines.Rebuild) / 10 * 9
-			if got := l.seen(); !slices.Equal(got, []int64{limit}) || (shape.roles == nil) != (lines.Rebuild > 0) {
+			limit := (shape.memory - transfers - budget - lines.PageCache - lines.ReadLane - lines.Rebuild -
+				lines.Parent) / 10 * 9
+			if got := l.seen(); !slices.Equal(got, []int64{limit}) || (shape.roles == nil) != (lines.Rebuild > 0) ||
+				lines.Parent == 0 {
 				t.Errorf("the node set limits %v, want [%d]: nine tenths of the memory less the transfers, the "+
-					"budget, the page cache, the read lane and its stores' rebuilds (%d)", got, limit, lines.Rebuild)
+					"budget, the page cache, the read lane, its stores' rebuilds (%d) and its engine's parent (%d)",
+					got, limit, lines.Rebuild, lines.Parent)
 			}
 			pools := nodeshape.Work(boot.Profile("node-a"), &boot).MemoryPools(shape.memory)
 			if overhead := runtimeOverhead(); limit < pools+overhead {

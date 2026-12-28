@@ -31,10 +31,10 @@ func atlasEntry(id, kind, key, name, state string, facts, relations, sources []a
 			"facts": facts, "relations": relations, "sources": sources}}
 }
 
-// person and github are the two sources the atlas entries cite.
+// byPerson and byCloud are the two sources the atlas entries cite.
 var (
 	byPerson = map[string]any{"kind": "person", "name": "pm"}
-	byGitHub = map[string]any{"kind": "integration", "name": "github"}
+	byCloud  = map[string]any{"kind": "integration", "name": "google_cloud"}
 )
 
 // World is a small company as the routes a write's preview reads answer it,
@@ -87,14 +87,14 @@ func World() map[string]any {
 		"/atlas/" + AtlasServiceID: atlasEntry(AtlasServiceID, "service", "checkout-api", "Checkout API",
 			"confirmed", []any{
 				map[string]any{"fact": "name", "value": map[string]any{"type": "label", "text": "Checkout API"},
-					"source": byGitHub, "word": "confirmed", "standing": "settled"},
+					"source": byCloud, "word": "confirmed", "standing": "settled"},
 				map[string]any{"fact": "environment", "value": map[string]any{"type": "word", "text": "production"},
 					"source": byPerson, "word": "confirmed", "standing": "settled"}},
 			[]any{map[string]any{"relation": "runs_on", "to": AtlasHostID, "source": byPerson,
 				"word": "confirmed", "standing": "settled"},
 				map[string]any{"relation": "owned_by", "external": "seat", "name": "pm", "source": byPerson,
 					"word": "confirmed", "standing": "settled"}},
-			[]any{byGitHub, byPerson}),
+			[]any{byCloud, byPerson}),
 		"/atlas/" + AtlasTwinID: atlasEntry(AtlasTwinID, "service", "checkout", "checkout", "retired",
 			[]any{}, []any{}, []any{byPerson}),
 		"/atlas/" + AtlasHostID: atlasEntry(AtlasHostID, "host", "addr/web-2.acme.example", "web-2",
@@ -137,16 +137,16 @@ func World() map[string]any {
 					"needs": "google_cloud", "connected": true, "done": true},
 				map[string]any{"id": "turn-google-play-on", "title": "Turn Google Play on", "where": "Crewlet", "asks": []any{"enabled"},
 					"text": []any{map[string]any{"text": "Press Connect here."}}, "done": false}}}),
-		// DATADOG'S AGENTS TAB: the QA engineer off, and the roles the
-		// organization lists, under the company revision's tag.
-		"/setup/integrations/datadog/access": Entity(`"rev-4"`, map[string]any{
-			"kind": "datadog", "revision": "rev-4", "syncing": false,
-			"options": []any{map[string]any{"lane": "datadog", "live": true, "levels": []any{
-				map[string]any{"id": "role-ro", "name": "Datadog Read Only Role"},
-				map[string]any{"id": "role-admin", "name": "Datadog Admin Role",
+		// AN INSTALLED APP'S AGENTS TAB: the QA engineer off, and the roles it
+		// offers, under the company revision's tag.
+		"/setup/integrations/hub/access": Entity(`"rev-4"`, map[string]any{
+			"kind": "hub", "name": "Hub", "revision": "rev-4", "syncing": false,
+			"options": []any{map[string]any{"lane": "hub", "live": true, "levelled": true, "levels": []any{
+				map[string]any{"id": "20", "name": "Reporter"},
+				map[string]any{"id": "40", "name": "Maintainer",
 					"administers": true}}}},
 			"seats": []any{map[string]any{"handle": "qa", "name": "QA Engineer",
-				"lanes": map[string]any{"datadog": map[string]any{
+				"lanes": map[string]any{"hub": map[string]any{
 					"desired": map[string]any{"enabled": false}, "observed": map[string]any{
 						"exists": false, "enabled": false}, "plan": []any{}, "tool": "off"}}}}}),
 	}
@@ -205,6 +205,7 @@ var ProposalArgs = map[string]map[string]any{
 	"post_chat_message":         {"channel": RecordID, "body": "Ship it on Friday."},
 	"reply_in_chat_thread":      {"channel": RecordID, "reply_to": RecordID, "body": "Agreed."},
 	"send_direct_message":       {"to": []any{"ada"}, "body": "Can you review the plan?"},
+	"hand_over_chat":            {"to": "engineer", "body": "Find out why checkout is slow."},
 	"edit_chat_message":         {"channel": RecordID, "message_id": RecordID, "body": "The new words."},
 	"delete_chat_message":       {"channel": RecordID, "message_id": RecordID},
 	"update_chat_room":          {"channel": RecordID, "topic": "Monday's release"},
@@ -215,8 +216,8 @@ var ProposalArgs = map[string]map[string]any{
 		"removes": []any{"ada"}},
 	"leave_chat_room":  {"channel": RecordID},
 	"set_token_budget": {"seat": "qa", "window": "day", "tokens": float64(1500000)},
-	"set_seat_access": {"handle": "qa", "integration": "datadog", "enabled": true,
-		"access": "Datadog Read Only Role"},
+	"set_seat_access": {"handle": "qa", "integration": "hub", "enabled": true,
+		"access": "Reporter"},
 	"do_setup_step":          {"integration": "google_play", "step": "enabled"},
 	"add_atlas_entry":        {"kind": "service", "key": "billing", "name": "Billing"},
 	"correct_atlas_fact":     {"atlas_entry": AtlasServiceID, "fact": "environment", "value": "staging"},

@@ -194,18 +194,19 @@ func ConsumedJobs(logs map[string]func(ctx context.Context) (int64, error)) []Jo
 // engine's word to every seat in it, its row) is the engine's, and this
 // package only schedules it.
 type Meets interface {
-	// SweepIdle closes every open meet whose last message came before
+	// Sweep closes every open meet whose last message came before
 	// cutoff and in which no seat's run is still working, telling each seat
-	// in it, and reports how many it closed.
-	SweepIdle(ctx context.Context, cutoff time.Time) (int, error)
+	// in it, sends every word a meet still owes a seat, and reports how many
+	// it closed.
+	Sweep(ctx context.Context, cutoff time.Time) (int, error)
 
 	// Purge deletes the meets closed before cutoff.
 	Purge(ctx context.Context, cutoff time.Time) (int64, error)
 }
 
 // MeetJobs is the sweep for the meets between seats: close what has gone
-// quiet, then delete what has been closed long enough, at the meet's own
-// figures ([meet.IdleClose], [meet.Retention]).
+// quiet and send the words still owed, then delete what has been closed long
+// enough, at the meet's own figures ([meet.IdleClose], [meet.Retention]).
 //
 // TWO jobs: closing is a state change, deleting is garbage collection, and a
 // meet closed this tick is kept for its retention to be read. A shared record
@@ -221,7 +222,7 @@ func MeetJobs(m Meets) []Job {
 		{
 			Name: "meets_idle", Scope: Fleet, Horizon: Fixed(meet.IdleClose),
 			Run: func(ctx context.Context, _, cutoff time.Time) (int64, error) {
-				closed, err := m.SweepIdle(ctx, cutoff)
+				closed, err := m.Sweep(ctx, cutoff)
 				return int64(closed), err
 			},
 		},

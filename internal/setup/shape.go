@@ -1,6 +1,7 @@
 package setup
 
 import (
+	"encoding/pem"
 	"fmt"
 	"net/url"
 	"regexp"
@@ -9,33 +10,27 @@ import (
 	"sync"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/clientca"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/es256"
-	"github.com/crewlet/crewlet/internal/whsec"
 	"github.com/crewlet/crewlet/internal/words"
 )
 
 // Shape is what a value has to look like, minted or pasted.
 //
-// ONE FIELD NEEDS ONE, and that is why this exists rather than every mint
-// being the same random token: GitLab's signing secret is `whsec_` and base64
-// over exactly 32 bytes, and a value of any other shape cannot be the HMAC
-// key for a delivery it will then refuse. Every other mintable field here is a
-// shared token the third-party app compares verbatim, and takes any string.
+// A FIELD THE APP TAKES IN EXACTLY ONE FORM NEEDS ONE, and that is why this
+// exists rather than every mint being the same random token. Most mintable
+// fields are a shared token that the third-party app compares verbatim, and
+// take any string.
 type Shape string
 
 const (
 	// ShapeToken is a shared secret compared verbatim, which is the
-	// default and every mintable field but one.
+	// default.
 	ShapeToken Shape = ""
 
-	// ShapeSigningKey is the Standard Webhooks signing secret: `whsec_`
-	// followed by standard base64 over a 32-byte key, with the DECODED
-	// bytes as the HMAC key. See [whsec].
-	ShapeSigningKey Shape = "signing_key"
-
 	// ShapeOpaqueToken is a vendor-issued token of letters, digits, hyphens
-	// and underscores alone, such as a Cloudflare API token: a pasted value
+	// and underscores alone, such as a Meta app secret: a pasted value
 	// holding any other character is not one the vendor issued.
 	ShapeOpaqueToken Shape = "opaque_token"
 
@@ -45,7 +40,7 @@ const (
 	ShapeES256Key Shape = "es256_key"
 	// ShapeCertificateAuthority is a certificate authority the engine signs
 	// short-lived client certificates with: a P-256 key, then its
-	// self-signed certificate, both PEM ([GenerateCertificateAuthority]).
+	// self-signed certificate, both PEM ([clientca.New]).
 	// Only ever minted, never pasted.
 	ShapeCertificateAuthority Shape = "certificate_authority"
 
@@ -62,15 +57,6 @@ const (
 	// ShapeGoogleProvider is a workload identity provider's full resource
 	// name, as config holds it.
 	ShapeGoogleProvider Shape = "google_workload_provider"
-
-	// ShapeUUID is a vendor identifier or secret written as a UUID, such as
-	// a Scaleway Organization ID or secret key: 32 hexadecimal digits in
-	// groups of 8, 4, 4, 4 and 12, joined by hyphens.
-	ShapeUUID Shape = "uuid"
-
-	// ShapeScalewayAccessKey is a Scaleway API key's access key: SCW
-	// followed by 17 capital letters or digits.
-	ShapeScalewayAccessKey Shape = "scaleway_access_key"
 
 	// ShapeMetaToken is a Meta access token, a system user's as Business
 	// Settings generates it: EAA and letters and digits, issued by Meta and
@@ -89,19 +75,32 @@ const (
 	// ShapePlayConsoleApp is an app's package name, then its Play Console
 	// address; only the address's two numbers are kept ([Shape.Value]).
 	ShapePlayConsoleApp Shape = "play_console_app"
+
+	// ShapeLines is several values, one a line, which the document holds as a
+	// list ([Lines]).
+	ShapeLines Shape = "lines"
+
+	// ShapePEM is a key file a vendor hands out, of any kind PEM holds, pasted
+	// whole.
+	ShapePEM Shape = "pem"
 )
+
+// Lines is the values a [ShapeLines] box holds: one a line, an empty line none.
+func Lines(value string) []string {
+	out := []string{}
+	for line := range strings.Lines(value) {
+		if line = strings.TrimSpace(line); line != "" {
+			out = append(out, line)
+		}
+	}
+	return out
+}
 
 // The patterns the identifier shapes hold a value to.
 // Compiled at first use, not at init: Gitlet's push hook is this
 // binary, and pays every package's init (cmd/crewlet's hookinit_test.go);
 // their bounded repeats compile to programs holding every count, about 25 KB.
 var (
-	uuidShape = sync.OnceValue(func() *regexp.Regexp {
-		return regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
-	})
-	scalewayAccessKeyShape = sync.OnceValue(func() *regexp.Regexp {
-		return regexp.MustCompile(`^SCW[A-Z0-9]{17}$`)
-	})
 	consoleNumber  = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^[0-9]{1,25}$`) })
 	metaTokenShape = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^EAA[A-Za-z0-9]{30,}$`) })
 )
@@ -110,7 +109,7 @@ var (
 // judges whole ([Shape.Problem]) in place of a credential's one-line rule.
 func (s Shape) Multiline() bool {
 	return s == ShapeES256Key || s == ShapeCertificateAuthority || s == ShapeSSHCertificateAuthority ||
-		s == ShapeAppleAdsKey
+		s == ShapeAppleAdsKey || s == ShapeLines || s == ShapePEM
 }
 
 // Accept is the file types a pasted value of this shape comes in, as a file
@@ -119,6 +118,8 @@ func (s Shape) Accept() string {
 	switch s {
 	case ShapeAppleAdsKey, ShapeES256Key:
 		return ".pem,.key"
+	case ShapePEM:
+		return ".pem,.key,.p8"
 	default:
 		return ""
 	}
@@ -130,7 +131,7 @@ func (s Shape) Accept() string {
 // other shape keeps value as it came.
 func (s Shape) Canonical(value string) string {
 	switch s {
-	case ShapeES256Key, ShapeAppleAdsKey:
+	case ShapeES256Key, ShapeAppleAdsKey, ShapePEM:
 		return es256.NormalisePEM(value)
 	default:
 		return value
@@ -138,9 +139,12 @@ func (s Shape) Canonical(value string) string {
 }
 
 // Value is what a submitted value writes at its field's config path: the
-// value as it came, except a Play Console app, which writes one key of a map
-// so a merge patch adds that app and keeps the rest.
+// value as it came, except lines, which write a list, and a Play Console app,
+// which writes one key of a map so a merge patch adds that app and keeps the rest.
 func (s Shape) Value(value string) any {
+	if s == ShapeLines {
+		return Lines(value)
+	}
 	if s == ShapePlayConsoleApp {
 		if pkg, ids, ok := playConsoleApp(value); ok {
 			return map[string]any{pkg: ids}
@@ -181,7 +185,7 @@ func playConsoleApp(value string) (pkg, ids string, ok bool) {
 // the value, only where the characters it refuses are.
 func (s Shape) Problem(noun, value string) string {
 	if s == ShapeCertificateAuthority {
-		if _, _, err := ParseCertificateAuthority(value); err != nil {
+		if _, err := clientca.Parse(value); err != nil {
 			return fmt.Sprintf("This %s is not a certificate authority the engine minted: it is a P-256 "+
 				"private key's PEM block, then its certificate's. Leave the field to the engine, which "+
 				"mints one on Save.", noun)
@@ -203,6 +207,12 @@ func (s Shape) Problem(noun, value string) string {
 				"on Save.", noun)
 		}
 		return ""
+	case ShapePEM:
+		if block, _ := pem.Decode([]byte(value)); block == nil {
+			return fmt.Sprintf("This %s is not a key file: paste the whole of it, from its BEGIN line to its END "+
+				"line.", noun)
+		}
+		return ""
 	case ShapeAppleAdsKey:
 		if _, err := es256.ParseKey(value); err != nil {
 			return fmt.Sprintf("This %s is not a P-256 private key: paste the whole file openssl wrote, from "+
@@ -222,18 +232,6 @@ func (s Shape) Problem(noun, value string) string {
 		return fmt.Sprintf("This %s is not an app's package name and its Play Console address: paste the "+
 			"package, a space, then the address of the app's page in Play Console, which holds "+
 			"/developers/<number>/app/<number>/.", noun)
-	case ShapeUUID:
-		if uuidShape().MatchString(value) {
-			return ""
-		}
-		return fmt.Sprintf("This %s is not a UUID: it is 32 hexadecimal digits in groups of 8, 4, 4, 4 "+
-			"and 12, joined by hyphens. Paste only the value, from the page that shows it.", noun)
-	case ShapeScalewayAccessKey:
-		if scalewayAccessKeyShape().MatchString(value) {
-			return ""
-		}
-		return fmt.Sprintf("This %s is not a Scaleway access key: it is SCW followed by 17 capital "+
-			"letters or digits, 20 characters in all. Paste the access key shown beside the secret key.", noun)
 	case ShapeMetaToken:
 		if metaTokenShape().MatchString(value) {
 			return ""
@@ -287,24 +285,21 @@ func opaqueTokenRune(r rune) bool {
 // bits of entropy, URL-safe and safe to paste into a third-party app's header
 // field, which is where a shared token ends up.
 //
-// A VENDOR-ISSUED IDENTIFIER IS NEVER MINTED: a value of [ShapeUUID],
-// [ShapeScalewayAccessKey], [ShapeGoogleProject], [ShapeGoogleProvider],
-// [ShapeAppleAdsKey] or [ShapeAppleAdsID] names something the vendor
-// or the person made, and one Crewlet made up would name nothing.
+// A VENDOR-ISSUED IDENTIFIER IS NEVER MINTED: a value of
+// [ShapeGoogleProject], [ShapeGoogleProvider], [ShapeAppleAdsKey] or
+// [ShapeAppleAdsID] names something the vendor or the person made, and one Crewlet made up would name nothing.
 func (s Shape) Mint(token func() string) (string, error) {
 	switch s {
-	case ShapeSigningKey:
-		return whsec.Mint()
 	case ShapeCertificateAuthority:
-		return GenerateCertificateAuthority(CertificateAuthorityName(), time.Now())
+		return clientca.New(time.Now())
 	case ShapeSSHCertificateAuthority:
 		return GenerateSSHCertificateAuthority()
 	case ShapeES256Key:
-		return mintES256()
+		return es256.NewKey()
 	case ShapeMetaToken:
 		// MINTED BY META ALONE: one Crewlet made up would sign nothing in.
 		return "", fmt.Errorf("setup: a %s value is issued by the vendor and cannot be minted", s)
-	case ShapeUUID, ShapeScalewayAccessKey, ShapeGoogleProject, ShapeGoogleProvider,
+	case ShapeGoogleProject, ShapeGoogleProvider,
 		ShapeAppleAdsKey, ShapeAppleAdsID:
 		return "", fmt.Errorf("setup: a %s value is issued by the vendor and cannot be minted", s)
 	default:

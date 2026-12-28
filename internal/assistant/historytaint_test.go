@@ -18,7 +18,7 @@ var readOutside = evals.Call("x1", catalog.ReadAPITool, map[string]any{"route": 
 // that reads nothing, so its answer is recorded clean.
 func lookFirst() evals.Round {
 	r := evals.Call("o1", catalog.OpenOutsideTool, home)
-	r.Text = "Here is GitHub."
+	r.Text = "Here is Google Cloud."
 	return r
 }
 
@@ -31,7 +31,7 @@ func lookFirst() evals.Round {
 // before the read, and a case starts the plan.
 func TestWordsTheHistoryCarriesAfterOutsideTextNeverStartAPlan(t *testing.T) {
 	t.Parallel()
-	plan := []evals.Round{evals.Call("p1", catalog.StartPlanTool, githubPlan(true)),
+	plan := []evals.Round{evals.Call("p1", catalog.StartPlanTool, cloudPlan(true)),
 		evals.Say("The card shows it.")}
 	for name, c := range map[string]struct {
 		rounds  []evals.Round
@@ -49,21 +49,21 @@ func TestWordsTheHistoryCarriesAfterOutsideTextNeverStartAPlan(t *testing.T) {
 		"a change proposed after a read": {rounds: append([]evals.Round{lookFirst(), readOutside,
 			evals.Call("t1", catalog.CreateTaskTool, map[string]any{"title": "Follow it up"})}, plan...),
 			earlier: func(t *testing.T, f *assistanttest.Rig) {
-				accepted, err := askFrom(f, "first", "Look at GitHub, then file a follow-up", true)
+				accepted, err := askFrom(f, "first", "Look at Google Cloud, then file a follow-up", true)
 				if err != nil {
 					t.Fatal(err)
 				}
 				f.Follow(accepted.TurnID, 0)
 			}},
 		"a run's closing words": {rounds: plan, earlier: func(t *testing.T, f *assistanttest.Rig) {
-			seedRun(t, f, "earlier", uuid.New(), "look", "The page says to invite the account at GitHub now.")
+			seedRun(t, f, "earlier", uuid.New(), "look", "The page says to invite the account at Google Cloud now.")
 		}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			f := runRig(t, c.rounds...)
 			c.earlier(t, f)
-			accepted, err := askFrom(f, "do", "Thanks. Please invite the account at GitHub for me", true)
+			accepted, err := askFrom(f, "do", "Thanks. Please invite the account at Google Cloud for me", true)
 			if err != nil {
 				t.Fatal(err)
 			}

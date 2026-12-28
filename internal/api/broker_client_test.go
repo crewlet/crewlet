@@ -8,8 +8,10 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/clientsource"
+	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/engine"
 	"github.com/crewlet/crewlet/internal/seat/placement"
+	"github.com/crewlet/crewlet/internal/statelog"
 )
 
 // The broker panel's lists the dashboard keeps its own copy of, held against
@@ -41,20 +43,68 @@ func TestTheDashboardKnowsEveryBrokerFinding(t *testing.T) {
 		"broker finding")
 }
 
-// THE REMOVAL DIALOG WAITS PAST THE NODE'S OWN WAIT ON THE MEMBER CARRYING IT:
-// a dialog that gave up first would report a removal the metadata group went
-// on to commit as failed.
-func TestTheDashboardWaitsPastABrokerRemoval(t *testing.T) {
+// AND WHY A NODE TAKES NO WORK, AND HOW FAR IT HAS GOT.
+func TestTheDashboardKnowsWhatANodeAwayIsDoing(t *testing.T) {
 	t.Parallel()
-	body, err := clientsource.Scalar(clientsource.Tree(t), "BROKER_REMOVE_TIMEOUT_MS")
+	var reasons, states []string
+	for _, r := range coord.AwayReasons {
+		reasons = append(reasons, string(r))
+	}
+	for _, s := range coord.AwayStates {
+		states = append(states, string(s))
+	}
+	holdStrings(t, clientsource.Tree(t), "AWAY_REASONS", reasons, "reason a node is away")
+	holdStrings(t, clientsource.Tree(t), "AWAY_STATES", states, "state of a node that is away")
+}
+
+// AND EVERYTHING ONE CAN BE TOLD: an order this list lacks has no button, and a mode it
+// has alone is one the engine refuses.
+func TestTheDashboardKnowsWhatANodeCanBeTold(t *testing.T) {
+	t.Parallel()
+	var ops, modes []string
+	for _, op := range engine.NodeOps {
+		ops = append(ops, string(op))
+	}
+	for _, m := range statelog.MaintenanceModes {
+		modes = append(modes, string(m))
+	}
+	holdStrings(t, clientsource.Tree(t), "NODE_OPS", ops, "order to a node")
+	holdStrings(t, clientsource.Tree(t), "NODE_MODES", modes, "mode a node runs in")
+}
+
+// THE ORDER'S DIALOG WAITS PAST THE NODE'S OWN BOUND ON IT: one that gave up first would
+// say nobody answered for an order the node was about to follow.
+func TestTheDashboardWaitsPastAnOrderToANode(t *testing.T) {
+	t.Parallel()
+	wait := clientMillis(t, clientsource.Tree(t), "NODE_ORDER_TIMEOUT_MS")
+	if wait <= engine.NodeOrderWait() {
+		t.Errorf("the dashboard waits %s for an order the node spends up to %s on", wait,
+			engine.NodeOrderWait())
+	}
+}
+
+// clientMillis is a wait the dashboard's source names in milliseconds. The tree is the
+// caller's, as [holdStrings]' is.
+func clientMillis(t *testing.T, tree *clientsource.Source, name string) time.Duration {
+	t.Helper()
+	body, err := clientsource.Scalar(tree, name)
 	if err != nil {
 		t.Fatal(err)
 	}
 	ms, err := strconv.ParseInt(strings.ReplaceAll(body, "_", ""), 10, 64)
 	if err != nil {
-		t.Fatalf("BROKER_REMOVE_TIMEOUT_MS = %q is not a number: %v", body, err)
+		t.Fatalf("%s = %q is not a number: %v", name, body, err)
 	}
-	if wait := time.Duration(ms) * time.Millisecond; wait <= engine.BrokerRemoveWait() {
+	return time.Duration(ms) * time.Millisecond
+}
+
+// THE REMOVAL DIALOG WAITS PAST THE NODE'S OWN WAIT ON THE MEMBER CARRYING IT:
+// a dialog that gave up first would report a removal the metadata group went
+// on to commit as failed.
+func TestTheDashboardWaitsPastABrokerRemoval(t *testing.T) {
+	t.Parallel()
+	wait := clientMillis(t, clientsource.Tree(t), "BROKER_REMOVE_TIMEOUT_MS")
+	if wait <= engine.BrokerRemoveWait() {
 		t.Errorf("the dashboard waits %s for a removal the node waits %s on", wait,
 			engine.BrokerRemoveWait())
 	}
@@ -68,15 +118,7 @@ func TestTheDashboardWaitsPastABrokerRemoval(t *testing.T) {
 // draw either as a failed panel on exactly the node it exists to explain.
 func TestTheDashboardWaitsPastEveryReadAQueryWaitsOn(t *testing.T) {
 	t.Parallel()
-	body, err := clientsource.Scalar(clientsource.Tree(t), "QUERY_TIMEOUT_MS")
-	if err != nil {
-		t.Fatal(err)
-	}
-	ms, err := strconv.ParseInt(strings.ReplaceAll(body, "_", ""), 10, 64)
-	if err != nil {
-		t.Fatalf("QUERY_TIMEOUT_MS = %q is not a number: %v", body, err)
-	}
-	wait := time.Duration(ms) * time.Millisecond
+	wait := clientMillis(t, clientsource.Tree(t), "QUERY_TIMEOUT_MS")
 	for what, spends := range map[string]time.Duration{
 		"the broker's group": engine.BrokerReadWait(),
 		"a harness's names":  engine.HarnessNamesWait(),
@@ -94,7 +136,7 @@ func TestTheDashboardWaitsPastEveryReadAQueryWaitsOn(t *testing.T) {
 // THE TREE IS THE CALLER'S, so every gate that holds a list through this reads
 // the dashboard's source in its own file — which is what
 // internal/clientsource's contract gate checks of the test a row credits.
-func holdStrings(t *testing.T, tree, name string, want []string, what string) {
+func holdStrings(t *testing.T, tree *clientsource.Source, name string, want []string, what string) {
 	t.Helper()
 	body, err := clientsource.Literal(tree, name)
 	if err != nil {

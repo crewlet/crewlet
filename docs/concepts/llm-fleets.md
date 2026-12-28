@@ -37,7 +37,7 @@ The first member sets the harness, and a member on another one is refused ("Runs
 
 ## The reference
 
-`fleet:<key>` is accepted wherever one entry key is: `llm` in its single form, each value of the `llm` mapping, each `llm_<phase>`, `assistant.model` and `advisor.model`. It is refused inside a list ("A fleet stands alone: choose the fleet or a list of models"): a fleet replaces a hand-ordered [fallback list](llm-backends.md#falling-back-between-entries). A key that names no fleet is refused at the field. A seat set to an entry key, or a list of them, is **pinned**: it runs exactly as before and waits at its model's limit.
+`fleet:<key>` is accepted wherever one entry key is: `llm` in its single form, each value of the `llm` mapping, each `llm_<phase>`, `assistant.model`, `advisor.model`, `email.checks.model` and `email.checks.second_model`. It is refused inside a list ("A fleet stands alone: choose the fleet or a list of models"): a fleet replaces a hand-ordered [fallback list](llm-backends.md#falling-back-between-entries). A key that names no fleet is refused at the field. A seat set to an entry key, or a list of them, is **pinned**: it runs exactly as before and waits at its model's limit.
 
 A helper on a fleet holds every member to the [helper rule](../guides/assistant.md), and the engine builds a helper's run of each.
 
@@ -47,7 +47,7 @@ Every company has `default-fleet`, `{name: default-fleet, strategy: balanced, me
 
 ## A fleet with no members
 
-Valid, `default-fleet` included, and a seat job or helper may be set to one. It cannot run: its inbox is held as a [parked seat's](llm-backends.md#falling-back-between-entries) is, with no probe, its status reads `No members yet`, and the first member to join releases it. Validation warns once per seat or helper on each such fleet ("default-fleet has no members yet: Engineer waits until one joins") and refuses nothing.
+Valid, `default-fleet` included, and a seat job or helper may be set to one. It cannot run: its inbox is held as a [parked seat's](llm-backends.md#falling-back-between-entries) is, with no probe, its status reads `No members yet`, and the first member to join releases it. Validation warns once per seat or helper on each such fleet ("default-fleet has no members yet: Engineer waits until one joins") and refuses nothing, but for the [checks of agents' email](email.md#turning-it-on): with one of them on such a fleet, email can't be on.
 
 ## Strategies
 

@@ -222,6 +222,14 @@ describe("classifyCheck", () => {
         { status: 503, body: { error: "starting", detail: "recovering" }, fromEngine: true },
         { status: "unchecked", why: "starting", answerStatus: 503, detail: "recovering" },
       ],
+      [
+        { status: 503, body: { error: "engine_failed", detail: "in the log" }, fromEngine: true },
+        { status: "unchecked", why: "engine_failed", answerStatus: 503, detail: "in the log" },
+      ],
+      [
+        { status: 503, body: { error: "engine_stopped", detail: "since noon" }, fromEngine: true },
+        { status: "unchecked", why: "engine_stopped", answerStatus: 503, detail: "since noon" },
+      ],
       // NOTHING THE ENGINE WROTE: the reader's own words where it has any,
       // never a code standing in for them. What came back under its mark and
       // could not be read is its own why, never an engine that did not answer.
@@ -912,6 +920,8 @@ test.each([
   ["failed", 500, "", "The engine failed with status 500."],
   ["draining", 503, "shutting down", "This node is draining."],
   ["starting", 503, "recovering", "This node is still starting."],
+  ["engine_failed", 503, "in the log", "This node’s engine can’t run."],
+  ["engine_stopped", 503, "since noon", "This node was stopped."],
 ] as const)(
   "an unchecked answer (%s, %i) is said as one sentence",
   (why, answerStatus, detail, said) => {

@@ -37,12 +37,9 @@ var errNoFleet = errors.New("prefetch: a seat's open asks are read at the fleet'
 	"Sources.Fleet to the engine's FleetTime()")
 
 // OpenAsksLead opens the block: what the list is, and what to do with each.
-var OpenAsksLead = "These questions you asked are still open and wait on the people in this turn. " +
-	"Check each against what you are told now. When the work moved on, or other work now " +
-	"covers one (a pull request that runs what you asked them to run, another work item), " +
-	"withdraw it in the same step with `" + toolname.WithdrawAsk + "`: say why in `reason`, " +
-	"which the person reads in their Inbox, and name what covers it in `replaced_by`. To change " +
-	"a question's wording or options, withdraw it and ask again."
+var OpenAsksLead = "These questions you asked still wait on the people in this turn. Withdraw one with `" +
+	toolname.WithdrawAsk + "` as soon as what you are told now settles it, the work moves on, or other work " +
+	"covers it. To change one, withdraw it and ask again."
 
 // openAsks renders the seat's open asks to each person who triggered the turn,
 // or "" when it asked them nothing, no person triggered it, or the asks could

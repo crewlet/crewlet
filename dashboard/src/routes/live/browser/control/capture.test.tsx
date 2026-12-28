@@ -1128,6 +1128,8 @@ test("a line-mode wheel scrolls 40 px a line", () => {
 // the finger; scroll by every finger, or by one the browser took.
 test("a finger dragged past a tap scrolls the page with it, and a tap scrolls nothing", () => {
   const { picture } = mount();
+  // jsdom knows of a mouse alone, and refuses to capture a finger.
+  Object.assign(picture, { setPointerCapture: () => {} });
   const finger = { pointerId: 9, pointerType: "touch", isPrimary: true };
   const second = { pointerId: 10, pointerType: "touch", isPrimary: false };
   fireEvent.pointerDown(picture, { ...finger, clientX: 100, clientY: 300 });

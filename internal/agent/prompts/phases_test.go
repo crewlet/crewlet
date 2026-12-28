@@ -28,12 +28,12 @@ func TestPhaseUserMessageReadsChronologically(t *testing.T) {
 	msg := BuildPhaseUserMessage(UserMessage{
 		TaskDescription: "THE-ASK",
 		PriorWork:       "PRIOR-WORK",
-		Endings:         endingsHeader + "\n\nHOW-EARLIER-TURNS-ENDED",
+		Endings:         turnWords.header + "\n\nHOW-EARLIER-TURNS-ENDED",
 	}).Text
 	// Earlier turns' endings, the ask, then this turn's rounds: the newest
 	// sits nearest the model's answer.
 	order(t, msg, "HOW-EARLIER-TURNS-ENDED", "THE-ASK", "PRIOR-WORK")
-	if !strings.HasPrefix(msg, endingsHeader) {
+	if !strings.HasPrefix(msg, turnWords.header) {
 		t.Error("how the conversation's earlier turns ended must lead the message")
 	}
 }
@@ -75,9 +75,9 @@ func TestASteerMessageIsFactualWhereverItLands(t *testing.T) {
 	msg := SteerMessage("ada", "  post to #staging, not #general  ")
 	contains(t, msg,
 		"## A note from ada, sent while this turn was running",
-		"ada sent this through Crewlet while the work was under way",
-		"the note is the later word",
-		"What has already been done stays unless the note says otherwise.")
+		"ada sent this through Crewlet. It is not a new request",
+		"it is the later word",
+		"what is already done stays unless it says otherwise.")
 	if !strings.HasSuffix(msg, "\n\npost to #staging, not #general") {
 		t.Errorf("the note is not last and verbatim:\n%s", msg)
 	}
@@ -106,8 +106,9 @@ func TestANoteSentBeforeOneAlreadyHandedOverSaysSo(t *testing.T) {
 	if !strings.HasPrefix(msg, head) || !strings.HasPrefix(SteerMessage("ada", "x"), head) {
 		t.Errorf("the note does not open with every note's heading:\n%s", msg)
 	}
-	contains(t, msg, "before a later note already handed to this turn",
-		"where the two disagree, the later note stands")
+	contains(t, msg, "before a later note this turn was already handed",
+		"where the two disagree, the later one stands",
+		"Otherwise this one corrects or adds to the work in hand and stands for the rest of this turn")
 	if !strings.HasSuffix(msg, "\n\npost to #staging") {
 		t.Errorf("the note is not last and verbatim:\n%s", msg)
 	}
@@ -124,12 +125,11 @@ func TestPhaseUserMessageCarriesTheLedgerRules(t *testing.T) {
 		t.Error("the ask must lead when no earlier turn's ending is told")
 	}
 	// The rule that prevents the double-post, and its counted-by-tool form
-	// (the line a parked round leaves), checked with its unknown-outcome
-	// clause in full: the `→ error` rule shares the "check whether it did"
-	// words, and without the clause such a call would read as ALREADY RAN.
+	// (the line a parked round leaves), read by the rules above it, the
+	// unknown-outcome clause among them.
 	contains(t, withPrior, "Already done earlier in this turn", "### Iteration 1", "ALREADY RAN",
-		"**A line counting calls by tool**", "those it does not count as failed ALREADY RAN",
-		"one it says has an unknown outcome may have taken effect: check whether it did before making it again")
+		"**`→ error`**"+failedCall, "**A line counting calls by tool**",
+		"read the same way: those it does not count as failed ran")
 
 	endings, _ := BuildConversationEndings(provenance.NewBoundary(), ConversationEndings{Seat: "cto", Head: "t-1",
 		Turns: []TurnEnding{{Turn: "t-1", Outcome: "completed", Delivered: true, DeliveredTo: "slack"}}})
@@ -138,23 +138,22 @@ func TestPhaseUserMessageCarriesTheLedgerRules(t *testing.T) {
 		"Its reply reached the party waiting on `slack`.",
 		// The block is worse than absent if the model reads it as a script
 		// to re-run rather than as what already happened.
-		"do not say it again", "may still be owed", "already took effect",
+		"do not say it again", "may still be owed", "took effect: follow it up rather than redoing it",
 		// Across turns the state has moved on by construction: the task
 		// below is the word that counts.
-		"history, not the current state", "the task wins")
+		"the task wins")
 	if !strings.HasSuffix(strings.TrimRight(withEndings, "\n"), "## Task\nany update?") {
 		t.Error("the ask must sit last when there is no prior work")
 	}
 }
 
 // A LATE CALL'S ACCOUNT STATES THE LATE SECTION'S FACTS, AS STATEMENTS: what the
-// brief's late section tells ([lateCallsHeader], [lateSubmission]) — the
-// session may lack its outcome or have been told it, it is one call whose
-// outcome stands, a success ran and a failure took no effect, a successful
-// `submit_work` is not the work's — and no more but that it arrived while the
-// work was under way and what it answers if it was finishing. In statements,
-// never commands, as a person's note is ([SteerMessage]); its heading first,
-// then the outcome before the call.
+// brief's late section tells ([lateCallsHeader], [earlierSubmission]), that its
+// outcome stands whatever the session shows, that a success ran and a failure
+// took no effect, that a successful `submit_work` is not the work's, and no more
+// but what the run answers if it was finishing. In statements, never commands,
+// as a person's note is ([SteerMessage]); its heading first, then the outcome
+// before the call.
 //
 // Mutation: restore a command (`do NOT`, `call ... yourself`), drop a fact, or
 // put the call before its outcome, and this goes red.
@@ -165,13 +164,10 @@ func TestALateCallArrivedStatesTheLateWordsFactsAsStatements(t *testing.T) {
 		t.Errorf("the account opens with %q, want its heading %q alone on its line", first, LateCallHead)
 	}
 	for _, fact := range []string{
-		"stopped waiting for it before it finished", "it has finished since",
-		"while the work was under way, and it is not a new request",
-		"may show the call with no outcome, as still running, as interrupted or as failed",
-		"an earlier message may have told it", "It is one call, made once, and the outcome told here stands",
-		"a call that succeeded has already run, so making it again would make it twice",
-		"a call that failed did not take effect", "the answer you give next is this run's report",
-		"It is not this work's submission",
+		"It has finished since, and this is not a new request",
+		"The outcome told here stands, whatever the session above shows",
+		"a call that succeeded has already run", "one that failed did not take effect",
+		"your next answer is this run's report", "It is not this work's submission",
 	} {
 		if !strings.Contains(msg, fact) {
 			t.Errorf("the account does not say %q:\n%s", fact, msg)

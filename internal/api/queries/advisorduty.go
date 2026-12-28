@@ -166,12 +166,12 @@ func (o advisorObserver) engineSignature(ctx context.Context) (engineSignature, 
 	if o.s.Coord == nil || o.s.NodeStatuses == nil {
 		return sig, nil
 	}
-	leases, records, err := o.s.liveStatuses(ctx, coord.NodeStatusRead{Errors: true})
+	leases, records, err := o.s.liveStatuses(ctx, coord.NodeStatusRead{Errors: true, Alarms: true})
 	if err != nil {
 		return engineSignature{}, err
 	}
 	fleet := o.s.alarmsOf(leases)
-	logged, alarms := engineErrorsOf(leases, fleet, records), standing(fleet, o.s.entryRuns())
+	logged, alarms := engineErrorsOf(leases, fleet, records), standing(fleet, o.s.companyRuns(records))
 	for _, e := range logged.Errors {
 		if e.Recurring && len(e.ExplainedBy) == 0 {
 			sig.Errors = append(sig.Errors, e.Name)

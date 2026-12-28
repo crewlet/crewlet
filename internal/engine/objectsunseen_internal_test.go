@@ -19,7 +19,9 @@ import (
 // A NEWER BUILD'S LOG IS READ OFF THE NODES THE FLEET COUNTS, and only there:
 // a counted node running a log this build does not register holds collection
 // back, a node the fleet has stopped counting (evicted past the fence window)
-// does not, and a log this build knows is never one it cannot see.
+// does not, and a log this build knows is never one it cannot see. What ends it
+// is one build everywhere, said so: the log may be an older build's, retired
+// since, which no newer build knows.
 //
 // Mutation: read every row whatever counts it, or report a known log, and a
 // case below names the wrong logs.
@@ -48,6 +50,9 @@ func TestOnlyACountedNodesUnknownLogIsUnseen(t *testing.T) {
 	for _, sentence := range got {
 		if strings.Contains(sentence, "tracker") || strings.Contains(sentence, "pages") {
 			t.Errorf("%q names a log this build knows", sentence)
+		}
+		if !strings.HasSuffix(sentence, "until every data node runs the same build") {
+			t.Errorf("%q does not say what ends it", sentence)
 		}
 	}
 }

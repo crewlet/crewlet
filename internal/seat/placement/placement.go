@@ -137,9 +137,9 @@ const (
 	// worker:{duty} leases — the scheduler tick, the maintenance sweep, the
 	// launch-node watch, the integration reconcile, the atlas collect duty,
 	// the atlas wake duty, the state logs' trim, the identity sweep, the
-	// object store's collector, the storage count, the trash reaper,
-	// Chatlet's message horizon, the code-retention duty, the box meter, the
-	// machine history and the delegated decisions sweep.
+	// object store's collector, the storage count, the fleet settings duty,
+	// the trash reaper, Chatlet's message horizon, the code-retention duty,
+	// the box meter, the machine history and the delegated decisions sweep.
 	// Exactly one node does each at a time; a fleet with none of these does
 	// none of them.
 	RoleWorkers NodeRole = "workers"
@@ -580,9 +580,13 @@ func FromLease(lease coord.Lease) (NodeProfile, bool) {
 }
 
 // rolesFromMeta accepts both the []string this build writes and the []any a
-// JSON round trip through the lease store returns. Anything else — a bare
-// string, a number, an unknown name — resolves to the unset set, which means
-// every role.
+// JSON round trip through the lease store returns.
+//
+// A NAME THIS BUILD DOES NOT KNOW IS A LATER BUILD'S ROLE, and is kept beside those
+// it knows: such a peer has listed what it runs, and reading its row as every role
+// would have this node count on it for work it never does. A row with no name this
+// build knows, or anything else — a bare string, a number — resolves to the unset
+// set, which means every role.
 func rolesFromMeta(raw any) RoleSet {
 	var names []string
 	switch v := raw.(type) {
@@ -600,8 +604,14 @@ func rolesFromMeta(raw any) RoleSet {
 	default:
 		return nil
 	}
-	roles, err := ParseRoles(names)
-	if err != nil {
+	roles := make(RoleSet, len(names))
+	known := false
+	for _, name := range names {
+		role := NodeRole(name)
+		roles[role] = struct{}{}
+		known = known || slices.Contains(allRoles, role)
+	}
+	if !known {
 		return nil
 	}
 	return roles
@@ -684,13 +694,15 @@ type Plan struct {
 // Placeable are the seats some live node placing seats may run, by handle.
 func (p Plan) Placeable() []Seat { return p.seats }
 
-// elsewhere reports whether a node other than this one may start the seat: it may run it, takes
-// seats, and has not lately failed it.
-func (p Plan) elsewhere(seat uuid.UUID) bool {
-	return slices.ContainsFunc(p.homes[p.handles[seat]], func(i int) bool {
-		n := p.Nodes[i]
-		return n.ID != p.me && !n.Closed && n.failures(seat) == 0
-	})
+// Elsewhere reports whether a node other than this one may run the seat, and whether one of those
+// would start it now: it takes seats, and has not lately failed this one.
+func (p Plan) Elsewhere(seat uuid.UUID) (may, starts bool) {
+	for _, i := range p.homes[p.handles[seat]] {
+		if n := p.Nodes[i]; n.ID != p.me {
+			may, starts = true, starts || !n.Closed && n.failures(seat) == 0
+		}
+	}
+	return may, starts
 }
 
 // Compute reads a company's seats against the live nodes.

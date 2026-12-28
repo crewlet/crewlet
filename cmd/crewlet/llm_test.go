@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"math/rand/v2"
 	"net/http"
 	"os"
@@ -408,6 +409,36 @@ func TestDoctorNamesTheSeatsThatLaunchOnAnEntry(t *testing.T) {
 	}
 }
 
+// THE DOCTOR SAYS WHOSE RUN A HELPER'S IS, by itself or through a fleet, and makes none of
+// an entry whose helper is off: a check of email while no agent has any.
+//
+// Mutation: head every helper's run with one helper's name.
+func TestDoctorNamesTheHelpersThatRunOnAnEntry(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	models := ""
+	for _, key := range []string{"shared", "alone", "checks"} {
+		models += fmt.Sprintf("    %s:\n      model: sonnet\n      state_dir: %q\n      overrides: {binary: %q}\n",
+			key, t.TempDir(), filepath.Join(dir, "no-cli-here"))
+	}
+	company := writeFile(t, dir, "company.yaml", "name: Acme\nproviders:\n  llm:\n"+models+
+		"  llm_fleets:\n    pair: {name: Pair, members: [shared, alone]}\n"+
+		"assistant: {model: shared}\nadvisor: {model: \"fleet:pair\"}\nemail: {checks: {model: checks}}\n")
+	args := []string{"doctor", "-no-smoke", "-company", company, "-config", filepath.Join(dir, "absent.yaml")}
+	var out, notes bytes.Buffer
+	// The harness is not there, which is a problem of every report: who it is for is the case.
+	_ = runLLM(noEnviron, args, strings.NewReader(""), &out, &notes)
+	runs := map[string]string{}
+	for _, report := range strings.Split(out.String(), "as a helper runs it (")[1:] {
+		who, rest, _ := strings.Cut(report, "), with no tool of its own:\nprovider      : ")
+		key, _, _ := strings.Cut(rest, "\n")
+		runs[key] = who
+	}
+	if want := map[string]string{"shared": "Ask Crewlet, Advisor", "alone": "Advisor"}; !maps.Equal(runs, want) {
+		t.Errorf("the helpers' runs are said to be %q, want %q:\n%s", runs, want, out.String())
+	}
+}
+
 // A KEY NO ENTRY CARRIES IS REFUSED BY NAME, naming the ones doctor examines,
 // rather than answered with a report of nothing — and a document with no
 // entries at all, which is a company whose models are not added yet, says so.
@@ -757,7 +788,7 @@ func TestNothingIsMintedForAStoreThatWouldRefuseItsAuthor(t *testing.T) {
 	if err := fs.Parse([]string{"-secret-store", "-config", cfg}); err != nil {
 		t.Fatal(err)
 	}
-	companySecrets, err := openCompanyStore(noEnviron, sinks.store, "crewlet gitlab provision")
+	companySecrets, err := openCompanyStore(noEnviron, sinks.store, "crewlet jira provision")
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -127,6 +127,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/crewlet/crewlet/internal/redact"
 )
 
 // The sentinels a caller branches on. Deliberately few: nothing decides
@@ -320,7 +322,7 @@ func extend(parent Path, segments ...any) Path {
 }
 
 // at extends a path with FIELD NAMES, written dotted when there are several
-// (at(path, "integrations.github")). Only ever a schema's own field names,
+// (at(path, "integrations.slack")). Only ever a schema's own field names,
 // which never contain a dot; a map key goes through [entry], because it is the
 // operator's text and a dot in it is part of the key.
 func at(parent Path, fields string) Path {
@@ -333,7 +335,7 @@ func at(parent Path, fields string) Path {
 }
 
 // field is a path from the document root, for the rules that name a fixed
-// place (field("integrations.datadog.route_to")).
+// place (field("integrations.slack.url")).
 func field(fields string) Path { return at(nil, fields) }
 
 // entry extends a path with one MAP KEY, verbatim: a provider name, an MCP
@@ -360,6 +362,29 @@ func (p *problems) addSaying(path Path, kind error, said, detail string, args ..
 		detail = fmt.Sprintf(detail, args...)
 	}
 	*p = append(*p, &Fault{Path: path, Kind: kind, Detail: detail, Said: said})
+}
+
+// addCredentials refuses what looks like a credential in text, a person's own words that
+// reach a model: at each line that holds one, by its number and never its words, or in the
+// text where only several lines together do, as a private key's. why ends the sentence.
+func (p *problems) addCredentials(path Path, text, why string) {
+	if !redact.Contains(text) {
+		return
+	}
+	var where []string
+	lines := 0
+	for line := range strings.Lines(text) {
+		if lines++; redact.Contains(line) {
+			where = append(where, fmt.Sprintf("line %d of the text", lines))
+		}
+	}
+	if lines == 1 || len(where) == 0 {
+		where = []string{"the text"}
+	}
+	for _, place := range where {
+		p.add(path, ErrConflict, "%s holds what looks like a credential; remove it, or use other "+
+			"words where it only speaks of one, since %s", place, why)
+	}
 }
 
 // wrap records an error produced further down, already carrying its own

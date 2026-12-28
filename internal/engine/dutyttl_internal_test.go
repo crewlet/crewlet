@@ -46,6 +46,7 @@ var dutyTTLs = map[string]struct {
 	"atlasWakeDutyTTL":      {atlasWakeDutyTTL, true},
 	"boxMeterDutyTTL":       {boxMeterDutyTTL, true},
 	"machineHistoryDutyTTL": {machineHistoryDutyTTL, true},
+	"fleetSettingsDutyTTL":  {fleetSettingsDutyTTL, true},
 	// THE IDENTITY DUTIES' one claim site passes the helper's parameter, which
 	// only the roster resolves (identityduties_internal_test.go).
 	"identityDutyTTL(interval)": {longestIdentityDutyTTL(), true},
@@ -53,6 +54,7 @@ var dutyTTLs = map[string]struct {
 	"companyKeyHoldTTL":         {companyKeyHoldTTL, true},
 	"advisorDutyTTL":            {advisorDutyTTL, true},
 	"pushDutyTTL":               {pushDutyTTL, true},
+	"issuerCheckDutyTTL":        {issuerCheckDutyTTL, true},
 	"schedule.DutyTTL(tick)":    {schedule.DutyTTL(schedule.MaxTick), true},
 	"waiterDutyTTL(interval)":   {waiterDutyTTL(coord.MaxDutyTTL / dutyTTLTicks), false},
 }

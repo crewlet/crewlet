@@ -16,7 +16,7 @@ import (
 )
 
 var ownSpec = seataccess.IdentitySpec{Ways: []seataccess.IdentityWay{seataccess.WayHandedIn},
-	Default: seataccess.IdentityCompany, Company: true, Name: seatname.AppStoreConnect, Credential: "KEY",
+	Default: seataccess.IdentityCompany, Company: true, Name: seatname.MetaAds, Credential: "KEY",
 	Retiring: "RETIRING_KEY"}
 
 // THE RESOLVER NEVER MIXES THE TWO SILENTLY: own where the seat keeps one that
@@ -163,8 +163,8 @@ func (v *identityVendor) KeepIdentity(_ context.Context, in seataccess.IdentityI
 	if in.Value == "unsigned" {
 		return seataccess.IdentityKept{}, fmt.Errorf("check the key: %w", vendorAnswer{})
 	}
-	return seataccess.IdentityKept{Check: v.verdict(in.Value), Way: in.Way, ID: in.FileName,
-		Name:   seatname.For(seatname.AppStoreConnect, "Acme", in.Seat.Handle),
+	return seataccess.IdentityKept{Check: v.verdict(in.Value), Way: in.Way, ID: "id-" + in.Value,
+		Name:   seatname.For(seatname.MetaAds, "Acme", in.Seat.Handle),
 		Minted: []seataccess.Minted{{Field: "KEY", Value: in.Value}}}, nil
 }
 
@@ -179,7 +179,7 @@ func (v *identityVendor) CheckIdentity(_ context.Context, in seataccess.Identity
 
 func (v *identityVendor) DropIdentity(context.Context, seataccess.IdentityInput) (seataccess.IdentityDropped, error) {
 	v.dropped++
-	return seataccess.IdentityDropped{Waiting: &seataccess.Waiting{Detail: "Revoke the key at Apple"}}, nil
+	return seataccess.IdentityDropped{Waiting: &seataccess.Waiting{Detail: "Revoke the key at Meta"}}, nil
 }
 
 // vendorAnswer is a vendor client's error for its definite 4xx answer.
@@ -201,7 +201,7 @@ func TestAVendorsRefusalIsTheAttemptNotAFault(t *testing.T) {
 	v := &identityVendor{roles: map[string]string{}}
 	ledger, sink := seataccesstest.NewLedger(), seataccesstest.NewSink()
 	got := identitySync(t, v, ledger, sink, growthCompany("own", true), &seataccess.IdentityAsk{Keep: true,
-		Way: seataccess.WayHandedIn, Value: "unsigned", FileName: "id-unsigned"})
+		Way: seataccess.WayHandedIn, Value: "unsigned"})
 	if got.Kept() || got.Attempt == nil || got.Attempt.Status != seataccess.IdentityRefused ||
 		got.Attempt.Said != "Accept the latest agreement." || got.Attempt.Remedy != "Sign in as the Account Holder." {
 		t.Fatalf("the vendor's refusal is not the attempt: %+v", got)
@@ -253,7 +253,7 @@ func TestASeatIdentityIsCheckedBeforeItIsKeptAndOnEveryPass(t *testing.T) {
 	const sealed = "META_ADS_KEY_GROWTH"
 
 	got := identitySync(t, v, ledger, sink, c, &seataccess.IdentityAsk{Keep: true, Way: seataccess.WayHandedIn,
-		Value: "wide", FileName: "id-wide"})
+		Value: "wide"})
 	if got.Kept() || got.Status() != seataccess.IdentityWrongRole {
 		t.Fatalf("an Admin key was kept, or not said: %+v", got)
 	}
@@ -262,7 +262,7 @@ func TestASeatIdentityIsCheckedBeforeItIsKeptAndOnEveryPass(t *testing.T) {
 	}
 
 	got = identitySync(t, v, ledger, sink, c, &seataccess.IdentityAsk{Keep: true, Way: seataccess.WayHandedIn,
-		Value: "good", FileName: "id-good"})
+		Value: "good"})
 	if !got.Kept() || got.Status() != seataccess.IdentityReady || got.Attempt != nil {
 		t.Fatalf("a ready key was not kept: %+v", got)
 	}
@@ -274,7 +274,7 @@ func TestASeatIdentityIsCheckedBeforeItIsKeptAndOnEveryPass(t *testing.T) {
 	}
 
 	got = identitySync(t, v, ledger, sink, c, &seataccess.IdentityAsk{Keep: true, Way: seataccess.WayHandedIn,
-		Value: "next", FileName: "id-next"})
+		Value: "next"})
 	if got.Status() != seataccess.IdentityReplacing || len(got.Retiring) != 1 || got.Retiring[0].ID != "id-good" {
 		t.Fatalf("a replacement does not ask for the old key's revoke: %+v", got)
 	}
@@ -311,70 +311,21 @@ func TestTheBoxSaysWhoTheVendorSees(t *testing.T) {
 	v := &identityVendor{}
 	seat := seataccess.SeatRef{Handle: "growth", Name: "Growth Marketer"}
 	on := seataccess.Desired{Enabled: true}
-	company := seataccess.IdentityOf(v, nil, seat, identityLane, on, seataccess.Observed{}, nil, time.Now())
+	company := seataccess.IdentityOf(v, nil, seat, identityLane, on, nil, time.Now())
 	if !company.Offered || company.Status != seataccess.IdentityCompanys || !company.SetUp || company.Replace {
 		t.Fatalf("on the company's: %+v", company)
 	}
 	own := on
 	own.Identity = seataccess.IdentityOwn
-	ready := seataccess.IdentityOf(v, nil, seat, identityLane, own, seataccess.Observed{}, &seataccess.IdentityRecord{ID: "K",
+	ready := seataccess.IdentityOf(v, nil, seat, identityLane, own, &seataccess.IdentityRecord{ID: "K",
 		Name: "crewlet-growth", Check: &seataccess.IdentityCheck{Status: seataccess.IdentityReady}}, time.Now())
 	if ready.Holds != seataccess.HoldsOwn || !ready.Replace || ready.SetUp || ready.StatusLabel != "Ready" {
 		t.Fatalf("ready: %+v", ready)
 	}
-	refused := seataccess.IdentityOf(v, nil, seat, identityLane, own, seataccess.Observed{}, &seataccess.IdentityRecord{ID: "K",
+	refused := seataccess.IdentityOf(v, nil, seat, identityLane, own, &seataccess.IdentityRecord{ID: "K",
 		Check: &seataccess.IdentityCheck{Status: seataccess.IdentityRefused, Said: "Apple answers 401."}}, time.Now())
 	if refused.Holds != seataccess.HoldsNone || !refused.SetUp || !refused.UseCompany || refused.Problem == nil {
 		t.Fatalf("refused: %+v", refused)
-	}
-}
-
-// accountVendor is a lane where each seat holds an account of its own, whose
-// robot is its identity.
-type accountVendor struct{ *seataccesstest.Vendor }
-
-func (v accountVendor) Catalog() seataccess.Catalog {
-	cat := v.Vendor.Catalog()
-	for i := range cat.Lanes {
-		cat.Lanes[i].Identity = seataccess.IdentitySpec{Ways: []seataccess.IdentityWay{seataccess.WayHandedIn},
-			Default: seataccess.IdentityOwn, Name: seatname.Expo}
-	}
-	return cat
-}
-
-// AN ACCOUNT LANE'S IDENTITY IS ITS ACCOUNT: Needs you until its credential is
-// sealed, Ready while the vendor holds it, Refused once the vendor shows it
-// gone, and never the company's, which such a vendor does not share.
-func TestAnAccountLanesIdentityIsItsAccount(t *testing.T) {
-	t.Parallel()
-	v := accountVendor{seataccesstest.NewVendor(integration.KindExpo, "TOKEN")}
-	lane := seataccess.LaneExpo
-	seat := seataccess.SeatRef{Handle: "qa", Name: "QA"}
-	on := seataccess.Desired{Enabled: true}
-	sealed := &seataccess.Credential{Variable: "EXPO_TOKEN_QA"}
-	for _, c := range []struct {
-		name string
-		have seataccess.Observed
-		want seataccess.IdentityStatus
-		row  seataccess.LaneStatus
-	}{
-		{"no robot yet", seataccess.Observed{}, seataccess.IdentityNone, seataccess.StatusNeedsYou},
-		{"a robot with no token", seataccess.Observed{Exists: true, Enabled: true}, seataccess.IdentityNone,
-			seataccess.StatusNeedsYou},
-		{"a robot with its token", seataccess.Observed{Exists: true, Enabled: true, Account: "crewlet-qa",
-			Credential: sealed}, seataccess.IdentityReady, seataccess.StatusInSync},
-		{"its token gone", seataccess.Observed{Exists: true, Enabled: true, Credential: sealed,
-			CredentialGone: true}, seataccess.IdentityRefused, seataccess.StatusRefused},
-	} {
-		id := seataccess.IdentityOf(v, nil, seat, lane, on, c.have, nil, time.Now())
-		if id == nil || id.Status != c.want || id.Holds == seataccess.HoldsCompany || id.UseCompany {
-			t.Errorf("%s: %+v, want %s and never the company's", c.name, id, c.want)
-			continue
-		}
-		la := seataccess.LaneAnswer{Desired: on, Observed: c.have, Plan: []seataccess.Step{}, Identity: id}
-		if got := seataccess.StatusOf(la, false, false); got != c.row {
-			t.Errorf("%s: row %s, want %s", c.name, got, c.row)
-		}
 	}
 }
 
@@ -398,7 +349,7 @@ func TestACompanyOnlyLaneIsInSyncOnTheCompanys(t *testing.T) {
 	seat := seataccess.SeatRef{Handle: "growth"}
 	on := seataccess.Desired{Enabled: true, Identity: seataccess.IdentityOwn}
 	v := companyOnlyVendor{seataccesstest.NewVendor(integration.KindAppleAds)}
-	id := seataccess.IdentityOf(v, nil, seat, seataccess.LaneAppleAds, on, seataccess.Observed{}, nil, time.Now())
+	id := seataccess.IdentityOf(v, nil, seat, seataccess.LaneAppleAds, on, nil, time.Now())
 	if id == nil || id.Offered || id.Status != seataccess.IdentityCompanys || id.SetUp || id.Replace || id.UseCompany {
 		t.Fatalf("company-only: %+v", id)
 	}
@@ -407,7 +358,7 @@ func TestACompanyOnlyLaneIsInSyncOnTheCompanys(t *testing.T) {
 		t.Fatalf("company-only row reads %s, want in_sync", got)
 	}
 	plain := seataccesstest.NewVendor(integration.KindAppleAds)
-	if got := seataccess.IdentityOf(plain, nil, seat, seataccess.LaneAppleAds, on, seataccess.Observed{}, nil, time.Now()); got != nil {
+	if got := seataccess.IdentityOf(plain, nil, seat, seataccess.LaneAppleAds, on, nil, time.Now()); got != nil {
 		t.Fatalf("a lane that declares nothing answers %+v", got)
 	}
 }
@@ -420,7 +371,7 @@ func TestADepartedSeatsIdentityIsGivenUpNotForgotten(t *testing.T) {
 	v := &identityVendor{roles: map[string]string{"good": "Marketing"}}
 	ledger, sink := seataccesstest.NewLedger(), seataccesstest.NewSink()
 	identitySync(t, v, ledger, sink, growthCompany("own", true), &seataccess.IdentityAsk{Keep: true,
-		Way: seataccess.WayHandedIn, Value: "good", FileName: "id-good"})
+		Way: seataccess.WayHandedIn, Value: "good"})
 	gone := growthCompany("own", true)
 	gone.Roles = nil
 	in := seataccess.SyncInput{Vendor: v, Open: seataccess.OpenInput{Config: gone}, Ledger: ledger, Sink: sink,

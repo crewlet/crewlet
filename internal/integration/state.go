@@ -24,6 +24,12 @@ import (
 type State struct {
 	Kind Kind `json:"kind"`
 
+	// Module names the installed module this connection is to, and is empty
+	// for a surface the engine has built in. It is how a node tells a
+	// connection that has left the document, whose row goes, from a surface
+	// only a newer build knows, whose row is that build's.
+	Module string `json:"module,omitempty"`
+
 	// Report is the last pass's conclusion, and the only field an operator
 	// reads directly.
 	Report Report `json:"report"`
@@ -96,18 +102,6 @@ type State struct {
 	// third-party app, and the only evidence: Slack's request URL cannot be
 	// read back without a configuration token the operator may lack.
 	Endpoint string `json:"endpoint,omitempty"`
-
-	// Registration is the NAME this surface's registration is held under
-	// at the third-party app, where the address is not enough to find it.
-	//
-	// Datadog is the case and today the only one: a webhook definition is
-	// addressed by name, that name is a live config field, and Datadog
-	// serves no listing at all — so a definition the engine stops managing
-	// can never be found again by anything. Recorded so a rename is VISIBLE:
-	// the previous definition goes on delivering, correctly, for every
-	// monitor still naming it, and this is the only place an operator can
-	// learn there are now two. See [StampRegistration].
-	Registration string `json:"registration,omitempty"`
 
 	// Disconnecting is set the moment somebody asks for removal, BEFORE
 	// any teardown pass has set a phase; otherwise the screen shows a
@@ -458,7 +452,7 @@ func Observe(state State, kind Kind, findings []Finding, err error, now time.Tim
 // whether a tick or a button wrote it.
 //
 // IT CLEARS THE LAST RECONCILE'S FINDINGS: they describe a world being taken
-// apart (a stale "re-enable it at Datadog" under Disconnecting says the
+// apart (a stale "re-enable it at Slack" under Disconnecting says the
 // operator has work to do). [ObserveTeardown] erases them on later passes, and
 // nothing unsets Disconnecting, so they never matter again. NextAttemptAt is
 // zeroed (DUE NOW) so the disconnect skips a reconciled row's backoff. BY is
@@ -516,8 +510,7 @@ func ObserveTeardown(state State, kind Kind, err error, now time.Time) (next Sta
 	detail := "the last teardown pass could not finish"
 	if errors.Is(err, ErrBlockNotRemoved) {
 		state.TeardownHeldBy = TeardownHeldBySettings
-		detail = "what this integration holds was removed, and the company's settings " +
-			"refused the change that removes the integration itself"
+		detail = "the company's settings refuse the change that removes this integration"
 	}
 	state.Report = Report{Phase: PhaseDisconnecting, Actor: ActorEngine, Detail: detail}
 	state.Outcome = state.Report.Outcome()

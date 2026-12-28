@@ -44,11 +44,10 @@ integrations:
     url: https://wiki.example.com
     token: cf-literal-token
     webhook_secret: cf-literal-secret
-  gitlab:
-    enabled: true
-    url: https://gitlab.example.com
-    signing_secret: "${GITLAB_SIGNING}"
-    token: gl-literal-pat
+  jira:
+    url: https://jira.example.com
+    webhook_secret: "${JIRA_HOOK}"
+    token: jira-literal-pat
 mcp_servers:
   - name: notion
     command: notion-mcp
@@ -93,7 +92,7 @@ func TestNoLiteralCredentialSurvivesRedaction(t *testing.T) {
 	}
 	for _, literal := range []string{
 		"sk-literal-key", "pl-literal-secret",
-		"gl-literal-pat", "literal-notion-token", "per-seat-literal",
+		"jira-literal-pat", "literal-notion-token", "per-seat-literal",
 		"xoxb-literal-bot-token", "header-literal-token", "setup-file-literal",
 		"setup-env-literal",
 	} {
@@ -112,7 +111,7 @@ func TestAReferenceIsNotACredential(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, reference := range []string{"${ROTATED_KEY}", "${GITLAB_SIGNING}"} {
+	for _, reference := range []string{"${ROTATED_KEY}", "${JIRA_HOOK}"} {
 		if !strings.Contains(string(blob), reference) {
 			t.Errorf("the redacted config lost the reference %q", reference)
 		}
@@ -251,8 +250,8 @@ func TestAnEmptyCredentialStaysEmpty(t *testing.T) {
 	// facts. Masking an empty one would let a round trip turn the first
 	// into the second.
 	cfg := credentialCompany(t)
-	cfg.Integrations.GitLab.Token = ""
-	if got := cfg.Redact().Integrations.GitLab.Token; got != "" {
+	cfg.Integrations.Jira.Token = ""
+	if got := cfg.Redact().Integrations.Jira.Token; got != "" {
 		t.Errorf("an empty credential redacted to %q", got)
 	}
 }
@@ -375,9 +374,9 @@ func TestAClearedCredentialStaysCleared(t *testing.T) {
 	// would make that impossible and look like the API ignored the edit.
 	original := credentialCompany(t)
 	edited := original.Redact()
-	edited.Integrations.GitLab.Token = ""
+	edited.Integrations.Jira.Token = ""
 	edited.RestoreRedacted(original)
-	if got := edited.Integrations.GitLab.Token; got != "" {
+	if got := edited.Integrations.Jira.Token; got != "" {
 		t.Errorf("token = %q, want the clearing honoured", got)
 	}
 }
@@ -1186,30 +1185,6 @@ func bareList(typ reflect.Type) bool {
 		return false
 	}
 	return true
-}
-
-// holdsCredential reports whether a type carries a secret-tagged field
-// anywhere beneath it.
-func holdsCredential(t reflect.Type, seen map[reflect.Type]bool) bool {
-	if seen[t] {
-		return false
-	}
-	seen[t] = true
-	switch t.Kind() {
-	case reflect.Pointer, reflect.Map, reflect.Slice:
-		return holdsCredential(t.Elem(), seen)
-	case reflect.Struct:
-		for i := range t.NumField() {
-			field := t.Field(i)
-			if !field.IsExported() {
-				continue
-			}
-			if secrets.Field(field) || holdsCredential(field.Type, seen) {
-				return true
-			}
-		}
-	}
-	return false
 }
 
 // A STANDING MASK SAYS EVERY REASON IT COULD NOT BE MATCHED, AND WHAT TO DO.

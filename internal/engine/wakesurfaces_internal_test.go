@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"context"
 	"go/ast"
 	"go/parser"
 	"go/token"
@@ -12,6 +13,9 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/google/uuid"
 
 	"github.com/crewlet/crewlet/internal/accessreview"
 	"github.com/crewlet/crewlet/internal/alarmwake"
@@ -19,14 +23,16 @@ import (
 	"github.com/crewlet/crewlet/internal/atlaswake"
 	"github.com/crewlet/crewlet/internal/chatlet"
 	"github.com/crewlet/crewlet/internal/confluence"
-	"github.com/crewlet/crewlet/internal/datadog"
+	coordmemory "github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/doclet"
+	"github.com/crewlet/crewlet/internal/email"
+	"github.com/crewlet/crewlet/internal/email/mailtext"
+	"github.com/crewlet/crewlet/internal/emailwake"
 	"github.com/crewlet/crewlet/internal/events"
-	"github.com/crewlet/crewlet/internal/github"
-	"github.com/crewlet/crewlet/internal/gitlab"
 	"github.com/crewlet/crewlet/internal/gitlet"
 	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/jira"
+	"github.com/crewlet/crewlet/internal/module"
 	"github.com/crewlet/crewlet/internal/notify"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/provenance"
@@ -39,6 +45,32 @@ import (
 // promptlessSource is a source this build has no prompt for: an extension's
 // own events, rendered by notify's generic fallback.
 const promptlessSource = "an-extension"
+
+// moduleSource is a connection of a module: its source is the name the company
+// gave the connection, so no list the engine holds has it.
+const moduleSource = "a-module"
+
+// modulePrompt is the engine's own prompt for a module, over the made-up
+// tracker's definition. It panics where that can't be read, as [wakeSurfaces]
+// holds no test to fail.
+func modulePrompt() notify.Prompt {
+	raw, err := os.ReadFile("../module/testdata/tracker.yaml")
+	if err != nil {
+		panic(err)
+	}
+	definition, err := module.Parse(raw)
+	if err != nil {
+		panic(err)
+	}
+	fleet := coordmemory.NewFleet()
+	_, prompt, err := notify.NewModule(notify.ModuleOptions{Connection: moduleSource, Definition: definition,
+		Follows: fleet, Counter: fleet, Claims: fleet, Org: &org.Organization{},
+		Setting: func(context.Context, string) (string, bool, error) { return "", false, nil }})
+	if err != nil {
+		panic(err)
+	}
+	return prompt
+}
 
 // wakeSurface is one source the engine can wake a seat from, and how a wake
 // from it is built: through the source's own prompt, delivered by the
@@ -70,6 +102,36 @@ func routedWake(source string, prompt notify.Prompt, eventType string,
 	}
 }
 
+// emailWake delivers an email that a stranger wrote.
+func emailWake(t *testing.T, o *org.Organization, reg *notify.Registry, said string) *events.Event {
+	t.Helper()
+	return deliveredWith(t, o, reg, "swe", emailwake.Parser{}, emailwake.Prompt{},
+		emailDelivery(t, email.Party{Who: email.WhoOutsider, Proof: "DKIM"}, "mallory@example.com", said))
+}
+
+// emailDelivery is an email to swe that party wrote from the address from, as the loop of a
+// mail server hands it over.
+func emailDelivery(t *testing.T, party email.Party, from, said string) *events.Event {
+	t.Helper()
+	var err error
+	if party.Address, err = mailtext.ParseAddress(from); err != nil {
+		t.Fatal(err)
+	}
+	id := uuid.Must(uuid.NewV7())
+	r := emailwake.Of(email.Message{ID: id, Thread: id, Agent: "swe",
+		State: email.StateAccepted, Party: party, At: time.Now()}, said, "")
+	if party.Who == email.WhoPerson {
+		r.Account = "account of " + party.Seat
+	}
+	w, err := emailwake.Encode(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ev := events.New(w, events.NewTrace())
+	ev.Source = emailwake.Source
+	return ev
+}
+
 // wakeSurfaces is every source a seat can be woken from, keyed by source.
 func wakeSurfaces() map[string]wakeSurface {
 	return map[string]wakeSurface{
@@ -95,32 +157,18 @@ func wakeSurfaces() map[string]wakeSurface {
 			reg *notify.Registry, said string) *events.Event {
 			return vendorChatWake(t, o, reg, said)
 		}, provenance.SourceChatThread},
-		github.Backend: {githubPrompt(), routedWake(github.Backend, githubPrompt(),
-			github.CommentMention, map[string]string{
-				"event_type": github.CommentMention, "repo": "acme/api", "issue_number": "3",
-				notify.BodySourceField: string(provenance.SourceWorkComment),
-				notify.BodyAuthorField: "mallory",
-			}), provenance.SourceWorkComment},
-		gitlab.Backend: {gitlabPrompt(), routedWake(gitlab.Backend, gitlabPrompt(),
-			gitlab.NoteMention, map[string]string{
-				"event_type": gitlab.NoteMention, "project": "nimbus/api", "mr_iid": "42",
-				notify.BodySourceField: string(provenance.SourceWorkComment),
-			}), provenance.SourceWorkComment},
 		jira.Backend: {jiraPrompt(), routedWake(jira.Backend, jiraPrompt(),
 			"comment_created", map[string]string{
 				jira.RoutedViaField: jira.ViaMention, "event_type": "comment_created",
 				"issue_key":            "ENG-42",
 				notify.BodySourceField: string(provenance.SourceWorkComment),
+				notify.BodyAuthorField: "mallory",
 			}), provenance.SourceWorkComment},
 		confluence.Backend: {confluencePrompt(), routedWake(confluence.Backend,
 			confluencePrompt(), "page_updated", map[string]string{
 				confluence.RoutedViaField: confluence.ViaMention, "event_type": "page_updated",
 				"page_id": "1001", notify.BodySourceField: string(provenance.SourcePageBody),
 			}), provenance.SourcePageBody},
-		datadog.Backend: {datadogPrompt(), routedWake(datadog.Backend, datadogPrompt(),
-			"monitor.triggered", map[string]string{
-				datadog.RoutedViaField: datadog.RoutedViaTag,
-			}), provenance.SourceAlert},
 		gitlet.Source: {gitlet.Prompt{}, routedWake(gitlet.Source, gitlet.Prompt{},
 			string(gitlet.OpComment), map[string]string{
 				gitlet.MetaVia: string(gitlet.ReasonMention), gitlet.MetaChangeID: "c-1",
@@ -156,6 +204,12 @@ func wakeSurfaces() map[string]wakeSurface {
 				atlaswake.KindField:    "service",
 				atlaswake.ChangesField: "alerting",
 			}), provenance.SourceAtlas},
+		// AN EMAIL IS A STRANGER'S, whom its address names and nobody vouches for.
+		emailwake.Source: {emailwake.Prompt{}, emailWake, provenance.SourceEmail},
+		// A MODULE'S WRITER is known by an account at an app the engine
+		// knows nothing of, so its words are a stranger's until one is.
+		moduleSource: {modulePrompt(), routedWake(moduleSource, modulePrompt(), "Somebody commented",
+			map[string]string{notify.BodyAuthorField: "mallory"}), provenance.SourceNotification},
 		promptlessSource: {notify.Generic{}, routedWake(promptlessSource, notify.Generic{},
 			"something_happened", nil), provenance.SourceNotification},
 	}
@@ -179,9 +233,10 @@ func TestEveryWakeSurfaceFencesWhatSomebodyWrote(t *testing.T) {
 
 	// THE ALARMS' SOURCE IS THE ENGINE'S TOO, and no first-party surface:
 	// a node's alarm transition names no sender (internal/alarmwake), so it
-	// is no namespace of handles, and is listed here by itself.
-	want := map[string]bool{promptlessSource: true, alarmwake.Source: true, accessreview.Source: true,
-		atlaswake.Source: true}
+	// is no namespace of handles, and is listed here by itself. So is an
+	// email's, whose senders are addresses out in the world.
+	want := map[string]bool{promptlessSource: true, moduleSource: true, alarmwake.Source: true,
+		accessreview.Source: true, atlaswake.Source: true, emailwake.Source: true}
 	for _, source := range firstPartySources {
 		want[source] = true
 	}
@@ -189,7 +244,7 @@ func TestEveryWakeSurfaceFencesWhatSomebodyWrote(t *testing.T) {
 		if !kind.Ingests() {
 			// NO SOURCE OF ITS OWN ([integration.Kind.Ingests]): Atlassian's
 			// events arrive as Jira's and Confluence's, fenced by their
-			// prompts, and Cloudflare and Expo deliver none in this build.
+			// prompts, and AWS delivers none in this build.
 			continue
 		}
 		want[string(kind)] = true

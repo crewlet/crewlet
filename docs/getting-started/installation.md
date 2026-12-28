@@ -23,8 +23,7 @@ Also worth having, for what runs around it:
 
 - **[uv](https://docs.astral.sh/uv/)**: many MCP servers launch with `uvx`, so
   a company whose roles use one needs it on the engine's PATH.
-- **Docker**: only for the local integration loop (GitLab) and
-  the `container` cell of the [code sandbox](../concepts/code-sandbox.md).
+- **Docker**: only for the `container` cell of the [code sandbox](../concepts/code-sandbox.md).
 
 ### A harness
 
@@ -39,7 +38,7 @@ host, executable by the engine's user and on its `PATH` (or named by path with
 |---|---|---|---|
 | Anthropic's | `claude-code` (the default) | `claude` | Claude Code: `@anthropic-ai/claude-code` on npm, or the vendor's installer |
 | OpenAI's | `codex` | `codex` | Codex: `@openai/codex` on npm, or the vendor's installer |
-| Open models on any provider, a local server included | `opencode` | `opencode` | **OpenCode 2.3.2**: `@opencode/cli` on npm, the one release supported. Not 1.x's `opencode-ai`, which cannot run the engine's profile |
+| Open models on any provider, a local server included | `opencode` | `opencode` | **OpenCode 2.3.2 or newer**: `@opencode/cli` on npm. Not 1.x's `opencode-ai`, which cannot run the engine's profile |
 
 [Supported harnesses](../concepts/llm-backends.md#supported-harnesses) lists the rest.
 Only `claude-code`, `codex`, `qwen-code`, `opencode`, `copilot`, `grok`, `muse-code`, `kimi-code`, `hermes`, `pi` and `antigravity-cli` can run a seat's **executor** (its harness's
@@ -86,9 +85,8 @@ USER crewlet
 - A box continues a Claude Code session packed in another box only on 2.1.310
   or later.
 
-OpenCode: 2.3.2 is the one release supported, its newest. A box on an older
-release is refused at the run's start, naming its release; one on a newer
-release runs. A box continues a session, its own copy or one packed in another
+OpenCode: 2.3.2 or newer. A box on an older release is refused at the run's
+start, naming its release. A box continues a session, its own copy or one packed in another
 box, by [the release rule](../concepts/code-sandbox.md#which-release-continues-a-session):
 never one a newer release wrote. A session is counted for its launch's
 floor only as 2.3.2 writes it; a session another release wrote is held to its
@@ -233,18 +231,6 @@ launches no executor. That is the whole setup; see [CONTRIBUTING.md](https://git
 
 - the **event stream** is a JetStream server inside the process. A deployment that outgrows one node either clusters those embedded servers or points the same config slot at an external NATS server; the client code is identical, so it is a connection choice, not a second backend. See [Fleet](../guides/fleet.md).
 - the **store** is two local files this process owns *exclusively*: the node's own (`store.path`) and the replicated estate beside it (`store.replicated_path`). No shared database, no DSN: two engines pointed at one file corrupt it. Coordination between nodes goes through a separate KV slot, never a file.
-
-### The compose file is for the integrations
-
-`docker-compose.yml` in a repo checkout starts **nothing by default**: every service is behind a profile, because none is the engine:
-
-```bash
-docker compose --profile gitlab up -d             # local GitLab (code host)
-```
-
-The self-hostable integration, GitLab, pairs with a bootstrap script under `scripts/` that seeds the instance and provisions the agent seats. See [GitLab § Local testing](../integrations/gitlab.md#local-testing). Jira and Confluence have no profile (Atlassian can't be stood up by a compose file), nor do the stream or the store: the engine brings both up itself.
-
-On a **remote host**, GitLab must be told the address browsers reach it on (its external URL) before the stack comes up.
 
 ## Verify Installation
 

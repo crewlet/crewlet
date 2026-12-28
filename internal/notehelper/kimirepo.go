@@ -59,8 +59,8 @@ func runKimiNested(ctx context.Context, f flags, _ io.Reader, stdout, stderr io.
 // `<name>` with root <path>", as the launch's sections are; then its skills
 // listed by path ([skillsListing]), since Kimi lists no skill added after it
 // started (measured); then what the firing left out ([skippedListing]), the
-// listings within one firing's bound ([listingBudget.listings], the left out
-// first). "" where they hand nothing.
+// listings within one firing's bound ([listingBudget.listings]). "" where they
+// hand nothing.
 func kimiNestedText(handed []handedCheckout, skipped []string) string {
 	var blocks []string
 	skills, left := newListingBudget().listings(handed, skipped)

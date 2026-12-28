@@ -3,13 +3,57 @@ package notify_test
 import (
 	"strings"
 	"testing"
+	"unicode/utf8"
+
+	"github.com/google/uuid"
 
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/executordomain"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/notify"
 	"github.com/crewlet/crewlet/internal/queue"
 )
+
+// A KEY PAST THE BOUND KEEPS ITS START AND IS TOLD APART BY THE WHOLE: it fits
+// what the executor log keeps a session under, names its source as any key does,
+// is the same for the same words, and differs where only the end of them does. A
+// short key written to look like a cut one is not that one's conversation.
+//
+// Mutation: cut without the digest, digest the part kept, cut inside a rune, or
+// drop cutShaped, and a check goes red.
+func TestALongKeyFitsTheExecutorLog(t *testing.T) {
+	t.Parallel()
+	if notify.KeyMaxBytes != executordomain.ConversationKeyMaxBytes {
+		t.Errorf("a source's key has %d bytes and the executor log keeps %d", notify.KeyMaxBytes,
+			executordomain.ConversationKeyMaxBytes)
+	}
+	long := strings.Repeat("é", 400)
+	one, other := notify.Namespaced("desk", long+"a"), notify.Namespaced("desk", long+"b")
+	if one == other || one != notify.Namespaced("desk", long+"a") {
+		t.Errorf("two long keys are %q and %q, want each its own", one, other)
+	}
+	if len(one) > notify.KeyMaxBytes || len(one) < notify.KeyMaxBytes-1 || !utf8.ValidString(one) ||
+		!strings.HasPrefix(one, "desk:é") || !notify.Derived(one) {
+		t.Errorf("a long key is %d bytes: %q", len(one), one)
+	}
+	at := strings.Repeat("k", notify.KeyMaxBytes-len("jira:"))
+	if got := notify.Namespaced("jira", at); got != "jira:"+at {
+		t.Errorf("a key at the bound was cut to %q", got)
+	}
+	// THE CUT KEY ITSELF AS SOMEBODY'S TITLE, whole or with its digest alone.
+	digest := one[strings.LastIndex(one, "~"):]
+	if len(digest) != 1+2*16 {
+		t.Errorf("the digest is %q, want 128 bits of it", digest)
+	}
+	forged := notify.Namespaced("desk", strings.TrimPrefix(one, "desk:"))
+	if short := notify.Namespaced("desk", "x"+digest); forged == one || short == "desk:x"+digest {
+		t.Errorf("a title written as a cut key stands as %q and %q", forged, short)
+	}
+	if got := notify.Namespaced("jira", "home~2"); got != "jira:home~2" {
+		t.Errorf("an ordinary key holding the mark became %q", got)
+	}
+}
 
 func evOf(t *testing.T, payload map[string]any) *events.Event {
 	t.Helper()
@@ -397,7 +441,9 @@ func TestEveryWhomAnAgentWroteForIsAPartitionOfItsOwn(t *testing.T) {
 		"for a token using Worklet": by(iam.ActorAgent, token(iam.GrantWorklet)),
 		"for the token using Worklet and Doclet": by(iam.ActorAgent,
 			token(iam.GrantWorklet, iam.GrantDoclet)),
-		"for a stranger": by(iam.ActorAgent, &types.WorkingFor{Kind: types.WorkingForStranger}),
+		"for a stranger":       by(iam.ActorAgent, &types.WorkingFor{Kind: types.WorkingForStranger}),
+		"for an outsider":      by(iam.ActorAgent, types.OutsiderOf(uuid.New())),
+		"for another outsider": by(iam.ActorAgent, types.OutsiderOf(uuid.New())),
 	}
 	seen := map[string]string{}
 	for name, ev := range whoms {
@@ -437,8 +483,8 @@ func TestEveryWhomAnAgentWroteForIsAPartitionOfItsOwn(t *testing.T) {
 // partition keys on exactly this key.
 //
 // Mutation: key apps or grants in arrival order, keep one this build does not
-// know, key a seat without its pin or an empty pin as none, or key a carrier of
-// an empty kind as "", and a row goes red.
+// know, key a seat without its pin or an empty pin as none, key an outsider by the
+// kind alone, or key a carrier of an empty kind as "", and a row goes red.
 func TestWorkingForKeyKeysACarrierAsThePartitionSplitsIt(t *testing.T) {
 	t.Parallel()
 	seat := func(handle string) *types.WorkingFor {
@@ -486,6 +532,9 @@ func TestWorkingForKeyKeysACarrierAsThePartitionSplitsIt(t *testing.T) {
 			token(iam.GrantWorklet, iam.GrantDoclet)},
 		{"a seat, and a credential whose login is its handle", seat("ada"),
 			&types.WorkingFor{Kind: types.WorkingForCredential, Login: "ada"}},
+		{"two outsiders", types.OutsiderOf(uuid.New()), types.OutsiderOf(uuid.New())},
+		{"an outsider, and a credential of the same login", types.OutsiderOf(uuid.Max),
+			&types.WorkingFor{Kind: types.WorkingForCredential, Login: types.EmailConversation(uuid.Max)}},
 	}
 	if got := notify.WorkingForKey(nil); got != "" {
 		t.Errorf("nobody keys as %q, want \"\": a write made for nobody else keys the partition by "+

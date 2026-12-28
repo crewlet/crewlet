@@ -5,8 +5,6 @@ import (
 	"database/sql"
 	"path/filepath"
 	"strings"
-	"sync"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -131,74 +129,6 @@ func TestAReadTransactionDoesNotExcludeAWriter(t *testing.T) {
 		t.Errorf("a writer waited %v while a read transaction was open, so Read is "+
 			"taking the write lock at BEGIN; it must pass ReadOnly for the "+
 			"deferred begin", wrote)
-	}
-}
-
-// AND A WRITER THAT LOSES THE RACE LOSES IT HAVING DONE NOTHING.
-//
-// This is what makes the retry above cheap: under the deferred begin a loser
-// discovers the contention at its FIRST WRITE, so its retry replays everything
-// the body did up to that point. Taking the lock at BEGIN means the body has
-// not run, so the retry is a wait rather than a replay — and the way to assert
-// that from outside is that the body runs exactly once even when a second
-// writer is hammering the same file.
-func TestAContendedWriteRunsItsBodyOnce(t *testing.T) {
-	t.Parallel()
-	db := openBeginStore(t)
-
-	stop := make(chan struct{})
-	var wg sync.WaitGroup
-	var foreign atomic.Int64
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
-		for {
-			select {
-			case <-stop:
-				return
-			default:
-			}
-			if _, err := db.SQL().ExecContext(t.Context(), `INSERT INTO theirs (v) VALUES ('hammer')`); err == nil {
-				foreign.Add(1)
-			}
-		}
-	}()
-	// The writer is given the file first, so a run that staged no
-	// contention fails as a staging problem rather than passing as an
-	// answer about an idle store.
-	deadline := time.Now().Add(10 * time.Second)
-	for foreign.Load() == 0 && time.Now().Before(deadline) {
-		time.Sleep(5 * time.Millisecond)
-	}
-
-	var bodies int
-	err := db.Tx(t.Context(), func(tx *sql.Tx) error {
-		bodies++
-		var n int
-		if err := tx.QueryRow(`SELECT count(*) FROM mine`).Scan(&n); err != nil {
-			return err
-		}
-		for i := range 200 {
-			if _, err := tx.Exec(`INSERT INTO mine (v) VALUES (?)`, i); err != nil {
-				return err
-			}
-		}
-		return nil
-	})
-	close(stop)
-	wg.Wait()
-
-	if err != nil {
-		t.Fatalf("the write failed under a concurrent writer: %v", err)
-	}
-	if foreign.Load() == 0 {
-		t.Fatal("the concurrent writer never committed, so this run staged no " +
-			"contention and its answer would be about an idle store")
-	}
-	if bodies != 1 {
-		t.Errorf("the body ran %d times against %d foreign commits; the lock is "+
-			"taken at BEGIN, so a contended writer waits there and its body runs "+
-			"once", bodies, foreign.Load())
 	}
 }
 

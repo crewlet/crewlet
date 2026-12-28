@@ -9,9 +9,7 @@ import (
 // OpenCodeSteerInstruction is the standing instruction about notes an OpenCode
 // run is given; where a note lands is opencode_steer.js's.
 const OpenCodeSteerInstruction = steerInstructionHead +
-	"OpenCode adds it to the conversation between your steps, as a message from " +
-	"the user: after the tool results of a step, or after a step that called no " +
-	"tool. " + steerInstructionTail
+	"OpenCode adds each as a message from the user, between your steps. " + steerInstructionTail
 
 // inboxID is the id OpenCode admits a note under for a job: `msg_` and
 // 32 hex digits of a hash of the job and the note.

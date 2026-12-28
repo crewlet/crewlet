@@ -54,7 +54,7 @@ type resource struct {
 	// Goes, where set, says what a change here takes away for good, the
 	// sentence its card leads with, or "" for one that takes nothing (a
 	// room's horizon set to keep everything): what the card's risk is
-	// decided by on a route whose verb nothing undoes.
+	// decided by, whatever the route's verb.
 	//
 	// A change is DESTRUCTIVE ([wire.RiskDestructive]) when it deletes, removes
 	// a member or fields of what it replaces, or NOTHING UNDOES it whatever its
@@ -82,6 +82,14 @@ type resource struct {
 	Done string
 	// Summary and Note, where set, are said of every change on the route.
 	Summary, Note string
+	// Says, where set, is the summary in Summary's place where it turns on what the
+	// change sends: a restart that waits for nothing is another thing to approve.
+	Says func(s subject) wire.Phrase
+	// Noted, where set, is the note in Note's place, and Rows the rows in place of
+	// the diff's, where they turn on what the route answered when it was asked to
+	// check the change ([subject.checked]).
+	Noted func(s subject) wire.Phrase
+	Rows  func(s subject) changes
 	// Singleton is a resource there is one of, titled by its noun alone:
 	// the company configuration is not "company configuration Acme".
 	Singleton bool
@@ -171,10 +179,39 @@ var resources = []resource{
 		Title: chatPruneTitle, Goes: chatPruneGoes},
 	{Path: "/chatlet/channels/{channel_id}/retention", Of: "/chatlet/channels/{channel_id}",
 		Title: chatRetentionTitle, Goes: chatRetentionGoes},
+	// AN ERASE OF AGENTS' EMAIL, read from the one thing its body names. Whose address that is
+	// is in the card's rows and in no title, which is kept in more places than a card.
+	{Path: "/email/erase", Title: emailEraseTitle, Goes: emailEraseGoes},
 	// THE POSTS THAT DO NOT CREATE, where the path's last segment does not
 	// say what they do or to what ([acted]).
 	{Path: "/config/revisions/{id}/revert", Action: "revert the configuration to"},
 	{Path: "/fleet/broker/remove-peer/{peer}", Action: "remove"},
+	{Path: "/fleet/restart/{node}", Says: nodeOrderSays("the turns it runs", "then goes down and starts again.",
+		"It goes although another node is away, the fleet's broker needs this one or it wouldn't "+
+			"start again, which can leave the company unable to write until enough nodes are back, "+
+			"lose for good the messages that only this node's copy holds, or leave this node down."),
+		Note: "A node whose engine can't run is down already, and is started at once."},
+	{Path: "/fleet/drain/{node}", Says: nodeOrderSays("the turns it runs", "and takes no work until it is restarted.",
+		"It does so although another node is away, which leaves fewer to do the work.")},
+	{Path: "/fleet/stop/{node}", Says: nodeOrderSays("the turns it runs and what agents run in boxes there",
+		"then goes down, and stays down until somebody starts it.",
+		"It goes although another node is away, the fleet's broker needs this one or no other node does "+
+			"what it does, which can leave the company unable to write until enough nodes are back, "+
+			"lose for good the messages that only this node's copy holds, or leave what only this node "+
+			"does undone until it is started."),
+		Note: "What agents keep in boxes there, such as uncommitted changes, can't be reached while it " +
+			"is stopped. A node whose engine can't run is tried no more."},
+	{Path: "/fleet/settings/{node}", Noun: "node settings", Title: nodeSettingsTitle("Change", "settings", "save"),
+		Says: nodeSettingsSay, Noted: nodeSettingsNote, Rows: settingRows("its default")},
+	{Path: "/fleet/settings", Title: func(subject) (string, string) { return "Change the whole fleet's settings", "save" },
+		Summary: "Nothing restarts, and every node goes on working while the streams come to it.",
+		Goes:    func(s subject) wire.Phrase { return wire.Plain(value(s.checked, "deletes")) }, Rows: settingRows("not set")},
+	{Path: "/fleet/settings/{node}/keep", Noun: "node", Title: nodeSettingsTitle("Keep", "changed settings", "keep"),
+		Summary: "It goes on with the settings it was changed to last, and doesn't go back to those it had."},
+	{Path: "/fleet/start/{node}", Says: func(subject) wire.Phrase {
+		return wire.Plain("If somebody stopped it, or its engine can't run, the next one is started now. " +
+			"An engine that runs is left as it is.")
+	}},
 	{Path: "/llm/providers/{key}/check", Action: "test", Noun: "model", Done: "Tested %s"},
 	{Path: "/llm/providers/{key}/host-login/check", Action: "check the sign-in of", Noun: "model",
 		Done: "Checked the sign-in of %s"},
@@ -202,6 +239,8 @@ var resources = []resource{
 		Noun: "a log's maintenance", Singleton: true},
 	{Path: "/worklet/retention/maintenance/retire", Action: "retire",
 		Noun: "a node id from every capacity window", Singleton: true},
+	{Path: "/worklet/retention/adopt-snapshot", Action: "put a node's own snapshot back for", Noun: "a log",
+		Singleton: true},
 	{Path: "/worklet/retention/reanchor", Action: "re-anchor", Noun: "a log", Singleton: true},
 	{Path: "/artifacts/checks", Action: "check", Noun: "an artifact's files", Singleton: true},
 	{Path: "/artifacts/folder-moves", Action: "move", Noun: "artifacts into folders",
@@ -211,6 +250,24 @@ var resources = []resource{
 	{Path: "/artifacts/{id}/data/undo", Action: "undo a change to the data of",
 		Noun: "artifact"},
 	{Path: "/artifacts/{id}/data/state", Action: "save your view of", Noun: "artifact"},
+}
+
+// nodeOrderSays is what a node told to restart, to drain or to stop does: it finishes work,
+// and ends as then says. forced is what forcing the order goes in spite of. Whether it waits
+// for that work, and whether it is forced, are in the query.
+func nodeOrderSays(work, then, forced string) func(s subject) wire.Phrase {
+	return func(s subject) wire.Phrase {
+		words := "It finishes " + work + ", hands its seats to the other nodes, "
+		if s.query.Get("now") == "true" {
+			words = "It ends " + work + " where they are, hands its seats to the other nodes, " +
+				"which run those again, "
+		}
+		words += then
+		if s.query.Get("force") == "true" {
+			words += " " + forced
+		}
+		return wire.Plain(words)
+	}
 }
 
 // chatRoom is the room a chat destruction is about, as its card says it: its
@@ -258,6 +315,37 @@ func erased(s subject) string {
 	return strconv.Itoa(len(ids)) + " messages"
 }
 
+// emailEraseTitle titles an erase of email by what it takes: "Erase every email to and from one
+// address".
+func emailEraseTitle(s subject) (string, string) { return "Erase " + erasedEmail(s), "erase" }
+
+// emailEraseGoes is what an erase of email takes, and how many that was when its route was asked.
+func emailEraseGoes(s subject) wire.Phrase {
+	many := ""
+	if n := value(s.checked, "emails"); n != "" && n != "0" {
+		if cards.Lookup(s.checked, "more") == true {
+			n = "more than " + n
+		}
+		many = ", " + n + " by now,"
+	}
+	return wire.Plain("This erases " + erasedEmail(s) + many + " for good.")
+}
+
+// erasedEmail is which emails an erase's body names, as a phrase.
+func erasedEmail(s subject) string {
+	switch {
+	case cards.Text(s.body["address"]) != "":
+		return "every email to and from one address"
+	case cards.Text(s.body["older_than"]) != "":
+		return "every email from before " + instant(cards.Text(s.body["older_than"])) + " that nobody waits for any more"
+	case s.body["waiting"] == true:
+		return "the emails that wait to go out"
+	case s.body["all"] == true:
+		return "every email of the company's agents"
+	}
+	return "emails"
+}
+
 // chatPruneTitle titles a prune by the instant everything before it goes:
 // "Delete what #general said before 1 January 2031".
 func chatPruneTitle(s subject) (string, string) {
@@ -274,11 +362,16 @@ func chatPruneGoes(s subject) wire.Phrase {
 // the time where it is not the start of that day, in the zone it was written
 // in.
 func cutoff(s subject) string {
-	raw := strings.TrimSpace(s.query.Get("cutoff"))
+	if raw := strings.TrimSpace(s.query.Get("cutoff")); raw != "" {
+		return instant(raw)
+	}
+	return "the cutoff"
+}
+
+// instant is an RFC 3339 time as a person reads one, as [cutoff] says.
+func instant(raw string) string {
 	at, err := time.Parse(time.RFC3339Nano, raw)
 	switch {
-	case raw == "":
-		return "the cutoff"
 	case err != nil:
 		return oneLineValue(raw)
 	case at.Hour() == 0 && at.Minute() == 0 && at.Second() == 0 && at.Nanosecond() == 0:
@@ -417,14 +510,18 @@ type described struct {
 }
 
 // subject is what a change is shown against beyond its route and its diff:
-// the body and the query it sends, the name a best-effort read of the record
-// it acts on answered ("#general"), or "" where nothing could be read, and
-// that record as a ref where its kind is known.
+// the body and the query it sends, what the route answered when it was asked to
+// check it (nil for one that takes no check, [Route.DryRun]), what its path
+// calls the record it acts on, where a person reads that ("node-b"), the name a
+// best-effort read of that record answered ("#general"), or "" where nothing
+// could be read, and the record as a ref where its kind is known.
 type subject struct {
-	body  map[string]any
-	query url.Values
-	named string
-	ref   wire.Phrase
+	body      map[string]any
+	query     url.Values
+	checked   any
+	addressed string
+	named     string
+	ref       wire.Phrase
 }
 
 // describe names the change req makes on route to the resource read as before
@@ -482,21 +579,27 @@ func describe(route Route, req string, creates bool, before, after any, s subjec
 	}
 	d.ApproveLabel = "Approve and " + verb
 	d.Summary = wire.Plain(res.Summary)
+	if res.Says != nil {
+		d.Summary = res.Says(s)
+	}
 	if res.Note != "" {
 		d.Note = wire.Plain(res.Note)
+	}
+	if res.Noted != nil {
+		d.Note = res.Noted(s)
 	}
 
 	gone, gonePaths := removedMembers(res, before, after, l)
 	// WHAT NOTHING UNDOES IS DESTRUCTIVE, by what the route declares it does
 	// (a POST that destroys) or by its verb's own row (authz.IrreversibleOf:
-	// a purge, a room's horizon); a family the registry reads further says
-	// what such a change takes, and one that takes nothing is not.
+	// a purge, a room's horizon). A family the registry reads further says
+	// what a change takes instead, and one that takes nothing is not.
 	irreversible, _ := authz.IrreversibleOf(route.Action)
 	destroys := irreversible || (req == http.MethodPost && route.Effect == authz.EffectDestroys)
 	var goes wire.Phrase
 	if res.Goes != nil {
 		goes = res.Goes(s)
-		destroys = destroys && len(goes) > 0
+		destroys = len(goes) > 0
 	}
 	destructive := req == http.MethodDelete || destroys || len(gone) > 0 || len(removals) > 0
 	if !destructive {

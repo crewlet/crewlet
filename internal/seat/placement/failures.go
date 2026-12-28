@@ -114,7 +114,7 @@ func (f *Failures) Row(now time.Time) map[uuid.UUID]int {
 func (f *Failures) Failing(now time.Time, p Plan) bool {
 	var since []time.Time
 	for seat, at := range f.seats {
-		if at.last.After(f.started) && p.elsewhere(seat) {
+		if _, starts := p.Elsewhere(seat); starts && at.last.After(f.started) {
 			since = append(since, at.last)
 		}
 	}

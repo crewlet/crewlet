@@ -86,9 +86,12 @@ release and so leave the promise above.
 3. Verify the new release's signature or provenance
    ([Installation](../getting-started/installation.md#install)).
 4. Change the pin to the next release and roll the nodes one at a time,
-   waiting for each node's `/ready`
+   waiting for each node's `/ready`, and on an embedded broker of several
+   members two minutes more and until no node raises `stream_copy_short`
    ([Running a Fleet](fleet.md#draining-and-rolling-upgrades)).
 5. To go further, repeat from the next release.
 
 Before step 4, run the new binary's `crewlet validate` on your configuration
-files: it tells you whether the new release accepts them.
+files: it tells you whether the new release accepts them. Add `-offline` where
+the registries your modules come from can't be reached: it checks everything but
+the modules.

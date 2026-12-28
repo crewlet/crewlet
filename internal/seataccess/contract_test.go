@@ -3,7 +3,6 @@ package seataccess_test
 import (
 	"encoding/json"
 	"slices"
-	"strings"
 	"testing"
 
 	"github.com/crewlet/crewlet/internal/config"
@@ -20,48 +19,32 @@ import (
 func TestDesiredRoundTripsThroughTheDocument(t *testing.T) {
 	t.Parallel()
 	cases := map[seataccess.Lane]seataccess.Desired{
-		seataccess.LaneDatadog:     {Enabled: true, Level: "role-1"},
-		seataccess.LaneGitLab:      {Enabled: true, Level: "30", Scope: []string{"acme/api", "acme/web"}},
+		robots:                     {Enabled: true, Level: "role-1"},
 		seataccess.LaneJira:        {Enabled: true, Level: "10101", Scope: []string{"OPS"}},
 		seataccess.LaneConfluence:  {Enabled: false, Level: "create:page read:space", Scope: []string{"ENG"}},
 		seataccess.LaneSlack:       {Enabled: true},
-		seataccess.LaneExpo:        {Enabled: true, Level: "release_manager"},
 		seataccess.LaneGoogleCloud: {Enabled: true, Level: "operator", Scope: []string{"acme-data", "acme-web"}},
-		seataccess.LaneGitHub: {Enabled: true, Scope: []string{"acme/api"},
-			Permissions: seataccess.Permissions{"contents": seataccess.AccessRead, "workflows": seataccess.AccessWrite}},
 	}
 	for lane, want := range cases {
 		role := &config.Role{Name: "SRE", Handle: "sre"}
 		if err := seataccess.SetDesired(role, lane, want); err != nil {
 			t.Fatalf("%s: SetDesired: %v", lane, err)
 		}
-		got, present := seataccess.DesiredOf(role, lane)
+		got, present := seataccess.DesiredOf(nil, role, lane)
 		if !present || got.Enabled != want.Enabled || !got.SameAccess(want) {
 			t.Errorf("%s: read back %+v (present %v), want %+v", lane, got, present, want)
 		}
-	}
-	gl := &config.Role{Handle: "sre"}
-	if err := seataccess.SetDesired(gl, seataccess.LaneGitLab, seataccess.Desired{Enabled: true, Level: "member_role:7"}); err != nil {
-		t.Fatal(err)
-	}
-	if gl.Integrations.GitLab.MemberRoleID != 7 || gl.Integrations.GitLab.AccessLevel != 0 {
-		t.Fatalf("custom role written as %+v", gl.Integrations.GitLab)
-	}
-	if err := seataccess.SetDesired(gl, seataccess.LaneGitLab, seataccess.Desired{Level: "35"}); err == nil {
-		t.Fatal("a GitLab level GitLab does not have was written")
 	}
 }
 
 // AN ABSENT BLOCK IS OFF (D9), and so is one with no `enabled`.
 func TestAnAbsentBlockIsOff(t *testing.T) {
 	t.Parallel()
-	role := &config.Role{Handle: "sre", Integrations: config.RoleIntegrations{
-		Datadog: &config.RoleDatadog{Role: "role-1"},
-	}}
-	if d, present := seataccess.DesiredOf(role, seataccess.LaneDatadog); !present || d.Enabled {
+	role := &config.Role{Handle: "sre", Integrations: atRobots(&config.RoleConnection{Level: "role-1"})}
+	if d, present := seataccess.DesiredOf(nil, role, robots); !present || d.Enabled {
 		t.Fatalf("a block with no enabled = %+v, want present and off", d)
 	}
-	if d, present := seataccess.DesiredOf(role, seataccess.LaneGitLab); present || d.Enabled {
+	if d, present := seataccess.DesiredOf(nil, role, seataccess.LaneSlack); present || d.Enabled {
 		t.Fatalf("an absent block = %+v present %v, want off and absent", d, present)
 	}
 }
@@ -70,8 +53,8 @@ func TestAnAbsentBlockIsOff(t *testing.T) {
 func TestSinkNameIsTheConnectFormsName(t *testing.T) {
 	t.Parallel()
 	for _, handle := range []string{"sre", "senior-engineer", "nova.1", "7th"} {
-		got := seataccess.SinkName(integration.KindDatadog, "APP_KEY", handle)
-		want := setup.SecretNameFor(integration.KindDatadog, setup.Requirement{Field: "APP_KEY", Seat: handle})
+		got := seataccess.SinkName(robotsKind, "APP_KEY", handle)
+		want := setup.SecretNameFor(robotsKind, setup.Requirement{Field: "APP_KEY", Seat: handle})
 		if got != want {
 			t.Errorf("%s: SinkName %q, connect form %q", handle, got, want)
 		}
@@ -158,14 +141,15 @@ func TestTheStepUpFailsClosedOnALevelTheOfferCannotVouchFor(t *testing.T) {
 func TestToolStateOf(t *testing.T) {
 	t.Parallel()
 	perSeat := &config.Company{MCPServers: []config.MCPServer{
-		{Name: "datadog", Transport: config.TransportHTTP, URL: "https://mcp.datadoghq.com/v1/mcp", Shared: org.Off()},
+		{Name: "slack", Transport: config.TransportHTTP, URL: "https://mcp.slack.example.com/", Shared: org.Off(),
+			SeatCredentials: []config.SeatCredential{{Kind: "slack", Key: "Authorization"}}},
 	}}
 	none := &config.Company{}
 	// TURNED OFF, the server reads nobody's credential: the lane is not
 	// live however well the credential is sealed, and says why.
 	turnedOff := &config.Company{MCPServers: []config.MCPServer{
-		{Name: "datadog", Transport: config.TransportHTTP, URL: "https://mcp.datadoghq.com/v1/mcp",
-			Shared: org.Off(), Enabled: org.Off()},
+		{Name: "slack", Transport: config.TransportHTTP, URL: "https://mcp.slack.example.com/",
+			Shared: org.Off(), Enabled: org.Off(), SeatCredentials: []config.SeatCredential{{Kind: "slack", Key: "Authorization"}}},
 	}}
 	live := held("a")
 	waiting := held("a")
@@ -178,21 +162,22 @@ func TestToolStateOf(t *testing.T) {
 		have seataccess.Observed
 		tool seataccess.ToolState
 	}{
-		{"off", perSeat, dd, seataccess.Desired{}, live, seataccess.ToolOff},
+		{"off", perSeat, seataccess.LaneSlack, seataccess.Desired{}, live, seataccess.ToolOff},
 		{"builtin", perSeat, seataccess.LaneJira, on("a"), live, seataccess.ToolBuiltin},
+		{"a module's", none, robots, on("a"), waiting, seataccess.ToolBuiltin},
 		// SSH'S TOOLS ARE THE ENGINE'S OWN, its certificate issued at use and
 		// never sealed: never a server to declare, nor a credential to wait on.
 		{"ssh, with no server", none, seataccess.LaneSSH, on("read"), waiting, seataccess.ToolBuiltin},
 		{"ssh, beside a server", perSeat, seataccess.LaneSSH, on("operate"), waiting, seataccess.ToolBuiltin},
 		{"ssh, off", none, seataccess.LaneSSH, seataccess.Desired{}, live, seataccess.ToolOff},
-		{"no server declared", none, dd, on("a"), live, seataccess.ToolNoServer},
-		{"waiting for its key", perSeat, dd, on("a"), waiting, seataccess.ToolWaiting},
-		{"live", perSeat, dd, on("a"), live, seataccess.ToolLive},
-		{"its only server turned off", turnedOff, dd, on("a"), live, seataccess.ToolServerOff},
-		{"its only server turned off, still off", turnedOff, dd, seataccess.Desired{}, live, seataccess.ToolOff},
+		{"no server declared", none, seataccess.LaneSlack, on("a"), live, seataccess.ToolNoServer},
+		{"waiting for its key", perSeat, seataccess.LaneSlack, on("a"), waiting, seataccess.ToolWaiting},
+		{"live", perSeat, seataccess.LaneSlack, on("a"), live, seataccess.ToolLive},
+		{"its only server turned off", turnedOff, seataccess.LaneSlack, on("a"), live, seataccess.ToolServerOff},
+		{"its only server turned off, still off", turnedOff, seataccess.LaneSlack, seataccess.Desired{}, live, seataccess.ToolOff},
 	}
 	for _, tc := range cases {
-		if got := seataccess.ToolStateOf(tc.c, "sre", tc.lane, tc.want, tc.have); got != tc.tool {
+		if got := seataccess.ToolStateOf(tc.c, tc.lane, tc.want, tc.have); got != tc.tool {
 			t.Errorf("%s: %q, want %q", tc.name, got, tc.tool)
 		}
 	}
@@ -206,14 +191,14 @@ func TestCoordLedgerRoundTrips(t *testing.T) {
 		t.Fatal(err)
 	}
 	rec := seataccess.Record{
-		Kind: integration.KindDatadog, Handle: "sre", Name: "SRE",
+		Kind: robotsKind, Handle: "sre", Name: "SRE",
 		Account: &seataccess.Account{ID: "u-1", State: seataccess.AccountActive, CreatedAt: at},
-		Lanes:   map[seataccess.Lane]seataccess.LaneRecord{dd: {Observed: held("a")}},
+		Lanes:   map[seataccess.Lane]seataccess.LaneRecord{robots: {Observed: held("a")}},
 	}
 	if err := ledger.Put(t.Context(), rec); err != nil {
 		t.Fatal(err)
 	}
-	got, err := ledger.Records(t.Context(), integration.KindDatadog)
+	got, err := ledger.Records(t.Context(), robotsKind)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -222,13 +207,13 @@ func TestCoordLedgerRoundTrips(t *testing.T) {
 	if string(a) != string(b) {
 		t.Fatalf("read back %s, want %s", b, a)
 	}
-	if other, _ := ledger.Records(t.Context(), integration.KindGitLab); len(other) != 0 {
-		t.Fatalf("gitlab listed %v", other)
+	if other, _ := ledger.Records(t.Context(), integration.KindSlack); len(other) != 0 {
+		t.Fatalf("slack listed %v", other)
 	}
-	if err := ledger.Drop(t.Context(), integration.KindDatadog, "sre"); err != nil {
+	if err := ledger.Drop(t.Context(), robotsKind, "sre"); err != nil {
 		t.Fatal(err)
 	}
-	if got, _ := ledger.Records(t.Context(), integration.KindDatadog); len(got) != 0 {
+	if got, _ := ledger.Records(t.Context(), robotsKind); len(got) != 0 {
 		t.Fatalf("after drop: %v", got)
 	}
 	if _, err := seataccess.NewCoordLedger(nil); err == nil {
@@ -249,30 +234,7 @@ func TestRegisterRefusesAMismatchedCatalog(t *testing.T) {
 		seataccess.Register(v)
 	}
 	mustPanic("a kind with no per-seat access", seataccesstest.NewVendor(integration.KindJira))
-	mustPanic("no credential field", &seataccesstest.Vendor{KindValue: integration.KindDatadog})
-}
-
-// THE REGISTRY REFUSES A BOX VARIABLE THAT READS NO CREDENTIAL, has no name,
-// or is named twice: each would hand a box CLI a line nothing can satisfy.
-func TestRegisterRefusesAMalformedBoxVariable(t *testing.T) {
-	t.Parallel()
-	for name, vars := range map[string][]seataccess.BoxVar{
-		"a field the catalog does not seal": {{Field: "NOPE", Env: "DD_APP_KEY"}},
-		"no variable name":                  {{Field: "APP_KEY", Env: " "}},
-		"one variable named twice": {{Field: "APP_KEY", Env: "DD_APP_KEY"},
-			{Field: "APP_KEY", Env: "DD_APP_KEY"}},
-	} {
-		func() {
-			defer func() {
-				if said, _ := recover().(string); !strings.Contains(said, "each box variable is named once") {
-					t.Errorf("%s: Register said %q", name, said)
-				}
-			}()
-			seataccess.Register(&seataccesstest.Vendor{KindValue: integration.KindDatadog,
-				Creds: []string{"APP_KEY"}, BoxEnv: map[seataccess.Lane][]seataccess.BoxVar{
-					seataccess.LaneDatadog: vars}})
-		}()
-	}
+	mustPanic("no credential field", &seataccesstest.Vendor{KindValue: integration.KindSlack})
 }
 
 // KINDS AND LANES: Atlassian is the one kind with two lanes.
@@ -305,12 +267,12 @@ func TestTwoNodesShareTheLedger(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	rec := seataccess.Record{Kind: integration.KindGitLab, Handle: "sre",
+	rec := seataccess.Record{Kind: integration.KindSlack, Handle: "sre",
 		Account: &seataccess.Account{ID: "u-7", State: seataccess.AccountActive, CreatedAt: at}}
 	if err := syncing.Put(t.Context(), rec); err != nil {
 		t.Fatal(err)
 	}
-	got, err := serving.Records(t.Context(), integration.KindGitLab)
+	got, err := serving.Records(t.Context(), integration.KindSlack)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -322,7 +284,7 @@ func TestTwoNodesShareTheLedger(t *testing.T) {
 // EVERY GROWTH SEAT READS AND WRITES THROUGH ITS PRODUCT'S ONE PATH: each
 // growth seat key the document declares is a lane, and its block round-trips
 // through DesiredOf and SetDesired exactly as config's growth seat access
-// reads it, App Store Connect's team_resources left as it was.
+// reads it.
 //
 // Mutation: break a growth block's SeatAccess or SetSeatAccess (drop its
 // scope), or leave a growth key out of Lanes, and the sweep names the lane; a
@@ -341,22 +303,18 @@ func TestEveryGrowthSeatRoundTripsThroughItsOnePath(t *testing.T) {
 			continue
 		}
 		want := seataccess.Desired{Enabled: true, Level: "operate", Scope: []string{"123", "456"}}
-		role := &config.Role{Handle: "growth", Integrations: config.RoleIntegrations{
-			AppStoreConnect: &config.RoleAppStoreConnect{TeamResources: true}}}
+		role := &config.Role{Handle: "growth"}
 		if err := seataccess.SetDesired(role, lane, want); err != nil {
 			t.Fatalf("%s: SetDesired: %v", lane, err)
 		}
-		got, present := seataccess.DesiredOf(role, lane)
+		got, present := seataccess.DesiredOf(nil, role, lane)
 		generic, ok := role.GrowthSeatAccess(key)
 		if !present || !ok || !got.SameAccess(want.NormalizedFor(lane)) || got.Enabled != want.Enabled ||
 			generic.Level != got.Level || !config.SeatAccessOn(generic.On) {
 			t.Errorf("%s: read back %+v (present %v), config reads %+v, want %+v", lane, got, present, generic, want)
 		}
-		if !role.Integrations.AppStoreConnect.TeamResources {
-			t.Errorf("%s: writing the seat lost App Store Connect's team_resources", lane)
-		}
 	}
 	if growthLanes < 2 {
-		t.Errorf("the sweep found %d growth seats, want App Store Connect's and Google Analytics' at least", growthLanes)
+		t.Errorf("the sweep found %d growth seats, want Apple Ads' and Google Analytics' at least", growthLanes)
 	}
 }

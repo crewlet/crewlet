@@ -21,6 +21,7 @@ import (
 	"github.com/crewlet/crewlet/internal/objstore"
 	"github.com/crewlet/crewlet/internal/runtoken"
 	"github.com/crewlet/crewlet/internal/sandbox"
+	"github.com/crewlet/crewlet/internal/sandbox/sandboxtest"
 	"github.com/crewlet/crewlet/internal/toolname"
 	"github.com/crewlet/crewlet/internal/tools"
 )
@@ -150,7 +151,8 @@ func launchContinuingRun(t *testing.T) continuingRun {
 	if err != nil {
 		t.Fatalf("Encode: %v", err)
 	}
-	if ok, err := pending.MarkSuspended(ctx, "t1", sandbox.Suspension{State: blob, Iteration: 1}); err != nil || !ok {
+	if ok, err := pending.MarkSuspended(ctx, "t1", sandbox.Suspension{Launch: sandboxtest.JobOf(t, pending, "t1"),
+		State: blob, Iteration: 1}); err != nil || !ok {
 		t.Fatalf("MarkSuspended: %v %v", ok, err)
 	}
 	return continuingRun{e: e, tool: tool, pending: pending,

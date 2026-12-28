@@ -1,12 +1,10 @@
 package engine
 
 import (
-	"context"
 	"fmt"
 
 	"github.com/crewlet/crewlet/internal/assistant"
 	"github.com/crewlet/crewlet/internal/assistant/live"
-	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/eventfan"
 	"github.com/crewlet/crewlet/internal/recordseal"
 	"github.com/crewlet/crewlet/internal/signedask"
@@ -83,21 +81,6 @@ func newAssistantWires(ring recordseal.Keyring) (assistantWires, error) {
 		return assistantWires{}, fmt.Errorf("engine: the assistant's stop channel: %w", err)
 	}
 	return w, nil
-}
-
-// nodeRoster is the fleet's roster as the sandbox's waiter and box meter ask
-// it: whether a node still holds its presence lease (internal/coord's node
-// class).
-type nodeRoster struct{ coord coord.Backend }
-
-// Present reports whether node holds its presence lease now. An unreachable
-// store is an error, never an absent node.
-func (r nodeRoster) Present(ctx context.Context, node string) (bool, error) {
-	lease, err := r.coord.Get(ctx, coord.NodeResource(node))
-	if err != nil {
-		return false, fmt.Errorf("engine: read node %s's presence: %w", node, err)
-	}
-	return lease != nil, nil
 }
 
 // AssistantTurnRate is the fleet's counter a person's turn starts are counted

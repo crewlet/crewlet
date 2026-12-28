@@ -25,12 +25,12 @@ type LogEnds struct {
 // floor is compared with the DECISION's checkpoint (the cursor), the log's ends
 // with the NODE's ([ZeroFence.Committed]): each the conservative one.
 //
-// It refuses `evicted` ([evictionRefusal]); `floor_unknown` when the floor or
-// the ends are unread, since failing open is a lost update nothing recovers;
-// `wrong_stream` when the node is past the log's end ([ErrAheadOfLog]), asked
-// before the floor; and, when [Replayable] fails, `below_floor` (adopt a
-// snapshot) if the log no longer holds what the node lacks, else `behind`,
-// which clears on its own (package doc, "THE FLOOR THEOREM").
+// It refuses `evicted` ([evictionRefusal]); `floor_unknown` when the floor or the ends are
+// unread, since failing open is a lost update nothing recovers, and, after all the others, over
+// [ErrFloorAhead]; `wrong_stream` when the node is past the log's end ([ErrAheadOfLog]), asked
+// before the floor; and, when [Replayable] fails, `below_floor` (adopt a snapshot) if the log no
+// longer holds what the node lacks, else `behind`, which clears on its own (package doc, "THE
+// FLOOR THEOREM").
 type ZeroFence struct {
 	// Evicted is this node's own eviction, read from its own applied rows —
 	// the domain's [Fence.Evicted].
@@ -51,6 +51,10 @@ type ZeroFence struct {
 	// after can, when a record lands and is applied between the two reads.
 	Committed func() Position
 }
+
+// ErrFloorAhead is [ZeroFence.Floor]'s cause for a floor published at a later generation than
+// the cursor's: a peer re-anchored the log past this node, and the two can't be compared.
+var ErrFloorAhead = errors.New("the published floor is of a later generation than this node's rows")
 
 // ClearForZero verifies, freshly within the call, that publishing at an
 // expectation of zero is safe from this node, for a write whose snapshot was
@@ -95,19 +99,11 @@ func (z ZeroFence) ClearForZero(ctx context.Context, cursor Position) error {
 	ends, err := z.Ends(ctx)
 	<-read
 	// The floor's refusal first: either unread leaves the bound unknown,
-	// and one refusal names one of them.
-	if floorErr != nil {
-		if ctx.Err() != nil {
-			return ctx.Err()
-		}
-		return &Unavailable{
-			Reason: ReasonFloorUnknown,
-			Detail: fmt.Sprintf("the published trim floor for %s could not be "+
-				"read: %v — a floor that cannot be read is not a floor that is "+
-				"low, and publishing at zero on the guess is a lost update nothing "+
-				"recovers%s", cursor.Stream, floorErr, floorClears(floorErr)),
-			Cause: floorErr,
-		}
+	// and one refusal names one of them. A floor AHEAD is asked last, so that a
+	// refusal over it says the log alone refuses nothing ([Publisher.clearForZero]).
+	ahead := errors.Is(floorErr, ErrFloorAhead)
+	if floorErr != nil && !ahead {
+		return floorUnknown(ctx, cursor.Stream, floorErr)
 	}
 	if err != nil {
 		if ctx.Err() != nil {
@@ -138,6 +134,9 @@ func (z ZeroFence) ClearForZero(ctx context.Context, cursor Position) error {
 	// exactly one below it).
 	held := max(floor, ends.First)
 	if Replayable(cursor.Seq, held) {
+		if ahead {
+			return floorUnknown(ctx, cursor.Stream, floorErr)
+		}
 		return nil
 	}
 	// WHICH refusal is asked of the NODE against the log's first sequence
@@ -171,13 +170,37 @@ func (z ZeroFence) ClearForZero(ctx context.Context, cursor Position) error {
 	}
 }
 
+// floorUnknown refuses over a floor of stream that err kept from being compared.
+func floorUnknown(ctx context.Context, stream string, err error) error {
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	if errors.Is(err, ErrFloorAhead) {
+		return &Unavailable{
+			Reason: ReasonFloorUnknown,
+			Detail: fmt.Sprintf("%v. A peer re-anchored %s past this node, which takes that peer's "+
+				"snapshot to go on. If the peer is gone for good, evict it (`crewlet retention evict <node> "+
+				"-confirm <node>`), then run `crewlet retention reanchor -stream %s` here, which says what it "+
+				"would do before you confirm it", err, stream, stream),
+			Cause: err,
+		}
+	}
+	return &Unavailable{
+		Reason: ReasonFloorUnknown,
+		Detail: fmt.Sprintf("the published trim floor for %s could not be "+
+			"read: %v — a floor that cannot be read is not a floor that is "+
+			"low, and publishing at zero on the guess is a lost update nothing "+
+			"recovers%s", stream, err, floorClears(err)),
+		Cause: err,
+	}
+}
+
 // floorClears is the clause a refusal over an unread floor ends with, by what
 // kept it from being read: the two causes clear in opposite ways
 // ([coord.ErrFloorUnreadable]). A store that does not answer clears when it
 // answers; a row that does not read as its domain's floor stays until somebody
 // removes it, so naming coordination there gives the wrong remedy. Any other
-// cause (a floor at a generation the cursor is not on) states itself and gets
-// no remedy here.
+// cause states itself and gets no remedy here.
 func floorClears(err error) string {
 	switch {
 	case errors.Is(err, coord.ErrFloorUnreadable):

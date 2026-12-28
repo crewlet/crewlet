@@ -43,8 +43,8 @@ func TestThePromptSaysHowToWriteAMention(t *testing.T) {
 func TestThePromptNamesTheAgentsOwnID(t *testing.T) {
 	t.Parallel()
 	got := slack.Prompt().Build(trigger(nil), nil)
-	if !strings.Contains(got, botUser) {
-		t.Fatalf("the prompt never names the agent's own id:\n%s", got)
+	if !strings.Contains(got, botUser+"`: messages from it are your own") {
+		t.Fatalf("the prompt never says which id is the agent's own:\n%s", got)
 	}
 	// A seat whose identity has not resolved yet says nothing rather than
 	// naming an empty id.

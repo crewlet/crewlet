@@ -273,6 +273,12 @@ func growthFailure(ctx context.Context, tool string, err error, act bool) tools.
 // growthAnswer renders a product's answer, every field it declares
 // somebody's words fenced or named as a vendor's record.
 func growthAnswer(ctx context.Context, turn *turnctx.Turn, handle, tool string, answer any) (tools.Result, error) {
+	return vendorAnswer(ctx, turn, handle, tool, answer, "Ask for less: narrow the range, add a filter or lower the limit.")
+}
+
+// vendorAnswer renders what an app the engine asked said, every field answer
+// declares fenced or named as its record.
+func vendorAnswer(ctx context.Context, turn *turnctx.Turn, handle, tool string, answer any, narrowWith string) (tools.Result, error) {
 	read := newForeignRead(turn, handle)
 	declared, err := declaredIn(answer)
 	if err != nil {
@@ -287,7 +293,7 @@ func growthAnswer(ctx context.Context, turn *turnctx.Turn, handle, tool string, 
 			read.fenceLabelled(f.path, label, f.value.String())
 		}
 	}
-	return read.answer(ctx, tool, answer, "Ask for less: narrow the range, add a filter or lower the limit.")
+	return read.answer(ctx, tool, answer, narrowWith)
 }
 
 // growthHeldTool is a public, spend or admin tool: held for an administrator.
@@ -329,6 +335,9 @@ func (t *growthHeldTool) BeforeHold(ctx context.Context, turn *turnctx.Turn, _ m
 // a spend tool) is made at once instead: a brake never waits on a step-up
 // (package growth), and the seat's level already allows operate.
 func (t *growthHeldTool) PrepareHold(ctx context.Context, turn *turnctx.Turn, args map[string]any) (HeldPrep, *tools.Result) {
+	// NO GATE STANDS BEFORE THE ASK, which reads the file of an upload: whom the turn works
+	// for is bound here, as the gate binds it for the call that follows.
+	ctx = bindCeiling(turnctx.WithPrincipal(ctx, turn), turn, t.deps.Requesters)
 	handle := turn.Handle()
 	call := growth.Call{Handle: handle, Turn: turn.RunID, Tool: t.Name(), Args: args, Offered: tools.Offered(ctx)}
 	hold, err := t.product.Prepare(ctx, call)

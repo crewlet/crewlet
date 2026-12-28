@@ -6,6 +6,7 @@ import (
 	"go/parser"
 	"go/token"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -112,6 +113,13 @@ func (f *listingsHeld) Positions(ctx context.Context) ([]coord.NodePositions, er
 		return nil, err
 	}
 	return f.wrappedFleet.Positions(ctx)
+}
+
+func (f *listingsHeld) ReadablePositions(ctx context.Context) ([]coord.NodePositions, []string, error) {
+	if err := f.hold(ctx); err != nil {
+		return nil, nil, err
+	}
+	return f.wrappedFleet.ReadablePositions(ctx)
 }
 
 func (f *listingsHeld) Clocks(ctx context.Context) ([]coord.NodeClock, error) {
@@ -238,6 +246,13 @@ func (f *listingsHeld) WatchSeatPauses(ctx context.Context) (<-chan coord.SeatPa
 		return nil, err
 	}
 	return f.wrappedFleet.WatchSeatPauses(ctx)
+}
+
+func (f *listingsHeld) WatchSeatAccess(ctx context.Context) (<-chan coord.SeatAccessUpdate, error) {
+	if err := f.hold(ctx); err != nil {
+		return nil, err
+	}
+	return f.wrappedFleet.WatchSeatAccess(ctx)
 }
 
 // ForgetBackupPoint lists the register because it walks the owner's backup
@@ -399,11 +414,14 @@ func TestAWriteAtZeroLandsWhileTheRegistersListingsAreHeld(t *testing.T) {
 // is one a write could wait on and still pass the case above. The set is read
 // off the KV backend's own source: every kv.FleetStore method that walks a
 // class of the positions bucket (eachPositionKey, or eachUnder, watchUnder or
-// watchRecords over f.positions), or calls one that does, must be held.
+// watchRecords over f.positions), or calls one that does, must be held. Only
+// those that [coord.Fleet] has: no write of a running node reaches any other,
+// such as a restore's.
 func TestListingsHeldHoldsEveryListingOfTheRegister(t *testing.T) {
 	t.Parallel()
 	root := sourcetree.Root(t)
 	listing := registerListings(t, filepath.Join(root, "internal", "coord", "kv"))
+	fleet := reflect.TypeFor[coord.Fleet]()
 	// THE CONTROL: a reading of the backend that found none of the
 	// listings it plainly has would pass any wrapper.
 	for _, known := range []string{"Positions", "Holds", "ListSeatPauses", "WatchSeatPauses"} {
@@ -411,10 +429,13 @@ func TestListingsHeldHoldsEveryListingOfTheRegister(t *testing.T) {
 			t.Fatalf("the KV backend's listings of the register read as %v, which "+
 				"misses %s — the reading of the source is broken", listing, known)
 		}
+		if _, reached := fleet.MethodByName(known); !reached {
+			t.Fatalf("coord.Fleet reads as having no %s: the reading of the interface is broken", known)
+		}
 	}
 	held := heldMethods(t, filepath.Join(root, "internal", "engine", "floorread_internal_test.go"))
 	for _, method := range listing {
-		if !slices.Contains(held, method) {
+		if _, reached := fleet.MethodByName(method); reached && !slices.Contains(held, method) {
 			t.Errorf("kv.FleetStore.%s lists the positions register and listingsHeld "+
 				"does not hold it: a write that waits on it passes the case above", method)
 		}

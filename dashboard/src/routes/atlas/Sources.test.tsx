@@ -75,7 +75,7 @@ async function card(name: string): Promise<HTMLElement> {
 
 describe("a source's standing", () => {
   test("says when it is read next, and for a failed read when it was last read whole", () => {
-    expect(readLine(sourceStanding("cloudflare"), NOW)).toBe(
+    expect(readLine(sourceStanding("scaleway"), NOW)).toBe(
       "Read 10 minutes ago, next read in 50 minutes.",
     );
     expect(
@@ -107,8 +107,15 @@ describe("a source's standing", () => {
     expect(span(90)).toBe("1m 30s");
   });
 
+  test("calls a connection to an installed module what people call it", async () => {
+    mountSources(
+      sourcesAnswer({ sources: [sourceStanding("desk_eu", { title: "Acme Desk (desk_eu)" })] }),
+    );
+    expect(await card("Acme Desk (desk_eu)")).toBeTruthy();
+  });
+
   test("holds Refresh now inside the engine's floor and while an ask waits", () => {
-    expect(refreshBlocked(sourceStanding("cloudflare"), NOW)).toBeUndefined();
+    expect(refreshBlocked(sourceStanding("scaleway"), NOW)).toBeUndefined();
     expect(
       refreshBlocked(sourceStanding("github", { refreshable_at: "2026-11-11T09:03:00Z" }), NOW),
     ).toBe("Read moments ago. It can be read again in 3 minutes");
@@ -128,13 +135,13 @@ describe("a source's standing", () => {
 describe("Sources", () => {
   test("draws every source with its state, its counts and what it was refused", async () => {
     mountSources();
-    const cloudflare = await card("Cloudflare");
-    expect(within(cloudflare).getByText("Read")).toBeTruthy();
-    expect(within(cloudflare).getByText("48")).toBeTruthy();
+    const scaleway = await card("Scaleway");
+    expect(within(scaleway).getByText("Read")).toBeTruthy();
+    expect(within(scaleway).getByText("48")).toBeTruthy();
     // WITHHELD VALUES ARE COUNTED, and nothing of them is drawn.
-    expect(within(cloudflare).getByText("Values withheld")).toBeTruthy();
-    expect(within(cloudflare).getByText("2")).toBeTruthy();
-    expect(within(cloudflare).getByText("1 entry retired")).toBeTruthy();
+    expect(within(scaleway).getByText("Values withheld")).toBeTruthy();
+    expect(within(scaleway).getByText("2")).toBeTruthy();
+    expect(within(scaleway).getByText("1 entry retired")).toBeTruthy();
 
     const datadog = await card("Datadog");
     expect(within(datadog).getByText("Partly read")).toBeTruthy();
@@ -167,13 +174,13 @@ describe("Sources", () => {
     const { asked } = mountSources(
       sourcesAnswer({
         sources: [
-          sourceStanding("cloudflare"),
+          sourceStanding("scaleway"),
           sourceStanding("github", { state: "failed", refreshable_at: held }),
         ],
       }),
     );
-    const cloudflare = await card("Cloudflare");
-    const refresh = within(cloudflare).getByRole("button", { name: "Refresh now" });
+    const scaleway = await card("Scaleway");
+    const refresh = within(scaleway).getByRole("button", { name: "Refresh now" });
     await waitFor(() => expect(refresh.getAttribute("aria-disabled")).not.toBe("true"));
     const github = await card("GitHub");
     expect(
@@ -184,7 +191,7 @@ describe("Sources", () => {
     const before = asked.filter((one) => one.what === "atlas_sources").length;
     fireEvent.click(refresh);
     await waitFor(() =>
-      expect(posted).toEqual([{ tool: "atlas_refresh", args: { integration: "cloudflare" } }]),
+      expect(posted).toEqual([{ tool: "atlas_refresh", args: { integration: "scaleway" } }]),
     );
     // THE STANDINGS ARE ASKED AGAIN once the ask is answered.
     await waitFor(() =>
@@ -196,8 +203,8 @@ describe("Sources", () => {
     mountAtlas("#/company/atlas/sources", <SourcesPage />, grownCompany(), {
       answers: { viewer: { ...ADA, acts: [] }, atlas_sources: sourcesAnswer() },
     });
-    const cloudflare = await card("Cloudflare");
-    const refresh = within(cloudflare).getByRole("button", { name: "Refresh now" });
+    const scaleway = await card("Scaleway");
+    const refresh = within(scaleway).getByRole("button", { name: "Refresh now" });
     await waitFor(() => expect(reasonOf(refresh)).toContain(WRITE_REASONS.not_served));
     expect(refresh.getAttribute("aria-disabled")).toBe("true");
     fireEvent.click(refresh);
@@ -209,8 +216,8 @@ describe("Sources", () => {
     mountAtlas("#/company/atlas/sources", <SourcesPage />, grownCompany(), {
       answers: { viewer, atlas_sources: sourcesAnswer() },
     });
-    const cloudflare = await card("Cloudflare");
-    const refresh = within(cloudflare).getByRole("button", { name: "Refresh now" });
+    const scaleway = await card("Scaleway");
+    const refresh = within(scaleway).getByRole("button", { name: "Refresh now" });
     await waitFor(() => expect(reasonOf(refresh)).toContain(WRITE_REASONS.anonymous));
     expect(refresh.getAttribute("aria-disabled")).toBe("true");
   });
@@ -219,15 +226,15 @@ describe("Sources", () => {
     mountSources(
       sourcesAnswer({
         sources: [
-          sourceStanding("cloudflare", {
+          sourceStanding("scaleway", {
             refresh_requested_at: "2026-11-11T08:59:30Z",
             refresh_requested_by: "ada",
           }),
         ],
       }),
     );
-    const cloudflare = await card("Cloudflare");
-    expect(within(cloudflare).getByText(/^ada asked for a read/)).toBeTruthy();
+    const scaleway = await card("Scaleway");
+    expect(within(scaleway).getByText(/^ada asked for a read/)).toBeTruthy();
   });
 
   // A FAILED READ IS SAID IN A SENTENCE, with the way to fix it: the card's
@@ -235,11 +242,11 @@ describe("Sources", () => {
   // last_error as the message again.
   test("a failed read says so in a sentence, links its integration, and keeps the engine's words behind a disclosure", async () => {
     const chain =
-      "cloudflare: read the account: integration: the third-party app refused this credential: 400: Invalid request headers";
+      "scaleway: read the account: integration: the third-party app refused this credential: 400: Invalid request headers";
     mountSources(
       sourcesAnswer({
         sources: [
-          sourceStanding("cloudflare", {
+          sourceStanding("scaleway", {
             state: "failed",
             last_attempt_at: "2026-11-11T08:00:00Z",
             last_error: chain,
@@ -247,16 +254,16 @@ describe("Sources", () => {
         ],
       }),
     );
-    const cloudflare = await card("Cloudflare");
-    expect(cloudflare.textContent).toContain(
-      "The last read of Cloudflare did not finish, so the atlas keeps what its last whole read found.",
+    const scaleway = await card("Scaleway");
+    expect(scaleway.textContent).toContain(
+      "The last read of Scaleway did not finish, so the atlas keeps what its last whole read found.",
     );
-    const link = within(cloudflare).getByRole("link", { name: "Integrations › Cloudflare" });
-    expect(link.getAttribute("href")).toBe("#/company/integrations/cloudflare");
-    const more = within(cloudflare).getByRole("button", { name: "What the read said" });
+    const link = within(scaleway).getByRole("link", { name: "Integrations › Scaleway" });
+    expect(link.getAttribute("href")).toBe("#/company/integrations/scaleway");
+    const more = within(scaleway).getByRole("button", { name: "What the read said" });
     expect(more.getAttribute("aria-expanded")).toBe("false");
     fireEvent.click(more);
-    expect(within(cloudflare).getByText(chain)).toBeTruthy();
+    expect(within(scaleway).getByText(chain)).toBeTruthy();
   });
 
   test("says so when the company connects no source", async () => {

@@ -12,14 +12,7 @@ import (
 	_ "github.com/crewlet/crewlet/internal/admob"
 	_ "github.com/crewlet/crewlet/internal/adsense"
 	_ "github.com/crewlet/crewlet/internal/appleads"
-	_ "github.com/crewlet/crewlet/internal/appstoreconnect"
 	_ "github.com/crewlet/crewlet/internal/atlassian/agentaccess"
-	_ "github.com/crewlet/crewlet/internal/aws"
-	_ "github.com/crewlet/crewlet/internal/cloudflare"
-	_ "github.com/crewlet/crewlet/internal/datadog"
-	_ "github.com/crewlet/crewlet/internal/expo"
-	_ "github.com/crewlet/crewlet/internal/github"
-	_ "github.com/crewlet/crewlet/internal/gitlab"
 	_ "github.com/crewlet/crewlet/internal/googleads"
 	_ "github.com/crewlet/crewlet/internal/googleanalytics"
 	_ "github.com/crewlet/crewlet/internal/googlecloud"
@@ -57,10 +50,6 @@ func TestTheDocumentAndTheVendorsAgreeOnARequiredScope(t *testing.T) {
 func TestEveryDocumentScopedLaneReadsItsReachWithoutItsVendor(t *testing.T) {
 	t.Parallel()
 	listed := &config.Company{
-		Integrations: config.Integrations{
-			GitLab: &config.GitLab{Provisioning: &config.GitLabProvisioning{Projects: []string{"acme/api"}}},
-			GitHub: &config.GitHub{Provisioning: &config.GitHubProvisioning{Repos: []string{"acme/web"}}},
-		},
 		Roles: []config.Role{{Name: "SRE", Handle: "sre", Project: "ENG", Space: "OPS"}},
 	}
 	roster, err := listed.Organization()
@@ -76,8 +65,6 @@ func TestEveryDocumentScopedLaneReadsItsReachWithoutItsVendor(t *testing.T) {
 		lane seataccess.Lane
 		want []string
 	}{
-		{seataccess.LaneGitLab, []string{"acme/api"}},
-		{seataccess.LaneGitHub, []string{"acme/web"}},
 		{seataccess.LaneJira, []string{"ENG"}},
 		{seataccess.LaneConfluence, []string{"OPS"}},
 	} {
@@ -85,7 +72,7 @@ func TestEveryDocumentScopedLaneReadsItsReachWithoutItsVendor(t *testing.T) {
 		if !ok {
 			t.Fatalf("%s: no vendor registered", tc.lane)
 		}
-		unread := seataccess.UnreadOffers(tc.lane.Kind(), false)[tc.lane]
+		unread := seataccess.UnreadOffers(nil, tc.lane.Kind(), false)[tc.lane]
 		got := seataccess.WithReach(unread, v, listed, roster)
 		if !got.Scoped || !got.ScopeLive || got.ScopeOpen || !slices.Equal(got.Scope, tc.want) {
 			t.Errorf("%s with a list: %+v, want scope %v, read", tc.lane, got, tc.want)
@@ -97,19 +84,19 @@ func TestEveryDocumentScopedLaneReadsItsReachWithoutItsVendor(t *testing.T) {
 	}
 	// WHAT THE VENDOR LISTED STAYS ITS LISTING when the document's list
 	// replaces Scope, and an open reach's Scope is that listing.
-	v, _ := seataccess.Lookup(integration.KindGitLab)
-	vendorListed := seataccess.Options{Lane: seataccess.LaneGitLab, Scoped: true, Scope: []string{"acme/other"}}
-	if got := seataccess.WithReach(vendorListed, v, listed, roster); !slices.Equal(got.Listing(), []string{"acme/other"}) ||
-		!slices.Equal(got.Scope, []string{"acme/api"}) {
-		t.Errorf("a document's list over a listing: scope %v listing %v, want acme/api over acme/other",
+	v, _ := seataccess.Lookup(integration.KindAtlassian)
+	vendorListed := seataccess.Options{Lane: seataccess.LaneJira, Scoped: true, Scope: []string{"WEB"}}
+	if got := seataccess.WithReach(vendorListed, v, listed, roster); !slices.Equal(got.Listing(), []string{"WEB"}) ||
+		!slices.Equal(got.Scope, []string{"ENG"}) {
+		t.Errorf("a document's list over a listing: scope %v listing %v, want ENG over WEB",
 			got.Scope, got.Listing())
 	}
-	if got := seataccess.WithReach(vendorListed, v, empty, none); !slices.Equal(got.Listing(), []string{"acme/other"}) {
+	if got := seataccess.WithReach(vendorListed, v, empty, none); !slices.Equal(got.Listing(), []string{"WEB"}) {
 		t.Errorf("an open reach's listing is %v, want what the vendor listed", got.Listing())
 	}
 	// A VENDOR THAT READS ITS REACH FROM ITSELF is left as it answered.
-	fake := seataccesstest.NewVendor(integration.KindDatadog, "APP_KEY")
-	unread := seataccess.Options{Lane: seataccess.LaneDatadog, Scoped: true}
+	fake := seataccesstest.NewVendor(robotsKind, "APP_KEY")
+	unread := seataccess.Options{Lane: robots, Scoped: true}
 	if got := seataccess.WithReach(unread, fake, listed, roster); got.ScopeLive {
 		t.Errorf("a vendor that reads its own reach was marked read: %+v", got)
 	}

@@ -59,7 +59,7 @@ func TestTheSchemaSpellsItsTextAsWritten(t *testing.T) {
 	t.Parallel()
 	for tier, says := range map[Tier][]string{
 		TierBootstrap: {"token:<id>", "<dir of path>", "stream.replicas > 1"},
-		TierCompany:   {"@webhook-<name>", "name -> value"},
+		TierCompany:   {"<handle>@<domain>", "name -> value"},
 	} {
 		data, err := Schema(tier)
 		if err != nil {
@@ -164,20 +164,7 @@ func TestSchemaEnumsMatchTheValidators(t *testing.T) {
 		{"LocalSandbox", "chromium_sandbox", strs(browser.ChromiumSandboxes())},
 		{"MCPServer", "transport", strs(MCPTransports)},
 		{"Chat", "backend", strs(ChatBackends)},
-		// THE SAME CLOSED SET ON BOTH CHAT SURFACES, which is why it is one
-		// type — and why both rows are here: "is somebody waiting on this
-		// seat" is a property of the message rather than of the product
-		// carrying it, and a rename that updated one of these tags and not
-		// the other would leave enums that agree today and drift on the
-		// next value.
-		{"Slack", "typing_status", strs(WorkingStatuses)},
-		{"ChatletConfig", "typing_status", strs(WorkingStatuses)},
-		{"GitLabProvisioning", "group_webhook", strs(ContainerWebhookModes)},
-		// The same closed set on both code hosts, which is why it is one
-		// type — and why both rows are here: a rename that updated one
-		// field's tag and not the other would leave two enums that agree
-		// today and drift on the next value.
-		{"GitHubProvisioning", "org_webhook", strs(ContainerWebhookModes)},
+		{"Chat", "typing_status", strs(WorkingStatuses)},
 		{"CodeProtection", "direct_push", strs(CodeDirectPushes)},
 		{"CodeRepo", "visibility", strs(CodeVisibilities)},
 		{"CodeRepo", "search", strs(CodeSearchModes)},
@@ -246,14 +233,16 @@ func TestSchemaEnumsMatchTheValidators(t *testing.T) {
 // exempting list takes — and none it takes.
 func TestAListOfAClosedSetHoldsEachMember(t *testing.T) {
 	t.Parallel()
-	defs, _ := schemaDoc(t, TierCompany)["$defs"].(map[string]any)
 	for _, tc := range []struct {
+		tier       Tier
 		def, field string
 		want       []string
 	}{
-		{"CodeProtection", "approvals_unless", strs(CodePathClasses)},
-		{"CodeHumanPath", "unless", strs(CodePathClasses)},
+		{TierCompany, "CodeProtection", "approvals_unless", strs(CodePathClasses)},
+		{TierCompany, "CodeHumanPath", "unless", strs(CodePathClasses)},
+		{TierBootstrap, "Node", "roles", strs(placement.Vocabulary())},
 	} {
+		defs, _ := schemaDoc(t, tc.tier)["$defs"].(map[string]any)
 		def, _ := defs[tc.def].(map[string]any)
 		props, _ := def["properties"].(map[string]any)
 		field, ok := props[tc.field].(map[string]any)
@@ -711,25 +700,23 @@ turn_engine:
   max_iterations: 3
   executor_min_budget_tokens: 30000
 scheduling: {enabled: true, tick_seconds: 10}
+chat:
+  typing_status: addressed
+  status_phrases: {execute: ["is working on it"]}
 integrations:
-  slack:
-    typing_status: addressed
-    status_phrases: {execute: ["is working on it"]}
-  gitlab:
-    enabled: true
-    url: https://gitlab.com
-    signing_secret: "${GITLAB_SIGNING_SECRET}"
-    provisioning: {group: acme, group_webhook: auto}
+  slack: {app_config_token: "${SLACK_APP_CONFIG_TOKEN}"}
+  jira: {url: "https://jira.example.com", token: "${JIRA_TOKEN}", webhook_secret: "${JIRA_WEBHOOK_SECRET}"}
 mcp_servers:
-  - name: gitlab
+  - name: tracker
     shared: false
-    command: glab
-    args: [mcp, serve]
+    command: tracker-mcp
+    args: [serve]
     tools: {default: allow}
   - name: gh
     transport: http
     shared: false
     url: https://api.githubcopilot.com/mcp/
+    headers: {Authorization: "Bearer ${GH_TOKEN}"}
     tool_annotations:
       gh_read: {read_only: true}
       gh_write: {readOnlyHint: false, openWorldHint: true}
@@ -747,18 +734,18 @@ units:
   - name: Core
     id: core
     lead: cto
-    mcp_env: {gitlab: {GITLAB_HOST: gitlab.com}}
+    mcp_env: {tracker: {TRACKER_HOST: tracker.example.com}}
     project: ENG
     roles:
       - name: CTO
         handle: cto
         llm: [oc, default]
-        integrations: {slack: {enabled: false, bot_token: "${SLACK_BOT_TOKEN_CTO}", signing_secret: "${SLACK_SIGNING_SECRET_CTO}"}, gitlab: {enabled: true, access_level: 30}}
+        integrations: {slack: {enabled: false, bot_token: "${SLACK_BOT_TOKEN_CTO}", signing_secret: "${SLACK_SIGNING_SECRET_CTO}"}, jira: {enabled: true, project_role: "10101"}}
         sandbox:
           max_turns: 0
           pause_ttl_seconds: 600
           env: {GITHUB_TOKEN: "${GH_CTO}"}
-          mcp: {servers: [gitlab]}
+          mcp: {servers: [tracker]}
 `,
 		},
 		{
@@ -786,17 +773,6 @@ units:
 				"stream:\n  leaf:\n    urls: [nats-leaf://data-a.internal:7422]\n" +
 				"coordination:\n  type: embedded-kv\n",
 		},
-		// A LITERAL signing secret, not a ${VAR}. The full company above
-		// carries the reference form, which validate() deliberately does not
-		// inspect — so without this document nothing proves a correctly
-		// shaped secret survives the whsec_<base64 of 32 bytes> check that
-		// the rejection case further down relies on.
-		{
-			name: "a literal gitlab signing secret", tier: TierCompany,
-			yaml: "name: Acme\nintegrations:\n  gitlab:\n    enabled: true\n    url: https://gitlab.example.com\n" +
-				"    signing_secret: \"whsec_YS1maXh0dXJlLXNpZ25pbmcta2V5LW9mLTMyYnl0ZXM=\"\n",
-		},
-
 		{
 			name: "a company's files in an S3 bucket", tier: TierBootstrap,
 			yaml: "store:\n  objects:\n    backend: s3\n    s3:\n      bucket: files\n" +
@@ -938,16 +914,10 @@ units:
 
 		// TEXT IS TEXT, whatever YAML resolved it as: the decoder hands a
 		// string field the characters, so each of these is a string to the
-		// engine and a boolean or a number to an editor. The first is the
-		// spelling the GitHub guide itself uses.
+		// engine and a boolean or a number to an editor.
 		{
-			name: "the documented org_webhook spelling", tier: TierCompany,
-			yaml: "name: Acme\nintegrations:\n  github: {enabled: true, webhook_secret: s, provisioning: {org: acme, org_webhook: false}}\n",
-		},
-		{
-			name: "a group webhook written as a boolean", tier: TierCompany,
-			yaml: "name: Acme\nintegrations:\n  gitlab: {enabled: true, url: https://gitlab.example.com, " +
-				"signing_secret: \"${GITLAB_SIGNING_SECRET}\", provisioning: {group: acme, group_webhook: true}}\n",
+			name: "a mission YAML reads as a boolean", tier: TierCompany,
+			yaml: "name: Acme\nmission: true\n",
 		},
 		{name: "a company name YAML reads as a number", tier: TierCompany, yaml: "name: 2024\n"},
 		{
@@ -1070,7 +1040,7 @@ units:
 		// pattern it is the literal text "${…}", which neither admits.
 		{
 			name: "a closed set written as a reference", tier: TierCompany, editorCatches: true,
-			yaml: "name: Acme\nintegrations:\n  slack: {typing_status: \"${TYPING_STATUS}\"}\n",
+			yaml: "name: Acme\nchat: {typing_status: \"${TYPING_STATUS}\"}\n",
 		},
 		{
 			name: "a handle written as a reference", tier: TierCompany, editorCatches: true,
@@ -1163,20 +1133,8 @@ units:
 		// refuse it: the schema because it would underline a working
 		// file, the validator because the engine boots on it.
 		{
-			name: "a slack working indicator", tier: TierCompany,
-			yaml: "name: Acme\nintegrations:\n  slack: {typing_status: addressed}\n",
-		},
-		// The hosted code host, which IS served — with an Enterprise
-		// Server address, since github.com is the shape that carries no
-		// url at all and would prove nothing about the field.
-		{
-			name: "a github enterprise deployment", tier: TierCompany,
-			yaml: "name: Acme\nintegrations:\n  github: {enabled: true, url: \"https://github.example.com\", webhook_secret: s, provisioning: {org: acme, repos: [acme/engine], org_webhook: auto}}\n",
-		},
-		{
-			name: "a github repo that is not owner/repo", tier: TierCompany,
-			validatorOnly: true,
-			yaml:          "name: Acme\nintegrations:\n  github: {enabled: true, webhook_secret: s, provisioning: {repos: [engine]}}\n",
+			name: "a slack workspace and its working indicator", tier: TierCompany,
+			yaml: "name: Acme\nintegrations:\n  slack: {}\nchat: {typing_status: addressed}\n",
 		},
 		// GITLET, a branch rule gating its merges with
 		// every field of its gate: neither layer may refuse it.
@@ -1257,7 +1215,7 @@ units:
 		{
 			name: "a Chatlet policy", tier: TierCompany,
 			yaml: "name: Acme\nchat:\n  chatlet:\n    message_retention_days: 0\n" +
-				"    default_channel_private: true\n    typing_status: addressed\n",
+				"    default_channel_private: true\n",
 		},
 		{
 			name: "a chat backend that is a product name", tier: TierCompany,
@@ -1289,7 +1247,7 @@ units:
 			name: "Chatlet beside a Slack workspace", tier: TierCompany,
 			validatorOnly: true,
 			yaml: "name: Acme\nchat: {backend: chatlet}\nintegrations:\n" +
-				"  slack: {typing_status: addressed}\n",
+				"  slack: {}\n",
 		},
 		{
 			name: "unknown bootstrap key", tier: TierBootstrap, editorCatches: true,
@@ -1332,22 +1290,6 @@ units:
 		// Rules the schema cannot express. They belong here to prove the
 		// SOUNDNESS direction on documents the schema must let through and
 		// the validator must not.
-		//
-		// The credential-shape case used to be a per-seat Slack app carrying
-		// a signing_secret with no bot_token. That seat block is refused
-		// outright now, so the schema stopped letting it through and the
-		// case stopped proving anything; GitLab's webhook token carries the
-		// same shape of rule on a third-party app this build serves: a format
-		// contract with the third-party app, checked in Go, invisible to the
-		// schema.
-		{
-			name: "a signing secret gitlab would refuse", tier: TierCompany, validatorOnly: true,
-			// Deliberately NOT a whsec_ token: GitLab accepts only
-			// whsec_<standard base64 of 32 bytes>, and a bare shared secret
-			// is what an operator reaches for first. The schema sees a
-			// string and has nothing to say.
-			yaml: "name: Acme\nintegrations:\n  gitlab: {enabled: true, url: https://gitlab.example.com, signing_secret: plain-shared-secret}\n",
-		},
 		// AN EXTERNAL STREAM PRESENTING NO CREDENTIAL. A credential in the
 		// url's userinfo counts, and a url may be a ${VAR} whose value
 		// carries one, so the schema cannot tell a url that presents
@@ -1762,6 +1704,7 @@ func byteBounds() map[string][2]int64 {
 		"access_log_max_bytes":        {AccessLogMaxBytesFloor, AccessLogMaxBytesCeiling},
 		"atlas_log_max_bytes":         {AtlasLogMaxBytesFloor, AtlasLogMaxBytesCeiling},
 		"advisor_log_max_bytes":       {AdvisorLogMaxBytesFloor, AdvisorLogMaxBytesCeiling},
+		"email_log_max_bytes":         {EmailLogMaxBytesFloor, EmailLogMaxBytesCeiling},
 		"store_max_bytes":             {StoreMaxBytesFloor, StoreMaxBytesCeiling},
 	}
 }

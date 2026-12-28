@@ -227,7 +227,7 @@ func TestAnImportIsAnAdministratorsAndItsFlagIsStrict(t *testing.T) {
 func TestTheDashboardNeverSendsAnImport(t *testing.T) {
 	t.Parallel()
 	read := 0
-	err := sourcetree.Walk(clientsource.Tree(t), func(path string, d fs.DirEntry, err error) error {
+	err := sourcetree.Walk(clientsource.Tree(t).Dir(), func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}

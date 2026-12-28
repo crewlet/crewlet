@@ -101,7 +101,7 @@ func TestAFieldTurnedOffReadsAsRemoved(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	change, present := pathsOf(changes)["integrations.gitlab.enabled"]
+	change, present := pathsOf(changes)["integrations.google_cloud.enabled"]
 	if !present {
 		t.Fatal("turning the integration off produced no change at all")
 	}

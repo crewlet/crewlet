@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -12,8 +14,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/coord"
 	coordmemory "github.com/crewlet/crewlet/internal/coord/memory"
-	"github.com/crewlet/crewlet/internal/github"
-	"github.com/crewlet/crewlet/internal/gitlab"
+	"github.com/crewlet/crewlet/internal/module"
 	"github.com/crewlet/crewlet/internal/redeliver"
 )
 
@@ -37,13 +38,9 @@ func taken(at time.Time) coord.Stored[coord.InDeliveries] {
 // lapsed first would take a redelivery for a new delivery.
 func TestTheMemoryOutlastsEveryVendorsRedeliveryWindow(t *testing.T) {
 	t.Parallel()
-	for name, horizon := range map[string]time.Duration{
-		"github": github.DeliveryHorizon, "gitlab": gitlab.EventHorizon,
-	} {
-		if coord.DeliveryRetention <= horizon {
-			t.Errorf("coord.DeliveryRetention %v does not outlast %s's %v redelivery window",
-				coord.DeliveryRetention, name, horizon)
-		}
+	if coord.DeliveryRetention <= module.MaxHorizon {
+		t.Errorf("coord.DeliveryRetention %v does not outlast the longest redelivery window a module may "+
+			"have, %v", coord.DeliveryRetention, module.MaxHorizon)
 	}
 }
 
@@ -51,21 +48,61 @@ func TestTheMemoryOutlastsEveryVendorsRedeliveryWindow(t *testing.T) {
 // no try of which succeeded. A 4xx is the edge refusing the delivery itself.
 func TestPendingAsksOnlyForADeliveryNoTryOfWhichSucceededAndWhoseNewestFailedRetryably(t *testing.T) {
 	t.Parallel()
-	got := redeliver.Pending("github", []redeliver.Attempt{
-		{ID: "away", Attempt: 1, At: t0, Status: 0},
-		{ID: "away", Attempt: 2, At: t0.Add(time.Minute), Status: 503, Redelivery: true},
-		{ID: "refused", Attempt: 3, At: t0, Status: 401},
-		{ID: "cured", Attempt: 4, At: t0, Status: 503},
-		{ID: "cured", Attempt: 5, At: t0.Add(time.Minute), Status: 202, Redelivery: true},
-		{ID: "proxy", Attempt: 6, At: t0.Add(2 * time.Minute), Status: 502},
-		{ID: "", Attempt: 7, At: t0, Status: 503},
+	got := redeliver.Pending("github", "", []redeliver.Attempt{
+		{ID: "away", Attempt: "1", At: t0, Status: 0},
+		{ID: "away", Attempt: "2", At: t0.Add(time.Minute), Status: 503, Redelivery: true},
+		{ID: "refused", Attempt: "3", At: t0, Status: 401},
+		{ID: "cured", Attempt: "4", At: t0, Status: 503},
+		{ID: "cured", Attempt: "5", At: t0.Add(time.Minute), Status: 202, Redelivery: true},
+		{ID: "proxy", Attempt: "6", At: t0.Add(2 * time.Minute), Status: 502},
+		{ID: "", Attempt: "7", At: t0, Status: 503},
 	})
 	want := []redeliver.Failure{
-		{Key: "github|proxy", Attempt: 6, At: t0.Add(2 * time.Minute)},
-		{Key: "github|away", Attempt: 2, At: t0.Add(time.Minute), Asked: 1},
+		{Key: "github|proxy", Attempt: "6", At: t0.Add(2 * time.Minute)},
+		{Key: "github|away", Attempt: "2", At: t0.Add(time.Minute), Asked: 1},
 	}
 	if !slices.Equal(got, want) {
 		t.Fatalf("Pending = %+v, want %+v", got, want)
+	}
+}
+
+// WHAT ONE ADDRESS IS OWED SAYS NOTHING OF ANOTHER'S: a vendor may number each app's copy of
+// an event alike, so a failure stands under the key the edge remembers that address's by.
+func TestAFailureIsKeptUnderTheAddressItWasSentTo(t *testing.T) {
+	t.Parallel()
+	seen := map[string]string{}
+	for _, agent := range []string{"", "sre", "eng"} {
+		owed := redeliver.Pending("desk", agent, []redeliver.Attempt{{ID: "1", Attempt: "1", At: t0}})
+		if len(owed) != 1 || owed[0].Key != redeliver.DeliveryKey("desk", agent, "1") {
+			t.Fatalf("at %q's address %+v is owed", agent, owed)
+		}
+		if other, had := seen[owed[0].Key]; had {
+			t.Errorf("%q's is kept as %q's", agent, other)
+		}
+		seen[owed[0].Key] = agent
+	}
+}
+
+// AN ID OF ANY LENGTH HAS A KEY THAT THE MEMORY TAKES, and one of its own: without one the
+// edge would take the delivery again, or one delivery for another.
+func TestAnIDOfAnyLengthIsRemembered(t *testing.T) {
+	t.Parallel()
+	store := coordmemory.NewFleet()
+	fits := strings.Repeat("y", coord.MaxDeliveryKeyBytes-len("desk/ada|"))
+	long := strings.Repeat("x", 4*coord.MaxDeliveryKeyBytes)
+	if key := redeliver.DeliveryKey("desk", "ada", fits); key != "desk/ada|"+fits {
+		t.Errorf("an id that fits stands as %q", key)
+	}
+	seen := map[string]bool{}
+	for _, id := range []string{fits, fits + "y", long + "1", long + "2"} {
+		key := redeliver.DeliveryKey("desk", "ada", id)
+		if err := store.RememberDelivery(t.Context(), key); err != nil || seen[key] || key != redeliver.DeliveryKey("desk", "ada", id) {
+			t.Errorf("an id of %d characters has the key %q: %v", len(id), key, err)
+		}
+		seen[key] = true
+	}
+	if redeliver.DeliveryKey("desk", "ada", long) == redeliver.DeliveryKey("desk", "sam", long) {
+		t.Error("two agents' copies of one long id have one key")
 	}
 }
 
@@ -76,36 +113,20 @@ type fakeTarget struct {
 	// credential defaults to the name, one credential per hook.
 	credential string
 	pace       time.Duration
-	sync       bool
-	off        bool
-	wakeErr    error
 	failures   []redeliver.Failure
 	failOn     map[string]error
-	// takes is the memory a synchronous vendor's redelivery reaches.
-	takes   *coordmemory.Fleet
-	calls   []string
-	askedAt []time.Time
+	calls      []string
+	askedAt    []time.Time
 }
 
 func (f *fakeTarget) Name() string        { return f.name }
 func (f *fakeTarget) Pace() time.Duration { return f.pace }
-func (f *fakeTarget) Synchronous() bool   { return f.sync }
 
 func (f *fakeTarget) Credential() string {
 	if f.credential != "" {
 		return f.credential
 	}
 	return f.name
-}
-
-func (f *fakeTarget) Wake(context.Context) (bool, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.calls = append(f.calls, "wake")
-	if !f.off {
-		return false, nil
-	}
-	return true, f.wakeErr
 }
 
 func (f *fakeTarget) Failed(context.Context) ([]redeliver.Failure, error) {
@@ -115,18 +136,12 @@ func (f *fakeTarget) Failed(context.Context) ([]redeliver.Failure, error) {
 	return slices.Clone(f.failures), nil
 }
 
-func (f *fakeTarget) Redeliver(ctx context.Context, failure redeliver.Failure) error {
+func (f *fakeTarget) Redeliver(_ context.Context, failure redeliver.Failure) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.calls = append(f.calls, "ask "+failure.Key)
 	f.askedAt = append(f.askedAt, time.Now())
-	if err := f.failOn[failure.Key]; err != nil {
-		return err
-	}
-	if f.takes != nil {
-		return f.takes.RememberDelivery(ctx, failure.Key)
-	}
-	return nil
+	return f.failOn[failure.Key]
 }
 
 func (f *fakeTarget) asks() []string {
@@ -144,7 +159,7 @@ func (f *fakeTarget) asks() []string {
 func failures(keys ...string) []redeliver.Failure {
 	out := make([]redeliver.Failure, 0, len(keys))
 	for i, key := range keys {
-		out = append(out, redeliver.Failure{Key: key, Attempt: int64(i + 1), At: t0})
+		out = append(out, redeliver.Failure{Key: key, Attempt: strconv.Itoa(i + 1), At: t0})
 	}
 	return out
 }
@@ -190,7 +205,7 @@ func TestADrainSkipsWhatTheFleetTookAndWhatWasAskedForMaxAsksTimes(t *testing.T)
 	if err := store.RememberDelivery(t.Context(), "github|taken"); err != nil {
 		t.Fatal(err)
 	}
-	spent := redeliver.Failure{Key: "github|spent", Attempt: 9, At: t0, Asked: redeliver.MaxAsks}
+	spent := redeliver.Failure{Key: "github|spent", Attempt: "9", At: t0, Asked: redeliver.MaxAsks}
 	target := &fakeTarget{name: "hook", failures: append(failures("github|taken", "github|owed"), spent)}
 	out := drainOne(t, store, target)
 	if got := target.asks(); !slices.Equal(got, []string{"github|owed"}) || out.Skipped != 2 {
@@ -198,67 +213,35 @@ func TestADrainSkipsWhatTheFleetTookAndWhatWasAskedForMaxAsksTimes(t *testing.T)
 	}
 }
 
-// THE FIRST FAILED ASK STOPS THE HOOK: GitLab counts each failed delivery
+// THE FIRST FAILED ASK STOPS THE HOOK: a vendor may count each failed delivery
 // toward switching the hook off, so asking on would switch it off.
 func TestADrainStopsAtTheFirstAskThatFails(t *testing.T) {
 	t.Parallel()
 	store := coordmemory.NewFleet()
 	target := &fakeTarget{
-		name: "hook", failures: failures("gitlab|a", "gitlab|b", "gitlab|c"),
-		failOn: map[string]error{"gitlab|b": errors.New("422")},
+		name: "hook", failures: failures("desk|a", "desk|b", "desk|c"),
+		failOn: map[string]error{"desk|b": errors.New("422")},
 	}
 	out := drainOne(t, store, target)
-	if got := target.asks(); !slices.Equal(got, []string{"gitlab|a", "gitlab|b"}) || out.Stopped == nil {
+	if got := target.asks(); !slices.Equal(got, []string{"desk|a", "desk|b"}) || out.Stopped == nil {
 		t.Fatalf("asked for %v (stopped: %v), want a and b, then a stop", got, out.Stopped)
 	}
 }
 
-// A SYNCHRONOUS REDELIVERY THE FLEET DID NOT TAKE IS A FAILED ASK: GitLab
-// answers a resend once the engine has, and a 5xx answer is still a 201.
-func TestASynchronousRedeliveryTheFleetDidNotTakeStopsTheHook(t *testing.T) {
-	t.Parallel()
-	store := coordmemory.NewFleet()
-	target := &fakeTarget{name: "hook", sync: true, failures: failures("gitlab|a", "gitlab|b")}
-	out := drainOne(t, store, target)
-	if got := target.asks(); !slices.Equal(got, []string{"gitlab|a"}) || !errors.Is(out.Stopped, redeliver.ErrStillFailing) {
-		t.Fatalf("asked for %v (stopped: %v), want one ask and a stop", got, out.Stopped)
-	}
-	taking := &fakeTarget{name: "hook", sync: true, takes: store, failures: failures("gitlab|c", "gitlab|d")}
-	if out := drainOne(t, store, taking); out.Stopped != nil || out.Asked != 2 {
-		t.Fatalf("a hook whose resends were taken stopped (%v) after %d asks", out.Stopped, out.Asked)
-	}
-}
-
-// A HOOK ITS VENDOR SWITCHED OFF IS WOKEN BEFORE ANYTHING IS ASKED: GitLab
-// refuses to resend through a hook it holds off.
-func TestADrainWakesASwitchedOffHookBeforeItAsks(t *testing.T) {
-	t.Parallel()
-	store := coordmemory.NewFleet()
-	target := &fakeTarget{name: "hook", off: true, failures: failures("gitlab|a")}
-	out := drainOne(t, store, target)
-	if !out.Woke || !slices.Equal(target.calls, []string{"wake", "failed", "ask gitlab|a"}) {
-		t.Fatalf("woke %v with calls %v, want the wake first", out.Woke, target.calls)
-	}
-	stuck := &fakeTarget{name: "hook", off: true, wakeErr: errors.New("422"), failures: failures("gitlab|a")}
-	if out := drainOne(t, store, stuck); out.Stopped == nil || len(stuck.asks()) != 0 {
-		t.Fatalf("a hook that stayed off was asked %v (stopped: %v)", stuck.asks(), out.Stopped)
-	}
-}
-
-// ASKS ARE SPACED AT THE HOOK'S PACE: GitLab allows five resends a minute for
-// every hook of a group, and a sixth is refused.
+// ASKS ARE SPACED AT THE HOOK'S PACE: a vendor that allows five resends a minute
+// refuses the sixth.
 func TestAsksAreSpacedAtTheHooksPace(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		store := coordmemory.NewFleet()
-		target := &fakeTarget{name: "hook", pace: 13 * time.Second, off: true,
-			failures: failures("gitlab|a", "gitlab|b", "gitlab|c")}
+		target := &fakeTarget{name: "hook", pace: 13 * time.Second,
+			failures: failures("desk|a", "desk|b", "desk|c")}
 		start := time.Now()
 		drainOne(t, store, target)
-		want := []time.Duration{13 * time.Second, 26 * time.Second, 39 * time.Second}
+		want := []time.Duration{0, 13 * time.Second, 26 * time.Second}
 		for i, at := range target.askedAt {
 			if got := at.Sub(start); got != want[i] {
-				t.Errorf("ask %d went at %v, want %v (the wake counts as an ask)", i+1, got, want[i])
+				t.Errorf("ask %d went at %v, want %v", i+1, got, want[i])
 			}
 		}
 	})

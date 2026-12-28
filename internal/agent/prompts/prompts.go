@@ -45,10 +45,9 @@
 // between.
 //
 // A section that sends a seat to a tool renders only where the seat holds
-// EVERY tool its claims rest on (the executor's code sections, gated on
-// [CodeHistoryTools], [CodeSearchTools], [CodeWriteTools] and
-// [CodeMergeTools], which internal/agent/builtin's tests hold to what it
-// registers). Code history is read on the server and not from a clone, a
+// EVERY tool its claims rest on (the executor's code section, gated on
+// [CodeReadTools] and [CodeWriteTools], which internal/agent/builtin's tests
+// hold to what it registers). Code is read on the server and not from a clone, a
 // Gitlet repository being cloned blobless, so it is for building and not for
 // answering questions. A server-keyed tool skill fires on the servers the
 // registry holds a tool of, never on the keys of mcp_env, which name

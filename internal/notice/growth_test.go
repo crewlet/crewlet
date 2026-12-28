@@ -100,10 +100,10 @@ func TestAClockSkewIsANoticeWhileANodeReportsIt(t *testing.T) {
 	t.Parallel()
 	since := growthNow.Add(-10 * time.Minute)
 	one := notice.FromClockSkews([]notice.NodeGrowth{{Node: "n1", Signals: coord.GrowthSignals{
-		ClockSkews: []coord.GrowthClockSkew{{Product: "appstoreconnect", Vendor: "Apple", OffsetSeconds: 75,
+		ClockSkews: []coord.GrowthClockSkew{{Product: "appleads", Vendor: "Apple", OffsetSeconds: 75,
 			Since: since}}}}})
 	want := notice.Notice{Class: notice.ClassClockSkew, Since: since, Nodes: []string{"n1"},
-		Subject: advisor.Subject{Kind: advisor.SubjectIntegration, Name: "appstoreconnect"},
+		Subject: advisor.Subject{Kind: advisor.SubjectIntegration, Name: "appleads"},
 		Title:   "Apple refuses the tokens Crewlet signs",
 		Person: "This node's clock is 1m 15s ahead of Apple's, so Apple refuses the tokens Crewlet signs. " +
 			"Fix the node's time synchronisation."}
@@ -112,9 +112,9 @@ func TestAClockSkewIsANoticeWhileANodeReportsIt(t *testing.T) {
 	}
 	two := notice.FromClockSkews([]notice.NodeGrowth{
 		{Node: "n1", Signals: coord.GrowthSignals{ClockSkews: []coord.GrowthClockSkew{
-			{Product: "appstoreconnect", Vendor: "Apple", OffsetSeconds: 75, Since: since}}}},
+			{Product: "appleads", Vendor: "Apple", OffsetSeconds: 75, Since: since}}}},
 		{Node: "n2", Signals: coord.GrowthSignals{ClockSkews: []coord.GrowthClockSkew{
-			{Product: "appstoreconnect", Vendor: "Apple", OffsetSeconds: -120, Since: since.Add(time.Minute)}}}},
+			{Product: "appleads", Vendor: "Apple", OffsetSeconds: -120, Since: since.Add(time.Minute)}}}},
 	})
 	if len(two) != 1 || !slices.Equal(two[0].Nodes, []string{"n1", "n2"}) || two[0].Person != "The clocks of 2 "+
 		"nodes are up to 2m behind Apple's, so Apple refuses the tokens Crewlet signs. Fix their time "+
@@ -135,7 +135,7 @@ func TestTheGrowthNoticesAreReadWithEveryOther(t *testing.T) {
 	t.Parallel()
 	vendors := notice.FromCatalogs([]growth.Catalog{catalog("fakeads", "Fake Ads API", "v1",
 		growthNow.Add(24*time.Hour))}, nil, growthNow)
-	got := notice.Read(nil, nil, nil, vendors, nil, growthNow)
+	got := notice.Read(nil, notice.Alarms{}, nil, vendors, nil, growthNow)
 	if len(got) != 1 || got[0].Class != notice.ClassAPIVersionRetiring {
 		t.Errorf("the notices read are %+v", got)
 	}

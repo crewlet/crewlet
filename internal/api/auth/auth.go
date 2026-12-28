@@ -154,9 +154,10 @@ var unguardedExact = map[string]struct{}{
 // the invitation and reset links are BROWSER routes a person follows to the
 // dashboard, which the public listener never serves. So is an artifact's link
 // ([artifacts.LinkPrefix], ADR-0200), which decides nothing and opens the
-// artifact's page, whose own reads are guarded.
+// artifact's page, whose own reads are guarded, and a trip's pages, which
+// judge for themselves ([TripPrefix]).
 var unguardedPrefixes = slices.Concat(publicPrefixes, []string{
-	"/static/", AuthInvitePrefix, AuthResetPrefix, OperatePrefix, artifacts.LinkPrefix,
+	"/static/", AuthInvitePrefix, AuthResetPrefix, OperatePrefix, artifacts.LinkPrefix, TripPrefix,
 })
 
 // OperatePrefix is the operate surface: the routes whatever runs this engine
@@ -164,6 +165,19 @@ var unguardedPrefixes = slices.Concat(publicPrefixes, []string{
 // this guard never resolves and the surface alone admits (internal/api's
 // operate.go). Exempt so no other credential reaches it; never public.
 const OperatePrefix = "/operate/"
+
+// TripPrefix is where a person's trip to an app leaves from and lands, with the
+// name of a module's connection after it (internal/api/trips).
+// Exempt so that whoever comes back from the app without being signed in is told
+// so on a page, which acts for nobody but the person its state names; never
+// public, since the session it needs is the dashboard's own host's.
+const TripPrefix = "/trips/"
+
+// TripLanding is where an app sends a person back to from any trip of a connection's.
+func TripLanding(connection string) string { return TripPrefix + connection }
+
+// TripStart is the page a trip of a connection's leaves from.
+func TripStart(connection string) string { return TripLanding(connection) + "/go" }
 
 // publicPrefixes are the routes OUTSIDE PARTIES call: a vendor delivering a
 // webhook or returning a browser from its app flow, and a sandbox box, each
@@ -755,8 +769,7 @@ func (g *Guard) Middleware(next http.Handler) http.Handler {
 				gitIdentityUnavailable(w)
 				return
 			}
-			httpjson.Unavailable(w, httpjson.CodeIdentityUnavailable,
-				RetryIdentitySeconds)
+			UnavailableIdentity(w, iam.Reason(r.Context())) //nolint:contextcheck // as above
 			return
 		}
 		if how != iam.Resolved {
@@ -864,16 +877,34 @@ func (g *Guard) bindClient(next http.Handler) http.Handler {
 // directory, a wrong one returns after a map compare) on routes whose refusals
 // the audit failure count excludes. The request is anonymous.
 //
-// THE REFUSAL [Guard.Resolve] RETURNS IS DISCARDED ON PURPOSE: it is only a
+// THE REFUSAL [Guard.Resolve] RETURNS IS NOT ANSWERED, ON PURPOSE: it is only a
 // credential whose SEAT is gone or an enrol-only session, and the unguarded
 // routes are how somebody signs in or out; refusing there leaves them a live
-// cookie with no way on or off.
+// cookie with no way on or off. A page that acts for them asks [RefusalOf].
 func (g *Guard) resolveUnguarded(w http.ResponseWriter, r *http.Request) *http.Request {
 	if g.Credential(r) != "" {
 		return r.WithContext(iam.WithAnonymous(r.Context()))
 	}
-	resolved, _ := g.Resolve(w, r)
+	resolved, refusal := g.Resolve(w, r)
+	if refusal != nil {
+		return WithRefusal(resolved, refusal)
+	}
 	return resolved
+}
+
+// refusalKey carries what the guard would have refused an [Unguarded] request with.
+type refusalKey struct{}
+
+// WithRefusal is r with what the guard has against the credential on it.
+func WithRefusal(r *http.Request, refusal *Refusal) *http.Request {
+	return r.WithContext(context.WithValue(r.Context(), refusalKey{}, refusal))
+}
+
+// RefusalOf is what the guard would have answered r with, which is on an [Unguarded]
+// route and whose credential it resolved: nil where it had nothing against it.
+func RefusalOf(r *http.Request) *Refusal {
+	refusal, _ := r.Context().Value(refusalKey{}).(*Refusal)
+	return refusal
 }
 
 // clientKey carries the caller's address the guard resolved.

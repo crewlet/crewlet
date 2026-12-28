@@ -27,10 +27,8 @@ const (
 
 // selectArgument is the select argument as the model is told it.
 var selectArgument = &schema{kind: "array", maxItems: SelectMax,
-	description: "Optional: the fields of the answer you need, as dotted paths " +
-		"(\"items.*.key\", \"items.*.flow.state\", \"next_cursor\"). `*` is every element " +
-		"of a list or every key of an object; a list is also walked when a path names " +
-		"a field of its elements. Only those fields reach you, so a wide answer fits.",
+	description: "Only the fields you need, as dotted paths: \"items.*.key\", \"next_cursor\". " +
+		"`*` is every element of a list or key of an object.",
 	items: &schema{kind: "string", maxLen: selectPathBytes}}
 
 // selectSegment is one segment of a select path: a field name, `*` or an

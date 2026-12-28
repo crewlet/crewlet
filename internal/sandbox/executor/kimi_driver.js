@@ -85,7 +85,7 @@ import { execFile, spawn } from "node:child_process"
 import { createHash, randomUUID } from "node:crypto"
 import fs from "node:fs"
 import path from "node:path"
-import { boundedName, holdThrough, unheardClock } from "./hold_client.mjs"
+import { boundedName, dated, holdThrough, turnOpenings, unheardClock } from "./hold_client.mjs"
 
 // startBoundMs bounds `kimi web`'s first line: about four seconds on one core
 // (measured on 2.7.2), so a minute is room for a loaded box.
@@ -362,6 +362,10 @@ const shells = new Map()
 // mainPrompt is the prompt_id of the main agent's newest turn as its record
 // shows it, "" before the first.
 let mainPrompt = ""
+// turns is when each turn of the main agent opened, by its record's own time, and
+// startedBy the task each sub-agent was started as.
+const turns = turnOpenings()
+const startedBy = new Map()
 // hold is the helper's hold client where the run asks the engine (holdThrough),
 // null otherwise. holdOver is why the engine ended the run, null before,
 // holdStopUntil when the wait for what stopHeld stopped gives out, 0 before,
@@ -402,6 +406,7 @@ process.exit(process.exitCode)
 
 async function run() {
   const brief = fs.readFileSync(0, "utf8")
+  addSections()
   const address = await start()
   if (typeof address === "string") return fail(address)
   api = address
@@ -434,6 +439,7 @@ async function run() {
   if (asked) return 143
 
   await subscribe()
+  if (asked) return 143
   skipRecords()
   if (settings.turnCap > 0) setInterval(readRecords, recordPollMs).unref()
   const briefID = briefPrefix + randomUUID()
@@ -722,6 +728,27 @@ async function refuse() {
   return refusal(typeof refused === "string" ? refused : await hookBlock(refused))
 }
 
+// addSections adds the checkouts' instructions to the run's own profile, behind
+// its standing instructions, before Kimi reads it. The profile is read first:
+// one that is gone ends the run, never made again without its head.
+function addSections() {
+  let text = ""
+  try {
+    text = fs.readFileSync(settings.sections, "utf8")
+  } catch (error) {
+    if (error.code !== "ENOENT") throw error
+  }
+  if (text.trim() === "") return
+  const profile = fs.readFileSync(settings.profileFile, "utf8")
+  fs.writeFileSync(settings.profileFile, profile + "\n" + literal(text))
+}
+
+// literal is text as a profile's body holds it for the model to read it
+// unchanged (harnessprofile, EscapeKimi).
+function literal(text) {
+  return text.split("${").join("$${role_additional}{")
+}
+
 // start starts the server and reads its line, or says what it never printed.
 async function start() {
   server = spawn(settings.kimi || "kimi", ["web", "--port", "0", "--json"], { stdio: ["ignore", "pipe", "inherit"] })
@@ -907,15 +934,21 @@ async function subscribe() {
           life.abort()
         }
       }
-      ws.onclose = () => {
+      // OVER ONCE, at whichever comes first: Node 22 says only `error` of a
+      // connection never made, where 24 and 26 say `close` after it (measured).
+      const over = () => {
         if (socket !== ws) return
         socket = null
         resolve(false)
         if (!life.signal.aborted && !ending && tries++ < 5) setTimeout(() => quietly(open()), backoffFirstMs * tries)
       }
-      ws.onerror = () => {}
+      ws.onclose = over
+      ws.onerror = over
     })
-  if (!(await open())) process.stderr.write("crewlet: the session's events could not be subscribed, so the live view stays empty\n")
+  // THE RUN'S WORK WAITS FOR THE LIVE VIEW NO LONGER THAN FOR ANY REQUEST, and
+  // an asked end not at all.
+  const opened = await Promise.race([open(), sleep(callBoundMs, life.signal).then(() => false)])
+  if (!opened && !asked) process.stderr.write("crewlet: the session's events could not be subscribed, so the live view stays empty\n")
 }
 
 // agentRecords is every agent's record of the session, the main agent's first.
@@ -1046,7 +1079,10 @@ function noteRecord(agent, line) {
     turning.set(agent, prompt)
     // THE KEY'S OWN QUOTES ARE BARE: the prompt's text before it holds each
     // escaped, so no text it quotes is taken for the key.
-    if (agent === "main" && prompt) mainPrompt = /"promptId":"([^"\\]*)"/.exec(line)?.[1] ?? ""
+    if (agent === "main" && prompt) {
+      mainPrompt = /"promptId":"([^"\\]*)"/.exec(line)?.[1] ?? ""
+      turns.opened(parsed(line)?.time)
+    }
     if (agent === "main" && !prompt) holdTurned()
     return
   }
@@ -1056,16 +1092,17 @@ function noteRecord(agent, line) {
   } catch {
     return // one line no reader reads is no end of the others
   }
-  const { taskId, kind, detached, agentId, pid, command, description } = event.info ?? {}
+  const { taskId, kind, detached, agentId, pid, command, description, startedAt } = event.info ?? {}
   if (detached !== true) return
   if (kind === "process") {
-    if (event.type === "task.started") shells.set(taskId, { of: agent, pid, command: String(command ?? "") })
+    if (event.type === "task.started") shells.set(taskId, { of: agent, pid, command: String(command ?? ""), at: startedAt })
     else shells.delete(taskId)
     return
   }
   const name = String(description ?? "")
-  if (event.type === "task.started") atWork.set(taskId, { of: agent, agent: agentId, name, told: false })
-  else if (agent === "main" && atWork.has(taskId)) atWork.set(taskId, { of: agent, agent: agentId, name, told: true })
+  if (event.type === "task.started" && agentId) startedBy.set(agentId, { of: agent, at: startedAt })
+  if (event.type === "task.started") atWork.set(taskId, { of: agent, agent: agentId, name, at: startedAt, told: false })
+  else if (agent === "main" && atWork.has(taskId)) atWork.set(taskId, { of: agent, agent: agentId, name, at: startedAt, told: true })
   else atWork.delete(taskId)
 }
 
@@ -1207,11 +1244,24 @@ async function holdBlocked() {
 // ended sub-agent its main agent has not yet been told of is not, nor is any
 // task the records name no id for.
 function holdWork() {
-  const named = (id, kind, name) => ({ id: String(id), kind, name: boundedName(String(name ?? "")) })
+  const named = (id, kind, name, task) => dated({ id: String(id), kind, name: boundedName(String(name ?? "")) }, turnOf(task))
   return [
-    ...[...atWork].filter(([id, t]) => id && holdListed(t)).map(([id, t]) => named(id, "subagent", t.name)),
-    ...[...shells].filter(([id, s]) => id && holdLists(s.of)).map(([id, s]) => named(id, "shell", s.command)),
+    ...[...atWork].filter(([id, t]) => id && holdListed(t)).map(([id, t]) => named(id, "subagent", t.name, t)),
+    ...[...shells].filter(([id, s]) => id && holdLists(s.of)).map(([id, s]) => named(id, "shell", s.command, s)),
   ]
+}
+
+// turnOf is when the main agent's turn that started task opened, undefined where
+// the records don't say. A SUB-AGENT'S WORK IS OF THE TURN THAT GAVE IT ITS OWN,
+// read as it is reported: its record may be read before the one that names it.
+function turnOf(task) {
+  const above = new Set()
+  while (task !== undefined && task.of !== "main") {
+    if (above.has(task.of)) return undefined
+    above.add(task.of)
+    task = startedBy.get(task.of)
+  }
+  return task === undefined ? undefined : turns.of(task.at)
 }
 
 // holdLists is whether work of agent of is the run's to report and, once the

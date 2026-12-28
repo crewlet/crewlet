@@ -105,38 +105,23 @@ type GuideLink struct {
 	URL   string `json:"url"`
 }
 
-// GuideBack is what the person brings back: a file, a token, or nothing.
+// GuideBack is what the person brings back: a token, or nothing.
 type GuideBack struct {
 	Kind GuideBackKind `json:"kind"`
 
-	// Accept is the file's extension (`.p8`), Hint what it is called, and
-	// Label the field a file's name fills (`Key ID`), for a file.
-	Accept string          `json:"accept,omitempty"`
-	Hint   vendortext.Text `json:"hint,omitempty"`
-	Label  string          `json:"label,omitempty"`
+	// Label names the field a token is pasted in, and Hint what it is called.
+	Hint  vendortext.Text `json:"hint,omitempty"`
+	Label string          `json:"label,omitempty"`
 
 	// Text is the sentence where nothing comes back.
 	Text vendortext.Text `json:"text,omitempty"`
-
-	// Detail is one optional value asked for beside a file, which the
-	// person may leave empty; nil where the lane asks for none.
-	Detail *GuideDetail `json:"detail,omitempty"`
-}
-
-// GuideDetail is the optional value a sheet asks for beside a file: its label
-// and one line saying when it is needed.
-type GuideDetail struct {
-	Label string `json:"label"`
-	Hint  string `json:"hint"`
 }
 
 // GuideBackKind is what a person brings back from the vendor.
 type GuideBackKind string
 
-// What a person brings back: the vendor's file, a token they paste, or
-// nothing, where Crewlet reads the identity as it is.
+// What a person brings back: a token they paste, or nothing, where Crewlet reads the identity as it is.
 const (
-	BackFile    GuideBackKind = "file"
 	BackToken   GuideBackKind = "token"
 	BackNothing GuideBackKind = "nothing"
 )
@@ -224,18 +209,13 @@ type IdentityProblem struct {
 }
 
 // IdentityOf is the seat's identity at lane for the access answer, or nil
-// where the lane says nothing of one. On a lane where each seat holds an
-// account of its own (an Expo robot), the identity is that account, kept once
-// its credential is sealed ([AccountIdentity]); have is what the vendor showed.
-func IdentityOf(v Vendor, c *config.Company, seat SeatRef, lane Lane, want Desired, have Observed,
+// where the lane says nothing of one.
+func IdentityOf(v Vendor, c *config.Company, seat SeatRef, lane Lane, want Desired,
 	rec *IdentityRecord, now time.Time) *IdentityAnswer {
 
 	spec, ok := v.Catalog().Lane(lane)
 	if !ok || !spec.Identity.Declared() {
 		return nil
-	}
-	if !spec.EngineHeld {
-		rec = AccountIdentity(have)
 	}
 	is := spec.Identity
 	out := &IdentityAnswer{Offered: is.Offered(), Mode: is.ModeOf(want)}
@@ -249,7 +229,7 @@ func IdentityOf(v Vendor, c *config.Company, seat SeatRef, lane Lane, want Desir
 	}
 	out.Needs = g.Role
 	agent := seat.Label()
-	vendor := firstNonEmpty(g.Vendor, KindName(lane.Kind()))
+	vendor := firstNonEmpty(g.Vendor, KindNameIn(c, lane.Kind()))
 	noun := firstNonEmpty(g.Noun, "identity")
 	company := firstNonEmpty(g.Company, "the company's identity")
 	switch {
@@ -330,7 +310,7 @@ func identityOwn(out *IdentityAnswer, is IdentitySpec, rec *IdentityRecord, agen
 		out.Holds, out.SetUp = HoldsCompany, true
 		switch {
 		case !is.Company && is.Credential != "":
-			// SEALED APART FROM THE LANE (App Store Connect's key): held only once kept.
+			// SEALED APART FROM THE LANE: held only once kept.
 			out.Holds = HoldsNone
 		case !is.Company:
 			out.Holds = HoldsOwn
@@ -370,24 +350,6 @@ func retiringProblem(rs []RetiringIdentity, vendor, noun string) *IdentityProble
 	return &IdentityProblem{Title: "Revoke the old " + noun + "s at " + vendor,
 		Body: words.And(names) + " are no longer used. Revoke them at " + vendor + "; Crewlet clears each once " +
 			vendor + " refuses it."}
-}
-
-// AccountIdentity is the identity record of a seat whose identity is its own
-// account at the vendor: kept while the account exists with a credential
-// sealed for it, refused where the vendor shows that credential gone.
-func AccountIdentity(have Observed) *IdentityRecord {
-	if !have.Exists || have.Credential == nil {
-		return nil
-	}
-	check := &IdentityCheck{Status: IdentityReady, ID: have.AccountID, Name: have.Account}
-	switch {
-	case have.CredentialGone:
-		check.Status, check.Said = IdentityRefused, "The vendor no longer accepts its credential."
-	case !have.Enabled:
-		check.Status, check.Said = IdentityRefused, "Its account is disabled at the vendor."
-	}
-	id := firstNonEmpty(have.AccountID, have.Account, have.Credential.Variable)
-	return &IdentityRecord{ID: id, Name: have.Account, Check: check, Since: have.Credential.MintedAt}
 }
 
 // standingSaid is the box's line for a standing identity that does not pass:

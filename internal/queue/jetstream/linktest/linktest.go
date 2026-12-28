@@ -57,8 +57,8 @@
 // external server alone. A connection that binds none — a client that gives
 // no name, and a TLS or websocket link, which shows the relay nothing — is
 // never one of them. Every link the package builds does this, and
-// for a leaf that dials again only behind a member that advertises the link
-// ([Link.To] says why).
+// for a leaf that dials again only behind a member that advertises the link:
+// one that does not fails the case ([Link.To] says why).
 //
 // # What a node's socket says, against what the link carried
 //
@@ -193,6 +193,11 @@ type Link struct {
 	// watch is called each time the link writes a piece of a connection's
 	// bytes to the far side ([Link.Watch]); nil for no one watching.
 	watch func(Crossing)
+
+	// fail fails the case, once, for a member that tells its leaf a way
+	// around the link ([Link.onlyWay]).
+	fail   func(format string, args ...any)
+	failed sync.Once
 }
 
 // carrier is how a link carries one direction's bytes.
@@ -444,6 +449,7 @@ func newLink(dial func(context.Context) (net.Conn, error), toward, back carrier)
 // the case ends.
 func (l *Link) start(t testing.TB) {
 	ctx := t.Context()
+	l.fail = t.Errorf
 	if b := l.toward.shared; b != nil {
 		l.wg.Go(func() { b.run(l.done, nil) })
 	}
@@ -572,18 +578,32 @@ func (l *Link) Watch(f func(Crossing)) {
 // is carried to: for a link opened with no target, which refuses every
 // connection until it has one.
 //
-// THE LINK IS THE ONLY WAY only while the broker tells the node of no other. A
-// member hands every leaf the leaf URLs it advertises, its own listener's
-// unless told otherwise, and a redialling leaf tries those BEFORE its
-// configured URL (nats-server's doUpdateLNURLs and pickNextURL), so behind an
-// ordinary member a [Link.Cut] or [Link.Drop] cuts nothing. So open the link
-// with no target, start the member advertising [Link.Addr] (LeafNode.Advertise,
-// the jetstream package's LeafAdvertise; LeafNode.NoAdvertise serves too), then
-// name the member's listener here.
+// THE LINK IS THE ONLY WAY only while the member tells its leaf of no other:
+// a leaf redials the URLs its member advertises BEFORE its configured one
+// (nats-server's pickNextURL), and a slow machine makes it redial. So open the
+// link with no target, start the member advertising [Link.Addr] (jetstream's
+// LeafAdvertise), then name its listener here; [Link.onlyWay] fails the rest.
 func (l *Link) To(target string) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.target = target
+}
+
+// onlyWay fails the case where urls, the leaf URLs a member told its leaf,
+// name anything but the link. IT FAILS WITHOUT A REDIAL, which only a machine
+// too slow for the leaf's first handshake (nats-server gives it two seconds)
+// makes: from then on the leaf's link runs past this one, and whatever the case
+// holds, cuts or paces here is held, cut or paced for nobody.
+func (l *Link) onlyWay(urls []string) {
+	for _, u := range urls {
+		if u != l.Addr() {
+			l.failed.Do(func() {
+				l.fail("the member behind the link at %s tells its leaf to dial %s, which a redial takes "+
+					"past the link: open the link with no target, start the member advertising Link.Addr, "+
+					"then name its listener with Link.To", l.Addr(), u)
+			})
+		}
+	}
 }
 
 // Delay holds back every byte the broker sends towards the node from now until
@@ -789,6 +809,7 @@ func (l *Link) carry(ctx context.Context, in net.Conn) {
 	toward := l.leg(p, ToBroker, in, out, l.toward)
 	toward.sniff = &sniffer{}
 	back := l.leg(p, ToNode, out, in, l.back)
+	back.told = &firstInfo{}
 	if !l.track(p, held) {
 		p.close()
 		return
@@ -975,6 +996,9 @@ type leg struct {
 	// sniff reads the account the connection binds out of what the node
 	// sends; nil once that is decided, and on the broker's direction.
 	sniff *sniffer
+	// told reads the leaf URLs a member tells its leaf out of what the broker
+	// sends; nil once read, and on the node's direction.
+	told *firstInfo
 	// own is the leg's own backlog, delivered at its own pace, where the
 	// direction is not shared.
 	own *backlog
@@ -1038,6 +1062,12 @@ func (l *Link) read(g *leg) {
 					if name != "" && !l.bind(g.p, name) {
 						return
 					}
+				}
+			}
+			if g.told != nil {
+				if urls, decided := g.told.feed(c.bytes); decided {
+					g.told = nil
+					l.onlyWay(urls)
 				}
 			}
 			g.admit(c)
@@ -1604,6 +1634,29 @@ func wholeChunks(z []byte) int {
 		n += 4 + size
 	}
 	return n
+}
+
+// firstInfo reads the leaf URLs a member tells its leaf (`leafnode_urls`) out
+// of the first thing it sends: its INFO, in the clear whatever the connection
+// negotiates after it. A server tells a client none.
+type firstInfo struct{ line []byte }
+
+// feed reads b, the next bytes the broker sent, and is the URLs once decided:
+// none for a broker whose first line is no INFO that names any.
+func (f *firstInfo) feed(b []byte) (urls []string, decided bool) {
+	f.line = append(f.line, b...)
+	i := bytes.Index(f.line, crlf)
+	if i < 0 {
+		return nil, len(f.line) > sniffLimit
+	}
+	said, ok := bytes.CutPrefix(f.line[:i], []byte("INFO "))
+	var info struct {
+		LeafNodeURLs []string `json:"leafnode_urls"`
+	}
+	if !ok || json.Unmarshal(bytes.TrimSpace(said), &info) != nil {
+		return nil, true
+	}
+	return info.LeafNodeURLs, true
 }
 
 // remoteAccount is the account a CONNECT line names — a leaf's remote account,

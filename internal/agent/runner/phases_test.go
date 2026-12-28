@@ -14,6 +14,7 @@ import (
 	"github.com/crewlet/crewlet/internal/agent/prefetch"
 	"github.com/crewlet/crewlet/internal/agent/prompts"
 	"github.com/crewlet/crewlet/internal/agent/runner"
+	"github.com/crewlet/crewlet/internal/agent/steer"
 	"github.com/crewlet/crewlet/internal/agent/toolloop"
 	"github.com/crewlet/crewlet/internal/agent/turn"
 	"github.com/crewlet/crewlet/internal/agent/turnctx"
@@ -336,7 +337,15 @@ type buildOpts struct {
 
 	// answer is the engine's read of a pickup's answer
 	// (runner.Config.PickupAnswer).
-	answer func(context.Context) (types.PickupAnswer, error)
+	answer func(context.Context, turn.Reply) (types.PickupAnswer, error)
+	// joined reads the messages that joined the run (runner.Config.Joined).
+	joined func(context.Context) ([]steer.Wake, error)
+	// handBack is the tool a run hands a message back with
+	// (runner.Config.HandBack). Nil offers none.
+	handBack tools.Callable
+	// handOver answers whether a run can take the turn's work over
+	// ([runner.Config.HandOver]).
+	handOver func(ctx context.Context, to string) error
 	// left reads how the turn's task ended for its seat ([runner.Config.TaskLeft]).
 	left func(context.Context) (*prompts.TaskLeft, error)
 
@@ -409,7 +418,8 @@ func buildWith(t *testing.T, entries []phase.Entry, opts buildOpts) (*runner.Run
 
 	runTurn := runner.Turn{RunID: "t-1", WorkKey: "wk-1", AgentID: "a-1", ConversationKey: opts.conversation}
 	if opts.calls != nil {
-		runTurn.Context = &turnctx.Turn{RunID: "t-1", WorkKey: "wk-1", Calls: opts.calls, Boundary: opts.boundary}
+		runTurn.Context = &turnctx.Turn{RunID: "t-1", WorkKey: "wk-1", ConversationKey: opts.conversation,
+			Calls: opts.calls, Boundary: opts.boundary}
 	} else if opts.boundary != "" {
 		t.Fatal("buildOpts.boundary pins the token of the turn context calls builds: set calls beside it")
 	}
@@ -428,6 +438,9 @@ func buildWith(t *testing.T, entries []phase.Entry, opts buildOpts) (*runner.Run
 		Task:              task,
 		Reply:             waiting,
 		PickupAnswer:      opts.answer,
+		Joined:            opts.joined,
+		HandBack:          opts.handBack,
+		HandOver:          opts.handOver,
 		TaskLeft:          opts.left,
 		Launcher:          launcher,
 		Resume:            recordedJob(opts.resume),

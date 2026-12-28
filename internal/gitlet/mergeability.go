@@ -584,6 +584,11 @@ func decideMergeability(ctx context.Context, tx *sql.Tx, w ConversationWrite, ro
 			}
 		}
 	}
+	// FOR WHOM THE HEAD WAS PUSHED (concerns.go, "The exceptions"), whoever pushed
+	// it: fixing its conflict and merging it are the push's work, finished.
+	if _, _, d.concern.madeFor, err = revisionPusher(ctx, tx, row.id, m.Revision); err != nil {
+		return conversationDecision{}, err
+	}
 	d.payload = m
 	// THE MERGEABILITY'S ROW, and the conversation's own.
 	d.rows = 2

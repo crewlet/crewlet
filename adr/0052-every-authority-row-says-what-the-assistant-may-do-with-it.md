@@ -65,12 +65,17 @@ verb and no other:
   where it would sit in a model's context, a transcript and a stored proposal:
   revealing a secret (`secrets.reveal`), writing one (`secrets.write`),
   entering an integration's vendor credentials (`setup.connect`), a frame's
-  view ticket (`artifacts.ticket`) and the SSH audit (`ssh.audit.read`), whose
-  commands' text can carry a credential typed into one.
+  view ticket (`artifacts.ticket`), the SSH audit (`ssh.audit.read`), whose
+  commands' text can carry a credential typed into one, and an agent's email
+  (`email.read`), which can carry a link that signs somebody in. What the checks
+  refused or held is in there too, and must reach no model at all.
 - **What Crewlet's own AI decides about itself:** every `assistant.*` verb, so the
   assistant can never approve, decline or read its own conversations (the request
-  guard refuses a grant `/assistant/` besides), and what the Advisor may do with
-  nobody asked (`advisor.alone`, ADR-3361).
+  guard refuses a grant `/assistant/` besides), what the Advisor may do with
+  nobody asked (`advisor.alone`, ADR-3361), what a node trusts and who gets in
+  to it (`fleet.trust`), and the stop of agents' email (`email.stop`), which holds
+  back what the company's agents send and what reaches them. The switch beside
+  that stop is a setting like any other, so Ask Crewlet may prepare a change of it.
 - **An effect a grant would falsify or hide:** an open frame's render report
   (`artifacts.ready`, which a grant that renders nothing would falsify), a
   CI's report of a check (`code_report_check`, a measurement the row records

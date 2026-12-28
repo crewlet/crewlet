@@ -4,54 +4,41 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/crewlet/crewlet/internal/agent/builtin"
-	_ "github.com/crewlet/crewlet/internal/aws"         // registers a lane that takes grants
 	_ "github.com/crewlet/crewlet/internal/googlecloud" // registers a lane that takes grants
-	_ "github.com/crewlet/crewlet/internal/scaleway"    // registers a lane that takes grants
 	"github.com/crewlet/crewlet/internal/seataccess"
 )
 
-// THE TOOL SPEAKS EVERY GRANT LANE'S OWN WORDS: its description names each
-// lane's refusal and what a grant there names, so an agent refused at any of
-// them knows to ask, and in what terms. Mutation: write one vendor's words
-// into the description and the others go unnamed.
-func TestRequestAccessNamesEveryGrantLanesRefusalAndPermission(t *testing.T) {
+// EVERY LANE A PERMISSION CAN BE ASKED ON IS NAMED to a seat that names none of them:
+// those that take grants, and a module that gives permissions one by one. Mutation: list the first lane alone and the other goes missing.
+func TestRequestAccessNamesEveryGrantLane(t *testing.T) {
 	t.Parallel()
-	entry, ok := workRegistry(t, grantDeps(newFakeTracker(), newGrantDesk())).Lookup(builtin.RequestAccessTool)
-	if !ok {
-		t.Fatal("request_access is not registered")
+	desk := newGrantDesk()
+	desk.company = hubCompany(t, "")
+	got := requestOf(t, newFakeTracker(), desk, map[string]any{"integration": "no-such-app", "permission": "any"})
+	if !got.Failed {
+		t.Fatal("a grant was asked on an integration that is none")
 	}
-	desc := entry.Tool.Description()
-	params := entry.Tool.Parameters()["properties"].(map[string]any)
-	permission := params["permission"].(map[string]any)["description"].(string)
-	for _, lane := range seataccess.GrantLanes() {
-		terms := seataccess.GrantTermsOf(lane)
-		if !strings.Contains(desc, terms.Refusal) {
-			t.Errorf("the description names no %s refusal (%s)", lane, terms.Refusal)
+	for _, lane := range []seataccess.Lane{seataccess.LaneGoogleCloud, "hub"} {
+		if !strings.Contains(got.Output, "`"+string(lane)+"`") {
+			t.Errorf("it is told %q, which leaves out %s", got.Output, lane)
 		}
-		if !strings.Contains(permission, terms.Permission) {
-			t.Errorf("`permission` does not say what a %s grant names (%s)", lane, terms.Permission)
-		}
-	}
-	if len(seataccess.GrantLanes()) < 4 {
-		t.Fatalf("grant lanes %v, want Cloudflare, Scaleway, AWS and Google Cloud", seataccess.GrantLanes())
 	}
 }
 
-// A GRANT NAMING NO ENTRY IS ASKED WHERE ITS LANE APPLIES IT: a Scaleway set
-// with no projects is the agent's own projects, never every project the
+// A GRANT NAMING NO ENTRY IS ASKED WHERE ITS LANE APPLIES IT: a role on Google
+// Cloud with no projects is the agent's own projects, never every project the
 // company's agents reach.
 func TestAnUnscopedRequestIsAskedInItsLanesReach(t *testing.T) {
 	t.Parallel()
 	desk := newGrantDesk()
-	desk.want = seataccess.Desired{Enabled: true, Level: "read", Scope: []string{"web"}}
-	desk.opts = seataccess.Options{Lane: seataccess.LaneScaleway,
-		Levels: []seataccess.Level{{ID: "read"}, {ID: "operate"}, {ID: "administer"}},
-		Grants: []seataccess.GrantEntry{{ID: "KubernetesFullAccess", Name: "KubernetesFullAccess",
+	desk.want = seataccess.Desired{Enabled: true, Level: "viewer", Scope: []string{"web"}}
+	desk.opts = seataccess.Options{Lane: seataccess.LaneGoogleCloud,
+		Levels: []seataccess.Level{{ID: "viewer"}, {ID: "operator"}, {ID: "administer"}},
+		Grants: []seataccess.GrantEntry{{ID: "roles/container.admin", Name: "Kubernetes Engine Admin",
 			ScopeKind: "project", Write: true}},
 		GrantScope: []string{"web", "data"}}
 	trk := newFakeTracker()
-	got := requestOf(t, trk, desk, map[string]any{"integration": "scaleway", "permission": "KubernetesFullAccess"})
+	got := requestOf(t, trk, desk, map[string]any{"integration": "google_cloud", "permission": "roles/container.admin"})
 	if got.Failed {
 		t.Fatalf("the request failed: %s", got.Output)
 	}

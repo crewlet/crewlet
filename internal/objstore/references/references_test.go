@@ -258,6 +258,8 @@ var standings = map[string]standing{
 		"an artifact's live asset, a file somebody added to it"},
 	"artifact_brand_files": {objstore.Required,
 		"the adopted brand's stylesheet, logos and faces, which a version that pinned it serves"},
+	"module_packages": {objstore.Required,
+		"a module's package, which the company's settings pin and its registry may no longer hold"},
 	"assistant_files": {objstore.Required,
 		"an image a person attached to a question or a file a run delivered to them, which nothing builds again"},
 	"executor_sessions": {objstore.Required,
@@ -268,6 +270,8 @@ var standings = map[string]standing{
 		"a session's newest compaction summary, the harness's own account a run that cannot continue the session starts from, which nothing builds again once its box is gone"},
 	"executor_harness_files": {objstore.Required,
 		"a seat's harness memory, skill or instruction file, what the seat learned across its turns, which nothing builds again"},
+	"email_messages": {objstore.Required,
+		"what an email of an agent's says, as it came or as it left, which nothing builds again: the other side was told that it was taken, or has it"},
 	"executor_box_archives": {objstore.Expendable,
 		"a box sealed for its conversation's next turn: the environment a session ran in, which that turn goes on without in a new box, told why"},
 }

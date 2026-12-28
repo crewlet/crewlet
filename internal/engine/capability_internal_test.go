@@ -52,7 +52,7 @@ func capabilityCompany(t *testing.T, policies ...string) *Company {
 func dispatchTurn(t *testing.T, e *Engine, company *Company) (*toldTurn, string) {
 	t.Helper()
 	turn := uuid.NewString()
-	return e.capabilityFor(t.Context(), company, "ceo", turn, "wk-"+turn, time.Now().UTC()), turn
+	return e.capabilityFor(t.Context(), company, "ceo", turn, "wk-"+turn, time.Now().UTC(), false), turn
 }
 
 // launchTurn is the turn's first launch reaching a run: what records it told.
@@ -198,7 +198,7 @@ func TestATurnsLaunchWritesItsToldRecordOnce(t *testing.T) {
 	told, turn := dispatchTurn(t, e, company)
 	launches, fail := 0, errors.New("the box could not be made")
 	l := e.agentRunFor(company, "ceo", &turnctx.Turn{RunID: turn, WorkKey: "wk-" + turn,
-		WorkSince: time.Now().UTC()}, nil, told, nil, false, nil, nil).(*agentLauncher)
+		WorkSince: time.Now().UTC()}, nil, told, nil, launchMessages{}, nil, nil).(*agentLauncher)
 	l.run = func(context.Context, runner.AgentRunRequest) (runner.Launched, error) {
 		launches++
 		if launches == 1 {
@@ -238,12 +238,12 @@ func TestAnIncompleteBaselineTellsOnlyTheAccess(t *testing.T) {
 	after := capability.Take(capability.Input{Company: now.Config, Handle: "ceo"})
 	baseline := &accessdomain.ToldRow{Handle: "ceo", Turn: uuid.NewString(), Digest: before.Digest(),
 		Snapshot: before.JSON(), Latest: true}
-	got := decideTold(after, nil, accessdomain.Recent{Baseline: baseline, Complete: false}, "ceo",
+	got := decideTold(after, "", accessdomain.Recent{Baseline: baseline, Complete: false}, "ceo",
 		uuid.NewString(), accessdomain.SnapshotMaxBytes)
 	if got.changes != "" || got.pending != nil {
 		t.Errorf("an incomplete baseline tells %q and writes %+v", got.changes, got.pending)
 	}
-	complete := decideTold(after, nil, accessdomain.Recent{Baseline: baseline, Complete: true}, "ceo",
+	complete := decideTold(after, "", accessdomain.Recent{Baseline: baseline, Complete: true}, "ceo",
 		uuid.NewString(), accessdomain.SnapshotMaxBytes)
 	if complete.changes == "" || complete.pending == nil {
 		t.Error("the premise: a complete baseline tells the change")
@@ -266,7 +266,7 @@ func TestASnapshotPastItsBoundIsKeptAsItsDigest(t *testing.T) {
 	baseline := &accessdomain.ToldRow{Handle: "ceo", Turn: uuid.NewString(), Digest: before.Digest(),
 		Snapshot: before.JSON(), Latest: true}
 	tiny := len(before.JSON()) - 1
-	got := decideTold(after, nil, accessdomain.Recent{Baseline: baseline, Complete: true}, "ceo",
+	got := decideTold(after, "", accessdomain.Recent{Baseline: baseline, Complete: true}, "ceo",
 		uuid.NewString(), tiny)
 	if got.changes == "" || got.pending == nil || string(got.pending.Snapshot) != string(toldWithheld) ||
 		got.pending.Digest != after.Digest() {
@@ -274,12 +274,12 @@ func TestASnapshotPastItsBoundIsKeptAsItsDigest(t *testing.T) {
 	}
 	withheld := &accessdomain.ToldRow{Handle: "ceo", Turn: got.pending.Turn, Digest: after.Digest(),
 		Snapshot: toldWithheld, Latest: true}
-	same := decideTold(after, nil, accessdomain.Recent{Baseline: withheld, Complete: true}, "ceo",
+	same := decideTold(after, "", accessdomain.Recent{Baseline: withheld, Complete: true}, "ceo",
 		uuid.NewString(), tiny)
 	if same.changes != "" || same.pending != nil {
 		t.Errorf("the same access after a withheld baseline tells %q and writes %+v", same.changes, same.pending)
 	}
-	moved := decideTold(before, nil, accessdomain.Recent{Baseline: withheld, Complete: true}, "ceo",
+	moved := decideTold(before, "", accessdomain.Recent{Baseline: withheld, Complete: true}, "ceo",
 		uuid.NewString(), accessdomain.SnapshotMaxBytes)
 	if moved.changes != "" || moved.pending == nil || !moved.pending.Baseline {
 		t.Errorf("other access after a withheld baseline tells %q and writes %+v, want a baseline",
@@ -288,7 +288,7 @@ func TestASnapshotPastItsBoundIsKeptAsItsDigest(t *testing.T) {
 }
 
 // A TURN NAMES A LEVEL AS ITS VENDOR DOES, from what the integration's last
-// writing sync recorded, with no vendor asked at dispatch: a Datadog role is
+// writing sync recorded, with no vendor asked at dispatch: a Jira project role is
 // its name, never its id; and a fixed level this build names (SSH's Operate)
 // is its name before any sync recorded one.
 //
@@ -298,13 +298,12 @@ func TestATurnNamesALevelAsItsVendorDoes(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 	e := &Engine{backends: &Backends{Fleet: coordmemory.NewFleet()}}
-	const role = "90b75548-0000-4000-8000-000000000002"
+	const role = "10101"
 	on := true
 	cfg := &config.Company{Name: "Example", Mission: "Ship it.",
-		Integrations:       config.Integrations{Datadog: &config.Datadog{}},
-		SeatAccessMigrated: []string{"datadog"},
+		Integrations: config.Integrations{Jira: &config.Jira{}},
 		Roles: []config.Role{{Name: "Site Reliability Engineer", Handle: "sre", Kind: org.KindAgent,
-			Integrations: config.RoleIntegrations{Datadog: &config.RoleDatadog{Enabled: &on, Role: role}}}}}
+			Integrations: config.RoleIntegrations{Jira: &config.RoleJira{Enabled: &on, ProjectRole: role}}}}}
 	told := func() string {
 		t.Helper()
 		in, err := e.capabilityInputOf(ctx, cfg, nil, "sre")
@@ -318,24 +317,23 @@ func TestATurnNamesALevelAsItsVendorDoes(t *testing.T) {
 		t.Fatalf("SeatAccessLedger: %v", err)
 	}
 	account := seataccess.Observed{Exists: true, Enabled: true, Level: role}
-	if err := ledger.Put(ctx, seataccess.Record{Kind: integration.KindDatadog, Handle: "sre",
-		Lanes: map[seataccess.Lane]seataccess.LaneRecord{seataccess.LaneDatadog: {Observed: account}}}); err != nil {
+	if err := ledger.Put(ctx, seataccess.Record{Kind: integration.KindAtlassian, Handle: "sre",
+		Lanes: map[seataccess.Lane]seataccess.LaneRecord{seataccess.LaneJira: {Observed: account}}}); err != nil {
 		t.Fatalf("Put: %v", err)
 	}
-	if got := told(); !strings.Contains(got, "- Datadog: "+role+".") {
+	if got := told(); !strings.Contains(got, "- Jira: "+role+".") {
 		t.Fatalf("before any sync recorded its name the seat is told\n%s", got)
 	}
-	if err := ledger.Put(ctx, seataccess.Record{Kind: integration.KindDatadog, Handle: "sre",
-		Lanes: map[seataccess.Lane]seataccess.LaneRecord{seataccess.LaneDatadog: {Observed: account,
-			Words: &seataccess.GrantWords{Levels: []seataccess.Level{{ID: role, Name: "Datadog Admin Role"}}}}}}); err != nil {
+	if err := ledger.Put(ctx, seataccess.Record{Kind: integration.KindAtlassian, Handle: "sre",
+		Lanes: map[seataccess.Lane]seataccess.LaneRecord{seataccess.LaneJira: {Observed: account,
+			Words: &seataccess.GrantWords{Levels: []seataccess.Level{{ID: role, Name: "Developers"}}}}}}); err != nil {
 		t.Fatalf("Put: %v", err)
 	}
-	if got := told(); !strings.Contains(got, "- Datadog: Datadog Admin Role.") || strings.Contains(got, role) {
+	if got := told(); !strings.Contains(got, "- Jira: Developers.") || strings.Contains(got, role) {
 		t.Errorf("once a sync recorded the role's name the seat is told\n%s", got)
 	}
 
 	cfg.Integrations = config.Integrations{SSH: &config.SSH{Enabled: true}}
-	cfg.SeatAccessMigrated = []string{"ssh"}
 	cfg.Roles[0].Integrations = config.RoleIntegrations{SSH: &config.RoleSSH{Enabled: &on,
 		Level: config.SSHLevelOperate, Hosts: []string{"db-1"}}}
 	if err := ledger.Put(ctx, seataccess.Record{Kind: integration.KindSSH, Handle: "sre",

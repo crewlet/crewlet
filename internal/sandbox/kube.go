@@ -31,15 +31,13 @@ import (
 // image the engine starts in the namespace it is given, through the API of the
 // cluster it runs in, and drives through the API server's pods/exec
 // (kube_exec.go). The pod's name is the box's id. The run's environment rides
-// the box's Secret, mounted as a file, never the pod's spec or an exec's URL.
+// each command's stdin, never the pod's spec or an exec's URL.
 // Nothing in the box keeps it alive or ends it: its pod's deadline bounds it,
 // the node that made it deletes it, and the box meter's sweep deletes one
 // whose node left the fleet (kube_sweep.go).
 
 // What the engine and a box pod agree on.
 const (
-	// KubeBoxDir is where the box's Secret is mounted in its pod.
-	KubeBoxDir = "/run/crewlet/box"
 	// KubeBoxStateDir is the engine's own directory in a box, outside its
 	// home: where a job's process group is recorded.
 	KubeBoxStateDir = "/var/lib/crewlet"
@@ -47,7 +45,7 @@ const (
 	KubeBoxUser = 10001
 )
 
-// The labels and annotations of a box pod and its Secret.
+// The labels and annotations of a box pod.
 const (
 	kubeLabelManagedBy = "app.kubernetes.io/managed-by"
 	kubeLabelComponent = "app.kubernetes.io/component"
@@ -56,9 +54,11 @@ const (
 	kubeAnnotateTurn   = "crewlet.ai/box-turn"
 	kubeAnnotateCheck  = "crewlet.ai/box-check"
 	kubeAnnotateSeat   = "crewlet.ai/box-seat"
-	// kubeForRun and kubeForCheck are what kubeLabelFor says a box is for.
-	kubeForRun   = "run"
-	kubeForCheck = "check"
+	// What kubeLabelFor says a box is for: an agent's run, a change's check, or a question
+	// to Ask Crewlet, in a box with no network (kube_closed.go).
+	kubeForRun      = "run"
+	kubeForCheck    = "check"
+	kubeForQuestion = "question"
 )
 
 // kubeStartBudget bounds how long a box's pod may take to be ready: a node
@@ -135,12 +135,7 @@ type KubeBoxes struct {
 	// extras is what the cluster gave the last box this node made, or the newest it
 	// found, nil until it knows of one ([KubeBoxes.boxExtras]).
 	extras *podExtras
-	// absent is when the sweep first found each box owner's node gone
-	// from the fleet ([KubeBoxes.sweep]).
-	absent map[string]time.Time
 
-	// startBudget is [kubeStartBudget], a field for a test.
-	startBudget time.Duration
 	// homeWaits are a kept home's waits ([kubeHomeWaitsOf]), a field for a test.
 	homeWaits kubeHomeWaits
 
@@ -189,7 +184,7 @@ func NewKubeBoxes(opts KubeBoxesOptions) (*KubeBoxes, error) {
 	}
 	return &KubeBoxes{
 		opts: opts, api: opts.API, owner: hex.EncodeToString(sum[:16]), uses: uses,
-		absent: map[string]time.Time{}, startBudget: kubeStartBudget, homeWaits: kubeHomeWaitsOf,
+		homeWaits: kubeHomeWaitsOf,
 	}, nil
 }
 
@@ -269,11 +264,14 @@ func (k *KubeBoxes) startHome(ctx context.Context, spec Spec, seat uuid.UUID, si
 
 // start makes one box for spec at size: its home's claim first where home
 // asks for one (ADR-0204's order, [KubeHomes]), its pod, the claim then owned
-// by the pod, then the Secret its pod mounts and owns (the kubelet waits for a
-// mounted Secret), then the wait for the pod to be ready. Taking a kept home, it
-// makes each call again while the API server is away ([kubeHome.ask]).
+// by the pod, then the wait for the pod to be ready. Taking a kept home, it makes
+// each call again while the API server is away ([kubeHome.ask]).
 func (k *KubeBoxes) start(ctx context.Context, spec Spec, seat uuid.UUID, size KubeSize,
 	home *kubeHome) (_ Sandbox, err error) {
+	env := spec.boxEnv()
+	if err = handable(env); err != nil {
+		return nil, err
+	}
 	name, err := kubeBoxName()
 	if err != nil {
 		return nil, err
@@ -318,25 +316,13 @@ func (k *KubeBoxes) start(ctx context.Context, spec Spec, seat uuid.UUID, size K
 			}
 		}
 	}
-	immutable := true
-	bounded, cancel := context.WithTimeout(ctx, k.homeWaits.take)
-	defer cancel()
-	err = k.createSecret(bounded, home, &corev1.Secret{
-		ObjectMeta: metav1.ObjectMeta{
-			Name: name, Labels: k.labels(spec),
-			OwnerReferences: []metav1.OwnerReference{{APIVersion: "v1", Kind: "Pod", Name: name, UID: made.UID}},
-		},
-		Type: corev1.SecretTypeOpaque, Immutable: &immutable,
-		Data: map[string][]byte{kubeEnvKey: []byte(kubeExports(name, spec.Env))},
-	})
-	if err != nil {
-		return nil, kubeRefusal(ctx, "store the box's Secret", err)
-	}
 	ready, err := k.awaitReady(ctx, made, home, claim)
 	if err != nil {
 		return nil, err
 	}
-	return k.boxOf(ready), nil
+	box := k.boxOf(ready)
+	box.env = env
+	return box, nil
 }
 
 // Connect reaches a box by id, resuming its job where it was paused.
@@ -367,9 +353,10 @@ func (k *KubeBoxes) boxOf(pod *corev1.Pod) *kubeBox {
 	return &kubeBox{id: pod.Name, boxes: k, nodeNetwork: pod.Spec.HostNetwork}
 }
 
-// Kill deletes a box's pod without resuming it; its Secret goes with it. One
+// Kill deletes a box's pod without resuming it. One
 // already gone is no error. The box is counted to its end, and what it used
-// kept for its seat, first.
+// kept for its seat, first. A home the box took and started no job in waits again
+// ([KubeBoxes.unstartedHome]), whoever ends the box.
 func (k *KubeBoxes) Kill(ctx context.Context, sandboxID string) error {
 	_, err := k.endTaken(ctx, sandboxID, "", executorkeep.BoxTaken)
 	return err
@@ -400,7 +387,12 @@ func (k *KubeBoxes) endTaken(ctx context.Context, sandboxID, turn string, loss e
 	if !noted {
 		loss = executorkeep.BoxTaken
 	}
-	return noted, k.retire(ctx, pod, peak, loss)
+	if turn != "" { // LET GO BY ITS TAKER
+		return noted, k.retire(ctx, pod, peak, loss)
+	}
+	return noted, k.givingHome(ctx, pod, func(loss executorkeep.BoxLoss) error {
+		return k.retire(ctx, pod, peak, loss)
+	})
 }
 
 // RunBoxes lists the box pods this node made for a run, for its host's sweep
@@ -466,8 +458,7 @@ func (k *KubeBoxes) getAt(ctx context.Context, name string) (*corev1.Pod, time.T
 }
 
 // reach is the pod of a box this node made and that still runs, as just read;
-// any other id is a box that is gone. A pod that ended is deleted at once, so
-// its Secret goes with it.
+// any other id is a box that is gone. A pod that ended is deleted at once.
 func (k *KubeBoxes) reach(ctx context.Context, id string) (*corev1.Pod, error) {
 	if !kubeBoxID().MatchString(id) {
 		return nil, boxGone{fmt.Errorf("sandbox: %q is no kubernetes box's id", id)}
@@ -495,10 +486,10 @@ func (k *KubeBoxes) reach(ctx context.Context, id string) (*corev1.Pod, error) {
 
 // lost is an exec of box id that did not run to its exit, judged by its pod
 // read again: a pod that ended or went is the box gone; one that runs is a
-// stream the API server dropped, waited on.
+// stream the API server dropped, waited on. One that ran out of time is no answer.
 func (k *KubeBoxes) lost(ctx context.Context, id string, err error) error {
 	if ctx.Err() != nil {
-		return err
+		return unanswered(ctx, err)
 	}
 	if _, gone := k.reach(ctx, id); gone != nil {
 		return gone
@@ -518,7 +509,9 @@ func (k *KubeBoxes) ended(ctx context.Context, pod *corev1.Pod, at time.Time) {
 			"detail", "the ended pod is kept until its end is counted")
 		return
 	}
-	if err := k.retire(ctx, pod, peak, executorkeep.BoxTaken); err != nil {
+	if err := k.givingHome(ctx, pod, func(loss executorkeep.BoxLoss) error {
+		return k.retire(ctx, pod, peak, loss)
+	}); err != nil {
 		log.WarnContext(ctx, "kubernetes_box_not_removed", "sandbox_id", pod.Name, "error", err.Error())
 	}
 }
@@ -573,7 +566,7 @@ func (k *KubeBoxes) remove(ctx context.Context, name string, uid types.UID) {
 // ([kubeHomeWait]).
 func (k *KubeBoxes) awaitReady(ctx context.Context, pod *corev1.Pod, home *kubeHome,
 	claim *corev1.PersistentVolumeClaim) (*corev1.Pod, error) {
-	budget := k.startBudget
+	budget := kubeStartBudget
 	var wait *kubeHomeWait
 	if claim != nil {
 		wait = &kubeHomeWait{boxes: k, claim: claim.Name, taking: home.taking()}
@@ -693,19 +686,71 @@ func (k *KubeBoxes) watchPod(ctx context.Context, name, rv string, done func(*co
 	}
 }
 
-// pod is the box pod named name for spec, sized size for seat, as
-// docs/reference/box-pods.md in the operator writes it: the plain box image
-// sleeping out its deadline under the pod's pause process, which shares its
+// kubePod is what a box's pod is made with beside what every one has ([KubeBoxes.podOf]).
+type kubePod struct {
+	name, purpose string
+	annotations   map[string]string
+	command       []string
+	env           []corev1.EnvVar
+	// dir is its command's directory, "" for the image's own.
+	dir string
+	// grace is how many seconds its processes have to end once it is deleted.
+	grace            int64
+	requests, limits KubeSize
+	volumes          []corev1.Volume
+	mounts           []corev1.VolumeMount
+}
+
+func (p *kubePod) mount(v corev1.Volume, at string) {
+	p.volumes = append(p.volumes, v)
+	p.mounts = append(p.mounts, corev1.VolumeMount{Name: v.Name, MountPath: at})
+}
+
+// podOf is p as the API server is asked for it, as docs/reference/box-pods.md in the
+// operator writes it: the plain box image under the pod's pause process, which shares its
 // process namespace so it reaps what a box's exec leaves behind.
-func (k *KubeBoxes) pod(name string, spec Spec, seat uuid.UUID, size KubeSize,
-	claim *corev1.PersistentVolumeClaim) *corev1.Pod {
+func (k *KubeBoxes) podOf(p kubePod) *corev1.Pod {
 	yes, no := true, false
 	user := int64(KubeBoxUser)
 	deadline := int64(k.opts.MaxRunSeconds)
-	grace := int64(10)
-	mode := int32(0o440)
-	annotations := map[string]string{kubeLabelOwner: k.opts.Owner}
+	p.annotations[kubeLabelOwner] = k.opts.Owner
+	var runtimeClass *string
+	if k.opts.RuntimeClass != "" {
+		runtimeClass = &k.opts.RuntimeClass
+	}
+	return &corev1.Pod{
+		ObjectMeta: metav1.ObjectMeta{Name: p.name, Annotations: p.annotations, Labels: map[string]string{
+			kubeLabelManagedBy: "crewlet", kubeLabelComponent: "box", kubeLabelOwner: k.owner, kubeLabelFor: p.purpose,
+		}},
+		Spec: corev1.PodSpec{
+			RuntimeClassName: runtimeClass, NodeSelector: k.opts.NodeSelector, Tolerations: k.opts.Tolerations,
+			ActiveDeadlineSeconds: &deadline, RestartPolicy: corev1.RestartPolicyNever,
+			AutomountServiceAccountToken: &no, EnableServiceLinks: &no, ShareProcessNamespace: &yes,
+			TerminationGracePeriodSeconds: &p.grace,
+			SecurityContext: &corev1.PodSecurityContext{
+				RunAsNonRoot: &yes, RunAsUser: &user, RunAsGroup: &user, FSGroup: &user,
+				SeccompProfile: &corev1.SeccompProfile{Type: corev1.SeccompProfileTypeRuntimeDefault},
+			},
+			Containers: []corev1.Container{{
+				Name: kubeContainer, Image: k.opts.Image, Command: p.command, WorkingDir: p.dir, Env: p.env,
+				Resources: corev1.ResourceRequirements{Requests: kubeQuantities(p.requests), Limits: kubeQuantities(p.limits)},
+				SecurityContext: &corev1.SecurityContext{
+					AllowPrivilegeEscalation: &no, ReadOnlyRootFilesystem: &yes,
+					Capabilities: &corev1.Capabilities{Drop: []corev1.Capability{"ALL"}},
+				},
+				VolumeMounts: p.mounts,
+			}},
+			Volumes: p.volumes,
+		},
+	}
+}
+
+// pod is the box pod named name for spec, sized size for seat, sleeping out its deadline.
+func (k *KubeBoxes) pod(name string, spec Spec, seat uuid.UUID, size KubeSize,
+	claim *corev1.PersistentVolumeClaim) *corev1.Pod {
+	purpose, annotations := kubeForRun, map[string]string{}
 	if spec.Check != "" {
+		purpose = kubeForCheck
 		annotations[kubeAnnotateCheck] = spec.Check
 	} else {
 		annotations[kubeAnnotateTurn] = spec.TurnID
@@ -728,47 +773,16 @@ func (k *KubeBoxes) pod(name string, spec Spec, seat uuid.UUID, size KubeSize,
 		homeVolume = corev1.Volume{Name: "home", VolumeSource: corev1.VolumeSource{
 			PersistentVolumeClaim: &corev1.PersistentVolumeClaimVolumeSource{ClaimName: claim.Name}}}
 	}
-	var runtimeClass *string
-	if k.opts.RuntimeClass != "" {
-		runtimeClass = &k.opts.RuntimeClass
+	pod := kubePod{
+		name: name, purpose: purpose, annotations: annotations,
+		command: []string{"sleep", strconv.Itoa(k.opts.MaxRunSeconds)},
+		env:     []corev1.EnvVar{{Name: "HOME", Value: DefaultHome}},
+		grace:   10, requests: size, limits: k.opts.Ceiling,
 	}
-	return &corev1.Pod{
-		ObjectMeta: metav1.ObjectMeta{Name: name, Labels: k.labels(spec), Annotations: annotations},
-		Spec: corev1.PodSpec{
-			RuntimeClassName: runtimeClass, NodeSelector: k.opts.NodeSelector, Tolerations: k.opts.Tolerations,
-			ActiveDeadlineSeconds: &deadline, RestartPolicy: corev1.RestartPolicyNever,
-			AutomountServiceAccountToken: &no, EnableServiceLinks: &no, ShareProcessNamespace: &yes,
-			TerminationGracePeriodSeconds: &grace,
-			SecurityContext: &corev1.PodSecurityContext{
-				RunAsNonRoot: &yes, RunAsUser: &user, RunAsGroup: &user, FSGroup: &user,
-				SeccompProfile: &corev1.SeccompProfile{Type: corev1.SeccompProfileTypeRuntimeDefault},
-			},
-			Containers: []corev1.Container{{
-				Name: kubeContainer, Image: k.opts.Image,
-				Command: []string{"sleep", strconv.Itoa(k.opts.MaxRunSeconds)},
-				Env:     []corev1.EnvVar{{Name: "HOME", Value: DefaultHome}},
-				Resources: corev1.ResourceRequirements{
-					Requests: kubeQuantities(size),
-					Limits:   kubeQuantities(k.opts.Ceiling),
-				},
-				SecurityContext: &corev1.SecurityContext{
-					AllowPrivilegeEscalation: &no, ReadOnlyRootFilesystem: &yes,
-					Capabilities: &corev1.Capabilities{Drop: []corev1.Capability{"ALL"}},
-				},
-				VolumeMounts: []corev1.VolumeMount{
-					{Name: "run", MountPath: KubeBoxDir, ReadOnly: true},
-					{Name: "home", MountPath: DefaultHome},
-					{Name: "tmp", MountPath: "/tmp"},
-					{Name: "state", MountPath: KubeBoxStateDir},
-				},
-			}},
-			Volumes: []corev1.Volume{
-				{Name: "run", VolumeSource: corev1.VolumeSource{
-					Secret: &corev1.SecretVolumeSource{SecretName: name, DefaultMode: &mode}}},
-				homeVolume, empty("tmp"), empty("state"),
-			},
-		},
-	}
+	pod.mount(homeVolume, DefaultHome)
+	pod.mount(empty("tmp"), "/tmp")
+	pod.mount(empty("state"), KubeBoxStateDir)
+	return k.podOf(pod)
 }
 
 // kubeSeat is the seat spec's box is sized for: a run's, never a check's,
@@ -782,16 +796,6 @@ func kubeSeat(spec Spec) uuid.UUID {
 		return uuid.Nil
 	}
 	return seat
-}
-
-func (k *KubeBoxes) labels(spec Spec) map[string]string {
-	purpose := kubeForRun
-	if spec.Check != "" {
-		purpose = kubeForCheck
-	}
-	return map[string]string{
-		kubeLabelManagedBy: "crewlet", kubeLabelComponent: "box", kubeLabelOwner: k.owner, kubeLabelFor: purpose,
-	}
 }
 
 func kubeQuantities(s KubeSize) corev1.ResourceList {
@@ -952,6 +956,9 @@ func podOutOfMemory(p *corev1.Pod) bool {
 // follows must not hide.
 func (k *KubeBoxes) podEndSaid(p *corev1.Pod) string {
 	switch {
+	case podOutOfMemory(p) && p.Labels[kubeLabelFor] == kubeForQuestion:
+		return fmt.Sprintf("the box reached its limit of %d MiB of memory and the kernel ended it",
+			kubeMiB(*p.Spec.Containers[0].Resources.Limits.Memory()))
 	case podOutOfMemory(p):
 		return fmt.Sprintf("the box reached its memory ceiling of %d MiB (providers.sandbox.kubernetes.ceiling) "+
 			"and the kernel ended it", k.opts.Ceiling.MemoryMiB)

@@ -1,6 +1,7 @@
 package check
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"maps"
@@ -24,7 +25,7 @@ type Bounds struct {
 	// Probes are the declared probes whose credential holds their read.
 	Probes Probes
 	// Values are the company's values of each bound probe parameter, by
-	// integration then parameter ("github" → "repo" → ["acme/web"]). A
+	// integration then parameter ("google_play" → "app" → ["com.acme.web"]). A
 	// Google Play listing reads "google_play" → "app".
 	Values map[string]map[string][]string
 	// Hosts are the company's public hosts ([PublicHosts]).
@@ -193,7 +194,8 @@ func (s Spec) checkProbe(b Bounds) []error {
 		case param.Bound && !slices.Contains(b.Values[p.Integration][param.Name], value):
 			fault(ErrNotBound, "target.%s %q is not one the company holds", param.Name, value)
 		case !param.Bound && !param.Pattern.MatchString(value):
-			fault(ErrInvalid, "target.%s %q does not match %s", param.Name, value, param.Pattern)
+			fault(ErrInvalid, "target.%s %q does not match %s", param.Name, value,
+				cmp.Or(param.Says, param.Pattern.String()))
 		case redact.Secrets(value) != value:
 			fault(ErrInvalid, "target.%s is shaped like a credential", param.Name)
 		}

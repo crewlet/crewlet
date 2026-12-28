@@ -43,7 +43,7 @@ test("words and qualifiers part, each qualifier writing its key", () => {
 
 // Mutation: cut the run at its last colon.
 test("work: keeps its own colon", () => {
-  expect(parseChangeQuery("work:worklet:t-415", "jane").filters).toEqual({ work: "worklet:t-415" });
+  expect(parseChangeQuery("work:native:t-415", "jane").filters).toEqual({ work: "native:t-415" });
 });
 
 // Mutation: store @me as written, or let it name nobody silently.
@@ -115,7 +115,7 @@ test("the chips are is:open where no state is named, none for every state, then 
   expect(
     filterChips({
       ...NONE,
-      work: "worklet:t-415",
+      work: "native:t-415",
       window: "7d",
       readiness: "checks",
       needs: "me",
@@ -132,7 +132,7 @@ test("the chips are is:open where no state is named, none for every state, then 
     "waiting-on:me",
     "readiness:checks",
     "updated:7d",
-    "work:worklet:t-415",
+    "work:native:t-415",
   ]);
 });
 

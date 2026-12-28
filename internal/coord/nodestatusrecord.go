@@ -36,8 +36,8 @@ import (
 // [AssembleNodeStatusRecords], written by hand over the row encoders, so a key
 // this build does not know is ignored rather than refused, for the reason
 // [StatusFromMeta] gives. A listing fills only the parts its reader asked for
-// ([NodeStatusRead]): MCP, Models, Growth, Machine, BoxPods and Errors are nil where
-// not read.
+// ([NodeStatusRead]): MCP, Models, Growth, Machine, BoxPods, Errors, Alarms and Mail are nil
+// where not read.
 type NodeStatusRecord struct {
 	// Node is the node the record describes. A store files every row under
 	// it and stamps it from the key, so a node can describe only itself.
@@ -120,6 +120,17 @@ type NodeStatusRecord struct {
 	// none. ON THE RECORD because a node's log is its own, and what keeps going wrong is
 	// judged over the fleet's (internal/advisor).
 	Errors []NodeError
+
+	// Alarms is the company's alarms as this node's table judges them, at most
+	// [MaxAlarmRuns] of them. Nil is a node that has judged none: one without `data`, or one
+	// whose table has not run yet. ON THE RECORD, each by name, since the list grows with
+	// the configuration.
+	Alarms *AlarmRuns
+
+	// Mail is this node's part in the company's email. Every node of a build that knows
+	// email says it, so nil is a build that doesn't, which carries nothing of it. ON THE
+	// RECORD, since a mail server opens only while every node's says it may.
+	Mail *MailStatus
 }
 
 // NodeError is one name a node logged at error within the last hour, and how often.
@@ -1153,6 +1164,23 @@ type MCPToolRefusal struct {
 type MCPToolShadow struct {
 	Tool string
 	By   string
+}
+
+// connectionServer parts a connection's name from its server's. The name of a
+// server in `mcp_servers` never holds it.
+const connectionServer = "/"
+
+// ConnectionServer is what a node runs the server under that an installed app
+// names for the agents of a connection.
+func ConnectionServer(connection, server string) string {
+	return connection + connectionServer + server
+}
+
+// Connection is the connection the server is of ([ConnectionServer]), and false
+// for one of the company's own `mcp_servers`.
+func (m MCPServerStatus) Connection() (string, bool) {
+	name, _, of := strings.Cut(m.Server, connectionServer)
+	return name, of
 }
 
 // MaxMCPToolNotes bounds [MCPServerStatus.Refused] and

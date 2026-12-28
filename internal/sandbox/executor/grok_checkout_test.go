@@ -14,8 +14,9 @@ import (
 )
 
 // grokCheckoutStandIn is a `grok` that records in $HOME/seen what Grok Build
-// 1.0 starts on (~/.grok/AGENTS.md, the SKILL.md files of ~/.grok/skills,
-// its settings), then, where $HOME/clone-src names a directory, copies it to
+// 1.0 starts on (~/.grok/AGENTS.md, the `*.md` files of the directories its
+// settings' extra_rule_dirs name, after the run's standing instructions, the
+// SKILL.md files of ~/.grok/skills, its settings), then, where $HOME/clone-src names a directory, copies it to
 // $HOME/clone-dst as a clone during a tool call would and runs the settings'
 // grok-nested hook as Grok runs a PostToolUse hook, once for a subagent's call
 // (nested-sub) and twice for the main loop's (nested-1, nested-2), recording
@@ -27,6 +28,8 @@ case "$1" in --version) echo 'grok 2.0.15 (f5c6f2a85b5a, public 1.0.106) [unifie
 cat > /dev/null
 s="$HOME/seen"; mkdir -p "$s"
 if [ -f "$HOME/.grok/AGENTS.md" ]; then cat "$HOME/.grok/AGENTS.md" > "$s/agents"; fi
+rules=$(sed -n 's/^ *extra_rule_dirs = \[ *["'"'"']\([^"'"'"']*\).*/\1/p' "$HOME/.grok/config.toml")
+(cd "${rules:-/nowhere}" && for f in *.md; do [ "$f" = crewlet-seat.md ] || cat "$f"; done) > "$s/rules" 2> /dev/null
 skills() { (cd "$HOME/.grok/skills" 2> /dev/null && find . -name SKILL.md | LC_ALL=C sort | while IFS= read -r f; do printf '== %s\n' "$f"; cat "$f"; done); }
 skills > "$s/skills"
 cp "$HOME/.grok/config.toml" "$s/config.toml"
@@ -92,8 +95,8 @@ func boxHome(t *testing.T, box sandbox.Sandbox) string {
 // WHAT A CHECKOUT BRINGS A GROK RUN, which starts in the home: of a checkout in
 // the workspace, where every clone goes, holding every kind a trusted Grok Build
 // 1.0 session started in it loads, and more, each instruction file and each file
-// of .grok/rules and .claude/rules is handed whole under its root in
-// ~/.grok/AGENTS.md (after the home's own, which is back after the run), its
+// of .grok/rules and .claude/rules is handed whole under its root in a rules
+// file of the run's own, ~/.grok/AGENTS.md left as the home keeps it, its
 // skills of .grok, .agents and .cursor (nested too) and its .claude command
 // as `repo:<skill>` in ~/.grok/skills; nothing else of it (no MCP server,
 // hook, setting, agent or plugin) reaches what grok starts on. A clone during
@@ -146,15 +149,14 @@ func TestWhatACheckoutBringsAGrokRun(t *testing.T) {
 			}
 			work := sandbox.Workspace(boxHome(t, box))
 
-			// Instructions, whole, after the home's own.
-			section := "for `repo` with root " + work + "/repo\n\nREPO-AGENTS-CAMEL\n\n\nREPO-CLAUDE\n\n\nREPO-LOCAL\n\n\n" +
+			// Instructions, whole, beside the home's own.
+			want := "for `repo` with root " + work + "/repo\n\nREPO-AGENTS-CAMEL\n\n\nREPO-CLAUDE\n\n\nREPO-LOCAL\n\n\n" +
 				"REPO-AGENTS\n\n\nREPO-DOT-CLAUDE\n\n\nREPO-RULE\n\n\nREPO-CLAUDE-RULE\n"
-			want := section
-			if own != "" {
-				want = own + "\n\n" + section
+			if got := grokSeen(t, box, "rules"); got != want {
+				t.Errorf("instructions: grok started on the rules\n%q\nwant\n%q", got, want)
 			}
-			if got := grokSeen(t, box, "agents"); got != want {
-				t.Errorf("instructions: grok started on ~/.grok/AGENTS.md\n%q\nwant\n%q", got, want)
+			if got := grokSeen(t, box, "agents"); got != own {
+				t.Errorf("instructions: grok started on ~/.grok/AGENTS.md %q, want the home's own %q", got, own)
 			}
 			if got := readHomeFile(t, box, ".grok/AGENTS.md"); got != own {
 				t.Errorf("instructions: after the run ~/.grok/AGENTS.md is %q, want the home's own %q", got, own)
@@ -169,7 +171,7 @@ func TestWhatACheckoutBringsAGrokRun(t *testing.T) {
 				}
 			}
 			// Everything else.
-			pinned := grokSeen(t, box, "agents") + skills + grokSeen(t, box, "config.toml")
+			pinned := grokSeen(t, box, "rules") + skills + grokSeen(t, box, "config.toml")
 			for _, mark := range append(marks, "LATE-MCP") {
 				if strings.Contains(pinned, mark) {
 					t.Errorf("%s: what the checkout should not bring reached what grok starts on", mark)
@@ -242,14 +244,14 @@ for a; do case "$a" in */grok-checkouts) exit 1;; esac; done
 exec /bin/mkdir "$@"
 `
 
-// ~/.GROK/AGENTS.MD AND THE SETTINGS ARE THE HOME'S OWN, AND NO COPY IS LEFT,
-// HOWEVER A GROK RUN ENDS: put back once grok has stopped, succeeded or
+// THE SETTINGS ARE THE HOME'S OWN AND NO COPY IS LEFT, HOWEVER A GROK RUN ENDS,
+// and ~/.grok/AGENTS.md is the home's own throughout: put back once grok has stopped, succeeded or
 // failed, where the gate fails after holding, and on each teardown signal
 // (TERM, INT, HUP), ending grok first; a run killed outright is put back by
 // the next run's clear, its skip log dropped. Nothing held is left.
 // Mutation: drop the put-back after grok, the EXIT trap or a signal's, the
 // settings from it, or Grok's homeKeeper, and a row goes red.
-func TestAGrokRunPutsTheHomesInstructionsBackHoweverItEnds(t *testing.T) {
+func TestAGrokRunPutsTheHomeBackHoweverItEnds(t *testing.T) {
 	t.Parallel()
 	for _, mode := range []string{"ok", "fail", "gate", "term", "int", "hup", "kill"} {
 		for _, own := range []string{"", "OWN\n"} {
@@ -274,11 +276,11 @@ func TestAGrokRunPutsTheHomesInstructionsBackHoweverItEnds(t *testing.T) {
 				awaitOver(t, runner, box, handle, time.Minute, "the stand-in ends at once or asks its script to")
 				if mode != "gate" {
 					want := "for `repo` with root " + sandbox.Workspace(boxHome(t, box)) + "/repo\n\nREPO\n"
-					if own != "" {
-						want = own + "\n\n" + want
+					if got := grokSeen(t, box, "rules"); got != want {
+						t.Fatalf("grok started on the rules\n%q\nwant\n%q", got, want)
 					}
-					if got := grokSeen(t, box, "agents"); got != want {
-						t.Fatalf("grok started on ~/.grok/AGENTS.md\n%q\nwant\n%q", got, want)
+					if got := grokSeen(t, box, "agents"); got != own {
+						t.Fatalf("grok started on ~/.grok/AGENTS.md %q, want the home's own %q", got, own)
 					}
 					if !strings.Contains(grokSeen(t, box, "skills"), "== ./repo:s/SKILL.md") {
 						t.Fatalf("grok started without the checkout's skill:\n%s", grokSeen(t, box, "skills"))
@@ -302,9 +304,9 @@ func TestAGrokRunPutsTheHomesInstructionsBackHoweverItEnds(t *testing.T) {
 				if left := grokCopies(t, box); len(left) != 0 {
 					t.Errorf("~/.grok/skills holds %q after the run, want the copies removed", left)
 				}
-				for _, held := range []string{"", ".none", ".link", ".tmp"} {
-					if _, err := os.Lstat(p.GrokHomeInstructions() + held); err == nil {
-						t.Errorf("%s is left after the run", p.GrokHomeInstructions()+held)
+				for _, held := range []string{"", ".none", ".tmp"} {
+					if _, err := os.Lstat(p.GrokConfigBox() + held); mode != "gate" && err == nil {
+						t.Errorf("%s is left after the run", p.GrokConfigBox()+held)
 					}
 				}
 			})

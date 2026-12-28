@@ -68,6 +68,9 @@ const (
 	applyError = "meta layer apply error"
 )
 
+// switchedOff is the cause of a [Broker] stop, which the check has no words for.
+const switchedOff = "the server switched its streams off"
+
 // Scope is what stopped taking writes.
 type Scope string
 
@@ -118,19 +121,40 @@ func Read(ns *server.Server) ([]Stop, error) {
 		return nil, fmt.Errorf("%w: it is stopped", ErrUnread)
 	}
 	if !ns.JetStreamEnabled() {
-		return []Stop{{Scope: Broker, Cause: "the server switched its streams off"}}, nil
+		return []Stop{{Scope: Broker, Cause: switchedOff}}, nil
 	}
-	account := ns.GlobalAccount().GetName()
-	stops, err := judge(ns.Healthz(&server.HealthzOptions{Account: account, Details: true}))
+	question := Question
+	stops, err := Judge(ns.Healthz(&question))
 	if len(stops) > 0 {
-		countCopies(ns, account, stops)
+		countCopies(ns, question.Account, stops)
 	}
 	return stops, err
 }
 
-// judge is what health says is no longer written, the widest first, and [ErrUnread]
-// where it ended before the streams.
-func judge(health *server.HealthStatus) ([]Stop, error) {
+// Question is what a server's health check is asked, here and by the other members of its
+// cluster (internal/shortcopy).
+var Question = server.HealthzOptions{Account: server.DEFAULT_GLOBAL_ACCOUNT, Details: true}
+
+// ReadList is whether ns stopped writing its list of streams, or every stream, and what
+// ended that. It reads no stream, so it is cheap enough for a wait's every poll.
+func ReadList(ns *server.Server) (Stop, bool) {
+	if !ns.Running() {
+		return Stop{}, false
+	}
+	if !ns.JetStreamEnabled() {
+		return Stop{Scope: Broker, Cause: switchedOff}, true
+	}
+	// What it can't tell is no stop: a member that starts has no leader yet.
+	stops, _ := Judge(ns.Healthz(&server.HealthzOptions{JSMetaOnly: true, Details: true}))
+	if len(stops) == 0 {
+		return Stop{}, false
+	}
+	return stops[0], true
+}
+
+// Judge is what health, a server's answer to [Question], says is no longer written, the
+// widest first, and [ErrUnread] where it ended before the streams.
+func Judge(health *server.HealthStatus) ([]Stop, error) {
 	if health.StatusCode == http.StatusNotFound {
 		// The account has no stream yet, so there is nothing to write.
 		return nil, nil

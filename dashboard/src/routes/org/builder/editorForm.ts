@@ -33,6 +33,7 @@ import { lookOf, type AgentAvatar } from "~/lib/avatar.ts";
 import { BUDGET_WINDOWS } from "~/contract/config.ts";
 import { readCeiling, tokenBudgetError } from "~/lib/budget.ts";
 import { ceilingText } from "~/lib/ceilings.ts";
+import { accountsOf } from "~/lib/connectedApps.ts";
 import type {
   CompanyDocument,
   ConfigRole,
@@ -95,6 +96,8 @@ export interface SeatForm {
   /** The explicit `manages` list: seat handles and unit keys. */
   readonly manages: readonly string[];
   readonly contact: Readonly<Record<HumanContactKey, string>>;
+  /** The person's account at each connected app that holds one, by the connection. */
+  readonly accounts: Readonly<Record<string, string>>;
   readonly availability: string;
   /**
    * How an agent seat is drawn, each part as the document writes it or as the
@@ -111,9 +114,6 @@ export interface SeatForm {
   readonly schedules: Readonly<Record<string, boolean>>;
   /** The seat's `code.access`: its tier on Gitlet; "" for unset (read only). */
   readonly codeAccess: string;
-  readonly githubRepos: readonly string[];
-  /** The seat's own GitLab access level override; "" for the company default. */
-  readonly accessLevel: string;
   /**
    * The tracker project the seat writes in (`project`): a vendor-neutral key,
    * on the seat — and the one it owns when the seat sits at the root.
@@ -225,11 +225,7 @@ export function budgetForm(budget: unknown): BudgetForm {
 }
 
 /** A seat's form; `served` is the running seat's look, for a part its author left out. */
-export function seatForm(
-  data: ConfigRole,
-  accessLevel: string,
-  served: AgentAvatar | null | undefined,
-): SeatForm {
+export function seatForm(data: ConfigRole, served: AgentAvatar | null | undefined): SeatForm {
   const contact = isRecord(data.contact) ? data.contact : {};
   return {
     name: text(data.name),
@@ -244,14 +240,13 @@ export function seatForm(
     contact: Object.fromEntries(
       CONTACT_IDENTITIES.map(({ key }) => [key, text(contact[key])]),
     ) as Record<HumanContactKey, string>,
+    accounts: accountsOf(data.contact),
     availability: text(data.availability),
     avatar: data.kind === "human" ? null : lookOf(data.avatar, served),
     llm: llmChain(data.llm),
     tokenBudget: budgetForm(data.token_budget),
     schedules: scheduleToggles(data),
     codeAccess: text(getPath(data, ["code", "access"])),
-    githubRepos: strings(getPath(data, ["integrations", "github", "repos"])),
-    accessLevel,
     project: text(data.project),
     space: text(data.space),
     phaseModels: Object.fromEntries(
@@ -515,6 +510,14 @@ export function seatParts(
     ...CONTACT_IDENTITIES.flatMap(({ key: identity }) =>
       textPart(["contact", identity], initial.contact[identity], form.contact[identity], line),
     ),
+    ...Object.entries(form.accounts).flatMap(([connection, account]) =>
+      textPart(
+        ["contact", "accounts", connection],
+        initial.accounts[connection] ?? "",
+        account,
+        line,
+      ),
+    ),
     ...textPart(["availability"], initial.availability, form.availability, prose),
     // ONE PART PER HALF, never the whole block: a half nobody touched is never
     // written, so a part the document leaves to the engine stays left to it.
@@ -543,11 +546,6 @@ export function seatParts(
       ),
     ),
     ...textPart(["code", "access"], initial.codeAccess, form.codeAccess, line),
-    ...changed(
-      ["integrations", "github", "repos"],
-      listValue(initial.githubRepos),
-      listValue(form.githubRepos),
-    ),
     ...textPart(["project"], initial.project, form.project, line),
     ...textPart(["space"], initial.space, form.space, line),
     // ONE PART PER PHASE, as `llm` is written: a chain written as a mapping
@@ -586,15 +584,7 @@ export function seatParts(
     ),
     ...textPart(["sandbox", "concurrency"], initial.concurrency, form.concurrency, line),
   ];
-  const levelChanged = form.accessLevel !== initial.accessLevel;
-  if (set.length > 0 || levelChanged) {
-    parts.push({
-      type: "updateSeat",
-      target: key,
-      set,
-      ...(levelChanged ? { accessLevel: form.accessLevel === "" ? null : form.accessLevel } : {}),
-    });
-  }
+  if (set.length > 0) parts.push({ type: "updateSeat", target: key, set });
   if (!jsonEqual(initial.manages, form.manages)) {
     parts.push({ type: "setManages", target: key, manages: [...form.manages] });
   }

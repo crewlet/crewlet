@@ -28,6 +28,17 @@ type endsHere struct{}
 
 func (endsHere) Reanchored(statelog.Checkpoint) error { return nil }
 
+// addsAProject writes a new project on e.
+func addsAProject(t *testing.T, e *Engine, key string) {
+	t.Helper()
+	at := time.Now().UTC()
+	mustApply(t, e, "the project "+key, func() (worklet.WriteResult, error) {
+		return e.native.Load().writer.WriteDocument(t.Context(), "op-project-"+key, worklet.ProjectSubject(key), "",
+			worklet.Project{V: worklet.DocumentVersion, Key: key, Name: "Project " + key, CreatedAt: at, UpdatedAt: at},
+			worklet.ChangeProjectCreated, nil)
+	})
+}
+
 // addsATask writes a new task on e.
 func addsATask(t *testing.T, e *Engine, id, project, title string) {
 	t.Helper()
@@ -74,7 +85,7 @@ func reanchorsAndEnds(t *testing.T, node *config.Bootstrap, cfg *config.Company,
 			Domain: running.domain, Spec: running.spec, Stream: reanchorStreamOf(running), Record: record,
 			Consumer: running.consumer, Runner: endsHere{}, Evicted: running.evicted, DB: s.estate(),
 			By: reanchorOperator.Name, ByKind: reanchorOperator.Kind, OperatorID: reanchorOperator.OperatorID,
-			NodeID: node.Node.ID, PeerEvicted: running.evictedPeer(s), Evictions: running.evictionsOf(s),
+			NodeID: node.Node.ID, PeerGone: running.gonePeer(s), Evictions: running.evictionsOf(s),
 			Readers: func(ctx context.Context) (statelog.LogReaders, error) { return e.readersOf(ctx, running) },
 		}, in, statelog.ReanchorGuard{Confirm: statelog.ConfirmationOf(in.StreamCreatedAt), Discard: true}); err != nil {
 			t.Fatalf("re-anchor %s: %v", running.spec.Name, err)
@@ -98,12 +109,7 @@ func thirdNodesCopy(t *testing.T, d divergedBroker) (config.Bootstrap, string) {
 	SeedStore(t, &c)
 	e, back := bootNode(t, &c, d.cfg)
 	waitUntil(t, 20*time.Second, "C to admit seats", hydrated(t, e))
-	at := time.Now().UTC()
-	mustApply(t, e, "C's project", func() (worklet.WriteResult, error) {
-		return e.native.Load().writer.WriteDocument(t.Context(), "op-c-project", worklet.ProjectSubject("NEW"), "",
-			worklet.Project{V: worklet.DocumentVersion, Key: "NEW", Name: "New", CreatedAt: at, UpdatedAt: at},
-			worklet.ChangeProjectCreated, nil)
-	})
+	addsAProject(t, e, "NEW")
 	addsATask(t, e, "t-c", "NEW", "on C before the other reanchor")
 	stopNode(e, back)
 	copied := filepath.Join(brokertest.TempDir(t), "copy-of-new")
@@ -355,10 +361,11 @@ func TestAReanchorRefusesOverAnotherNodesOfALogBuiltAgain(t *testing.T) {
 // B STANDS AT 2 OF THE LOG THAT WAS DELETED, A at 1 of the one built after, and neither
 // number says anything of the other. B publishes no floor over the new log. A goes on
 // beside B's row. B, its rows moved aside, takes A's and goes on with them, nobody
-// restarted. And with A gone the refusal's other way out keeps B's own rows: B evicts A
-// over the ones it took, gets its own back and re-anchors.
+// restarted. And with A gone the refusal's other way out keeps B's own rows: B gets them back,
+// evicts A from there and re-anchors. An eviction it made over A's rows isn't enough.
 //
-// Mutations: count a row, whatever stream it is of; let the trim of a node keyed to the deleted
+// Mutations: weigh the open generation by the number B's rows have on the deleted log; count a row,
+// whatever stream it is of; let the trim of a node keyed to the deleted
 // stream publish.
 func TestARowOfTheDeletedLogStopsNobodyOnTheNewOne(t *testing.T) {
 	t.Parallel()
@@ -429,10 +436,32 @@ func TestARowOfTheDeletedLogStopsNobodyOnTheNewOne(t *testing.T) {
 	movesRows(t, file, file+".taken")
 	movesRows(t, file+".aside", file)
 	eb, _ = bootNode(t, &d.b, d.cfg)
-	findsItsTrackerElsewhere(t, eb)
-	reanchorWhatItIsAheadOn(t, eb)
+	stream := findsItsTrackerElsewhere(t, eb).spec.Name
+	// THAT EVICTION IS OF THE GENERATION A OPENED, which this re-anchor gives up along with it.
+	if view, err := eb.ReanchorStatus(t.Context(), stream); err != nil || !strings.Contains(view.Splitting, d.a.Node.ID) {
+		t.Fatalf("over an eviction B's re-anchor makes void, ReanchorStatus = %+v (%v), want A named", view, err)
+	}
+	res, err = eb.NodeGate().Evict(t.Context(), GateRequest{Node: d.a.Node.ID, OpID: statelog.NewOpID(time.Now(), "evict-a-again"),
+		By: gateOperator, Force: true})
+	if err != nil || !res.Complete() {
+		t.Fatalf("B's eviction of A from its own rows = %+v (%v), want every log to hold it", res, err)
+	}
+	// B WENT ON IN A'S GENERATION FOR A WHILE, and its rows of the deleted log, whatever number they carry,
+	// don't show that they hold all A's did when it opened that one. So B is asked, and loses nothing the
+	// new log holds.
+	view, err := eb.ReanchorStatus(t.Context(), stream)
+	if err != nil {
+		t.Fatalf("ReanchorStatus: %v", err)
+	}
+	_, err = eb.Reanchor(t.Context(), ReanchorRequest{Stream: stream, Confirm: statelog.ConfirmationOf(view.CreatedAt),
+		Discard: true, By: reanchorOperator})
+	if !errors.Is(err, statelog.ErrReanchorRefused) || !strings.Contains(err.Error(), "force flag") ||
+		!strings.Contains(err.Error(), `"`+d.a.Node.ID+`" stood in that generation`) {
+		t.Fatalf("over the rows A's generation was opened over B's re-anchor = %v, want it asked, A named", err)
+	}
+	reanchorsWhatItIsAheadOn(t, eb, true)
 	servesItsRows(t, eb, "B, over its own rows again")
-	holdsExactly(t, eb, onlyOnB)
+	holdsExactly(t, eb, onlyOnB, "t-a", "t-a-later")
 }
 
 // BOTH STAND ON THE LOGS THAT WERE DELETED, B a generation further, and neither has been on
@@ -631,4 +660,89 @@ func TestAReanchorDoesEveryLostOneAgain(t *testing.T) {
 	repeats(3)
 	exec(`UPDATE statelog_reanchored SET opener_stored_at = opener_stored_at + 1000000 WHERE generation = 3`)
 	repeats(1)
+}
+
+// WHAT A TRIM'S ROW SAYS OF ITS NODE'S GENERATION TELLS REFUSED WRITES FROM ACCEPTED ONES. A trim takes the record of
+// this node's reanchor, behind which a write lies that nobody applied, and its rows from right after that reanchor are put
+// back. They go on by force alone where the row shows that this log had held the record, and the answer names the write.
+// Where it doesn't, it is asked about.
+//
+// Mutations: the row doesn't name the opener, or the reanchor doesn't read it; the reanchor asks nothing of what lies there.
+func TestWhatLiesBehindATrimmedReanchorIsNamed(t *testing.T) {
+	t.Parallel()
+	for name, shown := range map[string]bool{"the row shows that it was refused": true, "the row doesn't say": false} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			d := stageRestoredBroker(t)
+			reanchorsAndEnds(t, &d.a, d.cfg, 1)
+			node, kept := filepath.Dir(d.a.Store.Path), filepath.Join(t.TempDir(), "kept")
+			if err := os.CopyFS(kept, os.DirFS(node)); err != nil {
+				t.Fatalf("copy node A's rows: %v", err)
+			}
+
+			e, back := bootNode(t, &d.a, d.cfg)
+			waitUntil(t, 20*time.Second, "A to admit seats", hydrated(t, e))
+			tracker := e.core.Load().log.Domain(worklet.Domain{}.Name())
+			opener, err := statelog.OpenedOn(t.Context(), back.Store.Replicated().Reader(), tracker.log, tracker.spec.Name)
+			if err != nil || opener.Seq == 0 {
+				t.Fatalf("read what opened generation 1: %+v (%v)", opener, err)
+			}
+			refused := repeatsUnread(t, tracker, opener.Seq-1)
+			addsATask(t, e, "t-later", "ENG", "in generation 1")
+			quietRetention(t, e)
+			trimBelow(t, back, tracker, opener.Seq+1)
+			row, _, err := back.Fleet.Floor(t.Context(), tracker.domain.Name())
+			if err != nil || row.OpenedSeq != opener.Seq || !statelog.SameRecord(row.OpenedAt, opener.StoredAt) || row.LeftAt.IsZero() {
+				t.Fatalf("the trim's row is %+v (%v), want the record at %d named, and the one it left", row, err, opener.Seq)
+			}
+			if !shown {
+				row.OpenedSeq, row.OpenedAt = 0, time.Time{}
+				if err := back.Fleet.PutFloor(t.Context(), row); err != nil {
+					t.Fatalf("publish the row without it: %v", err)
+				}
+			}
+			stopNode(e, back)
+			if err := errors.Join(os.RemoveAll(node), os.CopyFS(node, os.DirFS(kept))); err != nil {
+				t.Fatalf("put node A's rows back: %v", err)
+			}
+
+			e, _ = bootNode(t, &d.a, d.cfg)
+			quietRetention(t, e)
+			view, err := e.ReanchorStatus(t.Context(), tracker.spec.Name)
+			if err != nil || view.Case != statelog.ReanchorPassed || (view.Discards == nil) != shown {
+				t.Fatalf("ReanchorStatus = %+v (%v), want the passed case, asking about a record: %v", view, err, !shown)
+			}
+			ask := ReanchorRequest{Stream: tracker.spec.Name, Confirm: statelog.ConfirmationOf(view.CreatedAt),
+				By: reanchorOperator, Force: true}
+			plan, err := e.Reanchor(t.Context(), ask)
+			if shown {
+				if err != nil || plan.Refused == nil || plan.Refused.Records != 1 || plan.Refused.Newest.Seq != refused || plan.Discarded != nil {
+					t.Fatalf("by force = %+v (%v), want the write at %d named as refused", plan, err, refused)
+				}
+				return
+			}
+			if err == nil || view.Discards.Seq != refused || !strings.Contains(err.Error(), "that it ever held that record") {
+				t.Fatalf("by force = %v over %v, want it to ask about the record at %d", err, view.Discards, refused)
+			}
+			ask.Discard = true
+			if plan, err = e.Reanchor(t.Context(), ask); err != nil || plan.Refused != nil || plan.Discarded == nil || plan.Discarded.Seq != refused {
+				t.Fatalf("with both flags = %+v (%v), want the record at %d given up", plan, err, refused)
+			}
+		})
+	}
+}
+
+// repeatsUnread writes the record at seq on running's log again, as a node that hasn't read what came since, and answers
+// where it landed.
+func repeatsUnread(t *testing.T, running *runningLog, seq uint64) uint64 {
+	t.Helper()
+	subject, frame, _, held, err := running.log.At(t.Context(), seq)
+	if err != nil || !held {
+		t.Fatalf("read the record at %d: %v (%v)", seq, held, err)
+	}
+	landed, _, err := running.log.Append(t.Context(), subject, "", nil, frame)
+	if err != nil {
+		t.Fatalf("append the record at %d again: %v", seq, err)
+	}
+	return landed
 }

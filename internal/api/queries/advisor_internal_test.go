@@ -15,6 +15,7 @@ import (
 	"github.com/crewlet/crewlet/internal/advisor/duty"
 	"github.com/crewlet/crewlet/internal/advisordomain"
 	"github.com/crewlet/crewlet/internal/backupschedule"
+	"github.com/crewlet/crewlet/internal/codehost"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/coord/coordtest"
@@ -81,9 +82,9 @@ type ledgerUsage struct {
 	asked *usage.SpendQuery
 }
 
-// ScheduleRuns answers no run: a week whose schedules skipped nothing.
-func (ledgerUsage) ScheduleRuns(context.Context, usage.ScheduleRunsQuery) ([]usage.ScheduleRun, bool, error) {
-	return nil, false, nil
+// ScheduleSkips answers none: a week whose schedules skipped nothing.
+func (ledgerUsage) ScheduleSkips(context.Context, usage.ScheduleSkipsQuery) ([]usage.ScheduleSkips, error) {
+	return nil, nil
 }
 
 func (l ledgerUsage) TurnLedger(_ context.Context, q usage.SpendQuery) ([]usage.TurnLedgerRow, error) {
@@ -92,6 +93,14 @@ func (l ledgerUsage) TurnLedger(_ context.Context, q usage.SpendQuery) ([]usage.
 	}
 	return l.rows, l.err
 }
+
+// hostsOnly answers the company's code hosts and nothing else.
+type hostsOnly struct {
+	DelegatedCode
+	hosts []codehost.Host
+}
+
+func (h hostsOnly) Connected() []codehost.Host { return h.hosts }
 
 // A SOURCE THE ADVISOR CANNOT READ IS NAMED, never read as clear: a failed
 // tracker read and an alarm table not yet evaluated each say unread.
@@ -103,6 +112,7 @@ func TestTheAdvisorNamesASourceItCouldNotRead(t *testing.T) {
 		Disposition: "started", Outcome: "moved", Turns: 2}}
 	read := ledgerUsage{rows: turns}
 	backup := advisor.Backup{Standing: true}
+	hosts := []codehost.Host{{Connection: "forge", Title: "Forge", Noun: "change", Tells: true}}
 	for _, c := range []struct {
 		name      string
 		work      patternsWork
@@ -128,10 +138,10 @@ func TestTheAdvisorNamesASourceItCouldNotRead(t *testing.T) {
 			func(ev *advisor.Evidence) { ev.AlarmsUnread, ev.Ledger = true, turns }},
 	} {
 		s := Sources{FleetTime: fleettime.New(nil, nil), Work: c.work, Usage: c.usage, AlarmsEvaluated: c.evaluated,
-			Alarms: func() []statelog.Alarm { return standing }}
+			Alarms: func() []statelog.Alarm { return standing }, DelegatedCode: hostsOnly{hosts: hosts}}
 		// WHAT THIS NODE NEVER READS, with no event log, advisor log, flow record or
 		// status records.
-		want := advisor.Evidence{Until: now, RunsUnread: true, FiresUnread: true, StopsUnread: true, UnlinkedUnread: true,
+		want := advisor.Evidence{Until: now, CodeHosts: hosts, RunsUnread: true, FiresUnread: true, StopsUnread: true, UnlinkedUnread: true,
 			EpisodesUnread: true, CapacityUnread: true, FlowUnread: true, StaffingUnread: true,
 			FailuresUnread: true, MarksUnread: true, OwnUnread: true, GoneUnread: true, DefectsUnread: true,
 			ErrorsUnread: true, FleetAlarmsUnread: true}
@@ -144,11 +154,14 @@ func TestTheAdvisorNamesASourceItCouldNotRead(t *testing.T) {
 
 // THE ADVISOR NOTICES WHAT STANDS ON THE FLEET: every node's heartbeat marks are
 // read, a node that has not evaluated its table says nothing and leaves the
-// fleet's alarms unread, two nodes holding one alarm past its threshold give one
-// notice, and the answer carries the notices beside the findings.
+// fleet's alarms unread, as do models and tool servers nobody has judged, two nodes
+// holding one alarm past its threshold give one notice, and the answer carries the
+// notices beside the findings.
+//
+// Mutation: take models and tool servers nobody has judged for ones nothing is wrong with.
 func TestTheAdvisorNoticesTheFleetsAlarms(t *testing.T) {
 	t.Parallel()
-	backend := coordmemory.New()
+	backend := StillLeases()
 	since := time.Date(2026, 3, 4, 5, 6, 7, 0, time.UTC)
 	for node, status := range map[string]coord.NodeStatus{
 		"node-a": {AlarmsEvaluated: true, Alarms: []coord.AlarmMark{{Kind: "apply_lag", Since: since}}},
@@ -161,16 +174,18 @@ func TestTheAdvisorNoticesTheFleetsAlarms(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if _, known := (Sources{FleetTime: fleettime.New(nil, nil)}).noticedAlarms(t.Context()); known {
+	// JUDGED, and nothing wrong with any model or tool server.
+	none := func() *coord.AlarmRuns { return &coord.AlarmRuns{} }
+	if _, known := (Sources{FleetTime: fleettime.New(nil, nil), AlarmRuns: none}).noticedAlarms(t.Context()); known {
 		t.Error("a node with no coordination store says it read the fleet's alarms")
 	}
-	fleet, known := Sources{FleetTime: fleettime.New(nil, nil), Coord: backend}.noticedAlarms(t.Context())
+	fleet, known := Sources{FleetTime: fleettime.New(nil, nil), Coord: backend, AlarmRuns: none}.noticedAlarms(t.Context())
 	if known {
 		t.Error("node-c has not evaluated its alarms, and the fleet's read as known")
 	}
 	got := notice.Read(nil, fleet, nil, nil, nil, since.Add(notice.AlarmAfter))
 	title, person, _ := statelog.PersonWords(statelog.KindApplyLag)
-	want := []notice.Notice{{Class: string(advisor.ClassEngineAlarm),
+	want := []notice.Notice{{Class: string(advisor.ClassEngineAlarm), Alarm: "apply_lag",
 		Subject: advisor.Subject{Kind: advisor.SubjectAlarm, Name: "apply_lag"},
 		Since:   since, Nodes: []string{"node-a", "node-b"}, Title: title, Person: person}}
 	if !reflect.DeepEqual(got, want) {
@@ -188,22 +203,28 @@ func TestTheAdvisorNoticesTheFleetsAlarms(t *testing.T) {
 		t.Errorf("the notices answer %v", keys)
 	}
 	// ONCE EVERY LIVE NODE HAS EVALUATED, the fleet's alarms are known.
-	settled := coordmemory.New()
+	settled := StillLeases()
 	if _, _, err := settled.TryAcquire(t.Context(), coord.NodeResource("node-a"), coord.AcquireOptions{
 		Owner: "node-a:1", TTL: time.Minute,
 		Meta: map[string]any{coord.StatusKey: coord.NodeStatus{AlarmsEvaluated: true}.Meta()},
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if _, known := (Sources{FleetTime: fleettime.New(nil, nil), Coord: settled}).noticedAlarms(t.Context()); !known {
+	read := Sources{FleetTime: fleettime.New(nil, nil), Coord: settled, AlarmRuns: none}
+	if _, known := read.noticedAlarms(t.Context()); !known {
 		t.Error("every live node has evaluated, and the fleet's alarms read as unknown")
 	}
+	read.AlarmRuns = func() *coord.AlarmRuns { return nil }
+	if _, known := read.noticedAlarms(t.Context()); known {
+		t.Error("nobody has judged a model or a tool server, and the fleet's alarms read as known")
+	}
+	read.AlarmRuns = none
 	// A NODE SAYING NOTHING YET, its heartbeat carrying no status, may hold one.
 	if _, _, err := settled.TryAcquire(t.Context(), coord.NodeResource("node-d"), coord.AcquireOptions{
 		Owner: "node-d:1", TTL: time.Minute}); err != nil {
 		t.Fatal(err)
 	}
-	if _, known := (Sources{FleetTime: fleettime.New(nil, nil), Coord: settled}).noticedAlarms(t.Context()); known {
+	if _, known := read.noticedAlarms(t.Context()); known {
 		t.Error("a live node with no status left the fleet's alarms known")
 	}
 }
@@ -266,31 +287,38 @@ func (noticeLog) Report(context.Context, string, statelog.Freshness) (advisordom
 
 // THE FLEET'S ALARMS ARE NAMED UNREAD ONCE, whether the latest run could not read
 // them, this answer could not, or both; and what else the latest run could not
-// read, a node's own evaluation among it, is named beside them.
+// read, a node's own evaluation among it, is named beside them. A model and a tool
+// server have theirs as a node has: until somebody has judged them, they are unread.
+//
+// Mutation: read alarms that nobody has judged as none.
 func TestTheAdvisorNamesItsAlarmsUnreadOnce(t *testing.T) {
 	t.Parallel()
-	settled := coordmemory.New()
+	settled := StillLeases()
 	if _, _, err := settled.TryAcquire(t.Context(), coord.NodeResource("node-a"), coord.AcquireOptions{
 		Owner: "node-a:1", TTL: time.Minute,
 		Meta: map[string]any{coord.StatusKey: coord.NodeStatus{AlarmsEvaluated: true}.Meta()},
 	}); err != nil {
 		t.Fatal(err)
 	}
+	judged := &coord.AlarmRuns{}
 	for _, c := range []struct {
 		name   string
 		unread []string
 		fleet  coord.Backend
+		runs   *coord.AlarmRuns
 		want   []string
 	}{
-		{"both read", []string{}, settled, []string{}},
-		{"this node not evaluated", []string{advisor.UnreadAlarms}, settled, []string{advisor.UnreadAlarms}},
-		{"the fleet unread", []string{advisor.UnreadWork}, nil,
+		{"both read", []string{}, settled, judged, []string{}},
+		{"this node not evaluated", []string{advisor.UnreadAlarms}, settled, judged, []string{advisor.UnreadAlarms}},
+		{"no model or tool server judged", []string{}, settled, nil, []string{advisor.UnreadFleetAlarms}},
+		{"the fleet unread", []string{advisor.UnreadWork}, nil, judged,
 			[]string{advisor.UnreadWork, advisor.UnreadFleetAlarms}},
-		{"both unread", []string{advisor.UnreadAlarms}, nil,
+		{"both unread", []string{advisor.UnreadAlarms}, nil, judged,
 			[]string{advisor.UnreadAlarms, advisor.UnreadFleetAlarms}},
-		{"the fleet unread twice", []string{advisor.UnreadFleetAlarms}, nil, []string{advisor.UnreadFleetAlarms}},
+		{"the fleet unread twice", []string{advisor.UnreadFleetAlarms}, nil, nil, []string{advisor.UnreadFleetAlarms}},
 	} {
-		s := Sources{FleetTime: fleettime.New(nil, nil), Advisor: noticeLog{unread: c.unread}, Coord: c.fleet}
+		s := Sources{FleetTime: fleettime.New(nil, nil), Advisor: noticeLog{unread: c.unread}, Coord: c.fleet,
+			AlarmRuns: func() *coord.AlarmRuns { return c.runs }}
 		got, err := s.advisorNotices(t.Context(), Params{})
 		if err != nil {
 			t.Fatal(err)
@@ -487,7 +515,7 @@ func TestTheFindingCountsAreWhatWaitsOnAPerson(t *testing.T) {
 // notice is raised.
 func TestTheAdvisorsNoticesReadEachLiveNodesGrowthRow(t *testing.T) {
 	t.Parallel()
-	leases, fleet := coordmemory.New(), coordmemory.NewFleet()
+	leases, fleet := StillLeases(), coordmemory.NewFleet()
 	presence, _, err := leases.TryAcquire(t.Context(), coord.NodeResource("node-a"), coord.AcquireOptions{
 		Owner: "node-a:1", TTL: time.Minute,
 	})
@@ -534,7 +562,7 @@ func TestAGrowthNoticeIsOfAProductTheCompanyHasOn(t *testing.T) {
 		t.Fatalf("the Google Ads catalog gives no retirement date (%v), which this case reads", ads.Retires)
 	}
 	now := ads.Retires.Add(-24 * time.Hour)
-	leases, fleet := coordmemory.New(), coordmemory.NewFleet()
+	leases, fleet := StillLeases(), coordmemory.NewFleet()
 	presence, _, err := leases.TryAcquire(t.Context(), coord.NodeResource("node-a"), coord.AcquireOptions{
 		Owner: "node-a:1", TTL: time.Minute,
 	})
@@ -584,7 +612,7 @@ func TestAGrowthNoticeIsOfAProductTheCompanyHasOn(t *testing.T) {
 // over the silent node, and its finding closes at its every restart.
 func TestTheAdvisorGoesByEachNodesWordOfItsBackups(t *testing.T) {
 	t.Parallel()
-	fleet, records := coordmemory.New(), coordmemory.NewFleet()
+	fleet, records := StillLeases(), coordmemory.NewFleet()
 	due := time.Date(2026, 11, 20, 9, 0, 0, 0, time.UTC)
 	live := func(node string, role placement.NodeRole, backups *coord.BackupSchedule) {
 		t.Helper()
@@ -681,7 +709,7 @@ func (r untoldDefects) Untold(context.Context) ([]issuereport.Defect, error) { r
 // Mutations: hand over every error; pass over the silent node.
 func TestTheAdvisorIsHandedTheErrorsThatKeepComingBack(t *testing.T) {
 	t.Parallel()
-	fleet, records := coordmemory.New(), coordmemory.NewFleet()
+	fleet, records := StillLeases(), coordmemory.NewFleet()
 	live := func(node string, record *coord.NodeStatusRecord) {
 		t.Helper()
 		lease, _, err := fleet.TryAcquire(t.Context(), coord.NodeResource(node), coord.AcquireOptions{
@@ -717,17 +745,17 @@ func TestTheAdvisorIsHandedTheErrorsThatKeepComingBack(t *testing.T) {
 
 // THE ADVISOR IS HANDED WHICH ALARMS STAY, AND WHERE. An alarm is the fleet's once any node
 // says it stays, on the nodes that say so. One that has cleared is still handed over until
-// its run is over, unless it stays on another node. A model's and a tool server's is read off
-// this node's own table, each about the thing itself, one that has not stood long enough
-// apart, and never one whose own words say all there is to know. A live node whose table has
-// not run is named, whatever its heartbeat carries, and a fleet that cannot be read is unread.
+// its run is over, unless it stays on another node. A model's and a tool server's is about the
+// thing itself, whichever node says it stays, one that has not stood long enough apart, and
+// never one whose own words say all there is to know. A live node whose table has not run is
+// named, whatever its heartbeat carries, and a fleet that cannot be read is unread.
 //
 // Mutations: hand over an alarm that has just been raised; one whose run is over; one both
-// standing and cleared; a model's off a heartbeat, which does not say whose it is; a spent
-// plan's; take a silent node for a quiet one, or the failed read for a fleet with no alarm.
+// standing and cleared; a spent plan's; leave out what another node alone says of a tool
+// server; take a silent node for a quiet one, or the failed read for a fleet with no alarm.
 func TestTheAdvisorIsHandedWhichAlarmsStay(t *testing.T) {
 	t.Parallel()
-	backend := coordmemory.New()
+	backend := StillLeases()
 	since := time.Date(2026, 3, 4, 5, 6, 7, 0, time.UTC)
 	stays := func(kind string) coord.AlarmMark { return coord.AlarmMark{Kind: kind, Since: since, Settled: true} }
 	for node, status := range map[string]*coord.NodeStatus{
@@ -735,8 +763,7 @@ func TestTheAdvisorIsHandedWhichAlarmsStay(t *testing.T) {
 			AlarmsLapsed: []coord.AlarmLapse{{Kind: "clock_skew"}, {Kind: "wal_large", Settled: true}}},
 		"data-1": {AlarmsEvaluated: true, Alarms: []coord.AlarmMark{{Kind: "volume_low", Since: since}},
 			AlarmsLapsed: []coord.AlarmLapse{{Kind: "feed_stopped", Settled: true}}},
-		"data-2": {AlarmsEvaluated: true, Alarms: []coord.AlarmMark{stays("wal_large"), stays("volume_low"),
-			stays("llm_limit")}, AlarmsLapsed: []coord.AlarmLapse{{Kind: "mcp_server_failing", Settled: true}}},
+		"data-2":  {AlarmsEvaluated: true, Alarms: []coord.AlarmMark{stays("wal_large"), stays("volume_low")}},
 		"data-3":  {Alarms: []coord.AlarmMark{stays("log_stopped")}},
 		"seats-1": nil,
 	} {
@@ -749,12 +776,22 @@ func TestTheAdvisorIsHandedWhichAlarmsStay(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	entries := []statelog.EntryRun{{Kind: statelog.KindLLMLimit, Entry: "claude", Stands: true, Settled: true},
-		{Kind: statelog.KindLLMSignInRefused, Entry: "codex", Stands: true},
-		{Kind: statelog.KindMCPServerFailing, Entry: "github", Settled: true},
-		{Kind: statelog.KindMCPServerFailing, Entry: "linear", Stands: true, Settled: true}}
-	s := Sources{FleetTime: fleettime.New(nil, nil), Work: patternsWork{}, Coord: backend,
-		AlarmEntries: func() ([]statelog.EntryRun, bool) { return entries, true }}
+	run := func(kind statelog.Kind, entry string, stands, settled bool) coord.AlarmRun {
+		return coord.AlarmRun{Kind: string(kind), Entry: entry, Since: since, Stands: stands, Settled: settled}
+	}
+	// WHAT data-2 SAYS OF THEM, and this node of the same and one more.
+	fleet := coordmemory.NewFleet()
+	if err := coordtest.PutNodeStatus(t.Context(), fleet, coord.NodeStatusRecord{Node: "data-2", Epoch: 1,
+		Alarms: &coord.AlarmRuns{Runs: []coord.AlarmRun{run(statelog.KindMCPServerFailing, "linear", true, true),
+			run(statelog.KindLLMSignInRefused, "codex", true, false)}}}); err != nil {
+		t.Fatal(err)
+	}
+	s := Sources{FleetTime: fleettime.New(nil, nil), Work: patternsWork{}, Coord: backend, NodeStatuses: fleet,
+		NodeID: "data-0", AlarmRuns: func() *coord.AlarmRuns {
+			return &coord.AlarmRuns{Runs: []coord.AlarmRun{run(statelog.KindLLMLimit, "claude", true, true),
+				run(statelog.KindLLMSignInRefused, "codex", true, false),
+				run(statelog.KindMCPServerFailing, "github", false, true)}}
+		}}
 	worded := func(kind string, nodes ...string) advisor.FleetAlarm {
 		title, person, _ := statelog.PersonWords(statelog.Kind(kind))
 		return advisor.FleetAlarm{AlarmID: advisor.AlarmID{Kind: kind}, Title: title, Person: person, Nodes: nodes}
@@ -779,8 +816,8 @@ func TestTheAdvisorIsHandedWhichAlarmsStay(t *testing.T) {
 }
 
 // EVERY ALARM HAS ONE WAY TO ITS OWNER: a finding of its own, about the servers it stands on
-// or about the model or the tool server it is of, a class that is raised off the same
-// condition, or its own words, which say all there is to know. An alarm added to the table is
+// or about the one thing it is of, a class that is raised off the same condition, or its own
+// words, which say all there is to know. An alarm added to the table is
 // found as one until somebody gives it another way. Those that halt work block the company.
 //
 // Mutations: leave a kind out of all three; find one twice; hand over which halt work wrong.
@@ -793,15 +830,15 @@ func TestEveryAlarmHasOneWayToItsOwner(t *testing.T) {
 		statelog.KindBoxQuotaHeld: advisor.ClassBoxQuotaHeld,
 	}
 	for _, kind := range statelog.Kinds() {
-		about, entries := string(kind), []statelog.EntryRun(nil)
-		if slices.Contains(statelog.PerEntryKinds(), kind) {
-			about, entries = "x", []statelog.EntryRun{{Kind: kind, Entry: "x", Stands: true, Settled: true}}
+		about, node, runs := string(kind), nodeAlarms{node: "data-0", said: true}, &coord.AlarmRuns{}
+		if statelog.AboutOf(kind) == "" {
+			node.marks = []coord.AlarmMark{{Kind: string(kind), Settled: true}}
+		} else {
+			about = "x"
+			runs.Runs = []coord.AlarmRun{{Kind: string(kind), Entry: about, Stands: true, Settled: true}}
 		}
-		// A HEARTBEAT CARRIES THE KIND ALONE, whatever it is of.
-		alarms := standing([]nodeAlarms{{node: "data-0", said: true,
-			marks: []coord.AlarmMark{{Kind: string(kind), Settled: true}}}}, entries)
 		answer := advisor.ReadWithEvidence(advisor.Inputs{Company: &config.Company{}, Revision: "r1"},
-			advisor.Evidence{Until: time.Now(), Alarms: alarms})
+			advisor.Evidence{Until: time.Now(), Alarms: standing([]nodeAlarms{node}, runs)})
 		var found []advisor.Severity
 		for _, f := range answer.Findings {
 			if f.Class == advisor.ClassEngineAlarm && advisor.AlarmOf(f) == string(kind) && f.Subject.Name == about {
@@ -831,7 +868,7 @@ func TestEveryAlarmHasOneWayToItsOwner(t *testing.T) {
 // takes them off themselves. A node with none yet has nothing beside anything, and one
 // that has not said may be the one that copies.
 //
-// Mutations: ask it of every node; count a node that has taken none; count beside a
+// Mutations: ask it of every node; name a node that has taken none; name any beside a
 // silent one.
 func TestBackupsAreBesideTheirDataWhereNoNodeCopiesAny(t *testing.T) {
 	t.Parallel()
@@ -842,17 +879,17 @@ func TestBackupsAreBesideTheirDataWhereNoNodeCopiesAny(t *testing.T) {
 	for name, tc := range map[string]struct {
 		nodes []*coord.BackupSchedule
 		floor config.BackupFloor
-		want  int
+		want  []string
 	}{
-		"a node on its own":          {[]*coord.BackupSchedule{held}, "", 1},
-		"one that has taken none":    {[]*coord.BackupSchedule{none}, "", 0},
-		"no schedule anywhere":       {[]*coord.BackupSchedule{off, off}, "", 0},
-		"some of three":              {[]*coord.BackupSchedule{held, off, held}, config.BackupFloorEngine, 2},
-		"one of two copies its own":  {[]*coord.BackupSchedule{held, copied}, "", 0},
-		"one of two has not said":    {[]*coord.BackupSchedule{held, silent}, "", 0},
-		"an operator takes them off": {[]*coord.BackupSchedule{held}, config.BackupFloorOperator, 0},
+		"a node on its own":          {[]*coord.BackupSchedule{held}, "", []string{"data-0"}},
+		"one that has taken none":    {[]*coord.BackupSchedule{none}, "", nil},
+		"no schedule anywhere":       {[]*coord.BackupSchedule{off, off}, "", nil},
+		"some of three":              {[]*coord.BackupSchedule{held, off, held}, config.BackupFloorEngine, []string{"data-0", "data-2"}},
+		"one of two copies its own":  {[]*coord.BackupSchedule{held, copied}, "", nil},
+		"one of two has not said":    {[]*coord.BackupSchedule{held, silent}, "", nil},
+		"an operator takes them off": {[]*coord.BackupSchedule{held}, config.BackupFloorOperator, nil},
 	} {
-		fleet, records := coordmemory.New(), coordmemory.NewFleet()
+		fleet, records := StillLeases(), coordmemory.NewFleet()
 		for i, backups := range tc.nodes {
 			node := fmt.Sprintf("data-%d", i)
 			lease, _, err := fleet.TryAcquire(t.Context(), coord.NodeResource(node), coord.AcquireOptions{
@@ -870,8 +907,8 @@ func TestBackupsAreBesideTheirDataWhereNoNodeCopiesAny(t *testing.T) {
 			}
 		}
 		s := Sources{FleetTime: fleettime.New(nil, nil), Coord: fleet, NodeStatuses: records, BackupFloor: tc.floor}
-		if got, err := s.ownBackups(t.Context()); err != nil || got.Beside != tc.want {
-			t.Errorf("%s: %d nodes' backups are beside their data (%v), want %d", name, got.Beside, err, tc.want)
+		if got, err := s.ownBackups(t.Context()); err != nil || !slices.Equal(got.Beside, tc.want) {
+			t.Errorf("%s: the backups of %v are beside their data (%v), want those of %v", name, got.Beside, err, tc.want)
 		}
 	}
 }

@@ -12,7 +12,6 @@ import (
 	"github.com/crewlet/crewlet/internal/api/queries"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
-	coordmemory "github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 )
@@ -121,7 +120,7 @@ func deref[T any](p *T) any {
 // pick from the newest home any live node published.
 func TestAFleetsMembersAreReadAsTheBalancerReadsThem(t *testing.T) {
 	t.Parallel()
-	backend := coordmemory.New()
+	backend := queries.StillLeases()
 	minute := pinned.Add(-time.Minute)
 	presentNode(t, backend, "node-a", &coord.NodeStatusRecord{Models: []coord.ModelStatus{
 		{Key: "max", SignIn: "token", Resolves: true, LastAnswer: minute,
@@ -222,7 +221,7 @@ func TestAFleetsMembersAreReadAsTheBalancerReadsThem(t *testing.T) {
 // limit waits for that entry.
 func TestASeatWaitsForItsFleetsEarliestRoom(t *testing.T) {
 	t.Parallel()
-	backend := coordmemory.New()
+	backend := queries.StillLeases()
 	presentNode(t, backend, "node-a", &coord.NodeStatusRecord{Models: []coord.ModelStatus{
 		{Key: "a", SignIn: "token", Resolves: true,
 			SittingOut: &coord.ModelSitOut{Until: pinned.Add(3 * time.Hour), Left: 3 * time.Hour, Window: "weekly"}},
@@ -258,7 +257,7 @@ func TestASeatWaitsForItsFleetsEarliestRoom(t *testing.T) {
 // member's homes as named whole, and this fails.
 func TestWorkOrHomesARowCouldNotNameAreCountedAndNeverGuessed(t *testing.T) {
 	t.Parallel()
-	backend := coordmemory.New()
+	backend := queries.StillLeases()
 	minute := pinned.Add(-time.Minute)
 	presentNode(t, backend, "node-a", &coord.NodeStatusRecord{Models: []coord.ModelStatus{
 		{Key: "max", SignIn: "token", Resolves: true, RunningCount: 3,
@@ -302,12 +301,40 @@ func TestWorkOrHomesARowCouldNotNameAreCountedAndNeverGuessed(t *testing.T) {
 	}
 }
 
+// A HELPER THAT IS OFF RUNS ON NOTHING, so it is no line of who runs on what, whatever
+// its setting names: the checks of email, while no agent has any. Every other is one.
+//
+// Mutation: list every helper there is a setting for, or leave one out that is on.
+func TestAHelperThatIsOffIsNoAssignment(t *testing.T) {
+	t.Parallel()
+	var on, listed []string
+	got := llmFleetsOf(t, llmFleetSources(t, queries.StillLeases(), func(c *config.Company) {
+		c.Email.Enabled = true
+		for _, h := range c.HelperModels() {
+			c.SetHelperModel(h.Job, config.FleetRef("opus"))
+			if !h.Off {
+				on = append(on, string(h.Job))
+			}
+		}
+	}))
+	for _, a := range got.Assignments {
+		if a.Kind == queries.AssignmentHelper {
+			listed = append(listed, a.Subject)
+		}
+	}
+	slices.Sort(on)
+	slices.Sort(listed)
+	if len(on) == 0 || !slices.Equal(listed, on) {
+		t.Errorf("the helpers listed are %q, want the ones that are on: %q", listed, on)
+	}
+}
+
 // A SEAT CARRIES EACH OF ITS JOBS BY THE ENGINE'S NAME, each resolved as the
 // engine resolves it: a reviewer pinned beside a fleet stays pinned. Helpers
 // carry their field: a fleet, or off.
 func TestEveryAssignmentNamesTheEnginesJobs(t *testing.T) {
 	t.Parallel()
-	got := llmFleetsOf(t, llmFleetSources(t, coordmemory.New(), nil))
+	got := llmFleetsOf(t, llmFleetSources(t, queries.StillLeases(), nil))
 	night := assignmentOf(t, got, "night")
 	var jobs []string
 	for _, j := range night.Jobs {
@@ -349,7 +376,7 @@ func TestEveryAssignmentNamesTheEnginesJobs(t *testing.T) {
 // which reads as unset.
 func TestTheDefaultFleetIsListedAndTakesUnsetSeatsOnceItHasAMember(t *testing.T) {
 	t.Parallel()
-	empty := llmFleetsOf(t, llmFleetSources(t, coordmemory.New(), nil))
+	empty := llmFleetsOf(t, llmFleetSources(t, queries.StillLeases(), nil))
 	def := empty.Fleets[0]
 	if def.Key != config.DefaultFleetKey || !def.IsDefault || len(def.Members) != 0 || def.Spread != nil ||
 		def.Harness != "" {
@@ -359,7 +386,7 @@ func TestTheDefaultFleetIsListedAndTakesUnsetSeatsOnceItHasAMember(t *testing.T)
 	if deref(unset.Target.Pinned) != "" || unset.Target.Fleet != nil || deref(unset.Now) != "max" {
 		t.Errorf("unset = target %+v now %v, want unset on the first entry", unset.Target, deref(unset.Now))
 	}
-	joined := llmFleetsOf(t, llmFleetSources(t, coordmemory.New(), func(c *config.Company) {
+	joined := llmFleetsOf(t, llmFleetSources(t, queries.StillLeases(), func(c *config.Company) {
 		c.Providers.LLMFleets[config.DefaultFleetKey] = config.LLMFleet{Name: config.DefaultFleetKey,
 			Members: []string{"solo"}}
 	}))
@@ -379,7 +406,7 @@ func TestTheDefaultFleetIsListedAndTakesUnsetSeatsOnceItHasAMember(t *testing.T)
 // the engine's own, never a vendor's sentence.
 func TestAMemberReadsTheFleets(t *testing.T) {
 	t.Parallel()
-	backend := coordmemory.New()
+	backend := queries.StillLeases()
 	presentNode(t, backend, "node-a", &coord.NodeStatusRecord{Models: []coord.ModelStatus{
 		{Key: "spare", SignIn: "token", Resolves: true,
 			LastFailure: &coord.ModelFailure{Kind: "auth", At: pinned, Said: "Invalid token sk-ant"}},

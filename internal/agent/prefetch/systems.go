@@ -49,18 +49,16 @@ type Systems interface {
 }
 
 // SystemsLead opens the block: what the entries are, and what to do next.
-var SystemsLead = "Your work item, or what you were asked, names these entries of the company's atlas. Each line is what " +
-	"the atlas holds: the kind, how sure it is, and what the entry relies on. Read an entry in full with `" +
-	toolname.AtlasGet + "`, and what depends on it with `" + toolname.AtlasTrace + "`, before probing a " +
-	"server or a vendor for what the company already knows."
+var SystemsLead = "Your work names these entries of the company's atlas: each line is its kind, how sure the " +
+	"atlas is, and what it relies on. Read one in full with `" + toolname.AtlasGet + "`, and what depends on it " +
+	"with `" + toolname.AtlasTrace + "`, before probing a server or a vendor."
 
 // UnreadSystemsHint is the block when the atlas was not read within
 // its [Systems.Deadline]: the entries the work names may exist, so the seat looks
 // before it probes a server or a vendor, as [UnreadableThreadHint] says of a
 // thread.
-var UnreadSystemsHint = "(the company's atlas could not be read in time this turn, so the systems your " +
-	"work names are not listed here — find them with `" + toolname.AtlasSearch + "` and read them with `" +
-	toolname.AtlasGet + "` before probing a server or a vendor)"
+var UnreadSystemsHint = "(the company's atlas could not be read in time: find the systems your work names with `" +
+	toolname.AtlasSearch + "` before probing a server or a vendor)"
 
 // systemsBlock is the block, how many entries it lists, and whether the atlas
 // read missed its [Systems.Deadline].

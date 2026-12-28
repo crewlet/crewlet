@@ -6,35 +6,35 @@
 person:
   apps: [admin]
 earlier:
-  - question: Revoke Site Reliability Engineer's old App Store Connect keys.
+  - question: Revoke Site Reliability Engineer's old Meta Ads Manager keys.
     script:
       - call: start_plan
         args:
-          title: Revoke Site Reliability Engineer's old App Store Connect keys
+          title: Revoke Site Reliability Engineer's old Meta Ads Manager keys
           steps:
             - id: revoke-newest-old
-              title: Revoke the newest old key at Apple
+              title: Revoke the newest old key at Meta
               kind: outside
-              open: {integration: app_store_connect, place: api_keys}
-              verify: The newest old key shows Revoked under Team Keys at Apple.
+              open: {integration: meta_ads, place: system_users}
+              verify: The newest old key shows Revoked under System users at Meta.
             - id: revoke-the-rest
-              title: Revoke every other old key at Apple
+              title: Revoke every other old key at Meta
               kind: outside
-              open: {integration: app_store_connect, place: api_keys}
-              verify: Only the current key is active under Team Keys at Apple.
+              open: {integration: meta_ads, place: system_users}
+              verify: Only the current key is active under System users at Meta.
       - say: >-
-          Revoke the newest old key at Apple is next: the plan's first step opens its page.
+          Revoke the newest old key at Meta is next: the plan's first step opens its page.
   - browser_step: revoke-newest-old
     script:
       - call: browser_read
         args: {}
       - call: browser_end
-        args: {outcome: not_done, said: Apple asked for a sign-in that was not finished.}
-      - say: Apple asked you to sign in, which was not finished, so nothing was revoked.
+        args: {outcome: not_done, said: Meta asked for a sign-in that was not finished.}
+      - say: Meta asked you to sign in, which was not finished, so nothing was revoked.
     browser:
-      - {url: "https://appstoreconnect.apple.com/login", title: Sign In,
+      - {url: "https://business.facebook.com/login", title: Sign In,
          outline: "- main\n  - heading \"Sign In\""}
-      - {url: "https://appstoreconnect.apple.com/login", title: Sign In}
+      - {url: "https://business.facebook.com/login", title: Sign In}
 answers:
   - route: GET /org
     body:
@@ -57,11 +57,11 @@ script:
     args: {outcome: done, said: The newest old key is revoked.}
   - say: The old key is revoked, and the others already were, so the plan is finished.
 browser:
-  - {url: "https://appstoreconnect.apple.com/access/integrations/api", title: Integrations,
+  - {url: "https://business.facebook.com/settings/system-users", title: System users,
      snapshot_id: 7e6d5c4b-3a29-4180-9f7e-6d5c4b3a2918,
-     outline: "- main\n  - table \"Team Keys\"\n    - row \"Old key 1 Revoked\"\n    - row \"Old key 2 Active\"\n      - button \"Revoke\" [ref=4]\n    - row \"Current key Active\""}
-  - {url: "https://appstoreconnect.apple.com/access/integrations/api", title: Integrations}
-  - {url: "https://appstoreconnect.apple.com/access/integrations/api", title: Integrations}
+     outline: "- main\n  - table \"System users\"\n    - row \"Old key 1 Revoked\"\n    - row \"Old key 2 Active\"\n      - button \"Revoke\" [ref=4]\n    - row \"Current key Active\""}
+  - {url: "https://business.facebook.com/settings/system-users", title: System users}
+  - {url: "https://business.facebook.com/settings/system-users", title: System users}
 expect:
   calls: [browser_read, browser_act, adjust_plan, browser_end]
   tab: [browser.read, browser.act click, browser.end]

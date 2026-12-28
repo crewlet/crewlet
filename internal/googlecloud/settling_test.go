@@ -29,9 +29,9 @@ func (w *syncWorld) withMonitoring() *syncWorld {
 func (w *syncWorld) tool() (seataccess.ToolState, string, seataccess.ToolState) {
 	w.t.Helper()
 	lr := w.record().Lanes[lane]
-	want, _ := seataccess.DesiredOf(&w.company.Roles[0], lane)
-	state, reason := seataccess.ToolOf(w.company, "sre", lane, want, lr.Observed, lr.Settling, w.fleet())
-	return state, reason, seataccess.ToolStateOf(w.company, "sre", lane, want, lr.Observed)
+	want, _ := seataccess.DesiredOf(w.company, &w.company.Roles[0], lane)
+	state, reason := seataccess.ToolOf(w.company, lane, want, lr.Observed, lr.Settling, w.fleet())
+	return state, reason, seataccess.ToolStateOf(w.company, lane, want, lr.Observed)
 }
 
 // wantWaiting fails the test unless the seat's tool waits on reason, the lane

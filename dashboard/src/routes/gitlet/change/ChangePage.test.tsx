@@ -883,7 +883,7 @@ test("the header says who wants to merge which revision of which branch into whi
   vi.useFakeTimers({ toFake: ["Date"] });
   vi.setSystemTime(new Date("2026-10-27T13:00:00Z"));
   stubEngine(
-    detail({ work_item: { backend: "worklet", id: "ENG-415", key: "ENG-415", project: "ENG" } }),
+    detail({ work_item: { backend: "native", id: "ENG-415", key: "ENG-415", project: "ENG" } }),
     () => json({}),
   );
   mount();
@@ -898,7 +898,7 @@ test("the header says who wants to merge which revision of which branch into whi
   );
   expect(within(line).getByRole("button", { name: "Copy the branch name" })).toBeTruthy();
   expect(within(line).getByRole("link", { name: "ENG-415" }).getAttribute("href")).toBe(
-    "#/gitlet?work=worklet%3AENG-415&state=all",
+    "#/gitlet?work=native%3AENG-415&state=all",
   );
   expect(line.querySelector("time")?.getAttribute("title")).toBe(
     fmtDateTime("2026-10-27T10:00:00Z"),
@@ -4306,7 +4306,7 @@ function story(extra: Record<string, unknown> = {}) {
       node: "n1",
       at: "2026-10-27T09:52:10Z",
     },
-    work_item: { backend: "worklet", id: "ENG-415", key: "ENG-415", project: "ENG" },
+    work_item: { backend: "native", id: "ENG-415", key: "ENG-415", project: "ENG" },
     ...extra,
   });
 }
@@ -5065,7 +5065,7 @@ test("the rail converts an open change to a draft, retargets it and sets its wor
 
   // A WORK ITEM EMPTIED IS TAKEN OFF: the engine's `none`.
   const off = stubEngine(
-    detail({ work_item: { backend: "worklet", id: "w-1", key: "ENG-42", project: "ENG" } }),
+    detail({ work_item: { backend: "native", id: "w-1", key: "ENG-42", project: "ENG" } }),
     () => json({ outcome: "applied" }),
   );
   mount();
@@ -5077,6 +5077,26 @@ test("the rail converts an open change to a draft, retargets it and sets its wor
   fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
   await waitFor(() => expect(off).toHaveLength(1));
   expect(off[0]!.args).toEqual({ change: "web!42", expected_version: 5, work_item: "none" });
+});
+
+// THE RAIL OPENS A WORKLET ITEM ON WORKLET, whose items the engine names by the backend
+// `native`, and no other tracker's, which Worklet has no page of.
+// Mutation: compare the backend with another word, or link whatever the item is.
+test("the rail opens a Worklet item on Worklet, and no other tracker's", async () => {
+  for (const [backend, href] of [
+    ["native", "#/worklet/ENG-42"],
+    ["jira", undefined],
+  ] as const) {
+    stubEngine(detail({ work_item: { backend, id: "w-1", key: "ENG-42", project: "ENG" } }), () =>
+      json({}),
+    );
+    mount();
+    const rail = await screen.findByRole("region", { name: "Work item" });
+    expect(within(rail).getByRole("link", { name: "ENG-42" }), backend).toBeTruthy();
+    const worklet = within(rail).queryByRole("link", { name: "Worklet" });
+    expect(worklet?.getAttribute("href"), backend).toBe(href);
+    cleanup();
+  }
 });
 
 // ONLY AN OPEN CHANGE GOES BACK TO A DRAFT, and a finished one takes no edit.

@@ -4,8 +4,8 @@
 //
 // # Why a contract of its own
 //
-// Five vendor packages create an account per agent: Datadog, GitLab, Atlassian
-// (for Jira and Confluence), Slack and GitHub. Before this package
+// Several vendor packages create an account per agent: Atlassian (for Jira and
+// Confluence) and Slack among them. Before this package
 // each decided on its own whether a seat was "on" (by finding a `${VAR}` in the
 // seat's `mcp_env`), what it could do (one company-wide role), and what to do
 // when the vendor disagreed (nothing: no pass read an account back). Three
@@ -44,14 +44,16 @@
 //     ([Minted.Revoke]).
 //
 //   - A seat's own credential reaches its box from the integration, never a
-//     line a person copies, while the seat is on (ADR-0102): its lanes'
-//     [LaneSpec.BoxEnv] and its vendor's [BoxSet] ([BoxDefaults]).
+//     line a person copies, while the seat is on (ADR-0102): its vendor's
+//     [BoxSet] ([BoxDefaults]).
 //
 //   - A seat's access is its level plus its live grants (ADR-0150): one
 //     vendor permission each beside the level, stored in the seat's block
 //     and saved as the level is, never applied past its expiry on the
 //     fleet's time, at the latest edge (ADR-0203, fleettime.WindowClockErr),
-//     and off the credential [LapseLead] before it ([Grant]).
+//     and off the credential [LapseLead] before it ([Grant]). One a vendor
+//     marks for one change (ADR-0158) lasts hours, for the target it names
+//     ([GrantEntry.MaxHours]).
 //
 //   - On a lane whose vendor offers it, a seat may hold its own identity
 //     (ADR-0179): checked before it is kept and on every pass, the
@@ -97,25 +99,14 @@ type Lane string
 
 // The lanes this build manages.
 const (
-	LaneDatadog      Lane = "datadog"
-	LaneGitHub       Lane = "github"
-	LaneGitLab       Lane = "gitlab"
-	LaneJira         Lane = "jira"
-	LaneConfluence   Lane = "confluence"
-	LaneSlack        Lane = "slack"
-	LaneCloudflare   Lane = "cloudflare"
-	LaneExpo         Lane = "expo"
-	LaneDigitalOcean Lane = "digitalocean"
-	LaneScaleway     Lane = "scaleway"
-	LaneAWS          Lane = "aws"
-	LaneGoogleCloud  Lane = "google_cloud"
-	LaneSSH          Lane = "ssh"
+	LaneJira        Lane = "jira"
+	LaneConfluence  Lane = "confluence"
+	LaneSlack       Lane = "slack"
+	LaneGoogleCloud Lane = "google_cloud"
+	LaneSSH         Lane = "ssh"
 	// LaneMetaAds is a seat's level and ad accounts at Meta Ads, which the
 	// engine reaches for it with the company's system user.
 	LaneMetaAds Lane = "meta_ads"
-	// LaneAppStoreConnect is a seat's level and apps at App Store Connect,
-	// which the engine reaches for it with the company's keys.
-	LaneAppStoreConnect Lane = "app_store_connect"
 	// LaneAppleAds is a seat's level and ad accounts at Apple Ads, which the
 	// engine reaches for it with the company's API users.
 	LaneAppleAds Lane = "apple_ads"
@@ -144,20 +135,22 @@ const (
 	LaneGooglePlay Lane = "google_play"
 )
 
-// Lanes is every lane, in the order an operator reads integrations
-// ([integration.Kinds]): chat, then the tracker and its wiki, then the code
-// hosts, then observability, the edge, app delivery, the cloud and servers.
+// Lanes is every lane of the engine's own integrations, in the order an operator
+// reads them ([integration.Kinds]): chat, then the tracker and its wiki, then the
+// code hosts, then observability, the edge, app delivery, the cloud and servers.
+// A company's connections have one each beside them ([LanesIn]).
 func Lanes() []Lane {
 	return []Lane{
 		LaneSlack, LaneJira, LaneConfluence,
-		LaneGitHub, LaneGitLab, LaneDatadog, LaneCloudflare, LaneExpo, LaneDigitalOcean, LaneScaleway, LaneAWS, LaneGoogleCloud,
-		LaneSSH, LaneMetaAds, LaneAppStoreConnect, LaneAppleAds, LaneGoogleAnalytics, LaneAdMob, LaneAdSense,
+		LaneGoogleCloud,
+		LaneSSH, LaneMetaAds, LaneAppleAds, LaneGoogleAnalytics, LaneAdMob, LaneAdSense,
 		LaneGoogleAds, LaneSearchConsole, LaneGooglePlay,
 	}
 }
 
-// Valid reports whether l is a lane this build manages. A value off the wire
-// is a value rather than a panic, for [integration.Kind.Valid]'s reason.
+// Valid reports whether l is a lane of the engine's own integrations. A value
+// off the wire is a value rather than a panic, for [integration.Kind.Valid]'s
+// reason.
 func (l Lane) Valid() bool { return slices.Contains(Lanes(), l) }
 
 // String makes a Lane printable without a conversion at every log site.
@@ -174,8 +167,8 @@ func (l Lane) Kind() integration.Kind {
 	}
 }
 
-// Kinds is every integration that manages per-seat access, in reading order.
-// It is the set the access routes answer for.
+// Kinds is every integration of the engine's own that manages per-seat access,
+// in reading order.
 func Kinds() []integration.Kind {
 	var out []integration.Kind
 	for _, lane := range Lanes() {
@@ -186,9 +179,37 @@ func Kinds() []integration.Kind {
 	return out
 }
 
-// LanesOf is the lanes one integration grants, in reading order. Empty for a
-// kind that manages no per-seat access.
+// KindsIn is every integration an agent of c's may be set up for, which the
+// access routes answer for: the engine's own, then c's connections.
+func KindsIn(c *config.Company) []integration.Kind {
+	out := Kinds()
+	for _, v := range VendorsOf(c) {
+		if !v.Kind().Valid() {
+			out = append(out, v.Kind())
+		}
+	}
+	return out
+}
+
+// LanesIn is every lane an agent of c's may have: the engine's own, then one for
+// each of c's connections.
+func LanesIn(c *config.Company) []Lane {
+	out := Lanes()
+	for _, v := range VendorsOf(c) {
+		if !v.Kind().Valid() {
+			out = append(out, LanesOf(v.Kind())...)
+		}
+	}
+	return out
+}
+
+// LanesOf is the lanes one integration grants, in reading order. Empty for one
+// of the engine's own that manages no per-seat access. A connection to an
+// installed module has the one of its own name.
 func LanesOf(kind integration.Kind) []Lane {
+	if !kind.Valid() {
+		return []Lane{Lane(kind)}
+	}
 	var out []Lane
 	for _, lane := range Lanes() {
 		if lane.Kind() == kind {
@@ -198,19 +219,19 @@ func LanesOf(kind integration.Kind) []Lane {
 	return out
 }
 
-// Access is GitHub's word for one permission's grant: read or write. Absent
-// from [Permissions] is GitHub's "No access". The document's own type, so the
-// document and the wire cannot spell a grant two ways.
-type Access = config.GitHubAccess
+// Access is how much of one permission is held: read or write. Absent from
+// [Permissions] is no access. The document's own type, so the document and the
+// wire cannot spell one two ways.
+type Access = config.PermissionLevel
 
-// GitHub's two grants, in its own order.
+// The two there are, least first.
 const (
-	AccessRead  = config.GitHubRead
-	AccessWrite = config.GitHubWrite
+	AccessRead  = config.PermissionRead
+	AccessWrite = config.PermissionWrite
 )
 
-// Permissions is a GitHub App's repository permissions, by GitHub's own key
-// (`contents`, `issues`, `pull_requests`, `checks`, `actions`, `workflows`).
+// Permissions are an app's permissions, by the vendor's own key for each
+// (`contents`, `issues`, `pull_requests`).
 type Permissions map[string]Access
 
 // Equal reports whether two permission sets grant the same, treating an
@@ -249,8 +270,8 @@ func unionKeys(a, b Permissions) []string {
 // Desired is what the company document asks for one seat on one lane.
 //
 // IN THE VENDOR'S TERMS. Level is the identifier the vendor's API takes (a
-// Datadog role id, a GitLab access level as its integer, a Jira project role
-// id, a Confluence space role id), never a cross-vendor word. GitHub has no levels: it holds Permissions.
+// Jira project role id, a Confluence space role id), never a cross-vendor word. A lane without levels may hold Permissions, as a
+// connection to a module may.
 //
 // The wire shape is the dashboard's (`desired` on the access routes).
 type Desired struct {
@@ -259,19 +280,17 @@ type Desired struct {
 	Enabled bool `json:"enabled"`
 
 	// Level is the vendor's identifier for the access held; empty on a lane that
-	// has no levels (GitHub, Slack). Per lane:
+	// has no levels (Slack). Per lane:
 	//
-	//   - datadog, jira: the role id.
-	//   - gitlab: the access level integer (`30`), or `member_role:<id>` (Ultimate).
+	//   - jira: the role id.
 	//   - confluence: the space role id, else the space permissions as sorted,
 	//     space-separated `<operation>:<target>` (`create:page read:space`).
-	//   - cloudflare `read`..`secure`; expo `viewer`, `runner`, `developer`,
-	//     `release_manager`; scaleway and aws `read`, `operate`, `administer`;
-	//     google_cloud `viewer`, `operator`, `administer`; ssh `read`, `operate`.
-	//     Unset reads as the first.
+	//   - google_cloud `viewer`, `operator`, `administer`; ssh
+	//     `read`, `operate`. Unset reads as the first.
 	Level string `json:"level,omitempty"`
 
-	// Permissions is GitHub's per-permission grant; nil elsewhere.
+	// Permissions is what it holds of each permission, on a lane that gives them one
+	// by one ([LaneSpec.Permissions]); nil elsewhere.
 	Permissions Permissions `json:"permissions,omitempty"`
 
 	// Scope is the repositories, projects, spaces or channels the seat is
@@ -361,6 +380,10 @@ type Credential struct {
 	Variable string   `json:"variable"`
 	Others   []string `json:"others,omitempty"`
 
+	// ID is the vendor's own identifier for the credential, never the value, where
+	// a later step deletes it by that; empty where none was said.
+	ID string `json:"id,omitempty"`
+
 	// MintedAt is when the value was minted and sealed; zero for one never
 	// sealed, which an issued credential is ([CredentialIssued]).
 	MintedAt time.Time `json:"minted_at,omitzero"`
@@ -405,7 +428,7 @@ func issuedCredentialOf(cat Catalog, lane Lane, handle string, want Desired, hav
 	if !ok || spec.Issued == "" || strings.TrimSpace(handle) == "" || !want.Enabled || !have.Exists {
 		return nil
 	}
-	return &Credential{Variable: SinkName(cat.Kind, spec.Issued, handle), Source: CredentialIssued}
+	return &Credential{Variable: cat.SinkName(spec.Issued, handle), Source: CredentialIssued}
 }
 
 // Observed is what the vendor showed on the last sync for one seat on one
@@ -416,7 +439,7 @@ type Observed struct {
 
 	// Enabled is whether it can act on this lane: an active account at
 	// most vendors, product access for an Atlassian lane, an installation
-	// that is not suspended at GitHub.
+	// that is not suspended.
 	Enabled bool `json:"enabled"`
 
 	// DisabledBy says who turned it off, where Enabled is false.
@@ -428,6 +451,10 @@ type Observed struct {
 	Account   string `json:"account,omitempty"`
 	AccountID string `json:"account_id,omitempty"`
 
+	// Also are other ids the vendor's events name the account by, which the
+	// ledger keeps with the account ([Account.Also]).
+	Also []string `json:"-"`
+
 	// Level, Permissions, Scope and Grants are what the vendor holds now, in
 	// the same terms as [Desired].
 	Level       string      `json:"level,omitempty"`
@@ -435,9 +462,9 @@ type Observed struct {
 	Scope       []string    `json:"scope,omitempty"`
 	Grants      []Grant     `json:"grants,omitempty"`
 
-	// Ceiling is GitHub's only: the permissions the app is registered with,
-	// which every token is narrowed from. A raise past it needs an owner to
-	// accept the app's new permissions (D5).
+	// Ceiling is the permissions the vendor has the app registered with, which
+	// its credentials are narrowed from; nil where there is no such thing. A
+	// raise past it needs a person at the vendor (D5).
 	Ceiling Permissions `json:"ceiling,omitempty"`
 
 	// Credential is the sealed variable and when it was minted; nil where
@@ -454,8 +481,8 @@ type Observed struct {
 	CredentialGone bool `json:"credential_gone,omitempty"`
 
 	// Retired is every credential the account still holds besides the sealed
-	// one, which a person deletes at the vendor ([OpRetire]). Nil where the
-	// vendor cannot tell.
+	// one, which a person deletes at the vendor or a step of the engine's ends there
+	// ([OpRetire]). Nil where nobody can tell.
 	Retired []Retired `json:"retired,omitempty"`
 
 	// CreatedAt is when this engine created the account.

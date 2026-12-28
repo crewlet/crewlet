@@ -95,11 +95,27 @@ func (p *Person) Head(dir string) string {
 	return strings.TrimSpace(p.git.Run(p.t, dir, "rev-parse", "HEAD"))
 }
 
+// refusedTries and refusedPause are how often, and how far apart, a listing the
+// node refuses for now is asked for again: a minute of an identity 503's own
+// wait (auth.RetryIdentitySeconds).
+const (
+	refusedTries = 30
+	refusedPause = 2 * time.Second
+)
+
 // LsRemote is every ref url advertises (ref → id), HEAD included, under the
-// protocol version v (0 or 2).
+// protocol version v (0 or 2). A 503 is the node saying "not now" to a loaded
+// runner, and a listing changes nothing, so it is asked again.
 func (p *Person) LsRemote(url string, v int) map[string]string {
 	p.t.Helper()
-	out, stderr, err := p.git.Try(p.t, "", nil, "-c", fmt.Sprintf("protocol.version=%d", v), "ls-remote", url)
+	ask := func() (string, string, error) {
+		return p.git.Try(p.t, "", nil, "-c", fmt.Sprintf("protocol.version=%d", v), "ls-remote", url)
+	}
+	out, stderr, err := ask()
+	for try := 1; err != nil && try < refusedTries && strings.Contains(stderr, "returned error: 503"); try++ {
+		time.Sleep(refusedPause) //fixedwait:liveness
+		out, stderr, err = ask()
+	}
 	if err != nil {
 		p.t.Fatalf("git ls-remote %s (protocol %d): %v\n%s", url, v, err, stderr)
 	}

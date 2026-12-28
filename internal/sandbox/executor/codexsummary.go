@@ -1,6 +1,10 @@
 package executor
 
-import "github.com/crewlet/crewlet/internal/jsonscan"
+import (
+	"fmt"
+
+	"github.com/crewlet/crewlet/internal/jsonscan"
+)
 
 // codexCompactionUnshaped says a compaction of no shape this read knows.
 const codexCompactionUnshaped = "a Codex compaction of a shape this read does not know"
@@ -101,4 +105,14 @@ func (c *codexCompaction) into(s *summaryRead, typ string, fragment bool) {
 	default:
 		s.taken(&c.message)
 	}
+}
+
+// codexSummaryWhy is why the summary of a job on release is not read, "" where it
+// is ([codexReads]).
+func codexSummaryWhy(release string) string {
+	if codexReads(release) {
+		return ""
+	}
+	return fmt.Sprintf("the job ran release %q, and this build reads the summary of release %s or newer", release,
+		codexCarryRelease)
 }

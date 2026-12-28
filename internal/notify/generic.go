@@ -63,6 +63,9 @@ func (Generic) Provenance(n Inbound, parties Parties) Provenance {
 // format of its own has nothing to render a digest into.
 func (Generic) DigestBody(_, body string) string { return body }
 
+// DigestNote implements [Prompt]: nothing, its lead says all there is.
+func (Generic) DigestNote(map[string]string) string { return "" }
+
 // Build renders the notification and then tells the seat how to decide whether
 // it was asked for anything.
 //
@@ -99,8 +102,7 @@ func (Generic) Build(n Inbound, _ Parties) string {
 // stay silent buys a corrective round and nothing else. What a seat does when
 // it declines a direct ask is the executor's contract, stated once there.
 const evaluationBlock = `
-## Evaluate Before Acting
-Act only if this asks something of you — read the verb, not just whether your name appears — or changes work you have in hand. Otherwise stay silent.
+Act only if this asks something of you, or changes work you have in hand. Otherwise stay silent.
 `
 
 // EvaluationBlock is that guidance, for a third-party app's prompt that

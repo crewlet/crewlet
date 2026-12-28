@@ -104,6 +104,8 @@ var refusalSamples = map[string]caveat.Refusal{
 	"QueueEntryNotYours":             caveat.QueueEntryNotYours(),
 	"ReviewOfYourOwnChange":          caveat.ReviewOfYourOwnChange(),
 	"DefaultBranchKept":              caveat.DefaultBranchKept(),
+	"MeetOver":                       caveat.MeetOver(),
+	"MeetTakesNoMore":                caveat.MeetTakesNoMore(10),
 	"ScheduleSwitchedOff":            caveat.ScheduleSwitchedOff(),
 	"SchedulingSwitchedOff":          caveat.SchedulingSwitchedOff(),
 	"SchedulesWaitForAModel":         caveat.SchedulesWaitForAModel(),

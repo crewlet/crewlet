@@ -248,8 +248,12 @@ function entryIndex(): number | null {
  */
 let settled = { hash: "", index: 0 };
 
-/** Whether a held Back or Forward is being undone, and the move it was should be ignored. */
-let reverting = false;
+/**
+ * A held Back or Forward being undone: the entry the page was last seen on, the
+ * step that undoes the move from there, and the move itself once the reader has
+ * agreed to it. `null` while none is.
+ */
+let undo: { at: number; step: number; agreed?: () => void } | null = null;
 
 /** Whether the reader agreed to a held Back or Forward, which the next move makes. */
 let bypassing = false;
@@ -262,7 +266,7 @@ function adoptEntry(): void {
     history.replaceState({ ...(history.state as object), crewletIndex: index }, "");
   }
   settled = { hash: location.hash, index };
-  reverting = false;
+  undo = null;
   bypassing = false;
 }
 
@@ -321,12 +325,24 @@ function go(hash: string, replace: boolean, agreed = false, over = false): void 
 function traversed(): boolean {
   let hash = location.hash;
   const stamped = entryIndex();
-  if (stamped === settled.index && hash === settled.hash) {
-    reverting = false;
+  if (stamped === settled.index && (undo || hash === settled.hash)) {
+    const agreed = undo?.agreed;
+    undo = null;
+    agreed?.();
     return false;
   }
-  if (reverting) return false;
   const index = stamped ?? settled.index + 1;
+  if (undo) {
+    // A SECOND MOVE CAN COME BEFORE THE UNDO (Back pressed twice), which then
+    // lands as far from the entry as that move went: it is made again from there.
+    const landed = index === undo.at + undo.step;
+    undo.at = index;
+    if (landed) {
+      undo.step = settled.index - index;
+      history.go(undo.step);
+    }
+    return false;
+  }
   if (stamped === null) {
     // THE PLACE A LINK LEFT is filed as a push files it, for a Back to it.
     const el = screenScroller();
@@ -342,15 +358,23 @@ function traversed(): boolean {
   }
   const delta = index - settled.index;
   if (delta !== 0 && !bypassing) {
-    const leave = () => {
+    const move = () => {
       bypassing = true;
       history.go(delta);
     };
+    // MADE ONLY ONCE THE HELD MOVE IS UNDONE. The question is on the page before
+    // that, and so may its answer be; a move made then can be counted from the
+    // entry the page is about to leave, and end on another page or on none.
+    const leave = () => {
+      if (undo) undo.agreed = move;
+      else move();
+    };
+    undo = { at: index, step: -delta };
     if (held(parseHash(hash), leave)) {
-      reverting = true;
       history.go(-delta);
       return false;
     }
+    undo = null;
   }
   bypassing = false;
   hash = location.hash;

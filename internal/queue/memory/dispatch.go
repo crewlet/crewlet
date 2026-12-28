@@ -186,7 +186,7 @@ func blockedByLocked(m *consumer) string {
 	case c.paused:
 		return "paused"
 	case len(c.pauses[m.key]) > 0:
-		return "held"
+		return blockedByHold
 	}
 	if _, quiesced := c.quiescing[m.key]; quiesced {
 		return "quiesced"
@@ -194,7 +194,14 @@ func blockedByLocked(m *consumer) string {
 	return "blocked"
 }
 
-// takeChunkLocked removes up to max_batch events from the head of the mailbox.
+// blockedByHold is [blockedByLocked] where a hold blocks the consumer, one a
+// deferral stopped too included, as a turn that parks its seat leaves it: the one
+// block under which what a drain had taken is charged nothing
+// ([Broker.restoreLocked]).
+const blockedByHold = "held"
+
+// takeChunkLocked removes from the head of the mailbox what one drain takes, up to
+// max_batch events and [queue.MaxDrainBytes] of them ([queue.Filling]).
 //
 // Draining everything waiting into ONE delivery per partition is what inbox
 // batching is for: events queued while an agent was busy arrive as one turn.
@@ -205,63 +212,99 @@ func blockedByLocked(m *consumer) string {
 // topic's order are both the slice's order: a hand-back to the front keeps
 // either kind ahead of its own kind, as the broker's redelivery does.
 func takeChunkLocked(sub *subscription, m *consumer) []*events.Event {
-	n := min(m.options.EffectiveMaxBatch(), len(sub.mail))
-	if !queue.HasLane(sub.topic) {
-		chunk := make([]*events.Event, n)
-		copy(chunk, sub.mail[:n])
-		sub.mail = sub.mail[n:]
-		return chunk
-	}
-	chunk := make([]*events.Event, 0, n)
-	rest := make([]*events.Event, 0, len(sub.mail))
-	for _, ev := range sub.mail {
-		if len(chunk) < n && queue.Prioritized(ev) {
-			chunk = append(chunk, ev)
-			continue
-		}
-		rest = append(rest, ev)
-	}
-	take := n - len(chunk)
-	chunk = append(chunk, rest[:take]...)
-	sub.mail = rest[take:]
-	return chunk
+	t := taking{room: queue.NewFilling(m.options.EffectiveMaxBatch())}
+	chunk := takeLaneLocked(sub, &t, nil)
+	return append(chunk, t.takeLocked(sub, func(*events.Event) bool { return true })...)
 }
 
-// takeLaneLocked removes up to max_batch of the lane's events from the mailbox,
-// in the order it holds them: what a drain already under way asks the broker's
-// lane for between partitions. A topic with no lane has none.
-func takeLaneLocked(sub *subscription, m *consumer) []*events.Event {
+// takeLaneLocked removes the lane's events from the mailbox while t has room for
+// them, in the order it holds them: the lane's read of a drain that starts, and of one
+// under way between partitions, which leaves what is kept of a conversation it holds to
+// [queue.Dispatch.Gather]; nil for none. A topic with no lane has none.
+func takeLaneLocked(sub *subscription, t *taking, holds func(*events.Event) bool) []*events.Event {
 	if !queue.HasLane(sub.topic) {
 		return nil
 	}
-	n := m.options.EffectiveMaxBatch()
-	var lane []*events.Event
-	rest := make([]*events.Event, 0, len(sub.mail))
-	for _, ev := range sub.mail {
-		if len(lane) < n && queue.Prioritized(ev) {
-			lane = append(lane, ev)
-			continue
-		}
-		rest = append(rest, ev)
-	}
-	if len(lane) > 0 {
-		sub.mail = rest
-	}
-	return lane
+	return t.takeLocked(sub, func(ev *events.Event) bool {
+		return queue.Prioritized(ev) && (holds == nil || sub.keptBy[ev] == nil || !holds(ev))
+	})
 }
 
-// takeOneLocked removes the event a single-event consumer is handed next: the
-// lane's first on a laned topic, as [takeChunkLocked] takes a batch, and the
-// head of the mailbox otherwise.
+// keptLocked is the mailbox's events a consumer keeps ([subscription.keptBy]).
+func (s *subscription) keptLocked() []*events.Event {
+	var kept []*events.Event
+	for _, ev := range s.mail {
+		if s.keptBy[ev] != nil {
+			kept = append(kept, ev)
+		}
+	}
+	return kept
+}
+
+// taking is one drain as it takes its events: its room, and the failed partitions it
+// holds an event of ([subscription.together]).
+type taking struct {
+	room    *queue.Filling
+	batches map[uint64]struct{}
+}
+
+// takeLocked removes the mailbox's events that match, in order, until the room refuses
+// one; past it, only what is still to come of a failed partition t holds an event of.
+func (t *taking) takeLocked(sub *subscription, match func(*events.Event) bool) []*events.Event {
+	var taken []*events.Event
+	rest := make([]*events.Event, 0, len(sub.mail))
+	for _, ev := range sub.mail {
+		if !match(ev) || !t.fitsLocked(sub, ev) {
+			rest = append(rest, ev)
+			continue
+		}
+		taken = append(taken, ev)
+		delete(sub.together, ev)
+	}
+	sub.mail = rest
+	return taken
+}
+
+func (t *taking) fitsLocked(sub *subscription, ev *events.Event) bool {
+	batch, failed := sub.together[ev]
+	if _, held := t.batches[batch]; failed && held {
+		return t.room.Returns(sub.bytesOf(ev))
+	}
+	if more, _ := t.room.Room(); more == 0 {
+		return false
+	}
+	owed := 0
+	for other, of := range sub.together {
+		if _, held := t.batches[of]; other != ev && (held || failed && of == batch) {
+			owed += sub.bytesOf(other)
+		}
+	}
+	if !t.room.Takes(sub.bytesOf(ev), owed) {
+		return false
+	}
+	if failed {
+		if t.batches == nil {
+			t.batches = map[uint64]struct{}{}
+		}
+		t.batches[batch] = struct{}{}
+	}
+	return true
+}
+
+// takeOneLocked removes the event a single-event consumer is handed next: the first
+// kept one, as the broker's attachment hands it, then the lane's first on a laned
+// topic, and the head of the mailbox otherwise.
 func takeOneLocked(sub *subscription) *events.Event {
-	i := 0
-	if queue.HasLane(sub.topic) {
+	i := max(slices.IndexFunc(sub.mail, func(ev *events.Event) bool { return sub.keptBy[ev] != nil }), 0)
+	if sub.keptBy[sub.mail[i]] == nil && queue.HasLane(sub.topic) {
 		if j := slices.IndexFunc(sub.mail, queue.Prioritized); j >= 0 {
 			i = j
 		}
 	}
 	ev := sub.mail[i]
 	sub.mail = append(sub.mail[:i:i], sub.mail[i+1:]...)
+	delete(sub.together, ev)
+	delete(sub.keptBy, ev)
 	return ev
 }
 
@@ -271,6 +314,7 @@ func (b *Broker) deliverOne(ctx context.Context, sub *subscription, m *consumer,
 		func(lctx context.Context, res queue.Result) {
 			queue.LogResult(lctx, log, sub.topic, sub.group, ev, res)
 		},
+		nil,
 	)
 }
 
@@ -281,7 +325,19 @@ func (b *Broker) deliverBatch(ctx context.Context, sub *subscription, m *consume
 	if len(chunk) == 0 {
 		return
 	}
-	parts := queue.OrderForDispatch(queue.PartitionByKey(chunk, m.batchKey, sameEvent), sameEvent)
+	// The bytes of each event this drain holds, its own so that no lock is needed.
+	bytes := make(map[*events.Event]int, len(chunk))
+	b.mu.Lock()
+	for _, ev := range chunk {
+		bytes[ev] = sub.bytesOf(ev)
+	}
+	b.mu.Unlock()
+	// WHICH MESSAGES SHARE A TURN is the contract's to decide ([queue.Dispatch]).
+	left := queue.NewDispatch(chunk, m.batchKey, sameEvent, func(ev *events.Event) queue.Attempt {
+		b.mu.Lock()
+		defer b.mu.Unlock()
+		return queue.Attempt{Nth: sub.redeliveries[ev.ID] + 1, Budget: m.client.maxRedeliveries + 1}
+	}, func(ev *events.Event) int { return bytes[ev] }, &m.tried)
 
 	// The identities of this chunk's events, so a mid-batch quiesce can
 	// tell what a deferral pushed back to the FRONT from what was already
@@ -297,17 +353,53 @@ func (b *Broker) deliverBatch(ctx context.Context, sub *subscription, m *consume
 		inChunk[ev] = struct{}{}
 	}
 
-	for i := 0; i < len(parts); i++ {
-		b.mu.Lock()
-		if i > 0 && deliverableLocked(m) {
-			// THE LANE BEFORE EVERY PARTITION, as the broker's drain asks it.
-			lane := takeLaneLocked(sub, m)
-			for _, ev := range lane {
-				sub.drained[ev], inChunk[ev] = struct{}{}, struct{}{}
-			}
-			parts = append(parts[:i:i], queue.JoinLane(parts[i:], lane, m.batchKey, sameEvent)...)
+	// hold has the drain hold evs, mail it did not begin with.
+	hold := func(evs []*events.Event) {
+		for _, ev := range evs {
+			sub.drained[ev], inChunk[ev] = struct{}{}, struct{}{}
 		}
-		part := parts[i]
+	}
+	for between := false; len(left.Rest()) > 0; between = true {
+		// WHAT WAITS TO RUN BEFORE THE NEXT PARTITION OR IN IT, as the broker's drain
+		// asks it: the lane, then what is kept of the conversations this one holds; and
+		// the lane again where some of its mail had no room.
+		gathered := true
+		for read, again := between, true; again; read = true {
+			b.mu.Lock()
+			var lane []*events.Event
+			gathered = deliverableLocked(m)
+			if read && gathered {
+				lane = takeLaneLocked(sub, &taking{room: left.LaneRoom(m.options.EffectiveMaxBatch())}, left.Holds)
+				hold(lane)
+			}
+			for _, ev := range lane {
+				bytes[ev] = sub.bytesOf(ev)
+			}
+			b.mu.Unlock()
+			left.Join(lane)
+
+			b.mu.Lock()
+			var joins, later []*events.Event
+			gathered = gathered && deliverableLocked(m)
+			if gathered {
+				kept := sub.keptLocked()
+				for _, ev := range kept {
+					bytes[ev] = sub.bytesOf(ev)
+				}
+				joins, later = left.Gather(kept, m.options.EffectiveMaxBatch())
+				sub.mail = slices.DeleteFunc(sub.mail, func(ev *events.Event) bool { return slices.Contains(joins, ev) })
+				hold(joins)
+				sub.putOffLocked(m, later)
+				for _, ev := range later {
+					delete(inChunk, ev)
+				}
+			}
+			b.mu.Unlock()
+			left.Take(joins)
+			again = slices.ContainsFunc(later, queue.Prioritized)
+		}
+
+		b.mu.Lock()
 		if !deliverableLocked(m) {
 			// BLOCKED, by an earlier partition or by something that landed
 			// between them: put the rest back for whoever attaches next, as
@@ -317,21 +409,30 @@ func (b *Broker) deliverBatch(ctx context.Context, sub *subscription, m *consume
 			// The predicate is the pre-drain gate's, whole list at
 			// [deliverableLocked]; a detach lives on the MEMBERSHIP, so
 			// this loop's *consumer sees it only as [consumer.detached].
-			// The rest is CHARGED FOR THE HAND-BACK: [Broker.restoreLocked].
-			for _, rest := range parts[i:] {
-				undrainLocked(sub, rest.Items)
-			}
-			dead := b.restoreLocked(sub, parts[i:], inChunk, m.client.maxRedeliveries,
-				blockedByLocked(m))
+			// The rest is CHARGED FOR THE HAND-BACK, but under a hold
+			// alone: [Broker.restoreLocked].
+			rest := left.Rest()
+			undrainLocked(sub, rest)
+			dead := b.restoreLocked(sub, m, rest, inChunk, blockedByLocked(m))
 			b.mu.Unlock()
 			b.logDeadLetters(ctx, sub, dead)
 			return
 		}
-		// RUNNING NOW, so no longer waiting ([Queue.Waiting]).
+		// A GATE THAT SHUT AND OPENED AGAIN left the lane unread.
+		if !gathered {
+			b.mu.Unlock()
+			continue
+		}
+		part, _ := left.Next()
+		// RUNNING NOW, so no longer waiting ([Queue.Waiting]), nor kept.
 		undrainLocked(sub, part.Items)
+		for _, ev := range part.Items {
+			delete(sub.keptBy, ev)
+		}
 		b.mu.Unlock()
 
 		evs := part.Items
+		var settled []*events.Event
 		outcome := b.invoke(ctx, sub, m, evs,
 			func(hctx context.Context) queue.Result { return m.batchHandler(hctx, evs) },
 			// THE CONTRACT'S PARTITION LINE, the one the backend that
@@ -341,9 +442,13 @@ func (b *Broker) deliverBatch(ctx context.Context, sub *subscription, m *consume
 			func(lctx context.Context, res queue.Result) {
 				queue.LogBatchResult(lctx, log, sub.topic, sub.group, part.Key, evs, res)
 			},
+			func(outcome queue.Outcome) []*events.Event {
+				settled = left.Ran(part, outcome)
+				return settled
+			},
 		)
 		if outcome == queue.OutcomeNak || outcome == queue.OutcomePass {
-			for _, ev := range evs {
+			for _, ev := range settled {
 				delete(inChunk, ev)
 			}
 		}
@@ -363,9 +468,9 @@ func undrainLocked(sub *subscription, evs []*events.Event) {
 // deferred, never before it, which would reverse the order this guard keeps.
 //
 // EACH PAYS A DELIVERY, so this returns what it dead-lettered: on JetStream the
-// counter moves when a message is FETCHED (jetstream.dispatchBatch naks the
-// rest through the same budget check). SETTLED UNDER THE LOCK, dead letters'
-// keeps included, so no drain reads it in flight
+// counter moves when a message is FETCHED. BUT UNDER A HOLD, and but those an attached m
+// keeps already, unspent as on the broker's attachment ([subscription.keptBy]). SETTLED
+// UNDER THE LOCK, dead letters' keeps included, so no drain reads it in flight
 // ([queue.EventQueue.WaitForHandlers]).
 //
 // The splice point is found by SCANNING the leading run of chunk events, not by
@@ -373,20 +478,28 @@ func undrainLocked(sub *subscription, evs []*events.Event) {
 // land mid-loop and a delta would splice inside the pre-existing tail.
 func (b *Broker) restoreLocked(
 	sub *subscription,
-	remaining []queue.Partition[*events.Event],
+	m *consumer,
+	undispatched []*events.Event,
 	inChunk map[*events.Event]struct{},
-	budget int,
 	reason string,
 ) []deadLetter {
-	var undispatched []*events.Event
-	for _, part := range remaining {
-		undispatched = append(undispatched, part.Items...)
-	}
 	// Charged BEFORE the splice, so what is spliced back is what survived:
 	// an event whose budget the hand-back just spent belongs on the
 	// dead-letter subject, not at the head of a mailbox no budget can ever
 	// retire it from.
-	keep, dead := b.chargeLocked(sub, undispatched, budget, queue.OutcomeDefer, reason)
+	var keep []*events.Event
+	var dead []deadLetter
+	for _, ev := range undispatched {
+		if !m.detached && (reason == blockedByHold || sub.keptBy[ev] != nil) {
+			sub.keepLocked(m, []*events.Event{ev})
+			keep = append(keep, ev)
+			continue
+		}
+		delete(sub.keptBy, ev)
+		back, retired := b.chargeLocked(sub, []*events.Event{ev}, m.client.maxRedeliveries,
+			queue.OutcomeDefer, reason)
+		keep, dead = append(keep, back...), append(dead, retired...)
+	}
 	restored := 0
 	for _, ev := range sub.mail {
 		if _, fromChunk := inChunk[ev]; !fromChunk {
@@ -420,6 +533,7 @@ func (b *Broker) invoke(
 	evs []*events.Event,
 	call func(context.Context) queue.Result,
 	logResult func(context.Context, queue.Result),
+	settles func(queue.Outcome) []*events.Event,
 ) queue.Outcome {
 	client := m.client
 
@@ -456,8 +570,22 @@ func (b *Broker) invoke(
 	})
 
 	res := runHandler(ctx, call)
+	ran := evs
+	if settles != nil {
+		// WHAT THE OUTCOME SETTLES, not always what ran ([queue.Dispatch.Ran]).
+		evs = settles(res.Outcome)
+	}
 
 	b.mu.Lock()
+	for _, ev := range ran {
+		if !slices.Contains(evs, ev) {
+			// TO RUN AGAIN IN THIS DRAIN, alone, so waiting till then.
+			sub.drained[ev] = struct{}{}
+		}
+	}
+	for _, ev := range evs {
+		delete(sub.drained, ev)
+	}
 	var dead []deadLetter
 	switch res.Outcome {
 	case queue.OutcomeDefer:
@@ -623,6 +751,16 @@ func (b *Broker) retryLaterLocked(sub *subscription, evs []*events.Event, budget
 
 	keep, dead := b.chargeLocked(sub, evs, budget, spent, reason)
 	sub.mail = append(sub.mail, keep...)
+	if spent == queue.OutcomeNak && len(keep) > 1 {
+		// ONE TURN AGAIN: what is taken with one of them leaves the others room.
+		if sub.together == nil {
+			sub.together = map[*events.Event]uint64{}
+		}
+		sub.lastBatch++
+		for _, ev := range keep {
+			sub.together[ev] = sub.lastBatch
+		}
+	}
 	return dead
 }
 

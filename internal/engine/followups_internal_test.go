@@ -246,12 +246,12 @@ func TestARecurrencesNextTickRunsAfterItsFirstWasWorked(t *testing.T) {
 	day := time.Date(2031, 4, 7, 9, 0, 0, 0, time.UTC)
 	ledger := ledgerstore.NewMemoryCompletions()
 	d := &Dispatcher{Completions: ledger, Ledgered: inbox.Ledgered}
-	first := tick(schedule.FireLabel(day, time.UTC))
+	first := tick(schedule.FireLabel(day))
 	if err := ledger.Record(t.Context(), "swe", inbox.WorkKeyFor([]*events.Event{first}, inbox.Ledgered),
 		"turn-1", time.Now()); err != nil {
 		t.Fatal(err)
 	}
-	next := tick(schedule.FireLabel(day.Add(24*time.Hour), time.UTC))
+	next := tick(schedule.FireLabel(day.Add(24 * time.Hour)))
 	if surviving, _ := d.dropWorked(t.Context(), "swe", []*events.Event{next}); len(surviving) != 1 {
 		t.Error("a recurrence's next tick was dropped as its first tick worked again")
 	}
