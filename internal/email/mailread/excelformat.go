@@ -241,8 +241,8 @@ func excelPartOf(signs []excelSign) (p excelPart) {
 // left out up to two letters, since all dates are written alike.
 func (p *excelPart) inOnePiece(piece byte) {
 	var b strings.Builder
-	words, begun := "", false
-	flush := func() {
+	behind, begun := 0, false // where the words begin that stand behind the last piece
+	flush := func(words string) {
 		letters := 0
 		for _, c := range words {
 			if unicode.IsLetter(c) || unicode.IsDigit(c) {
@@ -252,26 +252,26 @@ func (p *excelPart) inOnePiece(piece byte) {
 		if !begun || piece == excelAll || letters > 2 {
 			b.WriteString(words)
 		}
-		words = ""
 	}
 	for i := 0; i < len(p.text); i++ {
 		if p.text[i] != 0 {
-			words += p.text[i : i+1]
 			continue
 		}
+		flush(p.text[behind:i])
 		i++
-		if flush(); !begun {
+		if behind = i + 1; !begun {
 			begun = true
 			b.Write([]byte{0, piece})
 		}
 	}
-	flush()
+	flush(p.text[behind:])
 	p.text, p.whole, p.part = b.String(), 0, 0
 }
 
 // excelWordsOf reads a part of a format that writes texts.
 func excelWordsOf(signs []excelSign) *excelWords {
 	w := &excelWords{}
+	var before, behind strings.Builder
 	for _, s := range signs {
 		switch {
 		case s.code == '@':
@@ -280,11 +280,12 @@ func excelWordsOf(signs []excelSign) *excelWords {
 			w.white = true
 		case s.code == '<': // a condition of a number
 		case w.holds:
-			w.behind += s.text
+			behind.WriteString(s.text)
 		default:
-			w.before += s.text
+			before.WriteString(s.text)
 		}
 	}
+	w.before, w.behind = before.String(), behind.String()
 	return w
 }
 

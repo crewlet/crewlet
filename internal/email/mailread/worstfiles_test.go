@@ -224,6 +224,15 @@ func worstFiles(t testing.TB, length int) map[string]func() []byte {
 				"xl/styles.xml": `<styleSheet` + excelNames + `><numFmts><numFmt numFmtId="164" formatCode="0` + strings.Repeat("_x", 250_000) + `"/></numFmts><cellXfs><xf/>` + strings.Repeat(`<xf numFmtId="164"/>`, 10_000) + `</cellXfs></styleSheet>`,
 			})
 		},
+		"texts in a long format": func() []byte {
+			return book("<sheetData><row>"+strings.Repeat(`<c s="1" t="str"><v>1</v></c>`, 3_000)+"</row></sheetData>", map[string]string{
+				"xl/styles.xml": `<styleSheet` + excelNames + `><numFmts><numFmt numFmtId="164" formatCode="@` + strings.Repeat("_x", 100_000) + `"/></numFmts><cellXfs><xf/><xf numFmtId="164"/></cellXfs></styleSheet>`,
+			})
+		},
+		"formats of many words": func() []byte {
+			return book("", map[string]string{"xl/styles.xml": `<styleSheet` + excelNames + `><numFmts>` +
+				strings.Repeat(`<numFmt numFmtId="164" formatCode="@d`+strings.Repeat("x", 1_000_000)+`"/>`, 20) + `</numFmts></styleSheet>`})
+		},
 		"formats of many parts": func() []byte {
 			return book("", map[string]string{"xl/styles.xml": `<styleSheet` + excelNames + `><numFmts>` +
 				many(23_000, `<numFmt numFmtId="#" formatCode="`+strings.Repeat(";", 1_020)+`"/>`) + `</numFmts></styleSheet>`})

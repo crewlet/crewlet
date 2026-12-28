@@ -316,11 +316,11 @@ func (b *excelBook) readCell(x *officeXML, e *officeTag) (c excelCell) {
 // empty cells.
 func (b *excelBook) showRows(g *excelGrid) {
 	for _, row := range g.rows {
-		if b.isFull() {
-			return
-		}
 		last := 0
 		for i := range row.cells {
+			if b.isFull() {
+				break
+			}
 			c := &row.cells[i]
 			at := excelPlace{row.number, c.column}
 			c.link = cmp.Or(g.links[at], c.link)
@@ -329,7 +329,9 @@ func (b *excelBook) showRows(g *excelGrid) {
 				delete(g.notes, at)
 			}
 		}
-		b.newline()
+		if b.newline(); b.isFull() {
+			return
+		}
 	}
 	places := slices.SortedFunc(maps.Keys(g.notes), func(a, b excelPlace) int {
 		return cmp.Or(cmp.Compare(a.row, b.row), cmp.Compare(a.column, b.column))
@@ -418,6 +420,7 @@ func (b *excelBook) showCell(g *excelGrid, c *excelCell, last int) int {
 		b.say(text, way)
 	}
 	around, format := c.look, cmp.Or(c.words, &excelWords{holds: true})
+	b.r.spend(len(format.before) + len(format.behind)) // many cells can have one long format
 	if format.white {
 		around.ink = &white
 	}
@@ -482,7 +485,7 @@ func (b *excelBook) readLooks(part string) {
 					switch list.name {
 					case "s:numFmts":
 						code := e.attr("formatCode")
-						b.r.spend(4*workKept + 2*len(code))
+						b.r.spend(4*workKept + 6*len(code)) // taking it apart takes as long as reading it did
 						formats[e.attr("numFmtId")] = formatOf(code)
 					case "s:fonts":
 						fonts = append(fonts, b.font(x))
