@@ -19,8 +19,8 @@
 //
 // A harness's own tool may put several questions to a person in one call. They
 // are a list of their own ([Question]) where a decision would be, never inside
-// one: a decision is one choice, taken with one press, and a work item's ask is
-// never several.
+// one (ADR-3986): a decision is one choice, taken with one press, and a work
+// item's ask is never several.
 //
 // # One shape, wherever an agent asks a person
 //

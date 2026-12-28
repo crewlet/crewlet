@@ -5089,7 +5089,7 @@ Claude Code asks the person at its terminal even with every permission (measured
 - **A step is its tool and its whole input**: allowing one command allows no other. A shell command's description, timeout and running in the background are not part of it.
 - **A run waits on one question at a time.** The agent is told to try the second step again once it carries on.
 - **What the engine decides itself is never asked twice.** A setting that asks about a tool of Crewlet's own, or about a server's tool that waits for [approval](../guides/tools-and-mcp.md#setting-each-tools-level), changes nothing: the engine decides each of those calls.
-- **Several questions are one form, answered with one send**, in the Inbox and wherever the run is answered. Nothing is chosen for the person, and what the agent recommends is marked. A question may be left without an answer, and the run is told which was. A reply in chat is words for them all.
+- **Several questions are one form, answered with one send** ([ADR-3986](../../adr/3986-several-questions-at-once-are-one-ask-beside-a-decision.md)), in the Inbox and wherever the run is answered. Nothing is chosen for the person, and what the agent recommends is marked. A question may be left without an answer, and the run is told which was. A reply in chat is words for them all.
 - **A long value is shown with its middle left out**, marked. A plan, or a question's text, too long to show whole is not asked about: its agent is told to shorten it.
 - **A run of [a turn that asks nobody](agent-runtime.md#a-turn-that-asks-nobody) hands nothing over.** Claude Code refuses each such step itself, and offers its agent neither its question tool nor plan mode, which it would leave only on a person's yes.
 

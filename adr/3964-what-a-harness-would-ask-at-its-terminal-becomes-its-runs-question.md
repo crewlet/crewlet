@@ -61,6 +61,6 @@ on a person's yes.
 
 Which steps ask: that is the harness's and the settings it reads, a home's or a
 repository's the seat trusts. A run stays fully permissioned
-([ADR-0066](0066-every-executor-is-its-coding-clis-own-run.md)). Nor how a
-harness's own question tool reaches a person: Claude Code's is refused a run,
-which asks with `ask_and_wait`.
+([ADR-0066](0066-every-executor-is-its-coding-clis-own-run.md)). How an agent's
+own questions, asked with its harness's tool, reach a person is
+[ADR-3986](3986-several-questions-at-once-are-one-ask-beside-a-decision.md)'s.
