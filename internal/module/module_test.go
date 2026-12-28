@@ -342,6 +342,25 @@ func TestAWayToSignIsNotRefused(t *testing.T) {
 	}
 }
 
+// TestAVendorMayRunAServerForEachService holds that an agent can have all of Google Cloud's
+// tool servers through one module, and that a file can't add them without end.
+func TestAVendorMayRunAServerForEachService(t *testing.T) {
+	const first = "    tracker: {url: https://mcp.tracker.example.com/v1}\n"
+	with := func(n int) []byte {
+		var more strings.Builder
+		for i := range n - 2 { // the file has two
+			fmt.Fprintf(&more, "    service_%d: {url: \"https://mcp.tracker.example.com/service-%d\"}\n", i, i)
+		}
+		return tracker(t, first, first+more.String())
+	}
+	if d := mustParse(t, with(maxServers)); len(d.Agent.Servers) != maxServers {
+		t.Errorf("a file with %d servers gives an agent %d", maxServers, len(d.Agent.Servers))
+	}
+	if _, err := Parse(with(maxServers + 1)); err == nil || !strings.Contains(err.Error(), "agent.servers has 13 entries, and 12 is the most") {
+		t.Errorf("a file with one more is refused with %v", err)
+	}
+}
+
 // TestWhatAServerAloneRestsOnIsUsed holds that a form may ask what decides nothing but
 // whether agents have one of the vendor's servers.
 func TestWhatAServerAloneRestsOnIsUsed(t *testing.T) {

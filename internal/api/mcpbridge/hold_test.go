@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
@@ -102,6 +103,35 @@ func TestABoxAsksWhatToDoWithWorkStillRunning(t *testing.T) {
 		Said: 2, Tells: true, Untold: []string{"s9", got[0].Untold[1]}}, {Work: []sandbox.HeldWork{}, StepsLeft: -1}}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("the session was told %+v, want %+v", got, want)
+	}
+}
+
+// A PIECE OF WORK IS AS OLD AS ITS TURN ONLY WHERE ITS BOX SAYS SO: an age the box
+// leaves out is none, never zero, which would have the agent asked about work it chose
+// for; an age is kept under the id the work is; and no age a box can write is one the
+// hold cannot reckon with.
+func TestAReportSaysHowLongAgoTheTurnOfItsWorkOpened(t *testing.T) {
+	t.Parallel()
+	var got sandbox.HoldReport
+	endpoint := openHold(t, func(s *mcpbridge.Session) {
+		s.Hold = func(_ context.Context, r sandbox.HoldReport) (mcpbridge.HoldWord, error) {
+			got = r
+			return mcpbridge.HoldWord{Do: sandbox.HoldWait, WaitSeconds: 1}, nil
+		}
+	})
+	postHold(t, endpoint, http.MethodPost, `{"work":[{"id":"a1","kind":"subagent"},{"id":"a2","kind":"shell","turn_age_ms":1500},`+
+		`{"id":"a3","kind":"shell","turn_age_ms":0},{"id":"a 4","kind":"shell","turn_age_ms":7},`+
+		`{"id":"a5","kind":"shell","turn_age_ms":-9},{"id":"a6","kind":"shell","turn_age_ms":9223372036854775807}]}`)
+	if len(got.Work) != 6 {
+		t.Fatalf("the session was told of %+v, want all six pieces", got.Work)
+	}
+	want := map[string]time.Duration{"a2": 1500 * time.Millisecond, "a3": 0, got.Work[3].ID: 7 * time.Millisecond, "a5": 0, "a6": 365 * 24 * time.Hour}
+	if !maps.Equal(got.TurnAges, want) {
+		t.Errorf("the turns opened %v ago, want %v", got.TurnAges, want)
+	}
+	postHold(t, endpoint, http.MethodPost, `{"work":[{"id":"a1","kind":"subagent"}]}`)
+	if len(got.TurnAges) != 0 {
+		t.Errorf("a box that dates nothing is read as %v", got.TurnAges)
 	}
 }
 

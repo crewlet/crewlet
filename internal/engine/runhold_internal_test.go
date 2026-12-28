@@ -2,6 +2,8 @@ package engine
 
 import (
 	"context"
+	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -303,6 +305,139 @@ func TestAHoldIsCheckedAsTheSeatSays(t *testing.T) {
 	} {
 		if got := holdCheckOf(c.company, "swe"); got != c.want {
 			t.Errorf("%s: checked every %s, want %s", name, got, c.want)
+		}
+	}
+}
+
+// SILENCE AFTER A NOTE DOES WHAT ITS LAST SENTENCE SAYS, whichever turn started the
+// work it lists: a piece of the choosing turn's, and one of a turn the harness opened
+// itself after the choice, each a shell or a sub-agent. A choice that still stands is
+// said back, with what it was not made for. One thing a note leaves unsaid: after a
+// finish, a later sub-agent is waited for too.
+//
+// Mutations: cover no later turn's work by an unlisted note; say of every unchosen note
+// that nothing was chosen; name the wrong pieces, or the wrong choice.
+func TestSilenceAfterANoteDoesWhatItsLastSentenceSays(t *testing.T) {
+	t.Parallel()
+	const (
+		check  = 2 * time.Hour
+		chosen = time.Minute
+		opened = chosen + 30*time.Second // the later turn
+	)
+	start := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	at := func(d time.Duration) coord.StoreNow[coord.InRuns] {
+		return coord.StoreNowOn[coord.InRuns](start.Add(d))
+	}
+	const stands = `If you do not choose, your earlier choice stands for the rest; of "late", sub-agents are waited for and shells are stopped.`
+	isSub := func(w sandbox.HeldWork) bool { return w.Kind == sandbox.WorkSubagent }
+	for name, tc := range map[string]struct {
+		choice  sandbox.HoldChoice
+		waitFor []string
+		note    sandbox.HoldWhy // the note the agent then says nothing to
+		says    []string        // what the note says, its last sentence last
+		keeps   func(own, late sandbox.HeldWork) []sandbox.HeldWork
+	}{
+		"unlisted": {sandbox.HoldKeepOpen, []string{"gone"}, sandbox.WhyUnlisted,
+			[]string{"If you do not choose, the run stays open for all of it."},
+			func(own, late sandbox.HeldWork) []sandbox.HeldWork { return []sandbox.HeldWork{own, late} }},
+		"unchosen, after keep_open": {sandbox.HoldKeepOpen, nil, sandbox.WhyUnchosen,
+			[]string{`You chose to wait for "own", and have not chosen for "late".`, "with a choice for all of this work", stands},
+			func(own, late sandbox.HeldWork) []sandbox.HeldWork {
+				if isSub(late) {
+					return []sandbox.HeldWork{own, late}
+				}
+				return []sandbox.HeldWork{own}
+			}},
+		"unchosen, after end": {sandbox.HoldEnd, nil, sandbox.WhyUnchosen,
+			[]string{`You chose to end the run, and have not chosen for "late".`, "with a choice for all of this work", stands},
+			func(_, late sandbox.HeldWork) []sandbox.HeldWork {
+				return slices.DeleteFunc([]sandbox.HeldWork{late}, func(w sandbox.HeldWork) bool { return !isSub(w) })
+			}},
+		"unchosen, after no choice": {"", nil, sandbox.WhyUnchosen,
+			[]string{"with your choice", "If you do not choose, sub-agents are waited for and shells are stopped."},
+			func(own, late sandbox.HeldWork) []sandbox.HeldWork {
+				return slices.DeleteFunc([]sandbox.HeldWork{own, late}, func(w sandbox.HeldWork) bool { return !isSub(w) })
+			}},
+		"finished": {sandbox.HoldKeepOpen, nil, sandbox.WhyFinished,
+			[]string{"the run stays open only for what you chose to wait for and is still running. Call `finish_run` first to choose again."},
+			func(own, late sandbox.HeldWork) []sandbox.HeldWork {
+				if isSub(late) {
+					return []sandbox.HeldWork{own, late}
+				}
+				return []sandbox.HeldWork{own}
+			}},
+		"check": {sandbox.HoldKeepOpen, nil, sandbox.WhyCheck,
+			[]string{"If you do not choose, the run ends with this turn and all of it is stopped."},
+			func(_, _ sandbox.HeldWork) []sandbox.HeldWork { return nil }},
+	} {
+		for _, mix := range [][2]sandbox.WorkKind{{sandbox.WorkShell, sandbox.WorkShell}, {sandbox.WorkShell, sandbox.WorkSubagent},
+			{sandbox.WorkSubagent, sandbox.WorkShell}, {sandbox.WorkSubagent, sandbox.WorkSubagent}} {
+			t.Run(fmt.Sprintf("%s, a %s and a later %s", name, mix[0], mix[1]), func(t *testing.T) {
+				t.Parallel()
+				own, late := sandbox.HeldWork{ID: "own", Kind: mix[0], Name: "first"}, sandbox.HeldWork{ID: "late", Kind: mix[1], Name: "second"}
+				work := []sandbox.HeldWork{own, late}
+				if tc.note == sandbox.WhyFinished {
+					work = append(work, sandbox.HeldWork{ID: "ends", Kind: sandbox.WorkSubagent, Name: "third"})
+				}
+				var h sandbox.RunHold
+				if tc.choice != "" {
+					h = h.Choose(tc.choice, tc.waitFor, 0, at(chosen))
+				}
+				now, said := opened, false
+				// silent is the box at rest, its agent taking each note and choosing
+				// nothing, up to a report that is answered with no note.
+				silent := func() sandbox.HoldAnswer {
+					for range 5 {
+						now += time.Minute
+						var got sandbox.HoldAnswer
+						h, got = h.Next(sandbox.HoldReport{Work: work, Said: h.Said, StepsLeft: -1,
+							TurnAges: map[string]time.Duration{"own": now, "ends": now, "late": now - opened}}, check, at(now))
+						if got.Do != sandbox.HoldSay {
+							return got
+						}
+						if got.Why != tc.note {
+							continue
+						}
+						said = true
+						say := holdMessage(got, work, time.Hour, "swe", "", provenance.NewBoundary())
+						for _, want := range tc.says {
+							if !strings.Contains(say, want) {
+								t.Errorf("the note does not say %q:\n%s", want, say)
+							}
+						}
+						if !strings.HasSuffix(say, tc.says[len(tc.says)-1]) {
+							t.Errorf("the note does not end %q:\n%s", tc.says[len(tc.says)-1], say)
+						}
+					}
+					t.Fatal("the agent is still asked after five notes")
+					return sandbox.HoldAnswer{}
+				}
+				got := silent()
+				switch tc.note {
+				case sandbox.WhyFinished:
+					work = work[:2]
+					got = silent()
+				case sandbox.WhyCheck:
+					now += check
+					got = silent()
+				}
+				if !said {
+					t.Fatalf("no %q note was given, so this case shows nothing", tc.note)
+				}
+				var want []string
+				for _, w := range tc.keeps(own, late) {
+					want = append(want, w.ID)
+				}
+				if len(want) == 0 {
+					if got.Do != sandbox.HoldStop {
+						t.Errorf("silence is answered %q, the run waiting for %q, want its end", got.Do, h.WaitFor)
+					}
+					return
+				}
+				if waits := slices.Sorted(slices.Values(h.WaitFor)); got.Do != sandbox.HoldWait || !slices.Equal(waits, slices.Sorted(slices.Values(want))) {
+					t.Errorf("silence is answered %q, the run waiting for %q, want it held for %q", got.Do, waits, want)
+				}
+			})
 		}
 	}
 }

@@ -26,6 +26,7 @@ var kimiDriverCases = []func(*testing.T){
 	TestAContinuedKimiSessionIsRenewedByItsBindAndReportsNothing,
 	TestAHandAHookKeepsNeverEndsAKimiRun,
 	TestAHeldKimiRunAsksTheEngineAndEndsOnItsWord,
+	TestAHeldKimiRunSaysWhichTurnStartedItsWork,
 	TestAHeldKimiRunStopsEverySubAgentItReported,
 	TestAHookThatKeepsTheEnginesNoteFromAKimiRunEndsIt,
 	TestAKimiCloneDuringATurnKimiOpenedIsPostedAsAPrompt,

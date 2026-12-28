@@ -1,6 +1,7 @@
 package executor_test
 
 import (
+	"bytes"
 	"encoding/json"
 	"io"
 	"path/filepath"
@@ -368,5 +369,45 @@ func TestAQwenRunTheEngineEndsSettlesOnTheBeatAfterItsStop(t *testing.T) {
 					run.cmd.ProcessState.ExitCode(), cancelled, said)
 			}
 		})
+	}
+}
+
+// QWEN CODE'S WORK IS OF THE TURN THAT STARTED IT, whoever opened that turn: after a
+// turn of Qwen Code's own, what the brief's left is dated by the brief's first request,
+// and what the later turn starts by that turn. A task Qwen Code gives no start for says none.
+//
+// Mutations: date by the newest turn; open a turn with each request.
+func TestAHeldQwenRunSaysWhichTurnStartedItsWork(t *testing.T) {
+	t.Parallel()
+	from := func(task map[string]any, starts string) map[string]any { task["starts"] = starts; return task }
+	agent, silent := from(qwenTask("agent", "c1", "running"), "brief"), qwenTask("shell", "bg_silent00", "running")
+	shell := from(qwenTask("shell", "bg_0123abcd", "running"), "now")
+	stream, code, _, _, heard := qwenHeldRun(t, map[string]any{"launched": []string{"c1"}, "asks": []map[string]any{
+		{"tasks": []any{agent}, "turns": []any{map[string]any{"text": "NOTICED", "reason": "end_turn"}}},
+		{"tasks": []any{agent, silent, shell}}}}, 60_000, `#3 {"do":"end","why":"the engine ended it"}`)
+	var first struct {
+		Params struct {
+			Update struct {
+				Meta struct {
+					Life struct{ StartedAt float64 } `json:"executionLifecycle"`
+				} `json:"_meta"`
+			}
+		}
+	}
+	for line := range bytes.Lines(stream) {
+		if first.Params.Update.Meta.Life.StartedAt == 0 && bytes.Contains(line, []byte(`"executionLifecycle"`)) {
+			_ = json.Unmarshal(line, &first)
+		}
+	}
+	const theirs, own = "general-purpose-c1", "bg_0123abcd"
+	var last map[string]any
+	for _, h := range heard {
+		if opened, _ := h["opened"].(map[string]any); len(opened) > 1 {
+			last = opened
+		}
+	}
+	brief := first.Params.Update.Meta.Life.StartedAt
+	if later, _ := last[own].(float64); code != 0 || len(last) != 2 || brief == 0 || last[theirs] != brief || later <= brief {
+		t.Errorf("exit %d: the run dates its work %v; want the sub-agent of the brief's turn (%.0f) and the shell of the later one", code, last, brief)
 	}
 }
