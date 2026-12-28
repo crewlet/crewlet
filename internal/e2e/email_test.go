@@ -23,6 +23,7 @@ import (
 	"github.com/crewlet/crewlet/internal/email/mailtext"
 	"github.com/crewlet/crewlet/internal/email/smtptalk"
 	"github.com/crewlet/crewlet/internal/engine"
+	"github.com/crewlet/crewlet/internal/providers/llm/harness/harnessprofile"
 	"github.com/crewlet/crewlet/internal/walled"
 )
 
@@ -209,15 +210,29 @@ const (
 	mailServerName = "mx.agents.example.com"
 )
 
+// checkRun is [claudeCodeRun] with no tool of its own, which is how a check runs: started with the
+// arguments that the profile names for that. A `custom` entry can't have a web_denial beside arguments of
+// its own, and the scripted harness has no web tool to turn off.
+func checkRun() (map[string]any, error) {
+	run, err := claudeCodeRun(scriptedHarnessBinary, "local_tools", "tools_off")
+	profile, _ := harnessprofile.Builtin("claude-code")
+	if err != nil || profile.ToolsOff == nil {
+		return nil, errors.Join(err, errors.New("no arguments leave the claude-code profile with no tool"))
+	}
+	run["complete_args"] = slices.Concat(append([][]string{{"-test.run=^$"}}, profile.ToolsOff.Args...)...)
+	run["no_web_tools"] = true
+	return run, nil
+}
+
 // withEmail amends the fleet's company into one whose agents have email where on is true. Two entries check
-// it, each the scripted model as Claude Code runs with no tool of its own. Its agents run in no real box,
-// since email refuses the `direct` ones that every company here has. never goes to the check of what leaves.
+// it, each the scripted model with no tool of its own ([checkRun]). Its agents run in no real box, since
+// email refuses the `direct` ones that every company here has. never goes to the check of what leaves.
 func withEmail(model *scriptedModel, on bool, never string) (string, error) {
-	shape, err := claudeCodeRun(scriptedHarnessBinary, "local_tools", "web_denial", "tools_off")
+	shape, err := checkRun()
 	if err != nil {
 		return "", err
 	}
-	doc := strings.Replace(fleetCompanyDoc(model), "  sandbox:\n", "  sandbox:\n    fake: true\n", 1)
+	doc := strings.Replace(fleetCompanyDoc(model), model.sandbox(), "  sandbox:\n    fake: true\n", 1)
 	doc = strings.Replace(doc, "  llm:\n", "  llm:\n"+shapedEntry(shape, "reads", model.url, model.stateDir)+
 		shapedEntry(shape, "agrees", model.url, model.stateDir), 1)
 	return doc + fmt.Sprintf(`email:
