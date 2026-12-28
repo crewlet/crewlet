@@ -298,7 +298,7 @@ An email is taken only while the budgets for sending, the company's and the agen
 
 Told to come again for weeks, the other server would try for some days and then give up, so whoever wrote would learn it late.
 
-[`crewlet email status`](../reference/cli.md#crewlet-email) prints what is left.
+[`crewlet email status`](../reference/cli.md#crewlet-email) prints what is left. Once nothing is left of a budget, or of the half for [writers no agent has answered yet](#limits-that-always-hold), every administrator finds [a notice](../guides/advisor.md#platform-notices) in the Inbox, once for each window, with what it stops and the setting that raises the limit.
 
 ### Limits that always hold
 

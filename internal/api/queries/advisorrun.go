@@ -14,6 +14,8 @@ import (
 	"github.com/crewlet/crewlet/internal/advisor/modelpass"
 	"github.com/crewlet/crewlet/internal/advisordomain"
 	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/email/book"
+	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/growth"
 	"github.com/crewlet/crewlet/internal/notice"
@@ -366,6 +368,10 @@ const UnreadGrowthSignals = "growth_signals"
 // behind could not be said.
 const UnreadOAuthGrants = "oauth_grants"
 
+// UnreadEmails is the unread word of a node that could not read the company's
+// emails, so whether an email budget is used up could not be said.
+const UnreadEmails = "emails"
+
 // OAuthClientReader reads the OAuth clients a person registered at their
 // vendors, each with the redirect its last grant came back through, and the
 // callback a sign-in comes back to now, "" with no public address.
@@ -421,6 +427,33 @@ func (s Sources) growthNotices(ctx context.Context, now time.Time) ([]notice.Not
 	}
 	slices.SortFunc(nodes, func(a, b notice.NodeGrowth) int { return strings.Compare(a.Node, b.Node) })
 	return met(nodes), true
+}
+
+// emailNotices is the notice of each email budget with nothing left, for everybody or for new writers
+// alone; false where the company's emails cannot be read.
+func (s Sources) emailNotices(ctx context.Context) ([]notice.Notice, bool) {
+	if s.Email == nil {
+		return nil, true
+	}
+	budgets, err := s.Email.EmailBudgets(ctx)
+	if err != nil {
+		log.WarnContext(ctx, "advisor_email_budgets_unread", "error", err.Error())
+		return nil, false
+	}
+	var spent []notice.SpentEmail
+	for _, b := range budgets {
+		of := notice.SpentEmail{Agent: b.Agent, Received: b.Counts == book.CounterReceived, Period: b.Period,
+			Ends: b.ResetsAt, Limit: b.Limit, Setting: b.Setting}
+		switch {
+		case b.State == types.BudgetRefusing:
+		case b.New.State == types.BudgetRefusing:
+			of.Half = b.New.Limit
+		default:
+			continue
+		}
+		spent = append(spent, of)
+	}
+	return notice.FromEmailBudgets(spent), true
 }
 
 // growthOn reports whether the running company has the growth product of kind
@@ -492,8 +525,12 @@ func (s Sources) platformNotices(ctx context.Context) (out AdvisorNotices, whole
 	if !redirectsKnown {
 		out.Unread = append(out.Unread, UnreadOAuthGrants)
 	}
-	out.Notices = notice.WithFindings(notice.Read(findings, alarms, held, vendors, redirects, now), listed)
-	return out, err == nil && alarmsKnown && heldKnown && vendorsKnown && redirectsKnown
+	emails, emailsKnown := s.emailNotices(ctx)
+	if !emailsKnown {
+		out.Unread = append(out.Unread, UnreadEmails)
+	}
+	out.Notices = notice.WithFindings(notice.Read(findings, alarms, held, vendors, redirects, emails, now), listed)
+	return out, err == nil && alarmsKnown && heldKnown && vendorsKnown && redirectsKnown && emailsKnown
 }
 
 // noticeable is every live finding a notice may be raised for: open, and
