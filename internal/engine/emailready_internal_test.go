@@ -1022,6 +1022,11 @@ func TestAServerBehindARouterLearnsItsAddress(t *testing.T) {
 		}
 		o.is(func(o *mailWorld) { o.out = false })
 		time.Sleep(3 * time.Hour)
+		if got := e.mailStatus().Address; got != mailOne.String() {
+			t.Errorf("with port 25 shut it is seen at %s where the customers of others come, and says %q", mailOne, got)
+		}
+		o.is(func(o *mailWorld) { delete(o.has, "A smtp.gmail.com"); delete(o.has, "A smtp.office365.com") })
+		time.Sleep(3 * time.Hour)
 		if got := e.mailStatus().Address; got != mailTwo.String() {
 			t.Errorf("three hours after somebody saw it at %s, it says that it sends from %q", mailOne, got)
 		}
