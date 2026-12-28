@@ -45,6 +45,9 @@ type emailLane struct {
 	//
 	// ASKED BEFORE EACH STEP, so what may not go side by side is said here and nowhere else.
 	ripe func(ctx context.Context, inHand []emailBegun) (email.Ripe, error)
+	// knows is what [emailBegun.known] is to be for m, which was due when r was asked. Nil in a
+	// lane that doesn't ask for it.
+	knows func(ctx context.Context, r email.Ripe, m email.Message) (bool, error)
 	// step takes m one step further. ctx ends as soon as this server is to take nothing more,
 	// and work [emailStopTime] after it, for what must not be broken off.
 	//
@@ -89,7 +92,11 @@ func (e *Engine) emailLanes(book allEmails) []emailLane {
 			step: func(_, work context.Context, m email.Message) error { return e.tellOfEmail(work, book, m) }},
 		{name: "checks", states: []email.State{email.StateChecking}, most: e.emailChecksAtOnce, ripe: e.emailChecksShut, step: take},
 		{name: "deliveries", states: []email.State{email.StateWaiting},
-			most: func() int { return emailDeliveries }, ripe: e.emailDeliverable, step: take},
+			most: func() int { return emailDeliveries }, ripe: e.emailDeliverable,
+			knows: func(ctx context.Context, r email.Ripe, m email.Message) (bool, error) {
+				return emailTakenBefore(ctx, book, r, m)
+			},
+			step: take},
 	}
 }
 
@@ -166,7 +173,7 @@ type emailLaneAtWork struct {
 // emailBegun is a step that was begun, with the email as it stood.
 type emailBegun struct {
 	email.Message
-	known  bool      // whether none but known domains were looked at then ([email.Ripe.Known])
+	known  bool      // whether its domain had taken an email of ours before ([emailLane.knows])
 	over   time.Time // when it ended, zero while it is under way
 	failed bool
 }
@@ -221,9 +228,16 @@ func (l *emailLaneAtWork) begin(ctx, work context.Context, steps *sync.WaitGroup
 	}
 	l.forget(due)
 	for _, m := range due {
-		if !l.take(m, r.Known) {
+		if !l.mayBegin(m) {
 			continue
 		}
+		b := emailBegun{Message: m}
+		if l.knows != nil {
+			if b.known, err = l.knows(ctx, r, m); err != nil {
+				return false, err
+			}
+		}
+		l.take(b)
 		steps.Go(func() {
 			defer l.lookAgain()
 			began := time.Now()
@@ -277,16 +291,20 @@ func (l *emailLaneAtWork) forget(due []email.Message) {
 	maps.DeleteFunc(l.begun, func(id uuid.UUID, b emailBegun) bool { return !b.over.IsZero() && !b.failed && !still[id] })
 }
 
-// take notes that a step on m begins, and is false where one is under way or was begun on it
-// just as it stands. known is what [emailBegun.known] is to be.
-func (l *emailLaneAtWork) take(m email.Message, known bool) bool {
+// mayBegin is whether a step on m can begin: none is under way, and none was begun on it just as
+// it stands.
+func (l *emailLaneAtWork) mayBegin(m email.Message) bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if b, begun := l.begun[m.ID]; begun && (b.over.IsZero() || b.isStill(m)) {
-		return false
-	}
-	l.begun[m.ID] = emailBegun{Message: m, known: known}
-	return true
+	b, begun := l.begun[m.ID]
+	return !begun || !b.over.IsZero() && !b.isStill(m)
+}
+
+// take notes that a step begins, as b.
+func (l *emailLaneAtWork) take(b emailBegun) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.begun[b.ID] = b
 }
 
 // end notes that the step on m is over, and whether it failed.

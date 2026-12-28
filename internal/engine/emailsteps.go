@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -258,6 +259,21 @@ func (e *Engine) emailDeliverable(_ context.Context, inHand []emailBegun) (r ema
 	}
 	r.Known = anybody >= emailToAnybody
 	return r, nil
+}
+
+// emailTakenBefore is whether m goes to a domain that has taken an email of ours before. m is
+// among the first r.Most that were due for r, so it is among as many of known domains, if its own
+// is one.
+func emailTakenBefore(ctx context.Context, book allEmails, r email.Ripe, m email.Message) (bool, error) {
+	if r.Known {
+		return true, nil
+	}
+	r.Known = true
+	known, err := book.Due(ctx, r)
+	if err != nil {
+		return false, fmt.Errorf("which domains have taken an email can't be read: %w", err)
+	}
+	return slices.ContainsFunc(known, func(o email.Message) bool { return o.ID == m.ID }), nil
 }
 
 // errEmailCut is a try that ended before its last bytes, because email went off.
