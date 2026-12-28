@@ -1,0 +1,524 @@
+package engine
+
+import (
+	"database/sql"
+	"errors"
+	"fmt"
+	"maps"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/nats-io/nats-server/v2/server"
+
+	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/iamdomain"
+	"github.com/crewlet/crewlet/internal/queue"
+	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
+	"github.com/crewlet/crewlet/internal/queue/jetstream/externaltest"
+	"github.com/crewlet/crewlet/internal/statelog"
+	"github.com/crewlet/crewlet/internal/worklet"
+)
+
+// together serves the broker's store as it lies to both nodes at once, so that one goes on while the other starts.
+func (n *lostRead) together(t *testing.T) {
+	t.Helper()
+	dir := n.node.Stream.StoreDir
+	srv := externaltest.Start(t, queue.MaxPayloadBytes, func(o *server.Options) {
+		o.StoreDir, o.JetStreamMaxStore = dir, brokertest.StoreMaxBytes
+	})
+	for _, b := range []*config.Bootstrap{&n.node, &n.aged} {
+		b.Stream.Type, b.Stream.URL, b.Stream.Token = config.StreamNATS, srv.URL(), externaltest.Token
+		b.Stream.StoreDir, b.Stream.StoreMaxBytes = "", 0
+		b.Coordination.Type = config.CoordinationEmbeddedKV
+	}
+}
+
+// answersNothing is each log that e answers nothing from, with why.
+func answersNothing(t *testing.T, e *Engine) map[string]statelog.ReadRefusal {
+	t.Helper()
+	s, out := e.core.Load().log, map[string]statelog.ReadRefusal{}
+	s.publishPositions(t.Context())
+	floors := s.readFloors(t.Context())
+	for _, running := range s.running() {
+		health, err := s.health(t.Context(), running, floors)
+		if err != nil {
+			t.Fatalf("the health of %s: %v", running.spec.Name, err)
+		}
+		if why := health.Refusal(time.Now()); why != "" {
+			out[running.spec.Name] = why
+		}
+	}
+	return out
+}
+
+// servesEveryLog waits until e does.
+func servesEveryLog(t *testing.T, who string, e *Engine) {
+	t.Helper()
+	var last map[string]statelog.ReadRefusal
+	defer func() {
+		if t.Failed() {
+			t.Logf("%s refuses %v", who, last)
+		}
+	}()
+	waitUntil(t, 30*time.Second, who+" to serve every log", func() bool {
+		last = answersNothing(t, e)
+		return len(last) == 0 && e.StateLogHydrated(t.Context())
+	})
+}
+
+// generations is where e's rows stand on each log that keeps one.
+func generations(e *Engine) map[string]uint32 {
+	out := map[string]uint32{}
+	for _, running := range e.core.Load().log.running() {
+		if running.domain.ClaimsIdentity() {
+			out[running.spec.Name] = running.runner.Committed().Generation
+		}
+	}
+	return out
+}
+
+// answersBeside holds e, which lacks what it had read of stream, to asking once: its texts send nobody back to the
+// database that was moved aside, the verb refuses without the flag, and with it opens nothing while other serves.
+func answersBeside(t *testing.T, e *Engine, other, stream string) {
+	t.Helper()
+	var running *runningLog
+	for _, one := range e.core.Load().log.running() {
+		if one.spec.Name == stream {
+			running = one
+		}
+	}
+	lost := running.runner.LostRead()
+	if lost == nil || len(lost.ServedBy) != 1 || lost.ServedBy[0] != other {
+		t.Fatalf("on %s the node asks %+v, want a question that names %s as serving it", stream, lost, other)
+	}
+	halt, stands := running.runner.Halted(time.Now())
+	if !stands || halt.Cause != statelog.StopReadBefore || !strings.Contains(halt.Way, "`-discard`") {
+		t.Fatalf("the log stands as %+v (%v), want the way on", halt, stands)
+	}
+	view, err := e.ReanchorStatus(t.Context(), stream)
+	if err != nil || view.Case != statelog.ReanchorServed || view.Splitting != "" {
+		t.Fatalf("the status says %+v (%v), want case %s", view, err, statelog.ReanchorServed)
+	}
+	ask := ReanchorRequest{Stream: stream, By: reanchorOperator, Confirm: statelog.ConfirmationOf(view.CreatedAt)}
+	before := running.runner.Committed()
+	_, err = e.Reanchor(t.Context(), ask)
+	said, _ := statelog.Tell(err)
+	if !errors.Is(err, statelog.ErrReanchorRefused) || !strings.Contains(said, other+"\" serves the log as it is") ||
+		!strings.Contains(said, lost.Read.String()) {
+		t.Fatalf("with no flag it says %q (%v), want what is given up and who serves the log", said, err)
+	}
+	ask.Discard = true
+	plan, err := e.Reanchor(t.Context(), ask)
+	if err != nil || plan.Case != statelog.ReanchorServed || plan.Generation != before.Generation || plan.ReadBefore == nil {
+		t.Fatalf("the answer = %+v (%v), want case %s in generation %d", plan, err, statelog.ReanchorServed, before.Generation)
+	}
+	if again := running.runner.LostRead(); again != nil {
+		t.Fatalf("answered, it asks %+v", again)
+	}
+}
+
+// failsToAnswer gives e's answer about stream while its own database can't take it: nothing changed then, so the node asks
+// on, and the same answer is given again.
+func failsToAnswer(t *testing.T, e *Engine, stream string) {
+	t.Helper()
+	s := e.core.Load().log
+	do := func(statement string) {
+		t.Helper()
+		if err := s.db.Tx(t.Context(), func(tx *sql.Tx) error {
+			_, err := tx.ExecContext(t.Context(), statement)
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	view, err := e.ReanchorStatus(t.Context(), stream)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stood := generations(e)
+	do("ALTER TABLE statelog_read_to RENAME TO statelog_read_to_away")
+	_, err = e.Reanchor(t.Context(), ReanchorRequest{Stream: stream, By: reanchorOperator, Discard: true,
+		Confirm: statelog.ConfirmationOf(view.CreatedAt)})
+	do("ALTER TABLE statelog_read_to_away RENAME TO statelog_read_to")
+	if err == nil || !strings.Contains(err.Error(), "Nothing changed; re-run the reanchor") {
+		t.Fatalf("an answer that its own database didn't take = %v, want it to say that nothing changed", err)
+	}
+	if now := generations(e); !maps.Equal(now, stood) {
+		t.Fatalf("it stands at %v, want %v as before", now, stood)
+	}
+}
+
+// A NODE TOLD TO MOVE ITS ROWS ASIDE GOES ON WITH ONE ANSWER, and the node that serves the log never stops: no
+// generation is opened that nobody needs. Here the other node wrote on past what this one had read, so the log diverged.
+//
+// Mutations: open the next generation all the same; count a node that asks itself as serving; keep the word in the row
+// or in the own database; let the older snapshot ask again.
+func TestANodeWhoseRowsWereMovedAsideGoesOnBesideTheOthers(t *testing.T) {
+	t.Parallel()
+	stream, tracker := worklet.Domain{}.Stream().Name, worklet.Domain{}.Name()
+	n := readsPastACopy(t)
+	other := n.aged.Node.ID
+	n.brokerBack(t)
+	n.together(t)
+
+	a, _ := bootNode(t, &n.aged, n.cfg)
+	quietRetention(t, a)
+	waitUntil(t, 20*time.Second, "the other node to admit seats", hydrated(t, a))
+	for i := range 12 {
+		retitle(t, a, fmt.Sprintf("op-on-%d", i), "t-1", "written on by the other node")
+	}
+	a.core.Load().log.publishPositions(t.Context())
+
+	b, back := bootNode(t, &n.node, n.cfg)
+	runner := b.core.Load().log.Domain(tracker).runner
+	waitUntil(t, 20*time.Second, "the node to find another record at its checkpoint", func() bool {
+		b.core.Load().log.publishPositions(t.Context())
+		return errors.Is(runner.StreamIdentity(), statelog.ErrLogDiverged)
+	})
+	view, err := b.ReanchorStatus(t.Context(), stream)
+	if err != nil || !strings.Contains(view.Discarding, statelog.MoveAside) || !strings.Contains(view.Discarding, statelog.AsksOnce) {
+		t.Fatalf("the status says %q (%v), want how its rows are given up and that it then asks", view.Discarding, err)
+	}
+	stopNode(b, back)
+
+	n.drops(t, false)
+	a.core.Load().log.publishPositions(t.Context())
+	b, back = bootNode(t, &n.node, n.cfg)
+	quietRetention(t, b)
+	for _, running := range b.core.Load().log.running() {
+		if running.runner.LostRead() != nil {
+			answersBeside(t, b, other, running.spec.Name)
+		}
+	}
+	servesEveryLog(t, "the node", b)
+	servesEveryLog(t, "the other node", a)
+	retitle(t, b, "op-beside", "t-1", "written by the node that was asked")
+	waitApplied(t, a.core.Load().log.Domain(tracker))
+	if title := taskState(t, a, "t-1").title; title != "written by the node that was asked" {
+		t.Fatalf("the other node reads %q, want what this one wrote", title)
+	}
+	for on, gen := range generations(a) {
+		if gen != 0 {
+			t.Errorf("the other node stands at generation %d of %s, want the one it was in", gen, on)
+		}
+	}
+	stopNode(b, back)
+
+	// THE NODE'S OWN SNAPSHOT STILL NAMES THE RECORD, and it was given up for good.
+	n.manifests(t)
+	b, _ = bootNode(t, &n.node, n.cfg)
+	asksNothing(t, b)
+	servesEveryLog(t, "the node, started again,", b)
+}
+
+// ONE NODE CHOSEN FOR A WHOLE RESTORE stays the one that goes on: the other takes its snapshot, asks about a log that the
+// chosen one had nothing to re-anchor on, and one answer there leaves the chosen one serving.
+//
+// Mutations: open the next generation all the same; refuse because another log was re-anchored elsewhere; go on where the
+// node's own database didn't take the answer.
+func TestOneNodeChosenForARestoreIsNeverStoppedByTheOther(t *testing.T) {
+	t.Parallel()
+	identity := iamdomain.Domain{}.Stream().Name
+	n, a, chosen := oneChosen(t)
+	s, offered := a.core.Load().log, snapshotOf(t, a, n.aged.Node.ID)
+
+	n.drops(t, false)
+	b, _ := bootNodeWith(t, &n.node, n.cfg, offered)
+	quietRetention(t, b)
+	takesTheRowsOf(t, b, a)
+	failsToAnswer(t, b, identity)
+	answersBeside(t, b, n.aged.Node.ID, identity)
+	servesEveryLog(t, "the node", b)
+	servesEveryLog(t, "the chosen node, afterwards,", a)
+	writesIdentity(t, b, "written-beside")
+	s.publishPositions(t.Context())
+	if now := generations(a); !maps.Equal(now, chosen) {
+		t.Fatalf("the chosen node stands at %v, want %v as before", now, chosen)
+	}
+}
+
+// AN EVICTION GAVE THE NODE'S ROWS UP, so what they had read is given up with them: it takes the chosen node's snapshot
+// over them, is taken back, and asks nothing, not after another start either. The snapshot is from before the eviction, so
+// at first the log alone says it.
+//
+// Mutations: ask all the same; judge by the rows' word alone; keep the word in the own database.
+func TestANodeThatWasEvictedComesBackAndAsksNothing(t *testing.T) {
+	t.Parallel()
+	identity := iamdomain.Domain{}.Stream().Name
+	n, a, chosen := oneChosen(t)
+	read := time.Now() // all that either node had read is older
+	offered := snapshotOf(t, a, n.aged.Node.ID)
+	waitUntil(t, 2*statelog.EvictionRoom, "the eviction to be later than what the node had read by more than a clock goes back",
+		func() bool { return time.Since(read) > statelog.EvictionRoom })
+	res, err := a.core.Load().gate.Evict(t.Context(), GateRequest{Node: n.node.Node.ID, Force: true,
+		OpID: statelog.NewOpID(time.Now(), "evict"), By: gateOperator})
+	if err != nil || !res.Complete() {
+		t.Fatalf("the eviction = %+v (%v), want every log to hold it", res, err)
+	}
+
+	b, back := bootNodeWith(t, &n.node, n.cfg, offered)
+	quietRetention(t, b)
+	takesTheRowsOf(t, b, a)
+	asksNothing(t, b)
+	known, err := statelog.ReadTo(t.Context(), b.core.Load().log.db)
+	if err != nil || known[identity].GivenUp.Seq == 0 {
+		t.Fatalf("its own database says %+v of the identity log (%v), want what was given up", known[identity], err)
+	}
+	if res, err := a.core.Load().gate.Readmit(t.Context(), GateRequest{Node: n.node.Node.ID,
+		OpID: statelog.NewOpID(time.Now(), "back"), By: gateOperator}); err != nil || !res.Complete() {
+		t.Fatalf("the readmission = %+v (%v), want every log to hold it", res, err)
+	}
+	servesEveryLog(t, "the node, taken back,", b)
+	servesEveryLog(t, "the chosen node", a)
+	if now := generations(a); !maps.Equal(now, chosen) {
+		t.Fatalf("the chosen node stands at %v, want %v as before", now, chosen)
+	}
+	stopNode(b, back)
+	b, _ = bootNode(t, &n.node, n.cfg)
+	asksNothing(t, b)
+	servesEveryLog(t, "the node, started again,", b)
+}
+
+// WHAT A NODE READ AFTER IT WAS EVICTED NOBODY GAVE UP: it was taken back since, or read on as an evicted node does. So it
+// asks about that, and about what nobody can name.
+//
+// Mutations: take any eviction for the decision; take another node's.
+func TestAnEvictionGivesUpOnlyWhatWasReadBeforeIt(t *testing.T) {
+	t.Parallel()
+	n := beforeACopy(t)
+	e, _ := bootNode(t, &n.node, n.cfg)
+	s, tracker := e.core.Load().log, e.core.Load().log.Domain(worklet.Domain{}.Name())
+	gives := func(lost statelog.LostRead) bool {
+		t.Helper()
+		gone, err := s.gaveUpByEviction(t.Context(), tracker.domain, tracker.log, &lost)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return gone
+	}
+	before := statelog.LostRead{Read: statelog.HeldRecord{Seq: 9, StoredAt: time.Now().Add(-time.Hour)}}
+	after := statelog.LostRead{Read: statelog.HeldRecord{Seq: 9, StoredAt: time.Now().Add(time.Hour)}}
+	appendEviction(t, tracker, "op-evict-other", "node-other")
+	if waitApplied(t, tracker); gives(before) {
+		t.Fatal("another node's eviction gives up what this one had read")
+	}
+	appendEviction(t, tracker, "op-evict", n.node.Node.ID)
+	waitApplied(t, tracker)
+	appendReadmission(t, tracker, "op-back", n.node.Node.ID)
+	waitApplied(t, tracker)
+	if !gives(before) || gives(after) || gives(statelog.LostRead{Unread: "unexpected end"}) || gives(statelog.LostRead{}) {
+		t.Fatalf("it gives up what was read before: %v, after: %v, what can't be named: %v and %v; want the first alone",
+			gives(before), gives(after), gives(statelog.LostRead{Unread: "unexpected end"}), gives(statelog.LostRead{}))
+	}
+}
+
+// A HEALTHY NODE THAT IS ONLY STOPPED IS STARTED FIRST: opened past it, a new generation would keep it from its own log
+// once it is back. The verb names it, and beside it once it runs opens nothing.
+//
+// Mutation: open the generation where nobody runs who serves the log.
+func TestAHealthyNodeThatIsStoppedIsStartedFirst(t *testing.T) {
+	t.Parallel()
+	stream := worklet.Domain{}.Stream().Name
+	n := readsPastACopy(t)
+	other := n.aged.Node.ID
+	n.brokerBack(t)
+	n.together(t)
+	a, back := bootNode(t, &n.aged, n.cfg)
+	servesEveryLog(t, "the other node", a)
+	stood := generations(a)
+	stopNode(a, back)
+
+	n.drops(t, false)
+	b, _ := bootNode(t, &n.node, n.cfg)
+	quietRetention(t, b)
+	view, err := b.ReanchorStatus(t.Context(), stream)
+	if err != nil || view.Case != statelog.ReanchorLost || !strings.Contains(view.ReadElsewhere, other) {
+		t.Fatalf("the status says %+v (%v), want case %s and %s named", view, err, statelog.ReanchorLost, other)
+	}
+	_, err = b.Reanchor(t.Context(), ReanchorRequest{Stream: stream, By: reanchorOperator, Discard: true,
+		Confirm: statelog.ConfirmationOf(view.CreatedAt)})
+	if said, _ := statelog.Tell(err); !errors.Is(err, statelog.ErrReanchorRefused) || !strings.Contains(said, other+"\" isn't running") {
+		t.Fatalf("with the flag it says %q (%v), want %s started first", said, err, other)
+	}
+
+	a, _ = bootNode(t, &n.aged, n.cfg)
+	quietRetention(t, a)
+	servesEveryLog(t, "the other node, back,", a)
+	for _, running := range b.core.Load().log.running() {
+		if running.runner.LostRead() != nil {
+			b.core.Load().log.publishPositions(t.Context())
+			answersBeside(t, b, other, running.spec.Name)
+		}
+	}
+	servesEveryLog(t, "the node", b)
+	servesEveryLog(t, "the other node, afterwards,", a)
+	if now := generations(a); !maps.Equal(now, stood) {
+		t.Fatalf("the other node stands at %v, want %v as before it stopped", now, stood)
+	}
+}
+
+// A DATA NODE THAT WAS AWAY SINCE BEFORE THE RESTORE comes back once the others went on in the generation that was open. It
+// refuses its rows, and while they stand the nodes that serve the log write nothing there and say why. With its rows moved
+// aside they write again, and it asks once like any other.
+//
+// Mutations: serve from its rows by their sequence alone; write past them; leave the way out of the alarm.
+func TestANodeFromBeforeTheRestoreStopsTheWritesUntilItsRowsAreMovedAside(t *testing.T) {
+	t.Parallel()
+	stream, tracker := worklet.Domain{}.Stream().Name, worklet.Domain{}.Name()
+	n := readsPastACopy(t)
+	away := *n
+	away.node.Node.ID, away.node.Store.Path = "node-away", filepath.Join(t.TempDir(), "away", "crewlet.db")
+	if err := os.CopyFS(filepath.Dir(away.node.Store.Path), os.DirFS(filepath.Dir(n.node.Store.Path))); err != nil {
+		t.Fatal(err)
+	}
+	n.brokerBack(t)
+	n.together(t)
+	away.node.Stream, away.node.Coordination = n.node.Stream, n.node.Coordination
+
+	a, _ := bootNode(t, &n.aged, n.cfg)
+	quietRetention(t, a)
+	servesEveryLog(t, "the other node", a)
+	n.drops(t, false)
+	b, _ := bootNode(t, &n.node, n.cfg)
+	quietRetention(t, b)
+	for _, running := range b.core.Load().log.running() {
+		if running.runner.LostRead() != nil {
+			answersBeside(t, b, n.aged.Node.ID, running.spec.Name)
+		}
+	}
+	servesEveryLog(t, "the node that answered", b)
+
+	c, back := bootNode(t, &away.node, n.cfg)
+	quietRetention(t, c)
+	if why := answersNothing(t, c); why[stream] == "" || c.StateLogHydrated(t.Context()) {
+		t.Fatalf("the node that was away refuses %v, want the tracker's log, whose history isn't its rows'", why)
+	}
+	for _, e := range []*Engine{a, b} {
+		runner := e.core.Load().log.Domain(tracker).runner
+		waitUntil(t, 20*time.Second, "a node that serves the log to see those rows", func() bool {
+			e.core.Load().log.publishPositions(t.Context())
+			return errors.Is(runner.Truncated(), statelog.ErrLogTruncated)
+		})
+		title := "refused"
+		_, err := e.native.Load().writer.UpdateTask(t.Context(), "op-refused-"+e.core.Load().log.nodeID, "t-1", "ENG",
+			worklet.NoIfMatch, worklet.TaskPatch{Title: &title}, worklet.ChangeFields, nil)
+		requireTruncatedRefusal(t, err, away.node.Node.ID)
+		past, stands := runner.Rewound(time.Now().Add(2 * statelog.StallGrace))
+		fired := statelog.Evaluate(statelog.Reading{Rewound: &past})
+		if !stands || len(fired) != 1 || fired[0].Kind != statelog.KindLogTruncated ||
+			!strings.Contains(fired[0].Detail, away.node.Node.ID) || !strings.Contains(fired[0].Remedy, statelog.MoveAside) ||
+			!strings.Contains(fired[0].Remedy, "`crewlet retention evict`") {
+			t.Fatalf("it raises %+v (%v), want log_truncated with that node and both ways", fired, stands)
+		}
+	}
+	stopNode(c, back)
+
+	away.drops(t, false)
+	c, _ = bootNode(t, &away.node, n.cfg)
+	quietRetention(t, c)
+	lost := c.core.Load().log.Domain(tracker).runner.LostRead()
+	if lost == nil || !slices.Equal(lost.ServedBy, []string{n.aged.Node.ID, n.node.Node.ID}) {
+		t.Fatalf("with its rows moved aside it asks %+v, want one question that names both others", lost)
+	}
+	for i, e := range []*Engine{a, b} {
+		runner := e.core.Load().log.Domain(tracker).runner
+		waitUntil(t, 20*time.Second, "a node that serves the log to write again", func() bool {
+			c.core.Load().log.publishPositions(t.Context())
+			e.core.Load().log.publishPositions(t.Context())
+			return runner.Truncated() == nil
+		})
+		retitle(t, e, fmt.Sprintf("op-again-%d", i), "t-1", "written again")
+	}
+	if now := generations(a)[stream]; now != 0 {
+		t.Fatalf("the tracker's log stands at generation %d, want the one it was in", now)
+	}
+}
+
+// takesTheRowsOf waits until b stands where a does, by a's snapshot.
+func takesTheRowsOf(t *testing.T, b, a *Engine) {
+	t.Helper()
+	s, bs, want := a.core.Load().log, b.core.Load().log, generations(a)
+	waitUntil(t, 60*time.Second, "the node to take the chosen one's rows", func() bool {
+		bs.rejoinMu.Lock()
+		bs.rejoinAfter = time.Time{} // it asks the fleet at each beat
+		bs.rejoinMu.Unlock()
+		s.publishPositions(t.Context())
+		bs.publishPositions(t.Context())
+		return maps.Equal(generations(b), want)
+	})
+}
+
+// oneChosen stages a restore under two nodes: a, which goes on, had read the tracker past the copy and re-anchored it, and
+// nothing past it of the identity log, of which the other had. It answers where a stands on each log too.
+func oneChosen(t *testing.T) (*lostRead, *Engine, map[string]uint32) {
+	t.Helper()
+	identity := iamdomain.Domain{}.Stream().Name
+	n := beforeACopy(t)
+	e, back := bootNode(t, &n.node, n.cfg)
+	waitUntil(t, 20*time.Second, "the node to admit seats", hydrated(t, e))
+	retitle(t, e, "op-both", "t-1", "both read this")
+	stopNode(e, back)
+	n.aged.Stream = n.node.Stream
+	a, back := bootNode(t, &n.aged, n.cfg)
+	waitUntil(t, 20*time.Second, "the other node to admit seats", hydrated(t, a))
+	waitApplied(t, a.core.Load().log.Domain(worklet.Domain{}.Name()))
+	stopNode(a, back)
+	n.readsOn(t, "only-one-read-this")
+	n.brokerBack(t)
+	n.together(t)
+
+	a, _ = bootNode(t, &n.aged, n.cfg)
+	quietRetention(t, a)
+	s := a.core.Load().log
+	waitUntil(t, 20*time.Second, "the chosen node to find its tracker past the log", func() bool {
+		s.publishPositions(t.Context())
+		return s.Domain(worklet.Domain{}.Name()).runner.StreamIdentity() != nil
+	})
+	reanchorWhatItIsAheadOn(t, a)
+	servesEveryLog(t, "the chosen node", a)
+	chosen := generations(a)
+	if chosen[identity] != 0 || chosen[worklet.Domain{}.Stream().Name] == 0 {
+		t.Fatalf("the chosen node stands at %v, want the tracker re-anchored and not the identity log", chosen)
+	}
+	return n, a, chosen
+}
+
+// ONLY A NODE THAT RUNS AS THE ANSWER IS GIVEN, AND SAYS THAT IT ASKS NOTHING, is evidence that a log is served: a row from
+// before it stopped still names a place on the log, and an older build's row says nothing of what it asks.
+//
+// Mutations: take the row's age alone, or the presence alone; take a row that doesn't say for one that asks nothing.
+func TestARowIsEvidenceOnlyOfANodeThatRunsAndSaysSo(t *testing.T) {
+	t.Parallel()
+	now := time.Date(2026, 10, 9, 12, 0, 0, 0, time.UTC)
+	at := coord.StoreNowOn[coord.InPositions](now)
+	stored := func(age time.Duration) coord.Stored[coord.InPositions] {
+		return coord.StoredOn[coord.InPositions](now.Add(-age))
+	}
+	for name, c := range map[string]struct {
+		took   coord.Stored[coord.InPositions]
+		live   []statelog.Presence
+		asks   *bool
+		runs   bool
+		asksNo bool
+	}{
+		"it runs and asks nothing":    {stored(time.Second), []statelog.Presence{{NodeID: "node-b"}}, new(false), true, true},
+		"it runs and asks":            {stored(time.Second), []statelog.Presence{{NodeID: "node-b"}}, new(true), true, false},
+		"it runs and doesn't say":     {stored(time.Second), []statelog.Presence{{NodeID: "node-b"}}, nil, true, false},
+		"its row is from before":      {stored(donorRowFresh), []statelog.Presence{{NodeID: "node-b"}}, new(false), false, true},
+		"it gave its presence up":     {stored(time.Second), []statelog.Presence{{NodeID: "node-c"}}, new(false), false, true},
+		"nobody knows when it was so": {coord.Stored[coord.InPositions]{}, []statelog.Presence{{NodeID: "node-b"}}, new(false), false, true},
+	} {
+		rows := []coord.NodePositions{{NodeID: "node-b", StoredAt: c.took, Domains: map[string]coord.DomainPosition{
+			"tracker": {Seq: 5, StreamCreatedAt: now, CheckpointStoredAt: now, Asks: c.asks}}}}
+		peers := standingPeers(rows, "tracker", "node-a", now,
+			func(row coord.NodePositions) bool { return runsNow(row, at, c.live) }, nil)
+		if len(peers) != 1 || peers[0].Runs != c.runs || peers[0].AsksNothing != c.asksNo {
+			t.Errorf("%s: %+v, want runs %v and asks nothing %v", name, peers, c.runs, c.asksNo)
+		}
+	}
+}

@@ -100,7 +100,12 @@ func (in ReanchorInputs) ReadElsewhere() error { return in.withReadElsewhere(nil
 
 // withReadElsewhere is refusal, which may be nil and which the force flag accepts, and [ReanchorInputs.ReadElsewhere]:
 // ONE FLAG ACCEPTS BOTH, so one refusal says both.
+//
+// AND WHO IS AWAY ([ReanchorInputs.awayFirst]), whom it accepts going past as well.
 func (in ReanchorInputs) withReadElsewhere(refusal error) error {
+	if away := in.awayFirst(); away != "" {
+		refusal = joined(refusal, away)
+	}
 	peers := in.readFurther(false)
 	if len(peers) == 0 {
 		return refusal
@@ -114,12 +119,16 @@ func (in ReanchorInputs) withReadElsewhere(refusal error) error {
 	if parted {
 		lacks = "The log doesn't hold that, and this node's rows went through another record there"
 	}
-	return joined(refusal, fmt.Sprintf("%s. %s: they reach %d in generation %d. A reanchor here ends the asking on %s "+
-		"unanswered, and the snapshot there is then replaced by one of this node's rows. So look there FIRST: "+
+	ends := fmt.Sprintf(" A reanchor here ends the asking on %s unanswered, and the snapshot there is then replaced by one "+
+		"of this node's rows.", words.And(nodes))
+	if in.served() {
+		ends = "" // it opens nothing, so each goes on asking for itself
+	}
+	return joined(refusal, fmt.Sprintf("%s. %s: they reach %d in generation %d.%s So look there FIRST: "+
 		"`crewlet retention reanchor -stream %s` on %s says what can be put back. If that reaches further than this node's "+
 		"rows, put it back and re-anchor there instead. To give up what only %s had read, evict it on a node this log takes "+
 		"an eviction from (`crewlet retention evict <node> -confirm <node>`) and re-run. If no such node is left, re-run "+
-		"with the force flag", saidOfPeers(in.Stream, peers), lacks, in.reach(), in.Generation, words.And(nodes), in.Stream,
+		"with the force flag", saidOfPeers(in.Stream, peers), lacks, in.reach(), in.Generation, ends, in.Stream,
 		words.And(nodes), words.And(nodes)))
 }
 
@@ -133,6 +142,10 @@ func (in ReanchorInputs) lostAsWell() string {
 	nodes := make([]string, len(peers))
 	for i, p := range peers {
 		nodes[i] = p.Node
+	}
+	if in.served() {
+		return fmt.Sprintf(" %s. So look on %s FIRST (`crewlet retention reanchor -stream %s`), which can put back more.",
+			saidOfPeers(in.Stream, peers), words.And(nodes), in.Stream)
 	}
 	return fmt.Sprintf(" %s. That is given up here too, and a reanchor here replaces the snapshot there. So look on %s "+
 		"FIRST (`crewlet retention reanchor -stream %s`), and re-anchor on the node that can put back the most.",

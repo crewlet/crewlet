@@ -1276,7 +1276,9 @@ func (n *fleetNode) inputs(ctx context.Context) (statelog.ReanchorInputs, error)
 	var peers []statelog.PeerStanding
 	for _, id := range slices.Sorted(maps.Keys(w.register)) {
 		if at := w.register[id]; id != n.id && !evicted[id] {
-			peers = append(peers, statelog.PeerStanding{Live: sameLog(at.created, created),
+			// No node of this model says that it asks nothing, so none is evidence that a generation isn't needed.
+			peers = append(peers, statelog.PeerStanding{Live: sameLog(at.created, created), Created: created, Stood: at.stood,
+				Runs:    w.runs == nil || w.runs[id],
 				GivenUp: statelog.GivenUp{Node: id, Generation: at.gen, Seq: at.seq, StoredAt: at.stored}})
 		}
 	}

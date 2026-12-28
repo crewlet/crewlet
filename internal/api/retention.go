@@ -563,6 +563,10 @@ func (a *App) serveReanchor(w http.ResponseWriter, r *http.Request) {
 	if plan.ReadBefore != nil {
 		answer["read_before"] = plan.ReadBefore
 	}
+	if len(plan.ServedBy) > 0 {
+		// NO GENERATION WAS OPENED, for these nodes serve the log as it is.
+		answer["served_by"] = plan.ServedBy
+	}
 	if len(plan.Evicted) > 0 {
 		// WHO STAYS OUT of the generation it goes on in, which its own rows didn't say.
 		answer["evicted"] = plan.Evicted

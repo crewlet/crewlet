@@ -149,6 +149,15 @@ func (e *Engine) Reanchor(ctx context.Context, req ReanchorRequest) (statelog.Re
 	if err != nil {
 		return statelog.ReanchorPlan{}, err
 	}
+	if plan.Case == statelog.ReanchorServed {
+		// NOTHING MOVED, so its applier goes on as it stood, and it serves from here on.
+		if err = s.takesReadBack(ctx, running, plan.ReadBefore); err != nil {
+			return statelog.ReanchorPlan{}, err
+		}
+		s.publishPositions(ctx)
+		s.nudgeSnapshot()
+		return plan, nil
+	}
 	completed = true
 	// THE FLEET IS TOLD AT ONCE: every peer left in the old generation adopts
 	// a snapshot from the new one ([passedByAReanchor]), learning of it from
@@ -662,7 +671,12 @@ func (e *Engine) reanchorFacts(ctx context.Context, running *runningLog, by time
 			in.Abandon(gen)
 		}
 	}
-	if err = in.Weigh(ctx, running.log, standingPeers(rows, domain, self, in.StreamCreatedAt, evicted), openers,
+	runs, err := c.log.runNow(ctx)
+	if err != nil {
+		return statelog.ReanchorInputs{}, reanchorUnread(err, "which of the other nodes run couldn't be read, and where one "+
+			"serves %s no generation is opened", stream)
+	}
+	if err = in.Weigh(ctx, running.log, standingPeers(rows, domain, self, in.StreamCreatedAt, runs, evicted), openers,
 		evicted); err != nil {
 		return statelog.ReanchorInputs{}, reanchorUnread(err, "whether the other nodes follow %s couldn't be read, "+
 			"and only one that does has a snapshot to give", stream)
@@ -690,20 +704,45 @@ func ownRow(ctx context.Context, fleet coord.PositionRegister, rows []coord.Node
 	return coord.NodePositions{}, nil
 }
 
-// standingPeers is where the register has every peer of self's in domain that counts.
+// standingPeers is where the register has every peer of self's in domain that counts, and which of them run ([stateLog.runNow]).
 func standingPeers(rows []coord.NodePositions, domain, self string, created time.Time,
-	evicted map[string]bool) (peers []statelog.PeerStanding) {
+	runs func(coord.NodePositions) bool, evicted map[string]bool) (peers []statelog.PeerStanding) {
 
 	for _, row := range rows {
-		at, runs := row.Domains[domain]
-		if !runs || row.NodeID == self || evicted[row.NodeID] {
+		at, holds := row.Domains[domain]
+		if !holds || row.NodeID == self || evicted[row.NodeID] {
 			continue
 		}
 		at = at.Judged()
-		peers = append(peers, statelog.PeerStanding{Live: sameStream(at.StreamCreatedAt, created),
+		peers = append(peers, statelog.PeerStanding{Live: sameStream(at.StreamCreatedAt, created), Created: created,
+			Runs: runs(row), AsksNothing: at.Asks != nil && !*at.Asks, Diverged: at.LogDiverged, Stood: at.Stood,
 			GivenUp: statelog.GivenUp{Node: row.NodeID, Generation: at.Generation, Seq: at.Seq, StoredAt: at.CheckpointStoredAt}})
 	}
 	return peers
+}
+
+// runNow is which of the nodes that the register has a row of run as this is asked ([runsNow]).
+func (s *stateLog) runNow(ctx context.Context) (func(coord.NodePositions) bool, error) {
+	if s.live == nil {
+		return func(coord.NodePositions) bool { return false }, nil
+	}
+	live, err := s.live(ctx)
+	if err != nil {
+		return nil, err
+	}
+	now, err := coord.ReadStoreNow[coord.InPositions](ctx, s.fleet)
+	if err != nil {
+		return nil, err
+	}
+	return func(row coord.NodePositions) bool { return runsNow(row, now, live) }, nil
+}
+
+// runsNow is whether row's node runs at now: it holds its presence, and the store took the row too lately for the node to
+// have stopped since ([donorRowFresh]). BOTH: a row outlives its node by weeks, and one that only just came back stands
+// where its last row has it only once it says so again.
+func runsNow(row coord.NodePositions, now coord.StoreNow[coord.InPositions], live []statelog.Presence) bool {
+	return !now.IsZero() && !row.StoredAt.IsZero() && !row.StoredAt.StoodFor(now, donorRowFresh) &&
+		slices.ContainsFunc(live, func(p statelog.Presence) bool { return p.NodeID == row.NodeID })
 }
 
 // weighEvictions fills in who the reanchor goes past because an eviction lets it, and which

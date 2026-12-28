@@ -1190,7 +1190,7 @@ func (r *Runner) sayUntold(ctx context.Context, at Position) {
 			"restored from an older copy while this node was away, its rows may lack records that were "+
 			"written and trimmed since. It goes on. If another data node was up throughout, take its "+
 			"snapshot to be sure: stop this node, "+MoveAside+" and start it again, which gives up what "+
-			"only its rows hold")
+			"only its rows hold. "+AsksOnce)
 }
 
 // CheckpointDiverged reports whether log is, at checkpoint cp, ANOTHER history than

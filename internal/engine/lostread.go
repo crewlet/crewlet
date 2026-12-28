@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -26,7 +27,11 @@ func (s *stateLog) readKnown(ctx context.Context) error {
 		return err
 	}
 	for _, domain := range registeredDomains() {
-		if at, name := readTo[domain.Stream().Name].Stood, domain.Name(); at.Seq > 0 {
+		own, name := readTo[domain.Stream().Name], domain.Name()
+		if statelog.ReadGivenUp(own.GivenUp, s.stood[name]) {
+			s.stood[name] = own.Stood // the row is from before that
+		}
+		if at := own.Stood; at.Seq > 0 {
 			// The row lies in the broker, which may have come back older than this database.
 			s.stood[name] = statelog.StoodSince(s.stood[name], at, at.StreamCreatedAt)
 		}
@@ -58,12 +63,12 @@ func (s *stateLog) setOwnRead(stream string, known statelog.KnownRead) {
 func (s *stateLog) knownReads(domain statelog.Domain) []statelog.KnownRead {
 	name, stream := domain.Name(), domain.Stream().Name
 	s.knowing.Lock()
-	own, before := s.readTo[stream], s.stoodBefore[name]
+	own, before, kept := s.readTo[stream], s.stoodBefore[name], s.readKept
 	s.knowing.Unlock()
 	own.By = statelog.WitnessNode
 	known := []statelog.KnownRead{own, {By: statelog.WitnessRegister, Stood: before}}
 	for _, snapshot := range snapshotReads(s.snapshotDir, domain) {
-		if snapshot.Unread == nil || !s.readKept {
+		if snapshot.Unread == nil || !kept {
 			known = append(known, snapshot)
 		}
 	}
@@ -79,9 +84,18 @@ func (s *stateLog) keptRead(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
-		s.readKept = s.readKept || cp.At.Seq > 0 || s.ownRead(domain.Stream().Name).Stood.Seq > 0
+		if cp.At.Seq > 0 || s.ownRead(domain.Stream().Name).Stood.Seq > 0 {
+			s.keepsRead()
+		}
 	}
 	return nil
+}
+
+// keepsRead sets [stateLog.readKept].
+func (s *stateLog) keepsRead() {
+	s.knowing.Lock()
+	defer s.knowing.Unlock()
+	s.readKept = true
 }
 
 // furthestRead is how far this node had read domain's log, created at live, by row, which is what its row in the
@@ -152,12 +166,33 @@ func (s *stateLog) judgeRead(ctx context.Context, domain statelog.Domain, runner
 	}
 	lost, err := statelog.JudgeRead(ctx, s.estate().Reader(), on, stream, stats.CreatedAt.UTC(), stats.FirstSeq,
 		stats.LastSeq, known...)
+	if err == nil && lost != nil {
+		// A TRIM MAY HAVE TAKEN THE RECORD IN BETWEEN, which is not lost by that, and a question that is open stays.
+		if stats, err = on.Stats(ctx); err == nil {
+			lost, err = statelog.JudgeRead(ctx, s.estate().Reader(), on, stream, stats.CreatedAt.UTC(), stats.FirstSeq,
+				stats.LastSeq, known...)
+		}
+	}
 	if err != nil {
 		return err
+	}
+	if lost != nil {
+		if gone, evictErr := s.gaveUpByEviction(ctx, domain, on, lost); evictErr != nil {
+			return evictErr
+		} else if gone {
+			return s.goesOnWithout(ctx, domain, runner, &lost.Read, "this node was evicted after it had read that, which "+
+				"gives its rows up, so it asks nothing and serves the log as its rows have it now")
+		}
 	}
 	had := runner.LostRead()
 	if had != nil && lost != nil && lost.Read == had.Read {
 		lost.By = had.By // since it asked, its own database says it too
+	}
+	if lost != nil && s.fleet != nil {
+		// ONLY FOR THE QUESTION'S WORDS: unread, it says nothing of them, and the next beat asks again.
+		if served, readErr := s.servedElsewhere(ctx, domain, runner, on, stats); readErr == nil {
+			lost.ServedBy = served
+		}
 	}
 	if lost != nil && (had == nil || had.Unread != lost.Unread) {
 		// THE NODE REMEMBERS THAT IT ASKED, whichever witness spoke: a snapshot can be removed.
@@ -181,9 +216,31 @@ func (s *stateLog) judgeRead(ctx context.Context, domain statelog.Domain, runner
 	return nil
 }
 
+// servedElsewhere is which other nodes that count serve domain's log, on, as it is in the generation runner's rows are at
+// ([statelog.ServedBy]).
+func (s *stateLog) servedElsewhere(ctx context.Context, domain statelog.Domain, runner *statelog.Runner,
+	on *jetstream.DomainLog, stats jetstream.LogStats) ([]string, error) {
+
+	rows, err := s.fleet.Positions(ctx)
+	if err != nil {
+		return nil, err
+	}
+	runs, err := s.runNow(ctx)
+	if err != nil {
+		return nil, err
+	}
+	nodes, err := statelog.ServedBy(ctx, on, stats.FirstSeq, runner.Stance().At.Generation,
+		standingPeers(rows, domain.Name(), s.nodeID, stats.CreatedAt.UTC(), runs, nil))
+	return slices.DeleteFunc(nodes, func(node string) bool {
+		gone, readErr := runner.Evicted(ctx, node)
+		err = errors.Join(err, readErr)
+		return gone
+	}), err
+}
+
 // remembersAsking writes what lost says in this node's own database, before the question is open.
 func (s *stateLog) remembersAsking(ctx context.Context, domain, stream string, lost *statelog.LostRead) error {
-	own := statelog.KnownRead{By: statelog.WitnessNode}
+	own := statelog.KnownRead{By: statelog.WitnessNode, GivenUp: s.ownRead(stream).GivenUp}
 	if lost.Unread != "" {
 		own.Unread = errors.New(lost.Unread)
 	} else {
@@ -198,6 +255,110 @@ func (s *stateLog) remembersAsking(ctx context.Context, domain, stream string, l
 	}
 	s.setOwnRead(stream, own)
 	return nil
+}
+
+// gaveUpByEviction is whether somebody evicted this node from domain's log, on, after it had read what lost names: that
+// gives its rows up, and so what they had read ([stateLog.evictedForGood]). ALSO ONCE IT IS READMITTED, since it comes
+// back with another node's rows.
+//
+// BY THE BROKER'S INSTANTS, which grow along one log ([statelog.LostRead.GivenUpBy]). So an eviction that is here and
+// later than a record that isn't was written after the log lost that. What the node read after an eviction nobody gave up.
+func (s *stateLog) gaveUpByEviction(ctx context.Context, domain statelog.Domain, on *jetstream.DomainLog,
+	lost *statelog.LostRead) (bool, error) {
+
+	lister, lists := domain.(evictionLister)
+	if !lists {
+		return false, nil
+	}
+	verifier, err := s.verifierFor(domain)
+	if err != nil {
+		return false, err
+	}
+	standings, err := statelog.NewStandings(ctx, domain, domain.Stream(), statelog.StandingOf(on, verifier), s.estate().Reader())
+	if err != nil {
+		return false, err
+	}
+	at, err := standings.EvictedAt(ctx, s.nodeID)
+	if err != nil {
+		return false, err
+	}
+	rows, err := lister.Evictions(ctx, s.estate().Reader())
+	if err != nil {
+		return false, err
+	}
+	for _, row := range rows {
+		if row.NodeID == s.nodeID && row.At.After(at) {
+			at = row.At
+		}
+	}
+	return lost.GivenUpBy(at), nil
+}
+
+// takesReadBack ends the question of what this node had read of running's log, in the generation that is open, once an
+// operator gave gone up, nil where nobody could say what it is.
+func (s *stateLog) takesReadBack(ctx context.Context, running *runningLog, gone *statelog.HeldRecord) error {
+	s.publishing.Lock()
+	defer s.publishing.Unlock()
+	return s.goesOnWithout(ctx, running.domain, running.runner, gone, "another node serves this log as it is, so what this "+
+		"node had read and neither its rows nor the log hold is given up, and it serves the log again in the generation "+
+		"that was open")
+}
+
+// goesOnWithout sets this node's word on domain's log to what its rows hold: gone is given up, and why says by what. ITS
+// OWN DATABASE FIRST, since nothing on the log says so: a node that dies before that asks again, and after it no witness
+// does ([statelog.KnownRead.GivenUp]).
+func (s *stateLog) goesOnWithout(ctx context.Context, domain statelog.Domain, runner *statelog.Runner,
+	gone *statelog.HeldRecord, why string) error {
+
+	name, stream := domain.Name(), domain.Stream().Name
+	stance := runner.Stance()
+	now, err := statelog.StoodIn(ctx, s.estate().Reader(), domain)
+	if err != nil {
+		return fmt.Errorf("engine: read how far this node's rows of %s reach: %w. Nothing changed; re-run the reanchor", stream, err)
+	}
+	own := statelog.KnownRead{By: statelog.WitnessNode, Stood: now, GivenUp: s.ownRead(stream).GivenUp}
+	if gone != nil {
+		own.GivenUp = coord.StoodIn{StreamCreatedAt: gone.StreamCreatedAt, Generation: gone.Generation, Seq: gone.Seq,
+			StoredAt: gone.StoredAt}
+	}
+	if own.Stood.Seq == 0 && own.GivenUp.Seq == 0 {
+		err = statelog.ForgetUnread(ctx, s.db, stream)
+	} else {
+		err = statelog.WriteReadTo(ctx, s.db, map[string]statelog.KnownRead{stream: own})
+	}
+	if err != nil {
+		return fmt.Errorf("%w. Nothing changed; re-run the reanchor", err)
+	}
+	s.setOwnRead(stream, own)
+	s.keepsRead()
+	if s.stood != nil {
+		s.stood[name] = now
+	}
+	runner.ObserveRead(stance, nil)
+	read := "unknown"
+	if gone != nil {
+		read = gone.String()
+	}
+	log.WarnContext(ctx, "statelog_read_given_up", "node", s.nodeID, "domain", name, "stream", stream, "read", read,
+		"seq", now.Seq, "generation", stance.At.Generation, "detail", why)
+	return nil
+}
+
+// judgesAdopted asks of each log what this node had read of it, once a running node's rows are another one's: what was
+// given up with the old ones is settled now, and what nobody gave up is asked now, not only after the next start.
+func (s *stateLog) judgesAdopted(ctx context.Context) {
+	s.publishing.Lock()
+	defer s.publishing.Unlock()
+	if s.stood == nil {
+		return // no beat yet: the start asked
+	}
+	for _, running := range s.running() {
+		if err := s.judgeRead(ctx, running.domain, running.runner, running.log, s.knownReads(running.domain)); err != nil && ctx.Err() == nil {
+			log.WarnContext(ctx, "statelog_read_before_unjudged", "node", s.nodeID, "domain", running.domain.Name(),
+				"error", err.Error(), "detail", "whether the rows this node adopted and the log hold what it had read couldn't "+
+					"be read; its next start asks again")
+		}
+	}
 }
 
 // decidedRead takes back that this node asks what it had read of stream, once a reanchor asked about it.
@@ -239,7 +400,7 @@ func (s *stateLog) remembersReads(ctx context.Context, read map[string]coord.Sto
 	moved := map[string]statelog.KnownRead{}
 	for stream, at := range read {
 		if own := s.ownRead(stream); at.Seq > 0 && (own.Asked || !statelog.SameStood(at, own.Stood)) {
-			moved[stream] = statelog.KnownRead{By: statelog.WitnessNode, Stood: at}
+			moved[stream] = statelog.KnownRead{By: statelog.WitnessNode, Stood: at, GivenUp: own.GivenUp}
 		}
 	}
 	if len(moved) == 0 {

@@ -143,6 +143,11 @@ func (in ReanchorInputs) losing(refusal error) error {
 			"follows the log as it is and gives up for good what else this node may have read", in.Stream,
 			in.ReadBy.said(), in.ReadUnread))
 	}
+	if in.served() {
+		return joined(refusal, fmt.Sprintf("by %s this node had read %s up to %s, and neither the log nor the rows it has "+
+			"now hold that. %s.%s Otherwise re-run with the discard flag", cmp.Or(in.ReadBy, WitnessRegister).said(),
+			in.Stream, *in.ReadBefore, takenBack(in.Stream, in.servedBy()), in.lostAsWell()))
+	}
 	which, gone := "this log", fmt.Sprintf("Neither %s nor the rows it has now hold that", in.Stream)
 	if !SameRecord(in.ReadBefore.StreamCreatedAt, in.StreamCreatedAt) {
 		which = "the log that this one was built in place of"

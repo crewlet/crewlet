@@ -297,5 +297,5 @@ func (s *stateLog) sayUndecided(ctx context.Context, need joinNeed, why string) 
 		"unread", need.unread,
 		"detail", "this node needs a peer's snapshot, which replaces its whole database, and its rows hold "+
 			"these records. "+why+statelog.UnreadSaid(need.unread)+". Decide whose rows go on. To keep the peer's, stop this node. Then "+
-			statelog.EvictOrMoveAside+". To keep this node's, stop the peer, evict it, and re-anchor the logs here")
+			statelog.EvictOrMoveAside+". "+statelog.AsksOnce+". To keep this node's, stop the peer, evict it, and re-anchor the logs here")
 }

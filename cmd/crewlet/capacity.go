@@ -949,6 +949,7 @@ func reanchor(ctx context.Context, client *nodeClient, ask reanchorAsk, stdout i
 		Evicted    int                   `json:"void_of_evicted"`
 		NewestVoid *statelog.TailRecord  `json:"newest_void"`
 		ReadBefore *statelog.HeldRecord  `json:"read_before"`
+		ServedBy   []string              `json:"served_by"`
 
 		Refused *statelog.RefusedWrites `json:"refused_behind"`
 
@@ -963,6 +964,16 @@ func reanchor(ctx context.Context, client *nodeClient, ask reanchorAsk, stdout i
 	if err := client.patiently(reanchorRequestTimeout).post(ctx,
 		path, &answer); err != nil {
 		return err
+	}
+	if answer.Case == statelog.ReanchorServed {
+		gone := "What it may have read beyond that, which nobody could say, is given up, as you accepted."
+		if answer.ReadBefore != nil {
+			gone = fmt.Sprintf("It had read up to %s. What neither its rows nor the log hold of that is given up, as you "+
+				"accepted.", *answer.ReadBefore)
+		}
+		fmt.Fprintf(stdout, "This node goes on with %s as %s it now, in generation %d. No generation was opened, and no other "+
+			"node has to do anything. %s\n", answer.Stream, servesLog(answer.ServedBy), answer.Generation, gone)
+		return nil
 	}
 	from := fmt.Sprintf("from its first surviving record, after sequence %d",
 		answer.Cursor)
@@ -1107,6 +1118,14 @@ func reanchorStandings(ctx context.Context, client *nodeClient, stdout io.Writer
 	fmt.Fprintln(stdout)
 }
 
+// servesLog is who serves a log, with the verb.
+func servesLog(nodes []string) string {
+	if len(nodes) == 1 {
+		return nodes[0] + " serves"
+	}
+	return words.And(nodes) + " serve"
+}
+
 // reanchorCaseText is what a reanchor of this case would do, in the words an
 // operator confirms against.
 //
@@ -1144,6 +1163,12 @@ func reanchorCaseText(c statelog.ReanchorCase, cursor uint64, ownCopy bool) stri
 			"that held the rest was replaced. It is followed from THIS NODE'S CHECKPOINT, after sequence %d, and every record "+
 			"it holds is kept. What this node had read past its end is gone for good. %s Every other node adopts a snapshot "+
 			"from this one.", cursor, common)
+	}
+	if c == statelog.ReanchorServed {
+		return fmt.Sprintf("THIS LOG ENDS BEFORE WHAT THIS NODE HAD READ, AND ANOTHER NODE SERVES IT AS IT IS. This node goes "+
+			"on from ITS OWN CHECKPOINT, after sequence %d, beside the others and in the same generation. What this node had "+
+			"read past the log's end is gone for good. Nothing on the log changes, and no other node has to do anything.",
+			cursor)
 	}
 	if c == statelog.ReanchorRepeated {
 		return fmt.Sprintf("This log was RESTORED TO BEFORE THIS NODE'S LAST REANCHOR OF IT, "+

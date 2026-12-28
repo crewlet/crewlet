@@ -7,7 +7,9 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
+	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/words"
 )
 
@@ -22,12 +24,147 @@ type SeenPeer struct {
 type PeerStanding struct {
 	GivenUp
 
-	// Live is whether its rows are of the live log, not of one that was deleted.
-	Live bool
+	// Live is whether its rows are of the live log, created at Created, not of one that was deleted.
+	Live    bool
+	Created time.Time
 
 	// Serves is whether it follows the log, so that it has a snapshot to give, and Evicts whether an
 	// eviction from its rows counts there. Reads is whether that log holds the next record they would read.
 	Serves, Evicts, Reads bool
+
+	// Runs is whether it runs as this is asked, and AsksNothing whether its row says that it asks nothing of what it had
+	// read itself ([LostRead]). BOTH TAKE A WORD FOR IT: a node that says neither is no evidence of anything.
+	Runs, AsksNothing bool
+
+	// Diverged is whether its row says that the log holds another record at its checkpoint, and Stood what it had read.
+	Diverged bool
+	Stood    coord.StoodIn
+
+	// onLog is whether the log holds the very record that its rows end at, by its instant, and all that it had read, and
+	// parted whether it holds another there or none: those rows are from before a restore.
+	onLog, parted bool
+}
+
+// servesAt is whether it serves the log to generation gen: it runs, isn't refused itself, and its rows are the log's own.
+// NEVER BY ITS PLACE ALONE: a row that came back with the log's older copy names an old one, and a log written on grows
+// past the rows of another history.
+func (p PeerStanding) servesAt(gen uint32) bool {
+	return p.Live && p.Runs && p.AsksNothing && !p.Diverged && p.onLog && p.Generation == gen
+}
+
+// reads fills in whether log, which begins at first, holds the record that p's rows end at and so the next one.
+func (p *PeerStanding) reads(ctx context.Context, log LogReader, first uint64) error {
+	p.Reads = Replayable(p.Seq, first)
+	if !p.Reads || p.Seq < max(first, 1) {
+		return nil
+	}
+	held, err := HoldsRecord(ctx, log, p.Seq, p.StoredAt)
+	if p.Reads = held && err == nil; !p.Reads {
+		p.parted = err == nil
+		return err
+	}
+	p.onLog, err = p.readAll(ctx, log, first)
+	return err
+}
+
+// readAll is whether nothing that p had read is gone from both its rows, which end within log, and log.
+func (p PeerStanding) readAll(ctx context.Context, log LogReader, first uint64) (bool, error) {
+	if p.Stood.Seq == 0 {
+		return true, nil
+	}
+	rows := Checkpoint{At: Position{Generation: p.Generation, Seq: p.Seq}, KeyedTo: p.Created, StoredAt: p.StoredAt}
+	reads, err := readAlready(ctx, log, rows, true, p.Stood, p.Created, first, false)
+	if err != nil || reads || !SameRecord(p.Stood.StreamCreatedAt, p.Created) {
+		return reads, err
+	}
+	return HoldsRecord(ctx, log, p.Stood.Seq, p.Stood.StoredAt)
+}
+
+// ServedBy is which of peers, each with where the register has it, serve log as it is, which begins at first, in
+// generation gen: WHAT NEITHER THEY NOR THE LOG HOLD IS LOST TO THEM ALREADY, and they go on without it.
+func ServedBy(ctx context.Context, log LogReader, first uint64, gen uint32, peers []PeerStanding) ([]string, error) {
+	var nodes []string
+	for _, peer := range peers {
+		if !peer.Live {
+			continue
+		}
+		if err := peer.reads(ctx, log, first); err != nil {
+			return nil, err
+		}
+		if peer.servesAt(gen) {
+			nodes = append(nodes, peer.Node)
+		}
+	}
+	slices.Sort(nodes)
+	return nodes, nil
+}
+
+// servedBy is [ServedBy] of these facts, once they are weighed.
+func (in ReanchorInputs) servedBy() (nodes []string) {
+	for _, peer := range in.Peers {
+		if peer.servesAt(in.Generation) {
+			nodes = append(nodes, peer.Node)
+		}
+	}
+	slices.Sort(nodes)
+	return nodes
+}
+
+// away is, where a reanchor from these facts would open a generation over what this node had read, who counts there and
+// isn't running: EACH MAY SERVE THE LOG AS IT IS, and would come back to a log it has to take this node's rows for. Not
+// one that lost the same as this node ([ReanchorInputs.asWell]), nor once the record that opens it is on the log. parted is
+// those whose rows are from before a restore by the register: STARTED ON THEM, one stops the writes of whoever serves.
+func (in ReanchorInputs) away() (nodes, parted []string) {
+	if which, _, err := in.Case(); err != nil || which != ReanchorLost || in.OwnOpened > in.Generation {
+		return nil, nil
+	}
+	for _, peer := range in.Peers {
+		lost := slices.ContainsFunc(in.PeersRead, func(p PeerRead) bool { return p.Node == peer.Node })
+		switch {
+		case !peer.Live || peer.Runs || lost || peer.Seq == 0 || peer.Generation != in.Generation:
+		case peer.parted || peer.Diverged:
+			parted = append(parted, peer.Node)
+		default:
+			nodes = append(nodes, peer.Node)
+		}
+	}
+	slices.Sort(nodes)
+	slices.Sort(parted)
+	return nodes, parted
+}
+
+// awayFirst is the refusal over [ReanchorInputs.away], which the force flag accepts, "" for none.
+func (in ReanchorInputs) awayFirst() string {
+	nodes, parted := in.away()
+	evict := func(nodes []string) string {
+		if len(nodes) > 1 {
+			return "`crewlet retention evict <node> -confirm <node>` for each"
+		}
+		return fmt.Sprintf("`crewlet retention evict %s -confirm %s`", nodes[0], nodes[0])
+	}
+	var said []string
+	if len(nodes) > 0 {
+		have, them, its := "isn't running", "it", "it takes a snapshot of this node's rows"
+		if len(nodes) > 1 {
+			have, them, its = "aren't running", "each", "each takes a snapshot of this node's rows"
+		}
+		said = append(said, fmt.Sprintf("%s %s, and may serve %s as it is. A reanchor here opens a new generation, in which "+
+			"the log stays refused there until %s. So start %s FIRST and re-run in a minute: beside a node that serves the "+
+			"log no generation is opened. One that was away since before the restore is started without its old rows "+
+			"instead: %s before that start. If that isn't coming back, evict it (%s) and re-run, or re-run with the force "+
+			"flag", words.And(nodes), have, in.Stream, its, them, MoveAside, evict(nodes)))
+	}
+	if len(parted) > 0 {
+		have := "isn't running, and its rows end"
+		if len(parted) > 1 {
+			have = "aren't running, and the rows of each end"
+		}
+		said = append(said, fmt.Sprintf("%s %s at a record that %s doesn't hold: they are from before the restore. Started on "+
+			"them, a node refuses the log, and one that serves it stops writing there. So unless you re-anchor there "+
+			"instead, %s before it starts, or evict it (%s), and re-run then, or re-run with the force flag",
+			words.And(parted), have, in.Stream, MoveAside, evict(parted)))
+	}
+	return strings.Join(said, ". Besides, ")
 }
 
 // waits is whether its rows are stopped below generation opened with nothing to re-anchor: the log holds all that they
@@ -67,16 +204,11 @@ func (in *ReanchorInputs) Weigh(ctx context.Context, log LogReader, peers []Peer
 			peer.Evicts = in.FirstSeq <= 1
 			continue
 		}
-		reads := Replayable(peer.Seq, in.FirstSeq)
-		if reads && peer.Seq >= max(in.FirstSeq, 1) {
-			held, err := HoldsRecord(ctx, log, peer.Seq, peer.StoredAt)
-			if err != nil {
-				return err
-			}
-			reads = held
+		if err := peer.reads(ctx, log, in.FirstSeq); err != nil {
+			return err
 		}
-		peer.Reads, peer.Evicts = reads, reads && in.Trim.Evicts(peer.Generation, peer.Seq, in.FirstSeq)
-		peer.Serves = reads && peer.Generation >= newest
+		peer.Evicts = peer.Reads && in.Trim.Evicts(peer.Generation, peer.Seq, in.FirstSeq)
+		peer.Serves = peer.Reads && peer.Generation >= newest
 	}
 	in.Peers = peers
 	return nil

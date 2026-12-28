@@ -1279,6 +1279,34 @@ func TestAReanchorDoneAgainSaysWhereItGoesOn(t *testing.T) {
 	}
 }
 
+// WHERE ANOTHER NODE SERVES THE LOG, the command says that nothing is opened and that nobody else has to do anything, or
+// whoever runs it goes looking for the nodes that would have to take this one's snapshot.
+//
+// Mutations: answer with the words of the lost case; leave out who serves it, or what was given up.
+func TestAReanchorBesideAServedLogSaysThatNothingIsOpened(t *testing.T) {
+	t.Parallel()
+	node := newFakeCapacityNode(t)
+	base := bootstrapForURL(t, node.server.URL)
+	node.reanchorCase, node.reanchorCursor = string(statelog.ReanchorServed), 30
+	node.reanchorMore = map[string]any{"served_by": []string{"node-b", "node-c"}, "read_before": statelog.HeldRecord{
+		StreamCreatedAt: time.Unix(1700000000, 0), Seq: 41, StoredAt: time.Unix(1700000041, 0)}}
+	stdout, _, err := cli(t, "retention", "reanchor", base, "-stream", "CREWLET_TRACKER_LOG")
+	if err == nil || !strings.Contains(stdout, "ANOTHER NODE SERVES IT AS IT IS") || !strings.Contains(stdout, "after sequence 30") ||
+		strings.Contains(stdout, "adopts a snapshot") {
+		t.Errorf("unconfirmed it answers %v and says:\n%s", err, stdout)
+	}
+	confirmed := []string{"retention", "reanchor", base, "-stream", "CREWLET_TRACKER_LOG", "-confirm", "2031-04-02T03:00:00Z", "-discard"}
+	stdout, _, err = cli(t, confirmed...)
+	if err != nil || !strings.Contains(stdout, "node-b and node-c serve it now") || !strings.Contains(stdout, "No generation was opened") ||
+		!strings.Contains(stdout, "record 41") || strings.Contains(stdout, "adopts") {
+		t.Errorf("confirmed it answers %v and says:\n%s", err, stdout)
+	}
+	delete(node.reanchorMore, "read_before")
+	if stdout, _, err = cli(t, confirmed...); err != nil || !strings.Contains(stdout, "which nobody could say") {
+		t.Errorf("where nobody could say how far, it answers %v and says:\n%s", err, stdout)
+	}
+}
+
 // A REANCHOR THAT SKIPS A GENERATION SAYS WHAT WENT WITH IT: what the operator gave up, in no
 // words of a restore, and how much the evicted nodes had written there.
 //

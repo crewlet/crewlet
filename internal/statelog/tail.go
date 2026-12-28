@@ -88,7 +88,7 @@ func WalkRemedy(fault error) string {
 	return fmt.Sprintf("%s holds no record at %d. Re-run once in case a trim just removed it. If the broker "+
 		"lost it, a re-run refuses every time, with the discard flag too: let a stream member that still holds "+
 		"it lead and re-run, or replace this node's rows with another node's (stop it, "+MoveAside+
-		" and start it again), which gives up what only this node's rows hold", missing.Stream, missing.Seq)
+		" and start it again), which gives up what only this node's rows hold. "+AsksOnce, missing.Stream, missing.Seq)
 }
 
 // UnheldTail walks a log back from last to first and answers its newest record

@@ -788,7 +788,7 @@ func (f *Followed) dropping(in ReanchorInputs, lost SkippedRecords) error {
 			"node's rows reach past what a restore left of the log, so they go on from record %d and never read those. "+
 			"The newest is %s, stored at %s. To keep them, replace this node's rows with those of a node that read "+
 			"them (stop it, "+MoveAside+" and start it again: %s), which gives "+
-			"up what only this node's rows hold. Or re-run with the discard flag, which gives them up for good", stream,
+			"up what only this node's rows hold. "+AsksOnce+". Or re-run with the discard flag, which gives them up for good", stream,
 			lost.count(), words.And(lost.Writers), f.Generation, f.Cursor, *lost.Newest,
 			lost.Newest.StoredAt.UTC().Format(time.RFC3339Nano), in.startedEmpty())
 	}

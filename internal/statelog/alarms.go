@@ -1390,7 +1390,7 @@ var table = []rule{
 			"log. Where a line names another node, the chosen one has nothing to re-anchor " +
 			"if its own rows end within that log and `log_stopped` does not name that log " +
 			"there: stop the other node, " + MoveAside + " and start it " +
-			"again, which gives up what only its rows hold. Otherwise the command refuses there, and `-force` gives up what only " +
+			"again, which gives up what only its rows hold. " + AsksOnce + ". Otherwise the command refuses there, and `-force` gives up what only " +
 			"the other node holds. Only the usage days are re-anchored on each data " +
 			"node, as their line says. To give up a node's newer rows, while " +
 			"another data node still serves the log, stop it, " + MoveAside +

@@ -4,6 +4,8 @@ import (
 	"errors"
 	"strings"
 	"testing"
+
+	"github.com/crewlet/crewlet/internal/coord"
 )
 
 // ONE ANSWER GIVES UP WHAT BOTH LOST: where this node asks about the same record itself, the discard flag that
@@ -53,6 +55,193 @@ func TestNoFlagTakesANodeThatAsksPastAPeer(t *testing.T) {
 		plan, err := in.permit(all)
 		if said, _ := Tell(err); !errors.Is(err, ErrReanchorRefused) || !strings.Contains(said, "node-b") {
 			t.Errorf("%s: it opens a generation past node-b: %+v (%v)", name, plan, err)
+		}
+	}
+}
+
+// NO GENERATION IS OPENED WHERE ANOTHER NODE SERVES THE LOG, and only one that does is evidence: it runs, counts, holds
+// a record the log holds, stands in these rows' generation and asks nothing itself.
+//
+// Mutations: drop any of those conditions; open one all the same; let the discard flag go past a peer that may hold more.
+func TestOnlyANodeThatServesTheLogSparesItAGeneration(t *testing.T) {
+	t.Parallel()
+	own := HeldRecord{StreamCreatedAt: atHour(0), Seq: 12, StoredAt: atHour(12)}
+	log := stoodLog{1: atHour(1), 2: atHour(2), 3: atHour(3), 4: atHour(4), 5: atHour(5)}
+	serves := PeerStanding{GivenUp: GivenUp{Node: "node-b", Seq: 5, StoredAt: atHour(5)}, Live: true, Created: atHour(0),
+		Runs: true, AsksNothing: true}
+	stood := func(seq uint64, at int) coord.StoodIn {
+		return coord.StoodIn{StreamCreatedAt: atHour(0), Seq: seq, StoredAt: atHour(at)}
+	}
+	for name, c := range map[string]struct {
+		peer func(*PeerStanding)
+		want ReanchorCase
+	}{
+		"it serves":                          {func(*PeerStanding) {}, ReanchorServed},
+		"it stopped":                         {func(p *PeerStanding) { p.Runs = false }, ReanchorLost},
+		"it asks itself, or doesn't say":     {func(p *PeerStanding) { p.AsksNothing = false }, ReanchorLost},
+		"it holds nothing":                   {func(p *PeerStanding) { p.Seq = 0 }, ReanchorLost},
+		"its rows are past the log":          {func(p *PeerStanding) { p.Seq = 6 }, ReanchorLost},
+		"the log holds another record there": {func(p *PeerStanding) { p.StoredAt = atHour(9) }, ReanchorLost},
+		"its rows are of a deleted log":      {func(p *PeerStanding) { p.Live = false }, ReanchorLost},
+		"it stands in another generation":    {func(p *PeerStanding) { p.Generation = 1 }, ReanchorLost},
+		"it says that the log diverged":      {func(p *PeerStanding) { p.Diverged = true }, ReanchorLost},
+		"it had read past its rows":          {func(p *PeerStanding) { p.Stood = stood(9, 9) }, ReanchorLost},
+		"it had read another record there":   {func(p *PeerStanding) { p.Stood = stood(4, 9) }, ReanchorLost},
+		"it reads again what the log holds":  {func(p *PeerStanding) { p.Seq, p.StoredAt, p.Stood = 3, atHour(3), stood(5, 5) }, ReanchorServed},
+		"its row came back with the log, and it stopped": {func(p *PeerStanding) {
+			p.Runs, p.Seq, p.StoredAt, p.Stood = false, 3, atHour(3), stood(3, 3)
+		}, ReanchorLost},
+		"the log grew past its other history": {func(p *PeerStanding) { p.Seq, p.StoredAt, p.Stood = 4, atHour(9), stood(4, 9) }, ReanchorLost},
+	} {
+		peer := serves
+		c.peer(&peer)
+		in := ReanchorInputs{Node: "node-a", Stream: "PROBE", ClaimsIdentity: true, StreamCreatedAt: atHour(0),
+			KeyedTo: atHour(0), FirstSeq: 1, LastSeq: 5, Position: 4, RegisterReadable: true, ReadBefore: &own,
+			Elsewhere: []ReanchoredElsewhere{{Peer: "node-b", Stream: "OTHER"}}}
+		if err := in.Weigh(t.Context(), log, []PeerStanding{peer}, nil, nil); err != nil {
+			t.Fatal(err)
+		}
+		if which, _, err := in.Case(); err != nil || which != c.want {
+			t.Errorf("%s: case %q (%v), want %s", name, which, err, c.want)
+		}
+		nodes, err := ServedBy(t.Context(), log, 1, 0, []PeerStanding{peer})
+		if err != nil || (len(nodes) == 1) != (c.want == ReanchorServed) {
+			t.Errorf("%s: %v serve the log (%v), want what the case says", name, nodes, err)
+		}
+		if c.want != ReanchorServed {
+			continue
+		}
+		answered := ReanchorGuard{Confirm: ConfirmationOf(in.StreamCreatedAt), Discard: true}
+		plan, err := in.permit(answered)
+		if err != nil || plan.Case != ReanchorServed || plan.Generation != 0 || len(plan.ServedBy) != 1 {
+			t.Errorf("the answer = %+v (%v), want no new generation", plan, err)
+		}
+		in.PeersRead = []PeerRead{{Node: "node-c", Read: HeldRecord{StreamCreatedAt: atHour(0), Seq: 13, StoredAt: atHour(13)}}}
+		_, err = in.permit(answered)
+		if said, _ := Tell(err); !errors.Is(err, ErrReanchorRefused) || !strings.Contains(said, "node-c had read") {
+			t.Errorf("past a peer that had read more it says %q (%v), want that one named first", said, err)
+		}
+		answered.Force = true
+		if plan, err = in.permit(answered); err != nil || plan.Case != ReanchorServed {
+			t.Errorf("forced: %+v (%v), want no new generation either", plan, err)
+		}
+	}
+}
+
+// ONE FROM BEFORE THE RESTORE ISN'T STARTED ON ITS OLD ROWS, on which it refuses the log and stops the writes of whoever
+// serves it: they are moved aside first, or it is evicted. The force flag goes past it.
+//
+// Mutations: say to start it first; judge its row by the sequence alone; pass over what the row says of itself.
+func TestANodeFromBeforeTheRestoreIsNotStartedOnItsRows(t *testing.T) {
+	t.Parallel()
+	own := HeldRecord{StreamCreatedAt: atHour(0), Seq: 12, StoredAt: atHour(12)}
+	log := stoodLog{1: atHour(1), 2: atHour(2), 3: atHour(3), 4: atHour(4), 5: atHour(5)}
+	for name, peer := range map[string]PeerStanding{
+		"past the log's end":          {GivenUp: GivenUp{Seq: 11, StoredAt: atHour(11)}},
+		"where the log holds another": {GivenUp: GivenUp{Seq: 4, StoredAt: atHour(9)}},
+		"by what its row says of it":  {GivenUp: GivenUp{Seq: 4, StoredAt: atHour(4)}, Diverged: true},
+	} {
+		peer.Node, peer.Live, peer.Created = "node-b", true, atHour(0)
+		in := ReanchorInputs{Node: "node-a", Stream: "PROBE", ClaimsIdentity: true, StreamCreatedAt: atHour(0),
+			KeyedTo: atHour(0), FirstSeq: 1, LastSeq: 5, Position: 4, RegisterReadable: true, ReadBefore: &own}
+		if err := in.Weigh(t.Context(), log, []PeerStanding{peer}, nil, nil); err != nil {
+			t.Fatal(err)
+		}
+		answered := ReanchorGuard{Confirm: ConfirmationOf(in.StreamCreatedAt), Discard: true}
+		_, err := in.permit(answered)
+		said, _ := Tell(err)
+		if !errors.Is(err, ErrReanchorRefused) || strings.Contains(said, "FIRST") ||
+			!strings.Contains(said, `"node-b" isn't running, and its rows end at a record that PROBE doesn't hold`) ||
+			!strings.Contains(said, MoveAside+" before it starts, or evict it (`crewlet retention evict node-b") {
+			t.Errorf("%s: it says %q (%v), want its rows moved aside or its eviction", name, said, err)
+		}
+		answered.Force = true
+		if plan, err := in.permit(answered); err != nil || plan.Generation != 1 {
+			t.Errorf("%s, forced: %+v (%v), want generation 1", name, plan, err)
+		}
+	}
+}
+
+// A NODE THAT HOLDS WHAT THE LOG LOST COMES BEFORE THE ANSWER, though another serves the log: going on here gives up on
+// this node what that one's rows still hold. The refusal names it with both ways, and the force flag goes past it.
+//
+// Mutations: ask about it only where a generation is opened; let the discard flag go past it.
+func TestAPeerWithAnotherHistoryComesBeforeTheAnswer(t *testing.T) {
+	t.Parallel()
+	own := HeldRecord{StreamCreatedAt: atHour(0), Seq: 12, StoredAt: atHour(12)}
+	log := stoodLog{1: atHour(1), 2: atHour(2), 3: atHour(3), 4: atHour(4), 5: atHour(5)}
+	peers := []PeerStanding{
+		{GivenUp: GivenUp{Node: "node-b", Seq: 5, StoredAt: atHour(5)}, Runs: true, AsksNothing: true},
+		{GivenUp: GivenUp{Node: "node-c", Seq: 11, StoredAt: atHour(11)}, Runs: true, AsksNothing: true},
+	}
+	for i := range peers {
+		peers[i].Live, peers[i].Created = true, atHour(0)
+	}
+	in := ReanchorInputs{Node: "node-a", Stream: "PROBE", ClaimsIdentity: true, StreamCreatedAt: atHour(0),
+		KeyedTo: atHour(0), FirstSeq: 1, LastSeq: 5, Position: 5, RegisterReadable: true, ReadBefore: &own,
+		Ahead: []AheadPeer{{GivenUp: peers[1].GivenUp}}}
+	if err := in.Weigh(t.Context(), log, peers, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	answered := ReanchorGuard{Confirm: ConfirmationOf(in.StreamCreatedAt), Discard: true}
+	_, err := in.permit(answered)
+	if said, _ := Tell(err); !errors.Is(err, ErrReanchorRefused) || !strings.Contains(said, "node-c reached 11") ||
+		!strings.Contains(said, "evict it on a node this log takes an eviction from") {
+		t.Fatalf("beside a node that serves the log it says %q (%v), want node-c named with both ways", said, err)
+	}
+	answered.Force = true
+	if plan, err := in.permit(answered); err != nil || plan.Case != ReanchorServed || plan.Generation != 0 {
+		t.Fatalf("forced: %+v (%v), want case %s and no new generation", plan, err, ReanchorServed)
+	}
+}
+
+// WHO IS AWAY COMES FIRST, before a generation is opened that it would come back to: it may serve the log as it is, which
+// nobody knows until it runs. The force flag goes past it, and so does its eviction.
+//
+// Mutations: open the generation past it; name one that runs, that lost the same, or whose rows are of another
+// generation; ask for it once the record that opens the generation is on the log.
+func TestANodeThatIsAwayIsStartedBeforeAGenerationIsOpened(t *testing.T) {
+	t.Parallel()
+	own := HeldRecord{StreamCreatedAt: atHour(0), Seq: 12, StoredAt: atHour(12)}
+	log := stoodLog{1: atHour(1), 2: atHour(2), 3: atHour(3), 4: atHour(4), 5: atHour(5)}
+	for name, c := range map[string]struct {
+		peer  func(*PeerStanding)
+		facts func(*ReanchorInputs)
+		first bool
+	}{
+		"it stopped at the log's end": {first: true},
+		"its row is an older one":     {peer: func(p *PeerStanding) { p.Seq, p.StoredAt = 2, atHour(2) }, first: true},
+		"it runs, and asks":           {peer: func(p *PeerStanding) { p.Runs = true }},
+		"it holds nothing":            {peer: func(p *PeerStanding) { p.Seq = 0 }},
+		"it is of another generation": {peer: func(p *PeerStanding) { p.Generation = 1 }},
+		"it is of a deleted log":      {peer: func(p *PeerStanding) { p.Live = false }},
+		"it lost the same": {facts: func(in *ReanchorInputs) {
+			in.PeersRead = []PeerRead{{Node: "node-b", Read: own}}
+		}},
+		"the generation's record is on the log": {facts: func(in *ReanchorInputs) { in.OwnOpened, in.OwnHere = 1, true }},
+	} {
+		peer := PeerStanding{GivenUp: GivenUp{Node: "node-b", Seq: 5, StoredAt: atHour(5)}, Live: true, Created: atHour(0)}
+		if c.peer != nil {
+			c.peer(&peer)
+		}
+		in := ReanchorInputs{Node: "node-a", Stream: "PROBE", ClaimsIdentity: true, StreamCreatedAt: atHour(0),
+			KeyedTo: atHour(0), FirstSeq: 1, LastSeq: 5, Position: 4, RegisterReadable: true, ReadBefore: &own}
+		if c.facts != nil {
+			c.facts(&in)
+		}
+		if err := in.Weigh(t.Context(), log, []PeerStanding{peer}, nil, nil); err != nil {
+			t.Fatal(err)
+		}
+		answered := ReanchorGuard{Confirm: ConfirmationOf(in.StreamCreatedAt), Discard: true}
+		plan, err := in.permit(answered)
+		said, _ := Tell(err)
+		if named := errors.Is(err, ErrReanchorRefused) && strings.Contains(said, `"node-b" isn't running`) &&
+			strings.Contains(said, "start it FIRST"); named != c.first || !c.first && (err != nil && peer.Generation == 0) {
+			t.Errorf("%s: %+v, %q (%v), want it named first: %v", name, plan, said, err, c.first)
+		}
+		answered.Force = true
+		if plan, err = in.permit(answered); c.first && (err != nil || plan.Case != ReanchorLost || plan.Generation != 1) {
+			t.Errorf("%s, forced: %+v (%v), want generation 1", name, plan, err)
 		}
 	}
 }

@@ -2703,6 +2703,7 @@ func (e *Engine) rejoin(ctx context.Context, s *stateLog) error {
 		return nil
 	}
 	replaced = true
+	s.judgesAdopted(ctx)
 	s.forgetSkip()
 	s.nudgeSnapshot()
 	log.InfoContext(ctx, "statelog_rejoined", "node", s.nodeID)
@@ -4482,6 +4483,7 @@ func (s *stateLog) publishPositions(ctx context.Context) {
 		// by any other node would contradict this node's history
 		// ([coord.DomainPosition.LogDiverged]).
 		pos.LogDiverged = running.runner.Diverged()
+		pos.Asks = new(running.runner.LostRead() != nil)
 		pos.Stood = s.standsIn(ctx, running, stats.CreatedAt, statsErr, read)
 		row.Domains[name] = pos
 	}

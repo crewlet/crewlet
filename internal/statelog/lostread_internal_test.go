@@ -146,7 +146,7 @@ func TestTheRefusalNamesWhatMayHoldMoreBeforeTheReanchor(t *testing.T) {
 		if name == "no witness can be read" {
 			continue
 		}
-		for _, want := range []string{"emptied the broker on purpose", "copy its stream.store_dir before that start"} {
+		for _, want := range []string{"emptied the broker on purpose", "where any node raises stream_copy_short or stream_writes_stopped", "copy this node's stream.store_dir before that start"} {
 			if !strings.Contains(said, want) {
 				t.Errorf("%s says %q, want %q in it", name, said, want)
 			}
@@ -196,6 +196,86 @@ func TestRowsPastTheEndAreAskedAboutFirst(t *testing.T) {
 	} {
 		if err := identityOf("probe", "PROBE", nil, nil, nil, c.lost, c.ahead); !errors.Is(err, c.want) {
 			t.Errorf("%s: %v, want %v", name, err, c.want)
+		}
+	}
+}
+
+// WHAT SOMEBODY GAVE UP ASKS NO MORE, whichever witness still names it, and WHAT THE NODE READ SINCE DOES: a second restore
+// can take that too, though an older clock had stored it before the record that was given up.
+//
+// Mutations: let a snapshot's word count again; hold the node's own word to what was given up; compare the instants to
+// the nanosecond, which its own database doesn't keep.
+func TestWhatWasGivenUpAsksNoMore(t *testing.T) {
+	t.Parallel()
+	at := func(created, hour int, gen uint32) coord.StoodIn {
+		return coord.StoodIn{StreamCreatedAt: atHour(created), Generation: gen, Seq: uint64(hour), StoredAt: atHour(hour)}
+	}
+	fine := at(0, 9, 1)
+	fine.StoredAt = fine.StoredAt.Add(300 * time.Nanosecond)
+	own := KnownRead{By: WitnessNode, Stood: at(0, 4, 1), GivenUp: at(0, 9, 1)}
+	for name, c := range map[string]struct {
+		word coord.StoodIn
+		asks bool
+	}{
+		"the record itself": {fine, false}, "one before it": {at(0, 7, 1), false}, "one of an earlier log": {at(-9, 20, 3), false},
+		"one after it": {at(0, 10, 1), true}, "one of a later generation": {at(0, 7, 2), true},
+	} {
+		for _, by := range []ReadWitness{WitnessSnapshot, WitnessRegister} {
+			said, found := Furthest(atHour(0), own, KnownRead{By: by, Stood: c.word})
+			if !found || (said.By == by) != c.asks {
+				t.Errorf("%s, by the %s: the furthest is %+v (%v), want its word to count: %v", name, by, said, found, c.asks)
+			}
+		}
+	}
+
+	node, _ := storetest.OpenEstate(t, filepath.Join(t.TempDir(), "node.db"), store.Options{}, 1)
+	if err := WriteReadTo(t.Context(), node, map[string]KnownRead{"FIRST": own, "SECOND": {GivenUp: own.GivenUp}}); err != nil {
+		t.Fatal(err)
+	}
+	known, err := ReadTo(t.Context(), node)
+	if err != nil || !SameStood(known["FIRST"].GivenUp, own.GivenUp) || !SameStood(known["FIRST"].Stood, own.Stood) ||
+		!SameStood(known["SECOND"].GivenUp, own.GivenUp) || known["SECOND"].Unread != nil {
+		t.Fatalf("it reads back %+v (%v)", known, err)
+	}
+}
+
+// WHERE OTHERS SERVE THE LOG, THE WAY ON COMES FIRST: whoever moved the replaced database aside, as a text here told them
+// to, isn't sent to put it back.
+func TestTheRefusalNamesTheWayOnWhereOthersServeTheLog(t *testing.T) {
+	t.Parallel()
+	read := LostRead{Read: HeldRecord{Seq: 9}, By: WitnessNode, LogEnds: 4, ServedBy: []string{"node-b", "node-c"}}
+	halt := Halt{Cause: StopReadBefore, At: Position{Stream: "PROBE"}, Why: read.said("PROBE"), Way: takenBack("PROBE", read.ServedBy)}
+	for name, said := range map[string]string{"the refusal": read.err("PROBE").Error(), "the alarm": halt.said()} {
+		way, back := strings.Index(said, "`-discard`"), strings.Index(said, "put it back")
+		if way < 0 || back < way || !strings.Contains(said, `"node-b" and "node-c" serve the log`) ||
+			!strings.Contains(said, "gives up for good") {
+			t.Errorf("%s says %q, want who serves the log, then the flag and what it gives up", name, said)
+		}
+	}
+}
+
+// AN EVICTION THAT IS CLOSER TO THE RECORD THAN A BROKER'S CLOCK MAY GO BACK IS ASKED ABOUT: the node may have read that
+// record once it was taken back. A question too many has an answer, and a loss nobody is told of has none.
+//
+// Mutations: count every later eviction; count one that is exactly that far; count one of a record nobody can name.
+func TestAnEvictionGivesUpWhatWasReadWellBeforeIt(t *testing.T) {
+	t.Parallel()
+	read := LostRead{Read: HeldRecord{Seq: 9, StoredAt: atHour(9)}}
+	for name, c := range map[string]struct {
+		lost    LostRead
+		evicted time.Time
+		gone    bool
+	}{
+		"before it":                   {read, atHour(9).Add(-time.Hour), false},
+		"just after it":               {read, atHour(9).Add(time.Second), false},
+		"as far as a clock may go":    {read, atHour(9).Add(EvictionRoom), false},
+		"further":                     {read, atHour(9).Add(EvictionRoom + time.Millisecond), true},
+		"never":                       {read, time.Time{}, false},
+		"a record nobody can name":    {LostRead{Unread: "unexpected end"}, atHour(9), false},
+		"a record of unknown instant": {LostRead{Read: HeldRecord{Seq: 9}}, atHour(9), false},
+	} {
+		if got := c.lost.GivenUpBy(c.evicted); got != c.gone {
+			t.Errorf("an eviction %s gives it up: %v, want %v", name, got, c.gone)
 		}
 	}
 }
