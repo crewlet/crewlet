@@ -63,6 +63,7 @@ import { ROUTE, RUN_IN, WINDOW, product } from "./words.ts";
 import { AgoTime } from "~/components/AgoTime.tsx";
 import { seatBadge } from "~/ui/SeatAvatar.tsx";
 import { UsageLimitsCard } from "./UsageLimits.tsx";
+import { autoModeWords, hasAutoMode } from "./wizard/steps/LimitsStep.tsx";
 
 type Open = (flow: Flow, at?: WizardAt) => void;
 
@@ -623,6 +624,7 @@ function LimitsCard({ model, open }: { model: ModelView; open: Open }) {
                 : String(model.maxConcurrent),
             ],
             ["Reasoning effort", model.effort ?? "The harness default"],
+            ...(hasAutoMode(model) ? [["Auto mode", autoModeWords(model.autoMode)] as const] : []),
           ]}
         />
       </Card.Body>
