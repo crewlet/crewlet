@@ -13,9 +13,6 @@ import { fmtAt } from "~/lib/format.ts";
 import { useOrgIndex } from "~/lib/seats.ts";
 import { agentsShort, companyBudgets } from "./state.ts";
 
-/** A window that opens within this has emails wait for it; for a later one they are refused. */
-const WAITS_MS = 24 * 60 * 60 * 1000;
-
 export function Usage({ budgets }: { budgets: readonly EmailBudget[] | null }) {
   const now = useNow();
   const index = useOrgIndex();
@@ -29,22 +26,25 @@ export function Usage({ budgets }: { budgets: readonly EmailBudget[] | null }) {
         <p className="t-caption">The email budgets can’t be read at the moment.</p>
       ) : (
         <ul className="int-email-usage">
-          {windows.map((b) => (
-            <li key={JSON.stringify([b.agent, b.counts, b.period, b.setting])}>
-              <Meter
-                label={titleOf(b, b.agent && (index.byHandle.get(b.agent)?.name || b.agent))}
-                value={b.used + b.held}
-                max={b.limit}
-                state={b.state}
-                valueText={roomWords(b)}
-              />
-              {[...spentWords(b, now), ...(b.setting ? [] : [YOUNG])].map((line) => (
-                <p key={line} className="t-caption">
-                  {line}
-                </p>
-              ))}
-            </li>
-          ))}
+          {windows.map((b) => {
+            const agent = b.agent && (index.byHandle.get(b.agent)?.name || b.agent);
+            return (
+              <li key={JSON.stringify([b.agent, b.counts, b.period, b.setting])}>
+                <Meter
+                  label={titleOf(b, agent)}
+                  value={b.used + b.held}
+                  max={b.limit}
+                  state={b.state}
+                  valueText={roomWords(b)}
+                />
+                {[spentWords(b, agent, now), b.setting ? "" : YOUNG].filter(Boolean).map((line) => (
+                  <p key={line} className="t-caption">
+                    {line}
+                  </p>
+                ))}
+              </li>
+            );
+          })}
         </ul>
       )}
     </Section>
@@ -67,29 +67,35 @@ function roomWords(b: EmailRoom): string {
   return b.held > 0 ? `${used}, and ${b.held.toLocaleString()} kept for answers` : used;
 }
 
-/** What a window that is used up means until it ends, whole or in the half of new writers. */
-function spentWords(b: EmailBudget, now: number): string[] {
-  const at = fmtAt(b.resets_at, now);
-  const waits = Date.parse(b.resets_at) - now <= WAITS_MS;
-  if (b.state !== "refusing") {
-    if (b.new.state !== "refusing") return [];
-    return [
-      `Writers no agent has answered yet have used up their half. Their emails ` +
-        `${waits ? "wait" : "are refused"} until ${at}.`,
-    ];
-  }
+/**
+ * What a window without room does to one more email, as the engine says it (`may`, `until`): to
+ * everybody's, or to those of new writers alone. An agent's own window holds up that agent's.
+ */
+function spentWords(b: EmailBudget, agent: string | undefined, now: number): string {
+  const to = agent ? ` to ${agent}` : "";
+  const until = (room: EmailRoom) => (room.until ? fmtAt(room.until, now) : "");
+  if (b.may === "yes")
+    return b.new.may === "yes"
+      ? ""
+      : `The half for writers no agent has answered yet is used up. Their emails${to} ` +
+          `${b.new.may === "no" ? "are refused" : "wait"} until ` +
+          `${until(b.new) || "there is room again"}.`;
+  const at = until(b);
+  const refused = b.may === "no";
   if (b.counts === "received")
-    return [
-      `Used up until ${at}. ` +
-        (waits
-          ? "Emails wait at the mail servers they come from, which try again then."
-          : "Until then an email is refused, and whoever wrote it is told the date."),
-    ];
-  return [
-    `Used up until ${at}. ` +
-      (waits
-        ? "What is written waits, and leaves then."
-        : "Until then nobody can write an email, and the agent is told the date.") +
-      " New emails aren’t taken either, since no answer to them could go out.",
-  ];
+    return (
+      `Used up${at && ` until ${at}`}. ` +
+      (refused
+        ? `Until then an email${to} is refused, and whoever wrote it is told the date.`
+        : `Emails${to} wait at the mail servers they come from, which try again.`)
+    );
+  const writes = agent ? `${agent} writes` : "your agents write";
+  const own = !at
+    ? `What is left is kept for answers, and those still go out. Whatever else ${writes} waits ` +
+      "until there is room again."
+    : refused
+      ? `Used up until ${at}. Until then ${agent ?? "your agents"} can’t write ` +
+        `an email, and ${agent ? "is" : "are"} told the date.`
+      : `Used up until ${at}. What ${writes} waits, and leaves then.`;
+  return `${own} New emails${to} aren’t taken either, since no answer to them could go out.`;
 }

@@ -151,7 +151,14 @@ function Value({ text }: { text: string }) {
   return text ? <span className="int-email-value">{text}</span> : <EmptyValue label="Not set" />;
 }
 
-export function Systems({ systems }: { systems: readonly EmailSystem[] }) {
+export function Systems({
+  systems,
+  domain,
+}: {
+  systems: readonly EmailSystem[];
+  /** The mail domain that their addresses are at, absent while the settings name none. */
+  domain: string | undefined;
+}) {
   const index = useOrgIndex();
   if (systems.length === 0) return null;
   return (
@@ -169,7 +176,7 @@ export function Systems({ systems }: { systems: readonly EmailSystem[] }) {
             <span className="t-caption">
               Writes from {s.from} to {index.byHandle.get(s.agent)?.name || s.agent}
             </span>
-            <SystemAddress system={s} />
+            <SystemAddress system={s} domain={domain} />
           </div>,
         ])}
       />
@@ -178,12 +185,14 @@ export function Systems({ systems }: { systems: readonly EmailSystem[] }) {
 }
 
 /** A system's address is a credential, so it is shown on a press alone. */
-function SystemAddress({ system }: { system: EmailSystem }) {
+function SystemAddress({ system, domain }: { system: EmailSystem; domain: string | undefined }) {
   const [shown, setShown] = useState(false);
   if (!system.address)
     return (
       <span className="t-caption">
-        The server that answered can’t say its address now. It is asked again.
+        {domain
+          ? "The server that answered can’t say its address now. It is asked again."
+          : "It has an address as soon as the settings have a domain for email."}
       </span>
     );
   const parts: ReactNode = shown && (

@@ -95,7 +95,7 @@ import { GOOGLE, connectionTo } from "./address.ts";
 import { googlePlace } from "./google.ts";
 import { GooglePane, googleWords } from "./GooglePane.tsx";
 import { EmailPane } from "./email/EmailPane.tsx";
-import { useEmail } from "./email/use.ts";
+import { emailListed, useEmail } from "./email/use.ts";
 import { EMAIL, EMAIL_LINE, EMAIL_NAME, EmailDot, EmailMark } from "./email/words.tsx";
 import { MODULE_CATEGORIES } from "./store/categories.ts";
 import { STORE, storeHref } from "./store/modules.ts";
@@ -154,9 +154,7 @@ export function directoryGroups(
           mark: <EmailMark size="md" />,
           label: EMAIL_NAME,
           hint: "Crewlet",
-          ...(model?.email?.standing
-            ? { status: <EmailDot standing={model.email.standing} /> }
-            : {}),
+          ...(model?.email ? { status: <EmailDot reading={model.email} /> } : {}),
         };
       }
       if (line.kind === "google") {
@@ -193,7 +191,7 @@ export function directoryGroups(
   }));
 }
 
-/** The groups of an Admin's list: each line in use, and a group with one left. */
+/** The groups of an Admin's list: each line in use, email set up, and a group with one left. */
 export function groupsInUse(
   shown: readonly Group[],
   model: Model,
@@ -205,7 +203,9 @@ export function groupsInUse(
       lines: group.lines.filter((line) =>
         line.kind === "google"
           ? googleWords(googlePlace(model)) !== null
-          : active(line, model, services),
+          : line.kind === "email"
+            ? model.email !== undefined && emailListed(model.email)
+            : active(line, model, services),
       ),
     }))
     .filter((group) => group.lines.length > 0);

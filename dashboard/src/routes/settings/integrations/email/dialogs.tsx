@@ -17,7 +17,7 @@ import { refusalText } from "~/lib/refusal.ts";
 import type { SettingWrite } from "~/lib/useSettingWrite.ts";
 import { rest, RestError } from "~/protocol/rest.ts";
 import { switchPlan } from "./settings.ts";
-import { fileNote, StopWords } from "./words.tsx";
+import { fileNote, STOP_KEEPS, StopWords } from "./words.tsx";
 
 const STOP_PATH = "/email/stop";
 
@@ -83,8 +83,7 @@ export function StopDialog({
       onConfirm={stop}
     >
       <Text as="p">
-        Nothing comes in and nothing leaves until an administrator lets email go on. Nothing is
-        lost: what waits, waits.
+        Nothing comes in and nothing leaves until an administrator lets email go on. {STOP_KEEPS}
       </Text>
       <FormField
         label="Why"
@@ -119,8 +118,8 @@ export function LiftDialog({
   onFailed,
 }: {
   stop: EmailStop;
-  /** Whether the settings have email on, which lifting a stop doesn't change. */
-  on: boolean;
+  /** Whether the settings have email on, which lifting a stop doesn't change: null for unread. */
+  on: boolean | null;
   onClose: () => void;
   /** What stands now: nothing once it is lifted, else the stop that somebody set since. */
   onStands: (stop: EmailStop | null) => void;
@@ -163,9 +162,11 @@ export function LiftDialog({
         <StopWords stop={stop} />
       </Text>
       <Text as="p">
-        {on
-          ? "Emails come in again, and what waited leaves."
-          : "Email is off in the settings as well, so it stays off until it is turned on there."}
+        {on === null
+          ? "Whether there is email then is what the company’s settings say."
+          : on
+            ? "Each mail server tests itself again, which takes a minute or two. Then emails come in, and what waited leaves."
+            : "Email is off in the settings as well, so it stays off until it is turned on there."}
       </Text>
       <Refused words={refused} />
     </ConfirmModal>

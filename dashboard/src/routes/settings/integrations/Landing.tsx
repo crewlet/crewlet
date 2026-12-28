@@ -32,6 +32,7 @@ import {
   EmptyState,
   IconTile,
   Section,
+  Skeleton,
   StatusDot,
   TileGrid,
 } from "@crewlethq/ui";
@@ -63,8 +64,8 @@ import {
   serviceStatus,
 } from "./parts.tsx";
 import { homeFacts, type InUse } from "./home.ts";
-import { sentenceOf, STATE_WORDS } from "./email/state.ts";
-import { EMAIL, EMAIL_LINE, EMAIL_NAME, EmailMark } from "./email/words.tsx";
+import { emailInUse, emailOwes } from "./email/use.ts";
+import { EMAIL, EMAIL_LINE, EMAIL_NAME, EmailMark, standingWords } from "./email/words.tsx";
 import { ago } from "~/lib/ago.ts";
 
 /** How many lines the activity shows: a glance, with each app one press away. */
@@ -95,8 +96,7 @@ export function active(
   services: readonly BuiltInService[],
 ): boolean {
   if (line.kind === "service") return services.some((s) => s.key === line.key && s.known && s.on);
-  // EMAIL IS THE COMPANY'S ONCE ITS SETTINGS NAME A DOMAIN, on or off.
-  if (line.kind === "email") return (model?.email?.standing?.state ?? "unset") !== "unset";
+  if (line.kind === "email") return model?.email !== undefined && emailInUse(model.email);
   // GOOGLE IS NO CARD OF ITS OWN: each Google product in use is one.
   if (line.kind === "google") return false;
   const tool = model?.byKey.get(entryOf(line)!.key);
@@ -104,6 +104,12 @@ export function active(
   return line.kind === "product"
     ? tool.sections.some((s) => s.tool.key === line.key && s.tool.configured)
     : tool.configured;
+}
+
+/** Whether how email stands was asked for and nobody has answered yet. */
+function emailPending(model: Model | null): boolean {
+  const email = model?.email;
+  return email !== undefined && email.status === null && !email.unread;
 }
 
 export function Landing({
@@ -151,6 +157,8 @@ export function Landing({
           </TileGrid>
           {facts.hint && <p className="t-caption">{facts.hint}</p>}
         </Section>
+      ) : emailPending(model) ? (
+        <Skeleton variant="text" rows={3} label="Reading what is in use" />
       ) : (
         <EmptyState
           size="compact"
@@ -182,15 +190,17 @@ function Attention({ model }: { model: Model }) {
   const owed = model.tools.flatMap((t) =>
     t.issues.filter((i) => i.owner === "you").map((issue) => ({ tool: t, issue })),
   );
-  const email = model.email?.standing;
-  const emailWaits =
-    email?.state === "stopped" || (email?.state === "waiting" && email.open.length > 0);
-  if (owed.length === 0 && !emailWaits) {
-    return model.tools.some((t) => t.configured) ? (
+  const email = model.email ? emailOwes(model.email) : "";
+  if (owed.length === 0 && !email) {
+    if (!model.tools.some((t) => t.configured)) return null;
+    // NOTHING WAITS ONLY ONCE EMAIL HAS SAID SO TOO.
+    return emailPending(model) ? (
+      <Skeleton variant="text" rows={1} label="Checking what needs a look" />
+    ) : (
       <StatusDot tone="success" wrap>
         All good. Every connected app is working, and nothing is waiting on you.
       </StatusDot>
-    ) : null;
+    );
   }
   return (
     <Section spacing="tight" title="Needs a look">
@@ -204,13 +214,13 @@ function Attention({ model }: { model: Model }) {
             showTool
           />
         ))}
-        {emailWaits && (
+        {email && (
           <div className="int-issue">
             <IconTile size="md" tone="neutral" className="int-issue-mark">
               <EmailMark size="md" />
             </IconTile>
             <div className="int-issue-text">
-              <span className="int-issue-problem">{sentenceOf(email)}</span>
+              <span className="int-issue-problem">{email}</span>
             </div>
             <span className="int-issue-act">
               <ButtonLink size="small" variant="secondary" href={pageOf(EMAIL)}>
@@ -274,7 +284,7 @@ function Card({
             {EMAIL_NAME}
           </a>
         }
-        status={STATE_WORDS[model!.email!.standing!.state]}
+        status={standingWords(model!.email!) ?? undefined}
         description={EMAIL_LINE}
         action={
           <ButtonLink

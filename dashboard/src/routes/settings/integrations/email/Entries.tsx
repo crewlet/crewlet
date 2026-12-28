@@ -18,7 +18,7 @@ import { CheckGlyph, CopyGlyph } from "@crewlethq/icons/glyphs";
 import { EMAIL_ADVICE_ENTRY, type EmailEntry } from "~/contract/email.ts";
 import { marked } from "~/ui/Problems.tsx";
 import { entriesByPlace, entriesText, entryValue, unknownValue } from "./state.ts";
-import { ANSWER_WORDS } from "./words.tsx";
+import { answerWords } from "./words.tsx";
 
 export function Entries({ entries }: { entries: readonly EmailEntry[] }) {
   const owed = entries.filter((e) => e.answer !== "yes" && e.test !== EMAIL_ADVICE_ENTRY);
@@ -108,7 +108,7 @@ function stateOf(entry: EmailEntry): {
   if (entry.test === EMAIL_ADVICE_ENTRY) return { label: "Not needed", tone: "neutral" };
   return entry.answer === "no"
     ? { label: "Not right yet", tone: "danger" }
-    : ANSWER_WORDS.cant_tell;
+    : answerWords(entry.answer);
 }
 
 function EntryRow({ entry }: { entry: EmailEntry }) {

@@ -1,6 +1,7 @@
 /** Which sentence stands on top of the email page, and what is read below it first. */
 
 import { describe, expect, test as it } from "vitest";
+import type { EmailNode } from "~/contract/email.ts";
 import {
   ENTRIES,
   OFF,
@@ -17,13 +18,23 @@ import {
 } from "./fixtures.ts";
 import {
   agentsShort,
+  canTurnOn,
   companyBudgets,
   entriesText,
   entryValue,
+  serverLines,
   standingOf,
   stoppedBy,
   testTitle,
 } from "./state.ts";
+
+/** A server that `address` says no to: the name leads to another one, or to none. */
+const ASIDE = server("node-b", {
+  state: "shut",
+  takes: false,
+  sends: false,
+  tests: [test("address", { answer: "no", said: "It points to node-a." }), test("boxes_25")],
+});
 
 describe("the one state", () => {
   it.each([
@@ -37,14 +48,21 @@ describe("the one state", () => {
     expect(standingOf(status).state).toBe(want);
   });
 
-  it("waits while a server that was only just told tests itself", () => {
-    const status = {
-      ...OPEN,
-      nodes: [server("node-a", { state: "shut", takes: false, tests: [] })],
-    };
-    const standing = standingOf(status);
+  it.each<[string, Partial<EmailNode>]>([
+    ["a server that was only just told tests itself", { state: "shut", takes: false, tests: [] }],
+    // WHETHER A SERVER SENDS IS THE ENGINE'S TO SAY: its tests of the way out may not have answered.
+    ["nothing leaves, though no test says why", {}],
+  ])("waits while %s", (_, with_) => {
+    const standing = standingOf({ ...OPEN, nodes: [server("node-a", { sends: false, ...with_ })] });
     expect(standing.state).toBe("waiting");
     expect(standing.open).toEqual([]);
+  });
+
+  it("can be turned on only where the switch is what keeps it off", () => {
+    expect(canTurnOn(OFF)).toBe(true);
+    expect(canTurnOn({ ...OFF, off: [{ why: "version", said: "It can't run email yet." }] })).toBe(
+      false,
+    );
   });
 });
 
@@ -86,24 +104,32 @@ describe("what it waits for", () => {
     ]);
   });
 
-  it("asks nothing of a server whose name leads to another one", () => {
-    const aside = server("node-b", {
-      state: "shut",
-      takes: false,
-      tests: [test("address", { answer: "no", said: "It points to node-a." }), test("boxes_25")],
-    });
-    const standing = standingOf({ ...OPEN, nodes: [server("node-a"), aside] });
+  it("asks nothing of a server that the name leads past, and lists its no as no yes", () => {
+    const standing = standingOf({ ...OPEN, nodes: [server("node-a"), ASIDE] });
     expect(standing.state).toBe("on");
-    expect(standing.rest.map((t) => t.said)).toContain("It points to node-a.");
+    expect(standing.passed.map((t) => t.answer)).toEqual(tests().map(() => "yes"));
     // WHERE IT LEADS TO NONE it is the thing to mend, and the other tests follow it.
-    const alone = standingOf({ ...OPEN, nodes: [aside] });
+    const alone = standingOf({ ...OPEN, nodes: [ASIDE] });
     expect(alone.open.map((t) => t.title)).toEqual(["The mail server’s name"]);
     expect(alone.othersFollow).toBe(true);
   });
 
-  it("names a fleet without a mail server, and one that says nothing", () => {
-    expect(standingOf({ ...OPEN, nodes: [worker("node-a")] }).open[0]!.said).toContain(
-      "the role `mail`",
+  it("waits for a server that can't tell whether the name leads to it", () => {
+    const unsure = tests({ address: { answer: "cant_tell", said: "No DNS server answers." } });
+    const standing = standingOf({
+      ...OPEN,
+      nodes: [server("node-a"), server("node-b", { tests: unsure })],
+    });
+    expect(standing.open.map((t) => [t.title, t.answer, t.servers])).toEqual([
+      ["The mail server’s name", "cant_tell", ["node-b"]],
+    ]);
+  });
+
+  it("names a fleet in which no mail server runs, and one that says nothing", () => {
+    // ONLY WHAT RUNS IS IN THE ANSWER: the mail server may be down, so both ways out are named.
+    const { said } = standingOf({ ...OPEN, nodes: [worker("node-a")] }).open[0]!;
+    expect(said).toMatch(
+      /^No server that runs now has the role `mail`\. Start one that has it, or/,
     );
     const silent = server("node-a", { said: false, takes: false, tests: [] });
     expect(standingOf({ ...OPEN, nodes: [silent] }).open[0]).toMatchObject({
@@ -134,10 +160,16 @@ describe("what it waits for", () => {
     expect(standingOf({ ...OFF, entries: ENTRIES }).open).toEqual([]);
   });
 
-  it("knows whether what agents write waits while emails come in", () => {
-    expect(standingOf(WAITING)).toMatchObject({ receives: true, sendingHeld: true });
-    const other = server("node-b");
-    expect(standingOf({ ...WAITING, nodes: [...WAITING.nodes, other] }).sendingHeld).toBe(false);
+  it("takes from the engine what comes in and what leaves, one server being enough", () => {
+    expect(standingOf(WAITING)).toMatchObject({ opened: true, receives: true, sends: false });
+    const nodes = [...WAITING.nodes, server("node-b")];
+    expect(standingOf({ ...WAITING, nodes }).sends).toBe(true);
+    // A STOP THAT THE SERVERS HAVEN'T HEARD OF YET ends all three.
+    expect(standingOf({ ...OPEN, on: false })).toMatchObject({
+      opened: false,
+      receives: false,
+      sends: false,
+    });
   });
 
   it("draws a test that only a later engine asks", () => {
@@ -148,6 +180,39 @@ describe("what it waits for", () => {
     });
     expect(open.map((t) => t.title)).toEqual(["Greylisting"]);
     expect(testTitle("toString")).toBe("ToString");
+  });
+});
+
+describe("a mail server's line", () => {
+  const shut = { state: "shut", takes: false, sends: false } as const;
+  it.each([
+    ["takes and sends", {}, "Door open", "It takes email, and sends it."],
+    ["only takes", { sends: false }, "Door open", "It takes email, and sends none now."],
+    ["only sends", { takes: false }, "Door open", "It takes no email now, and sends it."],
+    ["does neither", shut, "Door shut", "It takes no email now, and sends none."],
+    [
+      "is in a state of a later Crewlet",
+      { ...shut, state: "going_down" as "off" },
+      "Going down",
+      "It takes no email now, and sends none.",
+    ],
+  ] as const)("says what one does that %s", (_, with_, door, does) => {
+    const [line] = serverLines([server("node-a", with_)]);
+    expect([line!.door.label, line!.does]).toEqual([door, does]);
+  });
+
+  it("says of one that the name leads past where it leads, and that is no warning", () => {
+    const lines = serverLines([server("node-a"), ASIDE, server("node-c"), worker("node-d")]);
+    expect(lines.map((l) => l.node)).toEqual(["node-a", "node-b", "node-c"]);
+    expect(lines[1]).toMatchObject({
+      door: { label: "Door shut", tone: "neutral" },
+      does: "It stands aside: the mail server’s name leads to node-a and node-c.",
+    });
+    // ONE THAT STILL TAKES EMAIL, as while the name moves, stands aside for nobody.
+    const old = server("node-b", { sends: false, tests: ASIDE.tests });
+    expect(serverLines([server("node-a"), old])[1]!.does).toBe(
+      "It takes email, and sends none now.",
+    );
   });
 });
 

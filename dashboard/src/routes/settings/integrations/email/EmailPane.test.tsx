@@ -4,11 +4,12 @@
  * whole.
  */
 
-import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
-import type { EmailStatusAnswer } from "~/contract/email.ts";
+import type { EmailBudget, EmailStatusAnswer } from "~/contract/email.ts";
+import { REDACTED } from "~/lib/format.ts";
 import { QueryError } from "~/protocol/index.ts";
-import { modelEntry } from "~/routes/settings/models/fixtures.ts";
+import { DEFAULT_FLEET_EMPTY, modelEntry } from "~/routes/settings/models/fixtures.ts";
 import { ADMIN_VIEWER } from "~/test/viewer.ts";
 import {
   engineAnswer,
@@ -36,6 +37,8 @@ import {
   UNSET,
   WAITING,
   server,
+  tests,
+  worker,
 } from "./fixtures.ts";
 
 /** A company whose settings a system renders: its administrator may read them and no more. */
@@ -54,7 +57,11 @@ const MODELS = {
   reading: "admin",
   node: "node-a",
   nodes: [{ id: "node-a", reported: true }],
-  entries: [modelEntry({ key: "big" }), modelEntry({ key: "other" })],
+  entries: [
+    modelEntry({ key: "big" }),
+    modelEntry({ key: "other" }),
+    modelEntry({ key: "coder", helper_problem: "It can only write code." }),
+  ],
   alarms: [],
   executor_harnesses: ["claude-code"],
 };
@@ -96,7 +103,7 @@ async function open(
       config: companyWith(email),
       fleet: { nodes: [] },
       llm_entries: MODELS,
-      llm_fleets: { fleets: [], assignments: [] },
+      llm_fleets: { fleets: [DEFAULT_FLEET_EMPTY], assignments: [] },
       ...more,
     },
     { hash: "#/company/integrations/email", viewer, org: ORG },
@@ -106,6 +113,16 @@ async function open(
 }
 
 const button = (name: string | RegExp) => screen.findByRole("button", { name });
+const failing = () => Promise.reject(new QueryError("query_failed"));
+
+/** The block on top, by its sentence: what it says besides, line by line, and its one button. */
+async function top(sentence: string) {
+  const block = (await screen.findByText(sentence)).closest<HTMLElement>("[aria-live]")!;
+  return {
+    lines: [...block.querySelectorAll("p")].map((p) => p.textContent),
+    act: within(block).queryByRole("button")?.textContent,
+  };
+}
 
 describe("each state has one sentence and one button", () => {
   beforeEach(() => void engine(EMAIL_SETTINGS));
@@ -137,8 +154,138 @@ describe("each state has one sentence and one button", () => {
     ],
   ])("%s", async (_, status, email, sentence, act) => {
     await open(status, email);
-    const block = (await screen.findByText(sentence)).closest<HTMLElement>("[aria-live]")!;
-    expect(within(block).getByRole("button").textContent).toBe(act);
+    expect((await top(sentence)).act).toBe(act);
+  });
+
+  // A PRESS THAT IS ALWAYS REFUSED is not offered, and the engine's reason stands in its place.
+  const CANT = {
+    why: "version",
+    said: "This version of Crewlet can't run `email` yet.",
+    do: "Take a later one.",
+  };
+  test("one that this version can't turn on says so, and offers no press for it", async () => {
+    await open({ ...OFF, off: [CANT] });
+    const { lines, act } = await top("Email is set up, and off");
+    expect(lines[0]).toBe("This version of Crewlet can't run email yet. Take a later one.");
+    expect(act).toBeUndefined();
+    expect(screen.getByText("What is missing")).toBeTruthy();
+    expect(screen.queryByText(/^Nothing of this keeps you/)).toBeNull();
+    cleanup();
+    await open({ ...UNSET, off: [CANT] }, {});
+    const unset = await top("Give every agent an email address of its own");
+    expect(unset.lines[0]).toContain("can't run email yet");
+    expect(unset.act).toBe("Set up email");
+  });
+});
+
+describe("while it waits, the top says what comes in and what leaves", () => {
+  beforeEach(() => void engine(EMAIL_SETTINGS));
+  const SHUT = { state: "shut", takes: false, sends: false } as const;
+  const no = { answer: "no", said: "It isn't so." } as const;
+  const NOBODY = "Email is on, and no server takes any yet";
+  const ONE = "Email is on, and waits for 1 thing";
+  const BY_ITSELF =
+    "No server takes email now, and what your agents write waits. " +
+    "Each opens its door by itself when its tests say yes.";
+  const NO_SAY =
+    "The DNS entries, the reverse name and the way out keep no door shut: they only hold back what your agents send.";
+  const IN_ALL_THE_SAME = "Emails come in all the same.";
+  const NOT_SEEN =
+    "Email is taken, but nobody from outside was seen to get in yet. How to try that stands below.";
+
+  test.each<[string, Partial<EmailStatusAnswer>, string, string[]]>([
+    [
+      "every server still asks its tests",
+      { nodes: [server("node-a", { ...SHUT, tests: [] })] },
+      NOBODY,
+      ["Each mail server tests itself now, which takes a minute or two."],
+    ],
+    [
+      "a test shuts the door",
+      { nodes: [server("node-a", { ...SHUT, tests: tests({ port: no }) })] },
+      ONE,
+      [BY_ITSELF, NO_SAY],
+    ],
+    [
+      "the door is open, and a model that is away has nothing taken",
+      { nodes: [server("node-a", { takes: false, tests: tests({ check_second_model: no }) })] },
+      ONE,
+      [
+        "The door is open, but no email is taken until this is in order. It goes on by itself then.",
+      ],
+    ],
+    [
+      "the way out is shut",
+      { nodes: [server("node-a", { sends: false, tests: tests({ out_25: no }) })] },
+      ONE,
+      [
+        IN_ALL_THE_SAME,
+        "What your agents write waits, and leaves by itself once this is in order.",
+      ],
+    ],
+    [
+      "nobody can say yet whether the way out is open",
+      { nodes: [server("node-a", { sends: false, tests: tests().slice(0, 5) })] },
+      "Email is on, and nothing leaves yet",
+      [IN_ALL_THE_SAME, "What your agents write waits until the last tests have answered."],
+    ],
+    [
+      "a test of the way out can't tell again, which holds nothing back",
+      { nodes: [server("node-a", { tests: tests({ out_25: { answer: "cant_tell" } }) })] },
+      ONE,
+      [IN_ALL_THE_SAME],
+    ],
+    [
+      "nobody was seen to get in",
+      { way_in: WAITING.way_in, nodes: [server("node-a", { tests: tests({ memory: no }) })] },
+      ONE,
+      [NOT_SEEN],
+    ],
+    [
+      "a server hasn't heard yet that the stop is lifted",
+      { on: false, off: [{ why: "held", said: "The company is on hold." }] },
+      ONE,
+      ["Nothing comes in and nothing leaves until then."],
+    ],
+  ])("%s", async (_, more, sentence, lines) => {
+    await open({ ...OPEN, ...more });
+    expect(await top(sentence)).toEqual({ lines, act: "Stop email" });
+  });
+
+  test("the other tests follow once the mail server's name leads to a server", async () => {
+    const FOLLOW = /^The other tests follow once the mail server’s name leads to a server of yours/;
+    const past = { ...SHUT, tests: [{ name: "address", ...no }] };
+    await open({ ...OPEN, nodes: [server("node-a", past)] });
+    expect(await screen.findByText(FOLLOW)).toBeTruthy();
+    cleanup();
+    await open({ ...OPEN, nodes: [server("node-a"), server("node-b", past)] });
+    expect(await screen.findByText("Email is on")).toBeTruthy();
+    expect(screen.queryByText(FOLLOW)).toBeNull();
+  });
+});
+
+describe("while how email stands can't be asked", () => {
+  const again = () => act(async () => void document.dispatchEvent(new Event("visibilitychange")));
+
+  test("an older answer stays, under the failure and with its age", async () => {
+    engine(EMAIL_SETTINGS);
+    let asked = 0;
+    await open(() => (asked++ === 0 ? OPEN : failing()));
+    expect(await screen.findByText("Email is on")).toBeTruthy();
+    expect(screen.queryByText(/^What stands here was read/)).toBeNull();
+    await again();
+    expect(await screen.findByText(/^This didn’t load/)).toBeTruthy();
+    expect(screen.getByText(/^What stands here was read/)).toBeTruthy();
+    expect(screen.getByText("Email is on")).toBeTruthy();
+  });
+
+  test("an answer that a later Crewlet gives is no yes, and takes nothing down", async () => {
+    engine(EMAIL_SETTINGS);
+    const later = { answer: "later" as "no", said: "It is asked again tonight." };
+    await open({ ...OPEN, nodes: [server("node-a", { tests: tests({ room: later }) })] });
+    const row = (await screen.findByText("It is asked again tonight.")).closest("li")!;
+    expect(row.textContent).toMatch(/Can’t tell$/);
+    expect(await button("Stop email")).toBeTruthy();
   });
 });
 
@@ -183,7 +330,7 @@ describe("the form that sets email up", () => {
     expect(calls.filter((c) => c.method === "PATCH")).toEqual([]);
   });
 
-  test("offers the company's own models and agents", async () => {
+  test("offers the company's agents, fleets, and the models that can check", async () => {
     engine(undefined);
     await open(UNSET, {});
     fireEvent.click(await button("Set up email"));
@@ -192,15 +339,23 @@ describe("the form that sets email up", () => {
     fireEvent.mouseDown(await screen.findByRole("option", { name: /Maya/ }));
     expect(screen.getByRole("combobox", { name: "Postmaster" }).textContent).toContain("Maya");
     fireEvent.click(screen.getByRole("combobox", { name: "Has to agree to a no" }));
-    expect(await screen.findByRole("option", { name: /^big/ })).toBeTruthy();
-    expect(screen.getByRole("option", { name: /^other/ })).toBeTruthy();
+    const options = (await screen.findAllByRole("option")).map((o) => [
+      o.textContent!.match(/default-fleet|^big|^other|^coder/)?.[0],
+      o.getAttribute("aria-disabled") === "true",
+    ]);
+    expect(options).toEqual([
+      ["default-fleet", false],
+      ["big", false],
+      ["other", false],
+      ["coder", true],
+    ]);
   });
 
   test("has what the engine refuses at its field, and nothing is saved", async () => {
     const words = "an agent of this company can't be the contact";
     const calls = engine(EMAIL_SETTINGS, (call) =>
       call.path.includes("dry_run") && JSON.stringify(call.body).includes("maya@")
-        ? refusing(["email.contact", "invalid", `email.contact: ${words}`])
+        ? refusing([["email", "contact"], "invalid", `email.contact: ${words}`])
         : undefined,
     );
     await open(OFF);
@@ -235,6 +390,49 @@ describe("the form that sets email up", () => {
     expect(save!.headers.get("If-Match")).toBe('"r1"');
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   });
+
+  test("keeps the relay's stored password where the field is emptied again", async () => {
+    const relay = { host: "smtp.example.com", username: "u", password: REDACTED };
+    const calls = engine({ ...EMAIL_SETTINGS, relay });
+    await open(OFF, { ...EMAIL_SETTINGS, relay });
+    fireEvent.click(await button("Edit relay"));
+    const password = await screen.findByLabelText<HTMLInputElement>("Password");
+    type(password, "another");
+    type(password, "");
+    type(await field("Relay’s name"), "smtp2.example.com");
+    fireEvent.click(await button("Save"));
+    await waitFor(() => expect(saves(calls)).toHaveLength(1));
+    expect(written(saves(calls)[0]!)).toEqual({ email: { relay: { host: "smtp2.example.com" } } });
+  });
+
+  test("asks before what was typed is thrown away, and closes unasked without it", async () => {
+    engine(EMAIL_SETTINGS);
+    await open(OFF);
+    fireEvent.click(await button("Edit addresses"));
+    fireEvent.click(await button("Cancel"));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    fireEvent.click(await button("Edit addresses"));
+    type(await field("Contact"), "jane@example.com");
+    fireEvent.click(await button("Cancel"));
+    expect(await screen.findByRole("alertdialog")).toBeTruthy();
+    expect((await field("Contact")).value).toBe("jane@example.com");
+  });
+
+  test("saves over a warning only on a second press, which says so", async () => {
+    const calls = engine(EMAIL_SETTINGS, (call) =>
+      call.path.includes("dry_run") && JSON.stringify(call.body).includes("jane@")
+        ? validAnswer([{ path: "email", message: "it is a warning" }])
+        : undefined,
+    );
+    await open(OFF);
+    fireEvent.click(await button("Edit addresses"));
+    type(await field("Contact"), "jane@example.com");
+    fireEvent.click(await button("Save"));
+    const anyway = await button("Save anyway");
+    expect(saves(calls)).toEqual([]);
+    fireEvent.click(anyway);
+    await waitFor(() => expect(saves(calls)).toHaveLength(1));
+  });
 });
 
 describe("turning it on", () => {
@@ -245,9 +443,31 @@ describe("turning it on", () => {
     expect(
       await screen.findByText("Nothing of this keeps you from turning email on."),
     ).toBeTruthy();
+    // A FILE THAT SAYS OTHERWISE would turn it off again at the next import.
+    expect((await top("Email is set up, and off")).lines.join()).toContain(
+      "write enabled: true below email there too",
+    );
     fireEvent.click(await button("Turn on email"));
     await waitFor(() => expect(saves(calls)).toHaveLength(1));
     expect(written(saves(calls)[0]!)).toEqual({ email: { enabled: true } });
+  });
+
+  test("lets no other change cut it off while it is being saved", async () => {
+    let answer: (response: Response) => void = () => {};
+    const calls = engine(EMAIL_SETTINGS, (call) =>
+      saves([call]).length > 0
+        ? (new Promise<Response>((resolve) => (answer = resolve)) as unknown as Response)
+        : undefined,
+    );
+    await open(OFF);
+    fireEvent.click(await button("Turn on email"));
+    await waitFor(() => expect(saves(calls)).toHaveLength(1));
+    const edit = await button("Edit relay");
+    expect(edit.getAttribute("aria-disabled")).toBe("true");
+    fireEvent.click(edit);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    await act(async () => answer(savedAnswer()));
+    expect((await button("Edit relay")).getAttribute("aria-disabled")).not.toBe("true");
   });
 
   test("says where the rule is set that keeps email off", async () => {
@@ -255,14 +475,15 @@ describe("turning it on", () => {
       call.path.includes("dry_run") && JSON.stringify(call.body).includes("enabled")
         ? refusing(
             [
-              "providers.sandbox.default_run_in",
+              ["providers", "sandbox", "default_run_in"],
               "conflict",
               "providers.sandbox.default_run_in: conflicting settings: email can't be on while agents run `direct` by default",
             ],
+            // A MODEL'S KEY MAY HOLD A DOT, so its path alone says nobody which one it is.
             [
-              "providers.llm.big.run_in",
+              ["providers", "llm", "big-5.1", "run_in"],
               "conflict",
-              "providers.llm.big.run_in: conflicting settings: email can't be on while `big` runs `direct`",
+              "providers.llm.big-5.1.run_in: conflicting settings: email can't be on while `big-5.1` runs `direct`",
             ],
           )
         : undefined,
@@ -276,7 +497,7 @@ describe("turning it on", () => {
     const links = within(said).getAllByRole("link");
     expect(links.map((a) => [a.textContent, a.getAttribute("href")])).toEqual([
       ["Open the configuration", "#/settings/config"],
-      ["Open the model big", "#/settings/models/big"],
+      ["Open the model big-5.1", "#/settings/models/big-5.1"],
     ]);
   });
 });
@@ -289,6 +510,7 @@ test("turning it off asks once, and leaves the focus on the button that stays", 
   off.focus();
   fireEvent.click(off);
   const dialog = await screen.findByRole("alertdialog", { name: "Turn off email?" });
+  expect(dialog.textContent).toContain("write enabled: false below email there too");
   expect(saves(calls)).toEqual([]);
   fireEvent.click(within(dialog).getByRole("button", { name: "Turn off email" }));
   await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
@@ -301,6 +523,16 @@ describe("the stop", () => {
     call.path === "/email/stop" && call.method === "PUT"
       ? engineAnswer({ stop: { ...STOP, reason: "a trial" }, already: false }, 200)
       : undefined;
+  const ON = { ...EMAIL_SETTINGS, enabled: true };
+
+  /** Presses the stop, with a reason, and gives its dialog back. */
+  async function press() {
+    fireEvent.click(await button("Stop email"));
+    const dialog = await screen.findByRole("alertdialog");
+    type(within(dialog).getByRole("textbox", { name: "Why" }), "a trial");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Stop email" }));
+    return dialog;
+  }
 
   test("asks once, wants a reason, and is said at once", async () => {
     const calls = engine(EMAIL_SETTINGS, stopped);
@@ -309,7 +541,10 @@ describe("the stop", () => {
     act.focus();
     fireEvent.click(act);
     const dialog = await screen.findByRole("alertdialog", { name: "Stop email on every server?" });
-    expect(dialog.textContent).toContain("Nothing is lost: what waits, waits.");
+    // NOTHING ENDS A STOP BY ITSELF, so what it costs once it lasts is said before it is made.
+    expect(dialog.textContent).toContain(
+      "What your agents wrote is kept. Emails to them wait at the other mail servers, which give up after some days.",
+    );
     fireEvent.click(within(dialog).getByRole("button", { name: "Stop email" }));
     expect(await screen.findByText("Write why, for whoever finds email stopped.")).toBeTruthy();
     type(within(dialog).getByRole("textbox", { name: "Why" }), " a trial ");
@@ -321,6 +556,49 @@ describe("the stop", () => {
     ]);
     // THE FOCUS IS BACK ON THE ONE BUTTON, which offers the way back now.
     await waitFor(() => expect(document.activeElement?.textContent).toBe("Let email go on"));
+  });
+
+  test("says in its dialog that it failed, and stays there to be tried again", async () => {
+    engine(EMAIL_SETTINGS, (call) =>
+      call.path === "/email/stop"
+        ? engineAnswer({ error: "unavailable", detail: "the store can't be reached" }, 503)
+        : undefined,
+    );
+    await open(OPEN);
+    const dialog = await press();
+    expect(await within(dialog).findByText(/store can't be reached/i)).toBeTruthy();
+    expect(within(dialog).getByRole<HTMLTextAreaElement>("textbox").value).toBe("a trial");
+  });
+
+  test("that somebody else made already is told as theirs", async () => {
+    engine(EMAIL_SETTINGS, (call) =>
+      call.path === "/email/stop" ? engineAnswer({ stop: STOP, already: true }, 200) : undefined,
+    );
+    await open(OPEN);
+    await press();
+    expect(
+      await screen.findByText("Email is stopped already, and that stop stays as it is"),
+    ).toBeTruthy();
+    expect(await screen.findByText(/Ana Ito stopped it/)).toBeTruthy();
+  });
+
+  test("that somebody else lifted already is lifted, which is no failure", async () => {
+    engine(EMAIL_SETTINGS, (call) =>
+      call.path === "/email/stop"
+        ? engineAnswer({ error: "not_found", detail: "no stop stands" }, 404)
+        : undefined,
+    );
+    await open(STOPPED);
+    fireEvent.click(await button("Let email go on"));
+    const dialog = await screen.findByRole("dialog", { name: "Let email go on?" });
+    // WHAT FOLLOWS takes the servers' tests a while, and may be a no.
+    expect(dialog.textContent).toContain(
+      "Each mail server tests itself again, which takes a minute or two.",
+    );
+    fireEvent.click(within(dialog).getByRole("button", { name: "Let email go on" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(screen.queryByText(/no stop stands/i)).toBeNull();
+    expect(await button("Stop email")).toBeTruthy();
   });
 
   test("is lifted as the stop that was on screen, never one set since", async () => {
@@ -349,17 +627,18 @@ describe("the stop", () => {
   });
 
   test("stands where another system writes the settings, which are only read there", async () => {
-    engine(EMAIL_SETTINGS, stopped);
-    await open(OPEN, EMAIL_SETTINGS, ENFORCED);
-    fireEvent.click(await button("Stop email"));
-    const dialog = await screen.findByRole("alertdialog");
-    type(within(dialog).getByRole("textbox", { name: "Why" }), "a trial");
-    fireEvent.click(within(dialog).getByRole("button", { name: "Stop email" }));
+    engine(ON, stopped);
+    const { store } = await open(OPEN, ON, ENFORCED);
+    await press();
     expect(await button("Let email go on")).toBeTruthy();
     expect(screen.getByText(EMAIL_SETTINGS.contact)).toBeTruthy();
-    expect(screen.queryByRole("button", { name: /^Edit|^Turn/ })).toBeNull();
+    const changes = () => screen.queryByRole("button", { name: /^Edit|^Turn/ });
+    expect(changes()).toBeNull();
     // WHERE THEY ARE WRITTEN is said once, over the page.
     expect(screen.getByText(/crewlet-operator/)).toBeTruthy();
+    // A CONNECTION THAT DROPS says nothing of who writes them.
+    act(() => store.setConnected(false));
+    expect(changes()).toBeNull();
   });
 
   test("offers nothing to turn on where another system writes the settings", async () => {
@@ -373,7 +652,6 @@ describe("the stop", () => {
 
   test("is there while what is known of the other integrations can't be read", async () => {
     engine(EMAIL_SETTINGS, stopped);
-    const failing = () => Promise.reject(new QueryError("query_failed"));
     await open(OPEN, EMAIL_SETTINGS, ADMIN_VIEWER, { integrations: failing });
     expect(await screen.findByText(/^This didn’t load/)).toBeTruthy();
     expect(await button("Stop email")).toBeTruthy();
@@ -385,20 +663,27 @@ describe("the stop", () => {
     expect(await button("Stop email")).toBeTruthy();
   });
 
-  test("is there where how email stands can't be read", async () => {
-    engine({ ...EMAIL_SETTINGS, enabled: true }, stopped);
-    await open(() => Promise.reject(new QueryError("query_failed")), {
-      ...EMAIL_SETTINGS,
-      enabled: true,
-    });
+  // WHAT THE PRESS DID IS ALL THAT IS KNOWN THERE, and the way back is offered with it.
+  test.each([
+    ["an administrator", ADMIN_VIEWER],
+    ["one whose settings another system writes", ENFORCED],
+  ])("is there for %s where how email stands can't be read", async (_, viewer) => {
+    engine(ON, stopped);
+    await open(failing, ON, viewer);
     expect(await screen.findByText("Email is on in the settings")).toBeTruthy();
-    fireEvent.click(await button("Stop email"));
-    const dialog = await screen.findByRole("alertdialog");
-    type(within(dialog).getByRole("textbox", { name: "Why" }), "a trial");
-    fireEvent.click(within(dialog).getByRole("button", { name: "Stop email" }));
-    // WHAT THE PRESS DID IS ALL THAT IS KNOWN, and the way back is offered with it.
+    await press();
     expect(await screen.findByText(/^Email is stopped: nothing comes in/)).toBeTruthy();
-    expect(await button("Let email go on")).toBeTruthy();
+    expect((await button("Let email go on")).getAttribute("aria-disabled")).not.toBe("true");
+  });
+
+  test("is offered unless something was read that says email is off", async () => {
+    engine(EMAIL_SETTINGS, stopped);
+    await open(failing, ON, ADMIN_VIEWER, { config: failing });
+    expect((await top("Whether email is on can’t be read")).act).toBe("Stop email");
+    cleanup();
+    await open(failing, EMAIL_SETTINGS);
+    expect(await screen.findByText(/^This didn’t load/)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Stop email" })).toBeNull();
   });
 });
 
@@ -410,13 +695,41 @@ describe("what is missing", () => {
     const rows = within((await screen.findByText("What is missing")).closest("section")!)
       .getAllByRole("listitem")
       .map((li) => li.textContent!);
-    expect(rows).toHaveLength(2);
+    expect(rows).toHaveLength(3);
     expect(rows[0]).toMatch(/^The DNS entries.* has no entry, so nobody can.*Looked at .*No$/);
     expect(rows[1]).toMatch(/^The way out.*Can’t tell$/);
+    // WHAT NO TEST CAN SEE stands last, since nothing waits for it.
+    expect(rows[2]).toMatch(/^An email from outside.*mailbox elsewhere.*Can’t tell$/);
     // ONE SERVER IS NOT NAMED, since there is no other.
     expect(rows.join()).not.toContain("node-a");
-    // AN EMAIL FROM OUTSIDE is asked for once these are done, never beside them.
+    expect(screen.queryByText("Mail servers")).toBeNull();
+  });
+
+  test("asks nobody for an email from outside before a server's door is open", async () => {
+    const shut = server("node-a", { state: "shut", takes: false, sends: false });
+    await open({ ...WAITING, nodes: [shut] });
+    expect(await screen.findByText("Email is on, and no server takes any yet")).toBeTruthy();
     expect(screen.queryByText("An email from outside")).toBeNull();
+  });
+
+  test("draws each of several mail servers, and no server's no among the tests that say yes", async () => {
+    const aside = server("node-b", {
+      state: "shut",
+      takes: false,
+      sends: false,
+      tests: [{ name: "address", answer: "no", said: "It points to node-a." }],
+    });
+    await open({ ...OPEN, nodes: [server("node-a"), aside, worker("node-c")] });
+    const servers = within((await screen.findByText("Mail servers")).closest("section")!)
+      .getAllByRole("listitem")
+      .map((li) => li.textContent);
+    expect(servers).toEqual([
+      expect.stringMatching(/^node-aIt takes email, and sends it\. Door open since /),
+      expect.stringMatching(/^node-bIt stands aside: .* leads to node-a\. Door shut since /),
+    ]);
+    fireEvent.click(await button(/^Tests that say yes/));
+    expect(screen.queryByText("It points to node-a.")).toBeNull();
+    expect(screen.queryByText("What is missing")).toBeNull();
   });
 
   test("names the servers of a fleet that agree in one line", async () => {
@@ -502,19 +815,84 @@ describe("what came and went", () => {
     ]);
   });
 
-  test("says until when a budget is used up, and what waits for it", async () => {
-    await open(SPENT);
-    const sent = (await screen.findByText("Sent today")).closest("li")!;
-    expect(sent.textContent).toMatch(/Used up until .*What is written waits, and leaves then\./);
-    expect(sent.textContent).toContain("New emails aren’t taken either");
-    // AN AGENT'S OWN BUDGET is there once it runs short, by the agent's name.
-    expect(screen.getByText("Maya, sent today")).toBeTruthy();
+  const MONTH = { period: "month", resets_at: "2027-02-01T00:00:00Z" } as const;
+  const MAYA = { agent: "maya", setting: "email.seat_budget.sent.day" };
+  const TODAY = "Tue, Dec 29, 01:00";
+  const NEXT = "Mon, Feb 1, 2027, 01:00";
+  const NO_ANSWER = "New emails aren’t taken either, since no answer to them could go out.";
+  // THE ENGINE SAYS WHETHER ONE MORE WAITS OR IS REFUSED, and until when: the page only words it.
+  test.each<[string, EmailBudget, string]>([
+    ["with room", budget("sent", 9, 1000, { held: 3 }), ""],
+    [
+      "received, for a day",
+      budget("received", 200, 200),
+      `Used up until ${TODAY}. Emails wait at the mail servers they come from, which try again.`,
+    ],
+    [
+      "received, for a month",
+      budget("received", 900, 900, MONTH),
+      `Used up until ${NEXT}. Until then an email is refused, and whoever wrote it is told the date.`,
+    ],
+    [
+      "sent, for a day",
+      budget("sent", 1000, 1000),
+      `Used up until ${TODAY}. What your agents write waits, and leaves then. ${NO_ANSWER}`,
+    ],
+    [
+      "sent, for a month",
+      budget("sent", 1000, 1000, MONTH),
+      `Used up until ${NEXT}. Until then your agents can’t write an email, and are told the date. ${NO_ANSWER}`,
+    ],
+    [
+      "sent, with the rest of the month kept for answers",
+      budget("sent", 996, 1000, { ...MONTH, held: 4 }),
+      "What is left is kept for answers, and those still go out. Whatever else your agents write waits " +
+        `until there is room again. ${NO_ANSWER}`,
+    ],
+    [
+      "sent by one agent, for a day",
+      budget("sent", 100, 100, MAYA),
+      `Used up until ${TODAY}. What Maya writes waits, and leaves then. ` +
+        "New emails to Maya aren’t taken either, since no answer to them could go out.",
+    ],
+    [
+      "sent by one agent, for a month",
+      budget("sent", 300, 300, { ...MONTH, ...MAYA }),
+      `Used up until ${NEXT}. Until then Maya can’t write an email, and is told the date. ` +
+        "New emails to Maya aren’t taken either, since no answer to them could go out.",
+    ],
+    [
+      "received, the half of new writers for a day",
+      budget("received", 120, 200, { byNew: 100 }),
+      `The half for writers no agent has answered yet is used up. Their emails wait until ${TODAY}.`,
+    ],
+    [
+      "received, the half of new writers for a month",
+      budget("received", 500, 900, { ...MONTH, byNew: 450 }),
+      `The half for writers no agent has answered yet is used up. Their emails are refused until ${NEXT}.`,
+    ],
+    [
+      "sent, by the limit of a new domain",
+      budget("sent", 10, 50, { setting: "" }),
+      "This limit is low because the mail domain is new. It rises by itself after every three days " +
+        "on which email leaves, and no setting raises it.",
+    ],
+  ])("says what a budget does to one more email: %s", async (_, one, words) => {
+    // THE OTHER WAY'S BUDGET stands beside it, with room: the top reads both.
+    const other = one.counts === "sent" ? budget("received", 1, 9) : budget("sent", 1, 9);
+    await open({ ...OPEN, budgets: [one, other] });
+    const usage = (await screen.findByText("What came and went")).closest("section")!;
+    const said = [...usage.querySelectorAll("li p")].map((p) => p.textContent);
+    expect(said).toEqual(words ? [words] : []);
   });
 
-  test("says that a later window has emails refused rather than wait", async () => {
-    const month = { period: "month", resets_at: "2027-02-01T00:00:00Z" } as const;
-    await open({ ...OPEN, budgets: [budget("received", 900, 900, month), budget("sent", 1, 9)] });
-    expect(await screen.findByText(/Until then an email is refused/)).toBeTruthy();
+  test("draws an agent's own budget once it runs short, by the agent's name", async () => {
+    await open(SPENT);
+    expect(await screen.findByText("Maya, sent today")).toBeTruthy();
+    cleanup();
+    await open({ ...OPEN, budgets: [...OPEN.budgets!, budget("sent", 1, 100, MAYA)] });
+    expect(await screen.findByText("Sent today")).toBeTruthy();
+    expect(screen.queryByText("Maya, sent today")).toBeNull();
   });
 
   test("draws no zero where nobody can read them", async () => {
@@ -551,8 +929,12 @@ test("a system's private address is shown on a press alone", async () => {
   expect(document.body.textContent).not.toContain(address);
   fireEvent.click(show);
   expect(document.body.textContent).toContain(address);
-  // ONE THAT THE ANSWER LACKS is said, never drawn empty.
+  // ONE THAT THE ANSWER LACKS is said, never drawn empty, and with the reason that holds.
   expect(screen.getByText(/can’t say its address now/)).toBeTruthy();
+  cleanup();
+  await open({ ...UNSET, stop: STOP, systems: [{ ...system, name: "Bank" }] }, {});
+  expect(await screen.findByText(/^It has an address as soon as the settings have/)).toBeTruthy();
+  expect(screen.queryByText(/can’t say its address now/)).toBeNull();
 });
 
 test("what the engine raises of email stands on its page, by the server it is about", async () => {

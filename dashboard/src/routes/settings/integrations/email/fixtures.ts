@@ -315,9 +315,14 @@ export const SPENT: EmailStatusAnswer = {
   ],
 };
 
-/** The body of a dry run that refuses a change, one problem each. */
-export const refusal = (...problems: [path: string, kind: string, words: string][]) => ({
+/** The body of a dry run that refuses a change, one problem each, by the keys of its setting. */
+export const refusal = (...problems: [at: string[], kind: string, words: string][]) => ({
   error: "validation_error",
   detail: "the settings are refused",
-  problems: problems.map(([path, kind, words]) => ({ path, segments: null, kind, message: words })),
+  problems: problems.map(([segments, kind, words]) => ({
+    path: segments.join("."),
+    segments,
+    kind,
+    message: words,
+  })),
 });

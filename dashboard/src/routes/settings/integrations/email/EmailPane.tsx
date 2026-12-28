@@ -28,16 +28,29 @@ import { SettingWriteStatus } from "~/components/SettingWriteStatus.tsx";
 import type { EmailStatusAnswer, EmailStop } from "~/contract/email.ts";
 import { useQuery } from "~/lib/useQuery.ts";
 import { useSettingWrite } from "~/lib/useSettingWrite.ts";
-import { useConfigReloadAccess, useConfigWriteAccess } from "~/lib/useWriteAccess.ts";
-import { EmailAlarms } from "~/routes/settings/NodeAlarms.tsx";
+import {
+  useConfigReloadAccess,
+  useConfigWriteAccess,
+  useManagedConfig,
+} from "~/lib/useWriteAccess.ts";
 import { andList } from "~/lib/words.ts";
+import { EmailAlarms } from "~/routes/settings/NodeAlarms.tsx";
+import { marked } from "~/ui/Problems.tsx";
 import { LiftDialog, OffDialog, StopDialog } from "./dialogs.tsx";
 import { EmailSheet } from "./EmailSheet.tsx";
 import { Entries } from "./Entries.tsx";
 import { EmailSettings, Systems } from "./Settings.tsx";
 import { emailOf, lackingIn, placeProblems, switchPlan, type EmailForm } from "./settings.ts";
-import { cameAndWent, sentenceOf, type Standing } from "./state.ts";
-import { Missing, Passed } from "./Tests.tsx";
+import {
+  cameAndWent,
+  canTurnOn,
+  DOOR_OPENS,
+  reasonsOf,
+  sentenceOf,
+  STOPPED,
+  type Standing,
+} from "./state.ts";
+import { Missing, Passed, Servers } from "./Tests.tsx";
 import { Usage } from "./Usage.tsx";
 import type { EmailReading } from "./use.ts";
 import {
@@ -49,15 +62,14 @@ import {
   NEEDS_HREF,
   Problems,
   REREAD,
+  STOP_KEEPS,
   StopWords,
 } from "./words.tsx";
 
-/** What the page asks or changes at the moment. */
+/** What the page asks in a dialog: a change of the settings, or the stop, which is none. */
+type Change = { readonly kind: "form"; readonly form: EmailForm } | { readonly kind: "off" };
 type Asking =
-  | { readonly kind: "form"; readonly form: EmailForm }
-  | { readonly kind: "on" | "off" | "stop" }
-  | { readonly kind: "lift"; readonly stop: EmailStop }
-  | null;
+  Change | { readonly kind: "stop" } | { readonly kind: "lift"; readonly stop: EmailStop } | null;
 
 export function EmailPane({ reading }: { reading: EmailReading }) {
   const { status, standing, stop, reload, tell } = reading;
@@ -69,15 +81,18 @@ export function EmailPane({ reading }: { reading: EmailReading }) {
   }, [rereadConfig, reload]);
   const write = useSettingWrite({ reread: REREAD, onApplied: reread });
   const [asking, setAsking] = useState<Asking>(null);
-  const begin = (next: Asking) => {
+  // WHOSE THE PAGE'S ONE WRITE IS: the button's that turns email on, or a dialog's.
+  const [turning, setTurning] = useState(false);
+  const change = (next: Change) => {
     write.reset();
+    setTurning(false);
     setAsking(next);
   };
   const close = () => setAsking(null);
   const saved = write.state.kind === "saved";
-  // A SAVE CLOSES THE SHEET OR THE QUESTION: its toast says that it is applying.
+  // A SAVE CLOSES THE DIALOG IT WAS MADE IN: its toast says that it is applying.
   useEffect(() => {
-    if (saved) setAsking((now) => (now?.kind === "on" ? now : null));
+    if (saved) setAsking((now) => (now?.kind === "form" || now?.kind === "off" ? null : now));
   }, [saved]);
   // THE BUTTON THAT TURNS EMAIL OFF GOES WITH IT, so the focus moves to the one that stays.
   const button = useRef<HTMLButtonElement>(null);
@@ -89,11 +104,17 @@ export function EmailPane({ reading }: { reading: EmailReading }) {
 
   const email = config.data ? emailOf(config.data) : null;
   const access = useConfigWriteAccess();
-  const editable = access.can || access.block !== "managed";
-  const held = access.can ? undefined : access.reason;
+  const editable = useManagedConfig() === null;
+  // ANOTHER CHANGE WOULD CUT OFF THE ONE THAT IS OUT. The stop is none, and waits for nothing.
+  const held = !access.can
+    ? access.reason
+    : write.busy
+      ? "The last change is being saved."
+      : undefined;
   const stopAccess = useConfigReloadAccess();
   const stopHeld = stopAccess.can ? undefined : stopAccess.reason;
-  const on = status ? status.enabled : email?.enabled === true;
+  // NULL WHERE NOBODY CAN SAY IT, which is no reason to hide the way to the stop.
+  const on = status ? status.enabled : email ? email.enabled === true : null;
 
   const header = (
     <ObjectHeader
@@ -101,7 +122,7 @@ export function EmailPane({ reading }: { reading: EmailReading }) {
       icon="plug"
       mark={<EmailMark size={36} />}
       title={EMAIL_NAME}
-      status={<EmailDot standing={standing} />}
+      status={<EmailDot reading={reading} />}
       description={EMAIL_LINE}
       facts={
         status?.domain ? [{ label: "Addresses at", value: status.domain, token: true }] : undefined
@@ -121,57 +142,70 @@ export function EmailPane({ reading }: { reading: EmailReading }) {
     );
 
   const turnOn = () => {
-    begin({ kind: "on" });
+    setTurning(true);
     write.submit(switchPlan(true));
   };
   const turningOn =
-    asking?.kind === "on" &&
+    turning &&
     (write.busy || (write.state.kind === "saved" && write.state.standing === "applying"));
   const named = (status?.nodes.length ?? 0) > 1;
   const setUp = standing !== null && standing.state !== "unset";
+  const askStop = () => setAsking({ kind: "stop" });
+  const askLift = (stop: EmailStop) => setAsking({ kind: "lift", stop });
   return (
     <>
       {header}
       <HeadingLevelProvider level={3}>
         <div className="int-tab">
+          <QueryState error={reading.error} refusal={reading.refusal} loading={false} />
           {status && standing ? (
-            <Stand
-              status={status}
-              standing={standing}
-              lacking={email ? lackingIn(email) : []}
-              editable={editable}
-              held={held}
-              stopHeld={stopHeld}
-              turningOn={turningOn}
-              onSetUp={() => begin({ kind: "form", form: "setup" })}
-              onTurnOn={turnOn}
-              onStop={() => begin({ kind: "stop" })}
-              onLift={(stop) => begin({ kind: "lift", stop })}
-              button={button}
-            />
-          ) : (
             <>
-              <QueryState error={reading.error} refusal={reading.refusal} loading={false} />
-              {(on || stop) && (
-                <Unread
-                  stop={stop}
-                  held={stopHeld}
-                  onStop={() => begin({ kind: "stop" })}
-                  onLift={(stop) => begin({ kind: "lift", stop })}
-                  button={button}
-                />
+              {reading.error && (
+                <p className="t-caption">
+                  What stands here was read <AgoTime value={reading.readAt} />.
+                </p>
               )}
+              <Stand
+                status={status}
+                standing={standing}
+                lacking={email ? lackingIn(email) : []}
+                editable={editable}
+                held={held}
+                stopHeld={stopHeld}
+                turningOn={turningOn}
+                onSetUp={() => change({ kind: "form", form: "setup" })}
+                onTurnOn={turnOn}
+                onStop={askStop}
+                onLift={askLift}
+                button={button}
+              />
             </>
+          ) : (
+            (stop || on !== false) && (
+              <Unread
+                stop={stop}
+                on={on}
+                held={stopHeld}
+                onStop={askStop}
+                onLift={askLift}
+                button={button}
+              />
+            )
           )}
-          {asking?.kind === "on" && <SwitchRefused write={write} onReload={reread} />}
+          {turning && <SwitchRefused write={write} onReload={reread} />}
           {setUp && status && (
             <>
               <Alarms />
-              <Missing standing={standing} wayIn={status.on ? status.way_in : null} named={named} />
-              {status.on && <Passed things={standing.rest} named={named} />}
+              <Missing status={status} standing={standing} named={named} />
+              {status.on && (
+                <>
+                  <Servers nodes={status.nodes} />
+                  <Passed things={standing.passed} named={named} />
+                </>
+              )}
               {status.domain && <Entries entries={status.entries} />}
               {status.enabled && <Usage budgets={status.budgets} />}
-              <Systems systems={status.systems} />
+              <Systems systems={status.systems} domain={status.domain} />
             </>
           )}
           <QueryState error={config.error} refusal={config.refusal} loading={false}>
@@ -180,7 +214,7 @@ export function EmailPane({ reading }: { reading: EmailReading }) {
                 email={email}
                 editable={editable}
                 held={held}
-                onEdit={(form) => begin({ kind: "form", form })}
+                onEdit={(form) => change({ kind: "form", form })}
               />
             )}
           </QueryState>
@@ -190,7 +224,7 @@ export function EmailPane({ reading }: { reading: EmailReading }) {
                 size="small"
                 variant="danger"
                 disabledReason={held}
-                onClick={() => begin({ kind: "off" })}
+                onClick={() => change({ kind: "off" })}
               >
                 Turn off email
               </Button>
@@ -223,7 +257,8 @@ export function EmailPane({ reading }: { reading: EmailReading }) {
           onFailed={reload}
           onStands={(stop) => {
             tell(stop);
-            setAsking(stop && { kind: "lift", stop });
+            if (stop) askLift(stop);
+            else close();
           }}
         />
       )}
@@ -321,6 +356,10 @@ function Stand({
   const setUp = (label: string): Act => ({ label, variant: "primary", held, onPress: onSetUp });
   const stop = stopAct(stopHeld, onStop);
   const elsewhere = !editable && <p>It is set up and turned on where the company is described.</p>;
+  // WHAT KEEPS EMAIL OFF BESIDE THE SWITCH, in the engine's words: no press here changes it.
+  const besides = reasonsOf(status).map(({ key, title, said }) => (
+    <p key={key}>{marked(`${title} ${said}`.trim())}</p>
+  ));
 
   let tone: CalloutVariant = "neutral";
   let title = sentenceOf(standing);
@@ -336,7 +375,7 @@ function Stand({
           <p>
             <StopWords stop={standingStop} />
           </p>
-          <p>Nothing is lost: what waits, waits.</p>
+          <p>{STOP_KEEPS}</p>
           {!status.enabled && <p>Email is off in the settings as well.</p>}
         </>
       );
@@ -367,22 +406,32 @@ function Stand({
         act = editable ? setUp("Finish the setup") : null;
         more = (
           <>
+            {besides}
             <p>Still to choose: {andList(lacking)}.</p>
             {elsewhere}
           </>
         );
         break;
       }
-      act = editable
-        ? { label: "Turn on email", variant: "primary", held, onPress: onTurnOn, busy: turningOn }
-        : null;
+      act =
+        editable && canTurnOn(status)
+          ? {
+              label: "Turn on email",
+              variant: "primary",
+              held: turningOn ? undefined : held,
+              onPress: onTurnOn,
+              busy: turningOn,
+            }
+          : null;
       more = (
         <>
+          {besides}
           <p>
-            Once it is on, each mail server tests itself, and opens its door as soon as every test
-            says yes.
+            Once it is on, each mail server tests itself, and opens its door when its tests say yes.{" "}
+            {DOOR_OPENS}
           </p>
-          {editable ? <p>{fileNote(true)}</p> : elsewhere}
+          {act && <p>{fileNote(true)}</p>}
+          {elsewhere}
         </>
       );
       break;
@@ -390,9 +439,10 @@ function Stand({
       act = editable ? setUp("Set up email") : null;
       more = (
         <>
+          {besides}
           <p>
-            Two models read every email before it goes any further, and agents answer whoever writes
-            to them.
+            Agents answer whoever writes to them. One model reads every email, in and out, before it
+            goes any further, and a second one has to agree before one that comes in is refused.
           </p>
           <p>
             It takes a domain for the agents, a server with a public address and two models.{" "}
@@ -414,36 +464,35 @@ function Stand({
 /** What is left to say and to do while how email stands can't be read. */
 function Unread({
   stop,
+  on,
   held,
   onStop,
   onLift,
   button,
 }: {
   stop: EmailStop | null;
+  /** Whether the settings have email on, null where they can't be read either. */
+  on: boolean | null;
   held: string | undefined;
   onStop: () => void;
   onLift: (stop: EmailStop) => void;
   button: RefObject<HTMLButtonElement | null>;
 }) {
   return stop ? (
-    <State
-      tone="danger"
-      title={sentenceOf({ state: "stopped", open: [] })}
-      act={liftAct(held, () => onLift(stop))}
-      button={button}
-    >
+    <State tone="danger" title={STOPPED} act={liftAct(held, () => onLift(stop))} button={button}>
       <p>
         <StopWords stop={stop} />
       </p>
+      <p>{STOP_KEEPS}</p>
     </State>
   ) : (
     <State
       tone="neutral"
-      title="Email is on in the settings"
+      title={on ? "Email is on in the settings" : "Whether email is on can’t be read"}
       act={stopAct(held, onStop)}
       button={button}
     >
-      <p>It can be stopped while how it stands can’t be read.</p>
+      <p>How it stands can’t be read now. It can be stopped all the same.</p>
     </State>
   );
 }
@@ -489,17 +538,29 @@ function State({
 
 /** What comes in and what leaves while something is missing. */
 function waitingWords(status: EmailStatusAnswer, standing: Standing): string[] {
-  const { open, receives, sendingHeld } = standing;
-  if (open.length === 0)
-    return [
-      "Each mail server tests itself now, which takes a minute or two, and opens its door once " +
-        "every test says yes.",
-    ];
+  const { open, opened, receives, sends } = standing;
   if (!status.on) return ["Nothing comes in and nothing leaves until then."];
+  if (!opened && open.length === 0)
+    return ["Each mail server tests itself now, which takes a minute or two."];
+  if (!opened)
+    return [
+      "No server takes email now, and what your agents write waits. " +
+        "Each opens its door by itself when its tests say yes.",
+      DOOR_OPENS,
+    ];
   return [
-    receives
-      ? "Emails come in all the same."
-      : "No server takes email yet. Each opens its door by itself once every test says yes.",
-    ...(sendingHeld ? ["What your agents write waits until this is mended."] : []),
+    !receives
+      ? "The door is open, but no email is taken until this is in order. It goes on by itself then."
+      : status.way_in?.answer === "yes"
+        ? "Emails come in all the same."
+        : "Email is taken, but nobody from outside was seen to get in yet. How to try that " +
+          "stands below.",
+    ...(sends
+      ? []
+      : [
+          open.length > 0
+            ? "What your agents write waits, and leaves by itself once this is in order."
+            : "What your agents write waits until the last tests have answered.",
+        ]),
   ];
 }
