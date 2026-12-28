@@ -50,6 +50,8 @@
   - `internal/engine.TestAGuessedAddressDoesNotExist`
   - `internal/engine.TestASignUpAddressTakesItsSiteAlone`
   - `internal/api/queries.TestAnAdminReadsASystemsAddress`
+  - `internal/engine.TestTheDoorAsksEveryTest`
+  - `internal/engine.TestAStrangersEmailIsAnswered`
 - **Tag-status:** unreleased
 
 ## The decision

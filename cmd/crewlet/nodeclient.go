@@ -460,6 +460,9 @@ type nodeRefusal struct {
 	// Change is a change of a node's settings that only a person can make, for them to make.
 	Change *config.HandChange
 
+	// Problems is each rule of the company's settings that a change of them would break.
+	Problems []config.Problem
+
 	// RetryAfter is the node's Retry-After, zero where it sent none: the
 	// node's word that waiting clears this refusal, and for how long — what a
 	// command that retries a refusal (a code verify a busy node refused)
@@ -510,6 +513,7 @@ func nodeError(status int, body []byte, sentToken bool) error {
 		Reason    string             `json:"reason"`
 		Node      string             `json:"node"`
 		Change    *config.HandChange `json:"change"`
+		Problems  []config.Problem   `json:"problems"`
 		Actions   []string           `json:"actions"`
 		OpID      string             `json:"op_id"`
 		Outcome   string             `json:"outcome"`
@@ -520,7 +524,7 @@ func nodeError(status int, body []byte, sentToken bool) error {
 		return errors.New(msg)
 	}
 	refusal := &nodeRefusal{Status: status, Code: payload.Error, Reason: payload.Reason,
-		Node: payload.Node, Change: payload.Change, Actions: payload.Actions, OpID: payload.OpID,
+		Node: payload.Node, Change: payload.Change, Problems: payload.Problems, Actions: payload.Actions, OpID: payload.OpID,
 		Unvouched: payload.Unvouched,
 		Unsettled: payload.Outcome == string(statelog.OutcomeUnknown),
 		words:     payload.refusalWords}

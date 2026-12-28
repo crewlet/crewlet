@@ -127,9 +127,11 @@ func handedExecutor(t *testing.T, c *Company, handle string, reg *tools.Registry
 	if err != nil {
 		t.Fatalf("phase registry: %v", err)
 	}
-	c.Models = models
+	// A COPY, since c may be the company that an engine runs and reads meanwhile.
+	with := *c
+	with.Models = models
 	sent := &surfaceRecorder{}
-	r, err := c.RunnerFor(t.Context(), handle, reg, RunnerInput{Fleet: fleettime.New(nil, nil), Task: "look at the fleet",
+	r, err := with.RunnerFor(t.Context(), handle, reg, RunnerInput{Fleet: fleettime.New(nil, nil), Task: "look at the fleet",
 		Reply: turn.NoReply(), Launcher: sent, Sessions: testSessions(t)})
 	if err != nil {
 		t.Fatalf("RunnerFor(%s): %v", handle, err)

@@ -6,6 +6,7 @@ import (
 	"maps"
 	"net"
 	"net/netip"
+	"os"
 	"slices"
 	"strings"
 	"sync"
@@ -55,17 +56,28 @@ type emailWorld struct {
 	// greet says hello as name to the mail server at an address and a port, and leaves. met is
 	// whether anything there took the connection; an error after that is about this machine.
 	greet func(ctx context.Context, to netip.AddrPort, name string) (met bool, said smtptalk.Result, err error)
-	// relay connects to the company's relay, by its name and port ([mailout.Relay.Dial]). Nil is
-	// this machine's own way.
-	relay func(ctx context.Context, address string) (net.Conn, error)
+	// dial connects to another mail server ([mailout.Road.Dial]), and relay to the company's relay, by
+	// its name and port ([mailout.Relay.Dial]). Nil is this machine's own way.
+	dial, relay func(ctx context.Context, address string) (net.Conn, error)
 	// box is how far a container comes with an address that is made as one of c's agents has it.
 	box func(ctx context.Context, c *Company, to netip.AddrPort) (sandbox.Reach, error)
+	// pod has look see how far a pod comes that is made as one of c's agents has it, on the machine of
+	// the cluster called on, or on any where that is "" ([sandbox.KubeBoxes.TryFromPod]). pods are those of
+	// this node that agents are in, and connects whether this server itself gets a connection there.
+	pod      func(ctx context.Context, c *Company, on string, look sandbox.Admit) error
+	pods     func(ctx context.Context, c *Company) ([]sandbox.Inside, error)
+	connects func(ctx context.Context, to netip.AddrPort) bool
 	// listen opens this server's own port for email, and client is who has connected to it.
 	listen func(ctx context.Context, address string) (*net.TCPListener, error)
 	client func(conn *net.TCPConn) netip.Addr
 	// locks is nil where this machine can lock in a process that opens emails ([walled.CanLock]).
 	locks func() error
+	// machine is the node of the Kubernetes cluster that this server's pod is on, "" where nobody said one.
+	machine string
 }
+
+// kubernetesNodeVar is where a pod says that, by the downward API's `spec.nodeName`: nothing inside it knows.
+const kubernetesNodeVar = "CREWLET_KUBERNETES_NODE"
 
 // emailOutside is the world as this node asks it. IN A TEST BINARY NOBODY ANSWERS unless a case
 // put somebody there, so that no test of the engine asks the internet.
@@ -78,8 +90,39 @@ func (e *Engine) emailOutside() emailWorld {
 			relay:  func(context.Context, string) (net.Conn, error) { return nil, errSilentDNS },
 			listen: noPort, client: clientOf, locks: canLock}
 	}
-	return emailWorld{names: mailserver.Names(), cards: publicCards, greet: e.greetAt, box: tryFromBox,
-		listen: listenAt, client: clientOf, locks: walled.CanLock}
+	return emailWorld{names: mailserver.Names(), cards: publicCards, greet: e.greetAt, box: tryFromBox, pod: tryFromPod,
+		pods: openPods, connects: connectsTo, listen: listenAt, client: clientOf, locks: walled.CanLock, machine: os.Getenv(kubernetesNodeVar)}
+}
+
+// MailWorld is an internet for the email of a test's node ([Options.Mail]). Whatever the node does there
+// it does as with the real one: its tests of a mail server, its rules, and processes behind their walls.
+type MailWorld struct {
+	// Names is the DNS.
+	Names mailproof.Resolver
+	// Dial connects to a mail server: another one at its address, the company's relay by its name.
+	// Listen opens this node's own port, each time that the node opens it.
+	Dial   func(ctx context.Context, address string) (net.Conn, error)
+	Listen func(ctx context.Context) (*net.TCPListener, error)
+	// Address is this node's, as the mail servers outside see it, and Client that of whoever
+	// connects to its port.
+	Address, Client netip.Addr
+}
+
+// asked is w as e asks it.
+func (w *MailWorld) asked(e *Engine) *emailWorld {
+	return &emailWorld{names: w.Names, dial: w.Dial, relay: w.Dial, greet: e.greetAt, box: tryFromBox, pod: tryFromPod,
+		pods: openPods, locks: walled.CanLock,
+		cards: func() []netip.Addr { return []netip.Addr{w.Address} },
+		connects: func(ctx context.Context, to netip.AddrPort) bool {
+			conn, err := w.Dial(ctx, to.String())
+			if err != nil {
+				return false
+			}
+			_ = conn.Close()
+			return true
+		},
+		listen: func(ctx context.Context, _ string) (*net.TCPListener, error) { return w.Listen(ctx) },
+		client: func(*net.TCPConn) netip.Addr { return w.Client }}
 }
 
 // noPort is [emailWorld.listen] in a test binary, which opens no port for email but one that a case
@@ -152,7 +195,8 @@ func (e *Engine) emailSendsFrom() string {
 // in it with its address, since any node may be asked for the entries, and all of them have to
 // say the same.
 func (e *Engine) emailWant(ctx context.Context, c *Company) (mailready.Want, error) {
-	want := mailready.Want{Domain: c.Config.Email.Domain, Server: c.Config.Email.ServerName, Relay: c.Config.Email.Relay.Host, Key: e.emailKey()}
+	want := mailready.Want{Domain: c.Config.Email.Domain, Server: c.Config.Email.ServerName, Outgoing: c.Config.Email.OutgoingName,
+		Relay: c.Config.Email.Relay.Host, Key: e.emailKey()}
 	if want.Domain == "" || want.Key == nil {
 		return want, nil
 	}
@@ -192,8 +236,8 @@ type emailJudged struct {
 func (j *emailJudged) about(want mailready.Want, fresh time.Duration) ([]mailready.Entry, []coord.MailTest, bool) {
 	j.mu.Lock()
 	defer j.mu.Unlock()
-	same := j.of.Domain == want.Domain && j.of.Server == want.Server && j.of.Relay == want.Relay && j.of.Key == want.Key &&
-		j.of.Own == want.Own && slices.Equal(j.of.Addresses, want.Addresses)
+	same := j.of.Domain == want.Domain && j.of.Server == want.Server && j.of.Outgoing == want.Outgoing && j.of.Relay == want.Relay &&
+		j.of.Key == want.Key && j.of.Own == want.Own && slices.Equal(j.of.Addresses, want.Addresses)
 	return j.entries, j.answers, same && !j.at.IsZero() && time.Since(j.at) < fresh
 }
 
@@ -291,8 +335,12 @@ func (e *Engine) testEmailAddress(ctx context.Context) coord.MailTest {
 		e.greetWitnesses(ctx, c)
 		own = e.emailAddresses()
 	}
-	return mailready.Here(ctx, mailready.Want{Domain: c.Config.Email.Domain, Server: c.Config.Email.ServerName, Addresses: own},
-		e.emailOutside().names)
+	return mailready.Here(ctx, emailHere(c, own), e.emailOutside().names)
+}
+
+// emailHere is what [mailready.Here] is asked with for a server of c's whose addresses are own.
+func emailHere(c *Company, own []netip.Addr) mailready.Want {
+	return mailready.Want{Domain: c.Config.Email.Domain, Server: c.Config.Email.ServerName, Outgoing: c.Config.Email.OutgoingName, Addresses: own}
 }
 
 // emailUnheard is the answer of a test that can't know which servers the company has.

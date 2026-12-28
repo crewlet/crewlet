@@ -119,7 +119,6 @@ import (
 
 	"github.com/crewlet/crewlet/internal/admob"
 	"github.com/crewlet/crewlet/internal/adsense"
-	"github.com/crewlet/crewlet/internal/appleads"
 	"github.com/crewlet/crewlet/internal/metaads"
 	"github.com/crewlet/crewlet/internal/module/connection"
 
@@ -136,8 +135,6 @@ import (
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/costlimit"
 	"github.com/crewlet/crewlet/internal/fleettime"
-	"github.com/crewlet/crewlet/internal/googleads"
-	"github.com/crewlet/crewlet/internal/googleanalytics"
 	"github.com/crewlet/crewlet/internal/googlecloud"
 	"github.com/crewlet/crewlet/internal/googlegrowth"
 	"github.com/crewlet/crewlet/internal/googleplay"
@@ -148,7 +145,6 @@ import (
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/plainjson"
 	"github.com/crewlet/crewlet/internal/provision"
-	"github.com/crewlet/crewlet/internal/searchconsole"
 	"github.com/crewlet/crewlet/internal/seataccess"
 	"github.com/crewlet/crewlet/internal/secrets"
 	"github.com/crewlet/crewlet/internal/setup"
@@ -698,10 +694,14 @@ type ToolState struct {
 	ManagePath string `json:"manage_path,omitempty"`
 
 	// HeldBy is the Crewlet service the document declares in this surface's
-	// place ("doclet" for Confluence, "worklet" for Jira), so its block cannot
-	// be written beside it; empty where it can. The connect form leaves such a
-	// surface out and says why, rather than meeting the validator's conflict.
-	HeldBy string `json:"held_by,omitempty"`
+	// place ("doclet" for Confluence, "worklet" for Jira), or the connection it
+	// names there, so its block cannot be written beside it; empty where it can.
+	// The connect form leaves such a surface out and says why, by HeldByTitle and
+	// by what the place is, HeldAs (`tracker`, `knowledge`), rather than meeting
+	// the validator's conflict.
+	HeldBy      string `json:"held_by,omitempty"`
+	HeldByTitle string `json:"held_by_title,omitempty"`
+	HeldAs      string `json:"held_as,omitempty"`
 
 	// NeedsOperator is the transient administrator credential the pass asks for
 	// on every run, or null. Never stored.
@@ -924,7 +924,7 @@ func (s *Service) stateOf(company *config.Company, roster *org.Organization, kin
 	var seats []SeatState
 	var configured, enabled bool
 	var guide setup.Guide
-	var managePath, heldBy string
+	var managePath, heldBy, heldByTitle, heldAs string
 	var of *ModuleState
 	inbound := inboundPath(kind)
 	switch kind {
@@ -937,7 +937,9 @@ func (s *Service) stateOf(company *config.Company, roster *org.Organization, kin
 		// app. The route and config field stay as the fallback if Atlassian
 		// retires the admin API.
 		seats = atlassianSeats(roster, s.resolve, atlassian.ProductJira, "Jira", block != nil, false)
-		heldBy = string(company.JiraHeldBy())
+		if heldBy, heldByTitle = string(company.JiraHeldBy()), company.JiraHeldByTitle(); heldBy != "" {
+			heldAs = "tracker"
+		}
 		// The Atlassian blocks have no `enabled` field: presence is the
 		// switch, so a disconnect removes the block and enabled tracks
 		// configured.
@@ -946,7 +948,9 @@ func (s *Service) stateOf(company *config.Company, roster *org.Organization, kin
 		block := company.Integrations.Confluence
 		reqs = confluence.Requirements(block, company.Integrations.Atlassian.IsCloud(), s.resolve)
 		seats = atlassianSeats(roster, s.resolve, atlassian.ProductConfluence, "Confluence", block != nil, false)
-		heldBy = string(company.ConfluenceHeldBy())
+		if heldBy, heldByTitle = string(company.ConfluenceHeldBy()), company.ConfluenceHeldByTitle(); heldBy != "" {
+			heldAs = "knowledge"
+		}
 		configured, enabled = block != nil, block != nil
 	case integration.KindAtlassian:
 		block := company.Integrations.Atlassian
@@ -960,13 +964,6 @@ func (s *Service) stateOf(company *config.Company, roster *org.Organization, kin
 		block := company.Integrations.MetaAds
 		guide = metaads.Guide()
 		reqs = metaads.Requirements(block, s.resolve)
-		configured = block != nil
-		enabled = block.GrowthEnabled()
-	case integration.KindAppleAds:
-		// No roster: no seat holds a key (ADR-0170).
-		block := company.Integrations.AppleAds
-		guide = appleads.Guide()
-		reqs = appleads.Requirements(block, s.resolve)
 		configured = block != nil
 		enabled = block.GrowthEnabled()
 	case integration.KindGoogleCloud:
@@ -1005,33 +1002,10 @@ func (s *Service) stateOf(company *config.Company, roster *org.Organization, kin
 		reqs = adsense.Requirements(company)
 		configured = block != nil
 		enabled = block.GrowthEnabled()
-	case integration.KindGoogleAnalytics:
-		// No roster and no credential: agents sign in as their growth
-		// identities, which the Google identity pass makes.
-		block := company.Integrations.GoogleAnalytics
-		guide = googleanalytics.Guide()
-		reqs = googleanalytics.Requirements(company)
-		configured = block != nil
-		enabled = block != nil && block.Enabled
-	case integration.KindGoogleAds:
-		// No roster and no credential: as Google Analytics, spend held to
-		// each account's caps.
-		block := company.Integrations.GoogleAds
-		guide = googleads.Guide()
-		reqs = googleads.Requirements(company)
-		configured = block != nil
-		enabled = block != nil && block.Enabled
-	case integration.KindSearchConsole:
-		// No roster and no credential: agents sign in as their growth
-		// identities, which the Google identity pass makes.
-		block := company.Integrations.SearchConsole
-		guide = searchconsole.Guide()
-		reqs = searchconsole.Requirements(company)
-		configured = block != nil
-		enabled = block != nil && block.Enabled
 	case integration.KindGooglePlay:
-		// No roster and no credential: as Google Analytics, publishing held
-		// for an administrator.
+		// No roster and no credential: agents sign in as their growth
+		// identities, which the Google identity pass makes, and publishing is
+		// held for an administrator.
 		block := company.Integrations.GooglePlay
 		guide = googleplay.Guide()
 		reqs = googleplay.Requirements(company)
@@ -1081,7 +1055,7 @@ func (s *Service) stateOf(company *config.Company, roster *org.Organization, kin
 	for i, step := range guide.Prepare {
 		if step.Needs != "" {
 			connected := s.connected(company, roster, step.Needs)
-			guide.Prepare[i].Connected = &connected
+			guide.Prepare[i].Connected, guide.Prepare[i].NeedsName = &connected, seataccess.KindNameIn(company, step.Needs)
 		}
 	}
 	setup.MarkDone(guide.Prepare, reqs)
@@ -1111,6 +1085,8 @@ func (s *Service) stateOf(company *config.Company, roster *org.Organization, kin
 		SeatsRequired: seatsRequired,
 		ManagePath:    managePath,
 		HeldBy:        heldBy,
+		HeldByTitle:   heldByTitle,
+		HeldAs:        heldAs,
 		NeedsOperator: s.passes.Needs(kind),
 	}
 	if base := s.webhookBase; base != "" && state.InboundPath != "" {
@@ -1915,6 +1891,14 @@ func (s *Service) disconnect(w http.ResponseWriter, r *http.Request) {
 		httpjson.FailWith(w, http.StatusConflict, httpjson.CodeConflict, map[string]string{
 			"detail": seataccess.KindNameIn(company, kind) + " can't be disconnected before what rests on it: " + strings.Join(names, ", "),
 			"hint":   "disconnect " + words.And(resting) + " first",
+		})
+		return
+	}
+	// Nor one that the company named as its tracker, or its knowledge base.
+	if uses := company.UsesOf(string(kind)); len(uses) > 0 {
+		httpjson.FailWith(w, http.StatusConflict, httpjson.CodeConflict, map[string]string{
+			"detail": seataccess.KindNameIn(company, kind) + " is the company's " + uses[0].As + ", so it can't be disconnected",
+			"hint":   "choose another " + uses[0].As + " first: " + uses[0].Setting,
 		})
 		return
 	}

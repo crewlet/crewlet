@@ -108,7 +108,7 @@ func New(o Options) *Door {
 	}
 	return &Door{
 		asks:        o,
-		connections: newCrowd(maxConnections, maxOfNetwork, 0),
+		connections: newCrowd(MaxConnections, maxOfNetwork, 0),
 		places:      newCrowd(maxPlaces, placesOfNetwork, keptPlaces),
 		pace:        newPace(newOfNetwork, email.WideShare),
 		lines:       newPace(1, 1),

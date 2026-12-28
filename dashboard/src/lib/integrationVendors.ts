@@ -10,13 +10,9 @@ export const INTEGRATION_VENDORS: Record<keyof typeof INTEGRATION_TOOLS, Vendor>
   slack: "slack",
   atlassian: "atlassian",
   meta_ads: "meta-ads",
-  apple_ads: "apple-ads",
   google_play: "google-play",
   google_cloud: "google-cloud",
   ssh: "ssh",
-  google_analytics: "google-analytics",
   admob: "google-admob",
   adsense: "google-adsense",
-  google_ads: "google-ads",
-  search_console: "google-search-console",
 };

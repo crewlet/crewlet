@@ -271,7 +271,7 @@ func buildSandboxProvider(spec *config.SandboxProvider, env *config.Resolver, pl
 			return nil, fmt.Errorf("providers.sandbox.kubernetes: %w", err)
 		}
 		opts := kubeOptions(spec.Kubernetes, owner.fleet, spec.HostGrace())
-		opts.API, opts.Uses, opts.Activated = api, uses, activated
+		opts.API, opts.Uses, opts.Activated, opts.Admit = api, uses, activated, owner.admit
 		boxes, err := sandbox.NewKubeBoxes(opts)
 		switch {
 		case err != nil:
@@ -4529,6 +4529,8 @@ type executorRun struct {
 	webDenied bool
 	// workflows is the entry's `workflows` ([sandbox.RunRequest.Workflows]).
 	workflows bool
+	// autoMode is the entry's `auto_mode` ([sandbox.RunRequest.AutoMode]).
+	autoMode bool
 
 	// logins is, by its path under the box's home, each login file the box is
 	// seeded with: its engine-host source and the rule it is seeded and written
@@ -4565,6 +4567,7 @@ func newExecutorRun(agent *harness.Provider) executorRun {
 		effort:    agent.Effort(),
 		webDenied: profile.EffectiveWebTools() == harnessprofile.WebToolsDenied,
 		workflows: agent.Workflows(),
+		autoMode:  agent.AutoMode(),
 	}
 	run.addressFiles = profile.AddressRules()
 	run.naming = profile.Naming()

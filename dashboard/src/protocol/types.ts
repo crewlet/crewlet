@@ -7466,7 +7466,15 @@ export interface Viewer {
   /** On a company whose chat is a vendor's (`services.chat` is `vendor` on
    *  the org projection), that chat: told to a caller holding the Chatlet
    *  app, and null for anybody else and everywhere else. */
-  chat_vendor: ChatVendor | null;
+  chat_vendor: ServiceVendor | null;
+  /** On a company that keeps its work in an app a module connects
+   *  (`services.tracker` is `vendor`), that app: told to a caller holding the
+   *  Worklet app, and null for anybody else and everywhere else. */
+  tracker_vendor: ServiceVendor | null;
+  /** On a company that keeps its pages in such an app (`services.knowledge` is
+   *  `vendor`), that app: told to a caller holding the Doclet app, and null for
+   *  anybody else and everywhere else. */
+  knowledge_vendor: ServiceVendor | null;
   /** Whether this deployment names an artifact origin, so a framed kind's page
    *  can be opened at all (Tier A's `api.artifacts.external_url`). */
   artifact_pages?: boolean;
@@ -7475,8 +7483,9 @@ export interface Viewer {
   dictation?: ViewerDictation;
 }
 
-/** A vendor's chat, as the viewer's `chat_vendor` names it. */
-export interface ChatVendor {
+/** A vendor's app in a Crewlet service's place, as the viewer's `chat_vendor`, `tracker_vendor` and
+ *  `knowledge_vendor` name it. */
+export interface ServiceVendor {
   /** Its line on Company › Integrations: `slack`, or a connection's own name. */
   name: string;
   /** What a person calls it (Slack). */

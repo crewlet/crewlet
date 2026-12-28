@@ -181,51 +181,6 @@ export const LANE_WORDS: Record<string, LaneWords> = {
     tool: "meta_ads tools, built in",
     issued: "never: Crewlet makes every call",
   },
-  apple_ads: {
-    name: "Apple Ads",
-    access: "Level on its ad accounts",
-    turnOn:
-      "Turning it on lets the agent use the chosen ad accounts at the chosen level through Crewlet's own tools. Nothing is created at Apple, and the agent holds no key.",
-    off: "The agent's next Apple Ads call is refused.",
-    remove: "There is nothing to remove: the agent never held a key.",
-    rotate:
-      "The agent holds no key, so there is nothing to rotate. Replace an API user's key on the integration's page.",
-    scope: {
-      noun: "Ad accounts",
-      singular: "ad account",
-      empty: "No ad account",
-      none: "No ad accounts are reachable yet",
-      noneLink: { label: "Connect an API user", doc: "apple-ads", anchor: "connect-an-api-user" },
-    },
-    tool: "apple_ads tools, built in",
-    issued: "never: Crewlet makes every call",
-  },
-  google_analytics: {
-    name: "Google Analytics",
-    access: "Level on its properties",
-    turnOn:
-      "Turning it on gives the agent its own Google identity, if it has none, and lets it reach the chosen properties at the chosen level. Add the identity's email to each property in Google Analytics at the role its level needs.",
-    off: "Crewlet stops minting the agent's tokens at once, and turns its Google identity off once no other Google growth product is on for it. Its roles in Google Analytics stay, so turning it back on restores them.",
-    remove:
-      "There is nothing to remove here: the agent's Google identity is kept off with its roles.",
-    rotate:
-      "Crewlet mints the agent's tokens for an hour at a time, so there is nothing to rotate.",
-    scope: {
-      noun: "Properties",
-      singular: "property",
-      listed: "What Crewlet's company reader sees in Google Analytics, by account.",
-      typedHint: "A property ID is its digits, under Admin, Property details",
-      empty: "No property",
-      none: "No properties are listed yet",
-      noneLink: {
-        label: "Connecting Crewlet",
-        doc: "google-analytics",
-        anchor: "connecting-crewlet",
-      },
-    },
-    tool: "google_analytics tools, built in",
-    issued: "an hour",
-  },
   admob: {
     name: "AdMob",
     access: "Level on its publisher accounts",
@@ -275,58 +230,6 @@ export const LANE_WORDS: Record<string, LaneWords> = {
     },
     tool: "adsense tools, built in",
     issued: "never: Crewlet makes every call",
-  },
-  google_ads: {
-    name: "Google Ads",
-    access: "Level on its accounts",
-    turnOn:
-      "Turning it on gives the agent its own Google identity, if it has none, and lets it reach the chosen accounts at the chosen level. Add the identity's email to each account in Google Ads at the access level its level needs.",
-    off: "Crewlet stops minting the agent's tokens at once, and turns its Google identity off once no other Google growth product is on for it. Its access in Google Ads stays, so turning it back on restores it.",
-    remove:
-      "There is nothing to remove here: the agent's Google identity is kept off with its access.",
-    rotate:
-      "Crewlet mints the agent's tokens for an hour at a time, so there is nothing to rotate.",
-    scope: {
-      noun: "Accounts",
-      singular: "account",
-      listed: "What Crewlet's company reader sees in Google Ads, under each manager account.",
-      typedHint: "A customer ID is its ten digits, without dashes",
-      empty: "No account",
-      none: "No accounts are listed yet",
-      noneLink: {
-        label: "Connecting Crewlet",
-        doc: "google-ads",
-        anchor: "connecting-crewlet",
-      },
-    },
-    tool: "google_ads tools, built in",
-    issued: "an hour",
-  },
-  search_console: {
-    name: "Search Console",
-    access: "Level on its sites",
-    turnOn:
-      "Turning it on gives the agent its own Google identity, if it has none, and lets it reach the chosen sites at the chosen level. Add the identity's email to each property in Search Console at the permission its level needs.",
-    off: "Crewlet stops minting the agent's tokens at once, and turns its Google identity off once no other Google growth product is on for it. Its permissions in Search Console stay, so turning it back on restores them.",
-    remove:
-      "There is nothing to remove here: the agent's Google identity is kept off with its permissions.",
-    rotate:
-      "Crewlet mints the agent's tokens for an hour at a time, so there is nothing to rotate.",
-    scope: {
-      noun: "Sites",
-      singular: "site",
-      listed: "What Crewlet's company reader sees in Search Console.",
-      typedHint: "A property is sc-domain: and a domain, or a URL prefix ending in a slash",
-      empty: "No site",
-      none: "No sites are listed yet",
-      noneLink: {
-        label: "Connecting Crewlet",
-        doc: "google-search-console",
-        anchor: "connecting-crewlet",
-      },
-    },
-    tool: "search_console tools, built in",
-    issued: "an hour",
   },
   google_play: {
     name: "Google Play",

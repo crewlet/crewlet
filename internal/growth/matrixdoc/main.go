@@ -1,14 +1,13 @@
 // Command matrixdoc prints a growth integration's coverage matrix, the page
 // docs/reference/<product>-operations.md holds:
 //
-//	go run ./internal/growth/matrixdoc apple_ads > docs/reference/apple-ads-operations.md
+//	go run ./internal/growth/matrixdoc meta_ads > docs/reference/meta-ads-operations.md
 package main
 
 import (
 	"fmt"
 	"os"
 
-	_ "github.com/crewlet/crewlet/internal/appleads" // registers its catalog
 	"github.com/crewlet/crewlet/internal/growth"
 	_ "github.com/crewlet/crewlet/internal/metaads" // registers its catalog
 )

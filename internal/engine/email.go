@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"sync"
+	"time"
 
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
@@ -76,18 +77,23 @@ type emailWorker struct {
 	stop func(work context.Context)
 }
 
-// emailTest is one thing that has to be so before a mail server takes email.
+// emailTest is one thing that has to be so before a mail server takes email, or sends any.
 type emailTest struct {
 	name string
 	// where is which nodes ask it.
 	where emailWhere
 	// always is one asked every minute while the door is open too, not every hour.
 	always bool
-	// shuts is one whose no shuts an open door. The no of any other keeps a shut one shut.
+	// shuts is one whose no shuts an open door. The no of any other keeps a shut one shut, but for
+	// one that is out.
 	shuts bool
 	// sends is one whose no holds back sending, also where it shuts nothing
-	// ([Engine.emailSendingHeld]).
-	sends bool
+	// ([Engine.emailSendingHeld]), and out one that is about the way out alone: it keeps no door
+	// shut. A server whose address outwards has changed goes on taking email, and sends again once
+	// the entries fit.
+	sends, out bool
+	// within ends one that hangs, [emailTestTime] where zero.
+	within time.Duration
 	// run asks. It answers no only where it knows, heeds ctx, and leaves the name out.
 	run func(ctx context.Context) coord.MailTest
 }
@@ -133,20 +139,22 @@ func (e *Engine) emailTests() []emailTest {
 	return []emailTest{
 		{name: "builds", always: true, shuts: true, run: e.testEmailBuilds},
 		{name: "settings", always: true, shuts: true, run: e.testEmailSettings},
-		{name: "check_model", run: func(ctx context.Context) coord.MailTest { return e.testCheckModel(ctx, false) }},
-		{name: "check_second_model", run: func(ctx context.Context) coord.MailTest { return e.testCheckModel(ctx, true) }},
+		// EVERY MINUTE, as `room` too, since nobody's email comes in while one of them says no, and an operator
+		// has to hear of it ([TakesEmail]). Hardly any test of a model asks the model itself.
+		{name: emailModelTest, always: true, run: func(ctx context.Context) coord.MailTest { return e.testCheckModel(ctx, false) }},
+		{name: emailSecondModelTest, always: true, run: func(ctx context.Context) coord.MailTest { return e.testCheckModel(ctx, true) }},
 		{name: emailAddressTest, where: emailWhereServer, sends: true, run: e.testEmailAddress},
-		{name: "dns", sends: true, run: e.testEmailEntries},
-		{name: "reverse_name", sends: true, run: e.testEmailReverse},
+		{name: "dns", sends: true, out: true, run: e.testEmailEntries},
+		{name: "reverse_name", sends: true, out: true, run: e.testEmailReverse},
 		// ASKED EVERY MINUTE, and each keeps what it found for an hour by itself: so it is renewed
 		// in time, and whoever changes the containers hears of it at once.
-		{name: emailOutTest, always: true, sends: true, run: e.testEmailOut},
-		{name: emailBoxesTest, where: emailWhereNode, always: true, shuts: true, run: e.testEmailBoxes},
+		{name: emailOutTest, always: true, sends: true, out: true, run: e.testEmailOut},
+		{name: emailBoxesTest, where: emailWhereNode, always: true, shuts: true, within: podsTestTime, run: e.testEmailBoxes},
 		{name: emailOthersTest, always: true, shuts: true, run: e.testEmailOthers},
 		{name: emailPortTest, always: true, shuts: true, run: e.testEmailPort},
 		{name: emailLockTest, shuts: true, run: e.testEmailLock},
 		{name: "memory", run: e.testEmailMemory},
-		{name: "room", always: true, run: e.testEmailRoom},
+		{name: emailRoomTest, always: true, run: e.testEmailRoom},
 	}
 }
 
@@ -201,7 +209,7 @@ func (e *Engine) emailOffs() []EmailOff {
 		off = append(off, EmailOff{EmailOffVersion, config.EmailDoesNotRun, ""})
 	case !c.Config.Email.Enabled:
 		off = append(off, EmailOff{EmailOffSwitch, "Email is off in the company's settings.",
-			"An administrator turns it on there, with `email.enabled: true`."})
+			"An administrator turns it on there, with `email.enabled: true` or `crewlet email on`."})
 	default:
 		off = append(off, c.emailRules()...)
 	}
@@ -262,6 +270,11 @@ type EmailState struct {
 	Entries []EmailEntry
 	// Systems are the systems that the settings list, with the address of each.
 	Systems []EmailSystem
+	// WayIn is whether other mail servers get in, and Budgets how much of each budget is used up,
+	// both off the book of all emails: nil while the settings have email off. Budgets is nil too where
+	// the book doesn't say what is used up.
+	WayIn   *EmailWayIn
+	Budgets []EmailBudget
 }
 
 // EmailState is how the company's email stands: what this node goes by, which is in its
@@ -280,7 +293,15 @@ func (e *Engine) EmailState(ctx context.Context) (EmailState, error) {
 	if stands {
 		state.Stop = &stop
 	}
-	if state.Entries, err = e.emailEntries(ctx, c); err != nil {
+	// THE BOOK AND THE DNS SIDE BY SIDE: each may take five seconds to say nothing, and `crewlet email
+	// status` gives this node ten for all of it.
+	var asked sync.WaitGroup
+	if state.Enabled && c.Config.EmailOn() {
+		asked.Go(func() { state.WayIn, state.Budgets = e.emailInBook(ctx) })
+	}
+	state.Entries, err = e.emailEntries(ctx, c)
+	asked.Wait()
+	if err != nil {
 		return EmailState{}, fmt.Errorf("engine: read which servers the company has: %w", err)
 	}
 	return state, nil

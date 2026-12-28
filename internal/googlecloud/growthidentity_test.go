@@ -187,7 +187,7 @@ func TestTheCloudShellBlockNeverCarriesAGrowthProduct(t *testing.T) {
 		t.Fatal(err)
 	}
 	reader := googleauth.ReaderAccountID(testCompany)
-	for _, never := range []string{reader, "READER=", "analytics", "androidpublisher", "searchconsole", "googleads"} {
+	for _, never := range []string{reader, "READER=", "androidpublisher", "playdeveloperreporting"} {
 		if strings.Contains(text, never) {
 			t.Errorf("the block names %q", never)
 		}

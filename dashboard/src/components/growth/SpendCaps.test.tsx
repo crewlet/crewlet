@@ -62,7 +62,7 @@ function framed(node: ReactNode) {
   );
 }
 
-const GOOGLE = capWords("google_ads", "Google Ads");
+const META = capWords("meta_ads", "Meta Ads");
 
 async function mount(
   spend: GrowthSpend = SPEND,
@@ -70,13 +70,7 @@ async function mount(
   onSaved = () => {},
 ) {
   const view = framed(
-    <SpendCaps
-      kind="google_ads"
-      words={GOOGLE}
-      spend={spend}
-      accounts={accounts}
-      onSaved={onSaved}
-    />,
+    <SpendCaps kind="meta_ads" words={META} spend={spend} accounts={accounts} onSaved={onSaved} />,
   );
   await settled();
   return view;
@@ -87,7 +81,7 @@ beforeEach(() => {
   access.mockReturnValue({ can: true });
   read.mockResolvedValue({
     kind: "document",
-    document: { integrations: { google_ads: { enabled: true, spend: SPEND } } },
+    document: { integrations: { meta_ads: { enabled: true, spend: SPEND } } },
     etag: '"rev"',
   });
   check.mockResolvedValue({ kind: "valid", warnings: [], derived: null });
@@ -118,7 +112,7 @@ test("the section reads the document again after the wait the engine named", asy
       }
       if (!refuse) {
         return Promise.resolve(
-          engineJson({ integrations: { google_ads: { enabled: true, spend: SPEND } } }, 200, {
+          engineJson({ integrations: { meta_ads: { enabled: true, spend: SPEND } } }, 200, {
             ETag: '"rev"',
           }),
         );
@@ -130,7 +124,7 @@ test("the section reads the document again after the wait the engine named", asy
     }),
   );
   vi.useFakeTimers();
-  framed(<SpendCapsSection kind="google_ads" words={GOOGLE} accounts={ACCOUNTS} />);
+  framed(<SpendCapsSection kind="meta_ads" words={META} accounts={ACCOUNTS} />);
   await afterMicrotasks();
   expect(screen.getByText("Reading the caps.")).toBeTruthy();
   await act(() => vi.advanceTimersByTimeAsync(2_000));
@@ -160,7 +154,7 @@ test("a raise is checked by the engine, then saved as the document stores it", a
   const [patch, etag, summary] = save.mock.calls[0]!;
   expect(patch).toEqual({
     integrations: {
-      google_ads: {
+      meta_ads: {
         spend: {
           accounts: [
             { account: "123-456-7890", currency: "EUR", per_change: "50.00", daily: "250.00" },
@@ -170,7 +164,7 @@ test("a raise is checked by the engine, then saved as the document stores it", a
     },
   });
   expect(etag).toBe('"rev"');
-  expect(summary).toBe("Set the spending caps of Google Ads");
+  expect(summary).toBe("Set the spending caps of Meta Ads");
 });
 
 test("a new account takes its currency from the vendor, and half a pair cannot be saved", async () => {
@@ -203,7 +197,7 @@ test("a reader who may not write the document is told why, and opens no form", a
 
 const documentOf = (spend: GrowthSpend) => ({
   kind: "document",
-  document: { integrations: { google_ads: { enabled: true, spend } } },
+  document: { integrations: { meta_ads: { enabled: true, spend } } },
   etag: '"rev"',
 });
 
@@ -224,7 +218,7 @@ test("a stored row without its currency is put right in place, and saved", async
   await waitFor(() => expect(save).toHaveBeenCalled());
   expect(save.mock.calls[0]![0]).toEqual({
     integrations: {
-      google_ads: {
+      meta_ads: {
         spend: {
           accounts: [
             { account: "123-456-7890", currency: "EUR", per_change: "50.00", daily: "200.00" },

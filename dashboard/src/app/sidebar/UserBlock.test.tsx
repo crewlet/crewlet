@@ -115,6 +115,8 @@ const nobody: ViewerState = {
   assistantReadsImages: false,
   assistantCanAssign: false,
   chatVendor: null,
+  trackerVendor: null,
+  knowledgeVendor: null,
 };
 const ada: ViewerState = {
   ...nobody,

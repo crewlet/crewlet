@@ -282,7 +282,8 @@ type emailRoad interface {
 func (e *Engine) emailRoad() emailRoad {
 	straight := e.email.road
 	if straight == nil {
-		straight = &mailout.Road{Names: e.emailOutside().names, Carrier: e.emailProcesses()}
+		outside := e.emailOutside()
+		straight = &mailout.Road{Names: outside.names, Dial: outside.dial, Carrier: e.emailProcesses()}
 	}
 	return emailWayOut{engine: e, straight: straight}
 }
@@ -416,7 +417,7 @@ func (e *Engine) tryEmail(ctx, work context.Context, emails allEmails, road emai
 	early := time.AfterFunc(soon, cut)
 	defer early.Stop()
 	leaves := false // Whether the other server may have the whole email.
-	said, err := road.Try(try, mailout.Envelope(c.Config.Email.ServerName, m), message, func(ctx context.Context) error {
+	said, err := road.Try(try, mailout.Envelope(c.Config.Email.SendsAs(), m), message, func(ctx context.Context) error {
 		if lost := emails.Ahead(ctx, m.ID, by); lost != nil {
 			return lost
 		}

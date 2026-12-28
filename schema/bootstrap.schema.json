@@ -1217,6 +1217,21 @@
             }
           ],
           "description": "The port at which this node takes the agents' email. 0 = 25, the only one that other mail servers come to. Another one is for a machine whose firewall leads port 25 to it, where Crewlet may not open a port below 1024 itself."
+        },
+        "trusted_proxies": {
+          "description": "The addresses that a load balancer in front of this node connects from, where it is a proxy that puts a PROXY line (version 1 or 2) before every connection: each an IP address or a network, such as 192.0.2.4 or 192.0.2.0/28. The writer's address is then the one in the line. Nobody else's line is believed, and a proxy that is named here and sends none brings no email. Leave it out where nothing in front of this node hides who connects.",
+          "items": {
+            "type": [
+              "string",
+              "number",
+              "boolean",
+              "null"
+            ]
+          },
+          "type": [
+            "array",
+            "null"
+          ]
         }
       },
       "type": [

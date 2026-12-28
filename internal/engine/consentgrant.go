@@ -469,12 +469,20 @@ func (e *Engine) RevokeIntegrationGrant(ctx context.Context, before *config.Comp
 // a disconnect answers (configapi.Grants): the revocation, the sentence a
 // person reads about it, and whether there was a grant. A built-in kind that is
 // no consent product has none.
+//
+// WHAT A CONNECTION'S MODULE RENEWS GOES TOO: a forced disconnect runs no teardown, and no
+// operator surface names what would stay ([Engine.dropRenewed]).
 func (e *Engine) GiveUpIntegrationGrant(ctx context.Context, before *config.Company, kind string) (string, string, bool, error) {
-	if _, consent := googleauth.ConsentOf(integration.Kind(kind)); !consent && integration.Kind(kind).Valid() {
-		return "", "", false, nil
+	var left error
+	if integration.Kind(kind).Valid() {
+		if _, consent := googleauth.ConsentOf(integration.Kind(kind)); !consent {
+			return "", "", false, nil
+		}
+	} else if left = e.dropRenewed(ctx, kind); left != nil {
+		left = fmt.Errorf("deleting the tokens it renews: %w", left)
 	}
 	out, held, err := e.RevokeIntegrationGrant(ctx, before, integration.Kind(kind))
-	if err != nil || !held {
+	if err = errors.Join(err, left); err != nil || !held {
 		return "", "", held, err
 	}
 	return string(out.Revocation), out.Sentence(), true, nil

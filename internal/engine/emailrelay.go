@@ -115,7 +115,7 @@ func (e *Engine) testEmailRelay(ctx context.Context, c *Company, a mailout.Accou
 	// AN ADDRESS THAT EVERY MAIL DOMAIN HAS: some relays ask the sender's own server whether there is one.
 	from, err := mailtext.ParseAddress("postmaster@" + domain)
 	if err == nil {
-		err = relay.Check(ctx, a, c.Config.Email.ServerName, from)
+		err = relay.Check(ctx, a, c.Config.Email.SendsAs(), from)
 	}
 	switch no, is := errors.AsType[*smtptalk.NoLogin](err); {
 	case is:

@@ -86,20 +86,27 @@ func TestAnEmailSettingIsRefusedAtItsOwnField(t *testing.T) {
 		"a domain of one name": {"{domain: localhost}", "domain", "shape", "is not a name on the internet"},
 		"a domain with its scheme": {"{domain: 'https://agents.example.com'}", "domain", "shape",
 			"is not a name on the internet"},
-		"an IP address":              {"{domain: 192.0.2.1}", "domain", "shape", "is not a name on the internet"},
-		"a domain with a last dot":   {"{domain: agents.example.com.}", "domain", "shape", "is not a name on the internet"},
-		"a domain in other letters":  {"{domain: agents.exämple.com}", "domain", "shape", "xn-- form"},
-		"a variable for a domain":    {"{domain: '${MAIL_DOMAIN}'}", "domain", "shape", "is not a name on the internet"},
-		"a domain nobody owns":       {"{domain: co.uk}", "domain", "unknown_value", "many owners' domains share"},
-		"a host's shared domain":     {"{domain: GitHub.io}", "domain", "unknown_value", "many owners' domains share"},
-		"a domain too long":          {"{domain: " + domainOf(email.MaxDomain+1) + "}", "domain", "out_of_range", "an agent whose handle has 64 letters would have no address"},
-		"a server name of one name":  {"{server_name: mx}", "server_name", "shape", "is not a name on the internet"},
-		"a server name nobody owns":  {"{server_name: co.uk}", "server_name", "unknown_value", "many owners' domains share"},
-		"a domain for tests":         {"{domain: agents.test}", "domain", "unknown_value", "no other mail server can look"},
-		"a domain that never is":     {"{domain: agents.invalid}", "domain", "unknown_value", "no other mail server can look"},
-		"a domain of one's network":  {"{domain: agents.internal}", "domain", "unknown_value", "no other mail server can look"},
-		"a server of one's network":  {"{server_name: mx.agents.local}", "server_name", "unknown_value", "no other mail server can look"},
-		"the server called the same": {"{domain: agents.example.com, server_name: Agents.Example.com}", "server_name", "conflict", "is the domain itself"},
+		"an IP address":                {"{domain: 192.0.2.1}", "domain", "shape", "is not a name on the internet"},
+		"a domain with a last dot":     {"{domain: agents.example.com.}", "domain", "shape", "is not a name on the internet"},
+		"a domain in other letters":    {"{domain: agents.exämple.com}", "domain", "shape", "xn-- form"},
+		"a variable for a domain":      {"{domain: '${MAIL_DOMAIN}'}", "domain", "shape", "is not a name on the internet"},
+		"a domain nobody owns":         {"{domain: co.uk}", "domain", "unknown_value", "many owners' domains share"},
+		"a host's shared domain":       {"{domain: GitHub.io}", "domain", "unknown_value", "many owners' domains share"},
+		"a domain too long":            {"{domain: " + domainOf(email.MaxDomain+1) + "}", "domain", "out_of_range", "an agent whose handle has 64 letters would have no address"},
+		"a server name of one name":    {"{server_name: mx}", "server_name", "shape", "is not a name on the internet"},
+		"a server name nobody owns":    {"{server_name: co.uk}", "server_name", "unknown_value", "many owners' domains share"},
+		"a domain for tests":           {"{domain: agents.test}", "domain", "unknown_value", "no other mail server can look"},
+		"a domain that never is":       {"{domain: agents.invalid}", "domain", "unknown_value", "no other mail server can look"},
+		"a domain of one's network":    {"{domain: agents.internal}", "domain", "unknown_value", "no other mail server can look"},
+		"a server of one's network":    {"{server_name: mx.agents.local}", "server_name", "unknown_value", "no other mail server can look"},
+		"the server called the same":   {"{domain: agents.example.com, server_name: Agents.Example.com}", "server_name", "conflict", "is the domain itself"},
+		"an outgoing name of one name": {"{outgoing_name: out}", "outgoing_name", "shape", "is not a name on the internet"},
+		"an outgoing name of one's network": {"{outgoing_name: out.agents.local}", "outgoing_name", "unknown_value",
+			"no other mail server can look"},
+		"the way out called like the server": {"{server_name: mx.agents.example.com, outgoing_name: MX.agents.example.com}",
+			"outgoing_name", "conflict", "is `server_name`"},
+		"the way out called like the domain": {"{domain: agents.example.com, outgoing_name: Agents.example.com}",
+			"outgoing_name", "conflict", "such as out.agents.example.com"},
 		"a contact not encrypted":    {"{contact: 'http://example.com/contact'}", "contact", "shape", "is neither an https address"},
 		"a contact in one's network": {"{contact: 'https://localhost/contact'}", "contact", "shape", "is neither an https address"},
 		"a contact with a password":  {"{contact: 'https://me:word@example.com/contact'}", "contact", "shape", "is neither an https address"},
@@ -118,6 +125,9 @@ func TestAnEmailSettingIsRefusedAtItsOwnField(t *testing.T) {
 			"conflict", "at the agents' own mail server"},
 		"a contact at the mail server": {"{server_name: mx.agents.example.com, contact: help@mx.agents.example.com}",
 			"contact", "conflict", "at the agents' own mail server"},
+		"a contact at the way out": {"{outgoing_name: out.agents.example.com, contact: help@out.agents.example.com}",
+			"contact", "conflict", "at the agents' own mail server"},
+		"a relay that is the way out":   {"{outgoing_name: out.example.com, relay: {host: Out.example.com, " + login + "}}", "relay.host", "conflict", "can't be its own relay"},
 		"a relay by its address":        {relayed("host: 192.0.2.9", login), "relay.host", "shape", "is not a server's name"},
 		"a relay with its port":         {relayed("host: 'smtp.example.net:587'", login), "relay.host", "shape", "its port as `port`"},
 		"a relay with a scheme":         {relayed("host: 'smtps://smtp.example.net'", login), "relay.host", "shape", "is not a server's name"},
@@ -162,6 +172,8 @@ func TestAnEmailSettingWrittenRightIsAdmitted(t *testing.T) {
 		"{domain: xn--mller-kva.example}", "{domain: agents.github.io}",
 		"{domain: " + domainOf(email.MaxDomain) + "}", "{server_name: mx.example.net}",
 		"{domain: agents.example.com, server_name: mx.agents.example.com}",
+		"{domain: agents.example.com, server_name: mx.agents.example.com, outgoing_name: Out.agents.example.com}",
+		"{outgoing_name: gateway.example.net}",
 		"{contact: 'https://example.com'}", "{contact: 'https://example.com:65535/contact?from=mail#form'}",
 		"{contact: 'https://example.com/" + strings.Repeat("c", 234) + "'}",
 		"{domain: agents.example.com, contact: help@example.com}",
@@ -174,6 +186,22 @@ func TestAnEmailSettingWrittenRightIsAdmitted(t *testing.T) {
 		if problems := emailProblems(t, "name: Acme\nemail: "+doc); len(problems) > 0 {
 			t.Errorf("email: %s is refused: %+v", doc, problems)
 		}
+	}
+}
+
+// A MAIL SERVER SENDS UNDER THE NAME ITS CONNECTIONS LEAVE BY, and under the one others write to
+// where nothing else is written.
+//
+// Mutation: have SendsAs be the server's name always.
+func TestAMailServerSendsUnderItsOutgoingName(t *testing.T) {
+	t.Parallel()
+	e := config.Email{ServerName: "mx.agents.example.com"}
+	if got := e.SendsAs(); got != "mx.agents.example.com" {
+		t.Errorf("without an outgoing name it sends as %q", got)
+	}
+	e.OutgoingName = "out.agents.example.com"
+	if got := e.SendsAs(); got != "out.agents.example.com" {
+		t.Errorf("with an outgoing name it sends as %q", got)
 	}
 }
 
@@ -264,8 +292,8 @@ func TestThisVersionRefusesToTurnEmailOn(t *testing.T) {
 		"the refusal's words for a person": said, "the setting's description": field.Tag.Get("desc"),
 	}
 	for _, page := range []string{
-		"docs/concepts/email.md", "docs/getting-started/configuration.md", "docs/reference/api-endpoints.md", "docs/index.md",
-		"internal/email/email.go",
+		"docs/concepts/email.md", "docs/getting-started/configuration.md", "docs/guides/email.md",
+		"docs/reference/api-endpoints.md", "docs/index.md", "internal/email/email.go",
 	} {
 		raw, err := os.ReadFile(filepath.Join(sourcetree.Root(t), filepath.FromSlash(page)))
 		if err != nil {
@@ -446,6 +474,7 @@ email:
   enabled: true
   domain: agents.example.com
   server_name: mx.agents.example.com
+  outgoing_name: out.agents.example.com
   contact: https://example.com/contact
   footer: |
     Example Ltd., 1 Main Street

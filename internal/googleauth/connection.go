@@ -382,8 +382,8 @@ func (c *Transport) Do(ctx context.Context, method, address, bearer string, body
 }
 
 // Call is one request to Google: its method, address, bearer (none for ""),
-// the headers its API asks beyond the engine's own (Google Ads' manager), its
-// body, and whether it changes nothing, which waits out a short 429.
+// the headers its API asks beyond the engine's own, its body, and whether it
+// changes nothing, which waits out a short 429.
 type Call struct {
 	Method, Address, Bearer string
 	Header                  http.Header

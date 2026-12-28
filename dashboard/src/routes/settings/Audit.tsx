@@ -155,6 +155,7 @@ import { useRest, type RestResult } from "~/lib/useRest.ts";
 import { authorityWords } from "~/lib/refusal.ts";
 import { calledAuthor, throughOf } from "~/lib/attribution.ts";
 import { Credential } from "~/components/Credential.tsx";
+import { fleetSettingsLink } from "~/lib/fleetSettingsLink.ts";
 import { eventHistorySpan, sentence } from "~/lib/format.ts";
 import { andList, withoutActor } from "~/lib/words.ts";
 import { ACTIONS } from "~/contract/actions.ts";
@@ -333,7 +334,7 @@ const RUNTIME_ROW: Record<
   (
     row: FeedRow,
     seatNamed: (row: FeedRow) => string,
-  ) => Pick<AuditEntry, "kind" | "subject" | "path" | "noSubject">
+  ) => Pick<AuditEntry, "kind" | "subject" | "titled" | "path" | "query" | "noSubject">
 > = {
   // A TOOL CALL NAMES ITS TOOL AND NOTHING IT WAS CALLED WITH: the arguments
   // are the company's content, which lives in the history of whatever the call
@@ -381,13 +382,13 @@ const RUNTIME_ROW: Record<
       : ["settings", "nodes"],
     noSubject: "No node recorded",
   }),
-  // A CHANGE OF WHAT THE WHOLE FLEET HAS ONE VALUE OF NAMES NO NODE: the row's own is the one
-  // that took the request, and which settings moved is the detail.
+  // A CHANGE OF WHAT THE WHOLE FLEET HAS ONE VALUE OF IS ABOUT ALL OF THEM: the row's own node is
+  // the one that took the request, and which settings moved is the detail.
   fleet_settings_changed: () => ({
     kind: "fleet settings",
-    subject: "",
-    path: ["settings", "nodes"],
-    noSubject: "Every node",
+    subject: "Every node",
+    titled: true,
+    ...fleetSettingsLink(),
   }),
   // A MODEL GESTURE NAMES ITS ENTRY AND WHAT WAS DONE TO IT (a check, a
   // retry, a credential, a sign-in), and the secret NAMES a credential call
@@ -527,6 +528,8 @@ export interface AuditEntry {
   subject: string;
   /** Where that object lives, where it still has an address. */
   path?: string[];
+  /** The view of that page, where it isn't the one that opens. */
+  query?: Record<string, string>;
   /**
    * `subject` is a title somebody gave the object (a page's, an artifact's),
    * set in the reading face; every other subject is an identifier, set in
@@ -1212,7 +1215,7 @@ function AuditTrail() {
           ) : row.path ? (
             <a
               className={`${row.titled ? "" : "mono "}t-link truncate`}
-              href={href(row.path)}
+              href={href(row.path, row.query)}
               title={row.subject}
             >
               {row.subject}

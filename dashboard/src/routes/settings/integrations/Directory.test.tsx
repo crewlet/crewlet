@@ -324,8 +324,7 @@ test("the directory groups by need, with Crewlet's own service first in each", a
     ["Code", ["Gitlet (Crewlet)"]],
     ["Cloud and Infrastructure", ["Google", "Google Cloud", "SSH"]],
     ["Mobile apps", ["Google Play"]],
-    ["Advertising", ["Google Ads", "Meta Ads Manager", "Apple Ads"]],
-    ["Analytics", ["Google Analytics", "Search Console"]],
+    ["Advertising", ["Meta Ads Manager"]],
     ["Ad revenue", ["AdSense", "AdMob"]],
   ]);
 });
@@ -426,9 +425,15 @@ test("an integration whose every product a Crewlet service holds says so and off
     ...listing,
     tools: listing.tools.map((t) =>
       t.key === "jira"
-        ? { ...t, held_by: "worklet" }
+        ? { ...t, held_by: "acme_tracker", held_by_title: "Acme Tracker", held_as: "tracker" }
         : t.key === "confluence"
-          ? { ...t, configured: false, held_by: "doclet" }
+          ? {
+              ...t,
+              configured: false,
+              held_by: "doclet",
+              held_by_title: "Doclet",
+              held_as: "knowledge",
+            }
           : t,
     ),
   } as unknown as SetupListing;
@@ -440,7 +445,8 @@ test("an integration whose every product a Crewlet service holds says so and off
     },
   });
   expect(await screen.findByText(/Doclet is this company.s knowledge base/)).toBeTruthy();
-  expect(screen.getByText(/Worklet is this company.s work tracker/)).toBeTruthy();
+  expect(screen.getByText(/Acme Tracker is this company.s work tracker/)).toBeTruthy();
+  expect(screen.getByText(/^(Doclet and Acme Tracker|Acme Tracker and Doclet) have /)).toBeTruthy();
   expect(screen.queryByRole("button", { name: /Connect/ })).toBeNull();
   expect(
     screen.getAllByRole("link").some((a) => a.getAttribute("href") === "#/settings/config"),
@@ -1355,6 +1361,32 @@ test("a company talking on a vendor's chat is told which, with the way to it", a
   );
   expect(screen.getByText("Slack is not connected.")).toBeTruthy();
   expect(screen.queryByRole("link", { name: "Open Chatlet" })).toBeNull();
+});
+
+// THE SAME FOR AN APP THAT KEEPS THE WORK, named to a holder of Worklet.
+test("a company that keeps its work in a connected app is told which, with the way to it", async () => {
+  mount({ ...ADMIN, tracker_vendor: { name: "acme_tracker", title: "Acme Tracker" } }, "worklet", {
+    ...BUILT_IN,
+    tracker: "vendor",
+  });
+  expect(await screen.findByText("Acme Tracker does this for your company")).toBeTruthy();
+  expect(screen.getByRole("link", { name: "Open Acme Tracker" }).getAttribute("href")).toBe(
+    "#/company/integrations/acme_tracker",
+  );
+  expect(screen.queryByRole("link", { name: "Open Worklet" })).toBeNull();
+});
+
+// AND FOR ONE THAT KEEPS THE PAGES, named to a holder of Doclet.
+test("a company that keeps its pages in a connected app is told which, with the way to it", async () => {
+  mount({ ...ADMIN, knowledge_vendor: { name: "acme_shelf", title: "Acme Shelf" } }, "doclet", {
+    ...BUILT_IN,
+    knowledge: "vendor",
+  });
+  expect(await screen.findByText("Acme Shelf does this for your company")).toBeTruthy();
+  expect(screen.getByRole("link", { name: "Open Acme Shelf" }).getAttribute("href")).toBe(
+    "#/company/integrations/acme_shelf",
+  );
+  expect(screen.queryByRole("link", { name: "Open Doclet" })).toBeNull();
 });
 
 // A VENDOR NOBODY NAMED is still a vendor's chat, never a blank and never

@@ -176,123 +176,6 @@
         "null"
       ]
     },
-    "AppleAds": {
-      "additionalProperties": false,
-      "properties": {
-        "ad_accounts": {
-          "description": "Optional. IDs (digits) of the ad accounts agents may be given. Absent: every ad account the connections' API users reach.",
-          "items": {
-            "type": [
-              "string",
-              "number",
-              "boolean",
-              "null"
-            ]
-          },
-          "type": [
-            "array",
-            "null"
-          ]
-        },
-        "approvers": {
-          "description": "Optional. Handles of human seats asked first about a spend, a creative or an account change an agent asks for. Only an administrator may answer; without this list every administrator is asked.",
-          "items": {
-            "type": [
-              "string",
-              "number",
-              "boolean",
-              "null"
-            ]
-          },
-          "type": [
-            "array",
-            "null"
-          ]
-        },
-        "connections": {
-          "additionalProperties": {
-            "$ref": "#/$defs/AppleAdsConnection"
-          },
-          "description": "The Apple Ads API users the engine signs in as, each under its connection id (lowercase letters, digits and hyphens, starting with a letter). Required when enabled.",
-          "type": [
-            "object",
-            "null"
-          ]
-        },
-        "enabled": {
-          "description": "Turn the integration on.",
-          "pattern": "^(?:y|Y|yes|Yes|YES|n|N|no|No|NO|on|On|ON|off|Off|OFF)$",
-          "type": [
-            "boolean",
-            "string",
-            "null"
-          ]
-        },
-        "spend": {
-          "$ref": "#/$defs/GrowthSpend",
-          "description": "Optional. The spending caps per ad account, in its currency. An ad account without both caps refuses every spend act; reads, operate changes and pausing still work."
-        }
-      },
-      "type": [
-        "object",
-        "null"
-      ]
-    },
-    "AppleAdsConnection": {
-      "additionalProperties": false,
-      "properties": {
-        "client_id": {
-          "description": "The API user's client ID, SEARCHADS. followed by an identifier, shown under Account Settings, API once its public key is uploaded.",
-          "type": [
-            "string",
-            "number",
-            "boolean",
-            "null"
-          ]
-        },
-        "key_id": {
-          "description": "The uploaded public key's ID, shown beside the client ID.",
-          "type": [
-            "string",
-            "number",
-            "boolean",
-            "null"
-          ]
-        },
-        "org_id": {
-          "description": "Optional. The organization's ID (digits), shown beside the account name in Apple Ads. When set, the API user must answer it.",
-          "type": [
-            "string",
-            "number",
-            "boolean",
-            "null"
-          ]
-        },
-        "private_key": {
-          "description": "Reference to the sealed private key whose public half was uploaded, the PEM block from BEGIN EC PRIVATE KEY to END EC PRIVATE KEY that openssl ecparam wrote. Apple keeps no copy.",
-          "type": [
-            "string",
-            "number",
-            "boolean",
-            "null"
-          ],
-          "x-crewlet-secret": true
-        },
-        "team_id": {
-          "description": "The API user's team ID, SEARCHADS. followed by an identifier, shown beside the client ID.",
-          "type": [
-            "string",
-            "number",
-            "boolean",
-            "null"
-          ]
-        }
-      },
-      "type": [
-        "object",
-        "null"
-      ]
-    },
     "Assistant": {
       "additionalProperties": false,
       "properties": {
@@ -1729,6 +1612,16 @@
             "null"
           ]
         },
+        "outgoing_name": {
+          "description": "The name the mail server says when it sends, such as out.agents.example.com, where its connections leave from another address than email comes in at. That is so in most clusters: a pod leaves by the address of its node or of a gateway. The reverse entry of that address names it, and it leads back there. Absent: server_name, for a server that sends from the address it takes email at.",
+          "maxLength": 253,
+          "type": [
+            "string",
+            "number",
+            "boolean",
+            "null"
+          ]
+        },
         "postmaster": {
           "description": "The agent, by handle, who reads what is written to postmaster and to abuse at the domain.",
           "type": [
@@ -2017,132 +1910,6 @@
         "null"
       ]
     },
-    "GoogleAds": {
-      "additionalProperties": false,
-      "properties": {
-        "approvers": {
-          "description": "Handles of human seats an agent's spend, publish and admin acts are routed to first. Only an administrator answers one, at a fresh step-up; without approvers every administrator is asked. Optional.",
-          "items": {
-            "type": [
-              "string",
-              "number",
-              "boolean",
-              "null"
-            ]
-          },
-          "type": [
-            "array",
-            "null"
-          ]
-        },
-        "customers": {
-          "description": "The Google Ads accounts agents may be given, at most 200, each with the manager account it is reached through. Absent: every account an agent's identity is added to directly. Optional.",
-          "items": {
-            "$ref": "#/$defs/GoogleAdsCustomer"
-          },
-          "type": [
-            "array",
-            "null"
-          ]
-        },
-        "enabled": {
-          "description": "Turn the integration on. Needs integrations.google_cloud on with its provisioning block, whose identity agents sign in through.",
-          "pattern": "^(?:y|Y|yes|Yes|YES|n|N|no|No|NO|on|On|ON|off|Off|OFF)$",
-          "type": [
-            "boolean",
-            "string",
-            "null"
-          ]
-        },
-        "spend": {
-          "$ref": "#/$defs/GrowthSpend",
-          "description": "Each account's spending caps, in its own currency. An account without both caps refuses every spend call; reads, operate calls and pausing still work. Optional."
-        }
-      },
-      "type": [
-        "object",
-        "null"
-      ]
-    },
-    "GoogleAdsCustomer": {
-      "additionalProperties": false,
-      "properties": {
-        "id": {
-          "description": "The account's 10-digit customer ID, without hyphens.",
-          "type": [
-            "string",
-            "number",
-            "boolean",
-            "null"
-          ]
-        },
-        "manager": {
-          "description": "The 10-digit customer ID of the manager account the identity is added to, where it reaches this account through a manager. Optional.",
-          "type": [
-            "string",
-            "number",
-            "boolean",
-            "null"
-          ]
-        }
-      },
-      "type": [
-        "object",
-        "null"
-      ]
-    },
-    "GoogleAnalytics": {
-      "additionalProperties": false,
-      "properties": {
-        "approvers": {
-          "description": "Handles of human seats an agent's admin acts are routed to first. Only an administrator answers one, at a fresh step-up; without approvers every administrator is asked. Optional.",
-          "items": {
-            "type": [
-              "string",
-              "number",
-              "boolean",
-              "null"
-            ]
-          },
-          "type": [
-            "array",
-            "null"
-          ]
-        },
-        "enabled": {
-          "description": "Turn the integration on. Needs integrations.google_cloud on with its provisioning block, whose identity agents sign in through.",
-          "pattern": "^(?:y|Y|yes|Yes|YES|n|N|no|No|NO|on|On|ON|off|Off|OFF)$",
-          "type": [
-            "boolean",
-            "string",
-            "null"
-          ]
-        },
-        "oauth": {
-          "$ref": "#/$defs/GoogleOAuthClient",
-          "description": "The OAuth client Google Analytics' admin sign-in alone is made as, in place of integrations.google_cloud.sign_in_client. Optional."
-        },
-        "properties": {
-          "description": "Numeric Google Analytics property IDs agents may be given, at most 200. Absent: every property an agent's identity is added to. Optional.",
-          "items": {
-            "type": [
-              "string",
-              "number",
-              "boolean",
-              "null"
-            ]
-          },
-          "type": [
-            "array",
-            "null"
-          ]
-        }
-      },
-      "type": [
-        "object",
-        "null"
-      ]
-    },
     "GoogleCloud": {
       "additionalProperties": false,
       "properties": {
@@ -2161,7 +1928,7 @@
         },
         "sign_in_client": {
           "$ref": "#/$defs/GoogleOAuthClient",
-          "description": "The company's own OAuth client (a Web application, in a Google Cloud project it controls) every Google sign-in is made as: AdMob's and AdSense's, and the admin sign-ins of Google Analytics and Google Play. A product's own oauth overrides it for that product. Optional."
+          "description": "The company's own OAuth client (a Web application, in a Google Cloud project it controls) every Google sign-in is made as: AdMob's and AdSense's, and the admin sign-in of Google Play. A product's own oauth overrides it for that product. Optional."
         }
       },
       "type": [
@@ -2575,10 +2342,6 @@
           "$ref": "#/$defs/AdSense",
           "description": "AdSense: agents read and change website monetization through one Google sign-in by a person who manages the account, made as the company's own OAuth client. Absent = disabled."
         },
-        "apple_ads": {
-          "$ref": "#/$defs/AppleAds",
-          "description": "Apple Ads API users, each one organization's client credentials and private key, through which the engine makes every Apple Ads Platform API call for the agents. Absent = disabled."
-        },
         "atlassian": {
           "$ref": "#/$defs/Atlassian",
           "description": "Atlassian organization and its unscoped API key, used to create one service account per agent. Absent = accounts are made by hand."
@@ -2603,14 +2366,6 @@
             "null"
           ]
         },
-        "google_ads": {
-          "$ref": "#/$defs/GoogleAds",
-          "description": "Google Ads: agents read and manage accounts as their own Google growth identity, through the Google Cloud connection's identity, spend held to each account's caps. Absent = disabled."
-        },
-        "google_analytics": {
-          "$ref": "#/$defs/GoogleAnalytics",
-          "description": "Google Analytics 4: agents read and manage properties as their own Google growth identity, through the Google Cloud connection's identity. Absent = disabled."
-        },
         "google_cloud": {
           "$ref": "#/$defs/GoogleCloud",
           "description": "Google Cloud provisioner service account and federation key, used to create one service account per agent and grant it on the projects prepared for Crewlet. Absent = disabled."
@@ -2626,10 +2381,6 @@
         "meta_ads": {
           "$ref": "#/$defs/MetaAds",
           "description": "The company's Meta app and one system user's tokens, through which the engine makes every Marketing API call for the agents. Absent = disabled."
-        },
-        "search_console": {
-          "$ref": "#/$defs/SearchConsole",
-          "description": "Google Search Console, with Site Verification and the Indexing API: agents read and manage properties as their own Google growth identity, through the Google Cloud connection's identity. Absent = disabled."
         },
         "slack": {
           "$ref": "#/$defs/Slack",
@@ -2744,13 +2495,12 @@
       "additionalProperties": false,
       "properties": {
         "backend": {
-          "description": "Which knowledge base: doclet, confluence, or none. Empty derives from integrations.confluence.",
-          "enum": [
-            "doclet",
-            "confluence",
-            "none",
-            "",
-            null
+          "description": "Which knowledge base: doclet, confluence, none, or the name of a connection to an app that keeps pages. Empty derives from integrations.confluence.",
+          "type": [
+            "string",
+            "number",
+            "boolean",
+            "null"
           ]
         },
         "root_space": {
@@ -3002,6 +2752,15 @@
       "properties": {
         "auth": {
           "$ref": "#/$defs/HarnessAuth"
+        },
+        "auto_mode": {
+          "description": "Run executor runs on this entry in the harness's own auto mode: a step that nobody asked for or allowed is held back, and the agent asks a person (default off: every step is taken unasked). claude-code only: refused on every other harness. A run that nothing can review takes every step, and its report says so.",
+          "pattern": "^(?:y|Y|yes|Yes|YES|n|N|no|No|NO|on|On|ON|off|Off|OFF)$",
+          "type": [
+            "boolean",
+            "string",
+            "null"
+          ]
         },
         "effort": {
           "description": "Reasoning effort, in the harness's own levels (claude-code: low, medium, high, xhigh, max). Refused on a harness with no such setting, or a level it does not take. Absent: the harness's default.",
@@ -4393,49 +4152,6 @@
         "null"
       ]
     },
-    "RoleAppleAds": {
-      "additionalProperties": false,
-      "properties": {
-        "ad_accounts": {
-          "description": "IDs (digits) of the ad accounts this agent may touch. Required while enabled.",
-          "items": {
-            "type": [
-              "string",
-              "number",
-              "boolean",
-              "null"
-            ]
-          },
-          "type": [
-            "array",
-            "null"
-          ]
-        },
-        "enabled": {
-          "description": "Whether this agent may use Apple Ads through the engine's tools. No agent holds a key or a token.",
-          "pattern": "^(?:y|Y|yes|Yes|YES|n|N|no|No|NO|on|On|ON|off|Off|OFF)$",
-          "type": [
-            "boolean",
-            "string",
-            "null"
-          ]
-        },
-        "level": {
-          "description": "read (the default): reads campaigns, ad groups, keywords, ads, creatives and reports. operate: also pauses, lowers budgets and bids, adds negative keywords at once, and asks an administrator for any spend or creative customers see. administer: also asks for ad account changes and deletes.",
-          "enum": [
-            "read",
-            "operate",
-            "administer",
-            "",
-            null
-          ]
-        }
-      },
-      "type": [
-        "object",
-        "null"
-      ]
-    },
     "RoleAvatar": {
       "additionalProperties": false,
       "properties": {
@@ -4647,100 +4363,6 @@
         "null"
       ]
     },
-    "RoleGoogleAds": {
-      "additionalProperties": false,
-      "properties": {
-        "customers": {
-          "description": "10-digit customer IDs this agent may reach, within integrations.google_ads.customers when that is set. Required when the agent is on.",
-          "items": {
-            "type": [
-              "string",
-              "number",
-              "boolean",
-              "null"
-            ]
-          },
-          "type": [
-            "array",
-            "null"
-          ]
-        },
-        "enabled": {
-          "description": "Whether this agent may reach Google Ads. Off turns its Google growth identity off once no other Google growth product is on for it.",
-          "pattern": "^(?:y|Y|yes|Yes|YES|n|N|no|No|NO|on|On|ON|off|Off|OFF)$",
-          "type": [
-            "boolean",
-            "string",
-            "null"
-          ]
-        },
-        "level": {
-          "description": "read (the default): reports, planning and settings, nothing changed. operate: also pausing, lowering budgets and bids, negatives and other changes that spend nothing more. administer: also asks an administrator to approve each change that spends, publishes ad text, removes or touches users, links and billing.",
-          "enum": [
-            "read",
-            "operate",
-            "administer",
-            "",
-            null
-          ]
-        }
-      },
-      "type": [
-        "object",
-        "null"
-      ]
-    },
-    "RoleGoogleAnalytics": {
-      "additionalProperties": false,
-      "properties": {
-        "enabled": {
-          "description": "Whether this agent may reach Google Analytics. Off turns its Google growth identity off once no other Google growth product is on for it.",
-          "pattern": "^(?:y|Y|yes|Yes|YES|n|N|no|No|NO|on|On|ON|off|Off|OFF)$",
-          "type": [
-            "boolean",
-            "string",
-            "null"
-          ]
-        },
-        "level": {
-          "description": "read (the default): reports and settings, nothing changed. operate: also reversible changes such as key events, custom definitions and links' settings. administer: also asks an administrator to approve account, access, key and other irreversible changes, one each.",
-          "enum": [
-            "read",
-            "operate",
-            "administer",
-            "",
-            null
-          ]
-        },
-        "properties": {
-          "description": "Numeric property IDs this agent may reach, within integrations.google_analytics.properties when that is set. Required when the agent is on.",
-          "items": {
-            "type": [
-              "string",
-              "number",
-              "boolean",
-              "null"
-            ]
-          },
-          "type": [
-            "array",
-            "null"
-          ]
-        },
-        "role": {
-          "description": "At operate only: marketer runs the agent at Google Analytics' Marketer role, its changes held to audiences, key events, attribution and event create rules; absent is Editor's, every reversible change. Optional.",
-          "enum": [
-            "marketer",
-            "",
-            null
-          ]
-        }
-      },
-      "type": [
-        "object",
-        "null"
-      ]
-    },
     "RoleGoogleCloud": {
       "additionalProperties": false,
       "properties": {
@@ -4850,21 +4472,9 @@
           "$ref": "#/$defs/RoleAdSense",
           "description": "This seat's AdSense access: whether it is on, its level and its publisher accounts."
         },
-        "apple_ads": {
-          "$ref": "#/$defs/RoleAppleAds",
-          "description": "This seat's Apple Ads access: whether it is on, its level and its ad accounts."
-        },
         "confluence": {
           "$ref": "#/$defs/RoleConfluence",
           "description": "This seat's Confluence access: whether it is on, its space role and its spaces."
-        },
-        "google_ads": {
-          "$ref": "#/$defs/RoleGoogleAds",
-          "description": "This seat's Google Ads access: whether it is on, its level and its accounts."
-        },
-        "google_analytics": {
-          "$ref": "#/$defs/RoleGoogleAnalytics",
-          "description": "This seat's Google Analytics access: whether it is on, its level and its properties."
         },
         "google_cloud": {
           "$ref": "#/$defs/RoleGoogleCloud",
@@ -4881,10 +4491,6 @@
         "meta_ads": {
           "$ref": "#/$defs/RoleMetaAds",
           "description": "This seat's Meta Ads access: whether it is on, its level, its ad accounts and whether it reaches what no ad account owns."
-        },
-        "search_console": {
-          "$ref": "#/$defs/RoleSearchConsole",
-          "description": "This seat's Search Console access: whether it is on, its level and its sites."
         },
         "slack": {
           "$ref": "#/$defs/RoleSlack",
@@ -5196,49 +4802,6 @@
       "properties": {
         "servers": {
           "description": "MCP servers that run in this seat's executor box; its tool bridge serves every other.",
-          "items": {
-            "type": [
-              "string",
-              "number",
-              "boolean",
-              "null"
-            ]
-          },
-          "type": [
-            "array",
-            "null"
-          ]
-        }
-      },
-      "type": [
-        "object",
-        "null"
-      ]
-    },
-    "RoleSearchConsole": {
-      "additionalProperties": false,
-      "properties": {
-        "enabled": {
-          "description": "Whether this agent may reach Search Console. Off turns its Google growth identity off once no other Google growth product is on for it.",
-          "pattern": "^(?:y|Y|yes|Yes|YES|n|N|no|No|NO|on|On|ON|off|Off|OFF)$",
-          "type": [
-            "boolean",
-            "string",
-            "null"
-          ]
-        },
-        "level": {
-          "description": "read (the default): search performance, sitemaps, URL inspection and verification reads, nothing changed. operate: also submitting and removing sitemaps and Indexing API notifications. administer: also asks an administrator to approve adding or removing a property, verifying a site and changing its owners, one each.",
-          "enum": [
-            "read",
-            "operate",
-            "administer",
-            "",
-            null
-          ]
-        },
-        "sites": {
-          "description": "Search Console properties this agent may reach, within integrations.search_console.sites when that is set, each as Search Console writes it (https://www.example.com/ or sc-domain:example.com). Required when the agent is on.",
           "items": {
             "type": [
               "string",
@@ -5881,54 +5444,6 @@
         "null"
       ]
     },
-    "SearchConsole": {
-      "additionalProperties": false,
-      "properties": {
-        "approvers": {
-          "description": "Handles of human seats an agent's admin acts are routed to first. Only an administrator answers one, at a fresh step-up; without approvers every administrator is asked. Optional.",
-          "items": {
-            "type": [
-              "string",
-              "number",
-              "boolean",
-              "null"
-            ]
-          },
-          "type": [
-            "array",
-            "null"
-          ]
-        },
-        "enabled": {
-          "description": "Turn the integration on. Needs integrations.google_cloud on with its provisioning block, whose identity agents sign in through.",
-          "pattern": "^(?:y|Y|yes|Yes|YES|n|N|no|No|NO|on|On|ON|off|Off|OFF)$",
-          "type": [
-            "boolean",
-            "string",
-            "null"
-          ]
-        },
-        "sites": {
-          "description": "Search Console properties agents may be given, at most 1000, each as Search Console writes it: a URL prefix with its scheme and trailing slash (https://www.example.com/) or a domain (sc-domain:example.com). Absent: every property an agent's identity is added to. Optional.",
-          "items": {
-            "type": [
-              "string",
-              "number",
-              "boolean",
-              "null"
-            ]
-          },
-          "type": [
-            "array",
-            "null"
-          ]
-        }
-      },
-      "type": [
-        "object",
-        "null"
-      ]
-    },
     "SeatCredential": {
       "additionalProperties": false,
       "properties": {
@@ -6286,13 +5801,12 @@
       "additionalProperties": false,
       "properties": {
         "backend": {
-          "description": "Which work tracker: worklet, jira, or none. Empty derives from integrations.jira.",
-          "enum": [
-            "worklet",
-            "jira",
-            "none",
-            "",
-            null
+          "description": "Which work tracker: worklet, jira, none, or the name of a connection to an app that keeps work. Empty derives from integrations.jira.",
+          "type": [
+            "string",
+            "number",
+            "boolean",
+            "null"
           ]
         }
       },

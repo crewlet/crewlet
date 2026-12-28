@@ -15,6 +15,7 @@ import (
 // keptCases are about what is kept, listed and deleted.
 var keptCases = []suiteCase{
 	{"TheListFindsWhatAFilterNames", theListFindsWhatAFilterNames},
+	{"TheWayInIsSeenByAnEmailThatSPFProves", theWayInIsSeen},
 	{"AnErasedAddressIsNowhere", anErasedAddressIsNowhere},
 	{"ADeletionNamesSomething", aDeletionNamesSomething},
 	{"ACompanyWithoutEmailStillErases", aCompanyWithoutEmailStillErases},
@@ -88,6 +89,44 @@ func theListFindsWhatAFilterNames(w *world) {
 	if m := w.message(second.ID); !m.Late {
 		w.Error("after a day it is not late")
 	}
+}
+
+// PORT 25 IS SEEN TO BE OPEN BY AN EMAIL THAT ITS WRITER'S OWN SERVER BROUGHT, also by one that a
+// rule refused. Another server can bring a signed one, and an email of an agent's shows nothing.
+func theWayInIsSeen(w *world) {
+	seen := func(what string, want time.Time) {
+		w.Helper()
+		last, err := w.book.WayIn(w.Context())
+		w.must(err, "way in")
+		if !last.Equal(want) {
+			w.Errorf("%s: a server outside was seen at %s, want %s", what, last, want)
+		}
+	}
+	seen("an empty book", time.Time{})
+	signed := func(from email.Party) email.Arrival {
+		a := w.mail(from, "maya")
+		a.SPF = false
+		return a
+	}
+	w.accepted(w.take(fine(signed(eve))))
+	seen("a signature alone", time.Time{})
+	w.pass(time.Minute)
+	first := w.taken(tom, "maya")
+	seen("SPF", first.At)
+	w.pass(time.Minute)
+	w.answered(first)
+	w.pass(time.Minute)
+	w.take(fine(signed(tom)))
+	seen("an answer and a signed one since", first.At)
+	w.pass(time.Minute)
+	refused := w.mail(eve, "maya")
+	refused.Rule = "bulk"
+	w.take(refused)
+	seen("one that a rule refused", w.time())
+	if _, err := w.book.Delete(w.Context(), email.Filter{Address: eve.Address}); err != nil {
+		w.Fatalf("erase: %v", err)
+	}
+	seen("that one is erased", first.At)
 }
 
 // One command erases somebody: every email to and from his address, with its text, and

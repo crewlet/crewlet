@@ -47,7 +47,7 @@ func (e Email) validateRelay(path Path) error {
 	case err != nil:
 		p.add(at(path, "host"), ErrShape, "%q is not a server's name: write the one that the relay's certificate is for, "+
 			"such as smtp.example.net, and its port as `port`", r.Host)
-	case strings.EqualFold(host, e.ServerName) || strings.EqualFold(host, e.Domain):
+	case e.isOurs(host):
 		p.add(at(path, "host"), ErrConflict, "%q is the agents' own mail server, which can't be its own relay: name the "+
 			"one that you have an account at, or leave `relay` out", r.Host)
 	}

@@ -1,15 +1,15 @@
 // Package es256 signs JSON Web Tokens with a P-256 key (RFC 7518's ES256), for
-// whoever takes a token the engine signs itself: Apple Ads a client secret, the
-// sign-in issuer an invitation's request object (internal/api/authapi), and a
-// browser's push service every message (internal/webpush). Each names its type in the header,
-// so no token of one kind passes as another's.
+// whoever takes a token the engine signs itself: an installed module's app
+// (internal/module/call), the sign-in issuer an invitation's request object
+// (internal/api/authapi), and a browser's push service every message
+// (internal/webpush). Each names its type in the header, so no token of one
+// kind passes as another's.
 //
 // A leaf of the standard library. The private key is read from one PEM block,
-// PKCS #8 (Apple's .p8 files) or SEC 1 (the `EC PRIVATE KEY` OpenSSL
-// writes, which Apple Ads asks for), or derived from a secret its caller holds
-// ([Derive]), held only in memory, and never written anywhere. Its public half
-// is published as a JSON Web Key Set ([KeySet]) whose key ids are the keys' own
-// thumbprints.
+// PKCS #8 (a .p8 file) or SEC 1 (the `EC PRIVATE KEY` OpenSSL writes), or
+// derived from a secret its caller holds ([Derive]), held only in memory, and
+// never written anywhere. Its public half is published as a JSON Web Key Set
+// ([KeySet]) whose key ids are the keys' own thumbprints.
 package es256
 
 import (
@@ -45,9 +45,8 @@ func NewKey() (string, error) {
 }
 
 // ParseKey reads one PEM private key holding a P-256 key: PKCS #8 (`BEGIN
-// PRIVATE KEY`), as Apple's .p8 files and the engine's minted keys
-// are, or SEC 1 (`BEGIN EC PRIVATE KEY`), as `openssl ecparam -genkey` writes
-// Apple Ads' key. Text around the block is refused, so a paste of two keys is
+// PRIVATE KEY`), as a .p8 file and the engine's minted keys are, or SEC 1
+// (`BEGIN EC PRIVATE KEY`), as `openssl ecparam -genkey` writes one. Text around the block is refused, so a paste of two keys is
 // not one.
 func ParseKey(value string) (*ecdsa.PrivateKey, error) {
 	block, rest := pem.Decode([]byte(NormalisePEM(value)))

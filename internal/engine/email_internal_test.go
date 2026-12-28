@@ -867,6 +867,48 @@ func TestADoorOpensOnceEveryTestSaysYesAndShutsAtOneThatShuts(t *testing.T) {
 	})
 }
 
+// THE DOOR ASKS EVERY TEST THAT A MAIL SERVER HAS: one that says no, or can't tell, keeps it shut for as
+// long as it does, though each of the others says yes, and with its yes the door opens. One that is about
+// the way out alone holds back what agents send instead, and the door is open meanwhile.
+//
+// Mutation: open the door without one of them, shut it for one about the way out, or send past that one.
+func TestTheDoorAsksEveryTest(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		e := aWorld(mailOne).asks(readyEmailNode(t, coordmem.NewFleet(), "node-a", emailCompany(t, emailDoc)))
+		tests, told := e.emailTests(), map[string]*scriptedTest{}
+		for i, test := range tests {
+			told[test.name] = &scriptedTest{answer: coord.MailYes}
+			tests[i].run = told[test.name].test(test.name, test.always, test.shuts).run
+		}
+		e.email.tests = tests
+		e.startEmail(t.Context())
+		defer e.stopEmail()
+		for _, test := range tests {
+			for _, answer := range []coord.MailAnswer{coord.MailNo, coord.MailCantTell} {
+				// OFF AND ON AGAIN, so that the door is shut and every test is asked anew.
+				e.adoptEmailStop(t.Context(), &coord.EmailStop{By: "jane-doe", Version: 1})
+				synctest.Wait()
+				told[test.name].says(answer)
+				e.adoptEmailStop(t.Context(), nil)
+				time.Sleep(3 * emailEvery)
+				if synctest.Wait(); e.emailDoorOpen() != test.out {
+					t.Errorf("%s says %q, and that the door is open is %t", test.name, answer, !test.out)
+				}
+				if held := e.emailSendingHeld(); test.out && (held == nil || held.Name != test.name) {
+					t.Errorf("%s says %q, and what holds back sending is %+v", test.name, answer, held)
+				}
+				told[test.name].says(coord.MailYes)
+				time.Sleep(3 * emailEvery)
+				if synctest.Wait(); !e.emailDoorOpen() || e.emailSendingHeld() != nil {
+					t.Errorf("%s said %q and says yes now, as the others do: %+v, and %+v holds back sending", test.name, answer,
+						e.mailStatus(), e.emailSendingHeld())
+				}
+			}
+		}
+	})
+}
+
 // slowTest is a test that answers once takes has passed, or as soon as its ctx is over where
 // it heeds that, and counts how often it was asked and how many of it ran at once.
 type slowTest struct {

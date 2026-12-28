@@ -27,6 +27,7 @@ import (
 const (
 	emailPortTest = "port"
 	emailLockTest = "lock"
+	emailRoomTest = "room"
 )
 
 // testEmailPort is the test `port`: whether this server listens for other mail servers, or could.
@@ -46,9 +47,9 @@ func (e *Engine) testEmailPort(ctx context.Context) coord.MailTest {
 	if port != config.DefaultMailPort {
 		said += fmt.Sprintf(" They come to port %d and no other, so its firewall has to lead them on from there.", config.DefaultMailPort)
 	}
-	if hidden, _ := e.email.told.hides(); hidden > 0 {
-		said += " So far everybody who connected came from an address inside a network, and was turned away: a load balancer " +
-			"or a router in front of this server that hides who comes keeps every email out."
+	if hidden := e.email.told.hides(); hidden.clients > 0 {
+		said += fmt.Sprintf(" Since %s UTC connections are turned away, as nobody can tell whose they are. %s",
+			hidden.first.UTC().Format("15:04 on 2 January"), hidden.why)
 	}
 	return coord.MailTest{Answer: coord.MailYes, Said: said}
 }
@@ -94,13 +95,13 @@ func (e *Engine) emailLockSays(err error) coord.MailTest {
 		return coord.MailTest{Answer: coord.MailYes, Said: "An email of Crewlet's own was taken, proven and read here, in processes that " +
 			"reach no file, no other program and nobody on the network."}
 	case errors.Is(err, walled.ErrNotHeld):
-		past := behind(err, walled.ErrNotHeld)
+		past := e.onItsMachine(behind(err, walled.ErrNotHeld))
 		e.email.told.gotPast(past)
 		return refuses("A process that opens emails got past its lock on this server: %s. None is opened here until the lock holds: upgrade "+
 			"this server's Linux, or have another server take the email.", past)
 	case errors.Is(err, walled.ErrNoLock):
 		return refuses("The processes that open emails can't be locked in here: %s. Agents' email runs on a Linux server, and on Kubernetes.",
-			behind(err, walled.ErrNoLock))
+			e.onItsMachine(behind(err, walled.ErrNoLock)))
 	case errors.Is(err, mailserver.ErrNoRoom):
 		return coord.MailTest{Answer: coord.MailCantTell, Said: "Whether emails are opened safely here can't be tried while the disk has no " +
 			"room for one, which the test `room` is about."}
@@ -109,6 +110,15 @@ func (e *Engine) emailLockSays(err error) coord.MailTest {
 			"is most likely busy with something else, and tries again."}
 	}
 	return refuses("This server can't take and open an email, as a trial with one of Crewlet's own showed: %v.", err)
+}
+
+// onItsMachine is what is wrong with this server's Linux, with whose that is in a cluster: a pod has its
+// machine's, and the next one may be on another.
+func (e *Engine) onItsMachine(wrong string) string {
+	if on := e.emailOutside().machine; on != "" {
+		return wrong + ", on the Kubernetes node " + on
+	}
+	return wrong
 }
 
 // behind is what err says behind the words of what it is.

@@ -1442,8 +1442,8 @@ func TestTheFixedSentenceIsMadeAsItLeaves(t *testing.T) {
 		s.takes(email.WhoPerson, "ben")
 		synctest.Wait()
 		w.shared.moves("agents.example.net")
-		settings := &s.e.Company().Config.Email
-		settings.Domain, settings.Footer = "agents.example.net", "Acme Inc., 1 Example Street"
+		const footer = "Acme Inc., 1 Example Street"
+		hasEmail(s.e, func(m *config.Email) { m.Domain, m.Footer = "agents.example.net", footer })
 		w.bookPasses(25 * time.Hour)
 		if len(w.outside.messages) != 2 {
 			t.Fatalf("%d emails arrived, want a sentence for each of the two who wrote", len(w.outside.messages))
@@ -1463,7 +1463,7 @@ func TestTheFixedSentenceIsMadeAsItLeaves(t *testing.T) {
 					t.Errorf("the sentence of %s has no %q: %s", from, line, head)
 				}
 			}
-			for _, line := range []string{"I am an AI agent of Acme.", words, settings.Footer} {
+			for _, line := range []string{"I am an AI agent of Acme.", words, footer} {
 				if !strings.Contains(string(text), line) {
 					t.Errorf("the sentence of %s doesn't say %q: %s", from, line, text)
 				}
@@ -2145,6 +2145,13 @@ func signs(e *Engine) {
 	e.email.signing.key = signingKey()
 }
 
+// mayLeave has what e's emails leave by count as found in order, as the tests of its server would.
+func mayLeave(e *Engine) {
+	e.email.server.mu.Lock()
+	defer e.email.server.mu.Unlock()
+	e.email.server.proven = leavesBy(e.Company())
+}
+
 // THE SERVER THAT WAS SLOWER WITH A CHECK TAKES NO DELIVERY FOR IT. Two servers see one email
 // that waits for its check, and by the time that the second one claims it the first has had it
 // checked. What the second would have then is a delivery, which its lane has asked nothing
@@ -2244,6 +2251,7 @@ func TestNoClaimIsLeftBehindAsEmailEnds(t *testing.T) {
 		}
 		e.stopEmail() // So that no lane is faster than the test.
 		signs(e)
+		mayLeave(e)
 		ctx, off := context.WithCancel(t.Context())
 		if err := steps(ctx, t.Context(), e, claimsAsEmailEnds{e.email.book, off}, e.email.road, seen); err != nil {
 			t.Errorf("a step that email's end broke off: %v", err)

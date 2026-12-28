@@ -184,6 +184,12 @@ func TestThePartsAModuleAnswersForAreAgreedTo(t *testing.T) {
 	if deaf := version(strings.Replace(moduletest.Lounge, "    thread: {by: program}\n", "", 1)); !slices.Equal(deaf.Jobs, []asks.Job{asks.JobChat}) {
 		t.Errorf("a chat that reads no thread answers for %q", deaf.Jobs)
 	}
+	if work := version(moduletest.Backlog()); !slices.Equal(work.Jobs, []asks.Job{asks.JobTracker}) {
+		t.Errorf("a tracker answers for %q", work.Jobs)
+	}
+	if wiki := version(moduletest.Shelf); !slices.Equal(wiki.Jobs, []asks.Job{asks.JobKnowledge}) {
+		t.Errorf("a wiki answers for %q", wiki.Jobs)
+	}
 	before := now
 	before.Jobs = nil
 	if got := now.Beyond(before); !slices.Equal(got.Jobs, now.Jobs) || got.None() {
@@ -527,8 +533,14 @@ func TestAProductIsAgreedToByItself(t *testing.T) {
 	}
 	alone := got
 	alone.Products = got.Products[:1]
-	if new := got.Beyond(alone); new.Program || len(new.Products) != 1 || !reflect.DeepEqual(new.Products[0], ads) {
+	if new := got.Beyond(alone); new.None() || new.Program || len(new.Products) != 1 || !reflect.DeepEqual(new.Products[0], ads) {
 		t.Errorf("with a product more it asks for %+v more", new)
+	}
+	// ONE THAT ASKS FOR NOTHING IS NEW ALL THE SAME.
+	more := got
+	more.Products = append(slices.Clip(got.Products), asks.Product{Name: "suite_notes", Title: "Acme Notes"})
+	if new := more.Beyond(got); new.None() || len(new.Products) != 1 || new.Products[0].Name != "suite_notes" {
+		t.Errorf("with a product more that asks for nothing it asks for %+v more", new)
 	}
 	reworded := suite(t, tool, "The month's bill.")
 	if beyond := reworded.Beyond(got); !beyond.None() {

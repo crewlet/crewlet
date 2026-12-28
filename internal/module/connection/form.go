@@ -439,10 +439,19 @@ func (c *Connection) signs(place string) bool {
 	})
 }
 
-// Guide is the module's introduction and what a person does at the vendor
-// before the company's form.
+// Guide is the module's introduction and what a person does before the company's form: at the
+// vendor, and for a product first the setup of what it rests on, without which nothing of
+// this works.
 func (c *Connection) Guide() setup.Guide {
-	return setup.Guide{Summary: c.Module.Summary, Prepare: c.Steps("", nil)}
+	g := setup.Guide{Summary: c.Module.Summary}
+	if c.Base != nil {
+		title := c.Base.Module.Title
+		g.Prepare = []setup.Step{{ID: "base", Title: "Set up " + title + " first", Where: setup.Here,
+			Needs: integration.Kind(c.Base.Name),
+			Text:  vendortext.Plain(c.Module.Title + " works with what " + title + " is set up with.")}}
+	}
+	g.Prepare = append(g.Prepare, c.Steps("", nil)...)
+	return g
 }
 
 // Steps is what a person does at the vendor before agent's form, or before the

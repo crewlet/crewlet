@@ -195,6 +195,45 @@ test("a switch writes On and Off, and removes the key for the default", async ()
   });
 });
 
+// A CHOICE IS SAID BY THE NAME A PERSON KNOWS and written by the document's.
+// Mutation: draw the value, or write the title, and this fails.
+test("a choice is named by its title and writes its value", async () => {
+  const calls = engine(DOC);
+  await show(
+    row({
+      key: "tracker.backend",
+      group: "tracker",
+      kind: "choice",
+      value: "worklet",
+      default: "worklet",
+      choices: [
+        { value: "worklet", title: "Worklet" },
+        { value: "acme_tracker", title: "Acme Tracker" },
+        { value: "none", title: "None" },
+      ],
+    }),
+    "Work tracker",
+    { area: "Acme Tracker" },
+  );
+  expect(
+    within(screen.getByRole("row", { name: /Work tracker/ })).getByText("Worklet"),
+  ).toBeTruthy();
+  await press("Change Work tracker");
+  const field = screen.getByRole("combobox", { name: "Work tracker" });
+  await act(async () => {
+    fireEvent.click(field);
+  });
+  expect(screen.getByRole("option", { name: "Default (Worklet)" })).toBeTruthy();
+  await act(async () => {
+    fireEvent.mouseDown(screen.getByRole("option", { name: "Acme Tracker" }));
+  });
+  await submit(field);
+  expect(saved(calls)!.body).toEqual({
+    tracker: { backend: "acme_tracker" },
+    _summary: "Acme Tracker: Work tracker set to Acme Tracker (tracker.backend)",
+  });
+});
+
 // MOVING THE CLOCK IS CONFIRMED: the engine's check warns of it in its own
 // words, the save waits for a second press, and only then is it stored.
 // Mutation: save on a warned check, and this fails.

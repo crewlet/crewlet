@@ -315,7 +315,7 @@ Each ends by itself, and holds even when the sync failed after its write, or nev
 
 The **Google page** (Company › Integrations › Google) holds what every Google product shares, once: this connection, the company reader, the Google sign-in client, and a switch per product. Turning a product on there is all it takes on Crewlet's side; each product's own page keeps its agents, their access and its activity.
 
-Google's growth products (Google Analytics, Search Console, Google Ads and Google Play) sign in through the identity project this connection sets up. No Google Cloud project needs to be prepared for them, but each needs Google Cloud connected with its provisioning block. The design is [ADR-0172](../../adr/0172-a-google-growth-product-signs-in-as-each-seats-own-growth-identity-never-its-cloud-identity.md).
+Google Play signs in through the identity project this connection sets up. No Google Cloud project needs to be prepared for it, but it needs Google Cloud connected with its provisioning block. The design is [ADR-0172](../../adr/0172-a-google-growth-product-signs-in-as-each-seats-own-growth-identity-never-its-cloud-identity.md).
 
 **Each agent gets a second account, its growth identity,** used for those products alone:
 - Its ID is `crewlet-` plus the agent's handle (cut to 15 characters) plus 6 characters, the name Crewlet gives every agent's identity at any vendor, and its display name ends in `growth`.
@@ -337,7 +337,7 @@ AdSense and AdMob accept no service account, so the company reaches them through
 
 ### The company's own OAuth client
 
-AdSense and AdMob sign in as it, and Google Analytics and Google Play use it, optionally, for **Add it for me**. It is set once, under **Google sign-in** on the Google page's Settings tab (Company › Integrations › Google), which shows the values below, and kept at `integrations.google_cloud.sign_in_client`. A product's own `oauth` block, where written, overrides it for that product alone.
+AdSense and AdMob sign in as it, and Google Play uses it, optionally, for **Add it for me**. It is set once, under **Google sign-in** on the Google page's Settings tab (Company › Integrations › Google), which shows the values below, and kept at `integrations.google_cloud.sign_in_client`. A product's own `oauth` block, where written, overrides it for that product alone.
 
 1. In a Google Cloud project you control, open **Google Cloud › Credentials** and create an OAuth client ID of type **Web application**, after turning on the APIs the product's page names.
 2. Under **Authorized redirect URIs**, add `<api.public.external_url>/webhooks/mcp-oauth` (`<api.external_url>/webhooks/mcp-oauth` without a public listener), exactly as the form shows it: Google refuses any address not registered exactly. Leave **Authorized JavaScript origins** empty, since the engine exchanges the code itself. When the address changes, as a temporary tunnel's can on restart, add the new URI before the next sign-in: each sign-in records the redirect it came back through, so the [redirect notice](../guides/advisor.md#platform-notices) lists every client still signed in through an earlier address, with the new URI to copy, and the product's form says **Redirect URI out of date**. Sign-ins already made keep working. With no public address the form says so, and a sign-in is refused.

@@ -6,6 +6,7 @@ import (
 	"net"
 	"net/netip"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/backoff"
@@ -39,6 +40,7 @@ type emailListener struct {
 	door   *door.Door
 	shut   chan struct{} // closed with the socket
 	over   chan struct{} // closed once it takes nobody any more
+	lines  atomic.Int32  // how many load balancers are waited for to say whom they bring
 
 	mu      sync.Mutex
 	leaving bool
@@ -175,6 +177,13 @@ func (l *emailListener) begin(talk func()) {
 	l.talks.Go(talk)
 }
 
+// isLeaving is whether whoever comes now comes too late.
+func (l *emailListener) isLeaving() bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.leaving
+}
+
 // talkOfEmail has the door answer whoever is at the other end of conn, over a process that holds the
 // talk. NOBODY MEETS SILENCE: whoever can't be served hears 421, which is "later", from [mailserver.Server.Serve].
 func (e *Engine) talkOfEmail(ctx context.Context, l *emailListener, conn *net.TCPConn) {
@@ -182,9 +191,13 @@ func (e *Engine) talkOfEmail(ctx context.Context, l *emailListener, conn *net.TC
 	_ = e.emailStep(ctx, "door", func(ctx context.Context) error {
 		talk := l.door.Talk()
 		defer talk.End()
+		client, stays := e.clientOfEmail(ctx, l, conn, talk)
+		if !stays {
+			return nil
+		}
 		// What whoever runs this machine has to know of an error stands in the log already, and more
 		// would be a line for each stranger that hangs up.
-		_ = e.emailProcesses().Serve(ctx, conn, e.emailOutside().client(conn), talk)
+		_ = e.emailProcesses().Serve(ctx, conn, client, talk)
 		return nil
 	})
 }

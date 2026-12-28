@@ -68,8 +68,8 @@ func TestANodeStatusListingIsOnePassWhateverItsClasses(t *testing.T) {
 		r := coord.NodeStatusRecord{Node: node, Epoch: int64(i + 1), At: at,
 			MCP:    []coord.MCPServerStatus{{Server: "github", Started: 1}, {Server: "jira", Started: 1}},
 			Models: []coord.ModelStatus{{Key: "default", SignIn: "token"}},
-			Growth: &coord.GrowthSignals{ClockSkews: []coord.GrowthClockSkew{{Product: "apple",
-				Vendor: "Apple", OffsetSeconds: 300, Since: at}}}}
+			Growth: &coord.GrowthSignals{Deprecations: []coord.GrowthDeprecation{{Product: "metaads",
+				Version: "v23.0", Since: at}}}}
 		if err := coordtest.PutNodeStatus(ctx, fleet, r); err != nil {
 			t.Fatalf("PutNodeStatus(%s): %v", node, err)
 		}

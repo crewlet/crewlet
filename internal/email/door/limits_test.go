@@ -53,7 +53,7 @@ func TestACrowdHoldsNobodyTwice(t *testing.T) {
 // them would, and his neighbour on another line loses nothing by him.
 func TestAWideNetworkIsTwo(t *testing.T) {
 	t.Parallel()
-	c := newCrowd(maxConnections, maxOfNetwork, 0)
+	c := newCrowd(MaxConnections, maxOfNetwork, 0)
 	in := 0
 	for i := range 100 {
 		if p, _ := c.enter(ip(fmt.Sprintf("2606:4700:0:%x::1", i))); p != nil {

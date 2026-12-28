@@ -307,3 +307,43 @@ test("a connection whose agents may ask to spend has its caps per account", asyn
   await screen.findByRole("heading", { name: "At Acme Desk" });
   expect(screen.queryByRole("heading", { name: "Spending caps" })).toBeNull();
 });
+
+// WHERE THE COMPANY KEEPS ITS WORK AND ITS PAGES IS CHOSEN ON THE APP'S PAGE, where the
+// engine says that this app can keep them: one connected for its tools alone has the row
+// too, and an app that keeps none has none. Mutation: show a row on every connection, or
+// the tracker's row for an app that keeps pages alone.
+test("an app that keeps work or pages has the company's choice of it on its page", async () => {
+  const choice = (group: "tracker" | "knowledge", own: string, choices: string[]) => ({
+    key: `${group}.backend`,
+    group,
+    kind: "choice",
+    value: own,
+    default: own,
+    set: false,
+    off: false,
+    has_off: false,
+    choices: [own, ...choices, "none"].map((value) => ({ value, title: value })),
+  });
+  const row = (work: string[], pages: string[] = []) => ({
+    settings: [choice("tracker", "worklet", work), choice("knowledge", "doclet", pages)],
+  });
+  await open(SETTINGS, ["desk"], undefined, { answers: { settings: row(["desk"]) } });
+  expect((await screen.findByRole("row", { name: /Work tracker/ })).textContent).toContain(
+    "worklet",
+  );
+  expect(screen.getByRole("button", { name: "Change Work tracker" })).toBeTruthy();
+  expect(screen.queryByRole("row", { name: /Knowledge base/ })).toBeNull();
+  cleanup();
+
+  await open(SETTINGS, ["desk"], undefined, { answers: { settings: row([], ["desk"]) } });
+  expect((await screen.findByRole("row", { name: /Knowledge base/ })).textContent).toContain(
+    "doclet",
+  );
+  expect(screen.getByRole("button", { name: "Change Knowledge base" })).toBeTruthy();
+  expect(screen.queryByRole("row", { name: /Work tracker/ })).toBeNull();
+  cleanup();
+
+  await open(SETTINGS, ["desk"], undefined, { answers: { settings: row(["desk_eu"]) } });
+  expect(await screen.findByRole("heading", { name: "At Acme Desk" })).toBeTruthy();
+  expect(screen.queryByRole("row", { name: /Work tracker/ })).toBeNull();
+});

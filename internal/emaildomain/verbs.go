@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -14,6 +15,7 @@ import (
 	"github.com/crewlet/crewlet/internal/objstore"
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/statelog"
+	"github.com/crewlet/crewlet/internal/store"
 )
 
 // THE VERBS. internal/email/book says what each decides, and nothing here adds a rule.
@@ -192,6 +194,27 @@ func (l *Log) Used(ctx context.Context) (used []email.Used, err error) {
 		return err
 	})
 	return used, err
+}
+
+// wayInRow is the last email that SPF proves, which none of ours is. It reads back from the newest until it
+// meets one, however many that takes, so it is asked only as a person looks at how email stands.
+const wayInRow = `SELECT at FROM email_messages ` + newestOfAll + ` AND spf != 0 ORDER BY at DESC, id DESC LIMIT 1`
+
+// WayIn is when the last email came that a mail server outside is seen to have brought
+// ([email.Message.SPF]), and zero where the book has none.
+func (l *Log) WayIn(ctx context.Context) (last time.Time, err error) {
+	err = l.read(ctx, asItStands, func(v *view) (err error) {
+		var at int64
+		switch err = v.tx.QueryRowContext(ctx, wayInRow).Scan(&at); {
+		case errors.Is(err, sql.ErrNoRows):
+			return nil
+		case err != nil:
+			return fmt.Errorf("emaildomain: look for the last email from outside: %w", err)
+		}
+		last = store.DecodeTime(at)
+		return nil
+	})
+	return last, err
 }
 
 // How fresh the rows of an answer are. At wholeLog they hold every record that was there

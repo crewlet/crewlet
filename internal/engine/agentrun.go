@@ -441,6 +441,9 @@ func (l *agentLauncher) launch(ctx context.Context, req runner.AgentRunRequest) 
 	// run environment just assembled, never the spec's or the row's.
 	boxGit := e.launchBoxGit(l.seat, l.turn.RunID)
 
+	// AND WHOSE WORDS COUNT where its harness is to review its steps ([sandbox.AutoMode]).
+	autoMode := e.launchAutoMode(run.autoMode, company.Org, l.seat, l.turn)
+
 	holds := launchHolds(l.turn.Holding(), pending, l.turn.RunID)
 	var (
 		opened   bool
@@ -464,6 +467,7 @@ func (l *agentLauncher) launch(ctx context.Context, req runner.AgentRunRequest) 
 		Effort:    run.effort,
 		WebDenied: run.webDenied,
 		Workflows: run.workflows,
+		AutoMode:  autoMode,
 		// THE SEAT'S OWN MEMORY FOR ITS HARNESS, and who woke the turn, for
 		// what the run then saves of it (harnessmemory.go). Read by the launch
 		// itself, once its turn's previous job has saved its own.
@@ -487,7 +491,7 @@ func (l *agentLauncher) launch(ctx context.Context, req runner.AgentRunRequest) 
 		// HOW TO WAIT ON A PERSON, with the names the chart gives this
 		// seat, from the pinned epoch (see [askBrief]). Without it the run
 		// holds `ask_and_wait` and nothing tells it when to park on it.
-		Ask: askBrief(company.Org, l.seat),
+		Ask: askBrief(company.Org, l.seat, autoMode),
 		// THE RUN AS A PERSON READS IT ([turnctx.Turn.Title]): what the
 		// turn was asked, in its trigger's own words, redacted. Never the
 		// brief's task, whose fence lines and escapes are a model's, and
@@ -1167,7 +1171,8 @@ func bridgeOpening(endpoint string, s *mcpbridge.Session, steered bool, wait tim
 			Tool: mcpbridge.SkillTool, URL: mcpbridge.SkillURL(endpoint)}
 	}
 	if s.Prompt != nil {
-		opening.Prompts = sandbox.PromptWiring{Server: config.ToolServerName, Tool: mcpbridge.PromptTool}
+		opening.Prompts = sandbox.PromptWiring{Server: config.ToolServerName, Tool: mcpbridge.PromptTool,
+			Before: mcpbridge.StepTool}
 	}
 	if s.Browser != nil {
 		opening.Browser = sandbox.BrowserWiring{URL: mcpbridge.BrowserURL(endpoint), Job: s.Launch}

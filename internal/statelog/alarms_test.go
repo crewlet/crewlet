@@ -394,8 +394,8 @@ func TestEveryAlarmFiresOnItsConditionAndOnNothingElse(t *testing.T) {
 		},
 		"a mail server behind a load balancer": {
 			statelog.KindEmailNotTaken,
-			statelog.Reading{EmailHiddenFor: 40 * time.Minute, EmailHidden: 12},
-			"everybody who connected to this mail server for 40m, 12 in all, came from an address inside a network",
+			statelog.Reading{EmailHiddenFor: 40 * time.Minute, EmailHidden: 12, EmailHiddenWhy: "They came from an address inside a network."},
+			"this mail server has turned 12 connection(s) away for 40m, since nobody can tell whose they are. They came from an address inside a network.",
 		},
 		"a wall that does not hold": {
 			statelog.KindEmailLockOpen,

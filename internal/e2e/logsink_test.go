@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/crewlet/crewlet/internal/e2e/standintest"
+	"github.com/crewlet/crewlet/internal/email/mailserver"
 	"github.com/crewlet/crewlet/internal/gitlet/gitlettest"
 	"github.com/crewlet/crewlet/internal/jobsupervisor"
 	"github.com/crewlet/crewlet/internal/logging"
@@ -30,8 +31,10 @@ import (
 // cluster_test.go stands up a fleet of engines, each embedding its own NATS
 // server, in this one process (`go doc ./internal/solo`).
 func TestMain(m *testing.M) {
-	// A direct box's job runs under this binary as its supervisor.
+	// A direct box's job runs under this binary as its supervisor, and an email is opened by
+	// this binary behind its walls.
 	jobsupervisor.DispatchIfSupervisor()
+	mailserver.DispatchIfWorker()
 	// THE HOOK FIRST, before the sink: every node here that hosts code execs
 	// THIS binary as its proc-receive hook ([gitlettest.HookCommand], handed
 	// over as engine.Options.GitHook). The hook's stdout is git's protocol and

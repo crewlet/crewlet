@@ -123,7 +123,9 @@ var claudeCodeFields = []string{
 //
 // By the profile's own YAML, which is how [harnessprofile.Load] merges overrides
 // into a profile, so what an override carries is what the loader reads.
-func claudeCodeRun(binary string) (map[string]any, error) {
+//
+// more is further fields of the profile: what a run with no tool of its own takes, say.
+func claudeCodeRun(binary string, more ...string) (map[string]any, error) {
 	profile, ok := harnessprofile.Builtin("claude-code")
 	if !ok {
 		return nil, errors.New("this build ships no claude-code profile")
@@ -142,7 +144,7 @@ func claudeCodeRun(binary string) (map[string]any, error) {
 	// nothing ends that child at once instead of running every case of the
 	// package again, once per call.
 	run := map[string]any{"binary": binary, "complete_args": []string{"-test.run=^$"}}
-	for _, name := range claudeCodeFields {
+	for _, name := range slices.Concat(claudeCodeFields, more) {
 		v, ok := fields[name]
 		if !ok {
 			// A FIELD THE PROFILE DROPPED is a change to how the engine
@@ -171,12 +173,17 @@ func claudeCodeRun(binary string) (map[string]any, error) {
 // otherwise sleeps a second per model call. max_concurrent and timeout_seconds
 // are NOT set: no case is about the caps. Scalars use %q (a YAML string).
 func scriptedEntry(key, endpoint, stateDir string) string {
+	return shapedEntry(scriptedShape, key, endpoint, stateDir)
+}
+
+// shapedEntry is [scriptedEntry] with shape as its overrides.
+func shapedEntry(shape map[string]any, key, endpoint, stateDir string) string {
 	var b bytes.Buffer
 	enc := yaml.NewEncoder(&b)
 	enc.SetIndent(2)
 	// A map of strings, lists and the profile's own decoded YAML always
 	// encodes.
-	_ = enc.Encode(scriptedShape)
+	_ = enc.Encode(shape)
 	var overrides strings.Builder
 	for line := range strings.SplitSeq(strings.TrimRight(b.String(), "\n"), "\n") {
 		overrides.WriteString("        " + line + "\n")

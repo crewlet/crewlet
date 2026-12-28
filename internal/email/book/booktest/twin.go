@@ -9,6 +9,7 @@ import (
 	"io"
 	"slices"
 	"sync"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -293,6 +294,18 @@ func (b *twin) Used(context.Context) ([]email.Used, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	return book.Used(view{b}, b.limits())
+}
+
+func (b *twin) WayIn(context.Context) (last time.Time, err error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	for _, r := range b.rows {
+		//fixedwait:stated the clock of the book, which its caller sets
+		if r.SPF && r.At.After(last) {
+			last = r.At
+		}
+	}
+	return last, nil
 }
 
 func (b *twin) Delete(_ context.Context, f email.Filter) (int, error) {

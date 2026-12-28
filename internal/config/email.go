@@ -1,6 +1,7 @@
 package config
 
 import (
+	"cmp"
 	"net/url"
 	"slices"
 	"strings"
@@ -25,6 +26,10 @@ type Email struct {
 	Enabled    bool   `yaml:"enabled,omitempty" json:"enabled,omitempty" desc:"The one switch of agents' email. Absent or false: no agent has an address, and nothing takes or sends an email. This version of Crewlet can't run email yet, so true is refused."`
 	Domain     string `yaml:"domain,omitempty" json:"domain,omitempty" js:"maxlen=189" desc:"What stands behind the @ of every agent's address, handle@domain: a domain of the company's own, best a subdomain that carries no other mail, such as agents.example.com. At most 189 characters, which leaves room for the longest handle."`
 	ServerName string `yaml:"server_name,omitempty" json:"server_name,omitempty" js:"maxlen=253" desc:"The mail server's own name, such as mx.agents.example.com: the one the domain's MX entry names, that it greets other mail servers with, and that its certificate is for. Not the domain itself."`
+	// OutgoingName is for a mail server that sends from another address than email comes in at,
+	// as a pod in a cluster does. See [Email.SendsAs].
+	OutgoingName string `yaml:"outgoing_name,omitempty" json:"outgoing_name,omitempty" js:"maxlen=253" desc:"The name the mail server says when it sends, such as out.agents.example.com, where its connections leave from another address than email comes in at. That is so in most clusters: a pod leaves by the address of its node or of a gateway. The reverse entry of that address names it, and it leads back there. Absent: server_name, for a server that sends from the address it takes email at."`
+
 	Contact    string `yaml:"contact,omitempty" json:"contact,omitempty" js:"maxlen=254" desc:"Where somebody who wrote to an agent can turn when that went wrong: an https address, such as https://example.com/contact, or an email address outside the agents' domain. Every refusal names it. At most 254 characters."`
 	Footer     string `yaml:"footer,omitempty" json:"footer,omitempty" js:"maxlen=1000" desc:"The company's details, which stand below every email an agent sends, over as many lines as you write: what the law asks of a business letter where you are, such as the registered name, the address and the register number, and a link to your privacy notice. At most 1000 characters. A credential is refused, and so is a ${VAR}, since nothing looks one up here."`
 	Postmaster string `yaml:"postmaster,omitempty" json:"postmaster,omitempty" desc:"The agent, by handle, who reads what is written to postmaster and to abuse at the domain."`
@@ -55,6 +60,10 @@ const maxContact = 254
 // maxFooter bounds `email.footer`, in characters: some fifteen lines, several times what a
 // business letter has to show anywhere, and they go out with every email.
 const maxFooter = 1000
+
+// SendsAs is the name a mail server says when it connects to another one, and the reverse name that
+// the address it sends from has to have.
+func (e Email) SendsAs() string { return cmp.Or(e.OutgoingName, e.ServerName) }
 
 // EmailOn reports whether the company's settings have its agents' email on.
 func (c *Company) EmailOn() bool { return EmailRuns() && c.Email.Enabled }
@@ -117,6 +126,17 @@ func (e Email) validateNames(path Path) error {
 				"address and its certificate are the mail server's, and the domain's own stay "+
 				"free for a website", domain)
 	}
+	switch out := mailName(&p, at(path, "outgoing_name"), e.OutgoingName); {
+	case out == "":
+	case out == server:
+		p.add(at(path, "outgoing_name"), ErrConflict,
+			"is `server_name`, which other mail servers write to: leave it out where the server sends "+
+				"from that same address, and give the other address a name of its own where it doesn't")
+	case out == domain:
+		p.add(at(path, "outgoing_name"), ErrConflict,
+			"is the domain itself: give the address the mail server sends from a name of its own, "+
+				"such as out.%s", domain)
+	}
 	return p.err()
 }
 
@@ -176,12 +196,19 @@ func (e Email) validateContact(path Path) error {
 		p.add(path, ErrUnknownValue, "nobody outside your network can reach %q, since the ending of "+
 			"%s is set aside for private networks and tests: name a contact on the public "+
 			"internet", e.Contact, host)
-	case notAddress == nil && (strings.EqualFold(host, e.Domain) || strings.EqualFold(host, e.ServerName)):
+	case notAddress == nil && e.isOurs(host):
 		p.add(path, ErrConflict, "%q is an address at the agents' own mail server, which is what "+
 			"doesn't work when somebody needs the contact: name an address somewhere else, or "+
 			"an https one", e.Contact)
 	}
 	return p.err()
+}
+
+// isOurs reports whether host is one of the names that the agents' own mail server has.
+func (e Email) isOurs(host string) bool {
+	return slices.ContainsFunc([]string{e.Domain, e.ServerName, e.OutgoingName}, func(name string) bool {
+		return name != "" && strings.EqualFold(host, name)
+	})
 }
 
 // validateFooter holds the footer to being words that anybody may read as they stand: every

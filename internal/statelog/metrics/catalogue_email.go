@@ -5,21 +5,27 @@ func emailInstruments() []Instrument {
 	return []Instrument{
 		{
 			Name: EmailDoorOpen, Kind: KindGauge, Unit: UnitCount,
-			Shows: "Whether this mail server takes email: 1 while its door is open, and 0 while one of its " +
+			Shows: "Whether this mail server's door is open: 1 while it is, and 0 while one of its " +
 				"tests keeps it shut. There is none where the company has no email, or this node is no " +
 				"mail server. A 0 on every node is a company that nobody can write to: other mail servers " +
-				"keep their emails and come again for some days. `crewlet email status` says which " +
-				"test it is and what to do.",
+				"keep their emails and come again for some days. A 1 is not yet a server that takes " +
+				"email: while a checking model can't be asked, or there is no room for an email, an open " +
+				"door tells everybody to come again. The alarm `email_not_taken` counts both, and " +
+				"`crewlet email status` says which test it is and what to do.",
 		},
 		{
 			Name: EmailConnections, Kind: KindCounter, Unit: UnitCount,
 			Attributes: []string{"outcome"},
-			Shows: "Connections of other mail servers to this one's port, by what became of each: `open`, " +
-				"or turned away with \"try again later\", as `closed` (it takes no email at the moment), " +
-				"`private_client` (it came from an address inside a network), `busy` (200 are open " +
-				"already) or `network_busy` (too many from one network). A run of `private_client` with " +
-				"no `open` is a load balancer or a router that hides who comes, and no email arrives: " +
-				"have it hand connections on with the address they came from.",
+			Shows: "Connections to this server's port for email, by what became of each: `open` (it began to " +
+				"bring an email), `silent` (it brought none, as a load balancer that looks whether the " +
+				"server is well), or turned away with \"try again later\", as `closed` (no email is taken " +
+				"at the moment), `private_client` (it brought one from an address inside a network), " +
+				"`no_proxy_line` (a load balancer of `mail.trusted_proxies` didn't say whose connection " +
+				"it is), `unlisted_proxy` (one that isn't listed there said it), `busy` (200 are open " +
+				"already) or `network_busy` (too many from one network). A run of `private_client`, " +
+				"`no_proxy_line` or `unlisted_proxy` with no `open` is a load balancer or a router " +
+				"that hides who comes, and no email arrives: have it hand connections on with the " +
+				"address they came from, or say it in the PROXY protocol and list its address.",
 		},
 		{
 			Name: EmailMessages, Kind: KindCounter, Unit: UnitCount,

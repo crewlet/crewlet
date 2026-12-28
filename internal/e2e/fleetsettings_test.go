@@ -116,7 +116,7 @@ func claimANodeWhoseFileSaysOtherwiseComesBack(t *testing.T, c *cluster) {
 	c.stops[back] = teardown{}
 	c.boots[back].Stream.Replicas, c.boots[back].Stream.TrackerLogMaxBytes = 1, config.TrackerLogMaxBytesFloor+1<<21
 	var err error
-	if c.nodes[back], c.stops[back], err = buildMember(t.Context(), t, &c.boots[back], back, gitlettest.HookCommand(t)); err != nil {
+	if c.nodes[back], c.stops[back], err = buildMember(t.Context(), t, &c.boots[back], back, gitlettest.HookCommand(t), c.outside.of(back)); err != nil {
 		t.Fatalf("a node whose file says one copy and another size doesn't come back to a fleet that keeps %d copies: %v", len(c.nodes), err)
 	}
 	for m, n := range c.nodes {

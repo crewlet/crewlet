@@ -2,6 +2,7 @@ package config
 
 import (
 	"errors"
+	"net/netip"
 	"strings"
 	"testing"
 
@@ -33,7 +34,10 @@ func TestEmailIsTakenAtPort25UnlessTheFileSaysOtherwise(t *testing.T) {
 // A HOST THAT IS NO ADDRESS OF A MACHINE, AND A PORT THAT IS NONE, ARE REFUSED. The name of
 // the mail server is what gets written there by mistake, and the refusal says where that goes.
 //
-// Mutations: take a name for a host, or an address with a zone; let a negative port through.
+// So is a load balancer that is no address and no network, and one that would be everybody.
+//
+// Mutations: take a name for a host, or an address with a zone; let a negative port through; take
+// /0 for a load balancer.
 func TestTheMailBlockTakesAnAddressAndAPort(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -46,11 +50,53 @@ func TestTheMailBlockTakesAnAddressAndAPort(t *testing.T) {
 		{"mail:\n  host: \"fe80::1%eth0\"\n", "mail.host", "is not an IP address", ErrShape},
 		{"mail:\n  port: -1\n", "mail.port", "a port 1..65535", ErrOutOfRange},
 		{"mail:\n  port: 65536\n", "mail.port", "a port 1..65535", ErrOutOfRange},
+		{proxies("lb.example.com"), "mail.trusted_proxies[0]", "neither an IP address nor a network", ErrShape},
+		{proxies(`"192.0.2.4:25"`), "mail.trusted_proxies[0]", "neither an IP address nor a network", ErrShape},
+		{proxies(`"fe80::1%eth0"`), "mail.trusted_proxies[0]", "neither an IP address nor a network", ErrShape},
+		{proxies(`""`), "mail.trusted_proxies[0]", "neither an IP address nor a network", ErrShape},
+		{proxies("192.0.2.4", "192.0.2.4/28"), "mail.trusted_proxies[1]", "Write 192.0.2.0/28", ErrShape},
+		{proxies("0.0.0.0/0"), "mail.trusted_proxies[0]", "believes everybody", ErrShape},
+		{proxies(`"::/0"`), "mail.trusted_proxies[0]", "believes everybody", ErrShape},
+		{proxies(`"::ffff:192.0.2.4"`), "mail.trusted_proxies[0]", "such as 192.0.2.4", ErrShape},
+		{proxies(`"::ffff:192.0.2.0/124"`), "mail.trusted_proxies[0]", "such as 192.0.2.0", ErrShape},
 	} {
 		err := rejectsBootstrap(t, "stream:\n  store_dir: /var/js\n"+tc.doc, tc.path)
 		if !errors.Is(err, tc.kind) || !strings.Contains(err.Error(), tc.says) {
 			t.Errorf("%q is refused with %v, want %v that says %q", tc.doc, err, tc.kind, tc.says)
 		}
+	}
+}
+
+// proxies is a mail block with these as its load balancers.
+func proxies(entries ...string) string {
+	return "mail:\n  trusted_proxies: [" + strings.Join(entries, ", ") + "]\n"
+}
+
+// NOBODY'S PROXY LINE IS BELIEVED BUT THAT OF A LOAD BALANCER THE FILE NAMES, by its address or by
+// its network, and an address alone is that one machine.
+//
+// Mutations: believe everybody where none is named; take an address for the network around it.
+func TestOnlyANamedLoadBalancerIsBelieved(t *testing.T) {
+	t.Parallel()
+	b, err := ParseRunnableBootstrap([]byte("stream:\n  store_dir: /var/js\n"+
+		proxies("192.0.2.4", "198.51.100.0/28", `"2001:db8::/64"`)), EnvOnly())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for peer, want := range map[string]bool{
+		"192.0.2.4": true, "::ffff:192.0.2.4": true, "192.0.2.5": false,
+		"198.51.100.0": true, "198.51.100.15": true, "198.51.100.16": false,
+		"2001:db8::9": true, "2001:db8:0:1::9": false, "127.0.0.1": false,
+	} {
+		if got := b.Mail.Trusts(netip.MustParseAddr(peer)); got != want {
+			t.Errorf("%s is believed %v, want %v", peer, got, want)
+		}
+		if (Mail{Port: 2525}).Trusts(netip.MustParseAddr(peer)) {
+			t.Errorf("%s is believed where the file names nobody", peer)
+		}
+	}
+	if (Mail{TrustedProxies: []string{"192.0.2.4"}}).IsZero() {
+		t.Error("a block that only names a load balancer counts as none")
 	}
 }
 

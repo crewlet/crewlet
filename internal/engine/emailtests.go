@@ -1,11 +1,13 @@
 package engine
 
 import (
+	"cmp"
 	"context"
 	"slices"
 	"sync"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/statelog/metrics"
 	"github.com/crewlet/crewlet/internal/words"
@@ -17,6 +19,9 @@ import (
 // door only from a test that says so, and "can't tell" neither opens nor shuts. The answers go
 // onto the node's status record, for the other nodes and for whoever asks why email isn't
 // taken.
+//
+// THE TESTS OF THE WAY OUT HAVE NO SAY IN THE DOOR. They let agents' emails leave as the others let
+// emails in: once all of them have said yes, until one says no.
 //
 // A SERVER THAT NOBODY MADE A MAIL SERVER is asked for its address and hardly anything else
 // ([emailWhere]): each with the role `mail` could be one, and a node that lists no roles has it.
@@ -44,6 +49,22 @@ type emailServer struct {
 	// since since when.
 	state coord.MailState
 	since time.Time
+	// proven is the way out for which every test that can hold back sending has said yes at one time,
+	// since email went on or the name led here again. The zero one is none.
+	proven emailLeavesBy
+}
+
+// emailLeavesBy is what emails leave by: with another of these they need another entry, or reach
+// somebody else, and what was proven says nothing any more.
+type emailLeavesBy struct {
+	domain, server, sendsAs string
+	relay                   config.EmailRelay
+}
+
+// leavesBy is by what the emails of c leave.
+func leavesBy(c *Company) emailLeavesBy {
+	e := c.Config.Email
+	return emailLeavesBy{domain: e.Domain, server: e.ServerName, sendsAs: e.SendsAs(), relay: e.Relay}
 }
 
 // emailFound is what a test answered.
@@ -82,7 +103,8 @@ func (e *Engine) emailTestDue(t emailTest) bool {
 	}
 	last, every := s.found[t.name], emailEvery
 	// SENDING GOES ON within the minute after what held it back is seen to be mended.
-	if holds := t.sends && last.Answer == coord.MailNo; s.state == coord.MailOpen && !t.always && !holds {
+	holds := t.sends && (last.Answer == coord.MailNo || s.proven != leavesBy(e.Company()) && last.Answer != coord.MailYes)
+	if s.state == coord.MailOpen && !t.always && !holds {
 		every = emailAgain
 	}
 	// LESS HALF A MINUTE, since the ticks that ask come a minute apart but never exactly.
@@ -92,7 +114,7 @@ func (e *Engine) emailTestDue(t emailTest) bool {
 // askEmailTest asks t and has the door follow its answer.
 func (e *Engine) askEmailTest(ctx context.Context, t emailTest) {
 	c, now := e.Company(), time.Now()
-	asking, done := context.WithTimeout(ctx, emailTestTime)
+	asking, done := context.WithTimeout(ctx, cmp.Or(t.within, emailTestTime))
 	defer done()
 	got := coord.MailTest{Said: "The test itself broke off; the server's log says where."}
 	_ = e.emailStep(asking, "test "+t.name, func(ctx context.Context) error { got = t.run(ctx); return nil })
@@ -137,11 +159,14 @@ func (e *Engine) noteEmailTest(ctx context.Context, s *emailServer, t emailTest,
 	}
 	s.found[t.name] = got
 	s.leaveOut(e.emailTests(), e.Company())
+	if s.allYes(e.emailTests(), e.Company(), func(t emailTest) bool { return t.sends }) {
+		s.proven = leavesBy(e.Company())
+	}
 	switch {
 	case !e.mailServer():
 		return coord.MailOff
 	// UNDER THE SETTINGS THE NODE RUNS NOW, which can be others than t was asked under.
-	case s.allYes(e.emailTests(), e.Company()):
+	case s.allYes(e.emailTests(), e.Company(), func(t emailTest) bool { return !t.out }):
 		return coord.MailOpen
 	case s.state == coord.MailOpen && (!t.shuts || got.Answer != coord.MailNo):
 		return coord.MailOpen
@@ -166,6 +191,7 @@ func (s *emailServer) leaveOut(tests []emailTest, c *Company) {
 	if s.found[emailAddressTest].Answer != coord.MailNo || s.chosen(tests, c) {
 		return
 	}
+	s.proven = emailLeavesBy{}
 	for _, t := range tests {
 		if t.where == emailWhereChosen {
 			delete(s.found, t.name)
@@ -173,11 +199,11 @@ func (s *emailServer) leaveOut(tests []emailTest, c *Company) {
 	}
 }
 
-// allYes reports whether each of tests said yes under the settings of c.
-func (s *emailServer) allYes(tests []emailTest, c *Company) bool {
+// allYes reports whether each of tests that counts said yes under the settings of c.
+func (s *emailServer) allYes(tests []emailTest, c *Company, counts func(emailTest) bool) bool {
 	return !slices.ContainsFunc(tests, func(t emailTest) bool {
 		f, asked := s.found[t.name]
-		return !asked || f.of != c || f.Answer != coord.MailYes
+		return counts(t) && (!asked || f.of != c || f.Answer != coord.MailYes)
 	})
 }
 
@@ -186,6 +212,7 @@ func (s *emailServer) allYes(tests []emailTest, c *Company) bool {
 func (e *Engine) forgetEmailTest(ctx context.Context, t emailTest) {
 	e.judgeEmailDoor(ctx, func(s *emailServer) coord.MailState {
 		delete(s.found, t.name)
+		s.proven = emailLeavesBy{}
 		return coord.MailOff
 	})
 }
@@ -228,25 +255,40 @@ func (e *Engine) gaugeEmailDoor(state coord.MailState) {
 	}
 }
 
-// emailDoorOpen reports whether this node takes email.
+// emailDoorOpen reports whether this node's door is open. Whether it takes email there is [TakesEmail]'s.
 func (e *Engine) emailDoorOpen() bool {
 	e.email.server.mu.Lock()
 	defer e.email.server.mu.Unlock()
 	return e.email.server.state == coord.MailOpen
 }
 
-// emailSendingHeld is the first test whose no holds back what agents send from this node, as it
-// was last asked, nil while none does. "Can't tell" holds nothing back.
+// emailSendingHeld is the first test that holds back what agents send from this node, as it was last
+// asked, nil while none does: one that says no, and until all of them have once said yes also one
+// that can't tell or hasn't answered. After that "can't tell" holds nothing back. WHAT WAS SAID OF
+// ANOTHER WAY OUT counts for nothing.
 func (e *Engine) emailSendingHeld() *coord.MailTest {
+	way := leavesBy(e.Company())
 	s := &e.email.server
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	var unsaid *coord.MailTest
 	for _, t := range e.emailTests() {
-		if last := s.found[t.name]; t.sends && last.Answer == coord.MailNo {
+		last, asked := s.found[t.name]
+		if asked && leavesBy(last.of) != way {
+			last, asked = emailFound{}, false
+		}
+		switch {
+		case !t.sends || last.Answer == coord.MailYes:
+		case last.Answer == coord.MailNo:
 			return &last.MailTest
+		case s.proven == way || unsaid != nil:
+		case asked:
+			unsaid = &last.MailTest
+		default:
+			unsaid = &coord.MailTest{Name: t.name, Answer: coord.MailCantTell, Said: "This server's test `" + t.name + "` hasn't answered yet."}
 		}
 	}
-	return nil
+	return unsaid
 }
 
 // mailStatus is this node's part in email as its status record carries it, which every

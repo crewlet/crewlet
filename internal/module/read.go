@@ -119,16 +119,19 @@ type reader struct {
 	people at
 	spend  at
 
-	// jobs are the engine's that the app does, and chat and codeHost two of them. messages
+	// jobs are the engine's that the app does, and the three below are each one's. messages
 	// are where the events say where in the chat they stand, and threads what the chat does
 	// in a thread. told are the events that say something to the code host, and timeless
 	// those of them that don't say when.
-	jobs           []at
-	chat, codeHost at
-	messages       []at
-	threads        []at
-	told           []at
-	timeless       []at
+	jobs     []at
+	chat     at
+	codeHost at
+	tracker  at
+	messages []at
+	threads  []at
+	told     []at
+	timeless []at
+	written  []at
 
 	// access and level are the agent's levels, and where its check reads one.
 	access, level at

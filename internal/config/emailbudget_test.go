@@ -176,6 +176,31 @@ func TestAnEmailBudgetIsAnsweredByTheNearestThatIsWritten(t *testing.T) {
 	}
 }
 
+// WHOEVER HAS TO RAISE A LIMIT IS TOLD WHERE IT STANDS: at the agent's role where that has a figure
+// for this direction, and otherwise at every agent's, also where the default holds.
+//
+// Mutation: say that a direction without a figure is the role's own.
+func TestTheSettingOfAnEmailBudgetIsNamed(t *testing.T) {
+	t.Parallel()
+	c := parsed(t, "name: Acme\nemail: {seat_budget: {received: {day: 9}}}\n"+
+		"roles: [{name: Dev, email_budget: {sent: {week: 5}, received: {}}}, {name: Ops}]")
+	for _, tc := range []struct {
+		handle, direction, key string
+		own                    bool
+	}{
+		{"", "received", "email.budget.received", true},
+		{"", "sent", "email.budget.sent", true},
+		{"dev", "sent", "email_budget.sent", true},
+		{"dev", "received", "email.seat_budget.received", false},
+		{"ops", "sent", "email.seat_budget.sent", false},
+		{"gone", "sent", "email.seat_budget.sent", false},
+	} {
+		if key, own := c.EmailBudgetKey(tc.handle, tc.direction); key != tc.key || own != tc.own {
+			t.Errorf("%q, %s: %s, own %t; want %s, %t", tc.handle, tc.direction, key, own, tc.key, tc.own)
+		}
+	}
+}
+
 // sameCeilings is whether a and b hold both directions to the same, no limit told from a
 // limit on no window.
 func sameCeilings(a, b config.EmailCeilings) bool {

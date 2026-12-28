@@ -30,7 +30,6 @@ import (
 	"github.com/crewlet/crewlet/internal/queue/topics"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/sandbox/sandboxtest"
-	"github.com/crewlet/crewlet/internal/slack"
 )
 
 // THE R1/R2 RACE, end to end through a seat's inbox, on BOTH backends.
@@ -272,30 +271,34 @@ func (s *turns) ran() []string {
 // threadReply is a chat message in the thread the run asked its question in.
 func threadReply(body string) *events.Event {
 	e := events.New(types.ExternalNotification{
-		NotificationSource: "slack", SourceEventType: "message",
+		NotificationSource: engine.Lounge, SourceEventType: "message",
 		Sender: "ana", Body: body,
-		// ANA BY HER SLACK ID, as every parser stamps the actor: the reply's
+		// ANA BY HER ACCOUNT THERE, as every parser stamps the actor: the reply's
 		// writer is the seat the party registry resolves it to
 		// ([answerOrderParties]), never the sender's display name.
-		Metadata: map[string]string{notify.ActorField: anaSlackID},
+		Metadata: map[string]string{notify.ActorField: anaAccount},
 	}, events.TraceContext{})
-	e.Source = "notify.slack"
-	notifyStamp(e, "slack:C1:1.0", "slack:C1:1.0")
+	e.Source = "notify." + engine.Lounge
+	notifyStamp(e, theThread, theThread)
 	return e
 }
 
-// anaSlackID is the Slack user ana posts as.
-const anaSlackID = "U0ANA"
+// anaAccount is the account ana posts as, and theThread the conversation, both on the
+// made-up chat.
+const (
+	anaAccount = "u-ana"
+	theThread  = engine.Lounge + ":C1:1.0"
+)
 
 // answerOrderParties is the registry a reply in the thread is resolved
 // through: swe, and ana, the person who woke the run and holds her seat, by
-// her Slack id. Only a reply written by somebody the run's question was put
+// her account there. Only a reply written by somebody the run's question was put
 // to answers it (sandbox.Reply.putTo).
 func answerOrderParties() notify.Parties {
-	o := &org.Organization{Name: fixtureOrg, Roles: []*org.Role{
+	o := &org.Organization{Name: fixtureOrg, PeopleApps: map[string]org.PeopleApp{engine.Lounge: {}}, Roles: []*org.Role{
 		{Name: "SWE", DeclaredHandle: "swe"},
 		{Name: "Ana Lima", DeclaredHandle: "ana", Kind: org.KindHuman,
-			Contact: &org.HumanContact{SlackUserID: anaSlackID}},
+			Contact: &org.HumanContact{Accounts: map[string]string{engine.Lounge: anaAccount}}},
 	}}
 	o.Normalize()
 	nobody := func(string) (string, bool) { return "", false }
@@ -448,7 +451,7 @@ func runAnswerOrder(t *testing.T, q queue.EventQueue) {
 	// and put to her, its requester.
 	run := sandbox.PendingRun{
 		TurnID: "t1", AgentHandle: "swe", AgentID: fixtureSeat("swe").String(), Role: "SWE", Harness: "claude-code",
-		ConversationKey: "slack:C1:1.0", PartitionKey: "slack:C1:1.0", Requester: "ana",
+		ConversationKey: theThread, PartitionKey: theThread, Requester: "ana",
 	}
 	if _, err := store.BeginLaunch(ctx, run, sandbox.Fence{}); err != nil {
 		t.Fatalf("BeginLaunch: %v", err)
@@ -474,7 +477,7 @@ func runAnswerOrder(t *testing.T, q queue.EventQueue) {
 		Completions: ledgerstore.NewMemoryCompletions(),
 		Answer:      coordinator.TryResumeFromAnswer,
 		Parties:     func() notify.Parties { return parties },
-		Prompts:     func() notify.Prompts { return notify.NewPrompts(slack.Prompt()) },
+		Prompts:     func() notify.Prompts { return notify.NewPrompts(engine.LoungePrompt()) },
 		Conditions: func(handle string) inbox.Conditions {
 			held, awaits := coordinator.SeatRuns(handle)
 			return inbox.Conditions{Owned: true, TurnEngineReady: true, AdmitsTriggers: true,
@@ -572,7 +575,7 @@ func runAnswerOrder(t *testing.T, q queue.EventQueue) {
 	// AND BY THE ANCHOR ALONE, without the ledger that dropped the copy
 	// above: R1 was posted before the second question was asked.
 	if d, err := coordinator.TryResumeFromAnswer(ctx, "swe", sandbox.Reply{
-		Conv: sandbox.ConversationRef{Identity: "slack:C1:1.0", Partition: "slack:C1:1.0"},
+		Conv: sandbox.ConversationRef{Identity: theThread, Partition: theThread},
 		Text: "use the release branch", Events: []*events.Event{r1}, Says: true,
 	}); err != nil || d != sandbox.AnswerNotMine {
 		t.Fatalf("R1 offered to the second question = %q, %v, want %q", d, err, sandbox.AnswerNotMine)

@@ -107,7 +107,7 @@ func ClientStep(api string) setup.Step {
 }
 
 // AdminSignIn is the optional admin sign-in a product with an API for adding
-// identities offers (Play, Analytics): the sign-in of who, an admin there, so
+// identities offers (Play): the sign-in of who, an admin there, so
 // Crewlet adds each agent's identity itself. Nothing blocks without it: a
 // person adds each identity by hand.
 func AdminSignIn(kind, who string) []setup.Requirement {
@@ -166,7 +166,7 @@ func SignInClient(gc *config.GoogleCloud, resolve func(string) (string, bool)) [
 		Format: "<project number>-<id>.apps.googleusercontent.com",
 		Hint: vendortext.Of(vendortext.W("The client every Google sign-in is made as, from "),
 			vendortext.UI("Google Cloud", "Credentials").At(credentialsURL), vendortext.W(".")),
-		More: vendortext.Plain("AdMob and AdSense sign in as it, and Google Analytics and Google Play use it " +
+		More: vendortext.Plain("AdMob and AdSense sign in as it, and Google Play uses it " +
 			"to add agents for you. A product's own oauth block overrides it for that product.")}
 	id.Present, id.Resolved, id.Stored = setup.Held(held.ClientID, resolve)
 	secret := setup.Requirement{Field: "sign_in_client_secret", Label: "OAuth client secret", Kind: setup.KindSecret,

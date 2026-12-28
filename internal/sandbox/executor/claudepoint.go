@@ -86,11 +86,8 @@ func claudePointWithin(ctx context.Context, box sandbox.Sandbox, ask sandbox.Poi
 }
 
 // claudePointScript is the question: the harness started as a launch starts it
-// ([claudeHome], [unrequestedSwitches]) on the launch's model, none where
-// it names none. Its own flags keep it to the question: no hook, no server, no
-// tool, no session kept, the run's own addresses ([claudeAddresses]), and the
-// retention sweep held off as every run holds it ([claudeRetentionDays]), since it
-// reads the directory the session is in.
+// ([claudeHome], [unrequestedSwitches]) on the launch's model, and asked
+// ([claudeToAsk]).
 func claudePointScript(ctx context.Context, paths Paths, ask sandbox.PointAsk) (string, error) {
 	switches, err := unrequestedSwitches(ctx, ClaudeCode{}, paths)
 	if err != nil {
@@ -100,20 +97,31 @@ func claudePointScript(ctx context.Context, paths Paths, ask sandbox.PointAsk) (
 	request := func(id, subtype string) string {
 		return q(`{"type":"control_request","request_id":"` + id + `","request":{"subtype":"` + subtype + `"}}`)
 	}
-	named := ""
-	if ask.Model != "" {
-		named = " --model " + q(ask.Model)
-	}
 	return fmt.Sprintf(`PATH=%s:"$PATH"; export PATH
 %s%s%s
 for n in %s; do eval "x=\${$n:-}"; [ -z "$x" ] || echo "%s$n"; done
-printf '%%s\n' %s %s | claude -p --input-format stream-json --output-format stream-json --verbose --settings %s"$(claddr '')"%s `+
-		`--strict-mcp-config --no-session-persistence --tools '' --system-prompt crewlet%s
+printf '%%s\n' %s %s | %s
 `,
 		q(paths.BinDir()), claudeAddresses(paths.ClaudeConfigDir(), ask.SeededLogin), switches, claudeHome(paths, false),
 		strings.Join(claudePointMoves, " "), claudePointMoved,
 		request(claudeUsageAsk, "get_context_usage"), request(claudeSettingsAsk, "get_settings"),
-		q(fmt.Sprintf(`{"cleanupPeriodDays":%d,"disableAllHooks":true,"env":{`, claudeRetentionDays)), q("}}"), named), nil
+		claudeToAsk(ask.Model)), nil
+}
+
+// claudeToAsk is the harness started to be asked something of itself by control requests on
+// its stdin, on model, none where it is "": its own flags keep it to the question, with no
+// hook, no server, no tool and no session kept, the run's own addresses (`claddr`,
+// [claudeAddresses]), and the retention sweep held off as every run holds it
+// ([claudeRetentionDays]), since it reads the directory the session is in.
+func claudeToAsk(model string) string {
+	q := shellword.Quote
+	named := ""
+	if model != "" {
+		named = " --model " + q(model)
+	}
+	return `claude -p --input-format stream-json --output-format stream-json --verbose --settings ` +
+		q(fmt.Sprintf(`{"cleanupPeriodDays":%d,"disableAllHooks":true,"env":{`, claudeRetentionDays)) + `"$(claddr '')"` + q("}}") +
+		` --strict-mcp-config --no-session-persistence --tools '' --system-prompt crewlet` + named
 }
 
 // claudeControlLine is a line of the question's answer: one `control_response`,

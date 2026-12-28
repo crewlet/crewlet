@@ -115,8 +115,8 @@ func (e *Engine) adminSeats() []string {
 	case reader != nil:
 		return adminSeatsOn(ctx, e.PeopleRows().People, reader.People)
 	case e.router == nil:
-		log.WarnContext(ctx, "held_call_audience_admins_unread", "error", "no data node to ask",
-			"detail", "a held call is put to its approvers alone")
+		log.WarnContext(ctx, "admin_seats_unread", "error", "no data node to ask",
+			"detail", "no administrator is told of a held call, nor named as one who may allow a run's step")
 		return nil
 	}
 	return adminSeatsOn(ctx, e.peopleElsewhere(e.peopleShown.through()), e.peopleElsewhere(iamdomain.Through{}))
@@ -151,13 +151,13 @@ func adminSeatsOn(ctx context.Context, shown, old peoplePages) []string {
 	if err == nil {
 		return out
 	}
-	log.WarnContext(ctx, "held_call_audience_on_old_rows", "error", err.Error(),
-		"detail", "the administrators a held call is put to are read off rows that may be old, "+
-			"so one made an administrator since may not be told")
+	log.WarnContext(ctx, "admin_seats_on_old_rows", "error", err.Error(),
+		"detail", "the administrators a held call is put to, and who may allow a run's step, are read off "+
+			"rows that may be old, so one made an administrator since may be left out")
 	more, err := administrators(ctx, old)
 	if err != nil {
-		log.WarnContext(ctx, "held_call_audience_admins_unread", "error", err.Error(),
-			"detail", "a held call is put to the administrators read so far and its approvers")
+		log.WarnContext(ctx, "admin_seats_unread", "error", err.Error(),
+			"detail", "of the administrators, only those read so far are told of a held call or may allow a run's step")
 	}
 	return append(out, more...)
 }

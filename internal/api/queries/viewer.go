@@ -115,6 +115,10 @@ func (s Sources) viewer(ctx context.Context, _ Params) (any, error) {
 		// company on the engine's own chat or on none, and for a node with
 		// no company yet.
 		"chat_vendor": nil,
+		// WHICH APP THE COMPANY KEEPS ITS WORK IN, and which its pages, by the
+		// same rule: to a holder of `worklet`, and of `doclet`, whose place
+		// each takes.
+		"tracker_vendor": nil, "knowledge_vendor": nil,
 		// WHETHER A FRAMED KIND'S PAGE CAN BE OPENED HERE, so a create page says
 		// so before it spends a publish, rather than the frame refusing after.
 		"artifact_pages": s.ArtifactPages,
@@ -128,6 +132,12 @@ func (s Sources) viewer(ctx context.Context, _ Params) (any, error) {
 	}
 	if vendor, on := s.chatVendor(); on && principal.Can(iam.GrantChatlet) {
 		out["chat_vendor"] = vendor
+	}
+	if vendor, on := s.trackerVendor(); on && principal.Can(iam.GrantWorklet) {
+		out["tracker_vendor"] = vendor
+	}
+	if vendor, on := s.knowledgeVendor(); on && principal.Can(iam.GrantDoclet) {
+		out["knowledge_vendor"] = vendor
 	}
 	if out["config_managed_by"] == nil {
 		out["config_managed_by"] = []string{}

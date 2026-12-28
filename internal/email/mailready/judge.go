@@ -143,12 +143,12 @@ func shown(name string) words.Said {
 	return words.Said(domain)
 }
 
-// Named is w with only those of its addresses that Server points to, where it points to any of
-// them. Of several servers that can take email it leaves the ones that somebody chose, and
-// the entries then list no other.
+// Named is w with only those of its addresses that Server points to, or Outgoing where that is
+// another one, if it points to any of them. Of several servers that can take email it leaves the
+// ones that somebody chose, and the entries then list no other.
 func Named(ctx context.Context, w Want, dns mailproof.Resolver) Want {
 	j := judge{Want: w.whole(), dns: dns}
-	if at, err := j.points(ctx, j.Server); err == nil {
+	if at, err := j.points(ctx, j.Outgoing); err == nil {
 		if ours := both(w.Addresses, at); len(ours) > 0 {
 			w.Addresses = ours
 		}
@@ -165,11 +165,11 @@ func both(some, others []netip.Addr) (in []netip.Addr) {
 	return in
 }
 
-// points is the IPv4 addresses that host points to, none where it has none.
-func (j judge) points(ctx context.Context, host string) ([]netip.Addr, error) {
+// points is the IPv4 addresses that name points to, none where it has none.
+func (j judge) points(ctx context.Context, name string) ([]netip.Addr, error) {
 	ctx, cancel := context.WithTimeout(ctx, aQuestion)
 	defer cancel()
-	found, err := j.dns.LookupNetIP(ctx, "ip4", strings.TrimSuffix(host, ".")+".")
+	found, err := j.dns.LookupNetIP(ctx, "ip4", strings.TrimSuffix(name, ".")+".")
 	if err != nil && !isNone(err) {
 		return nil, err
 	}
@@ -180,19 +180,19 @@ func (j judge) points(ctx context.Context, host string) ([]netip.Addr, error) {
 	return at, nil
 }
 
-// lead is where Server points to. Where that says nothing of who is there, it is settled by the
-// answer to test.
-func (j judge) lead(ctx context.Context, test string) (at []netip.Addr, settled *coord.MailTest) {
-	at, err := j.points(ctx, j.Server)
+// lead is where name points to. Where that says nothing of who is there, it is settled by the
+// answer to [TestA].
+func (j judge) lead(ctx context.Context, name string) (at []netip.Addr, settled *coord.MailTest) {
+	at, err := j.points(ctx, name)
 	inside := slices.IndexFunc(at, func(a netip.Addr) bool { return !httpx.Public(a) })
 	var said coord.MailTest
 	switch {
 	case err != nil:
-		said = silent(test, "the address of "+j.Server)
+		said = silent(TestA, "the address of "+name)
 	case inside >= 0:
-		said = cantTell(test, "The DNS servers that this server asks say that %s points to %s, an address inside a network, where "+
+		said = cantTell(TestA, "The DNS servers that this server asks say that %s points to %s, an address inside a network, where "+
 			"nobody outside finds it. If the entry says so, enter the public address in its place. If only a DNS server of "+
-			"your own does, have it say what the world is told.", j.Server, at[inside])
+			"your own does, have it say what the world is told.", name, at[inside])
 	default:
 		return at, nil
 	}
@@ -203,9 +203,17 @@ func (j judge) lead(ctx context.Context, test string) (at []netip.Addr, settled 
 // put a proxy for web pages before each address by themselves, which takes no email.
 const behindAProxy = "If it is there already, a proxy hides it, which your DNS provider puts before addresses: turn that off for this name."
 
+// behindABalancer is for whoever has a load balancer there. THE ENTRY THAT IS ASKED FOR WOULD LEAD THE COMPANY'S
+// EMAIL PAST IT, and nobody here can tell such a balancer from somebody else's server.
+const behindABalancer = "If a load balancer is there that brings the email here, leave that entry as it is, and write the name of " +
+	"the address that this server sends from as `email.outgoing_name`."
+
 // a is whether the mail server's name leads to it.
 func (j judge) a(ctx context.Context) coord.MailTest {
-	at, settled := j.lead(ctx, TestA)
+	if j.apart() {
+		return j.bothNames(ctx)
+	}
+	at, settled := j.lead(ctx, j.Server)
 	ours := both(j.Addresses, at)
 	others := slices.DeleteFunc(slices.Clone(at), func(a netip.Addr) bool { return slices.Contains(ours, a) })
 	switch {
@@ -221,10 +229,10 @@ func (j judge) a(ctx context.Context) coord.MailTest {
 			"address it has.", j.Server, said(at))
 	case len(ours) == 0 && j.Relay != "":
 		return no(TestA, "%s points to %s, and your mail server is at %s, so nobody's email finds your agents. Put this in its "+
-			"place: %s. %s", j.Server, said(at), said(j.Addresses), j.enter(TestA), behindAProxy)
+			"place: %s. %s %s", j.Server, said(at), said(j.Addresses), j.enter(TestA), behindAProxy, behindABalancer)
 	case len(ours) == 0:
 		return no(TestA, "%s points to %s, and your agents' email is sent from %s. Large mail servers want the two to be "+
-			"one. Put this in its place: %s. %s", j.Server, said(at), said(j.Addresses), j.enter(TestA), behindAProxy)
+			"one. Put this in its place: %s. %s %s", j.Server, said(at), said(j.Addresses), j.enter(TestA), behindAProxy, behindABalancer)
 	case len(others) > 0:
 		// NO FAULT FOR CERTAIN: another mail server of the company's may be down.
 		return yes(TestA, "%s points to %s. It points to %s too, where a share of the email to your agents goes. Delete that "+
@@ -233,14 +241,55 @@ func (j judge) a(ctx context.Context) coord.MailTest {
 	return yes(TestA, "%s points to %s.", j.Server, said(ours))
 }
 
+// bothNames is whether the name that email comes in at leads anywhere, and the one that it leaves by to
+// each address it leaves from. THAT ONE HAS TO LEAD BACK: large mail servers look up the name of
+// an address, and then the address of that name (RFC 1912, section 2.1).
+func (j judge) bothNames(ctx context.Context) coord.MailTest {
+	at, settled := j.lead(ctx, j.Server)
+	switch {
+	case settled != nil:
+		return *settled
+	case len(at) == 0:
+		return no(TestA, noLoadBalancer, j.Server, j.Server)
+	case j.Relay != "":
+		return yes(TestA, "%s points to %s.", j.Server, said(at))
+	}
+	from := j.sends()
+	back, settled := j.lead(ctx, j.Outgoing)
+	missing := slices.DeleteFunc(slices.Clone(from), func(a netip.Addr) bool { return slices.Contains(back, a) })
+	switch {
+	case settled != nil:
+		return *settled
+	case len(from) == 0:
+		return cantTell(TestA, "%s points to %s. Whether %s points to where your agents' email leaves from can be said once Crewlet "+
+			"knows that address.", j.Server, said(at), j.Outgoing)
+	case len(missing) > 0:
+		return no(TestA, "Your agents' email is sent from %s by the name %s, which doesn't point there, and large mail servers look "+
+			"whether it does. Enter: `A %s %s`. %s", said(from), j.Outgoing, j.Outgoing, missing[0], behindAProxy)
+	}
+	return yes(TestA, "%s points to %s, and %s to %s, which your agents' email is sent from.", j.Server, said(at), j.Outgoing, said(from))
+}
+
+// noLoadBalancer is what somebody hears whose mail server's name leads nowhere, and whose load balancer
+// alone knows where it should.
+const noLoadBalancer = "%s has no A entry, so nobody finds your mail server. Enter one with the public IPv4 address that email comes " +
+	"in at, which your load balancer or the host of it shows you: `A %s ADDRESS`"
+
 // Here is whether Server points to the server that asks, which is at the Addresses of w. Of
-// several servers each asks it for itself, and most of them may be no mail server. It takes no Key.
+// several servers each asks it for itself, and most of them may be no mail server. Where email
+// leaves by another name nobody here knows the address that it comes in at, and then it is
+// whether Server points anywhere on the internet. It takes no Key.
 func Here(ctx context.Context, w Want, dns mailproof.Resolver) coord.MailTest {
 	j := judge{Want: w.whole(), dns: dns, entries: leads(w.whole())}
-	at, settled := j.lead(ctx, TestA)
+	at, settled := j.lead(ctx, j.Server)
 	switch ours := both(j.Addresses, at); {
 	case settled != nil:
 		return *settled
+	case j.apart() && len(at) == 0:
+		return no(TestA, noLoadBalancer, j.Server, j.Server)
+	case j.apart():
+		return yes(TestA, "%s points to %s. Whether email comes from there to this server only one that arrives shows, since it leaves "+
+			"from another address (`email.outgoing_name`).", j.Server, said(at))
 	case len(at) == 0 && len(j.Addresses) == 0:
 		return no(TestA, "%s has no A entry, so nobody finds a mail server. If this server is to be it, enter one with its "+
 			"public IPv4 address, which its host shows you: `A %s ADDRESS`", j.Server, j.Server)
@@ -249,10 +298,11 @@ func Here(ctx context.Context, w Want, dns mailproof.Resolver) coord.MailTest {
 			j.Server, j.enter(TestA))
 	case len(j.Addresses) == 0:
 		return cantTell(TestA, "%s points to %s. Whether that is this server can't be said: none of its network cards has a "+
-			"public address, and no mail server outside has told it which one it is seen at.", j.Server, said(at))
+			"public address, and no mail server outside has told it which one it is seen at. %s", j.Server, said(at), behindABalancer)
 	case len(ours) == 0:
 		return no(TestA, "%s points to %s, and this server is %s, so your agents' email goes there and not here. If this server "+
-			"is to be the mail server, put this in its place: %s. %s", j.Server, said(at), said(j.Addresses), j.enter(TestA), behindAProxy)
+			"is to be the mail server, put this in its place: %s. %s %s", j.Server, said(at), said(j.Addresses), j.enter(TestA),
+			behindAProxy, behindABalancer)
 	default:
 		return yes(TestA, "%s points to this server, %s.", j.Server, said(ours))
 	}

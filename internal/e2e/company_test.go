@@ -19,6 +19,7 @@ import (
 	"github.com/crewlet/crewlet/internal/agent/turn"
 	"github.com/crewlet/crewlet/internal/api"
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/email/mailcheck"
 	"github.com/crewlet/crewlet/internal/engine"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
@@ -748,6 +749,9 @@ func (m *scriptedModel) serve(w http.ResponseWriter, r *http.Request) {
 			"outcome": "delivered",
 			"summary": "Three PRs merged, one incident, zero regressions.",
 		})
+	case offered[mailcheck.Tool]:
+		saw("email_check")
+		reply = checksEmail()
 	default:
 		saw("execute")
 		reply = textReply("Three PRs merged, one incident, zero regressions.")

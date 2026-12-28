@@ -51,10 +51,17 @@ func (e *Engine) settleChange(ctx context.Context, ref string, s worklet.ChangeS
 	return settled, true, nil
 }
 
-// observeInbound settles the change that a code host's delivery says was merged or
+// observeInbound takes from a delivery what it says to the engine itself, whomever it
+// wakes: a change at a code host that ended, and a page of the wiki that is another one.
+func (e *Engine) observeInbound(ctx context.Context, source string, w types.RawWebhook) {
+	e.observeSettled(ctx, source, w)
+	e.observeWritten(ctx, source, w)
+}
+
+// observeSettled settles the change that a code host's delivery says was merged or
 // closed, on the tasks waiting on it. A failure is logged and left to the
 // poll, which settles what a delivery could not.
-func (e *Engine) observeInbound(ctx context.Context, source string, w types.RawWebhook) {
+func (e *Engine) observeSettled(ctx context.Context, source string, w types.RawWebhook) {
 	said, ok := e.codeHosts.Settled(source, w)
 	if !ok {
 		return

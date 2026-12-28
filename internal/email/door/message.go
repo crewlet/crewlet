@@ -230,6 +230,9 @@ func (t *Talk) letter(ctx context.Context, file *os.File, place *place) verdict 
 	}
 	// A private address is one writer's alone, whom the company knows by the proof.
 	if o := writer(proof, t.domain, own); o != "" && !to.Private() {
+		// The agents' own domain lists this very server, so SPF shows nobody there who came from
+		// outside ([email.Message.SPF]).
+		a.SPF = a.SPF && o != FromHere
 		return d.refuse(ctx, a, verdict{Outcome: o})
 	}
 	if a.Writer, err = d.asks.Company.Writer(ctx, to, proof); err != nil {

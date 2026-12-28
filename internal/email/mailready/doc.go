@@ -35,6 +35,15 @@
 // There is no SPF entry for the server's own name, by which an email without a return address
 // is judged (RFC 7208 section 2.4): its signature proves that one.
 //
+// # Where email leaves by another name
+//
+// Behind a load balancer email comes in at one address and leaves from another, which often is a
+// gateway's that others send from too. So the server has a second name for what it sends
+// ([Want.Outgoing]), whose entry and reverse name lead to each other, and the SPF entry names that
+// address as one that proves nothing (`?ip4:`). An entry that said yes to it would have whoever
+// shares it pass for an agent, and Crewlet can't see who does. The signature proves the email.
+// Nobody here knows the load balancer's address, so its entry has no value.
+//
 // # Behind a relay
 //
 // A company's email may leave through a mail server of somebody else's ([Want.Relay]). The SPF

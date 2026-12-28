@@ -80,6 +80,23 @@ func TestAnEmailThatIsFineIsTaken(t *testing.T) {
 	}
 }
 
+// THE BOOK TAKES AN EMAIL THAT SPF PROVES FOR ONE FROM OUTSIDE, and says by it that other mail
+// servers reach this one. One from the agents' own domain can come from this very server, which that
+// domain lists. Any other shows it, also where a rule refuses it.
+//
+// Mutation: tell the book of SPF as it is proven.
+func TestAnEmailFromTheAgentsDomainShowsNobodyOutside(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	w.message.Files = []mailread.File{{Kind: mailread.KindProgram}}
+	w.hears(brings(w.door(), letterTo("maya")), Program)
+	w.proof.Writer = address("maya@" + domain)
+	w.hears(brings(w.door(), letterTo("maya")), FromHere)
+	if took := w.taken(); len(took) != 2 || !took[0].SPF || took[1].SPF {
+		t.Errorf("the book was told %+v", took)
+	}
+}
+
 // refusals are the emails that a fixed rule turns away, each with what is wrong with it.
 var refusals = []struct {
 	what  string
@@ -660,9 +677,24 @@ func TestEachMessageHasTheSettingsOfItsTime(t *testing.T) {
 }
 
 // TestAPrivateClientHearsLater: a load balancer that hides who brings an email is a mistake
-// of ours, so nobody's email is lost for it, and it is counted apart.
+// of ours, so nobody's email is lost for it, and it is counted apart. Nothing more is asked about it.
+// All who come through it share its few places, so whoever finds none there is counted the same, or
+// ten who say nothing would hide the mistake.
 func TestAPrivateClientHearsLater(t *testing.T) {
 	t.Parallel()
+	for name, taken := range map[string]func(*crowd){
+		"its network's places are taken": func(c *crowd) { fill(c, netip.MustParseAddr("10.0.0.77")) },
+		"all places are":                 func(c *crowd) { fillBut(c, tom, 0) },
+	} {
+		w := newWorld(t)
+		d := w.door()
+		taken(d.connections)
+		talk := d.Talk()
+		w.hears(talk.Connect(t.Context(), netip.MustParseAddr("10.0.0.5")), PrivateClient)
+		if talk.End(); len(w.counted) != 1 {
+			t.Errorf("%s: one who finds none is counted as %v", name, w.counted)
+		}
+	}
 	for _, client := range []string{
 		"10.0.0.5", "172.16.0.1", "192.168.1.1", "100.64.0.1", "127.0.0.1", "169.254.1.1", "::ffff:10.0.0.5", "::1", "fe80::1", "fd00::1",
 	} {
@@ -673,6 +705,64 @@ func TestAPrivateClientHearsLater(t *testing.T) {
 		w.hears(brings(d, v), PrivateClient)
 		if !slices.Equal(w.asked, []string{"now"}) || d.connections.holds() != 0 {
 			t.Errorf("%s: %v was asked, and %d connections are counted", client, w.asked, d.connections.holds())
+		}
+	}
+}
+
+// TestAHealthCheckCountsForNothing: a load balancer looks every few seconds whether the server is well,
+// from inside the network or from the internet, and leaves. That is no mail server, and no mail server
+// whose address is hidden. However often it comes from inside, whoever else has that address gets in
+// beside it. One that does want to bring an email from there is somebody nobody can tell.
+func TestAHealthCheckCountsForNothing(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		for _, client := range []string{"10.0.0.5", "93.184.215.99"} {
+			w := newWorld(t)
+			d := w.door()
+			for i := range newOfNetwork {
+				talk := d.Talk()
+				if said := talk.Connect(t.Context(), netip.MustParseAddr(client)); said.Code != yes {
+					t.Fatalf("%s: check %d hears %d %s", client, i+1, said.Code, said.Text)
+				}
+				if len(w.counted) != i {
+					t.Fatalf("%s: a connection that may still bring something is counted as %v", client, w.counted[i:])
+				}
+				talk.End()
+				talk.End() // which counts nothing twice
+			}
+			if d.connections.holds() != 0 || slices.ContainsFunc(w.counted, func(o Outcome) bool { return o != Silent }) ||
+				len(w.counted) != newOfNetwork {
+				t.Errorf("%s: %d connections are left, and all are counted as %v", client, d.connections.holds(), w.counted)
+			}
+		}
+		w := newWorld(t)
+		d := w.door()
+		inside := netip.MustParseAddr("10.0.0.5")
+		for range 10 * newOfNetwork {
+			talk := d.Talk()
+			if said := talk.Connect(t.Context(), inside); said.Code != yes {
+				t.Fatalf("a check from inside hears %d %s", said.Code, said.Text)
+			}
+			talk.End()
+		}
+		v := letterTo("maya")
+		v.client = inside
+		w.hears(brings(d, v), PrivateClient)
+	})
+}
+
+// TestOneWhoIsNotNamedHearsLater: a load balancer of the settings has to say whom it brings, and one
+// that nobody named isn't believed. Either way a setting is wrong and not the writer, so nobody's email
+// is lost, and nothing is asked.
+func TestOneWhoIsNotNamedHearsLater(t *testing.T) {
+	t.Parallel()
+	for want, say := range map[Outcome]func(*Talk) smtptalk.Answer{NoProxyLine: (*Talk).Nameless, UnlistedProxy: (*Talk).Unlisted} {
+		w := newWorld(t)
+		talk := w.door().Talk()
+		said := say(talk)
+		talk.End()
+		w.hears(said, want)
+		if !slices.Equal(w.counted, []Outcome{want}) || len(w.asked) != 0 || !strings.HasSuffix(said.Text, " Contact: "+contact) {
+			t.Errorf("it is counted as %v, %v was asked, and it hears %s", w.counted, w.asked, said.Text)
 		}
 	}
 }
@@ -688,7 +778,12 @@ func TestConnectionsHaveTheirLimits(t *testing.T) {
 			t.Helper()
 			talk := d.Talk()
 			talks = append(talks, talk)
-			w.hears(talk.Connect(t.Context(), netip.AddrFrom4([4]byte{94, 1, a, b})), want)
+			said := talk.Connect(t.Context(), netip.AddrFrom4([4]byte{94, 1, a, b}))
+			if want != Open {
+				w.hears(said, want)
+			} else if said.Code != yes {
+				t.Errorf("one more from 94.1.%d.%d hears %d %s", a, b, said.Code, said.Text)
+			}
 			return talk
 		}
 		for network := range byte(20) {
@@ -849,7 +944,7 @@ func TestNoWordOfAnEmailReachesTheLog(t *testing.T) {
 }
 
 // TestWhatIsCountedIsAClosedSet: whatever a client does, it is counted once and under a name
-// that is known beforehand.
+// that is known beforehand. A connection is one, however many messages come over it.
 func TestWhatIsCountedIsAClosedSet(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
@@ -857,9 +952,13 @@ func TestWhatIsCountedIsAClosedSet(t *testing.T) {
 	brings(d, letterTo("maya"))
 	brings(d, letterTo("nobody", "nobody", "maya"))
 	brings(d, letterTo("r1", "maya"))
-	want := []Outcome{Open, Accepted, Open, NoSuchAddress, NoSuchAddress, Again, Open, Alone, Automatic}
+	talk := d.Talk()
+	bring(t.Context(), talk, letterTo("nobody"))
+	bringNext(t.Context(), talk, letterTo("nobody"))
+	talk.End()
+	want := []Outcome{Open, Accepted, Open, NoSuchAddress, NoSuchAddress, Again, Open, Alone, Automatic, Open, NoSuchAddress, NoSuchAddress}
 	if !slices.Equal(w.counted, want) {
-		t.Errorf("three visits are counted as %v, want %v", w.counted, want)
+		t.Errorf("four visits are counted as %v, want %v", w.counted, want)
 	}
 	for _, o := range w.counted {
 		if !o.Valid() {
