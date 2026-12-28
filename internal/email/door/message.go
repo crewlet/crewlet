@@ -140,6 +140,7 @@ func (t *Talk) message(ctx context.Context, text io.Reader) verdict {
 	}
 	switch {
 	case coming.end != nil && coming.end != io.EOF: //nolint:errorlint // an error with one in it is no end (smtptalk.Door)
+		t.cutShort(ctx)
 		return verdict{Outcome: Unfinished}
 	case err == nil && (coming.end == nil || len(t.to) == 0):
 		err = errors.New("a message came that has no end, or no recipient")
@@ -161,6 +162,21 @@ func (t *Talk) message(ctx context.Context, text io.Reader) verdict {
 		return t.notice(ctx, file)
 	}
 	return t.letter(ctx, file, place)
+}
+
+// cutShort leaves a line about a text to a private address that ended before it was whole, once a
+// minute for each. SMTP refuses some for good by itself, which nobody at a system or a site reads,
+// and which of them it was only the other side is told ([smtptalk.Door]).
+func (t *Talk) cutShort(ctx context.Context) {
+	if len(t.to) == 0 || !t.to[0].target.Private() {
+		return
+	}
+	to := t.to[0].target
+	if t.door.lines.Take("cut short, "+to.Agent, to.System+to.Site, 1) == nil {
+		log.WarnContext(ctx, "email_cut_short", "system", to.System, "site", to.Site, "agent", to.Agent,
+			"detail", "it is not in the book. Where the connection broke it is brought again. One that is too large, that begins "+
+				"with a space or a tab, or that has a bare CR, a bare LF or a NUL in it was refused for good")
+	}
 }
 
 // notice is what becomes of a message to a return address: a report that an email of the

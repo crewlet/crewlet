@@ -1260,6 +1260,36 @@ func TestAMessageThatIsNotWholeIsNobodys(t *testing.T) {
 	}
 }
 
+// WHAT IS CUT SHORT AT A PRIVATE ADDRESS IS IN THE LOG, by the name of the system or the site and
+// once a minute. SMTP refuses some texts by itself, which nobody there reads, and the book hears
+// of none. The address is not in the line, and what a stranger breaks off leaves none.
+//
+// Mutation: say nothing, say it of everybody's, or name the address.
+func TestWhatIsCutShortAtAPrivateAddressIsLogged(t *testing.T) {
+	var lines strings.Builder
+	logging.Configure(slog.LevelDebug, logging.FormatJSON, &lines)
+	t.Cleanup(func() { logging.Configure(slog.LevelInfo, logging.FormatConsole, os.Stderr) })
+	for to, names := range map[string]string{bills: `"system":"Bills","site":"","agent":"maya"`,
+		signup: `"system":"","site":"` + listed + `","agent":"maya"`, "maya": ""} {
+		lines.Reset()
+		w := newWorld(t)
+		d := w.door()
+		for range 2 {
+			v := letterTo(to)
+			v.text = io.MultiReader(strings.NewReader("half a"), readerFunc(func([]byte) (int, error) { return 0, io.ErrUnexpectedEOF }))
+			w.hears(brings(d, v), Unfinished)
+		}
+		said, want := lines.String(), 1
+		if names == "" {
+			want = 0
+		}
+		if strings.Count(said, `"email_cut_short"`) != want || !strings.Contains(said, names) || strings.Contains(said, to+"@") ||
+			strings.Contains(said, "k7f3q9m2ab") {
+			t.Errorf("of two texts to %s that broke off the log says\n%s\nwant %d line with %s", to, said, want, names)
+		}
+	}
+}
+
 // TestADoorNeedsAllItsParts: one that is missing shows when the engine starts, and not with
 // the first email that needs it.
 func TestADoorNeedsAllItsParts(t *testing.T) {
