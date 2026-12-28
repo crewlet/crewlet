@@ -33,7 +33,7 @@ func emailSwitch(environ config.Source, args []string, on bool, stdout, stderr i
 		return err
 	}
 	ctx := context.Background()
-	reading := *client
+	reading := *client.patiently(apiTimeout) // as long as an import of the settings has
 	reading.maxAnswer = maxConfigResponseBytes
 	var settings struct {
 		Email struct {
