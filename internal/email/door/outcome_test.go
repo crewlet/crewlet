@@ -46,6 +46,13 @@ func TestEveryOutcomeIsAYesALaterOrANo(t *testing.T) {
 			}
 		}
 	}
+	// Which of them are of a connection, so that nobody counts one as an email.
+	connection := []Outcome{Open, Closed, PrivateClient, Busy, NetworkBusy}
+	for _, o := range Outcomes() {
+		if o.OfConnection() != slices.Contains(connection, o) {
+			t.Errorf("%s is of a connection: %t", o, o.OfConnection())
+		}
+	}
 	all := slices.Sorted(slices.Values(slices.Concat(yeses, laters, noes)))
 	if got := slices.Sorted(slices.Values(Outcomes())); !slices.Equal(got, all) {
 		t.Errorf("the outcomes are\n%v\nand here stand\n%v", got, all)
