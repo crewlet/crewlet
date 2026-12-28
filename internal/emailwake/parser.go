@@ -160,12 +160,15 @@ func (r Request) metadata() map[string]string {
 	return out
 }
 
-// About is which email a delivered wake is about, and how that stood when it was asked for.
+// About is which email a delivered wake is about, how that stood when it was asked for, and
+// who was on the other side of it then.
 type About struct {
 	Email    uuid.UUID
-	Thread   uuid.UUID
 	State    email.State
 	Rewrites int
+
+	Who           email.Who
+	Address, Seat string
 }
 
 // AboutOf is what n is about, false where it is no email's wake.
@@ -174,17 +177,18 @@ func AboutOf(n *types.ExternalNotification) (About, bool) {
 		return About{}, false
 	}
 	id, err := uuid.Parse(n.Metadata[emailField])
-	thread, threadErr := uuid.Parse(n.Metadata[threadField])
-	if err != nil || threadErr != nil {
+	if err != nil {
 		return About{}, false
 	}
 	rewrites, _ := strconv.Atoi(n.Metadata[rewritesField]) // Absent for none.
-	return About{Email: id, Thread: thread, State: email.State(n.Metadata[stateField]), Rewrites: rewrites}, true
+	return About{Email: id, State: email.State(n.Metadata[stateField]), Rewrites: rewrites,
+		Who: email.Who(n.Metadata[whoField]), Address: n.Metadata[addressField], Seat: n.Metadata[seatField]}, true
 }
 
 // Stands is whether a turn is still to start for the wake, m being the email as the book has
 // it now. There is none for an email whose writer has got the fixed sentence, which nothing
-// goes after, and for one whose other words were written meanwhile or are wanted no longer.
+// goes after, or has waited so long that it is what they get next. And there is none for one
+// whose other words were written meanwhile or are wanted no longer.
 //
 // The rows that m was read from can be a moment behind the wake. They count fewer rewrites
 // then, and the turn starts: one that was thrown away here would be told nobody again.
@@ -192,5 +196,5 @@ func (a About) Stands(m email.Message) bool {
 	if a.State == email.StateRewrite {
 		return m.Rewrites < a.Rewrites || m.Rewrites == a.Rewrites && m.State == a.State
 	}
-	return m.Out || m.Reason != book.ReasonSentence
+	return !m.Late && m.Reason != book.ReasonSentence
 }

@@ -81,6 +81,9 @@ func (p Prompt) ConversationIdentity(metadata map[string]string, subject string)
 // a story whose middle is the part that matters.
 func (Prompt) DigestBody(_, body string) string { return body }
 
+// DigestNote implements [notify.Prompt]: nothing, its lead says all there is.
+func (Prompt) DigestNote(map[string]string) string { return "" }
+
 // WakesActor implements [notify.Prompt]: never, and the question does not
 // arise — an alarm has no author, so the parser names no actor.
 func (Prompt) WakesActor(notify.Inbound) bool { return false }
