@@ -117,10 +117,10 @@ func (c *Connection) Converge(ctx context.Context, p Pass) ([]integration.Findin
 		return findings, err
 	}
 	if c.Module.Webhook.Registers(module.AddressCompany) && p.PublicURL != "" {
-		hooked, err := c.registered(ctx, p)
+		hooked, unhooked := c.registered(ctx, p)
 		findings = append(findings, hooked...)
-		if err != nil {
-			return findings, err
+		if unhooked != nil {
+			return findings, unhooked
 		}
 	}
 	lacking, err := c.lacking(ctx, p)
