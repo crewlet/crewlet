@@ -549,6 +549,7 @@ func (w *Watch) answered(m *nats.Msg) {
 	w.mu.Lock()
 	maps.Copy(w.record.names, told)
 	w.record.runs[member] = runOf(resp.Server.Metadata, resp.Server.Time, now)
+	w.record.stores[member] = storeOf(resp.Data)
 	if strings.HasSuffix(m.Subject, closerSaid) {
 		if _, asked := w.record.closerAsked[member]; asked && unread == nil && !resp.Data.Disabled && w.record.said[member].server == resp.Server.ID {
 			w.answeredCloser(member, own, theirs, now)

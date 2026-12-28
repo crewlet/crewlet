@@ -683,7 +683,11 @@ stream:
                                     #   BROKER's copies of its streams and
                                     #   buckets — the company's files among
                                     #   them under the default `nats` object
-                                    #   store (`store.objects`)
+                                    #   store (`store.objects`). What a new
+                                    #   company's are made with: later, change
+                                    #   it for the whole fleet, without a
+                                    #   restart (`crewlet fleet set
+                                    #   stream.replicas=3`)
   # cluster:                        # an EMBEDDED server joining its peers, which
   #   name: crewlet                 #   is the fleet topology: every node embeds
                                     #   one member of one cluster. REQUIRED once
@@ -1157,6 +1161,9 @@ stream:
                                     #   answer is a property of the operator's
                                     #   disks and network
   # event_retention_hours: 720      # 0 takes the queue's own default (30 days).
+                                    #   What a new company's streams are made
+                                    #   with: later, change it for the whole
+                                    #   fleet, as `replicas`. At most ten years.
                                     #   Unbounded is deliberately not expressible:
                                     #   an event log nothing sweeps grows for the
                                     #   life of the deployment. Otherwise at
@@ -2005,6 +2012,7 @@ roles:
 ```
 
 - **The module says what it asks**: which settings there are, what each may hold and which of them is a secret. A change with an answer that doesn't fit, or to a question the module doesn't ask, is refused at that setting. One that is only missing is a warning, since some apps show their key only once they have the connection's address.
+- **A list may be left to your units**, such as the projects or the page spaces that agents work in. The form says where. Left empty, it is each [`project` or `space`](../concepts/organization-model.md) that your units and seats name, and follows them when they change. A name that can't be one at the app, such as another tracker's, is left out, and the form says which.
 - **An agent is off until its part says `enabled: true`.** The `settings` there answer what the module asks about each agent. Turning an agent on, or changing one of its answers, takes an administrator, as for every integration.
 - **`level` is what the agent may do there**, for a module that has levels. They stand in the module's file, least first, and an agent whose `level` you leave out has the first. You give the account that level at the app, unless the module makes the accounts. The engine reads back which one it holds, and says on the agent's row when that is more or less than you chose, or none it knows. A higher level takes an administrator, and one that administers the account at the app asks them to sign in again. A unit's lead may lower it. Where the module's program lists the app's own levels, the engine can't order them, so every change of level takes an administrator. At an app where agents have no account of their own, everything goes out as the company, whichever agent acts. The engine alone then holds an agent to its level, by the tools it has there.
 - **`permissions` are what the agent holds one by one**, for a module that has them in place of levels: `permissions: {contents: write, issues: read}`, each under the name the app's API has for it. One you leave out is No access. A new or a higher one takes an administrator, and one whose writing administers the app asks them to sign in again. Some apps give one only for writing, and some do nothing without another; the settings then say which, and why. Where the app itself has to be given more first, the agent's row says who does that and where. Until then the agent works with what it had. An agent asks for one it lacks with [`request_access`](../guides/tools-and-mcp.md).
@@ -2017,6 +2025,11 @@ roles:
 - **An agent's own secret is never in the settings.** You paste it on the agent's own form, where no program makes it. The engine signs in with it, shows which account that is, and tells you when the app stops taking it. Every agent needs an account of its own, and turning an agent off deletes the secret you pasted.
 - **A credential the app gives for a while**, such as a token that lives an hour, is fetched when the agent needs it and renewed while it works, as the module's file says. Nobody pastes it, and the settings never name it.
 - **Some apps renew it only for a token that works once**, and give the next one with each answer. You paste the first on the connection's form, and the company goes on from there: one node renews for all of them, and seals the next token before anything goes out. The form has no **Test** for it, since a test would use it up, so the connection is tried when you save. Where its row says that the token was refused, paste a new one: what you paste last is what counts.
+- **At some apps somebody of the company signs in** ([ADR-4038](https://github.com/crewlet/crewlet/blob/main/adr/4038-a-module-declares-a-persons-sign-in-and-the-engine-makes-it.md)). First register an app of your own there: the connection's form shows the redirect URI it needs, and takes its client ID and secret. Save, then press **Sign in** beside the row. You sign in and agree at the app, and are sent back. From then on what the module does there as the company is done as you, so sign in as somebody who may do all of it. It takes an administrator who signed in to Crewlet recently, and [`api.external_url`](../concepts/configuration.md#what-tier-a-must-state-once-the-api-is-served).
+    - **The engine keeps the sign-in** sealed among [its own keys](../concepts/secret-store.md#the-engines-own-keys-share-the-bucket-and-never-the-namespace), renews it, and sends it only with the module's requests. An app that lets nobody renew one has you sign in again when it ends, and the connection's row says so two weeks ahead.
+    - **It asks for what the module and your agents' levels need now.** After you gave an agent a level that needs more, or left something out at the app, the row says what is missing. Sign in again to allow it.
+    - **Another client ID or address holds it back** until somebody signs in again.
+    - **Disconnecting ends it** at the app, where the app offers that, and deletes it here. So does [signing out alone](../reference/api-endpoints.md#secrets--the-companys-credentials-auth-gated). Where another connection signs in at the same app, ending one could end both, so it is only deleted here, and you are told where to end it yourself.
 - **Texts go in quotes** where YAML would read something else: an account number is a text.
 - **What an agent's own tools in its box need**, such as a token in a variable, a settings file or [git's sign-in at the app's host](../concepts/code-sandbox.md#git-at-an-installed-modules-host), the module's file names and the launch puts there ([An agent's own integration credentials](../concepts/code-sandbox.md#an-agents-own-integration-credentials)).
 - **A secret is masked wherever the settings are shown.** On a node that couldn't read the module's package every answer is, because only the package says which of them is a secret.

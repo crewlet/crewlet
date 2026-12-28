@@ -106,6 +106,9 @@ type reader struct {
 	addressed []at
 	proof     at
 
+	// following are the events that say for how long whoever acted follows.
+	following []at
+
 	// headers are those of a message that the file reads, and fetched the places that read
 	// what the program looked up for one.
 	headers []string
@@ -148,6 +151,10 @@ type reader struct {
 
 	// services are the labels that name the service a request is signed for.
 	services []service
+
+	// signings are where a person signs in, and levelScopes where a level needs more of it.
+	signings    []signing
+	levelScopes []at
 
 	// program is where the file has one, looksAs where it says whose accounts that sees
 	// with, asked each place that asks it something, and brought each value it brings.

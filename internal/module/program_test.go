@@ -21,7 +21,7 @@ func meter(t *testing.T, replace ...string) []byte {
 // engine, and that a program takes nothing else off the file.
 func TestADefinitionSaysWhatItsProgramDoes(t *testing.T) {
 	d := mustParse(t, meter(t))
-	if d.Program == nil || d.Program.Protocol != 1 || len(d.Program.Reads) != 4 {
+	if d.Program == nil || d.Program.Protocol != 1 || len(d.Program.Reads) != 5 {
 		t.Fatalf("the program is %+v", d.Program)
 	}
 	usage, _ := d.Tool("usage")
@@ -63,9 +63,32 @@ func TestADefinitionSaysWhatItsProgramDoes(t *testing.T) {
 	if d.Program.AsAgents || !mustParse(t, meter(t, "  protocol: 1\n", "  protocol: 1\n  looks_as: agents\n")).Program.AsAgents {
 		t.Error("a program looks as the agents where the file does not say so, or not where it does")
 	}
-	if d := mustParse(t, tracker(t)); d.Program != nil || d.Webhook.Register != "" || d.Webhook.Missed != nil {
+	if d := mustParse(t, tracker(t)); d.Program != nil || d.Webhook.Register != "" || d.Webhook.Missed != nil || d.Webhook.GivesUp != nil {
 		t.Errorf("a file without a program has %+v, and %q registers its webhook, whose vendor keeps %+v",
 			d.Program, d.Webhook.Register, d.Webhook.Missed)
+	}
+}
+
+// AN APP THAT STOPS SENDING IS ONE THE FILE TELLS OF, with how long it bears failures and
+// what a person does then, and it takes no program: nothing is asked of the app.
+func TestAWebhookSaysWhenItsAppGivesUp(t *testing.T) {
+	const steps = "    - Under **Webhooks**, add the address with this secret.\n"
+	with := func(says string) []byte { return tracker(t, steps, steps+"  gives_up: "+says+"\n") }
+	d := mustParse(t, with("{after: 36h, remedy: Open the webhook and press Enable.}"))
+	if g := d.Webhook.GivesUp; g == nil || *g != (GivesUp{After: 36 * time.Hour, Remedy: "Open the webhook and press Enable."}) {
+		t.Errorf("the app gives up %+v", g)
+	}
+	for says, want := range map[string]string{
+		"{remedy: Switch it on.}":                         `webhook.gives_up needs "after"`,
+		"{after: 1h}":                                     `webhook.gives_up needs "remedy"`,
+		"{after: 59m, remedy: Switch it on.}":             "webhook.gives_up.after must be between 1h0m0s and 168h0m0s",
+		"{after: 169h, remedy: Switch it on.}":            "webhook.gives_up.after must be between 1h0m0s and 168h0m0s",
+		"{after: 1h, remedy: \"Switch it on\\nagain.\"}":  "webhook.gives_up.remedy must be one line",
+		"{after: 1h, remedy: Switch it on., by: program}": "webhook.gives_up.by is not a key of the format here",
+	} {
+		if _, err := Parse(with(says)); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("gives_up: %s is refused with %v, want %q", says, err, want)
+		}
 	}
 }
 
@@ -179,13 +202,16 @@ func TestAWrongProgramIsRefusedWithItsLine(t *testing.T) {
 		"a word for a protocol": {[]string{"protocol: 1", "protocol: one"}, "program.protocol must be the protocol's number, 1"},
 		"no protocol at all":    {[]string{"protocol: 1", "protocol: 0"}, "program.protocol must be the protocol's number, 1"},
 		"an unknown key":        {[]string{"protocol: 1", "protocol: 1\n  hosts: []"}, "hosts is not a key of the format here"},
-		"too many readings":     {[]string{first, strings.Repeat(first, maxReads)}, "and 32 is the most"},
+		"too many readings":     {[]string{first, strings.Repeat(first, maxReads)}, "and 64 is the most"},
 
 		"no address":                 {[]string{first, "    - {when: {json.operationName: Usage}}\n"}, "needs an address under its method"},
 		"two addresses":              {[]string{"{post: https://api.meter.example.com/graphql,", "{post: https://api.meter.example.com/graphql, put: https://api.meter.example.com/graphql,"}, "is a second address"},
 		"a get":                      {[]string{"{post: https://api.meter.example.com/graphql", "{get: https://api.meter.example.com/graphql"}, "only reads already"},
 		"a query in the address":     {[]string{"https://api.meter.example.com/graphql, when", `"https://api.meter.example.com/graphql?a=1", when`}, "has a query"},
 		"half a part of the path":    {[]string{"/v1/*/search", "/v1/a*/search"}, "has a * beside other characters"},
+		"a verb before the *":        {[]string{"/v1/*/search", "/v1/search:*"}, "has a * beside other characters"},
+		"half a verb":                {[]string{"/v1/*/search", "/v1/*:se*"}, "has a * beside other characters"},
+		"a * with an empty verb":     {[]string{"/v1/*/search", "/v1/*:"}, "has a * beside other characters"},
 		"a host nobody listed":       {[]string{"https://api.meter.example.com/graphql", "https://elsewhere.example.com/graphql"}, "goes to elsewhere.example.com, which hosts does not list"},
 		"an agent's own answer":      {[]string{"https://api.meter.example.com/v1/preview, when", `"https://api.meter.example.com/v1/{agent.handle}", when`}, "{agent.handle}"},
 		"a test of a header":         {[]string{"query.dry_run", "header.X-Dry-Run"}, "header.X-Dry-Run, which is no place in a request"},
@@ -336,6 +362,12 @@ func TestARequestNobodyListedMayChangeSomething(t *testing.T) {
 		"two parts for the one":         {"POST", eu + "/v1/projects/7/search", "", true},
 		"no part for the one":           {"POST", eu + "/v1//search", "", true},
 		"a longer address":              {"POST", eu + "/v1/projects/search/7", "", true},
+		"any one with the verb":         {"POST", eu + "/v1/meters/7:query", "", false},
+		"another verb":                  {"POST", eu + "/v1/meters/7:delete", "", true},
+		"a verb behind another":         {"POST", eu + "/v1/meters/7:delete:query", "", true},
+		"no name before the verb":       {"POST", eu + "/v1/meters/:query", "", true},
+		"more behind the verb":          {"POST", eu + "/v1/meters/7:query/all", "", true},
+		"no verb":                       {"POST", eu + "/v1/meters/7", "", true},
 		"the other region":              {"POST", "https://us.meter.example.com/v1/projects/search", "", true},
 		"a listed query and form":       {"PUT", api + "/v1/preview?dry_run=true", "mode=plan", false},
 		"without the query":             {"PUT", api + "/v1/preview", "mode=plan", true},

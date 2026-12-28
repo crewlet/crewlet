@@ -1,6 +1,7 @@
 package coordtest
 
 import (
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -9,6 +10,8 @@ import (
 )
 
 // ---- the delivery memory ------------------------------------------------ //
+
+func sameAbsence(a, b coord.EdgeAbsence) bool { return a.From.Equal(b.From) && a.Until.Equal(b.Until) }
 
 var deliveryCases = []fleetCase{{
 	// The memory exists so a redelivery reaching ANOTHER node, days later, is
@@ -89,7 +92,7 @@ var deliveryCases = []fleetCase{{
 	// stamp, the memory's start and an absence's end resolved from the
 	// revision that wrote them without one, then carried forward.
 	//
-	// Mutation: resolve RememberedSince or AwayUntil to each revision's own
+	// Mutation: resolve RememberedSince or an absence's end to each revision's own
 	// stamp rather than the one carried, and this is red.
 	name: "the edge record moves only from the version read, its stamps resolved once and carried",
 	fn: func(h *fleetHarness) {
@@ -106,7 +109,7 @@ var deliveryCases = []fleetCase{{
 		}
 		h.jump(2 * time.Hour)
 		away := first
-		away.AwayFrom = first.StoredAt
+		away.Absences = []coord.EdgeAbsence{{From: first.StoredAt}}
 		if _, ok, markErr := h.f.MarkEdgeServing(h.ctx, away); markErr != nil || !ok {
 			h.t.Fatalf("a write at the version read did not land (%v, %v)", ok, markErr)
 		}
@@ -114,8 +117,8 @@ var deliveryCases = []fleetCase{{
 			h.t.Fatalf("a write at a stale version landed (%v, %v)", ok, markErr)
 		}
 		ended, err := h.nodes(2)[1].EdgeServing(h.ctx)
-		if err != nil || !ended.AwayUntil.Equal(ended.StoredAt) || !ended.AwayFrom.Equal(first.StoredAt) ||
-			!ended.RememberedSince.Equal(first.RememberedSince) {
+		if err != nil || len(ended.Absences) != 1 || !ended.Absences[0].Until.Equal(ended.StoredAt) ||
+			!ended.Absences[0].From.Equal(first.StoredAt) || !ended.RememberedSince.Equal(first.RememberedSince) {
 			h.t.Fatalf("read back (%+v, %v); want the absence from %v to its own stamp, the memory begun at %v",
 				ended, err, first.StoredAt, first.RememberedSince)
 		}
@@ -124,9 +127,9 @@ var deliveryCases = []fleetCase{{
 			h.t.Fatalf("a write carrying the stamps did not land (%v, %v)", ok, markErr)
 		}
 		carried, err := h.f.EdgeServing(h.ctx)
-		if err != nil || !carried.AwayUntil.Equal(ended.AwayUntil) || carried.StoredAt.Since(ended.StoredAt) <= 0 {
-			h.t.Fatalf("read back (%+v, %v); want the absence's end %v carried and a later stamp",
-				carried, err, ended.AwayUntil)
+		if err != nil || !slices.EqualFunc(carried.Absences, ended.Absences, sameAbsence) || carried.StoredAt.Since(ended.StoredAt) <= 0 {
+			h.t.Fatalf("read back (%+v, %v); want the absence %v carried and a later stamp",
+				carried, err, ended.Absences)
 		}
 		now, err := coord.ReadStoreNow[coord.InDeliveries](h.ctx, h.f)
 		if err != nil || !first.StoredAt.StoodFor(now, 3*time.Hour) {
@@ -135,13 +138,14 @@ var deliveryCases = []fleetCase{{
 		}
 	},
 }, {
-	name: "an edge record whose absence has no start or runs backwards is refused",
+	name: "an edge record whose absence has no start, no end before the next or runs backwards is refused",
 	fn: func(h *fleetHarness) {
 		at := coord.StoredOn[coord.InDeliveries](h.now())
 		before := coord.StoredOn[coord.InDeliveries](h.now().Add(-time.Minute))
 		for _, rec := range []coord.EdgeRecord{
-			{AwayUntil: at},
-			{AwayFrom: at, AwayUntil: before},
+			{Absences: []coord.EdgeAbsence{{Until: at}}},
+			{Absences: []coord.EdgeAbsence{{From: before}, {From: at}}},
+			{Absences: []coord.EdgeAbsence{{From: at, Until: before}}},
 		} {
 			if _, ok, err := h.f.MarkEdgeServing(h.ctx, rec); err == nil || ok {
 				h.t.Errorf("MarkEdgeServing(%+v) = (%v, %v), want a refusal", rec, ok, err)

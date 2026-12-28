@@ -129,6 +129,10 @@ type retention struct {
 	// ([Engine.boxReading]); nil (a test's retention) reads none.
 	boxes func(now time.Time, out *statelog.Reading)
 
+	// settings reads what this node has to say of the settings that the whole fleet has
+	// one value of ([Engine.fleetSettingsReading]); nil (a test's retention) reads none.
+	settings func(now time.Time, out *statelog.Reading)
+
 	// issuer reads how the issuer's word on the company's sign-ins stands
 	// ([Engine.issuerReading]); nil (a test's retention) reads none.
 	issuer func(out *statelog.Reading)
@@ -338,6 +342,7 @@ func (e *Engine) startRetention(ctx context.Context, boot *config.Bootstrap, s *
 		metrics:       e.metrics,
 		objectives:    e.objectives,
 		boxes:         e.boxReading,
+		settings:      e.fleetSettingsReading,
 		issuer:        e.issuerReading,
 		claim:         e.workerDuty(retentionDutyName, retentionDutyTTL),
 		giveBack:      e.workerGiveBack(retentionDutyName),

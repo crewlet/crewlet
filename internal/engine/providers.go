@@ -1,21 +1,22 @@
 // Package engine assembles one process's participation in a company: the
 // config, the org, the models, the tools, and the turn machinery between them.
-// It is the WIRING, what satisfies which seam; the hard passages are packages
-// of their own (internal/agent/inbox, the config plane).
+// It is the WIRING; the hard passages are packages of their own
+// (internal/agent/inbox, the config plane).
 //
-// Decided here because only this package holds their parts together: a turn's
-// charge to its item (worksubject.go, turnspend.go; ADR-0022); a person's note
-// to a running turn (steer.go, runsteer.go; ADR-0067); parking a seat whose
-// models are all at their limit (providerpark.go; ADR-0064); pausing a seat on
-// a failure no retry cures, twice in a row, and holding a conversation that
-// does not fit (failurehold.go, conversationhold.go; ADR-0117); absorbing a
-// wake a completed turn read past (seenthrough.go; ADR-0120); settling a task
-// on its pull request with no turn (changesettle.go; ADR-0121); whether the
-// fleet can spare a node told to restart (nodeorder.go; ADR-3395) or to stop
-// (nodestop.go; ADR-3625), what it hears of one whose engine can't run
-// (downnode.go; ADR-3487) and which one should run and doesn't
-// (nodeconditions.go; ADR-3582); and a remote MCP server's or an integration's
-// OAuth grant, its refresh token sealed (oauthgrant.go; ADR-0075, ADR-0178).
+// Decided here, where their parts meet: a turn's charge to its item
+// (worksubject.go, turnspend.go; ADR-0022); a person's note to a running turn
+// (steer.go, runsteer.go; ADR-0067); parking a seat whose models are all at
+// their limit (providerpark.go; ADR-0064); pausing a seat on a failure no retry
+// cures, twice in a row, and holding a conversation that does not fit
+// (failurehold.go, conversationhold.go; ADR-0117); absorbing a wake a completed
+// turn read past (seenthrough.go; ADR-0120); settling a task on its pull
+// request with no turn (changesettle.go; ADR-0121); whether the fleet can spare
+// a node told to restart (nodeorder.go; ADR-3395) or to stop (nodestop.go;
+// ADR-3625), what it hears of one whose engine can't run (downnode.go;
+// ADR-3487) and which one should run and doesn't (nodeconditions.go; ADR-3582);
+// how its streams come to its settings (fleetsettings.go; ADR-3988); and a
+// remote MCP server's or an integration's sealed OAuth grant (oauthgrant.go;
+// ADR-0075, ADR-0178).
 //
 // # The core runtime
 //

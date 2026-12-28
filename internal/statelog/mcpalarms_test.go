@@ -279,7 +279,7 @@ func TestAnMCPSignInAlarmSaysWhyAndStandsInPlaceOfFailing(t *testing.T) {
 	t.Parallel()
 	refused := statelog.MCPServerCondition{Server: "linear", Failed: 2, DownSince: mcpAt.Add(-time.Hour),
 		SignIn: &statelog.MCPSignInCondition{Held: true, FailedAt: mcpAt.Add(-time.Hour),
-			Failure: "the vendor refused to renew the sign-in: invalid_grant: token revoked"}}
+			Failure: "invalid_grant: token revoked"}}
 	got := mcpKinds(servers(refused))
 	if _, failing := got[statelog.KindMCPServerFailing]; failing || len(got) != 1 {
 		t.Fatalf("raised %v, want the sign-in alarm alone", got)

@@ -409,7 +409,7 @@ func BlockedDetail(op coord.MaintenanceOperation, acks []coord.MaintenanceAck,
 		return ""
 	case coord.BlockAbandoned:
 		said := fmt.Sprintf("This window was abandoned, so it's no longer trying "+
-			"to reach %s.", bytesHuman(int64(op.TargetMaxBytes)))
+			"to reach %s.", BytesSaid(int64(op.TargetMaxBytes)))
 		if op.Phase == coord.PhaseSealed || op.Phase == coord.PhaseConfirmed {
 			return said + fmt.Sprintf(" Run %s to close it at the ceiling the "+
 				"log has.", setCapacity)
@@ -443,8 +443,8 @@ func BlockedDetail(op coord.MaintenanceOperation, acks []coord.MaintenanceAck,
 			"%s with `-mode seal` and %s runs again.",
 			words.And(waiting), restarted, setCapacity)
 	case coord.BlockUnsealed:
-		target, observed := bytesHuman(int64(op.TargetMaxBytes)),
-			bytesHuman(int64(op.ObservedMaxBytes))
+		target, observed := BytesSaid(int64(op.TargetMaxBytes)),
+			BytesSaid(int64(op.ObservedMaxBytes))
 		return fmt.Sprintf("Crewlet stopped after %d attempts at %s, because the "+
 			"broker still reports %s, and it won't send the change again. To close "+
 			"the window at %s, abandon it with `crewlet retention maintenance "+

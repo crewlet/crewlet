@@ -384,6 +384,26 @@ func TestAModulesFailureSaysWhatToDo(t *testing.T) {
 	}
 }
 
+// WHERE A PERSON SIGNS IN AT THE APP, nobody has a key to replace or a field to fill in.
+func TestAModulesFailureNamesTheSignIn(t *testing.T) {
+	t.Parallel()
+	o, all := toolsOf(t, moduletest.Club)
+	for name, tc := range map[string]struct {
+		err  error
+		says string
+	}{
+		"ended":     {&modulecall.Error{Method: "GET", Outcome: module.Refused, SignIn: true}, "A person has to sign in again under Settings, Integrations, desk_eu"},
+		"never was": {&module.Missing{Place: "company.token"}, "nobody has signed in to Acme Club for the company yet"},
+	} {
+		o.err = tc.err
+		res, err := all["desk_eu_members"].CallForTurn(t.Context(), asked(t), map[string]any{})
+		if err != nil || !res.Failed || tools.RefusalOf(res) != tools.RefusalConflict || !strings.Contains(res.Output, tc.says) ||
+			strings.Contains(res.Output, "replace") || strings.Contains(res.Output, "fills it in") {
+			t.Errorf("%s: %v, %q: %s", name, err, tools.RefusalOf(res), res.Output)
+		}
+	}
+}
+
 // A CALL NO AGENT'S TURN MADE IS NOBODY'S, so nothing is sent for it.
 func TestAModulesToolRunsForAnAgentAlone(t *testing.T) {
 	t.Parallel()

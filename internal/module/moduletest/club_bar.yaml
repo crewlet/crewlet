@@ -1,0 +1,17 @@
+# A product of the made-up club's that goes out with whoever signed in to the club.
+title: Acme Club Bar
+summary: What the members of a club nobody runs owe at its bar.
+category: payments
+hosts: ["{base.url}"]
+company:
+  check:
+    get: "{base.url}/api/bar"
+auth:
+  company: {headers: {Authorization: "Bearer {base.token}"}}
+tools:
+  tab:
+    about: What a member owes at the bar.
+    as: company
+    args:
+      member: {about: Their number, kind: text}
+    get: "{base.url}/api/bar/{args.member}"
