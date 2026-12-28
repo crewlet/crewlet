@@ -121,15 +121,7 @@ func (r Result) NoSuchAddress() bool {
 	if !slices.Contains([]Step{StepRcpt, StepData, StepMessage}, r.Step) {
 		return false
 	}
-	switch r.Enhanced {
-	case "5.1.1", // no such mailbox
-		"5.1.2",  // no such domain
-		"5.1.3",  // no such address can be
-		"5.1.6",  // moved, nobody knows where to
-		"5.1.10": // the domain takes no mail at all (RFC 7505)
-		return true
-	}
-	return false
+	return mailtext.FailureOf(r.Enhanced) == mailtext.NoSuchAddress
 }
 
 // Valid reports whether r is one that [Deliver] or [Greet] can give: its answer is one a

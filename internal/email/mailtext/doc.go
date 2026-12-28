@@ -1,6 +1,6 @@
 // Package mailtext reads what every part of the engine's email has to read alike of a message:
-// its header lines, its addresses, its character sets, the links in its text, and what of a text
-// a person sees.
+// its header lines, its addresses, its character sets, the links in its text, what of a text
+// a person sees, and the codes in which mail servers say why they did not take it.
 //
 // ONE READER, because two that disagree are a hole. One part proves who wrote a
 // message, another counts what that writer sent, a third answers them. A line that
@@ -49,4 +49,10 @@
 // An agent writes down what it read, and not the JSON or the page that it came in. So whoever
 // looks for its words in what a program answered reads that by [Shown]. [IsUnseen] are the signs
 // that no program shows, and [IsNeeded] the ones among them that stand there for a reason.
+//
+// # Status codes
+//
+// A mail server that refuses a message, and the notice of one that could not deliver it, say
+// why in the same codes (RFC 3463), which [CutStatus] reads. [FailureOf] is the little of them
+// that the engine goes by: many a server gives a code that means something else, or none.
 package mailtext
