@@ -77,7 +77,7 @@ func (r EdgeRecord) WentAway(now StoreNow[InDeliveries]) EdgeRecord {
 	kept := slices.DeleteFunc(slices.Clone(r.Absences), func(a EdgeAbsence) bool {
 		return a.Until.StoodFor(now, DeliveryRetention) || r.StoredAt.StoodFor(now, a.Lasted())
 	})
-	r.Absences = append(kept, EdgeAbsence{From: r.StoredAt})
+	r.Absences = slices.Concat(kept, []EdgeAbsence{{From: r.StoredAt}})
 	return r
 }
 

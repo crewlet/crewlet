@@ -183,10 +183,12 @@ type GivesUp struct {
 }
 
 const (
-	// MinGivesUp and MaxGivesUp are the least and the most a module may name. The fleet keeps
-	// no shorter absence of its own (EdgeAwayThreshold in internal/coord), and a longer one
-	// leaves no record that it could be measured by (DeliveryRetention there).
+	// MinGivesUp is the least that a module may name: the fleet keeps no shorter absence of
+	// its own (EdgeAwayThreshold in internal/coord).
 	MinGivesUp = time.Hour
+
+	// MaxGivesUp is the most: a longer absence leaves no record that it could be measured by
+	// (DeliveryRetention in internal/coord).
 	MaxGivesUp = 7 * 24 * time.Hour
 
 	// MaxHorizon is the longest a module may name. The fleet remembers what it took for
