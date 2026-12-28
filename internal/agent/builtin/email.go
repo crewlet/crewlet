@@ -52,7 +52,7 @@ type EmailBook interface {
 	End(ctx context.Context, id uuid.UUID, by string, o email.Outcome) error
 }
 
-// EmailDeps are the dependencies of an agent's email tools. Without the first four of them and Chart
+// EmailDeps are the dependencies of an agent's email tools. Without what [EmailDeps.serves] asks for
 // there are no such tools.
 type EmailDeps struct {
 	Book EmailBook
