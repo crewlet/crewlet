@@ -55,7 +55,6 @@ import { fmtSetting, fmtTime, plural, REDACTED, relTime } from "~/lib/format.ts"
 import { notNow, underWay } from "~/lib/nodeAway.ts";
 import {
   heldBy,
-  PROCEDURE,
   settingKind,
   stage,
   type AddressAfter,
@@ -578,14 +577,16 @@ function SettingRow({
   }
 
   let actions: ReactNode = null;
-  if (setting?.class === PROCEDURE) {
+  // NO FILE IS CHANGED FOR ONE THAT SAYS HOW: it takes more than a restart, or the whole fleet has
+  // one value of it.
+  if (setting?.how) {
     actions = (
       <IconButtonLink
         size="sm"
         variant="ghost"
         icon={<ArrowUpRightGlyph />}
         label={`How to change ${label}`}
-        href={docsHref(setting.how ?? "")}
+        href={docsHref(setting.how)}
         target="_blank"
         rel="noreferrer"
       />

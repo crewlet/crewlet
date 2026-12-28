@@ -40,7 +40,7 @@ type EngineStopped struct {
 type DownNode interface {
 	Order(ctx context.Context, order engine.NodeOrder) (engine.AwayNode, error)
 	// Settings is what the node's settings file says, and Change has the node change that.
-	Settings() (engine.NodeSettings, error)
+	Settings(ctx context.Context) (engine.NodeSettings, error)
 	Change(ctx context.Context, change engine.SettingsChange) (engine.SettingsChanged, error)
 	// Log is what the node logged.
 	Log(ctx context.Context, q nodelog.Query) (nodelog.Answer, error)
@@ -159,7 +159,7 @@ func (b *Boot) serveNodeSettings(w http.ResponseWriter, r *http.Request) {
 		b.refuse(w, r, true)
 		return
 	}
-	says, err := b.standIn.node.Settings()
+	says, err := b.standIn.node.Settings(r.Context())
 	answerNodeSettings(w, r, says, err)
 }
 

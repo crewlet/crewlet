@@ -50,7 +50,8 @@
 //                     the calls of the agents it starts there; told, those
 //                     whose end it is told of inside that turn; and asks, an
 //                     answer to each ask of the session's tasks in order (the
-//                     last one's tasks again), each its tasks and then the turns Qwen
+//                     last one's tasks again), each its tasks (when one
+//                     started by its starts, "brief" or "now") and then the turns Qwen
 //                     Code opens, each the call it is about (toolUseId, none for
 //                     a shell's), the call of the agent it gives more work
 //                     (again), a note it drains and a hook keeps (drain), a
@@ -681,6 +682,15 @@ async function fire(fold) {
   if (fold.slowMs) await pause(fold.slowMs)
 }
 
+// started is task t with its startTime, by its starts: "brief", as the brief's
+// turn ended, or "now", as it is first listed.
+const startTimes = new Map()
+function started({ starts, ...t }) {
+  if (starts === undefined) return t
+  if (!startTimes.has(t.id)) startTimes.set(t.id, starts === "brief" ? briefEnded : Date.now())
+  return { ...t, startTime: startTimes.get(t.id) }
+}
+
 // tasks answers an ask of the session's tasks and opens the turns due after it,
 // each told of as 0.28.4 tells one.
 async function tasks(id) {
@@ -699,7 +709,7 @@ async function tasks(id) {
   }
   if (due && now.startTurn) notify(`${session}########busy${taskAsks}`, { kind: "shell", taskId: "bg_busy0000", status: "completed" },
     "Shell command completed.")
-  send({ jsonrpc: "2.0", id, result: { v: 1, sessionId: session, tasks: now.tasks } })
+  send({ jsonrpc: "2.0", id, result: { v: 1, sessionId: session, tasks: now.tasks.map(started) } })
   for (const [i, t] of (due ? now.turns ?? [] : []).entries()) {
     const turnId = `${session}########notification${taskAsks}-${i}`
     const about = { kind: t.toolUseId ? "agent" : "shell", toolUseId: t.toolUseId, status: "completed",

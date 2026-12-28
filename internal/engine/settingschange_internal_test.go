@@ -185,8 +185,13 @@ func TestWhatIsWrongWithAChangeIsSaidInOneOrder(t *testing.T) {
 			{"settings_kept unreadable", func() { writeSettings(t, e.settingsFile.File.Path(), well) }},
 			{"settings_moved", func() { c.Base = "" }},
 			{"invalid", asks(`{"store": {"path": "/srv/b.db"}, "node": {"max_concurrent": -1, "roles": ["data"]},
-				"logging": {"level": "info"}, "api": {"host": "0.0.0.0"}, "stream": {"store_max_bytes": 8589934592}}`)},
+				"logging": {"level": "info"}, "api": {"host": "${NOBODY}"}, "stream": {"replicas": 3, "store_max_bytes": 8589934592}}`)},
 			{"settings_procedure store.path", asks(`{"node": {"max_concurrent": -1, "roles": ["data"]},
+				"logging": {"level": "info"}, "api": {"host": "${NOBODY}"}, "stream": {"replicas": 3, "store_max_bytes": 8589934592}}`)},
+			{"settings_fleet stream.replicas", asks(`{"node": {"max_concurrent": -1, "roles": ["data"]},
+				"logging": {"level": "info"}, "api": {"host": "${NOBODY}"}, "stream": {"store_max_bytes": 8589934592}}`)},
+			// Which nothing on this node answers for.
+			{"settings_invalid api.host", asks(`{"node": {"max_concurrent": -1, "roles": ["data"]},
 				"logging": {"level": "info"}, "api": {"host": "0.0.0.0"}, "stream": {"store_max_bytes": 8589934592}}`)},
 			{"settings_invalid node.max_concurrent", asks(`{"node": {"max_concurrent": 4, "roles": ["data"]},
 				"logging": {"level": "info"}, "api": {"host": "0.0.0.0"}, "stream": {"store_max_bytes": 8589934592}}`)},
@@ -816,7 +821,7 @@ func TestWhatAChangeBringsIsToldFromWhatWasSo(t *testing.T) {
 					e.backends.Coord = unlistedLeases{e.backends.Coord}
 				}
 				goesBy(t, e, "backup: {enabled: false}\n") // Which nobody is named to make up for.
-				judged, err := e.settingsFile.judge("node-c", true, changes(`{"node": {"max_concurrent": 4},
+				judged, err := e.settingsFile.judge(e.settingsReader(), changes(`{"node": {"max_concurrent": 4},
 					"api": {"external_url": "https://crewlet.example.com"}, "artifacts": {"limits": {"artifacts": 500}},
 					"stream": {"store_max_bytes": 8589934592}}`))
 				if err != nil {
@@ -872,7 +877,7 @@ func TestTheTagIsOfAllThatTheNodeSays(t *testing.T) {
 		s := goesBy(t, e, "node: {max_concurrent: 2}\n")
 		tag := func() string {
 			t.Helper()
-			says, err := e.ownSettings()
+			says, err := e.ownSettings(t.Context())
 			if err != nil || says.Tag == "" {
 				t.Fatalf("it says %+v (%v)", says, err)
 			}

@@ -307,6 +307,8 @@ var (
 		{keys: coord.DocumentFilter(coord.OperatorLimitsClass), class: smallValue},
 		{keys: coord.DocumentFilter(coord.EmailStopClass), class: smallValue},
 		{keys: coord.DocumentFilter(coord.NodesAwayClass), class: nodesAwayValue},
+		{keys: coord.DocumentFilter(coord.FleetSettingsClass), class: smallValue},
+		{keys: coord.DocumentFilter(coord.FleetSettingsStateClass), class: smallValue},
 		{keys: coord.DocumentFilter(coord.UsageTotalsClass), class: usageTotalsValue},
 	}, rest: smallValue}
 

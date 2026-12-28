@@ -76,12 +76,14 @@ async function type(label: string, value: string) {
 }
 
 describe("the settings shown", () => {
-  // Mutations: list every setting from the start, or leave one out that only a flag gives.
+  // Mutations: list every setting from the start, or leave one out that only a flag gives, or the
+  // whole fleet.
   test("are those that somebody gave, and every one there is once that is asked for", async () => {
     await open();
-    expect(rows()).toHaveLength(9);
+    expect(rows()).toHaveLength(10);
     expect(screen.queryByRole("row", { name: /^Log to standard error/ })).toBeNull();
     expect(within(row("Log level")).getByText("Command line (-log-level)")).toBeDefined();
+    expect(within(row("Copies of every stream")).getByText("The whole fleet")).toBeDefined();
     await press(screen.getByRole("radio", { name: /^All settings/ }));
     expect(rows()).toHaveLength(SETTINGS.length);
     expect(within(row("Log to standard error")).getByText("Default")).toBeDefined();
@@ -109,7 +111,7 @@ describe("the settings shown", () => {
     expect(screen.getByText("No setting matches")).toBeDefined();
     await press(screen.getByRole("radio", { name: /^Set here/ }));
     expect(search).toHaveProperty("value", "");
-    expect(rows()).toHaveLength(9);
+    expect(rows()).toHaveLength(10);
   });
 
   // WHAT THE NODE RUNS WITH IS THE VALUE, and the name that the file has for it stands beside it. A
@@ -152,14 +154,21 @@ describe("what can be changed", () => {
         label,
       ).toMatch(reason);
     }
-    // ONE THAT TAKES MORE THAN A RESTART has its steps on a page of the docs.
-    const id = row("Node id");
-    expect(within(id).queryByRole("button", { name: /^Change/ })).toBeNull();
-    expect(
-      within(id)
-        .getByRole("link", { name: /^How to change Node id/ })
-        .getAttribute("href"),
-    ).toBe(docsHref("docs/guides/node-settings.md#giving-a-node-another-id"));
+    // ONE THAT TAKES MORE THAN A RESTART, and one that the whole fleet has one value of, say how on
+    // a page of the docs.
+    for (const [label, heading] of [
+      ["Node id", "giving-a-node-another-id"],
+      ["Copies of every stream", "settings-of-the-whole-fleet"],
+    ] as const) {
+      const is = row(label);
+      expect(within(is).queryByRole("button", { name: /^Change/ }), label).toBeNull();
+      expect(
+        within(is)
+          .getByRole("link", { name: new RegExp(`^How to change ${label}`) })
+          .getAttribute("href"),
+        label,
+      ).toBe(docsHref(`docs/guides/node-settings.md#${heading}`));
+    }
   });
 
   // WHERE ANOTHER TOOL WRITES THE FILE a change can still be put together, for a person to make there.

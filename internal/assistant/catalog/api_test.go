@@ -894,6 +894,8 @@ func TestDescribeAPIFollowsARowToItsSection(t *testing.T) {
 	table, err := catalog.NewRouteTable([]catalog.Route{
 		{Pattern: "GET /fleet/settings/{node}", Action: authz.ActionFleetRead},
 		{Pattern: "PATCH /fleet/settings/{node}", Action: authz.ActionFleetOperate, DryRun: true},
+		{Pattern: "GET /fleet/settings", Action: authz.ActionFleetRead},
+		{Pattern: "PATCH /fleet/settings", Action: authz.ActionFleetOperate, DryRun: true},
 		{Pattern: "GET /worklet"},
 	})
 	if err != nil {
@@ -903,6 +905,8 @@ func TestDescribeAPIFollowsARowToItsSection(t *testing.T) {
 	for _, tc := range []struct{ route, section, says string }{
 		{"PATCH /fleet/settings/{node}", "Changing a node's settings", `{"settings": {"node": {"max_concurrent": 4}`},
 		{"GET /fleet/settings/{node}", "A node's settings", "Every setting the node runs with"},
+		{"PATCH /fleet/settings", "Changing the whole fleet's settings", `{"settings": {"stream": {"replicas": 3}}}`},
+		{"GET /fleet/settings", "The settings there are", "what the fleet has of those"},
 		{"GET /worklet", "", "a filtered listing of work items"},
 	} {
 		got, err := docs.Docs(catalog.Args{"route": tc.route})

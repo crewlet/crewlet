@@ -56,6 +56,7 @@ func TestOnlyOnePlaceWritesARunningStreamsConfiguration(t *testing.T) {
 	}
 	for _, legitimate := range []string{
 		"internal/queue/jetstream/domainlog.go:310 UpdateStream",
+		"internal/queue/jetstream/fleetstreams.go:180 UpdateStream",
 		"internal/objstore/natsobj/natsobj.go:496 UpdateStream",
 		"internal/shortcopy/refill.go:400 UpdateStream",
 	} {
@@ -96,9 +97,9 @@ func TestOnlyOnePlaceWritesARunningStreamsConfiguration(t *testing.T) {
 			"\tA JetStream update REPLACES the whole configuration of a stream "+
 			"every node of the fleet shares, so a second writer is last-write-"+
 			"wins over a ceiling somebody set deliberately — and it succeeds "+
-			"every time, so nothing says it happened. If this call is genuinely "+
-			"necessary, it belongs behind the same exclusion "+
-			"internal/engine/capacity.go establishes.", site)
+			"every time, so nothing says it happened. What the whole fleet has "+
+			"one value of is written by its duty alone, from what the stream has "+
+			"(internal/queue/jetstream/fleetstreams.go).", site)
 	}
 	if len(found) == 0 {
 		t.Fatal("found no stream-configuration writes at all. The legitimate " +
@@ -219,18 +220,17 @@ func streamConfigWrite(name string) bool {
 	return slices.Contains(streamConfigWriters, name)
 }
 
-// allowedStreamWriter reports whether site is one of the excluded writers,
-// named by file and call rather than by line:
+// allowedStreamWriter reports whether site is one of the excluded writers, by file
+// and call rather than by line. Each writes one thing over the configuration as it stands:
 //
 //   - internal/queue/jetstream/domainlog.go: [DomainLog.SetMaxBytes], run only
 //     by the capacity procedure once every publisher on every node is stopped.
-//   - internal/objstore/natsobj/natsobj.go UpdateStream alone: the bucket's
-//     seal, run only by `crewlet objects migrate -final`, which refuses unless
-//     this node is in maintenance mode and no node holds an admission. The
-//     bucket is made with CreateStream, so no CreateOrUpdateStream is allowed.
-//   - internal/shortcopy/refill.go UpdateStream alone: a stream's replica count
-//     and the mark beside it, from the configuration as it stands, only on a node
-//     that runs publishers, which none does while a capacity operation is open.
+//   - internal/queue/jetstream/fleetstreams.go: what the whole fleet has one value
+//     of (coord.FleetSettings), by the one node that holds the duty for it.
+//   - internal/objstore/natsobj/natsobj.go: the bucket's seal, run only by `crewlet
+//     objects migrate -final`, which refuses while any node holds an admission.
+//   - internal/shortcopy/refill.go: a stream's copies and the mark beside them, only on
+//     a node that runs publishers, which none does while a capacity operation is open.
 func allowedStreamWriter(site string) bool {
 	if strings.HasPrefix(site, "internal/queue/jetstream/domainlog.go:") {
 		return true
@@ -238,6 +238,7 @@ func allowedStreamWriter(site string) bool {
 	file, call, ok := strings.Cut(site, " ")
 	return ok && call == "UpdateStream" &&
 		(strings.HasPrefix(file, "internal/objstore/natsobj/natsobj.go:") ||
+			strings.HasPrefix(file, "internal/queue/jetstream/fleetstreams.go:") ||
 			strings.HasPrefix(file, "internal/shortcopy/refill.go:"))
 }
 

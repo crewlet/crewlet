@@ -1038,7 +1038,7 @@ crewlet module add ghcr.io/acme/crewlet-stripe:2.1.0
 crewlet module add ./stripe-2.1.0.tar.gz
 ```
 
-One word names a module of the [store](../getting-started/configuration.md#modules). The node fetches the package from its public registry, or takes the file, and the command prints **what the module asks for**: the hosts it sends requests to, the hosts of the pages it links people to, the secrets it holds, the account it asks each of your people for, what it puts in each agent's box, the host it signs each agent's git in to, what it gives you to run at the app, whether it answers for the company's code, whether its agents may ask to spend money, its tools and which of them ask an administrator first, for every call or for some, what wakes agents, and what they are told. For a module with [products](../getting-started/configuration.md#connecting-a-modules-products) it prints the same of each, for once you connect it. Then it asks, and on a yes changes [`modules`](../getting-started/configuration.md#modules) in the company's settings, which takes `config.write`. An address without a version takes the highest one that is three plain numbers.
+One word names a module of the [store](../getting-started/configuration.md#modules). The node fetches the package from its public registry, or takes the file, and the command prints **what the module asks for**: the hosts it sends requests to, the hosts of the pages it links people to, the secrets it holds, what one of you signs in there for, the account it asks each of your people for, what it puts in each agent's box, the host it signs each agent's git in to, what it gives you to run at the app, whether it answers for the company's code, whether its agents may ask to spend money, its tools and which of them ask an administrator first, for every call or for some, what wakes agents, and what they are told. For a module with [products](../getting-started/configuration.md#connecting-a-modules-products) it prints the same of each, for once you connect it. Then it asks, and on a yes changes [`modules`](../getting-started/configuration.md#modules) in the company's settings, which takes `config.write`. An address without a version takes the highest one that is three plain numbers.
 
 - Over an installed version it prints what is new and which words changed, and asks only where the update can do or reach something new, comes from another address, removes an answer the new version no longer takes, or needs one nobody gave. The answers it removes leave the settings in the same change.
 - `-name` installs it under a name of your own, so one module can be installed twice.
@@ -2011,6 +2011,7 @@ Start [a node that was stopped](../guides/fleet.md#stopping-a-node-and-starting-
 
 ```
 crewlet fleet settings <node> [-all] [-json] [<config.yaml>] [-api URL]
+crewlet fleet settings [-json] [-config <config.yaml>] [-api URL]
 ```
 
 [See what a node runs with](../guides/node-settings.md#seeing-what-a-node-runs-with): each setting by its path in the node's file, its value, and what gives it. Under the table it says what would keep Crewlet from changing that file, where something does. Any running node answers for any other, and so does the node itself, at its own address too while its engine is down ([the route](api-endpoints.md#a-nodes-settings)). The token in `CREWLET_API_TOKEN` takes `admin`.
@@ -2020,11 +2021,14 @@ crewlet fleet settings <node> [-all] [-json] [<config.yaml>] [-api URL]
 | `-all` | Lists what nobody gave too, which is at its default |
 | `-json` | Prints the answer as JSON, for a script. It has what the file says now as well |
 
+**Without a node** it lists what [the whole fleet has one value of](../guides/node-settings.md#settings-of-the-whole-fleet): what each is to be, what the streams have, what they wait for, and who changed them last ([the route](api-endpoints.md#the-settings-there-are)).
+
 ## `crewlet fleet set`
 
 ```
 crewlet fleet set <node> <setting>=<value> … [-check] [-now] [-force] [-wait] [<config.yaml>] [-api URL]
 crewlet fleet set <node> -keep [<config.yaml>] [-api URL]
+crewlet fleet set <setting>=<value> … [-check] [-wait] [<config.yaml>] [-api URL]
 ```
 
 [Change settings in a node's file](../guides/node-settings.md#changing-a-setting), by the paths that [`crewlet fleet settings`](#crewlet-fleet-settings) lists. All that are named in one command are one change, and the node restarts once. Any running node takes it for any other, and so does the node itself, at its own address too while its engine is down ([the route](api-endpoints.md#changing-a-nodes-settings)). The token in `CREWLET_API_TOKEN` takes `admin`.
@@ -2042,6 +2046,8 @@ It prints what each setting was and is, then whatever the change makes worth kno
 | `-keep` | Has the node keep such a change, made without `-wait`. It stands alone, with no setting and none of the other flags |
 
 Where Crewlet can't change the file, the command fails and prints what to write there by hand.
+
+**Without a node** it changes what [the whole fleet has one value of](../guides/node-settings.md#settings-of-the-whole-fleet), and nothing restarts ([the route](api-endpoints.md#changing-the-whole-fleets-settings)). `-wait` then goes on until all streams have it, printing each step. It fails where somebody sets another value meanwhile, and once nothing has come nearer for 30 minutes, which ends the command and not the change.
 
 ## `crewlet fleet log`
 
@@ -2115,7 +2121,7 @@ Only the group's leader answers, and a member removed because its host died was 
 
 ### `crewlet fleet broker credential`
 
-Writes the **operator key** an embedded fleet's broker admits on a clustered member's loopback client listener, for the `nats` tool: gestures no engine verb performs, above all resizing every stream and bucket before a raised `stream.replicas` lets a node start ([Deployment § Reaching an embedded fleet's broker with the nats tool](../guides/deployment.md#reaching-an-embedded-fleets-broker-with-the-nats-tool)). Run it on the member's own host:
+Writes the **operator key** an embedded fleet's broker admits on a clustered member's loopback client listener, for the `nats` tool: gestures no engine verb performs, such as reading one stream's state ([Deployment § Reaching an embedded fleet's broker with the nats tool](../guides/deployment.md#reaching-an-embedded-fleets-broker-with-the-nats-tool)). Run it on the member's own host:
 
 ```bash
 crewlet fleet broker credential -o ./operator.nk

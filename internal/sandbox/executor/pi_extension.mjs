@@ -117,6 +117,7 @@ function arm(pi, { servers, required, system, notes, cap, skills, skillURL, list
     note: () => waiting.length > 0,
     warn: (line) => process.stderr.write("crewlet: " + line + "\n"),
   }) : null
+  let called = false // whether the request under way called a tool
   let settling = false // whether pi asked, this run, before it settled
   let completed = false // whether the last turn completed
 
@@ -257,6 +258,7 @@ function arm(pi, { servers, required, system, notes, cap, skills, skillURL, list
 
   pi.on("turn_start", (_event, ctx) => {
     turns++
+    called = false
     held?.turned()
     if (!checked) {
       // THE SERVERS CONNECT BEFORE THE FIRST TURN (pi waits for them), so a
@@ -307,6 +309,9 @@ function arm(pi, { servers, required, system, notes, cap, skills, skillURL, list
         data: { tokens: Number.isFinite(usage.tokens) ? usage.tokens : null, contextWindow: usage.contextWindow } })
     }
     if (event.outcome !== "completed" || stopped || spent() || waiting.length === 0) return { entries }
+    // AT THE END OF A REQUEST THAT CALLED NOTHING the agent rests, and the note opens
+    // a turn. After a call it goes on with the turn it has, the note in it.
+    if (!called) held?.noted()
     return { entries: [...entries, ...handOver()], continue: true }
   })
 
@@ -325,7 +330,10 @@ function arm(pi, { servers, required, system, notes, cap, skills, skillURL, list
     // A PERSON'S NOTE GOES FIRST, and alone: the agent may well end, or choose,
     // what it would have been asked about.
     const on = (entries) => ({ entries: [...event.entries, ...entries], continue: true })
-    if (waiting.length > 0) return on(handOver())
+    if (waiting.length > 0) {
+      held?.noted()
+      return on(handOver())
+    }
     const word = (await held?.rest()) ?? null
     if (word === null) return
     if (word === "person") return on(handOver())
@@ -353,6 +361,7 @@ function arm(pi, { servers, required, system, notes, cap, skills, skillURL, list
   // at a time, so one refused before it is in pi's usage and counted again,
   // tens of tokens on the safe side. Its last result or turn_end ends it.
   pi.on("tool_execution_start", (event) => {
+    called = true
     if (event.parentToolCallId) return
     batch ??= { open: new Set(), tokens: 0 }
     batch.open.add(event.toolCallId)

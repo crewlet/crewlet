@@ -120,8 +120,8 @@ func (q *Queue) DomainLog(ctx context.Context, stream string) (*DomainLog, error
 //
 // It is what a barrier that did not commit MEANS ([statelog.NewReadIndex]): on
 // several members, no majority agreed in time; on one, the member's own write
-// did not complete. Read from the stream's info, not Tier A's stream.replicas,
-// a floor the running stream may exceed ([Queue.observeStream]).
+// did not complete. Read from the stream's info: what a node's file says, a
+// running stream needn't have.
 func (l *DomainLog) Members() int { return int(max(l.members.Load(), 1)) }
 
 // noteMembers records the replication factor info states, where it states

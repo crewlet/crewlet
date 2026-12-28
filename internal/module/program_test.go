@@ -21,7 +21,7 @@ func meter(t *testing.T, replace ...string) []byte {
 // engine, and that a program takes nothing else off the file.
 func TestADefinitionSaysWhatItsProgramDoes(t *testing.T) {
 	d := mustParse(t, meter(t))
-	if d.Program == nil || d.Program.Protocol != 1 || len(d.Program.Reads) != 4 {
+	if d.Program == nil || d.Program.Protocol != 1 || len(d.Program.Reads) != 5 {
 		t.Fatalf("the program is %+v", d.Program)
 	}
 	usage, _ := d.Tool("usage")
@@ -179,13 +179,16 @@ func TestAWrongProgramIsRefusedWithItsLine(t *testing.T) {
 		"a word for a protocol": {[]string{"protocol: 1", "protocol: one"}, "program.protocol must be the protocol's number, 1"},
 		"no protocol at all":    {[]string{"protocol: 1", "protocol: 0"}, "program.protocol must be the protocol's number, 1"},
 		"an unknown key":        {[]string{"protocol: 1", "protocol: 1\n  hosts: []"}, "hosts is not a key of the format here"},
-		"too many readings":     {[]string{first, strings.Repeat(first, maxReads)}, "and 32 is the most"},
+		"too many readings":     {[]string{first, strings.Repeat(first, maxReads)}, "and 64 is the most"},
 
 		"no address":                 {[]string{first, "    - {when: {json.operationName: Usage}}\n"}, "needs an address under its method"},
 		"two addresses":              {[]string{"{post: https://api.meter.example.com/graphql,", "{post: https://api.meter.example.com/graphql, put: https://api.meter.example.com/graphql,"}, "is a second address"},
 		"a get":                      {[]string{"{post: https://api.meter.example.com/graphql", "{get: https://api.meter.example.com/graphql"}, "only reads already"},
 		"a query in the address":     {[]string{"https://api.meter.example.com/graphql, when", `"https://api.meter.example.com/graphql?a=1", when`}, "has a query"},
 		"half a part of the path":    {[]string{"/v1/*/search", "/v1/a*/search"}, "has a * beside other characters"},
+		"a verb before the *":        {[]string{"/v1/*/search", "/v1/search:*"}, "has a * beside other characters"},
+		"half a verb":                {[]string{"/v1/*/search", "/v1/*:se*"}, "has a * beside other characters"},
+		"a * with an empty verb":     {[]string{"/v1/*/search", "/v1/*:"}, "has a * beside other characters"},
 		"a host nobody listed":       {[]string{"https://api.meter.example.com/graphql", "https://elsewhere.example.com/graphql"}, "goes to elsewhere.example.com, which hosts does not list"},
 		"an agent's own answer":      {[]string{"https://api.meter.example.com/v1/preview, when", `"https://api.meter.example.com/v1/{agent.handle}", when`}, "{agent.handle}"},
 		"a test of a header":         {[]string{"query.dry_run", "header.X-Dry-Run"}, "header.X-Dry-Run, which is no place in a request"},
@@ -202,15 +205,15 @@ func TestAWrongProgramIsRefusedWithItsLine(t *testing.T) {
 		"a webhook of no program":  {[]string{program, ""}, "webhook.register is done by the module's program, and the file has none"},
 		"a webhook of nobody's":    {[]string{hook, "  register: {}\n"}, `webhook.register needs "by"`},
 		"a webhook with steps":     {[]string{hook, hook + "  steps: [Add the address.]\n"}, "webhook.register is the program's to do, so nobody has steps to follow"},
-		"a mention's lost name":    {[]string{`as: "agent:{handle}"`, `as: "@{account}"`}, "webhook.events[0].for names an account, and nothing says which one is an agent's"},
-		"a mention's lost id":      {[]string{`as: "agent:{handle}"`, `as: "<@{id}>"`}, "webhook.events[0].for names an account, and nothing says which one is an agent's"},
+		"a mention's lost name":    {[]string{`as: "agent:{handle}", because: The limit`, `as: "@{account}", because: The limit`}, "webhook.events[0].for names an account, and nothing says which one is an agent's"},
+		"a mention's lost id":      {[]string{`as: "agent:{handle}", because: The limit`, `as: "<@{id}>", because: The limit`}, "webhook.events[0].for names an account, and nothing says which one is an agent's"},
 		"a log of no program":      {[]string{program, ""}, "webhook.missed is done by the module's program, and the file has none"},
 		"a log of nobody's":        {[]string{missed, "  missed: {horizon: 72h}\n"}, `webhook.missed needs "by"`},
 		"a log of any length":      {[]string{missed, "  missed: {by: program}\n"}, `webhook.missed needs "horizon"`},
 		"a log by the day":         {[]string{"horizon: 72h", "horizon: 3d"}, "webhook.missed.horizon must be a length of time such as"},
 		"a log longer than ours":   {[]string{"horizon: 72h", "horizon: 169h"}, "webhook.missed.horizon must be between 1h0m0s and 168h0m0s"},
 		"a pace of nobody's":       {[]string{"pace: 13s", "pace: 2m"}, "webhook.missed.pace must be between 1s and 1m0s"},
-		"a program without a task": {[]string{usage, "    get: https://api.meter.example.com/v1/usage\n", limit, request, check, "", reading, "", hook, "", missed, ""}, "program is asked nothing"},
+		"a program without a task": {[]string{usage, "    get: https://api.meter.example.com/v1/usage\n", limit, request, check, "", reading, "", hook, "", missed, "", "      fetch: {by: program}\n", ""}, "program is asked nothing"},
 		"a value nobody may keep":  {[]string{check, "", hook, "", missed, ""}, "company.keeps.org.by is brought by the program, and nothing it is asked keeps a value of the company's"},
 		"an agent's in a check":    {[]string{"\nagent:\n", "\nagent:\n  keeps:\n    id: {by: program}\n"}, "agent.keeps.id.by is brought by the program, and nothing it is asked keeps a value of an agent's"},
 		"a check with a request":   {[]string{"check: {by: program}", "check: {by: program, get: https://api.meter.example.com/v1/me}"}, "company.check is the program's"},
@@ -336,6 +339,12 @@ func TestARequestNobodyListedMayChangeSomething(t *testing.T) {
 		"two parts for the one":         {"POST", eu + "/v1/projects/7/search", "", true},
 		"no part for the one":           {"POST", eu + "/v1//search", "", true},
 		"a longer address":              {"POST", eu + "/v1/projects/search/7", "", true},
+		"any one with the verb":         {"POST", eu + "/v1/meters/7:query", "", false},
+		"another verb":                  {"POST", eu + "/v1/meters/7:delete", "", true},
+		"a verb behind another":         {"POST", eu + "/v1/meters/7:delete:query", "", true},
+		"no name before the verb":       {"POST", eu + "/v1/meters/:query", "", true},
+		"more behind the verb":          {"POST", eu + "/v1/meters/7:query/all", "", true},
+		"no verb":                       {"POST", eu + "/v1/meters/7", "", true},
 		"the other region":              {"POST", "https://us.meter.example.com/v1/projects/search", "", true},
 		"a listed query and form":       {"PUT", api + "/v1/preview?dry_run=true", "mode=plan", false},
 		"without the query":             {"PUT", api + "/v1/preview", "mode=plan", true},

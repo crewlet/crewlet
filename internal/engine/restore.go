@@ -672,7 +672,7 @@ func deleteStream(ctx context.Context, js natsjs.JetStream, timing jsprovision.T
 // streams the backup does not name. On the node's OWN broker every stream is
 // the replaced company's, so all go and nothing of its timeline survives. On
 // an EXTERNAL one only the backup's streams and those named as this engine
-// names its own ([enginesStream]) go; any other is somebody else's. Listed by
+// names its own ([jetstream.OwnStream]) go; any other is somebody else's. Listed by
 // the metadata leader, each page asked again while nobody answers it, as a
 // backup lists them ([jsapi.Meta.StreamNames]).
 func streamsToReplace(ctx context.Context, broker *jetstream.Coordination, m backup.Manifest) (
@@ -681,7 +681,7 @@ func streamsToReplace(ctx context.Context, broker *jetstream.Coordination, m bac
 	if err == nil {
 		err = meta.StreamNames(ctx, func(name string) error {
 			ours := backupNames(m, name)
-			goes := ours || !broker.External() || enginesStream(name)
+			goes := ours || !broker.External() || jetstream.OwnStream(name)
 			if goes {
 				replace = append(replace, name)
 			}
@@ -697,18 +697,6 @@ func streamsToReplace(ctx context.Context, broker *jetstream.Coordination, m bac
 	slices.Sort(replace)
 	slices.SortFunc(leftover, func(a, b Leftover) int { return strings.Compare(a.Name, b.Name) })
 	return replace, leftover, nil
-}
-
-// enginesStream reports whether name is one this engine gives its own
-// streams: its logs and mailboxes (CREWLET_), its coordination buckets and
-// its object bucket, under the coordination prefix it always uses.
-func enginesStream(name string) bool {
-	for _, prefix := range []string{"CREWLET_", "KV_crewlet_", "OBJ_crewlet_"} {
-		if strings.HasPrefix(name, prefix) {
-			return true
-		}
-	}
-	return false
 }
 
 // logsRestored refuses a backup without streams until the cluster holds every

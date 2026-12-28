@@ -343,13 +343,16 @@ Usage:
   crewlet fleet start <node>  Start the engine of a node that was stopped, or of one
                               that can't run it now, rather than at its next try
   crewlet fleet settings <node>  What a node runs with, what gives each value, and
-                              whether something keeps its file from being changed
+                              whether something keeps its file from being changed;
+                              without a node, what the whole fleet has one value of
+                              and how far its streams have come to it
   crewlet fleet set <node> <setting>=<value> …
                               Change a node's settings file and restart it with that,
                               which it keeps once it is at work again (-check says
                               only what would change), or once somebody who got in
                               says so (-keep), where it moves who gets in and no
-                              other node takes requests
+                              other node takes requests; without a node, one that the
+                              whole fleet has one value of, which takes no restart
   crewlet fleet log <node>    What a node logged, the last hour unless -since says
                               otherwise, for whoever has no account on its machine
   crewlet fleet programs <node>  What runs on a node's machine and how much of it each
@@ -2315,8 +2318,9 @@ func serveAPI(ctx context.Context, boot *config.Bootstrap, e *engine.Engine,
 		// the metadata group counts, through a member, and removing one gone
 		// for good through a member's system account, reachable only from
 		// inside a member.
-		FleetBroker: e.FleetBroker(),
-		FleetNodes:  e.FleetNodes(),
+		FleetBroker:   e.FleetBroker(),
+		FleetNodes:    e.FleetNodes(),
+		FleetSettings: e.FleetSettings(),
 		// The wake feeds' dead letters, listed and discarded through the
 		// engine's one ledger over its queue, so a discard takes the claim
 		// every node's expiry count reads, kept in the broker's dead-letter

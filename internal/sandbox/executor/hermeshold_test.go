@@ -130,6 +130,14 @@ def gateway():
             if hook == name:
                 fn(session_id="s", **kw)
 
+    began = {}
+
+    def tick():
+        now = int(time.time() * 1000)
+        while int(time.time() * 1000) <= now:
+            pass
+        return int(time.time() * 1000)
+
     def awaits(name):
         while name and not os.path.exists(HOME + "/" + name):
             time.sleep(0.02)
@@ -150,7 +158,12 @@ def gateway():
             awaits("network")
             log.warning("%sNetwork back (%s:%s) after %.0fs \u2014 resuming the API call", "", *at, 7.0)
         for shell, command in step.get("shells", {}).items():
+            # At a millisecond of its own, apart from its turn's opening and its end.
+            began[shell] = tick()
             registry.shells[shell] = (command, "running")
+            tick()
+        with open(HOME + "/began", "w") as f:
+            json.dump(began, f)
         registry.quiet.update(step.get("quiet", []))
         for n in range(step.get("rounds", 0)):
             fire("post_api_request", turn_id="t", usage={"input_tokens": 1, "output_tokens": 1},
@@ -871,5 +884,59 @@ func TestACappedHeldHermesRunReportsWhatItsCapLeaves(t *testing.T) {
 	}
 	if !slices.Equal(left, []int{6, 4}) {
 		t.Errorf("it said %v steps left, want 6 and then 4", left)
+	}
+}
+
+// HERMES'S WORK IS OF THE TURN THAT STARTED IT: what the brief's turn left is told as
+// older than what a later one started, in one report, a turn of Hermes's own among
+// them, and two commands of one turn as old as each other. The turn's opening dates
+// them, before each began, and not the look that found them, as its turn ended.
+//
+// Mutations: date by the newest turn; date each command by when it is first seen.
+func TestAHeldHermesRunSaysWhichTurnStartedItsWork(t *testing.T) {
+	t.Parallel()
+	steps := `[{"shells":{"p1":"make watch","p2":"make test"},"say":"both run",
+		"rest":[{"when":"go","own":{"message":"something of its own","shells":{"p3":"make soak"},"say":"noted"}}]},
+		{"shells":{"p4":"make bench"},"say":"after the note"}]`
+	runner, box, route := heldHermesBox(t, steps, func(mark func(string), n int, _ heldReportBody) {
+		if n == 1 {
+			mark("go")
+		}
+	}, holdOn, sayNote, endRun)
+	answered := 0
+	_, res := runToEnd(t, runner, box, sandbox.RunRequest{Brief: "fan out", Hold: route.url})
+	route.mu.Lock()
+	defer route.mu.Unlock()
+	for _, ages := range route.ages {
+		if len(ages) != 4 {
+			continue
+		}
+		answered++
+		if ages["p1"] != ages["p2"] || ages["p1"] <= ages["p3"] || ages["p3"] <= ages["p4"] {
+			t.Errorf("a report's turns are %v ms old, want p1's and p2's one, p3's younger and p4's younger still", ages)
+		}
+	}
+	if answered == 0 {
+		t.Errorf("no report dates all four commands (%v; success %v):\n%s", route.ages, res.Success, boxFile(t, box, executor.PathsFor(box).Err()))
+	}
+	var began map[string]int64
+	var state struct {
+		Work []struct {
+			ID     string `json:"id"`
+			Opened int64  `json:"turn_opened_ms"`
+		} `json:"work"`
+	}
+	for path, into := range map[string]any{box.Home() + "/began": &began, executor.PathsFor(box).HermesHeld(): &state} {
+		if err := json.Unmarshal([]byte(boxFile(t, box, path)), into); err != nil {
+			t.Fatalf("%s: %v", path, err)
+		}
+	}
+	if len(state.Work) != 4 {
+		t.Errorf("the plugin says %+v runs, want all four", state.Work)
+	}
+	for _, w := range state.Work {
+		if w.Opened == 0 || w.Opened >= began[w.ID] {
+			t.Errorf("%s is of a turn opened at %d, want before it began at %d", w.ID, w.Opened, began[w.ID])
+		}
 	}
 }

@@ -87,6 +87,46 @@ func (p *Party) Unanswered(values map[string]any) []*Setting {
 	return out
 }
 
+// OfUnits is what s holds while nobody fills it in ([Setting.Units]), nil for nothing, and
+// the names that are left out.
+//
+// WHAT DOES NOT FIT ITS SHAPE IS LEFT OUT: a unit's project may be one of another tracker's,
+// and the whole form would be wrong for it.
+func (s *Setting) OfUnits(named func(Units) []string) (held []any, not []string) {
+	if s.Units == "" {
+		return nil, nil
+	}
+	for _, name := range named(s.Units) {
+		if s.Shape == nil || s.Shape.Pattern.MatchString(name) {
+			held = append(held, name)
+		} else {
+			not = append(not, name)
+		}
+	}
+	return held, not
+}
+
+// WithUnits is values with what the company's units name in each list that is left to them.
+func (p *Party) WithUnits(values map[string]any, named func(Units) []string) map[string]any {
+	left := map[string]any{}
+	for i := range p.Settings {
+		if s := &p.Settings[i]; blank(values[s.Name]) {
+			if of, _ := s.OfUnits(named); of != nil {
+				left[s.Name] = of
+			}
+		}
+	}
+	if len(left) == 0 {
+		return values
+	}
+	out := maps.Clone(values)
+	if out == nil {
+		return left
+	}
+	maps.Copy(out, left)
+	return out
+}
+
 // judge says what is wrong with an answer, empty for nothing.
 func (s *Setting) judge(v any, a Answered) string {
 	if s.Kind == SettingToggle {

@@ -2318,6 +2318,7 @@
         "event_retention_hours": {
           "anyOf": [
             {
+              "maximum": 87600,
               "minimum": 0,
               "type": [
                 "number",
