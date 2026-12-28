@@ -237,9 +237,11 @@ var alarmMeaning = map[Kind]string{
 	KindEmailNotSent: "A mail server of the company sends none of its agents' emails, because a " +
 		"test of its address, its DNS entries or its way out says no, or an email has waited " +
 		spoken(EmailLateAlarm) + " for a step that the server could take: to be handed to its " +
-		"agent, to be checked, or to be sent. What waits for a paused agent, for the next try or " +
-		"behind another email to the same domain does not count, and neither does the time in " +
-		"which email was off. Raised by the mail server that it is about.",
+		"agent, to be checked, or to be sent. One whose step failed here waits until it goes well. " +
+		"What waits for a paused agent, for the next try after another mail server said \"later\", " +
+		"behind another email to the same domain or for a receiver whose mail server is slow does " +
+		"not count, and neither does the time in which email was off. Raised by the mail server " +
+		"that it is about.",
 	KindHarnessMemoryHeldUp: "What seats' harnesses remembered waits because it cannot be " +
 		"applied, and has for a day, or uses four fifths of what may wait: 32 jobs or 8 MiB " +
 		"of one seat and harness, or the company's bound, 64 MiB to 251 MiB by its agent " +

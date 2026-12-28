@@ -2080,13 +2080,14 @@ var table = []rule{
 				step = "for the check that lets them leave"
 			}
 			if why == "" {
-				why = "Nothing failed here in the last minute, so there is more to do than this server gets done."
+				why = "None of them failed here, so there is more to do than this server gets done."
 			}
 			return fmt.Sprintf("%d email(s) of the company wait %s, the first of them for %s. %s",
 				r.EmailLateCount, step, spoken(r.EmailLateFor), why), r.EmailLateFor > EmailLateAlarm
 		},
 		remedy: "Nothing is lost meanwhile: what waits goes on by itself once what is named is mended, and " +
-			"whoever has no answer a day after they wrote gets a fixed sentence. A server whose address or DNS " +
+			"whoever has no answer a day after they wrote gets a fixed sentence, as soon as one of the " +
+			"company's mail servers may send. A server whose address or DNS " +
 			"entries don't fit sends nothing, and the company's other mail servers go on: `crewlet email " +
 			"status` says what each test found and what to do. A checking model that can't be asked holds up " +
 			"every email that an agent wrote: `crewlet llm doctor` tries it, and `email.checks.model` names " +
