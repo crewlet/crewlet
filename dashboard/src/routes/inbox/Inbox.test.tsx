@@ -3357,6 +3357,198 @@ describe("the pane", () => {
       ]);
     });
 
+    const DATABASE = {
+      id: "1",
+      header: "Database",
+      question: "Which database should the service use?",
+      options: [
+        { id: "1", label: "Postgres", detail: "What the other services use" },
+        { id: "2", label: "SQLite" },
+      ],
+      multiple: false,
+      recommended: ["1"],
+    };
+    const CHECKS = {
+      id: "2",
+      header: "Checks",
+      question: "Which checks should run on each push?",
+      options: [
+        { id: "1", label: "Lint" },
+        { id: "2", label: "Tests" },
+      ],
+      multiple: true,
+    };
+    const asked = (name: string) => within(screen.getByRole("group", { name }));
+    const held = (name: string, description: string) =>
+      expect(screen.getByRole("button", { name, description })).toBeTruthy();
+
+    // SEVERAL QUESTIONS ARE ONE FORM, SENT ONCE: the run takes one answer to all it
+    // asked. Nothing is chosen for the reader, and a question with no answer is named
+    // rather than held against them.
+    //
+    // Mutation: choose what is recommended for them, send each question by itself, or
+    // send a "Something else" nobody wrote in, and a step below fails.
+    test("that asks several at once is one form, answered with one send", async () => {
+      const run = parkedRun({
+        question: "2 questions: Database, Checks",
+        questions: [DATABASE, CHECKS],
+      });
+      actAnswers = {
+        answer_executor: { outcome: "pending", receipt: { launch_id: "q1", answer_id: "a1" } },
+      };
+      location.hash = "#/inbox/run/turn-7";
+      mount({
+        answers: {
+          decisions: decisionsOf(run),
+          executors: () =>
+            Promise.resolve({
+              runs: [
+                posted.some((p) => p.tool === "answer_executor")
+                  ? { ...run.run, status: "resumed", question_waits: false, answer_ids: ["a1"] }
+                  : run.run,
+              ],
+            }),
+        },
+      });
+      await settle();
+      expect(screen.getByRole("heading", { name: "2 questions: Database, Checks" })).toBeTruthy();
+      expect(screen.queryByRole("textbox")).toBeNull();
+      const database = asked(`1. ${DATABASE.question}`);
+      const checks = asked(`2. ${CHECKS.question}`);
+      const radios = database.getAllByRole("radio");
+      expect(radios.map((r) => (r as HTMLInputElement).checked)).toEqual([false, false, false]);
+      expect(radios[0]!.closest("label")?.textContent).toBe(
+        "PostgresWhat the other services useRecommended",
+      );
+      held("Send answers", "Answer a question first.");
+      fireEvent.click(radios[0]!);
+      expect(screen.getByText("Question 2 has no answer. You can send without it.")).toBeTruthy();
+      fireEvent.click(checks.getByRole("checkbox", { name: "Tests" }));
+      fireEvent.click(checks.getByRole("checkbox", { name: "Lint" }));
+      expect(screen.queryByText(/You can send without/)).toBeNull();
+      fireEvent.click(checks.getByRole("checkbox", { name: "Something else" }));
+      held("Send answers", "Write your answer to question 2 first.");
+      fireEvent.click(screen.getByRole("button", { name: "Send answers" }));
+      await settle();
+      expect(posted).toEqual([]);
+      fireEvent.change(checks.getByRole("textbox", { name: "Something else" }), {
+        target: { value: "The scan **weekly**." },
+      });
+      fireEvent.click(screen.getByRole("button", { name: "Send answers" }));
+      await settle();
+      await settle();
+      expect(posted).toEqual([
+        {
+          tool: "answer_executor",
+          args: {
+            turn_id: "turn-7",
+            launch_id: "q1",
+            answers: [
+              { question: "1", options: ["1"] },
+              { question: "2", options: ["1", "2"], words: "The scan **weekly**." },
+            ],
+          },
+        },
+      ]);
+      // READ BACK EACH UNDER ITS QUESTION, with nothing left to press.
+      expect(document.querySelector(".crewlet-reading-pane__outcome")?.textContent).toBe(
+        "Answered both questions",
+      );
+      const given = within(screen.getByRole("list", { name: "Questions" })).getAllByRole(
+        "listitem",
+      );
+      expect(given.map((item) => item.textContent)).toEqual([
+        `${DATABASE.question}Postgres (Recommended)`,
+        `${CHECKS.question}Lint, Tests “The scan weekly.”`,
+      ]);
+      expect(screen.queryByRole("radio")).toBeNull();
+      expect(screen.queryByRole("button", { name: "Send answers" })).toBeNull();
+    });
+
+    // ONE QUESTION THAT TAKES SEVERAL OPTIONS is headed by the pane's own title, and
+    // its answer reads as a choice's does.
+    //
+    // Mutation: draw the question over its boxes again, or say "1 of 1 questions".
+    test("that takes several options is ticked and sent, its question said once", async () => {
+      const run = parkedRun({ question: CHECKS.question, questions: [CHECKS] });
+      actAnswers = {
+        answer_executor: { outcome: "pending", receipt: { launch_id: "q1", answer_id: "a1" } },
+      };
+      location.hash = "#/inbox/run/turn-7";
+      mount({
+        answers: {
+          decisions: decisionsOf(run),
+          executors: () =>
+            Promise.resolve({
+              runs: [
+                posted.some((p) => p.tool === "answer_executor")
+                  ? { ...run.run, status: "resumed", question_waits: false, answer_ids: ["a1"] }
+                  : run.run,
+              ],
+            }),
+        },
+      });
+      await settle();
+      const legend = pane().querySelector("legend");
+      expect(legend?.textContent).toBe(CHECKS.question);
+      expect(legend?.classList.contains("crewlet-visually-hidden")).toBe(true);
+      held("Send answer", "Choose an answer first.");
+      fireEvent.click(screen.getByRole("checkbox", { name: "Lint" }));
+      fireEvent.click(screen.getByRole("checkbox", { name: "Tests" }));
+      fireEvent.click(screen.getByRole("button", { name: "Send answer" }));
+      await settle();
+      await settle();
+      expect(posted.map((p) => p.args)).toEqual([
+        {
+          turn_id: "turn-7",
+          launch_id: "q1",
+          answers: [{ question: "2", options: ["1", "2"] }],
+        },
+      ]);
+      expect(document.querySelector(".crewlet-reading-pane__outcome")?.textContent).toBe(
+        "Answered Lint, Tests",
+      );
+      expect(screen.queryByRole("list", { name: "Questions" })).toBeNull();
+    });
+
+    // WHAT WAS CHOSEN ANSWERS THE QUESTIONS IT WAS CHOSEN FOR. A run that moved on to
+    // others numbers them and their options alike, so a choice kept by its number
+    // answered a question the reader never read.
+    //
+    // Mutation: keep the form's choices whatever the run asks now, and the new
+    // question has one chosen.
+    test("that moved on to others starts their form with nothing chosen", async () => {
+      const first = parkedRun({ question: "2 questions", questions: [DATABASE, CHECKS] });
+      const now = parkedRun({
+        launch_id: "q2",
+        question: "2 others",
+        questions: [{ ...DATABASE, question: "Which cache should it use?" }, CHECKS],
+      });
+      actAnswers = {
+        answer_executor: {
+          refused: 409,
+          body: { error: "stale_version", tool: "answer_executor" },
+        },
+      };
+      const sent = () => posted.some((p) => p.tool === "answer_executor");
+      location.hash = "#/inbox/run/turn-7";
+      mount({
+        answers: {
+          decisions: () => Promise.resolve(decisionsOf(sent() ? now : first)),
+          executors: () => Promise.resolve({ runs: [sent() ? now.run : first.run] }),
+        },
+      });
+      await settle();
+      fireEvent.click(asked(`1. ${DATABASE.question}`).getAllByRole("radio")[1]!);
+      fireEvent.click(screen.getByRole("button", { name: "Send answers" }));
+      await settle();
+      await settle();
+      expect(posted).toHaveLength(1);
+      const radios = asked("1. Which cache should it use?").getAllByRole("radio");
+      expect(radios.map((r) => (r as HTMLInputElement).checked)).toEqual([false, false, false]);
+      held("Send answers", "Answer a question first.");
+    });
+
     test("that is open reads its context as Markdown and is answered in words by its turn", async () => {
       const run = parkedRun({
         question: "Which retry ceiling should the client use?",
@@ -4442,6 +4634,73 @@ describe("what was answered", () => {
       expect(screen.queryByRole("textbox")).toBeNull();
       expect(screen.queryByText("What happened next")).toBeNull();
       expect(asked.some((a) => a.kind === "work_comments")).toBe(false);
+    });
+
+    // SEVERAL QUESTIONS ARE READ BACK EACH WITH ITS ANSWER, one with none saying so. A
+    // person who answered the lot in one reply left none of them out.
+    //
+    // Mutation: list the answers without their questions, or say "Not answered" beside
+    // each question of a lot answered in words, and a case fails.
+    test("that asked several is read back question by question", async () => {
+      const questions = [
+        {
+          id: "1",
+          question: "Which database?",
+          options: [
+            { id: "1", label: "Postgres" },
+            { id: "2", label: "SQLite" },
+          ],
+          multiple: false,
+          recommended: ["1"],
+        },
+        {
+          id: "2",
+          question: "Which checks?",
+          options: [
+            { id: "1", label: "Lint" },
+            { id: "2", label: "Tests" },
+          ],
+          multiple: true,
+        },
+      ];
+      const several = (body: string, answers?: unknown[]) => {
+        const item = answeredRun({ choice: undefined, body });
+        const run = { ...item.run, question: "2 questions", decision: undefined, questions };
+        return { ...item, run, ...(answers ? { answers } : {}) };
+      };
+      const items = () =>
+        within(screen.getByRole("list", { name: "Questions" }))
+          .getAllByRole("listitem")
+          .map((item) => item.textContent);
+      const outcome = () => document.querySelector(".crewlet-reading-pane__outcome")?.textContent;
+      mount({
+        answers: {
+          answered_decisions: {
+            handle: "jane",
+            items: [several("SQLite", [{ question: "1", options: ["2"] }])],
+          },
+        },
+      });
+      await settle();
+      let row = (await openAnswered()).getByRole("link", { name: /Answered$/ });
+      expect(row.textContent).toContain("You answered SQLite");
+      fireEvent.click(row);
+      await settle();
+      expect(items()).toEqual(["Which database?SQLite", "Which checks?Not answered"]);
+      expect(outcome()).toBe("You answered 1 of 2 questions");
+
+      cleanup();
+      mount({
+        answers: {
+          answered_decisions: { handle: "jane", items: [several("You choose.")] },
+        },
+      });
+      await settle();
+      row = (await openAnswered()).getByRole("link", { name: /Answered$/ });
+      fireEvent.click(row);
+      await settle();
+      expect(items()).toEqual(["Which database?", "Which checks?"]);
+      expect(outcome()).toBe("You replied “You choose.”");
     });
 
     test("answered in words says what was written, and marks no option", async () => {

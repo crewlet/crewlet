@@ -7259,6 +7259,12 @@ a.decision-key:hover,
   padding: 0;
   list-style: none;
 }
+/* AN EXECUTOR'S QUESTIONS, asked and read back: a path among an agent's words
+   breaks, where the kit's section title and box label would run it past a
+   phone's edge. */
+.run-questions {
+  overflow-wrap: anywhere;
+}
 /* THE OPEN ANSWER, the answered line and a refusal take the row's whole
    width under its words. At rest the row layout's wrapper draws nothing of
    its own, so Accept and Change are the row's answers. */

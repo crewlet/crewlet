@@ -19,7 +19,14 @@ import {
 } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import type { ReactElement } from "react";
-import { LayerHost, ToastProvider } from "@crewlethq/ui";
+import {
+  Announcer,
+  LayerHost,
+  ToastProvider,
+  fakeMicrophone,
+  fakeTransport,
+  preloadDictation,
+} from "@crewlethq/ui";
 
 import { Router } from "~/app/router.tsx";
 import { FrameReadings } from "~/app/Shell.tsx";
@@ -42,7 +49,13 @@ import {
   doingLine,
 } from "./Executors.tsx";
 import { runTitle, taskTitle } from "./runStatus.tsx";
-import type { EventRecord, ExecutorEntry, ExecutorRow } from "~/protocol/index.ts";
+import type {
+  EventRecord,
+  ExecutorEntry,
+  ExecutorRow,
+  RunAskedQuestion,
+} from "~/protocol/index.ts";
+import { DICTATION_OPEN } from "~/lib/dictation/source.ts";
 import { notRunningWords } from "./browser/words.ts";
 import { healthFrame } from "~/test/health.ts";
 import { withDerived } from "~/test/org.ts";
@@ -60,8 +73,23 @@ import {
   view,
 } from "~/test/browserStream.ts";
 
+// THE KIT'S OWN MICROPHONE AND TRANSPORT, where a case gives them: the page's dictation is
+// set up for no company here.
+const dictation = vi.hoisted(() => ({ given: {} as object }));
+vi.mock("~/lib/dictation/source.ts", async (actual) => {
+  const real = await actual<typeof import("~/lib/dictation/source.ts")>();
+  return {
+    ...real,
+    useDictationBox: () => {
+      const box = real.useDictationBox();
+      return { ...box, dictation: { ...box.dictation, ...dictation.given } };
+    },
+  };
+});
+
 afterEach(() => {
   cleanup();
+  dictation.given = {};
   vi.useRealTimers();
   vi.unstubAllGlobals();
   location.hash = "";
@@ -850,6 +878,130 @@ test("a parked run's question past the title's cap is clamped, never split", asy
   fireEvent.click(within(dialog).getByRole("button", { name: "Show all" }));
   expect(dialog.querySelector(".crewlet-text--clamp-3")).toBeNull();
   expect(within(dialog).getByRole("button", { name: "Show less" })).toBeTruthy();
+});
+
+/** What a run that asks several at once asks, one of each kind. */
+const TWO_QUESTIONS: RunAskedQuestion[] = [
+  {
+    id: "1",
+    question: "Which database?",
+    options: [
+      { id: "1", label: "Postgres" },
+      { id: "2", label: "SQLite" },
+    ],
+    multiple: false,
+  },
+  {
+    id: "2",
+    question: "Which checks?",
+    options: [
+      { id: "1", label: "Lint" },
+      { id: "2", label: "Tests" },
+    ],
+    multiple: true,
+  },
+];
+
+/** The dialog that answers a run parked on `asking`, open, and what it posts. */
+async function answering(asking: Partial<ExecutorRow>) {
+  const { posted } = mountPage({
+    executors: {
+      runs: [
+        run({
+          status: "awaiting_clarification",
+          question_waits: true,
+          launch_id: "q1",
+          audience_handles: ["jane"],
+          ...asking,
+        }),
+      ],
+    },
+    turn: { turn_id: "turn-1", events: [] },
+  });
+  await settle();
+  fireEvent.click(screen.getByRole("button", { name: "Answer" }));
+  const dialog = await screen.findByRole("dialog");
+  await settle();
+  return { dialog, posted };
+}
+
+// SEVERAL QUESTIONS ARE ONE FORM IN THE DIALOG TOO, sent by its button alone: Enter on
+// one choice sent the form with the rest unanswered.
+//
+// Mutation: answer the first alone, or make the dialog a form Enter submits.
+test("a parked run that asks several questions is answered by one form", async () => {
+  const { dialog, posted } = await answering({
+    question: "2 questions: Database, Checks",
+    questions: TWO_QUESTIONS,
+  });
+  const first = within(dialog).getByRole("group", { name: "1. Which database?" });
+  fireEvent.click(within(first).getAllByRole("radio")[1]!);
+  expect(dialog.querySelector("form")).toBeNull();
+  const second = within(dialog).getByRole("group", { name: "2. Which checks?" });
+  fireEvent.click(within(second).getByRole("checkbox", { name: "Tests" }));
+  fireEvent.click(within(dialog).getByRole("button", { name: "Send answers" }));
+  await settle();
+  expect(posted).toEqual([
+    {
+      tool: "answer_executor",
+      args: {
+        turn_id: "turn-1",
+        launch_id: "q1",
+        answers: [
+          { question: "1", options: ["2"] },
+          { question: "2", options: ["2"] },
+        ],
+      },
+    },
+  ]);
+  expect(screen.queryByRole("dialog")).toBeNull();
+});
+
+// THE SEND STANDS APART FROM ITS FIELD, so it waits while the field takes words down: they
+// join it only once they are accepted.
+//
+// Mutation: send whatever the field is doing, and the answer goes without what was said.
+test.each([
+  {
+    of: "a form of several questions",
+    asking: { question: "2 questions: Database, Checks", questions: TWO_QUESTIONS },
+    open: (dialog: HTMLElement) =>
+      fireEvent.click(within(dialog).getByRole("radio", { name: "Something else" })),
+    send: "Send answers",
+    said: { answers: [{ question: "1", words: "Thirty seconds." }] },
+  },
+])("the send of $of waits for the words its field is taking down", async (c) => {
+  await preloadDictation();
+  dictation.given = {
+    transport: fakeTransport({
+      script: ["Thirty seconds."],
+      pace: 5,
+      loop: false,
+      flushDelay: 5,
+    }),
+    microphone: fakeMicrophone(),
+  };
+  rtlRender(<Announcer label="Announcements" />);
+  const { dialog, posted } = await answering(c.asking);
+  c.open(dialog);
+  fireEvent.change(within(dialog).getByRole("textbox"), { target: { value: "Not this" } });
+  fireEvent.change(within(dialog).getByRole("textbox"), { target: { value: "" } });
+  fireEvent.click(within(dialog).getByRole("button", { name: "Dictate" }));
+  const accept = await within(dialog).findByRole("button", { name: "Accept dictation" });
+  const waiting = () =>
+    within(dialog).queryByRole("button", { name: c.send, description: DICTATION_OPEN });
+  expect(waiting()).toBeTruthy();
+  fireEvent.click(waiting()!);
+  await settle();
+  expect(posted).toEqual([]);
+  await within(dialog).findByText(/Thirty seconds\./);
+  fireEvent.click(accept);
+  await waitFor(() => expect(waiting()).toBeNull());
+  fireEvent.click(within(dialog).getByRole("button", { name: c.send }));
+  await settle();
+  expect(posted).toEqual([
+    { tool: "answer_executor", args: { turn_id: "turn-1", launch_id: "q1", ...c.said } },
+  ]);
 });
 
 // A HELD RUN'S QUESTION IS PUT WHILE IT STILL WORKS (ADR-0213): the board
