@@ -179,7 +179,6 @@ func (e *Engine) seatIssuers(c *Company) []seatIssuer {
 	}
 	return append([]seatIssuer{
 		githubSeatIssuer{issuer: &e.githubIssuer},
-		awsSeatIssuer{issuer: &e.awsIssuer},
 		googleCloudSeatIssuer{engine: e, tokens: &e.googleIssuer},
 	}, e.moduleIssuers(c)...)
 }
@@ -393,7 +392,7 @@ func (e *Engine) seatResolver(
 // copy differs: asked of the box, never remembered. Each token is handed to record
 // BEFORE any file holds it and written nowhere when record refuses, so every
 // capture of the job's sessions is scrubbed of it; the next poll asks again,
-// inside the five minutes an AWS session's renewal leaves. NEVER LOGGED.
+// inside the minutes a credential's renewal leaves. NEVER LOGGED.
 func (e *Engine) refreshRunTokens(
 	ctx context.Context, manager *sandbox.Manager, run sandbox.PendingRun, box sandbox.Sandbox,
 	record sandbox.RecordHanded,

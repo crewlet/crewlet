@@ -22,6 +22,13 @@
 // before it is judged or shown to anybody: to S3 a `%2F` is a slash like any
 // other, so a request that reads under one part of a path may not under two.
 //
+// # A file is known by its digest until its request leaves
+//
+// Whoever is shown a request reads what each file in it is, and what is sent has the bytes
+// of that digest or is not sent ([Unread]). They are read once and held with the rest of the
+// body: a signature is computed over all of it, and a vendor that was busy gets the same
+// again. A node holds no more than [MaxFileBytes] of them at once.
+//
 // # What was sent is never handed back
 //
 // A vendor that quotes a request in its answer would put the company's key in

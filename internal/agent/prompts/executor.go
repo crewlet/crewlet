@@ -327,6 +327,8 @@ func BuildExecutor(seat Seat, in ExecutorInput) Prompt {
 	// Beside it, the other way an exchange with somebody resolves: live, with
 	// colleagues, on the tools the run is offered (not merely holds).
 	b.Heading(KeyMeet, meetSection(in.OfferedTools)...)
+	// And with whoever writes from outside, which goes by other rules than either.
+	b.Heading(KeyEmail, emailSection(in.OfferedTools)...)
 	// How to read fenced text, before any of it. Unconditional and constant
 	// ([provenance.StandingInstruction]): the token lives in the fences, so
 	// these bytes never vary and cost the prompt cache nothing.
@@ -424,3 +426,28 @@ func MeetContractTokens() int { return approxTokens(meetContract()) }
 func meetContract() string {
 	return strings.Join(meetSection([]string{toolname.CallMeet}), "\n")
 }
+
+// KeyEmail is the outline key of what holds for every email an agent writes.
+const KeyEmail = "email"
+
+// emailSection is how email works for an agent, only where the run is offered the tools it
+// names. What one email asks of its agent comes with the email (internal/emailwake), and what
+// the check wants otherwise with the answer of the tool.
+func emailSection(offered []string) []string {
+	if !holdsAll(offered, []string{toolname.SendEmail, toolname.CloseEmail}) {
+		return nil
+	}
+	return []string{"\n## Email", EmailRules}
+}
+
+// EmailRules are the rules that an answer is checked by before it leaves
+// (internal/email/mailcheck), said beforehand, since each round that the check asks for keeps
+// somebody waiting.
+const EmailRules = "People write to your own address. Where an email started the turn, answer with `" + toolname.SendEmail +
+	"`, in plain text, or say with `" + toolname.CloseEmail + "` that it needs no answer: they wait for one of the two. " +
+	"Every answer is checked before it leaves:\n" +
+	"- Promise, price and state only what something you read bears out.\n" +
+	"- No password, no key, nothing about another person, no advertisement, and to anybody outside nothing of the " +
+	"company's plans, figures and talk.\n" +
+	"- A no to a credit, a job or a claim is a person's to decide: hand it on, and write that you did.\n" +
+	"- Crewlet writes above your text that an AI agent of the company sends it."

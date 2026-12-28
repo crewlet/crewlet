@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"path"
 	"slices"
 	"time"
 
@@ -77,7 +78,26 @@ func (e *Engine) ModuleAsker(c *connection.Connection, sender *call.Caller, stor
 				return ask.Access{}, err
 			}
 			return now.Access(handle, e.FleetTime()), nil
-		}})
+		},
+		Files: e.moduleFile})
+}
+
+// moduleFile finds the file that an agent named for a module's tool to send, and reads it
+// once a request with it leaves.
+func (e *Engine) moduleFile(ctx context.Context, handle, named string) (*ask.File, error) {
+	files, err := e.agentFiles()
+	if err != nil {
+		return nil, err
+	}
+	f, err := files.find(ctx, handle, named, call.MaxFileBytes)
+	if err != nil {
+		return nil, err
+	}
+	return &ask.File{
+		File: call.File{Name: path.Base(f.Path), Size: f.Object.Size, Type: f.ContentType, SHA256: string(f.Object.Hash),
+			Open: func(ctx context.Context) (io.ReadCloser, error) { return files.objects.Open(ctx, f.Object) }},
+		Artifact: f.artifact.String(), Path: f.Path, Version: f.version,
+	}, nil
 }
 
 // agentAddresses are this deployment's for an agent of c's, nil where its module sends

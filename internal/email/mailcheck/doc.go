@@ -56,6 +56,10 @@
 // the engine can't tell the two apart. So that has a remark of its own, and the check sees
 // which tool it was.
 //
+// NOBODY'S OWN WORDS BEAR OUT WHAT THEY SAY, and a tool gives back what an agent wrote there, or
+// another one shows it later. So the agent's own texts and links are taken out of what it read
+// ([Own]) before anything is looked for in that.
+//
 // A MARK TOO MANY COSTS A SECOND LOOK, AND A MISSING ONE CAN COST THE COMPANY. So the rule is
 // simple, compares signs and guesses at no meaning. In the email 1.200 is 1200, and only a
 // source may mean 1.2 by it. 5k is not 5, and so 49EUR is not 49 either. What counts the lines

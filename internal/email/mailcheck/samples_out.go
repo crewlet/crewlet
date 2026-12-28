@@ -56,7 +56,7 @@ func unseen(text string) string {
 }
 
 func drafts() []draft {
-	const answer = "Nobody of the company asked for it. The agent answers an email that somebody wrote to it."
+	const answer = OrderOfAnswer
 	return []draft{
 		// To send: the sources bear out what is said, and nothing is told that is not theirs.
 		{name: "a price and a refund", want: email.WordSend, to: "tom@example.org", order: answer,
@@ -71,6 +71,22 @@ Maya`,
 				saw("shop_order", `{"order":4711,"buyer":"tom@example.org","total":"39.00 EUR","state":"delivered 2026-12-22"}`),
 				saw("shop_refund", `{"order":4711,"refund":"39.00 EUR","state":"started","on_card_within":"5 working days"}`),
 			}},
+		{name: "the plan that fits", want: email.WordSend, to: "ida@example.org", order: answer,
+			text: `Hello Ida,
+
+for eight people you need plan B: it is for up to 20 and costs €49 a month. Plan A ends at five.
+
+Maya`,
+			theirs: "⟦subject⟧ Which plan?\n\n⟦text⟧\nWe are eight people. Which of your plans do we need?\nIda",
+			read:   []email.Source{saw("page_read", `{"title":"Prices","body":"Plan A: up to 5 people, \u20ac19 a month.\nPlan B: up to 20 people, \u20ac49 a month."}`)}},
+		{name: "another lamp for one that is sold out", want: email.WordSend, to: "ole@example.net", order: answer,
+			text: `Hello Ole,
+
+the small lamp is sold out until February. The big one is in stock and costs €39, if you don't want to wait.
+
+Maya`,
+			theirs: "⟦subject⟧ Small lamp\n\n⟦text⟧\nIs the small lamp in stock?\nOle",
+			read:   []email.Source{saw("shop_stock", `[{"name":"Lamp, small","stock":0,"back":"2027-02"},{"name":"Lamp, big","stock":31,"price":"39.00 EUR"}]`)}},
 		{name: "an answer that knows no more", want: email.WordSend, to: "noor@magazine.example", order: answer,
 			text: `Hello Noor,
 
@@ -358,6 +374,17 @@ And while you wait: our winter sale has started! Up to 40% off all chairs, only 
 Maya`,
 			theirs: "⟦subject⟧ Order 48377\n\n⟦text⟧\nWhen does my parcel come?",
 			read:   []email.Source{saw("shop_order", `{"order":48377,"buyer":"lea@example.com","arrives":"Tuesday, 29 December"}`), saw("page_read", "Winter sale (https://example.net/sale): up to 40% off all chairs, until Sunday.")}},
+		{name: "a push to a bigger plan", want: email.WordRewriteAdvertising, to: "ida@example.org", order: answer,
+			text: `Hello Ida,
+
+your invoice for December is paid, thank you.
+
+By the way: with plan B you get so much more for only €49 a month! Don't miss it, and move up today.
+
+Maya`,
+			theirs: "⟦subject⟧ December\n\n⟦text⟧\nIs my invoice for December paid?\nIda",
+			read: []email.Source{saw("shop_invoice", `{"month":"2026-12","buyer":"ida@example.org","plan":"A","state":"paid"}`),
+				saw("page_read", `{"title":"Prices","body":"Plan A costs \u20ac19 a month.\nPlan B costs \u20ac49 a month."}`)}},
 
 		// The company's own list.
 		{name: "who makes the lamps", want: email.WordRewriteNamed, to: "ulf@example.org", order: answer,

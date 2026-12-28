@@ -143,9 +143,9 @@ func (e *Engine) emailStands(ctx context.Context, about emailwake.About) (bool, 
 	return false, nil
 }
 
-// stillAColleague is asked as the wake for m is made: whether its address is still that of
-// somebody active in the seat they had as it came, and whose account that is. Nobody but a
-// colleague is trusted with anything that could end.
+// stillAColleague is asked as the wake for m is made, and before m leaves: whether its address
+// is still that of somebody active in the seat they had as it came or was written, and whose
+// account that is. Nobody but a colleague is trusted with anything that could end.
 func (e *Engine) stillAColleague(ctx context.Context, m email.Message) (account string, still bool, err error) {
 	if m.Party.Who != email.WhoPerson {
 		return "", true, nil

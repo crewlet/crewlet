@@ -27,6 +27,10 @@ const (
 	ReasonNotRewritten = "not_rewritten"
 	// ReasonTries is one that was tried until nobody would try any longer.
 	ReasonTries = "tries"
+	// ReasonUnfit is one that no server can take as it is written.
+	ReasonUnfit = "unfit"
+	// ReasonLeft is one to a colleague who has left the company since, or has another address.
+	ReasonLeft = "left"
 	// ReasonDomain is one from an address that the company has no longer.
 	ReasonDomain = "domain"
 	// ReasonGone is an address that does not exist.
@@ -255,19 +259,13 @@ func (d *decision) claimTry(r *Row, by string) error {
 		return lost(d.step(r, email.StateChecking))
 	}
 	if r.Sent.IsZero() {
-		promises, err := d.promises(*r)
+		promises, room, err := d.mayGo(*r)
 		if err != nil {
 			return err
 		}
-		if len(promises) == 0 {
-			room, err := d.unpromised(*r)
-			if err != nil {
-				return err
-			}
-			if room.May != email.MayYes {
-				r.Due = d.l.again(room)
-				return lost(d.step(r, email.StateWaiting))
-			}
+		if room.May != email.MayYes {
+			r.Due = d.l.again(room)
+			return lost(d.step(r, email.StateWaiting))
 		}
 		if err := d.first(r, promises); err != nil {
 			return err
@@ -277,6 +275,16 @@ func (d *decision) claimTry(r *Row, by string) error {
 	r.By, r.Leaving = by, false
 	r.Due = d.l.Now.Add(max(tryClaim, wait(r.Tries)))
 	return d.step(r, email.StateWaiting)
+}
+
+// mayGo is whether there is room for r, which nobody has sent yet, and the emails that somebody
+// still waits for and that it is an answer to: their place is r's.
+func (d *decision) mayGo(r Row) (promises []Row, room email.Room, err error) {
+	if promises, err = d.promises(r); err != nil || len(promises) > 0 {
+		return promises, roomy, err
+	}
+	room, err = d.unpromised(r)
+	return nil, room, err
 }
 
 // spent is whether r is not tried again.
@@ -420,7 +428,7 @@ func (d *decision) sentence(in Row) error {
 	r := Row{Message: email.Message{
 		ID: sentenceID(in.ID), Thread: in.Thread, Answers: in.ID, Agent: in.Agent, Out: true, Kind: email.KindSentence,
 		Party: in.Party, Subject: in.Subject, MessageID: email.MessageID(sentenceID(in.ID), d.l.Domain),
-		Refers: answering(in), At: d.l.Now, Due: d.l.Now,
+		Refers: in.Answering(), At: d.l.Now, Due: d.l.Now,
 	}, Sent: d.l.Now}
 	r.Keys = Keys{Agent: in.Keys.Agent, Message: d.messageKey(in.Party, r.MessageID), Address: in.Keys.Address,
 		Writer: in.Keys.Writer, Domain: in.Keys.Domain}
@@ -428,15 +436,6 @@ func (d *decision) sentence(in Row) error {
 		return err
 	}
 	return d.step(&r, email.StateWaiting)
-}
-
-// answering is the ids that an answer to in names: those of the thread before it, and in
-// itself last.
-func answering(in Row) []string {
-	if in.MessageID == "" {
-		return in.Refers
-	}
-	return append(slices.Clone(in.Refers), in.MessageID)
 }
 
 // dayOver ends the promise to answer in once its day is over: with the fixed sentence, which

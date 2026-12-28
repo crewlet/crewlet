@@ -42,8 +42,6 @@ func (c *Company) SeatAccessConnected(kind string) bool {
 		return in.GitHub != nil
 	case "slack":
 		return in.Slack != nil
-	case "aws":
-		return in.AWS != nil
 	case "google_cloud":
 		return in.GoogleCloud.Started()
 	case "ssh":

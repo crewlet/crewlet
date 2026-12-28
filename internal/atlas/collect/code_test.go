@@ -68,7 +68,7 @@ func TestAForgesRepositoriesAreReadAsAVisitOfTheirOwn(t *testing.T) {
 	}
 	company := &config.Company{Name: "acme"}
 	company.Integrations.GitHub = &config.GitHub{Enabled: true, Provisioning: &config.GitHubProvisioning{Org: "acme"}}
-	company.Integrations.AWS = &config.AWS{Enabled: true, Provisioning: &config.AWSProvisioning{Slug: "acme", HomeRegion: "us-east-2"}}
+	company.Integrations.Jira = &config.Jira{URL: "https://acme.atlassian.net"}
 	host, plain, pass := &fakeHost{}, &fakeSource{}, &fakePass{due: true}
 	clock, held, claims := t0, true, 0
 	worker, err := collect.New(collect.Options{

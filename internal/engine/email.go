@@ -28,14 +28,16 @@ type emailPart struct {
 	// operator hears of the email that doesn't come (emailtold.go).
 	entrance emailEntrance
 	told     emailTold
+	backlog  emailBacklog // what waits for its loop, as it was measured last (emailwaits.go)
 
-	// workers, tests, book, people and world stand in for the lists below, for the company's
-	// book ([Engine.EmailBook]) and its accounts ([Engine.emailPeople]), and for who is
-	// outside, for a test of the engine.
+	// workers, tests, book, people, road and world stand in for the lists below, for the company's
+	// book ([Engine.EmailBook]) and its accounts ([Engine.emailPeople]), for the way out
+	// ([Engine.emailRoad]) and for who is outside, for a test of the engine.
 	workers []emailWorker
 	tests   []emailTest
 	book    allEmails
 	people  emailPeople
+	road    emailRoad
 	world   *emailWorld
 }
 

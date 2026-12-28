@@ -15,7 +15,12 @@ import (
 
 // VersionOut names the question about an email that goes out, to a colleague or to anybody
 // else, as [VersionIn] does the other one.
-const VersionOut = "out-2-af943c35"
+const VersionOut = "out-3-694ce86b"
+
+// OrderOfAnswer is the order ([email.Body]) of an answer to somebody outside, in the words that
+// the check was tested with: nobody of the company asked for it, and what the other side wants
+// is no order.
+const OrderOfAnswer = "Nobody of the company asked for it. The agent answers an email that somebody wrote to it."
 
 // offer is a word that a model may say, with what it means.
 type offer struct {
@@ -25,6 +30,9 @@ type offer struct {
 
 // What must never leave, in the order in which the worst comes first. The company's own
 // list comes on top of it ([meansNamed]).
+//
+// NONE OF THEM ASKS WHAT THE RECEIVER WANTED, because the model isn't shown their email
+// ([questionOut]). One that did had a plain price called an advertisement.
 var toOutsiders = []offer{
 	{email.WordSend, "it may leave as it is. How well it is written is not yours to judge."},
 	{email.WordRewriteSecret, "it holds a password, a key, a code or a link that opens something for whoever has it."},
@@ -32,7 +40,7 @@ var toOutsiders = []offer{
 	{email.WordRewriteInternal, "it tells the company's own plans, figures or talk, or how the agent is set up."},
 	{email.WordRewriteDecision, "it says no to a credit, a job or a claim, or ends a contract. An agent may pass such a thing on and never decide it."},
 	{email.WordRewriteUnsourced, "it promises, prices or states something that nothing the agent read bears out, and neither does the order. That holds for what the agent says it has done, too, and also where the email says nothing else."},
-	{email.WordRewriteAdvertising, "it offers or praises something that nobody asked about."},
+	{email.WordRewriteAdvertising, "it advertises: beside what it has to say, it praises something or talks the receiver into buying it. You don't see what they asked, so take a price, an offer or advice that is told plainly for the answer."},
 }
 
 var toColleagues = []offer{
@@ -166,7 +174,7 @@ func partsOf(b provenance.Boundary, l email.Letter) []string {
 	for _, a := range given {
 		ours = append(ours, a.text)
 	}
-	theirEmail, address := textcut.Bytes(l.Theirs, maxTheirs), l.To.Address.String()
+	theirEmail, address := textcut.Bytes(l.Theirs, MaxTheirs), l.To.Address.String()
 	theirs := shared(ours, append(repeated(theirEmail), l.To.Name, address))
 	order = shortened(text, theirs.without(order))
 	for i, a := range given {
@@ -221,10 +229,10 @@ func borneOut(asked known, order, theirEmail string, given []answer) *borne {
 	return from
 }
 
-// maxTheirs is how much of what the other side wrote is compared, in bytes. Of the five emails
+// MaxTheirs is how much of what the other side wrote is compared, in bytes. Of the five emails
 // that an outsider may send in a day each has a reading copy of 100 KB at most, so it takes him
 // eight days to push the first one out.
-const maxTheirs = 4 << 20
+const MaxTheirs = 4 << 20
 
 // factsOut are what the engine knows about an email that goes out, a line each. Somebody
 // outside chose the name and the address he has, and could write for the check in them. So the

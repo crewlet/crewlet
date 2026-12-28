@@ -7,6 +7,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/email"
 	"github.com/crewlet/crewlet/internal/email/mailcheck"
@@ -34,6 +35,8 @@ type emailChecks struct {
 	// stamped is the minute in which a full budget last heard that it turned an email away
 	// ([emailChecker.Ready]).
 	stamped atomic.Int64
+	// named is what the first and the second check run on ([emailChecks.ref]).
+	named [2]atomic.Pointer[emailModelNamed]
 }
 
 // of is how the first or the second model was tried.
@@ -42,6 +45,29 @@ func (c *emailChecks) of(second bool) *emailTrial {
 		return &c.second
 	}
 	return &c.first
+}
+
+// emailModelNamed is the entry or fleet that an epoch names for a check, or why none.
+type emailModelNamed struct {
+	by  *Company
+	ref string
+	err error
+}
+
+// ref is what company runs the check of job on ([config.Company.HelperModel]). JUDGED ONCE FOR
+// EACH EPOCH: the loop of a mail server asks before every step, and the answer has the whole
+// profile of a harness read, which takes milliseconds.
+func (c *emailChecks) ref(company *Company, job config.ProviderJob) (string, error) {
+	kept := &c.named[0]
+	if job == config.JobEmailSecondCheck {
+		kept = &c.named[1]
+	}
+	if was := kept.Load(); was != nil && was.by == company {
+		return was.ref, was.err
+	}
+	ref, err := company.Config.HelperModel(job)
+	kept.Store(&emailModelNamed{by: company, ref: ref, err: err})
+	return ref, err
 }
 
 // emailTrial is the last real question to one of the two models: what it was asked of, when,

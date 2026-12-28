@@ -70,7 +70,6 @@ export const DIRECTORY: Group[] = [
     key: "cloud",
     label: "Cloud and Infrastructure",
     lines: [
-      { kind: "app", key: "aws" },
       { kind: "google", key: "google" },
       { kind: "app", key: "google_cloud" },
       { kind: "app", key: "ssh" },

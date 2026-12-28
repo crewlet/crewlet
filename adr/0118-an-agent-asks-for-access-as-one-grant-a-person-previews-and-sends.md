@@ -16,6 +16,7 @@
   - `internal/advisor.TestTheAccessCatalogueIsWhatASeatCanHold`
   - `internal/advisor.TestAGrantHoldsAtItsLevelAndBringsWhatItNeeds`
   - `internal/github.TestEveryNeedIsAPermissionASeatCanHold`
+  - `internal/seataccess.TestWhatAPermissionNeedsIsFollowedToItsEnd`
   - `internal/agent/builtin.TestRequestAccessOffersWhatASeatCanHoldAndWhereItIsSet`
   - `internal/agent/builtin.TestChoosingARequestsGrantSavesItBeforeTheAnswer`
   - `internal/agent/builtin.TestARequestsGrantIsChosenOnlyAtTheAccessWritesProof`
@@ -24,6 +25,7 @@
   - `internal/engine.TestARequestsGrantIsSavedThroughTheInstalledSaver`
   - `internal/assistant/catalog.TestAGrantRequestsAnswerIsDrawnInTheEnginesWords`
   - `internal/api.TestAnAgentsWordsNeverApproveItsGrant`
+  - `internal/agent/builtin.TestAModulesPermissionIsAskedForAsOneGrant`
 - **Tag-status:** unreleased
 
 ## The decision
@@ -34,20 +36,20 @@ closed catalogue, and the grant is made only by a person who previewed it.**
 - **The catalogue is the engine's, derived from what a seat can hold.** Each
   grant is a key with what it lets an agent do and the fields of the agent's
   own role entity that grant it: `grant-health`, and one key per level of
-  every permission a seat's GitHub App may hold (`github.SeatPermissions`),
-  `grant-github-<permission>-<read|write>`, never a permission the seat
-  catalogue denies. The keys are derived from that catalogue rather than
-  listed, so every GitHub permission the Agents tab offers an agent can ask
-  for, and a permission added there is askable the same day. An agent cannot
-  ask for anything the catalogue does not name, for a grant it holds (the
+  every permission an integration gives its agents one by one
+  (`seataccess.LaneSpec.Permissions`: GitHub's, or a connected module's),
+  `grant-<integration>-<permission>-<read|write>`. The keys are derived from
+  that catalogue rather than listed, so every permission the Agents tab offers
+  an agent can ask for, and a permission added there is askable the same day.
+  An agent names it as `integration`, `permission` and `level`, and cannot ask
+  for anything the catalogue does not name, for a grant it holds (the
   permission at that level or higher), or for one it has nothing to add to
-  (no GitHub App).
-- **A level carries what it needs.** Where GitHub makes one permission's
-  level useless without another (`github.Needs`: Workflows at Read and write
-  needs Contents at Read and write, since a workflow change is a push), the
-  grant merges both and says so, so a granted request is one the document
-  admits. The rule lives in one place, which the document's validator reads
-  too.
+  (an integration it is off at).
+- **A level carries what it needs.** Where one permission does nothing without
+  another (`seataccess.PermissionSpec.Needs`: at GitHub, Workflows at Read and
+  write needs Contents at Read and write, since a workflow change is a push),
+  the grant merges what the agent lacks of both and says so, so a granted
+  request is one the document admits.
 - **An integration's levels are not in the catalogue.** A level at Jira,
   Datadog, AWS or any other vendor is a role that replaces the agent's role
   there, not one more permission beside it. Administering is not the reason:
@@ -75,7 +77,7 @@ closed catalogue, and the grant is made only by a person who previewed it.**
   question answered.** The dashboard draws the change from the entity route's
   dry run (ADR-0115), sends it from the person's session under the entity's
   own tag, and answers the question with the grant once the write is saved.
-  A GitHub grant is its one permission merged into the entity as the preview
+  A permission's grant is that one permission merged into the entity as the preview
   read it (with the permission its level needs, where it needs one), so no
   other field is rewritten. The engine accepts an answer
   choosing the grant only once the fleet's active revision gives the agent
@@ -180,7 +182,7 @@ before the answer.
 
 ## What this does not decide
 
-Grants beyond the catalogue (a grant that is not a GitHub permission is added
-as a key with its fields and its words), who in a company should approve access (the agent names a person; the write is
+Grants beyond the catalogue (one that is no permission of an integration is
+added as a key with its fields and its words), who in a company should approve access (the agent names a person; the write is
 refused to anyone the configuration surface refuses), and how the agent learns
 the grant landed (ADR-0104 tells it on its next turn).

@@ -118,7 +118,11 @@ type Drawn struct {
 
 	// Header is what the definition or its program writes itself, by name.
 	Header map[string]string
-	Body   string
+
+	// Body has each of the Files in words, where its bytes go. That one of them is there,
+	// and not only words like those, is for Files to say.
+	Body  string
+	Files []Placed `json:",omitempty"`
 }
 
 // Draw fills r as [Caller.Send] does, and sends nothing.

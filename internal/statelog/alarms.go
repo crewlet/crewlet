@@ -126,6 +126,12 @@ const (
 	// that came meanwhile come again within half an hour.
 	EmailNotTakenAlarm = 5 * time.Minute
 
+	// EmailLateAlarm is for how long an email may wait for a step that a mail
+	// server could take before an operator is told: [DeferralGrace], which a
+	// restart or a model's short limit is over within. Whoever wrote is promised
+	// a word within a day, and most of that is left then.
+	EmailLateAlarm = DeferralGrace
+
 	// HarnessMemoryAlarmFraction is how much of either bound on the harness
 	// memory that waits may be used before an operator is told. Past the bound a
 	// run's memory is dropped, and a seat uses up the fifth left over in about
@@ -354,6 +360,7 @@ const (
 	KindEmailSpaceNearLimit       Kind = "email_space_near_limit"
 	KindEmailNotTaken             Kind = "email_not_taken"
 	KindEmailLockOpen             Kind = "email_lock_open"
+	KindEmailNotSent              Kind = "email_not_sent"
 	KindHarnessMemoryHeldUp       Kind = "harness_memory_held_up"
 	KindObjectiveBurn             Kind = "objective_burn"
 	KindClockSkew                 Kind = "clock_skew"
@@ -675,6 +682,18 @@ type Reading struct {
 	EmailShutWhy   string
 	EmailHiddenFor time.Duration
 	EmailHidden    int
+
+	// EmailHeldBack is why this mail server sends none of the agents' emails
+	// though it takes what comes in, in whole sentences, and empty where it
+	// sends. EmailLateStep is the step that an email has waited longest for of
+	// those that this server could take: "agents", "checks" or "deliveries".
+	// EmailLateFor is how long, EmailLateCount how many wait for that step and
+	// EmailLateWhy what keeps the server from it, empty where it knows nothing.
+	// All of them are zero on a node that is no mail server at work.
+	EmailHeldBack               string
+	EmailLateStep, EmailLateWhy string
+	EmailLateFor                time.Duration
+	EmailLateCount              int
 
 	// HarnessMemoryWaits is how many captures of harness memory wait for a node
 	// to apply them, HarnessMemoryBytes what they store, HarnessMemoryMaxBytes
@@ -2109,6 +2128,35 @@ var table = []rule{
 			"another one. It tries again every minute, and takes email again once the lock holds. The walls " +
 			"are Linux's own (Landlock and seccomp), so something that this machine's kernel or its provider " +
 			"changed is the first place to look (see docs/concepts/email.md).",
+	},
+	{
+		kind:  KindEmailNotSent,
+		title: "Agents' emails are held up",
+		person: "Emails to and from your agents are waiting, so people get no answer. " +
+			"Clear what the details name as being in the way.",
+		fires: func(r Reading) (string, bool) {
+			if r.EmailHeldBack != "" {
+				return "this mail server sends none of the agents' emails. " + r.EmailHeldBack, true
+			}
+			step, why := "to be sent", r.EmailLateWhy
+			switch r.EmailLateStep {
+			case "agents":
+				step = "to be handed to their agents"
+			case "checks":
+				step = "for the check that lets them leave"
+			}
+			if why == "" {
+				why = "Nothing failed here in the last minute, so there is more to do than this server gets done."
+			}
+			return fmt.Sprintf("%d email(s) of the company wait %s, the first of them for %s. %s",
+				r.EmailLateCount, step, spoken(r.EmailLateFor), why), r.EmailLateFor > EmailLateAlarm
+		},
+		remedy: "Nothing is lost meanwhile: what waits goes on by itself once what is named is mended, and " +
+			"whoever has no answer a day after they wrote gets a fixed sentence. A server whose address or DNS " +
+			"entries don't fit sends nothing, and the company's other mail servers go on: `crewlet email " +
+			"status` says what each test found and what to do. A checking model that can't be asked holds up " +
+			"every email that an agent wrote: `crewlet llm doctor` tries it, and `email.checks.model` names " +
+			"another one. For anything else the log has `email_worker_failing` (see docs/concepts/email.md).",
 	},
 	{
 		// A day old, either bound at four fifths (a seat's own is what one seat

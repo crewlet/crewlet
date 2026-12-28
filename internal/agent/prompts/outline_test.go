@@ -34,7 +34,7 @@ func outlineCorpus() []outlined {
 			keys: []string{
 				"identity", "company_context", "background", "responsibilities",
 				"behavioral_guidelines", "unit", "policies", KeyAccess, "team", "human_colleagues",
-				"your_turn", "escalation", KeyMeet, KeyUntrustedText, KeyYourMemory,
+				"your_turn", "escalation", KeyMeet, KeyEmail, KeyUntrustedText, KeyYourMemory,
 				KeyThreadContext, KeyOpenAsks, KeySystems,
 				KeyCode,
 			},

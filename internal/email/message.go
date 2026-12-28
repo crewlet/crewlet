@@ -315,7 +315,8 @@ func (m May) Valid() bool { return slices.Contains(Mays, m) }
 // Room is whether one more email fits into every limit.
 type Room struct {
 	May May
-	// Limit names the limit that says otherwise, and Until when it opens again.
+	// Limit names the limit that says otherwise, and Until when it opens again, which is zero
+	// where nobody knows.
 	Limit string
 	Until time.Time
 }
@@ -323,9 +324,9 @@ type Room struct {
 // Standing is how an email stands with the book of all emails (internal/email/book).
 type Standing struct {
 	ID uuid.UUID
-	// State is empty for an email that is not in it.
+	// State is empty for an email that is not in it, and Reason is [Message.Reason].
 	State  State
-	Reason string
+	Reason string `untrusted:"name"`
 	Word   Word
 	// Rest is until when no model is asked about it again, because they gave no word.
 	Rest time.Time
@@ -341,8 +342,10 @@ type Message struct {
 	// email it is an answer to.
 	ID, Thread, Answers uuid.UUID
 	// Agent is the handle of the agent it is to or from.
-	Agent  string
-	Reason string
+	Agent string
+	// Reason is why it stands as it does, one of the book's own words for that. Of an email
+	// that did not arrive it is the answer of the other side's mail server.
+	Reason string `untrusted:"name"`
 	Out    bool
 	Kind   Kind
 	State  State
@@ -367,6 +370,15 @@ type Message struct {
 	// Late is one whose AnswerBy has passed, by the clock of the book. What is to be done
 	// for it is the fixed sentence, and no longer a wake.
 	Late bool
+}
+
+// Answering are the Message-IDs that an answer to m names: those of the thread before it, and
+// m's own last, where it has one.
+func (m Message) Answering() []string {
+	if m.MessageID == "" {
+		return m.Refers
+	}
+	return append(slices.Clone(m.Refers), m.MessageID)
 }
 
 // Source is something an agent read before it wrote an email.
@@ -409,10 +421,12 @@ type Draft struct {
 	// Given are the emails that woke its run. Its agent has them, also where the book has not
 	// heard of that yet.
 	Given []uuid.UUID
-	// Another says that it is meant as one more, though an answer stands there.
-	Another bool
-	Agent   string
-	Subject string
+	// Another says that it is meant as one more, though an answer stands there. Again says that
+	// the same words rest on something that they didn't rest on before: where their check wanted
+	// other ones, it is to be asked about them once more.
+	Another, Again bool
+	Agent          string
+	Subject        string
 	// To is whom it goes to where it answers nobody.
 	To   Party
 	Body Body
@@ -467,9 +481,10 @@ type Begun struct {
 
 // Outcome is how a step of an email ended.
 type Outcome struct {
-	State  State
-	Word   Word
-	Reason string
+	State State
+	Word  Word
+	// Reason is [Message.Reason].
+	Reason string `untrusted:"name"`
 	// Silent is a model that works and gave no word.
 	Silent bool
 	// Unsure is a delivery that ended after its last bytes and before its answer.

@@ -2840,6 +2840,7 @@ describe("the pane", () => {
           moved: false,
           other_open_asks: 0,
           sends: [],
+          files: [],
         },
       });
       uninstall = setStepUpConfirmer(async () => true);

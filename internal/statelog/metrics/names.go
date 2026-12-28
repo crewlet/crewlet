@@ -100,6 +100,8 @@ const (
 	EmailDoorOpen                    = "crewlet.email.door.open"
 	EmailMessages                    = "crewlet.email.messages"
 	EmailStepDuration                = "crewlet.email.step.duration"
+	EmailTries                       = "crewlet.email.tries"
+	EmailWaiting                     = "crewlet.email.waiting"
 	EmailWorkerDuration              = "crewlet.email.worker.duration"
 	EmailWorkerRuns                  = "crewlet.email.worker.runs"
 	HistoryAnswers                   = "crewlet.history.answers"
