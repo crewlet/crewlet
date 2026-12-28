@@ -71,8 +71,8 @@ func Besides(given, stored []email.Source) (passages []email.Source, more int) {
 	return passages, more
 }
 
-// HasMore is whether something among given was not read yet when stored was put together: it
-// has nothing of more of them than it says it left out.
+// HasMore is whether something among given was not read yet when stored was put together. That
+// holds nothing of some texts, and says how many: where more of given are not in it, one is new.
 func HasMore(given, stored []email.Source) bool {
 	stored, unread := counted(stored)
 	for _, s := range given {
