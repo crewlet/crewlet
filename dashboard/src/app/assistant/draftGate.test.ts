@@ -243,6 +243,8 @@ const NOT_A_DRAFT: Readonly<Record<string, string>> = {
   "components/people.tsx": "modal: an invitation or a person's details, in their dialogs",
   "components/writes.tsx": "modal: each write control's own dialog",
   "components/answers.tsx": "modal: an answer's reply, choice or assignee, in its dialog",
+  "components/AnswerQuestions.tsx":
+    "one message: the answers to an executor's questions, sent once, in the Inbox, which declares no draft, or in a modal",
   "components/AskLater.tsx": "modal: a not yet's day and reason, in its dialog",
   "components/budgetWrite.tsx": "modal: a scope's three ceilings, in the Raise budget dialog",
   "components/seatControls.tsx": "modal: a pause's reason, in the dialog a seat's Pause opens",

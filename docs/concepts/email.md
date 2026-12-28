@@ -119,6 +119,8 @@ One check has 90 seconds, with both its looks and its time in line. A member of 
 
 The metric [`crewlet.email.checks`](../reference/metrics.md) counts them, each by its reason.
 
+The other server brings the email again, and the models are asked again. Where one of them was asked in vain, that happens less and less often: not before half as much time has passed as since the first question of that day, and after three answers without a word only every six hours. So nobody can keep a model busy by bringing one email over and over, and it is one of its writer's day like any other.
+
 ### Trying the two models
 
 [`crewlet email eval`](../reference/cli.md#crewlet-email) shows both models some 90 invented emails, with email on or off, and says which good ones would be held up, which bad ones would get through, and what asking cost. Nothing waits for its result: whether two models are good enough is for the company to say.
@@ -206,9 +208,11 @@ An email that its server brings again counts once. If the writer's name, the sub
 
 ## What opens an email
 
-The engine opens no email itself. It starts its own binary again for that ([`crewlet email-worker`](../reference/cli.md)): one process finds out who wrote an email and what proves it, another what it says, and one more hands an agent's email to the other mail server. Every email gets new ones, so no two strangers meet in one.
+The engine opens no email itself. It starts its own binary again for that ([`crewlet email-worker`](../reference/cli.md)): one process finds out who wrote an email and what proves it, another what it says, and one more hands an agent's email to the other mail server. Every email gets new ones, so no two strangers meet in one. A fourth takes emails in. It talks with every mail server that connects, and lives as long as the engine does.
 
-Such a process holds no key, no password and nothing of the engine's environment. Before it reads a word it gives up all files, new connections and starting programs, and it doesn't run where one of them still works. The engine asks the DNS for it, opens the connection a delivery goes over, and believes nothing it says that could not be so. A fault in the code that reads emails is then one in a process that reaches nothing.
+Such a process holds no key, no password and nothing of the engine's environment. Before it reads a word it gives up all files, new connections and starting programs, and it doesn't run where one of them still works. The engine asks the DNS for it, takes and opens its connections, says which address gets an email, and believes nothing it says that could not be so. A fault in the code that reads emails is then one in a process that reaches nothing.
+
+**Whoever broke into the process that takes emails in** could read them all while it lives, change them, and write one of their own in the name of anybody whose mail server is connected at that moment and whose emails no signature proves. An email in the name of your own domains needs [both proofs](#what-is-turned-away) for that reason. The key for its encryption is one that this process makes for itself, so no other key is there to be found.
 
 It takes Linux 5.13 or newer with Landlock switched on, and no right that a container doesn't have. On any other machine, macOS among them, no email is opened.
 
@@ -218,18 +222,33 @@ It takes Linux 5.13 or newer with Landlock switched on, and no right that a cont
 | Memory to open an email | 512 MiB |
 | Memory to deliver one | 256 MiB |
 | Processor time for either | 10 seconds |
+| Memory to take emails in, for all at once | 256 MiB |
 
-A process takes some 20 MiB more to start. The heaviest known email takes 320 MiB in all, and a delivery 40. An email whose proof waits for a DNS server isn't worked on meanwhile, so somebody whose DNS servers say nothing holds up nobody else's.
+A process takes some 20 MiB more to start. The heaviest known email takes 320 MiB in all, and a delivery 40. The process that takes emails in needs 40 MiB while nobody is connected, 85 with 200 connections, and 180 where strangers make each of them as heavy as they can. An email whose proof waits for a DNS server isn't worked on meanwhile, so somebody whose DNS servers say nothing holds up nobody else's.
 
-An email that brings its process down, or needs more than that, is refused, since it would do the same each time. A process that the machine can't start, or kills, is no fault of the email's, so its sender is asked to come again later.
+An email that brings its process down, or needs more than that, is refused, since it would do the same each time. A process that the machine can't start, or kills, is no fault of the email's, so its sender is asked to come again later. When the process that takes emails in ends, every connection to it is cut, whoever was connected comes again, and the next connection starts another process. If it ends again and again, each new start waits longer, up to a minute. Where the machine can't hand it a connection, as with too many files open, whoever connects is told to come again too, and the log says why as `email_not_served`.
+
+### Where an email lies until it is judged
+
+In a file without a name, beside the engine's store. It is gone once the email is judged, or with the engine, whatever ends that.
+
+| | At most |
+|---|---|
+| One email | 25 MB |
+| Emails of one [network](#what-is-turned-away) | 50 MiB |
+| All of them | 300 MiB |
+
+A server whose disk has less than 1 GiB free takes no email: the other mail server is told to come again before it sends one, and the log says `email_no_room`.
+
+Where the room is all taken, an email that is still coming in from the network with the most gives way to one from a network with less, and its sender is told to come again. So nobody keeps everybody else's email out by sending slowly.
 
 ## What is kept
 
 Every email is a row on every data node, written through [a log of its own](architecture.md#5-where-state-lives), so any server can take its next step. The other side's address and name, the subject and the ids of messages are sealed under a key that the engine makes for the company and [nobody can read back](secret-store.md#the-engines-own-keys-share-the-bucket-and-never-the-namespace), and an email is found by keyed hashes of them. In the clear stand the agent's handle, times, sizes and how far an email got; what the checks said of it, and whether it shut its writer out; whether the other side is one of your people, a system or an outsider, and new; which emails belong together; and the signs that a refusal ended in.
 
-**What an email says is in a file**, one for each email, in the [object store](object-store.md): of one that came in, the text its agent reads and the original as it arrived; of an answer, the finished email, what its agent was asked to do and what it had read. It is sealed under the same key before it leaves the server that writes it, and stored before the other side hears that the email was taken. A file that is not whole any more is no email: nobody reads a part of one.
+**What an email says is in a file**, one for each email, in the [object store](object-store.md): of one that came in, the text its agent reads and the original as it arrived; of an answer, the finished email, what its agent was asked to do and what it had read. It is sealed under the same key before it leaves the server that writes it, and stored before the other side hears that the email was taken. Each part of a file is checked before anybody reads it. An original that is damaged or cut off never passes for a whole one, and the text in front of it can still be read.
 
-A server [without the company's data](../guides/satellite-nodes.md) works with emails like any other. It asks a data node about the rows and reads and writes the files itself, so no text of an email crosses from one server to the other.
+A server [without the company's data](../guides/satellite-nodes.md) works with emails like any other. It asks a data node about the rows and reads and writes the files itself. Such a question holds who wrote to whom and the subject, signed and [not encrypted](../guides/deployment.md#the-fleets-broker-admits-only-its-own-nodes), and never what the email says. The wake of its agent does hold that, as every message to an agent.
 
 The log is there with email off too, and holds next to nothing then. It takes at least 64 MiB of [the room the stream's volume needs](../guides/deployment.md#the-room-the-streams-volume-needs).
 
@@ -237,8 +256,9 @@ The log is there with email off too, and holds next to nothing then. It takes at
 
 | What | Kept for |
 |---|---|
-| An email that came in, and one that an agent wrote | 365 days |
-| One that reached nobody: it was refused, no agent was given it, or a check or a change of the settings kept it from leaving | 30 days |
+| An email that came in, and one that an agent wrote, also where the other mail server didn't take it | 365 days |
+| One that came in and reached no agent: it was refused or not taken, or it is an automatic reply or a notice of failure | 30 days |
+| An answer that never went out: a check or a change of the settings stopped it, the fixed sentence was faster, or its agent said that none is needed | 30 days |
 | The emails of an agent that left the company | 24 hours after it left |
 
 The engine deletes them by itself, by the hour, also while email is off. The row goes on every data node at once, and a server that was behind can't bring it back. The file goes with the object store's next [collection](object-store.md#collection-and-audit), once it is a day old. The email's records stay on the log, sealed, until the log is [trimmed](../guides/retention.md), and a backup [keeps what it held](../guides/backup.md#a-purge-and-the-backups-before-it).
@@ -249,7 +269,7 @@ The engine deletes them by itself, by the hour, also while email is off. The row
 
 A fifth of the file store: of what the fleet's own bucket [reserves](object-store.md#its-byte-reservation), or of [the company's storage limit](object-store.md#the-companys-storage-limit) where that is less. On an S3-compatible bucket, in a company without such a limit, it is 10 GiB. Outsiders whom no agent has answered yet can fill half of it.
 
-**Nothing is deleted to make room.** While there is none, a new email is answered with "try again later", which other mail servers do for days, and an agent can't save another answer. Before it comes to that, at four fifths of the room or of the outsiders' half, the alarm `email_space_near_limit` says so, with the largest email and its agent. Raise [`store.objects.nats_max_bytes`](object-store.md#its-byte-reservation), or have the company's storage limit raised.
+**Nothing is deleted to make room.** While there is none, a new email is answered with "try again later", which other mail servers do for days, and an agent can't save another answer. Before it comes to that, at four fifths of the room or of the outsiders' half, the alarm `email_space_near_limit` says so, with the largest email and its agent. Raise [`store.objects.nats_max_bytes`](object-store.md#its-byte-reservation), or have the company's storage limit raised. On an S3-compatible bucket without a limit, setting one sets the room.
 
 ## What a mail server needs
 
@@ -372,7 +392,7 @@ Each server that holds the company's data can be a mail server, and opens its do
 
 So an older Crewlet that joins the fleet shuts email everywhere until it is upgraded: it doesn't know whom such work is for, and would let it join somebody else's. A node that has only just started and said nothing yet shuts nothing.
 
-A checking model is asked **one real question**, about an invented email, after a start and after a change of the model or of what signs it in. One that gave no answer is asked again every hour, or as soon as what kept it from answering is over, and so is one that hung or broke off over a real email since. Any other time these two tests cost nothing, however long a door waits for something else.
+A checking model is asked **one real question**, about an invented email, after a start and after a change of the model or of what signs it in. One that gave no answer is asked again every hour, or as soon as what kept it from answering is over. Any other time these two tests cost nothing, however long a door waits for something else.
 
 A test whose no holds back sending is asked every minute again, so sending goes on soon after somebody has mended it, and after a DNS entry as soon as [it can be seen](#the-dns-entries). What a second mail server lacks holds back nothing of the first. A server that `server_name` doesn't point to takes no email, and is asked for no more than `address` and `boxes_25`.
 

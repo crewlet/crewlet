@@ -265,6 +265,41 @@ func TestATripThatIsRefusedLeavesWhatStood(t *testing.T) {
 	}
 }
 
+// A TRIP MAY FIND WHAT IS THE COMPANY'S TOO, such as who owns the account there. That is
+// sealed as the company's, and it isn't what the agent signs in with. A refusal takes it back
+// as it does the agent's.
+func TestATripKeepsTheCompanysApartFromTheAgents(t *testing.T) {
+	t.Parallel()
+	for name, refused := range map[string]*ask.Refused{"done": nil, "refused": {Said: "That is another company's robot"}} {
+		w := newApprovals(t)
+		const check = "  check: {by: program}\n"
+		if strings.Count(w.definition, check) != 1 {
+			t.Fatalf("the definition has %q %d times", check, strings.Count(w.definition, check))
+		}
+		w.definition = strings.Replace(w.definition, check, check+"  keeps:\n    token: {label: Owner's token, secret: true, by: program}\n", 1)
+		w.robots = append(w.robots, &robot{ID: "rob-7", For: "ada"})
+		w.program["trip_back"] = func(ctx context.Context, q asktest.Question) (any, error) {
+			got, err := q.Post(ctx, "https://api.robots.example.com/v1/robots/rob-7/tokens", "company", map[string]any{},
+				map[string]string{"company.token": "token"})
+			if err == nil && got.Unkept != "" {
+				err = errors.New("it was not kept: " + got.Unkept)
+			}
+			return &ask.TripBackAnswer{Refused: refused}, err
+		}
+		landed, err := w.back("create", nil)
+		if _, no := seataccess.RefusalOf(err); no != (refused != nil) || err != nil && !no || landed != (connection.Landed{}) {
+			t.Errorf("%s: the trip ends with %+v and %v", name, landed, err)
+		}
+		want := map[string]string{"done": "secret-of-tok-1"}[name]
+		if held, _ := w.sealed.Held("MODULE_DESK__TOKEN"); held != want {
+			t.Errorf("%s: the company's is sealed as %q, want %q", name, held, want)
+		}
+		if held, there := w.sealed.Held(robotToken); there {
+			t.Errorf("%s: the agent's is sealed as %q", name, held)
+		}
+	}
+}
+
 // flushes is the store where the engine reads anew only what a flush ends. read is ada's
 // token at each.
 type flushes struct {

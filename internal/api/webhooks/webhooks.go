@@ -153,10 +153,10 @@ type Options struct {
 	// cannot answer fails open; see [Receiver.claim].
 	Claims coord.Claims
 
-	// Deliveries is the fleet's long memory of the GitHub and GitLab
-	// deliveries it took, by the vendor's id ([redeliver.DeliveryKey]): a
-	// redelivery keeps its id for days, far past a claim. Nil keeps the
-	// claim alone (ADR-0193).
+	// Deliveries is the fleet's long memory of the deliveries it took of a
+	// vendor that is asked to send one again, by the vendor's id
+	// ([redeliver.DeliveryKey]): a redelivery keeps its id for days, far past
+	// a claim. Nil keeps the claim alone (ADR-0193).
 	Deliveries DeliveryMemory
 
 	// Configured reports whether a company revision is active here. An
@@ -289,7 +289,6 @@ func (r *Receiver) Routes(mux httpjson.Router) {
 	// The seat form, for an app belonging to one agent. Same handler:
 	// what differs is only whether the path names a seat.
 	handle("POST /webhooks/github/{handle}", r.github)
-	handle("POST /webhooks/gitlab", r.gitlab)
 	handle("POST /webhooks/jira", r.jira)
 	handle("POST /webhooks/confluence", r.confluence)
 	// The Cloud form, one path per event. Registered after the bare one
@@ -329,8 +328,7 @@ func (r *Receiver) Routes(mux httpjson.Router) {
 // one function.
 //
 // usable is what a scheme needs OF ITS OWN CONFIGURED SECRET, so it cannot be
-// forgotten per route. Nil for the signing schemes: an HMAC key's shape is
-// refused where it is written (see [whsec]). For the two providers that CANNOT
+// forgotten per route. Nil for the signing schemes. For the two providers that CANNOT
 // SIGN it is the whole of the security: a guessable shared token authenticates
 // nothing, and a ${VAR} pointing at a weak one is refused as a weak literal is.
 type scheme struct {
@@ -691,31 +689,23 @@ func providerKey(d delivery) string {
 
 // --- request plumbing ------------------------------------------------------
 
-// sensitiveHeaders are redacted before a delivery's headers travel.
+// sensitiveHeader reports a header, by its lower-case name, whose value is
+// redacted before a delivery's headers travel: they are persisted to the event
+// store and rendered on the dashboard, so a SECRET there is readable by everyone
+// who can read an event and impossible to un-write.
 //
-// Headers are persisted to the event store and rendered on the dashboard, so a
-// SECRET here is at rest in the audit log, readable by everyone who can read
-// an event and impossible to un-write.
-//
-// `x-gitlab-token` is that: GitLab sends a hook's plaintext secret token
-// verbatim whenever one is set. The route never authenticates on it.
+// BY THE NAME'S LAST WORD, no list of the vendors' own: a sender that can send a
+// shared token verbatim does so whether or not its route checks it.
 //
 // SIGNATURE headers are deliberately NOT redacted: a signature is an HMAC
 // OUTPUT, not a key, and it is the evidence an operator needs to tell "the
 // provider did not sign this" from "signed it with the wrong key".
-var sensitiveHeaders = map[string]bool{
-	"authorization": true, "cookie": true, "proxy-authorization": true,
-	"x-gitlab-token": true,
-	// `x-crewlet-token` is this engine's OWN version of the same mistake.
-	// Confluence Cloud has no signature to send, so its route
-	// authenticates on a shared token carried in this header and
-	// compared for EQUALITY: every accepted delivery therefore arrives
-	// carrying the secret itself, not a value derived from it. Copied
-	// through, it is written into the event the receiver publishes, kept
-	// in the dead-letter stream for the retention window, and rendered on
-	// the dashboard beside the payload. A signature header is safe here
-	// and a KEY never is.
-	"x-crewlet-token": true,
+func sensitiveHeader(name string) bool {
+	switch name {
+	case "authorization", "cookie", "proxy-authorization":
+		return true
+	}
+	return strings.HasSuffix(name, "-token") || strings.HasSuffix(name, "-secret")
 }
 
 // safeHeaders flattens the request's headers, lowercased, with the
@@ -724,7 +714,7 @@ func safeHeaders(h http.Header) map[string]string {
 	out := make(map[string]string, len(h))
 	for key, values := range h {
 		name := strings.ToLower(key)
-		if sensitiveHeaders[name] {
+		if sensitiveHeader(name) {
 			out[name] = "REDACTED"
 			continue
 		}
@@ -811,8 +801,7 @@ func weakSecret(w http.ResponseWriter, source string, why error) {
 // truth is the same — this route cannot check a delivery — but the two are
 // different misconfigurations with different fixes, and a person reading the
 // body should not have to guess which they hit: told no secret is set, an
-// operator goes looking for a value they can already see. GitLab's malformed
-// key answered exactly that, and logged the absent-secret line beside its own.
+// operator goes looking for a value they can already see.
 func unusableSecret(w http.ResponseWriter) {
 	httpjson.Unavailable(w, httpjson.CodeUnusableWebhookSecret,
 		httpjson.RetrySeconds(NoSecretRetryAfter))

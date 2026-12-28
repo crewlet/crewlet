@@ -10,6 +10,7 @@ import (
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/integration"
+	"github.com/crewlet/crewlet/internal/module/moduletest"
 	"github.com/crewlet/crewlet/internal/provision"
 	"github.com/crewlet/crewlet/internal/seataccess"
 	"github.com/crewlet/crewlet/internal/setup"
@@ -256,11 +257,13 @@ type removingPass struct {
 	setup.Pass
 	removed provision.Removed
 	err     error
+	ran     bool
 }
 
 func (*removingPass) Kind() integration.Kind { return integration.KindAtlassian }
 
 func (p *removingPass) Teardown(context.Context, setup.TeardownInput) (provision.Removed, error) {
+	p.ran = true
 	return p.removed, p.err
 }
 
@@ -345,6 +348,25 @@ type refusingWriter struct {
 
 func (w refusingWriter) Disconnect(context.Context, integration.Kind, string, iam.Actor) ([]string, error) {
 	return nil, w.err
+}
+
+// WHAT PRODUCTS REST ON IS NOT TORN DOWN: the settings will refuse the revision without it,
+// and a teardown before it would have taken away what they sign in with.
+func TestADisconnectOfWhatProductsRestOnTakesNothingAway(t *testing.T) {
+	e, _ := sealingEngine(t, "https://jira.example.com")
+	const suite, ads = "  suite: {settings: {account: acme, key: k}}\n", "  suite_ads: {base: suite}\n"
+	e.epoch.current.Store(revisedWith(t, e, moduletest.InstalledSuite, "integrations:\n"+suite+ads, moduletest.Suite()))
+	e.UseConfigWriter(noopWriter{})
+	pass := &removingPass{}
+	d := vendorDisconnect{engine: e, kind: "suite", pass: pass}
+	_, err := d.Disconnect(t.Context(), integration.TeardownRequest{By: testParty})
+	if !errors.Is(err, integration.ErrBlockNotRemoved) || !strings.Contains(err.Error(), `"suite_ads"`) || pass.ran {
+		t.Errorf("with a product on it: %v, and the teardown ran: %v", err, pass.ran)
+	}
+	e.epoch.current.Store(revisedWith(t, e, moduletest.InstalledSuite, "integrations:\n"+suite, moduletest.Suite()))
+	if _, err = d.Disconnect(t.Context(), integration.TeardownRequest{By: testParty}); err != nil || !pass.ran {
+		t.Errorf("with none left: %v, and the teardown ran: %v", err, pass.ran)
+	}
 }
 
 // A REVISION THE SETTINGS REFUSED IS NOT THE VENDOR'S FAILURE: the error is

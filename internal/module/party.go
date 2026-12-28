@@ -1,18 +1,15 @@
 package module
 
 import (
-	"crypto/rand"
-	"encoding/base64"
-	"encoding/hex"
 	"encoding/json"
 	"regexp"
+	"regexp/syntax"
 	"slices"
 	"time"
 
 	"gopkg.in/yaml.v3"
 
 	"github.com/crewlet/crewlet/internal/vendortext"
-	"github.com/crewlet/crewlet/internal/whsec"
 )
 
 // Party is one half of a connection: the company's, or an agent's own.
@@ -57,12 +54,15 @@ type Setting struct {
 
 	// Options are a choice's, in the order the form lists them.
 	Options []Option
+
+	// Run is the text a person runs at the vendor to have the answer, nil for most.
+	Run *Run
 }
 
-// Further are the names of a choice's further values ([Option.With]), of any of its
-// options.
+// Further are the names of what else an answer says, each a place of its own: a choice's
+// further values ([Option.With]), of any of its options, and a text's parts.
 func (s Setting) Further() []string {
-	var out []string
+	out := s.parts()
 	for _, o := range s.Options {
 		for _, w := range o.With {
 			if !slices.Contains(out, w.Name) {
@@ -71,6 +71,20 @@ func (s Setting) Further() []string {
 		}
 	}
 	return out
+}
+
+// parts are the names of the groups that a text's pattern has. OF A TEXT ALONE: a part of
+// a secret is one too, and a place that names it would show it.
+func (s *Setting) parts() []string {
+	if s.Kind != SettingText {
+		return nil
+	}
+	return s.Shape.parts()
+}
+
+// MayLack reports a part of a text that not every such text has, by the part's name.
+func (s *Setting) MayLack(part string) bool {
+	return slices.Contains(s.parts(), part) && s.Shape.mayLack(part)
 }
 
 // NoAgent is the answer to an agent setting that says nobody ([Setting.None]). The
@@ -150,6 +164,61 @@ type Shape struct {
 	Says    string
 }
 
+// parts are the names of the pattern's groups, each a place of its own.
+func (s *Shape) parts() []string {
+	if s == nil || s.Pattern == nil {
+		return nil
+	}
+	var out []string
+	for _, name := range s.Pattern.SubexpNames() { // the pattern's own list, so it is left as it is
+		if name != "" {
+			out = append(out, name)
+		}
+	}
+	return out
+}
+
+// part is what the group of that name has of value, and false where it has nothing.
+func (s *Shape) part(value, name string) (string, bool) {
+	if !slices.Contains(s.parts(), name) {
+		return "", false
+	}
+	found := s.Pattern.FindStringSubmatch(value)
+	if found == nil {
+		return "", false
+	}
+	part := found[s.Pattern.SubexpIndex(name)]
+	return part, part != ""
+}
+
+// mayLack reports a group of that name that a value can match the pattern without: it
+// repeats from none, or is one of several ways.
+func (s *Shape) mayLack(name string) bool {
+	whole, err := syntax.Parse(s.Pattern.String(), syntax.Perl)
+	if err != nil {
+		return true
+	}
+	var needed func(re *syntax.Regexp) bool
+	needed = func(re *syntax.Regexp) bool {
+		switch re.Op {
+		case syntax.OpCapture:
+			if re.Name == name {
+				return !regexp.MustCompile(`\A(?:` + re.Sub[0].String() + `)\z`).MatchString("")
+			}
+			return needed(re.Sub[0])
+		case syntax.OpConcat:
+			return slices.ContainsFunc(re.Sub, needed)
+		case syntax.OpPlus:
+			return needed(re.Sub[0])
+		case syntax.OpRepeat:
+			return re.Min > 0 && needed(re.Sub[0])
+		default:
+			return false
+		}
+	}
+	return !needed(whole)
+}
+
 // Keep is a value the engine holds that no person types.
 type Keep struct {
 	Name   string
@@ -177,40 +246,8 @@ func (k Keep) Brought() bool { return k.Secret && k.By == ByProgram }
 // once the agent is back on.
 func (k Keep) Revocable() bool { return k.Brought() && !k.Once }
 
-// Make is a form of secret the engine makes.
-type Make string
-
-const (
-	// MakeToken is 43 characters that need no escaping anywhere.
-	MakeToken Make = "token"
-	// MakeHex is 64 hexadecimal digits.
-	MakeHex Make = "hex"
-	// MakeWhsec is a Standard Webhooks key, `whsec_` and base64.
-	MakeWhsec Make = "whsec"
-)
-
-// Makes is every form.
-var Makes = []Make{MakeToken, MakeHex, MakeWhsec}
-
-// Valid reports whether m is a form this build knows.
-func (m Make) Valid() bool { return slices.Contains(Makes, m) }
-
-// New is a new secret of this form: 32 random bytes, written its way.
-func (m Make) New() string {
-	raw := make([]byte, whsec.KeyBytes)
-	_, _ = rand.Read(raw) // never fails: crypto/rand ends the process instead
-	switch m {
-	case MakeHex:
-		return hex.EncodeToString(raw)
-	case MakeWhsec:
-		return whsec.Prefix + base64.StdEncoding.EncodeToString(raw)
-	default:
-		return base64.RawURLEncoding.EncodeToString(raw)
-	}
-}
-
-// Issued is a credential fetched while an agent works. It is held in memory,
-// never sealed, and asked for again before it ends.
+// Issued is a credential fetched while an agent works, and asked for again before
+// it ends. It is held in memory and never sealed, but for one with a Next.
 type Issued struct {
 	Request Request
 
@@ -224,7 +261,15 @@ type Issued struct {
 	// Lasts how long it lives where the answer never says. One of the two.
 	Expires Path
 	Lasts   time.Duration
+
+	// Next is for a request that uses up what it asks with, such as a refresh token that
+	// works once: the company's setting that holds it, and where the answer has the one to
+	// ask with the next time. Zero for any other.
+	Next Kept
 }
+
+// Spends reports whether the request uses up the setting it asks with ([Issued.Next]).
+func (i *Issued) Spends() bool { return i != nil && i.Next.Name != "" }
 
 // Read is the credential an answer brings, as the one text it is held as, or
 // the path the answer has nothing at.
@@ -299,7 +344,7 @@ type Account struct {
 	// ID is what the vendor's events call it.
 	ID Path
 
-	// Name is what a mention holds, and what a person sees.
+	// Name is what a person sees, and a mention holds where it doesn't hold the ID.
 	Name Path
 
 	// Also are other ids the same account acts under.
@@ -367,6 +412,7 @@ func (a at) setting(name string, half half) Setting {
 		"only":     func(v at) { s.Only = v.only() },
 		"shape":    func(v at) { s.Shape = v.shape() },
 		"options":  func(v at) { v.list(maxOptions, func(v at) { s.Options = append(s.Options, v.option()) }) },
+		"run":      func(v at) { s.Run = v.run() },
 	}, "kind", "label")
 
 	switch {
@@ -463,6 +509,7 @@ func (a at) shapeIn(flags string) *Shape {
 
 func (a at) keep(name string, half half) Keep {
 	k := Keep{Name: name}
+	by := a
 	if _, taken := a.r.named[half.String()+"."+name]; !taken {
 		a.r.named[half.String()+"."+name] = a
 	}
@@ -471,16 +518,15 @@ func (a at) keep(name string, half half) Keep {
 		"secret": func(v at) { k.Secret = v.flag() },
 		"make":   func(v at) { k.Make = oneOf(v, Makes) },
 		"issued": func(v at) { k.Issued = v.issued(half) },
-		"by": func(v at) {
-			if k.By = oneOf(v, Bys); k.By == ByProgram {
-				a.r.brought = append(a.r.brought, brought{at: v, half: half})
-			}
-		},
+		"by":     func(v at) { by, k.By = v, oneOf(v, Bys) },
 	}
 	if half == agentHalf {
 		known["once"] = func(v at) { k.Once = v.flag() }
 	}
 	a.object(known)
+	if k.By == ByProgram {
+		a.r.brought = append(a.r.brought, brought{at: by, half: half, secret: k.Secret})
+	}
 	switch {
 	case k.By != "" && (k.Make != "" || k.Issued != nil):
 		a.fail("is brought by the program, so nothing makes it and nothing issues it")
@@ -494,15 +540,31 @@ func (a at) keep(name string, half half) Keep {
 	return k
 }
 
+// Spent reports whether a request uses the setting of that name up ([Issued.Next]).
+func (p *Party) Spent(setting string) bool {
+	return slices.ContainsFunc(p.Keeps, func(k Keep) bool { return k.Issued.Spends() && k.Issued.Next.Name == setting })
+}
+
 func (a at) issued(half half) *Issued {
 	var i Issued
-	known := a.requestKeys(&i.Request, spot{half: half})
+	known := a.requestKeys(&i.Request, spot{half: half, spends: &i})
 	known["value"] = func(v at) { i.Value = v.pathInto() }
 	known["parts"] = func(v at) {
 		v.named(maxParts, func(name string, v at) { i.Parts = append(i.Parts, Kept{Name: name, From: v.pathInto()}) })
 	}
 	known["expires"] = func(v at) { i.Expires = v.pathInto() }
 	known["lasts"] = func(v at) { i.Lasts = v.span(time.Minute, 24*time.Hour) }
+	known["next"] = func(v at) {
+		if half != companyHalf {
+			v.fail("is for the company's half alone: what an agent signs in with has to work as often as its box asks")
+			return
+		}
+		v.named(1, func(name string, v at) { i.Next = Kept{Name: name, From: v.pathInto()} })
+		if v.node.Kind == yaml.MappingNode && len(v.node.Content) == 0 {
+			v.fail("names nothing: write the setting the request uses up, and where the answer has the next one")
+		}
+		v.r.successors = append(v.r.successors, successor{at: v, issued: &i})
+	}
 	a.object(known)
 	a.request(&i.Request, half)
 	if i.Value.IsZero() == (len(i.Parts) == 0) {

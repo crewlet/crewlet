@@ -184,7 +184,7 @@ const (
 
 // segment is one path segment: RFC 3986's unreserved set, so nothing needs
 // escaping and no `%`, `@`, `:`, `;` or `\` can appear. It never starts with
-// a dot; GitLab's `-` separator segment is one.
+// a dot; a lone `-`, as GitLab's separator, is one.
 var segment = sync.OnceValue(func() *regexp.Regexp {
 	return regexp.MustCompile(`^[A-Za-z0-9_~-][A-Za-z0-9._~-]{0,63}$`)
 })

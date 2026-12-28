@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+
+	"github.com/crewlet/crewlet/internal/module"
 )
 
 // Folder reads the files of a module where its author keeps them. The folder
@@ -22,6 +24,20 @@ func Folder(dir fs.FS) (Files, error) {
 		default:
 			*p.held(&f) = body
 		}
+	}
+	found, err := fs.Glob(dir, module.ProductFile("*"))
+	if err != nil {
+		return Files{}, err
+	}
+	for _, file := range found {
+		body, err := one(dir, part{name: file, max: maxDefinition})
+		if err != nil {
+			return Files{}, err
+		}
+		if f.Products == nil {
+			f.Products = map[string][]byte{}
+		}
+		f.Products[productIn(file)] = body
 	}
 	return f, f.check()
 }

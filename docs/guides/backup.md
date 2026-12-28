@@ -449,7 +449,8 @@ It restores, a line of progress for each step:
    that was erased since is back. So no node takes, checks or sends an email
    until an administrator has looked at both and run `crewlet email resume`.
    `crewlet email status` and the log line `email_stopped` of every node say
-   so. A stop that the backup holds stays as it is.
+   so. This stop takes the place of one that the backup holds, and names whose
+   that was, who has to agree as well.
 
 Then the marker is removed.
 
@@ -567,8 +568,9 @@ bucket](#restoring-into-a-new-bucket) leaves out. Then:
   since passes them.
 - **Stop the agents' email** before any node starts, where the company has
   any, for the reason [a restore does](#restoring): what went out since the
-  backup would go out again. An administrator lifts it with `crewlet email
-  resume`, once somebody has looked:
+  backup would go out again. It takes the place of a stop that stands, so ask
+  whoever set that one too (`nats kv get` on the same key). An administrator
+  lifts it with `crewlet email resume`, once somebody has looked:
 
   ```sh
   nats kv put crewlet_statelog_positions email_stop.company "{\"by\":\"restore by hand\",\"by_kind\":\"system\",
@@ -833,6 +835,11 @@ removal reaches](../concepts/identity-and-access.md#removing-somebody-erases-wha
   backup holds what the issuer is asked again with about each sign-in, and an
   issuer that sees one asked with twice may end it: take the block out of the
   copy's `crewlet.yaml`.
+- **Do not let a copy of a running company reach its apps.** The backup holds
+  what an MCP server's sign-in and [an app's token that works
+  once](../getting-started/configuration.md#connecting-an-installed-module) are
+  renewed with, and the first of the two companies to renew one ends the
+  other's: disconnect both in the copy before it has a network.
 
 ## Filesystem snapshots — the other online option
 

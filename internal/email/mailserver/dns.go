@@ -31,8 +31,8 @@ type asker struct {
 	last atomic.Pointer[string]
 }
 
-// machine asks the DNS servers of this machine, for all who ask [Names].
-var machine = &asker{servers: dnsServers, dial: new(net.Dialer).DialContext}
+// machinesDNS asks the DNS servers of this machine, for all who ask [Names].
+var machinesDNS = &asker{servers: dnsServers, dial: new(net.Dialer).DialContext}
 
 // Where a machine names its DNS servers (resolv.conf(5)), and where systemd-resolved names the
 // ones that it asks itself (systemd-resolved.service(8)).

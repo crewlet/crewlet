@@ -28,7 +28,7 @@ var apps = []string{
 // own are the packages of the integrations that are built in still, with all beneath them.
 var own = []string{
 	"admob", "adsense", "appleads", "atlassian", "atlassianhost", "aws", "confluence",
-	"github", "gitlab", "googleads", "googleanalytics", "googleauth", "googlecloud",
+	"github", "googleads", "googleanalytics", "googleauth", "googlecloud",
 	"googlegrowth", "googleplay", "jira", "metaads", "searchconsole", "slack",
 }
 

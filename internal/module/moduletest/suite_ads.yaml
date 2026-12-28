@@ -1,0 +1,23 @@
+# Advertising, which nobody's program has a part in: each agent signs in with a token that
+# a person gives it.
+title: Acme Ads
+summary: Agents read how the company's ads do.
+category: advertising
+hosts: [ads.suite.example.com]
+
+agent:
+  settings:
+    token: {kind: secret, label: Token}
+  check:
+    get: https://ads.suite.example.com/v1/me
+    account: {id: id}
+
+auth:
+  agent:
+    headers: {X-Account: "{base.account}", Authorization: "Bearer {agent.token}"}
+
+tools:
+  spent:
+    about: What the ads cost in a month.
+    args: {month: {about: "The month, such as 2026-11"}}
+    get: https://ads.suite.example.com/v1/costs/{args.month}

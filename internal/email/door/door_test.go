@@ -1109,7 +1109,7 @@ func TestANetworkIsKnownByWhoWritesFromIt(t *testing.T) {
 		}
 		d := w.door()
 		w.hears(brings(d, letterTo("maya")), c.heard)
-		if known := d.places.known[networkOf(tom).near]; known != c.knowsNetwork {
+		if known := d.places.known[email.NetworkOf(tom).Near]; known != c.knowsNetwork {
 			t.Errorf("%s has written, and the network is known: %v", c.what, known)
 		}
 	}

@@ -11,10 +11,12 @@
 import type { ModulePeople, ModuleRow } from "~/contract/modules.ts";
 import type { CompanyDocument, HumanContact } from "~/protocol/index.ts";
 
-/** A connection, and the installed module it is to. */
+/** A connection, and what it is to: an installed module, or one of its products. */
 export interface ModuleConnection {
   readonly name: string;
   readonly module: string;
+  /** Empty for the module itself. */
+  readonly product: string;
 }
 
 function record(value: unknown): Readonly<Record<string, unknown>> {
@@ -23,19 +25,39 @@ function record(value: unknown): Readonly<Record<string, unknown>> {
     : {};
 }
 
-/** The connections to installed modules, each naming its module or bearing its name. */
+const text = (value: unknown): string => (typeof value === "string" ? value : "");
+
+/**
+ * The connections to installed modules and their products, each naming what it is to or
+ * bearing its name. A product's names the connection it rests on, which says the module.
+ */
 export function moduleConnections(company: CompanyDocument | null | undefined): ModuleConnection[] {
   const modules = record(company?.modules);
-  return Object.entries(record(company?.integrations)).flatMap(([name, block]) => {
-    const named = record(block).module;
-    const module = typeof named === "string" && named !== "" ? named : name;
-    return Object.hasOwn(modules, module) ? [{ name, module }] : [];
+  const blocks = record(company?.integrations);
+  return Object.keys(blocks).flatMap((name) => {
+    const block = record(blocks[name]);
+    const base = text(block.base);
+    const own = base || name;
+    const module = text(record(blocks[own]).module) || own;
+    const product = base ? text(block.product) || name : "";
+    return Object.hasOwn(modules, module) ? [{ name, module, product }] : [];
   });
 }
 
 /** What a person calls something of a connection's: a second connection says which it is. */
-export function connectionTitle({ name, module }: ModuleConnection, title: string): string {
-  return name === module ? title : `${title} (${name})`;
+export function connectionTitle(
+  { name, module, product }: ModuleConnection,
+  title: string,
+): string {
+  return name === (product || module) ? title : `${title} (${name})`;
+}
+
+/** What a connection is to, as `module` has it: the product of that name, else the module. */
+export function connectedPart<M extends Pick<ModuleRow, "title" | "asks">>(
+  module: M | undefined,
+  product: string,
+) {
+  return product ? module?.asks.products.find((p) => p.name === product) : module;
 }
 
 /** An account a person has, or can name, at a connection. */
@@ -61,10 +83,11 @@ export function appAccounts(
   const left = new Set(Object.keys(held));
   const listed = moduleConnections(company).flatMap((c): AppAccount[] => {
     const row = installed?.find((m) => m.name === c.module);
-    const people = row?.asks.people ?? null;
+    const part = connectedPart(row, c.product);
+    const people = part?.asks.people ?? null;
     if (people === null && !left.has(c.name)) return [];
     left.delete(c.name);
-    const app = row ? connectionTitle(c, row.title) : c.name;
+    const app = part ? connectionTitle(c, part.title) : c.name;
     const label = people ? connectionTitle(c, people.label) : `Account at ${app}`;
     return [{ connection: c.name, app, logo: row?.logo ?? "", label, people }];
   });

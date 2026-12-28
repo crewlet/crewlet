@@ -1292,7 +1292,7 @@ func (h *ChatHub) presenceChanged(c presence.Change) {
 // raised on the node running the turn.
 //
 // Driven by [notify.StatusDriver], shared with Slack's; this
-// is the BACKEND half. `chat.chatlet.typing_status` is the driver's mode and
+// is the BACKEND half. `chat.typing_status` is the driver's mode and
 // [chatlet.AddressRule] is what `addressed` means.
 
 // StatusBackend implements [notify.StatusPoster]: the transport name the chat

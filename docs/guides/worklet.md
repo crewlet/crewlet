@@ -1314,7 +1314,7 @@ answered in words.
 | `rationale` | required, at most 1,500 bytes: why the asker recommends that option |
 | `evidence` | at most 8, each `{kind, ref, label?}`: `task` (by key or id, stored as the task's id since a key moves; the Inbox shows its current key before its label, so a label that starts with one of the task's keys is stored without it), `page` (by id or `CONTAINER/Title`; must exist and not be in the trash, stored as its id since a rename moves the title; a company not on Doclet cites a page as a `url`), `turn`, `run`, `artifact` (by id; the `url` an artifact tool answered for one is stored as this kind, so it is a link on any deployment's URL), or `url` (an absolute `https://` address) |
 | `role` | `approver` (the answer **is** the decision) or `contributor` (an input to one somebody else makes) |
-| `inform` | optional `{surface, channel}`: the chat channel the asker will report the outcome in, a promise the engine keeps (see below). Only an **agent seat** may ask with one (a person has no turn to hold to it): refused `forbidden` for an operator and `invalid` at the tracker for any author that is not an agent. `surface` is `slack` or `chat` (the engine's own), and must be one the company runs **and** the asking seat can post on (a bot it holds on a vendor surface, or the seat itself on `chat`); `channel` must be one a unit in the org chart declares (`units[].channel`). A leading `#` is accepted and the chart's own spelling is stored |
+| `inform` | optional `{channel}`: the chat channel the asker will report the outcome in, a promise the engine keeps (see below). Only an **agent seat** may ask with one (a person has no turn to hold to it): refused `forbidden` for an operator and `invalid` at the tracker for any author that is not an agent. The asking seat must be able to post on the company's chat (with the bot it holds on a vendor's, as itself on the engine's own), and `channel` must be one a unit in the org chart declares (`units[].channel`). A leading `#` is accepted and the chart's own spelling is stored, with the chat's name in `surface` (`chat` is the engine's own), which the engine writes |
 
 The engine enforces only that a decision is well formed and recommends one of its
 options, that an agent seat's question to a person carries one, that it rides
@@ -1357,17 +1357,18 @@ recommendation marked, the evidence, and the answering call written out whole
 it. The asker is woken with the question, the option chosen by its label, and,
 when the decision named an `inform` channel, where it said it would report.
 
-**An inform is enforced.** The asker's `answered` wake **owes** the chat surface
-its decision named: the notification carries `owes` (`slack` or `chat`), and the turn it wakes is held to a delivery on that surface rather than
-on the tracker. A round that only comments on the item is sent back with a
-correction naming the surface, and the turn ends once a tool there has posted,
+**An inform is enforced.** The asker's `answered` wake **owes** the chat its
+decision was to be reported on: the notification carries `owes` (the chat's name,
+such as `slack` or `chat`), and the turn it wakes is held to a delivery there
+rather than on the tracker. A round that only comments on the item is sent back
+with a correction naming the chat, and the turn ends once a tool there has posted,
 because the person who answered was told the outcome would be posted there. Only
 the asker's copy owes it; a watcher woken by the same answer owes nothing. An
-answer that owes a surface is its own inbox partition of the item's conversation
-(the conversation key is unchanged), so two answers promising different surfaces
-are never merged into one turn that could keep only one. If the seat has since
-lost every tool on that surface, the obligation falls back to any delivery, like
-every other surface the seat cannot reach.
+answer that owes a chat is its own inbox partition of the item's conversation
+(the conversation key is unchanged), so two answers promised on different chats,
+as when the company moved between them, are never merged into one turn that could
+keep only one. If the seat has since lost every tool on that chat, the obligation
+falls back to any delivery, like every other surface the seat cannot reach.
 
 A comment from somebody who is not the assignee, naming nobody and asking nobody,
 leaves the assignee unasked, and the result says so in a `warnings` line, so a

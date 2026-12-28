@@ -40,8 +40,6 @@ type seatField struct {
 // internal/seataccess holds every registered vendor's catalog to this list.
 func seatFields(kind string) []seatField {
 	switch kind {
-	case "gitlab":
-		return []seatField{{"TOKEN", true}}
 	case "atlassian":
 		return []seatField{{"TOKEN", true}, {"EMAIL", true}}
 	case "slack":

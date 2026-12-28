@@ -68,9 +68,6 @@ const (
 	// end before it gives up and the request fails, to be retried.
 	oauthRenewalWait = 20 * time.Second
 
-	// oauthRenewalPoll is how often a waiting renewal asks for the lease.
-	oauthRenewalPoll = 200 * time.Millisecond
-
 	// oauthStoreBudget bounds the store writes a callback or a sign-out
 	// makes after the request that carried it may have ended.
 	oauthStoreBudget = 15 * time.Second
@@ -1134,34 +1131,15 @@ func (s *oauthSource) renewGrant(ctx context.Context) (oauth.Tokens, error) {
 // holdRenewal takes name's renewal lease in fam, waiting up to
 // [oauthRenewalWait] for another node's renewal, and answers its release.
 func (e *Engine) holdRenewal(ctx context.Context, fam coord.GrantFamily, name string) (func(), error) {
-	resource := fam.Renewal.Resource(name)
-	owner := e.selfNode() + "/" + uuid.NewString()
-	deadline := e.now().Add(oauthRenewalWait)
-	for {
-		lease, _, err := e.backends.Coord.TryAcquire(ctx, resource, coord.AcquireOptions{
-			Owner: owner, TTL: oauthRenewalLeaseTTL, Ungated: true})
-		if err != nil {
-			return nil, fmt.Errorf("engine: take %s's renewal lease: %w", name, err)
-		}
-		if lease != nil {
-			return func() {
-				releaseCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), oauthStoreBudget)
-				defer cancel()
-				if _, err := e.backends.Coord.Release(releaseCtx, resource, owner, lease.Epoch); err != nil {
-					log.WarnContext(ctx, fam.Owner+"_oauth_renewal_lease_kept", "grant", name, "error", err,
-						"detail", "it lapses on its own")
-				}
-			}, nil
-		}
-		if !e.now().Before(deadline) {
-			return nil, fmt.Errorf("engine: another node is renewing %s's sign-in; the next request asks again", name)
-		}
-		select {
-		case <-ctx.Done():
-			return nil, ctx.Err()
-		case <-time.After(oauthRenewalPoll):
-		}
+	release, err := e.holdShortLease(ctx, shortLease{resource: fam.Renewal.Resource(name), on: name,
+		ttl: oauthRenewalLeaseTTL, wait: oauthRenewalWait})
+	switch {
+	case errors.Is(err, errLeaseHeld):
+		return nil, fmt.Errorf("engine: another node is renewing %s's sign-in; the next request asks again", name)
+	case err != nil:
+		return nil, fmt.Errorf("engine: take %s's renewal lease: %w", name, err)
 	}
+	return release, nil
 }
 
 // recordRenewalRefused marks the grant as refused for good, in its vendor's

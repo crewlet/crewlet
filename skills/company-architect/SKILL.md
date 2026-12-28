@@ -6,7 +6,7 @@ description: >
   schedules, integrations) and the Tier A crewlet.yaml bootstrap. Use
   when someone wants to set up, design, extend, or restructure a Crewlet
   AI agent company, add or remove a seat or team, wire in an integration
-  (Jira, Confluence, Slack, GitLab, GitHub,
+  (Jira, Confluence, Slack, GitHub,
   AWS, Google Cloud, the code sandbox), or
   when they hand you a company.yaml to review, fix, or explain.
 ---
@@ -363,15 +363,14 @@ they go: every position that holds a credential carries
 `additionalProperties` for the members), and a credential in one of
 them is a `${VAR}`. Some of them are maps that carry settings beside the
 credentials — a tool server's `env`, a seat's `mcp_env` — and a setting
-there that is no secret is written as itself: `GITLAB_HOST: gitlab.com`,
-`GLAB_CHECK_UPDATE: "false"`. A read of the stored company masks it, as it
+there that is no secret is written as itself: `GH_HOST: github.example.com`,
+`GH_PROMPT_DISABLED: "1"`. A read of the stored company masks it, as it
 masks everything in such a position that is not exactly one reference,
 and writing the masked value back keeps the stored one.
 
 **An agent's own account at a managed integration is the engine's.** Turn a
 seat on with `roles[].integrations.<kind>.enabled: true` and its access in
-the vendor's own terms (GitLab's `access_level`,
-AWS's `read`, `operate` or `administer`
+the vendor's own terms (AWS's `read`, `operate` or `administer`
 level, Google Cloud's `viewer`, `operator` or `administer` level with the
 `projects` it applies on, and so on), or on the integration's
 Agents tab. The engine creates the account and seals its token under a name
@@ -394,20 +393,23 @@ backend switched off is refused, because it reads as a working narrowing
 and narrows nothing.
 
 **Chat is a third axis on the same terms, and it is `chat.backend`.**
-`chatlet` (the engine is the chat system), `vendor` (Slack),
-or `none`. Unset derives `vendor` when the company declares a vendor chat
-surface and `chatlet` otherwise — and for chat that includes **any seat's
-own `integrations.slack` app**, because Slack's credentials are per seat
-and a company using it heavily may never write the org-level block.
+`chatlet` (the engine is the chat system), `vendor` (Slack, or a
+connection to an installed module that is a chat), or `none`. Unset derives
+`vendor` when the company declares a vendor chat surface and `chatlet`
+otherwise — and for chat that includes **any seat's own `integrations.slack`
+app**, because Slack's credentials are per seat and a company using it
+heavily may never write the org-level block. Two of them are refused.
 Naming `chatlet` beside one is refused: a person would reply in one place
 while the agents read the other, and no rule could say which thread was
 real. The value is `vendor` rather than a product name: it names a posture,
-a vendor's chat, which is Slack. On `chatlet`, the founder's
+a vendor's chat, whichever it is. On `chatlet`, the founder's
 own policy lives in `chat.chatlet` — and `message_retention_days` is
 three-valued: leave it out for a year, write `0` to keep messages **for
 ever**, or 30..3650 for a horizon. (`inbox.retention_days`
 reads `0` the other way, as "take the default"; do not carry one across
-to the other.)
+to the other.) What an agent shows while it works is the chat's own
+setting on every backend: `chat.typing_status` (`always`, the default, or
+`addressed`) and `chat.status_phrases`.
 
 **A unit's `channel` is an address, and it has a grammar.** Lowercase
 letters, digits, `-` and `_`, up to 64 characters — `backend`, never

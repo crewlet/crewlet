@@ -20,6 +20,11 @@ var (
 	// asked for it asks again, and finds in the rows whether it was made.
 	ErrUnsure = errors.New("emaildomain: nobody can say whether this was written")
 
+	// ErrUploadStale reports a file that was stored so long ago that no record may name it any
+	// more (objstore.RecordWithin): the object store may have deleted it. Nothing is written, and
+	// whoever has the email stores it again.
+	ErrUploadStale = errors.New("emaildomain: what an email says was stored too long ago for a record to name it")
+
 	// ErrConflict reports a write that lost its compare-and-set every round.
 	ErrConflict = errors.New("emaildomain: the company's emails kept changing under this write")
 

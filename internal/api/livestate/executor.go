@@ -205,6 +205,7 @@ func (s *LiveState) applySandbox(env Envelope, payload map[string]any) runEnd {
 		held.entry.Question = str(payload, "question")
 		held.entry.QuestionContext = str(payload, "question_context")
 		held.entry.Decision = decisionOf(payload)
+		held.entry.Questions = questionsOf(payload)
 		held.entry.Audience = str(payload, "audience")
 		// THE QUESTION'S JOB AND ITS HELD CALL, so the answer offered is
 		// the one the engine takes; an older publisher's names neither.
@@ -364,4 +365,18 @@ func decisionOf(payload map[string]any) *decision.Decision {
 		return nil
 	}
 	return &d
+}
+
+// questionsOf reads the several questions a run asked at once off its announcement,
+// nil for one that asked one, or for any this build cannot read ([decisionOf]).
+func questionsOf(payload map[string]any) []decision.Question {
+	encoded, err := json.Marshal(payload["questions"])
+	if err != nil {
+		return nil
+	}
+	var questions []decision.Question
+	if json.Unmarshal(encoded, &questions) != nil || decision.ValidateQuestionsAt("", questions) != nil {
+		return nil
+	}
+	return questions
 }

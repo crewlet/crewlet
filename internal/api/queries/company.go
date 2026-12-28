@@ -327,10 +327,6 @@ func (s Sources) integrations(ctx context.Context, _ Params) (any, error) {
 		add("github", in.GitHub.Enabled,
 			boolPtr(seatSecrets(company, roster, "github") > 0 || in.GitHub.WebhookSecret != ""), nil)
 	}
-	if in.GitLab != nil {
-		add("gitlab", in.GitLab.Enabled, boolPtr(in.GitLab.SigningSecret != ""),
-			map[string]any{"url": in.GitLab.URL})
-	}
 	if in.Jira != nil {
 		add("jira", true, boolPtr(in.Jira.WebhookSecret != ""),
 			map[string]any{"url": in.Jira.BaseURL()})
@@ -481,11 +477,14 @@ func (s Sources) integrations(ctx context.Context, _ Params) (any, error) {
 		add("forge", true, nil, map[string]any{"app_id": in.ForgeAppID})
 	}
 	for name, c := range modules {
-		made, connected := in.Connections[name]
-		if !connected {
+		if _, connected := in.Connections[name]; !connected {
 			continue
 		}
-		detail := map[string]any{"module": cmp.Or(made.Module, name)}
+		of := company.ConnectionOf(name)
+		detail := map[string]any{"module": of.Installed}
+		if of.Product != "" {
+			detail["product"] = of.Product
+		}
 		if c != nil {
 			detail["title"], detail["version"] = c.Module.Title, c.Module.Version
 		}
@@ -631,7 +630,7 @@ func inboundPath(kind string) string {
 //
 // Grouped BY THE STORE rather than by a live counter: a live counter resets
 // with the process, and the question an operator asks — "is anything arriving
-// from GitLab" — is about recent history rather than about this pod's uptime.
+// from GitHub" — is about recent history rather than about this pod's uptime.
 //
 // `known` is the load-bearing field. A store that cannot be read and a store
 // with nothing in it are opposite facts, and a count of 0 expresses both — so
@@ -775,7 +774,7 @@ func (s Sources) countOutcomes(ctx context.Context, out *traffic, listing eventf
 }
 
 // seatsFor lists the handles that carry this surface in their own config:
-// LISTED, not counted, since "which seats reach GitLab" is followed at once by
+// LISTED, not counted, since "which seats reach GitHub" is followed at once by
 // "which ones". A seat carries a surface by its OWN field for it (a Slack
 // app, a per-seat project or space); one with none is
 // served by the company-wide account.

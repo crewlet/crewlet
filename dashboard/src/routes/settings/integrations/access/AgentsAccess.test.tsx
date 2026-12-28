@@ -16,8 +16,6 @@ import { join } from "node:path";
 import { Profiler, type ReactElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { armFile, identitySlot, resetHandoffForTest, waitingFile } from "~/lib/desktop/handoff.ts";
-import { installDesktop, removeDesktop, routeFile } from "~/test/desktopApp.ts";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { LayerHost } from "@crewlethq/ui";
 import { PencilGlyph, PlusGlyph } from "@crewlethq/icons/glyphs";
@@ -46,7 +44,6 @@ import {
   metaAdsIdentityAnswer,
   storefrontAnswer,
   appleAdsAnswer,
-  storefrontIdentityAnswer,
   awsAnswer,
   hubAnswer,
   robotsAnswer,
@@ -55,8 +52,8 @@ import {
   confluenceAnswer,
   PAGER,
   pagerAnswer,
+  depotAnswer,
   githubAnswer,
-  gitlabAnswer,
   googleCloudAnswer,
   jiraAnswer,
   neutralAnswer,
@@ -206,7 +203,6 @@ beforeEach(() => {
 });
 afterEach(cleanup);
 afterEach(resetPageContextForTest);
-afterEach(resetHandoffForTest);
 
 /** The shapes a glyph draws, compared as drawn: the attributes are every glyph's alike. */
 const shapes = (glyph: ReactElement) => {
@@ -1539,7 +1535,7 @@ test("an app is chosen by its name, its IDs quiet beside it", async () => {
 });
 
 // AN OPEN CONNECTION LISTS NOT ALL IT REACHES (a GitHub installation on every
-// repository, a GitLab group with no project list), so its picker takes a
+// repository, a module that lists no projects), so its picker takes a
 // typed entry. The tab once keyed its scope on the list alone and never read
 // scope_open, so neither drew a picker. Mutation: drop the open branch and
 // both go red.
@@ -1556,11 +1552,11 @@ test.each([
     sent: { qa: { github: { scope: ["acme/backend", "acme/web"] } } },
   },
   {
-    vendor: "GitLab",
-    answer: gitlabAnswer,
-    who: "Dev's GitLab projects",
+    vendor: "Depot",
+    answer: depotAnswer,
+    who: "Dev's Depot projects",
     typed: "acme/infra",
-    sent: { dev: { gitlab: { scope: ["acme/backend", "acme/infra"] } } },
+    sent: { dev: { depot: { scope: ["acme/backend", "acme/infra"] } } },
   },
 ])("an open $vendor connection takes a typed entry", async ({ answer, who, typed, sent }) => {
   draw(answer());
@@ -2252,67 +2248,6 @@ test("a company-only lane reads In sync on the company's identity with nothing t
   expect(screen.queryByRole("button", { name: /Set up identity/ })).toBeNull();
 });
 
-// THE SHEET IS THE ENGINE'S GUIDE, and its check posts the key file and the ID
-// read from its name to the identity route, then draws the tab it answers.
-test("setting up an identity walks the engine's guide and posts the key to the identity route", async () => {
-  const { onAnswer } = draw(storefrontIdentityAnswer("none"));
-  details("Growth", "Acme Storefront");
-  fireEvent.click(screen.getByRole("button", { name: "Set up identity: Growth" }));
-  const sheet = await screen.findByRole("dialog");
-  // THE PAGE IS LINKED ON THE FIRST STEP, which names it, and no button repeats it.
-  const teamKeys = within(sheet).getByRole("link", {
-    name: /Users and Access then Integrations then Team Keys/,
-  });
-  expect(teamKeys.getAttribute("href")).toBe(
-    "https://console.storefront.example/access/integrations/api",
-  );
-  expect(teamKeys.closest("li")?.textContent).toMatch(/^Open Users and Access/);
-  expect(within(sheet).queryByRole("link", { name: /Open Team Keys/ })).toBeNull();
-  expect(within(sheet).getAllByText("crewlet-growth").length).toBeGreaterThan(0);
-  fireEvent.click(within(sheet).getByRole("button", { name: /Next|Back here|I have the file/ }));
-  const file = new File(["-----BEGIN PRIVATE KEY-----"], "AuthKey_TESTKEY001.p8");
-  const input = sheet.querySelector<HTMLInputElement>('input[type="file"]')!;
-  fireEvent.change(input, { target: { files: [file] } });
-  await waitFor(() => expect(within(sheet).getByDisplayValue("TESTKEY001")).toBeTruthy());
-  fireEvent.click(within(sheet).getByRole("button", { name: /Check/ }));
-  await waitFor(() => expect(calls.identity).toHaveLength(1));
-  expect(calls.identity[0]).toEqual({
-    kind: "storefront",
-    handle: "growth",
-    lane: "storefront",
-    body: {
-      way: "handed_in",
-      value: "-----BEGIN PRIVATE KEY-----",
-      file_name: "AuthKey_TESTKEY001.p8",
-      id: "TESTKEY001",
-    },
-  });
-  expect(await within(sheet).findByText(/^crewlet-growth works at/)).toBeTruthy();
-  expect(onAnswer).toHaveBeenCalledWith(expect.objectContaining({ revision: "rev-8" }));
-});
-
-// A SALES KEY BRINGS ITS VENDOR NUMBER beside the file: the sheet asks for it
-// on a number pad and the check sends it with the key, trimmed. Mutation: drop
-// the detail from the hand-in or the request, and the body lacks it.
-test("a vendor number typed beside the key goes with it to the identity route", async () => {
-  draw(storefrontIdentityAnswer("none"));
-  details("Growth", "Acme Storefront");
-  fireEvent.click(screen.getByRole("button", { name: "Set up identity: Growth" }));
-  const sheet = await screen.findByRole("dialog");
-  fireEvent.click(within(sheet).getByRole("button", { name: /Next|Back here|I have the file/ }));
-  const input = sheet.querySelector<HTMLInputElement>('input[type="file"]')!;
-  fireEvent.change(input, { target: { files: [new File(["k"], "AuthKey_TESTKEY001.p8")] } });
-  await waitFor(() => expect(within(sheet).getByDisplayValue("TESTKEY001")).toBeTruthy());
-  const vendor = within(sheet).getByLabelText(/Vendor number/);
-  expect(vendor.getAttribute("inputmode")).toBe("numeric");
-  fireEvent.change(vendor, { target: { value: " 85012345 " } });
-  fireEvent.click(within(sheet).getByRole("button", { name: /Check/ }));
-  await waitFor(() => expect(calls.identity).toHaveLength(1));
-  expect(calls.identity[0]).toMatchObject({
-    body: { way: "handed_in", id: "TESTKEY001", detail: "85012345" },
-  });
-});
-
 // NOTHING HERE WRITES WHILE THE TAB CANNOT: a read-only document and a running
 // sync disable the box's action as every other control is.
 test("the identity action is held on a read-only or syncing tab", () => {
@@ -2673,62 +2608,4 @@ test("an action the row does not offer, a removal and an unknown agent open no s
   expect(screen.queryByRole("button", { name: /^Hide / })).toBeNull();
   expect(document.querySelector('[aria-current="true"]')).toBeNull();
   expect(screen.queryByRole("alertdialog")).toBeNull();
-});
-
-// A KEY A PLAN STEP DOWNLOADED IS HANDED TO THE AGENT'S SHEET ITS STEP OPENED,
-// and the app hears it was saved only once the sheet checks and saves that
-// same file; the row's own Set up never takes it. Mutation: hand the file to
-// any open of the sheet, or tell the app on any passing check, and this fails.
-test("a key a plan step offered is handed to the sheet its step opened, and only its own save tells the app", async () => {
-  const app = installDesktop(["file.taken", "file.get"]);
-  routeFile(
-    { kind: "storefront", field: identitySlot("growth", "storefront") },
-    "-----BEGIN PRIVATE KEY-----",
-  );
-  armFile("storefront", identitySlot("growth", "storefront"), "p1", "hand-in");
-  draw(storefrontIdentityAnswer("none"));
-  details("Growth", "Acme Storefront");
-  fireEvent.click(screen.getByRole("button", { name: "Set up identity: Growth" }));
-  const own = await screen.findByRole("dialog");
-  expect(within(own).queryByText(/Handed over by your browser/)).toBeNull();
-  cleanup();
-
-  draw(storefrontIdentityAnswer("none"), { arrive: agentArrivalOf("growth", "identity") });
-  const sheet = await screen.findByRole("dialog");
-  expect(await within(sheet).findByText(/Handed over by your browser/)).toBeTruthy();
-  await waitFor(() => expect(within(sheet).getByDisplayValue("TESTKEY001")).toBeTruthy());
-  expect(app.invoke).not.toHaveBeenCalledWith("file.taken", expect.anything());
-  fireEvent.click(within(sheet).getByRole("button", { name: /Check/ }));
-  await waitFor(() => expect(calls.identity).toHaveLength(1));
-  await waitFor(() => expect(app.invoke).toHaveBeenCalledWith("file.taken", { fileId: "f-1" }));
-  removeDesktop();
-});
-
-// A FILE THE PERSON CHOSE OVER THE HANDED ONE is theirs: the sheet saves it,
-// the app keeps its own copy of the handed file, and the handed file is let
-// go. Mutation: tell the app on any passing check, and this fails.
-test("a sheet saved with another file than the one handed keeps the app's copy", async () => {
-  const app = installDesktop(["file.taken", "file.get"]);
-  routeFile(
-    { kind: "storefront", field: identitySlot("growth", "storefront") },
-    "-----BEGIN PRIVATE KEY-----",
-  );
-  armFile("storefront", identitySlot("growth", "storefront"), "p1", "hand-in");
-  draw(storefrontIdentityAnswer("none"), { arrive: agentArrivalOf("growth", "identity") });
-  const sheet = await screen.findByRole("dialog");
-  expect(await within(sheet).findByText(/Handed over by your browser/)).toBeTruthy();
-  const input = sheet.querySelector<HTMLInputElement>('input[type="file"]')!;
-  fireEvent.change(input, {
-    target: { files: [new File(["-----BEGIN PRIVATE KEY-----"], "AuthKey_TESTKEY001.p8")] },
-  });
-  await waitFor(() => expect(within(sheet).queryByText(/Handed over by your browser/)).toBeNull());
-  fireEvent.click(within(sheet).getByRole("button", { name: /Check/ }));
-  await waitFor(() => expect(calls.identity).toHaveLength(1));
-  await waitFor(() =>
-    expect(
-      waitingFile("storefront", identitySlot("growth", "storefront"), "p1", "hand-in"),
-    ).toBeNull(),
-  );
-  expect(app.invoke).not.toHaveBeenCalledWith("file.taken", expect.anything());
-  removeDesktop();
 });

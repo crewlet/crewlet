@@ -16,10 +16,15 @@ import (
 	"github.com/crewlet/crewlet/internal/vendortext"
 )
 
-// ModuleField is the hidden field that says which module a connection is of.
-// The form writes it with every save, so a module that asks the company nothing
-// is connected too. No setting can have this name, which holds a dot.
-const ModuleField = "connection.module"
+// ModuleField is the hidden field that says which module a connection is of, and
+// BaseField and ProductField, in its place for a module's product, say the connection it
+// rests on and which product it is of. The form writes them with every save, so what asks
+// the company nothing is connected too. No setting can have such a name, which holds a dot.
+const (
+	ModuleField  = "connection.module"
+	BaseField    = "connection.base"
+	ProductField = "connection.product"
+)
 
 // kinds is the box each kind of setting is asked in.
 var kinds = map[module.SettingKind]setup.Kind{
@@ -36,7 +41,7 @@ const OnField = "connection.enabled"
 // is named, with what is answered now. read may be nil, which says nothing of
 // whether a variable is set.
 func (c *Connection) Requirements(agent string, read Lookup) []setup.Requirement {
-	out := []setup.Requirement{c.hidden(agent)}
+	out := c.hidden(agent)
 	party, half := c.party(agent)
 	answers := c.answers
 	if agent != "" {
@@ -44,8 +49,12 @@ func (c *Connection) Requirements(agent string, read Lookup) []setup.Requirement
 	}
 	wording := c.wording(agent, read)
 	checked := c.checked(agent)
+	tests := c.tested(agent, checked)
 	for i := range party.Settings {
 		s := &party.Settings[i]
+		if s.Run != nil {
+			out = append(out, c.toRun(s.Run, wording, read))
+		}
 		r := setup.Requirement{
 			Field: s.Name, Label: s.Label, Kind: kinds[s.Kind], ConfigPath: c.path("settings", s.Name),
 			Connect: !s.Optional || s.None != "", Required: !s.Optional && s.Default == "" && s.Kind != module.SettingToggle,
@@ -63,11 +72,17 @@ func (c *Connection) Requirements(agent string, read Lookup) []setup.Requirement
 		if s.Shape != nil {
 			r.Format = s.Shape.Says
 		}
+		if s.Run != nil {
+			r.PrintedBy = s.Run.Key
+		}
 		if s.Only != nil {
 			r.AskedWhen = &setup.Gate{Field: s.Only.Setting, In: s.Only.Is}
 		}
 		if r.Required {
 			r.Blocks = integration.FindingCredentialMissing
+			if s.Run != nil {
+				r.Blocks = integration.FindingApprovalRequired
+			}
 		}
 		for _, o := range s.Options {
 			choice := setup.Choice{Value: o.Value, Label: o.Label, Hint: o.Note, With: map[string]string{}}
@@ -100,36 +115,75 @@ func (c *Connection) Requirements(agent string, read Lookup) []setup.Requirement
 			}
 		}
 		r.Present, r.Resolved, r.Stored = held(s, answer, read)
-		testable(&r, checked)
+		testable(&r, checked, tests)
+		if party.Spent(s.Name) {
+			r.CheckNote = "It works once, so a test would use it up. Crewlet tries it when you save."
+		}
 		out = append(out, r)
 	}
 	return out
 }
 
-// hidden is what a save of the form writes without asking: the module the
-// connection is of, or that the agent is on there.
-func (c *Connection) hidden(agent string) setup.Requirement {
+// keyShapes is how the form's key of a text is made, for each key that may be in one.
+var keyShapes = map[module.Make]setup.Shape{
+	module.MakeES256: setup.ShapeES256Key, module.MakeAuthority: setup.ShapeCertificateAuthority,
+}
+
+// toRun is the row of a text that a person runs: that of the key it carries. THE KEY IS
+// MADE AS THE FORM OPENS, before anything is saved, since the text can't be written
+// without. It is sealed under the name a pass keeps it by ([Connection.make]), which then
+// makes no other. The form has the text drawn ([Connection.Draw]), so none is here.
+func (c *Connection) toRun(run *module.Run, wording func(vendortext.Text) vendortext.Text, read Lookup) setup.Requirement {
+	_, keep := c.Module.Find("company." + run.Key)
+	r := setup.Requirement{
+		Field: run.Key, Label: run.Label, Kind: setup.KindSecret, ConfigPath: c.path("settings", run.Key),
+		SecretName: c.SecretName(run.Key, ""), SealedOnly: true, Mintable: true, MintFirst: true, Shape: keyShapes[keep.Make],
+		Connect: true, Required: true, Hint: wording(run.Hint), More: wording(run.More),
+		CheckNote: "It is tested with what the text prints.", Blocks: integration.FindingCredentialMissing,
+	}
+	if read == nil {
+		return r
+	}
+	if _, there := c.stored(read, "", "company."+run.Key); there {
+		r.Present, r.Resolved, r.Stored = setup.Held("${"+r.SecretName+"}", read)
+		r.Public = &setup.PublicView{Language: string(run.Language), DrawnFrom: run.From, Live: true}
+	}
+	return r
+}
+
+// hidden is what a save of the form writes without asking: what the connection is to,
+// or that the agent is on there.
+func (c *Connection) hidden(agent string) []setup.Requirement {
 	if agent != "" {
 		r := setup.Requirement{Field: OnField, Label: "On", Kind: setup.KindToggle, ConfigPath: c.path("enabled"),
 			Hidden: true, Default: "true"}
 		r.Present, r.Resolved, r.Stored = setup.Toggle(c.On(agent))
+		return []setup.Requirement{r}
+	}
+	says := func(field, label, key, value, what string) setup.Requirement {
+		r := setup.Requirement{
+			Field: field, Label: label, Kind: setup.KindText, ConfigPath: c.path(key),
+			Connect: true, Hidden: true, Default: value,
+			Judge: func(typed string) string {
+				if typed != value {
+					return "It has to be " + value + ", " + what + "."
+				}
+				return ""
+			},
+		}
+		r.Present, r.Resolved = c.Made, &c.Made
+		if c.Made {
+			r.Stored = value
+		}
 		return r
 	}
-	r := setup.Requirement{
-		Field: ModuleField, Label: "Module", Kind: setup.KindText, ConfigPath: c.path("module"),
-		Connect: true, Hidden: true, Default: c.Installed,
-		Judge: func(value string) string {
-			if value != c.Installed {
-				return "It has to be " + c.Installed + ", the module this form is of."
-			}
-			return ""
-		},
+	if c.Base != nil {
+		return []setup.Requirement{
+			says(BaseField, "Rests on", "base", c.Base.Name, "the connection this form's product rests on"),
+			says(ProductField, "Product", "product", c.Product, "the product this form is of"),
+		}
 	}
-	r.Present, r.Resolved = c.Made, &c.Made
-	if c.Made {
-		r.Stored = c.Installed
-	}
-	return r
+	return []setup.Requirement{says(ModuleField, "Module", "module", c.Installed, "the module this form is of")}
 }
 
 // path is where the document holds a part of the connection.
@@ -233,6 +287,9 @@ func (c *Connection) needs(check *module.Check) map[string]bool {
 	add = func(places []string) {
 		for _, place := range places {
 			half, _, _ := strings.Cut(place, ".")
+			if half == "base" {
+				continue // another form's to ask, and nothing on this one fills it
+			}
 			half += "."
 			switch s, keep := c.Module.Find(place); {
 			case s != nil && !needs[half+s.Name]:
@@ -252,12 +309,16 @@ func (c *Connection) needs(check *module.Check) map[string]bool {
 	return needs
 }
 
-// tested is where the form has its Test, of the settings a check is made with:
-// beside the last secret, since a person has everything typed by then. A secret
-// a choice brings up is not always asked, so it has one only where every secret
-// is such, and then each choice's last does. A check made with no secret is
-// tested beside a setting by the same rule.
-func tested(checked []*module.Setting) []*module.Setting {
+// tested is where agent's form has its Test, or the company's, of the settings
+// checked that its check is made with: beside the last secret, since a person has
+// everything typed by then. A secret a choice brings up is not always asked, so it
+// has one only where every secret is such, and then each choice's last does. A
+// check made with no secret is tested beside a setting by the same rule, and one
+// that would use up a value nobody saved is tested nowhere.
+func (c *Connection) tested(agent string, checked []*module.Setting) []*module.Setting {
+	if party, _ := c.party(agent); c.Module.UsesUp(party.Check) {
+		return nil
+	}
 	of := slices.DeleteFunc(slices.Clone(checked), func(s *module.Setting) bool { return s.Kind != module.SettingSecret })
 	if len(of) == 0 {
 		of = checked
@@ -274,15 +335,18 @@ func tested(checked []*module.Setting) []*module.Setting {
 	return out
 }
 
-// testable puts the check's Test on r where it belongs there, with what else has
-// to be typed first, and says of another secret of the check what it is tested
-// with.
-func testable(r *setup.Requirement, checked []*module.Setting) {
+// testable puts the check's Test on r where tests has it, with what else has to be
+// typed first, and says of another secret of the check what it is tested with. A form
+// without a Test is tried by the pass after its save.
+func testable(r *setup.Requirement, checked, tests []*module.Setting) {
 	i := slices.IndexFunc(checked, func(s *module.Setting) bool { return s.Name == r.Field })
 	if i < 0 {
 		return
 	}
-	for _, on := range tested(checked) {
+	if len(tests) == 0 && r.Kind == setup.KindSecret {
+		r.CheckNote = "Crewlet tries it when you save."
+	}
+	for _, on := range tests {
 		if on.Only != nil && !reflect.DeepEqual(on.Only, checked[i].Only) {
 			continue
 		}
@@ -382,15 +446,15 @@ func (c *Connection) Proven(read Lookup) []string {
 	return out
 }
 
-// Ingress is who keeps those addresses current at the vendor: the module's program, which
-// registers the company's anew at every pass, or a person. Nobody but a person moves an
-// agent's, also where it came with the account.
+// Ingress is who keeps those addresses current at the vendor: the module's program, where
+// it sees to each of them at every pass, or a person. Nobody else moves one that a person
+// pasted, or that came with an agent's account and is registered by nobody since.
 func (c *Connection) Ingress() integration.Ingress {
 	hook := c.Module.Webhook
 	switch {
 	case hook == nil:
 		return integration.IngressNone
-	case hook.Has(module.AddressAgent), c.Module.Pasted(module.AddressCompany):
+	case slices.ContainsFunc(hook.Addresses, func(a module.Address) bool { return !hook.Registers(a) }):
 		return integration.IngressOperator
 	}
 	return integration.IngressEngine
@@ -460,8 +524,8 @@ type Kept struct {
 
 // Sealed is the name of every value the engine keeps for agent, or for the company
 // where none is named: what it made, and what its checks brought. They go with the
-// connection, unlike what the company pasted. One the vendor issues for an hour is
-// kept nowhere.
+// connection, unlike what the company pasted. What the vendor issues is none of them: it
+// is held in memory, or in the engine's own part of the store ([module.Space.Renewed]).
 func (c *Connection) Sealed(agent string) []string {
 	party, _ := c.party(agent)
 	var names []string

@@ -29,7 +29,7 @@ func budgetsStep(id string) plan.GoalStep {
 func fileCard(t *testing.T) (wire.PlanCard, plan.Goal) {
 	t.Helper()
 	g := goal(slices.Insert(keySteps(), 1, outsideStep("make-spare", "Make a spare key")))
-	g.Binder = identityBinder{}
+	g.Binder = formBinder{}
 	card, err := plan.Compose(t.Context(), g)
 	if err != nil {
 		t.Fatal(err)

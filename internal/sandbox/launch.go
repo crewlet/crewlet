@@ -794,8 +794,8 @@ func (r PendingRun) NamedJob(lastSeq int, terms JobTerms) OpenedJob {
 		CallCeiling: terms.CallCeiling, ParkedCalls: len(r.ParkedCalls), AsksHold: terms.AsksHold,
 		ShellLimit: terms.ShellLimit, SavedMemoryDir: terms.SavedMemoryDir, NamesTool: terms.NamesTool}
 	// ITS HARNESS'S PROMPTS TOO, but for a turn that asks nobody: named nobody to hand them
-	// to, the harness refuses each such step itself and offers no plan mode, which its agent
-	// would leave only on somebody's yes.
+	// to, the harness refuses each such step itself, and offers no question tool and no plan
+	// mode, which its agent would leave only on somebody's yes.
 	if !types.AsksNobody(r.ConversationKey, r.WorkingFor) {
 		job.Prompts = terms.Prompts
 	}

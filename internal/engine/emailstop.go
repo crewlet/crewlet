@@ -10,9 +10,9 @@ import (
 	"github.com/crewlet/crewlet/internal/iam"
 )
 
-// THE STOP OF EMAIL, KEPT BY EVERY NODE. An administrator writes it in the coordination
-// store ([coord.EmailStops]), and each node watches that one record, as it does the
-// company's hold, so that a stop is in force everywhere a moment later, with no apply.
+// THE STOP OF EMAIL, KEPT BY EVERY NODE. An administrator or a restore writes it in the
+// coordination store ([coord.EmailStops]), and each node watches that one record, as it does
+// the company's hold, so that a stop is in force everywhere a moment later, with no apply.
 // Before the first answer a node says that it hasn't read it, which is no email
 // ([Engine.emailOn]). A watch that ends keeps what it read: a store that is away for a
 // moment lifts no stop, and sets none.

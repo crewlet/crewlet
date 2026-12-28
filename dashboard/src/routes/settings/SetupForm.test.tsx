@@ -295,7 +295,7 @@ test("a stored credential shows the dots as a PLACEHOLDER, never a value", () =>
     <SetupForm
       sections={[
         {
-          name: "GitLab",
+          name: "Forge",
           tool: {
             ...tool,
             configured: true,
@@ -304,7 +304,7 @@ test("a stored credential shows the dots as a PLACEHOLDER, never a value", () =>
                 field: "admin_token",
                 label: "Group Owner token",
                 kind: "secret",
-                secret_name: "GITLAB_ADMIN_TOKEN",
+                secret_name: "FORGE_ADMIN_TOKEN",
                 required: true,
                 present: true,
               }),
@@ -312,7 +312,7 @@ test("a stored credential shows the dots as a PLACEHOLDER, never a value", () =>
           },
         },
       ]}
-      title="GitLab"
+      title="Forge"
       onClose={() => {}}
       onDone={() => {}}
     />,
@@ -333,7 +333,7 @@ test("a stored credential shows the dots as a PLACEHOLDER, never a value", () =>
   expect(screen.queryByText("(optional)")).toBeNull();
   // And the form says nothing about where it is kept.
   expect(screen.queryByText(/Stored as/)).toBeNull();
-  expect(screen.queryByText(/GITLAB_ADMIN_TOKEN/)).toBeNull();
+  expect(screen.queryByText(/FORGE_ADMIN_TOKEN/)).toBeNull();
 });
 
 // AND LEAVING THE DOTS ALONE WRITES NOTHING. Submitting the placeholder
@@ -346,7 +346,7 @@ test("untouched dots are not submitted", async () => {
     <SetupForm
       sections={[
         {
-          name: "GitLab",
+          name: "Forge",
           tool: {
             ...tool,
             configured: true,
@@ -363,19 +363,21 @@ test("untouched dots are not submitted", async () => {
           },
         },
       ]}
-      title="GitLab"
+      title="Forge"
       onClose={() => {}}
       onDone={() => {}}
     />,
   );
-  fireEvent.change(screen.getByLabelText("Instance"), { target: { value: "https://gitlab.com" } });
+  fireEvent.change(screen.getByLabelText("Instance"), {
+    target: { value: "https://forge.example.org" },
+  });
   fireEvent.click(screen.getByRole("button", { name: /Connect|Save/ }));
   await eventually(() => expect(spy).toHaveBeenCalled());
 
   const body = JSON.parse(String(sent(spy)?.body)) as {
     values: Record<string, string>;
   };
-  expect(body.values.url).toBe("https://gitlab.com");
+  expect(body.values.url).toBe("https://forge.example.org");
   expect("admin_token" in body.values).toBe(false);
 });
 
@@ -1779,12 +1781,12 @@ const perSeatTool: SetupToolState = {
   can_provision: false,
   requirements: [
     req({
-      field: "typing_status",
+      field: "chat.typing_status",
       label: "Working indicator",
       kind: "choice",
       required: false,
-      config_path: "integrations.slack.typing_status",
-      choices: [{ value: "off", label: "Never" }],
+      config_path: "chat.typing_status",
+      choices: [{ value: "always", label: "On every message it takes up" }],
     }),
   ],
   seats: [
@@ -2173,7 +2175,7 @@ test("a save that changed nothing writes nothing", async () => {
     <SetupForm
       sections={[
         {
-          name: "GitLab",
+          name: "Forge",
           tool: {
             ...tool,
             configured: true,
@@ -2183,13 +2185,13 @@ test("a save that changed nothing writes nothing", async () => {
                 label: "Instance",
                 kind: "url",
                 present: true,
-                value: "https://gitlab.example.com",
+                value: "https://forge.example.com",
               }),
             ],
           },
         },
       ]}
-      title="GitLab"
+      title="Forge"
       onClose={() => {}}
       onDone={() => {}}
     />,

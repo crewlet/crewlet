@@ -238,6 +238,9 @@ interface SetupSSHServers {
 interface SetupModule {
   /** Its name under `modules`; more connections than one may be to it. */
   name: string;
+  /** Which of its products the connection is to, and the connection that one rests on. */
+  product?: string;
+  base?: string;
   version: string;
   title: string;
   category: ModuleCategory;

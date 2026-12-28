@@ -8,7 +8,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/google/uuid"
 
@@ -17,7 +16,6 @@ import (
 	"github.com/crewlet/crewlet/internal/assistant/catalog"
 	"github.com/crewlet/crewlet/internal/assistant/evals"
 	"github.com/crewlet/crewlet/internal/assistant/exec"
-	"github.com/crewlet/crewlet/internal/assistant/plan"
 	"github.com/crewlet/crewlet/internal/assistant/wire"
 	"github.com/crewlet/crewlet/internal/iam"
 )
@@ -273,23 +271,14 @@ func TestAReplacedPlanIsNotWorkedInTheBrowser(t *testing.T) {
 	}
 }
 
-// identityRig answers a Meta Ads Manager agent, sre, whose identity sheet
-// takes Meta's key file where guided (else a pasted token), at status, with
-// the key kept (none where it is empty), checked now.
-func identityRig(guided bool, status, kept *string) func(exec.Request) exec.Response {
+// identityRig answers a Meta Ads Manager agent, sre, whose identity is at status.
+func identityRig(status *string) func(exec.Request) exec.Response {
 	rig := &metaRig{}
 	return func(r exec.Request) exec.Response {
 		switch r.Method + " " + r.Path {
 		case "GET /setup/integrations/meta_ads/access":
-			back := map[string]any{"kind": "token"}
-			if guided {
-				back = map[string]any{"kind": "file", "accept": ".p8"}
-			}
 			identity := map[string]any{"offered": true, "holds": "own", "status": *status,
-				"guide": map[string]any{"back": back}}
-			if kept != nil && *kept != "" {
-				identity["id"] = *kept
-			}
+				"guide": map[string]any{"back": map[string]any{"kind": "token"}}}
 			return evals.JSON(map[string]any{"kind": "meta_ads", "revision": "1", "syncing": false,
 				"options": []any{}, "seats": []any{map[string]any{"handle": "sre", "name": "SRE",
 					"lanes": map[string]any{"meta_ads": map[string]any{"identity": identity}}}}})
@@ -311,54 +300,13 @@ var keyPlan = map[string]any{"title": "Give the SRE agent its key", "steps": []a
 			"handle": "sre", "action": "identity"}},
 }}
 
-// A GOAL PLAN'S KEY STEP HANDS ITS FILE TO THE AGENT'S IDENTITY SHEET, as the
-// engine reads that sheet through the access route as the person: a sheet
-// whose hand-in is a file takes it, one taking a token leaves the key step
-// uploading nowhere, and the hand-in step is done once the identity works.
-// Mutation: read the sheet's hand-in from anywhere but the route, or drop the
-// identity's state from the plan's facts, and this fails.
-func TestAGoalPlansKeyStepHandsItsFileToTheAgentsIdentitySheet(t *testing.T) {
-	t.Parallel()
-	for _, guided := range []bool{true, false} {
-		status := "none"
-		admin := evals.Person("ada", "ada", iam.GrantAdmin)
-		f := assistanttest.NewRig(t, evals.RigOptions{Person: &admin, Handler: identityRig(guided, &status, nil),
-			Tools:  []catalog.Tool{assistanttest.Tool(t, catalog.StartPlanTool)},
-			Rounds: []evals.Round{evals.Call("p1", catalog.StartPlanTool, keyPlan), evals.Say("Planned.")}})
-		f.Store.Seed(f.Person.ID, f.Conversation, "Give the SRE agent its key")
-		accepted, err := f.Ask("plan", "Give the SRE agent its Meta Ads Manager key", nil)
-		if err != nil {
-			t.Fatal(err)
-		}
-		var card uuid.UUID
-		for _, fr := range f.Follow(accepted.TurnID, 0) {
-			if fr.Kind == wire.EventCard && fr.Card.Card.Type == wire.CardPlan {
-				card = fr.Card.CardID
-			}
-		}
-		if card == uuid.Nil {
-			answer, _ := lastToolAnswer(f, "p1")
-			t.Fatalf("no plan was drawn: %s", answer.Content)
-		}
-		plan := planNow(t, f, card, "r1")
-		b := stepOf(plan, "make-key").Browser
-		switch {
-		case b == nil:
-			t.Fatalf("the key step carries no browser binding: %+v", stepOf(plan, "make-key"))
-		case guided && (b.Upload != "hand-in-key" || b.Field != ""):
-			t.Errorf("the key step's file goes to %q (%q), want the identity sheet's step", b.Upload, b.Field)
-		case !guided && b.Upload != "":
-			t.Errorf("a sheet that takes no file was named the upload: %q", b.Upload)
-		}
-		if s := stepOf(plan, "hand-in-key"); s.State == wire.PlanDone {
-			t.Errorf("the hand-in step is done before the identity works")
-		}
-		status = "ready"
-		if s := stepOf(planNow(t, f, card, "r2"), "hand-in-key"); s.State != wire.PlanDone {
-			t.Errorf("with its identity working the hand-in step is %s, want done", s.State)
-		}
-	}
-}
+// fileKeyPlan is start_plan's call making a key at Meta, whose file the
+// company's setup form takes ([metaRig]).
+var fileKeyPlan = map[string]any{"title": "Give Crewlet its key", "steps": []any{
+	keyPlan["steps"].([]any)[0],
+	map[string]any{"id": "hand-in-key", "title": "Hand in its key", "kind": "crewlet",
+		"open": map[string]any{"screen": "integration-setup", "kind": "meta_ads"}},
+}}
 
 // A RUN'S END COUNTS ONLY A FILE HELD FOR THE NEXT STEP, AND ONLY AN END THE
 // TAB CARRIED OUT. A key the tab could not hold (left for Downloads) does not
@@ -418,68 +366,16 @@ func TestTheBrowserStepSendBackEndsOnTheSecondAnswer(t *testing.T) {
 	}
 }
 
-// A NEW KEY IS IN PLACE ONLY ONCE IT IS KEPT. On a plan replacing a working
-// identity's key, the hand-in step is not done while the key kept when the run
-// made the new one is still kept, however often a routine pass checks it
-// again: its button stays for the person to hand the new file in, and it
-// reads done once another key is kept. Mutation: count the identity working
-// whatever key it holds, or by when it was checked, and the step reads done
-// before the new key is handed in.
-func TestANewKeysHandInStepWaitsUntilTheNewKeyIsKept(t *testing.T) {
-	t.Parallel()
-	status, kept := "ready", "OLDKEY0001"
-	admin := evals.Person("ada", "ada", iam.GrantAdmin)
-	f := assistanttest.NewRig(t, evals.RigOptions{Person: &admin, Handler: identityRig(true, &status, &kept),
-		Tools: []catalog.Tool{assistanttest.Tool(t, catalog.StartPlanTool)},
-		Rounds: []evals.Round{evals.Call("p1", catalog.StartPlanTool, keyPlan), evals.Say("Planned."),
-			evals.Call("a1", catalog.BrowserActTool, map[string]any{"snapshot_id": uuid.NewString(),
-				"action": "click", "ref": 9}),
-			end("e1", wire.PlanRunDone, "Key made and downloaded."), evals.Say("Made.")}})
-	f.Store.Seed(f.Person.ID, f.Conversation, "Replace the SRE agent's key")
-	accepted, err := f.Ask("plan", "Give the SRE agent a new Meta Ads Manager key", nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var card uuid.UUID
-	for _, fr := range f.Follow(accepted.TurnID, 0) {
-		if fr.Kind == wire.EventCard && fr.Card.Card.Type == wire.CardPlan {
-			card = fr.Card.CardID
-		}
-	}
-	if s := stepOf(planNow(t, f, card, "r1"), "hand-in-key"); s.State != wire.PlanDone {
-		t.Fatalf("before any run a working identity's hand-in step is %s, want done", s.State)
-	}
-	run, err := inBrowser(f, "run", card, "make-key")
-	if err != nil {
-		t.Fatal(err)
-	}
-	f.Follow(run.TurnID, 0)
-	resumeBrowser(t, f, run.TurnID, wire.ProposalApplied, &wire.BrowserReport{URL: metaUsersURL,
-		Title: "Integrations", Ready: []string{"AuthKey_NEWKEY0002.p8"}}, nil)
-	resumeBrowser(t, f, run.TurnID, wire.ProposalApplied, &wire.BrowserReport{}, nil)
-	if s := stepOf(planNow(t, f, card, "r2"), "hand-in-key"); s.State == wire.PlanDone {
-		t.Errorf("the hand-in step reads done on the old key, before the new key is kept")
-	}
-	f.Clock.Advance(time.Hour)
-	if s := stepOf(planNow(t, f, card, "r3"), "hand-in-key"); s.State == wire.PlanDone {
-		t.Errorf("a later check of the old key reads the hand-in step done")
-	}
-	kept = "NEWKEY0002"
-	if s := stepOf(planNow(t, f, card, "r4"), "hand-in-key"); s.State != wire.PlanDone {
-		t.Errorf("with the new key kept the hand-in step is %s, want done", s.State)
-	}
-}
-
 // A HAND-IN STEP IS DONE ONCE ITS IDENTITY WORKS, whichever way it works:
 // ready, replacing an older key a person still revokes at the vendor, or
 // working at a role the vendor shows nobody. A status that does not work
 // leaves the step current. Mutation: read only ready as done, and a replaced
-// key's step is never done, though the plan saved the new key.
+// key's step is never done.
 func TestAHandInStepIsDoneOnceItsIdentityWorks(t *testing.T) {
 	t.Parallel()
 	status := "none"
 	admin := evals.Person("ada", "ada", iam.GrantAdmin)
-	f := assistanttest.NewRig(t, evals.RigOptions{Person: &admin, Handler: identityRig(true, &status, nil),
+	f := assistanttest.NewRig(t, evals.RigOptions{Person: &admin, Handler: identityRig(&status),
 		Tools:  []catalog.Tool{assistanttest.Tool(t, catalog.StartPlanTool)},
 		Rounds: []evals.Round{evals.Call("p1", catalog.StartPlanTool, keyPlan), evals.Say("Planned.")}})
 	f.Store.Seed(f.Person.ID, f.Conversation, "Give the SRE agent its key")
@@ -524,7 +420,7 @@ func TestARevisionAfterTheChoiceWaitsForThePersonsPress(t *testing.T) {
 		map[string]any{"id": "tell", "title": "Tell the team", "kind": "outside",
 			"open":   map[string]any{"integration": "meta_ads", "place": "system_users"},
 			"verify": "The team says so."})}
-	f := assistanttest.NewRig(t, evals.RigOptions{Person: &admin, Handler: identityRig(false, &status, nil),
+	f := assistanttest.NewRig(t, evals.RigOptions{Person: &admin, Handler: identityRig(&status),
 		Tools: []catalog.Tool{assistanttest.Tool(t, catalog.StartPlanTool),
 			assistanttest.Tool(t, catalog.RevisePlanTool)},
 		Rounds: []evals.Round{evals.Call("p1", catalog.StartPlanTool, keyPlan), evals.Say("Planned."),
@@ -594,17 +490,15 @@ func TestARevisionAfterTheChoiceWaitsForThePersonsPress(t *testing.T) {
 
 // A PLAN WRITTEN AFTER OUTSIDE TEXT IS TAKEN AS THE PERSON CHOSE IT (ADR-0186):
 // their Let Ask Crewlet do it on the revision they saw holds none of its
-// steps, so its key step, once current, is the dashboard's to save by itself,
-// as the model is told; a revision of it after the choice, tainted by the
-// plan it revises, holds the key step it changed and not the step it kept,
-// and the model is told that step waits for the person's Continue, never
-// handling the key. Mutation: hold a tainted plan's steps at the choice, or
-// exempt a tainted revision from the hold, and this fails.
+// steps; a revision of it after the choice, tainted by the plan it revises,
+// holds the step it changed and not the step it kept. Mutation: hold a tainted
+// plan's steps at the choice, or exempt a tainted revision from the hold, and
+// this fails.
 func TestATaintedPlanIsTakenAsChosenAndALaterRevisionsChangeWaits(t *testing.T) {
 	t.Parallel()
 	status := "none"
 	admin := evals.Person("ada", "ada", iam.GrantAdmin)
-	identity := identityRig(true, &status, nil)
+	identity := identityRig(&status)
 	handler := func(r exec.Request) exec.Response {
 		if r.Method+" "+r.Path == "GET /executors" {
 			return evals.JSON(map[string]any{"runs": []any{map[string]any{"turn_id": "t1",
@@ -631,7 +525,6 @@ func TestATaintedPlanIsTakenAsChosenAndALaterRevisionsChangeWaits(t *testing.T) 
 		t.Fatal(err)
 	}
 	f.Follow(accepted.TurnID, 0)
-	held := plan.Asked{Desktop: true, Held: map[string]wire.HeldFileWhere{"hand-in-key": wire.HeldInApp}}
 	chosen, err := f.MovePlan(t.Context(), "choose", assistant.PlanChooseMode, "", wire.PlanAuto)
 	if err != nil {
 		t.Fatal(err)
@@ -646,10 +539,6 @@ func TestATaintedPlanIsTakenAsChosenAndALaterRevisionsChangeWaits(t *testing.T) 
 	}
 	if slices.ContainsFunc(ready.Steps, func(s wire.PlanStep) bool { return s.AwaitsPress }) {
 		t.Errorf("a tainted plan the person chose holds %+v, want no step held", ready.Steps)
-	}
-	if next := plan.Next(ready, held); !strings.Contains(next, "identity by itself") ||
-		!strings.Contains(next, "nothing to press") {
-		t.Errorf("the key step of a tainted plan the person chose reads %q, want the plan's own save", next)
 	}
 	again, err := f.Ask("revise", "the key goes to the new sheet", nil)
 	if err != nil {
@@ -671,9 +560,5 @@ func TestATaintedPlanIsTakenAsChosenAndALaterRevisionsChangeWaits(t *testing.T) 
 			t.Errorf("after a tainted revision %s awaits a press %v, want only the changed key step",
 				s.ID, s.AwaitsPress)
 		}
-	}
-	if next := plan.Next(read, held); !strings.Contains(next, "press “"+wire.PlanLabelContinue+"” on it") ||
-		!strings.Contains(next, "You never see or handle the key") || strings.Contains(next, "nothing to press") {
-		t.Errorf("the key step a tainted revision changed reads %q, want the person's Continue", next)
 	}
 }

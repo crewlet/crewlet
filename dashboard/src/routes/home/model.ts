@@ -20,6 +20,7 @@ import type { ServicesRun } from "~/app/nav.ts";
 import type {
   AgentRow,
   BudgetWindow,
+  ChatVendor,
   CompanyFeedAnswer,
   DecisionsAnswer,
   FeedEntry,
@@ -576,8 +577,11 @@ export function scheduleVerb(run: FeedScheduleRun): string {
   return n > 1 ? phrase.many(n) : phrase.one;
 }
 
-/** A chat surface's name as a reader knows it. */
-export function surfaceName(surface: string): string {
-  const known: Record<string, string> = { slack: "Slack" };
-  return known[surface] ?? surface.charAt(0).toUpperCase() + surface.slice(1);
+/**
+ * A chat's name as a reader knows it. `chat` is the vendor's chat that the company is on, which
+ * the engine names with its title; one it has left goes by its own name.
+ */
+export function surfaceName(surface: string, chat: ChatVendor | null): string {
+  if (chat?.name === surface) return chat.title;
+  return surface.charAt(0).toUpperCase() + surface.slice(1).replace(/_/g, " ");
 }

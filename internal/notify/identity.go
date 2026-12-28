@@ -18,7 +18,7 @@ import (
 // consults both. The companion holds what a surface gives an agent as a BOT
 // (a chat bot's user id, a GitHub App's bot login); the transport's own
 // namespace holds the rest: people's ids and an agent's account where there
-// is no bot (GitLab username, Jira account id), never an address a message is
+// is no bot (Jira account id), never an address a message is
 // written with. Kept apart because different owners write them on different
 // schedules, each withdrawing only what it wrote. DERIVED, since a per-backend
 // table misses the backend nobody added. TWO UNDERSCORES, as no connection's
@@ -120,7 +120,7 @@ func (r *Registry) Unregister(namespace, externalID, expected string) bool {
 }
 
 // Account is who the vendor of a connection knows an agent as: every id its
-// account acts and is named under, and the name a mention of it holds.
+// account acts and is named under, and its name there.
 type Account struct {
 	IDs  []string
 	Name string

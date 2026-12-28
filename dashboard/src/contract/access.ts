@@ -9,8 +9,7 @@
  * the unions by `TestTheDashboardKnowsExactlyTheAccessValues`.
  *
  * IN THE VENDOR'S OWN TERMS. A level is the identifier the vendor's API takes
- * (a GitLab `access_level` such as "30", or
- * "member_role:<id>"; a Jira project role id; a Confluence space role id, or
+ * (a Jira project role id; a Confluence space role id, or
  * sorted "<op>:<target>" permissions; AWS's `read`, `operate` or `administer`, Crewlet's own
  * customer managed policies; Google Cloud's `viewer`, `operator` or
  * `administer`, Crewlet's own sets of Google's predefined roles) and is drawn
@@ -418,7 +417,7 @@ export type AccessLaneStatus =
 
 /**
  * One variable Crewlet sets in a seat's executor box: one of the seat's own
- * credentials, by its sealed or issued name (`${GITLAB_TOKEN_QA}`), or a
+ * credentials, by its sealed or issued name (`${GITHUB_APP_TOKEN_QA}`), or a
  * non-secret setting.
  */
 interface AccessBoxLine {
@@ -595,21 +594,12 @@ interface AccessGuideLink {
   url: string;
 }
 
-/** What a person brings back from the vendor: a file, a token, or nothing. */
+/** What a person brings back from the vendor: a token, or nothing. */
 export interface AccessGuideBack {
-  kind: "file" | "token" | "nothing";
-  accept?: string;
+  kind: "token" | "nothing";
   hint?: VendorTextPart[];
   label?: string;
   text?: VendorTextPart[];
-  /** One optional value asked for beside the file, which the person may leave empty. */
-  detail?: AccessGuideDetail;
-}
-
-/** The optional value a sheet asks for beside a file: its label and when it is needed. */
-interface AccessGuideDetail {
-  label: string;
-  hint: string;
 }
 
 /** Crewlet making the identity itself, or why it cannot now. */

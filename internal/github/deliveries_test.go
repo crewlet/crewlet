@@ -68,7 +68,7 @@ func TestADeliveryListingFollowsItsCursorDownToTheWindow(t *testing.T) {
 	if !slices.Equal(guids, []string{"c", "b", "a"}) || !slices.Equal(cursors, []string{"", "page2"}) {
 		t.Fatalf("read %v over cursors %q, want c, b, a over the first two pages", guids, cursors)
 	}
-	if err := client.RedeliverHook(t.Context(), github.HookRef{Target: github.Target{Org: "acme"}, ID: 9}, 3); err != nil {
+	if err := client.RedeliverHook(t.Context(), github.HookRef{Target: github.Target{Org: "acme"}, ID: 9}, "3"); err != nil {
 		t.Fatalf("RedeliverHook: %v", err)
 	}
 	if !slices.Equal(redelivered, []string{"/orgs/acme/hooks/9/deliveries/3/attempts"}) {
@@ -130,7 +130,7 @@ func TestAnAppHookListingSignsEachPageAndAMissingHookReadsAsNone(t *testing.T) {
 	if url, err := app.HookURL(t.Context()); url != "" || err != nil {
 		t.Fatalf("an app with no hook read as %q, %v, want none and no error", url, err)
 	}
-	if err := app.RedeliverHook(t.Context(), 3); err != nil || !slices.Equal(redelivered, []string{"/app/hook/deliveries/3/attempts"}) {
+	if err := app.RedeliverHook(t.Context(), "3"); err != nil || !slices.Equal(redelivered, []string{"/app/hook/deliveries/3/attempts"}) {
 		t.Fatalf("RedeliverHook went to %v (%v)", redelivered, err)
 	}
 }
@@ -157,7 +157,7 @@ func TestARateLimitedRefusalNamesItsWait(t *testing.T) {
 		t.Fatal(err)
 	}
 	wait := func(org string) (bool, time.Duration) {
-		err := client.RedeliverHook(t.Context(), github.HookRef{Target: github.Target{Org: org}, ID: 1}, 1)
+		err := client.RedeliverHook(t.Context(), github.HookRef{Target: github.Target{Org: org}, ID: 1}, "1")
 		var refused *github.APIError
 		if !errors.As(err, &refused) {
 			t.Fatalf("%s: %v is not an API error", org, err)

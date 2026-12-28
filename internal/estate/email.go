@@ -15,7 +15,7 @@ import (
 // THE BOOK OF ALL EMAILS AS OPERATIONS: every decision about one and every answer
 // (internal/email/book), made on a data node's rows for whichever node asks.
 //
-// WHAT AN EMAIL SAYS CROSSES NO WIRE: the asking node seals and stores the file itself
+// NO QUESTION HOLDS WHAT AN EMAIL SAYS: the asking node seals and stores the file itself
 // ([emaildomain.Book]), and a digest and a length cross in place of a text. Who writes to whom
 // and under which subject does cross, as a page's title and a person's address do.
 //

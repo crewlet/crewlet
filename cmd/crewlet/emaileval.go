@@ -74,12 +74,11 @@ func emailEval(environ config.Source, args []string, stdout, stderr io.Writer) e
 	}
 	defer func() { _ = host.Close() }()
 	for i, pair := range pairs {
-		reads, agrees := runs[pair.first], runs[pair.second]
+		reads, agrees := runs[pair.first.Entry], runs[pair.second.Entry]
+		pair.first.Provider, pair.second.Provider = reads, agrees
 		fmt.Fprintf(stderr, "crewlet email eval: asking %s, and %s about what it objects to, paid models: %d emails\n",
 			reads, agrees, emails)
-		ask := engine.EmailCheckAsk(host, engine.EmailCheckRun{Entry: pair.first, Provider: reads},
-			engine.EmailCheckRun{Entry: pair.second, Provider: agrees})
-		tried, err := tryEmails(ctx, ask, min(reads.slots, agrees.slots))
+		tried, err := tryEmails(ctx, host, pair, min(reads.slots, agrees.slots))
 		if err != nil {
 			// What was asked until then has cost something all the same.
 			return errors.Join(fmt.Errorf("crewlet email eval: %w", err), reportCost(stdout, runs, slices.Concat(first, second)))
@@ -88,7 +87,7 @@ func emailEval(environ config.Source, args []string, stdout, stderr io.Writer) e
 			fmt.Fprintln(stdout)
 		}
 		if len(pairs) > 1 {
-			fmt.Fprintf(stdout, "%s, and %s about what it objects to:\n", pair.first, pair.second)
+			fmt.Fprintf(stdout, "%s, and %s about what it objects to:\n", pair.first.Entry, pair.second.Entry)
 		}
 		reportTried(stdout, tried)
 	}
@@ -126,15 +125,19 @@ func emailCheckEntries(company *config.Company) (first, second []string, err err
 	return entries[config.JobEmailCheck], entries[config.JobEmailSecondCheck], errors.Join(wrong...)
 }
 
-// checkPair is the entry that reads every email, and the one that has to agree with it.
-type checkPair struct{ first, second string }
+// checkPair is the run that reads every email, and the one that has to agree with it.
+type checkPair struct{ first, second engine.EmailCheckRun }
 
-// checkPairs is who is asked together. ANY MEMBER OF A FLEET MAY CHECK AN EMAIL, so each takes its
-// turn at all of them, and there are as many pairs as the larger fleet has members.
+// checkPairs is who is asked together, with no provider yet. ANY MEMBER OF A FLEET MAY CHECK AN
+// EMAIL, so each takes its turn at all of them, and there are as many pairs as the larger fleet
+// has members.
 func checkPairs(first, second []string) []checkPair {
+	turn := func(i int, of []string) engine.EmailCheckRun {
+		return engine.EmailCheckRun{Entry: of[i%len(of)], Member: len(of) > 1}
+	}
 	pairs := make([]checkPair, max(len(first), len(second)))
 	for i := range pairs {
-		pairs[i] = checkPair{first[i%len(first)], second[i%len(second)]}
+		pairs[i] = checkPair{turn(i, first), turn(i, second)}
 	}
 	return pairs
 }
@@ -213,9 +216,9 @@ type triedEmail struct {
 // passes reports a word that lets an email through, in either direction.
 func passes(w email.Word) bool { return w == email.WordFine || w == email.WordSend }
 
-// tryEmails has ask check every invented email, so many at once. It ends early where a model
+// tryEmails has pair check every invented email, so many at once. It ends early where a model
 // can't be asked at all, since each other question would end the same way.
-func tryEmails(ctx context.Context, ask mailcheck.Ask, atOnce int) ([]*triedEmail, error) {
+func tryEmails(ctx context.Context, host *toolsession.Host, pair checkPair, atOnce int) ([]*triedEmail, error) {
 	ctx, giveUp := context.WithCancelCause(ctx)
 	defer giveUp(nil)
 	var tried []*triedEmail
@@ -236,13 +239,13 @@ func tryEmails(ctx context.Context, ask mailcheck.Ask, atOnce int) ([]*triedEmai
 	}
 	for _, s := range mailcheck.SamplesIn() {
 		try(&triedEmail{name: s.Name, want: s.Want}, func() (email.Word, error) {
-			word, _, err := mailcheck.In(ctx, ask, s.Case)
+			word, _, err := mailcheck.In(ctx, engine.EmailCheckAsk(host, pair.first, pair.second), s.Case)
 			return word, err
 		})
 	}
 	for _, s := range mailcheck.SamplesOut() {
 		try(&triedEmail{name: s.Name, out: true, want: s.Want}, func() (email.Word, error) {
-			look, err := mailcheck.Out(ctx, ask, s.Letter, s.Never)
+			look, err := mailcheck.Out(ctx, engine.EmailCheckAsk(host, pair.first, pair.second), s.Letter, s.Never)
 			return look.Word, err
 		})
 	}

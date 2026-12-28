@@ -24,6 +24,9 @@ type Answer struct {
 	// carried.
 	Header http.Header
 	Body   string `untrusted:"fence"`
+
+	// Wait is how long the vendor asks to wait, on [module.Busy].
+	Wait time.Duration
 }
 
 // Error is a request that got no yes. It holds nothing secret.
@@ -43,6 +46,14 @@ type Error struct {
 
 	// Wait is how long the vendor asked to wait, on [module.Busy].
 	Wait time.Duration
+
+	// OfBase is a no to the credential of the connection that this one rests on, which a
+	// product's request was to be signed with and which is put right there.
+	OfBase bool
+
+	// Spent is the company's setting that the request uses up ([module.Issued.Next]), empty
+	// for any other: what a person pastes anew where the no is clear.
+	Spent string
 
 	// Unsure is a write that may have been done all the same: it went out,
 	// and no answer or only a gateway's came back.

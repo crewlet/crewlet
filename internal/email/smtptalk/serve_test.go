@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"net"
 	"net/netip"
 	"reflect"
 	"slices"
@@ -151,6 +152,47 @@ func TestTheDoorSaysNoAtEachQuestion(t *testing.T) {
 			t.Error("the door is told that nobody heard an answer that was heard")
 		}
 	})
+}
+
+// mute is a connection that nobody may read from.
+type mute struct {
+	net.Conn
+	t *testing.T
+}
+
+func (m mute) Read([]byte) (int, error) {
+	m.t.Error("something is read")
+	return 0, io.EOF
+}
+
+// TestARefusalWithoutATalk says what a server says whose door has that answer to the
+// connection, and does not listen.
+func TestARefusalWithoutATalk(t *testing.T) {
+	const later = "451 4.3.0 No answer just now, try again later"
+	for name, c := range map[string]struct {
+		no   Answer
+		want string
+	}{
+		"for good":           {Answer{Code: 554, Enhanced: "5.7.1", Text: "Not from there"}, "554 5.7.1 Not from there"},
+		"for now":            {Answer{Code: 421, Text: "Too many"}, "421 4.0.0 Too many"},
+		"with a line in it":  {Answer{Code: 450, Enhanced: "4.7.0", Text: "Later\r\n250 OK"}, "450 4.7.0 Later  250 OK"},
+		"none":               {Answer{}, later},
+		"a yes":              {taken, later},
+		"a yes, and the end": {Answer{Code: 250, End: true}, later},
+	} {
+		t.Run(name, func(t *testing.T) {
+			client, conn := loopback(t)
+			Refuse(mute{conn, t}, c.no)
+			if heard, err := io.ReadAll(client); err != nil || string(heard) != c.want+"\r\n" {
+				t.Errorf("the client hears %q (%v), want %q and the end", heard, err, c.want)
+			}
+			if c.no.Code == yes {
+				return
+			}
+			door := &record{connect: func(netip.Addr) Answer { return c.no }}
+			converse(t, mx, door, "S: "+c.want, "S: END")
+		})
+	}
 }
 
 // TestTheDoorEndsTheTalk with any of its answers, and a 421 does by itself.

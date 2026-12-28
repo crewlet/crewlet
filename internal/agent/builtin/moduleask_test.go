@@ -78,7 +78,7 @@ func refundDesk(t *testing.T) (*oneConnection, *deskLedger, *builtin.ModuleTool)
 		drawn: modulecall.Drawn{Method: "POST", Address: "https://desk.example.com/api/tickets/12/refunds",
 			As: "agent", Own: true, Body: `{"note":"Sorry about that"}`}}
 	log := &deskLedger{}
-	for _, tool := range builtin.ModuleTools(o, log, "desk_eu", desk) {
+	for _, tool := range builtin.ModuleTools(o, log, "desk_eu", "", desk) {
 		if tool.RawName() == "refund" {
 			return o, log, tool
 		}
@@ -405,7 +405,7 @@ func moving(t *testing.T, said func(*ask.Plan)) (*oneConnection, *deskLedger, *b
 		return nil
 	}
 	log := &deskLedger{}
-	for _, tool := range builtin.ModuleTools(o, log, "desk_eu", desk) {
+	for _, tool := range builtin.ModuleTools(o, log, "desk_eu", "", desk) {
 		if tool.RawName() == "move" {
 			return o, log, tool
 		}
@@ -498,7 +498,7 @@ func TestACallAboveItsToolIsSentToTheOneForIt(t *testing.T) {
 		t.Fatal(err)
 	}
 	o, log := &oneConnection{desk: desk, level: "operate"}, &deskLedger{}
-	all := builtin.ModuleTools(o, log, "desk_eu", desk)
+	all := builtin.ModuleTools(o, log, "desk_eu", "", desk)
 	announce := all[slices.IndexFunc(all, func(t *builtin.ModuleTool) bool { return t.RawName() == "announce" })]
 	const none = "None of your tools at Acme Desk asks for that. Nothing was sent, and trying again changes nothing."
 	for name, c := range map[string]struct {

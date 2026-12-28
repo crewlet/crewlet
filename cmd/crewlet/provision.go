@@ -17,7 +17,6 @@ import (
 	"github.com/crewlet/crewlet/internal/api/httpjson"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/envref"
-	"github.com/crewlet/crewlet/internal/gitlab"
 	"github.com/crewlet/crewlet/internal/provision"
 	"github.com/crewlet/crewlet/internal/secrets"
 	"github.com/crewlet/crewlet/internal/textcut"
@@ -399,16 +398,6 @@ func webhookMintsInto(ref string, fresh bool, value func(string) string, base st
 	return []string{name}
 }
 
-// gitlabMintsInto is every variable a `crewlet gitlab provision` run can mint
-// into: the signing secret, where its plan mints or rotates one. A seat's
-// token is per-seat access, minted by the engine's sync, never by this run.
-func gitlabMintsInto(signing gitlab.SigningPlan) []string {
-	if signing.Action == gitlab.SigningMint || signing.Action == gitlab.SigningRotate {
-		return []string{signing.Var}
-	}
-	return nil
-}
-
 // sinkStore is the run's store as a provisioning sink's: writes go to its
 // route, and a read back is answered from the values the run read up front
 // ([storedValues.get]), with a one-name read for a held name nothing read
@@ -470,202 +459,6 @@ func unionReads(lists ...[]string) []string {
 	return slices.Compact(names)
 }
 
-// operatorCredential reads the human operator's own credential, from the
-// invocation's ENVIRONMENT ALONE ([runIn]), not the process's variable.
-//
-// Deliberately NOT through [companyStore.resolver]. A GitLab admin PAT carries
-// `api` scope over the whole group, and the secret store is held on the
-// coordination KV, which every node reads and every node's keyring opens.
-// Crewlet never persists one, and reading one back would imply it may be kept
-// there, beside the seat tokens it exists to mint.
-//
-// THE INVOCATION'S, NOT THE PROCESS'S: a case reading the process's runs on
-// whatever the machine exports, and a Slack refresh token is spent by the
-// rotation a run makes with it.
-func operatorCredential(environ config.Source, name string) string {
-	value, _ := environ.Lookup(name)
-	return strings.TrimSpace(value)
-}
-
-// gitlabProvisionReads is every variable `crewlet gitlab provision` reads of
-// the company: the instance, and the key its hooks sign with, which it mints
-// when that resolves empty — the names a running node is asked to reveal
-// ([companyStore.resolver]). Not the engine's read token, which it never uses: it
-// works with the operator's admin token, read from the environment alone
-// ([operatorCredential]).
-func gitlabProvisionReads(cfg *config.GitLab) []string {
-	return fieldReads(cfg.URL, cfg.SigningSecret)
-}
-
-// runGitLabProvision is `crewlet gitlab provision`: the company-level half of
-// GitLab, which is the group check, the webhook and its signing secret. Each
-// agent's account, role and token are per-seat access, set on the
-// integration's Agents tab and applied by the engine.
-func runGitLabProvision(inv invocation, args []string, stdout, stderr io.Writer) error {
-	companyPath, args := splitSubject(args)
-
-	fs := flag.NewFlagSet("gitlab provision", flag.ContinueOnError)
-	fs.SetOutput(stderr)
-	sinks := addSinkFlags(fs)
-	adminToken := fs.String("admin-token", "",
-		"the GitLab token the integration provisions with (a group Owner's, or "+
-			"an instance administrator's); empty reads GITLAB_ADMIN_TOKEN")
-	publicURL := fs.String("public-url", "",
-		"this deployment's public base URL, for registering the webhook; "+
-			"defaults to "+publicURLDefault)
-	rotate := fs.Bool("rotate", false,
-		"mint a fresh webhook signing secret into the variable signing_secret "+
-			"names wherever the hook is registered (the run then says what the "+
-			"engine needs to read it)")
-	dryRun := fs.Bool("dry-run", false,
-		"print what the run would do and touch nothing")
-	if err := fs.Parse(args); err != nil {
-		return err
-	}
-	companyPath, given := onePositional(fs, companyPath)
-	if given != 1 {
-		fmt.Fprintln(stderr,
-			"usage: crewlet gitlab provision <company.yaml> "+
-				"[-secret-store|-env-file PATH|-print] [-public-url URL] "+
-				"[-rotate] [-dry-run] [-config PATH] [-api URL]")
-		return errors.New("name exactly one company document")
-	}
-
-	company, err := config.LoadCompanyToRun(companyPath, nil)
-	if err != nil {
-		return err
-	}
-	cfg := company.Integrations.GitLab
-	if cfg == nil || !cfg.Enabled || cfg.Provisioning == nil {
-		return errors.New("integrations.gitlab is not enabled with a provisioning " +
-			"block, so there is no group to reconcile")
-	}
-	// THE SINK IS CHOSEN BEFORE THE ROUTE IS DECIDED: a run naming none, or
-	// two, is a mistake in its command line, and it is told so before a
-	// broker has started to read the store.
-	if !*dryRun {
-		if err = sinks.check(); err != nil {
-			return err
-		}
-	}
-
-	// RESOLVED BEFORE THE PLAN IS PRINTED, because the plan's most
-	// consequential line depends on it: whether this run will replace the key
-	// a working hook signs with. Reading the store is not a mutation of it, so
-	// a -dry-run does it too.
-	ctx := context.Background()
-	companySecrets, err := openCompanyStore(inv.environ, sinks.store,
-		"crewlet gitlab provision")
-	if err != nil {
-		return err
-	}
-	defer companySecrets.Close()
-	env, err := companySecrets.resolver(ctx, gitlabProvisionReads(cfg), stdout)
-	if err != nil {
-		return err
-	}
-	boot := companySecrets.boot
-
-	// RESOLVED ONCE: the value is read in three places here, and three
-	// separate reads of the flag is how one of them disagrees with the others.
-	base, baseKey := webhookBase(*publicURL, boot), webhookBaseKey(boot)
-	signingVar := soleVarOf(cfg.SigningSecret)
-	signing := gitlab.PlanSigningSecret(
-		env.Value(cfg.SigningSecret), signingVar, *rotate, base != "", baseKey)
-
-	// A REAL RUN THE STORE OUTRANKS IS REFUSED BEFORE ITS PLAN PRINTS: the
-	// plan says what it would mint, and none of it happens.
-	if !*dryRun {
-		if err = sinks.refuseOutranked(ctx, companySecrets, "GitLab",
-			gitlabMintsInto(signing), stdout); err != nil {
-			return err
-		}
-	}
-
-	// THE PLAN IS PRINTED EITHER WAY, and it is the SAME plan the run uses.
-	fmt.Fprintln(stdout, signing.Describe())
-	fmt.Fprintln(stdout, "Agents' GitLab accounts are per-seat access: set them on "+
-		"the integration's Agents tab, and the engine applies them.")
-	if *dryRun {
-		fmt.Fprintln(stdout, "\n-dry-run: nothing was created, minted or registered.")
-		return nil
-	}
-
-	sink, err := sinks.open(ctx, companySecrets, stdout)
-	if err != nil {
-		return err
-	}
-	token := strings.TrimSpace(*adminToken)
-	if token == "" {
-		token = operatorCredential(inv.environ, "GITLAB_ADMIN_TOKEN")
-	}
-	if token == "" {
-		return errors.New("no provisioning token: pass -admin-token or export " +
-			"GITLAB_ADMIN_TOKEN")
-	}
-	client, err := gitlab.NewClient(gitlab.ClientOptions{
-		URL: env.Value(cfg.URL), Token: token,
-	})
-	if err != nil {
-		return err
-	}
-	res, err := gitlab.Reconcile(ctx, gitlab.Options{
-		Client: client, Config: cfg, Sink: sink,
-		WebhookBase:      base,
-		WebhookBaseKey:   baseKey,
-		SigningSecret:    env.Value(cfg.SigningSecret),
-		SigningSecretVar: signingVar,
-		Rotate:           *rotate,
-	})
-	if err != nil {
-		return err
-	}
-	printResult(stdout, res, sink)
-	return nil
-}
-
-// printResult renders what a run did.
-//
-// THE REPORT ENDS WITH THE NOTES, because they are the part an operator has
-// to act on: the run itself either worked or returned an error, while a note
-// is something it could not do and will keep reporting.
-func printResult(w io.Writer, res *gitlab.Result, sink provision.TokenSink) {
-	fmt.Fprintf(w, "\nRecorded in %s.\n", sink.Describe())
-	printNextStep(w, res.Recorded, sink)
-	if res.Hooked != "" {
-		// WHERE, not just whether. A group hook covers every project in
-		// the group including ones added later; a set of project hooks
-		// covers exactly what was listed, and the difference only shows
-		// up the day somebody adds a repository.
-		where := "on the group"
-		if len(res.HookedOn) != 1 || res.HookedOn[0] != "group" {
-			where = fmt.Sprintf("on %d project(s): %s",
-				len(res.HookedOn), strings.Join(res.HookedOn, ", "))
-		}
-		fmt.Fprintf(w, "Webhook registered at %s %s\n", res.Hooked, where)
-	}
-	printNotes(w, res.Notes)
-}
-
-// printNextStep says what still has to happen for the values a run recorded
-// to reach a RUNNING engine.
-//
-// Only when something was recorded: a re-run that changed nothing has no
-// next step, and telling that operator to restart anything is noise they
-// learn to skip past — which is how they miss the run that did.
-//
-// The sink answers, because the answer differs per sink and only one of the
-// three is "source a file". The secret store is the trap: it needs no file,
-// so a report that stopped at "recorded in the encrypted secret store" read
-// as finished — while the engine went on resolving from the snapshot it
-// built at its last apply.
-func printNextStep(w io.Writer, recorded int, sink provision.TokenSink) {
-	if recorded == 0 {
-		return
-	}
-	fmt.Fprintf(w, "Next: %s\n", sink.NextStep())
-}
-
 func printNotes(w io.Writer, notes []string) {
 	if len(notes) == 0 {
 		return
@@ -682,10 +475,7 @@ type vendorCommand struct {
 	args string // the operand spelling shown in usage, without the vendor
 	// run takes the invocation ([runIn]) first, because a command that
 	// stores what it mints may reach the running node's /secrets with the
-	// credential read from its environment, a command that takes an
-	// operator credential (GitLab's, Slack's) reads it from
-	// there ([operatorCredential]), and Slack's reaches its Web API through
-	// the invocation's client.
+	// credential read from its environment.
 	run func(inv invocation, args []string, stdout, stderr io.Writer) error
 }
 
@@ -701,9 +491,6 @@ type vendorCommand struct {
 //
 // Ordered per vendor, because the printed usage is this slice.
 var vendorCommands = map[string][]vendorCommand{
-	"gitlab": {
-		{"provision", "<company.yaml>", runGitLabProvision},
-	},
 	"github": {
 		{"provision", "<company.yaml>", runGitHubProvision},
 	},

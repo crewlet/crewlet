@@ -189,7 +189,6 @@ func (run helperRun) ready(ctx context.Context) (helperRun, error) {
 	if len(left.members) == 0 {
 		return run, run.unready(ctx)
 	}
-	left.key, left.provider = left.members[0].Key, left.members[0].Provider
 	return left, nil
 }
 

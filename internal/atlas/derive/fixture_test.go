@@ -31,8 +31,6 @@ func AcmeCompany() *config.Company {
 	in.Confluence = &config.Confluence{CloudID: "11111111-2222-4333-8444-555555555555"}
 	in.GitHub = &config.GitHub{Enabled: true,
 		Provisioning: &config.GitHubProvisioning{Org: "acme", Repos: []string{"acme/api", "web"}}}
-	in.GitLab = &config.GitLab{Enabled: true, URL: "https://gitlab.acme.example",
-		Provisioning: &config.GitLabProvisioning{Group: "platform", Projects: []string{"platform/infra"}}}
 	in.GoogleCloud = &config.GoogleCloud{Enabled: true,
 		Provisioning: &config.GoogleCloudProvisioning{IdentityProject: "acme-prod"}}
 	in.Atlassian = &config.Atlassian{OrgID: "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d"}

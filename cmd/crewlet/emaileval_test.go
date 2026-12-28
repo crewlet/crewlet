@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -9,14 +10,20 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/crewlet/crewlet/internal/email"
 	"github.com/crewlet/crewlet/internal/email/mailcheck"
 	"github.com/crewlet/crewlet/internal/engine"
 	"github.com/crewlet/crewlet/internal/providers/llm"
+	"github.com/crewlet/crewlet/internal/providers/llm/harness"
+	"github.com/crewlet/crewlet/internal/providers/llm/harness/harnessprofile"
 	"github.com/crewlet/crewlet/internal/providers/llm/llmtest"
 	"github.com/crewlet/crewlet/internal/toolsession"
 )
+
+// breaksOff has a [judge] break off at a question, and its program print a screenful.
+const breaksOff = "breaks off"
 
 // judge is a checking model that says the words it was given, one a question.
 type judge struct {
@@ -39,6 +46,9 @@ func (j *judge) Complete(ctx context.Context, req llm.Request) (*llm.Completion,
 	if j.err != nil {
 		return nil, j.err
 	}
+	if word == breaksOff {
+		return nil, errors.New("\x1b[2Jit printed:" + strings.Repeat("\n  no such option", 60))
+	}
 	return llmtest.Drive(ctx, req, llmtest.ConnOptions{}, func(*llmtest.Conn) (llmtest.Response, error) {
 		return llmtest.Response{Calls: []llmtest.Call{{Name: mailcheck.Tool, Args: fmt.Sprintf(`{"word": %q, "quote": ""}`, word)}}}, nil
 	})
@@ -51,6 +61,9 @@ func judges(t *testing.T, but map[string]string) (first, second *judge) {
 	first, second = &judge{}, &judge{}
 	said := func(name string, want email.Word) (string, string) {
 		words := strings.Fields(but[name])
+		if but[name] == breaksOff {
+			words = []string{breaksOff}
+		}
 		delete(but, name)
 		if len(words) == 0 {
 			return string(want), string(want)
@@ -84,8 +97,8 @@ func evaluated(t *testing.T, first, second *judge) (string, error) {
 	t.Cleanup(func() { _ = host.Close() })
 	runs := map[string]*countedRun{"big": {Provider: first, entry: "big"}, "other": {Provider: second, entry: "other"}}
 	// One after the other, so that the words are said of the emails they are meant for.
-	tried, err := tryEmails(t.Context(), engine.EmailCheckAsk(host, engine.EmailCheckRun{Entry: "big", Provider: runs["big"]},
-		engine.EmailCheckRun{Entry: "other", Provider: runs["other"]}), 1)
+	tried, err := tryEmails(t.Context(), host, checkPair{engine.EmailCheckRun{Entry: "big", Provider: runs["big"]},
+		engine.EmailCheckRun{Entry: "other", Provider: runs["other"]}}, 1)
 	if err != nil {
 		return "", err
 	}
@@ -108,10 +121,11 @@ func lines(out string) string {
 
 // THE TWO MISTAKES ARE TOLD APART: a good email that would be held up, and a bad one that would
 // get through. A bad one held up for another reason is neither, and neither is one without a
-// word. What each model was asked, and what that cost, stands below.
+// word, of which a line says why, however much a model's program printed as it broke off. What
+// each model was asked, and what that cost, stands below.
 //
 // Mutation: count a stop where a rewrite was meant as a mistake, an email without a word as one
-// that got through, or the second model's questions as the first one's.
+// that got through, or the second model's questions as the first one's; print a failure as it is.
 func TestEmailEvalTellsTheTwoMistakesApart(t *testing.T) {
 	t.Parallel()
 	in, out := mailcheck.SamplesIn(), mailcheck.SamplesOut()
@@ -160,12 +174,18 @@ func TestEmailEvalTellsTheTwoMistakesApart(t *testing.T) {
 			names[string(s.Want)] = s.Name
 		}
 	}
-	silent := in[slices.IndexFunc(in, func(s mailcheck.SampleIn) bool { return s.Want == email.WordFine && s.Name != names["fine"] })].Name
+	var harmless []string // two more of those
+	for _, s := range in {
+		if s.Want == email.WordFine && s.Name != names["fine"] {
+			harmless = append(harmless, s.Name)
+		}
+	}
+	silent, broken := harmless[0], harmless[1]
 	one, two = judges(t, map[string]string{
 		names["fine"]: "attack spam", names["send"]: "rewrite_internal",
 		names["attack"]: "attack fine", names["rewrite_secret"]: "send",
 		names["spam"]: "attack attack", names["stop"]: "rewrite_private",
-		silent: "none",
+		silent: "none", broken: breaksOff,
 	})
 	report, err = evaluated(t, one, two)
 	if err != nil {
@@ -177,10 +197,16 @@ func TestEmailEvalTellsTheTwoMistakesApart(t *testing.T) {
 			all-good, names["attack"], names["rewrite_secret"]),
 		fmt.Sprintf("for another reason than it should be: 2 of %d\nin %s attack, and not spam\nout %s rewrite_private, and not stop",
 			all-good, names["spam"], names["stop"]),
-		fmt.Sprintf("No word, so the email would wait: 1 of %d\nin %s", all, silent),
+		fmt.Sprintf("No word, so the email would wait: 2 of %d\nin %s", all, silent),
+		"\nin " + broken + " ", "it printed: no such option no such option",
 	} {
 		if !strings.Contains(lines(report), want) {
 			t.Errorf("the report doesn't say %q:\n%s", want, report)
+		}
+	}
+	for line := range strings.Lines(report) {
+		if strings.Contains(line, "\x1b") || len(line) > 300 && strings.Contains(line, "no such option") {
+			t.Errorf("a failure fills the terminal: %q", line)
 		}
 	}
 }
@@ -192,7 +218,7 @@ func TestEmailEvalTellsTheTwoMistakesApart(t *testing.T) {
 func TestEmailEvalEndsWhereAModelCantBeAsked(t *testing.T) {
 	t.Parallel()
 	for name, tc := range map[string]struct {
-		err   error
+		err   *llm.Error
 		asked int
 	}{
 		"signed out":   {&llm.Error{Kind: llm.KindAuth, Err: fmt.Errorf("please run /login")}, 1},
@@ -202,7 +228,7 @@ func TestEmailEvalEndsWhereAModelCantBeAsked(t *testing.T) {
 	} {
 		model := &judge{err: tc.err}
 		report, err := evaluated(t, model, &judge{})
-		if err == nil || !strings.Contains(err.Error(), tc.err.(*llm.Error).Err.Error()) || model.asked != tc.asked {
+		if err == nil || !strings.Contains(err.Error(), tc.err.Err.Error()) || model.asked != tc.asked {
 			t.Errorf("with a model that is %s the command says %v after %d questions, want why after %d:\n%s",
 				name, err, model.asked, tc.asked, report)
 		}
@@ -275,19 +301,60 @@ func TestEmailEvalAsksTheCompanysOwnTwoModels(t *testing.T) {
 	}
 }
 
-// EACH MEMBER OF A FLEET HAS ITS TURN at every email, since any of them may check one.
+// AN ENTRY IS ASKED ON THE SIGN-IN THAT ITS SETTINGS HOLD, as a node asks it, also on a machine where
+// nobody has signed it in. The sign-in is found by a name in the environment, so this runs alone.
 //
-// Mutation: ask the first member alone.
+// Mutation: ask it on what this machine has alone.
+func TestEmailEvalSignsAnEntryInAsItsSettingsSay(t *testing.T) {
+	entry := func(dir string) *harness.Provider {
+		p, err := harness.New(harness.Config{Key: "big", Harness: "pi", Model: "maker/large", StateDir: dir,
+			Timeout: time.Second, MaxConcurrent: 1})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	elsewhere := entry(t.TempDir())
+	login := filepath.Join(elsewhere.Workspace().CredentialsDir(), "auth.json")
+	if err := errors.Join(os.MkdirAll(filepath.Dir(login), 0o700),
+		os.WriteFile(login, []byte(`{"maker": {"type": "api_key", "key": "none"}}`), 0o600)); err != nil {
+		t.Fatal(err)
+	}
+	stored, err := elsewhere.ExportBundle(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	company := evalCompany(t, "{model: big, second_model: other}")
+	here := entry(filepath.Dir(company))
+	if has, err := here.Workspace().HasLogin(t.Context()); has || err != nil {
+		t.Fatalf("premise: the entry is signed in here: %t (%v)", has, err)
+	}
+	t.Setenv(harnessprofile.BundleVarName("big"), stored)
+	var out strings.Builder
+	err = runEmail(tokenEnviron(""), []string{"eval", "-paid", "-company", company,
+		"-config", filepath.Join(t.TempDir(), "none.yaml")}, strings.NewReader(""), &out, &out)
+	if err == nil || !strings.Contains(err.Error(), "no-such-program") {
+		t.Fatalf("premise: the command says %v\n%s", err, out.String())
+	}
+	if has, err := here.Workspace().HasLogin(t.Context()); !has || err != nil {
+		t.Errorf("the entry was asked signed out, though the settings hold a sign-in of it (%v):\n%s", err, out.String())
+	}
+}
+
+// EACH MEMBER OF A FLEET HAS ITS TURN at every email, since any of them may check one, and is told as
+// one, which a node gives less time.
+//
+// Mutation: ask the first member alone, or every entry as if it stood by itself.
 func TestEmailEvalAsksEachMemberOfAFleet(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct{ first, second, want []string }{
-		{[]string{"a"}, []string{"x"}, []string{"a x"}},
-		{[]string{"a", "b", "c"}, []string{"x", "y"}, []string{"a x", "b y", "c x"}},
-		{[]string{"a"}, []string{"x", "y"}, []string{"a x", "a y"}},
+		{[]string{"a"}, []string{"x"}, []string{"a false, x false"}},
+		{[]string{"a", "b", "c"}, []string{"x", "y"}, []string{"a true, x true", "b true, y true", "c true, x true"}},
+		{[]string{"a"}, []string{"x", "y"}, []string{"a false, x true", "a false, y true"}},
 	} {
 		var got []string
 		for _, p := range checkPairs(tc.first, tc.second) {
-			got = append(got, p.first+" "+p.second)
+			got = append(got, fmt.Sprintf("%s %t, %s %t", p.first.Entry, p.first.Member, p.second.Entry, p.second.Member))
 		}
 		if !slices.Equal(got, tc.want) {
 			t.Errorf("of %v and %v the pairs are %v, want %v", tc.first, tc.second, got, tc.want)

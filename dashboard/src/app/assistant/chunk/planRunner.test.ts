@@ -22,7 +22,6 @@ import {
   failedOf,
   guideAct,
   holdOf,
-  leftAuto,
   mayRun,
   nextSend,
   noteAnswered,
@@ -32,7 +31,6 @@ import {
   noteOut,
   notePresses,
   noteReread,
-  noteSaved,
   noteStopped,
   noteWatching,
   onRevision,
@@ -51,7 +49,6 @@ import {
   runnerAct,
   runnerVersion,
   runsAfterCheck,
-  savedHere,
   sawAct,
   sawDone,
   sawDrawn,
@@ -84,18 +81,11 @@ const step = (over: Partial<AssistantPlanStep>): AssistantPlanStep => ({
   ...over,
 });
 
-const identity = {
-  seat: "growth",
-  agent: "Growth",
-  lane: "storefront",
-  lane_name: "Acme Storefront",
-};
-
 const file = (at: "app" | "downloads"): HandedFile => ({
   fileId: "f-1",
   scopeId: "scope",
   kind: "storefront",
-  field: "identity:growth:storefront",
+  field: "agent:growth:private_key",
   name: "AuthKey_TESTKEY001.p8",
   conversation: "c1",
   plan: "p1",
@@ -119,9 +109,7 @@ const facts = (over: Partial<StepFacts> = {}): StepFacts => ({
   goal: true,
   inReach: false,
   held: null,
-  identity: null,
-  listed: true,
-  saved: false,
+  takesFile: false,
   watchedOut: false,
   checkedNow: false,
   ...over,
@@ -130,9 +118,8 @@ const facts = (over: Partial<StepFacts> = {}): StepFacts => ({
 // EVERY STEP IS THE RUNNER'S ON A PLAN LET ASK CREWLET DO (ADR-0186): a vendor
 // step in reach is run in the browser until a run did it, then confirmed by
 // its check, or for a step Crewlet reads, by reading its agent's identity
-// again; a key the app holds is saved, and a key step with none stays the
-// runner's until that is final; a change is prepared (a setup form's filled)
-// and then waits on its approval; a step in Crewlet that needs choices is
+// again; a step whose form takes a downloaded file waits on the person's save;
+// a change is prepared (a setup form's filled) and then waits on its approval; a step in Crewlet that needs choices is
 // asked of Ask Crewlet; a step the plan sees done is watched. A run that found
 // its step already so finished it, as a done run did.
 // Mutation: watch a step with no watch, run again a step found already so,
@@ -163,29 +150,18 @@ test("the runner works each step, watches it, or says why it waits", () => {
   });
 
   const key = step({ watch: "read" });
-  expect(runnerAct(key, facts({ held: file("app"), identity }))).toEqual({
-    kind: "save_key",
-    file: file("app"),
-    identity,
-  });
-  // A FILE FOR AN AGENT'S OWN FORM is the person's to save, beside what else it asks.
-  expect(runnerAct(key, facts({ held: file("app") }))).toMatchObject({ kind: "wait", way: "open" });
-  // NO KEY HELD (its hold over, the app restarted): the runner waits until
-  // that is final, then says it cannot save one.
-  expect(runnerAct(key, facts({ held: file("downloads"), identity }))).toEqual({
-    kind: "key_missing",
-    identity,
-  });
-  expect(runnerAct(key, facts({ identity, listed: false }))).toEqual({
-    kind: "key_wait",
-    identity,
-    saved: false,
-  });
-  expect(runnerAct(key, facts({ identity, saved: true }))).toEqual({
-    kind: "key_wait",
-    identity,
-    saved: true,
-  });
+  // A FILE FOR AN AGENT'S OWN FORM is the person's to save, beside what else it
+  // asks, whether the app holds it or it is theirs to choose; where nothing
+  // reads the step done, their word says so.
+  const form = { kind: "wait", way: "open", reread: true };
+  const held = runnerAct(key, facts({ takesFile: true, held: file("app") }));
+  expect(held).toMatchObject(form);
+  const left = runnerAct(key, facts({ takesFile: true, held: file("downloads") }));
+  expect(left).toMatchObject(form);
+  expect(left).toEqual(runnerAct(key, facts({ takesFile: true })));
+  expect(left).not.toEqual(held);
+  expect(left).not.toHaveProperty("word");
+  expect(runnerAct(step({}), facts({ takesFile: true }))).toMatchObject({ ...form, word: true });
   // A STEP READ IN PLACE is watched; ONE THAT NEEDS CHOICES is Ask Crewlet's.
   expect(runnerAct(key, facts())).toEqual({ kind: "watch", by: "read" });
   expect(runnerAct(step({}), facts())).toEqual({ kind: "ask" });
@@ -426,7 +402,7 @@ test("a press keeps its own act's refusal that came back before the engine took 
   arm("p", { own: ["s"], at: 1 }, pressed);
   expect(failedOf("p", "s", check)).toBeUndefined();
   expect(failedOf("p", "s", run)).toBe(declined);
-  expect(claim("p", "s", false, run, false, pressed)).toBe(true);
+  expect(claim("p", "s", false, run, pressed)).toBe(true);
   expect(failedOf("p", "s", run)).toBe(declined);
 });
 
@@ -465,7 +441,7 @@ test("a press count seen risen while an act is out waits for that act's answers"
   expect(failedOf("p", "s", "")).toBe(declined);
   notePresses("p", "s", 1);
   arm("p", { own: ["s"], at: 1 }, pressed);
-  expect(claim("p", "s", false, "", false, pressed)).toBe(true);
+  expect(claim("p", "s", false, "", pressed)).toBe(true);
   noteBack("p", "s", pressed);
   expect(failedOf("p", "s", "")).toBe(declined);
   expect(mayRun("p", "s", false, "")).toBe(false);
@@ -599,8 +575,8 @@ test("no step a running plan reaches is handed back with the person's buttons", 
       facts(),
       facts({ goal: false }),
       facts({ inReach: true }),
-      facts({ identity }),
-      facts({ identity, held: file("app") }),
+      facts({ takesFile: true }),
+      facts({ takesFile: true, held: file("app") }),
       facts({ watchedOut: true }),
       facts({ inReach: true, watchedOut: true }),
     ]) {
@@ -627,7 +603,7 @@ test("a step's action runs once, and again only at a press of the person's for t
   expect(claim("p1", "s", false)).toBe(true);
   expect(claim("p1", "s", false)).toBe(false);
   expect(claim("p1", "t", false)).toBe(true);
-  noteFailed("p1", "t", "", nextSend(), "You did not confirm it’s you, so the key was not saved.");
+  noteFailed("p1", "t", "", nextSend(), "You did not let Crewlet work in your browser.");
   arm("p1", { own: ["t"], at: 1 });
   expect(failedOf("p1", "t", "")).toBeUndefined();
   expect(claim("p1", "t", false)).toBe(true);
@@ -935,14 +911,12 @@ test("a check that ended a watch ends that watch alone, until its step is seen d
 });
 
 // ONE NOTION OF A WATCH THAT READS THE PLAN IN PLACE decides which steps a
-// read's hold falls on and what such a step draws: a saved key, an agent's
+// read's hold falls on and what such a step draws: an agent's
 // own account, a step the plan reads (asked about or not), and a step that
 // waits and is read again; never a check, a one-shot act or a step that waits
 // with nothing reading it. Mutation: leave out any one, and this fails.
 test("a watch reads the plan in place for exactly the acts that read it", () => {
   const cases: [RunnerAct, boolean][] = [
-    [{ kind: "key_wait", identity, saved: true }, true],
-    [{ kind: "key_wait", identity, saved: false }, false],
     [{ kind: "confirm" }, true],
     [{ kind: "watch", by: "read" }, true],
     [{ kind: "watch", by: "check" }, false],
@@ -954,30 +928,11 @@ test("a watch reads the plan in place for exactly the acts that read it", () => 
     [{ kind: "wait", why: "By hand.", way: "done" }, false],
     [{ kind: "browser" }, false],
     [{ kind: "check" }, false],
-    [{ kind: "save_key", file: file("app"), identity }, false],
     [{ kind: "prepare" }, false],
     [{ kind: "fill" }, false],
     [{ kind: "approve" }, false],
-    [{ kind: "key_missing", identity }, false],
   ];
   for (const [act, reads] of cases) expect(readsInPlace(act), JSON.stringify(act)).toBe(reads);
-});
-
-// A PLAN THAT LEFT LET ASK CREWLET DO IT FORGETS THE PRESS: once this view
-// sees it walked through or stopped, a press made here before saves no key on
-// a later choice of it made elsewhere, until a press here since; the engine's
-// record still arms the rest. Mutation: keep the press, and this fails.
-test("a press made before the plan left Let Ask Crewlet do it saves no key after", () => {
-  arm("p1", { later: ["k"] });
-  expect(mayRun("p1", "k", false, "", true)).toBe(true);
-  leftAuto("p1");
-  expect(armed("p1")).toBe(false);
-  expect(mayRun("p1", "k", false, "", true)).toBe(false);
-  rearm("p1");
-  expect(mayRun("p1", "k", false, "", true)).toBe(false);
-  expect(mayRun("p1", "k", false)).toBe(true);
-  arm("p1", { own: ["k"], at: 1 });
-  expect(mayRun("p1", "k", false, "", true)).toBe(true);
 });
 
 // ONLY A PRESS ON THE STEP LIFTS THE ENGINE'S HOLD: a step the engine holds
@@ -1088,28 +1043,6 @@ test("a step seen done and then undone without a press here waits for one", () =
   expect(mayRun("p1", "a", false)).toBe(true);
   arm("p1", { later: ["b"] });
   expect(mayRun("p1", "b", false)).toBe(true);
-});
-
-// A KEY SAVED HERE KEEPS ITS STEP THE RUNNER'S until the plan is seen to
-// read it done, or the person presses on it; a step made current again after
-// that is a new one to work. Mutation: forget the save before the plan read
-// it done, or keep it across a done, and this fails.
-test("a key saved here is remembered until its step is seen done or pressed on", () => {
-  sawDone("p1", []);
-  noteSaved("p1", "k");
-  sawDone("p1", []);
-  expect(savedHere("p1", "k")).toBe(true);
-  sawDone("p1", ["k"]);
-  expect(savedHere("p1", "k")).toBe(false);
-  noteSaved("p1", "k");
-  arm("p1", { own: ["k"], at: 1 });
-  expect(savedHere("p1", "k")).toBe(false);
-  noteSaved("p1", "k");
-  let heard = 0;
-  const off = onRunner(() => heard++);
-  sawDone("p1", ["k"]);
-  off();
-  expect(heard).toBe(1);
 });
 
 // A WATCHED STEP BACKS OFF: at once, then 10, 15 and 30 seconds, then every
@@ -1352,12 +1285,12 @@ test("a seat goal's revised steps are new steps to the runner", () => {
   expect(claim("p1", qaInvite.id, false)).toBe(true);
 });
 
-test("every act that starts an answer waits on one under way, and saving a key does not", () => {
+test("every act that starts an answer waits on one under way, and a check does not", () => {
   // THE ENGINE TAKES ONE ANSWER AT A TIME: a browser run, a prepared or filled
   // change and a question are each a turn, so each waits for the open one;
-  // a key's save is no turn, and holding it would hold nothing back.
+  // a check is no turn, and holding it would hold nothing back.
   for (const kind of ["browser", "prepare", "fill", "ask"] as const) {
     expect(startsAnswer({ kind }), kind).toBe(true);
   }
-  expect(startsAnswer({ kind: "save_key", file: file("app"), identity })).toBe(false);
+  expect(startsAnswer({ kind: "check" })).toBe(false);
 });
