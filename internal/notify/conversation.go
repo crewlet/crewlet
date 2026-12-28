@@ -361,20 +361,19 @@ func writerOf(ev *events.Event) string {
 }
 
 // ForSeparator joins a writer to whom it wrote for in [KeyOf]'s writer: an
-// agent writer (`seat:lead for seat:ada`), and the engine as the writer of
-// its record about an agent's earlier act made for somebody
-// (`system for seat:ada`). Every part is escaped (url.PathEscape), so none
-// holds a space and the separator is never part of one.
+// agent writer (`seat:lead for seat:ada`), and the engine where what it tells
+// of is somebody's (`system for seat:ada`). Every part is escaped
+// (url.PathEscape), so none holds a space and the separator is never part of one.
 const ForSeparator = " for "
 
 // forOf is whom an agent's write was made for, as the partition splits on it
-// ([types.NotificationWriter.WorkingFor]), and whom the engine's record about
-// an agent's earlier act carries ([FirstPartyWriter]): empty for every other
-// writer, and otherwise [WorkingForKey] of its carrier, so every constituent of
-// one partition carries the same carrier and the turn's requester, read off the
-// first of them, is every one's. The engine's wakes for two requesters are two
-// turns as an agent's are: keyed as one, the second requester's would be worked
-// inside the first's turn, held to the first's apps.
+// ([types.NotificationWriter.WorkingFor]), and whom what the engine tells of is
+// for ([FirstPartyWriter]): empty for every other writer, and otherwise
+// [WorkingForKey] of its carrier, so every constituent of one partition carries
+// the same carrier and the turn's requester, read off the first of them, is every
+// one's. The engine's wakes for two requesters are two turns as an agent's are:
+// keyed as one, the second requester's would be worked inside the first's turn,
+// held to the first's apps.
 func forOf(w *types.NotificationWriter) string {
 	if w.Kind != iam.ActorAgent && w.Kind != iam.ActorSystem {
 		return ""
@@ -385,7 +384,7 @@ func forOf(w *types.NotificationWriter) string {
 // WorkingForKey is whom a write was made for as the partition keys it: empty
 // for nobody, else [ForSeparator] and the WHOLE carrier: its kind, the seat or
 // login, a credential's apps, and a seat's pin (ADR-0109) after a colon, so two
-// writes for one seat under two pins wake two turns, each held to its own.
+// writes for one seat under two pins, or for two outsiders, wake two turns.
 //
 // THE ONE SPELLING: readers that compare carriers (an edit's worked-through
 // mark, the drop of an edit's wake) must agree with the partition, so apps and
@@ -404,6 +403,8 @@ func WorkingForKey(c *types.WorkingFor) string {
 	case types.WorkingForCredential:
 		return ForSeparator + "login:" + url.PathEscape(strings.TrimSpace(c.Login)) + ":" +
 			types.SpellGrants(knownApps(c.Apps))
+	case types.WorkingForOutsider:
+		return ForSeparator + "outsider:" + url.PathEscape(strings.TrimSpace(c.Login))
 	}
 	return ForSeparator + url.PathEscape(string(c.Kind))
 }

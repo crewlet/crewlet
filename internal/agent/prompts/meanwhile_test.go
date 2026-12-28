@@ -31,15 +31,16 @@ func TestACarriedOnRunIsToldItsSeatsOwnTurnsWhole(t *testing.T) {
 	item := seatTurnAt(3, "the third ask", "own", "")
 	item.SameConversation, item.SameItem = false, true
 	m := Meanwhile{Turns: []SeatTurn{seatTurnAt(1, "the first ask", "seat", "bob"),
-		seatTurnAt(2, "the second ask", "", ""), item, seatTurnAt(4, "the fourth ask", "stranger", "")},
-		Total: 4, Unbriefed: 2, Briefed: 2}
+		seatTurnAt(2, "the second ask", "", ""), item, seatTurnAt(4, "the fourth ask", "stranger", ""),
+		seatTurnAt(5, "the emailed ask", "outsider", "")}, Total: 5, Unbriefed: 3, Briefed: 2}
 	got := SeatMeanwhile(m, "swe", b)
 	last := -1
 	for _, want := range []string{"do not repeat or undo it unknowingly", "what to pass on to whom is yours to judge",
 		"It ran in this conversation. It worked for `bob`.", "landed the first ask",
 		"For whom it worked is not recorded.", "landed the second ask",
 		"It ran on this work item. It was your seat's own work.", "landed the third ask",
-		"It worked for somebody the company does not know.", "landed the fourth ask"} {
+		"It worked for somebody the company does not know.", "landed the fourth ask",
+		"It worked for somebody outside the company who wrote an email.", "landed the emailed ask"} {
 		at := strings.Index(got, want)
 		if at <= last {
 			t.Fatalf("the section does not say %q where it belongs:\n%s", want, got)

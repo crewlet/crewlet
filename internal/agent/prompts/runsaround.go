@@ -5,6 +5,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/provenance"
 	"github.com/crewlet/crewlet/internal/toolname"
 )
@@ -222,6 +223,8 @@ func runFor(b provenance.Boundary, r RunAround) string {
 		return "a run for another requester"
 	case "own":
 		return "your seat's own work"
+	case "outsider":
+		return "a run for " + types.OutsiderSaid
 	case "stranger":
 		return "a run for somebody the company does not know"
 	}

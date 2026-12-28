@@ -162,6 +162,9 @@ func (t *AskAndWait) Call(ctx context.Context, args map[string]any) (tools.Resul
 func (t *AskAndWait) CallForTurn(ctx context.Context, turn *turnctx.Turn,
 	args map[string]any) (tools.Result, error) {
 
+	if refusal := nobodyAsked(AskAndWaitTool, turn); refusal != nil {
+		return *refusal, nil
+	}
 	runID, launch := "", turnctx.JobOf(ctx)
 	if turn != nil {
 		runID = turn.RunID
