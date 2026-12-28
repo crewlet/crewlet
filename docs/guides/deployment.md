@@ -1328,7 +1328,8 @@ Move the file with the store. Delete it from a copy of a node's data directory b
 you run the copy beside the original, or each reclaims the other's boxes.
 
 Size the box root's volume for every box at once: one per
-seat whose executor is at work (one at a time per seat), one per
+executor run at work (a seat has up to its
+[`sandbox.max_concurrent_runs`](../concepts/code-sandbox.md#how-a-coding-task-runs)), one per
 run parked on a person's question, which keeps its box until it resumes or its
 pause TTL passes (`role.sandbox.pause_ttl_seconds`, else
 `providers.sandbox.default_pause_ttl_seconds`, 1800 seconds unless set), and
@@ -2085,9 +2086,9 @@ whatever starts it
 a new turn up to the park at its executor's launch, and
 a resume (a run's collection off the seat's control topic, the review and any
 relaunch it sends back, or a person's answer carrying a parked run on, inline or retried) until it
-and its settle return. The executor run in its box holds no slot, and each seat
-runs at most one at a time. It is per node, so an org's ceiling becomes N × the
-configured value: size it per node, not per company. And a spent plan: an entry
+and its settle return. The executor run in its box holds no slot. The setting is per
+node, so an org's ceiling becomes N × the configured value: size it per node, not per
+company. And a spent plan: an entry
 whose harness reported its vendor's rate limit sits out on the node that heard
 it, until the reset the vendor named (never more than an hour away) or, where it
 named none, for a window of 1, 2, 5, then 15 minutes that steps up with each
