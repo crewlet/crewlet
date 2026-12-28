@@ -29,13 +29,7 @@ const mostReceived = 100
 // CTX HAS TO HAVE AN END. Nothing else ends a process that somebody got into and that neither
 // computes nor asks, and it has one of the two places meanwhile.
 func (s *Server) Prove(ctx context.Context, e mailproof.Envelope, email *os.File) (mailproof.Result, error) {
-	return s.prove(ctx, e, email, s.names)
-}
-
-// prove has names answer what the proof asks.
-func (s *Server) prove(ctx context.Context, e mailproof.Envelope, email *os.File, names mailproof.Resolver) (mailproof.Result, error) {
 	p := proof{dns: s.questions(e.Client)}
-	p.dns.names = names
 	err := s.open(ctx, order{Job: JobProof, Envelope: e}, email, &p.at, p.hear)
 	switch {
 	case err != nil:

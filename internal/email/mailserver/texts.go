@@ -32,7 +32,7 @@ var ErrNoRoom = errors.New("mailserver: there is no room for another email at th
 
 // Keep puts the text of an email that client brings into a file in [Options].Folder. IT HAS NO
 // NAME there, so it is gone once whoever gets it has closed it, and with the engine, whatever
-// ends that: nobody has to look for what a crash left behind.
+// ends that.
 //
 // Its room is counted as it comes, so that whoever sends slowly takes no more than he has
 // sent, and is free again with the file. Where there is none the error is [ErrNoRoom], and
@@ -158,8 +158,8 @@ func (all *texts) grow(t *text, more int64) error {
 	return nil
 }
 
-// unnamed is a new file in folder whose name is taken away at once. An engine that is killed
-// between the two leaves an empty one there.
+// unnamed is a new file in folder whose name is taken away at once. All that an engine can leave
+// there is an empty one, where it is killed between the two.
 func unnamed(folder string) (*os.File, error) {
 	f, err := os.CreateTemp(folder, "email-*")
 	if err != nil {

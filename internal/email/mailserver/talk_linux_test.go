@@ -212,7 +212,7 @@ func TestATalkBehindTheWalls(t *testing.T) {
 			inFront := &porter{answers: c.door.answers, unread: c.door.unread}
 			its, mine := connected(t)
 			go func() {
-				_ = (&smtptalk.Server{Name: here, TLS: new(encryption).of(here)}).Serve(t.Context(), its, netip.MustParseAddr(client), inFront)
+				_ = (&smtptalk.Server{Name: here, TLS: encryptionOf(here)}).Serve(t.Context(), its, netip.MustParseAddr(client), inFront)
 			}()
 			want := newDialog(mine).script(t, c.says...)
 

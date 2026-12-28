@@ -46,18 +46,7 @@ func TestATextIsGoneWithItsProcess(t *testing.T) {
 		}
 		return all
 	}
-	texts := 0
-	of := "/proc/" + strconv.Itoa(engine.Process.Pid) + "/fd/"
-	descriptors, err := os.ReadDir(of)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, fd := range descriptors {
-		if to, _ := os.Readlink(of + fd.Name()); strings.HasPrefix(to, folder+"/") {
-			texts++
-		}
-	}
-	if all := names(); texts != 2 || len(all) > 0 {
+	if texts, all := textsOf(t, engine.Process.Pid, folder), names(); texts != 2 || len(all) > 0 {
 		t.Errorf("while it has them there are %d texts in the folder, by the names %v", texts, all)
 	}
 	if err = engine.Process.Kill(); err != nil {
@@ -67,6 +56,22 @@ func TestATextIsGoneWithItsProcess(t *testing.T) {
 	if all := names(); len(all) > 0 {
 		t.Errorf("once it was killed the folder has %v", all)
 	}
+}
+
+// textsOf is how many files in a folder a process has open.
+func textsOf(t *testing.T, pid int, folder string) (many int) {
+	t.Helper()
+	of := "/proc/" + strconv.Itoa(pid) + "/fd/"
+	descriptors, err := os.ReadDir(of)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, fd := range descriptors {
+		if to, _ := os.Readlink(of + fd.Name()); strings.HasPrefix(to, folder+"/") {
+			many++
+		}
+	}
+	return many
 }
 
 // Nor can anybody in the engine give a text a name.

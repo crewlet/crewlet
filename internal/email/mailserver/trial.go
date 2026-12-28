@@ -29,15 +29,18 @@ import (
 //
 // THE TRIES OF THE WALLS SHOW THAT NOTHING GETS OUT, AND ONLY THIS THAT THE WORK GETS DONE: a
 // kernel or a release of Go that wants one more call would else show with somebody's email.
-// Three of the processes are new, so the walls were tried anew too (internal/walled). It takes
-// less than two seconds where no other email is worked on.
+// The processes are new, so the walls were tried anew too (internal/walled).
+//
+// NOBODY CAN HAVE IT FAIL BY SENDING MUCH, since whoever could would shut this server to everybody
+// else. It has processes of its own, waits for no other email, and is none of those that share
+// what emails may take of the disk. The metrics do not count it.
 //
 // The error is [walled.ErrNotHeld] where something got past a wall, [walled.ErrNoLock] on a
 // machine that has none, and [ErrNoRoom] where its disk is full.
 func (s *Server) Try(ctx context.Context) error { return s.try(ctx, builtIn()) }
 
-// trialTime is how long one may take: it waits for two others' emails at most, which have ten
-// seconds of a processor each, and may have less than one processor.
+// trialTime is how long one may take: about a hundred times what forty of them did on a server
+// that others kept busy, which was 0.3 to 0.7 seconds.
 const trialTime = time.Minute
 
 // trial is an email of Crewlet's to itself, and all that there is to know of it.
@@ -92,25 +95,33 @@ func (t trial) signed() (string, table, error) {
 }
 
 func (s *Server) try(ctx context.Context, t trial) error {
+	ctx, leave, err := s.enter(ctx)
+	if err != nil {
+		return err
+	}
+	defer leave()
 	ctx, stop := context.WithTimeout(ctx, trialTime)
 	defer stop()
 	letter, records, err := t.signed()
 	if err != nil {
 		return fmt.Errorf("mailserver: writing the trial: %w", err)
 	}
-	came, err := s.carry(ctx, t, letter)
-	if err != nil {
+	its := New(Options{Names: records, Folder: s.texts.folder})
+	its.command, its.limits, its.texts.free = s.command, s.limits, s.texts.free
+	defer func() { _ = its.Close() }()
+	came := &trialDoor{s: its}
+	defer func() { _ = came.text.Close() }()
+	if err = its.carry(ctx, t, letter, came); err != nil {
 		return fmt.Errorf("mailserver: carrying the trial: %w", err)
 	}
-	defer func() { _ = came.text.Close() }()
-	proof, err := s.prove(ctx, mailproof.Envelope{Client: came.Client, Helo: came.Helo, From: came.From}, came.text, records)
+	proof, err := its.Prove(ctx, mailproof.Envelope{Client: came.Client, Helo: came.Helo, From: came.From}, came.text)
 	if err != nil {
 		return fmt.Errorf("mailserver: proving the trial: %w", err)
 	}
 	if proof.Proven != mailproof.Yes || proof.Both != mailproof.Yes || proof.Writer.String() != t.from {
 		return errors.New("mailserver: the trial is not proven, though its proofs are good: it was changed on its way, or its proof is wrong")
 	}
-	said, err := s.Read(ctx, came.text)
+	said, err := its.Read(ctx, came.text)
 	if err != nil {
 		return fmt.Errorf("mailserver: reading the trial: %w", err)
 	}
@@ -120,19 +131,18 @@ func (s *Server) try(ctx context.Context, t trial) error {
 	return nil
 }
 
-// carry has a letter delivered to this very server, and is what came of it there.
-func (s *Server) carry(ctx context.Context, t trial, letter string) (*trialDoor, error) {
+// carry has a letter delivered to this very server, by door.
+func (s *Server) carry(ctx context.Context, t trial, letter string, door *trialDoor) error {
 	from, wrong := mailtext.ParseAddress(t.from)
 	to, bad := mailtext.ParseAddress(t.to)
 	// Without a place for it the other half would hear so, and not why.
 	if err := errors.Join(wrong, bad, s.texts.room(email.NetworkOf(t.client))); err != nil {
-		return nil, err
+		return err
 	}
 	out, in, err := loopback(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("connecting this machine with itself: %w", err)
+		return fmt.Errorf("connecting this machine with itself: %w", err)
 	}
-	door := &trialDoor{s: s}
 	served := make(chan error, 1)
 	go func() { served <- s.serve(ctx, in, caller{Client: t.client, Name: t.name}, door) }()
 	became, err := s.Deliver(ctx, out, smtptalk.Delivery{Name: t.helo, From: from, To: to, Message: strings.NewReader(letter)})
@@ -140,10 +150,7 @@ func (s *Server) carry(ctx context.Context, t trial, letter string) (*trialDoor,
 	if err = errors.Join(err, cut, door.err); err == nil && (became.Outcome != smtptalk.Delivered || !became.Encrypted || door.text == nil) {
 		err = fmt.Errorf("it was to be delivered, and encrypted (%t), and is %s at the step %s with the code %d", became.Encrypted, became.Outcome, became.Step, became.Code)
 	}
-	if err != nil && door.text != nil {
-		_ = door.text.Close()
-	}
-	return door, err
+	return err
 }
 
 // trialDoor takes the one email of a trial.

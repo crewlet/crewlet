@@ -26,8 +26,13 @@ import (
 
 func init() {
 	left = processes
-	standIn = func() {
-		if err := walled.Run(standInCommand, os.Args[2:], plays); err != nil {
+	standIn = func(command string) {
+		job := plays
+		if command == plainCommand {
+			encryption.once.Do(func() {}) // so that there is none
+			job = work
+		}
+		if err := walled.Run(command, os.Args[2:], job); err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			syscall.Exit(1)
 		}
@@ -185,7 +190,7 @@ func processes() []int {
 	return slices.DeleteFunc(children(), func(pid int) bool {
 		is, _ := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/cmdline")
 		args := strings.Split(string(is), "\x00")
-		return len(args) < 2 || !slices.Contains([]string{WorkerCommand, standInCommand}, args[1])
+		return len(args) < 2 || !slices.Contains([]string{WorkerCommand, standInCommand, plainCommand}, args[1])
 	})
 }
 

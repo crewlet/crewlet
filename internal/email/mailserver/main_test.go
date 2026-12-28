@@ -24,7 +24,7 @@ import (
 // Where a platform has such processes, standIn is one in place of the package's own, and left
 // are the ones that still are.
 var (
-	standIn func()
+	standIn func(command string)
 	left    = func() []int { return nil }
 )
 
@@ -35,8 +35,8 @@ func TestMain(m *testing.M) {
 	DispatchIfWorker()
 	if len(os.Args) > 1 {
 		switch os.Args[1] {
-		case standInCommand:
-			standIn()
+		case standInCommand, plainCommand:
+			standIn(os.Args[1])
 		case stillbornCommand:
 			panic(stillborn)
 		case keeperCommand:
@@ -54,10 +54,12 @@ func TestMain(m *testing.M) {
 }
 
 // standInCommand plays a script in place of a job, stillbornCommand falls before it is behind
-// its walls, and keeperCommand is an engine that keeps texts until it is killed.
+// its walls, plainCommand does its job but takes email only in the clear, and keeperCommand is
+// an engine that keeps texts until it is killed.
 const (
 	standInCommand   = "email-stand-in"
 	stillbornCommand = "email-stillborn"
+	plainCommand     = "email-plain"
 	stillborn        = "a fault before there is an email"
 	keeperCommand    = "email-keeper"
 )

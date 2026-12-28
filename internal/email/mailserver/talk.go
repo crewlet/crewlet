@@ -27,7 +27,7 @@ func talks(ctx context.Context, ch *walled.Channel, conn *net.TCPConn, with call
 	defer end()
 	d := &remote{ch: ch, answers: make(chan smtptalk.Answer, 1), gone: make(chan struct{})}
 	go d.listen(context.WithoutCancel(ctx), end) // until the channel closes, which it does behind this
-	s := smtptalk.Server{Name: with.Name, TLS: encryptions.of(with.Name)}
+	s := smtptalk.Server{Name: with.Name, TLS: encryptionOf(with.Name)}
 	_ = s.Serve(talk, conn, with.Client, d)
 }
 
@@ -100,27 +100,19 @@ func (r *remote) Message(ctx context.Context, _ smtptalk.Envelope, message io.Re
 
 func (r *remote) Unheard(ctx context.Context) { r.ask(ctx, talking{What: askedUnheard}, nil) }
 
-// encryptions are what this process encrypts its talks with, one for each name that its engine
-// has it answer by. That is one, unless the company changes its settings meanwhile.
-var encryptions encryption
-
-type encryption struct {
-	mu sync.Mutex
-	by map[string]*tls.Config
+// encryption is what this process encrypts all its talks with.
+var encryption struct {
+	once sync.Once
+	is   *tls.Config
 }
 
-func (e *encryption) of(name string) *tls.Config {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	is := e.by[name]
-	if is == nil {
-		is = insecure(sync.OnceValues(func() (*tls.Certificate, error) { return certificate(name) }))
-		if e.by == nil {
-			e.by = map[string]*tls.Config{}
-		}
-		e.by[name] = is
-	}
-	return is
+// encryptionOf makes it for the first talk, by the name that this one answers by. Where the
+// company has another name later it stays, since nobody looks at it ([certificateTime]).
+func encryptionOf(name string) *tls.Config {
+	encryption.once.Do(func() {
+		encryption.is = insecure(sync.OnceValues(func() (*tls.Certificate, error) { return certificate(name) }))
+	})
+	return encryption.is
 }
 
 // insecure is the TLS of a server that takes the same email in the clear, which is worse than

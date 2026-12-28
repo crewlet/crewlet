@@ -7,15 +7,19 @@ import (
 	"maps"
 	"math"
 	"net/netip"
+	"os"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/crewlet/crewlet/internal/statelog/metrics"
 )
 
 // THE TRIAL IS WHAT AN ENGINE GOES BY BEFORE IT TAKES ANYBODY'S EMAIL: each job does its work
-// in a process of its own, and nobody outside is asked.
+// in a process of its own, and without that it fails. Nobody outside is asked, nothing is left of
+// it, and nothing is counted: whoever looks at the numbers wants to know of real email.
 func TestATrialEmailPassesAllFourJobs(t *testing.T) {
 	r, z := recorder(t), dns(nil)
 	s := opened(t, Options{Names: z, Folder: t.TempDir(), Metrics: r})
@@ -25,12 +29,56 @@ func TestATrialEmailPassesAllFourJobs(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	_ = s.Close()
-	if got := counted(r, metrics.EmailWorkerRuns); !slices.Equal(got, []string{"deliver done 2", "proof done 2", "reading done 2", "talk stopped 1"}) {
-		t.Errorf("counted are %q", got)
+	if texts, left := textsOf(t, os.Getpid(), s.texts.folder), processes(); texts > 0 || len(left) > 0 {
+		t.Errorf("behind it there are %d texts and the processes %v", texts, left)
 	}
 	if asked := z.questions(); len(asked) > 0 {
 		t.Errorf("the DNS of this machine is asked %q", asked)
+	}
+	if got := slices.Concat(counted(r, metrics.EmailWorkerRuns), counted(r, metrics.EmailDNSQuestions)); len(got) > 0 {
+		t.Errorf("counted are %q", got)
+	}
+	for _, job := range []Job{JobTalk, JobDeliver, JobProof, JobReading} {
+		s.limits = maps.Clone(limits)
+		delete(s.limits, job) // which no process can start with
+		if err := s.Try(t.Context()); !errors.Is(err, errNotStarted) || !strings.Contains(err.Error(), "mailserver: "+string(job)) {
+			t.Errorf("without a process for its %s it is %v", job, err)
+		}
+	}
+}
+
+// NO STRANGER CAN HAVE THE TRIAL FAIL, which would shut the port to everybody. Here they have
+// taken all that they can of this server: its processes ended too often, the room for texts is
+// full, and so is each place for an email that is worked on.
+func TestStrangersCannotHaveTheTrialFail(t *testing.T) {
+	s := opened(t, Options{Folder: t.TempDir()})
+	s.texts.free, s.texts.most = 0, 0
+	s.talker.pause.until = time.Now().Add(time.Hour)
+	for range atOnce {
+		s.places <- struct{}{}
+	}
+	if err := s.Try(t.Context()); err != nil {
+		t.Error(err)
+	}
+}
+
+// THE END OF A SERVER ENDS A TRIAL TOO, or [Server.Close] would leave its processes behind.
+func TestATrialEndsWithItsServer(t *testing.T) {
+	s := played(t, Options{Folder: t.TempDir()})
+	s.texts.free = 0
+	endless := builtIn()
+	endless.name, endless.helo = "hear", "wait" // what two of its processes do: one until it is told to end
+	over := make(chan error, 1)
+	go func() { over <- s.try(t.Context(), endless) }()
+	for len(processes()) < 2 {
+		runtime.Gosched()
+	}
+	_ = s.Close()
+	if left := processes(); len(left) > 0 {
+		t.Errorf("there still are the processes %v", left)
+	}
+	if err := <-over; !errors.Is(err, ErrClosed) {
+		t.Errorf("it is %v", err)
 	}
 }
 
@@ -52,6 +100,7 @@ func TestATrialThatGoesWrong(t *testing.T) {
 		"nobody takes it":          {func(t *trial) { t.name = "no name" }, "carrying the trial"},
 		"nobody can bring it":      {func(t *trial) { t.helo = "no name" }, "carrying the trial"},
 		"it is to nobody":          {func(t *trial) { t.to = theirs }, "carrying the trial"},
+		"it comes in the clear":    {nil, "encrypted (false)"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -59,9 +108,16 @@ func TestATrialThatGoesWrong(t *testing.T) {
 			s.texts.free = 0
 			is := builtIn()
 			is.records = maps.Clone(is.records)
-			c.change(&is)
+			if c.change == nil {
+				s.command = plainCommand
+			} else {
+				c.change(&is)
+			}
 			if err := s.try(t.Context(), is); err == nil || !strings.Contains(err.Error(), c.why) || strings.Contains(err.Error(), "hidden") {
 				t.Errorf("it is %v, want one that %s", err, c.why)
+			}
+			if texts := textsOf(t, os.Getpid(), s.texts.folder); texts > 0 {
+				t.Errorf("it leaves %d texts", texts)
 			}
 		})
 	}

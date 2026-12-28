@@ -90,15 +90,16 @@
 // # Where an email is meanwhile
 //
 // In a file without a name on the disk of the engine's store ([Server.Keep]), from its first
-// byte on until whoever has it closes it. So it is gone with the engine, whatever ends that, and
-// there is nothing to clear away at the next start. What strangers can take of the disk is
-// limited ([mostTexts]), and it is never the last of it: a node that has none left commits
-// nothing any more. Where there is no room an email is put off before it is sent.
+// byte on until whoever has it closes it. So it is gone with the engine, whatever ends that. What
+// strangers can take of the disk is limited ([mostTexts]), and it is never the last of it: a node
+// that has none left commits nothing any more. Where there is no room an email is put off before
+// it is sent.
 //
 // # The trial
 //
-// [Server.Try] sends one email that is built in through all four jobs. The tries of the walls
-// show that nothing gets out, and only this that work is possible behind them.
+// [Server.Try] sends one email that is built in through all four jobs, in processes of its own.
+// The tries of the walls show that nothing gets out, and only this that work is possible behind
+// them.
 //
 // # What it takes
 //
@@ -113,8 +114,7 @@
 //	a delivery  8 MiB              39 MiB                    0.4 s
 //	200 talks   129 MiB            106 MiB                   2.4 s
 //
-// The process of the talks takes 38 MiB of the machine's memory while nobody talks. A trial
-// takes less than a second.
+// The process of the talks takes 38 MiB of the machine's memory while nobody talks.
 //
 // Two emails are worked on at once, so the heaviest that are known take 630 MiB of a machine.
 // THAT IS NOT THE MOST THAT STRANGERS CAN TAKE. Somebody may find a heavier one, and what holds
